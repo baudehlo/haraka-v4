@@ -116,8 +116,11 @@ export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<Fs
     return restore ? null : st.size
   }
 
-  /** Links a synced tmp file into place, or refreshes the mtime of the blob already there. */
-  async function place(tmpPath: string, id: BlobId, size: number): Promise<BlobWriteResult> {
+  /**
+   * Refreshes the mtime of the blob already there, or fsyncs the tmp file and links it into place. Bytes already
+   * stored are durable, so a duplicate skips the fsync.
+   */
+  async function place(handle: FileHandle, tmpPath: string, id: BlobId, size: number): Promise<BlobWriteResult> {
     const final = pathOf(id)
     for (;;) {
       try {
@@ -127,6 +130,7 @@ export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<Fs
       } catch (err) {
         if (codeOf(err) !== 'ENOENT') throw err
       }
+      await handle.sync()
       const shard = path.dirname(final)
       const made = await fsp.mkdir(shard, { recursive: true })
       // EEXIST: a concurrent writer of the same bytes won; refresh its mtime on the next pass
@@ -191,11 +195,10 @@ export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<Fs
           try {
             const h = await file()
             try {
-              await h.sync()
+              result = await place(h, tmpPath, id, size)
             } finally {
               await h.close()
             }
-            result = await place(tmpPath, id, size)
           } catch (err) {
             throw io(err)
           } finally {
