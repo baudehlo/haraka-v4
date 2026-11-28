@@ -1,0 +1,139 @@
+# Developer tooling
+
+Run everything from the repo root. `npm run ci` runs the gates in CI order: licences, lint, prettier, typecheck,
+test:coverage, build.
+
+| Script                                                          | What                                                                  |
+| --------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `test`                                                          | node:test over `packages/*/test/**/*.test.ts` and `test/**/*.test.ts` |
+| `test:coverage`, `test:coverage:lcov`                           | the coverage gate (below); both write `coverage/lcov.info`            |
+| `lint`, `prettier`, `format`                                    | ESLint, Prettier check, fix both                                      |
+| `typecheck`                                                     | `tsc --noEmit`                                                        |
+| `build`                                                         | `.js` + `.d.ts` into `packages/<name>/dist`, then imports each entry  |
+| `licences`, `licences:update`                                   | the licence gate (below)                                              |
+| `bench:setup`, `bench`, `bench:micro`                           | benchmarks (below)                                                    |
+| `conformance:crash`, `conformance:imaptest`, `conformance:diff` | conformance runners (below)                                           |
+
+## TypeScript
+
+- `tsconfig.json` is the check config: strict, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `noUncheckedIndexedAccess`,
+  `noEmit`, `allowImportingTsExtensions` with `rewriteRelativeImportExtensions` (so `./x.ts` imports emit as `./x.js`).
+  `tsconfig.build.json` plus one `packages/<name>/tsconfig.build.json` each emit `dist/`.
+- **TypeScript 6.0, not 7.0.** typescript-eslint 8.74 needs TypeScript `<6.1` or the 7.1 native preview; 7.0.2 ships
+  only the `tsc` binary and no JS API, so typescript-eslint cannot parse with it. The repo's `tsc` use is CLI-only, so
+  moving to 7.1 later is a version bump. WP0's types (69 files, written against 7.0.2) also check clean under this
+  config with 6.0.3.
+- `@types/node` is pinned to 24.x, the engine floor, so code cannot use APIs newer than Node 24.12.
+- Build gap: a package that imports another workspace package resolves the other's `src/*.ts`, which is outside its
+  `rootDir`. When the first such import lands, add an exports condition (`"types"`/`"default"` to `dist`, a
+  development condition to `src`).
+
+### Type stripping through workspace symlinks (verified)
+
+`node_modules/@haraka/core` is a symlink to `packages/core`. Node resolves the realpath, so the importer gets
+`packages/core/src/index.ts`, outside `node_modules`, and strips its types. `test/workspace-resolution.test.ts` checks
+this for every package. With `--preserve-symlinks` the path stays under `node_modules` and Node refuses with
+`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`; the same test asserts that, so nobody turns that flag on.
+
+## ESLint and Prettier
+
+`eslint.config.js` = `@haraka/eslint-config` (the family's JS rules) + `typescript-eslint` recommended, without type
+information (fast; no TS program). `@haraka/eslint-config` alone cannot parse TypeScript. Extra rules:
+`no-explicit-any`, `consistent-type-imports`, and for `packages/*/src`: `no-console` (00 §3.2.14) and no
+`worker_threads` import (08 §11.3). Prettier uses the family settings (single quotes, no semicolons, width 120).
+
+## Coverage gate (00 §3.2.13)
+
+`coverage.config.json` is the one file: test globs, measured sources (`include`/`exclude`), the 95/95/95 threshold and
+the `full` (100%) list. `tools/coverage/run.ts` runs `node --test` with Node's own thresholds, then checks what Node has
+no flag for:
+
+- each package, and each of `tools`, `bench`, `conformance`, on its own at the threshold;
+- each `full` glob at 100% (a glob matching no file yet is reported `pending`);
+- every `node:coverage ignore next`/`disable` has a WHY comment on the line above or after it; the total is printed.
+
+`test/import-all.test.ts` imports every measured file, because Node only counts files a test loads.
+
+## Licence gate (07 §3)
+
+`tools/licences/check.ts` walks the installed tree (`node_modules/.package-lock.json`, licences read from each
+package.json on disk) and evaluates SPDX expressions (`OR` = either, `AND` = both, `WITH` judged on the base).
+
+- `licences.policy.json`: `allow` = MIT, MIT-0, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, 0BSD, CC0-1.0, Unlicense,
+  BlueOak-1.0.0, PostgreSQL. `devOnly` = Python-2.0 (argparse-style tooling) and CC-BY-4.0 (data such as caniuse-lite):
+  both are permissive but are not licences we want in shipped code, so they pass only for dev-only packages.
+  Out: GPL/AGPL/LGPL/EUPL/SSPL/BUSL/MPL-2.0 and anything not listed.
+- `licences.exceptions.json`: reviewed `{ name, licence, reason, reviewed }` entries. An exception matches the exact
+  licence string, so a licence change voids it.
+- `licences.record.json`: every package name with the licences reviewed for it. A new package or a changed licence
+  fails until `npm run licences:update` rewrites the record; the diff shows the change in review. This is what catches
+  a relicensing on upgrade (07 §3.4); `--update` refuses to record a disallowed licence.
+
+`bench/v3` (Haraka v3 and its plugins) is outside the workspace and outside the gate: it is never imported.
+
+## Log-ID harness (00 §3.2.14), `tools/log-ids`
+
+- **Adapter.** The harness needs one thing from a logger: every line it writes. A `LogSource` is
+  `{ name, attach(write) => detach }`. Built in: `writerSource()` (hand its `write` to a text/JSON/logfmt logger),
+  `recordSource()` (its `sink` is shaped like WP0's `LogSink`, `core/log.ts`) and `stdioSource()` (captures
+  `process.stdout`/`stderr`, so `console.*` and stray writes are caught).
+- **Session marks.** `capture.sessionStart(conn)`, `txnStart(conn, n)`, `txnEnd`, `sessionEnd`, `deliveryStart(queue)`,
+  or `marksFromChannels(capture, names)` from `diagnostics_channel` (default names `haraka:session:start` …; bind
+  WP0's channel names there).
+- **Check.** `assertLogIds(capture)` walks the timeline: every non-empty line must carry an allowed scope marker
+  (WP0's `ProcessScope`) or the ID of a session/transaction/delivery that has started. It flags `[-]`, empty slots,
+  unparsable lines (console output), unknown connections, transactions that never started, and a transaction ID used
+  after a later transaction of the same connection opened (a missed MAIL/RSET rebind). Stack-trace lines are checked
+  one by one. `assertLineIds(capture, /pattern/, { conn, txn })` checks that a given line has the right ID.
+- Formats: v3 text `[LEVEL] [<conn>.<txn>] [origin] msg` (optional timestamp), JSON and logfmt with
+  `conn_id`/`txn_id`/`queue_id`/`scope`.
+
+## Benchmarks (05 §8.4), `bench/`
+
+- `bench/smtpgen/` — the research load generator in TypeScript (`node bench/smtpgen/cli.ts port=2525 conns=50 …`),
+  forked processes for load, `bench/smtpgen/idle.ts` for idle-session RSS.
+- `bench/scenarios.json` — the 05 §8.4 scenarios; `bench/run.ts` runs each per target: warm-up, measured run, CPU, RSS
+  and ELD read from the server's own once-a-second samples (`stats-<pid>.jsonl`, the `perfstats` plugin).
+- Targets (`bench/lib/targets.ts`): `v3` = Haraka 3.4.2 pinned in `bench/v3/package.json`, instances written by
+  `npm run bench:setup` into `bench/v3/work/` (plugin sets none, noop50, real, tls; TLS key made with openssl). `v4`
+  reports "not built yet" until its server command is filled in.
+- Report: v4/v3 ratios oriented so that ≥ 1.0 means v4 is as good; the run fails on any ratio < 1.0, on a failed
+  scenario, or (with `--baseline <result.json>…`) when CPU ms/msg or KB/conn is > 5% above the median of earlier runs.
+- `bench/micro/*.bench.ts` (mitata), each file in its own process; `--baseline` fails on a > 10% p50 regression.
+- Gaps: no `taskset` pinning of server vs generator, no `--cpu-prof` rerun on regression, no trend page.
+
+## Conformance (08 §8, 07 §10a), `conformance/`
+
+Reusable runners that take a server command; the spike's store is not ported. A server under test reports readiness
+with `{"ready":true,"imapPort":…,"lmtpPort":…}` over IPC or as a stdout line.
+
+- `crash/loop.ts` — generic kill -9 loop (`start`, `workload`, `check`). `crash/imap.ts` — the trial build's
+  IMAP+LMTP workload (2 LMTP loops, APPEND, MOVE both ways) and `ImapLedger` (every acknowledged message exactly once,
+  at the acknowledged place; UIDNEXT above every UID seen; HIGHESTMODSEQ not below any MODSEQ seen), with an optional
+  `--verify` command after each kill:
+  `npm run conformance:crash -- --iterations 300 --verify "haraka store verify" -- node server.ts --data dir`.
+- `model/run.ts` — fast-check model scaffolding over any system (a server, or an `AccountStore` from a factory: supply
+  `start`, `snapshot`, `apply`, `check`). `model/imap.ts` — the trial build's IMAP invariants and concurrent-session step
+  generator; `lib/system.ts` turns a server command into a restartable system.
+- `imaptest/run.ts` — `dovecot/imaptest` container; fetches imaptest's `src/tests` (MIT, inputs only) by sparse clone;
+  compliance summary and stress error classes; `--max-failed` gates.
+- `dovecot/diff.ts` — delivers one corpus over LMTP to both servers, replays `dovecot/script.ts`, normalises volatile
+  values, then canonicalises RFC-permitted differences; `--expected` lists documented differences, any other fails.
+  `--start-dovecot` runs `dovecot/dovecot` with `dovecot/dovecot.conf` as a black box.
+- Self-tests use `test/support/mini-imap.ts`, a tiny persisting IMAP+LMTP server with planted bugs: acknowledging
+  before the write (caught by the crash loop), reusing a UID (caught by the model test), reordering FETCH items
+  (caught by the differential replay).
+
+Re-run against real containers (proved 2026-11-28; containers removed afterwards):
+
+```sh
+docker pull dovecot/dovecot:latest dovecot/imaptest:latest
+node --input-type=module -e "import { startDovecot } from './conformance/dovecot/diff.ts'; await startDovecot(31143, 31024)"
+npm run conformance:imaptest -- --port 31143 --output conformance/work/imaptest-dovecot.out
+npm run conformance:imaptest -- --port 31143 --mode stress --secs 10
+npm run conformance:diff -- --ours 31143,31024 --user diffa --reference-user diffb --tests conformance/work/imaptest-src/src/tests
+docker rm -f haraka-v4-dovecot-diff
+```
+
+On macOS the container reaches the host as `host.docker.internal` (the default); on Linux CI use
+`--network host --host 127.0.0.1`.

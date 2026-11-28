@@ -1,0 +1,23 @@
+# Changelog
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/).
+
+### Unreleased
+
+- feat: npm workspace with erasable TypeScript config
+- feat: ESLint (typescript-eslint) and Prettier setup
+- feat: coverage gate, per package and 100% list
+- feat: import-all test for unloaded source files
+- feat: node:coverage ignore count and WHY check
+- feat: build emitting .js and .d.ts per package
+- feat: licence gate with record and exceptions
+- feat: log-ID test harness
+- feat: SMTP load generator and scenario runner
+- feat: pinned Haraka v3.4.2 benchmark baseline
+- feat: mitata micro-benchmark suite
+- feat: kill -9 crash-loop runner
+- feat: fast-check model-test scaffolding
+- feat: imaptest docker runner
+- feat: Dovecot differential replay
+- ci: GitHub workflow for Node 24.12, 26, 27
+- docs: AGENTS.md v4 rules
