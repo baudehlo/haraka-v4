@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(smtp): sans-IO server and client engines
+- feat(smtp): v3 reply table as data
+- feat(wire): socket driver with TLS and PROXY
+- test(smtp): v3 differential, fuzzer, split oracle
+- perf(smtp): engine CPU budget runner
 - feat: npm workspace with erasable TypeScript config
 - feat: Biome lint and format setup
 - feat: coverage gate, per package and 100% list
