@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { AccountId, BlobId, MailboxId, MessageId, Modseq, ThreadId, Uid } from '@haraka/core'
+import type { MessageIndex } from '@haraka/message-index'
 import type { Change, ChangesResult } from '../changes.ts'
 import type { CopyResult, NewMessage, VerifyReport } from '../driver.ts'
 import { StoreError } from '../errors.ts'
@@ -24,6 +25,8 @@ import { EMPTY_UID_SET, hasUid, intersectSorted, uidSet } from '../uidset.ts'
 import type { MailboxRow, MessageRow, Tables } from './tables.ts'
 
 const MAX_UID = 0xffff_ffff
+/** RFC 7162: mod-sequences are 63-bit. */
+const MAX_MODSEQ = 2n ** 63n - 1n
 
 export interface EngineOptions {
   /** Wall clock, ms; injectable for tests. */
@@ -166,19 +169,19 @@ export class StoreEngine {
   }
 
   #insert(mb: MailboxRow, msg: NewMessage | MessageRow, uid: Uid, modseq: Modseq, saveDate: number): MessageRow {
-    const index = 'index' in msg && msg.index ? msg.index : undefined
-    const row: MessageRow & { index: NonNullable<typeof index> } = {
+    const index = msg.index as MessageIndex
+    const row: MessageRow & { index: MessageIndex } = {
       mailbox: mb.id,
       uid,
       emailId: msg.emailId ?? (this.#newId('email') as MessageId),
       threadId: msg.threadId ?? (this.#newId('thread') as ThreadId),
       blob: msg.blob,
-      size: 'size' in msg ? msg.size : (index as NonNullable<typeof index>).size,
+      size: index.size,
       internalDate: msg.internalDate,
       saveDate,
       flags: normalizeFlags(msg.flags),
       modseq,
-      index: index as NonNullable<typeof index>,
+      index,
     }
     this.tables.insertMessage(row)
     this.tables.addChange({ type: 'append', modseq, mailbox: mb.id, uid, emailId: row.emailId, flags: row.flags })
@@ -569,7 +572,7 @@ export class StoreEngine {
         detail: `counted ${messages} messages/${storage} bytes, stored ${acc.messages}/${acc.storage}`,
       })
     let prev = 0n
-    for (const c of this.tables.changes(acc.trimmedBelow - 1n, acc.modseq + 1n, Number.MAX_SAFE_INTEGER)) {
+    for (const c of this.tables.changes(acc.trimmedBelow - 1n, MAX_MODSEQ, Number.MAX_SAFE_INTEGER)) {
       if (c.modseq < prev) problems.push({ code: 'changelog-order', detail: `${c.modseq} after ${prev}` })
       prev = c.modseq
     }

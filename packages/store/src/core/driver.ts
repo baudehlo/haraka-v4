@@ -14,7 +14,6 @@ export interface EngineDriverOptions {
   readonly run: EngineRunner
   /** Rows per call: the 5 ms step rule (05 §8.3). */
   readonly pageSize: number
-  readonly close?: () => Promise<void>
 }
 
 /** An `AccountDriver` over a `StoreEngine`: paging, signals and the runner, nothing else. */
@@ -108,6 +107,7 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
       }
     },
     verify: (signal) => step(() => engine.verify(), signal),
-    close: async () => opts.close?.(),
+    /** The engine outlives one opener; the owning driver closes the storage. */
+    close: async () => {},
   }
 }

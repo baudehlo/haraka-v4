@@ -158,10 +158,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
       for await (const page of d.meta(mailbox, uids, ROW_FIELDS, signal)) out.push(...page.map(toRow))
       return out
     }
-    const all = async (mailbox: MailboxId, signal?: Cancellable) => {
-      const uids = await d.uids(mailbox, signal)
-      return uids.length ? uidSet(uids) : { ranges: [] }
-    }
+    const all = async (mailbox: MailboxId, signal?: Cancellable) => uidSet(await d.uids(mailbox, signal))
 
     const search = async (mailbox: MailboxId, query: SearchQuery, signal?: Cancellable): Promise<UidSet> => {
       const keys = queryKeys(query)
