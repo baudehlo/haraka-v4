@@ -183,7 +183,11 @@ export class SmtpClientEngineImpl implements SmtpClientEngine {
     const chunk = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     this.#buf = this.#buf.length ? Buffer.concat([this.#buf, chunk]) : chunk
     let start = 0
-    for (let nl = this.#buf.indexOf(LF); nl >= 0 && !this.#closed; nl = this.#buf.indexOf(LF, start)) {
+    for (
+      let nl = this.#buf.indexOf(LF);
+      nl >= 0 && !this.#closed && !this.#tlsWait;
+      nl = this.#buf.indexOf(LF, start)
+    ) {
       this.#line(this.#buf.subarray(start, nl).toString('utf8').replace(/\r$/, ''))
       start = nl + 1
     }
@@ -267,7 +271,8 @@ export class SmtpClientEngineImpl implements SmtpClientEngine {
   }
 
   #pump(): void {
-    if (this.#streaming) return
+    // after a 354 the body goes first; while it is sent, replies must stay in order
+    if (this.#streaming || this.#dataReady) return
     const pipelining = this.#caps.has('PIPELINING')
     let out = ''
     while (this.#waiting.length && (this.#expect.length === 0 || (pipelining && this.#canFollow()))) {
