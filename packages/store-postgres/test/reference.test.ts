@@ -5,6 +5,7 @@ import {
   type AccountDriver,
   createMemoryDriver,
   type MailStoreDriver,
+  type NewMessage,
   type SearchQuery,
   StoreError,
   uidRange,
@@ -193,9 +194,9 @@ describe('store-postgres behaves like the in-memory reference', () => {
     await same('append', (d) => d.append(inbox, msgs.slice(0, 3)))
     await same('append one', (d) => d.append(inbox, msgs.slice(3)))
     await same('append none', (d) => d.append(sent, []))
-    await same('append bad flag', (d) => d.append(inbox, [{ ...(msgs[0] as never), flags: ['a b'] }]))
+    await same('append bad flag', (d) => d.append(inbox, [{ ...(msgs[0] as NewMessage), flags: ['a b'] }]))
     await same('append bad date', (d) =>
-      d.append(inbox, [{ ...(msgs[0] as never), internalDate: Number.POSITIVE_INFINITY }]),
+      d.append(inbox, [{ ...(msgs[0] as NewMessage), internalDate: Number.POSITIVE_INFINITY }]),
     )
     await same('append nowhere', (d) => d.append('77' as MailboxId, msgs.slice(0, 1)))
     await same('append not an id', (d) => d.append('x' as MailboxId, msgs.slice(0, 1)))
