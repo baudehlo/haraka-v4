@@ -7,6 +7,7 @@ import type { AccountId, MailboxId } from '@haraka/core'
 import type { ChangeBeacon } from '@haraka/store'
 import { createPostgresNotifier, RESYNC_MODSEQ } from '@haraka/store-postgres'
 import pg from 'pg'
+import { notifierConformance } from '../../../conformance/store/notifier-kit.ts'
 import { lazyPostgres } from '../../../conformance/store/postgres.ts'
 
 const exec = promisify(execFile)
@@ -115,4 +116,18 @@ describe('store-postgres LISTEN/NOTIFY notifier', () => {
     await quick.close()
     assert.deepEqual(got, [])
   })
+})
+
+notifierConformance('postgres LISTEN/NOTIFY, two clients', async () => {
+  const connectionString = await server.url()
+  const publisher = createPostgresNotifier({ connectionString, channel: 'kit' })
+  const subscriber = createPostgresNotifier({ connectionString, channel: 'kit' })
+  return {
+    publisher,
+    subscriber,
+    async destroy() {
+      await publisher.close()
+      await subscriber.close()
+    },
+  }
 })

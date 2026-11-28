@@ -116,6 +116,7 @@ export function createPostgresNotifier(opts: PostgresNotifierOptions = {}): Noti
   return {
     name: 'postgres',
     async publish(beacon) {
+      if (closed) return
       const payload: Payload = { a: beacon.account, m: beacon.mailbox, s: `${beacon.modseq}`, t: beacon.types }
       await pool.query('SELECT pg_notify($1, $2)', [channel, JSON.stringify(payload)])
     },
@@ -132,6 +133,7 @@ export function createPostgresNotifier(opts: PostgresNotifierOptions = {}): Noti
       return off
     },
     async close() {
+      if (closed) return
       closed = true
       subs.clear()
       await connecting
