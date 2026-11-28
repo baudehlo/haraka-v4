@@ -1,0 +1,71 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import { loadCoverageConfig, sourceFiles, type CoverageConfig } from './config.ts'
+import { checkFull, checkGroups, formatResults } from './gate.ts'
+import { formatIgnores, scanIgnores } from './ignores.ts'
+import { parseLcov } from './lcov.ts'
+import { runInherit, type Runner, type Writer } from '../lib/process.ts'
+
+export function nodeTestArgs(config: CoverageConfig, lcovFile: string, tests = config.tests): string[] {
+  return [
+    '--test',
+    '--experimental-test-coverage',
+    ...config.include.map((g) => `--test-coverage-include=${g}`),
+    ...config.exclude.map((g) => `--test-coverage-exclude=${g}`),
+    `--test-coverage-lines=${config.threshold.lines}`,
+    `--test-coverage-branches=${config.threshold.branches}`,
+    `--test-coverage-functions=${config.threshold.functions}`,
+    '--test-reporter=spec',
+    '--test-reporter-destination=stdout',
+    '--test-reporter=lcov',
+    `--test-reporter-destination=${lcovFile}`,
+    ...tests,
+  ]
+}
+
+export interface GateReport {
+  ok: boolean
+  text: string
+}
+
+/** the checks node:test has no flag for: per-group thresholds, the 100% list and the ignore count */
+export function gate(config: CoverageConfig, lcovText: string, cwd = process.cwd()): GateReport {
+  const files = parseLcov(lcovText, cwd)
+  const groups = checkGroups(files, config)
+  const full = checkFull(files, config)
+  const ignores = scanIgnores(sourceFiles(config, cwd).map((f) => path.join(cwd, f))).map((d) => ({
+    ...d,
+    file: path.relative(cwd, d.file),
+  }))
+  const ok = groups.every((g) => g.ok) && full.every((f) => f.ok) && ignores.every((d) => d.hasWhy)
+  const text = [
+    formatResults(`coverage per group (required ${JSON.stringify(config.threshold)})`, groups),
+    formatResults('coverage of the 100% list', full),
+    formatIgnores(ignores),
+    ok ? 'coverage gate: ok' : 'coverage gate: FAILED',
+  ].join('\n\n')
+  return { ok, text }
+}
+
+export async function main(argv: string[], run: Runner = runInherit, out: Writer = process.stdout): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { config: { type: 'string', default: 'coverage.config.json' }, lcov: { type: 'string', default: 'coverage/lcov.info' } },
+  })
+  const config = loadCoverageConfig(values.config)
+  fs.mkdirSync(path.dirname(values.lcov), { recursive: true })
+  fs.rmSync(values.lcov, { force: true })
+  const tests = positionals.length ? positionals : config.tests
+  const testExit = await run(process.execPath, nodeTestArgs(config, values.lcov, tests))
+  if (!fs.existsSync(values.lcov)) {
+    out.write(`coverage gate: no lcov report at ${values.lcov}\n`)
+    return testExit || 1
+  }
+  const report = gate(config, fs.readFileSync(values.lcov, 'utf8'))
+  out.write(`\n${report.text}\n`)
+  return testExit || (report.ok ? 0 : 1)
+}
+
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2))
