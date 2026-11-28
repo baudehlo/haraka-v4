@@ -145,9 +145,13 @@ describe('parser: strings and values', () => {
   })
 
   test('flags: system flags in RFC spelling, keywords as sent', () => {
-    assert.deepEqual(pick(ok('a STORE 1 +FLAGS (\\seen \\DRAFT $Junk \\Xyz)'), 'flags'), {
-      flags: ['\\Seen', '\\Draft', '$Junk', '\\Xyz'],
+    assert.deepEqual(pick(ok('a STORE 1 +FLAGS (\\seen \\DRAFT $Junk)'), 'flags'), {
+      flags: ['\\Seen', '\\Draft', '$Junk'],
     })
+    bad('a STORE 1 +FLAGS (\\Xyz)', /Invalid system flag \\Xyz/)
+    bad('a STORE 1 +FLAGS \\Recent', /Invalid system flag/)
+    bad('a APPEND x (\\Seen \\Foo) {1}\r\nz', /Invalid system flag/)
+    assert.deepEqual(pick(ok('a SEARCH KEYWORD $Junk', {}), 'name'), { name: 'SEARCH' })
     assert.deepEqual(pick(ok('a STORE 1 -FLAGS.SILENT \\Deleted foo'), 'op', 'silent', 'flags'), {
       op: '-',
       silent: true,

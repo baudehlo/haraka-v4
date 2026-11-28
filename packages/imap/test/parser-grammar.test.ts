@@ -95,6 +95,8 @@ describe('parser: authenticated commands', () => {
         return: [{ option: 'SPECIAL-USE' }, { option: 'MYRIGHTS' }, { option: 'METADATA', entries: ['/shared/c'] }],
       },
     )
+    // quirks table: a pattern that is not modified UTF-7 is kept as octets and matches nothing
+    assert.deepEqual((ok('a LIST "" "&%"', AUTH) as { patterns: unknown }).patterns, [mbox('&%')])
     bad('a LIST (BOGUS) "" %', /Unknown LIST selection option/, AUTH)
     bad('a LIST (REMOTE RECURSIVEMATCH) "" %', /needs another selection option/, AUTH)
     bad('a LIST "" % RETURNS (CHILDREN)', /Expected RETURN/, AUTH)

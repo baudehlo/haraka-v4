@@ -236,7 +236,7 @@ export class Generator {
       case 'cat':
         return n.of.reduce((a, x) => a + this.costOf(x), 0)
       case 'rep':
-        return n.min * this.costOf(n.of)
+        return n.min === 0 ? 0 : n.min * this.costOf(n.of)
       case 'rule':
         return n.name in this.overrides ? 1 : (this.#cost.get(n.name) ?? Number.POSITIVE_INFINITY)
       default:

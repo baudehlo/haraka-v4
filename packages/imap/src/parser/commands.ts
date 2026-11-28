@@ -12,7 +12,7 @@ import { ANY, AUTH, type CommandBody, type CommandSpec, type Ctx, NOT_AUTH, SELE
 import { fetchItems, fetchModifiers } from './fetch.ts'
 import { Fail, type Reader } from './reader.ts'
 import { searchCriteria, searchProgram, searchReturn } from './search.ts'
-import { dateTime, flag, flagList, listMailbox, mailbox } from './values.ts'
+import { dateTime, flag, listMailbox, mailbox, storeFlag, storeFlagList } from './values.ts'
 
 const simple = (
   verb: 'CAPABILITY' | 'NOOP' | 'LOGOUT' | 'STARTTLS' | 'NAMESPACE' | 'IDLE' | 'CHECK' | 'CLOSE' | 'UNSELECT',
@@ -330,7 +330,7 @@ export function appendMessage(r: Reader, ctx: Ctx): AppendMessage {
   let flags: string[] = []
   let internalDate: string | null = null
   if (r.peek() === 0x28) {
-    flags = flagList(r)
+    flags = storeFlagList(r)
     r.sp()
   }
   if (r.peek() === 0x22) {
@@ -384,9 +384,9 @@ function store(r: Reader, ctx: Ctx): CommandBody {
   r.sp()
   const flags: string[] = []
   if (r.peek() === 0x28) {
-    flags.push(...flagList(r))
+    flags.push(...storeFlagList(r))
   } else {
-    do flags.push(flag(r))
+    do flags.push(storeFlag(r))
     while (r.maybeSp())
   }
   return {

@@ -25,6 +25,19 @@ export function flagList(r: Reader): string[] {
   return r.list(() => flag(r), true)
 }
 
+const STORABLE = new Set(['\\Answered', '\\Flagged', '\\Deleted', '\\Seen', '\\Draft'])
+
+/** A flag a client may set (STORE, APPEND): a keyword or one of the five system flags; `\Recent` is server-only. */
+export function storeFlag(r: Reader): string {
+  const f = flag(r)
+  if (f.startsWith('\\') && !STORABLE.has(f)) throw new Fail(`Invalid system flag ${f}`)
+  return f
+}
+
+export function storeFlagList(r: Reader): string[] {
+  return r.list(() => storeFlag(r), true)
+}
+
 function decodeName(raw: Uint8Array, ctx: Ctx): string {
   if (raw.length === 5 && latin1(raw).toUpperCase() === 'INBOX') return 'INBOX'
   if (ctx.state.utf8Accept) {
@@ -42,10 +55,17 @@ export function mailbox(r: Reader, ctx: Ctx): MailboxName {
   return { name: decodeName(raw, ctx), raw }
 }
 
-/** list-mailbox: like `mailbox`, with `%` and `*` wildcards; INBOX is not case-folded inside a pattern. */
+/**
+ * list-mailbox: like `mailbox`, with `%` and `*` wildcards. A pattern that is not valid modified UTF-7 is kept as its
+ * octets: it matches no valid name, so LIST answers with nothing, as Dovecot does.
+ */
 export function listMailbox(r: Reader, ctx: Ctx): MailboxName {
   const raw = r.listMailboxBytes()
-  return { name: decodeName(raw, ctx), raw }
+  try {
+    return { name: decodeName(raw, ctx), raw }
+  } catch {
+    return { name: latin1(raw), raw }
+  }
 }
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']

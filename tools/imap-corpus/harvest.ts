@@ -60,7 +60,7 @@ export function exampleLines(rfcText: string): ExampleLine[] {
       (prev.side === 'S' && prev.text.startsWith('+') && before !== undefined && LITERAL.test(before.text))
     const line: ExampleLine = literal
       ? { ...prev, side: literal && prev.side === 'S' ? ('C' as const) : prev.side, text: piece, line: i + 1 }
-      : { ...prev, text: join(prev.text, piece) }
+      : { ...prev, text: join(prev.text, stripComment(piece)) }
     if (line.line === prev.line) {
       out[out.length - 1] = line
     } else {
@@ -125,8 +125,9 @@ function literalAt(lines: readonly ExampleLine[], i: number, side: 'C' | 'S', si
   for (let j = i; j < lines.length && (lines[j] as ExampleLine).side === side; j++) {
     const end = j + 1
     const next = lines[end]
-    if (next && next.side === side && !continues(next.text) && next.text !== '') continue
-    const distance = Math.abs(bytes(lines.slice(i, end)) - size)
+    // a boundary where the command visibly goes on (or the example ends) beats one inside the literal's text
+    const structural = !next || next.side !== side || continues(next.text) || next.text === ''
+    const distance = Math.abs(bytes(lines.slice(i, end)) - size) + (structural ? 0 : 0.5)
     if (distance < best.distance) best = { end, distance }
   }
   const literal = lines
