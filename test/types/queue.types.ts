@@ -1,5 +1,5 @@
-import { definePlugin, tempfail } from '@haraka/core'
-import type {} from '@haraka/queue'
+import { definePlugin, tempfail } from 'haraka'
+
 export const p = definePlugin({
   name: 'mx',
   hooks: {
@@ -10,6 +10,9 @@ export const p = definePlugin({
     },
     deferred(_ctx, info) {
       if (info.delayMs > 1) return { action: 'discard' }
+    },
+    delayed(ctx, info) {
+      ctx.log.info(`retry in ${info.retryAfterMs}ms for ${info.rcpts.length}`)
     },
   },
 })

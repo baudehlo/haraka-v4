@@ -3,6 +3,7 @@ import type {
   AuthIdentity,
   BaseCtx,
   CommandId,
+  ContextKind,
   DecideSpec,
   ListenerInfo,
   ObserveSpec,
@@ -186,24 +187,18 @@ export interface ImapAppendInfo {
   readonly flags: readonly string[]
 }
 
-declare module '@haraka/core' {
-  interface CtxMap<C> {
-    imap: ImapCtx<C>
-  }
-  interface TargetMap {
-    imap: ImapSessionState
-  }
-  /** A crash in an IMAP decide hook is a tagged `NO [UNAVAILABLE]` (RFC 5530), the IMAP form of a 4xx (00 §9.1). */
-  interface HookMap {
-    /** Before the greeting; reject = `* BYE`, accept with text = `* OK` text. */
-    imap_connect: DecideSpec<'imap', [], 'accept' | 'reject' | 'tempfail' | 'disconnect'>
-    /** After SASL or LOGIN verified the credentials. */
-    imap_auth: DecideSpec<'imap', [identity: AuthIdentity], 'accept' | 'reject' | 'tempfail' | 'disconnect'>
-    imap_capabilities: TransformSpec<'imap', readonly ImapCapability[]>
-    /** Per-command policy, and the handler for `X-UNKNOWN` commands registered by plugins (`reply`). */
-    imap_command: DecideSpec<'imap', [command: Command], 'reject' | 'tempfail' | 'disconnect' | 'reply'>
-    /** Before any literal byte is accepted: quota, size, policy (`reject` = tagged NO before the `+`). */
-    imap_append: DecideSpec<'imap', [append: ImapAppendInfo], 'reject' | 'tempfail'>
-    imap_disconnect: ObserveSpec<'imap', []>
-  }
+export interface ImapContext extends ContextKind<ImapCtx<unknown>, ImapSessionState> {}
+
+/** A crash in an IMAP decide hook is a tagged `NO [UNAVAILABLE]` (RFC 5530), the IMAP form of a 4xx (00 §9.1). */
+export interface ImapHooks {
+  /** Before the greeting; reject = `* BYE`, accept with text = `* OK` text. */
+  imap_connect: DecideSpec<ImapContext, [], 'accept' | 'reject' | 'tempfail' | 'disconnect'>
+  /** After SASL or LOGIN verified the credentials. */
+  imap_auth: DecideSpec<ImapContext, [identity: AuthIdentity], 'accept' | 'reject' | 'tempfail' | 'disconnect'>
+  imap_capabilities: TransformSpec<ImapContext, readonly ImapCapability[]>
+  /** Per-command policy, and the handler for `X-UNKNOWN` commands registered by plugins (`reply`). */
+  imap_command: DecideSpec<ImapContext, [command: Command], 'reject' | 'tempfail' | 'disconnect' | 'reply'>
+  /** Before any literal byte is accepted: quota, size, policy (`reject` = tagged NO before the `+`). */
+  imap_append: DecideSpec<ImapContext, [append: ImapAppendInfo], 'reject' | 'tempfail'>
+  imap_disconnect: ObserveSpec<ImapContext>
 }

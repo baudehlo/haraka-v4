@@ -45,7 +45,7 @@ export interface BodyStreamOptions {
 
 /**
  * The message during and after DATA: chunks in RAM, spooled to disk above a threshold. Many readers may read at once;
- * each `stream()` call is an independent reader (tee). `@haraka/message-index` augments this interface with `mime()`.
+ * each `stream()` call is an independent reader (tee). `@haraka/message-index` extends it as `MimeBody` with `mime()`.
  */
 export interface MessageBody {
   /** Bytes after dot-unstuffing; grows until `complete`. */

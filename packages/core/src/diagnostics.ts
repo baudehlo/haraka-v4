@@ -1,10 +1,9 @@
 import type { DecidedBy, Reply } from './decision.ts'
-import type { HookName } from './hooks.ts'
 import type { PluginName, SessionId, TransactionId } from './ids.ts'
 
 /**
  * `node:diagnostics_channel` names and their message types (00 §3.2.9). Metrics and OTel subscribe; nothing is built
- * when nobody subscribes. Packages add channels by augmentation.
+ * when nobody subscribes. Other packages export their own channel maps, composed like hook maps.
  */
 export interface DiagnosticChannels {
   'haraka:session:start': { readonly session: SessionId }
@@ -15,13 +14,13 @@ export interface DiagnosticChannels {
     readonly outcome: 'queued' | 'rejected' | 'tempfailed' | 'reset' | 'aborted'
   }
   'haraka:hook': {
-    readonly hook: HookName
+    readonly hook: string
     readonly plugin: PluginName
     readonly durationMs: number
     readonly async: boolean
   }
   'haraka:decision': { readonly decidedBy: DecidedBy; readonly reply?: Reply }
-  'haraka:plugin:error': { readonly hook: HookName; readonly plugin: PluginName; readonly error: unknown }
+  'haraka:plugin:error': { readonly hook: string; readonly plugin: PluginName; readonly error: unknown }
 }
 
 export type DiagnosticChannelName = keyof DiagnosticChannels & string

@@ -1,4 +1,4 @@
-import type { BlobId, Cancellable } from '@haraka/core'
+import type { BlobId, Cancellable, MessageBody } from '@haraka/core'
 import type { BodyStructure, Envelope, JmapBodyPart } from './imap-shapes.ts'
 import type { ByteRange, MimeLimits, MimePart, MimeTree } from './mime.ts'
 
@@ -105,12 +105,13 @@ export interface MessageIndexer {
   ): Promise<MimeTree>
 }
 
-declare module '@haraka/core' {
-  interface MessageBody {
-    /** Parses MIME on first call (lazy, 00 §3.2.3); later calls return the same tree. */
-    mime(signal?: Cancellable): Promise<MimeTree>
-  }
-  interface NeedMap {
-    mime: MimeTree
-  }
+/** The MTA's message body with lazy MIME (00 §3.2.3); `haraka` passes it as the SMTP transaction's body type. */
+export interface MimeBody extends MessageBody {
+  /** Parses MIME on first call; later calls return the same tree. */
+  mime(signal?: Cancellable): Promise<MimeTree>
+}
+
+/** What a check can declare in `needs` once MIME is available. */
+export interface MimeNeeds {
+  mime: MimeTree
 }

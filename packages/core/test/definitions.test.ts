@@ -5,19 +5,25 @@ import {
   AbortError,
   createExtensionPoint,
   createServiceRef,
-  defineCheck,
+  defineCheckFor,
   defineNote,
-  definePlugin,
-  definePolicy,
+  definePluginFor,
+  definePolicyFor,
   HarakaError,
   PluginError,
+  provideExtensionPoint,
+  type DecideSpec,
+  type SessionContext,
 } from '@haraka/core'
 
 describe('definition helpers', () => {
   it('tag plugins, checks and policies with their kind', () => {
-    assert.equal(definePlugin({ name: 'p' }).kind, 'plugin')
-    assert.equal(defineCheck({ name: 'c', phase: 'mail', needs: [], run: () => ({}) }).kind, 'check')
-    assert.equal(definePolicy({ name: 'pol', phases: ['data'], decide: () => undefined }).kind, 'policy')
+    interface Hooks {
+      mail: DecideSpec<SessionContext, [], 'reject'>
+    }
+    assert.equal(definePluginFor<Hooks>()({ name: 'p' }).kind, 'plugin')
+    assert.equal(defineCheckFor<Hooks>()({ name: 'c', phase: 'mail', needs: [], run: () => ({}) }).kind, 'check')
+    assert.equal(definePolicyFor<Hooks>()({ name: 'pol', phases: ['mail'], decide: () => undefined }).kind, 'policy')
   })
 
   it('defineNote keeps init only when given', () => {
@@ -29,7 +35,10 @@ describe('definition helpers', () => {
   it('service refs default to root scope; extension points carry their id', () => {
     assert.deepEqual(createServiceRef('x.dns'), { id: 'x.dns', scope: 'root' })
     assert.deepEqual(createServiceRef('x.log', 'plugin'), { id: 'x.log', scope: 'plugin' })
-    assert.deepEqual(createExtensionPoint('x.backends'), { id: 'x.backends' })
+    const point = createExtensionPoint<{ add(name: string): void }>('x.backends')
+    assert.deepEqual(point, { id: 'x.backends' })
+    const api = { add: (_name: string) => {} }
+    assert.deepEqual(provideExtensionPoint(point, api), { point, api })
   })
 })
 

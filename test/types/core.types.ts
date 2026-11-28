@@ -1,10 +1,9 @@
-import { definePlugin, defineCheck, accept, reject, tempfail, type StandardSchemaV1 } from '@haraka/core'
+// The 00 §4.2 sketches, written against the plugin-author entry point.
+import { accept, defineCheck, definePlugin, reject, tempfail } from 'haraka'
 
-declare const schema: StandardSchemaV1<unknown, { main: { domains: string[]; max_rcpts: number } }>
-
-export const p = definePlugin({
+export const rcptAllow = definePlugin({
   name: 'rcpt-allow',
-  config: { file: 'rcpt-allow.ini', schema },
+  config: { file: 'rcpt-allow.ini', schema: { main: { domains: 'list', max_rcpts: 'int=100' } } },
   hooks: {
     rcpt(ctx, rcpt) {
       const { domains, max_rcpts } = ctx.config.main
@@ -37,5 +36,9 @@ export const spf = defineCheck({
     if (f.mfrom === 'temperror') return tempfail(451, '4.7.24', 'try later')
   },
 })
+
 // @ts-expect-error connect may not discard
 export const bad = definePlugin({ name: 'x', hooks: { connect: () => ({ action: 'discard' }) } })
+
+// @ts-expect-error lifecycle hooks return nothing
+export const badLifecycle = definePlugin({ name: 'y', hooks: { rset: () => reject(550, '5.7.1', 'no') } })

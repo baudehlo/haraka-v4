@@ -1,5 +1,5 @@
 import type { PluginName } from './ids.ts'
-import type { HookKind, HookName } from './hooks.ts'
+import type { HookKind } from './hooks.ts'
 import type { ScopeRef } from './scope.ts'
 
 /** RFC 3463 enhanced status code. The class digit must agree with the reply code's first digit. */
@@ -184,7 +184,7 @@ export interface FindingRef {
 /** Recorded on every decision; `haraka explain` and shadow-mode diffs read it. */
 export interface DecidedBy {
   readonly plugin: PluginName | 'core'
-  readonly hook: HookName
+  readonly hook: string
   readonly kind: HookKind
   readonly scope: ScopeRef
   readonly reason: DecidedReason

@@ -1,5 +1,4 @@
 import type { PluginName } from './ids.ts'
-import type { HookName } from './hooks.ts'
 
 /**
  * One transaction change (00 §3.2.4). Paths are RFC 6901 JSON pointers into the MTA Hooks hook request
@@ -10,7 +9,7 @@ import type { HookName } from './hooks.ts'
 export interface ChangeLogEntry {
   readonly seq: number
   readonly plugin: PluginName | 'core'
-  readonly hook: HookName
+  readonly hook: string
   readonly op: 'add' | 'remove' | 'replace'
   readonly path: string
   readonly before?: unknown

@@ -2,6 +2,7 @@ import type {
   AccountId,
   BaseCtx,
   Cancellable,
+  ContextKind,
   MailboxId,
   MessageId,
   Modseq,
@@ -183,22 +184,17 @@ export interface AccountCtx<C> extends BaseCtx<C> {
   readonly event: AccountEvent
 }
 
-declare module '@haraka/core' {
-  interface CtxMap<C> {
-    account: AccountCtx<C>
-  }
-  interface TargetMap {
-    account: AccountEvent
-  }
-  interface HookMap {
-    message_appended: ObserveSpec<'account', [mailbox: MailboxInfo, uids: readonly Uid[]]>
-    flags_changed: ObserveSpec<'account', [mailbox: MailboxInfo, uids: UidSet, change: FlagChange]>
-    /** Into or out of a `\Junk` mailbox is the spam-training signal (07 §5). */
-    message_moved: ObserveSpec<'account', [from: MailboxInfo, to: MailboxInfo, mapping: CopyResult['mapping']]>
-    message_expunged: ObserveSpec<'account', [mailbox: MailboxInfo, uids: UidSet]>
-    mailbox_changed: ObserveSpec<
-      'account',
-      [mailbox: MailboxInfo, change: 'created' | 'renamed' | 'deleted' | 'updated']
-    >
-  }
+export interface AccountContext extends ContextKind<AccountCtx<unknown>, AccountEvent> {}
+
+/** Store events as observe hooks. They fire after commit, from whichever process committed. */
+export interface StoreHooks {
+  message_appended: ObserveSpec<AccountContext, [mailbox: MailboxInfo, uids: readonly Uid[]]>
+  flags_changed: ObserveSpec<AccountContext, [mailbox: MailboxInfo, uids: UidSet, change: FlagChange]>
+  /** Into or out of a `\Junk` mailbox is the spam-training signal (07 §5). */
+  message_moved: ObserveSpec<AccountContext, [from: MailboxInfo, to: MailboxInfo, mapping: CopyResult['mapping']]>
+  message_expunged: ObserveSpec<AccountContext, [mailbox: MailboxInfo, uids: UidSet]>
+  mailbox_changed: ObserveSpec<
+    AccountContext,
+    [mailbox: MailboxInfo, change: 'created' | 'renamed' | 'deleted' | 'updated']
+  >
 }

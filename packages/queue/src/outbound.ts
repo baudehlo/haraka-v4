@@ -1,13 +1,16 @@
 import type {
   BaseCtx,
   Cancellable,
+  ContextKind,
   DecideSpec,
+  LifecycleSpec,
   Logger,
   ObserveSpec,
   ProvideSpec,
   Reply,
-  TransformSpec,
   Transaction,
+  TransactionContext,
+  TransformSpec,
 } from '@haraka/core'
 import type { Destination, QueueItem, QueueRecipient } from './item.ts'
 import type { TlsAttempt, TlsPolicy } from './tls-policy.ts'
@@ -118,32 +121,30 @@ export interface OutboundOptions {
   readonly quarantineAfterCrashes: number
 }
 
-declare module '@haraka/core' {
-  interface CtxMap<C> {
-    delivery: DeliveryCtx<C>
-  }
-  interface TargetMap {
-    delivery: DeliveryAttempt
-  }
-  interface HookMap {
-    /** v3: runs on the transaction before `outbound.send_trans_email` splits it. */
-    pre_send_trans_email: ObserveSpec<'transaction', [txn: Transaction], true>
-    /** v3: `tempfail` with `retryAfter` = v3 DELAY; `accept` = the plugin took the message. */
-    send_email: DecideSpec<'delivery', [], 'accept' | 'tempfail'>
-    /** NEW: per-recipient routing before MX lookup (smarthost, LMTP, local class). */
-    route: TransformSpec<'delivery', Destination>
-    get_mx: ProvideSpec<'delivery', [domain: string], readonly MxHost[], 'tempfail' | 'reject'>
-    /** NEW: computes the per-message TLS policy for this attempt. */
-    tls_policy: TransformSpec<'delivery', TlsPolicy>
-    /**
-     * `deferred`, `bounce`, `delivered` and `delayed` are the terminal events of an attempt (AttemptEnd).
-     * v3 deleted the mail on anything but CONT/DENYSOFT (01 §10 C2). Native: `discard` must be explicit; any other
-     * return keeps the deferral.
-     */
-    deferred: DecideSpec<'delivery', [info: DeferInfo], 'discard'>
-    bounce: ObserveSpec<'delivery', [error: Reply, rcpts: readonly QueueRecipient[]]>
-    delivered: ObserveSpec<'delivery', [report: DeliveryReport]>
-    /** NEW: the attempt ended in a `send_email` DELAY; see AttemptEnd. */
-    delayed: ObserveSpec<'delivery', [info: DelayInfo]>
-  }
+/** The context of outbound hooks: one delivery attempt of one queue item. */
+export interface DeliveryContext extends ContextKind<DeliveryCtx<unknown>, DeliveryAttempt> {}
+
+/**
+ * The v3 outbound hooks plus native additions marked NEW. `deferred`, `bounce`, `delivered` and `delayed` are the
+ * terminal events of an attempt (AttemptEnd).
+ */
+export interface OutboundHooks {
+  /** v3: runs on the transaction before `outbound.send_trans_email` splits it; may still edit it. */
+  pre_send_trans_email: LifecycleSpec<TransactionContext, [txn: Transaction]>
+  /** v3: `tempfail` with `retryAfter` = v3 DELAY (ends the attempt as `delayed`); `accept` = the plugin took the message. */
+  send_email: DecideSpec<DeliveryContext, [], 'accept' | 'tempfail'>
+  /** NEW: per-recipient routing before MX lookup (smarthost, LMTP, local class). */
+  route: TransformSpec<DeliveryContext, Destination>
+  get_mx: ProvideSpec<DeliveryContext, [domain: string], readonly MxHost[], 'tempfail' | 'reject'>
+  /** NEW: computes the per-message TLS policy for this attempt. */
+  tls_policy: TransformSpec<DeliveryContext, TlsPolicy>
+  /**
+   * v3 deleted the mail on anything but CONT/DENYSOFT (01 §10 C2). Native: `discard` must be explicit; any other
+   * return keeps the deferral.
+   */
+  deferred: DecideSpec<DeliveryContext, [info: DeferInfo], 'discard'>
+  bounce: ObserveSpec<DeliveryContext, [error: Reply, rcpts: readonly QueueRecipient[]]>
+  delivered: ObserveSpec<DeliveryContext, [report: DeliveryReport]>
+  /** NEW: the attempt ended in a `send_email` DELAY. */
+  delayed: ObserveSpec<DeliveryContext, [info: DelayInfo]>
 }

@@ -109,7 +109,8 @@ export interface Session {
   readonly scope: ResolvedScope
 }
 
-export interface Transaction {
+/** `B` is the body type: `@haraka/message-index` widens it with `mime()`, and `haraka` composes the two. */
+export interface Transaction<B extends MessageBody = MessageBody> {
   readonly id: TransactionId
   readonly session: SessionId
   /** Null before MAIL completes. The null sender is an Address with `isNull()`. */
@@ -120,7 +121,7 @@ export interface Transaction {
   readonly envelope: EnvelopeEditor
   readonly headers: HeaderEditor
   /** Null before DATA. */
-  readonly body: MessageBody | null
+  readonly body: B | null
   readonly notes: Notes
   readonly results: ResultStore
   readonly changes: ChangeLog
@@ -166,20 +167,8 @@ export interface SessionCtx<C> extends BaseCtx<C> {
   readonly results: PluginResults
 }
 
-export interface TransactionCtx<C> extends SessionCtx<C> {
-  readonly txn: Transaction
+export interface TransactionCtx<C, B extends MessageBody = MessageBody> extends SessionCtx<C> {
+  readonly txn: Transaction<B>
   /** `txn.headers`. */
   readonly headers: HeaderEditor
 }
-
-/**
- * Hook contexts by name. Protocol packages add theirs by augmentation:
- * `declare module '@haraka/core' { interface CtxMap<C> { imap: ImapCtx<C> } }`.
- */
-export interface CtxMap<C> {
-  server: ServerCtx<C>
-  session: SessionCtx<C>
-  transaction: TransactionCtx<C>
-}
-
-export type CtxName = keyof CtxMap<unknown>
