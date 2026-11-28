@@ -19,6 +19,7 @@ import {
   type MessageRow,
   type MetaField,
   needsIndex,
+  queryKeys,
   type NewMessage,
   normalizeFlags,
   normalizeMailboxName,
@@ -475,12 +476,14 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
     const queryPages = async function* (mailbox: MailboxId, q: SearchQuery, signal?: AbortSignal) {
       const mb = await mailboxRow(pool, mailbox)
       const withIndex = needsIndex(q)
+      const semantic = queryKeys(q).has('semantic')
       let after = 0
       for (;;) {
         signal?.throwIfAborted()
         const params: unknown[] = [aid, mb.id]
         const t = now()
-        const c = compileQuery(q, params, t)
+        // matchesQuery throws on `semantic` for any row it sees, so every row must be seen: no SQL prefilter
+        const c = semantic ? { sql: 'true', exact: false } : compileQuery(q, params, t)
         const cols = c.exact ? 'm.uid, m.email_id' : `${ROW}${withIndex ? ', m.index' : ''}`
         params.push(after, pageSize)
         const found = await rows<StoredRow>(
