@@ -51,7 +51,7 @@ describe('ipc notifier', () => {
     await assert.rejects(createIpcNotifierHub({ socketPath: path.join(sock, 'no', 'such', 'dir') }))
   })
 
-  it('survives a hub restart: queues publishes, resubscribes, sends a resync beacon', async () => {
+  it('survives a hub restart: resubscribes, sends a resync beacon, delivers again', async () => {
     const sock = await socketPath()
     let hub = await createIpcNotifierHub({ socketPath: sock })
     const publisher = createIpcNotifier({ socketPath: sock, ...fast })
@@ -61,12 +61,15 @@ describe('ipc notifier', () => {
     await until(() => got.length === 1, 'first resync')
     assert.ok(isResyncBeacon(got[0] as ChangeBeacon))
     await hub.close()
-    // let both clients see the close: a frame written into a dying socket is lost, a queued one is not
+    // a publish while the hub is down is queued and never throws; it may still miss a subscriber whose subscription
+    // reaches the new hub later, which is what the resync beacon covers
     await sleep(50)
     await publisher.publish(beacon(7n))
     hub = await createIpcNotifierHub({ socketPath: sock })
-    await until(() => got.some((b) => b.modseq === 7n), 'the queued beacon')
-    assert.ok(got.filter(isResyncBeacon).length >= 2, 'resync after reconnect')
+    await until(() => got.filter(isResyncBeacon).length === 2, 'resync after reconnect')
+    const timer = setInterval(() => void publisher.publish(beacon(8n)), 20)
+    await until(() => got.some((b) => b.modseq === 8n), 'a beacon after the restart')
+    clearInterval(timer)
     await publisher.close()
     await subscriber.close()
     await hub.close()
