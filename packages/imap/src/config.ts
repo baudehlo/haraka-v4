@@ -47,7 +47,7 @@ export const imapConfigShape = {
     multisearch: 'bool=false',
     uidonly: 'bool=false',
     uidbatches: 'bool=false',
-    disabled: 'list',
+    disabled: 'list=',
   },
 } as const satisfies Shape
 
