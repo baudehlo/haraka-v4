@@ -108,6 +108,8 @@ export class StoreLedger {
   readonly unacked = new Set<string>()
   readonly inflight = new Map<string, BoxName>()
   readonly flagged = new Set<string>()
+  /** Ids a mover or the flagger is working on; the other leaves them alone. */
+  readonly busy = new Set<string>()
   readonly uids = new Map<BoxName, Set<number>>(BOXES.map((b) => [b, new Set()]))
   readonly modseqs = new Set<string>()
   readonly errors: string[] = []
@@ -174,6 +176,7 @@ export class StoreLedger {
       }
     }
     this.inflight.clear()
+    this.busy.clear()
     return failures
   }
 }
@@ -188,7 +191,7 @@ async function workload(ops: CrashOps, ledger: StoreLedger, alive: () => boolean
     }
   }
   const pick = (box: BoxName) => {
-    const ids = [...ledger.acked].filter(([id, p]) => p.box === box && !ledger.inflight.has(id))
+    const ids = [...ledger.acked].filter(([id, p]) => p.box === box && !ledger.inflight.has(id) && !ledger.busy.has(id))
     return ids[Math.floor(Math.random() * ids.length)]
   }
   const mover = async (from: BoxName, to: BoxName) => {
@@ -200,10 +203,12 @@ async function workload(ops: CrashOps, ledger: StoreLedger, alive: () => boolean
       }
       const [id, place] = chosen
       ledger.inflight.set(id, to)
+      ledger.busy.add(id)
       const r = await ops.move(from, place.uid, to)
       ledger.seen(to, r.uid, r.uid === null ? null : r.modseq)
       if (r.uid !== null) ledger.ack(id, { box: to, uid: r.uid }, 'move')
       ledger.inflight.delete(id)
+      ledger.busy.delete(id)
     }
   }
   const flagger = async () => {
@@ -213,8 +218,10 @@ async function workload(ops: CrashOps, ledger: StoreLedger, alive: () => boolean
         await new Promise((r) => setTimeout(r, 2))
         continue
       }
+      ledger.busy.add(chosen[0])
       await ops.flag('INBOX', chosen[1].uid)
-      if (ledger.acked.get(chosen[0])?.uid === chosen[1].uid) ledger.flagged.add(chosen[0])
+      ledger.flagged.add(chosen[0])
+      ledger.busy.delete(chosen[0])
       ledger.counts.flag++
     }
   }

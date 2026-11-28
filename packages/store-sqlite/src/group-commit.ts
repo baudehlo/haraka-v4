@@ -15,7 +15,7 @@ interface Waiter {
 /**
  * One writer per account file with group commit (08 §6.2). The first call of a group opens a transaction; every
  * call that arrives before the group closes runs in it, each in its own savepoint (`Tables.atomic`). The group
- * closes on the next turn (or after `windowMs`) with one COMMIT, one fsync, and only then do its calls resolve:
+ * closes with one COMMIT, one fsync, and only then do its calls resolve:
  * nothing is sent before COMMIT (trial build RESULTS §3.2). Reads join the group too, so a read never reports state
  * that a failed COMMIT then loses.
  */
@@ -25,7 +25,7 @@ export class GroupCommit {
   readonly stats: GroupCommitStats = { commits: 0, calls: 0 }
   #group: Waiter[] | null = null
 
-  constructor(db: DatabaseSync, windowMs = 0) {
+  constructor(db: DatabaseSync, windowMs = 2) {
     this.db = db
     this.windowMs = windowMs
   }
@@ -45,13 +45,24 @@ export class GroupCommit {
     })
   }
 
+  /**
+   * The group stays open while calls keep arriving, one loop turn at a time, for at most `windowMs`. Requests from a
+   * store-process socket arrive a buffer per turn (8 KiB on macOS), so closing on the first turn would commit them
+   * a few at a time.
+   */
   #open(): Waiter[] {
     this.db.exec('BEGIN IMMEDIATE')
     const group: Waiter[] = []
     this.#group = group
-    const close = () => this.#commit(group)
-    if (this.windowMs > 0) setTimeout(close, this.windowMs)
-    else setImmediate(close)
+    const deadline = performance.now() + this.windowMs
+    let seen = 0
+    const tick = () => {
+      if (group.length > seen && performance.now() < deadline) {
+        seen = group.length
+        setImmediate(tick)
+      } else this.#commit(group)
+    }
+    setImmediate(tick)
     return group
   }
 

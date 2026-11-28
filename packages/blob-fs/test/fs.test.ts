@@ -15,18 +15,29 @@ const isCode = (code: string) => (err: unknown) => err instanceof StoreError && 
 const old = new Date(Date.now() - 86_400_000)
 const all = () => false
 
-/** a second string whose sha256 shares the first 4 hex digits with `s` (same shard directory) */
-function sameShard(s: string): string {
-  const prefix = sha(s).slice(0, 4)
-  for (let i = 0; ; i++) if (sha(`${s}${i}`).startsWith(prefix)) return `${s}${i}`
+/** a second string whose sha256 shares the first 2 hex digits with `s` (same shard directory) */
+function sameShard(s: string, n = 0): string {
+  const prefix = sha(s).slice(0, 2)
+  for (let i = n; ; i++) if (sha(`${s}${i}`).startsWith(prefix)) return `${s}${i}`
+}
+
+/** `count` strings whose sha256 all share the shard of `s` */
+function shardMates(s: string, count: number): string[] {
+  const mates: string[] = []
+  for (let i = 0; mates.length < count; i++) {
+    const mate = sameShard(s, i)
+    mates.push(mate)
+    i = Number(mate.slice(s.length))
+  }
+  return mates
 }
 
 describe('blob-fs layout and durability', () => {
-  it('stores <dir>/<ab>/<cd>/<sha256> and keeps tmp empty', async () => {
+  it('stores <dir>/<ab>/<sha256> and keeps tmp empty', async () => {
     const dir = await tmpDir()
     const store = await createFsBlobStore({ dir })
     const { id } = await putChunks(store, [Buffer.from('hello')])
-    assert.equal(await fs.readFile(path.join(dir, id.slice(0, 2), id.slice(2, 4), id), 'utf8'), 'hello')
+    assert.equal(await fs.readFile(path.join(dir, id.slice(0, 2), id), 'utf8'), 'hello')
     assert.deepEqual(await fs.readdir(path.join(dir, 'tmp')), [])
     const second = sameShard('hello')
     assert.equal((await putChunks(store, [Buffer.from(second)])).created, true)
@@ -38,10 +49,18 @@ describe('blob-fs layout and durability', () => {
     const dir = await tmpDir()
     const store = await createFsBlobStore({ dir })
     const { id } = await putChunks(store, [Buffer.from('again')])
-    const file = path.join(dir, id.slice(0, 2), id.slice(2, 4), id)
+    const file = path.join(dir, id.slice(0, 2), id)
     await fs.utimes(file, old, old)
     assert.equal((await putChunks(store, [Buffer.from('again')])).created, false)
     assert.ok((await fs.stat(file)).mtimeMs > Date.now() - 60_000)
+  })
+
+  it('shares directory fsyncs between concurrent commits to one shard', async () => {
+    const store = await createFsBlobStore({ dir: await tmpDir() })
+    const mates = shardMates('group', 24)
+    const results = await Promise.all(mates.map((m) => putChunks(store, [Buffer.from(m)])))
+    assert.equal(new Set(results.map((r) => r.id.slice(0, 2))).size, 1)
+    for (const r of results) assert.equal(await store.has(r.id), true)
   })
 
   it('lets exactly one of two concurrent writers of the same bytes create the blob', async () => {
@@ -82,10 +101,9 @@ describe('blob-fs layout and durability', () => {
     const ids = new Set<BlobId>()
     for (let i = 0; i < 5; i++) ids.add((await putChunks(store, [Buffer.from(`l${i}`)])).id)
     await fs.mkdir(path.join(dir, 'zz'))
-    await fs.mkdir(path.join(dir, 'ab', 'xyz'), { recursive: true })
-    await fs.mkdir(path.join(dir, 'ab', 'cd'), { recursive: true })
-    await fs.writeFile(path.join(dir, 'ab', 'cd', 'notes.txt'), '')
-    await fs.writeFile(path.join(dir, 'ab', 'cd', sha('elsewhere')), '')
+    await fs.mkdir(path.join(dir, 'ab'), { recursive: true })
+    await fs.writeFile(path.join(dir, 'ab', 'notes.txt'), '')
+    await fs.writeFile(path.join(dir, 'ab', sha('elsewhere').replace(/^ab/, 'cd')), '')
     const pages: (readonly BlobId[])[] = []
     for await (const page of store.list()) pages.push(page)
     assert.deepEqual(new Set(pages.flat()), ids)
@@ -138,7 +156,7 @@ describe('blob-fs layout and durability', () => {
     await assert.rejects(putChunks(store, [Buffer.from(blocked)]), isCode('BLOB_IO'))
 
     const { id } = await putChunks(store, [Buffer.from('unreadable')])
-    const shard = path.join(dir, id.slice(0, 2), id.slice(2, 4))
+    const shard = path.join(dir, id.slice(0, 2))
     await fs.chmod(path.join(shard, id), 0)
     await assert.rejects(store.get(id), isCode('BLOB_IO'))
     await fs.chmod(shard, 0)
@@ -172,7 +190,7 @@ describe('blob-fs sweep', () => {
     const names = ['fresh', 'referenced', 'garbage', 'present']
     const id = new Map<string, BlobId>()
     for (const name of names) id.set(name, (await putChunks(store, [Buffer.from(name)])).id)
-    const file = (blob: string) => path.join(dir, blob.slice(0, 2), blob.slice(2, 4), blob)
+    const file = (blob: string) => path.join(dir, blob.slice(0, 2), blob)
     for (const [name, blob] of id) {
       const aside = path.join(tmp, `gc-${blob}-x`)
       await fs.link(file(blob), aside)

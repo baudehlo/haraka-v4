@@ -49,12 +49,13 @@ export class MemoryTables implements Tables {
     const journal: (() => void)[] = []
     this.#journal = journal
     try {
-      return fn()
+      const result = fn()
+      this.#journal = null
+      return result
     } catch (err) {
+      this.#journal = null
       for (const undo of journal.reverse()) undo()
       throw err
-    } finally {
-      this.#journal = null
     }
   }
 

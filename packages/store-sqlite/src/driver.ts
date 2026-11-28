@@ -22,7 +22,7 @@ export interface SqliteDriverOptions extends EngineOptions {
   /** One file per account under here (08 §11.2). */
   readonly dir: string
   readonly pageSize?: number
-  /** Group-commit window; 0 = the next turn. */
+  /** Longest a group waits for more calls (store.ini `limits.group_commit_window`). */
   readonly groupCommitMs?: number
   /** macOS: fsync does not reach the platter without F_FULLFSYNC (trial build §4.3). Off by default: slow. */
   readonly fullfsync?: boolean
@@ -114,7 +114,7 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     migrateDb(db)
     const entry = {
       db,
-      gc: new GroupCommit(db, opts.groupCommitMs ?? 0),
+      gc: new GroupCommit(db, opts.groupCommitMs ?? 2),
       engine: new StoreEngine(account, new SqliteTables(db), opts),
     }
     open.set(account, entry)

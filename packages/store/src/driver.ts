@@ -121,6 +121,7 @@ export interface AccountDriver {
     signal?: Cancellable,
   ): Promise<{ readonly modified: UidSet; readonly failed: UidSet; readonly modseq: Modseq | null }>
   copy(from: MailboxId, uids: UidSet, to: MailboxId, move: boolean, signal?: Cancellable): Promise<CopyResult>
+  /** Removes the messages flagged `\Deleted` within `uids` (null = the whole mailbox): EXPUNGE and UID EXPUNGE. */
   expunge(
     mailbox: MailboxId,
     uids: UidSet | null,

@@ -94,12 +94,12 @@ export class SqliteTables implements Tables {
     try {
       const result = fn()
       this.db.exec(`RELEASE ${name}`)
+      this.#depth--
       return result
     } catch (err) {
       this.db.exec(`ROLLBACK TO ${name}; RELEASE ${name}`)
-      throw err
-    } finally {
       this.#depth--
+      throw err
     }
   }
 
