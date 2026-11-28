@@ -225,18 +225,19 @@ export class MimeParser {
 
   /**
    * Closes the parts above frame `i` at a boundary line starting at `start`. The line break before it belongs to the
-   * boundary (RFC 2046 §5.1.1) and leaves the innermost part's header or body. The enclosing parts lose it too when it
-   * was body text of the innermost part; otherwise (an unterminated or empty part) they keep it, as Dovecot does.
+   * boundary (RFC 2046 §5.1.1) and leaves the header or body of the deepest part holding it. The enclosing parts lose
+   * it too when it was that part's body text; otherwise (an unterminated or empty part) they keep it, as Dovecot does.
    */
   #closeTo(i: number, start: number): void {
     const last = this.#frames.length - 1
-    if (last <= i) return
-    const inner = this.#frames[last] as Frame
     const end = start - this.#prevEol
-    const afterBoundary = inner.node.kind === 'multipart' && inner.state !== 'preamble' && end < inner.regionStart
-    const inBody = inner.phase === 'body' && end >= inner.node.body.start && !afterBoundary
+    let owner = last
+    while (owner > i && (this.#frames[owner] as Frame).node.header.start > end) owner--
+    const o = this.#frames[owner] as Frame
+    const afterBoundary = o.node.kind === 'multipart' && o.state !== 'preamble' && end < o.regionStart
+    const inBody = o.phase === 'body' && end >= o.node.body.start && !afterBoundary
     for (let j = last; j > i; j--) {
-      const trim = j === last ? !afterBoundary : inBody
+      const trim = j >= owner ? !afterBoundary : inBody
       this.#close(this.#frames[j] as Frame, trim ? end : start, this.#lf - (trim ? 1 : 0), trim)
     }
     this.#frames.length = i + 1

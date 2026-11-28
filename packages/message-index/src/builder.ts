@@ -114,7 +114,7 @@ class Builder implements IndexBuilder {
       if (n.problems.size) damaged = true
     })
     const textOf = (partId: string | null) => sink.text(nodes.get(partId as string) as Node)
-    const firstText = lists.textBody.find((p) => p.type.startsWith('text/')) ?? lists.htmlBody[0]
+    const firstText = [...lists.textBody, ...lists.htmlBody].find((p) => p.type.startsWith('text/'))
     const decoded = (name: string) =>
       all(root.fields, name)
         .map((f) => decodeWords(f.value))

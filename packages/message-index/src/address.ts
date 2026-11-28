@@ -4,14 +4,17 @@ import type { EnvelopeAddress } from './imap-shapes.ts'
 export const MISSING_MAILBOX = 'MISSING_MAILBOX'
 export const MISSING_DOMAIN = 'MISSING_DOMAIN'
 export const SYNTAX_ERROR = 'SYNTAX_ERROR'
+export const INVALID_ROUTE = 'INVALID_ROUTE'
 
 type Tok =
-  | { readonly t: 'word'; readonly v: string; readonly space: boolean }
+  | { readonly t: 'word'; readonly v: string; readonly space: boolean; readonly quoted?: true }
   | { readonly t: 'lit'; readonly v: string; readonly space: boolean }
   | { readonly t: 'comment'; readonly v: string; readonly space: boolean }
   | { readonly t: 'special'; readonly v: string; readonly space: boolean }
 
 const SPECIALS = '()<>[]:;@\\,."'
+/** an unterminated quoted string, comment or domain literal: Dovecot gives up on the address there */
+const BROKEN: Tok = { t: 'special', v: 'broken', space: false }
 
 function tokenize(s: string): Tok[] {
   const out: Tok[] = []
@@ -30,8 +33,9 @@ function tokenize(s: string): Tok[] {
         if (s[i] === '\\') i++
         v += s[i] ?? ''
       }
+      if (i >= s.length) return [...out, BROKEN]
+      out.push({ t: 'word', v, space, quoted: true })
       i++
-      out.push({ t: 'word', v, space })
     } else if (c === '(') {
       let depth = 1
       let v = ''
@@ -46,13 +50,14 @@ function tokenize(s: string): Tok[] {
         else if (d === ')' && !--depth) break
         v += d
       }
+      if (i >= s.length) return [...out, BROKEN]
       i++
       out.push({ t: 'comment', v, space })
     } else if (c === '[') {
       const end = s.indexOf(']', i)
-      const stop = end < 0 ? s.length : end + 1
-      out.push({ t: 'lit', v: s.slice(i, stop), space })
-      i = stop
+      if (end < 0) return [...out, BROKEN]
+      out.push({ t: 'lit', v: s.slice(i, end + 1), space })
+      i = end + 1
     } else if (SPECIALS.includes(c)) {
       out.push({ t: 'special', v: c, space })
       i++
@@ -163,6 +168,7 @@ class Parser {
         .map((t) => t.v)
         .join('')
       if (this.isSpecial(':')) this.i++
+      else adl = INVALID_ROUTE
     }
     if (this.isSpecial('>')) {
       this.i++
@@ -186,6 +192,10 @@ class Parser {
     const { items, comments, name } = this.phrase()
     const t = this.peek()
     const special = t?.t === 'special' ? t.v : t ? 'junk' : 'end'
+    if (special === 'broken') {
+      this.out.push(addr(null, null, MISSING_MAILBOX, MISSING_DOMAIN))
+      return false
+    }
     if (special === '<') {
       this.angle(name)
       return true
@@ -208,7 +218,9 @@ class Parser {
       this.group()
       return true
     }
-    if (local !== null) this.out.push(addr(null, null, local, MISSING_DOMAIN))
+    // an atom without @ is a mailbox (a comment names it); several words or a quoted string are a name
+    if (local !== null && !items.some((i) => i.t === 'word' && i.quoted))
+      this.out.push(addr(comments[0] ?? null, null, local, MISSING_DOMAIN))
     else this.out.push(addr(name, null, MISSING_MAILBOX, MISSING_DOMAIN))
     return special === ',' || special === ';' || special === 'end'
   }

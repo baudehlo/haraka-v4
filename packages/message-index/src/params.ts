@@ -1,4 +1,4 @@
-import { decodeCharset } from './charset.ts'
+import { decodeStrict } from './charset.ts'
 
 /** A structured MIME header value (RFC 2045 §5.1, RFC 2183): the leading token(s) and the parameters in wire order. */
 export interface ParsedValue {
@@ -128,7 +128,14 @@ function mergeContinuations(raw: readonly (readonly [string, string])[]): [strin
       }
       bytes.push(s.extended ? percentBytes(v) : Buffer.from(v, 'utf8'))
     }
-    out[g.at] = [g.name, decodeCharset(Buffer.concat(bytes), charset)]
+    out[g.at] = [
+      g.name,
+      decodeStrict(Buffer.concat(bytes), charset) ??
+        sections
+          .map((s) => s.value)
+          .join('')
+          .replace(/^[^']*'[^']*'/, ''),
+    ]
   }
   return out
 }
