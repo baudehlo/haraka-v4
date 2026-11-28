@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import type { Writer } from '../../tools/lib/process.ts'
 import { parser as imapHandler } from 'imap-handler'
 import type { CommandFrame, LiteralData, ParseError, Parser, ParserState } from '../../packages/imap/src/ast.ts'
 import { createFramer, defaultFramerLimits, type FramerEvent } from '../../packages/imap/src/framer.ts'
@@ -186,7 +187,8 @@ export function fuzz(opts: { seed: number; seconds: number; iterations: number; 
       if ((reason === null) !== (theirs === null)) {
         const ours = reason === null ? `ok ${(result as { name: string }).name}` : shape(reason)
         const key = `${valid ? 'valid' : 'mutated'} ours:${ours} | imapkit:${theirs === null ? 'ok' : shape(theirs)}`
-        const entry = (report.imapkit[key] ??= { count: 0, example: frameText(frame).slice(0, 200) })
+        const entry = report.imapkit[key] ?? { count: 0, example: frameText(frame).slice(0, 200) }
+        report.imapkit[key] = entry
         entry.count++
       }
     }
@@ -202,7 +204,7 @@ export function fuzz(opts: { seed: number; seconds: number; iterations: number; 
  * usage: node conformance/imap/fuzz.ts [--seconds 3600] [--iterations N] [--seed 1] [--report conformance/work/imap-fuzz.json]
  *   [--rfc-cache conformance/work/rfc]
  */
-export async function main(argv: string[], out: NodeJS.WritableStream = process.stdout): Promise<number> {
+export async function main(argv: string[], out: Writer = process.stdout): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     options: {

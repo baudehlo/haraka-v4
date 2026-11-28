@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { Writer } from '../../tools/lib/process.ts'
 import { parseArgs } from 'node:util'
 import type { ParserState } from '../../packages/imap/src/ast.ts'
 import { createParser } from '../../packages/imap/src/parser/index.ts'
@@ -152,7 +153,8 @@ export async function acceptDiff(
     }
     const ourText = 'reason' in ours ? `BAD ${shape(ours.reason)}` : `ok ${ours.name}`
     const key = `${verbs[0]} | ours ${ourText} | dovecot ${shape(reply.slice(tag.length + 1))}`
-    const entry = (report.differences[key] ??= { count: 0, example: wire.slice(0, 200), dovecot: reply.slice(0, 200) })
+    const entry = report.differences[key] ?? { count: 0, example: wire.slice(0, 200), dovecot: reply.slice(0, 200) }
+    report.differences[key] = entry
     entry.count++
   }
   session.close()
@@ -160,11 +162,7 @@ export async function acceptDiff(
 }
 
 /** usage: node conformance/imap/dovecot-accept.ts [--count 5000] [--seed 1] [--port 33143] [--start-dovecot] [--report ...] */
-export async function main(
-  argv: string[],
-  out: NodeJS.WritableStream = process.stdout,
-  bin = 'docker',
-): Promise<number> {
+export async function main(argv: string[], out: Writer = process.stdout, bin = 'docker'): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     options: {

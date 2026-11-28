@@ -79,7 +79,7 @@ describe('RFC example harvester', () => {
   })
 
   test('RFC texts are cached, and main writes the corpus', async () => {
-    const dir = tmpDir()
+    const dir = tmpDir('imap-corpus')
     let fetched = 0
     const get = async (url: string) => {
       fetched++
@@ -102,9 +102,9 @@ describe('RFC example harvester', () => {
     const real = globalThis.fetch
     globalThis.fetch = (async () => new Response('nope', { status: 404 })) as typeof fetch
     try {
-      await assert.rejects(loadRfc(3, tmpDir()), /HTTP 404/)
+      await assert.rejects(loadRfc(3, tmpDir('imap-corpus')), /HTTP 404/)
       globalThis.fetch = (async () => new Response(RFC)) as typeof fetch
-      assert.equal(await loadRfc(4, tmpDir()), RFC)
+      assert.equal(await loadRfc(4, tmpDir('imap-corpus')), RFC)
     } finally {
       globalThis.fetch = real
     }
