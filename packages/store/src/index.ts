@@ -14,6 +14,10 @@ export type * from './notifier.ts'
 export type * from './driver.ts'
 export type * from './account-store.ts'
 export * from './config.ts'
+export * from './uidset.ts'
+export * from './beacon.ts'
+export * from './memory/blob.ts'
+export * from './memory/notifier.ts'
 
 type Factory<T> = (options: Readonly<Record<string, unknown>>) => T | Promise<T>
 
