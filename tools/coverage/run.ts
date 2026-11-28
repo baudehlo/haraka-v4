@@ -52,7 +52,10 @@ export async function main(argv: string[], run: Runner = runInherit, out: Writer
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { config: { type: 'string', default: 'coverage.config.json' }, lcov: { type: 'string', default: 'coverage/lcov.info' } },
+    options: {
+      config: { type: 'string', default: 'coverage.config.json' },
+      lcov: { type: 'string', default: 'coverage/lcov.info' },
+    },
   })
   const config = loadCoverageConfig(values.config)
   fs.mkdirSync(path.dirname(values.lcov), { recursive: true })
