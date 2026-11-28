@@ -1,7 +1,7 @@
 /**
  * The only context-sensitive layer (08 §4.1). It knows CRLF, quoted strings (so `{5}` inside quotes is not a literal)
- * and a literal marker just before CRLF: `{n}`, `{n+}` (LITERAL+), `{n-}`-sized non-sync under LITERAL-, `~{n}` (BINARY
- * literal8). It never answers by itself: the session decides on every `literal-announced`.
+ * and a literal marker just before CRLF: `{n}`, `{n+}` (non-sync: LITERAL+, or LITERAL- up to
+ * 4096 bytes), `~{n}` (BINARY literal8). It never answers by itself: the session decides on every `literal-announced`.
  */
 export type FramerEvent =
   /** A piece of the current command, CRLF excluded. */
@@ -25,7 +25,7 @@ export type FramerMode = 'command' | 'idle' | 'authenticate'
 export interface FramerLimits {
   /** Command line excluding literals (08 §7: 64 KiB). */
   readonly maxLine: number
-  /** RFC 7888 LITERAL-: 4096; Infinity-equivalent under LITERAL+ is still capped by maxLiteral. */
+  /** RFC 7888: 4096 under LITERAL-; under LITERAL+ only `maxLiteral` applies. */
   readonly maxNonSyncLiteral: number
   /** = APPENDLIMIT. */
   readonly maxLiteral: number
