@@ -1,5 +1,12 @@
 import type { AccountId, Cancellable, MailboxId } from '@haraka/core'
-import { beaconMatches, type ChangeBeacon, type ChangeType, type MailboxSet, type Notifier } from '@haraka/store'
+import {
+  beaconMatches,
+  type ChangeBeacon,
+  type ChangeType,
+  type MailboxSet,
+  type Notifier,
+  resyncBeacon,
+} from '@haraka/store'
 import pg from 'pg'
 import { ignore } from './sql.ts'
 
@@ -11,9 +18,6 @@ export interface PostgresNotifierOptions {
   /** First reconnect delay, doubled per failure up to 32 times this. */
   readonly reconnectMs?: number
 }
-
-/** RFC 7162's largest MODSEQ (2^63 - 1): a resync beacon is above any MODSEQ a session holds. */
-export const RESYNC_MODSEQ = 2n ** 63n - 1n
 
 interface Subscriber {
   readonly account: AccountId
@@ -32,8 +36,7 @@ interface Payload {
  * Beacons over LISTEN/NOTIFY, one channel for every account. Publishing is `pg_notify` on a small pool; one dedicated
  * connection, opened by the first subscribe, LISTENs and fans out with `beaconMatches`. NOTIFYs sent while that
  * connection is not listening are lost, so each time it starts listening (first connect and every reconnect) each
- * subscriber gets one resync beacon (`mailbox: null`, `modseq: RESYNC_MODSEQ`, `types: []`) and must pull
- * `changesSince` from its own last MODSEQ. Delivery is therefore at-least-once from the subscriber's view.
+ * subscriber gets one `resyncBeacon` (`types: []`) and must pull `changesSince` from its own last MODSEQ. Delivery is therefore at-least-once from the subscriber's view.
  */
 export function createPostgresNotifier(opts: PostgresNotifierOptions = {}): Notifier {
   const channel = opts.channel ?? 'haraka_store'
@@ -98,7 +101,7 @@ export function createPostgresNotifier(opts: PostgresNotifierOptions = {}): Noti
     listener = client
     connecting = null
     if (closed) return stop()
-    for (const sub of [...subs]) sub.listener({ account: sub.account, mailbox: null, modseq: RESYNC_MODSEQ, types: [] })
+    for (const sub of [...subs]) sub.listener(resyncBeacon(sub.account))
   }
 
   const connect = () => {

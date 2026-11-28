@@ -4,8 +4,8 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId } from '@haraka/core'
-import type { ChangeBeacon } from '@haraka/store'
-import { createPostgresNotifier, RESYNC_MODSEQ } from '@haraka/store-postgres'
+import { type ChangeBeacon, isResyncBeacon } from '@haraka/store'
+import { createPostgresNotifier } from '@haraka/store-postgres'
 import pg from 'pg'
 import { notifierConformance } from '../../../conformance/store/notifier-kit.ts'
 import { lazyPostgres } from '../../../conformance/store/postgres.ts'
@@ -30,7 +30,7 @@ async function until(ok: () => boolean, what: string): Promise<void> {
   }
 }
 
-const isResync = (b: ChangeBeacon) => b.modseq === RESYNC_MODSEQ && b.mailbox === null && b.types.length === 0
+const isResync = (b: ChangeBeacon) => isResyncBeacon(b) && b.mailbox === null && b.modseq === 0n
 
 describe('store-postgres LISTEN/NOTIFY notifier', () => {
   it('delivers beacons from another process, filtered by account and mailbox set, after a resync', async () => {

@@ -44,8 +44,9 @@ PostgreSQL `MailStoreDriver` and LISTEN/NOTIFY `Notifier` for `@haraka/store` (0
   `pg_notify(channel, JSON)` with MODSEQ as a decimal string, on a 2-connection pool. The first subscribe opens one
   LISTEN connection and fans out with `beaconMatches`. It reconnects with backoff and LISTENs again.
   **Resync rule:** NOTIFYs sent while the connection is not listening are lost. So each time it starts listening (first
-  connect and every reconnect), every subscriber gets one beacon `{ mailbox: null, modseq: RESYNC_MODSEQ (2^63-1),
-  types: [] }`, and must pull `changesSince` from its own last MODSEQ. This makes delivery at-least-once for the
+  connect and every reconnect), every subscriber gets one `resyncBeacon(account)` from @haraka/store
+  (`{ mailbox: null, modseq: 0n, types: [] }`, recognised by `isResyncBeacon`), and must pull `changesSince` from its
+  own last MODSEQ. This makes delivery at-least-once for the
   subscriber. After `close`, `publish` resolves and does nothing.
 - Harness `conformance/store/postgres.ts`: `startPostgres()` (`postgres:17`, container
   `haraka-v4-t2s-pg-<random>`, `127.0.0.1::5432`, data on tmpfs, ready once TCP connects), `lazyPostgres()` (one
@@ -113,9 +114,6 @@ PostgreSQL `MailStoreDriver` and LISTEN/NOTIFY `Notifier` for `@haraka/store` (0
    otherwise. `licences.record.json` records them.
 3. `@haraka/store`: export `metadataName` (and the engine's `toMeta`) so store-postgres stops copying them
    (`driver.ts` keeps copies, marked "as StoreEngine").
-4. Notifier interface: the resync signal is a beacon with `types: []` and `modseq: 2^63-1`. An explicit
-   `resync: true` field on `ChangeBeacon` (or a separate callback) would be clearer. notifier-kit already treats
-   `types: []` as "carries no change".
 
 ## Re-run
 
