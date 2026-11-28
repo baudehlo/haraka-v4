@@ -34,7 +34,7 @@ export const req: HookRequest = {
     bodyValues: { '1': { value: 'x', isEncodingProblem: false, isTruncated: false } },
   },
   senderAuth: { iprev: 'pass', spfMailFrom: 'pass', dkim: 'pass', dkim2: 'none', dmarc: 'pass' },
-  ext: { 'org.example.spam': { score: 0.4 }, 'io.github.haraka': { relaying: false } },
+  ext: { 'org.example.spam': { score: 0.4 }, 'com.harakamail': { relaying: false } },
 }
 export const patch: HookResponse = [
   { op: 'replace', path: '/action', value: 'reject' },

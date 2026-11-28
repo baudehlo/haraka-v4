@@ -348,11 +348,11 @@ export interface MtaHooksQueue {
   readonly expiresAt?: UTCDate | null
 }
 
-/** §5.8: Haraka's extension-data namespace. A reverse domain name the project must control (see decisions-needed #29). */
-export const HARAKA_EXT = 'io.github.haraka'
+/** §5.8: Haraka's extension-data namespace, the reverse of harakamail.com. */
+export const HARAKA_EXT = 'com.harakamail'
 
 /**
- * What Haraka writes under `ext["io.github.haraka"]`. Scanners receive it only when a subscription lists the path and
+ * What Haraka writes under `ext["com.harakamail"]`. Scanners receive it only when a subscription lists the path and
  * may write it only under a grant (§5.8). Ids the draft already carries are not repeated: `session.id` is the
  * SessionId, `queue.id` the QueueId, `traceId` the TraceId.
  */

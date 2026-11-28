@@ -4,7 +4,7 @@ import type { HookName } from './hooks.ts'
 /**
  * One transaction change (00 §3.2.4). Paths are RFC 6901 JSON pointers into the MTA Hooks hook request
  * (draft-degennaro-mta-hooks-02 §5.2: `/envelope/from`, `/envelope/to/2/status`, `/message/headers/0`); state the
- * draft has no property for lives under `/ext/io.github.haraka/...` (§5.8, e.g. `/ext/io.github.haraka/relaying`).
+ * draft has no property for lives under `/ext/com.harakamail/...` (§5.8, e.g. `/ext/com.harakamail/relaying`).
  * So a scanner's JSON Patch maps onto entries one to one, and the log doubles as the DKIM2 per-hop change record.
  */
 export interface ChangeLogEntry {
