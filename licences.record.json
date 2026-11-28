@@ -8,6 +8,9 @@
   "@types/node": [
     "MIT"
   ],
+  "@types/pg": [
+    "MIT"
+  ],
   "@typescript/typescript-darwin-arm64": [
     "Apache-2.0"
   ],
@@ -17,13 +20,55 @@
   "mitata": [
     "MIT"
   ],
+  "pg": [
+    "MIT"
+  ],
+  "pg-cloudflare": [
+    "MIT"
+  ],
+  "pg-connection-string": [
+    "MIT"
+  ],
+  "pg-int8": [
+    "ISC"
+  ],
+  "pg-pool": [
+    "MIT"
+  ],
+  "pg-protocol": [
+    "MIT"
+  ],
+  "pg-types": [
+    "MIT"
+  ],
+  "pgpass": [
+    "MIT"
+  ],
+  "postgres-array": [
+    "MIT"
+  ],
+  "postgres-bytea": [
+    "MIT"
+  ],
+  "postgres-date": [
+    "MIT"
+  ],
+  "postgres-interval": [
+    "MIT"
+  ],
   "pure-rand": [
     "MIT"
+  ],
+  "split2": [
+    "ISC"
   ],
   "typescript": [
     "Apache-2.0"
   ],
   "undici-types": [
+    "MIT"
+  ],
+  "xtend": [
     "MIT"
   ]
 }
