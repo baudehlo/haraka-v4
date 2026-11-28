@@ -34,7 +34,9 @@ function summarise(name: string, files: FileCoverage[], required: Thresholds): G
 /** each package and each tooling directory must meet the threshold on its own */
 export function checkGroups(files: FileCoverage[], config: CoverageConfig): GroupResult[] {
   const groups = Map.groupBy(files, (f) => groupOf(f.file))
-  return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([name, list]) => summarise(name, list, config.threshold))
+  return [...groups]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, list]) => summarise(name, list, config.threshold))
 }
 
 export interface FullResult extends GroupResult {
