@@ -109,7 +109,10 @@ describe('blob-s3', () => {
     // a spool another process removes between readdir and stat looks like a dangling link
     await fs.symlink(path.join(tmpDir, 'gone'), path.join(tmpDir, 'haraka-blob-s3-gone.spool'))
     assert.deepEqual(await store.sweep(() => true, { graceMs: 60_000 }), { removed: 0, bytes: 0 })
-    assert.deepEqual((await fs.readdir(tmpDir)).sort(), [openFile, 'haraka-blob-s3-gone.spool', 'haraka-blob-s3-young.spool', 'unrelated'].sort())
+    assert.deepEqual(
+      (await fs.readdir(tmpDir)).sort(),
+      [openFile, 'haraka-blob-s3-gone.spool', 'haraka-blob-s3-young.spool', 'unrelated'].sort(),
+    )
     await open.abort()
   })
 

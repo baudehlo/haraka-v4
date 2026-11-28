@@ -52,7 +52,10 @@ export function blobStoreConformance(name: string, create: () => Promise<BlobSto
       sut = await create()
       store = sut.store
     })
-    after(() => sut.destroy())
+    after(async () => {
+      await store.close()
+      await sut.destroy()
+    })
 
     const binary = Uint8Array.from({ length: 1024 }, (_, i) => (i * 7) % 256)
     const cases: [string, Uint8Array[]][] = [
