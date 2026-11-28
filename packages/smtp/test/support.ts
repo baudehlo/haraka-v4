@@ -130,17 +130,25 @@ export class Harness {
     this.out = ''
   }
 
+  #queue: EngineAction<SmtpServerEvent>[] = []
+  #applying = false
+
+  /** Like the wire driver: actions produced while answering an event queue up instead of recursing. */
   #apply(actions: readonly EngineAction<SmtpServerEvent>[]): void {
-    for (const a of actions) {
+    this.#queue.push(...actions)
+    if (this.#applying) return
+    this.#applying = true
+    for (let a = this.#queue.shift(); a; a = this.#queue.shift()) {
       this.actions.push(a)
       if (a.type === 'write') this.out += Buffer.from(a.bytes).toString('utf8')
       else if (a.type === 'close') this.closed = true
       else if (a.type === 'event') {
         this.events.push(a.event)
         const input = this.responder?.(a.event, this)
-        if (input) this.submit(input)
+        if (input) this.#apply(this.engine.submit(input))
       }
     }
+    this.#applying = false
   }
 
   push(...chunks: (string | Uint8Array)[]): this {

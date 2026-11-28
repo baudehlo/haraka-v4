@@ -148,6 +148,8 @@ describe('server engine: sequence and parameters', () => {
     h.responder = (ev) =>
       ev.type === 'command' && ev.command.verb === 'RCPT' ? { type: 'reply', reply: r(550, 'no', '5.1.1') } : null
     h.clear().push('RCPT TO:<x@y>\r\n', 'DATA\r\n')
+    assert.deepEqual(h.codes, [550, 503], 'not pipelined: 503')
+    h.clear().push('RCPT TO:<x@y>\r\nDATA\r\n')
     assert.deepEqual(h.codes, [550, 554])
   })
 

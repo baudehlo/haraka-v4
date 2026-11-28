@@ -172,7 +172,7 @@ function randomResponder(seed: number): Responder {
     if (ev.type !== 'command') return null
     if (ev.command.verb === 'BDAT' && ev.command.last && rand(2) === 0) return null
     const input = acceptAll(ev, h)
-    if (!input || input.type !== 'reply') return input
+    if (input?.type !== 'reply') return input
     if (ev.command.verb === 'RCPT' && rand(3) === 0) {
       h.rcpts.pop()
       return { type: 'reply', reply: r(550, 'no') }

@@ -432,7 +432,7 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
         if (!txn) return err(503, '5.5.1', 'MAIL required first')
         if (txn.binary || txn.bdat) return err(503, '5.5.1', 'Use BDAT for this transaction')
         if (txn.rcpts === 0) {
-          return this.#ext.has('PIPELINING') && txn.rcptsTried > 0
+          return this.#ext.has('PIPELINING') && this.#fromBacklog && txn.rcptsTried > 0
             ? err(554, '5.5.1', 'No valid recipients')
             : err(503, '5.5.1', 'RCPT required first')
         }
