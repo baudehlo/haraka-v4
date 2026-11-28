@@ -17,6 +17,7 @@ export function bytesStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
 /** Content-addressed blobs in RAM, for tests and the in-memory store. */
 export function createMemoryBlobStore(): BlobStore & { readonly bytes: ReadonlyMap<BlobId, Uint8Array> } {
   const bytes = new Map<BlobId, Uint8Array>()
+  const written = new Map<BlobId, number>()
   const missing = (id: BlobId) => new StoreError('BLOB_NOT_FOUND', `blob ${id} not found`)
   return {
     name: 'memory',
@@ -41,6 +42,7 @@ export function createMemoryBlobStore(): BlobStore & { readonly bytes: ReadonlyM
           const id = hash.digest('hex') as BlobId
           const created = !bytes.has(id)
           if (created) bytes.set(id, Buffer.concat(chunks))
+          written.set(id, Date.now())
           return { id, size: (bytes.get(id) as Uint8Array).length, created }
         },
         async abort() {
@@ -62,6 +64,7 @@ export function createMemoryBlobStore(): BlobStore & { readonly bytes: ReadonlyM
     },
     async delete(id) {
       bytes.delete(id)
+      written.delete(id)
     },
     async *list(signal) {
       const ids = [...bytes.keys()].sort()
@@ -69,6 +72,20 @@ export function createMemoryBlobStore(): BlobStore & { readonly bytes: ReadonlyM
         signal?.throwIfAborted()
         yield ids.slice(i, i + PAGE)
       }
+    },
+    async sweep(referenced, { graceMs }, signal) {
+      signal?.throwIfAborted()
+      const cutoff = Date.now() - graceMs
+      let removed = 0
+      let size = 0
+      for (const [id, b] of bytes) {
+        if (referenced(id) || (written.get(id) as number) >= cutoff) continue
+        bytes.delete(id)
+        written.delete(id)
+        removed++
+        size += b.length
+      }
+      return { removed, bytes: size }
     },
     async close() {},
   }

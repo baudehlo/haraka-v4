@@ -34,5 +34,10 @@ export interface BlobStore {
   delete(id: BlobId, signal?: Cancellable): Promise<void>
   /** For `store verify` and GC: every stored id, paged. */
   list(signal?: Cancellable): AsyncIterable<readonly BlobId[]>
+  sweep(
+    referenced: (id: BlobId) => boolean,
+    opts: { readonly graceMs: number },
+    signal?: Cancellable,
+  ): Promise<{ readonly removed: number; readonly bytes: number }>
   close(): Promise<void>
 }
