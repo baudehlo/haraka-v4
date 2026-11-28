@@ -12,6 +12,7 @@ import {
   marksFromChannels,
   parseIdSlot,
   parseLogLine,
+  recordSource,
   stdioSource,
   writerSource,
   type LogIds,
@@ -192,6 +193,23 @@ describe('log line parser', () => {
 })
 
 describe('sources', () => {
+  it('takes LogRecord objects through a LogSink-shaped sink', () => {
+    const source = recordSource()
+    const capture = new LogCapture([source])
+    capture.sessionStart('A')
+    capture.txnStart('A', 1)
+    source.sink.write({ time: 1, level: 'info', msg: 'rcpt ok', txn_id: 'A.1', origin: 'rcpt' })
+    source.sink.write({ time: 2, level: 'info', msg: 'reloaded', scope: 'store:2' })
+    source.sink.write({ time: 3, level: 'info', msg: 'sent', queue_id: 'B.1.1' })
+    capture.stop()
+    assert.equal(source.sink.format, 'json')
+    assert.deepEqual(
+      checkLogIds(capture.timeline).map((v) => v.reason),
+      ['delivery B.1.1 never started'],
+    )
+    assertLineIds(capture, /rcpt ok/, { conn: 'A', txn: 1 })
+  })
+
   it('joins chunks split mid-line and keeps a trailing partial line on stop', () => {
     const source = writerSource('w')
     const capture = new LogCapture([source])

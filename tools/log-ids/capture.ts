@@ -35,6 +35,15 @@ export function writerSource(name = 'logger'): LogSource & { write(chunk: string
 }
 
 /**
+ * A structural match for WP0's `LogSink` (core/log.ts): hand `sink` to the logger and every record becomes a JSON
+ * line, checked by its `conn_id`/`txn_id`/`queue_id`/`scope` fields.
+ */
+export function recordSource(name = 'records'): LogSource & { sink: { format: 'json'; write(record: object): void } } {
+  const source = writerSource(name)
+  return { ...source, sink: { format: 'json', write: (record) => source.write(`${JSON.stringify(record)}\n`) } }
+}
+
+/**
  * process.stdout and process.stderr, so `console.*` and stray writes that bypass the logger are caught too.
  * While attached the writes are captured, not printed.
  */

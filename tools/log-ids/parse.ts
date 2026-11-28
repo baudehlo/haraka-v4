@@ -14,8 +14,8 @@ export interface ParsedLine {
   scope?: string
 }
 
-/** the markers 00 §3.2.14 item 7 names for lines outside any session */
-export const defaultScopes = /^(boot|config|supervisor|shutdown|worker:\d+)$/
+/** WP0's ProcessScope (core/log.ts): the markers for lines outside any session, 00 §3.2.14 item 7 */
+export const defaultScopes = /^(boot|config|shutdown|supervisor|admin|worker:\d+|store:\d+)$/
 
 // v3 text format, optionally behind a timestamp: [LEVEL] [<conn uuid>.<txn n>] [origin] message
 const textRe = /^(?:\S+ )?\[([A-Z]+)\] \[([^\]]*)\] (?:\[[^\]]*\] ?)?/
@@ -39,12 +39,13 @@ function fromFields(fields: Record<string, unknown>, scopes: RegExp): Omit<Parse
   if (level) out.level = level.toUpperCase()
   const scope = str(fields.scope)
   if (scope && scopes.test(scope)) out.scope = scope
-  const conn = str(fields.conn_id)
+  const txn = str(fields.txn_id)
+  const queue = str(fields.queue_id)
+  // txn_id is `<conn>.<n>` and queue_id `<conn>.<n>.<k>`, so either names the connection when conn_id is absent
+  const conn = str(fields.conn_id) ?? (txn?.includes('.') ? txn : queue)?.split('.')[0]
   if (conn) {
     const ids: LogIds = { conn }
-    const txn = str(fields.txn_id)
     if (txn) ids.txn = Number(txn.includes('.') ? txn.slice(txn.lastIndexOf('.') + 1) : txn)
-    const queue = str(fields.queue_id)
     if (queue) ids.queue = queue
     out.ids = ids
   }
