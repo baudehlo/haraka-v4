@@ -6,6 +6,7 @@ import { after, before, it } from 'node:test'
 import type { AccountId, MailboxId, Modseq, Uid } from '@haraka/core'
 import { type AccountDriver, type Change, type MailStoreDriver, uidsOf } from '@haraka/store'
 import { createPostgresDriver } from '@haraka/store-postgres'
+import pg from 'pg'
 import { freshSchema, lazyPostgres } from '../../../conformance/store/postgres.ts'
 import { type Outcome, workload } from './support/workload.ts'
 
@@ -108,14 +109,11 @@ it(`parallel writers from ${3 * LANES} pool lanes and 2 OS processes keep UIDs a
   }
   assert.equal(await a.highestModseq(), log.at(-1)?.modseq)
   assert.deepEqual(await a.verify(), { ok: true, problems: [] })
-  const stats = await a.verify().then(async () => {
-    const pg = (await import('pg')).default
-    const client = new pg.Client({ connectionString: url })
-    await client.connect()
-    const { rows } = await client.query("SELECT deadlocks FROM pg_stat_database WHERE datname = 'postgres'")
-    await client.end()
-    return rows[0] as { deadlocks: string }
-  })
+  const client = new pg.Client({ connectionString: url })
+  await client.connect()
+  const { rows } = await client.query("SELECT deadlocks FROM pg_stat_database WHERE datname = 'postgres'")
+  await client.end()
+  const stats = rows[0] as { deadlocks: string }
   process.stdout.write(
     `# concurrency: ${outcomes.length} calls (${modseqs.length} commits, ${[...byBox.values()].flat().length} UIDs) in ${ms} ms, ${log.length} change entries, ${stats.deadlocks} deadlocks retried\n`,
   )
