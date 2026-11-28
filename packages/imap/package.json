@@ -17,5 +17,8 @@
     "@haraka/message-index": "*",
     "@haraka/store": "*",
     "@haraka/wire": "*"
+  },
+  "devDependencies": {
+    "imapkit": "^5.3.2"
   }
 }
