@@ -75,7 +75,17 @@ compare as instants; ESEARCH ADDTO/REMOVEFROM pairs may be split over repeated i
 
 ### Dovecot differences (BAD vs not BAD), by class
 
-DOVECOT_TABLE
+Run: seed 7, 20000 inputs (half generated, half mutated); 9258 sent, 8758 same answer, 416 different, 10742 skipped (state-changing verbs, several frames, unreadable tag), 84 timeouts (mutations that leave Dovecot waiting for literal bytes; the runner reconnects).
+No class has us accepting what Dovecot refuses, apart from the session-level messageset check (A).
+
+| Class | Count | Why it is expected |
+| --- | --- | --- |
+| Dovecot refuses sequence numbers above the message count while parsing (`Invalid messageset`) | 220 | the session does this check against its view (RFC 9051 `seq-number`: "The server should respond with a tagged BAD"); the parser is syntax-only |
+| Both refuse; Dovecot answers NO, we BAD: names that are not modified UTF-7 / not UTF-8, and APPEND/COPY where Dovecot checks the mailbox before the rest of the arguments | 96 | RFC 9051: BAD = "command unknown or arguments invalid"; the session may map name errors to NO later |
+| Dovecot ends a command at a bare CR and ignores the rest of the line | 55 | RFC 9051 requires CRLF; a bare CR inside a line is not TEXT-CHAR. We BAD |
+| Dovecot accepts input the ABNF does not: extra arguments (NAMESPACE $, SUBSCRIBE x y), `\` in an atom, `ID` without arguments, STORE without flags, a literal inside a LIST pattern list | 32 | we follow the ABNF; no client is known to need these, so no quirk |
+| Dovecot accepts 8-bit octets that are not UTF-8 in a quoted string (LIST pattern, SEARCH CHARSET) | 13 | RFC 9051 QUOTED-CHAR allows only UTF8-2..4 above 0x7F (rev1 allows none); we BAD |
+
 
 Re-run (Dovecot 2.4.5 container on 127.0.0.1:33143):
 

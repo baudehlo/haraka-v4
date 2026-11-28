@@ -642,10 +642,11 @@ function getMetadata(r: Reader, ctx: Ctx): CommandBody {
   return { name: 'GETMETADATA', mailbox: box, entries, options }
 }
 
-/** An option list starts with MAXSIZE or DEPTH; an entry list starts with `/` or a string. */
+/** An option list starts with `MAXSIZE ` or `DEPTH `; an entry list starts with an entry name. */
 function isOptionList(r: Reader): boolean {
-  const c = r.peek(1) | 0x20
-  return c === 0x6d || c === 0x64
+  let word = ''
+  for (let i = 1; i <= 8 && r.peek(i) > 0x20; i++) word += String.fromCharCode(r.peek(i))
+  return /^(MAXSIZE|DEPTH)$/i.test(word) && r.peek(word.length + 1) === 0x20
 }
 
 function metadataOptions(r: Reader, options: { maxSize?: number; depth?: 0 | 1 | 'infinity' }): void {

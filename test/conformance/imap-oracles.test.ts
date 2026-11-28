@@ -44,6 +44,20 @@ const RFC = `9.  Formal Syntax ........ 1
 10.  Author's Note
 `
 
+/** Extension rules, as the RFCs give them; the generator's glue hooks sort, thread, quota and ID into `command`. */
+const EXT = `
+   command-any =/ "CHECK"
+   sort = "SORT" SP "(" "DATE" ")" SP "UTF-8" SP "ALL"
+   thread = "THREAD" SP thread-alg SP "UTF-8" SP "ALL"
+   thread-alg = "REFERENCES" / thread-alg-ext
+   thread-alg-ext = atom
+   getquota = "GETQUOTA" SP astring
+   getquotaroot = "GETQUOTAROOT" SP mailbox
+   setquota = "SETQUOTA" SP astring SP "(" ")"
+   nstring = string / nil
+   nil = "NIL"
+`
+
 describe('IMAP command generator', () => {
   test('generated commands are framed and parsed; overrides cover the prose rules', () => {
     const gen = commandGenerator(rfc9051Grammar(RFC), 3)
@@ -69,7 +83,7 @@ describe('IMAP command generator', () => {
 
 describe('IMAP fuzz oracle', () => {
   test('a short run is clean and counts imapkit differences', () => {
-    const r = fuzz({ seed: 9, seconds: 30, iterations: 400, rfc9051: RFC })
+    const r = fuzz({ seed: 9, seconds: 30, iterations: 400, rfc9051: RFC, extensions: [EXT] })
     assert.deepEqual(r.failures, [])
     assert.equal(r.iterations, 400)
     assert.equal(r.valid, 200)
@@ -99,7 +113,7 @@ describe('IMAP fuzz oracle', () => {
     const report = path.join(dir, 'r.json')
     assert.equal(
       await fuzzMain(
-        ['--iterations', '50', '--seconds', '10', '--seed', '1', '--rfc-cache', dir, '--report', report],
+        ['--iterations', '50', '--seconds', '10', '--seed', '1', '--rfc-cache', dir, '--report', report, '--base-only'],
         out,
       ),
       0,

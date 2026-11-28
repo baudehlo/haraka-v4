@@ -21,10 +21,6 @@ export function keyword(r: Reader): string {
   return r.atom()
 }
 
-export function flagList(r: Reader): string[] {
-  return r.list(() => flag(r), true)
-}
-
 const STORABLE = new Set(['\\Answered', '\\Flagged', '\\Deleted', '\\Seen', '\\Draft'])
 
 /** A flag a client may set (STORE, APPEND): a keyword or one of the five system flags; `\Recent` is server-only. */

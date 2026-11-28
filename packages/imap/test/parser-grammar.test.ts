@@ -195,6 +195,11 @@ describe('parser: authenticated commands', () => {
     assert.deepEqual((ok('a GETMETADATA x (DEPTH 0) /a', AUTH) as { options: unknown }).options, { depth: 0 })
     assert.deepEqual((ok('a GETMETADATA x (DEPTH 1) /a', AUTH) as { options: unknown }).options, { depth: 1 })
     assert.deepEqual((ok('a GETMETADATA x ("/a" "/b")', AUTH) as { entries: unknown }).entries, ['/a', '/b'])
+    assert.deepEqual((ok('a GETMETADATA x (M6 DEPTHS DEPTH)', AUTH) as { entries: unknown }).entries, [
+      'M6',
+      'DEPTHS',
+      'DEPTH',
+    ])
     bad('a GETMETADATA (DEPTH 2) x /a', /Invalid DEPTH/, AUTH)
     bad('a GETMETADATA (DEPTH 1 DEPTH 0) x /a', /Unknown GETMETADATA option/, AUTH)
     assert.deepEqual(ok('a SETMETADATA "" (/shared/a NIL /shared/b ~{1}\r\n\0)', AUTH), {

@@ -8,7 +8,7 @@ import { createFramer, defaultFramerLimits, type FramerEvent } from '../../packa
 import { createParser } from '../../packages/imap/src/parser/index.ts'
 import { loadRfc } from '../../tools/imap-corpus/harvest.ts'
 import { prng } from '../../tools/imap-corpus/abnf.ts'
-import { commandGenerator, mutate, rfc9051Grammar } from './generate.ts'
+import { commandGenerator, EXTENSION_RFCS, imapGrammar, mutate } from './generate.ts'
 
 /**
  * The IMAP parser fuzz oracle (08 §8): commands generated from RFC 9051's ABNF must all be accepted; mutated ones must
@@ -144,9 +144,15 @@ const shape = (s: string) =>
     .replace(/"[^"]*"/g, 'S')
     .slice(0, 48)
 
-export function fuzz(opts: { seed: number; seconds: number; iterations: number; rfc9051: string }): FuzzReport {
+export function fuzz(opts: {
+  seed: number
+  seconds: number
+  iterations: number
+  rfc9051: string
+  extensions: readonly string[]
+}): FuzzReport {
   const parser = createParser()
-  const gen = commandGenerator(rfc9051Grammar(opts.rfc9051), opts.seed)
+  const gen = commandGenerator(imapGrammar(opts.rfc9051, opts.extensions), opts.seed)
   const report: FuzzReport = {
     seed: opts.seed,
     iterations: 0,
@@ -202,7 +208,7 @@ export function fuzz(opts: { seed: number; seconds: number; iterations: number; 
 
 /**
  * usage: node conformance/imap/fuzz.ts [--seconds 3600] [--iterations N] [--seed 1] [--report conformance/work/imap-fuzz.json]
- *   [--rfc-cache conformance/work/rfc]
+ *   [--rfc-cache conformance/work/rfc] [--base-only]
  */
 export async function main(argv: string[], out: Writer = process.stdout): Promise<number> {
   const { values } = parseArgs({
@@ -213,6 +219,8 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
       seed: { type: 'string', default: String(Date.now() % 1_000_000) },
       report: { type: 'string', default: 'conformance/work/imap-fuzz.json' },
       'rfc-cache': { type: 'string', default: 'conformance/work/rfc' },
+      /** RFC 9051's grammar alone, without the extension RFCs. */
+      'base-only': { type: 'boolean', default: false },
     },
   })
   const report = fuzz({
@@ -220,6 +228,9 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
     seconds: Number(values.seconds),
     iterations: Number(values.iterations),
     rfc9051: await loadRfc(9051, values['rfc-cache']),
+    extensions: values['base-only']
+      ? []
+      : await Promise.all(EXTENSION_RFCS.map((n) => loadRfc(n, values['rfc-cache']))),
   })
   fs.mkdirSync(path.dirname(values.report), { recursive: true })
   fs.writeFileSync(values.report, `${JSON.stringify(report, null, 1)}\n`)
