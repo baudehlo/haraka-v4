@@ -103,7 +103,8 @@ export const transactionContext = (sessionOf: (txn: Transaction) => Session): Co
 export interface ContextEntry {
   readonly name: PluginName
   readonly info: { readonly name: PluginName; readonly binding: PluginBinding }
-  readonly config: unknown
+  /** The binding; its `config` is the current snapshot. */
+  readonly plugin: { readonly config: unknown }
 }
 
 /** What a handler context reads from the phase it runs in. */
@@ -122,21 +123,33 @@ export class HookContext {
   readonly config: unknown
   readonly #phase: ContextPhase
   readonly #entry: ContextEntry
-  #log: Logger | undefined
-  #results: PluginResults | undefined
-  #dns: DnsResolver | undefined
-  /** Set by the phase when `signal` is first read. */
-  controller: AbortController | undefined
+  /** `log`, `results`, `dns` and the signal's controller, built on first access. */
+  #lazy: Lazy | undefined
 
   constructor(phase: ContextPhase, entry: ContextEntry) {
     this.#phase = phase
     this.#entry = entry
-    this.config = entry.config
+    this.config = entry.plugin.config
+  }
+
+  get #extra(): Lazy {
+    this.#lazy ??= {}
+    return this.#lazy
+  }
+
+  /** Set by the phase when `signal` is first read. */
+  get controller(): AbortController | undefined {
+    return this.#lazy?.controller
+  }
+
+  set controller(value: AbortController | undefined) {
+    this.#extra.controller = value
   }
 
   get log(): Logger {
-    this.#log ??= this.#phase.log.child({ ...this.#phase.view.logContext, origin: this.#entry.name })
-    return this.#log
+    const lazy = this.#extra
+    lazy.log ??= this.#phase.log.child({ ...this.#phase.view.logContext, origin: this.#entry.name })
+    return lazy.log
   }
 
   get signal(): AbortSignal {
@@ -174,15 +187,24 @@ export class HookContext {
   get results(): PluginResults | undefined {
     const store = this.#phase.view.results
     if (store === null) return undefined
-    this.#results ??= bindResults(store, this.#entry.name)
-    return this.#results
+    const lazy = this.#extra
+    lazy.results ??= bindResults(store, this.#entry.name)
+    return lazy.results
   }
 
   get dns(): DnsResolver {
-    if (this.#dns === undefined) {
+    const lazy = this.#extra
+    if (lazy.dns === undefined) {
       const base = this.#phase.services.get(dnsServiceRef)
-      this.#dns = { resolve: (name, type, signal) => base.resolve(name, type, signal ?? this.signal) }
+      lazy.dns = { resolve: (name, type, signal) => base.resolve(name, type, signal ?? this.signal) }
     }
-    return this.#dns
+    return lazy.dns
   }
+}
+
+interface Lazy {
+  controller?: AbortController | undefined
+  log?: Logger
+  results?: PluginResults
+  dns?: DnsResolver
 }

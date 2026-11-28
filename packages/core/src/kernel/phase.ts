@@ -97,6 +97,8 @@ export abstract class Phase<O = unknown> implements ContextPhase {
   timerAt = 0
   contexts: HookContext[] | null = null
   resolve: ((outcome: O) => void) | undefined
+  /** Read once per phase: someone subscribed to `haraka:hook` timings. */
+  readonly timed = hookChannel.hasSubscribers
 
   constructor(
     host: PhaseHost,
@@ -151,10 +153,18 @@ export abstract class Phase<O = unknown> implements ContextPhase {
     return ctx.controller.signal
   }
 
-  /** Calls a handler; a sync throw is a crash, a thenable is awaited through `then`. */
-  invoke(entry: Entry, ctx: HookContext, args: readonly unknown[], then: (v: unknown) => Step<O>): Step<O> {
+  /**
+   * Calls a handler; a sync throw is a crash, a thenable is awaited through `then`. `then` is a closure only on the
+   * async path: the sync path hands the value straight to `step`, with no allocation beyond the context.
+   */
+  invoke(
+    entry: Entry,
+    ctx: HookContext,
+    args: readonly unknown[],
+    step: (entry: Entry, v: unknown) => Step<O>,
+  ): Step<O> {
     let r: unknown
-    const timed = hookChannel.hasSubscribers
+    const timed = this.timed
     const t0 = timed ? performance.now() : 0
     try {
       r = call(entry.fn, ctx, args)
@@ -169,8 +179,8 @@ export abstract class Phase<O = unknown> implements ContextPhase {
         async: isThenable(r),
       })
     }
-    if (isThenable(r)) return this.wait(r, entry, then)
-    return then(r)
+    if (isThenable(r)) return this.wait(r, entry, (v) => step(entry, v))
+    return step(entry, r)
   }
 
   wait(p: PromiseLike<unknown>, entry: Entry | null, then: (v: unknown) => Step<O>): typeof ASYNC {
@@ -353,7 +363,7 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
       while (!hookDecided && this.policyIndex < this.plan.policies.length) {
         const entry = this.plan.policies[this.policyIndex++] as Entry
         const ctx = this.ctx(entry)
-        const step = this.invoke(entry, ctx, [this.findings().view, this.decision], (v) => this.onPolicy(entry, v))
+        const step = this.invoke(entry, ctx, [this.findings().view, this.decision], this.onPolicy)
         if (step !== NEXT) return step
       }
       const step = this.settle()
@@ -362,8 +372,10 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
   }
 
   runHook(entry: Entry): Step<ReturnType<DecidePhase['outcome']>> {
-    return this.invoke(entry, this.ctx(entry), this.args, (v) => this.onDecision(entry, v, 'returned'))
+    return this.invoke(entry, this.ctx(entry), this.args, this.onReturned)
   }
+
+  readonly onReturned = (entry: Entry, v: unknown) => this.onDecision(entry, v, 'returned')
 
   onDecision(entry: Entry, v: unknown, reason: DecidedReason, extra?: { rule?: string; findings?: FindingRef[] }) {
     if (v === undefined || (isDecision(v) && v.action === 'continue')) return NEXT
@@ -374,7 +386,7 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
     return NEXT
   }
 
-  onPolicy(entry: Entry, v: unknown) {
+  readonly onPolicy = (entry: Entry, v: unknown) => {
     if (v === undefined) return NEXT
     if (!isDecision(v) || !this.accepts(v)) return this.invalid(entry, v)
     if (v.action === 'continue') return NEXT
@@ -556,13 +568,13 @@ export class ValuePhase extends Phase<ValueOutcome> {
     while (this.i < entries.length) {
       const entry = entries[this.i++] as Entry
       const args = this.transform ? [this.value, ...this.args] : this.args
-      const step = this.invoke(entry, this.ctx(entry), args, (v) => this.onValue(entry, v))
+      const step = this.invoke(entry, this.ctx(entry), args, this.onValue)
       if (step !== NEXT) return step
     }
     return this.outcome()
   }
 
-  onValue(entry: Entry, v: unknown): Step<ValueOutcome> {
+  readonly onValue = (entry: Entry, v: unknown): Step<ValueOutcome> => {
     if (v === undefined) return NEXT
     if (isDecision(v)) {
       if (v.action === 'continue') return NEXT
@@ -607,13 +619,14 @@ export class LifecyclePhase extends Phase<LifecycleResult> {
     }
   }
 
+  readonly onDone = (entry: Entry, v: unknown): Step<LifecycleResult> =>
+    v === undefined ? NEXT : this.invalid(entry, v)
+
   run(): Step<LifecycleResult> {
     const entries = this.plan.entries
     while (this.i < entries.length) {
       const entry = entries[this.i++] as Entry
-      const step = this.invoke(entry, this.ctx(entry), this.args, (v) =>
-        v === undefined ? NEXT : this.invalid(entry, v),
-      )
+      const step = this.invoke(entry, this.ctx(entry), this.args, this.onDone)
       if (step !== NEXT) return step
     }
     return { failure: null, decision: undefined, decidedBy: null }

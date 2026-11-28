@@ -171,8 +171,8 @@ export function budgets(rows: readonly MicroRow[]): Budget[] {
     ['legacy hook, over own work', perHook('runner legacy', 'own legacy'), 50],
     ['config read (snapshot property access)', p50(rows, 'config read'), 50],
     [
-      'kernel phase fixed cost, sync (10 hooks minus 10 × slope)',
-      p50(rows, 'kernel sync 10') - 10 * slope('kernel sync'),
+      'kernel phase with 10 sync hooks, over own work (whole call)',
+      p50(rows, 'kernel sync 10') - p50(rows, 'own sync 10'),
       Number.POSITIVE_INFINITY,
     ],
   ]

@@ -85,9 +85,6 @@ export function makeEntry(
     fn,
     name,
     info: Object.freeze({ name, binding: plugin.binding }),
-    get config() {
-      return plugin.config
-    },
     onError: plugin.binding.on_error ?? def.on_error ?? DEFAULT_ON_ERROR,
     timeoutMs: plugin.binding.timeout_ms ?? def.timeout_ms ?? 0,
     needs: resolved,

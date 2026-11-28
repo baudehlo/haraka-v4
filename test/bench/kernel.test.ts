@@ -45,7 +45,7 @@ describe('kernel benchmarks', () => {
         [40, true],
         [22, true],
         [1, true],
-        [100, true],
+        [190, true],
       ],
     )
     const text = formatBudgets([...rows, { name: 'kernel/x' }])
