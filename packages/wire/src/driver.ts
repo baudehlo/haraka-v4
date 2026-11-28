@@ -68,6 +68,8 @@ export interface DriverConnection<In> {
  */
 export interface ProtocolHandler<In, Ev> {
   createEngine(info: ConnectionInfo): Engine<In, Ev>
+  /** The connection is set up and reading is about to start: send the greeting (SMTP 220, IMAP `* OK`). */
+  onOpen?(conn: DriverConnection<In>): MaybePromise<void>
   onEvent(event: Ev, conn: DriverConnection<In>): MaybePromise<void>
   onClose?(conn: DriverConnection<In>, error?: Error): MaybePromise<void>
 }
