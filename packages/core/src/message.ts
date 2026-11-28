@@ -3,7 +3,7 @@ import type { Cancellable } from './signal.ts'
 export interface HeaderField {
   /** As received, case kept. */
   readonly name: string
-  /** Raw value, unfolded is NOT applied: the bytes after the colon up to the final CRLF. */
+  /** As received after the colon, folding kept, final CRLF removed. */
   readonly raw: string
 }
 
