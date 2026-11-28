@@ -1,0 +1,18 @@
+{
+  "name": "@haraka/notify",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Notifier drivers: in-process, local IPC hub over a unix socket, Redis pub/sub",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/core": "*",
+    "@haraka/store": "*"
+  }
+}

@@ -41,6 +41,35 @@ async function fsyncDir(dir: string): Promise<void> {
   }
 }
 
+/**
+ * Group commit for directory entries: a caller is covered by an fsync that starts after its call, so callers that
+ * arrive while one runs share the next one.
+ */
+function createDirSyncer(): (dir: string) => Promise<void> {
+  const state = new Map<string, { running?: Promise<void>; queued?: Promise<void> }>()
+  return (d) => {
+    let s = state.get(d)
+    if (!s) {
+      s = {}
+      state.set(d, s)
+    }
+    const entry = s
+    if (entry.queued) return entry.queued
+    const start = (): Promise<void> => {
+      const run = fsyncDir(d).finally(() => {
+        entry.running = undefined
+        if (!entry.queued) state.delete(d)
+      })
+      entry.running = run
+      entry.queued = undefined
+      return run
+    }
+    if (!entry.running) return start()
+    entry.queued = entry.running.then(start, start)
+    return entry.queued
+  }
+}
+
 async function statOrNull(file: string): Promise<Stats | null> {
   try {
     return await fsp.stat(file)
@@ -61,9 +90,9 @@ async function linkUnlessExists(from: string, to: string): Promise<boolean> {
 }
 
 /**
- * Content-addressed files at `<dir>/<ab>/<cd>/<sha256>`, stored byte for byte. Write path: stream to `<dir>/tmp`
- * while hashing, fsync, hard-link into place (atomic, never replaces), fsync the shard directories, then unlink the
- * tmp name. A crash leaves at most tmp files and unreferenced blobs, both removed by `sweep`.
+ * Content-addressed files at `<dir>/<ab>/<sha256>`, stored byte for byte. Write path: stream to `<dir>/tmp` while
+ * hashing, fsync, hard-link into place (atomic, never replaces), fsync the shard directory (shared by concurrent
+ * commits), then unlink the tmp name. A crash leaves at most tmp files and unreferenced blobs, both removed by `sweep`.
  */
 export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<FsBlobStore> {
   const dir = path.resolve(options.dir)
@@ -72,24 +101,22 @@ export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<Fs
   const openTmp = new Set<string>()
   await fsp.mkdir(tmp, { recursive: true })
 
-  const pathOf = (id: string) => path.join(dir, id.slice(0, 2), id.slice(2, 4), id)
+  const syncDir = createDirSyncer()
+  const pathOf = (id: string) => path.join(dir, id.slice(0, 2), id)
   const sortedNames = async (d: string) => (await fsp.readdir(d)).sort()
 
   async function* list(signal?: Cancellable): AsyncGenerator<readonly BlobId[]> {
     signal?.throwIfAborted()
     let page: BlobId[] = []
-    for (const a of await sortedNames(dir)) {
-      if (!SHARD.test(a)) continue
-      for (const b of await sortedNames(path.join(dir, a))) {
-        if (!SHARD.test(b)) continue
-        for (const name of await sortedNames(path.join(dir, a, b))) {
-          if (!HASH.test(name) || !name.startsWith(a + b)) continue
-          page.push(name as BlobId)
-          if (page.length < pageSize) continue
-          signal?.throwIfAborted()
-          yield page
-          page = []
-        }
+    for (const shard of await sortedNames(dir)) {
+      if (!SHARD.test(shard)) continue
+      for (const name of await sortedNames(path.join(dir, shard))) {
+        if (!HASH.test(name) || !name.startsWith(shard)) continue
+        page.push(name as BlobId)
+        if (page.length < pageSize) continue
+        signal?.throwIfAborted()
+        yield page
+        page = []
       }
     }
     signal?.throwIfAborted()
@@ -116,8 +143,11 @@ export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<Fs
     return restore ? null : st.size
   }
 
-  /** Links a synced tmp file into place, or refreshes the mtime of the blob already there. */
-  async function place(tmpPath: string, id: BlobId, size: number): Promise<BlobWriteResult> {
+  /**
+   * Refreshes the mtime of the blob already there, or fsyncs the tmp file and links it into place. Bytes already
+   * stored are durable, so a duplicate skips the fsync.
+   */
+  async function place(handle: FileHandle, tmpPath: string, id: BlobId, size: number): Promise<BlobWriteResult> {
     const final = pathOf(id)
     for (;;) {
       try {
@@ -127,15 +157,12 @@ export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<Fs
       } catch (err) {
         if (codeOf(err) !== 'ENOENT') throw err
       }
+      await handle.sync()
       const shard = path.dirname(final)
       const made = await fsp.mkdir(shard, { recursive: true })
       // EEXIST: a concurrent writer of the same bytes won; refresh its mtime on the next pass
       if (!(await linkUnlessExists(tmpPath, final))) continue
-      await fsyncDir(shard)
-      if (made) {
-        await fsyncDir(path.dirname(shard))
-        await fsyncDir(dir)
-      }
+      await Promise.all([syncDir(shard), made && syncDir(dir)])
       return { id, size, created: true }
     }
   }
@@ -191,11 +218,10 @@ export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<Fs
           try {
             const h = await file()
             try {
-              await h.sync()
+              result = await place(h, tmpPath, id, size)
             } finally {
               await h.close()
             }
-            result = await place(tmpPath, id, size)
           } catch (err) {
             throw io(err)
           } finally {
