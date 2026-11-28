@@ -1,0 +1,596 @@
+import assert from 'node:assert/strict'
+import net from 'node:net'
+import tls from 'node:tls'
+import { describe, it } from 'node:test'
+import type { SessionId } from '@haraka/core'
+import { assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
+import { textLogger } from '../../../conformance/smtp/log.ts'
+import {
+  cidrMatcher,
+  ContextCache,
+  createWireDriver,
+  type DriverConnection,
+  type ListenerSpec,
+  listenOptions,
+  normaliseIp,
+  type ProtocolHandler,
+} from '../src/index.ts'
+import { captureLog, cert, certStore, key, Client, driverOptions, type LineEvent, LineEngine, tick } from './support.ts'
+
+type Conn = DriverConnection<string>
+
+const reason = (conn: Conn | undefined) => (conn?.signal.reason as { code?: string } | undefined)?.code
+
+interface Recorder {
+  events: LineEvent[]
+  conns: Conn[]
+  closed: (Error | undefined)[]
+}
+
+function lineHandler(
+  overrides: Partial<ProtocolHandler<string, LineEvent>> = {},
+): ProtocolHandler<string, LineEvent> & Recorder {
+  const rec: Recorder = { events: [], conns: [], closed: [] }
+  return {
+    ...rec,
+    createEngine: () => new LineEngine(),
+    onOpen: (conn) => {
+      rec.conns.push(conn)
+      conn.submit('HELLO')
+    },
+    onEvent: (ev, conn) => {
+      rec.events.push(ev)
+      if ('line' in ev) conn.submit(`echo ${ev.line}`)
+    },
+    onClose: (_conn, err) => {
+      rec.closed.push(err)
+    },
+    ...overrides,
+  }
+}
+
+async function listen(
+  handler: ProtocolHandler<string, LineEvent>,
+  opts = driverOptions(),
+  extra: Partial<ListenerSpec<string, LineEvent>> = {},
+) {
+  const { log, lines } = captureLog()
+  const listener = await createWireDriver().listen(
+    { options: opts, handler, reusePort: true, backlog: 16, ...extra },
+    log,
+  )
+  return { listener, lines, port: listener.info.port }
+}
+
+describe('wire driver: plain TCP', () => {
+  it('greets, delivers engine events in order, writes replies, closes on request', async () => {
+    const h = lineHandler()
+    const { listener, port, lines } = await listen(h)
+    const c = await Client.connect(port)
+    await c.until('HELLO\r\n')
+    c.send('one\r\ntwo\r\n')
+    await c.until('echo two\r\n')
+    assert.equal(c.data, 'HELLO\r\necho one\r\necho two\r\n')
+    c.send('CLOSE\r\n')
+    await c.closed
+    assert.match(c.data, /BYE\r\n$/)
+    await tick()
+    assert.deepEqual(h.events.at(-1), { transport: 'eof' })
+    assert.equal(h.conns[0]?.signal.aborted, true)
+    assert.equal(reason(h.conns[0]), 'ABORT_DISCONNECT')
+    assert.match(lines.join('\n'), /\[INFO\] \[worker:1\] \[core\] listening on 127.0.0.1:/)
+    assert.ok(lines.some((l) => l.includes(`[${h.conns[0]?.id}]`) && l.includes('connect ip=127.0.0.1')))
+    await listener.drain(100)
+  })
+
+  it('waits for a handler promise before the next event, while parsing on', async () => {
+    const order: string[] = []
+    let release: () => void = () => {}
+    const h = lineHandler({
+      onEvent: (ev, conn) => {
+        if (!('line' in ev)) return
+        order.push(ev.line)
+        if (ev.line === 'slow')
+          return new Promise<void>((resolve) => {
+            release = () => {
+              conn.submit('slow done')
+              resolve()
+            }
+          })
+        conn.submit(`echo ${ev.line}`)
+      },
+    })
+    const { listener, port } = await listen(h)
+    const c = await Client.connect(port)
+    c.send('slow\r\nfast\r\n')
+    await tick(50)
+    assert.deepEqual(order, ['slow'])
+    release()
+    await c.until('echo fast')
+    assert.equal(c.data, 'HELLO\r\nslow done\r\necho fast\r\n')
+    c.socket.destroy()
+    await listener.drain(100)
+  })
+
+  it('closes a connection whose handler throws or rejects', async () => {
+    for (const fail of [
+      () => {
+        throw new Error('boom')
+      },
+      () => Promise.reject(new Error('async boom')),
+      () => Promise.reject('not an error'),
+    ]) {
+      const h = lineHandler({ onEvent: (ev) => ('line' in ev ? fail() : undefined) })
+      const { listener, port, lines } = await listen(h)
+      const c = await Client.connect(port)
+      c.send('x\r\n')
+      await c.closed
+      await tick()
+      assert.ok(lines.some((l) => /\[ERROR\] \[[0-9A-F-]{36}\] \[core\] protocol handler failed/.test(l)))
+      await listener.drain(100)
+    }
+  })
+
+  it('runs engine timers and the idle timeout', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h, driverOptions({ timeouts: { idleMs: 150, writeStallMs: 1000 } }))
+    const c = await Client.connect(port)
+    c.send('TIMER 20\r\n')
+    await tick(60)
+    assert.deepEqual(h.events.at(-1), { transport: 'timer', name: 't' })
+    c.send('TIMER 30\r\nTIMER 40\r\nCLEAR\r\n')
+    await tick(80)
+    assert.equal(
+      h.events.filter((e) => 'name' in e && e.name === 't').length,
+      1,
+      'cleared and replaced timers do not fire',
+    )
+    await tick(200)
+    assert.ok(h.events.some((e) => 'name' in e && e.name === 'idle'))
+    c.socket.destroy()
+    await listener.drain(100)
+  })
+
+  it('pauses reading on request and on the read high-water mark', async () => {
+    const h = lineHandler({
+      onEvent: (ev, conn) => {
+        if (!('line' in ev)) return
+        h.events.push(ev)
+        if (ev.line === 'wake') return
+        conn.submit(`echo ${ev.line}`)
+      },
+    })
+    const { listener, port } = await listen(
+      h,
+      driverOptions({ backpressure: { readHighWaterMark: 4, writeHighWaterMark: 1 << 20, corkPerTurn: false } }),
+    )
+    const c = await Client.connect(port)
+    c.send('PAUSE\r\n')
+    await c.until('PAUSED')
+    c.send('a\r\n')
+    await tick(50)
+    assert.doesNotMatch(c.data, /echo a/)
+    h.conns[0]?.submit('RESUME')
+    await c.until('echo a')
+    c.send('HOLD\r\n')
+    await c.until('HOLDING')
+    c.send('held one\r\nheld two\r\n')
+    await tick(30)
+    c.send('later\r\n')
+    await tick(30)
+    h.conns[0]?.submit('RELEASE')
+    await c.until('echo later')
+    assert.match(c.data, /echo held one\r\necho held two\r\necho later/)
+    c.socket.destroy()
+    await listener.drain(100)
+  })
+
+  it('streams write-stream sources with later writes queued behind', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h)
+    const c = await Client.connect(port)
+    c.send('STREAM\r\n')
+    await c.until('AFTER\r\n')
+    assert.equal(c.data, 'HELLO\r\nBEFORE\r\ns1-s2\r\nAFTER\r\n')
+    c.send('COMPRESS\r\n')
+    await c.closed
+    await listener.drain(100)
+  })
+
+  it('logs protocol writes with the connection id; rebind changes the context', async () => {
+    const source = writerSource()
+    const capture = new LogCapture([source])
+    const log = textLogger(source.write, { scope: 'worker:1' }, 'protocol')
+    const h = lineHandler()
+    const listener = await createWireDriver({ newId: () => 'SESSION-1' as SessionId }).listen(
+      { options: driverOptions({ logProtocol: true }), handler: h, reusePort: false, backlog: 8 },
+      log,
+    )
+    capture.sessionStart('SESSION-1')
+    const c = await Client.connect(listener.info.port)
+    await c.until('HELLO')
+    capture.txnStart('SESSION-1', 1)
+    h.conns[0]?.rebind({ txn_id: 'SESSION-1.1' as never })
+    h.conns[0]?.log.info('in transaction')
+    c.send('x\r\n')
+    await c.until('echo x')
+    h.conns[0]?.close('test over')
+    h.conns[0]?.close('again')
+    await c.closed
+    await listener.drain(100)
+    capture.stop()
+    assertLogIds(capture)
+    assert.ok(capture.lines.includes('[PROTOCOL] [SESSION-1] [core] S: HELLO'))
+    assert.ok(capture.lines.includes('[INFO] [SESSION-1.1] [core] in transaction'))
+    assert.ok(capture.lines.includes('[PROTOCOL] [SESSION-1.1] [core] S: echo x'))
+  })
+
+  it('pauses on the write high-water mark and closes a stalled reader', async () => {
+    const h = lineHandler()
+    const opts = driverOptions({
+      backpressure: { readHighWaterMark: 1 << 16, writeHighWaterMark: 1024, corkPerTurn: true },
+      timeouts: { idleMs: 5000, writeStallMs: 300 },
+    })
+    const { listener, port, lines } = await listen(h, opts)
+    const c = await Client.connect(port)
+    await c.until('HELLO')
+    c.socket.pause()
+    c.send('BIG 4000000\r\n')
+    await tick(800)
+    assert.ok(lines.some((l) => l.includes('write stalled')))
+    c.socket.destroy()
+    const c2 = await Client.connect(port)
+    c2.send('BIG 200000\r\n')
+    await c2.until(/x{200000}\r\n/)
+    await tick(50)
+    assert.ok(h.events.some((e) => 'transport' in e && e.transport === 'drained'))
+    c2.socket.destroy()
+    await listener.drain(100)
+  })
+
+  it('drains: stops accepting, aborts sessions after the deadline', async () => {
+    const h = lineHandler({ onClose: async () => {} })
+    const { listener, port } = await listen(h)
+    const c = await Client.connect(port)
+    await c.until('HELLO')
+    assert.equal(listener.connections, 1)
+    await listener.drain(50)
+    await c.closed
+    assert.equal(listener.connections, 0)
+    assert.equal(reason(h.conns[0]), 'ABORT_DRAIN')
+    await assert.rejects(Client.connect(port))
+  })
+
+  it('reports a closed-socket error and a failing onClose', async () => {
+    const h = lineHandler({ onClose: () => Promise.reject(new Error('cleanup failed')) })
+    const { listener, port, lines } = await listen(h)
+    const c = await Client.connect(port)
+    await c.until('HELLO')
+    c.socket.resetAndDestroy()
+    await tick(50)
+    assert.ok(lines.some((l) => l.includes('protocol handler failed')))
+    await listener.drain(100)
+  })
+
+  it('refuses to listen on a busy port', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h)
+    const opts = driverOptions()
+    await assert.rejects(listen(h, { ...opts, listener: { ...opts.listener, port } }), /EADDRINUSE/)
+    await listener.drain(0)
+  })
+})
+
+describe('wire driver: TLS', () => {
+  it('upgrades on STARTTLS after the reply is flushed', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h, driverOptions({}, 'starttls'))
+    const c = await Client.connect(port)
+    c.send('STARTTLS\r\n')
+    await c.until('GO\r\n')
+    const secure = tls.connect({ socket: c.socket, servername: 'localhost', ca: [cert], rejectUnauthorized: false })
+    await new Promise((resolve) => secure.once('secureConnect', resolve))
+    c.swap(secure)
+    await tick(30)
+    const ev = h.events.find((e) => 'transport' in e && e.transport === 'tls-established')
+    assert.ok(ev)
+    c.send('after\r\n')
+    await c.until('echo after')
+    secure.destroy()
+    await listener.drain(100)
+  })
+
+  it('reports a failed handshake', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h, driverOptions({}, 'starttls'))
+    const c = await Client.connect(port)
+    c.send('STARTTLS\r\n')
+    await c.until('GO\r\n')
+    c.send('this is not a TLS hello\r\n')
+    await c.closed
+    await tick(30)
+    assert.ok(h.events.some((e) => 'transport' in e && e.transport === 'tls-failed'))
+    await listener.drain(100)
+  })
+
+  it('fails STARTTLS without a default certificate', async () => {
+    const h = lineHandler()
+    const store = { name: 'empty', lookup: async () => null }
+    const opts = driverOptions({}, 'starttls')
+    const { listener, port } = await listen(h, { ...opts, tls: { ...opts.tls, certStore: store } })
+    const c = await Client.connect(port)
+    c.send('STARTTLS\r\n')
+    await c.closed
+    await tick(30)
+    const failed = h.events.find((e) => 'transport' in e && e.transport === 'tls-failed') as { error?: string }
+    assert.match(failed.error ?? '', /no default certificate/)
+    await listener.drain(100)
+  })
+
+  it('serves implicit TLS with SNI, and connect() reaches it', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h, driverOptions({}, 'implicit'))
+    const secure = tls.connect({ port, host: '127.0.0.1', servername: 'missing.test', rejectUnauthorized: false })
+    await new Promise((resolve) => secure.once('secureConnect', resolve))
+    const c = new Client(secure)
+    await c.until('HELLO')
+    assert.ok(h.conns[0]?.info.tls?.version.startsWith('TLS'))
+    secure.destroy()
+
+    const client = lineHandler({ onOpen: () => {} })
+    const { log } = captureLog()
+    const conn = await createWireDriver().connect(
+      {
+        host: '127.0.0.1',
+        port,
+        tls: { mode: 'implicit', certStore: certStore(), ca: [cert], minVersion: 'TLSv1.2', alpn: ['smtp'] },
+      },
+      client,
+      log,
+    )
+    assert.ok(conn.info.tls)
+    await tick(50)
+    assert.deepEqual(client.events[0], { line: 'HELLO' })
+    conn.close('done')
+    await listener.drain(100)
+  })
+
+  it('times out a handshake that never starts', async () => {
+    const h = lineHandler()
+    const opts = driverOptions({}, 'implicit')
+    const { listener, port, lines } = await listen(h, { ...opts, tls: { ...opts.tls, handshakeTimeoutMs: 100 } })
+    const c = await Client.connect(port)
+    await c.closed
+    assert.ok(lines.some((l) => l.includes('TLS handshake timeout')))
+    await listener.drain(100)
+  })
+
+  it('caches secure contexts per name and drops them when the store changes', async () => {
+    let fire = () => {}
+    const store = certStore({}, (f) => {
+      fire = f
+    })
+    const cache = new ContextCache({
+      mode: 'starttls',
+      certStore: store,
+      minVersion: 'TLSv1.2',
+      ciphers: 'HIGH',
+      ca: [cert],
+    })
+    const a = await cache.get('a.test')
+    assert.equal(await cache.get('a.test'), a)
+    assert.equal(await cache.get('missing.test'), null)
+    fire()
+    assert.notEqual(await cache.get('a.test'), a)
+    const bin = new ContextCache({
+      mode: 'starttls',
+      certStore: {
+        name: 'bin',
+        lookup: async () => ({
+          key: new Uint8Array(Buffer.from(String(cert))),
+          cert: new Uint8Array(cert),
+          names: [],
+          notAfter: 0,
+        }),
+      },
+    })
+    await assert.rejects(bin.get(null))
+  })
+})
+
+describe('wire driver: outbound connect and STARTTLS', () => {
+  it('connects, upgrades as a client, and honours an abort signal', async () => {
+    const server = lineHandler()
+    const { listener, port } = await listen(server, driverOptions({}, 'starttls'))
+    const seen: LineEvent[] = []
+    const client = {
+      ...lineHandler({ onOpen: () => {} }),
+      events: seen,
+      onEvent: (ev: LineEvent) => void seen.push(ev),
+    }
+    const { log } = captureLog()
+    const ac = new AbortController()
+    const conn = await createWireDriver().connect(
+      { host: 'localhost', port, tls: { mode: 'starttls', certStore: certStore() } },
+      client,
+      log,
+      ac.signal,
+    )
+    conn.submit('STARTTLS')
+    await tick(100)
+    assert.ok(
+      client.events.some((e) => 'transport' in e && e.transport === 'tls-established'),
+      JSON.stringify(client.events),
+    )
+    ac.abort()
+    await tick(50)
+    assert.equal(reason(conn), 'ABORT_SHUTDOWN')
+    await listener.drain(100)
+    const other = await listen(lineHandler())
+    const plain = await createWireDriver().connect(
+      { host: '127.0.0.1', port: other.port },
+      lineHandler({ onOpen: () => {} }),
+      log,
+    )
+    assert.equal(plain.info.tls, null)
+    plain.close('done')
+    await other.listener.drain(100)
+  })
+
+  it('rejects an aborted or refused connect', async () => {
+    const { log } = captureLog()
+    await assert.rejects(
+      createWireDriver().connect({ host: '127.0.0.1', port: 1 }, lineHandler(), log, AbortSignal.abort()),
+      /aborted/i,
+    )
+    const srv = net.createServer().listen(0)
+    await new Promise((r) => srv.once('listening', r))
+    const port = (srv.address() as net.AddressInfo).port
+    srv.close()
+    await assert.rejects(createWireDriver().connect({ host: '127.0.0.1', port }, lineHandler(), log), /ECONNREFUSED/)
+    const ac = new AbortController()
+    const hang = net.createServer().listen(0)
+    await new Promise((r) => hang.once('listening', r))
+    const p = createWireDriver().connect({ host: '10.255.255.1', port: 9 }, lineHandler(), log, ac.signal)
+    ac.abort(new Error('gave up'))
+    await assert.rejects(p, /gave up/)
+    hang.close()
+  })
+})
+
+describe('wire driver: PROXY protocol', () => {
+  const proxyOpts = (trusted: string[], headerTimeoutMs = 500) =>
+    driverOptions({ proxy: { enabled: true, versions: [1, 2], trusted, headerTimeoutMs } })
+
+  it('takes the client address from a trusted proxy and passes the rest on', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h, proxyOpts(['127.0.0.0/8', '::1']))
+    const c = await Client.connect(port)
+    c.send('PROXY TCP4 192.0.2.9 198.51.100.1 4321 25\r\nfirst\r\n')
+    await c.until('echo first')
+    assert.deepEqual(h.conns[0]?.info.remote, { ip: '192.0.2.9', port: 4321 })
+    assert.deepEqual(h.conns[0]?.info.local, { ip: '198.51.100.1', port: 25 })
+    assert.equal(h.conns[0]?.info.proxy?.proxyIp, '127.0.0.1')
+    c.socket.destroy()
+    const u = await Client.connect(port)
+    u.send('PROXY UNKNOWN\r\n')
+    await u.until('HELLO')
+    assert.equal(h.conns[1]?.info.remote.ip, '127.0.0.1')
+    u.socket.destroy()
+    await listener.drain(100)
+  })
+
+  it('closes untrusted peers, bad headers, slow headers, and early hang-ups', async () => {
+    const h = lineHandler()
+    const untrusted = await listen(h, proxyOpts(['10.0.0.0/8']))
+    const c = await Client.connect(untrusted.port)
+    await c.closed
+    assert.ok(untrusted.lines.some((l) => l.includes('not a trusted proxy')))
+    await untrusted.listener.drain(100)
+
+    const t = await listen(h, proxyOpts(['127.0.0.1'], 100))
+    const bad = await Client.connect(t.port)
+    bad.send('EHLO x\r\n')
+    await bad.closed
+    const slow = await Client.connect(t.port)
+    slow.send('PROXY TCP4')
+    await slow.closed
+    const gone = await Client.connect(t.port)
+    gone.send('PROX')
+    gone.socket.end()
+    await gone.closed
+    await tick(30)
+    assert.ok(t.lines.some((l) => l.includes('PROXY: not a PROXY header')))
+    assert.ok(t.lines.some((l) => l.includes('PROXY header timeout')))
+    assert.ok(t.lines.some((l) => l.includes('closed before the PROXY header')))
+    assert.equal(h.conns.length, 0)
+    await t.listener.drain(100)
+  })
+})
+
+describe('wire driver: edges', () => {
+  it('clears pending timers at close and ignores input after close', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h)
+    const c = await Client.connect(port)
+    c.send('TIMER 10000\r\nCLOSE\r\n')
+    await c.closed
+    await tick(20)
+    h.conns[0]?.submit('late')
+    h.conns[0]?.close('late')
+    assert.equal(h.events.filter((e) => 'name' in e && e.name === 't').length, 0)
+    await listener.drain(100)
+  })
+
+  it('applies backpressure inside a write-stream and stops a stream when the peer leaves', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h)
+    const c = await Client.connect(port)
+    c.send('BIGSTREAM\r\n')
+    await c.until(/y{3000000}\r\nAFTER\r\n/, 5000)
+    c.send('SLOWSTREAM\r\n')
+    await c.until('slow-1')
+    c.socket.destroy()
+    await tick(150)
+    await listener.drain(100)
+  })
+
+  it('reads a PROXY header that arrives in pieces', async () => {
+    const h = lineHandler()
+    const opts = driverOptions({
+      proxy: { enabled: true, versions: [1], trusted: ['127.0.0.1'], headerTimeoutMs: 500 },
+    })
+    const { listener, port } = await listen(h, opts)
+    const c = await Client.connect(port)
+    c.send('PROXY TCP4 192.0.2.9 ')
+    await tick(20)
+    c.send('198.51.100.1 4321 25\r\n')
+    await c.until('HELLO')
+    assert.equal(h.conns[0]?.info.remote.ip, '192.0.2.9')
+    c.socket.destroy()
+    await listener.drain(100)
+  })
+
+  it('records the client certificate and exports the RFC 9266 channel binding', async () => {
+    const h = lineHandler()
+    const opts = driverOptions({}, 'implicit')
+    const strings = {
+      name: 'pem',
+      lookup: async () => ({ key: String(key), cert: String(cert), names: [], notAfter: 0 }),
+    }
+    const { listener, port } = await listen(h, {
+      ...opts,
+      tls: { ...opts.tls, certStore: strings, requestClientCert: true },
+    })
+    const secure = tls.connect({ port, host: '127.0.0.1', key, cert, rejectUnauthorized: false })
+    await new Promise((resolve) => secure.once('secureConnect', resolve))
+    const c = new Client(secure)
+    await c.until('HELLO')
+    const info = h.conns[0]?.info.tls
+    assert.match(info?.peer?.fingerprint256 ?? '', /^[0-9A-F:]+$/)
+    assert.equal(info?.verified, false)
+    assert.equal(info?.exportChannelBinding().length, 32)
+    secure.destroy()
+    await listener.drain(100)
+  })
+})
+
+describe('wire helpers', () => {
+  it('sets SO_REUSEPORT only on Linux', () => {
+    const l = driverOptions().listener
+    assert.equal(listenOptions(l, { reusePort: true, backlog: 5 }, 'linux').reusePort, true)
+    assert.equal(listenOptions(l, { reusePort: true, backlog: 5 }, 'darwin').reusePort, undefined)
+    assert.equal(listenOptions(l, { reusePort: false, backlog: 5 }, 'linux').reusePort, undefined)
+  })
+
+  it('normalises mapped IPv4 and matches CIDRs', () => {
+    assert.equal(normaliseIp('::ffff:192.0.2.1'), '192.0.2.1')
+    assert.equal(normaliseIp('::1'), '::1')
+    assert.equal(normaliseIp(undefined), '')
+    const m = cidrMatcher(['10.0.0.0/8', '2001:db8::/32', '192.0.2.7'])
+    assert.equal(m('10.1.2.3'), true)
+    assert.equal(m('2001:db8::5'), true)
+    assert.equal(m('192.0.2.7'), true)
+    assert.equal(m('192.0.2.8'), false)
+  })
+})

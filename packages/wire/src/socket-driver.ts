@@ -1,0 +1,715 @@
+import { randomUUID } from 'node:crypto'
+import net from 'node:net'
+import tls from 'node:tls'
+import { AbortError } from '@haraka/core'
+import type { CertStore, ListenerInfo, LogContext, Logger, ProxyInfo, SessionId, TlsInfo } from '@haraka/core'
+import type {
+  DriverConnection,
+  DriverOptions,
+  ListenerSpec,
+  ProtocolHandler,
+  RunningListener,
+  TlsOptions,
+  WireDriver,
+} from './driver.ts'
+import type { ConnectionInfo, Engine, EngineAction, TimerName, TransportEvent } from './engine.ts'
+import { parseProxy } from './proxy.ts'
+
+const EMPTY = Buffer.alloc(0)
+
+/** `::ffff:192.0.2.1` → `192.0.2.1`. */
+export const normaliseIp = (ip: string | undefined): string => (ip ?? '').replace(/^::ffff:(?=\d+\.)/, '')
+
+const endpoint = (ip: string | undefined, port: number | undefined) => ({ ip: normaliseIp(ip), port: port ?? 0 })
+
+/** `server.listen` options; SO_REUSEPORT load-balances workers on Linux (00 §3.2.6), macOS refuses it (ENOTSUP). */
+export function listenOptions(
+  listener: ListenerInfo,
+  spec: { readonly reusePort: boolean; readonly backlog: number },
+  platform: NodeJS.Platform = process.platform,
+): net.ListenOptions {
+  return {
+    host: listener.host,
+    port: listener.port,
+    backlog: spec.backlog,
+    ...(spec.reusePort && platform === 'linux' && { reusePort: true }),
+  }
+}
+
+/** CIDR list (`10.0.0.0/8`, `::1`, `192.0.2.7`) as a matcher. */
+export function cidrMatcher(cidrs: readonly string[]): (ip: string) => boolean {
+  const list = new net.BlockList()
+  for (const cidr of cidrs) {
+    const [addr = '', bits] = cidr.split('/')
+    const type = net.isIPv6(addr) ? 'ipv6' : 'ipv4'
+    if (bits === undefined) list.addAddress(addr, type)
+    else list.addSubnet(addr, Number(bits), type)
+  }
+  return (ip) => list.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4')
+}
+
+/** Secure contexts per server name, from a CertStore; cleared when the store reports a change. */
+export class ContextCache {
+  readonly #store: CertStore
+  readonly #opts: TlsOptions
+  #cache = new Map<string, Promise<tls.SecureContext | null>>()
+
+  constructor(opts: TlsOptions) {
+    this.#store = opts.certStore
+    this.#opts = opts
+    opts.certStore.watch?.(() => this.#cache.clear())
+  }
+
+  get(servername: string | null): Promise<tls.SecureContext | null> {
+    const key = servername ?? ''
+    let ctx = this.#cache.get(key)
+    if (!ctx) {
+      ctx = this.#store.lookup(servername).then((c) =>
+        c
+          ? tls.createSecureContext({
+              key: typeof c.key === 'string' ? c.key : Buffer.from(c.key),
+              cert: typeof c.cert === 'string' ? c.cert : Buffer.from(c.cert),
+              ...(this.#opts.minVersion && { minVersion: this.#opts.minVersion }),
+              ...(this.#opts.ciphers && { ciphers: this.#opts.ciphers }),
+              ...(this.#opts.ca && { ca: this.#opts.ca as (string | Buffer)[] }),
+            })
+          : null,
+      )
+      this.#cache.set(key, ctx)
+    }
+    return ctx
+  }
+}
+
+export function tlsInfo(socket: tls.TLSSocket): TlsInfo {
+  const cert = socket.getPeerCertificate()
+  const authErr = socket.authorizationError as Error | string | null | undefined
+  return {
+    version: socket.getProtocol() as string,
+    cipher: socket.getCipher().standardName,
+    sni: (socket as tls.TLSSocket & { servername?: string | false }).servername || null,
+    alpn: socket.alpnProtocol || null,
+    verified: socket.authorized,
+    verifyError: authErr ? String(authErr) : null,
+    peer: cert?.fingerprint256
+      ? { subject: String(cert.subject?.CN ?? ''), fingerprint256: cert.fingerprint256 }
+      : null,
+    // RFC 9266 tls-exporter: 32 bytes and this label; TLS 1.3 treats an empty context as none
+    exportChannelBinding: () => socket.exportKeyingMaterial(32, 'EXPORTER-Channel-Binding', EMPTY),
+  }
+}
+
+interface Side {
+  readonly server: boolean
+  readonly tls: TlsOptions
+  readonly contexts: ContextCache | null
+  readonly servername?: string
+}
+
+/**
+ * One engine bound to one socket. Engine events reach the handler one at a time and in order; a handler that returns
+ * a promise holds later events, while bytes keep being parsed (pipelining) up to the read high-water mark.
+ */
+export class SocketConnection<In, Ev> implements DriverConnection<In> {
+  readonly id: SessionId
+  readonly info: ConnectionInfo
+  readonly signal: AbortSignal
+  log: Logger
+  readonly #baseLog: Logger
+  readonly #abort = new AbortController()
+  readonly #handler: ProtocolHandler<In, Ev>
+  readonly #opts: DriverOptions
+  readonly #side: Side
+  readonly #engine: Engine<In, Ev>
+  #socket: net.Socket
+  #events: Ev[] = []
+  #delivering = false
+  #pauses = new Set<string>()
+  #timers = new Map<TimerName, NodeJS.Timeout>()
+  #stall: NodeJS.Timeout | null = null
+  #corked = false
+  #streaming = false
+  #queued: Uint8Array[] = []
+  #inflight = 0
+  #afterFlush: (() => void) | null = null
+  #closing = false
+  #closed = false
+  #error: Error | undefined
+  readonly closed: Promise<void>
+  #resolveClosed!: () => void
+
+  constructor(
+    socket: net.Socket,
+    info: ConnectionInfo,
+    handler: ProtocolHandler<In, Ev>,
+    opts: DriverOptions,
+    side: Side,
+    log: Logger,
+    id: SessionId,
+  ) {
+    this.id = id
+    this.info = info
+    this.signal = this.#abort.signal
+    this.#baseLog = log
+    this.log = log.child({ conn_id: id })
+    this.#handler = handler
+    this.#opts = opts
+    this.#side = side
+    this.#socket = socket
+    this.closed = new Promise((resolve) => {
+      this.#resolveClosed = resolve
+    })
+    this.#engine = handler.createEngine(info)
+    this.#attach(socket)
+    if (opts.backpressure.corkPerTurn) socket.setNoDelay(true)
+    socket.setTimeout(opts.timeouts.idleMs, () => this.#transport({ type: 'timer', name: 'idle' }))
+  }
+
+  #attach(socket: net.Socket): void {
+    socket.on('data', this.#onData)
+    socket.on('drain', this.#onDrain)
+    socket.on('error', this.#onError)
+    socket.once('close', this.#onClose)
+  }
+
+  #detach(socket: net.Socket): void {
+    socket.off('data', this.#onData)
+    socket.off('drain', this.#onDrain)
+    socket.off('error', this.#onError)
+    socket.off('close', this.#onClose)
+  }
+
+  readonly #onData = (chunk: Buffer) => {
+    this.#perform(this.#engine.push(chunk))
+    this.#readPressure()
+  }
+
+  readonly #onDrain = () => {
+    if (this.#stall) clearTimeout(this.#stall)
+    this.#stall = null
+    if (this.#pauses.delete('write')) this.#updateReading()
+    this.#transport({ type: 'drained' })
+  }
+
+  readonly #onError = (err: Error) => {
+    this.#error ??= err
+    this.log.debug(`socket error: ${err.message}`)
+  }
+
+  readonly #onClose = () => {
+    this.#closed = true
+    for (const t of this.#timers.values()) clearTimeout(t)
+    this.#timers.clear()
+    if (this.#stall) clearTimeout(this.#stall)
+    this.#abort.abort(new AbortError('ABORT_DISCONNECT', 'connection closed'))
+    this.#perform(this.#engine.transport(this.#error ? { type: 'eof', error: this.#error } : { type: 'eof' }))
+    this.log.debug('closed')
+    this.#settle(this.#handler.onClose?.(this, this.#error), () => this.#resolveClosed())
+  }
+
+  /** Runs the handler's `onOpen`, then lets bytes flow. */
+  async open(): Promise<void> {
+    await this.#handler.onOpen?.(this)
+    this.#socket.resume()
+  }
+
+  submit(input: In): void {
+    if (this.#closed) return
+    this.#perform(this.#engine.submit(input))
+    this.#readPressure()
+  }
+
+  rebind(context: Partial<LogContext>): void {
+    this.log = this.#baseLog.child({ conn_id: this.id, ...context })
+  }
+
+  close(reason: string): void {
+    if (this.#closing || this.#closed) return
+    this.log.debug(`closing: ${reason}`)
+    this.#end()
+  }
+
+  /** Aborts with `code` and destroys the socket now (drain deadline, shutdown). */
+  destroy(code: 'ABORT_DRAIN' | 'ABORT_SHUTDOWN'): void {
+    this.#abort.abort(new AbortError(code, 'connection aborted'))
+    this.#socket.destroy()
+  }
+
+  #transport(event: TransportEvent): void {
+    if (this.#closed) return
+    this.#perform(this.#engine.transport(event))
+  }
+
+  #perform(actions: readonly EngineAction<Ev>[]): void {
+    for (const a of actions) {
+      switch (a.type) {
+        case 'event':
+          this.#deliver(a.event)
+          break
+        case 'write':
+          this.#write(a.bytes)
+          break
+        case 'write-stream':
+          this.#writeStream(a.source)
+          break
+        case 'starttls':
+          this.#whenFlushed(() => this.#starttls())
+          break
+        case 'compress':
+          this.log.warn('COMPRESS is not supported by this driver; closing')
+          this.#socket.destroy()
+          break
+        case 'pause-reading':
+          this.#pauses.add('engine')
+          this.#updateReading()
+          break
+        case 'resume-reading':
+          this.#pauses.delete('engine')
+          this.#updateReading()
+          break
+        case 'set-timer': {
+          clearTimeout(this.#timers.get(a.name))
+          const name = a.name
+          this.#timers.set(
+            name,
+            setTimeout(() => {
+              this.#timers.delete(name)
+              this.#transport({ type: 'timer', name })
+            }, a.ms),
+          )
+          break
+        }
+        case 'clear-timer':
+          clearTimeout(this.#timers.get(a.name))
+          this.#timers.delete(a.name)
+          break
+        case 'close':
+          this.#end()
+          break
+      }
+    }
+  }
+
+  #deliver(event: Ev): void {
+    this.#events.push(event)
+    if (this.#delivering) return
+    this.#delivering = true
+    this.#pump()
+  }
+
+  #pump(): void {
+    while (this.#events.length) {
+      const event = this.#events.shift() as Ev
+      let result: unknown
+      try {
+        result = this.#handler.onEvent(event, this)
+      } catch (err) {
+        this.#crash(err)
+        continue
+      }
+      if (result && typeof (result as Promise<void>).then === 'function') {
+        ;(result as Promise<void>).then(
+          () => this.#pump(),
+          (err: unknown) => {
+            this.#crash(err)
+            this.#pump()
+          },
+        )
+        return
+      }
+    }
+    this.#delivering = false
+  }
+
+  #settle(result: unknown, then: () => void): void {
+    if (result && typeof (result as Promise<void>).then === 'function') {
+      ;(result as Promise<void>).then(then, (err: unknown) => {
+        this.#crash(err)
+        then()
+      })
+    } else then()
+  }
+
+  /** A session that throws has lost its state: the connection cannot continue. */
+  #crash(err: unknown): void {
+    this.log.error('protocol handler failed', err instanceof Error ? err : new Error(String(err)))
+    this.#socket.destroy()
+  }
+
+  #updateReading(): void {
+    if (this.#pauses.size) this.#socket.pause()
+    else this.#socket.resume()
+  }
+
+  #readPressure(): void {
+    const over = this.#engine.buffered > this.#opts.backpressure.readHighWaterMark
+    if (over === this.#pauses.has('buffer')) return
+    if (over) this.#pauses.add('buffer')
+    else this.#pauses.delete('buffer')
+    this.#updateReading()
+  }
+
+  #write(bytes: Uint8Array): void {
+    if (this.#closed || this.#closing) return
+    if (this.#streaming) {
+      this.#queued.push(bytes)
+      return
+    }
+    if (this.#opts.logProtocol && this.log.isLevelEnabled('protocol')) {
+      for (const line of Buffer.from(bytes).toString('utf8').split('\r\n').slice(0, -1)) this.log.protocol(`S: ${line}`)
+    }
+    if (this.#opts.backpressure.corkPerTurn && !this.#corked) {
+      this.#corked = true
+      this.#socket.cork()
+      process.nextTick(() => {
+        this.#corked = false
+        this.#socket.uncork()
+      })
+    }
+    this.#inflight++
+    this.#socket.write(bytes, this.#written)
+    if (this.#socket.writableLength > this.#opts.backpressure.writeHighWaterMark) {
+      this.#pauses.add('write')
+      this.#updateReading()
+      this.#stall ??= setTimeout(() => {
+        this.log.notice('write stalled; closing')
+        this.#socket.destroy()
+      }, this.#opts.timeouts.writeStallMs)
+    }
+  }
+
+  readonly #written = () => {
+    this.#inflight--
+    this.#flushed()
+  }
+
+  #flushed(): void {
+    if (this.#inflight > 0 || this.#streaming || !this.#afterFlush) return
+    const fn = this.#afterFlush
+    this.#afterFlush = null
+    fn()
+  }
+
+  /** Runs `fn` once every queued write has reached the socket (STARTTLS reply first, then the handshake). */
+  #whenFlushed(fn: () => void): void {
+    if (this.#corked) {
+      this.#corked = false
+      this.#socket.uncork()
+    }
+    this.#afterFlush = fn
+    this.#flushed()
+  }
+
+  #writeStream(source: ReadableStream<Uint8Array>): void {
+    this.#streaming = true
+    const run = async () => {
+      for await (const chunk of source) {
+        if (this.#closed) return
+        if (!this.#socket.write(chunk)) await new Promise((resolve) => this.#socket.once('drain', resolve))
+      }
+      this.#streaming = false
+      for (const bytes of this.#queued.splice(0)) this.#write(bytes)
+      this.#flushed()
+    }
+    run().catch((err: unknown) => this.#crash(err))
+  }
+
+  #end(): void {
+    this.#closing = true
+    this.#whenFlushed(() => {
+      this.#socket.end()
+      setTimeout(() => this.#socket.destroy(), this.#opts.timeouts.writeStallMs).unref()
+    })
+  }
+
+  #starttls(): void {
+    if (this.#closed) return
+    const raw = this.#socket
+    this.#detach(raw)
+    raw.setTimeout(0)
+    const fail = (error: Error) => {
+      this.log.info(`TLS handshake failed: ${error.message}`)
+      this.#transport({ type: 'tls-failed', error })
+      this.#socket.destroy()
+    }
+    upgrade(raw, this.#side, this.#opts.tls.handshakeTimeoutMs).then(
+      (secure) => {
+        this.#socket = secure
+        this.#attach(secure)
+        secure.setTimeout(this.#opts.timeouts.idleMs, () => this.#transport({ type: 'timer', name: 'idle' }))
+        const info = tlsInfo(secure)
+        this.log.info(`TLS ${info.version} ${info.cipher}`)
+        this.#transport({ type: 'tls-established', tls: info })
+      },
+      (err: Error) => {
+        this.#attach(raw)
+        fail(err)
+      },
+    )
+  }
+}
+
+/** Wraps `raw` in TLS as server or client and resolves after the handshake. */
+export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 10_000): Promise<tls.TLSSocket> {
+  const opts = side.tls
+  const alpn = opts.alpn ? { ALPNProtocols: [...opts.alpn] } : {}
+  let secure: tls.TLSSocket
+  if (side.server) {
+    const contexts = side.contexts as ContextCache
+    const secureContext = await contexts.get(null)
+    if (!secureContext) throw new Error('no default certificate')
+    secure = new tls.TLSSocket(raw, {
+      isServer: true,
+      secureContext,
+      requestCert: opts.requestClientCert ?? false,
+      rejectUnauthorized: false,
+      ...alpn,
+      SNICallback: (name, cb) => {
+        contexts.get(name).then(
+          (ctx) => cb(null, ctx ?? secureContext),
+          (err: Error) => cb(err),
+        )
+      },
+    })
+  } else {
+    secure = tls.connect({
+      socket: raw,
+      ...(side.servername && !net.isIP(side.servername) && { servername: side.servername }),
+      rejectUnauthorized: false,
+      ...(opts.ca && { ca: opts.ca as (string | Buffer)[] }),
+      ...(opts.minVersion && { minVersion: opts.minVersion }),
+      ...alpn,
+    })
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      secure.destroy()
+      reject(new Error('TLS handshake timeout'))
+    }, handshakeTimeoutMs)
+    const onError = (err: Error) => {
+      clearTimeout(timer)
+      reject(err)
+    }
+    secure.once('error', onError)
+    secure.once(side.server ? 'secure' : 'secureConnect', () => {
+      clearTimeout(timer)
+      secure.off('error', onError)
+      resolve(secure)
+    })
+  })
+}
+
+export interface WireDriverOptions {
+  /** Session ids; v3's uppercase UUID by default (log parsers depend on it, 01 §10 C4). */
+  readonly newId?: () => SessionId
+}
+
+const defaultId = () => randomUUID().toUpperCase() as SessionId
+
+interface Accepted {
+  readonly socket: net.Socket
+  readonly proxy: ProxyInfo | null
+  readonly remote: { readonly ip: string; readonly port: number }
+  readonly local: { readonly ip: string; readonly port: number }
+}
+
+/** Reads a PROXY header from a trusted peer; bytes after it are put back on the socket. */
+export function readProxyHeader(socket: net.Socket, opts: DriverOptions['proxy']): Promise<Accepted> {
+  return new Promise((resolve, reject) => {
+    let buf: Buffer = EMPTY
+    const finish = (fn: () => void) => {
+      clearTimeout(timer)
+      socket.off('data', onData)
+      socket.off('close', onClose)
+      fn()
+    }
+    const onClose = () => finish(() => reject(new Error('closed before the PROXY header')))
+    const onData = (chunk: Buffer) => {
+      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
+      const parsed = parseProxy(buf, opts.versions)
+      if (parsed.status === 'incomplete') return
+      if (parsed.status === 'error') return finish(() => reject(new Error(`PROXY: ${parsed.reason}`)))
+      socket.pause()
+      if (parsed.consumed < buf.length) socket.unshift(buf.subarray(parsed.consumed))
+      const h = parsed.header
+      finish(() =>
+        resolve({
+          socket,
+          proxy: {
+            version: h.version,
+            proxyIp: endpoint(socket.remoteAddress, socket.remotePort).ip,
+            proxyPort: endpoint(socket.remoteAddress, socket.remotePort).port,
+            tlvs: h.tlvs,
+          },
+          remote: h.source ?? endpoint(socket.remoteAddress, socket.remotePort),
+          local: h.destination ?? endpoint(socket.localAddress, socket.localPort),
+        }),
+      )
+    }
+    const timer = setTimeout(() => finish(() => reject(new Error('PROXY header timeout'))), opts.headerTimeoutMs)
+    socket.on('data', onData)
+    socket.once('close', onClose)
+  })
+}
+
+class Listener<In, Ev> implements RunningListener {
+  readonly info: ListenerInfo
+  readonly #server: net.Server
+  readonly #sessions = new Set<SocketConnection<In, Ev>>()
+  #pending = 0
+
+  constructor(server: net.Server, info: ListenerInfo) {
+    this.#server = server
+    this.info = info
+  }
+
+  get connections(): number {
+    return this.#sessions.size + this.#pending
+  }
+
+  track(conn: SocketConnection<In, Ev>): void {
+    this.#sessions.add(conn)
+    conn.closed.then(() => this.#sessions.delete(conn))
+  }
+
+  accepting(delta: number): void {
+    this.#pending += delta
+  }
+
+  async drain(deadlineMs: number): Promise<void> {
+    const closed = new Promise<void>((resolve) => this.#server.close(() => resolve()))
+    const timer = setTimeout(() => {
+      for (const conn of this.#sessions) conn.destroy('ABORT_DRAIN')
+    }, deadlineMs)
+    while (this.#sessions.size) await Promise.race([...this.#sessions].map((c) => c.closed))
+    clearTimeout(timer)
+    await closed
+  }
+}
+
+/** Binds sans-IO engines to `node:net`/`node:tls` sockets (00 §3.2.1, 08 WP9). */
+export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver {
+  const newId = driverOpts.newId ?? defaultId
+
+  return {
+    async listen<In, Ev>(spec: ListenerSpec<In, Ev>, log: Logger): Promise<RunningListener> {
+      const { options, handler } = spec
+      const contexts = options.tls.mode === 'none' ? null : new ContextCache(options.tls)
+      const trusted = cidrMatcher(options.proxy.trusted)
+      const side: Side = { server: true, tls: options.tls, contexts }
+      const server = net.createServer({ pauseOnConnect: true })
+      const listener = new Listener<In, Ev>(server, options.listener)
+
+      const accept = async (socket: net.Socket): Promise<void> => {
+        const peer = normaliseIp(socket.remoteAddress)
+        let accepted: Accepted = {
+          socket,
+          proxy: null,
+          remote: endpoint(socket.remoteAddress, socket.remotePort),
+          local: endpoint(socket.localAddress, socket.localPort),
+        }
+        if (options.proxy.enabled) {
+          if (!trusted(peer)) throw new Error(`PROXY: ${peer} is not a trusted proxy`)
+          socket.resume()
+          accepted = await readProxyHeader(socket, options.proxy)
+        }
+        let s: net.Socket = socket
+        let tlsState: TlsInfo | null = null
+        if (options.tls.mode === 'implicit') {
+          socket.resume()
+          const secure = await upgrade(socket, side, options.tls.handshakeTimeoutMs)
+          tlsState = tlsInfo(secure)
+          s = secure
+        }
+        const info: ConnectionInfo = {
+          remote: accepted.remote,
+          local: accepted.local,
+          proxy: accepted.proxy,
+          tls: tlsState,
+        }
+        const id = newId()
+        const conn = new SocketConnection(s, info, handler, options, side, log, id)
+        listener.track(conn)
+        conn.log.info(`connect ip=${info.remote.ip} port=${info.remote.port} local=${info.local.ip}:${info.local.port}`)
+        await conn.open()
+        s.resume()
+      }
+
+      server.on('connection', (socket) => {
+        listener.accepting(1)
+        socket.on('error', () => {})
+        accept(socket).then(
+          () => listener.accepting(-1),
+          (err: Error) => {
+            listener.accepting(-1)
+            log.info(`refused ${normaliseIp(socket.remoteAddress)}: ${err.message}`)
+            socket.destroy()
+          },
+        )
+      })
+
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(listenOptions(options.listener, spec), () => {
+          server.off('error', reject)
+          resolve()
+        })
+      })
+      const port = (server.address() as net.AddressInfo).port
+      Object.assign(listener, { info: { ...options.listener, port } })
+      log.info(`listening on ${options.listener.host}:${port}`)
+      return listener
+    },
+
+    async connect<In, Ev>(
+      target: { readonly host: string; readonly port: number; readonly tls?: TlsOptions },
+      handler: ProtocolHandler<In, Ev>,
+      log: Logger,
+      signal?: AbortSignal,
+    ): Promise<DriverConnection<In>> {
+      signal?.throwIfAborted()
+      const tlsOpts: TlsOptions = target.tls ?? NO_TLS
+      const side: Side = { server: false, tls: tlsOpts, contexts: null, servername: target.host }
+      const raw = await new Promise<net.Socket>((resolve, reject) => {
+        const socket = net.connect({ host: target.host, port: target.port })
+        const onAbort = () => socket.destroy(signal?.reason as Error)
+        signal?.addEventListener('abort', onAbort, { once: true })
+        socket.once('connect', () => {
+          signal?.removeEventListener('abort', onAbort)
+          socket.off('error', reject)
+          resolve(socket)
+        })
+        socket.once('error', reject)
+      })
+      let s: net.Socket = raw
+      let tlsState: TlsInfo | null = null
+      if (tlsOpts.mode === 'implicit') {
+        const secure = await upgrade(raw, side, tlsOpts.handshakeTimeoutMs)
+        tlsState = tlsInfo(secure)
+        s = secure
+      }
+      const info: ConnectionInfo = {
+        remote: endpoint(raw.remoteAddress, raw.remotePort),
+        local: endpoint(raw.localAddress, raw.localPort),
+        proxy: null,
+        tls: tlsState,
+      }
+      const options: DriverOptions = {
+        listener: { name: 'outbound' as ListenerInfo['name'], protocol: 'smtp', host: '', port: 0, implicitTls: false },
+        tls: tlsOpts,
+        proxy: { enabled: false, versions: [], trusted: [], headerTimeoutMs: 0 },
+        timeouts: { idleMs: 300_000, writeStallMs: 60_000 },
+        backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
+        logProtocol: false,
+      }
+      const conn = new SocketConnection(s, info, handler, options, side, log, newId())
+      signal?.addEventListener('abort', () => conn.destroy('ABORT_SHUTDOWN'), { once: true })
+      conn.log.info(`connected to ${target.host}:${target.port}`)
+      await conn.open()
+      return conn
+    },
+  }
+}
+
+/** Outbound plaintext: the cert store is never consulted (client certificates are not offered). */
+const NO_TLS: TlsOptions = { mode: 'none', certStore: { name: 'none', lookup: () => Promise.resolve(null) } }
