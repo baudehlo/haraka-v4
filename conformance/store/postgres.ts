@@ -118,7 +118,13 @@ export async function writeV1(url: string, schema: string, blobs: BlobStore): Pr
     const { rows } = await client.query(
       `INSERT INTO accounts (name, modseq, uid_validity, trimmed_below, next_mailbox, storage, messages)
        VALUES ($1, $2, $3, 1, 3, $4, $5) RETURNING aid`,
-      [d.account, d.modseq, d.uidValidity, messages.reduce((n, m) => n + Buffer.byteLength(m.text), 0), messages.length],
+      [
+        d.account,
+        d.modseq,
+        d.uidValidity,
+        messages.reduce((n, m) => n + Buffer.byteLength(m.text), 0),
+        messages.length,
+      ],
     )
     const aid = rows[0].aid as string
     for (const mb of d.mailboxes) {

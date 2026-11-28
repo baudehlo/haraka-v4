@@ -57,7 +57,10 @@ export function storeError(err: unknown): unknown {
   const fail = (c: ConstructorParameters<typeof StoreError>[0], temporary = false) =>
     new StoreError(c, `postgres: ${err.message}`, { cause: err, temporary })
   if (err instanceof pg.DatabaseError) {
-    if (code === '23505') return fail('STORE_EXISTS')
+    // only a mailbox name can collide by request; any other constraint is a broken UID/MODSEQ/row invariant
+    if (code === '23505' && (err as pg.DatabaseError).constraint === 'mailboxes_aid_name_key')
+      return fail('STORE_EXISTS')
+    if (code?.startsWith('23')) return fail('STORE_INVARIANT')
     if (code === '42P01' || code === '3F000' || code === '42703') return fail('STORE_SCHEMA')
     if (code?.startsWith('22')) return fail('STORE_CANNOT')
     return fail('STORE_UNAVAILABLE', UNAVAILABLE.test(code ?? '') || RETRY.has(code ?? ''))
