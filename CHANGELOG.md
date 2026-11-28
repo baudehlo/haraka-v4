@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(core): hook kernel with checks, policy, deny
+- feat(core): config/plugins parser, plugin loader
+- feat(config): loader with refs, env, reload, watch
+- feat(legacy): production v3 hook runner and compat
+- feat(legacy): run v3 plugins as kernel definitions
+- feat(testing): v4 haraka-test-fixtures, native kit
+- perf(bench): kernel micro-benchmarks
 - feat(smtp): sans-IO server and client engines
 - feat(smtp): v3 reply table as data
 - feat(wire): socket driver with TLS and PROXY

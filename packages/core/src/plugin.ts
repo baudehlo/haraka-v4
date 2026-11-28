@@ -121,6 +121,12 @@ export interface CheckWhen {
 }
 
 /**
+ * Method syntax keeps the parameter bivariant, so a check with a typed predicate still fits `AnyPluginDefinition`
+ * (a function-typed property is checked contravariantly).
+ */
+type WhenPredicate<Ctx> = { check(ctx: Ctx): boolean }['check']
+
+/**
  * The phases a check can attach to: the decide hooks of H. Its findings feed that phase's policy. Checks of one phase
  * run in parallel under the phase deadline (00 §4.1).
  */
@@ -137,7 +143,7 @@ export interface CheckDefinition<
   readonly kind: 'check'
   readonly phase: P
   readonly needs: readonly Need[]
-  readonly when?: CheckWhen | ((ctx: HookCtx<H, P, C>) => boolean)
+  readonly when?: CheckWhen | WhenPredicate<HookCtx<H, P, C>>
   /** Optional schema of F: used for docs, JSON Schema export and validating out-of-process findings. */
   readonly findings?: StandardSchemaV1<unknown, F>
   readonly defaults?: PolicyDefaults<F>

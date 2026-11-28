@@ -10,5 +10,13 @@
   },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/core": "*",
+    "@haraka/legacy": "*",
+    "@haraka/email-address": "^3.1.7",
+    "haraka-constants": "^1.0.8",
+    "haraka-results": "^2.4.0",
+    "ipaddr.js": "^2.5.0"
   }
 }

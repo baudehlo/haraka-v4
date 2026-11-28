@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import {
+  bindResults,
+  createExtensionPoint,
+  createLogger,
+  createNotes,
+  createResultStore,
+  createScopedLogger,
+  createServiceRef,
+  defineNote,
+  idSlot,
+  isLogLevel,
+  jsonSink,
+  type LogRecord,
+  logfmtSink,
+  logScope,
+  ServiceRegistry,
+  textSink,
+} from '@haraka/core'
+
+const capture = () => {
+  const lines: string[] = []
+  return { lines, write: (l: string) => void lines.push(l) }
+}
+
+describe('logger', () => {
+  it('text lines carry the most specific id, origin and fields; every line of a stack repeats it', () => {
+    const c = capture()
+    const log = createLogger({ sinks: [textSink(c.write)], level: 'debug' }, { scope: 'boot' })
+    log.info('booting')
+    const conn = log.child({ conn_id: 'C1' as never, origin: 'smtp' })
+    conn.child({ txn_id: 'C1.1' as never }).warn('two\nlines', { a: 1, b: 'x y' })
+    const err = new Error('bad')
+    conn.error('failed', err)
+    const noStack = new Error('flat')
+    noStack.stack = undefined
+    conn.crit('flat', noStack)
+    assert.equal(c.lines[0], '[INFO] [boot] [core] booting')
+    assert.equal(c.lines[1], '[WARN] [C1.1] [smtp] two a=1 b="x y"')
+    assert.equal(c.lines[2], '[WARN] [C1.1] [smtp] lines')
+    assert.equal(c.lines[3], '[ERROR] [C1] [smtp] failed')
+    assert.ok(c.lines.slice(4, -1).every((l) => l.startsWith('[ERROR] [C1] [smtp]     at ')))
+    assert.equal(c.lines.at(-1), '[CRIT] [C1] [smtp] flat Error: flat')
+  })
+
+  it('levels: threshold, isLevelEnabled, setLevel shared with children', () => {
+    const records: LogRecord[] = []
+    const log = createLogger({ sinks: [{ format: 'json', write: (r) => records.push(r) }] }, { scope: 'boot' })
+    const child = log.child({ origin: 'x' })
+    log.debug('hidden')
+    assert.equal(log.isLevelEnabled('debug'), false)
+    child.setLevel('data')
+    for (const m of [
+      'data',
+      'protocol',
+      'debug',
+      'info',
+      'notice',
+      'warn',
+      'error',
+      'crit',
+      'alert',
+      'emerg',
+    ] as const) {
+      log[m](m)
+    }
+    assert.equal(records.length, 10)
+    assert.equal(isLogLevel('info'), true)
+    assert.equal(isLogLevel('loud'), false)
+  })
+
+  it('json and logfmt sinks', () => {
+    const j = capture()
+    const l = capture()
+    const log = createLogger({ sinks: [jsonSink(j.write), logfmtSink(l.write)] }, { conn_id: 'C9' as never })
+    log.info('hi there', { k: 'v', q: 'say "hi"' })
+    log.error('oops', Object.assign(new Error('e'), { code: 'E_X' }))
+    const rec = JSON.parse(j.lines[0] as string)
+    assert.equal(rec.conn_id, 'C9')
+    assert.equal(rec.fields.k, 'v')
+    assert.equal(JSON.parse(j.lines[1] as string).err.code, 'E_X')
+    assert.match(l.lines[0] as string, /^conn_id=C9 time=\d+ level=info msg="hi there" k=v q="say \\"hi\\""$/)
+    assert.match(l.lines[1] as string, /err="Error: e"/)
+  })
+
+  it('a scoped logger takes the ids of the phase it runs in, else [boot]', async () => {
+    const c = capture()
+    const log = createScopedLogger({ sinks: [textSink(c.write)] }, { origin: 'plugin' })
+    log.info('outside')
+    await logScope.run({ conn_id: 'C2' as never, txn_id: 'C2.1' as never }, async () => {
+      await new Promise((r) => setImmediate(r))
+      log.info('inside')
+    })
+    createScopedLogger({ sinks: [textSink(c.write)] }).info('default')
+    createScopedLogger({ sinks: [textSink(c.write)], level: 'warn' }, { scope: 'config' }).warn('marked')
+    assert.deepEqual(c.lines, [
+      '[INFO] [boot] [plugin] outside',
+      '[INFO] [C2.1] [plugin] inside',
+      '[INFO] [boot] [core] default',
+      '[WARN] [config] [core] marked',
+    ])
+    assert.equal(idSlot({}), '-')
+  })
+})
+
+describe('notes', () => {
+  it('typed keys over one plain object shared with legacy code', () => {
+    const legacy: Record<string, unknown> = { old: 1 }
+    const notes = createNotes('session', legacy)
+    const count = defineNote<number>('count', 'session', () => 0)
+    const bare = defineNote<string>('bare', 'session')
+    assert.equal(notes.get(count), undefined)
+    assert.equal(notes.ensure(count), 0)
+    notes.set(count, 2)
+    assert.equal(legacy.count, 2)
+    assert.equal(notes.ensure(count), 2)
+    assert.throws(() => notes.ensure(bare), /no init/)
+    assert.equal(notes.delete(count), true)
+    assert.equal(notes.delete(count), false)
+    assert.throws(() => notes.get(defineNote('t', 'transaction')), /transaction-scoped/)
+    assert.equal(notes.legacy, legacy)
+    assert.equal(createNotes('server').legacy.constructor, Object)
+  })
+})
+
+describe('results', () => {
+  it('haraka-results semantics', () => {
+    const records: LogRecord[] = []
+    const log = createLogger({ sinks: [{ format: 'json', write: (r) => records.push(r) }] }, { conn_id: 'C' as never })
+    const store = createResultStore(log)
+    store.add('p', { pass: 'a', fail: ['b', 'c'], msg: 'm', score: 3, nested: { x: 1 }, emit: true, skip: undefined })
+    store.add('p', { err: new Error('boom'), ...JSON.parse('{"__proto__":1}'), empty: [] })
+    store.add('p', { err: 'plain' })
+    store.incr('p', { score: 2, n: 1, ...JSON.parse('{"__proto__":1}') })
+    store.incr('p', { score: 1 })
+    store.push('p', JSON.parse('{"list":"x","__proto__":1}'))
+    store.push('p', { list: ['y', 'z'], fresh: 1 })
+    const e = store.get('p')
+    assert.deepEqual(e?.pass, ['a'])
+    assert.deepEqual(e?.fail, ['b', 'c'])
+    assert.deepEqual(e?.err, ['boom', 'plain'])
+    assert.equal(e?.score, 6)
+    assert.deepEqual(e?.list, ['x', 'y', 'z'])
+    assert.equal(store.has('p', 'pass', 'a'), true)
+    assert.equal(store.has('p', 'fail', /c/), true)
+    assert.equal(store.has('p', 'msg', 'nope'), false)
+    store.add('q', { str: 'value' })
+    assert.equal(store.has('q', 'str', /val/), true)
+    assert.equal(store.has('q', 'missing', 'x'), false)
+    assert.equal(store.has('none', 'pass', 'x'), false)
+    assert.equal(store.collate('none'), '')
+    assert.equal(store.collate('p'), 'score: 6, n: 1, list: x,y,z, fresh: 1, msg:m, pass:a, fail:b, c, err:boom, plain')
+    assert.deepEqual(
+      records.map((r) => [r.level, r.msg]),
+      [
+        ['info', 'p: score: 3, msg:m, pass:a, fail:b, c'],
+        ['error', 'p: boom'],
+        ['error', 'p: plain'],
+      ],
+    )
+    const bound = bindResults(store, 'b')
+    bound.add({ pass: 'ok' })
+    bound.incr({ n: 1 })
+    bound.push({ l: 1 })
+    assert.equal(bound.has('pass', 'ok'), true)
+    assert.equal(bound.get()?.n, 1)
+    assert.equal(bound.of('p')?.score, 6)
+  })
+})
+
+describe('services', () => {
+  it('provides, finds and refuses duplicates or missing refs', () => {
+    const reg = new ServiceRegistry()
+    const ref = createServiceRef<number>('n')
+    assert.equal(reg.find(ref), undefined)
+    assert.throws(() => reg.get(ref), { code: 'SERVICE_MISSING' })
+    reg.provide(ref, 1)
+    assert.equal(reg.get(ref), 1)
+    assert.throws(() => reg.provide(ref, 2), { code: 'SERVICE_DUPLICATE' })
+  })
+
+  it('extension points are reachable only from plugins that extend the owner', () => {
+    const reg = new ServiceRegistry()
+    const point = createExtensionPoint<{ add(x: string): void }>('auth.mechs')
+    assert.throws(() => reg.extensionPoint('m', ['auth'], point), { code: 'EXTENSION_POINT_MISSING' })
+    const api = { add() {} }
+    reg.publish('auth', point, api)
+    assert.throws(() => reg.publish('other', point, api), { code: 'EXTENSION_POINT_DUPLICATE' })
+    assert.equal(reg.extensionPoint('m', ['auth'], point), api)
+    assert.throws(() => reg.extensionPoint('m', [], point), { code: 'EXTENSION_POINT_DENIED' })
+  })
+})

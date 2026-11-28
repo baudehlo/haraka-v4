@@ -28,7 +28,8 @@
     "conformance:crash": "node conformance/crash/imap.ts",
     "format:check": "biome format .",
     "bench:smtp": "node bench/smtp/budget.ts",
-    "conformance:smtp-diff": "node conformance/smtp/diff.ts"
+    "conformance:smtp-diff": "node conformance/smtp/diff.ts",
+    "bench:kernel": "node bench/kernel/kernel.bench.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

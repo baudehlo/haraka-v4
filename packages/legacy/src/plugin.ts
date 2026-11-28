@@ -1,0 +1,245 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects and plugin APIs are untyped; plugins add expando properties
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import vm from 'node:vm'
+
+import constants from 'haraka-constants'
+
+import { detectShape, type AddressShape } from './address.ts'
+import { projectConfig } from './connection.ts'
+import { logger, pluginConsole } from './logger.ts'
+import * as outbound from './outbound.ts'
+import { HookRunner } from './runner.ts'
+
+const constantNames: Record<string, unknown> = {}
+constants.import(constantNames)
+const expectedGlobals = new Set([...Object.keys(constantNames), 'server'])
+
+/** Globals a plugin created while it loaded: sloppy-mode implicit globals that v3's sandbox kept per plugin. */
+export const newGlobals = new Map<string, string[]>()
+
+const globalKeys = () => new Set(Reflect.ownKeys(globalThis).filter((k): k is string => typeof k === 'string'))
+
+function diffGlobals(before: Set<string>) {
+  return [...globalKeys()].filter((k) => !before.has(k) && !expectedGlobals.has(k))
+}
+
+const bootGlobals = globalKeys()
+const reportFile = process.env.HARAKA_LEGACY_GLOBALS_REPORT
+if (reportFile) {
+  process.on('exit', () => {
+    const rows = [...newGlobals].map(([plugin, keys]) => ({ plugin, at: 'load', keys }))
+    rows.push({ plugin: '*', at: 'exit', keys: diffGlobals(bootGlobals) })
+    fs.appendFileSync(reportFile, `${JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(1), rows })}\n`)
+  })
+}
+
+const exists = (p: string) => fs.existsSync(p)
+const isFile = (p: string) => {
+  try {
+    return fs.statSync(p).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** The project under test. haraka-test-fixtures derives it from its own install path; a symlinked v4 kit cannot. */
+const projectRoot = () => process.env.HARAKA_TEST_ROOT ?? process.cwd()
+
+export const registry = {
+  registered_hooks: {} as Record<
+    string,
+    { plugin: string; method: string; priority: number; timeout: number; order: number }[]
+  >,
+  registered_plugins: {} as Record<string, Plugin>,
+  plugin_list: [] as string[],
+  server: { notes: {} } as Record<string, unknown>,
+  runner: new HookRunner({ wouldLog: logger.would_log }),
+}
+logger.add_log_methods(registry, 'plugins')
+let order = 0
+
+export class Plugin {
+  [k: string]: any
+  name: string
+  base: Record<string, Plugin> = {}
+  timeout = 10
+  hasPackageJson = false
+  plugin_path: string | undefined
+  config: any
+  hooks: Record<string, string[]> = {}
+  last_err = ''
+  server: Record<string, unknown> = { notes: {} }
+  address_shape: AddressShape = 'modern'
+
+  constructor(name: string) {
+    this.name = name.startsWith('haraka-plugin-') ? name.slice(14) : name
+    this.plugin_path = this._get_plugin_path(name)
+    this.config = this._get_config()
+    constants.import(globalThis)
+    logger.add_log_methods(this, this.name)
+    this._compile()
+  }
+
+  register() {}
+
+  haraka_require(name: string) {
+    if (name === 'outbound') return outbound
+    return createRequire(path.join(projectRoot(), 'package.json'))(`./${name}`)
+  }
+
+  core_require(name: string) {
+    return this.haraka_require(name)
+  }
+
+  _get_plugin_path(name = this.name) {
+    this.hasPackageJson = false
+    const root = projectRoot()
+    const paths = exists(path.join(root, 'plugins'))
+      ? [
+          path.resolve(root, 'plugins', `${name}.js`),
+          path.resolve(root, 'plugins', name, 'package.json'),
+          path.resolve(root, 'node_modules', name, 'package.json'),
+        ]
+      : [
+          path.resolve(root, 'node_modules', name, 'package.json'),
+          path.resolve(root, `${name}.js`),
+          path.resolve(root, 'package.json'),
+        ]
+    for (const p of paths) {
+      if (!exists(p)) continue
+      if (p.endsWith(`${path.sep}package.json`) || isFile(path.join(path.dirname(p), 'package.json')))
+        this.hasPackageJson = true
+      return p
+    }
+  }
+
+  _get_config() {
+    const config = projectConfig(projectRoot())
+    if (this.hasPackageJson)
+      return config.module_config(path.dirname(this.plugin_path as string), process.env.HARAKA || projectRoot())
+    if (process.env.HARAKA) return config.module_config(projectRoot(), process.env.HARAKA)
+    if (process.env.HARAKA_TEST_DIR) return config.module_config(process.env.HARAKA_TEST_DIR)
+    return config.module_config(projectRoot())
+  }
+
+  register_hook(hook_name: string, method_name: string, priority?: unknown) {
+    // biome-ignore lint/correctness/useParseIntRadix: v3 parses without a radix, so `0x10` is 16
+    let prio = parseInt(priority as string)
+    if (!prio) prio = 0
+    if (prio > 100) prio = 100
+    if (prio < -100) prio = -100
+    registry.registered_hooks[hook_name] ??= []
+    registry.registered_hooks[hook_name].push({
+      plugin: this.name,
+      method: method_name,
+      priority: prio,
+      timeout: this.timeout,
+      order: order++,
+    })
+    this.hooks[hook_name] ??= []
+    this.hooks[hook_name].push(method_name)
+    registry.runner.register(hook_name, this, method_name, prio)
+    this.loginfo(`registered hook ${hook_name} to ${this.name}.${method_name} priority ${prio}`)
+  }
+
+  inherits(parent_name: string) {
+    const parent = loadAndCompile(parent_name)
+    // An unresolvable core base plugin resolves to this plugin's own package.json; inheriting from it would recurse.
+    if (parent.plugin_path === this.plugin_path) {
+      this.logdebug(`inherits('${parent_name}') not resolvable in test fixtures; skipping`)
+      return
+    }
+    for (const method in parent) {
+      if (!this[method]) this[method] = parent[method]
+    }
+    if (parent.register) parent.register.call(this)
+    this.base[parent_name] = parent
+  }
+
+  _make_custom_require() {
+    const root = projectRoot()
+    const fromRoot = createRequire(path.join(root, 'package.json'))
+    const fromPlugin = createRequire(this.plugin_path as string)
+    return (module: string) => {
+      if (module === './config') return this.config
+      if (!module.startsWith('.')) return fromPlugin(module)
+      for (const candidate of [`${module}.js`, module]) {
+        if (exists(path.join(root, candidate))) return fromRoot(module)
+      }
+      return fromPlugin(module)
+    }
+  }
+
+  _compile() {
+    const pp = this.plugin_path
+    if (!pp) throw 'could not find path to plugin'
+    const before = globalKeys()
+    if (this.hasPackageJson) this._load_package(pp)
+    else this._load_plain(pp)
+    const created = diffGlobals(before)
+    if (created.length) {
+      newGlobals.set(this.name, created)
+      this.logwarn(`plugin created globals while loading: ${created.join(', ')}`)
+    }
+  }
+
+  /** Package plugins load with real require, exports copied onto the instance, constants and server global (plugins.js:142-176). */
+  _load_package(pp: string) {
+    const dir = path.dirname(pp)
+    const req = createRequire(pp)
+    const mod = req(dir)
+    constants.import(globalThis)
+    ;(globalThis as Record<string, unknown>).server = registry.server
+    for (const k in mod) this[k] = mod[k]
+    const main = req.resolve(dir)
+    this.address_shape = detectShape(fs.readFileSync(main, 'utf8'), this.haraka?.address)
+  }
+
+  /**
+   * Plain-file plugins: v3 ran them with vm.runInNewContext. This compiles the same source as a function in this realm,
+   * with the v3 sandbox names as parameters, so Array/Error/Promise are the host's and coverage tools see the file.
+   */
+  _load_plain(pp: string) {
+    let source: string
+    try {
+      source = fs.readFileSync(pp, 'utf8')
+    } catch (err) {
+      throw `Loading plugin ${this.name} failed: ${err}`
+    }
+    const scope: Record<string, unknown> = {
+      require: this._make_custom_require(),
+      __filename: pp,
+      __dirname: path.dirname(pp),
+      exports: this,
+      module: { exports: this },
+      console: pluginConsole(this.name),
+      fetch,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      setImmediate,
+      process,
+      Buffer,
+      Math,
+      server: registry.server,
+    }
+    constants.import(scope)
+    const names = Object.keys(scope)
+    const fn = vm.compileFunction(`"use strict";\n${source}`, names, { filename: pp })
+    fn.apply(
+      scope,
+      names.map((n) => scope[n]),
+    )
+    this.address_shape = detectShape(source)
+  }
+}
+
+export function loadAndCompile(name: string) {
+  const plugin = new Plugin(name)
+  if (!plugin.plugin_path) throw `Loading plugin ${plugin.name} failed: No plugin with this name found`
+  plugin._compile()
+  return plugin
+}

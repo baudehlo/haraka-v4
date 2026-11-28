@@ -5,13 +5,73 @@
   "@biomejs/cli-darwin-arm64": [
     "MIT OR Apache-2.0"
   ],
+  "@haraka/email-address": [
+    "MIT"
+  ],
+  "@redis/bloom": [
+    "MIT"
+  ],
+  "@redis/client": [
+    "MIT"
+  ],
+  "@redis/json": [
+    "MIT"
+  ],
+  "@redis/search": [
+    "MIT"
+  ],
+  "@redis/time-series": [
+    "MIT"
+  ],
   "@types/node": [
     "MIT"
   ],
   "@typescript/typescript-darwin-arm64": [
     "Apache-2.0"
   ],
+  "encoding-japanese": [
+    "MIT"
+  ],
   "fast-check": [
+    "MIT"
+  ],
+  "haraka-config": [
+    "MIT"
+  ],
+  "haraka-constants": [
+    "MIT"
+  ],
+  "haraka-email-message": [
+    "MIT"
+  ],
+  "haraka-message-stream": [
+    "MIT"
+  ],
+  "haraka-notes": [
+    "MIT"
+  ],
+  "haraka-results": [
+    "MIT"
+  ],
+  "haraka-utils": [
+    "MIT"
+  ],
+  "hjson": [
+    "MIT"
+  ],
+  "iconv-lite": [
+    "MIT"
+  ],
+  "ipaddr.js": [
+    "MIT"
+  ],
+  "libbase64": [
+    "MIT"
+  ],
+  "libmime": [
+    "MIT"
+  ],
+  "libqp": [
     "MIT"
   ],
   "mitata": [
@@ -20,10 +80,19 @@
   "pure-rand": [
     "MIT"
   ],
+  "redis": [
+    "MIT"
+  ],
+  "safer-buffer": [
+    "MIT"
+  ],
   "typescript": [
     "Apache-2.0"
   ],
   "undici-types": [
     "MIT"
+  ],
+  "yaml": [
+    "ISC"
   ]
 }

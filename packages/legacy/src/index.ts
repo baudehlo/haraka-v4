@@ -1,2 +1,11 @@
-export type * from './runner.ts'
+/// <reference path="./types/haraka.d.ts" />
 export type * from './compat.ts'
+export * from './runner.ts'
+export { Connection, createConnection, projectConfig } from './connection.ts'
+export { Transaction, createTransaction } from './transaction.ts'
+export { Plugin, loadAndCompile, registry, newGlobals } from './plugin.ts'
+export { logger, pluginConsole } from './logger.ts'
+export { LegacyAddress, detectShape, toShape } from './address.ts'
+export * as outbound from './outbound.ts'
+export { connectionContext, runPhase } from './phase.ts'
+export { bindCompat, legacyDecision, legacyDefinition } from './bridge.ts'
