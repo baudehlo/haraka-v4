@@ -1,1 +1,12 @@
-export {}
+import { createExtensionPoint, createServiceRef } from '@haraka/core'
+import type { OutboundTransport } from './outbound.ts'
+import type { QueueStore } from './store.ts'
+
+export type * from './item.ts'
+export type * from './tls-policy.ts'
+export type * from './store.ts'
+export type * from './outbound.ts'
+
+export const queueStoreRef = createServiceRef<QueueStore>('queue.store')
+export const queueStoresExtensionPoint = createExtensionPoint<{ add(name: string, create: (opts: Readonly<Record<string, unknown>>) => QueueStore): void }>('queue.stores')
+export const outboundTransportsExtensionPoint = createExtensionPoint<{ add(transport: OutboundTransport): void }>('queue.outboundTransports')
