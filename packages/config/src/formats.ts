@@ -6,6 +6,8 @@ const SECTION = /^\s*\[([^\]]*)\]\s*$/
 const PARAM = /^\s*([\w@:._+\-/[\]]+)\s*(?:=\s*(.*?)\s*)?$/
 const COMMENT = /^\s*[;#]/
 const CONTINUATION = /\\[ \t]*$/
+/** `[policy]` keys are `finding=value` (00 §9.2): `mfrom=fail = reject 550 5.7.23`. */
+const POLICY_RULE = /^\s*([\w@:._+\-/]+=[^\s=]+)\s+=\s*(.*?)\s*$/
 const UNSAFE = new Set(['__proto__', 'constructor', 'prototype'])
 
 export interface ParseResult {
@@ -43,7 +45,7 @@ export function parseIni(file: string, text: string): ParseResult {
     }
     const line = `${pre}${raw}`
     pre = ''
-    const m = PARAM.exec(line)
+    const m = (sectionName === 'policy' ? POLICY_RULE.exec(line) : null) ?? PARAM.exec(line)
     if (!m) {
       issues.push({ file, path: [sectionName], line: i + 1, message: `invalid line: ${line.trim()}` })
       continue

@@ -81,6 +81,13 @@ describe('ini', () => {
 
   it('lists skip blanks and comments', () => {
     assert.deepEqual(parseList('a\n\n# no\n b \r\n;x'), ['a', 'b'])
+    assert.deepEqual(
+      parseIni('p.ini', '[policy]\nmfrom=fail = reject 550 5.7.23\nhelo=none=tempfail\n[main]\na=b = c\n').value,
+      {
+        main: { a: 'b = c' },
+        policy: { 'mfrom=fail': 'reject 550 5.7.23', helo: 'none=tempfail' },
+      },
+    )
   })
 
   it('env names', () => {
@@ -94,7 +101,7 @@ describe('loader: directory', () => {
     const dir = tmpDir('cfg')
     const defaults = tmpDir('cfg-def')
     writeTree(dir, {
-      'smtp.ini': '[main]\nport=2525\nsecret=${file:' + path.join(dir, 'pw') + '}\nlisten=${env:LISTEN:-[::]:25}\n',
+      'smtp.ini': `[main]\nport=2525\nsecret=\${file:${path.join(dir, 'pw')}}\nlisten=\${env:LISTEN:-[::]:25}\n`,
       pw: 's3cret\n',
     })
     writeTree(defaults, { 'smtp.ini': '[main]\nport=25\nnodes=4\n[tls]\nenabled=true\n' })
