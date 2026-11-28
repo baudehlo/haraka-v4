@@ -19,5 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat: fast-check model-test scaffolding
 - feat: imaptest docker runner
 - feat: Dovecot differential replay
+- feat: config schema() with JSON Schema export
+- feat: explicit hook-map composition (HarakaHooks)
+- feat: lifecycle hook kind
+- feat: definePlugin accepts a DSL shape or schema
+- feat: queue delayed event, terminal-event rule
+- refactor!: drop ctx.onUndo
 - ci: GitHub workflow for Node 24.12, 26, 27
 - docs: AGENTS.md v4 rules
