@@ -211,6 +211,7 @@ describe('store processes', () => {
         count: 1,
         groupCommitMs: 2,
         pageSize: 9,
+      fullfsync: true,
       },
     )
     assert.throws(() => parseStoreProcessArgs(['--dir', 'd']), /usage/)
