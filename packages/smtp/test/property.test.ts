@@ -120,7 +120,7 @@ describe('chunk-split invariance (00 §3.2.1)', () => {
         const bytes = Buffer.from(units.join(''), 'latin1')
         assert.deepEqual(runDeferred(split(bytes, cuts), opts), runDeferred([bytes], opts))
       }),
-      { numRuns: 400 },
+      { numRuns: Number(process.env.SMTP_SPLIT_RUNS ?? 400) },
     )
   })
 
@@ -138,7 +138,7 @@ describe('chunk-split invariance (00 §3.2.1)', () => {
           assert.deepEqual(runImmediate(parts, opts), runImmediate(whole, opts))
         },
       ),
-      { numRuns: 400 },
+      { numRuns: Number(process.env.SMTP_SPLIT_RUNS ?? 400) },
     )
   })
 
@@ -216,7 +216,7 @@ describe('parser fuzzing (06 M15)', () => {
           assert.ok(h.events.filter((e) => e.type === 'closed').length <= 1)
         },
       ),
-      { numRuns: 2000 },
+      { numRuns: Number(process.env.SMTP_FUZZ_RUNS ?? 2000) },
     )
   })
 })
