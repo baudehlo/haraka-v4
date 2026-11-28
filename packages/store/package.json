@@ -1,0 +1,14 @@
+{
+  "name": "@haraka/store",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "AccountStore and the four driver interfaces: mail store, blob store, search index, notifier",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

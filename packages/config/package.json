@@ -1,0 +1,14 @@
+{
+  "name": "@haraka/config",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Config schemas, snapshots, env and secret references, JSON Schema export",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

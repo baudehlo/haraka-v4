@@ -1,0 +1,14 @@
+{
+  "name": "@haraka/message-index",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Message index: MIME tree with byte ranges, ENVELOPE, BODYSTRUCTURE, sort and thread keys",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "haraka-v4-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "workspaces": [
+    "packages/*"
+  ]
+}

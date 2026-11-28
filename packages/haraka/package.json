@@ -1,0 +1,14 @@
+{
+  "name": "haraka",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "CLI daemon and createServer() library entry",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
