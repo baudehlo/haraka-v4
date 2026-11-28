@@ -78,9 +78,9 @@ export interface BodyPartInfo {
 }
 
 /**
- * Every hook core fires for SMTP/LMTP sessions, keyed by name. All 34 v3 hook names are here with v3 meaning
- * (01 §12.3), plus native additions marked NEW. Other packages augment this interface: `@haraka/queue` (outbound),
- * `@haraka/imap`, `@haraka/deliver`, `@haraka/store` (store events), `@haraka/auth`.
+ * Every hook core fires, keyed by name: each v3 session, lifecycle and log hook with its v3 meaning (01 §12.3), plus
+ * native additions marked NEW. Other packages augment this interface: `@haraka/queue` (the v3 outbound hooks),
+ * `@haraka/imap`, `@haraka/deliver`, `@haraka/store` (store events).
  */
 export interface HookMap {
   /** v3; legacy stage only. Runs once in each process that hosts plugins. Native plugins use `setup()`. */

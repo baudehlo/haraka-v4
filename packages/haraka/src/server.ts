@@ -1,0 +1,95 @@
+import type {
+  AnyPluginDefinition,
+  Cancellable,
+  ExternalPluginSpec,
+  ListenerInfo,
+  LogLevel,
+  LogSink,
+  MaybePromise,
+  RecordedDecision,
+  ChangeLogEntry,
+  ServiceRef,
+  TransactionId,
+  QueueId,
+} from '@haraka/core'
+import { createExtensionPoint } from '@haraka/core'
+import type { LibraryConfig, ReloadResult } from '@haraka/config'
+import type { QueueStore } from '@haraka/queue'
+import type { BlobStore, MailStoreDriver, Notifier, SearchIndex } from '@haraka/store'
+import type { RunningListener } from '@haraka/wire'
+
+export interface ServiceProvision<T = unknown> {
+  readonly ref: ServiceRef<T>
+  readonly impl: T
+}
+
+/**
+ * Library mode (00 §3.2.11, §9.5): the server the `haraka` CLI runs, configured with plain objects of the same
+ * schemas as the files. `config/plugins` becomes `config.plugins`; native plugin modules are passed as values here
+ * instead of being resolved by name.
+ */
+export interface CreateServerOptions {
+  /** Either a config directory (daemon behaviour, with watching) or one object per config file. */
+  readonly config: { readonly dir: string; readonly watch?: boolean } | LibraryConfig
+  /** Native plugins by value; config/plugins (or `config.plugins`) still decides order and scope. */
+  readonly plugins?: readonly AnyPluginDefinition[]
+  readonly external?: readonly ExternalPluginSpec[]
+  /** Injected services (DNS, clock, KV, metrics): the test kit's seam, no mocks (00 §3.2.13). */
+  readonly services?: readonly ServiceProvision[]
+  /** Apply `HARAKA_*` env overrides in library mode. Default false. */
+  readonly env?: boolean
+  readonly log?: { readonly sinks: readonly LogSink[]; readonly level?: LogLevel }
+  readonly queue?: QueueStore
+  /** Injected store drivers; the test kit passes in-memory drivers that pass the conformance kit (08 §3). */
+  readonly store?: { readonly mailStore: MailStoreDriver; readonly blobs: BlobStore; readonly search: SearchIndex; readonly notifier: Notifier }
+  /** Library mode always runs in-process; `nodes` is a daemon setting. */
+  readonly signal?: Cancellable
+}
+
+export interface HealthReport {
+  readonly live: boolean
+  /** False while booting, draining, or when a required service (queue store, mail store) is down. */
+  readonly ready: boolean
+  readonly checks: readonly { readonly name: string; readonly ok: boolean; readonly detail?: string }[]
+}
+
+/** `haraka explain <id>` (00 §6): every decision and change for one transaction or queue item. */
+export interface Explanation {
+  readonly id: TransactionId | QueueId
+  readonly decisions: readonly RecordedDecision[]
+  readonly changes: readonly ChangeLogEntry[]
+}
+
+/** A client connection over an in-memory pipe, for the test kit: real engine, real kernel, no socket. */
+export interface InjectedConnection {
+  write(bytes: Uint8Array | string): void
+  /** Resolves with everything the server wrote since the last read, once it is idle. */
+  read(signal?: Cancellable): Promise<Uint8Array>
+  end(): Promise<void>
+}
+
+export interface Server {
+  /** Opens every configured listener. */
+  listen(): Promise<readonly RunningListener[]>
+  readonly listeners: readonly ListenerInfo[]
+  inject(listener: string, remote?: { readonly ip: string; readonly port: number }): InjectedConnection
+  reload(): Promise<readonly ReloadResult<unknown>[]>
+  health(): HealthReport
+  explain(id: TransactionId | QueueId, signal?: Cancellable): Promise<Explanation | null>
+  /** Stop accepting, let sessions finish up to `deadlineMs`, flush the queue store. */
+  drain(deadlineMs: number): Promise<void>
+  close(): Promise<void>
+}
+
+export type CreateServer = (options: CreateServerOptions) => Promise<Server>
+
+export interface AdminRoute {
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  /** Under `/api/v1/`. */
+  readonly path: string
+  readonly scope: 'operator' | 'tenant' | 'user'
+  handle(request: Request, params: Readonly<Record<string, string>>): MaybePromise<Response>
+}
+
+/** Replaces v3 `init_http` for native plugins: routes on the admin HTTP API (00 §3.2.9). */
+export const adminRoutesExtensionPoint = createExtensionPoint<{ add(route: AdminRoute): void }>('haraka.adminRoutes')
