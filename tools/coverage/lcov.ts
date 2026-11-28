@@ -23,7 +23,12 @@ export function parseLcov(text: string, cwd = process.cwd()): FileCoverage[] {
     const key = colon < 0 ? line : line.slice(0, colon)
     const value = line.slice(colon + 1)
     if (key === 'SF') {
-      current = { file: path.relative(cwd, path.resolve(cwd, value)), lines: zero(), branches: zero(), functions: zero() }
+      current = {
+        file: path.relative(cwd, path.resolve(cwd, value)),
+        lines: zero(),
+        branches: zero(),
+        functions: zero(),
+      }
       continue
     }
     if (!current) continue
