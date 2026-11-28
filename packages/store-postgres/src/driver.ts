@@ -35,7 +35,7 @@ import {
 import pg from 'pg'
 import { compileQuery, inSet, SQL_QUERY_KEYS } from './query.ts'
 import { MIGRATIONS, migrateSchema, SCHEMA_VERSION, SERVER_METADATA } from './schema.ts'
-import { type Db, query, row, rows, transaction, toJsonb, types } from './sql.ts'
+import { type Db, ignore, query, row, rows, transaction, toJsonb, types } from './sql.ts'
 
 const MAX_UID = 0xffff_ffff
 const INDEX_FIELDS: readonly MetaField[] = ['envelope', 'bodyStructure', 'preview', 'sort', 'thread', 'index']
@@ -107,6 +107,8 @@ const randomId = (kind: 'email' | 'thread') => `${kind === 'email' ? 'M' : 'T'}$
 const noMailbox = (id: string) => new StoreError('STORE_NO_MAILBOX', `mailbox ${id} does not exist`)
 /** Mailbox ids are decimal; anything else names no mailbox (and must not reach a bigint cast). */
 const mailboxKey = (id: MailboxId | string) => (/^[1-9]\d{0,17}$/.test(id) ? id : '0')
+/** JS string order (UTF-16 code units), as StoreEngine sorts; SQL collations differ. */
+const nameOrder = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : 1)
 const sum = (xs: readonly number[]) => xs.reduce((n, x) => n + x, 0)
 const spaced = (flags: readonly Flag[]) => flags.join(' ')
 
@@ -180,11 +182,9 @@ function checkUidSpace(mb: MailboxRow, n: number): void {
 /** The members of `set` that are not in `present` (ascending), as ranges: no expansion of `1:4294967295`. */
 function gaps(present: readonly number[], uidNext: number, within?: UidSet): UidSet {
   const out: [Uid, Uid][] = []
+  // gaps are separated by present UIDs and `within` ranges by absent ones, so pieces never touch: no merging
   const push = (first: number, last: number) => {
-    if (first > last) return
-    const prev = out.at(-1)
-    if (prev && prev[1] + 1 >= first) prev[1] = last
-    else out.push([first, last])
+    if (first <= last) out.push([first, last])
   }
   const clip = (first: number, last: number) => {
     if (!within) return push(first, last)
@@ -220,7 +220,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
     options: [opts.pool?.options, `-c search_path=${schema}`].filter(Boolean).join(' '),
   })
   // an idle client whose server went away emits 'error' on the pool; the next checkout reconnects
-  pool.on('error', () => {})
+  pool.on('error', ignore)
   const write = <T>(fn: (tx: pg.PoolClient) => Promise<T>, signal?: AbortSignal) =>
     transaction(pool, { retries }, fn, signal)
   const read = <T>(fn: (tx: pg.PoolClient) => Promise<T>, signal?: AbortSignal) =>
@@ -243,8 +243,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
         aid,
         mailboxKey(`${id}`),
       ])
-      if (!found) throw noMailbox(`${id}`)
-      return toInfo(found)
+      return toInfo(found as InfoRow)
     }
 
     /** Takes the account row lock (held to COMMIT) and the next MODSEQ, moving the quota counters (contract 8). */
@@ -463,7 +462,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
 
     const listMailboxes = async (signal?: AbortSignal) => {
       const all = await query<InfoRow>(pool, `SELECT ${INFO} FROM mailboxes mb WHERE mb.aid = $1`, [aid], signal)
-      return all.map(toInfo).toSorted((a, b) => (a.name < b.name ? -1 : 1))
+      return all.map(toInfo).toSorted(nameOrder)
     }
 
     /** The account row; gone when the account was deleted under an open driver. */
@@ -548,7 +547,6 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
         return Uint32Array.from(r.uids ?? [])
       },
       async *meta(mailbox, uids, fields, signal) {
-        signal?.throwIfAborted()
         const mb = await mailboxRow(pool, mailbox)
         const want = new Set(fields)
         const cols = `${ROW}${INDEX_FIELDS.some((f) => want.has(f)) ? ', m.index' : ''}`
@@ -562,7 +560,6 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
         }
       },
       async *changedUids(mailbox, since, signal) {
-        signal?.throwIfAborted()
         const mb = await mailboxRow(pool, mailbox)
         let after = 0
         for (;;) {
@@ -735,7 +732,6 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
         return ids
       },
       async sort(mailbox, keys, within, signal) {
-        signal?.throwIfAborted()
         const mb = await mailboxRow(pool, mailbox)
         const found: MessageRow[] = []
         let after = 0
@@ -884,7 +880,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
         return all
           .filter((e) => wanted.some((w) => under(e.name, w)))
           .filter((e) => o.maxSize === undefined || e.value.length <= o.maxSize)
-          .toSorted((a, b) => (a.name < b.name ? -1 : 1))
+          .toSorted(nameOrder)
       },
       setMetadata: (mailbox, entries, signal) =>
         write(async (tx) => {
@@ -959,7 +955,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
           const bound = before > acc.modseq + 1n ? acc.modseq + 1n : before
           const n = await tx.query('DELETE FROM changes WHERE aid = $1 AND modseq < $2', [aid, bound])
           await tx.query('UPDATE accounts SET trimmed_below = $2 WHERE aid = $1', [aid, bound])
-          return n.rowCount ?? 0
+          return n.rowCount as number
         }, signal),
       async *blobs(signal) {
         let after = ''

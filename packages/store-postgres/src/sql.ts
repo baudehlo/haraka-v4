@@ -57,17 +57,21 @@ export function storeError(err: unknown): unknown {
   const fail = (c: ConstructorParameters<typeof StoreError>[0], temporary = false) =>
     new StoreError(c, `postgres: ${err.message}`, { cause: err, temporary })
   if (err instanceof pg.DatabaseError) {
+    const state = code as string
     // only a mailbox name can collide by request; any other constraint is a broken UID/MODSEQ/row invariant
-    if (code === '23505' && (err as pg.DatabaseError).constraint === 'mailboxes_aid_name_key')
+    if (state === '23505' && (err as pg.DatabaseError).constraint === 'mailboxes_aid_name_key')
       return fail('STORE_EXISTS')
-    if (code?.startsWith('23')) return fail('STORE_INVARIANT')
-    if (code === '42P01' || code === '3F000' || code === '42703') return fail('STORE_SCHEMA')
-    if (code?.startsWith('22')) return fail('STORE_CANNOT')
-    return fail('STORE_UNAVAILABLE', UNAVAILABLE.test(code ?? '') || RETRY.has(code ?? ''))
+    if (state.startsWith('23')) return fail('STORE_INVARIANT')
+    if (state === '42P01' || state === '3F000' || state === '42703') return fail('STORE_SCHEMA')
+    if (state.startsWith('22')) return fail('STORE_CANNOT')
+    return fail('STORE_UNAVAILABLE', UNAVAILABLE.test(state) || RETRY.has(state))
   }
   if (code?.startsWith('E') || LOST.test(err.message)) return fail('STORE_UNAVAILABLE', true)
   return err
 }
+
+/** For pg 'error' events whose failure also reaches the waiting query or the next checkout. */
+export const ignore = () => {}
 
 export type Db = pg.Pool
 export type Tx = pg.PoolClient | pg.Pool
@@ -106,24 +110,30 @@ export async function transaction<T>(
     let client: pg.PoolClient | undefined
     try {
       client = await pool.connect()
+      // a checked-out client whose server goes away emits 'error' besides failing the query; unheard, it would crash
+      client.on('error', ignore)
       await client.query(opts.readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
       const result = await fn(client)
       await client.query('COMMIT')
-      client.release()
+      release(client)
       return result
     } catch (err) {
-      if (client) {
-        const broken = await client.query('ROLLBACK').then(
-          () => undefined,
-          (e: unknown) => e,
+      if (client)
+        await client.query('ROLLBACK').then(
+          () => release(client as pg.PoolClient),
+          (broken: Error) => release(client as pg.PoolClient, broken),
         )
-        client.release(broken as Error | undefined)
-      }
       const state = sqlState(err instanceof StoreError ? err.cause : err)
       if (!RETRY.has(state ?? '') || attempt >= opts.retries) throw storeError(err)
       await new Promise((r) => setTimeout(r, Math.random() * 10 * 2 ** attempt))
     }
   }
+}
+
+/** Back to the pool; a client that failed ROLLBACK is destroyed. */
+function release(client: pg.PoolClient, broken?: Error): void {
+  client.off('error', ignore)
+  client.release(broken)
 }
 
 /** A single statement outside a transaction. */

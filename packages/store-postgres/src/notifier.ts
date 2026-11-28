@@ -1,6 +1,7 @@
 import type { AccountId, Cancellable, MailboxId } from '@haraka/core'
 import { beaconMatches, type ChangeBeacon, type ChangeType, type MailboxSet, type Notifier } from '@haraka/store'
 import pg from 'pg'
+import { ignore } from './sql.ts'
 
 export interface PostgresNotifierOptions {
   readonly connectionString?: string
@@ -43,7 +44,7 @@ export function createPostgresNotifier(opts: PostgresNotifierOptions = {}): Noti
   const base = opts.reconnectMs ?? 100
   const pool = new pg.Pool({ ...config, max: 2 })
   // an idle publishing client whose server went away emits 'error'; the next publish reconnects
-  pool.on('error', () => {})
+  pool.on('error', ignore)
   const subs = new Set<Subscriber>()
   let listener: pg.Client | null = null
   let connecting: Promise<void> | null = null
@@ -63,12 +64,12 @@ export function createPostgresNotifier(opts: PostgresNotifierOptions = {}): Noti
   const lost = (client: pg.Client) => {
     if (listener !== client) return
     listener = null
-    client.end().catch(() => {})
+    client.end().catch(ignore)
     schedule()
   }
 
   const schedule = () => {
-    if (closed || timer) return
+    if (closed) return
     timer = setTimeout(
       () => {
         timer = undefined
@@ -87,7 +88,7 @@ export function createPostgresNotifier(opts: PostgresNotifierOptions = {}): Noti
       await client.query(`LISTEN ${pg.escapeIdentifier(channel)}`)
     } catch {
       failures++
-      await client.end().catch(() => {})
+      await client.end().catch(ignore)
       connecting = null
       schedule()
       return

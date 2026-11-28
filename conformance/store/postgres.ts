@@ -69,7 +69,10 @@ export async function startPostgres(image = 'postgres:17', bin = 'docker'): Prom
 export function lazyPostgres(): { url(): Promise<string>; stop(): Promise<void> } {
   let server: Promise<PostgresServer> | undefined
   return {
-    url: async () => (await (server ??= startPostgres())).url,
+    async url() {
+      server ??= startPostgres()
+      return (await server).url
+    },
     stop: async () => (server ? (await server).stop() : undefined),
   }
 }

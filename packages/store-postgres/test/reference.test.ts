@@ -184,8 +184,8 @@ describe('store-postgres behaves like the in-memory reference', () => {
     await same(`${label}: verify`, (d) => d.verify())
   }
 
-  const id = async (name: string) =>
-    ((await (pair[0]?.d as AccountDriver).mailboxes()).find((m) => m.name === name) as { id: MailboxId }).id
+  const memory = () => (pair[0] as { d: AccountDriver }).d
+  const id = async (name: string) => ((await memory().mailboxes()).find((m) => m.name === name) as { id: MailboxId }).id
 
   it('gives the same reads and errors through a scripted session', async () => {
     const inbox = await id('INBOX')
@@ -254,9 +254,9 @@ describe('store-postgres behaves like the in-memory reference', () => {
     )
     await same('metadata server', (d) =>
       d.setMetadata(null, [
+        { name: '/shared/a/b/c', value: v('1') },
         { name: '/shared/a', value: v('333') },
         { name: '/shared/a/b', value: v('1') },
-        { name: '/shared/a/b/c', value: v('1') },
       ]),
     )
     await same('metadata none', (d) => d.setMetadata(null, []))
@@ -281,7 +281,7 @@ describe('store-postgres behaves like the in-memory reference', () => {
     await same('trim', (d) => d.trimTombstones(15n))
     await same('trim below', (d) => d.trimTombstones(10n))
     await snapshot('trimmed')
-    const high = (await (pair[0]?.d as AccountDriver).highestModseq()) as Modseq
+    const high = (await memory().highestModseq()) as Modseq
     await same('trim all', (d) => d.trimTombstones(high + 50n))
     await snapshot('trimmed all')
   })
