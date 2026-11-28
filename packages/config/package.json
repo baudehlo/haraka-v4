@@ -12,6 +12,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@haraka/core": "*"
+    "@haraka/core": "*",
+    "yaml": "^2.9.1"
   }
 }

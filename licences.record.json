@@ -25,5 +25,8 @@
   ],
   "undici-types": [
     "MIT"
+  ],
+  "yaml": [
+    "ISC"
   ]
 }

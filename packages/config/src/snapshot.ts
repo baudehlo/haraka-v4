@@ -62,6 +62,8 @@ export interface LoadOptions {
   readonly format?: ConfigFormat
   /** Missing file = schema defaults. Default true; false makes a missing file CONFIG_NOT_FOUND. */
   readonly optional?: boolean
+  /** The plugin's own config dir: its file is the base the install's file is merged over, key by key. */
+  readonly defaultsDir?: string
 }
 
 /** Where a loader reads from. The daemon uses `directory`; library mode passes `objects` (00 §9.5). */
