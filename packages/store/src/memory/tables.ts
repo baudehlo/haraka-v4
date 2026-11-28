@@ -1,0 +1,238 @@
+import type { BlobId, MailboxId, Modseq, Uid } from '@haraka/core'
+import type { MessageIndex } from '@haraka/message-index'
+import type { Change } from '../changes.ts'
+import type { AccountRow, MailboxCounts, MailboxRow, MessageRow, Tables } from '../core/tables.ts'
+import { hasFlag, keywordsOf } from '../flags.ts'
+import type { AclEntry, Flag } from '../model.ts'
+
+type StoredMessage = MessageRow & { readonly index: MessageIndex }
+
+const withoutIndex = ({ index: _, ...row }: StoredMessage): MessageRow => row
+
+export const INITIAL_ACCOUNT: AccountRow = {
+  modseq: 0n,
+  uidValidity: 0,
+  trimmedBelow: 1n,
+  nextMailbox: 1,
+  storage: 0,
+  messages: 0,
+}
+
+/**
+ * `Tables` in plain maps. `atomic` keeps an undo journal: every write records its inverse, and a throw replays the
+ * journal backwards. Rows are immutable objects, so handing them out needs no copy.
+ */
+export class MemoryTables implements Tables {
+  #account: AccountRow = INITIAL_ACCOUNT
+  readonly #mailboxes = new Map<MailboxId, MailboxRow>()
+  readonly #messages = new Map<MailboxId, Map<Uid, StoredMessage>>()
+  #changes: Change[] = []
+  readonly #subscriptions = new Set<string>()
+  readonly #acl = new Map<MailboxId, Map<string, string>>()
+  readonly #metadata = new Map<MailboxId | null, Map<string, Uint8Array>>()
+  #journal: (() => void)[] | null = null
+
+  #undo(fn: () => void): void {
+    this.#journal?.push(fn)
+  }
+
+  #put<K, V>(map: Map<K, V>, key: K, value: V | undefined): void {
+    const had = map.has(key)
+    const old = map.get(key)
+    this.#undo(() => (had ? map.set(key, old as V) : map.delete(key)))
+    if (value === undefined) map.delete(key)
+    else map.set(key, value)
+  }
+
+  atomic<T>(fn: () => T): T {
+    if (this.#journal) return fn()
+    const journal: (() => void)[] = []
+    this.#journal = journal
+    try {
+      return fn()
+    } catch (err) {
+      for (const undo of journal.reverse()) undo()
+      throw err
+    } finally {
+      this.#journal = null
+    }
+  }
+
+  account(): AccountRow {
+    return this.#account
+  }
+
+  setAccount(row: AccountRow): void {
+    const old = this.#account
+    this.#undo(() => (this.#account = old))
+    this.#account = row
+  }
+
+  mailboxes(): MailboxRow[] {
+    return [...this.#mailboxes.values()]
+  }
+
+  mailbox(id: MailboxId): MailboxRow | undefined {
+    return this.#mailboxes.get(id)
+  }
+
+  mailboxByName(name: string): MailboxRow | undefined {
+    for (const row of this.#mailboxes.values()) if (row.name === name) return row
+    return undefined
+  }
+
+  putMailbox(row: MailboxRow): void {
+    this.#put(this.#mailboxes, row.id, row)
+    if (!this.#messages.has(row.id)) this.#put(this.#messages, row.id, new Map())
+  }
+
+  removeMailbox(id: MailboxId): void {
+    this.#put(this.#mailboxes, id, undefined)
+    this.#put(this.#messages, id, undefined)
+    this.#put(this.#acl, id, undefined)
+    this.#put(this.#metadata, id, undefined)
+  }
+
+  #box(id: MailboxId): Map<Uid, StoredMessage> {
+    return this.#messages.get(id) as Map<Uid, StoredMessage>
+  }
+
+  /** Map order is UID order: inserts only ever take UIDNEXT, and an undone delete re-sorts. */
+  uids(id: MailboxId): Uint32Array {
+    return Uint32Array.from(this.#box(id).keys())
+  }
+
+  messages(id: MailboxId, uids: readonly Uid[], withIndex: boolean): MessageRow[] {
+    const box = this.#box(id)
+    const out: MessageRow[] = []
+    for (const uid of uids) {
+      const row = box.get(uid)
+      if (row) out.push(withIndex ? row : withoutIndex(row))
+    }
+    return out
+  }
+
+  scan(id: MailboxId, after: Uid, limit: number, withIndex: boolean): MessageRow[] {
+    const out: MessageRow[] = []
+    for (const row of this.#box(id).values()) {
+      if (row.uid <= after) continue
+      if (out.length === limit) break
+      out.push(withIndex ? row : withoutIndex(row))
+    }
+    return out
+  }
+
+  changedUids(id: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {
+    const out: Uid[] = []
+    for (const row of this.#box(id).values()) {
+      if (out.length === limit) break
+      if (row.uid > after && row.modseq > since) out.push(row.uid)
+    }
+    return out
+  }
+
+  counts(id: MailboxId): MailboxCounts {
+    let unseen = 0
+    let deleted = 0
+    let size = 0
+    const keywords = new Map<string, string>()
+    const box = this.#box(id)
+    for (const row of box.values()) {
+      if (!hasFlag(row.flags, '\\Seen')) unseen++
+      if (hasFlag(row.flags, '\\Deleted')) deleted++
+      size += row.size
+      for (const k of keywordsOf(row.flags)) if (!keywords.has(k.toLowerCase())) keywords.set(k.toLowerCase(), k)
+    }
+    return { messages: box.size, unseen, deleted, size, keywords: [...keywords.values()] }
+  }
+
+  insertMessage(row: StoredMessage): void {
+    this.#put(this.#box(row.mailbox), row.uid, row)
+  }
+
+  setFlags(id: MailboxId, uid: Uid, flags: readonly Flag[], modseq: Modseq): void {
+    const box = this.#box(id)
+    this.#put(box, uid, { ...(box.get(uid) as StoredMessage), flags, modseq })
+  }
+
+  deleteMessage(id: MailboxId, uid: Uid): void {
+    const box = this.#box(id)
+    const row = box.get(uid) as StoredMessage
+    box.delete(uid)
+    this.#undo(() => {
+      box.set(uid, row)
+      const sorted = [...box.entries()].sort((a, b) => a[0] - b[0])
+      box.clear()
+      for (const [k, v] of sorted) box.set(k, v)
+    })
+  }
+
+  addChange(change: Change): void {
+    const n = this.#changes.length
+    this.#undo(() => this.#changes.splice(n))
+    this.#changes.push(change)
+  }
+
+  changes(since: Modseq, until: Modseq, limit: number): Change[] {
+    const out: Change[] = []
+    for (const c of this.#changes) {
+      if (out.length === limit) break
+      if (c.modseq > since && c.modseq <= until) out.push(c)
+    }
+    return out
+  }
+
+  expungedSince(id: MailboxId, since: Modseq): Uid[] {
+    const out: Uid[] = []
+    for (const c of this.#changes)
+      if (c.type === 'expunge' && c.mailbox === id && c.modseq > since)
+        for (const [first, last] of c.uids.ranges) for (let u = first; u <= last; u++) out.push(u)
+    return out
+  }
+
+  trimChanges(before: Modseq): number {
+    const old = this.#changes
+    this.#undo(() => (this.#changes = old))
+    this.#changes = old.filter((c) => c.modseq >= before)
+    return old.length - this.#changes.length
+  }
+
+  subscriptions(): string[] {
+    return [...this.#subscriptions]
+  }
+
+  setSubscribed(name: string, subscribed: boolean): void {
+    const had = this.#subscriptions.has(name)
+    this.#undo(() => (had ? this.#subscriptions.add(name) : this.#subscriptions.delete(name)))
+    if (subscribed) this.#subscriptions.add(name)
+    else this.#subscriptions.delete(name)
+  }
+
+  acl(id: MailboxId): AclEntry[] {
+    return [...(this.#acl.get(id) ?? [])].map(([identifier, rights]) => ({ identifier, rights }))
+  }
+
+  setAcl(id: MailboxId, identifier: string, rights: string | null): void {
+    const entries = new Map(this.#acl.get(id))
+    if (rights === null) entries.delete(identifier)
+    else entries.set(identifier, rights)
+    this.#put(this.#acl, id, entries)
+  }
+
+  metadata(id: MailboxId | null): { readonly name: string; readonly value: Uint8Array }[] {
+    return [...(this.#metadata.get(id) ?? [])].map(([name, value]) => ({ name, value }))
+  }
+
+  setMetadata(id: MailboxId | null, name: string, value: Uint8Array | null): void {
+    const entries = new Map(this.#metadata.get(id))
+    if (value === null) entries.delete(name)
+    else entries.set(name, value.slice())
+    this.#put(this.#metadata, id, entries)
+  }
+
+  blobs(after: string, limit: number): BlobId[] {
+    const ids = new Set<BlobId>()
+    for (const box of this.#messages.values()) for (const row of box.values()) if (row.blob > after) ids.add(row.blob)
+    return [...ids].sort().slice(0, limit)
+  }
+}

@@ -1,0 +1,611 @@
+import { randomBytes } from 'node:crypto'
+import type { AccountId, BlobId, MailboxId, MessageId, Modseq, ThreadId, Uid } from '@haraka/core'
+import type { Change, ChangesResult } from '../changes.ts'
+import type { CopyResult, NewMessage, VerifyReport } from '../driver.ts'
+import { StoreError } from '../errors.ts'
+import { applyFlagChange, hasFlag, normalizeFlags, sameFlags } from '../flags.ts'
+import type {
+  AclEntry,
+  FlagChange,
+  MailboxInfo,
+  MailboxStatus,
+  MessageMeta,
+  MetaField,
+  MetadataEntry,
+  QuotaRoot,
+  SearchQuery,
+  SortKey,
+  SpecialUse,
+  UidSet,
+} from '../model.ts'
+import { ancestorNames, DELIMITER, isWithin, normalizeMailboxName, parentName } from '../names.ts'
+import { matchesQuery, needsIndex, sortRows } from '../query.ts'
+import { EMPTY_UID_SET, hasUid, intersectSorted, uidSet } from '../uidset.ts'
+import type { MailboxRow, MessageRow, Tables } from './tables.ts'
+
+const MAX_UID = 0xffff_ffff
+
+export interface EngineOptions {
+  /** Wall clock, ms; injectable for tests. */
+  readonly now?: () => number
+  /** Opaque EMAILID/THREADID source; random by default so restored ids never collide with new ones. */
+  readonly newId?: (kind: 'email' | 'thread') => string
+}
+
+export type CopyMove = {
+  readonly from: MailboxId
+  readonly uids: UidSet
+  readonly to: MailboxId
+  readonly move: boolean
+}
+
+const randomId = (kind: 'email' | 'thread') => `${kind === 'email' ? 'M' : 'T'}${randomBytes(9).toString('base64url')}`
+
+const noMailbox = (id: string) => new StoreError('STORE_NO_MAILBOX', `mailbox ${id} does not exist`)
+
+/**
+ * The 08 §6.1 driver semantics over synchronous `Tables`. Every mutation runs in one `tables.atomic` unit and labels
+ * its changes with one freshly allocated MODSEQ; validation happens before the first write, and `atomic` undoes the
+ * rest if anything throws (contract 10). Used by the in-memory driver and store-sqlite.
+ */
+export class StoreEngine {
+  readonly account: AccountId
+  readonly tables: Tables
+  readonly #now: () => number
+  readonly #newId: (kind: 'email' | 'thread') => string
+
+  constructor(account: AccountId, tables: Tables, opts: EngineOptions = {}) {
+    this.account = account
+    this.tables = tables
+    this.#now = opts.now ?? Date.now
+    this.#newId = opts.newId ?? randomId
+  }
+
+  /** Account setup for `MailStoreDriver.createAccount`: initial mailboxes, subscribed. */
+  init(mailboxes: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[]): void {
+    this.tables.atomic(() => {
+      for (const mb of mailboxes) {
+        const info = this.#create(normalizeMailboxName(mb.name), mb.specialUse)
+        this.#subscribe(info.name, true)
+      }
+    })
+  }
+
+  #mailbox(id: MailboxId): MailboxRow {
+    const row = this.tables.mailbox(id)
+    if (!row) throw noMailbox(id)
+    return row
+  }
+
+  #allocate(): Modseq {
+    const acc = this.tables.account()
+    const modseq = acc.modseq + 1n
+    this.tables.setAccount({ ...acc, modseq })
+    return modseq
+  }
+
+  #info(row: MailboxRow, subs: ReadonlySet<string>): MailboxInfo {
+    const parent = parentName(row.name)
+    return {
+      id: row.id,
+      name: row.name,
+      delimiter: DELIMITER,
+      parent: parent === null ? null : (this.tables.mailboxByName(parent)?.id ?? null),
+      specialUse: row.specialUse,
+      subscribed: subs.has(row.name),
+      uidValidity: row.uidValidity,
+      sortOrder: row.sortOrder,
+      selectable: true,
+      modseq: row.modseq,
+    }
+  }
+
+  mailboxInfo(id: MailboxId): MailboxInfo {
+    return this.#info(this.#mailbox(id), new Set(this.tables.subscriptions()))
+  }
+
+  mailboxes(): MailboxInfo[] {
+    const subs = new Set(this.tables.subscriptions())
+    return this.tables
+      .mailboxes()
+      .toSorted((a, b) => (a.name < b.name ? -1 : 1))
+      .map((r) => this.#info(r, subs))
+  }
+
+  status(id: MailboxId): MailboxStatus {
+    const row = this.#mailbox(id)
+    const c = this.tables.counts(id)
+    return {
+      id,
+      uidValidity: row.uidValidity,
+      uidNext: row.uidNext,
+      highestModseq: row.highestModseq,
+      messages: c.messages,
+      unseen: c.unseen,
+      size: c.size,
+      deleted: c.deleted,
+      appendLimit: null,
+      keywords: c.keywords,
+    }
+  }
+
+  uids(id: MailboxId): Uint32Array {
+    this.#mailbox(id)
+    return this.tables.uids(id)
+  }
+
+  /** UIDs of `set` that exist, ascending. */
+  members(id: MailboxId, set: UidSet): Uid[] {
+    return intersectSorted(set, this.uids(id))
+  }
+
+  meta(id: MailboxId, uids: readonly Uid[], fields: readonly MetaField[]): MessageMeta[] {
+    this.#mailbox(id)
+    const want = new Set(fields)
+    const withIndex = ['envelope', 'bodyStructure', 'preview', 'sort', 'thread', 'index'].some((f) =>
+      want.has(f as MetaField),
+    )
+    return this.tables.messages(id, uids, withIndex).map((r) => toMeta(r, want))
+  }
+
+  changedUids(id: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {
+    this.#mailbox(id)
+    return this.tables.changedUids(id, since, after, limit)
+  }
+
+  vanished(id: MailboxId, since: Modseq, within?: UidSet): UidSet {
+    const row = this.#mailbox(id)
+    let gone: Uid[]
+    if (since < this.tables.account().trimmedBelow - 1n) {
+      // tombstones are gone: RFC 7162 §3.2.5.1 lets the server report every UID that does not exist (a superset)
+      const present = new Set(this.tables.uids(id))
+      gone = []
+      for (let uid = 1; uid < row.uidNext; uid++) if (!present.has(uid)) gone.push(uid)
+    } else gone = this.tables.expungedSince(id, since)
+    return uidSet(within ? gone.filter((u) => hasUid(within, u)) : gone)
+  }
+
+  #insert(mb: MailboxRow, msg: NewMessage | MessageRow, uid: Uid, modseq: Modseq, saveDate: number): MessageRow {
+    const index = 'index' in msg && msg.index ? msg.index : undefined
+    const row: MessageRow & { index: NonNullable<typeof index> } = {
+      mailbox: mb.id,
+      uid,
+      emailId: msg.emailId ?? (this.#newId('email') as MessageId),
+      threadId: msg.threadId ?? (this.#newId('thread') as ThreadId),
+      blob: msg.blob,
+      size: 'size' in msg ? msg.size : (index as NonNullable<typeof index>).size,
+      internalDate: msg.internalDate,
+      saveDate,
+      flags: normalizeFlags(msg.flags),
+      modseq,
+      index: index as NonNullable<typeof index>,
+    }
+    this.tables.insertMessage(row)
+    this.tables.addChange({ type: 'append', modseq, mailbox: mb.id, uid, emailId: row.emailId, flags: row.flags })
+    return row
+  }
+
+  #quota(dMessages: number, dStorage: number): void {
+    const acc = this.tables.account()
+    this.tables.setAccount({ ...acc, messages: acc.messages + dMessages, storage: acc.storage + dStorage })
+  }
+
+  #checkUidSpace(mb: MailboxRow, n: number): void {
+    if (mb.uidNext + n - 1 > MAX_UID) throw new StoreError('STORE_LIMIT', `mailbox ${mb.name} is out of UIDs`)
+  }
+
+  append(id: MailboxId, messages: readonly NewMessage[]) {
+    return this.tables.atomic(() => {
+      const mb = this.#mailbox(id)
+      this.#checkUidSpace(mb, messages.length)
+      for (const m of messages) {
+        normalizeFlags(m.flags)
+        if (!Number.isFinite(m.internalDate)) throw new StoreError('STORE_CANNOT', 'invalid internal date')
+      }
+      const modseq = this.#allocate()
+      const now = this.#now()
+      const uids = messages.map((m, i) => this.#insert(mb, m, mb.uidNext + i, modseq, now).uid)
+      this.tables.putMailbox({ ...mb, uidNext: mb.uidNext + messages.length, highestModseq: modseq })
+      this.#quota(
+        messages.length,
+        messages.reduce((n, m) => n + m.index.size, 0),
+      )
+      return { uidValidity: mb.uidValidity, uids, modseq }
+    })
+  }
+
+  setFlags(id: MailboxId, uids: UidSet, change: FlagChange, unchangedSince: Modseq | null) {
+    return this.tables.atomic(() => {
+      const mb = this.#mailbox(id)
+      const rows = this.tables.messages(id, intersectSorted(uids, this.tables.uids(id)), false)
+      const failed: Uid[] = []
+      const updates: [Uid, ReturnType<typeof applyFlagChange>][] = []
+      for (const row of rows) {
+        if (unchangedSince !== null && row.modseq > unchangedSince) {
+          failed.push(row.uid)
+          continue
+        }
+        const next = applyFlagChange(row.flags, change)
+        if (!sameFlags(next, row.flags)) updates.push([row.uid, next])
+      }
+      if (!updates.length) return { modified: EMPTY_UID_SET, failed: uidSet(failed), modseq: null }
+      const modseq = this.#allocate()
+      for (const [uid, flags] of updates) this.tables.setFlags(id, uid, flags, modseq)
+      const modified = uidSet(updates.map(([uid]) => uid))
+      const same = updates.every(([, f]) => sameFlags(f, (updates[0] as (typeof updates)[0])[1]))
+      this.tables.addChange({
+        type: 'flags',
+        modseq,
+        mailbox: id,
+        uids: modified,
+        ...(same ? { flags: (updates[0] as (typeof updates)[0])[1] } : {}),
+      })
+      this.tables.putMailbox({ ...mb, highestModseq: modseq })
+      return { modified, failed: uidSet(failed), modseq }
+    })
+  }
+
+  #remove(mb: MailboxRow, rows: readonly MessageRow[], modseq: Modseq): void {
+    for (const r of rows) this.tables.deleteMessage(mb.id, r.uid)
+    this.tables.addChange({ type: 'expunge', modseq, mailbox: mb.id, uids: uidSet(rows.map((r) => r.uid)) })
+    this.#quota(-rows.length, -rows.reduce((n, r) => n + r.size, 0))
+  }
+
+  copy({ from, uids, to, move }: CopyMove): CopyResult {
+    return this.tables.atomic(() => {
+      const src = this.#mailbox(from)
+      const dst = this.#mailbox(to)
+      const rows = this.tables.messages(from, intersectSorted(uids, this.tables.uids(from)), true)
+      if (!rows.length) return { uidValidity: dst.uidValidity, mapping: [], modseq: this.tables.account().modseq }
+      this.#checkUidSpace(dst, rows.length)
+      const modseq = this.#allocate()
+      const now = this.#now()
+      if (move) {
+        this.#remove(src, rows, modseq)
+        this.tables.putMailbox({ ...src, highestModseq: modseq })
+      }
+      const target = this.#mailbox(to)
+      const mapping = rows.map((r, i) => [r.uid, this.#insert(target, r, target.uidNext + i, modseq, now).uid] as const)
+      this.tables.putMailbox({ ...target, uidNext: target.uidNext + rows.length, highestModseq: modseq })
+      this.#quota(
+        rows.length,
+        rows.reduce((n, r) => n + r.size, 0),
+      )
+      return { uidValidity: dst.uidValidity, mapping, modseq }
+    })
+  }
+
+  /** Removes messages flagged `\Deleted` within `uids` (null = the whole mailbox): RFC 9051 EXPUNGE, RFC 4315 UID EXPUNGE. */
+  expunge(id: MailboxId, uids: UidSet | null) {
+    return this.tables.atomic(() => {
+      const mb = this.#mailbox(id)
+      const all = this.tables.uids(id)
+      const rows = this.tables
+        .messages(id, uids ? intersectSorted(uids, all) : [...all], false)
+        .filter((r) => hasFlag(r.flags, '\\Deleted'))
+      if (!rows.length) return { expunged: EMPTY_UID_SET, modseq: null }
+      const modseq = this.#allocate()
+      this.#remove(mb, rows, modseq)
+      this.tables.putMailbox({ ...mb, highestModseq: modseq })
+      return { expunged: uidSet(rows.map((r) => r.uid)), modseq }
+    })
+  }
+
+  replace(id: MailboxId, old: Uid, message: NewMessage) {
+    return this.tables.atomic(() => {
+      const mb = this.#mailbox(id)
+      const [prev] = this.tables.messages(id, [old], false)
+      if (!prev) throw new StoreError('STORE_NO_MESSAGE', `message ${old} does not exist`)
+      this.#checkUidSpace(mb, 1)
+      normalizeFlags(message.flags)
+      const modseq = this.#allocate()
+      this.#remove(mb, [prev], modseq)
+      const uid = this.#insert(mb, message, mb.uidNext, modseq, this.#now()).uid
+      this.#quota(1, message.index.size)
+      this.tables.putMailbox({ ...mb, uidNext: mb.uidNext + 1, highestModseq: modseq })
+      return { uid, modseq }
+    })
+  }
+
+  /** One page of a query: matching UIDs among up to `limit` messages after `after`, and the last UID scanned. */
+  queryPage(
+    id: MailboxId,
+    q: SearchQuery,
+    after: Uid,
+    limit: number,
+  ): { readonly uids: Uid[]; readonly last: Uid | null } {
+    this.#mailbox(id)
+    const rows = this.tables.scan(id, after, limit, needsIndex(q))
+    const now = this.#now()
+    return {
+      uids: rows.filter((r) => matchesQuery(q, r, now)).map((r) => r.uid),
+      last: rows.length < limit ? null : (rows.at(-1) as MessageRow).uid,
+    }
+  }
+
+  emailIdsPage(id: MailboxId, q: SearchQuery, after: Uid, limit: number) {
+    this.#mailbox(id)
+    const rows = this.tables.scan(id, after, limit, needsIndex(q))
+    const now = this.#now()
+    return {
+      ids: rows.filter((r) => matchesQuery(q, r, now)).map((r) => r.emailId),
+      last: rows.length < limit ? null : (rows.at(-1) as MessageRow).uid,
+    }
+  }
+
+  sortRows(id: MailboxId, keys: readonly SortKey[], uids: readonly Uid[]): Uid[] {
+    this.#mailbox(id)
+    return sortRows(this.tables.messages(id, uids, true), keys)
+  }
+
+  #create(name: string, specialUse: readonly SpecialUse[]): MailboxRow {
+    const acc = this.tables.account()
+    const uidValidity = Math.max(acc.uidValidity + 1, Math.floor(this.#now() / 1000))
+    if (uidValidity > MAX_UID) throw new StoreError('STORE_LIMIT', 'UIDVALIDITY space exhausted')
+    const modseq = this.#allocate()
+    const id = `${this.tables.account().nextMailbox}` as MailboxId
+    this.tables.setAccount({ ...this.tables.account(), uidValidity, nextMailbox: acc.nextMailbox + 1 })
+    const row: MailboxRow = {
+      id,
+      name,
+      specialUse: [...specialUse],
+      uidValidity,
+      uidNext: 1,
+      highestModseq: modseq,
+      modseq,
+      sortOrder: 0,
+    }
+    this.tables.putMailbox(row)
+    this.tables.addChange({ type: 'mailbox-create', modseq, mailbox: id, name })
+    return row
+  }
+
+  #ensureParents(name: string): void {
+    for (const parent of ancestorNames(name)) if (!this.tables.mailboxByName(parent)) this.#create(parent, [])
+  }
+
+  createMailbox(name: string, opts: { readonly specialUse?: readonly SpecialUse[] }): MailboxInfo {
+    return this.tables.atomic(() => {
+      const norm = normalizeMailboxName(name)
+      if (this.tables.mailboxByName(norm)) throw new StoreError('STORE_EXISTS', `mailbox ${norm} exists`)
+      this.#ensureParents(norm)
+      return this.mailboxInfo(this.#create(norm, opts.specialUse ?? []).id)
+    })
+  }
+
+  renameMailbox(id: MailboxId, name: string): MailboxInfo {
+    return this.tables.atomic(() => {
+      const mb = this.#mailbox(id)
+      const to = normalizeMailboxName(name)
+      if (this.tables.mailboxByName(to)) throw new StoreError('STORE_EXISTS', `mailbox ${to} exists`)
+      if (isWithin(to, mb.name)) throw new StoreError('STORE_CANNOT', `cannot rename ${mb.name} into itself`)
+      this.#ensureParents(to)
+      if (mb.name === 'INBOX') return this.mailboxInfo(this.#renameInbox(mb, to))
+      const modseq = this.#allocate()
+      const moved = this.tables.mailboxes().filter((r) => r.id === id || isWithin(r.name, mb.name))
+      for (const r of moved) {
+        const next = to + r.name.slice(mb.name.length)
+        this.tables.putMailbox({ ...r, name: next, modseq })
+        this.tables.addChange({ type: 'mailbox-rename', modseq, mailbox: r.id, from: r.name, to: next })
+      }
+      return this.mailboxInfo(id)
+    })
+  }
+
+  /** RFC 9051 §6.3.6: renaming INBOX moves its messages to a new mailbox and leaves INBOX empty; children stay. */
+  #renameInbox(inbox: MailboxRow, to: string): MailboxId {
+    const target = this.#create(to, [])
+    const rows = this.tables.messages(inbox.id, [...this.tables.uids(inbox.id)], true)
+    if (rows.length) this.copy({ from: inbox.id, uids: uidSet(rows.map((r) => r.uid)), to: target.id, move: true })
+    return target.id
+  }
+
+  deleteMailbox(id: MailboxId): void {
+    this.tables.atomic(() => {
+      const mb = this.#mailbox(id)
+      if (mb.name === 'INBOX') throw new StoreError('STORE_CANNOT', 'INBOX cannot be deleted')
+      if (this.tables.mailboxes().some((r) => isWithin(r.name, mb.name)))
+        throw new StoreError('STORE_CANNOT', `mailbox ${mb.name} has children`)
+      const c = this.tables.counts(id)
+      const modseq = this.#allocate()
+      this.tables.removeMailbox(id)
+      this.#quota(-c.messages, -c.size)
+      this.tables.addChange({ type: 'mailbox-delete', modseq, mailbox: id })
+    })
+  }
+
+  #subscribe(name: string, subscribed: boolean): void {
+    this.tables.setSubscribed(name, subscribed)
+    const mb = this.tables.mailboxByName(name)
+    if (!mb) return
+    const modseq = this.#allocate()
+    this.tables.putMailbox({ ...mb, modseq })
+    this.tables.addChange({ type: 'mailbox-update', modseq, mailbox: mb.id, subscribed })
+  }
+
+  setSubscribed(name: string, subscribed: boolean): void {
+    this.tables.atomic(() => {
+      const norm = normalizeMailboxName(name)
+      if (this.tables.subscriptions().includes(norm) !== subscribed) this.#subscribe(norm, subscribed)
+    })
+  }
+
+  subscriptions(): string[] {
+    return this.tables.subscriptions().toSorted()
+  }
+
+  getAcl(id: MailboxId): AclEntry[] {
+    this.#mailbox(id)
+    return this.tables.acl(id)
+  }
+
+  setAcl(id: MailboxId, entry: AclEntry | { readonly identifier: string; readonly rights: null }): Modseq {
+    return this.tables.atomic(() => {
+      const mb = this.#mailbox(id)
+      const rights = entry.rights === null ? null : [...new Set(entry.rights)].sort().join('')
+      const modseq = this.#allocate()
+      this.tables.setAcl(id, entry.identifier, rights)
+      this.tables.putMailbox({ ...mb, modseq })
+      this.tables.addChange({ type: 'acl', modseq, mailbox: id, entry: { identifier: entry.identifier, rights } })
+      return modseq
+    })
+  }
+
+  getMetadata(
+    id: MailboxId | null,
+    names: readonly string[],
+    opts: { readonly depth: 0 | 1 | 'infinity'; readonly maxSize?: number },
+  ): MetadataEntry[] {
+    if (id !== null) this.#mailbox(id)
+    const wanted = names.map(metadataName)
+    const under = (name: string, root: string) => {
+      if (name === root) return true
+      if (opts.depth === 0 || !name.startsWith(`${root}/`)) return false
+      return opts.depth === 'infinity' || !name.slice(root.length + 1).includes('/')
+    }
+    return this.tables
+      .metadata(id)
+      .filter((e) => wanted.some((w) => under(e.name, w)))
+      .filter((e) => opts.maxSize === undefined || e.value.length <= opts.maxSize)
+      .toSorted((a, b) => (a.name < b.name ? -1 : 1))
+  }
+
+  setMetadata(id: MailboxId | null, entries: readonly MetadataEntry[]): Modseq {
+    return this.tables.atomic(() => {
+      if (id !== null) this.#mailbox(id)
+      const named = entries.map((e) => ({ name: metadataName(e.name), value: e.value }))
+      const modseq = this.#allocate()
+      for (const e of named) {
+        this.tables.setMetadata(id, e.name, e.value)
+        this.tables.addChange({ type: 'metadata', modseq, mailbox: id, name: e.name })
+      }
+      return modseq
+    })
+  }
+
+  quota(): QuotaRoot[] {
+    const acc = this.tables.account()
+    return [
+      {
+        name: '',
+        resources: new Map([
+          ['STORAGE', { usage: acc.storage, limit: null }],
+          ['MESSAGE', { usage: acc.messages, limit: null }],
+          ['MAILBOX', { usage: this.tables.mailboxes().length, limit: null }],
+        ]),
+      },
+    ]
+  }
+
+  highestModseq(): Modseq {
+    return this.tables.account().modseq
+  }
+
+  /** Pages end on a MODSEQ boundary, so resuming from `highest` never skips entries of a half-read commit. */
+  changesSince(since: Modseq, limit: number): ChangesResult {
+    const acc = this.tables.account()
+    const oldest = acc.trimmedBelow - 1n
+    if (since < oldest) return { status: 'expired', oldest, highest: acc.modseq }
+    const page = this.tables.changes(since, acc.modseq, limit + 1)
+    if (page.length <= limit) return { status: 'ok', changes: page, highest: acc.modseq, more: false }
+    const boundary = (page[limit] as Change).modseq
+    let changes = page.slice(0, limit).filter((c) => c.modseq < boundary)
+    // one commit larger than `limit`: return it whole
+    if (!changes.length) changes = this.tables.changes(since, boundary, Number.MAX_SAFE_INTEGER)
+    return { status: 'ok', changes, highest: (changes.at(-1) as Change).modseq, more: true }
+  }
+
+  trimTombstones(before: Modseq): number {
+    return this.tables.atomic(() => {
+      const acc = this.tables.account()
+      if (before <= acc.trimmedBelow) return 0
+      const bound = before > acc.modseq + 1n ? acc.modseq + 1n : before
+      const n = this.tables.trimChanges(bound)
+      this.tables.setAccount({ ...acc, trimmedBelow: bound })
+      return n
+    })
+  }
+
+  blobs(after: string, limit: number): BlobId[] {
+    return this.tables.blobs(after, limit)
+  }
+
+  /** The 08 §6.1 invariants this engine can see; drivers add their own (SQLite integrity) and blobs are the service's. */
+  verify(): VerifyReport {
+    const problems: VerifyReport['problems'][number][] = []
+    const acc = this.tables.account()
+    const boxes = this.tables.mailboxes()
+    let storage = 0
+    let messages = 0
+    const validities = new Set<number>()
+    for (const mb of boxes) {
+      if (validities.has(mb.uidValidity))
+        problems.push({ code: 'uidvalidity-reused', detail: `${mb.uidValidity}`, mailbox: mb.id })
+      validities.add(mb.uidValidity)
+      if (mb.uidValidity > acc.uidValidity)
+        problems.push({ code: 'uidvalidity-counter', detail: `${mb.uidValidity} > ${acc.uidValidity}`, mailbox: mb.id })
+      if (mb.highestModseq > acc.modseq || mb.modseq > acc.modseq)
+        problems.push({ code: 'modseq-above-account', detail: `${mb.highestModseq}`, mailbox: mb.id })
+      for (const parent of ancestorNames(mb.name))
+        if (!this.tables.mailboxByName(parent)) problems.push({ code: 'orphan', detail: mb.name, mailbox: mb.id })
+      let after = 0
+      for (;;) {
+        const rows = this.tables.scan(mb.id, after, 1000, false)
+        for (const r of rows) {
+          messages++
+          storage += r.size
+          if (r.uid >= mb.uidNext)
+            problems.push({ code: 'uid-above-uidnext', detail: `${r.uid}`, mailbox: mb.id, uid: r.uid })
+          if (r.modseq > mb.highestModseq)
+            problems.push({ code: 'modseq-above-mailbox', detail: `${r.modseq}`, mailbox: mb.id, uid: r.uid })
+        }
+        if (rows.length < 1000) break
+        after = (rows.at(-1) as MessageRow).uid
+      }
+    }
+    if (storage !== acc.storage || messages !== acc.messages)
+      problems.push({
+        code: 'quota-counters',
+        detail: `counted ${messages} messages/${storage} bytes, stored ${acc.messages}/${acc.storage}`,
+      })
+    let prev = 0n
+    for (const c of this.tables.changes(acc.trimmedBelow - 1n, acc.modseq + 1n, Number.MAX_SAFE_INTEGER)) {
+      if (c.modseq < prev) problems.push({ code: 'changelog-order', detail: `${c.modseq} after ${prev}` })
+      prev = c.modseq
+    }
+    if (prev > acc.modseq) problems.push({ code: 'changelog-above-account', detail: `${prev}` })
+    return { ok: problems.length === 0, problems }
+  }
+}
+
+/** RFC 5464 entry names are case-insensitive and live under `/private` or `/shared`. */
+function metadataName(name: string): string {
+  const lower = name.toLowerCase()
+  if (!/^\/(private|shared)(\/[^/*%\s]+)*$/.test(lower))
+    throw new StoreError('STORE_CANNOT', `invalid metadata entry ${JSON.stringify(name)}`)
+  return lower
+}
+
+function toMeta(r: MessageRow, want: ReadonlySet<MetaField>): MessageMeta {
+  const m: Record<string, unknown> = { uid: r.uid }
+  if (want.has('flags')) m.flags = r.flags
+  if (want.has('modseq')) m.modseq = r.modseq
+  if (want.has('internalDate')) m.internalDate = r.internalDate
+  if (want.has('saveDate')) m.saveDate = r.saveDate
+  if (want.has('size')) m.size = r.size
+  if (want.has('blob')) m.blob = r.blob
+  if (want.has('ids')) {
+    m.emailId = r.emailId
+    m.threadId = r.threadId
+  }
+  const index = r.index
+  if (index) {
+    if (want.has('envelope')) m.envelope = index.envelope
+    if (want.has('bodyStructure')) m.bodyStructure = index.bodyStructure
+    if (want.has('preview')) m.preview = index.preview
+    if (want.has('sort')) m.sort = index.sort
+    if (want.has('thread')) m.thread = index.thread
+    if (want.has('index')) m.index = index
+  }
+  return m as unknown as MessageMeta
+}

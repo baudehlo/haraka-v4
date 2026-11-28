@@ -18,6 +18,17 @@ export * from './uidset.ts'
 export * from './beacon.ts'
 export * from './memory/blob.ts'
 export * from './memory/notifier.ts'
+export * from './memory/driver.ts'
+export * from './flags.ts'
+export * from './names.ts'
+export * from './query.ts'
+export * from './thread.ts'
+export * from './decode.ts'
+export * from './service.ts'
+export { StoreEngine, type EngineOptions } from './core/engine.ts'
+export { engineDriver, type EngineRunner, type EngineDriverOptions } from './core/driver.ts'
+export type * from './core/tables.ts'
+export { MemoryTables, INITIAL_ACCOUNT } from './memory/tables.ts'
 
 type Factory<T> = (options: Readonly<Record<string, unknown>>) => T | Promise<T>
 
