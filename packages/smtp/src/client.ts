@@ -1,4 +1,4 @@
-import type { Reply } from '@haraka/core'
+import type { Reply, TlsInfo } from '@haraka/core'
 import type { Engine } from '@haraka/wire'
 import type { SmtpCommand } from './commands.ts'
 import type { PeerCapabilities } from './extensions.ts'
@@ -19,6 +19,8 @@ export type SmtpClientEvent =
   /** LMTP: per-recipient replies after DATA, in RCPT order. */
   | { readonly type: 'lmtp-replies'; readonly replies: readonly Reply[] }
   | { readonly type: 'auth-challenge'; readonly challenge: string }
+  /** STARTTLS completed; the peer's capabilities are void until the next EHLO (RFC 3207 §4.2). */
+  | { readonly type: 'tls-established'; readonly tls: TlsInfo }
   | { readonly type: 'protocol-error'; readonly error: 'bad-reply' | 'reply-too-long' | 'unexpected-reply' }
   | { readonly type: 'closed'; readonly error?: Error }
 
