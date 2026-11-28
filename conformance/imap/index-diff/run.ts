@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { headerString } from '../../../packages/message-index/src/bytes.ts'
 import { indexBuilder, sectionRange } from '../../../packages/message-index/src/index.ts'
 import type { MessageIndex, MimePart } from '../../../packages/message-index/src/index.ts'
 import type { BlobId } from '../../../packages/core/src/index.ts'
@@ -141,14 +142,12 @@ const validUtf8 = (latin1: string) => {
     return false
   }
 }
-/** the value with every non-UTF-8 byte string read as Latin-1 and re-encoded as UTF-8 */
+/** the value with every non-UTF-8 byte string read as the index reads header octets, then sent as UTF-8 */
 const latin1AsUtf8 = (v: ImapValue): ImapValue =>
   Array.isArray(v)
     ? v.map(latin1AsUtf8)
     : typeof v === 'string' && !validUtf8(v)
-      ? Buffer.from(v, 'latin1').toString('utf8') === v
-        ? v
-        : Buffer.from(Buffer.from(v, 'latin1').toString('latin1'), 'utf8').toString('latin1')
+      ? Buffer.from(headerString(Buffer.from(v, 'latin1')), 'utf8').toString('latin1')
       : v
 
 const reEncoded = (d: Difference) => {

@@ -11,6 +11,7 @@ import type {
   ResponseCode,
   ThreadResponseNode,
 } from '../responses.ts'
+import { encodeMutf7 } from '../parser/mutf7.ts'
 import { type Output, Writer } from './writer.ts'
 
 export { Writer } from './writer.ts'
@@ -71,6 +72,12 @@ function code(w: Writer, c: ResponseCode): void {
       break
     case 'URLMECH':
       w.raw(` ${c.mechanisms.join(' ')}`)
+      break
+    case 'BADURL':
+      w.raw(' ').text(c.url.replaceAll(']', '%5D'))
+      break
+    case 'MESSAGELIMIT':
+      w.raw(` ${c.limit}${c.uid === null ? '' : ` ${c.uid}`}`)
       break
     case 'INPROGRESS':
       w.raw(' (')
@@ -252,8 +259,8 @@ function esearch(w: Writer, d: EsearchData): void {
   if (d.uid) w.raw(' UID')
   if (d.min !== undefined) w.raw(` MIN ${d.min}`)
   if (d.max !== undefined) w.raw(` MAX ${d.max}`)
-  if (d.all !== undefined) w.raw(` ALL ${d.all}`)
   if (d.count !== undefined) w.raw(` COUNT ${d.count}`)
+  if (d.all !== undefined) w.raw(` ALL ${d.all}`)
   if (d.modseq !== undefined) w.raw(` MODSEQ ${d.modseq}`)
   if (d.partial) w.raw(` PARTIAL (${d.partial.range[0]}:${d.partial.range[1]} ${d.partial.set || 'NIL'})`)
   for (const [name, list] of [
@@ -281,7 +288,9 @@ function namespaces(w: Writer, list: readonly NamespaceDesc[] | null): void {
   w.list(
     list,
     (n) => {
-      w.raw('(').mailbox(n.prefix).raw(' ')
+      w.raw('(')
+        .string(w.opts.utf8 ? n.prefix : encodeMutf7(n.prefix))
+        .raw(' ')
       if (n.delimiter === null) w.raw('NIL')
       else w.string(n.delimiter)
       w.raw(')')
@@ -326,7 +335,7 @@ function encodeInto(w: Writer, r: Response): void {
       w.raw('* STATUS ')
         .mailbox(r.mailbox)
         .raw(' ')
-        .list([...r.items], ([k, v]) => w.raw(`${k} ${v}`))
+        .list([...r.items], ([k, v]) => w.raw(typeof v === 'string' ? `${k} (${v})` : `${k} ${v}`))
       break
     case 'EXISTS':
     case 'RECENT':
@@ -404,6 +413,9 @@ function encodeInto(w: Writer, r: Response): void {
     case 'UIDBATCHES':
       w.raw('* UIDBATCHES (TAG ').string(r.tag).raw(')')
       if (r.batches.length) w.raw(` ${r.batches.map(([a, b]) => `${a}:${b}`).join(',')}`)
+      break
+    case 'JMAPACCESS':
+      w.raw('* JMAPACCESS ').string(r.url)
       break
     case 'XAPPLEPUSHSERVICE':
       w.raw('* XAPPLEPUSHSERVICE')

@@ -61,7 +61,11 @@ export type ResponseCode =
       readonly problem: 'LONGENTRIES' | 'MAXSIZE' | 'TOOMANY' | 'NOPRIVATE'
       readonly value?: number
     }
-  | { readonly code: 'NOTIFICATIONOVERFLOW' | 'BADEVENT' | 'UNKNOWN-CTE' | 'USEATTR' | 'BADURL' }
+  | { readonly code: 'NOTIFICATIONOVERFLOW' | 'BADEVENT' | 'UNKNOWN-CTE' | 'USEATTR' }
+  /** RFC 4469 §5. */
+  | { readonly code: 'BADURL'; readonly url: string }
+  /** RFC 9738: the limit, and the UID where processing stopped. */
+  | { readonly code: 'MESSAGELIMIT'; readonly limit: number; readonly uid: number | null }
   | { readonly code: 'URLMECH'; readonly mechanisms: readonly string[] }
   /** RFC 9585: progress of a long command. */
   | { readonly code: 'INPROGRESS'; readonly tag: string; readonly done: number | null; readonly total: number | null }
@@ -138,7 +142,12 @@ export type Response =
   | { readonly type: 'ENABLED'; readonly capabilities: readonly string[] }
   | { readonly type: 'FLAGS'; readonly flags: readonly string[] }
   | { readonly type: 'LIST' | 'LSUB'; readonly data: ListResponseData }
-  | { readonly type: 'STATUS'; readonly mailbox: string; readonly items: ReadonlyMap<StatusItem, number | bigint> }
+  /** MAILBOXID (RFC 8474) is the one string-valued item. */
+  | {
+      readonly type: 'STATUS'
+      readonly mailbox: string
+      readonly items: ReadonlyMap<StatusItem, number | bigint | string>
+    }
   | { readonly type: 'EXISTS' | 'RECENT'; readonly count: number }
   | { readonly type: 'EXPUNGE'; readonly seq: number }
   | { readonly type: 'VANISHED'; readonly earlier: boolean; readonly uids: string }
@@ -188,6 +197,8 @@ export type Response =
     }
   | { readonly type: 'UIDBATCHES'; readonly tag: string; readonly batches: readonly (readonly [Uid, Uid])[] }
   | { readonly type: 'XAPPLEPUSHSERVICE'; readonly params: ReadonlyMap<string, string> }
+  /** RFC 9698. */
+  | { readonly type: 'JMAPACCESS'; readonly url: string }
 
 export interface NamespaceDesc {
   readonly prefix: string
