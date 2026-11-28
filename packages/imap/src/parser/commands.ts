@@ -50,12 +50,11 @@ export const baseCommands: readonly CommandSpec[] = [
   {
     verb: 'AUTHENTICATE',
     states: NOT_AUTH,
-    parse: (r, ctx) => {
+    parse: (r) => {
       r.sp()
       const mechanism = r.word()
       let initialResponse: string | null = null
       if (r.maybeSp()) {
-        if (!ctx.capabilities.has('SASL-IR')) throw new Fail('Initial response needs SASL-IR')
         initialResponse = r.atom()
         if (initialResponse !== '=' && !BASE64.test(initialResponse)) throw new Fail('Invalid base64')
       }
@@ -101,17 +100,17 @@ export const baseCommands: readonly CommandSpec[] = [
     parse: (r, ctx) => {
       r.sp()
       const box = mailbox(r, ctx)
-      let use: string[] = []
+      let use: string[] | null = null
       if (r.maybeSp()) {
         // RFC 6154 §3: create-param = "USE" SP "(" [use-attr *(SP use-attr)] ")"
         r.list(() => {
-          if (r.word() !== 'USE' || !ctx.capabilities.has('CREATE-SPECIAL-USE') || use.length)
+          if (r.word() !== 'USE' || !ctx.capabilities.has('CREATE-SPECIAL-USE') || use)
             throw new Fail('Unknown CREATE parameter')
           r.sp()
           use = r.list(() => flag(r), true)
         })
       }
-      return { name: 'CREATE', mailbox: box, use }
+      return { name: 'CREATE', mailbox: box, use: use ?? [] }
     },
   },
   oneMailbox('DELETE'),
@@ -340,7 +339,6 @@ export function appendMessage(r: Reader, ctx: Ctx): AppendMessage {
   }
   const c = r.peek()
   if (c === 0x7b || c === 0x7e) {
-    if (c === 0x7e && !ctx.capabilities.has('BINARY')) throw new Fail('literal8 needs BINARY')
     return { flags, internalDate, data: { type: 'literal', literal: r.literal(true), utf8: false } }
   }
   const ext = r.word()
@@ -552,7 +550,7 @@ export const extensionCommands: Readonly<Record<string, readonly CommandSpec[]>>
       },
     },
   ],
-  THREAD: [
+  'THREAD=ORDEREDSUBJECT': [
     {
       verb: 'THREAD',
       states: SELECTED,
@@ -583,6 +581,7 @@ export const extensionCommands: Readonly<Record<string, readonly CommandSpec[]>>
       },
     },
   ],
+  JMAPACCESS: [{ verb: 'GETJMAPACCESS', states: AUTH, parse: () => ({ name: 'GETJMAPACCESS' }) }],
   REPLACE: [
     {
       verb: 'REPLACE',

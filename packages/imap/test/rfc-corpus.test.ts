@@ -33,7 +33,7 @@ function commandPasses(e: (typeof corpus)[number]): { ok: boolean; ast: unknown 
 
 function responsePasses(e: (typeof corpus)[number]): boolean {
   try {
-    const utf8 = e.rfc === 9755 || /[^\x00-\x7f]/.test(e.text)
+    const utf8 = e.rfc === 9755 || /[^\x20-\x7e]/.test(e.text.replaceAll('\r\n', ''))
     const r = parseResponse(`${e.text}\r\n`, utf8)
     const out = Buffer.concat(encoder.encode(r, { utf8, maxQuoted: 4096, rev2: true }) as Uint8Array[])
     return isDeepStrictEqual(canonical(out), canonical(`${e.text}\r\n`))

@@ -234,7 +234,8 @@ function listData(w: Writer, type: string, d: ListResponseData): void {
   else w.string(d.delimiter)
   w.raw(' ').mailbox(d.mailbox)
   const ext: (() => void)[] = []
-  if (d.childInfo?.length) ext.push(() => w.raw('"CHILDINFO" ').list(d.childInfo ?? [], (c) => w.string(c)))
+  const childInfo = d.childInfo ?? []
+  if (childInfo.length) ext.push(() => w.raw('"CHILDINFO" ').list(childInfo, (c) => w.string(c)))
   if (d.oldName !== undefined)
     ext.push(() =>
       w

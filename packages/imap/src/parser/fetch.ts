@@ -65,7 +65,6 @@ function fetchAtt(r: Reader, ctx: Ctx): FetchItem {
       return withPartial({ item: 'BODY[]', section, peek: name === 'BODY.PEEK' }, r)
     }
     if (name === 'BINARY' || name === 'BINARY.PEEK' || name === 'BINARY.SIZE') {
-      allowed(ctx, name === 'BINARY.SIZE' ? 'BINARY.SIZE' : 'BINARY[]')
       const section = binarySection(r)
       if (name === 'BINARY.SIZE') return { item: 'BINARY.SIZE', section }
       return withPartial({ item: 'BINARY[]', section, peek: name === 'BINARY.PEEK' }, r)

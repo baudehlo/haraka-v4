@@ -235,7 +235,7 @@ describe('framer: chunk-split invariance (08 §8)', () => {
           assert.deepEqual(normalise(drive(createFramer(limits), split(bytes, [i]), decide)), whole)
         }
       }),
-      { numRuns: 300 },
+      { numRuns: 300, seed: 20261128 },
     )
   })
 
@@ -245,7 +245,7 @@ describe('framer: chunk-split invariance (08 §8)', () => {
         const whole = normalise(drive(createFramer(limits), [bytes], decide))
         assert.deepEqual(normalise(drive(createFramer(limits), split(bytes, cuts), decide)), whole)
       }),
-      { numRuns: 500 },
+      { numRuns: 500, seed: 20261128 },
     )
   })
 })

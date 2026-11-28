@@ -77,5 +77,14 @@ export function decodeMutf7(raw: string): string | null {
       out += String.fromCharCode(((bytes[k] as number) << 8) | (bytes[k + 1] as number))
     i = end
   }
-  return out.isWellFormed() && encodeMutf7(out) === raw ? out : null
+  // control characters are refused even when encoded (RFC 9051 §5.1: names are printable)
+  return out.isWellFormed() && !hasControl(out) && encodeMutf7(out) === raw ? out : null
+}
+
+function hasControl(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 0x20 || c === 0x7f) return true
+  }
+  return false
 }

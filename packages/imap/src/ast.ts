@@ -343,6 +343,8 @@ export type Command = Tagged<
       readonly mailbox: MailboxName
       readonly message: AppendMessage
     }
+  /** RFC 9698 JMAPACCESS. */
+  | { readonly name: 'GETJMAPACCESS' }
   /** RFC 5267 CONTEXT=SEARCH: stop the UPDATE of the searches with these tags. */
   | { readonly name: 'CANCELUPDATE'; readonly tags: readonly string[] }
   /** RFC 10022 UIDBATCHES. */

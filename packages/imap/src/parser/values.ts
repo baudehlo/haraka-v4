@@ -72,9 +72,8 @@ export function date(r: Reader): string {
 
 const DATE_TIME = /^([ \d]\d)-([A-Za-z]{3})-(\d{4}) (\d\d):(\d\d):(\d\d) ([+-])(\d\d)(\d\d)$/
 
-/** date-time (APPEND), as ISO 8601 with the sender's offset: `2007-07-17T02:44:25-07:00`. */
+/** date-time (APPEND; the caller saw its DQUOTE), as ISO 8601 with the sender's offset: `2007-07-17T02:44:25-07:00`. */
 export function dateTime(r: Reader): string {
-  if (r.peek() !== 0x22) throw new Fail('Expected a date-time')
   const m = DATE_TIME.exec(latin1(r.stringBytes()))
   if (!m) throw new Fail('Invalid date-time')
   const [h, min, s, zh, zm] = [m[4], m[5], m[6], m[8], m[9]].map(Number) as [number, number, number, number, number]

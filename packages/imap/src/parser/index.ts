@@ -72,12 +72,19 @@ export const grammarModules: readonly GrammarModule[] = [
     fetchItems: ['SAVEDATE'],
     searchKeys: ['SAVEDBEFORE', 'SAVEDON', 'SAVEDSINCE', 'SAVEDATESUPPORTED'],
   },
+  { capability: 'JMAPACCESS', commands: ['GETJMAPACCESS'] },
   { capability: 'REPLACE', commands: ['REPLACE'] },
   { capability: 'CATENATE' },
   { capability: 'UIDONLY' },
   { capability: 'UIDBATCHES', commands: ['UIDBATCHES'] },
   { capability: 'FILTERS', searchKeys: ['FILTER'] },
 ]
+
+/** Capabilities that bring another module's commands: either THREAD algorithm, server-only METADATA. */
+const SHARED_GRAMMAR: Record<string, string> = {
+  'THREAD=REFERENCES': 'THREAD=ORDEREDSUBJECT',
+  'METADATA-SERVER': 'METADATA',
+}
 
 export interface ParserOptions {
   /** Advertised capabilities; vocabulary of other modules is refused. Default: every module. */
@@ -116,16 +123,12 @@ class ImapParser implements Parser {
     for (const spec of baseCommands) this.#specs.set(spec.verb, spec)
     for (const module of grammarModules) {
       if (!caps.has(module.capability)) continue
-      for (const spec of extensionCommands[module.capability] ?? []) this.#specs.set(spec.verb, spec)
+      for (const spec of extensionCommands[SHARED_GRAMMAR[module.capability] ?? module.capability] ?? [])
+        this.#specs.set(spec.verb, spec)
       for (const item of module.fetchItems ?? []) this.#fetchItems.add(item)
       for (const key of module.searchKeys ?? []) this.#searchKeys.add(key)
       for (const item of module.statusItems ?? []) this.#statusItems.add(item)
     }
-    // THREAD comes with either algorithm; extensionCommands keys it by the first
-    if (caps.has('THREAD=REFERENCES'))
-      for (const spec of extensionCommands['THREAD=ORDEREDSUBJECT'] ?? []) this.#specs.set(spec.verb, spec)
-    if (caps.has('METADATA-SERVER'))
-      for (const spec of extensionCommands.METADATA ?? []) this.#specs.set(spec.verb, spec)
   }
 
   parse(frame: CommandFrame, state: ParserState): Command | ParseError {
@@ -163,7 +166,8 @@ class ImapParser implements Parser {
       r.end()
       return { tag, ...body } as Command
     } catch (error) {
-      if (!(error instanceof Fail)) throw error
+      // The contract is "never throw" (08 §8); a bug surfaces as this reason, which the fuzz oracle fails on.
+      if (!(error instanceof Fail)) return { tag, reason: `Internal error: ${(error as Error).message}` }
       return { tag, reason: error.message, ...(error.code ? { code: error.code } : {}) }
     }
   }

@@ -67,8 +67,8 @@ export class Writer {
   }
 
   /** astring = atom / string; never the bare atom NIL, which a client could read as nil. */
-  astring(value: string | Uint8Array): this {
-    const b = typeof value === 'string' ? utf8.encode(value) : value
+  astring(value: string): this {
+    const b = utf8.encode(value)
     if (b.length && b.every((c) => ASTRING[c] === 1) && !(b.length === 3 && /^nil$/i.test(String.fromCharCode(...b))))
       return this.bytes(b)
     return this.string(b)

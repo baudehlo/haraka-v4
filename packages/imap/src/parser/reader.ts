@@ -240,7 +240,7 @@ export class Reader {
   /** astring = 1*ASTRING-CHAR / string */
   astringBytes(): Uint8Array {
     const c = this.peek()
-    if (c === DQUOTE || c === 0x7b) return this.stringBytes()
+    if (c === DQUOTE || c === 0x7b || (c === 0x7e && this.peek(1) === 0x7b)) return this.stringBytes()
     const bytes = this.#run(ASTRING)
     if (!bytes.length) throw new Fail(this.done ? 'Missing argument' : 'Expected a string')
     return bytes

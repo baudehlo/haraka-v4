@@ -5639,33 +5639,36 @@
   },
   "rfc5256:647": {
     "tag": "A283",
-    "name": "X-UNKNOWN",
-    "verb": "THREAD",
-    "args": [
-      {
-        "bytes": "ORDEREDSUBJECT UTF-8 SINCE 5-MAR-2000"
-      }
-    ]
+    "name": "THREAD",
+    "uid": false,
+    "algorithm": "ORDEREDSUBJECT",
+    "charset": "UTF-8",
+    "keys": {
+      "key": "SINCE",
+      "date": "2000-03-05"
+    }
   },
   "rfc5256:654": {
     "tag": "A284",
-    "name": "X-UNKNOWN",
-    "verb": "THREAD",
-    "args": [
-      {
-        "bytes": "ORDEREDSUBJECT US-ASCII TEXT \"gewp\""
-      }
-    ]
+    "name": "THREAD",
+    "uid": false,
+    "algorithm": "ORDEREDSUBJECT",
+    "charset": "US-ASCII",
+    "keys": {
+      "key": "TEXT",
+      "value": "gewp"
+    }
   },
   "rfc5256:657": {
     "tag": "A285",
-    "name": "X-UNKNOWN",
-    "verb": "THREAD",
-    "args": [
-      {
-        "bytes": "REFERENCES UTF-8 SINCE 5-MAR-2000"
-      }
-    ]
+    "name": "THREAD",
+    "uid": false,
+    "algorithm": "REFERENCES",
+    "charset": "UTF-8",
+    "keys": {
+      "key": "SINCE",
+      "date": "2000-03-05"
+    }
   },
   "rfc5258:684": {
     "tag": "A01",
@@ -8941,9 +8944,7 @@
   },
   "rfc9698:175": {
     "tag": "1b",
-    "name": "X-UNKNOWN",
-    "verb": "GETJMAPACCESS",
-    "args": []
+    "name": "GETJMAPACCESS"
   },
   "rfc9698:189": {
     "tag": "2",
