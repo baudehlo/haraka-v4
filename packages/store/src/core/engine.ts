@@ -148,7 +148,7 @@ export class StoreEngine {
     const withIndex = ['envelope', 'bodyStructure', 'preview', 'sort', 'thread', 'index'].some((f) =>
       want.has(f as MetaField),
     )
-    return this.tables.messages(id, uids, withIndex).map((r) => toMeta(r, want))
+    return this.tables.messages(id, uids, withIndex).map((r) => metaOf(r, want))
   }
 
   changedUids(id: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {
@@ -582,14 +582,15 @@ export class StoreEngine {
 }
 
 /** RFC 5464 entry names are case-insensitive and live under `/private` or `/shared`. */
-function metadataName(name: string): string {
+export function metadataName(name: string): string {
   const lower = name.toLowerCase()
   if (!/^\/(private|shared)(\/[^/*%\s]+)*$/.test(lower))
     throw new StoreError('STORE_CANNOT', `invalid metadata entry ${JSON.stringify(name)}`)
   return lower
 }
 
-function toMeta(r: MessageRow, want: ReadonlySet<MetaField>): MessageMeta {
+/** A row as `MessageMeta` with only the `want`ed fields: what every driver's `meta` returns. */
+export function metaOf(r: MessageRow, want: ReadonlySet<MetaField>): MessageMeta {
   const m: Record<string, unknown> = { uid: r.uid }
   if (want.has('flags')) m.flags = r.flags
   if (want.has('modseq')) m.modseq = r.modseq

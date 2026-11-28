@@ -15,9 +15,10 @@ import {
   type MailboxInfo,
   type MailStoreDriver,
   matchesQuery,
-  type MessageMeta,
+  metadataName,
   type MessageRow,
   type MetaField,
+  metaOf,
   needsIndex,
   queryKeys,
   type NewMessage,
@@ -141,38 +142,6 @@ function toRow(mailbox: MailboxId, r: StoredRow): MessageRow {
     modseq: r.modseq,
     ...(r.index ? { index: r.index } : {}),
   }
-}
-
-function toMeta(r: MessageRow, want: ReadonlySet<MetaField>): MessageMeta {
-  const m: Record<string, unknown> = { uid: r.uid }
-  if (want.has('flags')) m.flags = r.flags
-  if (want.has('modseq')) m.modseq = r.modseq
-  if (want.has('internalDate')) m.internalDate = r.internalDate
-  if (want.has('saveDate')) m.saveDate = r.saveDate
-  if (want.has('size')) m.size = r.size
-  if (want.has('blob')) m.blob = r.blob
-  if (want.has('ids')) {
-    m.emailId = r.emailId
-    m.threadId = r.threadId
-  }
-  const index = r.index
-  if (index) {
-    if (want.has('envelope')) m.envelope = index.envelope
-    if (want.has('bodyStructure')) m.bodyStructure = index.bodyStructure
-    if (want.has('preview')) m.preview = index.preview
-    if (want.has('sort')) m.sort = index.sort
-    if (want.has('thread')) m.thread = index.thread
-    if (want.has('index')) m.index = index
-  }
-  return m as unknown as MessageMeta
-}
-
-/** RFC 5464 entry names are case-insensitive and live under `/private` or `/shared` (as StoreEngine). */
-function metadataName(name: string): string {
-  const lower = name.toLowerCase()
-  if (!/^\/(private|shared)(\/[^/*%\s]+)*$/.test(lower))
-    throw new StoreError('STORE_CANNOT', `invalid metadata entry ${JSON.stringify(name)}`)
-  return lower
 }
 
 function checkUidSpace(mb: MailboxRow, n: number): void {
@@ -554,7 +523,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
         for (;;) {
           signal?.throwIfAborted()
           const page = await selectIn<StoredRow>(pool, mb.id, uids, cols, 'true', { after, limit: pageSize })
-          if (page.length) yield page.map((r) => toMeta(toRow(mailbox, r), want))
+          if (page.length) yield page.map((r) => metaOf(toRow(mailbox, r), want))
           if (page.length < pageSize) return
           after = Number((page.at(-1) as StoredRow).uid)
         }
