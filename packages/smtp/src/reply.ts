@@ -1,0 +1,26 @@
+import type { Reply } from '@haraka/core'
+import type { ReplyDecorations } from './reply-table.ts'
+
+const BREAK = /\r\n|\r|\n/
+
+/**
+ * The wire form of a reply. Line breaks inside a line become extra lines, so reply text from a plugin cannot inject a
+ * reply of its own. `enhanced` adds the RFC 2034 code to every line; it is off before EHLO and for HELO/EHLO replies.
+ */
+export function formatReply(reply: Reply, enhanced: boolean): string {
+  const lines = reply.lines.length === 0 ? [''] : reply.lines.flatMap((l) => (BREAK.test(l) ? l.split(BREAK) : [l]))
+  const prefix = enhanced && reply.enhanced ? `${reply.enhanced} ` : ''
+  let out = ''
+  const last = lines.length - 1
+  for (let i = 0; i <= last; i++) out += `${reply.code}${i === last ? ' ' : '-'}${prefix}${lines[i]}\r\n`
+  return out
+}
+
+/** v3 `uuid.deny_chars`/`banner_chars`: `[<uuid prefix>@<host>] ` before the text of 4xx/5xx (or banner) lines. */
+export function decorate(reply: Reply, uuid: string, host: string, chars: number): Reply {
+  if (chars <= 0) return reply
+  const tag = `[${chars > 1 ? uuid.slice(0, chars) : uuid}@${host}] `
+  return { ...reply, lines: (reply.lines.length ? reply.lines : ['']).map((l) => tag + l) }
+}
+
+export type { ReplyDecorations }
