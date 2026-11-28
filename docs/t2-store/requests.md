@@ -10,12 +10,14 @@ its own group at the 95/95/95 threshold. The 100% list needs these entries (each
   // existing entries, then:
   "packages/store-sqlite/src/{driver,tables,group-commit,schema,codec}.ts",
   "packages/blob-fs/src/**",
-  "packages/store-postgres/src/{driver,schema}{.ts,/**}"
+  "packages/store-postgres/src/**",
+  "packages/notify/src/**",
+  "packages/blob-s3/src/**"
 ]
 ```
 
-`packages/store/src/**` is already on the list and is at 100%. Adjust the store-postgres and blob-fs globs to the
-files their STATUS sections name as core (docs/t2-store/wp5c.md, wp5d.md).
+`packages/store/src/**` is already on the list and is at 100%. All of these globs are at 100% at the final commit;
+store-sqlite's rpc/process/supervisor stay off the list (two socket `error` handlers are not exercised).
 
 ## CHANGELOG.md
 
@@ -39,3 +41,8 @@ No change needed. Optional convenience scripts:
 "conformance:store-crash": "CRASH_ITERATIONS=300 node --test packages/store-sqlite/test/crash.test.ts",
 "bench:store": "node conformance/store/sqlite-bench.ts"
 ```
+
+## Licences
+
+`pg` (MIT) brings `pg-int8` and `split2` (ISC) at runtime; the record is updated. AGENTS.md says MIT only for anything
+imported: decision for Matt (STATUS.md).
