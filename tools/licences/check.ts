@@ -38,7 +38,7 @@ export function allowedFor(pkg: InstalledPackage, policy: Policy): boolean {
   const ok = new Set([...policy.allow, ...(pkg.dev ? policy.devOnly : [])])
   try {
     return satisfies(pkg.licence, (id) => ok.has(id))
-  } catch (ignore) {
+  } catch {
     // only SpdxError reaches here: a malformed expression such as "SEE LICENSE IN LICENSE" allows nothing
     return false
   }
