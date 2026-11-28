@@ -43,9 +43,10 @@ Branch `t2-store-blobs` (from `t2-store`). Packages `@haraka/blob-fs`, `@haraka/
 
 ## Numbers (macOS arm64, APFS, shared disk with other agents: noisy)
 
-- Tests: blob-fs 27, blob-s3 40 (incl. 13 SigV4 vectors and the kit on s3mock), notify 26, kits 15 + 6 on
+- Tests: blob-fs 27, blob-s3 40 (incl. 13 SigV4 vectors and the kit on s3mock), notify 27, kits 15 + 6 on
   memory/in-process.
-  Coverage 100/100/100 for blob-fs, blob-s3, notify; conformance group 99.95/95.81/99.07.
+  Full suite 399 tests, 0 failures. Coverage 100/100/100 for blob-fs, blob-s3, notify; conformance group
+  100/95.99/99.07.
 - kill -9 test (5 kills, 4 writer loops, random 50–400 ms): e.g. 122 acknowledged blobs all intact, 12 complete but
   unacknowledged blobs and 17 tmp files left; sweep(graceMs 0) leaves exactly the acknowledged set and an empty tmp/.
 - blob-fs, new 10 KB blobs, commits/s (`node packages/blob-fs/test/fixtures/throughput.ts /tmp 3`; the machine was
