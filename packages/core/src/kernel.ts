@@ -1,5 +1,5 @@
 import type { ServerInfo, Session, Transaction } from './context.ts'
-import type { DecidedBy, Decision } from './decision.ts'
+import type { DecidedBy } from './decision.ts'
 import type {
   DecideHookName,
   HookArgs,
@@ -67,7 +67,5 @@ export interface HookKernel {
   ): MaybePromise<TransformOutcome<N>>
   /** Blocking observe hooks resolve when every handler settled; others return at once and run after the reply is written. */
   observe<N extends ObserveHookName>(hook: N, target: HookTarget<N>, ...args: HookArgs<N>): MaybePromise<void>
-  /** Runs registered undo steps for a rejected, tempfailed or reset transaction. */
-  undo(target: Transaction, reason: Decision | 'rset'): Promise<void>
   plans(): readonly ChainPlan[]
 }

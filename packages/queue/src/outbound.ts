@@ -50,6 +50,34 @@ export interface DeferInfo {
   readonly rcpts: readonly QueueRecipient[]
 }
 
+/** `send_email` returned DELAY (a `tempfail` with `retryAfter`): nothing was sent and no recipient was consumed. */
+export interface DelayInfo {
+  readonly retryAfterMs: number
+  readonly rcpts: readonly QueueRecipient[]
+}
+
+/**
+ * How one delivery attempt ends. Contract, checked by the queue conformance tests:
+ * 1. Every attempt of a queue item ends in terminal events that cover each of its recipients exactly once:
+ *    `delivered`, `bounce` or `deferred`, one event per group of recipients with the same outcome. A partial delivery
+ *    therefore reports each recipient once, in the group it ended in.
+ * 2. A `send_email` DELAY ends the attempt with exactly one `delayed` event covering every recipient.
+ * 3. No attempt ends without its events: a crash, timeout or lost lease ends it as `deferred`, fired once before the
+ *    item is leased again (after a restart, by the process that takes the expired lease).
+ * 4. No event fires twice for the same attempt and recipient, so counters that a plugin raises when an attempt starts
+ *    (limit's outbound concurrency, postshiba-08) can be lowered on these events and never leak.
+ */
+export type AttemptEnd =
+  | { readonly event: 'delivered'; readonly attempt: number; readonly report: DeliveryReport }
+  | {
+      readonly event: 'bounce'
+      readonly attempt: number
+      readonly error: Reply
+      readonly rcpts: readonly QueueRecipient[]
+    }
+  | { readonly event: 'deferred'; readonly attempt: number; readonly info: DeferInfo }
+  | { readonly event: 'delayed'; readonly attempt: number; readonly info: DelayInfo }
+
 export interface DeliveryCtx<C> extends BaseCtx<C> {
   readonly delivery: DeliveryAttempt
   /** Bound to queue_id and the original txn_id + trace_id (00 §3.2.14.4). */
@@ -108,11 +136,14 @@ declare module '@haraka/core' {
     /** NEW: computes the per-message TLS policy for this attempt. */
     tls_policy: TransformSpec<'delivery', TlsPolicy>
     /**
+     * `deferred`, `bounce`, `delivered` and `delayed` are the terminal events of an attempt (AttemptEnd).
      * v3 deleted the mail on anything but CONT/DENYSOFT (01 §10 C2). Native: `discard` must be explicit; any other
      * return keeps the deferral.
      */
     deferred: DecideSpec<'delivery', [info: DeferInfo], 'discard'>
     bounce: ObserveSpec<'delivery', [error: Reply, rcpts: readonly QueueRecipient[]]>
     delivered: ObserveSpec<'delivery', [report: DeliveryReport]>
+    /** NEW: the attempt ended in a `send_email` DELAY; see AttemptEnd. */
+    delayed: ObserveSpec<'delivery', [info: DelayInfo]>
   }
 }

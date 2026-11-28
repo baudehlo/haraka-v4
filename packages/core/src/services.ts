@@ -119,7 +119,7 @@ export interface RateLimitResult {
 
 export interface RateLimiter {
   consume(key: string, cost?: number, signal?: Cancellable): Promise<RateLimitResult>
-  /** Compensation for a consume whose transaction was rejected or reset (00 §6 undo steps). */
+  /** Returns capacity taken by `consume`, e.g. a concurrency slot released on the paired terminal event. */
   refund(key: string, cost?: number, signal?: Cancellable): Promise<void>
 }
 

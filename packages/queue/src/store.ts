@@ -29,9 +29,21 @@ export interface QueueStats {
 }
 
 /**
- * The queue store (00 §3.2.7). The FS store is the default and reads a v3 queue directory in place (01 §10 C4);
- * Postgres follows in 4.x behind the same interface. Durability rule: `enqueue` resolves only after the item and its
- * body are durable (fsync + rename for FS), because the client gets its 250 after it.
+ * # Queue store contract
+ *
+ * The FS store is the default and reads a v3 queue directory in place (01 §10 C4); Postgres follows in 4.x behind the
+ * same interface (00 §3.2.7). Every store must pass the queue conformance tests, which check:
+ *
+ * 1. **Durability:** `enqueue` resolves only after the item and its body are durable (fsync + rename for FS), because
+ *    the client gets its 250 after it.
+ * 2. **One holder:** a leased item is handed to no other worker until the lease is completed, deferred, released or
+ *    expired.
+ * 3. **Terminal events:** each attempt ends as `AttemptEnd` describes (outbound.ts): every recipient of the attempt is
+ *    reported exactly once, as delivered, bounced or deferred, or the whole item once as delayed. `complete` and `defer`
+ *    record those outcomes atomically with the item state, and an expired lease is turned into one `deferred` for the
+ *    lost attempt before the item is leased again.
+ * 4. **No loss, no duplicates:** across crashes, an item is either still queued or its recipients' outcomes are
+ *    recorded; a recipient recorded as delivered or bounced is never attempted again.
  */
 export interface QueueStore {
   readonly name: string

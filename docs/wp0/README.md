@@ -115,7 +115,9 @@ plugin suite touched there is listed, others are expandos.
 suspend, stats), `QueueItem` with `tenant`, `traceId`, `tlsPolicy`, `tlsAttempts`; `TrafficClass` incl. `local`,
 `dsn`, `report`; `TlsPolicy` (06 M9) and RFC 8460 failure types; `OutboundTransport`; `MxHost`; the v3 outbound
 hooks (`pre_send_trans_email`, `send_email`, `get_mx`, `deferred`, `bounce`, `delivered`) plus NEW `route`,
-`tls_policy`; `V3QueueFileName`.
+`tls_policy`, `delayed`; `V3QueueFileName`. The queue store contract is TSDoc on `QueueStore`. Its terminal-event rule
+(`AttemptEnd`): every attempt reports each recipient exactly once (`delivered`, `bounce`, `deferred`), or the item
+once as `delayed` after a `send_email` DELAY, so counters raised per attempt never leak (decisions-needed #18).
 
 **Built on by:** 00 Phase 3 (FS store reading a v3 queue, pools, PIPELINING, MTA-STS/TLS-RPT), `deliver`, Postgres
 queue in 4.x.

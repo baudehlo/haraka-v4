@@ -17,7 +17,6 @@ import type { HeaderEditor, MessageBody } from './message.ts'
 import type { PluginBinding, ResolvedScope } from './scope.ts'
 import type { DnsResolver, Services } from './services.ts'
 import type { Notes, PluginResults, ResultStore } from './state.ts'
-import type { MaybePromise } from './util.ts'
 
 export type Protocol = 'smtp' | 'lmtp' | 'imap' | 'pop3' | 'managesieve' | 'http'
 
@@ -171,11 +170,6 @@ export interface TransactionCtx<C> extends SessionCtx<C> {
   readonly txn: Transaction
   /** `txn.headers`. */
   readonly headers: HeaderEditor
-  /**
-   * Registers a compensation step. Core runs registered steps in reverse order when the transaction is rejected,
-   * tempfailed or reset, so counters (limit, greylist) never leak (00 §6).
-   */
-  onUndo(step: () => MaybePromise<void>): void
 }
 
 /**
