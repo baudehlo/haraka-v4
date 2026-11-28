@@ -1,112 +1,112 @@
 {
   "ipc": {
-    "inProcessUs": 19.735125,
-    "storeProcessUs": 38.2475916,
-    "costUs": 18.5124666,
-    "pipelinedUs": 9.863575
+    "inProcessUs": 21.3029582,
+    "storeProcessUs": 36.98755,
+    "costUs": 15.6845918,
+    "pipelinedUs": 10.029083400000001
   },
   "append": [
     {
       "mode": "in-process",
       "accounts": 1,
       "concurrency": 1,
-      "msgPerSec": 7756.333333333333
+      "msgPerSec": 7462.666666666667
     },
     {
       "mode": "store-process",
       "accounts": 1,
       "concurrency": 1,
-      "msgPerSec": 4700.333333333333
+      "msgPerSec": 5052
     },
     {
       "mode": "in-process",
       "accounts": 1,
       "concurrency": 8,
-      "msgPerSec": 19826.666666666668
+      "msgPerSec": 19272
     },
     {
       "mode": "store-process",
       "accounts": 1,
       "concurrency": 8,
-      "msgPerSec": 8429.333333333334
+      "msgPerSec": 8533.333333333334
     },
     {
       "mode": "in-process",
       "accounts": 1,
       "concurrency": 32,
-      "msgPerSec": 21674.666666666668
+      "msgPerSec": 22058.666666666668
     },
     {
       "mode": "store-process",
       "accounts": 1,
       "concurrency": 32,
-      "msgPerSec": 8766.333333333334
+      "msgPerSec": 5496
     },
     {
       "mode": "in-process",
       "accounts": 1,
       "concurrency": 128,
-      "msgPerSec": 18218.666666666668
+      "msgPerSec": 7722.666666666667
     },
     {
       "mode": "store-process",
       "accounts": 1,
       "concurrency": 128,
-      "msgPerSec": 9019
+      "msgPerSec": 2278
     },
     {
       "mode": "in-process",
       "accounts": 8,
       "concurrency": 1,
-      "msgPerSec": 7142.333333333333
+      "msgPerSec": 2515.3333333333335
     },
     {
       "mode": "store-process",
       "accounts": 8,
       "concurrency": 1,
-      "msgPerSec": 4656.333333333333
+      "msgPerSec": 3639.6666666666665
     },
     {
       "mode": "in-process",
       "accounts": 8,
       "concurrency": 8,
-      "msgPerSec": 7826
+      "msgPerSec": 4162.333333333333
     },
     {
       "mode": "store-process",
       "accounts": 8,
       "concurrency": 8,
-      "msgPerSec": 5557
+      "msgPerSec": 4108.666666666667
     },
     {
       "mode": "in-process",
       "accounts": 8,
       "concurrency": 32,
-      "msgPerSec": 13641.333333333334
+      "msgPerSec": 11817.333333333334
     },
     {
       "mode": "store-process",
       "accounts": 8,
       "concurrency": 32,
-      "msgPerSec": 3210
+      "msgPerSec": 2618.6666666666665
     },
     {
       "mode": "in-process",
       "accounts": 8,
       "concurrency": 128,
-      "msgPerSec": 19424
+      "msgPerSec": 16512
     },
     {
       "mode": "store-process",
       "accounts": 8,
       "concurrency": 128,
-      "msgPerSec": 4312.333333333333
+      "msgPerSec": 4436.666666666667
     },
     {
       "mode": "store-process+blob-fs",
       "accounts": 1,
       "concurrency": 128,
-      "msgPerSec": 146.66666666666666
+      "msgPerSec": 220.66666666666666
     }
   ]
 }
