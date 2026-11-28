@@ -5,10 +5,12 @@ Branch `t2-store-blobs` (from `t2-store`). Packages `@haraka/blob-fs`, `@haraka/
 
 ## Built
 
-- **blob-fs** `createFsBlobStore({ dir, pageSize? })` (async: creates `<dir>/tmp`). Files at
-  `<dir>/<ab>/<cd>/<sha256>`. Commit: tmp file written while hashing → `utimes` of the final path (exists:
+- **blob-fs** `createFsBlobStore({ dir, pageSize? })` (async: creates `<dir>/tmp`). Files at `<dir>/<ab>/<sha256>`
+  (one shard level, 256 dirs). Commit: tmp file written while hashing → `utimes` of the final path (exists:
   `created: false`, no fsync) → else fsync tmp, `link` into place (atomic, never replaces; `EEXIST` = a concurrent
-  writer won), fsync the shard dir (and its parents when new) → unlink tmp. Ids that are not lower-case sha256 hex are
+  writer won), fsync the shard dir (and `<dir>` when the shard is new) → unlink tmp. Directory fsyncs are grouped:
+  a commit waits for an fsync of its directory that started after its link, so commits arriving while one runs share
+  the next. Ids that are not lower-case sha256 hex are
   treated as missing (no path traversal). Ranged reads via `FileHandle.createReadStream`.
 - **blob-s3** `createS3BlobStore({ endpoint, bucket, region, accessKeyId, secretAccessKey, sessionToken?,
   forcePathStyle, prefix, spoolBytes?, tmpDir?, pageSize? })`. `signV4` (header SigV4), `createS3Client` (PUT, GET
@@ -41,12 +43,25 @@ Branch `t2-store-blobs` (from `t2-store`). Packages `@haraka/blob-fs`, `@haraka/
 
 ## Numbers (macOS arm64, APFS, shared disk with other agents: noisy)
 
-- Tests: blob-fs 26, blob-s3 34 (incl. 13 SigV4 vectors + kit on s3mock), notify 25, kits 14 + 6 on memory/in-process.
+- Tests: blob-fs 27, blob-s3 40 (incl. 13 SigV4 vectors and the kit on s3mock), notify 26, kits 15 + 6 on
+  memory/in-process.
   Coverage 100/100/100 for blob-fs, blob-s3, notify; conformance group 99.95/95.81/99.07.
 - kill -9 test (5 kills, 4 writer loops, random 50–400 ms): e.g. 122 acknowledged blobs all intact, 12 complete but
   unacknowledged blobs and 17 tmp files left; sweep(graceMs 0) leaves exactly the acknowledged set and an empty tmp/.
-- blob-fs 10 KB blobs: 46–89 new/s sequential, ~100–120/s with 8 parallel writers (3 fsyncs each, like the trial
-  build's 125/s), 560–3000/s for duplicates (no fsync).
+- blob-fs, new 10 KB blobs, commits/s (`node packages/blob-fs/test/fixtures/throughput.ts /tmp 3`; the machine was
+  loaded by other agents, a lone 10 KB write took 1.6 ms):
+
+  | writers | two shard levels, fsync per dir | one level + grouped dir fsync | same, `UV_THREADPOOL_SIZE=64` |
+  | --- | --- | --- | --- |
+  | 1 | 56 | 72 | 117 |
+  | 8 | 111 | 143 | 220 |
+  | 32 | 138 | 162 | 279 |
+  | 128 | 208 | 213 | 337 |
+
+  The ceiling is the per-file fsync: bare `open+write+fsync+close` of 10 KB files reached 262/324/383/512 per second
+  at 1/8/32/128 writers (714 at 128 with 64 threads). One file per blob therefore cannot reach the M4 1,000 msg/s
+  APPEND target on this machine; that needs blobs appended to shared segment files with one fsync per batch (a pack
+  format with its own index and compaction), which I did not build. Duplicates skip the fsync: 560–3,000/s.
 - IPC hub, same process, unix socket: 1000 pipelined beacons at ~280k/s; publish → delivery p50 0.02 ms, p99 0.13 ms.
 - Container tests: s3mock suite ~6 s (the sweep test waits 2.3 s for 1 s `LastModified` resolution), valkey suite
   ~1.3 s incl. a `docker restart`.
@@ -54,6 +69,7 @@ Branch `t2-store-blobs` (from `t2-store`). Packages `@haraka/blob-fs`, `@haraka/
 ## Gaps
 
 - fsync is `fsync(2)`, not `F_FULLFSYNC` on macOS; no power-loss test (kill -9 only).
+- One file fsync per new blob caps throughput (see Numbers); a segment/pack format is the next step.
 - s3: one race left (a deduplicating commit between the sweep's HEAD and DELETE); grace must exceed clock skew to the
   S3 server. No multipart upload (single PUT ≤ 5 GiB); no retries on temporary errors (the caller retries).
   s3mock checks no signatures, so SigV4 is proven by the AWS vectors only, not against a real AWS endpoint.

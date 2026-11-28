@@ -1,13 +1,17 @@
 # @haraka/blob-fs
 
-`BlobStore` driver: content-addressed files at `<dir>/<ab>/<cd>/<sha256>`, stored byte for byte.
+`BlobStore` driver: content-addressed files at `<dir>/<ab>/<sha256>`, stored byte for byte.
 
 ```ts
 const blobs = await createFsBlobStore({ dir: '/var/lib/haraka/blobs' })
 ```
 
 - Write path: stream to `<dir>/tmp` while hashing, fsync, hard-link into place (atomic, never replaces an existing
-  blob), fsync the shard directories, unlink the tmp name. `commit()` resolves only after that.
+  blob), fsync the shard directory, unlink the tmp name. `commit()` resolves only after that. Concurrent commits to one
+  shard share directory fsyncs: a commit waits for an fsync that started after its link.
+- One shard level (256 directories), so concurrent commits often share a directory fsync.
+- Each new blob still costs one file fsync; for more fs threads set `UV_THREADPOOL_SIZE` (default 4) in store
+  processes.
 - Identical bytes are stored once; a second commit returns `created: false` and refreshes the blob's mtime.
 - A `kill -9` leaves at most tmp files and unreferenced blobs. `sweep` removes both.
 
