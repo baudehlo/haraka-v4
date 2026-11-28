@@ -58,7 +58,6 @@ if (import.meta.main) {
   const opts = parseStoreProcessArgs(process.argv.slice(2))
   const stop = await runStoreProcess(opts)
   process.once('SIGTERM', () => void stop().then(() => process.exit(0)))
-  const ready = { ready: true, socket: opts.socket, pid: process.pid }
-  if (process.send) process.send(ready)
-  else process.stdout.write(`${JSON.stringify(ready)}\n`)
+  // the supervisor forks store processes, so the IPC channel is always there
+  process.send?.({ ready: true, socket: opts.socket, pid: process.pid })
 }

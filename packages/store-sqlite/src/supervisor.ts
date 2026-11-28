@@ -43,14 +43,19 @@ export async function startStoreProcesses(o: StoreProcessesOptions): Promise<Sto
     if (o.pageSize !== undefined) args.push('--page-size', `${o.pageSize}`)
     const child = fork(PROCESS, args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
     children[i] = child
+    let up = false
     const ready = new Promise<void>((resolve, reject) => {
-      child.once('message', () => resolve())
+      child.once('message', () => {
+        up = true
+        resolve()
+      })
       child.once('exit', (code, signal) =>
         reject(new Error(`store process ${i} exited (${code ?? signal}) before ready`)),
       )
     })
+    // only a process that came up is restarted: one that cannot start would crash-loop
     child.once('exit', () => {
-      if (closing || o.restart === false || children[i] !== child) return
+      if (!up || closing || o.restart === false) return
       starting[i] = spawn(i).catch(() => undefined)
     })
     starting[i] = ready

@@ -106,6 +106,8 @@ describe('MemoryTables.atomic', () => {
         tables.setSubscribed('new', true)
         tables.setAcl(inbox, 'bob', 'l')
         tables.trimChanges(1000n)
+        tables.setAccount({ ...tables.account(), messages: 99 })
+        tables.addChange({ type: 'mailbox-delete', modseq: 1n, mailbox: inbox })
         throw new Error('boom')
       }),
     )
@@ -121,6 +123,19 @@ describe('MemoryTables.atomic', () => {
     assert.deepEqual(tables.subscriptions(), ['INBOX'])
     assert.deepEqual(tables.acl(inbox), [])
     assert.ok(tables.changes(0n, 100n, 100).length > 0)
+    assert.equal(tables.account().messages, 3)
+  })
+
+  it('lists METADATA entries in name order', () => {
+    const { e, inbox } = engine()
+    e.setMetadata(
+      inbox,
+      ['b', 'a', 'c'].map((n) => ({ name: `/private/${n}`, value: Buffer.from(n) })),
+    )
+    assert.deepEqual(
+      e.getMetadata(inbox, ['/private'], { depth: 1 }).map((x) => x.name),
+      ['/private/a', '/private/b', '/private/c'],
+    )
   })
 })
 
