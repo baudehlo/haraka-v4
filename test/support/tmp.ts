@@ -2,10 +2,15 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+const made = new Set<string>()
+process.once('exit', () => {
+  for (const dir of made) fs.rmSync(dir, { recursive: true, force: true })
+})
+
 /** a fresh directory under the OS temp dir, removed when the process exits */
 export function tmpDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `haraka-v4-${prefix}-`))
-  process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
+  made.add(dir)
   return dir
 }
 
