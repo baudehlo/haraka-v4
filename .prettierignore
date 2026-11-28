@@ -1,8 +1,0 @@
-node_modules/
-dist/
-coverage/
-.work/
-bench/v3/node_modules/
-bench/results/
-conformance/work/
-package-lock.json

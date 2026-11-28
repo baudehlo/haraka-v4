@@ -183,9 +183,10 @@ export const definePolicy = <C = Record<string, never>, P extends CheckPhase = C
   kind: 'policy',
 })
 
-// `any`: the loader holds definitions with unrelated config and finding types; handler parameters are contravariant,
-// so `unknown` would reject every concrete definition.
-/* eslint-disable @typescript-eslint/no-explicit-any */
+// biome-ignore-start lint/suspicious/noExplicitAny: the loader holds definitions with unrelated config and finding
+// types; handler parameters are contravariant, so `unknown` would reject every concrete definition.
 export type AnyPluginDefinition =
-  PluginDefinition<any> | CheckDefinition<any, any, any, any> | PolicyDefinition<any, any>
-/* eslint-enable @typescript-eslint/no-explicit-any */
+  | PluginDefinition<any>
+  | CheckDefinition<any, any, any, any>
+  | PolicyDefinition<any, any>
+// biome-ignore-end lint/suspicious/noExplicitAny: see above

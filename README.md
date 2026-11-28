@@ -5,7 +5,7 @@ The repo layout (one workspace for core packages) is provisional until decision 
 
 ```sh
 npm ci
-npm run ci        # licences, lint, prettier, typecheck, coverage gate, build
+npm run ci        # licences, lint, format:check, typecheck, coverage gate, build
 ```
 
 Rules for contributors and agents: [AGENTS.md](AGENTS.md). Tooling: [docs/dev/README.md](docs/dev/README.md).

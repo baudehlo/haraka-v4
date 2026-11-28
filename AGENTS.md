@@ -143,6 +143,8 @@ Design: `/Users/matt/Dev/research/haraka-v4-2026/` (00-RECOMMENDATION.md, 07, 08
 - No `any` in public types without a WHY comment. No `console.*` in `packages/*/src` (lint).
 - No `worker_threads` (08 §11.3, lint): synchronous drivers run in separate store processes.
 - A CLI runs its main only under `if (import.meta.main)`, so the import-all test can load every file.
+- Lint and format with Biome, not ESLint or Prettier: `npm run lint`, `npm run format:check`, `npm run format` (fixes
+  both). There is no `prettier` script in this repo; this overrides the family script names above.
 
 ### Gates (all in `npm run ci`, enforced from a package's first commit)
 

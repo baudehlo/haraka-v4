@@ -1,13 +1,13 @@
 # Developer tooling
 
-Run everything from the repo root. `npm run ci` runs the gates in CI order: licences, lint, prettier, typecheck,
+Run everything from the repo root. `npm run ci` runs the gates in CI order: licences, lint, format:check, typecheck,
 test:coverage, build.
 
 | Script                                                          | What                                                                  |
 | --------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `test`                                                          | node:test over `packages/*/test/**/*.test.ts` and `test/**/*.test.ts` |
 | `test:coverage`, `test:coverage:lcov`                           | the coverage gate (below); both write `coverage/lcov.info`            |
-| `lint`, `prettier`, `format`                                    | ESLint, Prettier check, fix both                                      |
+| `lint`, `format:check`, `format`                                | Biome lint, Biome format check, fix both                              |
 | `typecheck`                                                     | `tsc --noEmit`                                                        |
 | `build`                                                         | `.js` + `.d.ts` into `packages/<name>/dist`, then imports each entry  |
 | `licences`, `licences:update`                                   | the licence gate (below)                                              |
@@ -19,10 +19,8 @@ test:coverage, build.
 - `tsconfig.json` is the check config: strict, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `noUncheckedIndexedAccess`,
   `noEmit`, `allowImportingTsExtensions` with `rewriteRelativeImportExtensions` (so `./x.ts` imports emit as `./x.js`).
   `tsconfig.build.json` plus one `packages/<name>/tsconfig.build.json` each emit `dist/`.
-- **TypeScript 6.0, not 7.0.** typescript-eslint 8.74 needs TypeScript `<6.1` or the 7.1 native preview; 7.0.2 ships
-  only the `tsc` binary and no JS API, so typescript-eslint cannot parse with it. The repo's `tsc` use is CLI-only, so
-  moving to 7.1 later is a version bump. WP0's types (69 files, written against 7.0.2) also check clean under this
-  config with 6.0.3.
+- **TypeScript 7.0.** Only the `tsc` CLI is used (type-check and emit); no tooling is built on the TypeScript compiler
+  API, which 7.0 does not ship.
 - `@types/node` is pinned to 24.x, the engine floor, so code cannot use APIs newer than Node 24.12.
 - Build gap: a package that imports another workspace package resolves the other's `src/*.ts`, which is outside its
   `rootDir`. When the first such import lands, add an exports condition (`"types"`/`"default"` to `dist`, a
@@ -35,12 +33,21 @@ test:coverage, build.
 this for every package. With `--preserve-symlinks` the path stays under `node_modules` and Node refuses with
 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`; the same test asserts that, so nobody turns that flag on.
 
-## ESLint and Prettier
+## Biome
 
-`eslint.config.js` = `@haraka/eslint-config` (the family's JS rules) + `typescript-eslint` recommended, without type
-information (fast; no TS program). `@haraka/eslint-config` alone cannot parse TypeScript. Extra rules:
-`no-explicit-any`, `consistent-type-imports`, and for `packages/*/src`: `no-console` (00 §3.2.14) and no
-`worker_threads` import (08 §11.3). Prettier uses the family settings (single quotes, no semicolons, width 120).
+Biome lints and formats (`biome.jsonc`). It parses TypeScript itself and never loads the TypeScript compiler, so it
+does not limit the TypeScript version. A full lint or format check takes about 20 ms.
+
+- **Lint rules:** Biome's recommended preset, plus `noExplicitAny`, `useImportType`, `noUnusedVariables`,
+  `noUnusedImports`, and for `packages/*/src`: `noConsole` (00 §3.2.14) and `noRestrictedImports` for `worker_threads`
+  (08 §11.3). `noConfusingVoidType` is off: hook handler types return `X | undefined | void` on purpose.
+- **Suppressions:** `// biome-ignore lint/<group>/<rule>: <why>`, or a `biome-ignore-start`/`biome-ignore-end` pair
+  around code the formatter may split across lines.
+- **Format:** the family style (single quotes, no semicolons, width 120, trailing commas). Markdown is not formatted:
+  Biome's Markdown formatter rewrites list items that hold link definitions.
+
+This differs from the rest of the Haraka family, which uses `@haraka/eslint-config` and Prettier. ESLint was dropped for
+speed and because typescript-eslint cannot run on TypeScript 7; Prettier was dropped so one fast tool does both jobs.
 
 ## Coverage gate (00 §3.2.13)
 

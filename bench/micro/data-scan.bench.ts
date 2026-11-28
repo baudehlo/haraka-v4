@@ -1,7 +1,7 @@
 import { bench, group, report, do_not_optimize } from './harness.ts'
 
 // 05 §4.5: finding the end of DATA with Buffer.indexOf versus a v3-style line loop
-const body = Buffer.from(`${'x'.repeat(76)}\r\n`.repeat(1300) + '.\r\n')
+const body = Buffer.from(`${`${'x'.repeat(76)}\r\n`.repeat(1300)}.\r\n`)
 const eod = Buffer.from('\r\n.\r\n')
 
 group('end of DATA, 100 KB', () => {

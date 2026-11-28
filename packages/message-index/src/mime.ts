@@ -15,7 +15,12 @@ export interface ContentType {
 }
 
 export type MimeParseProblem =
-  'truncated' | 'missing-boundary' | 'bad-header' | 'bad-encoding' | 'depth-limit' | 'part-limit'
+  | 'truncated'
+  | 'missing-boundary'
+  | 'bad-header'
+  | 'bad-encoding'
+  | 'depth-limit'
+  | 'part-limit'
 
 /**
  * One MIME part with byte ranges for its header and body, so `BODY[1.2.MIME]`, `BODY[2.HEADER]` and partial fetches

@@ -11,7 +11,8 @@ export type SequenceRange = readonly [SeqNumber, SeqNumber]
 
 /** `$` is the RFC 5182 SEARCHRES saved result. Ranges are as sent; the session resolves them against its view. */
 export type SequenceSet =
-  { readonly type: 'set'; readonly ranges: readonly SequenceRange[] } | { readonly type: 'saved' }
+  | { readonly type: 'set'; readonly ranges: readonly SequenceRange[] }
+  | { readonly type: 'saved' }
 
 /** Decoded mailbox name: mUTF-7 decoded, or UTF-8 under UTF8=ACCEPT. `INBOX` is case-normalised by the parser. */
 export interface MailboxName {
@@ -73,7 +74,15 @@ export interface FetchModifiers {
 }
 
 export type SearchDateKey =
-  'BEFORE' | 'ON' | 'SINCE' | 'SENTBEFORE' | 'SENTON' | 'SENTSINCE' | 'SAVEDBEFORE' | 'SAVEDON' | 'SAVEDSINCE'
+  | 'BEFORE'
+  | 'ON'
+  | 'SINCE'
+  | 'SENTBEFORE'
+  | 'SENTON'
+  | 'SENTSINCE'
+  | 'SAVEDBEFORE'
+  | 'SAVEDON'
+  | 'SAVEDSINCE'
 
 /** IMAP SEARCH keys (RFC 9051 §6.4.4 plus extensions). The session compiles them to the store's SearchQuery. */
 export type SearchKey =
@@ -128,7 +137,14 @@ export type SearchReturnOption =
 /** RFC 7377 MULTISEARCH source options. */
 export interface SearchSource {
   readonly filter:
-    'selected' | 'selected-delayed' | 'inboxes' | 'personal' | 'subscribed' | 'subtree' | 'subtree-one' | 'mailboxes'
+    | 'selected'
+    | 'selected-delayed'
+    | 'inboxes'
+    | 'personal'
+    | 'subscribed'
+    | 'subtree'
+    | 'subtree-one'
+    | 'mailboxes'
   readonly mailboxes?: readonly MailboxName[]
 }
 

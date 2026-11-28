@@ -7,7 +7,13 @@ export type LogLevel = 'data' | 'protocol' | 'debug' | 'info' | 'notice' | 'warn
  * Where a line belongs when no session exists. Never empty: text logs print it in the id slot (`[boot]`). 00 §3.2.14.7.
  */
 export type ProcessScope =
-  'boot' | 'config' | 'shutdown' | 'supervisor' | `worker:${number}` | `store:${number}` | 'admin'
+  | 'boot'
+  | 'config'
+  | 'shutdown'
+  | 'supervisor'
+  | `worker:${number}`
+  | `store:${number}`
+  | 'admin'
 
 /**
  * The ids bound to a logger. Set once when the session, transaction, delivery or command starts; never looked up

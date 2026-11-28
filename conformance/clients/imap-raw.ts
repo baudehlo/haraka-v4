@@ -32,8 +32,7 @@ export class RawImap {
       if (eol < 0) return
       let line = this.#buf.subarray(0, eol).toString('latin1')
       let used = eol + 2
-      let m: RegExpMatchArray | null
-      while ((m = line.match(/\{(\d+)\}$/))) {
+      for (let m = line.match(/\{(\d+)\}$/); m; m = line.match(/\{(\d+)\}$/)) {
         const n = Number(m[1])
         if (this.#buf.length < used + n) return
         line += `\r\n${this.#buf.subarray(used, used + n).toString('latin1')}`

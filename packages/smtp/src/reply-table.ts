@@ -2,7 +2,15 @@ import type { EnhancedStatus, Reply } from '@haraka/core'
 
 /** v3 return-code names (haraka-constants). `STOP` is unused by v3; it is not a verdict. */
 export type LegacyVerdict =
-  'CONT' | 'OK' | 'DENY' | 'DENYSOFT' | 'DENYDISCONNECT' | 'DENYSOFTDISCONNECT' | 'DISCONNECT' | 'HOOK_NEXT' | 'DELAY'
+  | 'CONT'
+  | 'OK'
+  | 'DENY'
+  | 'DENYSOFT'
+  | 'DENYDISCONNECT'
+  | 'DENYSOFTDISCONNECT'
+  | 'DISCONNECT'
+  | 'HOOK_NEXT'
+  | 'DELAY'
 
 /** Hooks with a `<hook>_respond` in v3 connection.js (01 §2.5). */
 export type RespondHook =

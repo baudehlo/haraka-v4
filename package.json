@@ -13,35 +13,26 @@
     "test": "node --test 'packages/*/test/**/*.test.ts' 'test/**/*.test.ts'",
     "test:coverage": "node tools/coverage/run.ts",
     "test:coverage:lcov": "node tools/coverage/run.ts --lcov coverage/lcov.info",
-    "lint": "eslint .",
-    "prettier": "prettier . --check",
-    "format": "prettier . --write --log-level=warn && eslint . --fix",
+    "lint": "biome lint .",
+    "format": "biome check --write .",
     "typecheck": "tsc --noEmit",
     "build": "node tools/build.ts",
     "licences": "node tools/licences/check.ts",
     "licences:update": "node tools/licences/check.ts --update",
     "bench": "node bench/run.ts",
     "bench:micro": "node bench/micro/run.ts",
-    "ci": "npm run licences && npm run lint && npm run prettier && npm run typecheck && npm run test:coverage && npm run build",
+    "ci": "npm run licences && npm run lint && npm run format:check && npm run typecheck && npm run test:coverage && npm run build",
     "bench:setup": "node bench/lib/v3.ts",
     "conformance:imaptest": "node conformance/imaptest/run.ts",
     "conformance:diff": "node conformance/dovecot/diff.ts",
-    "conformance:crash": "node conformance/crash/imap.ts"
-  },
-  "prettier": {
-    "singleQuote": true,
-    "printWidth": 120,
-    "semi": false
+    "conformance:crash": "node conformance/crash/imap.ts",
+    "format:check": "biome format ."
   },
   "devDependencies": {
-    "@haraka/eslint-config": "^3.0.1",
+    "@biomejs/biome": "2.6.9",
     "@types/node": "^24.19.4",
-    "eslint": "^10.16.0",
     "fast-check": "^4.11.0",
-    "globals": "^17.14.0",
     "mitata": "^1.0.34",
-    "prettier": "^3.10.1",
-    "typescript": "~6.0.3",
-    "typescript-eslint": "^8.74.0"
+    "typescript": "7.0.2"
   }
 }

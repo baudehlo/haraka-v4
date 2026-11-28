@@ -67,22 +67,32 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
     const handle = (code: string, line: string): void => {
       switch (phase) {
         case 'banner':
-          if (code !== '220') return bad(line)
+          if (code !== '220') {
+            bad(line)
+            return
+          }
           stats.bannerLat.push(performance.now() - t0)
           phase = 'ehlo'
           write('EHLO loadgen.example.net\r\n')
           return
         case 'ehlo':
-          if (code !== '250') return bad(line)
+          if (code !== '250') {
+            bad(line)
+            return
+          }
           if (opt.starttls && !(sock as tls.TLSSocket).encrypted) {
             phase = 'starttls'
             write('STARTTLS\r\n')
             return
           }
           stats.connLat.push(performance.now() - t0)
-          return startTx()
+          startTx()
+          return
         case 'starttls': {
-          if (code !== '220') return bad(line)
+          if (code !== '220') {
+            bad(line)
+            return
+          }
           sock.removeListener('data', onData)
           const upgraded = tls.connect({ socket: sock, rejectUnauthorized: false, servername: 'bench.local' })
           sock = upgraded
@@ -95,28 +105,43 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
           return
         }
         case 'mail':
-          if (code !== '250') return bad(line)
+          if (code !== '250') {
+            bad(line)
+            return
+          }
           phase = 'rcpt'
           write('RCPT TO:<user@example.com>\r\n')
           return
         case 'rcpt':
-          if (code !== '250') return bad(line)
+          if (code !== '250') {
+            bad(line)
+            return
+          }
           phase = 'data'
           write('DATA\r\n')
           return
         case 'pipe':
           pending--
-          if (pending > 0) return code === '250' ? undefined : bad(line)
-          return handleData(code, line)
+          if (pending > 0) {
+            if (code !== '250') bad(line)
+            return
+          }
+          handleData(code, line)
+          return
         case 'data':
-          return handleData(code, line)
+          handleData(code, line)
+          return
         case 'dot':
-          if (code !== '250') return bad(line)
+          if (code !== '250') {
+            bad(line)
+            return
+          }
           sent++
           stats.msgs++
           stats.bytes += msg.length
           stats.txLat.push(performance.now() - txStart)
-          return startTx()
+          startTx()
+          return
         case 'quit':
           stats.sessions++
           stats.sessLat.push(performance.now() - t0)
@@ -126,15 +151,17 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
       }
     }
     const handleData = (code: string, line: string) => {
-      if (code !== '354') return bad(line)
+      if (code !== '354') {
+        bad(line)
+        return
+      }
       phase = 'dot'
       write(msg)
       write('.\r\n')
     }
     function onData(d: Buffer) {
       buf += d.toString('latin1')
-      let idx
-      while ((idx = buf.indexOf('\n')) !== -1) {
+      for (let idx = buf.indexOf('\n'); idx !== -1; idx = buf.indexOf('\n')) {
         const line = buf.slice(0, idx)
         buf = buf.slice(idx + 1)
         if (line[3] === '-') continue

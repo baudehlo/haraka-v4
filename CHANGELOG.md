@@ -5,7 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Unreleased
 
 - feat: npm workspace with erasable TypeScript config
-- feat: ESLint (typescript-eslint) and Prettier setup
+- feat: Biome lint and format setup
 - feat: coverage gate, per package and 100% list
 - feat: import-all test for unloaded source files
 - feat: node:coverage ignore count and WHY check

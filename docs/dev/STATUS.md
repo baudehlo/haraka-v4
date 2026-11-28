@@ -5,7 +5,7 @@
 All gates run from `npm run ci` and pass on `main` (Node 24.22.1, macOS). Everything added is under the gate itself:
 `tools` 99.6/98.2/100, `bench` 99.9/95.6/100, `conformance` 99.8/95.4/98.7 (lines/branches/functions).
 
-1. Workspace: npm workspaces, erasable-TS check config, per-package build config, ESLint + Prettier, family script
+1. Workspace: npm workspaces, erasable-TS check config, per-package build config, Biome (lint + format), family script
    names. Type stripping through workspace symlinks verified by test (docs/dev/README.md).
 2. Coverage gate: `coverage.config.json`, per-group 95%, 100% list on the WP0 layout, import-all test, ignore/WHY scan.
 3. Licence gate: allow-list, dev-only list, exceptions file, licence record that catches new packages and licence
@@ -46,10 +46,8 @@ kills; UID reuse caught by the model test; reordered FETCH items caught by the d
 
 ## Gaps
 
-- TypeScript is 6.0.3, not 7.0.2, until typescript-eslint supports TS 7 (7.1). WP0 checked with 7.0.2; its 69 files
-  also pass this repo's stricter config under 6.0.3. ESLint has not been run over WP0's files (they live on `wp0`).
-- WP0's package.json requests (`docs/wp0/requests.md` on `wp0`: workspace dependencies) are not applied; apply them
-  when merging. Cross-package imports will then need the build exports conditions noted in docs/dev/README.md.
+- (resolved 2026-11-28) ESLint and Prettier replaced by Biome; TypeScript is now 7.0.2.
+- (resolved 2026-11-28) WP0 merged and its package.json requests applied. Cross-package builds still need exports conditions when the first cross-package runtime import lands.
 - Per-PR rule "coverage of touched files may not drop" (00 §3.2.13) is not implemented (needs a base lcov in CI).
 - Mutation testing (Stryker) and the parser fuzzer are not set up.
 - Bench: no `taskset` core pinning, no `--cpu-prof` on regression, no trend page, no stored baseline for the 5%

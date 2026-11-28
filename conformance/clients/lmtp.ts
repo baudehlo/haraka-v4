@@ -21,8 +21,7 @@ export async function lmtpSend(
   socket.setEncoding('latin1')
   socket.on('data', (chunk: string) => {
     buffer += chunk
-    let i
-    while ((i = buffer.indexOf('\r\n')) >= 0) {
+    for (let i = buffer.indexOf('\r\n'); i >= 0; i = buffer.indexOf('\r\n')) {
       const line = buffer.slice(0, i)
       buffer = buffer.slice(i + 2)
       if (/^\d{3}-/.test(line)) continue
@@ -33,7 +32,8 @@ export async function lmtpSend(
   })
   const next = () =>
     new Promise<string>((resolve, reject) => {
-      if (lines.length) resolve(lines.shift()!)
+      const line = lines.shift()
+      if (line !== undefined) resolve(line)
       else if (failed) reject(failed)
       else waiters.push({ resolve, reject })
     })
