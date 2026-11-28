@@ -41,7 +41,7 @@ export function makePlugin(
   return plugin
 }
 
-interface MakeConnectionOpts {
+export interface MakeConnectionOpts {
   ip?: string
   withTxn?: boolean
   relaying?: boolean

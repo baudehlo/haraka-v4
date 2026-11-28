@@ -2,7 +2,7 @@
 import type { OnError } from '@haraka/core'
 import { HookRunner } from '@haraka/legacy'
 
-interface HookResult {
+export interface HookResult {
   rc: unknown
   msg: unknown
 }

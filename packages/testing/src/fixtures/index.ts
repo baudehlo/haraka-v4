@@ -1,3 +1,4 @@
+/// <reference path="../../../legacy/src/types/haraka.d.ts" />
 // A drop-in for haraka-test-fixtures 1.7.2, built on the v4 compat layer: the Connection, Transaction, Plugin
 // loader and logger are the ones v4 would run v3 plugins with.
 import constants from 'haraka-constants'
@@ -23,7 +24,8 @@ logger.add_log_methods(fixtureLogger, { name: 'test-fixture' })
 
 const stub = Object.assign(stubFn, { stub: stubFn })
 
-const fixtures = {
+// The CJS entry of haraka-test-fixtures: suites read it untyped.
+const fixtures: Record<string, unknown> = {
   results: ResultStore,
   result_store: ResultStore,
   connection: { Connection, createConnection },
