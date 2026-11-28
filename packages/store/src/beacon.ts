@@ -1,3 +1,4 @@
+import type { AccountId } from '@haraka/core'
 import type { ChangeBeacon } from './changes.ts'
 import type { MailboxSet } from './notifier.ts'
 
@@ -18,3 +19,13 @@ export function beaconMatches(set: MailboxSet, beacon: ChangeBeacon): boolean {
       return true
   }
 }
+
+/**
+ * Sent to a subscriber when its account's remote subscription is (re)established: on the first subscription of an
+ * account in this process and after every reconnect. Beacons may have been missed before it, so the subscriber must
+ * pull `changesSince` from its last known MODSEQ.
+ */
+export const resyncBeacon = (account: AccountId): ChangeBeacon => ({ account, mailbox: null, modseq: 0n, types: [] })
+
+/** Every real beacon names at least one change type. */
+export const isResyncBeacon = (beacon: ChangeBeacon): boolean => beacon.types.length === 0
