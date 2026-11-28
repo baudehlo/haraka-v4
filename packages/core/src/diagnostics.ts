@@ -10,8 +10,16 @@ export interface DiagnosticChannels {
   'haraka:session:start': { readonly session: SessionId }
   'haraka:session:end': { readonly session: SessionId; readonly durationMs: number }
   'haraka:transaction:start': { readonly session: SessionId; readonly txn: TransactionId }
-  'haraka:transaction:end': { readonly txn: TransactionId; readonly outcome: 'queued' | 'rejected' | 'tempfailed' | 'reset' | 'aborted' }
-  'haraka:hook': { readonly hook: HookName; readonly plugin: PluginName; readonly durationMs: number; readonly async: boolean }
+  'haraka:transaction:end': {
+    readonly txn: TransactionId
+    readonly outcome: 'queued' | 'rejected' | 'tempfailed' | 'reset' | 'aborted'
+  }
+  'haraka:hook': {
+    readonly hook: HookName
+    readonly plugin: PluginName
+    readonly durationMs: number
+    readonly async: boolean
+  }
   'haraka:decision': { readonly decidedBy: DecidedBy; readonly reply?: Reply }
   'haraka:plugin:error': { readonly hook: HookName; readonly plugin: PluginName; readonly error: unknown }
 }

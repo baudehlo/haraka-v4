@@ -4,9 +4,45 @@ import type { ListReturnOption, Section, StatusItem } from './ast.ts'
 
 /** RFC 9051 §7.1 and RFC 5530 response codes, plus those of every extension in scope. */
 export type ResponseCode =
-  | { readonly code: 'ALERT' | 'PARSE' | 'READ-ONLY' | 'READ-WRITE' | 'TRYCREATE' | 'UIDNOTSTICKY' | 'NOMODSEQ' | 'CLOSED' | 'NOTSAVED' | 'COMPRESSIONACTIVE' | 'UIDREQUIRED' }
-  | { readonly code: 'UNAVAILABLE' | 'AUTHENTICATIONFAILED' | 'AUTHORIZATIONFAILED' | 'EXPIRED' | 'PRIVACYREQUIRED' | 'CONTACTADMIN' | 'NOPERM' | 'INUSE' }
-  | { readonly code: 'EXPUNGEISSUED' | 'CORRUPTION' | 'SERVERBUG' | 'CLIENTBUG' | 'CANNOT' | 'LIMIT' | 'OVERQUOTA' | 'ALREADYEXISTS' | 'NONEXISTENT' | 'HASCHILDREN' | 'TOOBIG' }
+  | {
+      readonly code:
+        | 'ALERT'
+        | 'PARSE'
+        | 'READ-ONLY'
+        | 'READ-WRITE'
+        | 'TRYCREATE'
+        | 'UIDNOTSTICKY'
+        | 'NOMODSEQ'
+        | 'CLOSED'
+        | 'NOTSAVED'
+        | 'COMPRESSIONACTIVE'
+        | 'UIDREQUIRED'
+    }
+  | {
+      readonly code:
+        | 'UNAVAILABLE'
+        | 'AUTHENTICATIONFAILED'
+        | 'AUTHORIZATIONFAILED'
+        | 'EXPIRED'
+        | 'PRIVACYREQUIRED'
+        | 'CONTACTADMIN'
+        | 'NOPERM'
+        | 'INUSE'
+    }
+  | {
+      readonly code:
+        | 'EXPUNGEISSUED'
+        | 'CORRUPTION'
+        | 'SERVERBUG'
+        | 'CLIENTBUG'
+        | 'CANNOT'
+        | 'LIMIT'
+        | 'OVERQUOTA'
+        | 'ALREADYEXISTS'
+        | 'NONEXISTENT'
+        | 'HASCHILDREN'
+        | 'TOOBIG'
+    }
   | { readonly code: 'NOUPDATE'; readonly tag: string }
   | { readonly code: 'BADCHARSET'; readonly charsets: readonly string[] }
   | { readonly code: 'CAPABILITY'; readonly capabilities: readonly string[] }
@@ -20,7 +56,11 @@ export type ResponseCode =
   | { readonly code: 'HIGHESTMODSEQ'; readonly modseq: Modseq }
   | { readonly code: 'MODIFIED'; readonly set: string }
   | { readonly code: 'MAILBOXID'; readonly id: string }
-  | { readonly code: 'METADATA'; readonly problem: 'LONGENTRIES' | 'MAXSIZE' | 'TOOMANY' | 'NOPRIVATE'; readonly value?: number }
+  | {
+      readonly code: 'METADATA'
+      readonly problem: 'LONGENTRIES' | 'MAXSIZE' | 'TOOMANY' | 'NOPRIVATE'
+      readonly value?: number
+    }
   | { readonly code: 'NOTIFICATIONOVERFLOW' | 'BADEVENT' | 'UNKNOWN-CTE' | 'USEATTR' | 'BADURL' }
   | { readonly code: 'URLMECH'; readonly mechanisms: readonly string[] }
   /** RFC 9585: progress of a long command. */
@@ -39,14 +79,20 @@ export type FetchResponseItem =
   | { readonly item: 'EMAILID' | 'THREADID'; readonly id: string | null }
   | { readonly item: 'PREVIEW'; readonly text: string | null }
   /** Bytes stream from the blob store; the encoder writes a literal (or literal8 for BINARY) of `size` bytes. */
-  | { readonly item: 'BODY[]' | 'BINARY[]' | 'RFC822' | 'RFC822.HEADER' | 'RFC822.TEXT'; readonly section: Section | null; readonly origin: number | null; readonly size: number; readonly data: ReadableStream<Uint8Array> | Uint8Array | null }
+  | {
+      readonly item: 'BODY[]' | 'BINARY[]' | 'RFC822' | 'RFC822.HEADER' | 'RFC822.TEXT'
+      readonly section: Section | null
+      readonly origin: number | null
+      readonly size: number
+      readonly data: ReadableStream<Uint8Array> | Uint8Array | null
+    }
   | { readonly item: 'BINARY.SIZE'; readonly section: Section; readonly size: number }
 
 export interface ListResponseData {
   readonly attributes: readonly string[]
   readonly delimiter: string | null
   readonly mailbox: string
-  readonly childInfo?: readonly ('SUBSCRIBED')[]
+  readonly childInfo?: readonly 'SUBSCRIBED'[]
   readonly oldName?: string
   readonly extra?: readonly ListReturnOption['option'][]
 }
@@ -73,8 +119,19 @@ export type ThreadResponseNode = { readonly uid: number | null; readonly childre
  * the encoder applies mUTF-7 or UTF-8 per session.
  */
 export type Response =
-  | { readonly type: 'tagged'; readonly tag: string; readonly status: 'OK' | 'NO' | 'BAD'; readonly code?: ResponseCode; readonly text: string }
-  | { readonly type: 'status'; readonly status: 'OK' | 'NO' | 'BAD' | 'PREAUTH' | 'BYE'; readonly code?: ResponseCode; readonly text: string }
+  | {
+      readonly type: 'tagged'
+      readonly tag: string
+      readonly status: 'OK' | 'NO' | 'BAD'
+      readonly code?: ResponseCode
+      readonly text: string
+    }
+  | {
+      readonly type: 'status'
+      readonly status: 'OK' | 'NO' | 'BAD' | 'PREAUTH' | 'BYE'
+      readonly code?: ResponseCode
+      readonly text: string
+    }
   /** `+ <text or base64>`; for literals and AUTHENTICATE. */
   | { readonly type: 'continue'; readonly text: string }
   | { readonly type: 'CAPABILITY'; readonly capabilities: readonly string[] }
@@ -90,16 +147,45 @@ export type Response =
   | { readonly type: 'SEARCH' | 'SORT'; readonly numbers: readonly number[]; readonly modseq?: Modseq }
   | { readonly type: 'ESEARCH'; readonly data: EsearchData }
   | { readonly type: 'THREAD'; readonly threads: readonly ThreadResponseNode[] }
-  | { readonly type: 'NAMESPACE'; readonly personal: readonly NamespaceDesc[] | null; readonly other: readonly NamespaceDesc[] | null; readonly shared: readonly NamespaceDesc[] | null }
+  | {
+      readonly type: 'NAMESPACE'
+      readonly personal: readonly NamespaceDesc[] | null
+      readonly other: readonly NamespaceDesc[] | null
+      readonly shared: readonly NamespaceDesc[] | null
+    }
   | { readonly type: 'ID'; readonly params: ReadonlyMap<string, string | null> | null }
-  | { readonly type: 'QUOTA'; readonly root: string; readonly resources: readonly { readonly name: string; readonly usage: number; readonly limit: number }[] }
+  | {
+      readonly type: 'QUOTA'
+      readonly root: string
+      readonly resources: readonly { readonly name: string; readonly usage: number; readonly limit: number }[]
+    }
   | { readonly type: 'QUOTAROOT'; readonly mailbox: string; readonly roots: readonly string[] }
-  | { readonly type: 'ACL'; readonly mailbox: string; readonly entries: readonly { readonly identifier: string; readonly rights: string }[] }
-  | { readonly type: 'LISTRIGHTS'; readonly mailbox: string; readonly identifier: string; readonly required: string; readonly optional: readonly string[] }
+  | {
+      readonly type: 'ACL'
+      readonly mailbox: string
+      readonly entries: readonly { readonly identifier: string; readonly rights: string }[]
+    }
+  | {
+      readonly type: 'LISTRIGHTS'
+      readonly mailbox: string
+      readonly identifier: string
+      readonly required: string
+      readonly optional: readonly string[]
+    }
   | { readonly type: 'MYRIGHTS'; readonly mailbox: string; readonly rights: string }
-  | { readonly type: 'METADATA'; readonly mailbox: string; readonly entries: readonly { readonly name: string; readonly value: Uint8Array | null }[] | readonly string[] }
+  | {
+      readonly type: 'METADATA'
+      readonly mailbox: string
+      readonly entries: readonly { readonly name: string; readonly value: Uint8Array | null }[] | readonly string[]
+    }
   | { readonly type: 'GENURLAUTH'; readonly urls: readonly string[] }
-  | { readonly type: 'URLFETCH'; readonly results: readonly { readonly url: string; readonly data: ReadableStream<Uint8Array> | Uint8Array | null }[] }
+  | {
+      readonly type: 'URLFETCH'
+      readonly results: readonly {
+        readonly url: string
+        readonly data: ReadableStream<Uint8Array> | Uint8Array | null
+      }[]
+    }
   | { readonly type: 'UIDBATCHES'; readonly tag: string; readonly batches: readonly (readonly [Uid, Uid])[] }
   | { readonly type: 'XAPPLEPUSHSERVICE'; readonly params: ReadonlyMap<string, string> }
 

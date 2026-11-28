@@ -1,4 +1,16 @@
-import type { Address, DsnFields, EsmtpParams, JsonValue, QueueId, Reply, SessionId, TenantId, TraceId, TransactionId, AuthIdentity } from '@haraka/core'
+import type {
+  Address,
+  DsnFields,
+  EsmtpParams,
+  JsonValue,
+  QueueId,
+  Reply,
+  SessionId,
+  TenantId,
+  TraceId,
+  TransactionId,
+  AuthIdentity,
+} from '@haraka/core'
 import type { TlsAttempt, TlsPolicy } from './tls-policy.ts'
 
 /**
@@ -65,7 +77,11 @@ export interface EnqueueRequest {
   readonly tenant: TenantId | null
   readonly mailFrom: Address
   readonly mailParams: EsmtpParams
-  readonly rcpts: readonly { readonly address: Address; readonly params: EsmtpParams; readonly destination: Destination }[]
+  readonly rcpts: readonly {
+    readonly address: Address
+    readonly params: EsmtpParams
+    readonly destination: Destination
+  }[]
   readonly notes: Readonly<Record<string, JsonValue>>
   readonly origin: QueueItem['origin']
   readonly dsn: QueueItem['dsn']

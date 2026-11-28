@@ -8,5 +8,9 @@ export type * from './store.ts'
 export type * from './outbound.ts'
 
 export const queueStoreRef = createServiceRef<QueueStore>('queue.store')
-export const queueStoresExtensionPoint = createExtensionPoint<{ add(name: string, create: (opts: Readonly<Record<string, unknown>>) => QueueStore): void }>('queue.stores')
-export const outboundTransportsExtensionPoint = createExtensionPoint<{ add(transport: OutboundTransport): void }>('queue.outboundTransports')
+export const queueStoresExtensionPoint = createExtensionPoint<{
+  add(name: string, create: (opts: Readonly<Record<string, unknown>>) => QueueStore): void
+}>('queue.stores')
+export const outboundTransportsExtensionPoint = createExtensionPoint<{ add(transport: OutboundTransport): void }>(
+  'queue.outboundTransports',
+)

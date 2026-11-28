@@ -1,7 +1,8 @@
 import type { EnhancedStatus, Reply } from '@haraka/core'
 
 /** v3 return-code names (haraka-constants). `STOP` is unused by v3; it is not a verdict. */
-export type LegacyVerdict = 'CONT' | 'OK' | 'DENY' | 'DENYSOFT' | 'DENYDISCONNECT' | 'DENYSOFTDISCONNECT' | 'DISCONNECT' | 'HOOK_NEXT' | 'DELAY'
+export type LegacyVerdict =
+  'CONT' | 'OK' | 'DENY' | 'DENYSOFT' | 'DENYDISCONNECT' | 'DENYSOFTDISCONNECT' | 'DISCONNECT' | 'HOOK_NEXT' | 'DELAY'
 
 /** Hooks with a `<hook>_respond` in v3 connection.js (01 §2.5). */
 export type RespondHook =
@@ -51,7 +52,9 @@ export interface ReplyRule {
  * `next(DISCONNECT)` after `mail` accepts. Applies only to the legacy stage: native decisions carry explicit codes.
  * Special case kept outside the table: a DSN object as msg overrides code and enhanced code.
  */
-export type ReplyTable = { readonly [H in RespondHook]: { readonly CONT: ReplyRule } & { readonly [V in LegacyVerdict]?: ReplyRule } }
+export type ReplyTable = {
+  readonly [H in RespondHook]: { readonly CONT: ReplyRule } & { readonly [V in LegacyVerdict]?: ReplyRule }
+}
 
 /**
  * Native-side defaults per phase: the reply when no plugin decided, and the crash reply under on_error=tempfail

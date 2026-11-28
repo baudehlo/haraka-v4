@@ -4,19 +4,19 @@ For the parent to apply on `main`. WP0 changed no package.json.
 
 ## Workspace dependencies (type imports; all `"*"` workspace versions)
 
-| Package | dependencies |
-|---|---|
-| `@haraka/config` | `@haraka/core` |
-| `@haraka/wire` | `@haraka/core` |
-| `@haraka/smtp` | `@haraka/core`, `@haraka/wire` |
-| `@haraka/auth` | `@haraka/core` |
-| `@haraka/queue` | `@haraka/core` |
-| `@haraka/message-index` | `@haraka/core` |
-| `@haraka/store` | `@haraka/core`, `@haraka/config`, `@haraka/message-index` |
-| `@haraka/imap` | `@haraka/core`, `@haraka/config`, `@haraka/message-index`, `@haraka/store`, `@haraka/wire` |
-| `@haraka/legacy` | `@haraka/core`, `@haraka/queue`, `@haraka/smtp` |
-| `@haraka/deliver` | `@haraka/core`, `@haraka/auth`, `@haraka/message-index`, `@haraka/queue`, `@haraka/store` |
-| `haraka` | `@haraka/core`, `@haraka/config`, `@haraka/queue`, `@haraka/store`, `@haraka/wire` |
+| Package                 | dependencies                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `@haraka/config`        | `@haraka/core`                                                                             |
+| `@haraka/wire`          | `@haraka/core`                                                                             |
+| `@haraka/smtp`          | `@haraka/core`, `@haraka/wire`                                                             |
+| `@haraka/auth`          | `@haraka/core`                                                                             |
+| `@haraka/queue`         | `@haraka/core`                                                                             |
+| `@haraka/message-index` | `@haraka/core`                                                                             |
+| `@haraka/store`         | `@haraka/core`, `@haraka/config`, `@haraka/message-index`                                  |
+| `@haraka/imap`          | `@haraka/core`, `@haraka/config`, `@haraka/message-index`, `@haraka/store`, `@haraka/wire` |
+| `@haraka/legacy`        | `@haraka/core`, `@haraka/queue`, `@haraka/smtp`                                            |
+| `@haraka/deliver`       | `@haraka/core`, `@haraka/auth`, `@haraka/message-index`, `@haraka/queue`, `@haraka/store`  |
+| `haraka`                | `@haraka/core`, `@haraka/config`, `@haraka/queue`, `@haraka/store`, `@haraka/wire`         |
 
 Later, when implementation starts: `@haraka/email-address` (core, legacy), `haraka-notes` and `haraka-results`
 (legacy, 02 §5.3), `haraka-constants` (legacy).

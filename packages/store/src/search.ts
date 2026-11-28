@@ -39,9 +39,20 @@ export interface SearchIndex {
   index(account: AccountId, id: MessageId, modseq: Modseq, text: IndexedText, signal?: Cancellable): Promise<void>
   remove(account: AccountId, ids: readonly MessageId[], signal?: Cancellable): Promise<void>
   /** Paged; `mailbox` null = all mailboxes of the account (JMAP, MULTISEARCH). */
-  candidates(account: AccountId, mailbox: MailboxId | null, q: TextQuery, signal?: Cancellable): AsyncIterable<readonly MessageId[]>
+  candidates(
+    account: AccountId,
+    mailbox: MailboxId | null,
+    q: TextQuery,
+    signal?: Cancellable,
+  ): AsyncIterable<readonly MessageId[]>
   /** JMAP `Email/query` with text: engine ranking, no IMAP verify. Present when `capabilities().ranking`. */
-  ranked?(account: AccountId, mailbox: MailboxId | null, q: TextQuery, limit: number, signal?: Cancellable): Promise<readonly RankedHit[]>
+  ranked?(
+    account: AccountId,
+    mailbox: MailboxId | null,
+    q: TextQuery,
+    limit: number,
+    signal?: Cancellable,
+  ): Promise<readonly RankedHit[]>
   /** Highest MODSEQ such that every message at or below it is indexed. */
   watermark(account: AccountId, signal?: Cancellable): Promise<Modseq>
   /** Drop and rebuild one account (after a driver change or corruption). */

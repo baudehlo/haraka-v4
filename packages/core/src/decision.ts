@@ -97,9 +97,15 @@ export type DecisionOf<A extends Action> = Extract<Decision, { readonly action: 
 
 const toLines = (text: ReplyText): readonly string[] => (typeof text === 'string' ? [text] : text)
 
-export const accept = (text?: ReplyText): Accept => (text === undefined ? { action: 'accept' } : { action: 'accept', text })
+export const accept = (text?: ReplyText): Accept =>
+  text === undefined ? { action: 'accept' } : { action: 'accept', text }
 
-export const reject = (code: number, enhanced: EnhancedStatus, text: ReplyText, opts: { disconnect?: boolean; dsn?: DsnFields } = {}): Reject => ({
+export const reject = (
+  code: number,
+  enhanced: EnhancedStatus,
+  text: ReplyText,
+  opts: { disconnect?: boolean; dsn?: DsnFields } = {},
+): Reject => ({
   action: 'reject',
   code,
   enhanced,
@@ -121,20 +127,35 @@ export const disconnect = (code?: number, enhanced?: EnhancedStatus, text?: Repl
   ...(text === undefined ? {} : { text }),
 })
 
-export const discard = (reason?: string): Discard => (reason === undefined ? { action: 'discard' } : { action: 'discard', reason })
+export const discard = (reason?: string): Discard =>
+  reason === undefined ? { action: 'discard' } : { action: 'discard', reason }
 
 export const quarantine = (reason: string, mailbox?: string): Quarantine =>
   mailbox === undefined ? { action: 'quarantine', reason } : { action: 'quarantine', reason, mailbox }
 
 export const cont = (): Continue => ({ action: 'continue' })
 
-export const reply = (code: number, enhanced: EnhancedStatus | undefined, text: ReplyText, opts: { disconnect?: boolean } = {}): ReplyDecision => ({
+export const reply = (
+  code: number,
+  enhanced: EnhancedStatus | undefined,
+  text: ReplyText,
+  opts: { disconnect?: boolean } = {},
+): ReplyDecision => ({
   action: 'reply',
   reply: enhanced === undefined ? { code, lines: toLines(text) } : { code, enhanced, lines: toLines(text) },
   ...opts,
 })
 
-const ACTIONS: ReadonlySet<string> = new Set<Action>(['accept', 'reject', 'tempfail', 'disconnect', 'discard', 'quarantine', 'continue', 'reply'])
+const ACTIONS: ReadonlySet<string> = new Set<Action>([
+  'accept',
+  'reject',
+  'tempfail',
+  'disconnect',
+  'discard',
+  'quarantine',
+  'continue',
+  'reply',
+])
 
 /** Tells a decision from a provided value in `provide` and `transform` hooks. Provided values never have an `action` key. */
 export const isDecision = (value: unknown): value is Decision =>

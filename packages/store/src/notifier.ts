@@ -23,6 +23,11 @@ export interface Notifier {
   readonly name: string
   publish(beacon: ChangeBeacon): Promise<void>
   /** Unsubscribes when `signal` aborts or the returned function is called. */
-  subscribe(account: AccountId, set: MailboxSet, listener: (beacon: ChangeBeacon) => void, signal?: Cancellable): () => void
+  subscribe(
+    account: AccountId,
+    set: MailboxSet,
+    listener: (beacon: ChangeBeacon) => void,
+    signal?: Cancellable,
+  ): () => void
   close(): Promise<void>
 }

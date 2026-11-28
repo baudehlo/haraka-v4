@@ -6,15 +6,45 @@ import type { AclEntry, Flag, SpecialUse, UidSet } from './model.ts'
  * Every entry is written in the same atomic commit as the change it describes.
  */
 export type Change =
-  | { readonly type: 'append'; readonly modseq: Modseq; readonly mailbox: MailboxId; readonly uid: Uid; readonly emailId: MessageId; readonly flags: readonly Flag[] }
-  | { readonly type: 'flags'; readonly modseq: Modseq; readonly mailbox: MailboxId; readonly uids: UidSet; readonly flags?: readonly Flag[] }
+  | {
+      readonly type: 'append'
+      readonly modseq: Modseq
+      readonly mailbox: MailboxId
+      readonly uid: Uid
+      readonly emailId: MessageId
+      readonly flags: readonly Flag[]
+    }
+  | {
+      readonly type: 'flags'
+      readonly modseq: Modseq
+      readonly mailbox: MailboxId
+      readonly uids: UidSet
+      readonly flags?: readonly Flag[]
+    }
   /** The tombstone that QRESYNC `VANISHED (EARLIER)` reads. */
   | { readonly type: 'expunge'; readonly modseq: Modseq; readonly mailbox: MailboxId; readonly uids: UidSet }
   | { readonly type: 'mailbox-create'; readonly modseq: Modseq; readonly mailbox: MailboxId; readonly name: string }
-  | { readonly type: 'mailbox-rename'; readonly modseq: Modseq; readonly mailbox: MailboxId; readonly from: string; readonly to: string }
+  | {
+      readonly type: 'mailbox-rename'
+      readonly modseq: Modseq
+      readonly mailbox: MailboxId
+      readonly from: string
+      readonly to: string
+    }
   | { readonly type: 'mailbox-delete'; readonly modseq: Modseq; readonly mailbox: MailboxId }
-  | { readonly type: 'mailbox-update'; readonly modseq: Modseq; readonly mailbox: MailboxId; readonly subscribed?: boolean; readonly specialUse?: readonly SpecialUse[] }
-  | { readonly type: 'acl'; readonly modseq: Modseq; readonly mailbox: MailboxId; readonly entry: AclEntry | { readonly identifier: string; readonly rights: null } }
+  | {
+      readonly type: 'mailbox-update'
+      readonly modseq: Modseq
+      readonly mailbox: MailboxId
+      readonly subscribed?: boolean
+      readonly specialUse?: readonly SpecialUse[]
+    }
+  | {
+      readonly type: 'acl'
+      readonly modseq: Modseq
+      readonly mailbox: MailboxId
+      readonly entry: AclEntry | { readonly identifier: string; readonly rights: null }
+    }
   | { readonly type: 'metadata'; readonly modseq: Modseq; readonly mailbox: MailboxId | null; readonly name: string }
 
 export type ChangeType = Change['type']

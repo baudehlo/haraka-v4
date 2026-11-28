@@ -58,7 +58,9 @@ export interface PluginDefinition<C = unknown> extends PluginCommon<C> {
   readonly hooks?: PluginHooks<C>
 }
 
-export const definePlugin = <C = Record<string, never>>(def: Omit<PluginDefinition<C>, 'kind'>): PluginDefinition<C> => ({ ...def, kind: 'plugin' })
+export const definePlugin = <C = Record<string, never>>(
+  def: Omit<PluginDefinition<C>, 'kind'>,
+): PluginDefinition<C> => ({ ...def, kind: 'plugin' })
 
 export type FindingValue = string | number | boolean | null | readonly string[]
 export type Findings = Readonly<Record<string, FindingValue>>
@@ -129,8 +131,12 @@ export interface CheckWhen {
  */
 export type CheckPhase = DecideHookName
 
-export interface CheckDefinition<F extends Findings, Need extends NeedKey = never, C = unknown, P extends CheckPhase = CheckPhase>
-  extends PluginCommon<C> {
+export interface CheckDefinition<
+  F extends Findings,
+  Need extends NeedKey = never,
+  C = unknown,
+  P extends CheckPhase = CheckPhase,
+> extends PluginCommon<C> {
   readonly kind: 'check'
   readonly phase: P
   readonly needs: readonly Need[]
@@ -141,10 +147,21 @@ export interface CheckDefinition<F extends Findings, Need extends NeedKey = neve
   /** Returns findings only, never a verdict. They land in `results` under the check's name. */
   run(ctx: HookCtx<P, C>, input: NeedsInput<Need>): MaybePromise<F>
   /** The optional code policy hook (00 §9.2): sees this check's findings and all others; runs after the ini rules matched nothing. */
-  policy?(ctx: HookCtx<P, C>, findings: F, all: FindingsView): MaybePromise<DecisionOf<'accept' | 'reject' | 'tempfail' | 'disconnect' | 'discard' | 'quarantine'> | undefined | void>
+  policy?(
+    ctx: HookCtx<P, C>,
+    findings: F,
+    all: FindingsView,
+  ): MaybePromise<
+    DecisionOf<'accept' | 'reject' | 'tempfail' | 'disconnect' | 'discard' | 'quarantine'> | undefined | void
+  >
 }
 
-export const defineCheck = <F extends Findings, Need extends NeedKey = never, C = Record<string, never>, P extends CheckPhase = CheckPhase>(
+export const defineCheck = <
+  F extends Findings,
+  Need extends NeedKey = never,
+  C = Record<string, never>,
+  P extends CheckPhase = CheckPhase,
+>(
   def: Omit<CheckDefinition<F, Need, C, P>, 'kind'>,
 ): CheckDefinition<F, Need, C, P> => ({ ...def, kind: 'check' })
 
@@ -152,14 +169,23 @@ export const defineCheck = <F extends Findings, Need extends NeedKey = never, C 
 export interface PolicyDefinition<C = unknown, P extends CheckPhase = CheckPhase> extends PluginCommon<C> {
   readonly kind: 'policy'
   readonly phases: readonly P[]
-  decide(ctx: HookCtx<P, C>, findings: FindingsView, proposed: Decision | undefined): MaybePromise<Decision | undefined | void>
+  decide(
+    ctx: HookCtx<P, C>,
+    findings: FindingsView,
+    proposed: Decision | undefined,
+  ): MaybePromise<Decision | undefined | void>
 }
 
-export const definePolicy = <C = Record<string, never>, P extends CheckPhase = CheckPhase>(def: Omit<PolicyDefinition<C, P>, 'kind'>): PolicyDefinition<C, P> => ({
+export const definePolicy = <C = Record<string, never>, P extends CheckPhase = CheckPhase>(
+  def: Omit<PolicyDefinition<C, P>, 'kind'>,
+): PolicyDefinition<C, P> => ({
   ...def,
   kind: 'policy',
 })
 
 // `any`: the loader holds definitions with unrelated config and finding types; handler parameters are contravariant,
 // so `unknown` would reject every concrete definition.
-export type AnyPluginDefinition = PluginDefinition<any> | CheckDefinition<any, any, any, any> | PolicyDefinition<any, any>
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export type AnyPluginDefinition =
+  PluginDefinition<any> | CheckDefinition<any, any, any, any> | PolicyDefinition<any, any>
+/* eslint-enable @typescript-eslint/no-explicit-any */

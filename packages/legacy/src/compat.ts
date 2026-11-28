@@ -51,7 +51,15 @@ export interface LegacyConnection extends LegacyLogMethods {
   readonly session: Session
   readonly uuid: string
   /** Same plain objects the v4 session uses, so mutations need no syncing. */
-  remote: { ip: string | null; port: number | null; host: string | null; info: string | null; closed: boolean; is_private: boolean; is_local: boolean }
+  remote: {
+    ip: string | null
+    port: number | null
+    host: string | null
+    info: string | null
+    closed: boolean
+    is_private: boolean
+    is_local: boolean
+  }
   local: { ip: string | null; port: number | null; host: string; info: string }
   hello: { host: string | null; verb: string | null }
   tls: { enabled: boolean; advertised: boolean; verified: boolean; cipher: object; [key: string]: unknown }
@@ -114,7 +122,12 @@ export interface LegacyTransaction extends LegacyLogMethods {
   rcpt_to: unknown[]
   notes: LegacyNotes
   results: LegacyResults
-  header: { get(name: string): string; get_all(name: string): string[]; get_decoded(name: string): string; lines(): string[] }
+  header: {
+    get(name: string): string
+    get_all(name: string): string[]
+    get_decoded(name: string): string
+    lines(): string[]
+  }
   message_stream: LegacyMessageStream
   body: unknown
   parse_body: boolean | number
@@ -133,14 +146,27 @@ export interface LegacyTransaction extends LegacyLogMethods {
 
 /** The `outbound` shim (02 §5.6): `haraka_require('outbound')` and plain-plugin `require('./outbound')`. */
 export interface LegacyOutbound {
-  send_email(from: string | object, to: string | object | readonly (string | object)[], contents: string | Buffer, cb?: (code: number, msg: string) => void, options?: Record<string, unknown>): void
+  send_email(
+    from: string | object,
+    to: string | object | readonly (string | object)[],
+    contents: string | Buffer,
+    cb?: (code: number, msg: string) => void,
+    options?: Record<string, unknown>,
+  ): void
   send_trans_email(txn: LegacyTransaction, cb?: (code: number, msg: string) => void): void
 }
 
 /** The HMailItem view outbound hooks get: `todo` over the v4 QueueItem, v3 positional params unchanged. */
 export interface LegacyHMailItem extends LegacyLogMethods {
   readonly item: QueueItem
-  readonly todo: { mail_from: unknown; rcpt_to: unknown[]; notes: Record<string, unknown>; uuid: string; domain: string; queue_time: number }
+  readonly todo: {
+    mail_from: unknown
+    rcpt_to: unknown[]
+    notes: Record<string, unknown>
+    uuid: string
+    domain: string
+    queue_time: number
+  }
   readonly num_failures: number
   readonly file: string
 }
@@ -159,7 +185,10 @@ export interface LegacyPlugin extends LegacyLogMethods {
   readonly hooks: Record<string, string[]>
   readonly base: Record<string, LegacyPlugin>
   /** haraka-config module_config for the plugin dir; the real haraka-config, not a reimplementation (02 §4.9). */
-  readonly config: { get(name: string, ...rest: unknown[]): unknown; getDir(name: string, opts: unknown, cb: unknown): void }
+  readonly config: {
+    get(name: string, ...rest: unknown[]): unknown
+    getDir(name: string, opts: unknown, cb: unknown): void
+  }
   readonly address_shape: AddressShape
   register?(): void
   register_hook(hook: string, method: string, priority?: number): void
@@ -171,7 +200,14 @@ export interface LegacyPlugin extends LegacyLogMethods {
 }
 
 /** Strict-legacy mode (`--strict-legacy`): the 02 §4 traps as warnings; `haraka plugins audit` reports the same list. */
-export type LegacyTrap = 'implicit-global' | 'address-method' | 'raw-socket' | 'core-internal-require' | 'cluster-ipc' | 'vm-realm' | 'double-next'
+export type LegacyTrap =
+  | 'implicit-global'
+  | 'address-method'
+  | 'raw-socket'
+  | 'core-internal-require'
+  | 'cluster-ipc'
+  | 'vm-realm'
+  | 'double-next'
 
 export interface LegacyLoadReport {
   readonly plugin: string

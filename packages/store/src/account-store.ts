@@ -1,4 +1,16 @@
-import type { AccountId, BaseCtx, Cancellable, MailboxId, MessageId, Modseq, ObserveSpec, Protocol, SessionId, Uid, UidValidity } from '@haraka/core'
+import type {
+  AccountId,
+  BaseCtx,
+  Cancellable,
+  MailboxId,
+  MessageId,
+  Modseq,
+  ObserveSpec,
+  Protocol,
+  SessionId,
+  Uid,
+  UidValidity,
+} from '@haraka/core'
 import type { BlobWriter, BlobWriteResult } from './blob.ts'
 import type { ChangesResult } from './changes.ts'
 import type { CopyResult, VerifyReport } from './driver.ts'
@@ -57,7 +69,13 @@ export interface AccountStore {
   mailboxes(signal?: Cancellable): Promise<readonly MailboxInfo[]>
   status(mailbox: MailboxId, signal?: Cancellable): Promise<MailboxStatus>
   select(mailbox: MailboxId, opts: { readonly qresync?: QresyncParams }, signal?: Cancellable): Promise<SelectResult>
-  fetchMeta(mailbox: MailboxId, uids: UidSet, fields: readonly MetaField[], opts: { readonly changedSince?: Modseq }, signal?: Cancellable): AsyncIterable<readonly MessageMeta[]>
+  fetchMeta(
+    mailbox: MailboxId,
+    uids: UidSet,
+    fields: readonly MetaField[],
+    opts: { readonly changedSince?: Modseq },
+    signal?: Cancellable,
+  ): AsyncIterable<readonly MessageMeta[]>
   /** Raw (or decoded) bytes of a blob range, streamed. */
   openPart(range: BlobRange, signal?: Cancellable): Promise<ReadableStream<Uint8Array>>
   /** CATENATE and URLAUTH: IMAP coordinates → blob range, checked against UIDVALIDITY and rights. */
@@ -65,26 +83,74 @@ export interface AccountStore {
   /** Planner: driver-side keys + SearchIndex candidates → verify + the post-watermark scan (08 §6.3). */
   search(mailbox: MailboxId, query: SearchQuery, signal?: Cancellable): Promise<UidSet>
   /** MULTISEARCH and JMAP: across mailboxes. */
-  searchAccount(mailboxes: readonly MailboxId[] | null, query: SearchQuery, signal?: Cancellable): Promise<readonly { readonly mailbox: MailboxId; readonly uids: UidSet }[]>
+  searchAccount(
+    mailboxes: readonly MailboxId[] | null,
+    query: SearchQuery,
+    signal?: Cancellable,
+  ): Promise<readonly { readonly mailbox: MailboxId; readonly uids: UidSet }[]>
   sort(mailbox: MailboxId, keys: readonly SortKey[], query: SearchQuery, signal?: Cancellable): Promise<Uint32Array>
   thread(mailbox: MailboxId, algorithm: ThreadAlgorithm, query: SearchQuery, signal?: Cancellable): Promise<ThreadTree>
   /** Streams message bytes to the blob store while the message index is built. */
   blobWriter(signal?: Cancellable): BlobWriter
-  append(mailbox: MailboxId, messages: readonly AppendInput[], origin: ChangeOrigin, signal?: Cancellable): Promise<{ readonly uidValidity: UidValidity; readonly uids: readonly Uid[]; readonly modseq: Modseq }>
-  replace(mailbox: MailboxId, old: Uid, message: AppendInput, origin: ChangeOrigin, signal?: Cancellable): Promise<{ readonly uid: Uid; readonly modseq: Modseq }>
-  store(mailbox: MailboxId, uids: UidSet, change: FlagChange, unchangedSince: Modseq | null, origin: ChangeOrigin, signal?: Cancellable): Promise<{ readonly modified: UidSet; readonly failed: UidSet }>
-  copy(from: MailboxId, uids: UidSet, to: MailboxId, move: boolean, origin: ChangeOrigin, signal?: Cancellable): Promise<CopyResult>
-  expunge(mailbox: MailboxId, uids: UidSet | null, origin: ChangeOrigin, signal?: Cancellable): Promise<{ readonly expunged: UidSet; readonly modseq: Modseq | null }>
-  createMailbox(name: string, opts: { readonly specialUse?: readonly SpecialUse[] }, origin: ChangeOrigin, signal?: Cancellable): Promise<MailboxInfo>
+  append(
+    mailbox: MailboxId,
+    messages: readonly AppendInput[],
+    origin: ChangeOrigin,
+    signal?: Cancellable,
+  ): Promise<{ readonly uidValidity: UidValidity; readonly uids: readonly Uid[]; readonly modseq: Modseq }>
+  replace(
+    mailbox: MailboxId,
+    old: Uid,
+    message: AppendInput,
+    origin: ChangeOrigin,
+    signal?: Cancellable,
+  ): Promise<{ readonly uid: Uid; readonly modseq: Modseq }>
+  store(
+    mailbox: MailboxId,
+    uids: UidSet,
+    change: FlagChange,
+    unchangedSince: Modseq | null,
+    origin: ChangeOrigin,
+    signal?: Cancellable,
+  ): Promise<{ readonly modified: UidSet; readonly failed: UidSet }>
+  copy(
+    from: MailboxId,
+    uids: UidSet,
+    to: MailboxId,
+    move: boolean,
+    origin: ChangeOrigin,
+    signal?: Cancellable,
+  ): Promise<CopyResult>
+  expunge(
+    mailbox: MailboxId,
+    uids: UidSet | null,
+    origin: ChangeOrigin,
+    signal?: Cancellable,
+  ): Promise<{ readonly expunged: UidSet; readonly modseq: Modseq | null }>
+  createMailbox(
+    name: string,
+    opts: { readonly specialUse?: readonly SpecialUse[] },
+    origin: ChangeOrigin,
+    signal?: Cancellable,
+  ): Promise<MailboxInfo>
   renameMailbox(mailbox: MailboxId, name: string, origin: ChangeOrigin, signal?: Cancellable): Promise<MailboxInfo>
   deleteMailbox(mailbox: MailboxId, origin: ChangeOrigin, signal?: Cancellable): Promise<void>
   subscribe(name: string, subscribed: boolean, signal?: Cancellable): Promise<void>
   subscriptions(signal?: Cancellable): Promise<readonly string[]>
   getAcl(mailbox: MailboxId, signal?: Cancellable): Promise<readonly AclEntry[]>
-  setAcl(mailbox: MailboxId, entry: AclEntry | { readonly identifier: string; readonly rights: null }, signal?: Cancellable): Promise<void>
+  setAcl(
+    mailbox: MailboxId,
+    entry: AclEntry | { readonly identifier: string; readonly rights: null },
+    signal?: Cancellable,
+  ): Promise<void>
   /** RFC 4314 MYRIGHTS for the authenticated principal. */
   myRights(mailbox: MailboxId, signal?: Cancellable): Promise<string>
-  getMetadata(mailbox: MailboxId | null, names: readonly string[], opts: { readonly depth: 0 | 1 | 'infinity'; readonly maxSize?: number }, signal?: Cancellable): Promise<readonly MetadataEntry[]>
+  getMetadata(
+    mailbox: MailboxId | null,
+    names: readonly string[],
+    opts: { readonly depth: 0 | 1 | 'infinity'; readonly maxSize?: number },
+    signal?: Cancellable,
+  ): Promise<readonly MetadataEntry[]>
   setMetadata(mailbox: MailboxId | null, entries: readonly MetadataEntry[], signal?: Cancellable): Promise<void>
   quota(signal?: Cancellable): Promise<readonly QuotaRoot[]>
   changesSince(modseq: Modseq, limit: number, signal?: Cancellable): Promise<ChangesResult>
@@ -130,6 +196,9 @@ declare module '@haraka/core' {
     /** Into or out of a `\Junk` mailbox is the spam-training signal (07 §5). */
     message_moved: ObserveSpec<'account', [from: MailboxInfo, to: MailboxInfo, mapping: CopyResult['mapping']]>
     message_expunged: ObserveSpec<'account', [mailbox: MailboxInfo, uids: UidSet]>
-    mailbox_changed: ObserveSpec<'account', [mailbox: MailboxInfo, change: 'created' | 'renamed' | 'deleted' | 'updated']>
+    mailbox_changed: ObserveSpec<
+      'account',
+      [mailbox: MailboxInfo, change: 'created' | 'renamed' | 'deleted' | 'updated']
+    >
   }
 }

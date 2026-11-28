@@ -147,19 +147,26 @@ export type ObserveHookName = NamesOfKind<'observe'>
 
 export type HookCtx<N extends HookName, C> = HookMap[N] extends { ctx: infer X extends CtxName } ? CtxMap<C>[X] : never
 export type HookArgs<N extends HookName> = HookMap[N] extends { args: infer A extends readonly unknown[] } ? A : never
-export type HookDecision<N extends HookName> = HookMap[N] extends { decisions: infer D extends Action } ? DecisionOf<D> : never
+export type HookDecision<N extends HookName> = HookMap[N] extends { decisions: infer D extends Action }
+  ? DecisionOf<D>
+  : never
 export type HookValue<N extends HookName> = HookMap[N] extends { value: infer V } ? V : never
 
 /**
  * The handler type for hook N with plugin config C. Returning `undefined` (or nothing) means continue. Sync returns
  * stay on the kernel's sync fast path; only a returned promise is awaited (00 §1.2).
  */
-export type HookHandler<N extends HookName, C = unknown> = KindOf<N> extends 'decide'
-  ? (ctx: HookCtx<N, C>, ...args: HookArgs<N>) => MaybePromise<HookDecision<N> | undefined | void>
-  : KindOf<N> extends 'provide'
-    ? (ctx: HookCtx<N, C>, ...args: HookArgs<N>) => MaybePromise<HookValue<N> | HookDecision<N> | undefined | void>
-    : KindOf<N> extends 'transform'
-      ? (ctx: HookCtx<N, C>, value: HookValue<N>, ...args: HookArgs<N>) => MaybePromise<HookValue<N> | HookDecision<N> | undefined | void>
-      : (ctx: HookCtx<N, C>, ...args: HookArgs<N>) => MaybePromise<void>
+export type HookHandler<N extends HookName, C = unknown> =
+  KindOf<N> extends 'decide'
+    ? (ctx: HookCtx<N, C>, ...args: HookArgs<N>) => MaybePromise<HookDecision<N> | undefined | void>
+    : KindOf<N> extends 'provide'
+      ? (ctx: HookCtx<N, C>, ...args: HookArgs<N>) => MaybePromise<HookValue<N> | HookDecision<N> | undefined | void>
+      : KindOf<N> extends 'transform'
+        ? (
+            ctx: HookCtx<N, C>,
+            value: HookValue<N>,
+            ...args: HookArgs<N>
+          ) => MaybePromise<HookValue<N> | HookDecision<N> | undefined | void>
+        : (ctx: HookCtx<N, C>, ...args: HookArgs<N>) => MaybePromise<void>
 
 export type PluginHooks<C> = { readonly [N in HookName]?: HookHandler<N, C> }

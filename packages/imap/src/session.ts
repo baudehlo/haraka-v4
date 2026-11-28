@@ -94,7 +94,14 @@ export type ImapEngineEvent =
   | { readonly type: 'command'; readonly command: Command; readonly id: CommandId }
   | { readonly type: 'parse-error'; readonly error: ParseError }
   /** The session must answer with `accept-literal` or `reject-literal` before more input is parsed. */
-  | { readonly type: 'literal-announced'; readonly tag: string | null; readonly command: CommandName | null; readonly size: number; readonly sync: boolean; readonly binary: boolean }
+  | {
+      readonly type: 'literal-announced'
+      readonly tag: string | null
+      readonly command: CommandName | null
+      readonly size: number
+      readonly sync: boolean
+      readonly binary: boolean
+    }
   | { readonly type: 'idle-done' }
   | { readonly type: 'auth-line'; readonly response: string }
   | { readonly type: 'limit'; readonly error: FramerError; readonly tag: string | null }
@@ -160,7 +167,11 @@ export type CommandHandler<N extends CommandName = CommandName> = (
 
 export interface CommandResult {
   readonly responses: readonly Response[]
-  readonly next?: { readonly state?: ImapState; readonly selected?: MailboxView | null; readonly mode?: 'idle' | 'authenticate' }
+  readonly next?: {
+    readonly state?: ImapState
+    readonly selected?: MailboxView | null
+    readonly mode?: 'idle' | 'authenticate'
+  }
 }
 
 export interface ImapCtx<C> extends BaseCtx<C> {

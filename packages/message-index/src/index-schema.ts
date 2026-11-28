@@ -98,7 +98,11 @@ export interface IndexBuilder {
 export interface MessageIndexer {
   builder(limits?: Partial<MimeLimits>): IndexBuilder
   /** The MTA's lazy MIME over a body already in RAM/spool. */
-  tree(read: (range: ByteRange, signal?: Cancellable) => ReadableStream<Uint8Array>, size: number, signal?: Cancellable): Promise<MimeTree>
+  tree(
+    read: (range: ByteRange, signal?: Cancellable) => ReadableStream<Uint8Array>,
+    size: number,
+    signal?: Cancellable,
+  ): Promise<MimeTree>
 }
 
 declare module '@haraka/core' {

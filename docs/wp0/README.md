@@ -21,14 +21,14 @@ needs are in [requests.md](requests.md).
 
 ## Conventions shared by every package
 
-| Concern | Where | Rule |
-|---|---|---|
-| Ids | `core/ids.ts` | Branded strings: `SessionId`, `TransactionId` (`<conn>.<n>`), `QueueId`, `TraceId`, `CommandId`, `TenantId`, `PrincipalId`, `AccountId`, `MailboxId`, `MessageId`, `ThreadId`, `BlobId`. `Modseq` is `bigint`; `Uid` is `number` |
-| Logging | `core/log.ts` | One `Logger`, bound to a `LogContext` (`conn_id`, `txn_id`, `queue_id`, `cmd_id`, `trace_id`, `tenant`, `account`, `origin`) or a `ProcessScope` marker (`boot`, `config`, `worker:3`). No logger without context |
-| Errors | `core/errors.ts` | `HarakaError<Code>` with a stable `code` and `temporary`. Subclasses: `AbortError`, `PluginError`, `ConfigError`, `StoreError` |
-| Cancellation | `core/signal.ts` | Async I/O takes `signal?: AbortSignal` as the last parameter; hooks read `ctx.signal`; core aborts with an `AbortError` reason |
-| Schemas | `core/standard-schema.ts` | Anything that validates takes a Standard Schema v1; `@haraka/config`'s DSL is one |
-| Extending another package's types | declaration merging | `HookMap`, `CtxMap`, `TargetMap`, `NeedMap`, `MessageBody`, `DiagnosticChannels` are interfaces that later packages augment |
+| Concern                           | Where                     | Rule                                                                                                                                                                                                                             |
+| --------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ids                               | `core/ids.ts`             | Branded strings: `SessionId`, `TransactionId` (`<conn>.<n>`), `QueueId`, `TraceId`, `CommandId`, `TenantId`, `PrincipalId`, `AccountId`, `MailboxId`, `MessageId`, `ThreadId`, `BlobId`. `Modseq` is `bigint`; `Uid` is `number` |
+| Logging                           | `core/log.ts`             | One `Logger`, bound to a `LogContext` (`conn_id`, `txn_id`, `queue_id`, `cmd_id`, `trace_id`, `tenant`, `account`, `origin`) or a `ProcessScope` marker (`boot`, `config`, `worker:3`). No logger without context                |
+| Errors                            | `core/errors.ts`          | `HarakaError<Code>` with a stable `code` and `temporary`. Subclasses: `AbortError`, `PluginError`, `ConfigError`, `StoreError`                                                                                                   |
+| Cancellation                      | `core/signal.ts`          | Async I/O takes `signal?: AbortSignal` as the last parameter; hooks read `ctx.signal`; core aborts with an `AbortError` reason                                                                                                   |
+| Schemas                           | `core/standard-schema.ts` | Anything that validates takes a Standard Schema v1; `@haraka/config`'s DSL is one                                                                                                                                                |
+| Extending another package's types | declaration merging       | `HookMap`, `CtxMap`, `TargetMap`, `NeedMap`, `MessageBody`, `DiagnosticChannels` are interfaces that later packages augment                                                                                                      |
 
 Dependency order (type imports only between packages, no cycles):
 `core` ← `config`, `wire`, `auth`, `queue`, `message-index` ← `smtp` (wire), `store` (config, message-index) ←

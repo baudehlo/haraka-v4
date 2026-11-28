@@ -10,5 +10,12 @@
   },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/auth": "*",
+    "@haraka/core": "*",
+    "@haraka/message-index": "*",
+    "@haraka/queue": "*",
+    "@haraka/store": "*"
   }
 }

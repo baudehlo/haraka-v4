@@ -24,7 +24,11 @@ export interface BlobStore {
   readonly name: string
   writer(signal?: Cancellable): BlobWriter
   /** `range` is half-open `[start, end)`. */
-  get(id: BlobId, range?: { readonly start: number; readonly end: number }, signal?: Cancellable): Promise<ReadableStream<Uint8Array>>
+  get(
+    id: BlobId,
+    range?: { readonly start: number; readonly end: number },
+    signal?: Cancellable,
+  ): Promise<ReadableStream<Uint8Array>>
   has(id: BlobId, signal?: Cancellable): Promise<boolean>
   size(id: BlobId, signal?: Cancellable): Promise<number | null>
   delete(id: BlobId, signal?: Cancellable): Promise<void>

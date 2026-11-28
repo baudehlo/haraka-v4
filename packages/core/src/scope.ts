@@ -48,5 +48,9 @@ export interface ResolvedScope {
 export interface ChainPlan {
   readonly hook: string
   readonly scope: ResolvedScope
-  readonly entries: readonly { readonly plugin: PluginName; readonly legacy: boolean; readonly binding: PluginBinding }[]
+  readonly entries: readonly {
+    readonly plugin: PluginName
+    readonly legacy: boolean
+    readonly binding: PluginBinding
+  }[]
 }

@@ -12,7 +12,12 @@ export interface TlsPolicy {
   readonly requireTls: boolean
   /** What set the mode (`mta-sts`, `dane`, `config:tls.ini`, a plugin name). */
   readonly source: string
-  readonly mtaSts?: { readonly id: string; readonly mode: 'enforce' | 'testing'; readonly mx: readonly string[]; readonly maxAge: number }
+  readonly mtaSts?: {
+    readonly id: string
+    readonly mode: 'enforce' | 'testing'
+    readonly mx: readonly string[]
+    readonly maxAge: number
+  }
   readonly dane?: { readonly tlsa: readonly TlsaRecord[] }
   readonly minVersion?: 'TLSv1.2' | 'TLSv1.3'
   /** Allow delivery in cleartext when TLS fails under `opportunistic`. */

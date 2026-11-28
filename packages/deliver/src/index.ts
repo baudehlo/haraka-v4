@@ -38,17 +38,35 @@ export interface LocalRecipient {
 /** RFC 5228 actions and the extensions a v4 Sieve engine runs; the interpreter itself is the `sieve` package. */
 export type SieveAction =
   | { readonly action: 'keep'; readonly flags?: readonly Flag[] }
-  | { readonly action: 'fileinto'; readonly mailbox: string; readonly flags?: readonly Flag[]; readonly create: boolean; readonly specialUse?: string }
+  | {
+      readonly action: 'fileinto'
+      readonly mailbox: string
+      readonly flags?: readonly Flag[]
+      readonly create: boolean
+      readonly specialUse?: string
+    }
   | { readonly action: 'redirect'; readonly address: string; readonly copy: boolean }
   | { readonly action: 'discard' }
   | { readonly action: 'reject' | 'ereject'; readonly reason: string }
-  | { readonly action: 'vacation'; readonly subject?: string; readonly from?: string; readonly body: string; readonly days: number; readonly handle?: string; readonly mime: boolean }
+  | {
+      readonly action: 'vacation'
+      readonly subject?: string
+      readonly from?: string
+      readonly body: string
+      readonly days: number
+      readonly handle?: string
+      readonly mime: boolean
+    }
   | { readonly action: 'notify'; readonly method: string; readonly message?: string; readonly importance?: 1 | 2 | 3 }
 
 export interface SieveRunner {
   /** The account's active script, or null. */
   script(account: AccountId, signal?: Cancellable): Promise<{ readonly id: string; readonly source: string } | null>
-  run(script: { readonly id: string; readonly source: string }, input: SieveInput, signal?: Cancellable): Promise<readonly SieveAction[]>
+  run(
+    script: { readonly id: string; readonly source: string },
+    input: SieveInput,
+    signal?: Cancellable,
+  ): Promise<readonly SieveAction[]>
 }
 
 export interface SieveInput {
@@ -92,7 +110,11 @@ export interface LmtpStoreTarget {
 }
 
 export interface DeliverService {
-  deliver(item: QueueItem, body: ReadableStream<Uint8Array>, signal?: Cancellable): Promise<ReadonlyMap<string, RecipientOutcome>>
+  deliver(
+    item: QueueItem,
+    body: ReadableStream<Uint8Array>,
+    signal?: Cancellable,
+  ): Promise<ReadonlyMap<string, RecipientOutcome>>
 }
 
 declare module '@haraka/core' {

@@ -41,7 +41,12 @@ export interface CreateServerOptions {
   readonly log?: { readonly sinks: readonly LogSink[]; readonly level?: LogLevel }
   readonly queue?: QueueStore
   /** Injected store drivers; the test kit passes in-memory drivers that pass the conformance kit (08 §3). */
-  readonly store?: { readonly mailStore: MailStoreDriver; readonly blobs: BlobStore; readonly search: SearchIndex; readonly notifier: Notifier }
+  readonly store?: {
+    readonly mailStore: MailStoreDriver
+    readonly blobs: BlobStore
+    readonly search: SearchIndex
+    readonly notifier: Notifier
+  }
   /** Library mode always runs in-process; `nodes` is a daemon setting. */
   readonly signal?: Cancellable
 }

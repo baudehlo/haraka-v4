@@ -10,7 +10,8 @@ export type SeqNumber = number | '*'
 export type SequenceRange = readonly [SeqNumber, SeqNumber]
 
 /** `$` is the RFC 5182 SEARCHRES saved result. Ranges are as sent; the session resolves them against its view. */
-export type SequenceSet = { readonly type: 'set'; readonly ranges: readonly SequenceRange[] } | { readonly type: 'saved' }
+export type SequenceSet =
+  { readonly type: 'set'; readonly ranges: readonly SequenceRange[] } | { readonly type: 'saved' }
 
 /** Decoded mailbox name: mUTF-7 decoded, or UTF-8 under UTF8=ACCEPT. `INBOX` is case-normalised by the parser. */
 export interface MailboxName {
@@ -22,7 +23,12 @@ export interface MailboxName {
 export type LiteralData =
   | { readonly kind: 'buffered'; readonly bytes: Uint8Array; readonly binary: boolean }
   /** APPEND above the streaming threshold: the session pipes it to the blob writer. */
-  | { readonly kind: 'streamed'; readonly size: number; readonly binary: boolean; readonly stream: ReadableStream<Uint8Array> }
+  | {
+      readonly kind: 'streamed'
+      readonly size: number
+      readonly binary: boolean
+      readonly stream: ReadableStream<Uint8Array>
+    }
 
 export interface Section {
   /** Part numbers, empty for the whole message. */
@@ -37,7 +43,20 @@ export interface PartialRange {
 }
 
 export type FetchItem =
-  | { readonly item: 'UID' | 'FLAGS' | 'INTERNALDATE' | 'RFC822.SIZE' | 'ENVELOPE' | 'BODYSTRUCTURE' | 'BODY' | 'MODSEQ' | 'EMAILID' | 'THREADID' | 'SAVEDATE' }
+  | {
+      readonly item:
+        | 'UID'
+        | 'FLAGS'
+        | 'INTERNALDATE'
+        | 'RFC822.SIZE'
+        | 'ENVELOPE'
+        | 'BODYSTRUCTURE'
+        | 'BODY'
+        | 'MODSEQ'
+        | 'EMAILID'
+        | 'THREADID'
+        | 'SAVEDATE'
+    }
   | { readonly item: 'RFC822' | 'RFC822.HEADER' | 'RFC822.TEXT' }
   | { readonly item: 'BODY[]'; readonly section: Section; readonly peek: boolean; readonly partial?: PartialRange }
   /** RFC 3516. */
@@ -53,7 +72,8 @@ export interface FetchModifiers {
   readonly vanished?: boolean
 }
 
-export type SearchDateKey = 'BEFORE' | 'ON' | 'SINCE' | 'SENTBEFORE' | 'SENTON' | 'SENTSINCE' | 'SAVEDBEFORE' | 'SAVEDON' | 'SAVEDSINCE'
+export type SearchDateKey =
+  'BEFORE' | 'ON' | 'SINCE' | 'SENTBEFORE' | 'SENTON' | 'SENTSINCE' | 'SAVEDBEFORE' | 'SAVEDON' | 'SAVEDSINCE'
 
 /** IMAP SEARCH keys (RFC 9051 §6.4.4 plus extensions). The session compiles them to the store's SearchQuery. */
 export type SearchKey =
@@ -63,7 +83,19 @@ export type SearchKey =
   | { readonly key: 'ALL' }
   | { readonly key: 'SEQ'; readonly set: SequenceSet }
   | { readonly key: 'UID'; readonly set: SequenceSet }
-  | { readonly key: 'ANSWERED' | 'DELETED' | 'DRAFT' | 'FLAGGED' | 'SEEN' | 'UNANSWERED' | 'UNDELETED' | 'UNDRAFT' | 'UNFLAGGED' | 'UNSEEN' }
+  | {
+      readonly key:
+        | 'ANSWERED'
+        | 'DELETED'
+        | 'DRAFT'
+        | 'FLAGGED'
+        | 'SEEN'
+        | 'UNANSWERED'
+        | 'UNDELETED'
+        | 'UNDRAFT'
+        | 'UNFLAGGED'
+        | 'UNSEEN'
+    }
   /** rev1 only. */
   | { readonly key: 'NEW' | 'OLD' | 'RECENT' }
   | { readonly key: 'KEYWORD' | 'UNKEYWORD'; readonly flag: string }
@@ -74,7 +106,11 @@ export type SearchKey =
   /** RFC 5032 WITHIN. */
   | { readonly key: 'OLDER' | 'YOUNGER'; readonly seconds: number }
   /** RFC 7162. */
-  | { readonly key: 'MODSEQ'; readonly modseq: Modseq; readonly entry?: { readonly name: string; readonly type: 'priv' | 'shared' | 'all' } }
+  | {
+      readonly key: 'MODSEQ'
+      readonly modseq: Modseq
+      readonly entry?: { readonly name: string; readonly type: 'priv' | 'shared' | 'all' }
+    }
   /** RFC 8474. */
   | { readonly key: 'EMAILID' | 'THREADID'; readonly id: string }
   /** RFC 8514: SAVEDATESUPPORTED. */
@@ -91,20 +127,39 @@ export type SearchReturnOption =
 
 /** RFC 7377 MULTISEARCH source options. */
 export interface SearchSource {
-  readonly filter: 'selected' | 'selected-delayed' | 'inboxes' | 'personal' | 'subscribed' | 'subtree' | 'subtree-one' | 'mailboxes'
+  readonly filter:
+    'selected' | 'selected-delayed' | 'inboxes' | 'personal' | 'subscribed' | 'subtree' | 'subtree-one' | 'mailboxes'
   readonly mailboxes?: readonly MailboxName[]
 }
 
-export type SortCriterion = { readonly key: 'ARRIVAL' | 'CC' | 'DATE' | 'FROM' | 'SIZE' | 'SUBJECT' | 'TO' | 'DISPLAYFROM' | 'DISPLAYTO'; readonly reverse: boolean }
+export type SortCriterion = {
+  readonly key: 'ARRIVAL' | 'CC' | 'DATE' | 'FROM' | 'SIZE' | 'SUBJECT' | 'TO' | 'DISPLAYFROM' | 'DISPLAYTO'
+  readonly reverse: boolean
+}
 
 export type ListSelectOption = 'SUBSCRIBED' | 'REMOTE' | 'RECURSIVEMATCH' | 'SPECIAL-USE'
 export type ListReturnOption =
   | { readonly option: 'SUBSCRIBED' | 'CHILDREN' | 'SPECIAL-USE' | 'MYRIGHTS' }
   | { readonly option: 'STATUS'; readonly items: readonly StatusItem[] }
   /** RFC 9590 LIST-METADATA. */
-  | { readonly option: 'METADATA'; readonly entries: readonly string[]; readonly maxSize?: number; readonly depth?: 0 | 1 | 'infinity' }
+  | {
+      readonly option: 'METADATA'
+      readonly entries: readonly string[]
+      readonly maxSize?: number
+      readonly depth?: 0 | 1 | 'infinity'
+    }
 
-export type StatusItem = 'MESSAGES' | 'UIDNEXT' | 'UIDVALIDITY' | 'UNSEEN' | 'DELETED' | 'SIZE' | 'HIGHESTMODSEQ' | 'APPENDLIMIT' | 'MAILBOXID' | 'RECENT'
+export type StatusItem =
+  | 'MESSAGES'
+  | 'UIDNEXT'
+  | 'UIDVALIDITY'
+  | 'UNSEEN'
+  | 'DELETED'
+  | 'SIZE'
+  | 'HIGHESTMODSEQ'
+  | 'APPENDLIMIT'
+  | 'MAILBOXID'
+  | 'RECENT'
 
 export interface CatenatePart {
   readonly kind: 'URL' | 'TEXT'
@@ -116,7 +171,9 @@ export interface AppendMessage {
   readonly flags: readonly string[]
   readonly internalDate: string | null
   /** RFC 4469 CATENATE gives parts; otherwise one literal. UTF8 (RFC 9755) marks a `UTF8 (~{n})` literal. */
-  readonly data: { readonly type: 'literal'; readonly literal: LiteralData; readonly utf8: boolean } | { readonly type: 'catenate'; readonly parts: readonly CatenatePart[] }
+  readonly data:
+    | { readonly type: 'literal'; readonly literal: LiteralData; readonly utf8: boolean }
+    | { readonly type: 'catenate'; readonly parts: readonly CatenatePart[] }
 }
 
 export interface SelectParams {
@@ -134,7 +191,18 @@ export interface NotifySpec {
   readonly status: boolean
   readonly groups: readonly {
     readonly mailboxes: SearchSource | { readonly filter: 'selected' | 'selected-delayed' }
-    readonly events: readonly ('MessageNew' | 'MessageExpunge' | 'FlagChange' | 'AnnotationChange' | 'MailboxName' | 'SubscriptionChange' | 'MailboxMetadataChange' | 'ServerMetadataChange')[] | 'NONE'
+    readonly events:
+      | readonly (
+          | 'MessageNew'
+          | 'MessageExpunge'
+          | 'FlagChange'
+          | 'AnnotationChange'
+          | 'MailboxName'
+          | 'SubscriptionChange'
+          | 'MailboxMetadataChange'
+          | 'ServerMetadataChange'
+        )[]
+      | 'NONE'
     readonly fetch?: readonly FetchItem[]
   }[]
 }
@@ -183,22 +251,44 @@ export type Command = Tagged<
       readonly entries: readonly string[]
       readonly options: { readonly maxSize?: number; readonly depth?: 0 | 1 | 'infinity' }
     }
-  | { readonly name: 'SETMETADATA'; readonly mailbox: MailboxName | null; readonly entries: readonly { readonly name: string; readonly value: Uint8Array | null }[] }
+  | {
+      readonly name: 'SETMETADATA'
+      readonly mailbox: MailboxName | null
+      readonly entries: readonly { readonly name: string; readonly value: Uint8Array | null }[]
+    }
   | { readonly name: 'NOTIFY'; readonly spec: NotifySpec | 'NONE' }
   /** RFC 4467 URLAUTH. */
   | { readonly name: 'RESETKEY'; readonly mailbox: MailboxName | null; readonly mechanisms: readonly string[] }
   | { readonly name: 'GENURLAUTH'; readonly urls: readonly { readonly url: string; readonly mechanism: string }[] }
   | { readonly name: 'URLFETCH'; readonly urls: readonly string[] }
   /** RFC 7377 MULTISEARCH. */
-  | { readonly name: 'ESEARCH'; readonly source: SearchSource; readonly return: readonly SearchReturnOption[]; readonly charset: string | null; readonly keys: SearchKey }
+  | {
+      readonly name: 'ESEARCH'
+      readonly source: SearchSource
+      readonly return: readonly SearchReturnOption[]
+      readonly charset: string | null
+      readonly keys: SearchKey
+    }
   /** Blocked on an Apple-issued certificate (08 §2); typed so the session can reply BAD cleanly until then. */
   | { readonly name: 'XAPPLEPUSHSERVICE'; readonly params: ReadonlyMap<string, string | readonly string[]> }
   // selected
   | { readonly name: 'CHECK' | 'CLOSE' | 'UNSELECT' }
   /** `uids` set = UID EXPUNGE (UIDPLUS). */
   | { readonly name: 'EXPUNGE'; readonly uids: SequenceSet | null }
-  | { readonly name: 'SEARCH'; readonly uid: boolean; readonly charset: string | null; readonly return: readonly SearchReturnOption[] | null; readonly keys: SearchKey }
-  | { readonly name: 'FETCH'; readonly uid: boolean; readonly set: SequenceSet; readonly items: readonly FetchItem[]; readonly modifiers: FetchModifiers }
+  | {
+      readonly name: 'SEARCH'
+      readonly uid: boolean
+      readonly charset: string | null
+      readonly return: readonly SearchReturnOption[] | null
+      readonly keys: SearchKey
+    }
+  | {
+      readonly name: 'FETCH'
+      readonly uid: boolean
+      readonly set: SequenceSet
+      readonly items: readonly FetchItem[]
+      readonly modifiers: FetchModifiers
+    }
   | {
       readonly name: 'STORE'
       readonly uid: boolean
@@ -209,10 +299,29 @@ export type Command = Tagged<
       readonly unchangedSince?: Modseq
     }
   | { readonly name: 'COPY' | 'MOVE'; readonly uid: boolean; readonly set: SequenceSet; readonly mailbox: MailboxName }
-  | { readonly name: 'SORT'; readonly uid: boolean; readonly criteria: readonly SortCriterion[]; readonly charset: string; readonly return: readonly SearchReturnOption[] | null; readonly keys: SearchKey }
-  | { readonly name: 'THREAD'; readonly uid: boolean; readonly algorithm: 'ORDEREDSUBJECT' | 'REFERENCES' | (string & {}); readonly charset: string; readonly keys: SearchKey }
+  | {
+      readonly name: 'SORT'
+      readonly uid: boolean
+      readonly criteria: readonly SortCriterion[]
+      readonly charset: string
+      readonly return: readonly SearchReturnOption[] | null
+      readonly keys: SearchKey
+    }
+  | {
+      readonly name: 'THREAD'
+      readonly uid: boolean
+      readonly algorithm: 'ORDEREDSUBJECT' | 'REFERENCES' | (string & {})
+      readonly charset: string
+      readonly keys: SearchKey
+    }
   /** RFC 8508. */
-  | { readonly name: 'REPLACE'; readonly uid: boolean; readonly target: SeqNumber; readonly mailbox: MailboxName; readonly message: AppendMessage }
+  | {
+      readonly name: 'REPLACE'
+      readonly uid: boolean
+      readonly target: SeqNumber
+      readonly mailbox: MailboxName
+      readonly message: AppendMessage
+    }
   /** RFC 10022 UIDBATCHES. */
   | { readonly name: 'UIDBATCHES'; readonly size: number; readonly range?: readonly [number, number] }
   /** Registered by an extension module or a plugin; reaches the `imap_command` hook. */

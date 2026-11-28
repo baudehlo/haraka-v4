@@ -19,7 +19,18 @@ export interface FlagChange {
 }
 
 /** RFC 6154 plus `\Important` (RFC 8457). */
-export type SpecialUse = '\\All' | '\\Archive' | '\\Drafts' | '\\Flagged' | '\\Junk' | '\\Sent' | '\\Trash' | '\\Important' | '\\Snoozed' | '\\Scheduled' | '\\Memos'
+export type SpecialUse =
+  | '\\All'
+  | '\\Archive'
+  | '\\Drafts'
+  | '\\Flagged'
+  | '\\Junk'
+  | '\\Sent'
+  | '\\Trash'
+  | '\\Important'
+  | '\\Snoozed'
+  | '\\Scheduled'
+  | '\\Memos'
 
 export interface MailboxInfo {
   readonly id: MailboxId
@@ -115,13 +126,23 @@ export type SearchQuery =
   | { readonly key: 'flag'; readonly flag: Flag; readonly present: boolean }
   | { readonly key: 'size'; readonly larger?: number; readonly smaller?: number }
   /** Day granularity per RFC 9051 (`on`/`since`/`before` a date); `tzOffsetMinutes` is the server's. */
-  | { readonly key: 'date'; readonly field: DateKey; readonly cmp: 'before' | 'on' | 'since'; readonly day: string; readonly tzOffsetMinutes: number }
+  | {
+      readonly key: 'date'
+      readonly field: DateKey
+      readonly cmp: 'before' | 'on' | 'since'
+      readonly day: string
+      readonly tzOffsetMinutes: number
+    }
   /** RFC 5032 WITHIN: seconds relative to now. */
   | { readonly key: 'age'; readonly cmp: 'older' | 'younger'; readonly seconds: number }
   | { readonly key: 'text'; readonly field: TextField; readonly value: string }
   /** `value: ''` matches presence of the field. */
   | { readonly key: 'header'; readonly name: string; readonly value: string }
-  | { readonly key: 'modseq'; readonly min: Modseq; readonly entry?: { readonly name: string; readonly type: 'priv' | 'shared' | 'all' } }
+  | {
+      readonly key: 'modseq'
+      readonly min: Modseq
+      readonly entry?: { readonly name: string; readonly type: 'priv' | 'shared' | 'all' }
+    }
   | { readonly key: 'emailId'; readonly id: MessageId }
   | { readonly key: 'threadId'; readonly id: ThreadId }
   /** JMAP only; requires `SearchIndex.capabilities().semantic`. */
@@ -160,7 +181,10 @@ export interface MetadataEntry {
 /** RFC 9208 resource usage, in the resource's unit (STORAGE in KiB on the wire; bytes here). */
 export interface QuotaRoot {
   readonly name: string
-  readonly resources: ReadonlyMap<'STORAGE' | 'MESSAGE' | 'MAILBOX' | 'ANNOTATION-STORAGE', { readonly usage: number; readonly limit: number | null }>
+  readonly resources: ReadonlyMap<
+    'STORAGE' | 'MESSAGE' | 'MAILBOX' | 'ANNOTATION-STORAGE',
+    { readonly usage: number; readonly limit: number | null }
+  >
 }
 
 /**

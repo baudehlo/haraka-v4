@@ -39,7 +39,9 @@ export interface QueueStore {
   /** Ready items for one destination queue, oldest-priority first. */
   lease(destination: Destination, limit: number, leaseMs: number, signal?: Cancellable): Promise<readonly Lease[]>
   /** Destinations with ready items, for the scheduler. */
-  ready(signal?: Cancellable): Promise<readonly { readonly destination: Destination; readonly count: number; readonly nextAt: number }[]>
+  ready(
+    signal?: Cancellable,
+  ): Promise<readonly { readonly destination: Destination; readonly count: number; readonly nextAt: number }[]>
   body(id: QueueId, signal?: Cancellable): Promise<ReadableStream<Uint8Array>>
   /** Records per-recipient outcomes; removes the item when no recipient is pending or deferred. */
   complete(lease: Lease, rcpts: readonly QueueRecipient[], signal?: Cancellable): Promise<void>
@@ -48,7 +50,11 @@ export interface QueueStore {
   quarantine(id: QueueId, reason: string, signal?: Cancellable): Promise<void>
   // admin API (00 §7): inspect, retry now, delete, suspend a destination
   get(id: QueueId, signal?: Cancellable): Promise<QueueItem | null>
-  list(filter: QueueFilter, page: { readonly cursor?: string; readonly limit: number }, signal?: Cancellable): Promise<{ readonly items: readonly QueueItem[]; readonly cursor: string | null }>
+  list(
+    filter: QueueFilter,
+    page: { readonly cursor?: string; readonly limit: number },
+    signal?: Cancellable,
+  ): Promise<{ readonly items: readonly QueueItem[]; readonly cursor: string | null }>
   retryNow(filter: QueueFilter, signal?: Cancellable): Promise<number>
   remove(id: QueueId, signal?: Cancellable): Promise<boolean>
   suspend(destination: Pick<Destination, 'class' | 'domain'>, until: number | null): Promise<void>

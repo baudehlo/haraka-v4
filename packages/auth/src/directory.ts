@@ -58,13 +58,22 @@ export interface StoredCredential {
  */
 export interface DirectoryBackend {
   readonly name: string
-  readonly capabilities: { readonly write: boolean; readonly scram: boolean; readonly appPasswords: boolean; readonly groups: boolean }
+  readonly capabilities: {
+    readonly write: boolean
+    readonly scram: boolean
+    readonly appPasswords: boolean
+    readonly groups: boolean
+  }
   principal(id: PrincipalId, signal?: Cancellable): Promise<Principal | null>
   /** Login name or email → principal. */
   lookup(login: string, signal?: Cancellable): Promise<Principal | null>
   resolveAddress(address: string, signal?: Cancellable): Promise<AddressResolution>
   domain(name: string, signal?: Cancellable): Promise<DomainInfo | null>
-  verifyPassword(principal: PrincipalId, password: string, signal?: Cancellable): Promise<{ readonly ok: boolean; readonly credential?: 'password' | 'app-password' }>
+  verifyPassword(
+    principal: PrincipalId,
+    password: string,
+    signal?: Cancellable,
+  ): Promise<{ readonly ok: boolean; readonly credential?: 'password' | 'app-password' }>
   /** SCRAM stored key material (RFC 5802 StoredKey/ServerKey/salt/iterations). */
   scramSecrets?(principal: PrincipalId, mechanism: 'SCRAM-SHA-256', signal?: Cancellable): Promise<ScramSecrets | null>
   verifyToken?(token: string, kind: 'oauthbearer' | 'xoauth2', signal?: Cancellable): Promise<PrincipalId | null>
@@ -84,7 +93,12 @@ export interface DirectoryAdmin {
   upsertPrincipal(p: Omit<Principal, 'id'> & { readonly id?: PrincipalId }, signal?: Cancellable): Promise<Principal>
   deletePrincipal(id: PrincipalId, signal?: Cancellable): Promise<void>
   setPassword(id: PrincipalId, password: string, signal?: Cancellable): Promise<void>
-  createAppPassword(id: PrincipalId, label: string, scopes: readonly string[], signal?: Cancellable): Promise<{ readonly credential: StoredCredential; readonly secret: string }>
+  createAppPassword(
+    id: PrincipalId,
+    label: string,
+    scopes: readonly string[],
+    signal?: Cancellable,
+  ): Promise<{ readonly credential: StoredCredential; readonly secret: string }>
   revokeCredential(id: PrincipalId, credentialId: string, signal?: Cancellable): Promise<void>
   upsertDomain(d: DomainInfo, signal?: Cancellable): Promise<void>
   deleteDomain(name: DomainName, signal?: Cancellable): Promise<void>
@@ -92,5 +106,11 @@ export interface DirectoryAdmin {
 
 /** Auth failures feed `ban/` (07 §4.3) per IP and per account. */
 export interface AuthFailureSink {
-  record(event: { readonly ip: string; readonly username: string; readonly protocol: string; readonly reason: string; readonly at: number }): void
+  record(event: {
+    readonly ip: string
+    readonly username: string
+    readonly protocol: string
+    readonly reason: string
+    readonly at: number
+  }): void
 }

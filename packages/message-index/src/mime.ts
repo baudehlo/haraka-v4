@@ -14,7 +14,8 @@ export interface ContentType {
   readonly params: Readonly<Record<string, string>>
 }
 
-export type MimeParseProblem = 'truncated' | 'missing-boundary' | 'bad-header' | 'bad-encoding' | 'depth-limit' | 'part-limit'
+export type MimeParseProblem =
+  'truncated' | 'missing-boundary' | 'bad-header' | 'bad-encoding' | 'depth-limit' | 'part-limit'
 
 /**
  * One MIME part with byte ranges for its header and body, so `BODY[1.2.MIME]`, `BODY[2.HEADER]` and partial fetches

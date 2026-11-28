@@ -10,7 +10,20 @@ import type { StandardSchemaV1 } from '@haraka/core'
  * - `secret` values are redacted in logs, `haraka config show` and JSON Schema examples.
  * - `enum:a|b|c` is a string union.
  */
-export type ScalarType = 'string' | 'int' | 'number' | 'bool' | 'duration' | 'bytes' | 'secret' | 'ip' | 'cidr' | 'host' | 'email' | 'url' | 'path'
+export type ScalarType =
+  | 'string'
+  | 'int'
+  | 'number'
+  | 'bool'
+  | 'duration'
+  | 'bytes'
+  | 'secret'
+  | 'ip'
+  | 'cidr'
+  | 'host'
+  | 'email'
+  | 'url'
+  | 'path'
 export type ListType = 'list' | `list<${ScalarType}>`
 export type EnumType = `enum:${string}`
 export type FieldType = ScalarType | ListType | EnumType
@@ -73,7 +86,15 @@ export interface JsonSchema {
   readonly $id?: string
   readonly title?: string
   readonly description?: string
-  readonly type?: 'object' | 'array' | 'string' | 'integer' | 'number' | 'boolean' | 'null' | readonly ('string' | 'null' | 'integer' | 'number' | 'boolean')[]
+  readonly type?:
+    | 'object'
+    | 'array'
+    | 'string'
+    | 'integer'
+    | 'number'
+    | 'boolean'
+    | 'null'
+    | readonly ('string' | 'null' | 'integer' | 'number' | 'boolean')[]
   readonly properties?: Readonly<Record<string, JsonSchema>>
   readonly additionalProperties?: boolean | JsonSchema
   readonly required?: readonly string[]

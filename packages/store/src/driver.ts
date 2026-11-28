@@ -1,4 +1,14 @@
-import type { AccountId, BlobId, Cancellable, MailboxId, MessageId, Modseq, ThreadId, Uid, UidValidity } from '@haraka/core'
+import type {
+  AccountId,
+  BlobId,
+  Cancellable,
+  MailboxId,
+  MessageId,
+  Modseq,
+  ThreadId,
+  Uid,
+  UidValidity,
+} from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { ChangesResult } from './changes.ts'
 import type {
@@ -46,7 +56,11 @@ export interface MailStoreDriver {
   readonly capabilities: DriverCapabilities
   /** Opens one account; the account must exist. */
   open(account: AccountId, signal?: Cancellable): Promise<AccountDriver>
-  createAccount(account: AccountId, init: { readonly mailboxes: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[] }, signal?: Cancellable): Promise<void>
+  createAccount(
+    account: AccountId,
+    init: { readonly mailboxes: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[] },
+    signal?: Cancellable,
+  ): Promise<void>
   deleteAccount(account: AccountId, signal?: Cancellable): Promise<void>
   accounts(signal?: Cancellable): AsyncIterable<readonly AccountId[]>
   /** Upgrades the schema from any earlier version; never strands a store (07 §4.4). */
@@ -84,28 +98,65 @@ export interface AccountDriver {
   status(mailbox: MailboxId, signal?: Cancellable): Promise<MailboxStatus>
   /** Every UID in the mailbox, ascending; 100k UIDs = 400 KB. */
   uids(mailbox: MailboxId, signal?: Cancellable): Promise<Uint32Array>
-  meta(mailbox: MailboxId, uids: UidSet, fields: readonly MetaField[], signal?: Cancellable): AsyncIterable<readonly MessageMeta[]>
+  meta(
+    mailbox: MailboxId,
+    uids: UidSet,
+    fields: readonly MetaField[],
+    signal?: Cancellable,
+  ): AsyncIterable<readonly MessageMeta[]>
   /** UIDs changed (flags or appended) after `modseq`, for CONDSTORE FETCH CHANGEDSINCE and QRESYNC. */
   changedUids(mailbox: MailboxId, since: Modseq, signal?: Cancellable): AsyncIterable<readonly Uid[]>
   vanished(mailbox: MailboxId, since: Modseq, within?: UidSet, signal?: Cancellable): Promise<UidSet>
   /** All messages in one commit (MULTIAPPEND, REPLACE, LMTP to one account). */
-  append(mailbox: MailboxId, messages: readonly NewMessage[], signal?: Cancellable): Promise<{ readonly uidValidity: UidValidity; readonly uids: readonly Uid[]; readonly modseq: Modseq }>
-  setFlags(mailbox: MailboxId, uids: UidSet, change: FlagChange, unchangedSince: Modseq | null, signal?: Cancellable): Promise<{ readonly modified: UidSet; readonly failed: UidSet; readonly modseq: Modseq | null }>
+  append(
+    mailbox: MailboxId,
+    messages: readonly NewMessage[],
+    signal?: Cancellable,
+  ): Promise<{ readonly uidValidity: UidValidity; readonly uids: readonly Uid[]; readonly modseq: Modseq }>
+  setFlags(
+    mailbox: MailboxId,
+    uids: UidSet,
+    change: FlagChange,
+    unchangedSince: Modseq | null,
+    signal?: Cancellable,
+  ): Promise<{ readonly modified: UidSet; readonly failed: UidSet; readonly modseq: Modseq | null }>
   copy(from: MailboxId, uids: UidSet, to: MailboxId, move: boolean, signal?: Cancellable): Promise<CopyResult>
-  expunge(mailbox: MailboxId, uids: UidSet | null, signal?: Cancellable): Promise<{ readonly expunged: UidSet; readonly modseq: Modseq | null }>
+  expunge(
+    mailbox: MailboxId,
+    uids: UidSet | null,
+    signal?: Cancellable,
+  ): Promise<{ readonly expunged: UidSet; readonly modseq: Modseq | null }>
   /** Append + expunge of the old UID in one commit (RFC 8508 REPLACE). */
-  replace(mailbox: MailboxId, old: Uid, message: NewMessage, signal?: Cancellable): Promise<{ readonly uid: Uid; readonly modseq: Modseq }>
+  replace(
+    mailbox: MailboxId,
+    old: Uid,
+    message: NewMessage,
+    signal?: Cancellable,
+  ): Promise<{ readonly uid: Uid; readonly modseq: Modseq }>
   query(mailbox: MailboxId | null, q: SearchQuery, signal?: Cancellable): Promise<UidSet | readonly MessageId[]>
   sort(mailbox: MailboxId, keys: readonly SortKey[], within: UidSet, signal?: Cancellable): Promise<Uint32Array>
-  createMailbox(name: string, opts: { readonly specialUse?: readonly SpecialUse[] }, signal?: Cancellable): Promise<MailboxInfo>
+  createMailbox(
+    name: string,
+    opts: { readonly specialUse?: readonly SpecialUse[] },
+    signal?: Cancellable,
+  ): Promise<MailboxInfo>
   renameMailbox(mailbox: MailboxId, name: string, signal?: Cancellable): Promise<MailboxInfo>
   deleteMailbox(mailbox: MailboxId, signal?: Cancellable): Promise<void>
   setSubscribed(name: string, subscribed: boolean, signal?: Cancellable): Promise<void>
   /** Names subscribed but possibly nonexistent (LSUB / LIST (SUBSCRIBED) semantics). */
   subscriptions(signal?: Cancellable): Promise<readonly string[]>
   getAcl(mailbox: MailboxId, signal?: Cancellable): Promise<readonly AclEntry[]>
-  setAcl(mailbox: MailboxId, entry: AclEntry | { readonly identifier: string; readonly rights: null }, signal?: Cancellable): Promise<Modseq>
-  getMetadata(mailbox: MailboxId | null, names: readonly string[], opts: { readonly depth: 0 | 1 | 'infinity'; readonly maxSize?: number }, signal?: Cancellable): Promise<readonly MetadataEntry[]>
+  setAcl(
+    mailbox: MailboxId,
+    entry: AclEntry | { readonly identifier: string; readonly rights: null },
+    signal?: Cancellable,
+  ): Promise<Modseq>
+  getMetadata(
+    mailbox: MailboxId | null,
+    names: readonly string[],
+    opts: { readonly depth: 0 | 1 | 'infinity'; readonly maxSize?: number },
+    signal?: Cancellable,
+  ): Promise<readonly MetadataEntry[]>
   setMetadata(mailbox: MailboxId | null, entries: readonly MetadataEntry[], signal?: Cancellable): Promise<Modseq>
   quota(signal?: Cancellable): Promise<readonly QuotaRoot[]>
   changesSince(since: Modseq, limit: number, signal?: Cancellable): Promise<ChangesResult>
@@ -126,5 +177,10 @@ export interface CopyResult {
 
 export interface VerifyReport {
   readonly ok: boolean
-  readonly problems: readonly { readonly code: string; readonly detail: string; readonly mailbox?: MailboxId; readonly uid?: Uid }[]
+  readonly problems: readonly {
+    readonly code: string
+    readonly detail: string
+    readonly mailbox?: MailboxId
+    readonly uid?: Uid
+  }[]
 }

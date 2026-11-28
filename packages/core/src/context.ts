@@ -1,7 +1,17 @@
 import type { ChangeLog } from './changes.ts'
 import type { RecordedDecision } from './decision.ts'
 import type { Address, EnvelopeEditor, EsmtpParams, Recipient } from './envelope.ts'
-import type { AccountId, DomainName, ListenerName, PluginName, PrincipalId, SessionId, TenantId, TraceId, TransactionId } from './ids.ts'
+import type {
+  AccountId,
+  DomainName,
+  ListenerName,
+  PluginName,
+  PrincipalId,
+  SessionId,
+  TenantId,
+  TraceId,
+  TransactionId,
+} from './ids.ts'
 import type { Logger } from './log.ts'
 import type { HeaderEditor, MessageBody } from './message.ts'
 import type { PluginBinding, ResolvedScope } from './scope.ts'

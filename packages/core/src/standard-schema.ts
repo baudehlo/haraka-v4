@@ -15,8 +15,7 @@ export interface StandardSchemaProps<Input = unknown, Output = Input> {
 }
 
 export type StandardSchemaResult<Output> =
-  | { readonly value: Output; readonly issues?: undefined }
-  | { readonly issues: ReadonlyArray<StandardSchemaIssue> }
+  { readonly value: Output; readonly issues?: undefined } | { readonly issues: ReadonlyArray<StandardSchemaIssue> }
 
 export interface StandardSchemaIssue {
   readonly message: string

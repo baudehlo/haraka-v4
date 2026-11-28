@@ -6,7 +6,13 @@
 export type FramerEvent =
   /** A piece of the current command, CRLF excluded. */
   | { readonly type: 'line'; readonly bytes: Uint8Array }
-  | { readonly type: 'literal-announced'; readonly tag: string | null; readonly size: number; readonly sync: boolean; readonly binary: boolean }
+  | {
+      readonly type: 'literal-announced'
+      readonly tag: string | null
+      readonly size: number
+      readonly sync: boolean
+      readonly binary: boolean
+    }
   /** Streaming mode (APPEND above the threshold): chunks straight to the blob writer. */
   | { readonly type: 'literal-chunk'; readonly bytes: Uint8Array; readonly final: boolean }
   /** Buffered mode, below the streaming threshold. */
@@ -18,7 +24,13 @@ export type FramerEvent =
   | { readonly type: 'auth-line'; readonly bytes: Uint8Array }
   | { readonly type: 'error'; readonly reason: FramerError; readonly tag: string | null }
 
-export type FramerError = 'line-too-long' | 'literal-too-large' | 'too-many-literals' | 'command-too-large' | 'bad-literal' | 'non-sync-too-large'
+export type FramerError =
+  | 'line-too-long'
+  | 'literal-too-large'
+  | 'too-many-literals'
+  | 'command-too-large'
+  | 'bad-literal'
+  | 'non-sync-too-large'
 
 export type FramerMode = 'command' | 'idle' | 'authenticate'
 

@@ -1,4 +1,14 @@
-import type { BaseCtx, Cancellable, DecideSpec, Logger, ObserveSpec, ProvideSpec, Reply, TransformSpec, Transaction } from '@haraka/core'
+import type {
+  BaseCtx,
+  Cancellable,
+  DecideSpec,
+  Logger,
+  ObserveSpec,
+  ProvideSpec,
+  Reply,
+  TransformSpec,
+  Transaction,
+} from '@haraka/core'
 import type { Destination, QueueItem, QueueRecipient } from './item.ts'
 import type { TlsAttempt, TlsPolicy } from './tls-policy.ts'
 
@@ -46,12 +56,23 @@ export interface DeliveryCtx<C> extends BaseCtx<C> {
   readonly log: Logger
 }
 
-export type RecipientOutcome = { readonly rcpt: QueueRecipient; readonly outcome: 'delivered' | 'deferred' | 'bounced'; readonly reply: Reply }
+export type RecipientOutcome = {
+  readonly rcpt: QueueRecipient
+  readonly outcome: 'delivered' | 'deferred' | 'bounced'
+  readonly reply: Reply
+}
 
 /** Delivers one leased item to one destination. SMTP is the default transport; LMTP, the store and ESP APIs are others. */
 export interface OutboundTransport {
   readonly name: string
-  deliver(item: QueueItem, mx: readonly MxHost[], tls: TlsPolicy | null, body: ReadableStream<Uint8Array>, log: Logger, signal?: Cancellable): Promise<{
+  deliver(
+    item: QueueItem,
+    mx: readonly MxHost[],
+    tls: TlsPolicy | null,
+    body: ReadableStream<Uint8Array>,
+    log: Logger,
+    signal?: Cancellable,
+  ): Promise<{
     readonly results: readonly RecipientOutcome[]
     readonly report: DeliveryReport | null
   }>

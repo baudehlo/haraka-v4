@@ -24,7 +24,9 @@ export interface TargetMap {
   transaction: Transaction
 }
 
-export type HookTarget<N extends keyof HookMap> = HookMap[N] extends { ctx: infer X extends keyof TargetMap } ? TargetMap[X] : never
+export type HookTarget<N extends keyof HookMap> = HookMap[N] extends { ctx: infer X extends keyof TargetMap }
+  ? TargetMap[X]
+  : never
 
 export interface DecideOutcome<N extends DecideHookName> {
   /** Undefined: nobody decided; the protocol applies the phase default. */
@@ -52,8 +54,17 @@ export interface TransformOutcome<N extends TransformHookName> {
  */
 export interface HookKernel {
   decide<N extends DecideHookName>(hook: N, target: HookTarget<N>, ...args: HookArgs<N>): MaybePromise<DecideOutcome<N>>
-  provide<N extends ProvideHookName>(hook: N, target: HookTarget<N>, ...args: HookArgs<N>): MaybePromise<ProvideOutcome<N>>
-  transform<N extends TransformHookName>(hook: N, target: HookTarget<N>, value: HookValue<N>, ...args: HookArgs<N>): MaybePromise<TransformOutcome<N>>
+  provide<N extends ProvideHookName>(
+    hook: N,
+    target: HookTarget<N>,
+    ...args: HookArgs<N>
+  ): MaybePromise<ProvideOutcome<N>>
+  transform<N extends TransformHookName>(
+    hook: N,
+    target: HookTarget<N>,
+    value: HookValue<N>,
+    ...args: HookArgs<N>
+  ): MaybePromise<TransformOutcome<N>>
   /** Blocking observe hooks resolve when every handler settled; others return at once and run after the reply is written. */
   observe<N extends ObserveHookName>(hook: N, target: HookTarget<N>, ...args: HookArgs<N>): MaybePromise<void>
   /** Runs registered undo steps for a rejected, tempfailed or reset transaction. */

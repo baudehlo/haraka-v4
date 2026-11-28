@@ -31,9 +31,19 @@ export type MtaHooksStage = MtaHooksInboundStage | MtaHooksOutboundStage
 export type MtaHooksAction = 'accept' | 'quarantine' | 'reject' | 'discard' | 'disconnect'
 
 /** §6.3 / §11.3.2 rank, higher is stricter. Without `relax`, a patch may not lower it. */
-export const MTA_HOOKS_ACTION_RANK: Readonly<Record<MtaHooksAction, 0 | 1 | 2>> = { accept: 0, quarantine: 1, reject: 2, discard: 2, disconnect: 2 }
+export const MTA_HOOKS_ACTION_RANK: Readonly<Record<MtaHooksAction, 0 | 1 | 2>> = {
+  accept: 0,
+  quarantine: 1,
+  reject: 2,
+  discard: 2,
+  disconnect: 2,
+}
 /** §6.4: a terminal action ends the chain for the stage. */
-export const MTA_HOOKS_TERMINAL_ACTIONS: ReadonlySet<MtaHooksAction> = new Set<MtaHooksAction>(['reject', 'discard', 'disconnect'])
+export const MTA_HOOKS_TERMINAL_ACTIONS: ReadonlySet<MtaHooksAction> = new Set<MtaHooksAction>([
+  'reject',
+  'discard',
+  'disconnect',
+])
 
 /** §5.1, §11.2 */
 export const MTA_HOOKS_HEADERS = {
@@ -162,7 +172,13 @@ export interface ServerInfoObject {
   readonly port: number
 }
 
-export type CertificateVerification = 'pass' | 'none' | 'certificate-expired' | 'certificate-not-trusted' | 'certificate-host-mismatch' | 'validation-failure'
+export type CertificateVerification =
+  | 'pass'
+  | 'none'
+  | 'certificate-expired'
+  | 'certificate-not-trusted'
+  | 'certificate-host-mismatch'
+  | 'validation-failure'
 
 export interface Certificate {
   /** DER, end-entity first. */
@@ -306,7 +322,9 @@ export interface MtaHooksEmail {
   readonly subject?: string | null
   readonly sentAt?: string | null
   readonly bodyStructure?: MtaHooksBodyPart
-  readonly bodyValues?: Readonly<Record<string, { readonly value: string; readonly isEncodingProblem: boolean; readonly isTruncated: boolean }>>
+  readonly bodyValues?: Readonly<
+    Record<string, { readonly value: string; readonly isEncodingProblem: boolean; readonly isTruncated: boolean }>
+  >
   readonly textBody?: readonly MtaHooksBodyPart[]
   readonly htmlBody?: readonly MtaHooksBodyPart[]
   readonly attachments?: readonly MtaHooksBodyPart[]
@@ -371,7 +389,9 @@ export interface HookRequest {
   readonly rawMessage?: Bytes
   readonly senderAuth?: SenderAuth
   readonly queue?: MtaHooksQueue
-  readonly ext?: Readonly<Record<string, Readonly<Record<string, unknown>>>> & { readonly [HARAKA_EXT]?: HarakaExtension }
+  readonly ext?: Readonly<Record<string, Readonly<Record<string, unknown>>>> & {
+    readonly [HARAKA_EXT]?: HarakaExtension
+  }
 }
 
 /** RFC 6902 operation. */
@@ -431,7 +451,9 @@ export type ExternalTransport =
       readonly type: 'http'
       readonly discovery?: string
       readonly registration?: string
-      readonly auth: { readonly type: 'bearer'; readonly token: string } | { readonly type: 'client-cert'; readonly cert: string; readonly key: string }
+      readonly auth:
+        | { readonly type: 'bearer'; readonly token: string }
+        | { readonly type: 'client-cert'; readonly cert: string; readonly key: string }
       /** Allow `registration`/`hookEndpoint` on another origin (§4.2). */
       readonly allowOrigins?: readonly string[]
       readonly ca?: readonly string[]
@@ -440,7 +462,11 @@ export type ExternalTransport =
   | {
       readonly type: 'spawn'
       readonly command: readonly string[]
-      readonly allow?: { readonly net?: readonly string[]; readonly fsRead?: readonly string[]; readonly fsWrite?: readonly string[] }
+      readonly allow?: {
+        readonly net?: readonly string[]
+        readonly fsRead?: readonly string[]
+        readonly fsWrite?: readonly string[]
+      }
       readonly restart: 'never' | 'on-failure' | 'always'
     }
 
@@ -448,7 +474,14 @@ export type ExternalTransport =
 export type NdjsonRequest =
   | { readonly type: 'register'; readonly id: string; readonly registration: RegistrationRequest }
   | { readonly type: 'deregister'; readonly id: string; readonly registration: string }
-  | { readonly type: 'hook'; readonly id: string; readonly registration: string; readonly requestId: string; readonly context?: string; readonly request: HookRequest }
+  | {
+      readonly type: 'hook'
+      readonly id: string
+      readonly registration: string
+      readonly requestId: string
+      readonly context?: string
+      readonly request: HookRequest
+    }
 
 /** One NDJSON line from the scanner, answering the request with the same `id`. `status` is the HTTP status it stands for. */
 export type NdjsonReply =
@@ -495,4 +528,10 @@ export interface PolicyDelegationSpec {
 }
 
 /** What an external decision becomes in decidedBy; for MTA Hooks `name` is the registration label. */
-export type ExternalDecidedBy = DecidedBy & { readonly external: { readonly kind: 'mtahooks' | 'milter' | 'policy'; readonly name: string; readonly plugin: PluginName } }
+export type ExternalDecidedBy = DecidedBy & {
+  readonly external: {
+    readonly kind: 'mtahooks' | 'milter' | 'policy'
+    readonly name: string
+    readonly plugin: PluginName
+  }
+}

@@ -1,6 +1,15 @@
 import type { AuthIdentity, Cancellable, HarakaError, Protocol, TlsInfo } from '@haraka/core'
 
-export type MechanismName = 'PLAIN' | 'LOGIN' | 'SCRAM-SHA-256' | 'SCRAM-SHA-256-PLUS' | 'OAUTHBEARER' | 'XOAUTH2' | 'EXTERNAL' | 'CRAM-MD5' | (string & {})
+export type MechanismName =
+  | 'PLAIN'
+  | 'LOGIN'
+  | 'SCRAM-SHA-256'
+  | 'SCRAM-SHA-256-PLUS'
+  | 'OAUTHBEARER'
+  | 'XOAUTH2'
+  | 'EXTERNAL'
+  | 'CRAM-MD5'
+  | (string & {})
 
 /** One step of a SASL exchange. Payloads are raw bytes; the protocol layer does base64 (SMTP/IMAP) or not (JMAP). */
 export type SaslStep =
@@ -8,7 +17,15 @@ export type SaslStep =
   | { readonly type: 'success'; readonly identity: AuthIdentity; readonly data?: Uint8Array }
   | { readonly type: 'failure'; readonly reason: AuthFailureReason; readonly data?: Uint8Array }
 
-export type AuthFailureReason = 'bad-credentials' | 'unknown-user' | 'disabled' | 'mechanism-unavailable' | 'malformed' | 'aborted' | 'temporary' | 'too-many-attempts'
+export type AuthFailureReason =
+  | 'bad-credentials'
+  | 'unknown-user'
+  | 'disabled'
+  | 'mechanism-unavailable'
+  | 'malformed'
+  | 'aborted'
+  | 'temporary'
+  | 'too-many-attempts'
 
 /** What a mechanism knows about the connection it authenticates. */
 export interface SaslContext {
