@@ -90,9 +90,8 @@ export async function startMiniServer(opts: MiniServerOptions = {}): Promise<Run
         conn.log.info(`protocol error ${ev.error}`)
         return
       case 'closed':
-        return
       case 'auth-response':
-        return reply(conn, r(535, 'Authentication failed', '5.7.8'))
+        return
       case 'data':
         if (!ev.last) {
           s.body.push(Buffer.from(ev.bytes))

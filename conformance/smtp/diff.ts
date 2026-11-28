@@ -422,11 +422,14 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
       'v3-port': { type: 'string', default: '32601' },
       quiet: { type: 'string', default: '150' },
       expected: { type: 'string', default: expectedFile },
+      scripts: { type: 'string' },
     },
   })
   const stops: (() => Promise<void>)[] = []
   try {
     let v3Port = Number(values.v3)
+    // starts the pinned v3.4.2 from bench/v3, which a fresh CI checkout has not installed
+    /* node:coverage ignore next 7 */
     if (!values.v3) {
       v3Port = Number(values['v3-port'])
       const dir = writeV3(path.join(import.meta.dirname, '..', 'work', 'smtp-v3'), v3Port)
@@ -441,10 +444,15 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
       v4Port = v4.port
     }
     const expected = JSON.parse(fs.readFileSync(values.expected, 'utf8')) as ExpectedDifference[]
-    const report = classify(await runCorpus(v3Port, v4Port, corpus, Number(values.quiet)), expected)
+    const only = values.scripts?.split(',')
+    const scripts = only ? corpus.filter((s) => only.includes(s.name)) : corpus
+    const report = classify(
+      await runCorpus(v3Port, v4Port, scripts, Number(values.quiet)),
+      only ? expected.filter((e) => only.includes(e.script)) : expected,
+    )
     out.write(formatReport(report))
     out.write(
-      `${corpus.length} scripts; ${report.explained.length} explained, ${report.unexplained.length} unexplained, ${report.stale.length} stale\n`,
+      `${scripts.length} scripts; ${report.explained.length} explained, ${report.unexplained.length} unexplained, ${report.stale.length} stale\n`,
     )
     return report.unexplained.length || report.stale.length ? 1 : 0
   } finally {
