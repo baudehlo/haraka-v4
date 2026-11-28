@@ -1,0 +1,149 @@
+import fs from 'node:fs/promises'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { after, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import type { AccountId } from '@haraka/core'
+import type { ChangeBeacon } from '@haraka/store'
+import { killHard } from '../../../conformance/lib/spawn.ts'
+import { notifierConformance } from '../../../conformance/store/notifier-kit.ts'
+import { createInProcessNotifier, createIpcNotifier, createIpcNotifierHub, isResyncBeacon } from '../src/index.ts'
+import { startPeer, until } from './support.ts'
+
+const dirs: string[] = []
+after(() => Promise.all(dirs.map((d) => fs.rm(d, { recursive: true, force: true }))))
+async function socketPath(): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-notify-'))
+  dirs.push(dir)
+  return path.join(dir, 'hub.sock')
+}
+
+const fast = { minDelayMs: 10, maxDelayMs: 40 }
+const alice = 'alice' as AccountId
+const beacon = (modseq: bigint): ChangeBeacon => ({ account: alice, mailbox: null, modseq, types: ['append'] })
+
+notifierConformance('ipc hub', async () => {
+  const sock = await socketPath()
+  const hub = await createIpcNotifierHub({ socketPath: sock })
+  return {
+    publisher: createIpcNotifier({ socketPath: sock }),
+    subscriber: createIpcNotifier({ socketPath: sock }),
+    destroy: () => hub.close(),
+  }
+})
+
+describe('ipc notifier', () => {
+  it('re-exports the in-process notifier', () => {
+    assert.equal(createInProcessNotifier().name, 'in-process')
+  })
+
+  it('refuses a live socket, replaces a stale file, fails on an unusable path', async () => {
+    const sock = await socketPath()
+    const hub = await createIpcNotifierHub({ socketPath: sock })
+    await assert.rejects(createIpcNotifierHub({ socketPath: sock }), /is in use/)
+    await hub.close()
+    await fs.writeFile(sock, 'stale')
+    const again = await createIpcNotifierHub({ socketPath: sock })
+    assert.equal(again.socketPath, sock)
+    await again.close()
+    await assert.rejects(createIpcNotifierHub({ socketPath: path.join(sock, 'no', 'such', 'dir') }))
+  })
+
+  it('survives a hub restart: queues publishes, resubscribes, sends a resync beacon', async () => {
+    const sock = await socketPath()
+    let hub = await createIpcNotifierHub({ socketPath: sock })
+    const publisher = createIpcNotifier({ socketPath: sock, ...fast })
+    const subscriber = createIpcNotifier({ socketPath: sock, ...fast })
+    const got: ChangeBeacon[] = []
+    subscriber.subscribe(alice, { type: 'account' }, (b) => got.push(b))
+    await until(() => got.length === 1, 'first resync')
+    assert.ok(isResyncBeacon(got[0] as ChangeBeacon))
+    await hub.close()
+    // let both clients see the close: a frame written into a dying socket is lost, a queued one is not
+    await sleep(50)
+    await publisher.publish(beacon(7n))
+    hub = await createIpcNotifierHub({ socketPath: sock })
+    await until(() => got.some((b) => b.modseq === 7n), 'the queued beacon')
+    assert.ok(got.filter(isResyncBeacon).length >= 2, 'resync after reconnect')
+    await publisher.close()
+    await subscriber.close()
+    await hub.close()
+  })
+
+  it('ignores a confirmation or a beacon that arrives after the last local subscriber left', async () => {
+    const sock = await socketPath()
+    const hub = await createIpcNotifierHub({ socketPath: sock })
+    const client = createIpcNotifier({ socketPath: sock })
+    const acked = new Set<string>()
+    /** subscribes and waits for the hub's confirmation; frames before it on this connection have arrived */
+    const barrier = async (name: string) => {
+      const off = client.subscribe(name as AccountId, { type: 'account' }, (b) => acked.add(b.account))
+      await until(() => acked.has(name), `${name} confirmed`)
+      return off
+    }
+    await barrier('connected')
+    const late: ChangeBeacon[] = []
+    client.subscribe(alice, { type: 'account' }, (b) => late.push(b))()
+    await barrier('after-confirmation')
+    const offAlice = await barrier('alice')
+    await client.publish(beacon(3n))
+    offAlice()
+    await barrier('after-beacon')
+    assert.deepEqual(late, [])
+    await client.close()
+    await hub.close()
+  })
+
+  it('the hub drops a client that sends garbage; a client drops a hub that does', async () => {
+    const sock = await socketPath()
+    const hub = await createIpcNotifierHub({ socketPath: sock })
+    const raw = net.connect(sock)
+    const closed = new Promise((resolve) => raw.once('close', resolve))
+    raw.write('{"t":"pub"}\n')
+    await closed
+    await hub.close()
+
+    const connections: net.Socket[] = []
+    const bad = net.createServer((socket) => {
+      connections.push(socket)
+      socket.write('not json\n')
+    })
+    await new Promise<void>((resolve) => bad.listen(sock, resolve))
+    const client = createIpcNotifier({ socketPath: sock, ...fast })
+    await until(() => connections.length >= 2, 'a reconnect after the bad frame')
+    await client.close()
+    for (const s of connections) s.destroy()
+    await new Promise((resolve) => bad.close(resolve))
+  })
+})
+
+describe('ipc notifier across processes', () => {
+  it('delivers between processes and across a kill -9 of the hub', async () => {
+    const sock = await socketPath()
+    const config = { driver: 'ipc', options: { socketPath: sock } }
+    let hub = await startPeer('hub.ts', { socketPath: sock })
+    const subscriber = await startPeer('peer.ts', config)
+    const publisher = await startPeer('peer.ts', config)
+    const resyncs = () => subscriber.got.filter((b) => b.types.length === 0).length
+    const seen = (modseq: string) => subscriber.got.some((b) => b.modseq === modseq)
+    const pub = (modseq: string) =>
+      publisher.send({ op: 'pub', beacon: { account: 'alice', mailbox: 'INBOX', modseq, types: ['append'] } })
+
+    subscriber.send({ op: 'sub', account: 'alice' })
+    await until(() => resyncs() === 1, 'subscription active')
+    pub('1')
+    await until(() => seen('1'), 'beacon 1')
+
+    await killHard(hub.child)
+    hub = await startPeer('hub.ts', { socketPath: sock })
+    await until(() => resyncs() === 2, 'resync after the hub restart')
+    pub('2')
+    await until(() => seen('2'), 'beacon 2')
+
+    for (const p of [subscriber, publisher]) p.send({ op: 'close' })
+    await Promise.all([subscriber, publisher].map((p) => new Promise((resolve) => p.child.once('exit', resolve))))
+    await killHard(hub.child)
+  })
+})
