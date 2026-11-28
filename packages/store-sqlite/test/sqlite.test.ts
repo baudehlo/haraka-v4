@@ -179,6 +179,8 @@ describe('RPC', () => {
     ac.abort()
     await assert.rejects(it.next())
     assert.equal((await d.status(inbox)).messages, 3)
+    const left = d.meta(inbox, { ranges: [[1, 3]] }, ['flags'])[Symbol.asyncIterator]()
+    await left.next()
     await client.close()
     await new Promise((r) => server.close(r))
     await driver.close()
