@@ -12,7 +12,13 @@ export interface ConfigIssue {
   readonly line?: number
 }
 
-export type ConfigErrorCode = 'CONFIG_NOT_FOUND' | 'CONFIG_PARSE' | 'CONFIG_INVALID' | 'CONFIG_REF_UNRESOLVED'
+/** `CONFIG_SCHEMA`: the schema itself is malformed (unknown field type, bad default); a programming error. */
+export type ConfigErrorCode =
+  | 'CONFIG_NOT_FOUND'
+  | 'CONFIG_PARSE'
+  | 'CONFIG_INVALID'
+  | 'CONFIG_REF_UNRESOLVED'
+  | 'CONFIG_SCHEMA'
 
 export class ConfigError extends HarakaError<ConfigErrorCode> {
   readonly issues: readonly ConfigIssue[]

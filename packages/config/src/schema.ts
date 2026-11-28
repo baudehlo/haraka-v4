@@ -4,8 +4,9 @@ import type { StandardSchemaV1 } from '@haraka/core'
  * The field-type DSL (00 §4.2 sketch): a string per key, `type`, `type=default` or `type?` (optional, null when
  * unset). One shape serves ini sections, json and yaml.
  *
- * - `duration` takes `30s`, `5m`, `250ms` or a bare number of seconds; the value is milliseconds.
- * - `bytes` takes `25MB`, `512k` or a bare number; the value is bytes.
+ * - `duration` takes `250ms`, `30s`, `5m`, `2h`, `90d` or a bare number of seconds; the value is milliseconds.
+ * - `bytes` takes `512`, `64KB`, `512k`, `25MB`, `1GiB` (binary multiples); the value is bytes.
+ * - `cidr` takes `192.0.2.0/24` or a bare address (one host).
  * - `list` takes an ini comma/space list or a json/yaml array.
  * - `secret` values are redacted in logs, `haraka config show` and JSON Schema examples.
  * - `enum:a|b|c` is a string union.
@@ -65,10 +66,10 @@ type TypeValue<T extends string> = T extends `enum:${infer Values}`
       ? ScalarValue<S>[]
       : ScalarValue<T>
 
-type FieldValue<F> = F extends `${infer T}?`
-  ? TypeValue<T> | null
-  : F extends `${infer T}=${string}`
-    ? TypeValue<T>
+type FieldValue<F> = F extends `${infer T}=${string}`
+  ? TypeValue<T>
+  : F extends `${infer T}?`
+    ? TypeValue<T> | null
     : F extends FieldType
       ? TypeValue<F>
       : F extends { readonly type: infer T extends string; readonly optional: true }
@@ -77,8 +78,17 @@ type FieldValue<F> = F extends `${infer T}?`
           ? TypeValue<T>
           : never
 
-/** The validated config type a shape describes. */
-export type Infer<S extends Shape> = { readonly [K in keyof S]: S[K] extends Shape ? Infer<S[K]> : FieldValue<S[K]> }
+/**
+ * The validated config type a shape describes. An object whose `type` is a field type is a field (FieldDef), so a
+ * section with a key named `type` writes that key in the object form: `{ type: { type: 'string' } }`.
+ */
+export type Infer<S extends Shape> = {
+  readonly [K in keyof S]: S[K] extends { readonly type: FieldType }
+    ? FieldValue<S[K]>
+    : S[K] extends Shape
+      ? Infer<S[K]>
+      : FieldValue<S[K]>
+}
 
 /** A subset of JSON Schema 2020-12: what `toJSONSchema` emits for editors. */
 export interface JsonSchema {
@@ -94,7 +104,7 @@ export interface JsonSchema {
     | 'number'
     | 'boolean'
     | 'null'
-    | readonly ('string' | 'null' | 'integer' | 'number' | 'boolean')[]
+    | readonly ('string' | 'null' | 'integer' | 'number' | 'boolean' | 'array' | 'object')[]
   readonly properties?: Readonly<Record<string, JsonSchema>>
   readonly additionalProperties?: boolean | JsonSchema
   readonly required?: readonly string[]
@@ -121,6 +131,3 @@ export interface ConfigSchema<T> extends StandardSchemaV1<unknown, T> {
   readonly secrets: readonly (readonly string[])[]
   toJSONSchema(opts?: { readonly id?: string; readonly title?: string }): JsonSchema
 }
-
-/** Implemented by the config work package; exported as `schema` from `@haraka/config` and `haraka`. */
-export type SchemaFactory = <S extends Shape>(shape: S) => ConfigSchema<Infer<S>>
