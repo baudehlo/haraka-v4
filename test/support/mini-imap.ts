@@ -322,8 +322,12 @@ export async function startMini(opt: MiniOptions = {}): Promise<MiniServer> {
         if (verb === 'LHLO') sock.write('250-mini\r\n250 PIPELINING\r\n')
         else if (verb === 'MAIL') sock.write('250 ok\r\n')
         else if (verb === 'RCPT') {
-          rcpts.push(line.replace(/^RCPT TO:<(.*)>.*$/i, '$1'))
-          sock.write('250 ok\r\n')
+          const rcpt = line.replace(/^RCPT TO:<(.*)>.*$/i, '$1')
+          if (rcpt.startsWith('nobody@')) sock.write('550 5.1.1 no such user\r\n')
+          else {
+            rcpts.push(rcpt)
+            sock.write('250 ok\r\n')
+          }
         } else if (verb === 'DATA') {
           inData = true
           sock.write('354 go\r\n')

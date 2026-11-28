@@ -55,7 +55,7 @@ describe('perfstats samples', () => {
 
 describe('server process', () => {
   it('times out waiting for a greeting, and stops a server that already exited', async () => {
-    await assert.rejects(waitForBanner(1, 150), /no SMTP greeting on 127.0.0.1:1/)
+    await assert.rejects(waitForBanner(1, 150), /no greeting on 127.0.0.1:1/)
     const s = startServer({ command: process.execPath, args: ['-e', 'console.log("hi")'] })
     await new Promise((r) => s.child.once('exit', r))
     await s.stop()
@@ -204,13 +204,13 @@ describe('scenario runner', () => {
     const scenario: Scenario = { name: 's', plugins: 'missing', load: {} }
     assert.equal((await runScenario(fakeTarget(), scenario, opt())).unavailable, 'no such plugin set')
     const dead = await runScenario(fakeTarget(), { ...scenario, plugins: 'dead' }, { ...opt(), bannerTimeoutMs: 100 })
-    assert.match(dead.error ?? '', /no SMTP greeting/)
+    assert.match(dead.error ?? '', /no greeting/)
     const idleDead = await runScenario(
       fakeTarget(),
       { name: 'i', plugins: 'dead', idle: { n: 1, hold: 0 } },
       { ...opt(), bannerTimeoutMs: 100 },
     )
-    assert.match(idleDead.error ?? '', /no SMTP greeting/)
+    assert.match(idleDead.error ?? '', /no greeting/)
   })
 
   it('runs the CLI over a scenario file and gates on earlier runs', async () => {

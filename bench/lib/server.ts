@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import net from 'node:net'
+import { waitForGreeting } from '../../tools/lib/net.ts'
 
 export interface ServerCommand {
   command: string
@@ -15,27 +15,8 @@ export interface RunningServer {
 }
 
 /** resolves once a connection gets a 220 greeting */
-export async function waitForBanner(port: number, timeoutMs: number, host = '127.0.0.1'): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const ok = await new Promise<boolean>((resolve) => {
-      const s = net.connect({ port, host })
-      s.setTimeout(1000)
-      s.once('data', (d) => {
-        s.destroy()
-        resolve(d.toString('latin1').startsWith('220'))
-      })
-      s.once('error', () => resolve(false))
-      s.once('timeout', () => {
-        s.destroy()
-        resolve(false)
-      })
-    })
-    if (ok) return
-    if (Date.now() > deadline) throw new Error(`no SMTP greeting on ${host}:${port} after ${timeoutMs} ms`)
-    await new Promise((r) => setTimeout(r, 100))
-  }
-}
+export const waitForBanner = (port: number, timeoutMs: number, host = '127.0.0.1') =>
+  waitForGreeting(port, '220', timeoutMs, host)
 
 /** starts the server in its own process group, so stop() also reaches the workers it forks */
 export function startServer(cmd: ServerCommand): RunningServer {
