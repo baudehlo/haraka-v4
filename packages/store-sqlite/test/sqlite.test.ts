@@ -193,7 +193,17 @@ describe('RPC', () => {
 describe('store processes', () => {
   it('parses its arguments', () => {
     assert.deepEqual(
-      parseStoreProcessArgs(['--dir', 'd', '--socket', 's', '--group-commit-ms', '2', '--page-size', '9']),
+      parseStoreProcessArgs([
+        '--dir',
+        'd',
+        '--socket',
+        's',
+        '--group-commit-ms',
+        '2',
+        '--page-size',
+        '9',
+        '--fullfsync',
+      ]),
       {
         dir: path.resolve('d'),
         socket: path.resolve('s'),
@@ -208,7 +218,14 @@ describe('store processes', () => {
 
   it('runs in process with a group-commit window', async () => {
     const dir = tmp()
-    const stop = await runStoreProcess({ dir, socket: path.join(dir, 's.sock'), index: 0, count: 1, groupCommitMs: 1 })
+    const stop = await runStoreProcess({
+      dir,
+      socket: path.join(dir, 's.sock'),
+      index: 0,
+      count: 1,
+      groupCommitMs: 1,
+      fullfsync: true,
+    })
     await stop()
     fs.rmSync(dir, { recursive: true })
   })

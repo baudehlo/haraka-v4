@@ -14,6 +14,8 @@ export interface StoreProcessesOptions {
   readonly count: number
   readonly groupCommitMs?: number
   readonly pageSize?: number
+  /** See `SqliteDriverOptions.fullfsync`. */
+  readonly fullfsync?: boolean
   /** Restart a store process that died (default true). */
   readonly restart?: boolean
 }
@@ -41,6 +43,7 @@ export async function startStoreProcesses(o: StoreProcessesOptions): Promise<Sto
     const args = ['--dir', o.dir, '--socket', sockets[i] as string, '--index', `${i}`, '--count', `${o.count}`]
     if (o.groupCommitMs !== undefined) args.push('--group-commit-ms', `${o.groupCommitMs}`)
     if (o.pageSize !== undefined) args.push('--page-size', `${o.pageSize}`)
+    if (o.fullfsync) args.push('--fullfsync')
     const child = fork(PROCESS, args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
     children[i] = child
     let up = false

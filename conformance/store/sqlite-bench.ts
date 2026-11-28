@@ -23,6 +23,7 @@ export interface BenchOptions {
   readonly accounts: readonly number[]
   readonly seconds: number
   readonly groupCommitMs: number
+  readonly fullfsync: boolean
   readonly root: string
 }
 
@@ -97,12 +98,17 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
   }
   const fixed = async () => prepared
 
-  const local = createSqliteDriver({ dir: path.join(o.root, 'local'), groupCommitMs: o.groupCommitMs })
+  const local = createSqliteDriver({
+    dir: path.join(o.root, 'local'),
+    groupCommitMs: o.groupCommitMs,
+    fullfsync: o.fullfsync,
+  })
   const procs: StoreProcesses = await startStoreProcesses({
     dir: path.join(o.root, 'remote'),
     socketDir: path.join(o.root, 's'),
     count: 1,
     groupCommitMs: o.groupCommitMs,
+    fullfsync: o.fullfsync,
   })
   const remote = procs.client()
   try {
@@ -170,6 +176,7 @@ export async function main(argv: readonly string[]): Promise<BenchResult> {
       accounts: { type: 'string', default: '1,8' },
       seconds: { type: 'string', default: '3' },
       'group-commit-ms': { type: 'string', default: '0' },
+      fullfsync: { type: 'boolean', default: false },
     },
   })
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'h4b-'))
@@ -181,6 +188,7 @@ export async function main(argv: readonly string[]): Promise<BenchResult> {
       accounts: list(values.accounts),
       seconds: Number(values.seconds),
       groupCommitMs: Number(values['group-commit-ms']),
+      fullfsync: values.fullfsync,
       root,
     })
   } finally {

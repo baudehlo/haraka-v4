@@ -10,6 +10,7 @@ export interface StoreProcessOptions {
   readonly count: number
   readonly groupCommitMs?: number
   readonly pageSize?: number
+  readonly fullfsync?: boolean
 }
 
 /**
@@ -22,6 +23,7 @@ export async function runStoreProcess(o: StoreProcessOptions): Promise<() => Pro
     owns: (account) => shardOf(account, o.count) === o.index,
     ...(o.groupCommitMs === undefined ? {} : { groupCommitMs: o.groupCommitMs }),
     ...(o.pageSize === undefined ? {} : { pageSize: o.pageSize }),
+    ...(o.fullfsync ? { fullfsync: true } : {}),
   })
   const server = await serveDriver(driver, o.socket)
   return async () => {
@@ -40,6 +42,7 @@ export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOpti
       count: { type: 'string', default: '1' },
       'group-commit-ms': { type: 'string' },
       'page-size': { type: 'string' },
+      fullfsync: { type: 'boolean', default: false },
     },
   })
   if (!values.dir || !values.socket)
@@ -51,6 +54,7 @@ export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOpti
     count: Number(values.count),
     ...(values['group-commit-ms'] === undefined ? {} : { groupCommitMs: Number(values['group-commit-ms']) }),
     ...(values['page-size'] === undefined ? {} : { pageSize: Number(values['page-size']) }),
+    ...(values.fullfsync ? { fullfsync: true } : {}),
   }
 }
 
