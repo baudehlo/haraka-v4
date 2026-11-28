@@ -1,4 +1,7 @@
 node_modules/
 coverage/
+dist/
 .work/
 *.log
+bench/results/
+conformance/work/

@@ -2,10 +2,42 @@
   "name": "haraka-v4-workspace",
   "private": true,
   "type": "module",
+  "license": "MIT",
   "engines": {
     "node": ">=24.12"
   },
   "workspaces": [
     "packages/*"
-  ]
+  ],
+  "scripts": {
+    "test": "node --test 'packages/*/test/**/*.test.ts' 'test/**/*.test.ts'",
+    "test:coverage": "node tools/coverage/run.ts",
+    "test:coverage:lcov": "node tools/coverage/run.ts --lcov coverage/lcov.info",
+    "lint": "eslint .",
+    "prettier": "prettier . --check",
+    "format": "prettier . --write --log-level=warn && eslint . --fix",
+    "typecheck": "tsc --noEmit",
+    "build": "node tools/build.ts",
+    "licences": "node tools/licences/check.ts",
+    "licences:update": "node tools/licences/check.ts --update",
+    "bench": "node bench/run.ts",
+    "bench:micro": "node bench/micro/run.ts",
+    "ci": "npm run licences && npm run lint && npm run prettier && npm run typecheck && npm run test:coverage && npm run build"
+  },
+  "prettier": {
+    "singleQuote": true,
+    "printWidth": 120,
+    "semi": false
+  },
+  "devDependencies": {
+    "@haraka/eslint-config": "^3.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.16.0",
+    "fast-check": "^4.11.0",
+    "globals": "^17.14.0",
+    "mitata": "^1.0.34",
+    "prettier": "^3.10.1",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0"
+  }
 }
