@@ -14,8 +14,10 @@ needs are in [requests.md](requests.md).
   a forbidden decision (`connect` → `discard`), a forbidden policy key, typed config inference from the DSL, and an
   outbound `get_mx` handler via augmentation. They are not committed (tests are the workspace agent's area); see
   requests.md.
-- Gaps: `@haraka/testing` has no WP0 types (not in scope); the MTA Hooks field names need checking against the draft
-  text; POP3/ManageSieve/JMAP get no types here (08 §2 out of scope).
+- MTA Hooks types follow draft-degennaro-mta-hooks-02 (decisions-needed #29); the §5.11 example request and §4.2
+  registration compile against them.
+- Gaps: `@haraka/testing` has no WP0 types (not in scope); POP3/ManageSieve/JMAP get no types here (08 §2 out of
+  scope).
 
 ## Conventions shared by every package
 
@@ -49,8 +51,9 @@ above.
 `Notes` + `defineNote<T>()`; `ResultStore`/`PluginResults` (haraka-results shape); `definePlugin`, `defineCheck`
 (`needs` → typed `run` input, `when`, `defaults` keyed `finding=value`, optional `policy`), `definePolicy`;
 `ScopeKind`, `PluginBinding`, `ResolvedScope`, `ChainPlan`; `ServiceRef`, `ExtensionPoint`, DNS/KV/PubSub/Metrics/
-RateLimiter/Clock/CertStore; `OnError`; `HookKernel`; `MtaHooksRequest`/`Response`, `ExternalPluginSpec`,
-`MilterSpec`, `PolicyDelegationSpec`.
+RateLimiter/Clock/CertStore; `OnError`; `HookKernel`; MTA Hooks per draft-02 (`HookRequest`, JSON Patch
+`HookResponse`, `RegistrationRequest`/`Registration`/`Subscription`/`Grant`, `DiscoveryDocument`, `HarakaExtension`
+under `ext`, NDJSON lines), `ExternalPluginSpec`, `MilterSpec`, `PolicyDelegationSpec`.
 
 **Built on by:** 00 Phase 1 (kernel, legacy runner), Phase 2 (inbound, scopes, metrics), every protocol package,
 every native plugin port.
