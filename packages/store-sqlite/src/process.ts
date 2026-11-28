@@ -1,0 +1,64 @@
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import { createSqliteDriver } from './driver.ts'
+import { serveDriver, shardOf } from './rpc.ts'
+
+export interface StoreProcessOptions {
+  readonly dir: string
+  readonly socket: string
+  readonly index: number
+  readonly count: number
+  readonly groupCommitMs?: number
+  readonly pageSize?: number
+}
+
+/**
+ * A store process (08 §6.2): owns the accounts of one shard, one writer per account file, group commit, and serves
+ * them on a unix socket. Returns a stop function that commits open groups and closes every file.
+ */
+export async function runStoreProcess(o: StoreProcessOptions): Promise<() => Promise<void>> {
+  const driver = createSqliteDriver({
+    dir: o.dir,
+    owns: (account) => shardOf(account, o.count) === o.index,
+    ...(o.groupCommitMs === undefined ? {} : { groupCommitMs: o.groupCommitMs }),
+    ...(o.pageSize === undefined ? {} : { pageSize: o.pageSize }),
+  })
+  const server = await serveDriver(driver, o.socket)
+  return async () => {
+    await new Promise((r) => server.close(r))
+    await driver.close()
+  }
+}
+
+export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOptions {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: {
+      dir: { type: 'string' },
+      socket: { type: 'string' },
+      index: { type: 'string', default: '0' },
+      count: { type: 'string', default: '1' },
+      'group-commit-ms': { type: 'string' },
+      'page-size': { type: 'string' },
+    },
+  })
+  if (!values.dir || !values.socket)
+    throw new Error('usage: process.ts --dir <data> --socket <path> [--index n --count n]')
+  return {
+    dir: path.resolve(values.dir),
+    socket: path.resolve(values.socket),
+    index: Number(values.index),
+    count: Number(values.count),
+    ...(values['group-commit-ms'] === undefined ? {} : { groupCommitMs: Number(values['group-commit-ms']) }),
+    ...(values['page-size'] === undefined ? {} : { pageSize: Number(values['page-size']) }),
+  }
+}
+
+if (import.meta.main) {
+  const opts = parseStoreProcessArgs(process.argv.slice(2))
+  const stop = await runStoreProcess(opts)
+  process.once('SIGTERM', () => void stop().then(() => process.exit(0)))
+  const ready = { ready: true, socket: opts.socket, pid: process.pid }
+  if (process.send) process.send(ready)
+  else process.stdout.write(`${JSON.stringify(ready)}\n`)
+}

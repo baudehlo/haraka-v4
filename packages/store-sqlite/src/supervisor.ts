@@ -1,0 +1,80 @@
+import { type ChildProcess, fork } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { MailStoreDriver } from '@haraka/store'
+import { SQLITE_CAPABILITIES } from './driver.ts'
+import { createStoreClient } from './rpc.ts'
+
+const PROCESS = path.join(import.meta.dirname, 'process.ts')
+
+export interface StoreProcessesOptions {
+  readonly dir: string
+  readonly socketDir: string
+  /** 08 §11 open item 2: the default is the operator's (store.ini `processes.count`). */
+  readonly count: number
+  readonly groupCommitMs?: number
+  readonly pageSize?: number
+  /** Restart a store process that died (default true). */
+  readonly restart?: boolean
+}
+
+export interface StoreProcesses {
+  readonly sockets: readonly string[]
+  /** The live child for each shard. */
+  children(): readonly ChildProcess[]
+  /** A client driver for this process; protocol processes make their own with `createStoreClient`. */
+  client(): MailStoreDriver
+  /** Resolves when every shard has a ready process again (after a crash). */
+  ready(): Promise<void>
+  close(): Promise<void>
+}
+
+/** Forks and supervises the store processes; a dead one is restarted on the same socket. */
+export async function startStoreProcesses(o: StoreProcessesOptions): Promise<StoreProcesses> {
+  fs.mkdirSync(o.socketDir, { recursive: true })
+  const sockets = Array.from({ length: o.count }, (_, i) => path.join(o.socketDir, `store-${i}.sock`))
+  const children: ChildProcess[] = []
+  const starting: Promise<void>[] = []
+  let closing = false
+
+  const spawn = (i: number): Promise<void> => {
+    const args = ['--dir', o.dir, '--socket', sockets[i] as string, '--index', `${i}`, '--count', `${o.count}`]
+    if (o.groupCommitMs !== undefined) args.push('--group-commit-ms', `${o.groupCommitMs}`)
+    if (o.pageSize !== undefined) args.push('--page-size', `${o.pageSize}`)
+    const child = fork(PROCESS, args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+    children[i] = child
+    const ready = new Promise<void>((resolve, reject) => {
+      child.once('message', () => resolve())
+      child.once('exit', (code, signal) =>
+        reject(new Error(`store process ${i} exited (${code ?? signal}) before ready`)),
+      )
+    })
+    child.once('exit', () => {
+      if (closing || o.restart === false || children[i] !== child) return
+      starting[i] = spawn(i).catch(() => undefined)
+    })
+    starting[i] = ready
+    return ready
+  }
+
+  await Promise.all(sockets.map((_, i) => spawn(i)))
+  return {
+    sockets,
+    children: () => children,
+    client: () => createStoreClient({ sockets, capabilities: SQLITE_CAPABILITIES }),
+    ready: async () => void (await Promise.all(starting)),
+    async close() {
+      closing = true
+      await Promise.all(
+        children.map(
+          (c) =>
+            new Promise<void>((resolve) => {
+              if (c.exitCode !== null || c.signalCode !== null) return resolve()
+              c.once('exit', () => resolve())
+              c.kill('SIGTERM')
+            }),
+        ),
+      )
+    },
+  }
+}
