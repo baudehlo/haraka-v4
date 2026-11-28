@@ -22,7 +22,8 @@
     "licences:update": "node tools/licences/check.ts --update",
     "bench": "node bench/run.ts",
     "bench:micro": "node bench/micro/run.ts",
-    "ci": "npm run licences && npm run lint && npm run prettier && npm run typecheck && npm run test:coverage && npm run build"
+    "ci": "npm run licences && npm run lint && npm run prettier && npm run typecheck && npm run test:coverage && npm run build",
+    "bench:setup": "node bench/lib/v3.ts"
   },
   "prettier": {
     "singleQuote": true,

@@ -5,3 +5,4 @@ dist/
 *.log
 bench/results/
 conformance/work/
+bench/v3/work/
