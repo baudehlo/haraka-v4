@@ -25,12 +25,15 @@ export type SmtpServerEvent =
   | { readonly type: 'protocol-error'; readonly error: SmtpProtocolError; readonly raw?: string }
   | { readonly type: 'closed'; readonly error?: Error }
 
-/** After sending `reply`, the engine switches mode. */
+/**
+ * After sending `reply`, the engine switches mode. When omitted, the code decides: 354 `data`, 334 `auth-continue`,
+ * 221/421 `close`, anything else `command`.
+ */
 export type ReplyThen = 'command' | 'data' | 'auth-continue' | 'starttls' | 'close'
 
 export type SmtpServerInput =
   | { readonly type: 'banner'; readonly reply: Reply }
-  | { readonly type: 'reply'; readonly reply: Reply; readonly then?: ReplyThen }
+  | { readonly type: 'reply'; readonly reply: Reply; readonly after?: ReplyThen }
   /** LMTP: one reply per accepted recipient after end of data (RFC 2033 §4.2), in RCPT order. */
   | { readonly type: 'lmtp-replies'; readonly replies: readonly Reply[] }
   | { readonly type: 'extensions-changed' }

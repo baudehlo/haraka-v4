@@ -101,7 +101,7 @@ export const acceptAll: Responder = (ev, h) => {
     case 'HELP':
       return { type: 'reply', reply: r(214, 'Help', '2.0.0') }
     case 'STARTTLS':
-      return { type: 'reply', reply: r(220, 'Go ahead', '2.0.0'), then: 'starttls' }
+      return { type: 'reply', reply: r(220, 'Go ahead', '2.0.0'), after: 'starttls' }
     case 'AUTH':
       if (c.initialResponse !== null) return { type: 'reply', reply: r(235, 'Authenticated', '2.7.0') }
       return { type: 'reply', reply: r(334, '') }

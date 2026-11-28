@@ -91,7 +91,7 @@ describe('server engine: session', () => {
 
   it('closes on an explicit then=close and on QUIT', () => {
     const h = new Harness({}, null)
-    h.push('NOOP\r\n').submit({ type: 'reply', reply: r(250, 'bye'), then: 'close' })
+    h.push('NOOP\r\n').submit({ type: 'reply', reply: r(250, 'bye'), after: 'close' })
     assert.equal(h.closed, true)
   })
 
@@ -510,7 +510,7 @@ describe('server engine: AUTH framing', () => {
     const h = ready()
     h.responder = (ev) =>
       ev.type === 'auth-response'
-        ? { type: 'reply', reply: r(501, 'cancelled', '5.0.0'), then: 'auth-continue' }
+        ? { type: 'reply', reply: r(501, 'cancelled', '5.0.0'), after: 'auth-continue' }
         : ev.type === 'command'
           ? { type: 'reply', reply: r(334, 'VXNlcm5hbWU6') }
           : null

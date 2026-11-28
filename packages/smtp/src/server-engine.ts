@@ -142,7 +142,7 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
         this.#sendBanner(input.reply)
         break
       case 'reply':
-        this.#reply(input.reply, input.then ?? defaultThen(input.reply.code))
+        this.#reply(input.reply, input.after ?? defaultThen(input.reply.code))
         break
       case 'lmtp-replies':
         this.#lmtpReplies(input.replies)

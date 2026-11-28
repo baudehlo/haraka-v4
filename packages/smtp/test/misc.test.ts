@@ -24,12 +24,11 @@ import {
   smtpUtf8,
   starttls,
 } from '../src/index.ts'
+import type { SmtpExtension } from '../src/index.ts'
 import { plainSession, tlsSession } from './support.ts'
 
-const validate = (
-  ext: { params?: readonly { name: string; validate(v: string | true): string | null }[] },
-  name: string,
-) => (ext.params?.find((p) => p.name === name) as { validate(v: string | true): string | null }).validate
+const validate = (ext: SmtpExtension, name: string) =>
+  (ext.params ?? []).find((p) => p.name === name)?.validate ?? (() => 'missing rule')
 
 describe('DSN parameters (RFC 3461)', () => {
   it('decodes and encodes xtext', () => {
