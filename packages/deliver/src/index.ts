@@ -1,1 +1,116 @@
-export {}
+import type {
+  AccountId,
+  Address,
+  BaseCtx,
+  Cancellable,
+  DecideSpec,
+  DsnFields,
+  ObserveSpec,
+  PrincipalId,
+  ProvideSpec,
+  QueueId,
+  Reply,
+  TransformSpec,
+  Uid,
+} from '@haraka/core'
+import type { AddressResolution, Principal } from '@haraka/auth'
+import type { MessageIndex } from '@haraka/message-index'
+import type { QueueItem } from '@haraka/queue'
+import type { Flag, MailboxInfo } from '@haraka/store'
+
+/**
+ * The local delivery step (07 §4.2), run per recipient for queue items of class `local`:
+ * resolve → per-recipient fork → sieve → classify → [encrypt at rest] → store.append | forward | reject as DSN.
+ * It is the `store` outbound transport, so retries, deferral and DSNs reuse the queue.
+ */
+export type DeliveryStepName = 'resolve' | 'sieve' | 'classify' | 'encrypt' | 'store' | 'forward'
+
+export interface LocalRecipient {
+  readonly address: Address
+  readonly resolution: AddressResolution
+  /** Set once resolution reached an individual or shared mailbox. */
+  readonly principal: Principal | null
+  readonly account: AccountId | null
+  /** Plus-address detail (`user+detail@`), for Sieve `:detail` and auto-filing. */
+  readonly detail: string | null
+}
+
+/** RFC 5228 actions and the extensions a v4 Sieve engine runs; the interpreter itself is the `sieve` package. */
+export type SieveAction =
+  | { readonly action: 'keep'; readonly flags?: readonly Flag[] }
+  | { readonly action: 'fileinto'; readonly mailbox: string; readonly flags?: readonly Flag[]; readonly create: boolean; readonly specialUse?: string }
+  | { readonly action: 'redirect'; readonly address: string; readonly copy: boolean }
+  | { readonly action: 'discard' }
+  | { readonly action: 'reject' | 'ereject'; readonly reason: string }
+  | { readonly action: 'vacation'; readonly subject?: string; readonly from?: string; readonly body: string; readonly days: number; readonly handle?: string; readonly mime: boolean }
+  | { readonly action: 'notify'; readonly method: string; readonly message?: string; readonly importance?: 1 | 2 | 3 }
+
+export interface SieveRunner {
+  /** The account's active script, or null. */
+  script(account: AccountId, signal?: Cancellable): Promise<{ readonly id: string; readonly source: string } | null>
+  run(script: { readonly id: string; readonly source: string }, input: SieveInput, signal?: Cancellable): Promise<readonly SieveAction[]>
+}
+
+export interface SieveInput {
+  readonly envelope: { readonly from: Address; readonly to: Address }
+  readonly index: MessageIndex
+  readonly body: (signal?: Cancellable) => ReadableStream<Uint8Array>
+  readonly findings: Readonly<Record<string, unknown>>
+}
+
+/** Findings → Inbox | Junk | quarantine | reject (07 §4.1): the delivery-time policy. */
+export type Classification =
+  | { readonly verdict: 'inbox' }
+  | { readonly verdict: 'junk'; readonly reason: string }
+  | { readonly verdict: 'quarantine'; readonly reason: string }
+  | { readonly verdict: 'reject'; readonly reply: Reply; readonly dsn: DsnFields }
+
+export type RecipientOutcome =
+  | { readonly outcome: 'stored'; readonly account: AccountId; readonly mailbox: MailboxInfo; readonly uid: Uid }
+  | { readonly outcome: 'forwarded'; readonly queueIds: readonly QueueId[] }
+  | { readonly outcome: 'rejected'; readonly reply: Reply; readonly dsn: DsnFields }
+  | { readonly outcome: 'deferred'; readonly reply: Reply }
+  | { readonly outcome: 'discarded'; readonly reason: string }
+
+export interface LocalDelivery {
+  readonly item: QueueItem
+  readonly rcpt: LocalRecipient
+  readonly index: MessageIndex
+}
+
+export interface LocalDeliveryCtx<C> extends BaseCtx<C> {
+  readonly delivery: LocalDelivery
+}
+
+/** Level A: hand off to an external store over LMTP (Dovecot, Cyrus, Stalwart, WildDuck) instead of `store.append`. */
+export interface LmtpStoreTarget {
+  readonly host: string
+  readonly port: number
+  readonly tls: boolean
+  /** Per-recipient LMTP replies map back to RecipientOutcome. */
+  readonly pipelining: boolean
+}
+
+export interface DeliverService {
+  deliver(item: QueueItem, body: ReadableStream<Uint8Array>, signal?: Cancellable): Promise<ReadonlyMap<string, RecipientOutcome>>
+}
+
+declare module '@haraka/core' {
+  interface CtxMap<C> {
+    local: LocalDeliveryCtx<C>
+  }
+  interface TargetMap {
+    local: LocalDelivery
+  }
+  interface HookMap {
+    /** Directory first, then plugins (catch-all rules, external alias maps). */
+    deliver_resolve: ProvideSpec<'local', [address: Address], AddressResolution, 'reject' | 'tempfail'>
+    /** After the account's Sieve script ran; plugins may add or remove actions. */
+    deliver_sieve: TransformSpec<'local', readonly SieveAction[]>
+    /** Spam, AV and auth findings → where the copy goes. `quarantine` with a mailbox files it there (Junk). */
+    deliver_classify: DecideSpec<'local', [], 'accept' | 'quarantine' | 'reject' | 'tempfail' | 'discard'>
+    /** Optional encryption at rest (07 §4.4): transforms the bytes before the blob write. */
+    deliver_encrypt: TransformSpec<'local', ReadableStream<Uint8Array>, [principal: PrincipalId]>
+    delivered_local: ObserveSpec<'local', [outcome: RecipientOutcome]>
+  }
+}

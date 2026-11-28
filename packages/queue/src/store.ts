@@ -1,0 +1,74 @@
+import type { Cancellable, HarakaError, QueueId, TenantId } from '@haraka/core'
+import type { Destination, EnqueueRequest, QueueItem, QueueRecipient, TrafficClass } from './item.ts'
+
+export type QueueErrorCode = 'QUEUE_FULL' | 'QUEUE_IO' | 'QUEUE_NOT_FOUND' | 'QUEUE_LEASE_LOST' | 'QUEUE_CORRUPT'
+export type QueueError = HarakaError<QueueErrorCode>
+
+export interface Lease {
+  readonly item: QueueItem
+  /** Opaque; a lease past `expiresAt` may be handed to another worker (Postgres SKIP LOCKED leases, 06 S7). */
+  readonly token: string
+  readonly expiresAt: number
+}
+
+export interface QueueFilter {
+  readonly class?: TrafficClass
+  readonly domain?: string
+  readonly tenant?: TenantId
+  readonly from?: string
+  readonly rcpt?: string
+  readonly state?: 'ready' | 'deferred' | 'leased' | 'quarantined'
+  readonly olderThan?: number
+}
+
+export interface QueueStats {
+  readonly items: number
+  readonly bytes: number
+  readonly byClass: ReadonlyMap<TrafficClass, number>
+  readonly oldest: number | null
+}
+
+/**
+ * The queue store (00 §3.2.7). The FS store is the default and reads a v3 queue directory in place (01 §10 C4);
+ * Postgres follows in 4.x behind the same interface. Durability rule: `enqueue` resolves only after the item and its
+ * body are durable (fsync + rename for FS), because the client gets its 250 after it.
+ */
+export interface QueueStore {
+  readonly name: string
+  enqueue(req: EnqueueRequest, signal?: Cancellable): Promise<readonly QueueItem[]>
+  /** Ready items for one destination queue, oldest-priority first. */
+  lease(destination: Destination, limit: number, leaseMs: number, signal?: Cancellable): Promise<readonly Lease[]>
+  /** Destinations with ready items, for the scheduler. */
+  ready(signal?: Cancellable): Promise<readonly { readonly destination: Destination; readonly count: number; readonly nextAt: number }[]>
+  body(id: QueueId, signal?: Cancellable): Promise<ReadableStream<Uint8Array>>
+  /** Records per-recipient outcomes; removes the item when no recipient is pending or deferred. */
+  complete(lease: Lease, rcpts: readonly QueueRecipient[], signal?: Cancellable): Promise<void>
+  defer(lease: Lease, nextAttemptAt: number, rcpts: readonly QueueRecipient[], signal?: Cancellable): Promise<void>
+  release(lease: Lease): Promise<void>
+  quarantine(id: QueueId, reason: string, signal?: Cancellable): Promise<void>
+  // admin API (00 §7): inspect, retry now, delete, suspend a destination
+  get(id: QueueId, signal?: Cancellable): Promise<QueueItem | null>
+  list(filter: QueueFilter, page: { readonly cursor?: string; readonly limit: number }, signal?: Cancellable): Promise<{ readonly items: readonly QueueItem[]; readonly cursor: string | null }>
+  retryNow(filter: QueueFilter, signal?: Cancellable): Promise<number>
+  remove(id: QueueId, signal?: Cancellable): Promise<boolean>
+  suspend(destination: Pick<Destination, 'class' | 'domain'>, until: number | null): Promise<void>
+  stats(signal?: Cancellable): Promise<QueueStats>
+  /** Wake-ups when items become ready, so schedulers do not poll. */
+  onReady(listener: (destination: Destination) => void): () => void
+  close(): Promise<void>
+}
+
+/**
+ * The v3 queue file name fields, `<queueTime>_<nextAttempt>_<attempts>_<pid>_<uniq>_<counter>_<host>` (v3
+ * outbound/qfile.js). The FS store parses these and the length-prefixed JSON todo + message body, and writes the same
+ * format while v3 interop is configured.
+ */
+export interface V3QueueFileName {
+  readonly queueTime: number
+  readonly nextAttempt: number
+  readonly attempts: number
+  readonly pid: number
+  readonly uniq: string
+  readonly counter: number
+  readonly host: string
+}

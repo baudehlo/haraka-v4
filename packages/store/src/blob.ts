@@ -1,0 +1,34 @@
+import type { BlobId, Cancellable } from '@haraka/core'
+
+export interface BlobWriteResult {
+  readonly id: BlobId
+  readonly size: number
+  /** False when identical bytes were already stored (single-instance storage). */
+  readonly created: boolean
+}
+
+/** Streaming writer: APPEND literals and LMTP DATA write through it chunk by chunk (08 §4.1). */
+export interface BlobWriter {
+  write(chunk: Uint8Array): Promise<void>
+  /** Durable before it resolves (FS: tmp → fsync → rename → fsync dir, as in the trial build). */
+  commit(signal?: Cancellable): Promise<BlobWriteResult>
+  abort(): Promise<void>
+}
+
+/**
+ * Content-addressed bytes, written once, stored exactly as received. Drivers: `blob-fs`, `blob-s3`.
+ * Contract: `id` is the sha256 of the bytes; `get` returns them byte for byte; `delete` is only called by GC for ids
+ * no mail store row references.
+ */
+export interface BlobStore {
+  readonly name: string
+  writer(signal?: Cancellable): BlobWriter
+  /** `range` is half-open `[start, end)`. */
+  get(id: BlobId, range?: { readonly start: number; readonly end: number }, signal?: Cancellable): Promise<ReadableStream<Uint8Array>>
+  has(id: BlobId, signal?: Cancellable): Promise<boolean>
+  size(id: BlobId, signal?: Cancellable): Promise<number | null>
+  delete(id: BlobId, signal?: Cancellable): Promise<void>
+  /** For `store verify` and GC: every stored id, paged. */
+  list(signal?: Cancellable): AsyncIterable<readonly BlobId[]>
+  close(): Promise<void>
+}
