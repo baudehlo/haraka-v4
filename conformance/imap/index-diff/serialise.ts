@@ -8,8 +8,8 @@ export function imapString(s: string | null): string {
   return `{${bytes.length}}\r\n${bytes.toString('latin1')}`
 }
 
-function list(items: readonly string[] | null): string {
-  return items === null ? 'NIL' : `(${items.join(' ')})`
+function list(items: readonly string[]): string {
+  return `(${items.join(' ')})`
 }
 
 function params(p: readonly (readonly [string, string])[]): string {

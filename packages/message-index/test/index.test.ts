@@ -7,7 +7,7 @@ import { decodeText, htmlToText, preview } from '../src/text.ts'
 import { bytes, index, slice } from './support.ts'
 
 const alt =
-  'From: =?utf-8?q?J=C3=B6rg?= <j@x>\r\nTo: t@x\r\nCc: c@x\r\nBcc: b@x\r\nSubject: =?utf-8?q?Gr=C3=BC=C3=9Fe?=\r\nMIME-Version: 1.0\r\n' +
+  'From: =?utf-8?q?J=C3=B6rg?= <j@x>\r\nReferences: <r@x>\r\nTo: t@x\r\nCc: c@x\r\nBcc: b@x\r\nSubject: =?utf-8?q?Gr=C3=BC=C3=9Fe?=\r\nMIME-Version: 1.0\r\n' +
   'Content-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: multipart/alternative; boundary=a\r\n\r\n' +
   '--a\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Language: de\r\n\r\nHall=F6chen   Welt\r\n' +
   '--a\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><head><style>x{}</style></head><p>Hall&#246; &#x57;&#101;lt &bogus; &#0;</p><!-- c --></html>\r\n--a--\r\n' +
@@ -66,6 +66,7 @@ describe('MessageIndex', () => {
     assert.equal(ix.text.truncated, false)
     assert.equal(ix.text.headers.find((h) => h.name === 'Subject')?.value, 'Grüße')
     assert.equal(ix.sort.arrival, 99)
+    assert.deepEqual(ix.thread.references, ['<r@x>'])
     assert.equal(ix.thread.baseSubject, 'GRÜßE'.normalize('NFKD'))
   })
 
@@ -77,6 +78,10 @@ describe('MessageIndex', () => {
     const html = index('Content-Type: text/html\r\n\r\n<b>bold</b>')
     assert.equal(html.preview, 'bold')
     assert.equal(index('Content-Type: image/png\r\nContent-Disposition: inline\r\n\r\nx').hasAttachment, false)
+    const odd = index('Content-Type: text/plain\r\nContent-Language: (c)\r\nContent-Disposition: ;x=y\r\n\r\nx').root
+    assert.deepEqual([odd.language, odd.disposition], [null, null])
+    const deep = index('Content-Type: message/rfc822\r\n\r\nSubject: s\r\n\r\nx', { maxDepth: 0 }).bodyStructure
+    assert.equal(deep.kind === 'single' && deep.message?.envelope.subject, null)
   })
 
   it('caps the kept text and says so', () => {
@@ -113,6 +118,17 @@ describe('MessageIndex', () => {
         '--b\r\nContent-Type: text/html\r\n\r\nh\r\n--b--\r\n--a\r\nContent-Type: text/plain; name=x.txt\r\n\r\natt\r\n--a--\r\n',
     ).jmap
     assert.deepEqual([mixed.textBody, mixed.htmlBody, mixed.attachments], [['1.1.1', '1.1.2'], ['1.2'], ['1.1.2', '2']])
+    const nested = index(
+      'Content-Type: multipart/alternative; boundary=a\r\n\r\n--a\r\nContent-Type: image/png\r\n\r\np\r\n' +
+        '--a\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nt\r\n' +
+        '--b\r\nContent-Type: multipart/related; boundary=c\r\n\r\n--c\r\nContent-Type: text/plain\r\n\r\nu\r\n--c--\r\n--b--\r\n' +
+        '--a\r\nContent-Type: multipart/mixed; boundary=d\r\n\r\n--d\r\nContent-Type: text/html\r\n\r\nh\r\n' +
+        '--d\r\nContent-Type: multipart/mixed; boundary=e\r\n\r\n--e\r\nContent-Type: text/html\r\n\r\ni\r\n--e--\r\n--d--\r\n--a--\r\n',
+    ).jmap
+    assert.deepEqual(
+      [nested.textBody, nested.htmlBody, nested.attachments],
+      [['2.1', '2.2.1'], ['3.1', '3.2.1'], ['1']],
+    )
   })
 })
 
@@ -156,6 +172,9 @@ describe('sections (RFC 9051 §6.4.5)', () => {
     const single = index('Subject: s\r\n\r\nbody').root
     assert.equal(slice('Subject: s\r\n\r\nbody', sectionRange(single, '1') as ByteRange), 'body')
     assert.equal(sectionRange(single, '2'), null)
+    const nested =
+      'Content-Type: message/rfc822\r\n\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n\r\ndeep\r\n--x--\r\n'
+    assert.equal(slice(nested, sectionRange(index(nested).root, '1.1') as ByteRange), 'deep')
   })
 })
 

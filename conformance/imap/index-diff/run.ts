@@ -3,7 +3,7 @@ import path from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import { headerString } from '../../../packages/message-index/src/bytes.ts'
 import { indexBuilder, sectionRange } from '../../../packages/message-index/src/index.ts'
-import type { MessageIndex, MimePart } from '../../../packages/message-index/src/index.ts'
+import type { ByteRange, MessageIndex, MimePart } from '../../../packages/message-index/src/index.ts'
 import type { BlobId } from '../../../packages/core/src/index.ts'
 import { RawImap } from '../../clients/imap-raw.ts'
 import { loadCorpus } from '../../dovecot/corpus.ts'
@@ -72,7 +72,7 @@ export function sectionSpecs(root: MimePart): string[] {
 
 function fetchItems(line: string): Map<string, ImapValue> {
   const values = parseValues(line.replace(/^\* \d+ FETCH /, ''))
-  const list = (values[0] ?? []) as ImapValue[]
+  const list = values[0] as ImapValue[]
   const out = new Map<string, ImapValue>()
   for (let i = 0; i + 1 < list.length; i += 2) out.set(String(list[i]).toUpperCase(), list[i + 1] as ImapValue)
   return out
@@ -106,8 +106,8 @@ export async function fetchReference(
   return {
     bytes,
     size: Number(first.get('RFC822.SIZE')),
-    envelope: first.get('ENVELOPE') ?? null,
-    bodyStructure: first.get('BODYSTRUCTURE') ?? null,
+    envelope: first.get('ENVELOPE') as ImapValue,
+    bodyStructure: first.get('BODYSTRUCTURE') as ImapValue,
     sections,
   }
 }
@@ -193,8 +193,9 @@ export function compareMessage(
   if (!isDeepStrictEqual(parseValues(body)[0], ref.bodyStructure))
     add('BODYSTRUCTURE', body, JSON.stringify(ref.bodyStructure))
   for (const [spec, expected] of Object.entries(ref.sections)) {
-    const range = sectionRange(ours.root, spec)
-    const got = range ? raw.subarray(range.start, range.end).toString('latin1') : ''
+    // specs come from sectionSpecs over the same bytes, so each resolves
+    const range = sectionRange(ours.root, spec) as ByteRange
+    const got = raw.subarray(range.start, range.end).toString('latin1')
     if (got !== expected) add(`BODY[${spec}]`, got, expected)
   }
   return diffs

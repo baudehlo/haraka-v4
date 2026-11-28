@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_LIMITS, type Node, partNumber } from '../src/parser.ts'
+import { DEFAULT_LIMITS, MimeParser, type Node, partNumber } from '../src/parser.ts'
 import { bytes, parse, slice } from './support.ts'
 
 const mixed = (b: string, ...parts: string[]) =>
@@ -156,6 +156,12 @@ describe('MIME parser: broken input', () => {
     assert.ok(root.problems.has('bad-header'))
   })
 
+  it('reads dash lines that are no boundary as content', () => {
+    const m = mixed('long-boundary', '\r\n--\r\n--x\r\n--long')
+    assert.equal(slice(m, (parse(m).children[0] as Node).body), '--\r\n--x\r\n--long')
+    assert.equal(parse('Content-Transfer-Encoding: (c)\r\nMIME-Version: 1.0\r\n\r\n--x\r\n').encoding, '7bit')
+  })
+
   it('handles bare LF line ends', () => {
     const m = 'Content-Type: multipart/mixed; boundary=b\n\n--b\n\nx\n--b--\n'
     const root = parse(m)
@@ -205,6 +211,11 @@ describe('MIME parser: streaming', () => {
       assert.equal((root.children[0] as Node).body.end - (root.children[0] as Node).body.start, 70_000)
       assert.equal((root.children[1] as Node).lines, 0)
     }
+    const p = new MimeParser()
+    p.push(bytes('Subject: s\r\n\r\n'))
+    p.push(bytes(`${'z'.repeat(65_535)}\r`))
+    p.push(bytes('\nnext\r\n'))
+    assert.equal(p.end().lines, 2)
     const header = parse(`Subject: ${long}\r\n\r\nx`, 1000)
     assert.equal(header.fields[0]?.value.length, 70_000)
   })

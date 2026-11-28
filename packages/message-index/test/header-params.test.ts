@@ -101,6 +101,7 @@ describe('structured MIME values (RFC 2045, 2231)', () => {
     ])
     assert.deepEqual(parseStructured('text/plain; a=1; b', true).params, [['a', '1']])
     assert.deepEqual(parseStructured('text/plain; a="1', true).params, [])
+    assert.deepEqual(parseStructured('text/plain; a="1\\', true).params, [])
     assert.deepEqual(parseStructured('a/b; =x; c=d', true).params, [['c', 'd']])
   })
 

@@ -1,6 +1,6 @@
 import { EMPTY_ENVELOPE, envelope } from './envelope.ts'
 import type { BodyExtension, BodyStructure } from './imap-shapes.ts'
-import { paramValue, stripComments } from './params.ts'
+import { type ParsedValue, paramValue, stripComments } from './params.ts'
 import { dispositionOf, fieldValue, languages } from './part.ts'
 import type { Node } from './parser.ts'
 
@@ -38,11 +38,12 @@ function extension(node: Node): BodyExtension {
 export function bodyStructure(node: Node): BodyStructure {
   const ct = node.contentType
   if (node.kind === 'multipart') {
+    const { subtype, params } = ct as ParsedValue
     return {
       kind: 'multipart',
       parts: node.children.map(bodyStructure),
-      subtype: ct?.subtype ?? '',
-      ext: { ...extension(node), params: ct?.params ?? [] },
+      subtype: subtype as string,
+      ext: { ...extension(node), params },
     }
   }
   let type: string

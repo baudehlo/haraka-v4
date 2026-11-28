@@ -71,7 +71,14 @@ function parseStructure(
       (i === 0 || (multipartType !== 'related' && (isInlineMediaType(part.type) || !part.name)))
     if (isMultipart) {
       const sub = part.type.split('/')[1] as string
-      parseStructure(part.subParts ?? [], sub, inAlternative || sub === 'alternative', htmlBody, textBody, attachments)
+      parseStructure(
+        part.subParts as JmapBodyPart[],
+        sub,
+        inAlternative || sub === 'alternative',
+        htmlBody,
+        textBody,
+        attachments,
+      )
     } else if (isInline) {
       if (multipartType === 'alternative') {
         if (part.type === 'text/plain') textBody?.push(part)

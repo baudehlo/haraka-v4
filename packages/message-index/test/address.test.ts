@@ -104,5 +104,7 @@ describe('address lists as Dovecot reads them', () => {
     assert.deepEqual(parse('a@b (c) (d)'), [['c', null, 'a', 'b']])
     assert.deepEqual(parse('a@b (x\\)y (n))'), [['x)y (n)', null, 'a', 'b']])
     assert.deepEqual(parse(''), [])
+    assert.deepEqual(parse('a@ (c) b'), [[null, null, 'a', 'b']])
+    assert.deepEqual(parse('a.@b, c@d'), [['a.', null, M, D]])
   })
 })

@@ -303,7 +303,7 @@ export class MimeParser {
     if (type === 'multipart') {
       node.kind = 'multipart'
       node.digest = subtype === 'digest'
-      const boundary = paramValue(node.contentType?.params ?? [], 'boundary')
+      const boundary = paramValue((node.contentType as ParsedValue).params, 'boundary')
       if (boundary) f.boundary = asciiBytes(`--${boundary}`)
       else node.problems.add('missing-boundary')
     } else if (nested) {
