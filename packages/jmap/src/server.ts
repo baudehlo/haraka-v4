@@ -1,0 +1,537 @@
+import { createHash, randomBytes } from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
+import type { Duplex } from 'node:stream'
+import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
+import type { QueueStore } from '@haraka/queue'
+import type { StoreService } from '@haraka/store'
+import { JmapAccount } from './account.ts'
+import type { Authenticator } from './auth.ts'
+import { blobMethods, resolveBlob, storeUpload, UploadTooLarge } from './blob.ts'
+import { dispatch, type MethodContext, type MethodSpec, parseRequest } from './dispatch.ts'
+import { MethodError, RequestError } from './errors.ts'
+import { emailMethods } from './mail/email.ts'
+import { emailSetMethods } from './mail/email-set.ts'
+import { identityMethods } from './mail/identity.ts'
+import { mailboxMethods } from './mail/mailbox.ts'
+import { COLLATIONS, queryMethods } from './mail/query.ts'
+import { defaultRoute, type SubmissionRoute, submissionMethods } from './mail/submission.ts'
+import { snippetMethods, threadMethods } from './mail/thread.ts'
+import { vacationMethods } from './mail/vacation.ts'
+import { CAP, type CoreLimits, DEFAULT_LIMITS, type JmapPrincipal } from './protocol.ts'
+import { type Changed, PushHub, type TypeState } from './push/hub.ts'
+import { CloseCode, upgradeWebSocket } from './push/websocket.ts'
+import { quotaMethods } from './quota.ts'
+import type { AccountResolver } from './standard.ts'
+
+export interface JmapServerOptions {
+  readonly store: StoreService
+  readonly authenticate: Authenticator
+  readonly log: Logger
+  /** The outbound queue for EmailSubmission; read on each submission so a late-starting queue is picked up. */
+  readonly queue?: () => QueueStore | undefined
+  readonly route?: SubmissionRoute
+  readonly limits?: Partial<CoreLimits>
+  /** Absolute base URL for the session's URLs; default: each request's origin. */
+  readonly publicUrl?: string
+  readonly hostname?: string
+  readonly maxPingSeconds?: number
+  readonly now?: () => number
+}
+
+export const PATHS = {
+  wellKnown: '/.well-known/jmap',
+  session: '/jmap/session',
+  api: '/jmap/api',
+  upload: '/jmap/upload',
+  download: '/jmap/download',
+  eventSource: '/jmap/eventsource',
+  ws: '/jmap/ws',
+} as const
+
+const JSON_TYPE = 'application/json; charset=utf-8'
+
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'Authorization, Content-Type, Accept, Last-Event-ID',
+  'access-control-max-age': '86400',
+}
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': JSON_TYPE, 'cache-control': 'no-cache, no-store', ...CORS, ...headers },
+  })
+
+/** RFC 7807 problem details, the RFC 8620 §3.6.1 request-level error format. */
+const problem = (status: number, type: string, detail: string, extra: Record<string, unknown> = {}) =>
+  new Response(JSON.stringify({ type, status, detail, ...extra }), {
+    status,
+    headers: { 'content-type': 'application/problem+json', ...CORS },
+  })
+
+const unauthorized = () =>
+  new Response(JSON.stringify({ type: 'about:blank', status: 401, detail: 'authentication required' }), {
+    status: 401,
+    headers: { 'content-type': 'application/problem+json', 'www-authenticate': 'Basic realm="jmap", Bearer', ...CORS },
+  })
+
+async function readBody(request: Request, limit: number): Promise<Uint8Array | null> {
+  if (!request.body) return new Uint8Array(0)
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of request.body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.length
+    if (size > limit) return null
+    chunks.push(chunk)
+  }
+  return new Uint8Array(Buffer.concat(chunks))
+}
+
+/** RFC 6266 filename for Content-Disposition. */
+const disposition = (name: string) =>
+  `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`
+
+export interface JmapServer {
+  readonly methods: ReadonlyMap<string, MethodSpec>
+  readonly capabilities: ReadonlySet<string>
+  /** Every HTTP route under the JMAP prefixes. */
+  handle(request: Request, signal?: Cancellable): Promise<Response>
+  /** RFC 8887: the `upgrade` event of a node:http server for `/jmap/ws`. */
+  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>
+  /** Open accounts and live push channels. */
+  stats(): { accounts: number; channels: number }
+  close(): Promise<void>
+}
+
+export function createJmapServer(opts: JmapServerOptions): JmapServer {
+  const limits: CoreLimits = { ...DEFAULT_LIMITS, ...opts.limits }
+  const now = opts.now ?? Date.now
+  const accounts = new Map<AccountId, JmapAccount>()
+  const opening = new Map<AccountId, Promise<JmapAccount>>()
+  const inFlight = new Map<string, number>()
+  const uploadsInFlight = new Map<string, number>()
+  const channels = new Set<() => void>()
+  let closed = false
+
+  async function openAccount(principal: JmapPrincipal): Promise<JmapAccount> {
+    const id = principal.accountId
+    const found = accounts.get(id)
+    if (found) {
+      found.lastUsed = now()
+      return found
+    }
+    let pending = opening.get(id)
+    if (!pending) {
+      pending = (async () => {
+        await opts.store.ensureAccount(id)
+        const account = new JmapAccount(await opts.store.open(id), principal, now)
+        accounts.set(id, account)
+        return account
+      })().finally(() => opening.delete(id))
+      opening.set(id, pending)
+    }
+    return pending
+  }
+
+  const owners = new Map<AccountId, JmapPrincipal>()
+  const resolve: AccountResolver = async (ctx: MethodContext, accountId: string) => {
+    if (accountId !== ctx.principal.accountId) throw new MethodError('accountNotFound', `no account ${accountId}`)
+    return openAccount(ctx.principal)
+  }
+
+  const email = emailMethods(resolve)
+  const query = queryMethods(resolve)
+  const sets = emailSetMethods(resolve, { hostname: opts.hostname ?? 'localhost', now })
+  const methods = new Map<string, MethodSpec>([
+    ['Core/echo', { capability: CAP.core, handler: async (args) => ({ ...args }) }],
+    ...mailboxMethods(resolve),
+    ['Email/get', { capability: CAP.mail, handler: email.get }],
+    ['Email/changes', { capability: CAP.mail, handler: sets.changes }],
+    ['Email/query', { capability: CAP.mail, handler: query.query }],
+    ['Email/queryChanges', { capability: CAP.mail, handler: query.queryChanges }],
+    ['Email/set', { capability: CAP.mail, handler: sets.set }],
+    ['Email/import', { capability: CAP.mail, handler: sets.importEmails }],
+    ['Email/copy', { capability: CAP.mail, handler: sets.copy }],
+    ['Email/parse', { capability: CAP.mail, handler: sets.parse }],
+    ...threadMethods(resolve),
+    ...snippetMethods(resolve),
+    ...identityMethods(resolve),
+    ...submissionMethods(resolve, { queue: opts.queue ?? (() => undefined), route: opts.route ?? defaultRoute, now }),
+    ...vacationMethods(resolve),
+    ...blobMethods(resolve, limits),
+    ...quotaMethods(resolve),
+  ])
+  const capabilities = new Set<string>(Object.values(CAP).filter((c) => c !== CAP.vapid))
+
+  const hub = new PushHub(async (id) => {
+    const account = accounts.get(id)
+    if (account) return account
+    const owner = owners.get(id)
+    if (!owner) throw new Error(`account ${id} is not open`)
+    return openAccount(owner)
+  }, opts.log)
+
+  function sessionObject(principal: JmapPrincipal, base: string) {
+    const id = principal.accountId
+    const accountCapabilities = {
+      [CAP.mail]: {
+        maxMailboxesPerEmail: null,
+        maxMailboxDepth: null,
+        maxSizeMailboxName: 1024,
+        maxSizeAttachmentsPerEmail: limits.maxSizeUpload,
+        emailQuerySortOptions: [
+          'receivedAt',
+          'size',
+          'from',
+          'to',
+          'subject',
+          'sentAt',
+          'hasKeyword',
+          'allInThreadHaveKeyword',
+          'someInThreadHaveKeyword',
+        ],
+        mayCreateTopLevelMailbox: true,
+      },
+      [CAP.submission]: { maxDelayedSend: 0, submissionExtensions: {} },
+      [CAP.vacation]: {},
+      [CAP.blob]: {
+        maxSizeBlobSet: limits.maxSizeUpload,
+        maxDataSources: 64,
+        supportedTypeNames: ['Email', 'Thread', 'Mailbox'],
+        supportedDigestAlgorithms: ['sha', 'sha-256'],
+      },
+      [CAP.quota]: {},
+    }
+    const wsBase = base.replace(/^http/, 'ws')
+    const body = {
+      capabilities: {
+        [CAP.core]: { ...limits, collationAlgorithms: COLLATIONS },
+        [CAP.mail]: {},
+        [CAP.submission]: {},
+        [CAP.vacation]: {},
+        [CAP.websocket]: { url: `${wsBase}${PATHS.ws}`, supportsPush: true },
+        [CAP.blob]: {},
+        [CAP.quota]: {},
+      },
+      accounts: {
+        [id]: {
+          name: principal.emails[0] ?? principal.username,
+          isPersonal: true,
+          isReadOnly: false,
+          accountCapabilities,
+        },
+      },
+      primaryAccounts: Object.fromEntries(
+        [CAP.mail, CAP.submission, CAP.vacation, CAP.blob, CAP.quota].map((c) => [c, id]),
+      ),
+      username: principal.username,
+      apiUrl: `${base}${PATHS.api}`,
+      downloadUrl: `${base}${PATHS.download}/{accountId}/{blobId}/{name}?accept={type}`,
+      uploadUrl: `${base}${PATHS.upload}/{accountId}/`,
+      eventSourceUrl: `${base}${PATHS.eventSource}?types={types}&closeafter={closeafter}&ping={ping}`,
+    }
+    const state = createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 16)
+    return { ...body, state }
+  }
+
+  const baseOf = (request: Request) => opts.publicUrl?.replace(/\/$/, '') || new URL(request.url).origin
+
+  const requestLog = (principal: JmapPrincipal | null) =>
+    opts.log.child({
+      conn_id: `jmap-${randomBytes(6).toString('hex')}` as SessionId,
+      origin: 'jmap',
+      ...(principal ? { account: principal.accountId } : {}),
+    })
+
+  async function api(request: Request, principal: JmapPrincipal, log: Logger, signal: Cancellable) {
+    const type = request.headers.get('content-type') ?? ''
+    if (!/^application\/json\b/i.test(type))
+      return problem(400, 'urn:ietf:params:jmap:error:notJSON', 'Content-Type must be application/json')
+    const bytes = await readBody(request, limits.maxSizeRequest)
+    if (!bytes)
+      return problem(400, 'urn:ietf:params:jmap:error:limit', 'request too large', { limit: 'maxSizeRequest' })
+    let body: unknown
+    try {
+      body = JSON.parse(Buffer.from(bytes).toString('utf8'))
+    } catch {
+      return problem(400, 'urn:ietf:params:jmap:error:notJSON', 'the body is not valid JSON')
+    }
+    const key = principal.username
+    if ((inFlight.get(key) ?? 0) >= limits.maxConcurrentRequests)
+      return problem(400, 'urn:ietf:params:jmap:error:limit', 'too many concurrent requests', {
+        limit: 'maxConcurrentRequests',
+      })
+    inFlight.set(key, (inFlight.get(key) ?? 0) + 1)
+    try {
+      const req = parseRequest(body, limits, capabilities)
+      const session = sessionObject(principal, baseOf(request))
+      const response = await dispatch(req, {
+        methods,
+        capabilities,
+        limits,
+        principal,
+        log,
+        signal,
+        sessionState: () => session.state,
+      })
+      return json(response)
+    } catch (err) {
+      if (err instanceof RequestError)
+        return problem(
+          err.status,
+          `urn:ietf:params:jmap:error:${err.type}`,
+          err.message,
+          err.extra as Record<string, unknown>,
+        )
+      throw err
+    } finally {
+      const n = (inFlight.get(key) ?? 1) - 1
+      if (n) inFlight.set(key, n)
+      else inFlight.delete(key)
+    }
+  }
+
+  async function upload(request: Request, principal: JmapPrincipal, accountId: string, signal: Cancellable) {
+    if (request.method !== 'POST') return problem(405, 'about:blank', 'POST only')
+    if (accountId !== principal.accountId) return problem(404, 'about:blank', 'no such account')
+    const key = principal.username
+    if ((uploadsInFlight.get(key) ?? 0) >= limits.maxConcurrentUpload)
+      return problem(400, 'urn:ietf:params:jmap:error:limit', 'too many concurrent uploads', {
+        limit: 'maxConcurrentUpload',
+      })
+    uploadsInFlight.set(key, (uploadsInFlight.get(key) ?? 0) + 1)
+    try {
+      const account = await openAccount(principal)
+      const type = request.headers.get('content-type') ?? 'application/octet-stream'
+      const body = (request.body ?? []) as AsyncIterable<Uint8Array>
+      const result = await storeUpload(account, body, type, limits.maxSizeUpload, signal, now())
+      return json({ accountId, blobId: result.id, type, size: result.size }, 201)
+    } catch (err) {
+      if (err instanceof UploadTooLarge)
+        return problem(413, 'urn:ietf:params:jmap:error:limit', err.message, { limit: 'maxSizeUpload' })
+      throw err
+    } finally {
+      const n = (uploadsInFlight.get(key) ?? 1) - 1
+      if (n) uploadsInFlight.set(key, n)
+      else uploadsInFlight.delete(key)
+    }
+  }
+
+  async function download(request: Request, principal: JmapPrincipal, rest: string[], signal: Cancellable) {
+    const [accountId, blobId, name] = rest.map((s) => decodeURIComponent(s))
+    if (!accountId || !blobId || accountId !== principal.accountId) return problem(404, 'about:blank', 'not found')
+    const account = await openAccount(principal)
+    await account.view.sync(signal)
+    const blob = await resolveBlob(account, blobId, { signal }, now())
+    if (!blob) return problem(404, 'about:blank', 'not found')
+    const accept = new URL(request.url).searchParams.get('accept') || blob.type
+    return new Response(await blob.open(signal), {
+      headers: {
+        'content-type': accept,
+        'content-length': String(blob.size),
+        'content-disposition': disposition(name ?? 'download'),
+        'cache-control': 'private, immutable, max-age=31536000',
+        ...CORS,
+      },
+    })
+  }
+
+  /** RFC 8620 §7.3 EventSource. */
+  async function eventSource(request: Request, principal: JmapPrincipal, signal: Cancellable) {
+    const params = new URL(request.url).searchParams
+    const types = (params.get('types') ?? '*').split(',').filter(Boolean)
+    const closeAfter = params.get('closeafter') === 'state'
+    const ping = Math.min(Number(params.get('ping') ?? 0) || 0, opts.maxPingSeconds ?? 300)
+    await openAccount(principal)
+    owners.set(principal.accountId, principal)
+    const encoder = new TextEncoder()
+    let stop = () => {}
+    let timer: NodeJS.Timeout | null = null
+    const stream = new ReadableStream<Uint8Array>({
+      start: async (controller) => {
+        const write = (event: string, data: unknown, id?: string) => {
+          try {
+            controller.enqueue(
+              encoder.encode(`event: ${event}\n${id ? `id: ${id}\n` : ''}data: ${JSON.stringify(data)}\n\n`),
+            )
+          } catch {
+            stop()
+          }
+        }
+        const end = () => {
+          stop()
+          try {
+            controller.close()
+          } catch {}
+        }
+        const unsubscribe = await hub.subscribe([principal.accountId], types, (changed: Changed) => {
+          write('state', { '@type': 'StateChange', changed })
+          if (closeAfter) end()
+        })
+        stop = () => {
+          unsubscribe()
+          if (timer) clearInterval(timer)
+          channels.delete(end)
+        }
+        channels.add(end)
+        if (ping > 0) timer = setInterval(() => write('ping', { interval: ping }), ping * 1000)
+        signal?.addEventListener('abort', end, { once: true })
+        controller.enqueue(encoder.encode(': jmap push\n\n'))
+      },
+      cancel: () => stop(),
+    })
+    return new Response(stream, {
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+        'x-accel-buffering': 'no',
+        ...CORS,
+      },
+    })
+  }
+
+  async function handle(request: Request, signal?: Cancellable): Promise<Response> {
+    const url = new URL(request.url)
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
+    const principal = await opts.authenticate(request, signal)
+    const log = requestLog(principal)
+    try {
+      if (!principal) return unauthorized()
+      const path = url.pathname
+      if (path === PATHS.wellKnown || path === `${PATHS.wellKnown}/` || path === PATHS.session) {
+        if (request.method !== 'GET') return problem(405, 'about:blank', 'GET only')
+        return json(sessionObject(principal, baseOf(request)))
+      }
+      if (path === PATHS.api || path === `${PATHS.api}/`) {
+        if (request.method !== 'POST') return problem(405, 'about:blank', 'POST only')
+        return await api(request, principal, log, signal)
+      }
+      if (path.startsWith(`${PATHS.upload}/`))
+        return await upload(
+          request,
+          principal,
+          decodeURIComponent(path.slice(PATHS.upload.length + 1).replace(/\/$/, '')),
+          signal,
+        )
+      if (path.startsWith(`${PATHS.download}/`))
+        return await download(request, principal, path.slice(PATHS.download.length + 1).split('/'), signal)
+      if (path === PATHS.eventSource || path === `${PATHS.eventSource}/`)
+        return await eventSource(request, principal, signal)
+      if (path === PATHS.ws) return problem(426, 'about:blank', 'WebSocket upgrade required', {})
+      return problem(404, 'about:blank', 'not found')
+    } catch (err) {
+      log.error(`${request.method} ${url.pathname} failed`, err as Error)
+      return problem(500, 'about:blank', 'internal error')
+    }
+  }
+
+  /** RFC 8887 JMAP over WebSocket. */
+  async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    const headers = new Headers()
+    for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v)
+    const base = opts.publicUrl ?? `http://${req.headers.host ?? 'localhost'}`
+    const principal = await opts.authenticate(new Request(`${base}${req.url ?? '/'}`, { headers }))
+    if (!principal) {
+      socket.end(
+        'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="jmap", Bearer\r\nContent-Length: 0\r\n\r\n',
+      )
+      return
+    }
+    const ws = upgradeWebSocket(req, socket, head, {
+      protocols: ['jmap'],
+      requireProtocol: true,
+      maxMessageBytes: limits.maxSizeRequest,
+    })
+    if (!ws) return
+    const log = requestLog(principal)
+    log.info('websocket open')
+    await openAccount(principal)
+    owners.set(principal.accountId, principal)
+    let unsubscribe: (() => void) | null = null
+    const end = () => ws.close(CloseCode.goingAway, 'server shutting down')
+    channels.add(end)
+    const send = (o: unknown) => ws.send(JSON.stringify(o))
+    const pushState = (states: Readonly<Record<string, TypeState>>) =>
+      createHash('sha256').update(JSON.stringify(states)).digest('hex').slice(0, 16)
+    const known = new Map<string, Readonly<Record<string, TypeState>>>()
+    ws.on('message', (text: string) => {
+      void (async () => {
+        let msg: Record<string, unknown>
+        try {
+          msg = JSON.parse(text)
+        } catch {
+          send({ '@type': 'RequestError', type: 'urn:ietf:params:jmap:error:notJSON', status: 400, detail: 'not JSON' })
+          return
+        }
+        const requestId = typeof msg.id === 'string' ? msg.id : undefined
+        if (msg['@type'] === 'Request') {
+          try {
+            const req = parseRequest(msg, limits, capabilities)
+            const session = sessionObject(principal, base)
+            const response = await dispatch(req, {
+              methods,
+              capabilities,
+              limits,
+              principal,
+              log,
+              signal: undefined,
+              sessionState: () => session.state,
+            })
+            send({ '@type': 'Response', ...(requestId ? { requestId } : {}), ...response })
+          } catch (err) {
+            const e = err instanceof RequestError ? err : new RequestError('notRequest', 'bad request')
+            send({ '@type': 'RequestError', ...(requestId ? { requestId } : {}), ...e.toJSON() })
+          }
+        } else if (msg['@type'] === 'WebSocketPushEnable') {
+          unsubscribe?.()
+          const types = Array.isArray(msg.dataTypes) ? (msg.dataTypes as string[]) : null
+          const initial = typeof msg.pushState === 'string' ? known.get(msg.pushState) : undefined
+          const all: Record<string, TypeState> = { ...(initial ?? {}) }
+          unsubscribe = await hub.subscribe(
+            [principal.accountId],
+            types,
+            (changed) => {
+              for (const [id, s] of Object.entries(changed)) all[id] = { ...(all[id] ?? {}), ...s }
+              const state = pushState(all)
+              known.set(state, structuredClone(all))
+              send({ '@type': 'StateChange', changed, pushState: state })
+            },
+            initial,
+          )
+        } else if (msg['@type'] === 'WebSocketPushDisable') {
+          unsubscribe?.()
+          unsubscribe = null
+        } else
+          send({
+            '@type': 'RequestError',
+            type: 'urn:ietf:params:jmap:error:notRequest',
+            status: 400,
+            detail: 'unknown message type',
+            ...(requestId ? { requestId } : {}),
+          })
+      })().catch((err) => log.error('websocket message failed', err as Error))
+    })
+    ws.on('close', () => {
+      unsubscribe?.()
+      channels.delete(end)
+      log.info('websocket closed')
+    })
+  }
+
+  return {
+    methods,
+    capabilities,
+    handle,
+    upgrade,
+    stats: () => ({ accounts: accounts.size, channels: channels.size }),
+    async close() {
+      if (closed) return
+      closed = true
+      for (const end of [...channels]) end()
+      hub.close()
+      for (const a of accounts.values()) await a.store.close()
+      accounts.clear()
+    },
+  }
+}

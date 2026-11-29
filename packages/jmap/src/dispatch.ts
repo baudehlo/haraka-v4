@@ -1,0 +1,172 @@
+import type { Cancellable, Logger } from '@haraka/core'
+import { type Args, isObject } from './args.ts'
+import { MethodError, RequestError } from './errors.ts'
+import type { CoreLimits, Invocation, JmapPrincipal, JmapRequest, JmapResponse } from './protocol.ts'
+
+export interface MethodContext {
+  readonly principal: JmapPrincipal
+  readonly using: ReadonlySet<string>
+  readonly limits: CoreLimits
+  readonly log: Logger
+  readonly signal: Cancellable
+  /** Creation id → server id, shared by every call of the request (RFC 8620 §3.3). */
+  readonly createdIds: Map<string, string>
+  /** `#creationId` → the id it was created as; other ids unchanged; null for an unknown creation id. */
+  resolveId(id: string): string | null
+  /** Runs another method as part of this call; its response follows this call's, with the same call id. */
+  invoke(name: string, args: Args): Promise<Record<string, unknown>>
+}
+
+export type MethodHandler = (args: Args, ctx: MethodContext) => Promise<Record<string, unknown>>
+
+export interface MethodSpec {
+  /** The capability the client must list in `using`. */
+  readonly capability: string
+  readonly handler: MethodHandler
+}
+
+export type MethodTable = ReadonlyMap<string, MethodSpec>
+
+export interface DispatchOptions {
+  readonly methods: MethodTable
+  readonly capabilities: ReadonlySet<string>
+  readonly limits: CoreLimits
+  readonly principal: JmapPrincipal
+  readonly log: Logger
+  readonly signal: Cancellable
+  readonly sessionState: () => string
+}
+
+/** RFC 8620 §3.3 validation of the Request object; throws the request-level error. */
+export function parseRequest(body: unknown, limits: CoreLimits, capabilities: ReadonlySet<string>): JmapRequest {
+  if (!isObject(body) || !Array.isArray(body.using) || !Array.isArray(body.methodCalls))
+    throw new RequestError('notRequest', 'the body is not a JMAP Request object')
+  if (!body.using.every((u) => typeof u === 'string'))
+    throw new RequestError('notRequest', 'using must be a list of strings')
+  for (const call of body.methodCalls)
+    if (
+      !Array.isArray(call) ||
+      call.length !== 3 ||
+      typeof call[0] !== 'string' ||
+      !isObject(call[1]) ||
+      typeof call[2] !== 'string'
+    )
+      throw new RequestError('notRequest', 'each method call must be [name, arguments, callId]')
+  if (body.createdIds !== undefined && !isObject(body.createdIds))
+    throw new RequestError('notRequest', 'createdIds must be an object')
+  for (const cap of body.using as string[])
+    if (!capabilities.has(cap)) throw new RequestError('unknownCapability', `unknown capability ${cap}`)
+  if (body.methodCalls.length > limits.maxCallsInRequest)
+    throw new RequestError('limit', `more than ${limits.maxCallsInRequest} method calls`, {
+      limit: 'maxCallsInRequest',
+    })
+  return body as unknown as JmapRequest
+}
+
+/** RFC 6901 JSON pointer with the RFC 8620 §3.7 `*` extension: map over an array, flattening array results. */
+export function evaluatePointer(value: unknown, pointer: string): unknown {
+  if (pointer === '') return value
+  if (!pointer.startsWith('/')) throw new MethodError('invalidResultReference', `bad path ${pointer}`)
+  const tokens = pointer
+    .slice(1)
+    .split('/')
+    .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+  const walk = (v: unknown, i: number): unknown => {
+    if (i === tokens.length) return v
+    const token = tokens[i] as string
+    if (Array.isArray(v)) {
+      if (token === '*') {
+        const out: unknown[] = []
+        for (const item of v) {
+          const r = walk(item, i + 1)
+          if (Array.isArray(r)) out.push(...r)
+          else out.push(r)
+        }
+        return out
+      }
+      if (!/^(0|[1-9]\d*)$/.test(token) || Number(token) >= v.length)
+        throw new MethodError('invalidResultReference', `no element ${token} in ${pointer}`)
+      return walk(v[Number(token)], i + 1)
+    }
+    if (isObject(v) && Object.hasOwn(v, token)) return walk(v[token], i + 1)
+    throw new MethodError('invalidResultReference', `${pointer} does not resolve`)
+  }
+  return walk(value, 0)
+}
+
+/** Replaces each `#name` argument with the value its ResultReference points to (RFC 8620 §3.7). */
+export function resolveReferences(args: Record<string, unknown>, responses: readonly Invocation[]): Args {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(args)) {
+    if (!key.startsWith('#')) {
+      out[key] = value
+      continue
+    }
+    const name = key.slice(1)
+    if (Object.hasOwn(args, name)) throw new MethodError('invalidArguments', `both ${name} and ${key} given`)
+    if (
+      !isObject(value) ||
+      typeof value.resultOf !== 'string' ||
+      typeof value.name !== 'string' ||
+      typeof value.path !== 'string'
+    )
+      throw new MethodError('invalidResultReference', `${key} is not a ResultReference`)
+    const source = responses.find((r) => r[2] === value.resultOf)
+    if (!source || source[0] !== value.name)
+      throw new MethodError('invalidResultReference', `no ${value.name} response for call ${value.resultOf}`)
+    out[name] = evaluatePointer(source[1], value.path)
+  }
+  return out
+}
+
+const failure = (err: unknown): MethodError =>
+  err instanceof MethodError ? err : new MethodError('serverFail', 'internal error')
+
+/** Runs the method calls in order (RFC 8620 §3.6); a failed call becomes an `error` response and the rest go on. */
+export async function dispatch(request: JmapRequest, opts: DispatchOptions): Promise<JmapResponse> {
+  const responses: Invocation[] = []
+  const createdIds = new Map(Object.entries(request.createdIds ?? {}))
+  const using = new Set(request.using)
+
+  const run = async (name: string, args: Args, callId: string): Promise<Record<string, unknown>> => {
+    const spec = opts.methods.get(name)
+    if (!spec || !using.has(spec.capability)) throw new MethodError('unknownMethod', `unknown method ${name}`)
+    const extra: Invocation[] = []
+    const ctx: MethodContext = {
+      principal: opts.principal,
+      using,
+      limits: opts.limits,
+      log: opts.log,
+      signal: opts.signal,
+      createdIds,
+      resolveId: (id) => (id.startsWith('#') ? (createdIds.get(id.slice(1)) ?? null) : id),
+      async invoke(next, nextArgs) {
+        const result = await run(next, nextArgs, callId)
+        extra.push([next, result, callId])
+        return result
+      },
+    }
+    const result = await spec.handler(args, ctx)
+    pendingExtra.push(...extra)
+    return result
+  }
+  let pendingExtra: Invocation[] = []
+
+  for (const [name, rawArgs, callId] of request.methodCalls) {
+    opts.signal?.throwIfAborted()
+    pendingExtra = []
+    try {
+      const result = await run(name, resolveReferences(rawArgs, responses), callId)
+      responses.push([name, result, callId], ...pendingExtra)
+    } catch (err) {
+      const e = failure(err)
+      if (e.type === 'serverFail') opts.log.error(`${name} failed`, err as Error)
+      responses.push(['error', e.toJSON(), callId], ...pendingExtra)
+    }
+  }
+  return {
+    methodResponses: responses,
+    ...(request.createdIds !== undefined ? { createdIds: Object.fromEntries(createdIds) } : {}),
+    sessionState: opts.sessionState(),
+  }
+}

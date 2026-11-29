@@ -1,0 +1,304 @@
+import type { MailboxId } from '@haraka/core'
+import type { MailboxInfo, SpecialUse } from '@haraka/store'
+import { uidSet } from '@haraka/store'
+import { type Args, isObject, optBool, optObject, str } from '../args.ts'
+import type { JmapAccount } from '../account.ts'
+import type { MethodContext, MethodSpec } from '../dispatch.ts'
+import { invalidProperties, MethodError, SetError } from '../errors.ts'
+import { CAP } from '../protocol.ts'
+import { type AccountResolver, changesArgs, checkState, getArgs, pick, SetResult, setArgs } from '../standard.ts'
+
+export const MAILBOX_PROPERTIES = [
+  'id',
+  'name',
+  'parentId',
+  'role',
+  'sortOrder',
+  'totalEmails',
+  'unreadEmails',
+  'totalThreads',
+  'unreadThreads',
+  'myRights',
+  'isSubscribed',
+]
+
+/** RFC 8621 §2 roles are the IANA IMAP mailbox name attributes (RFC 6154, RFC 8457), lower-cased. */
+export function roleOf(mb: MailboxInfo): string | null {
+  if (mb.name === 'INBOX') return 'inbox'
+  const use = mb.specialUse[0]
+  return use ? use.slice(1).toLowerCase() : null
+}
+
+const ROLES: ReadonlyMap<string, SpecialUse> = new Map(
+  (['\\All', '\\Archive', '\\Drafts', '\\Flagged', '\\Junk', '\\Sent', '\\Trash', '\\Important'] as SpecialUse[]).map(
+    (u) => [u.slice(1).toLowerCase(), u],
+  ),
+)
+
+const leaf = (mb: MailboxInfo) => mb.name.slice(mb.name.lastIndexOf(mb.delimiter) + 1)
+
+/** RFC 8621 §2 MailboxRights from RFC 4314 rights letters (the mapping RFC 8621 §2 notes for IMAP servers). */
+export function mailboxRights(rights: string) {
+  const has = (letters: string) => [...letters].every((l) => rights.includes(l))
+  return {
+    mayReadItems: has('lr'),
+    mayAddItems: has('i'),
+    mayRemoveItems: has('te'),
+    maySetSeen: has('s'),
+    maySetKeywords: has('w'),
+    mayCreateChild: has('k'),
+    mayRename: has('x'),
+    mayDelete: has('x'),
+    maySubmit: has('p') || has('i'),
+  }
+}
+
+export function mailboxObject(account: JmapAccount, mb: MailboxInfo, rights: string) {
+  return {
+    id: mb.id,
+    name: mb.name === 'INBOX' ? 'Inbox' : leaf(mb),
+    parentId: mb.parent,
+    role: roleOf(mb),
+    sortOrder: mb.sortOrder,
+    ...account.view.mailboxCounts(mb.id),
+    myRights: mailboxRights(rights),
+    isSubscribed: mb.subscribed,
+  }
+}
+
+export async function syncedAccount(resolve: AccountResolver, ctx: MethodContext, args: Args) {
+  const account = await resolve(ctx, str(args, 'accountId'))
+  await account.view.sync(ctx.signal)
+  return account
+}
+
+function childrenOf(account: JmapAccount, id: MailboxId) {
+  return [...account.view.mailboxes.values()].filter((m) => m.parent === id)
+}
+
+/** Removes every copy in the mailbox: emails with copies elsewhere lose this one, the rest are destroyed. */
+async function emptyMailbox(account: JmapAccount, mailbox: MailboxId, ctx: MethodContext) {
+  const uids = [...account.view.emails.values()].flatMap((r) =>
+    r.copies.filter((c) => c.mailbox === mailbox).map((c) => c.uid),
+  )
+  if (!uids.length) return
+  const origin = account.origin(null)
+  const set = uidSet(uids)
+  await account.store.store(mailbox, set, { op: 'add', flags: ['\\Deleted'] }, null, origin, ctx.signal)
+  await account.store.expunge(mailbox, set, origin, ctx.signal)
+}
+
+export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][] {
+  const synced: AccountResolver = async (ctx, id) => {
+    const account = await resolve(ctx, id)
+    await account.view.sync(ctx.signal)
+    return account
+  }
+
+  async function get(args: Args, ctx: MethodContext) {
+    const { account, ids, properties } = await getArgs(args, ctx, synced, {
+      allowAll: true,
+      properties: MAILBOX_PROPERTIES,
+    })
+    const list: Record<string, unknown>[] = []
+    const notFound: string[] = []
+    for (const id of ids ?? [...account.view.mailboxes.keys()]) {
+      const mb = account.view.mailboxes.get(id as MailboxId)
+      if (!mb) {
+        notFound.push(id)
+        continue
+      }
+      list.push(pick(mailboxObject(account, mb, await account.store.myRights(mb.id, ctx.signal)), properties))
+    }
+    return { accountId: account.id, state: String(account.view.states.Mailbox), list, notFound }
+  }
+
+  async function changes(args: Args, ctx: MethodContext) {
+    const { account, since, maxChanges } = await changesArgs(args, ctx, synced)
+    return { accountId: account.id, ...(await account.view.mailboxChanges(since, maxChanges, ctx.signal)) }
+  }
+
+  async function query(args: Args, ctx: MethodContext) {
+    const account = await syncedAccount(resolve, ctx, args)
+    const filter = optObject(args, 'filter')
+    const sort = (args.sort ?? []) as unknown
+    if (!Array.isArray(sort)) throw new MethodError('invalidArguments', 'sort must be a list')
+    const all = [...account.view.mailboxes.values()]
+    const byId = new Map(all.map((m) => [m.id, m]))
+    const matches = (mb: MailboxInfo, f: Record<string, unknown>): boolean => {
+      if ('operator' in f) {
+        const conds = (f.conditions ?? []) as Record<string, unknown>[]
+        if (f.operator === 'AND') return conds.every((c) => matches(mb, c))
+        if (f.operator === 'OR') return conds.some((c) => matches(mb, c))
+        if (f.operator === 'NOT') return !conds.some((c) => matches(mb, c))
+        throw new MethodError('unsupportedFilter', `operator ${String(f.operator)}`)
+      }
+      for (const [k, v] of Object.entries(f)) {
+        if (k === 'parentId' && mb.parent !== v) return false
+        else if (k === 'name' && !leaf(mb).toLowerCase().includes(String(v).toLowerCase())) return false
+        else if (k === 'role' && roleOf(mb) !== v) return false
+        else if (k === 'hasAnyRole' && (roleOf(mb) !== null) !== v) return false
+        else if (k === 'isSubscribed' && mb.subscribed !== v) return false
+        else if (!['parentId', 'name', 'role', 'hasAnyRole', 'isSubscribed'].includes(k))
+          throw new MethodError('unsupportedFilter', `unknown condition ${k}`)
+      }
+      return true
+    }
+    const compare = (a: MailboxInfo, b: MailboxInfo) => {
+      for (const s of sort as Record<string, unknown>[]) {
+        if (!isObject(s) || typeof s.property !== 'string') throw new MethodError('invalidArguments', 'bad sort')
+        const asc = s.isAscending !== false
+        let c = 0
+        if (s.property === 'sortOrder') c = a.sortOrder - b.sortOrder
+        else if (s.property === 'name') c = leaf(a).localeCompare(leaf(b))
+        else throw new MethodError('unsupportedSort', `cannot sort by ${s.property}`)
+        if (c) return asc ? c : -c
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+    }
+    let ids: MailboxInfo[]
+    if (optBool(args, 'sortAsTree', false)) {
+      const walk = (parent: MailboxId | null): MailboxInfo[] =>
+        all
+          .filter((m) => m.parent === parent)
+          .toSorted(compare)
+          .flatMap((m) => [m, ...walk(m.id)])
+      ids = walk(null)
+    } else ids = all.toSorted(compare)
+    if (filter) {
+      const asTree = optBool(args, 'filterAsTree', false)
+      const ok = (m: MailboxInfo): boolean =>
+        matches(m, filter) && (!asTree || m.parent === null || ok(byId.get(m.parent) as MailboxInfo))
+      ids = ids.filter(ok)
+    }
+    const position = Math.max(0, Number(args.position ?? 0))
+    const limit = args.limit === undefined || args.limit === null ? ids.length : Number(args.limit)
+    return {
+      accountId: account.id,
+      queryState: String(account.view.states.Mailbox),
+      canCalculateChanges: false,
+      position,
+      ids: ids.slice(position, position + limit).map((m) => m.id),
+      total: ids.length,
+    }
+  }
+
+  async function queryChanges(args: Args, ctx: MethodContext): Promise<Record<string, unknown>> {
+    await syncedAccount(resolve, ctx, args)
+    throw new MethodError('cannotCalculateChanges', 'Mailbox/queryChanges is not supported; query again')
+  }
+
+  async function set(args: Args, ctx: MethodContext) {
+    const { account, ifInState, create, update, destroy } = await setArgs(args, ctx, synced)
+    const oldState = String(account.view.states.Mailbox)
+    checkState(ifInState, oldState)
+    const result = new SetResult()
+    const origin = account.origin(null)
+    const view = account.view
+    const parentName = (parentId: unknown): string | null => {
+      if (parentId === null || parentId === undefined) return null
+      const id = ctx.resolveId(String(parentId))
+      const parent = id === null ? undefined : view.mailboxes.get(id as MailboxId)
+      if (!parent) throw invalidProperties(['parentId'], 'no such parent')
+      return parent.name
+    }
+    const checkName = (name: unknown) => {
+      if (typeof name !== 'string' || !name || name.includes('/')) throw invalidProperties(['name'], 'bad name')
+      return name
+    }
+    for (const [cid, obj] of Object.entries(create))
+      await result.each('create', cid, ctx, async () => {
+        const unknown = Object.keys(obj).filter(
+          (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'].includes(k),
+        )
+        if (unknown.length) throw invalidProperties(unknown)
+        const name = checkName(obj.name)
+        const parent = parentName(obj.parentId)
+        const role = obj.role === undefined || obj.role === null ? null : String(obj.role)
+        const use = role === null ? undefined : ROLES.get(role)
+        if (role !== null && !use) throw invalidProperties(['role'], 'unknown role')
+        if (use && [...view.mailboxes.values()].some((m) => m.specialUse.includes(use)))
+          throw invalidProperties(['role'], 'role in use')
+        const full = parent === null ? name : `${parent}/${name}`
+        const mb = await account.store.createMailbox(full, use ? { specialUse: [use] } : {}, origin, ctx.signal)
+        if (obj.isSubscribed === true) await account.store.subscribe(mb.name, true, ctx.signal)
+        await view.sync(ctx.signal)
+        ctx.createdIds.set(cid, mb.id)
+        const made = view.mailboxes.get(mb.id) as MailboxInfo
+        const full2 = mailboxObject(account, made, await account.store.myRights(mb.id, ctx.signal))
+        result.created[cid] = {
+          id: mb.id,
+          sortOrder: full2.sortOrder,
+          totalEmails: full2.totalEmails,
+          unreadEmails: full2.unreadEmails,
+          totalThreads: full2.totalThreads,
+          unreadThreads: full2.unreadThreads,
+          myRights: full2.myRights,
+          isSubscribed: full2.isSubscribed,
+        }
+      })
+    for (const [rawId, patch] of Object.entries(update)) {
+      const id = (ctx.resolveId(rawId) ?? rawId) as MailboxId
+      await result.each('update', rawId, ctx, async () => {
+        const mb = view.mailboxes.get(id)
+        if (!mb) throw new SetError('notFound')
+        const bad = Object.keys(patch).filter(
+          (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'].includes(k),
+        )
+        if (bad.length) throw invalidProperties(bad)
+        if ('role' in patch && patch.role !== roleOf(mb)) throw invalidProperties(['role'], 'roles cannot be changed')
+        if ('sortOrder' in patch && patch.sortOrder !== mb.sortOrder)
+          throw invalidProperties(['sortOrder'], 'sortOrder cannot be changed')
+        if ('name' in patch || 'parentId' in patch) {
+          if (mb.name === 'INBOX') throw new SetError('forbidden', 'the inbox cannot be renamed')
+          const name = 'name' in patch ? checkName(patch.name) : leaf(mb)
+          const parent =
+            'parentId' in patch
+              ? parentName(patch.parentId)
+              : mb.parent === null
+                ? null
+                : (view.mailboxes.get(mb.parent)?.name ?? null)
+          const full = parent === null ? name : `${parent}/${name}`
+          if (parent !== null && (parent === mb.name || parent.startsWith(`${mb.name}/`)))
+            throw invalidProperties(['parentId'], 'a mailbox cannot move under itself')
+          if (full !== mb.name) await account.store.renameMailbox(mb.id, full, origin, ctx.signal)
+        }
+        if ('isSubscribed' in patch) {
+          if (typeof patch.isSubscribed !== 'boolean') throw invalidProperties(['isSubscribed'])
+          const current = view.mailboxes.get(id) as MailboxInfo
+          await view.sync(ctx.signal)
+          await account.store.subscribe((view.mailboxes.get(id) ?? current).name, patch.isSubscribed, ctx.signal)
+        }
+        await view.sync(ctx.signal)
+        result.updated[rawId] = null
+      })
+    }
+    const removeEmails = optBool(args, 'onDestroyRemoveEmails', false)
+    const depth = (rawId: string) =>
+      view.mailboxes.get((ctx.resolveId(rawId) ?? rawId) as MailboxId)?.name.split('/').length ?? 0
+    for (const rawId of destroy.toSorted((a, b) => depth(b) - depth(a))) {
+      const id = (ctx.resolveId(rawId) ?? rawId) as MailboxId
+      await result.each('destroy', rawId, ctx, async () => {
+        const mb = view.mailboxes.get(id)
+        if (!mb) throw new SetError('notFound')
+        if (mb.name === 'INBOX') throw new SetError('forbidden', 'the inbox cannot be destroyed')
+        if (childrenOf(account, id).length) throw new SetError('mailboxHasChild')
+        if (view.mailboxCounts(id).totalEmails && !removeEmails) throw new SetError('mailboxHasEmail')
+        await emptyMailbox(account, id, ctx)
+        await account.store.deleteMailbox(id, origin, ctx.signal)
+        await view.sync(ctx.signal)
+        result.destroyed.push(rawId)
+      })
+    }
+    await view.sync(ctx.signal)
+    return result.toJSON(account.id, oldState, String(view.states.Mailbox))
+  }
+
+  return [
+    ['Mailbox/get', { capability: CAP.mail, handler: get }],
+    ['Mailbox/changes', { capability: CAP.mail, handler: changes }],
+    ['Mailbox/query', { capability: CAP.mail, handler: query }],
+    ['Mailbox/queryChanges', { capability: CAP.mail, handler: queryChanges }],
+    ['Mailbox/set', { capability: CAP.mail, handler: set }],
+  ]
+}

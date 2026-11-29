@@ -1,0 +1,506 @@
+import type { BlobId, Cancellable, MailboxId, MessageId, Modseq, ThreadId, Uid } from '@haraka/core'
+import type { SortKeys } from '@haraka/message-index'
+import type { AccountStore, Change, Flag, MailboxInfo, MessageMeta, MetaField } from '@haraka/store'
+import { hasFlag, uidSet, uidsOf } from '@haraka/store'
+import { MethodError } from './errors.ts'
+
+/** One stored copy of an email: IMAP's (mailbox, UID). Copies keep the EMAILID (RFC 8474), so one email has many. */
+export interface Copy {
+  readonly mailbox: MailboxId
+  readonly uid: Uid
+  flags: readonly Flag[]
+}
+
+export interface EmailRec {
+  readonly id: MessageId
+  readonly threadId: ThreadId
+  readonly blobId: BlobId
+  readonly size: number
+  readonly receivedAt: number
+  readonly sort: SortKeys
+  readonly copies: Copy[]
+}
+
+/** The types whose state the view tracks from the store change log. */
+export type ViewType = 'Mailbox' | 'Email' | 'Thread' | 'EmailDelivery'
+
+export interface Changes {
+  readonly oldState: string
+  readonly newState: string
+  readonly hasMoreChanges: boolean
+  readonly created: string[]
+  readonly updated: string[]
+  readonly destroyed: string[]
+}
+
+export interface MailboxChanges extends Changes {
+  /** RFC 8621 §2.2: only the counts changed. */
+  readonly updatedProperties: string[] | null
+}
+
+const FIELDS: readonly MetaField[] = ['flags', 'internalDate', 'size', 'blob', 'ids', 'sort']
+const ALL = { ranges: [[1, 0xffff_ffff]] } as const
+const CHANGES_PAGE = 1000
+/** Expunged copies remembered so /changes can name the email a tombstone belonged to. */
+const GRAVEYARD_LIMIT = 200_000
+export const COUNT_PROPERTIES = ['totalEmails', 'unreadEmails', 'totalThreads', 'unreadThreads']
+
+const key = (mailbox: MailboxId, uid: Uid) => `${mailbox}\u0000${uid}`
+
+interface Tomb {
+  readonly email: MessageId
+  readonly thread: ThreadId | null
+  /** The change that removed the copy (0 for a copy only known from its append). */
+  readonly modseq: Modseq
+}
+
+/**
+ * The account as JMAP sees it: emails keyed by EMAILID with all their copies, threads, mailboxes, built from the
+ * store and kept current from its change log (08 §6.4: JMAP state is the log position). One per open account.
+ */
+export class AccountView {
+  readonly store: AccountStore
+  modseq: Modseq = 0n
+  readonly emails = new Map<MessageId, EmailRec>()
+  readonly threads = new Map<ThreadId, Set<MessageId>>()
+  readonly byCopy = new Map<string, MessageId>()
+  mailboxes = new Map<MailboxId, MailboxInfo>()
+  readonly states: Record<ViewType, Modseq> = { Mailbox: 0n, Email: 0n, Thread: 0n, EmailDelivery: 0n }
+  /** Metadata-backed object types (Identity, VacationResponse, ...) by entry-name prefix → last change. */
+  readonly metadataStates = new Map<string, Modseq>()
+  readonly #graveyard = new Map<string, Tomb>()
+  #syncing: Promise<void> | null = null
+  #built = false
+  #builtAt = 0n
+
+  constructor(store: AccountStore) {
+    this.store = store
+  }
+
+  async #highest(signal?: Cancellable): Promise<Modseq> {
+    return (await this.store.changesSince(0n, 1, signal)).highest
+  }
+
+  #add(meta: MessageMeta, mailbox: MailboxId): void {
+    const id = meta.emailId as MessageId
+    const k = key(mailbox, meta.uid)
+    this.byCopy.set(k, id)
+    this.#graveyard.delete(k)
+    const copy: Copy = { mailbox, uid: meta.uid, flags: meta.flags ?? [] }
+    const rec = this.emails.get(id)
+    if (rec) {
+      const at = rec.copies.findIndex((c) => c.mailbox === mailbox && c.uid === meta.uid)
+      if (at < 0) rec.copies.push(copy)
+      else rec.copies[at] = copy
+      return
+    }
+    const thread = meta.threadId as ThreadId
+    this.emails.set(id, {
+      id,
+      threadId: thread,
+      blobId: meta.blob as BlobId,
+      size: meta.size as number,
+      receivedAt: meta.internalDate as number,
+      sort: meta.sort as SortKeys,
+      copies: [copy],
+    })
+    const members = this.threads.get(thread) ?? new Set()
+    members.add(id)
+    this.threads.set(thread, members)
+  }
+
+  #remove(mailbox: MailboxId, uid: Uid, modseq: Modseq): void {
+    const k = key(mailbox, uid)
+    const id = this.byCopy.get(k)
+    if (!id) return
+    this.byCopy.delete(k)
+    const rec = this.emails.get(id) as EmailRec
+    this.#bury(k, { email: id, thread: rec.threadId, modseq })
+    rec.copies.splice(
+      rec.copies.findIndex((c) => c.mailbox === mailbox && c.uid === uid),
+      1,
+    )
+    if (rec.copies.length) return
+    this.emails.delete(id)
+    const members = this.threads.get(rec.threadId) as Set<MessageId>
+    members.delete(id)
+    if (!members.size) this.threads.delete(rec.threadId)
+  }
+
+  #bury(k: string, tomb: Tomb): void {
+    this.#graveyard.set(k, tomb)
+    if (this.#graveyard.size > GRAVEYARD_LIMIT) this.#graveyard.delete(this.#graveyard.keys().next().value as string)
+  }
+
+  async #load(mailbox: MailboxId, uids: Iterable<Uid> | null, signal?: Cancellable): Promise<void> {
+    const set = uids === null ? ALL : uidSet(uids)
+    if (!set.ranges.length) return
+    for await (const page of this.store.fetchMeta(mailbox, set, FIELDS, {}, signal))
+      for (const meta of page) this.#add(meta, mailbox)
+  }
+
+  async #build(signal?: Cancellable): Promise<void> {
+    this.modseq = await this.#highest(signal)
+    for (const mb of await this.store.mailboxes(signal)) {
+      this.mailboxes.set(mb.id, mb)
+      await this.#load(mb.id, null, signal)
+    }
+    for (const t of Object.keys(this.states) as ViewType[]) this.states[t] = this.modseq
+    this.#builtAt = this.modseq
+    this.#built = true
+  }
+
+  /** Brings the view up to the store's current change-log position. Calls are serialised. */
+  sync(signal?: Cancellable): Promise<void> {
+    const run = async () => {
+      if (!this.#built) await this.#build(signal)
+      await this.#catchUp(signal)
+    }
+    const next = (this.#syncing ?? Promise.resolve()).then(run, run)
+    this.#syncing = next.finally(() => {
+      if (this.#syncing === next) this.#syncing = null
+    })
+    return next
+  }
+
+  async #rebuild(signal?: Cancellable): Promise<void> {
+    for (const [k, id] of this.byCopy)
+      this.#bury(k, { email: id, thread: this.emails.get(id)?.threadId ?? null, modseq: this.modseq })
+    this.emails.clear()
+    this.threads.clear()
+    this.byCopy.clear()
+    this.mailboxes.clear()
+    this.#built = false
+    await this.#build(signal)
+  }
+
+  async #catchUp(signal?: Cancellable): Promise<void> {
+    for (;;) {
+      const page = await this.store.changesSince(this.modseq, CHANGES_PAGE, signal)
+      if (page.status === 'expired') {
+        await this.#rebuild(signal)
+        continue
+      }
+      if (!page.changes.length) {
+        if (page.highest > this.modseq) this.modseq = page.highest
+        return
+      }
+      await this.#apply(page.changes, signal)
+      this.modseq = (page.changes.at(-1) as Change).modseq
+      if (!page.more) return
+    }
+  }
+
+  async #apply(changes: readonly Change[], signal?: Cancellable): Promise<void> {
+    const refetch = new Map<MailboxId, Set<Uid>>()
+    let mailboxesChanged = false
+    const mark = (types: readonly ViewType[], modseq: Modseq) => {
+      for (const t of types) this.states[t] = modseq
+    }
+    for (const c of changes) {
+      switch (c.type) {
+        case 'append': {
+          const uids = refetch.get(c.mailbox) ?? new Set()
+          uids.add(c.uid)
+          refetch.set(c.mailbox, uids)
+          this.#bury(key(c.mailbox, c.uid), { email: c.emailId, thread: null, modseq: 0n })
+          mark(['Email', 'Thread', 'Mailbox', 'EmailDelivery'], c.modseq)
+          break
+        }
+        case 'flags': {
+          const uids = refetch.get(c.mailbox) ?? new Set()
+          for (const uid of uidsOf(c.uids)) if (this.byCopy.has(key(c.mailbox, uid))) uids.add(uid)
+          refetch.set(c.mailbox, uids)
+          mark(['Email', 'Mailbox'], c.modseq)
+          break
+        }
+        case 'expunge':
+          for (const uid of uidsOf(c.uids)) {
+            this.#remove(c.mailbox, uid, c.modseq)
+            refetch.get(c.mailbox)?.delete(uid)
+          }
+          mark(['Email', 'Thread', 'Mailbox'], c.modseq)
+          break
+        case 'mailbox-delete':
+          for (const k of [...this.byCopy.keys()])
+            if (k.startsWith(`${c.mailbox}\u0000`))
+              this.#remove(c.mailbox, Number(k.slice(k.indexOf('\u0000') + 1)), c.modseq)
+          for (const [k, t] of this.#graveyard)
+            if (t.modseq === 0n && k.startsWith(`${c.mailbox}\u0000`))
+              this.#graveyard.set(k, { ...t, modseq: c.modseq })
+          refetch.delete(c.mailbox)
+          mailboxesChanged = true
+          mark(['Mailbox', 'Email', 'Thread'], c.modseq)
+          break
+        case 'metadata':
+          if (c.mailbox === null) this.metadataStates.set(c.name, c.modseq)
+          else mark(['Mailbox'], c.modseq)
+          break
+        default:
+          mailboxesChanged = true
+          mark(['Mailbox'], c.modseq)
+      }
+    }
+    if (mailboxesChanged) this.mailboxes = new Map((await this.store.mailboxes(signal)).map((m) => [m.id, m]))
+    for (const [mailbox, uids] of refetch) {
+      if (!this.mailboxes.has(mailbox)) continue
+      await this.#load(mailbox, uids, signal)
+    }
+  }
+
+  /** The state of a metadata-backed type: the newest change to any entry under `prefix`. */
+  metadataState(prefix: string): Modseq {
+    let best = 0n
+    for (const [name, modseq] of this.metadataStates) if (name.startsWith(prefix) && modseq > best) best = modseq
+    return best
+  }
+
+  keywordsOf(rec: EmailRec): Set<string> {
+    const out = new Set<string>()
+    for (const copy of rec.copies) for (const f of copy.flags) out.add(f)
+    return out
+  }
+
+  isUnread(rec: EmailRec): boolean {
+    return !rec.copies.some((c) => hasFlag(c.flags, '\\Seen'))
+  }
+
+  /** Emails of a thread, oldest first (RFC 8621 §3). */
+  threadEmails(thread: ThreadId): EmailRec[] {
+    return [...(this.threads.get(thread) ?? [])]
+      .map((id) => this.emails.get(id) as EmailRec)
+      .toSorted((a, b) => a.receivedAt - b.receivedAt || (a.id < b.id ? -1 : 1))
+  }
+
+  mailboxCounts(mailbox: MailboxId): {
+    totalEmails: number
+    unreadEmails: number
+    totalThreads: number
+    unreadThreads: number
+  } {
+    const emails = new Set<MessageId>()
+    for (const [k, id] of this.byCopy) if (k.startsWith(`${mailbox}\u0000`)) emails.add(id)
+    const threads = new Set<ThreadId>()
+    const unreadThreads = new Set<ThreadId>()
+    let unread = 0
+    for (const id of emails) {
+      const rec = this.emails.get(id) as EmailRec
+      threads.add(rec.threadId)
+      if (this.isUnread(rec)) {
+        unread++
+        unreadThreads.add(rec.threadId)
+      }
+    }
+    return {
+      totalEmails: emails.size,
+      unreadEmails: unread,
+      totalThreads: threads.size,
+      unreadThreads: unreadThreads.size,
+    }
+  }
+
+  async #window(since: Modseq, signal?: Cancellable): Promise<Change[]> {
+    const out: Change[] = []
+    let at = since
+    while (at < this.modseq) {
+      const page = await this.store.changesSince(at, CHANGES_PAGE, signal)
+      if (page.status === 'expired') throw new MethodError('cannotCalculateChanges', 'the change log was trimmed')
+      for (const c of page.changes) if (c.modseq <= this.modseq) out.push(c)
+      if (!page.more) break
+      at = (page.changes.at(-1) as Change).modseq
+    }
+    return out
+  }
+
+  #checkSince(since: Modseq | null): Modseq {
+    if (since === null || since > this.modseq) throw new MethodError('cannotCalculateChanges', 'unknown state')
+    return since
+  }
+
+  /** Copies the given mailbox lost when it was deleted at `modseq`. */
+  #deletedWith(mailbox: MailboxId, modseq: Modseq): string[] {
+    if (modseq <= this.#builtAt)
+      throw new MethodError('cannotCalculateChanges', 'a mailbox was deleted before this server loaded the account')
+    const prefix = `${mailbox}\u0000`
+    return [...this.#graveyard].filter(([k, t]) => k.startsWith(prefix) && t.modseq === modseq).map(([k]) => k)
+  }
+
+  #resolve(k: string, appended: ReadonlyMap<string, MessageId>): Tomb | null {
+    const id = appended.get(k) ?? this.byCopy.get(k)
+    const tomb = this.#graveyard.get(k)
+    if (id) return { email: id, thread: this.emails.get(id)?.threadId ?? tomb?.thread ?? null, modseq: 0n }
+    return tomb ?? null
+  }
+
+  /**
+   * Replays the store change log after `since` (RFC 8620 §5.2). An email existed at `since` when one of its copies
+   * was not appended inside the window; it exists at the cut when a copy is live after replaying up to the cut.
+   */
+  async #emailWindow(since: Modseq, max: number | null, signal?: Cancellable) {
+    const window = await this.#window(since, signal)
+    const appended = new Map<string, MessageId>()
+    for (const c of window) if (c.type === 'append') appended.set(key(c.mailbox, c.uid), c.emailId)
+    const must = (k: string): Tomb => {
+      const t = this.#resolve(k, appended)
+      if (!t) throw new MethodError('cannotCalculateChanges', 'a removed message can no longer be identified')
+      return t
+    }
+    const removed = (c: Change): string[] => {
+      if (c.type === 'expunge') return [...uidsOf(c.uids)].map((uid) => key(c.mailbox, uid))
+      if (c.type === 'mailbox-delete') return this.#deletedWith(c.mailbox, c.modseq)
+      return []
+    }
+    const keysOf = (c: Change): string[] => {
+      if (c.type === 'append') return [key(c.mailbox, c.uid)]
+      if (c.type === 'flags')
+        return [...uidsOf(c.uids)].map((uid) => key(c.mailbox, uid)).filter((k) => this.#resolve(k, appended))
+      return removed(c)
+    }
+    // the cut: whole commits, at most `max` distinct emails
+    let end = window.length
+    let cut = this.modseq
+    if (max !== null) {
+      const seen = new Set<MessageId>()
+      for (let i = 0; i < window.length; ) {
+        const modseq = (window[i] as Change).modseq
+        let j = i
+        while (j < window.length && (window[j] as Change).modseq === modseq) j++
+        const group = new Set(seen)
+        for (const c of window.slice(i, j)) for (const k of keysOf(c)) group.add(must(k).email)
+        if (group.size > max) {
+          if (i === 0) throw new MethodError('cannotCalculateChanges', 'one commit changes more than maxChanges')
+          end = i
+          cut = (window[i - 1] as Change).modseq
+          break
+        }
+        for (const id of group) seen.add(id)
+        i = j
+      }
+    }
+    const old = new Map<MessageId, Set<string>>()
+    for (const c of window)
+      for (const k of removed(c)) {
+        if (appended.has(k)) continue
+        const id = must(k).email
+        const set = old.get(id) ?? new Set()
+        set.add(k)
+        old.set(id, set)
+      }
+    const touched = new Map<MessageId, { live: Set<string>; existed: boolean; thread: ThreadId | null }>()
+    const touch = (k: string) => {
+      const t = must(k)
+      let entry = touched.get(t.email)
+      if (!entry) {
+        const rec = this.emails.get(t.email)
+        const live = new Set(old.get(t.email))
+        for (const c of rec?.copies ?? []) {
+          const ck = key(c.mailbox, c.uid)
+          if (!appended.has(ck)) live.add(ck)
+        }
+        entry = { live, existed: live.size > 0, thread: rec?.threadId ?? t.thread }
+        touched.set(t.email, entry)
+      }
+      return entry
+    }
+    for (const c of window.slice(0, end)) {
+      if (c.type === 'append') touch(key(c.mailbox, c.uid)).live.add(key(c.mailbox, c.uid))
+      else if (c.type === 'flags') for (const k of keysOf(c)) touch(k)
+      else for (const k of removed(c)) touch(k).live.delete(k)
+    }
+    return { cut, hasMore: end < window.length, touched }
+  }
+
+  /** RFC 8620 §5.2 for Email and Thread. */
+  async changes(type: 'Email' | 'Thread', sinceState: Modseq | null, max: number | null, signal?: Cancellable) {
+    const since = this.#checkSince(sinceState)
+    const empty = { created: [] as string[], updated: [] as string[], destroyed: [] as string[] }
+    if (since >= this.states[type])
+      return { oldState: String(since), newState: String(since), hasMoreChanges: false, ...empty }
+    const { cut, hasMore, touched } = await this.#emailWindow(since, max, signal)
+    const classify = (id: string, existed: boolean, exists: boolean) => {
+      if (existed && exists) empty.updated.push(id)
+      else if (exists) empty.created.push(id)
+      else if (existed) empty.destroyed.push(id)
+    }
+    if (type === 'Email') for (const [id, e] of touched) classify(id, e.existed, e.live.size > 0)
+    else {
+      const threads = new Map<ThreadId, { existed: boolean; exists: boolean }>()
+      for (const e of touched.values()) {
+        if (e.thread === null) continue
+        const t = threads.get(e.thread) ?? { existed: false, exists: false }
+        const others = [...(this.threads.get(e.thread) ?? [])].some((m) => !touched.has(m))
+        t.existed ||= e.existed || others
+        t.exists ||= e.live.size > 0 || others
+        threads.set(e.thread, t)
+      }
+      for (const [id, t] of threads) classify(id, t.existed, t.exists)
+    }
+    return {
+      oldState: String(since),
+      newState: String(hasMore ? cut : this.states[type]),
+      hasMoreChanges: hasMore,
+      ...empty,
+    } satisfies Changes
+  }
+
+  /** RFC 8621 §2.2 Mailbox/changes; whole commits, at most `max` mailboxes. */
+  async mailboxChanges(sinceState: Modseq | null, max: number | null, signal?: Cancellable): Promise<MailboxChanges> {
+    const since = this.#checkSince(sinceState)
+    if (since >= this.states.Mailbox)
+      return {
+        oldState: String(since),
+        newState: String(since),
+        hasMoreChanges: false,
+        created: [],
+        updated: [],
+        destroyed: [],
+        updatedProperties: null,
+      }
+    const window = (await this.#window(since, signal)).filter((c) => c.mailbox !== null)
+    const created = new Set<MailboxId>()
+    const deleted = new Set<MailboxId>()
+    const touched = new Map<MailboxId, boolean>()
+    let hasMore = false
+    let cut = this.states.Mailbox
+    for (let i = 0; i < window.length; ) {
+      const modseq = (window[i] as Change).modseq
+      let j = i
+      while (j < window.length && (window[j] as Change).modseq === modseq) j++
+      const group = window.slice(i, j)
+      const ids = new Set([...touched.keys(), ...group.map((c) => c.mailbox as MailboxId)])
+      if (max !== null && ids.size > max) {
+        if (i === 0) throw new MethodError('cannotCalculateChanges', 'one commit changes more than maxChanges')
+        hasMore = true
+        cut = (window[i - 1] as Change).modseq
+        break
+      }
+      for (const c of group) {
+        const mailbox = c.mailbox as MailboxId
+        if (c.type === 'mailbox-create') created.add(mailbox)
+        if (c.type === 'mailbox-delete') deleted.add(mailbox)
+        const countsOnly = c.type === 'append' || c.type === 'flags' || c.type === 'expunge'
+        touched.set(mailbox, (touched.get(mailbox) ?? true) && countsOnly)
+      }
+      i = j
+    }
+    const out = { created: [] as string[], updated: [] as string[], destroyed: [] as string[] }
+    let countsOnly = true
+    for (const [id, onlyCounts] of touched) {
+      const made = created.has(id)
+      const gone = deleted.has(id)
+      if (made && !gone) out.created.push(id)
+      else if (gone && !made) out.destroyed.push(id)
+      else if (!made && !gone) {
+        out.updated.push(id)
+        countsOnly &&= onlyCounts
+      }
+    }
+    return {
+      oldState: String(since),
+      newState: String(cut),
+      hasMoreChanges: hasMore,
+      ...out,
+      updatedProperties: out.updated.length && countsOnly ? COUNT_PROPERTIES : null,
+    }
+  }
+}
