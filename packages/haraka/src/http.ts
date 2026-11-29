@@ -86,7 +86,10 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
       if (mount === undefined) return sendResponse(res, text(404, 'not found\n'))
       const refused = await opts.authorize(mount, request, req.socket.remoteAddress as string)
       if (refused !== null) return sendResponse(res, refused)
-      return sendResponse(res, await mount.handle(request, controller.signal))
+      return sendResponse(
+        res,
+        await mount.handle(request, controller.signal, { ip: req.socket.remoteAddress as string, secure }),
+      )
     }
     run().catch((err: unknown) => {
       log.error(`${req.method} ${req.url} failed: ${(err as Error).message}`, err as Error)
