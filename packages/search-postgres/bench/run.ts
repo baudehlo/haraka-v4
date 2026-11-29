@@ -1,6 +1,4 @@
 import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { parseArgs } from 'node:util'
 import type { AccountId } from '@haraka/core'
 import type { PostgresSearchIndex } from '@haraka/search-postgres'
@@ -18,8 +16,8 @@ async function bench(
   repeat: number,
   out: (s: string) => void,
 ) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-pg-bench-'))
-  const { index, size } = await openDriver(driver, dir)
+  // the postgres drivers keep nothing on local disk
+  const { index, size } = await openDriver(driver, '')
   const pg = index as PostgresSearchIndex
   try {
     const account = 'bench' as AccountId
@@ -46,7 +44,6 @@ async function bench(
     return { ...result, relations, ranked }
   } finally {
     await index.close()
-    fs.rmSync(dir, { recursive: true, force: true })
   }
 }
 
