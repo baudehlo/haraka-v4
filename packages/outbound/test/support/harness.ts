@@ -45,6 +45,7 @@ export interface HarnessOptions {
   readonly ports?: Readonly<Record<string, number>>
   readonly pool?: { maxMessages?: number; idleMs?: number }
   readonly lmtp?: boolean
+  readonly onLine?: (line: string) => void
 }
 
 /** A runner on the real kernel, a memory queue, a zone resolver and the SMTP transport dialling `port` on every MX. */
@@ -54,6 +55,7 @@ export function harness(opts: HarnessOptions) {
   const kit = createTestKernel<OutboundHooks>({
     hooks: outboundHookTable as HookTable<OutboundHooks>,
     plugins: opts.plugins ?? [],
+    ...(opts.onLine && { onLine: opts.onLine }),
   })
   const pool = new ConnectionPool({
     maxMessages: opts.pool?.maxMessages ?? 100,

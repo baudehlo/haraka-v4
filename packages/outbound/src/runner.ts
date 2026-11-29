@@ -1,3 +1,4 @@
+import diagnostics_channel from 'node:diagnostics_channel'
 import type { Clock, DnsResolver, EnhancedStatus, HookKernel, Logger, Reply } from '@haraka/core'
 import type {
   DeferInfo,
@@ -78,6 +79,19 @@ interface Ended {
   /** Dropped by a `deferred` handler's `discard`: no DSN. */
   readonly discarded?: boolean
 }
+
+/** `node:diagnostics_channel` messages of outbound delivery (core `DiagnosticChannels` style; tools/log-ids marks). */
+export interface OutboundChannels {
+  'haraka:delivery:start': {
+    readonly queue: QueueItem['id']
+    readonly attempt: number
+    readonly destination: Destination
+  }
+  'haraka:delivery:end': { readonly queue: QueueItem['id']; readonly attempt: number }
+}
+
+const startChannel = diagnostics_channel.channel('haraka:delivery:start')
+const endChannel = diagnostics_channel.channel('haraka:delivery:end')
 
 const ok = (r: Reply) => r.code >= 200 && r.code < 300
 const destKey = (d: Destination) =>
@@ -227,6 +241,9 @@ export class OutboundRunner {
       origin: 'outbound',
     })
     this.counts.attempts++
+    if (startChannel.hasSubscribers) {
+      startChannel.publish({ queue: item.id, attempt: attempt.attempt, destination: item.destination })
+    }
     const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(this.#o.settings().leaseMs * 0.9)])
     try {
       await this.#run(lease, attempt, log, signal)
@@ -234,6 +251,7 @@ export class OutboundRunner {
     } catch (err) {
       await this.#crashed(lease, attempt, log, err)
     }
+    if (endChannel.hasSubscribers) endChannel.publish({ queue: item.id, attempt: attempt.attempt })
   }
 
   async #crashed(lease: Lease, attempt: DeliveryAttempt, log: Logger, err: unknown): Promise<void> {

@@ -177,6 +177,7 @@ export class SmtpTransport implements OutboundTransport {
     const pooled = await this.#o.pool.take(key)
     if (pooled) {
       if (planTls(policy, pooled.capabilities, pooled.tls).step === 'proceed') {
+        pooled.bind(log)
         pooled.log.info(`reusing connection for ${item.id} (message ${pooled.messages + 1})`)
         return { client: pooled, key, attempt: null }
       }

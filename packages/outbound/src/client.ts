@@ -134,6 +134,12 @@ export class SmtpClient {
     return (this.#conn as DriverConnection<SmtpClientInput>).log
   }
 
+  /** Rebinds the connection's lines to the message it now carries (a pooled connection serves many). */
+  bind(log: Logger): void {
+    const { queue_id, trace_id, txn_id, tenant } = log.context
+    ;(this.#conn as DriverConnection<SmtpClientInput>).rebind({ queue_id, trace_id, txn_id, tenant })
+  }
+
   get capabilities(): PeerCapabilities {
     return this.#caps
   }
