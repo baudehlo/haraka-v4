@@ -9,6 +9,10 @@ import { SmtpClient, socketDialer } from '@haraka/outbound'
  */
 const [flag, dir] = process.argv.slice(2) as [string, string]
 if (flag === '-i') fs.mkdirSync(path.join(dir, 'config'), { recursive: true })
+else if (process.env.FAKE_V3 === 'crash') {
+  process.stderr.write('fake v3: cannot start\n')
+  process.exit(3)
+} else if (process.env.FAKE_V3 === 'idle') setInterval(() => undefined, 1000)
 else {
   const log = createLogger({ sinks: [jsonSink(() => undefined)], level: 'emerg' }, { scope: 'worker:0' })
   const target = {

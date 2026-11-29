@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { describe, it } from 'node:test'
 import { main } from '../../bench/outbound/run.ts'
-import { cpuSeconds, v3QueueFile } from '../../bench/outbound/v3.ts'
+import { cpuSeconds, parseCpuTime, v3QueueFile } from '../../bench/outbound/v3.ts'
+import { runV4 } from '../../bench/outbound/v4.ts'
 
 const fake = path.join(import.meta.dirname, 'fixtures', 'fake-v3-outbound.ts')
+const failing = path.join(import.meta.dirname, 'fixtures', 'fake-v4-fails.ts')
+const CLI = path.join(import.meta.dirname, '..', '..', 'bench', 'outbound', 'run.ts')
 
 describe('outbound benchmark', () => {
   it('drains the same queue through v4 and a v3 stand-in to one sink, and compares', async () => {
@@ -22,6 +27,44 @@ describe('outbound benchmark', () => {
     assert.equal(only.length, 1)
   })
 
+  it('reports a v3 that exits, a v3 that delivers nothing in time, and a failing v4 run', async () => {
+    const env = (v: string) => {
+      process.env.FAKE_V3 = v
+    }
+    try {
+      env('crash')
+      await assert.rejects(main(['--messages', '2', '--only', 'v3'], fake), /v3 exited 3: fake v3: cannot start/)
+      env('idle')
+      await assert.rejects(
+        main(['--messages', '2', '--only', 'v3', '--v3-limit', '300'], fake),
+        /v3 delivered 0 of 2 in 300 ms/,
+      )
+    } finally {
+      delete process.env.FAKE_V3
+    }
+    await assert.rejects(main(['--messages', '1', '--only', 'v4'], fake, failing), /v4 exited 2/)
+  })
+
+  it('throws when v4 cannot deliver everything', async () => {
+    await assert.rejects(
+      runV4({ port: 1, messages: 1, size: 10, concurrency: 1, queue: 'memory' }),
+      /v4 delivered 0 of 1/,
+    )
+  })
+
+  it('runs as a command', async () => {
+    const out = await promisify(execFile)(process.execPath, [
+      CLI,
+      '--messages',
+      '2',
+      '--only',
+      'v4',
+      '--queue',
+      'memory',
+    ])
+    assert.match(out.stdout, /^v4 {2}2 msgs/)
+  })
+
   it('writes v3 queue files and reads CPU time', () => {
     const f = v3QueueFile(3, 100, 1_700_000_000_000)
     assert.match(f.name, /^1700000000000_1700000000000_0_\d+_[0-9a-f]{8}_3_bench$/)
@@ -30,5 +73,7 @@ describe('outbound benchmark', () => {
     assert.equal(todo.rcpt_to[0].original, '<u3@bench.test>')
     assert.match(f.bytes.subarray(4 + len).toString(), /^From: <bench@src\.test>/)
     assert.ok(cpuSeconds(process.pid) >= 0)
+    assert.equal(parseCpuTime(' 1:02.50\n'), 62.5)
+    assert.equal(parseCpuTime('1-02:03:04.5'), 86400 + 7384.5)
   })
 })

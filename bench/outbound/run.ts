@@ -44,9 +44,10 @@ export interface Result {
 async function runV4(
   sink: Sink,
   o: { messages: number; size: number; concurrency: number; queue: 'fs' | 'memory' },
+  entry: string,
 ): Promise<Result> {
   const before = await sink.count()
-  const child: ChildProcess = fork(path.join(here, 'v4.ts'), [JSON.stringify({ port: sink.port, ...o })])
+  const child: ChildProcess = fork(entry, [JSON.stringify({ port: sink.port, ...o })])
   const r = await new Promise<{ ms: number; cpuMs: number }>((resolve, reject) => {
     child.once('message', (m: { ms: number; cpuMs: number }) => resolve(m))
     child.once('exit', (code) => code && reject(new Error(`v4 exited ${code}`)))
@@ -66,6 +67,7 @@ async function runV3(
   sink: Sink,
   o: { messages: number; size: number; concurrency: number },
   bin: string | undefined,
+  limitMs: number,
 ): Promise<Result> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-outbound-v3-'))
   try {
@@ -81,7 +83,10 @@ async function runV3(
       const now = await sink.count()
       if (now.count - before.count >= o.messages) break
       if (child.exitCode !== null) throw new Error(`v3 exited ${child.exitCode}: ${stderr.slice(-2000)}`)
-      if (performance.now() - t0 > 600_000) throw new Error(`v3 delivered ${now.count - before.count} in 10 min`)
+      if (performance.now() - t0 > limitMs) {
+        child.kill('SIGTERM')
+        throw new Error(`v3 delivered ${now.count - before.count} of ${o.messages} in ${limitMs} ms`)
+      }
       await new Promise((r) => setTimeout(r, 20))
     }
     const ms = performance.now() - t0
@@ -107,7 +112,8 @@ async function runV3(
  * v4 outbound and by Haraka v3.4.2 to one v4-engine sink in its own process. v3's time includes its start-up and queue
  * load (it delivers its queue at boot); v4's starts with a filled FS queue.
  */
-export async function main(argv: string[], v3Bin?: string): Promise<Result[]> {
+/** `v3Bin` and `v4Entry` replace Haraka v3 and the v4 child in tests. */
+export async function main(argv: string[], v3Bin?: string, v4Entry = path.join(here, 'v4.ts')): Promise<Result[]> {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -116,6 +122,8 @@ export async function main(argv: string[], v3Bin?: string): Promise<Result[]> {
       concurrency: { type: 'string', default: '10' },
       only: { type: 'string' },
       queue: { type: 'string', default: 'fs' },
+      /** Give up on v3 after this many ms. */
+      'v3-limit': { type: 'string', default: '600000' },
     },
   })
   const o = {
@@ -127,8 +135,8 @@ export async function main(argv: string[], v3Bin?: string): Promise<Result[]> {
   const sink = await startSinkProcess()
   try {
     const results: Result[] = []
-    if (values.only !== 'v3') results.push(await runV4(sink, o))
-    if (values.only !== 'v4') results.push(await runV3(sink, o, v3Bin))
+    if (values.only !== 'v3') results.push(await runV4(sink, o, v4Entry))
+    if (values.only !== 'v4') results.push(await runV3(sink, o, v3Bin, Number(values['v3-limit'])))
     for (const r of results) {
       process.stdout.write(
         `${r.target}  ${r.messages} msgs  ${r.ms.toFixed(0)} ms  ${r.msgPerSec.toFixed(0)} msg/s  ${r.cpuMsPerMsg.toFixed(3)} CPU ms/msg  ${r.connections} connections\n`,
