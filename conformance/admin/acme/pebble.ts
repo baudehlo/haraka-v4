@@ -91,6 +91,8 @@ export function summarize(r: PebbleResult): string {
   return lines.join('\n')
 }
 
+/* node:coverage disable */
+// Needs Docker and a pulled image; run by hand, the result is recorded in docs/s-admin/acme/STATUS.md.
 async function until(probe: () => Promise<boolean>, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!(await probe().catch(() => false))) {
@@ -99,8 +101,6 @@ async function until(probe: () => Promise<boolean>, timeoutMs: number): Promise<
   }
 }
 
-/* node:coverage disable */
-// Needs Docker and a pulled image; run by hand, the result is recorded in docs/s-admin/acme/STATUS.md.
 export async function runPebble(names = ['host.docker.internal']): Promise<PebbleResult> {
   const work = await mkdtemp(path.join(tmpdir(), 's-admin-acme-pebble-'))
   const lines: string[] = []

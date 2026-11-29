@@ -245,6 +245,28 @@ describe('acme names and storage', () => {
     )
   })
 
+  it('loadCertificates: SAN-less certificates, unreadable order.json, a file where the directory should be', async () => {
+    const { createTestCa } = await import('../../../conformance/admin/acme/ca.ts')
+    const { describeCertificate, loadCertificates } = await import('../src/acme/index.ts')
+    const ca = createTestCa('No SAN')
+    assert.deepEqual(describeCertificate('x', '', ca.pem, null).names, [])
+    const base = path.join(env.dir, 'odd.example')
+    mkdirSync(path.join(base, 'order.json'), { recursive: true })
+    writeFileSync(path.join(base, 'key.pem'), 'k')
+    writeFileSync(path.join(base, 'cert.pem'), ca.pem)
+    const skipped: string[] = []
+    assert.deepEqual(
+      await loadCertificates(env.dir, (id, err) => skipped.push(`${id}:${(err as NodeJS.ErrnoException).code}`)),
+      [],
+    )
+    assert.deepEqual(skipped, ['odd.example:EISDIR'])
+    assert.deepEqual(await loadCertificates(path.join(env.dir, 'missing'), () => {}), [])
+    await assert.rejects(
+      loadCertificates(path.join(base, 'key.pem'), () => {}),
+      { code: 'ENOTDIR' },
+    )
+  })
+
   it('loadAccountKey creates once and then reuses; a corrupt file is an error', async () => {
     const a = await loadAccountKey(env.dir)
     const b = await loadAccountKey(env.dir)
