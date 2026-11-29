@@ -1,0 +1,52 @@
+import type { Infer, Shape } from '@haraka/config'
+
+/** `onboard.ini`: inputs to the DNS records and the doctor. Client host names and MTA-STS come from autoconfig.ini. */
+export const onboardConfigShape = {
+  main: {
+    /** Inbound MX host names, in preference order; empty = config/me. */
+    mx: 'list=',
+    /** This server's public addresses: SPF `ip4:`/`ip6:`, the mail host's A/AAAA and the PTR check. */
+    ipv4: 'list=',
+    ipv6: 'list=',
+    ttl: { type: 'int', default: 3600, min: 60, max: 86_400 },
+    /** Where DMARC and TLS-RPT aggregate reports go; empty = postmaster@<domain>. */
+    report_address: 'string=',
+  },
+  spf: {
+    /** `-all` (fail) or `~all` (softfail) for everything not listed. */
+    all: 'enum:-all|~all=-all',
+    /** Other senders for the domain (`include:` targets). */
+    include: 'list=',
+  },
+  dmarc: {
+    policy: 'enum:none|quarantine|reject=quarantine',
+    /** `pct` is obsolete in DMARCbis (RFC 9989); only the policy, alignment and reports are published. */
+    adkim: 'enum:r|s=r',
+    aspf: 'enum:r|s=r',
+  },
+  dkim: {
+    algorithm: 'enum:rsa-sha256|ed25519-sha256=rsa-sha256',
+    bits: { type: 'int', default: 2048, min: 1024, max: 4096 },
+    /** Key directory; empty = dkim_sign.ini `keys_dir` relative to the config directory. */
+    dir: 'string=',
+  },
+  dane: {
+    /** Publish TLSA `3 1 1` for each MX host (RFC 7672). Needs DNSSEC on the zone. */
+    enabled: 'bool=false',
+  },
+  doctor: {
+    timeout: 'duration=5s',
+  },
+  acme: {
+    enabled: 'bool=false',
+    directory_url: 'string=https://acme-v02.api.letsencrypt.org/directory',
+    email: 'string=',
+    /** Certificates and the account key; empty = `<config>/acme`. */
+    dir: 'string=',
+    /** A standalone HTTP-01 responder (`0.0.0.0:80`) when the shared listener is not on port 80; empty = none. */
+    listen: 'string=',
+    renew_before_days: { type: 'int', default: 30, min: 1, max: 60 },
+  },
+} as const satisfies Shape
+
+export type OnboardConfig = Infer<typeof onboardConfigShape>
