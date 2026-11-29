@@ -89,7 +89,7 @@ describe('the haraka CLI', () => {
     const off = guardProcess(log, (code) => void exits.push(code))
     process.emit('unhandledRejection', new Error('dropped'), Promise.resolve())
     process.emit('unhandledRejection', 'plain', Promise.resolve())
-    process.emit('uncaughtException', new Error('broken'), 'uncaughtException')
+    process.emit('uncaughtException' as never, new Error('broken') as never)
     off()
     assert.deepEqual(exits, [1])
     assert.ok(lines.some((l) => /unhandled rejection: Error: dropped/.test(l)))

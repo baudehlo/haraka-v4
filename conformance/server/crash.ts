@@ -62,17 +62,53 @@ const tx = (rcpt: string, extra = '') => [
 ]
 
 export const crashCases: readonly CrashCase[] = [
-  ...['throw', 'reject', 'hang'].map((k) => ({ name: `native ${k} in helo`, lines: [`HELO ${k}.test`], expect: /^451 / })),
-  ...['throw', 'reject', 'hang'].map((k) => ({ name: `native ${k} in mail`, lines: ['EHLO c.test', `MAIL FROM:<${k}@x.test>`], expect: /^451 4\.3\.0 / })),
-  ...['throw', 'reject', 'hang'].map((k) => ({ name: `native ${k} in rcpt`, lines: ['EHLO c.test', 'MAIL FROM:<ok@x.test>', `RCPT TO:<${k}@example.com>`], expect: /^451 4\.3\.0 / })),
-  { name: 'native dropped promise in rcpt', lines: ['EHLO c.test', ...tx('dropped')], expect: /^250 2\.0\.0 accepted / },
-  ...['throw', 'reject', 'hang'].map((k) => ({ name: `native ${k} in data_post`, lines: ['EHLO c.test', ...tx('ok', `X-Crash: ${k}\r\n`)], expect: /^451 4\.3\.0 / })),
-  ...['throw', 'reject', 'hang'].map((k) => ({ name: `native ${k} in queue`, lines: ['EHLO c.test', ...tx('ok', `X-Crash-Queue: ${k}\r\n`)], expect: /^451 4\.3\.0 / })),
-  { name: 'v3 throw in rcpt', lines: ['EHLO c.test', 'MAIL FROM:<ok@x.test>', 'RCPT TO:<lthrow@example.com>'], expect: /^451 4\.3\.0 / },
-  { name: 'v3 next() never called in rcpt', lines: ['EHLO c.test', 'MAIL FROM:<ok@x.test>', 'RCPT TO:<lhang@example.com>'], expect: /^451 4\.3\.0 / },
+  ...['throw', 'reject', 'hang'].map((k) => ({
+    name: `native ${k} in helo`,
+    lines: [`HELO ${k}.test`],
+    expect: /^451 /,
+  })),
+  ...['throw', 'reject', 'hang'].map((k) => ({
+    name: `native ${k} in mail`,
+    lines: ['EHLO c.test', `MAIL FROM:<${k}@x.test>`],
+    expect: /^451 4\.3\.0 /,
+  })),
+  ...['throw', 'reject', 'hang'].map((k) => ({
+    name: `native ${k} in rcpt`,
+    lines: ['EHLO c.test', 'MAIL FROM:<ok@x.test>', `RCPT TO:<${k}@example.com>`],
+    expect: /^451 4\.3\.0 /,
+  })),
+  {
+    name: 'native dropped promise in rcpt',
+    lines: ['EHLO c.test', ...tx('dropped')],
+    expect: /^250 2\.0\.0 accepted /,
+  },
+  ...['throw', 'reject', 'hang'].map((k) => ({
+    name: `native ${k} in data_post`,
+    lines: ['EHLO c.test', ...tx('ok', `X-Crash: ${k}\r\n`)],
+    expect: /^451 4\.3\.0 /,
+  })),
+  ...['throw', 'reject', 'hang'].map((k) => ({
+    name: `native ${k} in queue`,
+    lines: ['EHLO c.test', ...tx('ok', `X-Crash-Queue: ${k}\r\n`)],
+    expect: /^451 4\.3\.0 /,
+  })),
+  {
+    name: 'v3 throw in rcpt',
+    lines: ['EHLO c.test', 'MAIL FROM:<ok@x.test>', 'RCPT TO:<lthrow@example.com>'],
+    expect: /^451 4\.3\.0 /,
+  },
+  {
+    name: 'v3 next() never called in rcpt',
+    lines: ['EHLO c.test', 'MAIL FROM:<ok@x.test>', 'RCPT TO:<lhang@example.com>'],
+    expect: /^451 4\.3\.0 /,
+  },
   { name: 'v3 next() twice in rcpt', lines: ['EHLO c.test', ...tx('ldouble')], expect: /^250 2\.0\.0 accepted / },
   { name: 'v3 async reject in mail', lines: ['EHLO c.test', 'MAIL FROM:<lreject@x.test>'], expect: /^451 4\.3\.0 / },
-  { name: 'a clean transaction after all of them', lines: ['EHLO c.test', ...tx('fine')], expect: /^250 2\.0\.0 accepted / },
+  {
+    name: 'a clean transaction after all of them',
+    lines: ['EHLO c.test', ...tx('fine')],
+    expect: /^250 2\.0\.0 accepted /,
+  },
 ]
 
 /** An install root with the crash plugins: `haraka -c <dir>`. */
@@ -106,7 +142,11 @@ async function converse(port: number, lines: readonly string[]): Promise<string[
     let sent = 0
     socket.on('data', (d: string) => {
       buf += d
-      for (let m = /^(?:\d{3}-[^\n]*\n)*\d{3}(?: [^\n]*)?\n/.exec(buf); m; m = /^(?:\d{3}-[^\n]*\n)*\d{3}(?: [^\n]*)?\n/.exec(buf)) {
+      for (
+        let m = /^(?:\d{3}-[^\n]*\n)*\d{3}(?: [^\n]*)?\n/.exec(buf);
+        m;
+        m = /^(?:\d{3}-[^\n]*\n)*\d{3}(?: [^\n]*)?\n/.exec(buf)
+      ) {
         buf = buf.slice(m[0].length)
         replies.push(m[0].trimEnd())
         if (--want === 0) {
@@ -127,25 +167,37 @@ export interface CrashResult {
 }
 
 /** Runs every case against a running server; then the process must still answer /livez. */
-export async function runCrashCases(port: number, httpPort: number): Promise<{ results: CrashResult[]; alive: boolean }> {
+export async function runCrashCases(
+  port: number,
+  httpPort: number,
+): Promise<{ results: CrashResult[]; alive: boolean }> {
   const results: CrashResult[] = []
   for (const c of crashCases) {
     const replies = await converse(port, c.lines).catch((err: Error) => [`connection failed: ${err.message}`])
     const reply = replies.at(-1) ?? ''
     results.push({ name: c.name, reply, ok: c.expect.test(reply) })
   }
-  const live = await fetch(`http://127.0.0.1:${httpPort}/api/v1/livez`).then((r) => r.ok, () => false)
+  const live = await fetch(`http://127.0.0.1:${httpPort}/api/v1/livez`).then(
+    (r) => r.ok,
+    () => false,
+  )
   return { results, alive: live }
 }
 
-export async function main(argv: string[], out: (s: string) => void = (s) => void process.stdout.write(s)): Promise<number> {
+export async function main(
+  argv: string[],
+  out: (s: string) => void = (s) => void process.stdout.write(s),
+): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     options: {
       dir: { type: 'string', default: path.join(import.meta.dirname, '..', 'work', 'crash-server') },
       port: { type: 'string', default: '21125' },
       http: { type: 'string', default: '21180' },
-      cli: { type: 'string', default: path.join(import.meta.dirname, '..', '..', 'packages', 'haraka', 'src', 'cli.ts') },
+      cli: {
+        type: 'string',
+        default: path.join(import.meta.dirname, '..', '..', 'packages', 'haraka', 'src', 'cli.ts'),
+      },
     },
   })
   const port = Number(values.port)

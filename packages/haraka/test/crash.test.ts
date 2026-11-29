@@ -45,9 +45,19 @@ describe('crash injection never takes the process down (00 §8 phase 1 exit chec
 
   it('the runner reports failure against a server that is not there', async () => {
     const lines: string[] = []
-    const code = await main(['--dir', path.join(work, `crash-cli-${process.pid}`), '--port', '21126', '--http', '21181', '--cli', path.join(work, 'missing-cli.ts')], (s) => void lines.push(s)).catch(
-      (err: Error) => err,
-    )
+    const code = await main(
+      [
+        '--dir',
+        path.join(work, `crash-cli-${process.pid}`),
+        '--port',
+        '21126',
+        '--http',
+        '21181',
+        '--cli',
+        path.join(work, 'missing-cli.ts'),
+      ],
+      (s) => void lines.push(s),
+    ).catch((err: Error) => err)
     assert.ok(code instanceof Error || code === 1)
   })
 })

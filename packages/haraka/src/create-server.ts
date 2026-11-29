@@ -33,7 +33,7 @@ import {
   type TransactionId,
 } from '@haraka/core'
 import { logger as legacyLogger, registry as legacyRegistry } from '@haraka/legacy'
-import { queueStoreRef } from '@haraka/queue'
+import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
   auth as authExtension,
   chunking,
@@ -50,7 +50,16 @@ import { createStoreService, storeServiceRef } from '@haraka/store'
 import { messageIndexer } from '@haraka/message-index'
 import { createWireDriver, type RunningListener } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
-import { httpSchema, logSchema, readListeners, readMe, readServices, smtpSchema, tlsSchema } from './config.ts'
+import {
+  httpSchema,
+  logSchema,
+  queueSchema,
+  readListeners,
+  readMe,
+  readServices,
+  smtpSchema,
+  tlsSchema,
+} from './config.ts'
 import { systemResolver } from './dns.ts'
 import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
@@ -159,7 +168,17 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   if (!injected.has(dnsServiceRef.id)) registry.provide(dnsServiceRef, systemResolver())
   if (!injected.has(clockServiceRef.id))
     registry.provide(clockServiceRef, { now: Date.now, monotonic: () => performance.now() })
-  if (options.queue && !injected.has(queueStoreRef.id)) registry.provide(queueStoreRef, options.queue)
+  if (!injected.has(queueStoreRef.id)) {
+    const queueCfg = (await loader.load('queue.ini', queueSchema)).current().value.main
+    // daemon mode keeps v3's <root>/queue; library mode queues only when given a store or a queue.ini dir
+    const dir = queueCfg.dir ?? (root === null ? null : 'queue')
+    const queue =
+      options.queue ??
+      (dir === null
+        ? undefined
+        : createFsQueueStore({ dir: path.resolve(root ?? process.cwd(), dir), log, fsync: queueCfg.fsync }))
+    if (queue) registry.provide(queueStoreRef, queue)
+  }
   if (options.store && !injected.has(storeServiceRef.id)) {
     registry.provide(
       storeServiceRef,

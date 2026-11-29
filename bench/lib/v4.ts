@@ -65,7 +65,11 @@ export function v4Target(root = v4Root, cli = v4Cli): Target {
       if (!inst) return { unavailable: `no v4 instance for plugin set "${plugins}"` }
       const dir = path.join(root, inst.name)
       if (!fs.existsSync(dir)) return { unavailable: 'v4 instances not set up: run node bench/v4-setup.ts' }
-      const command: ServerCommand = { command: process.execPath, args: [cli, '-c', dir], env: { PERFSTATS_DIR: statsDir } }
+      const command: ServerCommand = {
+        command: process.execPath,
+        args: [cli, '-c', dir],
+        env: { PERFSTATS_DIR: statsDir },
+      }
       return { port: v4Port(inst), command }
     },
   }
