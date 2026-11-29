@@ -1,0 +1,181 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: config refs are literal ${…} strings
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { beforeEach, describe, it, mock } from 'node:test'
+
+import { createConfigLoader, schema, type WatchDir } from '@haraka/config'
+import { createLogger, type LogRecord, type StandardSchemaV1 } from '@haraka/core'
+import { tmpDir, writeTree } from '../../../test/support/tmp.ts'
+
+const smtp = schema({ main: { port: 'int=25', secret: 'secret?' } })
+
+/** A watcher the test fires by hand; the debounce runs on node:test's mocked setTimeout. */
+function fakeWatch(onArm?: (dir: string) => void) {
+  const dirs = new Map<string, { onEvent: () => void; onError: (err: Error) => void; closed: boolean }>()
+  const watch: WatchDir = (dir, onEvent, onError) => {
+    if (dir.endsWith('missing')) throw new Error('ENOENT')
+    const w = { onEvent, onError, closed: false }
+    dirs.set(dir, w)
+    onArm?.(dir)
+    return {
+      close() {
+        w.closed = true
+      },
+    }
+  }
+  const fire = (dir: string) => dirs.get(path.resolve(dir))?.onEvent()
+  return { watch, dirs, fire }
+}
+
+/** A reload is promise-chained over sync reads; one macrotask turn settles it. */
+const settle = () => new Promise((r) => setImmediate(r))
+
+function setup(files: Record<string, string>, opts: { debounceMs?: number; onArm?: (dir: string) => void } = {}) {
+  const dir = tmpDir('watch')
+  writeTree(dir, files)
+  const records: LogRecord[] = []
+  const log = createLogger({ sinks: [{ format: 'json', write: (r) => records.push(r) }] }, { scope: 'boot' })
+  const w = fakeWatch(opts.onArm)
+  const loader = createConfigLoader(
+    { kind: 'directory', dir, watch: true, ...(opts.debounceMs === undefined ? {} : { debounceMs: opts.debounceMs }) },
+    log,
+    { env: {}, watch: w.watch },
+  )
+  return { dir, loader, records, ...w }
+}
+
+describe('config watch (fake watcher)', () => {
+  beforeEach(() => {
+    mock.timers.reset()
+    mock.timers.enable({ apis: ['setTimeout'] })
+  })
+
+  it('coalesces a burst of events into one re-read after the default debounce', async () => {
+    const { dir, loader, fire } = setup({ 'smtp.ini': '[main]\nport=25\n' })
+    const h = await loader.load('smtp.ini', smtp)
+    let swaps = 0
+    h.subscribe(() => swaps++)
+    writeTree(dir, { 'smtp.ini': '[main]\nport=26\n' })
+    fire(dir)
+    mock.timers.tick(30)
+    fire(dir)
+    fire(dir)
+    mock.timers.tick(49)
+    await settle()
+    assert.equal(swaps, 0)
+    mock.timers.tick(1)
+    await settle()
+    assert.deepEqual([swaps, h.current().version, h.current().value.main.port], [1, 2, 26])
+    await loader.close()
+  })
+
+  it('any event re-reads every file held from the directory; unchanged files stay as they are', async () => {
+    const { dir, loader, fire } = setup(
+      { 'smtp.ini': '[main]\nport=25\n', hosts: 'a\n', 'other.ini': '[main]\n' },
+      { debounceMs: 5 },
+    )
+    const h = await loader.load('smtp.ini', smtp)
+    const other = await loader.load('other.ini', smtp)
+    assert.deepEqual(await loader.raw('hosts', 'list'), ['a'])
+    // A ConfigMap-style swap: the event names neither file, the content of both changed.
+    writeTree(dir, { 'smtp.ini': '[main]\nport=27\n', hosts: 'b\n' })
+    fire(dir)
+    mock.timers.tick(5)
+    await settle()
+    assert.equal(h.current().value.main.port, 27)
+    assert.deepEqual(await loader.raw('hosts', 'list'), ['b'])
+    assert.equal(other.current().version, 1)
+    await loader.close()
+  })
+
+  it('a ${file:} target changed between its read and its watch is still picked up', async () => {
+    const secrets = tmpDir('watch-secret')
+    writeTree(secrets, { pw: 'one' })
+    const { loader } = setup(
+      { 'smtp.ini': `[main]\nsecret=\${file:${path.join(secrets, 'pw')}}\n` },
+      { debounceMs: 5, onArm: (d) => d === path.resolve(secrets) && writeTree(secrets, { pw: 'two' }) },
+    )
+    const h = await loader.load('smtp.ini', smtp)
+    assert.equal(h.current().value.main.secret, 'one')
+    mock.timers.tick(5)
+    await settle()
+    assert.equal(h.current().value.main.secret, 'two')
+    await loader.close()
+  })
+
+  it('a ${file:} target event reloads only the files that read it; env refs arm nothing', async () => {
+    const secrets = tmpDir('watch-secret')
+    writeTree(secrets, { pw: 'one' })
+    const { loader, fire, dirs } = setup(
+      { 'a.ini': `[main]\nsecret=\${file:${path.join(secrets, 'pw')}}\n`, 'b.ini': '[main]\nsecret=${env:NOPE:-x}\n' },
+      { debounceMs: 5 },
+    )
+    const a = await loader.load('a.ini', smtp)
+    const b = await loader.load('b.ini', smtp)
+    assert.deepEqual([...dirs.keys()].length, 2)
+    mock.timers.tick(5)
+    await settle()
+    writeTree(secrets, { pw: 'two' })
+    fire(secrets)
+    mock.timers.tick(5)
+    await settle()
+    assert.deepEqual([a.current().value.main.secret, a.current().version, b.current().version], ['two', 2, 1])
+    await loader.close()
+  })
+
+  it('close drops a pending reload and ignores later events', async () => {
+    const { dir, loader, fire, dirs } = setup({ 'smtp.ini': '[main]\nport=25\n' })
+    const h = await loader.load('smtp.ini', smtp)
+    writeTree(dir, { 'smtp.ini': '[main]\nport=26\n' })
+    fire(dir)
+    await loader.close()
+    fire(dir)
+    mock.timers.tick(100)
+    await settle()
+    assert.equal(h.current().value.main.port, 25)
+    assert.ok([...dirs.values()].every((w) => w.closed))
+  })
+
+  it('a failed watch is logged and closed; a directory that cannot be watched is logged', async () => {
+    const { dir, loader, dirs, records } = setup({ 'smtp.ini': '[main]\n' })
+    dirs.get(path.resolve(dir))?.onError(new Error('EPERM'))
+    assert.equal(dirs.get(path.resolve(dir))?.closed, true)
+    assert.ok(records.some((r) => r.level === 'warn' && /watch on .* failed: EPERM/.test(r.msg)))
+    await loader.close()
+    const missing = path.join(tmpDir('watch'), 'missing')
+    const r2: LogRecord[] = []
+    const log = createLogger({ sinks: [{ format: 'json', write: (r) => r2.push(r) }] }, { scope: 'boot' })
+    createConfigLoader({ kind: 'directory', dir: missing, watch: true }, log, { watch: fakeWatch().watch })
+    assert.ok(r2.some((r) => /cannot watch .*missing: ENOENT/.test(r.msg)))
+  })
+
+  it('reloads of one file run in order, so a slow older read never swaps in after a newer one', async () => {
+    const dir = tmpDir('watch')
+    writeTree(dir, { 'v.json': '{"n":1}' })
+    let calls = 0
+    const slowFirst: StandardSchemaV1<unknown, { n: number }> = {
+      '~standard': {
+        version: 1,
+        vendor: 't',
+        validate: async (value) => {
+          if (calls++ === 1) for (let i = 0; i < 5; i++) await settle()
+          return { value: value as { n: number } }
+        },
+      },
+    }
+    const loader = createConfigLoader(
+      { kind: 'directory', dir, watch: false },
+      createLogger({ sinks: [] }, { scope: 'boot' }),
+      {},
+    )
+    const h = await loader.load('v.json', slowFirst as never)
+    writeTree(dir, { 'v.json': '{"n":2}' })
+    const first = loader.reload('v.json')
+    await settle()
+    writeTree(dir, { 'v.json': '{"n":3}' })
+    const second = loader.reload('v.json')
+    await Promise.all([first, second])
+    assert.equal((h.current().value as { n: number }).n, 3)
+    assert.deepEqual((await first)[0]?.status, 'swapped')
+  })
+})

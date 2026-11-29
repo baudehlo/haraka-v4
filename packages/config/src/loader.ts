@@ -1,4 +1,4 @@
-import fs, { type FSWatcher } from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 
 import type { Logger, StandardSchemaIssue } from '@haraka/core'
@@ -31,10 +31,25 @@ import {
   type ReloadResult,
 } from './snapshot.ts'
 
-/** Test and embedding seams: the environment and the clock, injected instead of read from globals. */
+/** A directory watch: `onEvent` on any change in the directory, `onError` when the watch itself fails. */
+export type WatchDir = (dir: string, onEvent: () => void, onError: (err: Error) => void) => { close(): void }
+
+/**
+ * Only "something in this directory changed" is used: fs.watch event names are unreliable (macOS FSEvents may give
+ * none, coalesce several, or name an editor's temp file; a k8s ConfigMap update renames `..data`), so the loader
+ * re-reads every file it holds from that directory and keeps the ones whose content changed.
+ */
+export const fsWatchDir: WatchDir = (dir, onEvent, onError) => {
+  const watcher = fs.watch(dir, () => onEvent())
+  watcher.on('error', onError)
+  return watcher
+}
+
+/** Test and embedding seams, injected instead of read from globals. */
 export interface LoaderSeams {
   readonly env?: Env
   readonly now?: () => number
+  readonly watch?: WatchDir
 }
 
 type Built =
@@ -69,6 +84,8 @@ interface Loaded {
   readonly schema: ConfigSchema<unknown>
   readonly opts: LoadOptions
   readonly handle: Handle<unknown>
+  /** Reloads of one handle run one after another, so an older read never swaps in after a newer one. */
+  queue: Promise<unknown>
 }
 
 const issuePath = (issue: StandardSchemaIssue): string[] =>
@@ -87,17 +104,21 @@ class Loader implements ConfigLoader {
   readonly #now: () => number
   readonly #loaded = new Map<string, Loaded[]>()
   readonly #raw = new Map<string, unknown>()
-  readonly #watchers = new Map<string, FSWatcher>()
+  readonly #watchDir: WatchDir
+  readonly #watchers = new Map<string, { close(): void }>()
+  /** One pending reload per watched directory. */
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
-  /** Files watched through a `${file:…}` ref, mapped to the config files that read them. */
-  readonly #refTargets = new Map<string, Set<string>>()
+  /** Directories of `${file:…}` targets, mapped to the config files that read them. */
+  readonly #refDirs = new Map<string, Set<string>>()
+  #closed = false
 
   constructor(source: ConfigSourceSpec, log: Logger, seams: LoaderSeams) {
     this.#source = source
     this.#log = log.child({ scope: 'config', origin: 'config' })
     this.#env = seams.env ?? process.env
     this.#now = seams.now ?? Date.now
-    if (source.kind === 'directory' && source.watch) this.#watch(source.dir)
+    this.#watchDir = seams.watch ?? fsWatchDir
+    if (source.kind === 'directory' && source.watch) this.#watch(path.resolve(source.dir))
   }
 
   #read(
@@ -196,7 +217,7 @@ class Loader implements ConfigLoader {
       throw new ConfigError(built.code, `${file}: ${built.issues.map((i) => i.message).join('; ')}`, built.issues)
     const handle = new Handle(this.#snapshot(file, built, 1))
     const list = this.#loaded.get(file) ?? []
-    list.push({ file, schema: schema as ConfigSchema<unknown>, opts, handle })
+    list.push({ file, schema: schema as ConfigSchema<unknown>, opts, handle, queue: Promise.resolve() })
     this.#loaded.set(file, list)
     this.#watchRefs(file, built.refs)
     return handle as unknown as ConfigHandle<T>
@@ -221,7 +242,13 @@ class Loader implements ConfigLoader {
     return out
   }
 
-  async #reloadOne(loaded: Loaded): Promise<ReloadResult<unknown>> {
+  #reloadOne(loaded: Loaded): Promise<ReloadResult<unknown>> {
+    const run = loaded.queue.then(() => this.#rebuild(loaded))
+    loaded.queue = run
+    return run
+  }
+
+  async #rebuild(loaded: Loaded): Promise<ReloadResult<unknown>> {
     const { file, schema, opts, handle } = loaded
     const prev = handle.snapshot
     const built = await this.#build(file, schema, opts)
@@ -262,15 +289,25 @@ class Loader implements ConfigLoader {
     return { status: 'swapped', snapshot: next, changed: applied }
   }
 
-  #watch(dir: string): void {
-    if (this.#watchers.has(dir)) return
+  #watch(dir: string): boolean {
+    if (this.#watchers.has(dir)) return false
     try {
-      const watcher = fs.watch(dir, (_event, name) => {
-        if (name !== null) this.#changed(path.join(dir, name))
-      })
-      this.#watchers.set(dir, watcher)
+      this.#watchers.set(
+        dir,
+        this.#watchDir(
+          dir,
+          () => this.#changed(dir),
+          (err) => {
+            this.#log.warn(`watch on ${dir} failed: ${err.message}; changes there need a reload`)
+            this.#watchers.get(dir)?.close()
+            this.#watchers.delete(dir)
+          },
+        ),
+      )
+      return true
     } catch (err) {
       this.#log.warn(`cannot watch ${dir}: ${(err as Error).message}`)
+      return false
     }
   }
 
@@ -278,33 +315,42 @@ class Loader implements ConfigLoader {
     if (this.#source.kind !== 'directory' || !this.#source.watch) return
     for (const ref of refs) {
       if (!ref.watched) continue
-      const target = path.resolve(ref.target)
-      const owners = this.#refTargets.get(target) ?? new Set()
+      const dir = path.dirname(path.resolve(ref.target))
+      const owners = this.#refDirs.get(dir) ?? new Set()
       owners.add(file)
-      this.#refTargets.set(target, owners)
-      this.#watch(path.dirname(target))
+      this.#refDirs.set(dir, owners)
+      // The target was read before this watch existed: a change in between would be lost, so check once now.
+      if (this.#watch(dir)) this.#changed(dir)
     }
   }
 
-  /** One reload per file per debounce window: editors write a file in several steps. */
-  #changed(full: string): void {
+  /** Files held from `dir`: config files of the source dir, and config files with a `${file:}` target there. */
+  #filesIn(dir: string): Set<string> {
     const source = this.#source as Extract<ConfigSourceSpec, { kind: 'directory' }>
-    const files = new Set(this.#refTargets.get(full) ?? [])
-    if (path.dirname(full) === path.resolve(source.dir)) files.add(path.basename(full))
-    for (const file of files) {
-      if (!this.#loaded.has(file) && ![...this.#raw.keys()].some((k) => k.endsWith(`:${file}`))) continue
-      clearTimeout(this.#timers.get(file))
-      this.#timers.set(
-        file,
-        setTimeout(() => {
-          this.#timers.delete(file)
-          void this.reload(file)
-        }, source.debounceMs ?? 50),
-      )
+    const files = new Set(this.#refDirs.get(dir))
+    if (dir === path.resolve(source.dir)) {
+      for (const file of this.#loaded.keys()) files.add(file)
+      for (const key of this.#raw.keys()) files.add(key.slice(key.indexOf(':') + 1))
     }
+    return files
+  }
+
+  /** One re-read per directory per debounce window: editors and FSEvents deliver a change as several events. */
+  #changed(dir: string): void {
+    if (this.#closed) return
+    const source = this.#source as Extract<ConfigSourceSpec, { kind: 'directory' }>
+    clearTimeout(this.#timers.get(dir))
+    this.#timers.set(
+      dir,
+      setTimeout(() => {
+        this.#timers.delete(dir)
+        for (const file of this.#filesIn(dir)) void this.reload(file)
+      }, source.debounceMs ?? 50),
+    )
   }
 
   async close(): Promise<void> {
+    this.#closed = true
     for (const w of this.#watchers.values()) w.close()
     this.#watchers.clear()
     for (const t of this.#timers.values()) clearTimeout(t)
