@@ -5,9 +5,9 @@ import type { Envelope, EnvelopeAddress } from './imap-shapes.ts'
 import type { SortKeys, ThreadKeys } from './index-schema.ts'
 import { baseSubject } from './subject.ts'
 
-/** The first real mailbox, skipping group markers. */
+/** The first address; for group syntax its start marker, whose `mailbox` is the group name (as Dovecot sorts). */
 function firstMailbox(list: readonly EnvelopeAddress[] | null): EnvelopeAddress | undefined {
-  return list?.find((a) => a.host !== null)
+  return list?.[0]
 }
 
 function addrSpec(a: EnvelopeAddress): string {
@@ -18,6 +18,7 @@ function addrSpec(a: EnvelopeAddress): string {
 function display(list: readonly EnvelopeAddress[] | null): string {
   const a = firstMailbox(list)
   if (!a) return ''
+  if (a.host === null) return casemap(a.mailbox ?? '')
   return casemap(a.name ? decodeWords(a.name) : addrSpec(a))
 }
 

@@ -17,6 +17,8 @@ export type ResponseCode =
         | 'NOTSAVED'
         | 'COMPRESSIONACTIVE'
         | 'UIDREQUIRED'
+        /** RFC 10022 UIDBATCHES: batch size under the server's minimum. */
+        | 'TOOFEW'
     }
   | {
       readonly code:

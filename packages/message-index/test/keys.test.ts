@@ -90,9 +90,10 @@ describe('sort and thread keys', () => {
       from: 'Z',
       size: 42,
       subject: 'HELLO',
-      to: 'B',
+      // a group sorts by its name, as Dovecot does (imaptest sort-addresses, sort-display-to)
+      to: 'G',
       displayFrom: 'ZOE\u0308',
-      displayTo: 'B@Y',
+      displayTo: 'G',
     })
     const empty = sortKeys(EMPTY_ENVELOPE, 0, 9)
     assert.deepEqual([empty.from, empty.displayTo, empty.date, empty.subject], ['', '', 9, ''])

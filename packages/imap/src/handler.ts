@@ -1,0 +1,86 @@
+import type { HookKernel } from '@haraka/core'
+import type { DirectoryBackend, SaslService } from '@haraka/auth'
+import type { StoreService } from '@haraka/store'
+import type { ConnectionInfo, DriverConnection, ProtocolHandler } from '@haraka/wire'
+import { createImapEngine, type BindableImapEngine, type ImapEngineOptions } from './engine.ts'
+import { defaultFramerLimits, type FramerLimits } from './framer.ts'
+import type { ParserLimits } from './parser/reader.ts'
+import type { ImapEngineEvent, ImapEngineInput, ImapHooks } from './session.ts'
+import { defaultSettings, ImapSession, type ImapSettings, ImapShared } from './session/session.ts'
+
+export interface ImapHandlerOptions {
+  readonly store: StoreService
+  readonly sasl: SaslService
+  readonly directory?: DirectoryBackend
+  readonly kernel?: HookKernel<ImapHooks>
+  /** A function is read per connection, so a config reload applies to new sessions. */
+  readonly settings?: Partial<ImapSettings> | (() => Partial<ImapSettings>)
+  readonly shared?: ImapShared
+  readonly framer?: Partial<FramerLimits>
+  readonly parser?: Partial<ParserLimits>
+  readonly preAuthMs?: number
+  readonly now?: () => number
+}
+
+export interface ImapHandler extends ProtocolHandler<ImapEngineInput, ImapEngineEvent> {
+  readonly sessions: ReadonlySet<ImapSession>
+}
+
+/** Binds the IMAP engine and session to the wire driver (08 §3, WP9). */
+export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
+  const current = (): ImapSettings => ({
+    ...defaultSettings,
+    ...(typeof opts.settings === 'function' ? opts.settings() : opts.settings),
+  })
+  const shared = opts.shared ?? new ImapShared()
+  const engines = new WeakMap<ConnectionInfo, { engine: BindableImapEngine; settings: ImapSettings }>()
+  const sessions = new Map<DriverConnection<ImapEngineInput>, ImapSession>()
+  const live = new Set<ImapSession>()
+  return {
+    sessions: live,
+    createEngine(info) {
+      const settings = current()
+      const framer: FramerLimits = {
+        ...defaultFramerLimits,
+        maxLiteral: settings.appendLimit,
+        maxNonSyncLiteral: settings.literalPlus ? settings.appendLimit : defaultFramerLimits.maxNonSyncLiteral,
+        ...opts.framer,
+      }
+      const engineOpts: ImapEngineOptions = {
+        framer,
+        parser: { ...(opts.parser ? { limits: opts.parser } : {}) },
+        ...(opts.preAuthMs === undefined ? {} : { preAuthMs: opts.preAuthMs }),
+      }
+      const engine = createImapEngine(engineOpts)
+      engines.set(info, { engine, settings })
+      return engine
+    },
+    onOpen(conn) {
+      const bound = engines.get(conn.info)
+      bound?.engine.bind(conn.id)
+      const settings = bound?.settings ?? current()
+      const session = new ImapSession(conn, {
+        store: opts.store,
+        sasl: opts.sasl,
+        settings,
+        shared,
+        ...(opts.directory ? { directory: opts.directory } : {}),
+        ...(opts.kernel ? { kernel: opts.kernel } : {}),
+        ...(opts.now ? { now: opts.now } : {}),
+      })
+      sessions.set(conn, session)
+      live.add(session)
+      return session.open()
+    },
+    onEvent(event, conn) {
+      return sessions.get(conn)?.onEvent(event)
+    },
+    async onClose(conn) {
+      const session = sessions.get(conn)
+      sessions.delete(conn)
+      if (!session) return
+      live.delete(session)
+      await session.close()
+    },
+  }
+}

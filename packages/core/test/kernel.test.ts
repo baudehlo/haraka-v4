@@ -178,6 +178,7 @@ describe('decide', () => {
                 service: ctx.services.get(ref),
                 server: (ctx as unknown as { server: unknown }).server,
                 delivery: (ctx as unknown as { delivery: unknown }).delivery,
+                event: (ctx as unknown as { event: unknown }).event,
                 results: [ctx.results, ctx.results],
                 log: [ctx.log, ctx.log],
               }
@@ -198,6 +199,7 @@ describe('decide', () => {
     assert.equal(seen.service, 'thing')
     assert.equal(seen.server, null)
     assert.equal(seen.delivery, undefined)
+    assert.equal(seen.event, undefined)
     const [r1, r2] = seen.results as unknown[]
     const [l1, l2] = seen.log as unknown[]
     assert.equal(r1, r2)
@@ -730,7 +732,6 @@ describe('checks and policy', () => {
       defineCheck({ name: 'c', phase: 'mail', needs: [], run: boom }),
       defineCheck({ name: 'c', phase: 'mail', needs: [], run: async () => Promise.reject(new Error('r')) }),
       defineCheck({ name: 'c', phase: 'mail', needs: [], run: () => null as never }),
-      defineCheck({ name: 'c', phase: 'mail', needs: [], run: () => reject(550, '5.7.1', 'no') as never }),
       defineCheck({ name: 'c', phase: 'mail', needs: [], run: () => ({}), policy: boom }),
       defineCheck({ name: 'c', phase: 'mail', needs: [], run: () => ({}), policy: () => ({ x: 1 }) as never }),
     ]) {
@@ -738,6 +739,25 @@ describe('checks and policy', () => {
       const out = await kernel.decide('mail', txn, 'f')
       assert.equal(out.decidedBy?.reason, 'error')
     }
+  })
+
+  it('check results are findings whatever their keys: `action: reject` is a finding, not a decision', async () => {
+    const { kernel, txn } = setup([
+      defineCheck({ name: 'c', phase: 'mail', needs: [], run: () => ({ action: 'reject' }) }),
+      defineCheck({
+        name: 'd',
+        phase: 'mail',
+        needs: [],
+        defaults: { 'action=reject': 'tempfail 451 4.7.1 by rule' },
+        run: () => ({ action: 'reject' }),
+      }),
+    ])
+    const out = await kernel.decide('mail', txn, 'f')
+    assert.equal(txn.results.get('c')?.action, 'reject')
+    assert.deepEqual(
+      [out.decision?.action, out.decidedBy?.plugin, out.decidedBy?.rule],
+      ['tempfail', 'd', 'action=reject'],
+    )
   })
 
   it('a rejected check the walk never reached is dropped', async () => {

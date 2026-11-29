@@ -5,6 +5,8 @@ import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@hara
 import type { HarakaService, ServiceFactory } from 'haraka'
 import { outboundConfigShape, type ServiceSettings, toSettings } from './config.ts'
 import type { Dialer } from './dial.ts'
+import { dkimKeyStoreRef } from './dkim/plugin.ts'
+import { signMessage } from './dkim/sign.ts'
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
 import { ConnectionPool } from './pool.ts'
 import { OutboundRunner } from './runner.ts'
@@ -63,6 +65,10 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         timeouts: settings.timeouts,
         ...(ca && { ca }),
         ...(clock && { now: () => clock.now() }),
+        implicitTls: (host) =>
+          settings.relay?.implicitTls === true &&
+          host.exchange === settings.relay.host &&
+          host.port === settings.relay.port,
       })
     const transports = new Map<string, OutboundTransport>([
       ['smtp', transport('smtp', 'smtp')],
@@ -76,6 +82,14 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       cache: kv ? kvStsCache(kv) : memoryStsCache(),
       ...(clock && { clock }),
     })
+    const keys = ctx.services.find(dkimKeyStoreRef)
+    const signDsn = keys
+      ? async (message: Uint8Array) => {
+          const found = await keys.keys(settings.me)
+          const sigs = signMessage(message, found)
+          return Buffer.concat([Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join('')), message])
+        }
+      : undefined
     const runner = new OutboundRunner({
       store,
       // HarakaHooks extends OutboundHooks: the composed kernel serves every outbound hook
@@ -87,6 +101,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       settings: () => settings,
       log,
       ...(clock && { clock }),
+      ...(signDsn && { signDsn }),
     })
     return {
       name: 'outbound',
