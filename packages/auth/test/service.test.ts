@@ -38,7 +38,10 @@ const fast = { scrypt_cost: 10, scram_iterations: 4096 }
 test('sqlite directory by default; bootstrap operator; mounts, refs and health', async () => {
   const ac = new AbortController()
   const { ctx } = context({
-    auth: { main: fast, bootstrap: { operator: 'Root@Example.com', password: 'operator-password' } },
+    auth: {
+      main: { ...fast, secret_key: 'seal' },
+      bootstrap: { operator: 'Root@Example.com', password: 'operator-password' },
+    },
   })
   const svc = await createAuthService({ ...ctx, signal: ac.signal }, { cwd: tmp })
   assert.ok(fs.existsSync(path.join(tmp, 'data', 'directory.sqlite')))

@@ -32,7 +32,7 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 
 ## Gaps
 
-- TOTP secrets are stored unencrypted in the directory (protect the database); WebAuthn not built.
+- TOTP secrets are sealed only when `[main] secret_key` is set; WebAuthn not built.
 - No impersonation (D18); the admin audit trail is log lines only (D34).
 - auth.ini changes need a restart (D31).
 - Web login over plain HTTP is not refused (only Basic is, when the listener says so).

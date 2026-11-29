@@ -8,6 +8,8 @@ export const authConfigShape = {
      * certificates) is offered only on connections that have one.
      */
     mechanisms: 'list=SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN LOGIN OAUTHBEARER XOAUTH2',
+    /** Seals TOTP secrets in the directory (AES-256-GCM, key derived from this). Keep it: sealed secrets need it. */
+    secret_key: 'secret?',
     /** Keep CRAM-MD5 contexts (password-equivalent for CRAM-MD5) when passwords are set. */
     cram_md5: 'bool=false',
     /** 06 M16: PLAIN, LOGIN, IMAP LOGIN and POP3 PASS only after TLS. */

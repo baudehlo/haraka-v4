@@ -26,6 +26,7 @@ import type { DirectoryBackend, PrincipalRole, TokenVerifier } from './directory
 import { DirectoryError } from './directory/errors.ts'
 import { createLdapDirectory, type LdapDirectoryOptions } from './directory/ldap.ts'
 import { openPostgresDb } from './directory/postgres.ts'
+import { sealKey } from './directory/sealed.ts'
 import type { SqlDb } from './directory/sql-db.ts'
 import { SqlKeyValueStore } from './directory/sql-kv.ts'
 import { migrate, SqlDirectory } from './directory/sql.ts'
@@ -142,6 +143,7 @@ export async function openDirectory(
       scrypt: { ln: cfg.main.scrypt_cost, r: 8, p: 1 },
       scramIterations: cfg.main.scram_iterations,
       cramMd5: cfg.main.cram_md5,
+      ...(cfg.main.secret_key ? { secretKey: sealKey(cfg.main.secret_key) } : {}),
       ...(seams.now ? { now: seams.now } : {}),
     })
     return { directory, db, close: () => db.close() }

@@ -28,6 +28,7 @@ import { cramMd5Contexts } from '../sasl/md5.ts'
 import { DEFAULT_SCRAM_ITERATIONS, scramSecrets } from '../sasl/scram.ts'
 import { base32Encode } from '../totp.ts'
 import { DirectoryError } from './errors.ts'
+import { seal, unseal } from './sealed.ts'
 import { type ResolveSource, resolveAddress, splitAddress } from './resolve.ts'
 import { MIGRATIONS, SCHEMA_VERSION } from './schema.ts'
 import type { SqlDb, SqlRow, SqlValue } from './sql-db.ts'
@@ -41,6 +42,8 @@ export interface SqlDirectoryOptions {
   readonly scramIterations?: number
   /** Also keep CRAM-MD5 contexts when a password is set (password-equivalent for CRAM-MD5 only; off by default). */
   readonly cramMd5?: boolean
+  /** Seals TOTP secrets at rest (AES-256-GCM); from `sealKey(auth.ini [main] secret_key)`. */
+  readonly secretKey?: Uint8Array
   readonly now?: () => number
   readonly newId?: (prefix: string) => string
 }
@@ -120,6 +123,7 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
   readonly #scrypt: ScryptParams
   readonly #scramIterations: number
   readonly #cramMd5: boolean
+  readonly secretKey: Uint8Array | null
   readonly #now: () => number
   readonly #newId: (prefix: string) => string
 
@@ -130,6 +134,7 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
     this.#scrypt = options.scrypt ?? DEFAULT_SCRYPT
     this.#scramIterations = options.scramIterations ?? DEFAULT_SCRAM_ITERATIONS
     this.#cramMd5 = options.cramMd5 ?? false
+    this.secretKey = options.secretKey ?? null
     this.#now = options.now ?? Date.now
     this.#newId = options.newId ?? randomId
     this.admin = new SqlDirectoryAdmin(this, this.#now, this.#newId)
@@ -140,7 +145,7 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
           [principal],
           signal,
         )
-        return rows.length ? str(rows[0]?.secret) : null
+        return rows.length ? unseal(this.secretKey, str(rows[0]?.secret)) : null
       },
       consume: async (principal, step, signal) =>
         (await this.db.run(
@@ -507,7 +512,7 @@ class SqlDirectoryAdmin implements DirectoryAdmin {
       if (secret === null) return
       await tx.run(
         "INSERT INTO credentials (id, principal, kind, secret, label, created_at) VALUES ($1, $2, 'totp', $3, 'TOTP', $4)",
-        [this.#newId('c'), id, secret, this.#now()],
+        [this.#newId('c'), id, this.#dir.secretKey ? seal(this.#dir.secretKey, secret) : secret, this.#now()],
         signal,
       )
     }, signal)
