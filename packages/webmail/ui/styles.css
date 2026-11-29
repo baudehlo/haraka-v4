@@ -1028,3 +1028,9 @@ kbd {
 .quota meter {
   width: 100%;
 }
+
+.row mark {
+  background: #ffe58a;
+  color: inherit;
+  border-radius: 2px;
+}

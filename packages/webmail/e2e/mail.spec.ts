@@ -100,6 +100,7 @@ test('search as you type with operators', async ({ page }) => {
   await search.fill('subject:"Invoice" -from:dave')
   await expect(rows(page).first().locator('.subject')).toContainText('Invoice')
   for (const s of await rows(page).locator('.subject').allTextContents()) expect(s).toContain('Invoice')
+  await expect(rows(page).first().locator('.subject mark')).toHaveText('Invoice')
   await search.fill('zzzz-no-such-thing')
   await expect(page.locator('.empty')).toHaveText('No messages match your search')
   await search.fill('')

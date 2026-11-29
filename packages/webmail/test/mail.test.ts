@@ -276,6 +276,16 @@ describe('MailModel', () => {
   })
 
   test('search views: free text, in:, and errors', async () => {
+    await m.setView({ mailboxId: box('inbox'), search: 'report' })
+    await new Promise<void>((resolve) => {
+      if (m.row(0)?.snippet) return resolve()
+      const off = m.store.subscribe(() => {
+        if (m.row(0)?.snippet === undefined) return
+        off()
+        resolve()
+      })
+    })
+    assert.match(`${m.row(0)?.snippet?.subject ?? ''} ${m.row(0)?.snippet?.preview ?? ''}`, /<mark>report<\/mark>/i)
     await m.setView({ mailboxId: box('inbox'), search: 'from:carol' })
     assert.ok(m.state.list.total > 0)
     for (let i = 0; i < Math.min(5, m.state.list.total); i++)

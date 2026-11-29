@@ -20,7 +20,7 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
   at a time), attachments, identity switch with signature swap, send with an undo window, `$answered`/`$forwarded`,
   Sent move via `onSuccessUpdateEmail`. Settings: identities (name, reply-to, signature) and VacationResponse.
 - **Search** (`src/search.ts`): free text, `from: to: cc: bcc: subject: body: in: has: is: before: after: larger:
-  smaller:`, quotes, `-`, `OR`, parentheses; search as you type (200 ms pause).
+  smaller:`, quotes, `-`, `OR`, parentheses; search as you type (200 ms pause); matches highlighted from SearchSnippet/get (rendered as text, never as server HTML).
 - **Security** (`src/sanitise.ts`, `src/auth.ts`): DOMPurify + sandboxed `srcdoc` frame with its own CSP, remote
   images blocked with "Load images", `cid:` images, noopener links, `mailto:` → compose; cookie sign-in with an
   in-memory CSRF token; nothing secret in storage.

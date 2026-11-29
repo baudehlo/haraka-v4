@@ -1,6 +1,6 @@
 import type { JSX } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { displayName, initials, hue, listDate } from '../src/format.ts'
+import { displayName, hue, initials, listDate, snippetSegments } from '../src/format.ts'
 import { formatRoute } from '../src/routes.ts'
 import { PAGE, type Row } from '../src/state/mail.ts'
 import { useApp, useStore } from './hooks.ts'
@@ -144,8 +144,13 @@ export function MessageList(): JSX.Element {
             <time dateTime={row.email.receivedAt}>{listDate(row.email.receivedAt)}</time>
           </div>
           <div class="row-bottom">
-            <span class="subject">{row.email.subject || '(no subject)'}</span>
-            <span class="preview"> {row.email.preview}</span>
+            <span class="subject">
+              {row.snippet?.subject ? <Marked snippet={row.snippet.subject} /> : row.email.subject || '(no subject)'}
+            </span>
+            <span class="preview">
+              {' '}
+              {row.snippet?.preview ? <Marked snippet={row.snippet.preview} /> : row.email.preview}
+            </span>
           </div>
         </div>
       </div>,
@@ -165,4 +170,8 @@ export function MessageList(): JSX.Element {
       </div>
     </section>
   )
+}
+
+function Marked({ snippet }: { snippet: string }): JSX.Element {
+  return <>{snippetSegments(snippet).map((s, i) => (s.mark ? <mark key={i}>{s.text}</mark> : s.text))}</>
 }

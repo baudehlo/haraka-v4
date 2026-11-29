@@ -74,6 +74,13 @@ export interface Row {
   readonly count: number
   readonly unread: boolean
   readonly flagged: boolean
+  /** Search matches (RFC 8621 SearchSnippet), HTML-escaped with `<mark>`; only in a search. */
+  readonly snippet?: Snippet
+}
+
+export interface Snippet {
+  readonly subject: string | null
+  readonly preview: string | null
 }
 
 export interface OpenThread {
@@ -129,6 +136,7 @@ export class MailModel {
   readonly client: JmapClient
   readonly emails = new Map<Id, Email>()
   readonly threads = new Map<Id, readonly Id[]>()
+  readonly snippets = new Map<Id, Snippet>()
   #emailState: string | null = null
   #key = 0
   #toastSeq = 0
@@ -213,6 +221,7 @@ export class MailModel {
   async setView(view: View): Promise<void> {
     this.#key += 1
     this.#pages.clear()
+    this.snippets.clear()
     const { filter, errors } = this.filterFor(view)
     this.store.set({
       view,
@@ -276,12 +285,23 @@ export class MailModel {
           version: s.version + 1,
         }
       })
+      if (this.state.view.search !== '' && qr.ids.length) this.#loadSnippets(qr.ids, key).catch(() => {})
     } catch (err) {
       this.#pages.delete(page)
       if (key !== this.state.list.key) return
       this.store.set((s) => ({ list: { ...s.list, loaded: true } }))
       this.notify(errorText(err), true)
     }
+  }
+
+  async #loadSnippets(ids: readonly Id[], key: number): Promise<void> {
+    const res = await this.client.call<{ list: readonly (Snippet & { emailId: Id })[] }>('SearchSnippet/get', {
+      filter: this.state.list.filter,
+      emailIds: ids,
+    })
+    if (key !== this.state.list.key) return
+    for (const s of res.list) this.snippets.set(s.emailId, { subject: s.subject, preview: s.preview })
+    this.store.set((s) => ({ version: s.version + 1 }))
   }
 
   #cache(emails: GetResponse<Email>, threads?: readonly Thread[]): void {
@@ -296,11 +316,13 @@ export class MailModel {
     const email = id === undefined ? undefined : this.emails.get(id)
     if (email === undefined) return undefined
     const members = (this.threads.get(email.threadId) ?? [email.id]).flatMap((m) => this.emails.get(m) ?? [])
+    const snippet = this.snippets.get(email.id)
     return {
       email,
       count: members.length,
       unread: members.some((m) => !m.keywords.$seen),
       flagged: members.some((m) => m.keywords.$flagged === true),
+      ...(snippet === undefined ? {} : { snippet }),
     }
   }
 
