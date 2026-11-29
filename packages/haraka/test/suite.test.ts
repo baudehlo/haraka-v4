@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { after, before, describe, it } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import type { AccountId } from '@haraka/core'
@@ -19,7 +20,7 @@ describe('inbound to the mailbox: smtp → queue (local) → deliver → store',
     s = await start(
       {
         services: ['store', 'smtp', 'deliver'],
-        store: { main: { driver: 'memory', blob: 'memory' } },
+        store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
         deliver: { 'listener:lmtp': { host: '127.0.0.1', port: 0, protocol: 'lmtp' } },
       },
       { queue, services: [{ ref: directoryServiceRef, impl: directory }] },
@@ -80,7 +81,10 @@ describe('a bounce to a local sender is delivered to its mailbox', () => {
     const s = await start(
       {
         services: ['store', 'smtp', 'deliver', 'outbound'],
-        store: { main: { driver: 'memory', blob: 'memory' } },
+        store: {
+          main: { driver: 'memory', blob: 'memory', search: 'fts5-inline' },
+          search: { dir: `.work/suite-search-${process.pid}` },
+        },
         outbound: { main: { poll: '50ms' } },
         plugins: 'relay_all',
       },
@@ -113,7 +117,8 @@ describe('a bounce to a local sender is delivered to its mailbox', () => {
       const inbox = (await acc.mailboxes()).find((m) => m.name === 'INBOX')
       count = inbox ? (await acc.status(inbox.id)).messages : 0
     }
-    assert.equal(count, 1)
     await s.stop()
+    fs.rmSync(`.work/suite-search-${process.pid}`, { recursive: true, force: true })
+    assert.equal(count, 1)
   })
 })

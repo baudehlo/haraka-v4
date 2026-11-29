@@ -198,6 +198,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         blobs: options.store.blobs,
         notifier: options.store.notifier,
         indexer: messageIndexer,
+        ...(options.store.search ? { search: options.store.search } : {}),
       }),
     )
   }

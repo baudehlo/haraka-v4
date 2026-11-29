@@ -45,7 +45,8 @@ export interface CreateServerOptions {
   readonly store?: {
     readonly mailStore: MailStoreDriver
     readonly blobs: BlobStore
-    readonly search: SearchIndex
+    /** Omitted: text searches scan the stored indexes. */
+    readonly search?: SearchIndex
     readonly notifier: Notifier
   }
   /** Library mode always runs in-process; `nodes` is a daemon setting. */
