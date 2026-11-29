@@ -69,6 +69,37 @@ function textQueries(filter: Filter, into = new Map<string, SearchQuery>()): Map
   return into
 }
 
+/** Conditions and sort properties on values an email never changes (RFC 8620 §5.6 upToId). */
+const IMMUTABLE = new Set([
+  'before',
+  'after',
+  'minSize',
+  'maxSize',
+  'hasAttachment',
+  'header',
+  ...Object.keys(TEXT_CONDITIONS),
+])
+const IMMUTABLE_SORT = new Set(['receivedAt', 'size', 'from', 'to', 'subject', 'sentAt'])
+
+function immutable(filter: Filter | null, sort: unknown): boolean {
+  const conditions = (f: Filter): boolean =>
+    'operator' in f ? (f.conditions as Filter[]).every(conditions) : Object.keys(f).every((k) => IMMUTABLE.has(k))
+  const sorts = Array.isArray(sort) ? sort : []
+  return (!filter || conditions(filter)) && sorts.every((s) => IMMUTABLE_SORT.has((s as Filter).property as string))
+}
+
+const THREAD_KEYWORDS = ['allInThreadHaveKeyword', 'someInThreadHaveKeyword', 'noneInThreadHaveKeyword']
+
+/** Whether an email's match or sort position depends on the other emails of its thread. */
+function threadWide(filter: Filter | null, sort: unknown): boolean {
+  const conditions = (f: Filter): boolean =>
+    'operator' in f ? (f.conditions as Filter[]).some(conditions) : THREAD_KEYWORDS.some((k) => k in f)
+  const sorts = Array.isArray(sort) ? sort : []
+  return (
+    (!!filter && conditions(filter)) || sorts.some((s) => THREAD_KEYWORDS.includes((s as Filter).property as string))
+  )
+}
+
 function usesAttachment(filter: Filter): boolean {
   if ('operator' in filter) return ((filter.conditions as Filter[]) ?? []).some(usesAttachment)
   return 'hasAttachment' in filter
@@ -277,7 +308,8 @@ export function queryMethods(resolve: AccountResolver) {
 
   /**
    * RFC 8620 §5.6. Every email changed since the old state is reported removed; those in the new results are added
-   * back at their index. With collapseThreads the rule covers every email of a changed thread.
+   * back at their index. With collapseThreads or a thread keyword condition the rule covers every email of a changed
+   * thread.
    */
   async function queryChanges(args: Args, ctx: MethodContext) {
     const account = await synced(ctx, args)
@@ -286,11 +318,10 @@ export function queryMethods(resolve: AccountResolver) {
     const max = optUint(args, 'maxChanges')
     const emails = await account.view.changes('Email', since, null, ctx.signal)
     const changed = new Set([...emails.created, ...emails.updated, ...emails.destroyed])
-    const collapsed = optBool(args, 'collapseThreads', false)
     const recs = await results(account, args, ctx)
     const removed = new Set([...emails.updated, ...emails.destroyed])
     const threads = new Set<ThreadId>()
-    if (collapsed) {
+    if (optBool(args, 'collapseThreads', false) || threadWide(optObject(args, 'filter'), args.sort)) {
       const t = await account.view.changes('Thread', since, null, ctx.signal)
       for (const id of [...t.updated, ...t.destroyed, ...t.created]) threads.add(id as ThreadId)
       for (const id of changed) {
@@ -299,7 +330,7 @@ export function queryMethods(resolve: AccountResolver) {
       }
       for (const thread of threads) for (const id of account.view.threads.get(thread) ?? []) removed.add(id)
     }
-    const upToId = optStr(args, 'upToId')
+    const upToId = immutable(optObject(args, 'filter'), args.sort) ? optStr(args, 'upToId') : null
     const added: { id: string; index: number }[] = []
     for (const [index, rec] of recs.entries()) {
       if (changed.has(rec.id) || threads.has(rec.threadId)) added.push({ id: rec.id, index })

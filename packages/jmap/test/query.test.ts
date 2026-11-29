@@ -124,7 +124,7 @@ describe('Email/query', () => {
     h = await harness()
     for (const m of CORPUS)
       await h.deliver(m.raw, { flags: m.flags, date: m.date, ...(m.mailbox ? { mailbox: m.mailbox } : {}) })
-    const [q, g, mb] = await h.call([
+    const [q, g, mb]: Json = await h.call([
       ['Email/query', { accountId: A }, 'q'],
       [
         'Email/get',
@@ -137,14 +137,14 @@ describe('Email/query', () => {
       ],
       ['Mailbox/get', { accountId: A, ids: null, properties: ['role'] }, 'm'],
     ])
-    assert.equal((q?.[1].ids as string[]).length, CORPUS.length)
+    assert.equal((q[1].ids as string[]).length, CORPUS.length)
     sizes = {}
-    for (const e of g?.[1].list as Json[]) {
+    for (const e of g[1].list as Json[]) {
       const k = (e.messageId[0] as string).split('@')[0] as string
       id[k] = e.id
       sizes[k] = e.size
     }
-    box = Object.fromEntries((mb?.[1].list as Json[]).map((m) => [m.role, m.id]))
+    box = Object.fromEntries((mb[1].list as Json[]).map((m) => [m.role, m.id]))
   })
   after(() => h.close())
 
@@ -420,5 +420,183 @@ describe('Email/query result limit', () => {
     const tail = await call({ position: 1000 })
     assert.equal(tail.ids.length, 5)
     assert.equal((await call({ limit: 10 })).limit, undefined)
+  })
+})
+
+describe('Email/queryChanges', () => {
+  let h: Harness
+  let box: Record<string, string>
+  let n = 0
+  const deliver = (o: { flags?: string[]; mailbox?: string; subject?: string } = {}) =>
+    h.deliver(
+      raw(
+        { From: 'x@example.org', Subject: o.subject ?? `note ${++n}`, 'Message-ID': `<qc${n}@example.org>` },
+        `body ${n}`,
+      ),
+      { flags: o.flags ?? [], date: T0 + n * HOUR, ...(o.mailbox ? { mailbox: o.mailbox } : {}) },
+    )
+  const queries: Json[] = [
+    {},
+    { filter: { inMailbox: 'inbox' } },
+    { filter: { hasKeyword: '$seen' } },
+    { filter: { notKeyword: '$seen' }, collapseThreads: true },
+    { filter: { someInThreadHaveKeyword: '$flagged' } },
+    { sort: [{ property: 'hasKeyword', keyword: '$flagged', isAscending: false }, { property: 'receivedAt' }] },
+    { filter: { subject: 'note' }, sort: [{ property: 'subject' }] },
+  ]
+  const resolveQuery = (q: Json) => (q.filter?.inMailbox === 'inbox' ? { ...q, filter: { inMailbox: box.inbox } } : q)
+  const run = async (q: Json) => only(await h.call([['Email/query', { accountId: A, ...resolveQuery(q) }, 'q']]))
+  const changes = async (q: Json, since: string, extra: Json = {}) =>
+    (
+      await h.call([
+        [
+          'Email/queryChanges',
+          { accountId: A, ...resolveQuery(q), sinceQueryState: since, calculateTotal: true, ...extra },
+          'c',
+        ],
+      ])
+    )[0] as Json
+  /** The client side of RFC 8620 §5.6: splice out removed, splice in added by index, truncate to total. */
+  const apply = (ids: readonly string[], r: Json) => {
+    const out = ids.filter((id) => !r.removed.includes(id))
+    for (const { id, index } of r.added) out.splice(index, 0, id)
+    return out.slice(0, r.total)
+  }
+  const emailIds = async () => only(await h.call([['Email/query', { accountId: A }, 'q']])).ids as string[]
+
+  before(async () => {
+    h = await harness()
+    for (let i = 0; i < 4; i++) await deliver({ flags: i % 2 ? ['\\Seen'] : [] })
+    const mb = only(await h.call([['Mailbox/get', { accountId: A, ids: null, properties: ['role'] }, 'm']]))
+    box = Object.fromEntries((mb.list as Json[]).map((m) => [m.role, m.id]))
+  })
+  after(() => h.close())
+
+  const steps: [string, () => Promise<unknown>][] = [
+    ['delivery', () => deliver({ flags: ['\\Flagged'] })],
+    [
+      'keyword change',
+      async () => {
+        const [a, b] = await emailIds()
+        await h.call([
+          [
+            'Email/set',
+            {
+              accountId: A,
+              update: { [a as string]: { 'keywords/$seen': true }, [b as string]: { 'keywords/$flagged': true } },
+            },
+            's',
+          ],
+        ])
+      },
+    ],
+    [
+      'move',
+      async () => {
+        const id = (await emailIds()).at(-1) as string
+        await h.call([
+          ['Email/set', { accountId: A, update: { [id]: { mailboxIds: { [box.archive as string]: true } } } }, 's'],
+        ])
+      },
+    ],
+    [
+      'destroy',
+      async () => {
+        const id = (await emailIds())[1] as string
+        await h.call([['Email/set', { accountId: A, destroy: [id] }, 's']])
+      },
+    ],
+    [
+      'IMAP flag change',
+      async () => {
+        const s = await h.account()
+        const inbox = (await s.mailboxes()).find((m) => m.name === 'INBOX')?.id as never
+        await s.store(inbox, { ranges: [[1, 0xffff_ffff]] }, { op: 'add', flags: ['\\Seen'] }, null, {
+          protocol: 'imap',
+          session: null,
+        })
+      },
+    ],
+    [
+      'several at once',
+      async () => {
+        await deliver()
+        await deliver({ flags: ['\\Seen', '\\Flagged'] })
+        const id = (await emailIds()).at(-1) as string
+        await h.call([['Email/set', { accountId: A, destroy: [id] }, 's']])
+      },
+    ],
+  ]
+
+  for (const [name, step] of steps)
+    it(`brings every cached query up to date after a ${name}`, async () => {
+      const old = await Promise.all(queries.map(run))
+      await step()
+      for (const [i, q] of queries.entries()) {
+        const before = old[i] as Json
+        const [method, r] = await changes(q, before.queryState)
+        assert.equal(method, 'Email/queryChanges', JSON.stringify(r))
+        const now = await run(q)
+        assert.equal(r.oldQueryState, before.queryState)
+        assert.equal(r.newQueryState, now.queryState)
+        assert.deepEqual(
+          r.added.map((a: Json) => a.index),
+          r.added.map((a: Json) => a.index).toSorted((x: number, y: number) => x - y),
+        )
+        assert.deepEqual(apply(before.ids, r), now.ids, `${name}: ${JSON.stringify(q)}`)
+      }
+    })
+
+  it('reports nothing when nothing changed', async () => {
+    const q = await run({})
+    const [, r] = await changes({}, q.queryState)
+    assert.deepEqual([r.removed, r.added, r.total], [[], [], q.ids.length])
+    const [, noTotal] = await changes({}, q.queryState, { calculateTotal: false })
+    assert.equal(noTotal.total, undefined)
+  })
+
+  it('omits additions past upToId when the query is on immutable properties only', async () => {
+    const q = { sort: [{ property: 'receivedAt' }], filter: { minSize: 1 } }
+    const old = await run(q)
+    await deliver()
+    await deliver()
+    const upToId = old.ids[1]
+    const [, cut] = await changes(q, old.queryState, { upToId })
+    const [, full] = await changes(q, old.queryState)
+    assert.equal(full.added.length, 2)
+    assert.deepEqual(cut.added, [])
+    const now = await run(q)
+    assert.deepEqual(apply(old.ids, full), now.ids)
+  })
+
+  it('ignores upToId when the query is on a mutable property', async () => {
+    const q = { sort: [{ property: 'receivedAt' }], filter: { notKeyword: '$answered' } }
+    const old = await run(q)
+    await deliver()
+    const [, r] = await changes(q, old.queryState, { upToId: old.ids[0] })
+    assert.deepEqual(
+      r.added.map((a: Json) => a.index),
+      [old.ids.length],
+    )
+  })
+
+  it('refuses more changes than maxChanges', async () => {
+    const old = await run({})
+    await deliver()
+    await deliver()
+    const [name, r] = await changes({}, old.queryState, { maxChanges: 1 })
+    assert.equal(name, 'error')
+    assert.equal(r.type, 'tooManyChanges')
+    const [ok] = await changes({}, old.queryState, { maxChanges: 2 })
+    assert.equal(ok, 'Email/queryChanges')
+  })
+
+  it('cannot calculate changes from an unknown or future state', async () => {
+    for (const since of ['abc', '-1', '01', '99999999'])
+      assert.equal((await changes({}, since))[1].type, 'cannotCalculateChanges', since)
+    assert.equal((await changes({}, '0', { maxChanges: -1 }))[1].type, 'invalidArguments')
+    const [name, r] = await h.call([['Email/queryChanges', { accountId: A }, 'c']]).then((x) => x[0] as Json)
+    assert.equal(name, 'error')
+    assert.equal(r.type, 'invalidArguments')
   })
 })
