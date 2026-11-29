@@ -56,7 +56,10 @@ export function sessionSteps(sessions: number, maxSteps: number): fc.Arbitrary<S
   )
   const action: fc.Arbitrary<Action> = fc.oneof(
     { weight: 6, arbitrary: change },
-    { weight: 2, arbitrary: fc.record({ t: fc.constant('fetch' as const), pick, uid: fc.boolean(), all: fc.boolean() }) },
+    {
+      weight: 2,
+      arbitrary: fc.record({ t: fc.constant('fetch' as const), pick, uid: fc.boolean(), all: fc.boolean() }),
+    },
     { weight: 1, arbitrary: fc.record({ t: fc.constant('search' as const), uid: fc.boolean() }) },
     { weight: 1, arbitrary: fc.record({ t: fc.constant('noop' as const) }) },
     { weight: 1, arbitrary: fc.record({ t: fc.constant('reselect' as const) }) },
@@ -82,7 +85,11 @@ interface View {
   highestModseq: number
 }
 
-const flagKey = (list: Iterable<string>) => [...list].filter((f) => f !== '\\Recent').sort().join(' ')
+const flagKey = (list: Iterable<string>) =>
+  [...list]
+    .filter((f) => f !== '\\Recent')
+    .sort()
+    .join(' ')
 
 export class SessionModel {
   live = new Map<number, Set<string>>()
@@ -188,7 +195,11 @@ export class SessionModel {
       if (m) {
         const n = Number(m[1])
         if (v.kind === 'qresync') this.fail(v, `EXPUNGE after ENABLE QRESYNC: ${line}`)
-        if (ctx === 'none' || ctx === 'seq') this.fail(v, `EXPUNGE ${ctx === 'none' ? 'with no command in progress' : 'answering FETCH/STORE/SEARCH'}: ${line}`)
+        if (ctx === 'none' || ctx === 'seq')
+          this.fail(
+            v,
+            `EXPUNGE ${ctx === 'none' ? 'with no command in progress' : 'answering FETCH/STORE/SEARCH'}: ${line}`,
+          )
         if (n < 1 || n > v.slots.length) {
           this.fail(v, `EXPUNGE ${n} outside 1:${v.slots.length}`)
           continue
@@ -206,7 +217,8 @@ export class SessionModel {
           continue
         }
         if (v.kind !== 'qresync') this.fail(v, `VANISHED without QRESYNC: ${line}`)
-        if (ctx === 'none' || ctx === 'seq') this.fail(v, `VANISHED ${ctx === 'none' ? 'with no command in progress' : 'answering FETCH/STORE/SEARCH'}`)
+        if (ctx === 'none' || ctx === 'seq')
+          this.fail(v, `VANISHED ${ctx === 'none' ? 'with no command in progress' : 'answering FETCH/STORE/SEARCH'}`)
         for (const u of uids) this.#remove(v, u, 'VANISHED')
         continue
       }
@@ -223,8 +235,10 @@ export class SessionModel {
     const uidM = items.match(/(?:^| )UID (\d+)/)
     const modM = items.match(/MODSEQ \((\d+)\)/)
     const flagsM = items.match(/FLAGS \(([^)]*)\)/)
-    if (!fetching && v.kind !== 'plain' && !modM) this.fail(v, `FETCH not answering a FETCH without MODSEQ: ${seq} ${items}`)
-    if (!fetching && v.kind === 'qresync' && !uidM) this.fail(v, `FETCH not answering a FETCH without UID under QRESYNC: ${seq} ${items}`)
+    if (!fetching && v.kind !== 'plain' && !modM)
+      this.fail(v, `FETCH not answering a FETCH without MODSEQ: ${seq} ${items}`)
+    if (!fetching && v.kind === 'qresync' && !uidM)
+      this.fail(v, `FETCH not answering a FETCH without UID under QRESYNC: ${seq} ${items}`)
     let uid = v.slots[seq - 1] ?? null
     if (uidM) {
       const u = Number(uidM[1])
@@ -254,7 +268,8 @@ export class SessionModel {
   /** the model's view of the mailbox must be the session's after NOOP and a full FETCH */
   async #sync(v: View, why: string): Promise<void> {
     await this.#command(v, 'NOOP', 'other')
-    if (v.slots.length) await this.#fetch(v, `FETCH 1:* (UID FLAGS${v.kind === 'plain' ? '' : ' MODSEQ'})`, 'seq', 'all', true)
+    if (v.slots.length)
+      await this.#fetch(v, `FETCH 1:* (UID FLAGS${v.kind === 'plain' ? '' : ' MODSEQ'})`, 'seq', 'all', true)
     const want = [...this.live.keys()].sort((a, b) => a - b)
     if (JSON.stringify(v.slots) !== JSON.stringify(want))
       this.fail(v, `after ${why} the view is ${JSON.stringify(v.slots)}, the mailbox ${JSON.stringify(want)}`)
@@ -276,7 +291,10 @@ export class SessionModel {
 
   async #select(v: View, resync: boolean): Promise<void> {
     const before = this.#known(v)
-    const param = resync && v.kind === 'qresync' && v.uidvalidity ? ` (QRESYNC (${v.uidvalidity} ${v.highestModseq}${before.length ? ` ${before.join(',')}` : ''}))` : ''
+    const param =
+      resync && v.kind === 'qresync' && v.uidvalidity
+        ? ` (QRESYNC (${v.uidvalidity} ${v.highestModseq}${before.length ? ` ${before.join(',')}` : ''}))`
+        : ''
     await new Promise((r) => setImmediate(r))
     this.#observe(v, v.conn.drain(), 'none')
     const lines = await this.#run(v.conn, `SELECT "${this.mailbox}"${param}`)
@@ -289,7 +307,8 @@ export class SessionModel {
     if (param) {
       const vanished = new Set(rest.flatMap((l) => expand(l.match(/^\* VANISHED \(EARLIER\) ([\d:,]+)$/)?.[1] ?? '')))
       for (const uid of before)
-        if (!this.live.has(uid) && !vanished.has(uid)) this.fail(v, `QRESYNC re-SELECT did not report expunged UID ${uid}`)
+        if (!this.live.has(uid) && !vanished.has(uid))
+          this.fail(v, `QRESYNC re-SELECT did not report expunged UID ${uid}`)
     }
     this.#observe(v, rest, 'other')
     if (resync) await this.#sync(v, param ? 'QRESYNC re-SELECT' : 're-SELECT')
@@ -328,11 +347,14 @@ export class SessionModel {
       const lines = await this.#command(v, a.uid ? 'UID SEARCH ALL' : 'SEARCH ALL', a.uid ? 'uid' : 'seq')
       const found = (lines.find((l) => l.startsWith('* SEARCH')) ?? '').split(' ').slice(2).map(Number)
       if (a.uid) {
-        for (const u of this.#known(v)) if (this.live.has(u) && !found.includes(u)) this.fail(v, `UID SEARCH ALL misses live UID ${u}`)
+        for (const u of this.#known(v))
+          if (this.live.has(u) && !found.includes(u)) this.fail(v, `UID SEARCH ALL misses live UID ${u}`)
       } else {
-        for (const n of found) if (n < 1 || n > v.slots.length) this.fail(v, `SEARCH ALL returned ${n} outside 1:${v.slots.length}`)
+        for (const n of found)
+          if (n < 1 || n > v.slots.length) this.fail(v, `SEARCH ALL returned ${n} outside 1:${v.slots.length}`)
         v.slots.forEach((u, i) => {
-          if (u !== null && this.live.has(u) && !found.includes(i + 1)) this.fail(v, `SEARCH ALL misses ${i + 1} (live UID ${u})`)
+          if (u !== null && this.live.has(u) && !found.includes(i + 1))
+            this.fail(v, `SEARCH ALL misses ${i + 1} (live UID ${u})`)
         })
       }
       return
@@ -341,11 +363,19 @@ export class SessionModel {
       const t = this.#target(v, a.pick)
       const set = a.all || !t ? '1:*' : String(a.uid ? t.uid : t.seq)
       if (!v.slots.length) return
-      return this.#fetch(v, `${a.uid ? 'UID ' : ''}FETCH ${set} (UID FLAGS${ms})`, a.uid ? 'uid' : 'seq', a.all || !t ? 'all' : [t.uid], true)
+      return this.#fetch(
+        v,
+        `${a.uid ? 'UID ' : ''}FETCH ${set} (UID FLAGS${ms})`,
+        a.uid ? 'uid' : 'seq',
+        a.all || !t ? 'all' : [t.uid],
+        true,
+      )
     }
     const t = this.#target(v, a.pick)
     if (!t) return
-    const id = a.uid ? `UID ${a.t === 'store' ? 'STORE' : a.t.toUpperCase()} ${t.uid}` : `${a.t === 'store' ? 'STORE' : a.t.toUpperCase()} ${t.seq}`
+    const id = a.uid
+      ? `UID ${a.t === 'store' ? 'STORE' : a.t.toUpperCase()} ${t.uid}`
+      : `${a.t === 'store' ? 'STORE' : a.t.toUpperCase()} ${t.seq}`
     const ctx: Context = a.uid ? 'uid' : 'seq'
     const msg = this.live.get(t.uid)
     if (a.t === 'store') {
@@ -375,14 +405,20 @@ export class SessionModel {
     }
     // a seq-based STORE before EXPUNGE: the STORE must not expunge, the EXPUNGE then may
     msg?.add('\\Deleted')
-    await this.#fetch(v, `${a.uid ? `UID STORE ${t.uid}` : `STORE ${t.seq}`} +FLAGS.SILENT (\\Deleted)`, ctx, [t.uid], false)
+    await this.#fetch(
+      v,
+      `${a.uid ? `UID STORE ${t.uid}` : `STORE ${t.seq}`} +FLAGS.SILENT (\\Deleted)`,
+      ctx,
+      [t.uid],
+      false,
+    )
     this.live.delete(t.uid)
     await this.#command(v, a.uid ? `UID EXPUNGE ${t.uid}` : 'EXPUNGE', 'other')
   }
 
   async #idleStep(s: number, inner: { s: number; a: Action }): Promise<void> {
     const v = this.views[s] as View
-    const other = inner.s === s ? ((s + 1) % this.views.length) : inner.s
+    const other = inner.s === s ? (s + 1) % this.views.length : inner.s
     await new Promise((r) => setImmediate(r))
     this.#observe(v, v.conn.drain(), 'none')
     const tag = `I${++this.#idle}`

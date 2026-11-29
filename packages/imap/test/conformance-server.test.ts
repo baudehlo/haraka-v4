@@ -32,7 +32,11 @@ async function lmtpDialogue(port: number) {
   socket.setEncoding('latin1')
   socket.on('data', (d: string) => {
     buf += d
-    for (let m = buf.match(/^(?:\d{3}-[^\r]*\r\n)*\d{3} [^\r]*\r\n/); m; m = buf.match(/^(?:\d{3}-[^\r]*\r\n)*\d{3} [^\r]*\r\n/)) {
+    for (
+      let m = buf.match(/^(?:\d{3}-[^\r]*\r\n)*\d{3} [^\r]*\r\n/);
+      m;
+      m = buf.match(/^(?:\d{3}-[^\r]*\r\n)*\d{3} [^\r]*\r\n/)
+    ) {
       replies.push(m[0].trimEnd())
       buf = buf.slice(m[0].length)
       wake?.()
@@ -67,7 +71,11 @@ describe('conformance/imap/server.ts', () => {
     const log = path.join(tmp, 'memory.log')
     const srv = await start(['--store', 'memory', '--log', log, '--users', 'alice:a,bob:b,nopass'])
     try {
-      const replies = await lmtpSend(srv.lmtpPort, ['alice@example.org', 'nobody@example.org', 'bob@example.org'], 'Subject: one\r\n\r\n.dot\r\n')
+      const replies = await lmtpSend(
+        srv.lmtpPort,
+        ['alice@example.org', 'nobody@example.org', 'bob@example.org'],
+        'Subject: one\r\n\r\n.dot\r\n',
+      )
       assert.equal(replies.length, 3)
       assert.match(replies[0] as string, /^550 /)
       assert.match(replies[1] as string, /^250 2\.0\.0 alice delivered uid=1$/)
@@ -163,7 +171,12 @@ describe('conformance/imap/server.ts', () => {
       indexer: messageIndexer,
       defaultMailboxes: [{ name: 'Archive', specialUse: [] }],
     })
-    const server = await startLmtp(0, store, (rcpt) => rcpt.split('@')[0] as AccountId, textLogger((l) => lines.push(l), { scope: 'boot' }, 'info'))
+    const server = await startLmtp(
+      0,
+      store,
+      (rcpt) => rcpt.split('@')[0] as AccountId,
+      textLogger((l) => lines.push(l), { scope: 'boot' }, 'info'),
+    )
     try {
       const port = (server.address() as net.AddressInfo).port
       assert.deepEqual(await lmtpSend(port, ['noinbox@example.org'], 'Subject: x\r\n\r\nx\r\n'), [
@@ -187,7 +200,15 @@ describe('conformance/imap/server.ts', () => {
       indexer: messageIndexer,
     })
     try {
-      await assert.rejects(startLmtp(port, store, () => null, textLogger(() => {}, { scope: 'boot' }, 'info')), /EADDRINUSE/)
+      await assert.rejects(
+        startLmtp(
+          port,
+          store,
+          () => null,
+          textLogger(() => {}, { scope: 'boot' }, 'info'),
+        ),
+        /EADDRINUSE/,
+      )
     } finally {
       busy.close()
       await store.close()
@@ -198,7 +219,10 @@ describe('conformance/imap/server.ts', () => {
     const busy = Object.assign(new Error('busy'), { code: 'EADDRINUSE' })
     let calls = 0
     assert.equal(await whileBusy(async () => (++calls < 3 ? Promise.reject(busy) : calls), 5, 1), 3)
-    await assert.rejects(whileBusy(() => Promise.reject(busy), 2, 1), /busy/)
+    await assert.rejects(
+      whileBusy(() => Promise.reject(busy), 2, 1),
+      /busy/,
+    )
     calls = 0
     await assert.rejects(
       whileBusy(() => {

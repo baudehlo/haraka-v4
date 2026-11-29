@@ -65,8 +65,7 @@ export async function startLmtp(
       else if (verb === 'MAIL') {
         returnPath = /<([^>]*)>/.exec(text)?.[1] ?? ''
         send('250 2.1.0 ok')
-      }
-      else if (verb === 'RCPT') {
+      } else if (verb === 'RCPT') {
         const account = accountOf(/<([^>]*)>/.exec(text)?.[1] ?? '')
         if (account) {
           rcpts.push(account)

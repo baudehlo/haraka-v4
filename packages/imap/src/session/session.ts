@@ -1530,7 +1530,6 @@ export class ImapSession {
       if (marked.size) this.#dirty = true
       this.#contextDirty = true
     }
-    const wanted = new Set(uids)
     let found = 0
     const page = this.#s.pageSize
     const pending: Response[] = out
@@ -1543,10 +1542,9 @@ export class ImapSession {
     )
     for await (const batch of metas) {
       for (const m of batch) {
-        if (!wanted.has(m.uid)) continue
-        found++
         const seq = view.uidToSeq(m.uid)
         if (seq === undefined) continue
+        found++
         const data = await fetchResponse(
           this.#st,
           m,
