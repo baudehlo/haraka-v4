@@ -43,7 +43,10 @@ function recorder() {
   return { events, plugin }
 }
 
-async function run(opts: Partial<HarnessOptions> & { sink?: Sink }, test: (h: ReturnType<typeof harness>) => Promise<void>) {
+async function run(
+  opts: Partial<HarnessOptions> & { sink?: Sink },
+  test: (h: ReturnType<typeof harness>) => Promise<void>,
+) {
   const h = harness({ zone, ports: { '*': opts.sink?.port ?? 1 }, ...opts })
   try {
     await test(h)
@@ -56,14 +59,22 @@ describe('terminal events: each recipient exactly once per attempt (WP0 AttemptE
   it('a partial delivery reports each recipient in the group it ended in', async () => {
     const s = await sink({
       onRcpt: (to) =>
-        to.startsWith('bad') ? { code: 550, enhanced: '5.1.1', lines: ['no'] } : to.startsWith('later') ? { code: 451, enhanced: '4.3.0', lines: ['later'] } : undefined,
+        to.startsWith('bad')
+          ? { code: 550, enhanced: '5.1.1', lines: ['no'] }
+          : to.startsWith('later')
+            ? { code: 451, enhanced: '4.3.0', lines: ['later'] }
+            : undefined,
     })
     const rec = recorder()
     await run({ sink: s, plugins: [rec.plugin], settings: { retryScheduleMs: [60_000] } }, async (h) => {
       await enqueue(h.store, { to: ['ok@example.test', 'bad@example.test', 'later@example.test'] })
       h.runner.start()
       await until(() => rec.events.length >= 3, 5000, 'three events')
-      assert.deepEqual(rec.events.sort(), ['bounce:bad@example.test', 'deferred:later@example.test', 'delivered:ok@example.test'])
+      assert.deepEqual(rec.events.sort(), [
+        'bounce:bad@example.test',
+        'deferred:later@example.test',
+        'delivered:ok@example.test',
+      ])
       const [left] = (await h.store.list({}, { limit: 10 })).items.filter((i) => i.destination.class === 'remote')
       assert.deepEqual(
         left?.rcpts.map((r) => `${r.address.address}:${r.status}:${r.attempts}`),
@@ -76,7 +87,8 @@ describe('terminal events: each recipient exactly once per attempt (WP0 AttemptE
   it('retries a deferred recipient and delivers it later, never re-sending delivered ones', async () => {
     let tries = 0
     const s = await sink({
-      onRcpt: (to) => (to.startsWith('later') && tries++ === 0 ? { code: 451, enhanced: '4.3.0', lines: ['later'] } : undefined),
+      onRcpt: (to) =>
+        to.startsWith('later') && tries++ === 0 ? { code: 451, enhanced: '4.3.0', lines: ['later'] } : undefined,
     })
     const rec = recorder()
     await run({ sink: s, plugins: [rec.plugin] }, async (h) => {
@@ -85,7 +97,10 @@ describe('terminal events: each recipient exactly once per attempt (WP0 AttemptE
       await until(() => h.store.size === 0, 5000, 'item done')
       assert.deepEqual(rec.events.slice(0, 2).sort(), ['deferred:later@example.test', 'delivered:ok@example.test'])
       assert.deepEqual(rec.events[2], 'delivered:later@example.test')
-      assert.deepEqual(s.messages.map((m) => m.to), [['ok@example.test'], ['later@example.test']])
+      assert.deepEqual(
+        s.messages.map((m) => m.to),
+        [['ok@example.test'], ['later@example.test']],
+      )
     })
   })
 })
@@ -126,7 +141,9 @@ describe('routing', () => {
   })
 
   it('bounces with 5.4.7 when retries run out, with the last error in the DSN', async () => {
-    const s = await sink({ onRcpt: (to) => (to.startsWith('x') ? { code: 451, enhanced: '4.2.1', lines: ['try later'] } : undefined) })
+    const s = await sink({
+      onRcpt: (to) => (to.startsWith('x') ? { code: 451, enhanced: '4.2.1', lines: ['try later'] } : undefined),
+    })
     const rec = recorder()
     await run({ sink: s, plugins: [rec.plugin], settings: { retryScheduleMs: [20] } }, async (h) => {
       await enqueue(h.store, { to: ['x@example.test'] })
@@ -152,14 +169,17 @@ describe('routing', () => {
       },
     })
     const rec = recorder()
-    await run({ sink: s, plugins: [mxPlugin, rec.plugin], ports: {}, settings: { retryScheduleMs: [60_000] } }, async (h) => {
-      await enqueue(h.store, { to: ['a@anything.test', 'b@refused.test', 'c@later.test'] })
-      h.runner.start()
-      await until(() => rec.events.length >= 3, 5000, 'events')
-      assert.ok(rec.events.includes('delivered:a@anything.test'))
-      assert.ok(rec.events.includes('bounce:b@refused.test'))
-      assert.ok(rec.events.includes('deferred:c@later.test'))
-    })
+    await run(
+      { sink: s, plugins: [mxPlugin, rec.plugin], ports: {}, settings: { retryScheduleMs: [60_000] } },
+      async (h) => {
+        await enqueue(h.store, { to: ['a@anything.test', 'b@refused.test', 'c@later.test'] })
+        h.runner.start()
+        await until(() => rec.events.length >= 3, 5000, 'events')
+        assert.ok(rec.events.includes('delivered:a@anything.test'))
+        assert.ok(rec.events.includes('bounce:b@refused.test'))
+        assert.ok(rec.events.includes('deferred:c@later.test'))
+      },
+    )
   })
 
   it('route sends a destination to a relay; the configured smarthost authenticates', async () => {
@@ -275,7 +295,12 @@ describe('send_email and deferred hooks', () => {
       await until(() => h.store.size === 0)
       assert.equal(seen[0]?.attempt, 1)
       assert.equal(seen[0]?.id, (q as QueueItem).id)
-      assert.deepEqual(seen[0]?.log, { scope: 'worker:0', queue_id: (q as QueueItem).id, trace_id: 'trace-1', origin: 'spy' })
+      assert.deepEqual(seen[0]?.log, {
+        scope: 'worker:0',
+        queue_id: (q as QueueItem).id,
+        trace_id: 'trace-1',
+        origin: 'spy',
+      })
       const line = h.kit.lines.map((l) => JSON.parse(l)).find((l) => l.msg === 'looked')
       assert.equal(line.queue_id, (q as QueueItem).id)
     })
@@ -310,7 +335,13 @@ describe('TLS policy in the runner', () => {
     const s = await sink({ tls })
     const rec = recorder()
     await run(
-      { sink: s, zone: stsZone, plugins: [rec.plugin], stsFetch: async () => POLICY, settings: { retryScheduleMs: [60_000] } },
+      {
+        sink: s,
+        zone: stsZone,
+        plugins: [rec.plugin],
+        stsFetch: async () => POLICY,
+        settings: { retryScheduleMs: [60_000] },
+      },
       async (h) => {
         const [q] = await enqueue(h.store, { to: ['x@evil.test'] })
         h.runner.start()
@@ -348,7 +379,10 @@ describe('TLS policy in the runner', () => {
   it('tls_policy may change the policy', async () => {
     const s = await sink()
     const rec = recorder()
-    const strict = definePlugin({ name: 'strict', hooks: { tls_policy: (_c, p) => ({ ...p, mode: 'verify', fallbackToCleartext: false }) } })
+    const strict = definePlugin({
+      name: 'strict',
+      hooks: { tls_policy: (_c, p) => ({ ...p, mode: 'verify', fallbackToCleartext: false }) },
+    })
     await run({ sink: s, plugins: [strict, rec.plugin], settings: { retryScheduleMs: [60_000] } }, async (h) => {
       await enqueue(h.store, { to: ['x@example.test'] })
       h.runner.start()
@@ -362,7 +396,10 @@ describe('TLS policy in the runner', () => {
 describe('DSNs by NOTIFY (RFC 3461)', () => {
   it('NOTIFY=NEVER sends no bounce; NOTIFY=SUCCESS to a peer without DSN sends a relayed report', async () => {
     const reports = await sink()
-    const plain = await sink({ dsn: false, onRcpt: (to) => (to.startsWith('bad') ? { code: 550, enhanced: '5.1.1', lines: ['no'] } : undefined) })
+    const plain = await sink({
+      dsn: false,
+      onRcpt: (to) => (to.startsWith('bad') ? { code: 550, enhanced: '5.1.1', lines: ['no'] } : undefined),
+    })
     await run({ zone, ports: { 'mx.example.test': plain.port, 'mx.src.test': reports.port } }, async (h) => {
       await enqueue(h.store, { to: ['bad@example.test'], rcptParams: { NOTIFY: 'NEVER' } })
       await enqueue(h.store, { to: ['ok@example.test'], rcptParams: { NOTIFY: 'SUCCESS' }, dsn: { envid: 'ENV9' } })
@@ -377,7 +414,9 @@ describe('DSNs by NOTIFY (RFC 3461)', () => {
   it('a delay DSN goes out once when a message is older than delay_notice', async () => {
     const reports = await sink()
     let n = 0
-    const slow = await sink({ onRcpt: () => (n++ < 2 ? { code: 451, enhanced: '4.3.0', lines: ['later'] } : undefined) })
+    const slow = await sink({
+      onRcpt: () => (n++ < 2 ? { code: 451, enhanced: '4.3.0', lines: ['later'] } : undefined),
+    })
     await run(
       {
         zone,
@@ -389,7 +428,10 @@ describe('DSNs by NOTIFY (RFC 3461)', () => {
         h.runner.start()
         await until(() => slow.messages.length === 1 && h.store.size === 0, 5000, 'delivery')
         assert.equal(reports.messages.length, 1)
-        assert.match(reports.messages[0]?.body.toString() ?? '', /Action: delayed\r\nStatus: 4\.3\.0\r\nRemote-MTA: dns; mx\.example\.test\r\nDiagnostic-Code: smtp; 451 4\.3\.0 later/)
+        assert.match(
+          reports.messages[0]?.body.toString() ?? '',
+          /Action: delayed\r\nStatus: 4\.3\.0\r\nRemote-MTA: dns; mx\.example\.test\r\nDiagnostic-Code: smtp; 451 4\.3\.0 later/,
+        )
       },
     )
   })

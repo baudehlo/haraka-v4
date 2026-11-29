@@ -59,7 +59,7 @@ export interface SinkOptions {
   readonly dsn?: boolean
   readonly requireTls?: boolean
   readonly maxSize?: number
-  /** Offered AUTH PLAIN/LOGIN; the credentials accepted. */
+  /** Offered AUTH PLAIN; the credentials accepted. */
   readonly auth?: { readonly user: string; readonly pass: string }
   readonly greeting?: Reply
   /** Answer per command; undefined = the default 250. */
@@ -99,8 +99,6 @@ interface State {
   rcptParams: EsmtpParams[]
   body: Buffer[]
   user: string | null
-  authStep: 'user' | 'pass' | null
-  loginUser: string
 }
 
 /**
@@ -118,7 +116,7 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
     ...(opts.dsn === false ? [] : [dsn]),
     ...(opts.tls || opts.brokenTls ? [starttls] : []),
     ...(opts.requireTls ? [requireTls] : []),
-    ...(opts.auth ? [auth(() => ['PLAIN', 'LOGIN'])] : []),
+    ...(opts.auth ? [auth(() => ['PLAIN'])] : []),
   ]
   const extensions = createExtensionRegistry(exts)
   const creds = opts.tls ?? null
@@ -134,18 +132,6 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
 
   const onEvent = (ev: SmtpServerEvent, conn: DriverConnection<SmtpServerInput>) => {
     const s = states.get(conn) as State
-    if (ev.type === 'auth-response') {
-      const text = Buffer.from(ev.response, 'base64').toString()
-      if (s.authStep === 'user') {
-        s.loginUser = text
-        s.authStep = 'pass'
-        return send(conn, { code: 334, lines: [Buffer.from('Password:').toString('base64')] })
-      }
-      s.authStep = null
-      const good = s.loginUser === opts.auth?.user && text === opts.auth?.pass
-      if (good) s.user = s.loginUser
-      return send(conn, good ? r(235, 'ok', '2.7.0') : r(535, 'bad credentials', '5.7.8'))
-    }
     if (ev.type === 'data') {
       if (!ev.last) {
         s.body.push(Buffer.from(ev.bytes))
@@ -209,10 +195,6 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
         s.tls = true
         return send(conn, r(220, 'go ahead', '2.0.0'), 'starttls')
       case 'AUTH': {
-        if (c.mechanism.toUpperCase() === 'LOGIN') {
-          s.authStep = 'user'
-          return send(conn, { code: 334, lines: [Buffer.from('Username:').toString('base64')] })
-        }
         const [, user = '', pass = ''] = Buffer.from(c.initialResponse ?? '', 'base64')
           .toString()
           .split('\0')
@@ -221,7 +203,7 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
         return send(conn, good ? r(235, 'ok', '2.7.0') : r(535, 'bad credentials', '5.7.8'))
       }
       default:
-        return send(conn, r(502, 'not implemented', '5.5.1'))
+        return send(conn, r(502, `${c.verb} not implemented`, '5.5.1'))
     }
   }
 
@@ -280,8 +262,6 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
                 rcptParams: [],
                 body: [],
                 user: null,
-                authStep: null,
-                loginUser: '',
               })
               conn.submit({ type: 'banner', reply: opts.greeting ?? r(220, `${me} ESMTP ready`) })
             },

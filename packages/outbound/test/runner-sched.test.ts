@@ -13,7 +13,10 @@ const zone = {
 }
 
 /** A transport that holds each delivery for `ms` and records how many ran at once. */
-function slowTransport(ms: number, outcome: (item: QueueItem, n: number) => 'delivered' | 'deferred' | 'throw' | 'throttle' = () => 'delivered') {
+function slowTransport(
+  ms: number,
+  outcome: (item: QueueItem, n: number) => 'delivered' | 'deferred' | 'throw' | 'throttle' = () => 'delivered',
+) {
   let now = 0
   let n = 0
   const starts: number[] = []
@@ -21,7 +24,14 @@ function slowTransport(ms: number, outcome: (item: QueueItem, n: number) => 'del
     name: 'slow',
     peak: 0,
     starts,
-    async deliver(item: QueueItem, _mx: readonly MxHost[], _tls: TlsPolicy | null, body: ReadableStream<Uint8Array>, _log: Logger, signal?: Cancellable) {
+    async deliver(
+      item: QueueItem,
+      _mx: readonly MxHost[],
+      _tls: TlsPolicy | null,
+      body: ReadableStream<Uint8Array>,
+      _log: Logger,
+      signal?: Cancellable,
+    ) {
       await body.cancel()
       now++
       starts.push(now)
@@ -46,7 +56,11 @@ function slowTransport(ms: number, outcome: (item: QueueItem, n: number) => 'del
             ? { code: 421, enhanced: '4.7.0' as const, lines: ['slow down'] }
             : localReply(451, '4.4.1', 'later')
       return {
-        results: item.rcpts.map((rcpt) => ({ rcpt, outcome: which === 'delivered' ? ('delivered' as const) : ('deferred' as const), reply })),
+        results: item.rcpts.map((rcpt) => ({
+          rcpt,
+          outcome: which === 'delivered' ? ('delivered' as const) : ('deferred' as const),
+          reply,
+        })),
         report: null,
       }
     },
@@ -64,7 +78,11 @@ describe('scheduler', () => {
     const slow = slowTransport(30)
     const h = harness({ zone, transports: [slow], settings: { maxPerDestination: 3, maxConnections: 4 } })
     for (let i = 0; i < 8; i++) await enqueue(h.store, { to: [`u${i}@a.test`], destination: slowDest })
-    for (let i = 0; i < 8; i++) await enqueue(h.store, { to: [`u${i}@b.test`], destination: { ...slowDest, relay: { host: 'b.test', port: 25 } } })
+    for (let i = 0; i < 8; i++)
+      await enqueue(h.store, {
+        to: [`u${i}@b.test`],
+        destination: { ...slowDest, relay: { host: 'b.test', port: 25 } },
+      })
     h.runner.start()
     await until(() => h.store.size === 0, 5000, 'all delivered')
     await h.close()
@@ -75,7 +93,8 @@ describe('scheduler', () => {
   it('limits a traffic class below the destination limit', async () => {
     const slow = slowTransport(20)
     const h = harness({ zone, transports: [slow], settings: { maxPerDestination: 5, classLimits: { bulk: 1 } } })
-    for (let i = 0; i < 4; i++) await enqueue(h.store, { to: [`u${i}@a.test`], destination: { ...slowDest, class: 'bulk' } })
+    for (let i = 0; i < 4; i++)
+      await enqueue(h.store, { to: [`u${i}@a.test`], destination: { ...slowDest, class: 'bulk' } })
     h.runner.start()
     await until(() => h.store.size === 0, 5000, 'all delivered')
     await h.close()
@@ -109,7 +128,11 @@ describe('scheduler', () => {
 
   it('a crashing transport defers, then quarantines after quarantine_after_crashes', async () => {
     const slow = slowTransport(1, () => 'throw')
-    const h = harness({ zone, transports: [slow], settings: { quarantineAfterCrashes: 2, retryScheduleMs: [10, 10, 10] } })
+    const h = harness({
+      zone,
+      transports: [slow],
+      settings: { quarantineAfterCrashes: 2, retryScheduleMs: [10, 10, 10] },
+    })
     const [q] = await enqueue(h.store, { to: ['x@a.test'], destination: slowDest })
     h.runner.start()
     await until(async () => (await h.store.get((q as QueueItem).id))?.quarantined !== undefined, 5000, 'quarantine')
@@ -175,7 +198,11 @@ describe('scheduler', () => {
     const store = h.store
     const defer = store.defer
     let fail = true
-    store.defer = (...args) => (fail ? ((fail = false), Promise.reject(new Error('io'))) : defer(...args))
+    store.defer = (...args) => {
+      if (!fail) return defer(...args)
+      fail = false
+      return Promise.reject(new Error('io'))
+    }
     await enqueue(store, { to: ['x@a.test'], destination: slowDest })
     h.runner.start()
     await until(() => h.kit.lines.some((l) => l.includes('could not record the crashed attempt')))

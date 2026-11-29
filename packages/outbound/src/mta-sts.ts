@@ -83,7 +83,8 @@ export interface HttpsFetchOptions {
  */
 export function httpsStsFetch(opts: HttpsFetchOptions): StsFetch {
   const maxBytes = opts.maxBytes ?? 65_536
-  const lookup: net.LookupFunction = (hostname, options, cb) => {
+  // Node asks with `all: true` (autoSelectFamily, the default since Node 20) and tries the addresses in order
+  const lookup: net.LookupFunction = (hostname, _options, cb) => {
     Promise.all([
       opts.dns.resolve(hostname, 'A').then(
         (a) => a.records.map((ip) => ({ address: ip, family: 4 })),
@@ -95,10 +96,8 @@ export function httpsStsFetch(opts: HttpsFetchOptions): StsFetch {
       ),
     ]).then(([v4, v6]) => {
       const all = [...v4, ...v6]
-      const first = all[0]
-      if (!first) cb(Object.assign(new Error(`no address for ${hostname}`), { code: 'ENOTFOUND' }), '', 4)
-      else if (options.all) (cb as unknown as (e: null, a: typeof all) => void)(null, all)
-      else cb(null, first.address, first.family)
+      if (all.length === 0) cb(Object.assign(new Error(`no address for ${hostname}`), { code: 'ENOTFOUND' }), '', 4)
+      else (cb as unknown as (e: null, a: typeof all) => void)(null, all)
     })
   }
   return (domain, signal) =>

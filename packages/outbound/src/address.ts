@@ -8,8 +8,8 @@ export function envelopeAddress(text: string): Address {
   const isNull = a.isNull()
   return {
     address: isNull ? '' : a.address,
-    user: isNull ? null : (a.user ?? null),
-    host: isNull ? null : (a.host ?? null),
+    user: isNull ? null : a.user,
+    host: isNull ? null : a.host,
     original: bare.slice(1, -1),
     isNull: () => isNull,
     format: () => (isNull ? '<>' : `<${a.address}>`),

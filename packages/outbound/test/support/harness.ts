@@ -123,6 +123,8 @@ export interface Mail {
   readonly rcptParams?: EsmtpParams
   readonly dsn?: QueueItem['dsn']
   readonly destination?: Partial<Destination>
+  readonly txn?: string
+  readonly tenant?: string
 }
 
 export const message = (subject = 'hello') =>
@@ -132,7 +134,7 @@ export async function enqueue(store: ReturnType<typeof memoryQueue>, mail: Mail)
   const body = Buffer.from(mail.body ?? message())
   return store.enqueue({
     traceId: 'trace-1' as TraceId,
-    tenant: null,
+    tenant: (mail.tenant ?? null) as QueueItem['tenant'],
     mailFrom: envelopeAddress(mail.from ?? 'a@src.test'),
     mailParams: mail.mailParams ?? {},
     rcpts: mail.to.map((to) => {
@@ -150,7 +152,7 @@ export async function enqueue(store: ReturnType<typeof memoryQueue>, mail: Mail)
       }
     }),
     notes: {},
-    origin: { session: null, txn: null, remoteIp: null, auth: null },
+    origin: { session: null, txn: (mail.txn ?? null) as QueueItem['origin']['txn'], remoteIp: null, auth: null },
     dsn: mail.dsn ?? {},
     body: new ReadableStream({
       start(c) {

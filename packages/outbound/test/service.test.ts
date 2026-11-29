@@ -19,7 +19,14 @@ import type { ServiceContext } from 'haraka'
 import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
 import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
-import { outboundConfigShape, outboundHookTable, outboundService, tlsReportsServiceRef, toSettings } from '../src/index.ts'
+import {
+  outboundConfigShape,
+  outboundHookTable,
+  outboundService,
+  socketDialer,
+  tlsReportsServiceRef,
+  toSettings,
+} from '../src/index.ts'
 import { enqueue, until } from './support/harness.ts'
 
 const sinks: Sink[] = []
@@ -35,7 +42,10 @@ function context(dir: string, extra: { kv?: boolean } = {}) {
   const services = new ServiceRegistry()
   const store = memoryQueue()
   services.provide(queueStoreRef, store)
-  services.provide(dnsServiceRef, zoneResolver({ 'relay.test': { A: ['127.0.0.1'] }, 'mx.example.test': { A: ['127.0.0.1'] } }))
+  services.provide(
+    dnsServiceRef,
+    zoneResolver({ 'relay.test': { A: ['127.0.0.1'] }, 'mx.example.test': { A: ['127.0.0.1'] } }),
+  )
   services.provide(clockServiceRef, { now: () => Date.now(), monotonic: () => performance.now() })
   if (extra.kv) {
     const map = new Map<string, string>()
@@ -46,7 +56,12 @@ function context(dir: string, extra: { kv?: boolean } = {}) {
       delete: async () => true,
     })
   }
-  const kernel = createKernel<OutboundHooks>({ hooks: outboundHookTable as HookTable<OutboundHooks>, plugins: [], services, log })
+  const kernel = createKernel<OutboundHooks>({
+    hooks: outboundHookTable as HookTable<OutboundHooks>,
+    plugins: [],
+    services,
+    log,
+  })
   const config = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
   const ctx = { config, log, services, kernel, signal: new AbortController().signal } as unknown as ServiceContext
   return { ctx, store, lines, config }
@@ -76,7 +91,7 @@ describe('outboundService', () => {
     const s = await startSink({ auth: { user: 'u', pass: 'p' }, tls: { key: testCerts.key, cert: testCerts.cert } })
     sinks.push(s)
     const dir = configDir(
-      `[main]\nme=out.test\nlocal_mx_ok=true\npoll=50ms\n[tls]\nmode=verify\nca=$DIR/ca.pem\n[relay]\nhost=relay.test\nport=${s.port}\nuser=u\npass=p\n`,
+      `[main]\nme=out.test\n[tls]\nverify_domains=Bank.test\nno_tls_domains=old.test\nlocal_mx_ok=true\npoll=50ms\n[tls]\nmode=verify\nca=$DIR/ca.pem\n[relay]\nhost=relay.test\nport=${s.port}\nuser=u\npass=p\n`,
     )
     const { ctx, store, lines, config } = context(dir, { kv: true })
     const svc = await outboundService({ hostname: 'ignored.test' })(ctx)
@@ -102,7 +117,11 @@ describe('outboundService', () => {
   it('stays idle when disabled', async () => {
     const dir = configDir('[main]\nenabled=false\n')
     const { ctx, store, lines } = context(dir)
-    const svc = await outboundService({ transports: [], ca: [testCerts.ca] })(ctx)
+    const svc = await outboundService({
+      transports: [{ name: 'esp', deliver: async () => ({ results: [], report: null }) }],
+      ca: [testCerts.ca],
+      dialer: socketDialer,
+    })(ctx)
     await svc.start?.()
     await enqueue(store, { to: ['x@example.test'] })
     await new Promise((r) => setTimeout(r, 30))

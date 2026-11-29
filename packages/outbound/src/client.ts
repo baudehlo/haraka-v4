@@ -120,8 +120,7 @@ export class SmtpClient {
       throw new SmtpFailure('connect', localReply(451, '4.4.1', text), false)
     }
     client.tls = client.#conn.info.tls
-    const greeting = await client.#expect('greeting', opts.timeouts.greetingMs)
-    if (greeting.type !== 'greeting') throw client.#unexpected('greeting', greeting)
+    const greeting = await client.#event('greeting', ['greeting'], opts.timeouts.greetingMs)
     client.greeting = greeting.reply
     if (greeting.reply.code !== 220) {
       client.close('greeting refused')
@@ -141,10 +140,6 @@ export class SmtpClient {
 
   get closed(): boolean {
     return this.#closed
-  }
-
-  get localIp(): string {
-    return this.#conn?.info.local.ip ?? ''
   }
 
   #push(event: SmtpClientEvent): void {
@@ -187,16 +182,22 @@ export class SmtpClient {
     return event
   }
 
-  #unexpected(stage: FailureStage, event: SmtpClientEvent): SmtpFailure {
+  /** The next event, which must be one of `types`: the engine emits one reply per command, in order. */
+  async #event<T extends SmtpClientEvent['type']>(
+    stage: FailureStage,
+    types: readonly T[],
+    ms?: number,
+  ): Promise<Extract<SmtpClientEvent, { type: T }>> {
+    const event = await this.#expect(stage, ms)
+    if (types.includes(event.type as T)) return event as Extract<SmtpClientEvent, { type: T }>
+    // only an engine bug gives another event; the session cannot continue
+    /* node:coverage ignore next 2 */
     this.close('unexpected event')
-    return new SmtpFailure(stage, localReply(451, '4.5.0', `unexpected ${event.type} during ${stage}`), false)
+    throw new SmtpFailure(stage, localReply(451, '4.5.0', `unexpected ${event.type} during ${stage}`), false)
   }
 
-  async #reply(stage: FailureStage, command: string, ms?: number): Promise<Reply> {
-    const event = await this.#expect(stage, ms)
-    if (event.type === 'reply' && event.command === command) return event.reply
-    if (event.type === 'capabilities' && (command === 'EHLO' || command === 'LHLO')) return event.reply
-    throw this.#unexpected(stage, event)
+  async #reply(stage: FailureStage, ms?: number): Promise<Reply> {
+    return (await this.#event(stage, ['reply'], ms)).reply
   }
 
   #submit(input: SmtpClientInput): void {
@@ -207,18 +208,17 @@ export class SmtpClient {
   async hello(): Promise<void> {
     const verb = this.#opts.mode === 'lmtp' ? 'LHLO' : 'EHLO'
     this.#submit({ type: 'send', commands: [{ verb, host: this.#opts.helo }] })
-    const event = await this.#expect('ehlo')
+    const event = await this.#event('ehlo', ['capabilities', 'reply'])
     if (event.type === 'capabilities') {
       this.#caps = event.capabilities
       return
     }
-    if (event.type !== 'reply') throw this.#unexpected('ehlo', event)
     if (verb === 'LHLO' || event.reply.code === 421) {
       this.close('hello refused')
       throw new SmtpFailure('ehlo', event.reply, true)
     }
     this.#submit({ type: 'send', commands: [{ verb: 'HELO', host: this.#opts.helo }] })
-    const helo = await this.#reply('ehlo', 'HELO')
+    const helo = await this.#reply('ehlo')
     if (!ok(helo)) {
       this.close('HELO refused')
       throw new SmtpFailure('ehlo', helo, true)
@@ -229,10 +229,9 @@ export class SmtpClient {
   /** STARTTLS, then EHLO again (RFC 3207 §4.2). Throws when the peer refuses or the handshake fails. */
   async starttls(): Promise<TlsInfo> {
     this.#submit({ type: 'send', commands: [{ verb: 'STARTTLS' }] })
-    const reply = await this.#reply('starttls', 'STARTTLS')
+    const reply = await this.#reply('starttls')
     if (reply.code !== 220) throw new SmtpFailure('starttls', reply, true)
-    const event = await this.#expect('starttls')
-    if (event.type !== 'tls-established') throw this.#unexpected('starttls', event)
+    const event = await this.#event('starttls', ['tls-established'])
     await this.hello()
     return event.tls
   }
@@ -252,12 +251,11 @@ export class SmtpClient {
       ],
     })
     for (;;) {
-      const event = await this.#expect('auth')
+      const event = await this.#event('auth', ['auth-challenge', 'reply'])
       if (event.type === 'auth-challenge') {
         this.#submit({ type: 'auth-response', response: steps.shift() ?? '*' })
         continue
       }
-      if (event.type !== 'reply') throw this.#unexpected('auth', event)
       if (event.reply.code !== 235) throw new SmtpFailure('auth', event.reply, true)
       this.authenticated = true
       return
@@ -274,21 +272,20 @@ export class SmtpClient {
     ]
     this.messages++
     this.#submit({ type: 'send', commands })
-    const mail = await this.#reply('transaction', 'MAIL')
+    const mail = await this.#reply('transaction')
     const rcpts: Reply[] = []
-    for (const _ of env.rcpts) rcpts.push(await this.#reply('transaction', 'RCPT'))
-    const data = await this.#reply('transaction', 'DATA')
+    for (const _ of env.rcpts) rcpts.push(await this.#reply('transaction'))
+    const data = await this.#reply('transaction')
     const accepted = ok(mail) ? rcpts.filter(ok).length : 0
     if (data.code !== 354) return { mail, rcpts, final: accepted ? data : null, lmtp: null }
     // RFC 2920 §3.1: a 354 after every RCPT failed still needs a message; send an empty one
     if (accepted) this.bodyUsed = true
     this.#submit({ type: 'data', source: accepted ? body : empty(), chunking: false })
     if (this.#opts.mode === 'lmtp' && accepted) {
-      const event = await this.#expect('transaction', this.#opts.timeouts.dataEndMs)
-      if (event.type !== 'lmtp-replies') throw this.#unexpected('transaction', event)
+      const event = await this.#event('transaction', ['lmtp-replies'], this.#opts.timeouts.dataEndMs)
       return { mail, rcpts, final: event.replies[0] ?? null, lmtp: event.replies }
     }
-    const final = await this.#reply('transaction', 'DATA-END', this.#opts.timeouts.dataEndMs)
+    const final = await this.#reply('transaction', this.#opts.timeouts.dataEndMs)
     return { mail, rcpts, final: accepted ? final : null, lmtp: null }
   }
 
@@ -297,7 +294,7 @@ export class SmtpClient {
     if (this.#closed) return false
     try {
       this.#submit({ type: 'send', commands: [{ verb: 'RSET' }] })
-      return ok(await this.#reply('transaction', 'RSET'))
+      return ok(await this.#reply('transaction'))
     } catch {
       return false
     }
@@ -307,7 +304,7 @@ export class SmtpClient {
     if (this.#closed) return
     this.#submit({ type: 'send', commands: [{ verb: 'QUIT' }] })
     try {
-      await this.#next(5000, 'transaction')
+      await this.#next(this.#opts.timeouts.commandMs, 'transaction')
     } catch {
       // the peer did not answer QUIT; the connection is closed either way
     }

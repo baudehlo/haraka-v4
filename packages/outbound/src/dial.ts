@@ -1,6 +1,6 @@
 import net from 'node:net'
 import { randomUUID } from 'node:crypto'
-import type { ListenerInfo, Logger, SessionId, TlsInfo } from '@haraka/core'
+import type { ListenerInfo, Logger, SessionId } from '@haraka/core'
 import {
   type ConnectionInfo,
   type DriverConnection,
@@ -9,8 +9,6 @@ import {
   type ProtocolHandler,
   SocketConnection,
   type TlsOptions,
-  tlsInfo,
-  upgrade,
 } from '@haraka/wire'
 
 export interface DialTarget {
@@ -33,6 +31,7 @@ export type Dialer = <In, Ev>(
 ) => Promise<DriverConnection<In>>
 
 /**
+ * Plaintext only: STARTTLS follows when the policy asks. Implicit TLS (a relay on 465) is not supported yet.
  * `WireDriver.connect` with a server name apart from the address, so an MX dialled by IP is verified against its
  * name (requested in docs/s-outbound/requests.md; replace with `connect` once the driver takes `servername`).
  */
@@ -65,18 +64,11 @@ export const socketDialer: Dialer = async (target, handler, log, signal) => {
     })
   })
   const side = { server: false, tls: target.tls, contexts: null, servername: target.servername }
-  let s: net.Socket = raw
-  let tls: TlsInfo | null = null
-  if (target.tls.mode === 'implicit') {
-    const secure = await upgrade(raw, side, target.tls.handshakeTimeoutMs)
-    tls = tlsInfo(secure)
-    s = secure
-  }
   const info: ConnectionInfo = {
-    remote: { ip: normaliseIp(raw.remoteAddress), port: raw.remotePort ?? 0 },
-    local: { ip: normaliseIp(raw.localAddress), port: raw.localPort ?? 0 },
+    remote: { ip: normaliseIp(raw.remoteAddress), port: raw.remotePort as number },
+    local: { ip: normaliseIp(raw.localAddress), port: raw.localPort as number },
     proxy: null,
-    tls,
+    tls: null,
   }
   const options: DriverOptions = {
     listener: { name: 'outbound' as ListenerInfo['name'], protocol: 'smtp', host: '', port: 0, implicitTls: false },
@@ -86,7 +78,7 @@ export const socketDialer: Dialer = async (target, handler, log, signal) => {
     backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
     logProtocol: false,
   }
-  const conn = new SocketConnection(s, info, handler, options, side, log, randomUUID().toUpperCase() as SessionId)
+  const conn = new SocketConnection(raw, info, handler, options, side, log, randomUUID().toUpperCase() as SessionId)
   signal?.addEventListener('abort', () => conn.destroy('ABORT_SHUTDOWN'), { once: true })
   await conn.open()
   return conn
