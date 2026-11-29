@@ -25,6 +25,8 @@ import {
   serveJmap,
   tokenAuthenticator,
 } from '../src/index.ts'
+import { toBase64url } from '../src/push/base64url.ts'
+import { generateVapidKeys } from '../src/push/vapid.ts'
 import { ALICE, type Harness, harness, type Json, memoryQueue, USING } from './support.ts'
 
 const carol: Principal = {
@@ -160,6 +162,39 @@ describe('HTTP request handling', () => {
 })
 
 describe('jmap service factory', () => {
+  it('advertises a configured VAPID public key', async () => {
+    const keys = generateVapidKeys()
+    const log = createLogger({ sinks: [textSink(() => {})] }, { scope: 'boot' })
+    const services = new ServiceRegistry()
+    services.provide(
+      storeServiceRef,
+      createStoreService({
+        driver: createMemoryDriver(),
+        blobs: createMemoryBlobStore(),
+        notifier: createInProcessNotifier(),
+        indexer: messageIndexer,
+      }),
+    )
+    services.provide(directoryServiceRef, directory)
+    const push = { vapid_public_key: toBase64url(keys.publicKey), vapid_private_key: toBase64url(keys.privateKey) }
+    const config = createConfigLoader({ kind: 'objects', objects: { jmap: { push } }, env: false }, log)
+    const service = await jmapServiceFactory()({
+      config,
+      log,
+      services,
+      kernel: {} as never,
+      signal: undefined,
+      me: 'm',
+      root: null,
+    })
+    const res = await service.http?.[0]?.handle(
+      new Request('http://internal/.well-known/jmap', { headers: { authorization: basic('carol', 'secret') } }),
+      undefined,
+    )
+    const session = (await res?.json()) as Json
+    assert.equal(session.capabilities['urn:ietf:params:jmap:webpush-vapid'].applicationServerKey, push.vapid_public_key)
+  })
+
   it('builds mounts from jmap.ini and serves through the directory', async () => {
     const log = createLogger({ sinks: [textSink(() => {})] }, { scope: 'boot' })
     const services = new ServiceRegistry()
@@ -206,6 +241,8 @@ describe('jmap service factory', () => {
     )
     const session = (await res?.json()) as Json
     assert.equal(session.apiUrl, 'https://mail.example.com/jmap/api')
+    // No configured VAPID pair: one is made at start and advertised (RFC 9749).
+    assert.match(session.capabilities['urn:ietf:params:jmap:webpush-vapid'].applicationServerKey, /^B[\w-]{86}$/)
     assert.equal(session.capabilities['urn:ietf:params:jmap:websocket'].url, 'wss://mail.example.com/jmap/ws')
     const wsMount = service.http?.find((m) => m.prefix === '/jmap/ws')
     assert.equal(typeof wsMount?.upgrade, 'function')

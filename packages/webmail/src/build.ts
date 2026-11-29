@@ -50,7 +50,18 @@ export async function buildUi(opts: BuildOptions): Promise<BuildResult> {
     path.join(opts.outDir, 'index.html'),
     template.replace('%SCRIPT%', `./${script}`).replace('%STYLE%', `./${style}`),
   )
-  await writeFile(path.join(opts.outDir, 'favicon.svg'), await readFile(path.join(UI, 'favicon.svg')))
+  for (const file of ['favicon.svg', 'icon.svg', 'icon-maskable.svg', 'manifest.webmanifest'])
+    await writeFile(path.join(opts.outDir, file), await readFile(path.join(UI, file)))
+  // The service worker keeps a fixed name: its URL is its identity, and its scope is the folder it is served from.
+  await esbuild.build({
+    entryPoints: [path.join(UI, 'sw.ts')],
+    outfile: path.join(opts.outDir, 'sw.js'),
+    bundle: true,
+    format: 'esm',
+    target: 'es2022',
+    minify: opts.minify ?? true,
+    logLevel: 'silent',
+  })
   const bytes = Object.values(result.metafile.outputs)
     .filter((_, i) => !outputs[i]?.endsWith('.map'))
     .reduce((n, o) => n + o.bytes, 0)
