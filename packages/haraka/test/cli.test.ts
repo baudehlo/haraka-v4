@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
-import { checkConfig, configDir, guardProcess, main, runDaemon } from '../src/cli.ts'
+import { checkConfig, configDir, guardProcess, main, runDaemon, stopOnSignals } from '../src/cli.ts'
 import { supervise } from '../src/supervisor.ts'
 import { Client } from './support.ts'
 
@@ -188,6 +188,33 @@ if (process.send) process.send('up')
     await daemon.stop()
     for (const l of process.listeners('SIGHUP')) process.off('SIGHUP', l)
     fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('haraka -c <dir> returns the daemon; SIGTERM drains it and exits 0', async () => {
+    const dir = fs.mkdtempSync(path.join(work, 'main-'))
+    try {
+      fs.writeFileSync(
+        path.join(dir, 'smtp.ini'),
+        '[main]\ndrain_timeout=100ms\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
+      )
+      fs.writeFileSync(path.join(dir, 'http.ini'), '[main]\nenabled=false\n')
+      fs.writeFileSync(path.join(dir, 'log.ini'), '[main]\nlevel=emerg\n')
+      const a = io()
+      const daemon = await main(['-c', dir], a.io)
+      assert.notEqual(typeof daemon, 'number')
+      const exited = new Promise<number>((resolve) => stopOnSignals(daemon as never, resolve))
+      process.emit('SIGTERM')
+      assert.equal(await exited, 0)
+      const failing = new Promise<number>((resolve) =>
+        stopOnSignals({ server: null, stop: () => Promise.reject(new Error('x')) }, resolve),
+      )
+      process.emit('SIGINT')
+      process.emit('SIGTERM')
+      assert.equal(await failing, 1)
+      for (const l of process.listeners('SIGHUP')) process.off('SIGHUP', l)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('a single-process server answers SMTP through runDaemon', async () => {
