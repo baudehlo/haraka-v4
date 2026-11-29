@@ -9,7 +9,14 @@ export {
   tokenAuthenticator,
 } from './auth.ts'
 export { createJmapServer, type JmapServer, type JmapServerOptions, PATHS } from './server.ts'
-export { jmapService, jmapService as service, jmapServiceFactory, type JmapServiceOptions } from './service.ts'
+export {
+  jmapService,
+  jmapService as service,
+  jmapServiceFactory,
+  type JmapServiceOptions,
+  webAuthenticator,
+  webAuthRef,
+} from './service.ts'
 export { serveJmap, toRequest, writeResponse } from './node.ts'
 export { defaultRoute, type SubmissionRoute } from './mail/submission.ts'
 export { VACATION_DEFAULT } from './mail/vacation.ts'

@@ -14,6 +14,7 @@ import {
   intersectSorted,
   isEmptyUidSet,
   type MessageRow,
+  headerZone,
   matchesQuery,
   needsIndex,
   orderedSubject,
@@ -332,6 +333,32 @@ describe('query helpers', () => {
     assert.deepEqual(
       sortRows([row(3, { index: idx }), row(1, { index: idx })], [{ key: 'size', reverse: false }]),
       [1, 3],
+    )
+  })
+})
+
+describe('SENT* dates', () => {
+  it('reads the zone of the Date header, so the day is the one the sender wrote', () => {
+    assert.equal(headerZone('Sat, 24 Mar 2007 23:00:00 +0200'), 120)
+    assert.equal(headerZone('Sat, 24 Mar 2007 23:00:00 -0130 (EST)'), -90)
+    assert.equal(headerZone('Sat, 24 Mar 2007 23:00:00 GMT'), null)
+    assert.equal(headerZone(null), null)
+    const row = {
+      uid: 1,
+      internalDate: 0,
+      saveDate: null,
+      index: { sort: { date: Date.UTC(2007, 2, 24, 21) }, envelope: { date: 'Sat, 24 Mar 2007 23:00:00 +0200' } },
+    } as unknown as MessageRow
+    const on = (day: string) =>
+      matchesQuery({ key: 'date', field: 'sentDate', cmp: 'on', day, tzOffsetMinutes: 0 }, row, 0)
+    assert.equal(on('2007-03-24'), true)
+    const utc = {
+      ...row,
+      index: { ...row.index, envelope: { date: 'Sat, 24 Mar 2007 23:00:00 GMT' } },
+    } as unknown as MessageRow
+    assert.equal(
+      matchesQuery({ key: 'date', field: 'sentDate', cmp: 'on', day: '2007-03-24', tzOffsetMinutes: 0 }, utc, 0),
+      true,
     )
   })
 })

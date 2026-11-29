@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { DirectoryError, migrate, openSqliteDb, SCHEMA_VERSION } from '@haraka/auth'
+import { directoryKit } from '../../../conformance/auth/directory-kit.ts'
+
+directoryKit('sqlite', {
+  async open() {
+    const db = openSqliteDb(':memory:')
+    await migrate(db)
+    return db
+  },
+})
+
+test('sqlite: migrate is idempotent, refuses a newer schema, survives reopen', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-dir-'))
+  const file = path.join(dir, 'directory.sqlite')
+  try {
+    const db = openSqliteDb(file)
+    assert.deepEqual(await migrate(db), { from: 0, to: SCHEMA_VERSION })
+    assert.deepEqual(await migrate(db), { from: SCHEMA_VERSION, to: SCHEMA_VERSION })
+    await db.run('UPDATE schema_version SET version = 99')
+    await assert.rejects(migrate(db), (e: unknown) => e instanceof DirectoryError && e.code === 'DIRECTORY_SCHEMA')
+    await db.close()
+    await db.close()
+    const again = openSqliteDb(file)
+    assert.equal((await again.all('SELECT version FROM schema_version'))[0]?.version, 99)
+    await again.close()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('sqlite: transactions roll back on error and serialise with plain statements', async () => {
+  const db = openSqliteDb(':memory:')
+  await migrate(db)
+  await assert.rejects(
+    db.transaction(async (tx) => {
+      await tx.run("INSERT INTO tenants (id, name, created_at) VALUES ('t', 'T', 1)")
+      assert.equal((await tx.all('SELECT * FROM tenants')).length, 1)
+      await tx.transaction(async (inner) =>
+        inner.run("INSERT INTO tenants (id, name, created_at) VALUES ('t', 'dup', 1)"),
+      )
+    }),
+    (e: unknown) => e instanceof DirectoryError && e.code === 'DIRECTORY_CONFLICT',
+  )
+  assert.equal((await db.all('SELECT * FROM tenants')).length, 0)
+  await assert.rejects(
+    db.run('SELECT * FROM missing_table'),
+    (e: unknown) => e instanceof DirectoryError && e.code === 'DIRECTORY_UNAVAILABLE' && !e.temporary,
+  )
+  await assert.rejects(db.all('SELECT * FROM missing_table'), DirectoryError)
+  const ac = new AbortController()
+  ac.abort(new Error('aborted'))
+  await assert.rejects(
+    db.transaction(async () => 1, ac.signal),
+    /aborted/,
+  )
+  await db.close()
+})
+
+test('sqlite: a locked database is DIRECTORY_UNAVAILABLE and temporary', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-dir-'))
+  const file = path.join(dir, 'd.sqlite')
+  try {
+    const a = openSqliteDb(file)
+    await migrate(a)
+    const { DatabaseSync } = await import('node:sqlite')
+    const holder = new DatabaseSync(file)
+    holder.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE')
+    const b = openSqliteDb(file)
+    await b.run('PRAGMA busy_timeout = 1')
+    await assert.rejects(
+      b.run("INSERT INTO tenants (id, name, created_at) VALUES ('x', 'x', 1)"),
+      (e: unknown) => e instanceof DirectoryError && e.code === 'DIRECTORY_UNAVAILABLE' && e.temporary,
+    )
+    holder.exec('ROLLBACK')
+    holder.close()
+    await a.close()
+    await b.close()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -58,8 +58,8 @@ describe('MessageIndex', () => {
   it('makes a preview and the search text', () => {
     assert.equal(ix.preview, 'Hallöchen Welt')
     assert.equal(ix.text.subject, 'Grüße')
-    assert.equal(ix.text.from, 'Jörg <j@x>')
-    assert.deepEqual([ix.text.to, ix.text.cc, ix.text.bcc], ['t@x', 'c@x', 'b@x'])
+    assert.equal(ix.text.from, 'Jörg <j@x>\nJörg <j@x>')
+    assert.deepEqual([ix.text.to, ix.text.cc, ix.text.bcc], ['t@x\n<t@x>', 'c@x\n<c@x>', 'b@x\n<b@x>'])
     assert.equal(ix.text.body.includes('Hallö Welt'), true)
     assert.deepEqual(ix.text.attachmentNames, ['€.pdf'])
     assert.deepEqual(ix.text.languages, ['de'])
@@ -210,5 +210,20 @@ describe('MessageIndexer', () => {
     const ac = new AbortController()
     ac.abort()
     await assert.rejects(messageIndexer.tree(source('Subject: s\r\n\r\nx'), 15, ac.signal), { name: 'AbortError' })
+  })
+
+  it('searches the text of embedded messages too', () => {
+    const b = messageIndexer.builder()
+    b.push(Buffer.from('Subject: nested\r\nContent-Type: message/rfc822\r\n\r\nSubject: inner\r\n\r\nzebra text\r\n'))
+    assert.match(b.end({ blob: 'x' as never, internalDate: 0 }).text.body, /zebra text/)
+  })
+
+  it('indexes group syntax and bare addresses for address search', () => {
+    const b = messageIndexer.builder()
+    b.push(Buffer.from('From: "Ann" <a@x>\r\nTo: team: b@x, c@x;\r\nCc: =?utf-8?q?J=C3=B6rg?= <j@x>\r\n\r\nx\r\n'))
+    const t = b.end({ blob: 'x' as never, internalDate: 0 }).text
+    assert.equal(t.to, 'team: b@x, c@x;\n<b@x>\n<c@x>')
+    assert.equal(t.cc, 'Jörg <j@x>\nJörg <j@x>')
+    assert.equal(t.bcc, '')
   })
 })

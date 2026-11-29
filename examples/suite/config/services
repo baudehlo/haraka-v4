@@ -1,4 +1,7 @@
-# Services in start order (docs/s-server/DECISIONS.md S1). Add imap, jmap, webmail as they merge.
+# Services in start order (docs/s-server/DECISIONS.md S1).
 store
-smtp
 ./dev-directory.ts
+smtp
+deliver
+outbound
+@haraka/jmap

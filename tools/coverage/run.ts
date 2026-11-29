@@ -17,6 +17,8 @@ export function nodeTestArgs(config: CoverageConfig, lcovFile: string, tests = c
     `--test-coverage-branches=${config.threshold.branches}`,
     `--test-coverage-functions=${config.threshold.functions}`,
     ...(config.testTimeoutMs === undefined ? [] : [`--test-timeout=${config.testTimeoutMs}`]),
+    // a test file whose leaked handle keeps its process alive would otherwise stall CI after its tests finished
+    '--test-force-exit',
     '--test-reporter=spec',
     '--test-reporter-destination=stdout',
     '--test-reporter=lcov',
