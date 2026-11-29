@@ -23,6 +23,7 @@ Sources: the design set in `/Users/matt/Dev/research/haraka-v4-2026/` (00 §9, 0
 
 | N11 | Tests remove their temp directories in `after`/`finally` (including on failure); the orchestrator deletes stale test temp dirs older than 90 min | 2,679 stale test temp dirs (blob-fs, blob-s3, node coverage, trial-build property runs) had grown the user temp dir to ~77 GB | Rule in AGENTS.md |
 | N12 | Overnight resource rules: full `npm run ci` only before MERGE READY; package-scoped tests with `--test-concurrency=2` while developing; one heavy job per agent; no new sub-agents after 22:30 | 10 agents plus sub-agents drove load to 60 and filled swap on a 24 GB/12-core Mac | Lift once fewer agents run |
+| N13 | Temp-dir cleanup deletes only paths the run itself created; never glob-delete shared prefixes in $TMPDIR or /tmp | An agent's glob cleanup deleted live directories of main's CI (store-sqlite 'readonly database', blob-pack crash 'writer exited') | Rule in AGENTS.md |
 ## Decisions by area (one file per agent; each row has why, the alternative and how to change it)
 
 - [`docs/fix-wire/DECISIONS.md`](../fix-wire/DECISIONS.md) (0 decisions): 

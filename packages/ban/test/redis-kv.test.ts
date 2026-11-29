@@ -72,7 +72,9 @@ describe('redis kv against Valkey', () => {
     await kv.set('t:b', 'x', 100)
     assert.ok(Number(await valkeyCli('TTL', 't:b')) > 98)
     await kv.set('t:c', 'x', 0.2)
-    assert.equal(await valkeyCli('TTL', 't:c'), '1')
+    // a fractional TTL rounds up to EX 1; under load the key may already have expired by the time the CLI runs
+    assert.ok(['1', '-2'].includes(await valkeyCli('TTL', 't:c')))
+    await until(async () => (await kv.get('t:c')) === null, 't:c to expire')
     assert.equal(await kv.delete('t:a'), true)
     assert.equal(await kv.delete('t:a'), false)
   })
