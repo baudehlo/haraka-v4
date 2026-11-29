@@ -359,6 +359,50 @@ describe('JMAP Contacts (RFC 9610) with JSContact cards (RFC 9553)', () => {
     assert.equal(big[0][1].type, 'requestTooLarge')
   })
 
+  it('autosaves the recipients of sent mail once', async () => {
+    const boxes = only(await h.call([['Mailbox/get', { accountId: A }, 'm']])).list as Json[]
+    const drafts = boxes.find((b) => b.role === 'drafts').id
+    const ident = only(await h.call([['Identity/get', { accountId: A }, 'i']])).list[0]
+    const send = () =>
+      call([
+        [
+          'Email/set',
+          {
+            accountId: A,
+            create: {
+              d: {
+                mailboxIds: { [drafts]: true },
+                from: [{ email: 'alice@example.com' }],
+                to: [{ name: 'Dora Explorer', email: 'Dora@Remote.example' }, { email: 'dora@remote.example' }],
+                cc: [{ email: 'plain@remote.example' }],
+                subject: 'hi',
+                textBody: [{ partId: 't' }],
+                bodyValues: { t: { value: 'x' } },
+              },
+            },
+          },
+          'e',
+        ],
+        ['EmailSubmission/set', { accountId: A, create: { s: { identityId: ident.id, emailId: '#d' } } }, 's'],
+      ])
+    await send()
+    await send()
+    const books = only(await call([['AddressBook/get', { accountId: A }, 'b']])).list as Json[]
+    const auto = books.find((b) => b.name === 'Autosaved')
+    assert.equal(auto.isDefault, false)
+    const cards = only(
+      await call([
+        ['ContactCard/query', { accountId: A, filter: { inAddressBook: auto.id } }, 'q'],
+        ['ContactCard/get', { accountId: A, '#ids': { resultOf: 'q', name: 'ContactCard/query', path: '/ids' } }, 'g'],
+      ]),
+      'ContactCard/get',
+    ).list as Json[]
+    assert.deepEqual(cards.map((c) => [c.emails.e1.address, c.name?.full ?? null]).toSorted(), [
+      ['dora@remote.example', 'Dora Explorer'],
+      ['plain@remote.example', null],
+    ])
+  })
+
   it('splits search terms like RFC 9610 §3.3.1', () => {
     assert.deepEqual(terms(`Joe "big \\"bus\\"" 'it\\'s' `), ['joe', 'big "bus"', "it's"])
   })

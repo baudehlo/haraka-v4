@@ -226,6 +226,58 @@ function sortValue(c: StoredObject, property: string): string {
   return text(components(c.name, property.slice(5))[0]?.value)
 }
 
+/**
+ * Fastmail-style "Autosaved" address book: recipients the user sends to become cards there unless some card already
+ * has the address, so compose autocomplete finds them. The book is created on first use and is not the default.
+ */
+export async function autosaveRecipients(
+  account: JmapAccount,
+  recipients: readonly { readonly name: string | null; readonly email: string }[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const known = new Set([...(await account.live('ContactCard', signal)).values()].flatMap((c) => fields(c).email))
+  const fresh = new Map<string, string | null>()
+  for (const r of recipients) {
+    const email = r.email.toLowerCase()
+    if (!known.has(email) && !fresh.has(email)) fresh.set(email, r.name)
+  }
+  if (!fresh.size) return
+  let book = [...(await account.live('AddressBook', signal)).values()].find((b) => b.name === 'Autosaved')
+  if (!book) {
+    const id = newObjectId('b')
+    const written = await account.updateObjects(
+      'AddressBook',
+      () => new Map([[id, { name: 'Autosaved', sortOrder: 1, ...bookDefaults }]]),
+      signal,
+    )
+    book = written.get(id) as StoredObject
+  }
+  const bookId = book.id
+  const now = account.now()
+  await account.updateObjects(
+    'ContactCard',
+    () =>
+      new Map(
+        [...fresh].map(([email, name]) => [
+          newObjectId('c'),
+          {
+            ...card({ ...(name ? { name: { full: name } } : {}), emails: { e1: { address: email } } }, now),
+            addressBookIds: { [bookId]: true },
+          },
+        ]),
+      ),
+    signal,
+  )
+}
+
+const bookDefaults = {
+  description: null,
+  isDefault: false,
+  isSubscribed: true,
+  shareWith: null,
+  myRights: OWNER_RIGHTS,
+}
+
 export function contactMethods(resolve: AccountResolver): [string, MethodSpec][] {
   const books = async (account: JmapAccount, ctx: MethodContext) => {
     let live = await account.live('AddressBook', ctx.signal)
