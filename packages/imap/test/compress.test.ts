@@ -11,16 +11,8 @@ import type { DriverOptions } from '@haraka/wire'
 import { RawImap } from '../../../conformance/clients/imap-raw.ts'
 import { startImap, type TestServer } from './support/fixtures.ts'
 
-let nextPort = 23700 + (process.pid % 50)
-
-/** A port in this suite's range (23700–23799). */
-const port = () => {
-  nextPort = nextPort >= 23799 ? 23700 : nextPort + 1
-  return nextPort
-}
-
 const listener = (): Partial<DriverOptions> => ({
-  listener: { name: 'imap' as ListenerName, protocol: 'imap', host: '127.0.0.1', port: port(), implicitTls: false },
+  listener: { name: 'imap' as ListenerName, protocol: 'imap', host: '127.0.0.1', port: 0, implicitTls: false },
 })
 
 /**
@@ -43,29 +35,21 @@ class ServerLeg {
   }
 
   static async open(target: number): Promise<ServerLeg> {
-    for (let attempt = 0; ; attempt++) {
-      const server = net.createServer()
-      const p = port()
-      try {
-        await new Promise<void>((resolve, reject) => {
-          server.once('error', reject)
-          server.listen(p, '127.0.0.1', () => resolve())
-        })
-      } catch (err) {
-        if (attempt > 20) throw err
-        continue
-      }
-      const leg = new ServerLeg(p)
-      server.once('connection', (down) => {
-        server.close()
-        leg.#down = down
-        down.on('error', () => {})
-        down.on('data', (d: Buffer) => leg.#toServer(d))
-        down.on('close', () => leg.#up.destroy())
-        leg.#attach(net.connect(target, '127.0.0.1'))
-      })
-      return leg
-    }
+    const server = net.createServer()
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => resolve())
+    })
+    const leg = new ServerLeg((server.address() as net.AddressInfo).port)
+    server.once('connection', (down) => {
+      server.close()
+      leg.#down = down
+      down.on('error', () => {})
+      down.on('data', (d: Buffer) => leg.#toServer(d))
+      down.on('close', () => leg.#up.destroy())
+      leg.#attach(net.connect(target, '127.0.0.1'))
+    })
+    return leg
   }
 
   #attach(up: net.Socket): void {

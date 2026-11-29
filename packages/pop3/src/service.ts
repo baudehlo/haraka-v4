@@ -1,7 +1,7 @@
 import { saslServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
 import { storeServiceRef } from '@haraka/store'
-import type { HarakaService, ServiceFactory } from 'haraka'
+import type { HarakaService, ListenSpec, ServiceFactory } from 'haraka'
 import { pop3ConfigShape } from './config.ts'
 import { createPop3Handler } from './handler.ts'
 import { createPop3Shared } from './session.ts'
@@ -18,11 +18,30 @@ export const createPop3Service: ServiceFactory = async (ctx): Promise<HarakaServ
     config: () => handle.current().value,
     shared: createPop3Shared(),
   }
+  const cfg = handle.current().value
   return {
     name: 'pop3',
     tcp: [
-      { listener: 'pop3', handler: createPop3Handler({ ...common, starttls: true }) },
-      { listener: 'pop3s', handler: createPop3Handler({ ...common, starttls: false }) },
+      {
+        listener: 'pop3',
+        listen: listenSpec(cfg.listener.pop3, 'starttls'),
+        handler: createPop3Handler({ ...common, starttls: true }),
+      },
+      {
+        listener: 'pop3s',
+        listen: listenSpec(cfg.listener.pop3s, 'implicit'),
+        handler: createPop3Handler({ ...common, starttls: false }),
+      },
     ],
   }
 }
+
+/** `[::]:110`, `0.0.0.0:110` or `110` as a listen spec. */
+export function listenSpec(address: string, tls: ListenSpec['tls']): ListenSpec {
+  const m = /^(?:\[([^\]]*)\]|([^:]*)):(\d+)$/.exec(address)
+  const host = m ? (m[1] ?? m[2] ?? '') : '::'
+  return { host: host || '::', port: Number(m ? m[3] : address), protocol: 'pop3', tls }
+}
+
+/** `config/services` resolves a package's `service` export. */
+export const service = createPop3Service

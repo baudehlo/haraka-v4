@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import type { AccountId } from '@haraka/core'
@@ -27,7 +28,13 @@ import { startLmtp } from './lmtp.ts'
  * usage: node conformance/imap/server.ts --port 23143 --lmtp-port 23024 --store sqlite --data dir
  *   --users imaptest:pass,alice:a [--log file] [--mailboxes Archive]
  */
-export async function main(argv: string[]): Promise<() => Promise<void>> {
+export interface RunningServer {
+  readonly imapPort: number
+  readonly lmtpPort: number
+  close(): Promise<void>
+}
+
+export async function main(argv: string[]): Promise<RunningServer> {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -91,15 +98,20 @@ export async function main(argv: string[]): Promise<() => Promise<void>> {
     },
     log,
   )
-  const ready = { ready: true, imapPort: listener.info.port, lmtpPort: Number(values['lmtp-port']) }
+  const lmtpPort = (lmtp.address() as AddressInfo).port
+  const ready = { ready: true, imapPort: listener.info.port, lmtpPort }
   if (process.send) process.send(ready)
   process.stdout.write(`${JSON.stringify(ready)}\n`)
-  return async () => {
-    await listener.drain(100)
-    await new Promise((r) => lmtp.close(r))
-    await store.close()
-    await driver.close()
-    out?.end()
+  return {
+    imapPort: listener.info.port,
+    lmtpPort,
+    async close() {
+      await listener.drain(100)
+      await new Promise((r) => lmtp.close(r))
+      await store.close()
+      await driver.close()
+      out?.end()
+    },
   }
 }
 

@@ -3,12 +3,11 @@ import { after, before, describe, it } from 'node:test'
 import { assertLogIds } from '../../../tools/log-ids/index.ts'
 import { Pop3Client, selfSigned, startServer, type TestServer } from './support/server.ts'
 
-/** Ports 23940-23949. */
 describe('STLS (RFC 2595)', () => {
   let server: TestServer
   before(async () => {
     selfSigned()
-    server = await startServer({ port: 23940, tls: 'starttls' })
+    server = await startServer({ tls: 'starttls' })
   })
   after(() => server.close())
 
@@ -51,7 +50,7 @@ describe('STLS (RFC 2595)', () => {
 describe('pop3s: implicit TLS (RFC 8314)', () => {
   let server: TestServer
   before(async () => {
-    server = await startServer({ port: 23941, tls: 'implicit' })
+    server = await startServer({ tls: 'implicit' })
   })
   after(() => server.close())
 

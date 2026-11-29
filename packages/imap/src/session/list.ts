@@ -44,7 +44,8 @@ export function listEntries(mailboxes: readonly MailboxInfo[], subscriptions: re
     const parts = name.split(DELIMITER)
     for (let i = 1; i < parts.length; i++) names.add(parts.slice(0, i).join(DELIMITER))
   }
-  const sorted = [...names].sort((a, b) => (a === 'INBOX' ? -1 : b === 'INBOX' ? 1 : a < b ? -1 : a > b ? 1 : 0))
+  const sorted = [...names].filter((n) => n !== 'INBOX').sort()
+  if (names.has('INBOX')) sorted.unshift('INBOX')
   return sorted.map((name) => {
     const prefix = name + DELIMITER
     let hasChildren = false

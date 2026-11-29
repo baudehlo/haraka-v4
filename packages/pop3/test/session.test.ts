@@ -14,12 +14,10 @@ import { fixtureIndexer } from '../../../conformance/store/fixture-index.ts'
 import { assertLogIds } from '../../../tools/log-ids/index.ts'
 import { b64, memoryStore, Pop3Client, type ServerOptions, startServer, type TestServer } from './support/server.ts'
 
-/** Ports 23900-23929. */
-let nextPort = 23900
 const PLAIN_OK = { main: { login_requires_tls: false } }
 
 async function withServer(opts: Omit<ServerOptions, 'port'>, fn: (s: TestServer) => Promise<void>) {
-  const server = await startServer({ port: nextPort++, ...opts })
+  const server = await startServer({ ...opts })
   try {
     await fn(server)
   } finally {
@@ -34,7 +32,7 @@ describe('POP3 session over a socket', () => {
   let server: TestServer
   const uids: number[] = []
   before(async () => {
-    server = await startServer({ port: nextPort++, config: PLAIN_OK })
+    server = await startServer({ config: PLAIN_OK })
     uids.push(await server.append('alice', MSG1), await server.append('alice', MSG2))
   })
   after(() => server.close())

@@ -48,6 +48,8 @@ describe('createPop3Service', () => {
     const service = await createPop3Service({
       config,
       log,
+      me: 'mx.example',
+      root: null,
       services: services([
         [storeServiceRef, store],
         [saslServiceRef, fixtureSasl({ users: USERS })],
@@ -58,9 +60,20 @@ describe('createPop3Service', () => {
     })
     assert.equal(service.name, 'pop3')
     assert.deepEqual(
-      service.tcp?.map((m) => m.listener),
-      ['pop3', 'pop3s'],
+      service.tcp?.map((m) => [m.listener, m.listen?.port, m.listen?.tls]),
+      [
+        ['pop3', 110, 'starttls'],
+        ['pop3s', 995, 'implicit'],
+      ],
     )
+    assert.equal(pop3.service, createPop3Service)
+    assert.deepEqual(pop3.listenSpec('127.0.0.1:2110', 'none'), {
+      host: '127.0.0.1',
+      port: 2110,
+      protocol: 'pop3',
+      tls: 'none',
+    })
+    assert.equal(pop3.listenSpec('110', 'none').host, '::')
 
     const submitted: unknown[] = []
     const conn = {
