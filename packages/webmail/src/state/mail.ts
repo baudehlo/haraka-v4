@@ -15,6 +15,7 @@ import {
   type Quota,
   type Thread,
 } from '../jmap/types.ts'
+import type { ContactCard } from '../contacts.ts'
 import { parseSearch, searchFilter } from '../search.ts'
 import { byRole, findMailbox, type MailboxNode, mailboxTree } from './mailboxes.ts'
 import { Store } from './store.ts'
@@ -202,6 +203,16 @@ export class MailModel {
       undefined,
     )
     this.store.set({ quota: q === undefined ? null : { used: q.used, limit: q.hardLimit } })
+  }
+
+  /** Every contact card (JMAP Contacts, RFC 9610), for address suggestions; empty without the capability. */
+  async contactCards(): Promise<readonly ContactCard[]> {
+    if (!this.client.hasCapability(CAPABILITY.contacts)) return []
+    const res = await this.client.call<GetResponse<ContactCard & { id: Id }>>('ContactCard/get', {
+      ids: null,
+      properties: ['name', 'emails'],
+    })
+    return res.list
   }
 
   async loadIdentities(): Promise<void> {

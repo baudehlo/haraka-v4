@@ -53,7 +53,7 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
   checks bob receives it.
 - Fixed in packages/jmap (parent's request): an aborted request (browser reload mid-sync) crashed the whole server
   through an unhandled rejection in `AccountView.sync`; `packages/jmap/test/abort.test.ts` is the regression test.
-- Rich text has no inline images or tables (D9); address suggestions come from loaded mail only (no JMAP Contacts yet); no rich-text signatures.
+- Rich text has no inline images or tables (D9); address suggestions merge loaded mail with JMAP Contacts cards (every book, Autosaved included); no rich-text signatures.
 - Filters wait for JMAP Sieve (D18). 
 - Server-side delayed send is not used (D8).
 
