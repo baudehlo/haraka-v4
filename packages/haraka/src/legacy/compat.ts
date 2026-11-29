@@ -165,7 +165,8 @@ export class Connection extends LegacyConnection {
 
   constructor(state: CompatState, host: CompatHost, server: Record<string, any>) {
     super({}, server, { headers: {}, main: {} })
-    Object.defineProperty(this, 'session', { value: state, writable: false, enumerable: true })
+    // assigned, not defined: redefining an own property would turn every compat Connection into a dictionary object
+    ;(this as { session: CompatState }).session = state
     this.#host = host
   }
 
