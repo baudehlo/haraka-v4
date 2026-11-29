@@ -3,5 +3,6 @@ export interface RuntimeConfig {
   readonly title: string
   readonly sessionUrl: string
   readonly authUrl: string
+  readonly auth: 'cookie' | 'basic'
   readonly undoSendMs: number
 }

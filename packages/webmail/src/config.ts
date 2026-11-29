@@ -11,6 +11,8 @@ export const webmailConfigShape = {
     session_url: 'string=/.well-known/jmap',
     /** Where the sign-in endpoints live (`POST <auth_url>/login`, `GET <auth_url>/session`, `POST <auth_url>/logout`). */
     auth_url: 'string=/auth',
+    /** `cookie`: sign in through `auth_url`; `basic`: HTTP Basic straight to JMAP (DECISIONS.md D19). */
+    auth: 'enum:cookie|basic=cookie',
     undo_send: { type: 'duration', default: '10s', min: 0, max: 60_000 },
     /** The built app; empty = this package's `ui-dist`, built at start when missing. */
     assets: 'string=',
@@ -24,7 +26,13 @@ export const webmailConfigShape = {
 export type WebmailConfig = Infer<typeof webmailConfigShape>
 
 export function runtimeConfig(c: WebmailConfig): RuntimeConfig {
-  return { title: c.main.title, sessionUrl: c.main.session_url, authUrl: c.main.auth_url, undoSendMs: c.main.undo_send }
+  return {
+    title: c.main.title,
+    sessionUrl: c.main.session_url,
+    authUrl: c.main.auth_url,
+    auth: c.main.auth,
+    undoSendMs: c.main.undo_send,
+  }
 }
 
 /**

@@ -77,6 +77,7 @@ export function MessageList(): JSX.Element {
     else if (e.metaKey || e.ctrlKey) model.toggleSelect(id)
     else {
       model.clearSelection()
+      model.setCursor(id)
       navigate(formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: id }))
     }
   }
