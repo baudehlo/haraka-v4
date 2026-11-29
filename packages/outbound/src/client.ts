@@ -117,7 +117,7 @@ export class SmtpClient {
     } catch (err) {
       const e = err as NodeJS.ErrnoException
       const text = `connect to ${target.servername}[${target.ip}]:${target.port} failed: ${e.code ?? e.message}`
-      throw new SmtpFailure('connect', localReply(421, '4.4.1', text), false)
+      throw new SmtpFailure('connect', localReply(451, '4.4.1', text), false)
     }
     client.tls = client.#conn.info.tls
     const greeting = await client.#expect('greeting', opts.timeouts.greetingMs)
@@ -169,7 +169,7 @@ export class SmtpClient {
       this.#wake = null
       if (timedOut) {
         this.close('timeout')
-        throw new SmtpFailure(stage, localReply(421, '4.4.2', `timeout waiting for the ${stage} reply`), false)
+        throw new SmtpFailure(stage, localReply(451, '4.4.2', `timeout waiting for the ${stage} reply`), false)
       }
     }
     return this.#events.shift() as SmtpClientEvent
@@ -179,17 +179,17 @@ export class SmtpClient {
     const event = await this.#next(ms, stage)
     if (event.type === 'closed') {
       const why = event.error ? `: ${event.error.message}` : ''
-      throw new SmtpFailure(stage, localReply(421, '4.4.2', `connection lost during ${stage}${why}`), false)
+      throw new SmtpFailure(stage, localReply(451, '4.4.2', `connection lost during ${stage}${why}`), false)
     }
     if (event.type === 'protocol-error') {
-      throw new SmtpFailure(stage, localReply(421, '4.5.0', `SMTP protocol error from peer: ${event.error}`), false)
+      throw new SmtpFailure(stage, localReply(451, '4.5.0', `SMTP protocol error from peer: ${event.error}`), false)
     }
     return event
   }
 
   #unexpected(stage: FailureStage, event: SmtpClientEvent): SmtpFailure {
     this.close('unexpected event')
-    return new SmtpFailure(stage, localReply(421, '4.5.0', `unexpected ${event.type} during ${stage}`), false)
+    return new SmtpFailure(stage, localReply(451, '4.5.0', `unexpected ${event.type} during ${stage}`), false)
   }
 
   async #reply(stage: FailureStage, command: string, ms?: number): Promise<Reply> {

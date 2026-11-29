@@ -54,7 +54,7 @@ const ok = (r: Reply) => r.code >= 200 && r.code < 300
 const tlsFailureReply = (report: TlsFailureType, policy: TlsPolicy): Reply =>
   policy.requireTls && report === 'validation-failure'
     ? localReply(550, '5.7.30', 'REQUIRETLS: the server does not offer REQUIRETLS')
-    : localReply(421, '4.7.10', `TLS policy ${policy.mode} not met: ${report}`)
+    : localReply(451, '4.7.10', `TLS policy ${policy.mode} not met: ${report}`)
 
 /**
  * The SMTP (and LMTP) transport: tries each MX in order and each of its addresses, applying the per-message TLS
