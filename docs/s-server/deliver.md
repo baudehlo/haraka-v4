@@ -115,4 +115,5 @@ Tests listen on 127.0.0.1 ports 21900-21999.
 ## Sources
 
 RFC 2033 (LMTP), RFC 5228 (Sieve), RFC 5233 (subaddress), RFC 5490 / RFC 8579 (`:create`, `:specialuse`), RFC 3463
-(status codes), RFC 3464 (DSN fields), RFC 9051 (special-use Junk); Haraka v3 `queue/lmtp.js` (MIT) for the v3 shape.
+(status codes), RFC 3464 (DSN fields), RFC 6154 (special-use `\Junk`); research 07 §4.1-4.2. No other server's source
+was read.
