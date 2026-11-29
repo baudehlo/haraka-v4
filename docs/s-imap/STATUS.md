@@ -22,6 +22,9 @@ Branch `s-imap`. Packages: `packages/imap` (engine, session, handler, service; t
   GETJMAPACCESS UIDBATCHES CANCELUPDATE.
 - **08 §7 limits**: line, literal, literals per command, nesting, ranges, SEARCH keys (framer/parser); APPENDLIMIT;
   sessions per IP and per account; three auth failures per connection; LOGINDISABLED before TLS.
+- **Later tier**: NOTIFY (RFC 5465: STATUS/LIST/METADATA for other mailboxes, selected updates without IDLE),
+  MULTISEARCH (RFC 7377), URLAUTH (RFC 4467; BURL entry point for submission: [burl.md](burl.md)), CATENATE.
+- **Ban**: a banned IP gets BYE at connect (IMAP) / `-ERR [SYS/TEMP]` (POP3); failures are recorded by the SASL service.
 - **Service**: `createImapService` (`service` export for `config/services`): `imap` 143 STARTTLS and `imaps` 993
   implicit, `imap.ini` with reload for new sessions; store via `storeServiceRef`, SASL via `saslServiceRef`, quota via
   `directoryServiceRef`. POP3: `createPop3Service` likewise (110/995).
@@ -32,7 +35,7 @@ Branch `s-imap`. Packages: `packages/imap` (engine, session, handler, service; t
 
 | Check | Result |
 | --- | --- |
-| imaptest compliance (dovecot/imaptest container, sqlite store) | 74 groups; base protocol 0/460 failed; extensions 8/342 failed, all in `uidbatches` (imaptest disagrees with RFC 10022; Dovecot does not implement it, I16). 4 groups skipped (NOTIFY, URLAUTH ×3: Later tier, not parsed). Dovecot 2.4: 0 failed, 6 skipped |
+| imaptest compliance (dovecot/imaptest container, sqlite store, FTS5 index) | 74 groups; base protocol 0/460 failed; extensions 7/357 failed, all in `uidbatches` (imaptest disagrees with RFC 10022; Dovecot does not implement it, I16). 2 groups skipped (urlauth-binary, one more). NOTIFY and URLAUTH groups pass. Dovecot 2.4: 0 failed, 6 skipped |
 | imaptest stress, 10 clients | memory store 28.5 min (961k commands): 0 errors; sqlite 120 s: 0 errors (the 30-min sqlite soak was dropped for machine load). Before the EXPUNGEISSUED fix: 8,473 errors/min |
 | Dovecot differential replay | 0 unexplained differences (memory and sqlite); 22 documented RFC-permitted ones in `conformance/imap/dovecot-expected.json`; 4 bugs found and fixed |
 | Crash, 300 × kill -9 (sqlite, `verify` after each) | 0 failures |
@@ -42,10 +45,11 @@ Branch `s-imap`. Packages: `packages/imap` (engine, session, handler, service; t
 
 ## Gaps
 
-- 100k: STATUS (6–10 ms) and the UID list (~5 ms) are single store steps over 5 ms; BODY search ~0.9 s (needs the
-  FTS5 SearchIndex); SORT and STORE 1:* still load all UIDs; the FETCH block budget is at the edge.
+- 100k with FTS5: every M4 budget passes, BODY/TEXT 16 ms ([perf.md](perf.md)). SORT and STORE 1:* still load all
+  UIDs.
 - The 30-minute imaptest stress on sqlite was not run (machine load); 120 s was clean.
-- NOTIFY, URLAUTH, MULTISEARCH, XAPPLEPUSHSERVICE: Later tier, not parsed yet.
+- XAPPLEPUSHSERVICE (blocked on an Apple certificate), URLAUTH=BINARY, UIDONLY's UIDFETCH: not done. NOTIFY has no
+  per-group FETCH attributes for MessageNew (it sends EXISTS/STATUS only) and no AnnotationChange.
 - Hooks run through the kernel (`imap_connect`, `imap_auth`, `imap_command` incl. `reply` for X-UNKNOWN, `imap_append`,
   `imap_capabilities`, `imap_disconnect`); tested with a kernel seam, not with real plugins yet.
 - `\Recent`, session caps and the recent map are per process.

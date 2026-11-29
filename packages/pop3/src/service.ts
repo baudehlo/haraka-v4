@@ -1,4 +1,5 @@
 import { saslServiceRef } from '@haraka/auth'
+import { banServiceRef } from '@haraka/ban'
 import { schema } from '@haraka/config'
 import { storeServiceRef } from '@haraka/store'
 import type { HarakaService, ListenSpec, ServiceFactory } from 'haraka'
@@ -12,11 +13,13 @@ import { createPop3Shared } from './session.ts'
  */
 export const createPop3Service: ServiceFactory = async (ctx): Promise<HarakaService> => {
   const handle = await ctx.config.load('pop3.ini', schema(pop3ConfigShape))
+  const ban = ctx.services.find(banServiceRef)
   const common = {
     sasl: ctx.services.get(saslServiceRef),
     store: ctx.services.get(storeServiceRef),
     config: () => handle.current().value,
     shared: createPop3Shared(),
+    ...(ban ? { ban } : {}),
   }
   const cfg = handle.current().value
   return {

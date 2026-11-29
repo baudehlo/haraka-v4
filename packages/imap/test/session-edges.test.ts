@@ -79,6 +79,14 @@ describe('imap service factory', () => {
     assert.equal(s.compress, true)
     assert.equal(s.appendLimit, 50 * 1024 * 1024)
     assert.equal(s.jmapUrl, null)
+    assert.deepEqual(s.disabled, [])
+    const off = schema(imapConfigShape)['~standard'].validate({
+      extensions: { catenate: 'false', uidbatches: 'false' },
+    })
+    assert.deepEqual(settingsFromConfig((off as { value: never }).value, false, 'x').disabled, [
+      'CATENATE',
+      'UIDBATCHES',
+    ])
   })
 })
 

@@ -1,3 +1,4 @@
+import type { BanService } from '@haraka/ban'
 import os from 'node:os'
 import type { AuthIdentity, AccountId, BlobId, CommandId, LogContext, MailboxId, TlsInfo, Uid } from '@haraka/core'
 import type { AuthFailureReason, AuthResult, SaslContext, SaslExchange, SaslService, SaslStep } from '@haraka/auth'
@@ -25,6 +26,8 @@ export interface Pop3SessionOptions {
   /** The listener can upgrade with STLS (a plaintext listener behind a STARTTLS-capable driver). */
   readonly starttls: boolean
   readonly shared: Pop3Shared
+  /** Auto-ban (07 §4.3): a banned IP is refused at connect; the SASL service records the failures. */
+  readonly ban?: BanService
 }
 
 interface MaildropMessage {
@@ -111,7 +114,13 @@ export class Pop3Session {
     this.#tls = conn.info.tls
   }
 
-  greet(): void {
+  async greet(): Promise<void> {
+    const verdict = await this.#opts.ban?.isBanned(this.#conn.info.remote.ip, this.#conn.signal)
+    if (verdict?.banned) {
+      this.#conn.log.notice(`refused banned ${this.#conn.info.remote.ip}${verdict.reason ? `: ${verdict.reason}` : ''}`)
+      this.#conn.submit(closeWith({ ok: false, code: 'SYS/TEMP', text: 'Too many failures; try again later' }))
+      return
+    }
     this.#conn.submit(ok(this.#opts.config.main.greeting))
   }
 

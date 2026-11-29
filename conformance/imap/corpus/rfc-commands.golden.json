@@ -6578,13 +6578,46 @@
   },
   "rfc5465:353": {
     "tag": "b",
-    "name": "X-UNKNOWN",
-    "verb": "NOTIFY",
-    "args": [
-      {
-        "bytes": "set status (selected MessageNew (uid body.peek[header.fields (from to subject)]) MessageExpunge) (subtree Lists MessageNew)"
-      }
-    ]
+    "name": "NOTIFY",
+    "spec": {
+      "status": true,
+      "groups": [
+        {
+          "mailboxes": {
+            "filter": "selected"
+          },
+          "events": ["MessageNew", "MessageExpunge"],
+          "fetch": [
+            {
+              "item": "UID"
+            },
+            {
+              "item": "BODY[]",
+              "section": {
+                "part": [],
+                "text": "HEADER.FIELDS",
+                "fields": ["from", "to", "subject"]
+              },
+              "peek": true
+            }
+          ]
+        },
+        {
+          "mailboxes": {
+            "filter": "subtree",
+            "mailboxes": [
+              {
+                "name": "Lists",
+                "raw": {
+                  "bytes": "Lists"
+                }
+              }
+            ]
+          },
+          "events": ["MessageNew"]
+        }
+      ]
+    }
   },
   "rfc5465:361": {
     "tag": "c",
@@ -6612,33 +6645,118 @@
   },
   "rfc5465:399": {
     "tag": "e",
-    "name": "X-UNKNOWN",
-    "verb": "NOTIFY",
-    "args": [
-      {
-        "bytes": "set (selected MessageNew (uid body.peek[header.fields (from to subject)]) MessageExpunge) (subtree Lists MessageNew) (mailboxes misc MessageNew)"
-      }
-    ]
+    "name": "NOTIFY",
+    "spec": {
+      "status": false,
+      "groups": [
+        {
+          "mailboxes": {
+            "filter": "selected"
+          },
+          "events": ["MessageNew", "MessageExpunge"],
+          "fetch": [
+            {
+              "item": "UID"
+            },
+            {
+              "item": "BODY[]",
+              "section": {
+                "part": [],
+                "text": "HEADER.FIELDS",
+                "fields": ["from", "to", "subject"]
+              },
+              "peek": true
+            }
+          ]
+        },
+        {
+          "mailboxes": {
+            "filter": "subtree",
+            "mailboxes": [
+              {
+                "name": "Lists",
+                "raw": {
+                  "bytes": "Lists"
+                }
+              }
+            ]
+          },
+          "events": ["MessageNew"]
+        },
+        {
+          "mailboxes": {
+            "filter": "mailboxes",
+            "mailboxes": [
+              {
+                "name": "misc",
+                "raw": {
+                  "bytes": "misc"
+                }
+              }
+            ]
+          },
+          "events": ["MessageNew"]
+        }
+      ]
+    }
   },
   "rfc5465:762": {
     "tag": "a",
-    "name": "X-UNKNOWN",
-    "verb": "NOTIFY",
-    "args": [
-      {
-        "bytes": "set (mailboxes INBOX (Messagenew messageExpunge)) (personal (SubscriptionChange))"
-      }
-    ]
+    "name": "NOTIFY",
+    "spec": {
+      "status": false,
+      "groups": [
+        {
+          "mailboxes": {
+            "filter": "mailboxes",
+            "mailboxes": [
+              {
+                "name": "INBOX",
+                "raw": {
+                  "bytes": "INBOX"
+                }
+              }
+            ]
+          },
+          "events": ["MessageNew", "MessageExpunge"]
+        },
+        {
+          "mailboxes": {
+            "filter": "personal"
+          },
+          "events": ["SubscriptionChange"]
+        }
+      ]
+    }
   },
   "rfc5465:774": {
     "tag": "a",
-    "name": "X-UNKNOWN",
-    "verb": "NOTIFY",
-    "args": [
-      {
-        "bytes": "set (selected (Messagenew (uid flags) messageExpunge)) (personal (MessageNew FlagChange MessageExpunge))"
-      }
-    ]
+    "name": "NOTIFY",
+    "spec": {
+      "status": false,
+      "groups": [
+        {
+          "mailboxes": {
+            "filter": "selected"
+          },
+          "events": ["MessageNew", "MessageExpunge"],
+          "fetch": [
+            {
+              "item": "UID"
+            },
+            {
+              "item": "FLAGS"
+            }
+          ]
+        },
+        {
+          "mailboxes": {
+            "filter": "personal"
+          },
+          "events": ["MessageNew", "FlagChange", "MessageExpunge"]
+        }
+      ]
+    }
   },
   "rfc5530:101": {
     "tag": "a",
@@ -7781,23 +7899,70 @@
   },
   "rfc7377:399": {
     "tag": "tag1",
-    "name": "X-UNKNOWN",
-    "verb": "ESEARCH",
-    "args": [
+    "name": "ESEARCH",
+    "sources": [
       {
-        "bytes": "IN (mailboxes \"folder1\" subtree \"folder2\") unseen"
+        "filter": "mailboxes",
+        "mailboxes": [
+          {
+            "name": "folder1",
+            "raw": {
+              "bytes": "folder1"
+            }
+          }
+        ]
+      },
+      {
+        "filter": "subtree",
+        "mailboxes": [
+          {
+            "name": "folder2",
+            "raw": {
+              "bytes": "folder2"
+            }
+          }
+        ]
       }
-    ]
+    ],
+    "return": [],
+    "charset": null,
+    "keys": {
+      "key": "UNSEEN"
+    }
   },
   "rfc7377:400": {
     "tag": "tag2",
-    "name": "X-UNKNOWN",
-    "verb": "ESEARCH",
-    "args": [
+    "name": "ESEARCH",
+    "sources": [
       {
-        "bytes": "IN (mailboxes \"folder1\" subtree-one \"folder2\") subject \"chad\""
+        "filter": "mailboxes",
+        "mailboxes": [
+          {
+            "name": "folder1",
+            "raw": {
+              "bytes": "folder1"
+            }
+          }
+        ]
+      },
+      {
+        "filter": "subtree-one",
+        "mailboxes": [
+          {
+            "name": "folder2",
+            "raw": {
+              "bytes": "folder2"
+            }
+          }
+        ]
       }
-    ]
+    ],
+    "return": [],
+    "charset": null,
+    "keys": {
+      "key": "SUBJECT",
+      "value": "chad"
+    }
   },
   "rfc7628:650": {
     "tag": "t0",
