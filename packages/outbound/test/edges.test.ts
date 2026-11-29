@@ -54,7 +54,6 @@ const target = (port: number, over = {}) => ({
   servername: 'mx.example.test',
   tls: { mode: 'starttls' as const, certStore: { name: 'x', lookup: async () => null } },
   connectTimeoutMs: 300,
-  idleMs: 5000,
   ...over,
 })
 const open = (port: number, mode: 'smtp' | 'lmtp' = 'smtp', over = {}) =>
@@ -168,7 +167,7 @@ describe('SmtpTransport edges', () => {
       helo: 'out.test',
       dns: zoneResolver({}),
       pool,
-      timeouts: { ...timeouts, connectMs: 300, idleMs: 5000 },
+      timeouts: { ...timeouts, connectMs: 300 },
     })
     const store = memoryQueue()
     const host: MxHost = { exchange: '127.0.0.1', priority: 0, port, lmtp: false, fromDns: false, bindIp: '127.0.0.1' }

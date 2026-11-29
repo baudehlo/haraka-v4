@@ -53,7 +53,7 @@ function transport(ports: Record<string, number>, over: Partial<ConstructorParam
     dns: zoneResolver(zone),
     pool,
     localMxOk: true,
-    timeouts: { connectMs: 1000, greetingMs: 1000, commandMs: 1000, dataEndMs: 1000, idleMs: 10_000 },
+    timeouts: { connectMs: 1000, greetingMs: 1000, commandMs: 1000, dataEndMs: 1000 },
     ca: [testCerts.ca],
     dialer: (target, handler, l, signal) =>
       socketDialer({ ...target, port: ports[target.servername] ?? target.port }, handler, l, signal),
@@ -295,7 +295,7 @@ describe('SmtpTransport: hosts and failures', () => {
       null,
       {},
       {
-        timeouts: { connectMs: 500, greetingMs: 200, commandMs: 200, dataEndMs: 200, idleMs: 5000 },
+        timeouts: { connectMs: 500, greetingMs: 200, commandMs: 200, dataEndMs: 200 },
       },
     )
     assert.deepEqual(outcomes(r), ['b@example.test:deferred:451'])

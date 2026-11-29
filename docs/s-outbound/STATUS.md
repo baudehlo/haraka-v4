@@ -1,0 +1,87 @@
+# s-outbound STATUS
+
+Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peers `conformance/outbound`. Decisions:
+[DECISIONS.md](DECISIONS.md); requests to other owners: [requests.md](requests.md).
+
+## Done
+
+- **Service**: `outboundService()` is a `ServiceFactory` over `queueStoreRef` + `dnsServiceRef` (KV, clock optional);
+  reads `outbound.ini` (`outboundConfigShape`, every key defaulted), provides `tlsReportsServiceRef`, `start`/`drain`/
+  `health`. Hook table for s-server: `outboundHookTable` + `deliveryContext` (`ctx.delivery`, logs bound to `queue_id`,
+  `trace_id`, original `txn_id`, `tenant`). Core gained `ContextView.delivery` / `HookContext.delivery` (changes.md row).
+- **MX** (`mx.ts`): preference order with random ties, Null MX (556 5.1.10), implicit MX, NXDOMAIN bounce, every other
+  DNS error (even a throwing resolver) a defer (#3516), address literals, IPv4/IPv6 order (`address_preference`),
+  local-address MX filtered (`local_mx_ok`).
+- **SMTP client** (`client.ts`) on `@haraka/smtp`'s client engine over `@haraka/wire` (`WireDriver.connect` with
+  `servername`/`localAddress`): EHLO → HELO fallback, LHLO, PIPELINING groups (MAIL+RCPT+DATA), STARTTLS + re-EHLO,
+  AUTH PLAIN/LOGIN, SIZE/8BITMIME/SMTPUTF8/DSN/REQUIRETLS parameters via `mailParams`/`rcptParams`, RFC 2920 empty
+  message after all RCPTs fail, per-stage timeouts (RFC 5321 §4.5.3.2).
+- **Transport** (`transport.ts`): every MX, every address; connection failures move on, transaction replies are final;
+  LMTP mode; per-recipient outcomes; `DeliveryReport`; TLS attempts per session.
+- **Pools** (`pool.ts`): RSET on checkout, `max_messages`, idle QUIT; reuse only when the next message's TLS policy is
+  met.
+- **Scheduler** (`runner.ts`): per-destination leasing with slots reserved across destinations; `max_per_destination`,
+  `max_connections`, per-class limits (`dsn`, `report`); throttle halves a destination's limit, successes restore it;
+  `onReady` wake-ups plus a poll; drain with deadline; crash → defer → quarantine after N.
+- **Retries** (`classify.ts`): data rules → classes (greylist, throttle, dns, connection, timeout, tls, protocol,
+  transient, permanent); schedule with `*n` repeats, jitter, class minimums, max age; expiry bounces 5.4.7 with the last
+  error.
+- **Hooks**: `send_email` (accept / DELAY → `delayed` / tempfail), `route`, `get_mx` (hosts, reject, tempfail),
+  `tls_policy`, `deferred` (explicit `discard`), `bounce`, `delivered`, `delayed`; one terminal event per recipient
+  group per attempt (WP0 `AttemptEnd`), tested.
+- **DSNs** (`dsn.ts`): RFC 3464 / RFC 6522 / RFC 6533, RET FULL/HDRS, ENVID, ORCPT, Remote-MTA and Diagnostic-Code only
+  for remote replies, header injection stripped; NOTIFY handling; one delay DSN per recipient after `delay_notice`;
+  `relayed` success DSN to peers without DSN; null-sender mail never bounced; DSNs queued as class `dsn`.
+- **TLS policy** (`tls-policy.ts`, `mta-sts.ts`, `tls-rpt.ts`): opportunistic / verify / MTA-STS / REQUIRETLS, strictest
+  wins; cleartext fallback for opportunistic; MTA-STS discovery (TXT id, HTTPS fetch through the DNS seam, verified
+  cert, no redirects, 64 KiB, cache in KV or memory, cached policy survives TXT/fetch failure), enforce filters MX,
+  testing reports only; REQUIRETLS needs MTA-STS enforce for DNS routes and a hop offering REQUIRETLS (5.7.30);
+  TLS-RPT collector with RFC 8460 JSON reports.
+- **Smarthost**: `[relay]` host/port/AUTH/LMTP for all remote mail; `route` per destination.
+- **DKIM signing** (`src/dkim/`): native `dkimSignPlugin` on `queue_outbound`; RSA-SHA256 and Ed25519-SHA256 (RFC 8463)
+  per key of the From (else envelope) domain; streaming body hash; simple/relaxed both ways; oversigning; `x=`; key
+  stores: `dkimKeyStoreRef` service, `fileKeyStore` (`config/dkim/<domain>/<selector>.pem`), `memoryKeyStore`. Verified
+  by mailauth (MIT, dev dependency only).
+- **Observability**: `haraka:delivery:start` / `haraka:delivery:end` diagnostics channels; every line carries the queue
+  id of a started delivery, checked with `tools/log-ids` (`test/log-ids.test.ts`), including reused connections.
+- **Test peers** (`conformance/outbound`): `startSink` (scripted SMTP/LMTP receiver on the v4 server engine + wire
+  driver, STARTTLS with a test CA, AUTH, DSN/REQUIRETLS, per-command replies, records messages, commands, connection
+  peak), `zoneResolver` (fake DNS on the core DNS seam), `memoryQueue` (in-memory `QueueStore` keeping the lease and
+  outcome rules). Test certificates in `conformance/outbound/fixtures` (CA + leaf, self-signed; valid to 2126).
+
+## Numbers
+
+- 133 tests in `packages/outbound/test` (≈ 3 s). Coverage of `packages/outbound/src`: 99.9 % lines, 98.0 % branches,
+  98.9 % functions; `conformance/outbound`: 99.3 / 98.1 / 98.3.
+- Real peers: every transport, TLS, pool, runner and service test runs against the v4 engine sink over TCP on
+  127.0.0.1 (and ::1), ports 22000–22999; raw TCP peers for broken servers; a real HTTPS server for MTA-STS.
+
+## Gaps
+
+- No black-box Postfix/Exim run yet (the v4 sink covers the protocol paths; a container run is next).
+- DANE (RFC 7672): needs a DNSSEC-validating resolver (no AD bit in Node); `planTls` fails `dane` policies.
+- Implicit-TLS relays (port 465) are not supported; 587/25 with STARTTLS are.
+- TLS-RPT reports are collected and built, not sent (needs a reporter with a schedule and `rua` delivery).
+- `TLS-Required: No` (RFC 8689 §5) is not read.
+- The crash count for quarantine is in memory; a restart resets it.
+- After a mid-DATA failure the next MX is tried on the next attempt, not the same one (one body stream per attempt).
+- An expired lease from a crashed process is turned into a deferral by the store; outbound does not fire `deferred`
+  for that lost attempt (the store contract does not say which process fires it).
+- DSNs are not DKIM-signed (the signer is a `queue_outbound` plugin; DSNs are made inside outbound).
+- No outbound benchmark yet.
+
+## Re-run
+
+```sh
+npm ci
+node --test packages/outbound/test/*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/outbound/src/**' \
+  --test-coverage-include='conformance/outbound/**' packages/outbound/test/*.test.ts
+npm run ci
+```
+
+## Sources (clean-room)
+
+RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461, 3463, 3464, 3834, 4954, 6152, 6376, 6522, 6531, 6533, 7505, 8301, 8460,
+8461, 8463, 8689; Haraka v3 docs and behaviour (MIT); mailauth (MIT) as a black-box verifier only. No AGPL/GPL/LGPL
+source was opened.

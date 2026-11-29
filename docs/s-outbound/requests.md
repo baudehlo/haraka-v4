@@ -16,12 +16,6 @@
 - `conformance/outbound/memory-queue.ts` is an in-memory `QueueStore` for tests until the FS store lands; the FS store
   should pass the same scenarios (`packages/outbound/test/memory-queue.test.ts` is a start for a queue conformance kit).
 
-## For fix-wire (`packages/wire`), agreed by the parent
-
-- `WireDriver.connect` target: optional `servername?: string` (SNI and certificate name check; `host` stays the dialled
-  address) and `localAddress?: string` (`MxHost.bindIp`). Until then outbound uses `socketDialer`
-  (`packages/outbound/src/dial.ts`), a copy of `connect` on the exported `SocketConnection`.
-
 ## Root files
 
 - `CHANGELOG.md`: `feat(outbound): add outbound delivery service`, `feat(outbound): add DKIM signing plugin`.

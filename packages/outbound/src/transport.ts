@@ -28,7 +28,7 @@ export interface SmtpTransportOptions {
   readonly preference?: AddressPreference
   /** Deliver to loopback/link-local MX addresses (off: an MX there is a misconfiguration or a loop). */
   readonly localMxOk?: boolean
-  readonly timeouts: ClientTimeouts & { readonly connectMs: number; readonly idleMs: number }
+  readonly timeouts: ClientTimeouts & { readonly connectMs: number }
   /** Extra trusted CAs for certificate checks; the system roots are used when unset. */
   readonly ca?: readonly (string | Uint8Array)[]
   readonly now?: () => number
@@ -149,7 +149,6 @@ export class SmtpTransport implements OutboundTransport {
       ...(host.bindIp && { localAddress: host.bindIp }),
       tls,
       connectTimeoutMs: this.#o.timeouts.connectMs,
-      idleMs: this.#o.timeouts.idleMs,
     }
   }
 

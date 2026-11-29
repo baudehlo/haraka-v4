@@ -60,7 +60,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         ...(opts.dialer && { dialer: opts.dialer }),
         preference: settings.preference,
         localMxOk: settings.localMxOk,
-        timeouts: { ...settings.timeouts, idleMs: settings.pool.idleMs + settings.timeouts.commandMs },
+        timeouts: settings.timeouts,
         ...(ca && { ca }),
         ...(clock && { now: () => clock.now() }),
       })

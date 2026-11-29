@@ -70,7 +70,7 @@ export function harness(opts: HarnessOptions) {
       dns,
       pool,
       localMxOk: true,
-      timeouts: { connectMs: 2000, greetingMs: 2000, commandMs: 2000, dataEndMs: 2000, idleMs: 10_000 },
+      timeouts: { connectMs: 2000, greetingMs: 2000, commandMs: 2000, dataEndMs: 2000 },
       ca: [testCerts.ca],
       dialer: (target, handler, log, signal) =>
         socketDialer(
