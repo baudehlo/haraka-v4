@@ -67,3 +67,4 @@ export {
   sieveCapabilities,
   sieveMethods,
 } from './jmap.ts'
+export { type SieveDeliverySeams, sieveDeliverySeams } from './services.ts'

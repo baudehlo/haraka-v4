@@ -180,7 +180,7 @@ export function metadataScriptStore(store: StoreService, limits: Partial<ScriptL
         throw new ScriptError('QUOTA/MAXSCRIPTS', `at most ${lim.maxScripts} scripts`)
     },
 
-    put(account, name, source, signal) {
+    async put(account, name, source, signal) {
       checkName(name, lim)
       checkSize(source)
       return serial(account, () =>
@@ -196,7 +196,7 @@ export function metadataScriptStore(store: StoreService, limits: Partial<ScriptL
       )
     },
 
-    update(account, id, change, signal) {
+    async update(account, id, change, signal) {
       if (change.name !== undefined) checkName(change.name, lim)
       if (change.source !== undefined) checkSize(change.source)
       return serial(account, () =>

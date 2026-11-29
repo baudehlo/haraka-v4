@@ -16,7 +16,7 @@ export interface QueueSendOptions {
   /** Rewrites the sender of forwarded mail; without it the original sender is kept. */
   readonly srs?: SrsOptions & {
     /** Senders in these domains are ours and are not rewritten. */
-    readonly local?: (domain: string) => boolean
+    readonly local?: (domain: string) => boolean | Promise<boolean>
   }
 }
 
@@ -79,7 +79,7 @@ export function createQueueForward(
   return async (req, signal) => {
     const sender = req.item.mailFrom.address
     const domain = sender.slice(sender.lastIndexOf('@') + 1)
-    const rewritten = opts.srs && sender && !opts.srs.local?.(domain) ? srsForward(sender, opts.srs) : sender
+    const rewritten = opts.srs && sender && !(await opts.srs.local?.(domain)) ? srsForward(sender, opts.srs) : sender
     const mark = req.reason === 'redirect' && req.account ? `${REDIRECT_HEADER}: ${req.account}\r\n` : ''
     const items = await queueOf(opts).enqueue(
       {

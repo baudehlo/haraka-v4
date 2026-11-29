@@ -137,7 +137,13 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
 
   async function jmapVacation(account: AccountId, signal?: Cancellable): Promise<VacationAction | null> {
     if (opts.jmapVacation === false) return null
-    const s = await opts.store.open(account, signal)
+    let s: Awaited<ReturnType<StoreService['open']>>
+    try {
+      s = await opts.store.open(account, signal)
+    } catch (err) {
+      if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return null
+      throw err
+    }
     let value: Record<string, unknown>
     try {
       const [e] = await s.getMetadata(null, [JMAP_VACATION_ENTRY], { depth: 0 }, signal)
