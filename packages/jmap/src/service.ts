@@ -88,7 +88,13 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
         mount(PATHS.upload, 'user'),
         mount(PATHS.download, 'user'),
         mount(PATHS.eventSource, 'user'),
-        mount(PATHS.ws, 'user'),
+        {
+          ...mount(PATHS.ws, 'user'),
+          // RFC 8887: the shared listener hands this prefix's HTTP upgrades over raw
+          upgrade: (request, socket, head) => {
+            server.upgrade(request, socket, head).catch(() => socket.destroy())
+          },
+        },
       ],
       async drain() {
         await server.close()

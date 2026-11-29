@@ -43,15 +43,12 @@ with HTTP mounts `/.well-known/jmap`, `/jmap/session`, `/jmap/api`, `/jmap/uploa
 
 - Delayed send / Undo Send waits on a queue `holdUntil` (requests.md R7).
 - The JMAP-TestSuite re-run after the fixes is pending (held back while the machine is overloaded):
-  `node conformance/jmap/run.ts`, then refresh `conformance/jmap/expected-failures.json`.
-
-- WebSocket needs the shared listener's `upgrade` event (requests.md R1); `serveJmap` handles it standalone.
+  `node conformance/jmap/run.ts`, then refresh `conformance/jmap/expected-failures.json`. The first run passed
+  140/173 files; the 12 files with our bugs were fixed after it (conformance/jmap/README.md).
 - After a restart, Thread/changes gives `cannotCalculateChanges` when an email removed before the restart had a thread
   this process never saw (J4).
 - Contacts sharing (RFC 9670) is not done.
 - Web Push subscriptions re-arm when their account is next used after a restart (J20).
-- JMAP-TestSuite (Fastmail, black box, `conformance/jmap/`): 140/173 files passed on the first run; the 12 files with
-  our bugs were fixed after it (see conformance/jmap/README.md); a re-run is pending.
 
 ## Re-run
 
