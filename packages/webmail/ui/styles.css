@@ -1098,3 +1098,25 @@ kbd {
   list-style: none;
   padding: 0;
 }
+
+.thumb {
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.thumb img {
+  display: block;
+  max-width: 160px;
+  max-height: 120px;
+  object-fit: cover;
+}
+
+.lightbox img {
+  max-width: 85vw;
+  max-height: 80vh;
+  display: block;
+}
