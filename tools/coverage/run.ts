@@ -31,19 +31,30 @@ export interface GateReport {
 }
 
 /** the checks node:test has no flag for: per-group thresholds, the 100% list and the ignore count */
-export function gate(config: CoverageConfig, lcovText: string, cwd = process.cwd()): GateReport {
+/**
+ * `requireAll` (a full run): every source file must appear in the report. A report that lost files (an empty V8
+ * coverage file from a killed worker, seen 2026-11-28) otherwise passes with fewer groups.
+ */
+export function gate(config: CoverageConfig, lcovText: string, cwd = process.cwd(), requireAll = false): GateReport {
   const files = parseLcov(lcovText, cwd)
   const groups = checkGroups(files, config)
   const full = checkFull(files, config)
-  const ignores = scanIgnores(sourceFiles(config, cwd).map((f) => path.join(cwd, f))).map((d) => ({
+  const sources = sourceFiles(config, cwd)
+  const measured = new Set(files.map((f) => f.file))
+  const unmeasured = requireAll ? sources.filter((f) => !measured.has(f)) : []
+  const ignores = scanIgnores(sources.map((f) => path.join(cwd, f))).map((d) => ({
     ...d,
     file: path.relative(cwd, d.file),
   }))
-  const ok = groups.every((g) => g.ok) && full.every((f) => f.ok) && ignores.every((d) => d.hasWhy)
+  const ok =
+    unmeasured.length === 0 && groups.every((g) => g.ok) && full.every((f) => f.ok) && ignores.every((d) => d.hasWhy)
   const text = [
     formatResults(`coverage per group (required ${JSON.stringify(config.threshold)})`, groups),
     formatResults('coverage of the 100% list', full),
     formatIgnores(ignores),
+    ...(unmeasured.length
+      ? [`missing from the coverage report (${unmeasured.length}):\n${unmeasured.join('\n')}`]
+      : []),
     ok ? 'coverage gate: ok' : 'coverage gate: FAILED',
   ].join('\n\n')
   return { ok, text }
@@ -67,7 +78,7 @@ export async function main(argv: string[], run: Runner = runInherit, out: Writer
     out.write(`coverage gate: no lcov report at ${values.lcov}\n`)
     return testExit || 1
   }
-  const report = gate(config, fs.readFileSync(values.lcov, 'utf8'))
+  const report = gate(config, fs.readFileSync(values.lcov, 'utf8'), process.cwd(), positionals.length === 0)
   out.write(`\n${report.text}\n`)
   return testExit || (report.ok ? 0 : 1)
 }
