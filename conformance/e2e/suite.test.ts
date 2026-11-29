@@ -21,7 +21,7 @@ import { type Sink, startSink } from '../outbound/sink.ts'
 const DOMAIN = 'example.test'
 const HOST = `mail.${DOMAIN}`
 const ADMIN = { user: `admin@${DOMAIN}`, pass: 'admin-password-1' }
-const _BOB = { user: `bob@${DOMAIN}`, pass: 'bob-password-e2e-1' }
+const BOB = { user: `bob@${DOMAIN}`, pass: 'bob-password-e2e-1' }
 /** The remote sender domain: SPF, DKIM and DMARC records for mail it sends to the MX from 127.0.0.1. */
 const SENDER = 'sender.test'
 
@@ -308,6 +308,36 @@ async function imapFetch(user: { user: string; pass: string }, mailbox: string, 
   }
 }
 
+/** An open JMAP EventSource stream (RFC 8620 §7.3); `text()` is everything received so far. */
+async function eventSource(user: { user: string; pass: string }) {
+  const s = await jmapSession(user)
+  const url = new URL(
+    s.eventSourceUrl.replace('{types}', '*').replace('{closeafter}', 'no').replace('{ping}', '0'),
+    `https://${HOST}`,
+  )
+  let text = ''
+  const req = https.request({
+    host: '127.0.0.1',
+    port: server.http?.port,
+    path: `${url.pathname}${url.search}`,
+    ca,
+    servername: HOST,
+    headers: { host: HOST, authorization: basicOf(user), accept: 'text/event-stream' },
+  })
+  const status = await new Promise<number>((resolve, reject) => {
+    req.on('response', (res) => {
+      res.setEncoding('utf8')
+      res.on('data', (c: string) => {
+        text += c
+      })
+      resolve(res.statusCode ?? 0)
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  return { status, text: () => text, close: () => req.destroy() }
+}
+
 const sinkMessages = (match: (m: Sink['messages'][number]) => boolean, n = 1) =>
   eventually(`${n} sink message(s)`, async () => {
     const found = sink.messages.filter(match)
@@ -339,7 +369,7 @@ async function jmapSession(user: { user: string; pass: string }): Promise<JmapSe
 
 type Invocation = [string, Record<string, unknown>, string]
 
-async function _jmap(user: { user: string; pass: string }, calls: Invocation[]): Promise<Invocation[]> {
+async function jmap(user: { user: string; pass: string }, calls: Invocation[]): Promise<Invocation[]> {
   const s = await jmapSession(user)
   const r = await request(
     'POST',
@@ -486,5 +516,170 @@ describe('the quickstart install, end to end', () => {
     assert.match(dsn, /Final-Recipient: rfc822; ?nobody@remote\.test/i)
     assert.match(dsn, /Action: failed/i)
     assert.match(dsn, /Status: 5\.\d\.\d/)
+  })
+  test('ManageSieve: upload and activate a script; fileinto files, vacation answers once per sender', async () => {
+    const script = [
+      'require ["fileinto", "mailbox", "vacation"];',
+      'if header :contains "subject" "e2e-sieve" { fileinto :create "Filed"; }',
+      'vacation :days 1 :subject "Away" :addresses ["admin@example.test"] "I am away.";',
+      '',
+    ].join('\r\n')
+    const ms = await LineClient.connect(port('managesieve'))
+    const done = /^(OK|NO|BYE)[^\r]*\r\n/m
+    try {
+      assert.match(await ms.until(done), /"STARTTLS"/)
+      ms.send('STARTTLS')
+      assert.match(await ms.until(done), /^OK/m)
+      await ms.starttls()
+      assert.match(await ms.until(done), /"SASL" "[^"]*PLAIN/)
+      ms.send(`AUTHENTICATE "PLAIN" "${Buffer.from(`\0${ADMIN.user}\0${ADMIN.pass}`).toString('base64')}"`)
+      assert.match(await ms.until(done), /^OK/m)
+      ms.send(`PUTSCRIPT "e2e" {${Buffer.byteLength(script)}+}\r\n${script}`)
+      assert.match(await ms.until(done), /^OK/m)
+      ms.send('SETACTIVE "e2e"')
+      assert.match(await ms.until(done), /^OK/m)
+      ms.send('LISTSCRIPTS')
+      assert.match(await ms.until(done), /^"e2e" ACTIVE\r\n/m)
+
+      for (const n of [1, 2]) {
+        const mail = { from: `friend2@${SENDER}`, to: [ADMIN.user], subject: `e2e-sieve ${n}` }
+        assert.match(await smtpSend('mx', mail), /^250 /m)
+      }
+      const filed = await eventually('both messages in Filed', async () => {
+        const uids = await imapFind(ADMIN, 'Filed', 'SUBJECT "e2e-sieve"')
+        return uids.length === 2 ? uids : null
+      })
+      assert.equal(filed.length, 2)
+      const [reply] = await sinkMessages((m) => m.to.includes(`friend2@${SENDER}`))
+      assert.match(String(reply?.body), /^Subject: Away/m)
+      assert.match(String(reply?.body), /^Auto-Submitted: auto-replied/m)
+      assert.equal(reply?.from, '')
+      await new Promise((r) => setTimeout(r, 1500))
+      assert.equal(sink.messages.filter((m) => m.to.includes(`friend2@${SENDER}`)).length, 1, 'one vacation reply')
+
+      ms.send('SETACTIVE ""')
+      assert.match(await ms.until(done), /^OK/m)
+      ms.send('LOGOUT')
+    } finally {
+      ms.close()
+    }
+  })
+
+  test('IMAP CONDSTORE and QRESYNC: a flag change and an expunge resync with VANISHED (EARLIER)', async () => {
+    const a = await imapLogin()
+    const b = await imapLogin()
+    try {
+      const sel = await a.imap('s', 'SELECT INBOX (CONDSTORE)')
+      const validity = Number(/UIDVALIDITY (\d+)/.exec(sel)?.[1])
+      const modseq = /HIGHESTMODSEQ (\d+)/.exec(sel)?.[1]
+      assert.ok(validity && modseq, sel)
+      const uids = await imapFind(ADMIN, 'INBOX', 'ALL')
+      assert.ok(uids.length >= 2)
+      const [first, second] = uids as [number, number]
+      const stored = await a.imap('t', `UID STORE ${first} +FLAGS.SILENT (\\Flagged)`)
+      assert.match(stored, /^t OK/m)
+      assert.match(await a.imap('x', `UID STORE ${second} +FLAGS.SILENT (\\Deleted)`), /^x OK/m)
+      assert.match(await a.imap('e', `UID EXPUNGE ${second}`), /^e OK/m)
+
+      assert.match(await b.imap('n', 'ENABLE QRESYNC'), /ENABLED QRESYNC/)
+      const resync = await b.imap('q', `SELECT INBOX (QRESYNC (${validity} ${modseq}))`)
+      assert.match(resync, /^q OK/m)
+      assert.match(resync, new RegExp(`^\\* VANISHED \\(EARLIER\\) [^\\r]*\\b${second}\\b`, 'm'))
+      assert.match(resync, new RegExp(`^\\* \\d+ FETCH \\([^\\r]*UID ${first}[^\\r]*\\\\Flagged`, 'm'))
+      const changed = await b.imap('c', `UID FETCH 1:* (FLAGS) (CHANGEDSINCE ${modseq})`)
+      assert.match(changed, /MODSEQ \(\d+\)/)
+    } finally {
+      a.close()
+      b.close()
+    }
+  })
+  test('admin API adds a user; JMAP EmailSubmission sends to them; their EventSource push sees the change', async () => {
+    const created = await request(
+      'POST',
+      '/api/v1/directory/principals',
+      { authorization: basicOf(ADMIN), 'content-type': 'application/json' },
+      JSON.stringify({ name: BOB.user, emails: [BOB.user], password: BOB.pass }),
+    )
+    assert.equal(created.status, 201, created.body)
+    const push = await eventSource(BOB)
+    try {
+      assert.equal(push.status, 200)
+      const [identities, mailboxes] = await jmap(ADMIN, [
+        ['Identity/get', {}, 'i'],
+        ['Mailbox/get', {}, 'm'],
+      ])
+      const identityId = ((identities?.[1].list ?? []) as { id: string }[])[0]?.id
+      const drafts = ((mailboxes?.[1].list ?? []) as { id: string; role: string | null }[]).find(
+        (m) => m.role === 'drafts',
+      )
+      assert.ok(identityId && drafts)
+      const [emailSet, submission] = await jmap(ADMIN, [
+        [
+          'Email/set',
+          {
+            create: {
+              d: {
+                mailboxIds: { [drafts.id]: true },
+                keywords: { $draft: true, $seen: true },
+                from: [{ email: ADMIN.user }],
+                to: [{ email: BOB.user }],
+                subject: 'e2e jmap submission',
+                bodyValues: { b: { value: 'Sent with EmailSubmission/set.' } },
+                textBody: [{ partId: 'b', type: 'text/plain' }],
+              },
+            },
+          },
+          'e',
+        ],
+        ['EmailSubmission/set', { create: { s: { identityId, emailId: '#d' } } }, 's'],
+      ])
+      assert.ok((emailSet?.[1].created as Record<string, unknown>)?.d, JSON.stringify(emailSet))
+      assert.ok((submission?.[1].created as Record<string, unknown>)?.s, JSON.stringify(submission))
+      const ids = await eventually('bob receives it', async () => {
+        const [q] = await jmap(BOB, [['Email/query', { filter: { subject: 'e2e jmap submission' } }, 'q']])
+        const found = q?.[1].ids as string[]
+        return found.length ? found : null
+      })
+      assert.equal(ids.length, 1)
+      await eventually('a StateChange push for bob', async () =>
+        /"@type":\s*"StateChange"[\s\S]*Email/.test(push.text()),
+      )
+    } finally {
+      push.close()
+    }
+  })
+
+  test('auto-ban: repeated failed logins ban the IP; the operator lifts the ban over /api/v1/bans', async () => {
+    const tokenReply = await request(
+      'POST',
+      '/auth/token',
+      { 'content-type': 'application/json' },
+      JSON.stringify({ username: ADMIN.user, password: ADMIN.pass }),
+    )
+    assert.equal(tokenReply.status, 200, tokenReply.body)
+    const bearer = `Bearer ${(JSON.parse(tokenReply.body) as { access_token: string }).access_token}`
+    for (let i = 0; i < 3; i++) {
+      const c = await LineClient.connect(port('imaps'), true)
+      await c.until(/^\* (OK|BYE).*\r\n/m)
+      await c.imap('l', `LOGIN ${BOB.user} wrong-password-${i}`).catch(() => '')
+      c.close()
+    }
+    const banned = await eventually('the IP is banned', async () => {
+      const c = await LineClient.connect(port('imaps'), true)
+      const greeting = await c.until(/^\* (OK|BYE).*\r\n/m).catch((err: Error) => err.message)
+      c.close()
+      return /BYE/.test(greeting) ? greeting : null
+    })
+    assert.match(banned, /BYE/)
+    const smtp = await LineClient.connect(port('submission'))
+    assert.match(await smtp.smtp(null).catch((err: Error) => err.message), /^4\d\d /m)
+    smtp.close()
+    const list = await request('GET', '/api/v1/bans', { authorization: bearer })
+    assert.equal(list.status, 200, list.body)
+    assert.match(list.body, /127\.0\.0\.1/)
+    const lifted = await request('DELETE', '/api/v1/bans/127.0.0.1', { authorization: bearer })
+    assert.equal(lifted.status, 204, lifted.body)
+    const again = await imapLogin()
+    again.close()
   })
 })
