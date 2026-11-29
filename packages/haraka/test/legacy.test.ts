@@ -36,8 +36,14 @@ exports.hook_unrecognized_command = function (next, connection, params) {
   connection.respond(250, 'PONG')
   next(OK)
 }
+exports.hook_data = function (next, connection) {
+  connection.transaction.parse_body = true
+  next()
+}
 exports.hook_data_post = function (next, connection) {
   const txn = connection.transaction
+  txn.notes.body_text = txn.body && txn.body.bodytext
+  txn.notes.children = txn.body && txn.body.children.length
   const subject = txn.header.get('Subject').trim()
   txn.add_header('X-Legacy-Subject', subject.toUpperCase())
   txn.message_stream.get_data(function (data) {
@@ -48,7 +54,7 @@ exports.hook_data_post = function (next, connection) {
 }
 exports.hook_queue = function (next, connection) {
   const txn = connection.transaction
-  server.notes.last = { from: txn.mail_from.address, to: txn.rcpt_to.map((r) => r.address), size: txn.notes.size_seen, mail_seen: connection.notes.mail_seen, header: txn.header.get('X-Legacy-Subject').trim() }
+  server.notes.last = { body_text: txn.notes.body_text, children: txn.notes.children, from: txn.mail_from.address, to: txn.rcpt_to.map((r) => r.address), size: txn.notes.size_seen, mail_seen: connection.notes.mail_seen, header: txn.header.get('X-Legacy-Subject').trim() }
   next(OK, 'legacy queued it')
 }
 `,
@@ -180,6 +186,8 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     assert.deepEqual(last.to, ['x@example.com', 'pushed@example.com'])
     assert.equal(last.from, 'a@b.test')
     assert.equal(last.header, 'HI THERE')
+    assert.match(String(last.body_text), /^body/)
+    assert.equal(last.children, 0)
     assert.equal(last.mail_seen, 'a@b.test')
     assert.ok((last.size as number) > 20)
     assert.equal((registry.server.notes as Record<string, unknown>).booted, 'yes')
