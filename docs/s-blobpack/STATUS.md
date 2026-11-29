@@ -19,6 +19,8 @@ Branch `s-blobpack`. Owns `packages/blob-pack`, `conformance/blob/**`, and (from
 - **store-sqlite** (`fullfsync`): commits in rounds shared by every account file, WAL fsynced off the loop, no commit
   during a sync (decision S1). Fixes the ~160 msg/s store-process APPEND of 10 KB messages (groups of 1.0 call).
   Regression test `packages/store-sqlite/test/throughput.test.ts` asserts groups batch (≥4 calls per commit).
+  A store process now exits when the process that forked it goes away (IPC disconnect); before, a killed protocol
+  process left its store processes running.
 - **Found and fixed while testing:** a compaction copy in an unindexed tail was indexed as a new blob by recovery
   (a deleted blob came back; caught by the crash kit) → copies carry a flag; processes opening a new directory at
   once got `database is locked` (busy_timeout set after the WAL switch); a sweep in one process removed another
