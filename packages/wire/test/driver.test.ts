@@ -241,7 +241,7 @@ describe('wire driver: plain TCP', () => {
     c.socket.destroy()
     const c2 = await Client.connect(port)
     c2.send('BIG 200000\r\n')
-    await c2.until(/x{200000}\r\n/)
+    await c2.until((d) => d.endsWith(`${'x'.repeat(200_000)}\r\n`))
     await tick(50)
     assert.ok(h.events.some((e) => 'transport' in e && e.transport === 'drained'))
     c2.socket.destroy()
@@ -352,6 +352,39 @@ describe('wire driver: TLS', () => {
     await tick(50)
     assert.deepEqual(client.events[0], { line: 'HELLO' })
     conn.close('done')
+    await listener.drain(100)
+  })
+
+  it('connect() sends servername as SNI, checks the certificate against it, and binds localAddress', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h, driverOptions({}, 'implicit'))
+    const { log } = captureLog()
+    const dial = (servername: string) =>
+      createWireDriver().connect(
+        {
+          host: '127.0.0.1',
+          port,
+          servername,
+          localAddress: '127.0.0.1',
+          tls: { mode: 'implicit', certStore: certStore(), ca: [cert] },
+        },
+        lineHandler({ onOpen: () => {} }),
+        log,
+      )
+    const good = await dial('bench.local')
+    await tick(30)
+    assert.equal(h.conns[0]?.info.tls?.sni, 'bench.local')
+    assert.equal(good.info.tls?.verified, true)
+    assert.equal(good.info.local.ip, '127.0.0.1')
+    good.close('done')
+    const wrong = await dial('other.test')
+    assert.equal(wrong.info.tls?.verified, false)
+    assert.equal(wrong.info.tls?.verifyError, 'ERR_TLS_CERT_ALTNAME_INVALID')
+    wrong.close('done')
+    await assert.rejects(
+      createWireDriver().connect({ host: '127.0.0.1', port, localAddress: '192.0.2.1' }, lineHandler(), log),
+      /EADDRNOTAVAIL/,
+    )
     await listener.drain(100)
   })
 
@@ -526,12 +559,35 @@ describe('wire driver: edges', () => {
     const h = lineHandler()
     const { listener, port } = await listen(h)
     const c = await Client.connect(port)
+    c.socket.pause()
     c.send('BIGSTREAM\r\n')
-    await c.until(/y{3000000}\r\nAFTER\r\n/, 5000)
+    await tick(50)
+    c.socket.resume()
+    await c.until((d) => d.endsWith(`${'y'.repeat(3_000_000)}\r\nAFTER\r\n`), 5000)
     c.send('SLOWSTREAM\r\n')
     await c.until('slow-1')
     c.socket.destroy()
     await tick(150)
+    await listener.drain(100)
+  })
+
+  it('cancels a stream blocked on drain when the peer leaves', async () => {
+    let engine = new LineEngine()
+    const h = lineHandler({ createEngine: () => (engine = new LineEngine()) })
+    const { listener, port } = await listen(h)
+    const c = await Client.connect(port)
+    await c.until('HELLO')
+    c.socket.pause()
+    c.send('ENDLESS\r\n')
+    let seen = -1
+    while (engine.endless.pulls === 0 || engine.endless.pulls !== seen) {
+      seen = engine.endless.pulls
+      await tick(100)
+    }
+    c.socket.destroy()
+    await h.conns[0]?.closed
+    for (let i = 0; i < 50 && !engine.endless.cancelled; i++) await tick(10)
+    assert.equal(engine.endless.cancelled, true)
     await listener.drain(100)
   })
 
@@ -576,6 +632,20 @@ describe('wire driver: edges', () => {
 })
 
 describe('wire helpers', () => {
+  it('waits on a large, partly-arrived reply in linear time', async () => {
+    const { listener, port } = await listen(lineHandler())
+    const c = await Client.connect(port)
+    c.data = 'y'.repeat(2_999_999)
+    const started = Date.now()
+    await assert.rejects(
+      c.until((d) => d.endsWith(`${'y'.repeat(3_000_000)}\r\nAFTER\r\n`), 200),
+      /timeout waiting/,
+    )
+    assert.ok(Date.now() - started < 2000)
+    c.socket.destroy()
+    await listener.drain(100)
+  })
+
   it('sets SO_REUSEPORT only on Linux', () => {
     const l = driverOptions().listener
     assert.equal(listenOptions(l, { reusePort: true, backlog: 5 }, 'linux').reusePort, true)
