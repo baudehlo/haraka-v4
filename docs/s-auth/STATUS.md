@@ -21,9 +21,8 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 | Passkeys (WebAuthn): register, passwordless sign-in; CBOR/COSE/assertion verification on node:crypto | `src/webauthn.ts`, `src/web/web-auth.ts` | `test/webauthn.test.ts` (a software authenticator: ES256, EdDSA, RS256) |
 | Admin API: `/api/v1/directory/*`, `/api/v1/me/*`, `/api/v1/bans/*` with operator/tenant/user scopes | `src/web/admin.ts` | `test/admin.test.ts` |
 | Read-only LDAP directory (ldapts), `[ldap]` in auth.ini; LDAP domains beside the internal directory (`routedDirectory`) | `src/directory/ldap.ts` | `test/ldap*.test.ts` (osixia/openldap container) |
-| SMTP connect ban plugin (`@haraka/auth/ban-plugin`, `auth_ban`) | `src/ban-plugin.ts` | `test/server.test.ts` |
 | Auto-ban, memory and Redis KV | `packages/ban` | `packages/ban/test` (Valkey container) |
-| Composed by the real server (`createServer`, library mode): SMTP AUTH SCRAM, `/auth/token`, admin API | — | `test/server.test.ts` |
+| Composed by the real server (`createServer`, library mode): SMTP AUTH SCRAM, `/auth/token`, admin API, a ban set through the API refusing SMTP connects | — | `test/server.test.ts` |
 | Directory CLI: `node packages/auth/src/cli.ts -c <dir> user add …` (users, passwords, domains, aliases, app passwords, resolve) | `src/cli.ts` | `test/cli.test.ts` |
 | Service factory (`auth.ini`, `ban.ini`), bootstrap operator and accounts file, health | `src/service.ts`, `src/config.ts` | `test/service.test.ts` (also checks it fits haraka's `ServiceFactory`) |
 

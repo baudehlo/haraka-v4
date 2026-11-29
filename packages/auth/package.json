@@ -9,14 +9,12 @@
     "node": ">=24.12"
   },
   "exports": {
-    ".": "./src/index.ts",
-    "./ban-plugin": "./src/ban-plugin.ts"
+    ".": "./src/index.ts"
   },
   "dependencies": {
     "@haraka/ban": "*",
     "@haraka/config": "*",
     "@haraka/core": "*",
-    "@haraka/smtp": "*",
     "jose": "^6.2.18",
     "ldapts": "^9.3.6",
     "pg": "^8.23.1"

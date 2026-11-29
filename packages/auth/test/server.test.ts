@@ -4,7 +4,6 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
-import { banPlugin } from '@haraka/auth/ban-plugin'
 import { createServer, type LogRecord, type Server } from 'haraka'
 import { scramClient } from './support.ts'
 
@@ -18,10 +17,8 @@ before(async () => {
   const accounts = path.join(tmp, 'accounts.json')
   fs.writeFileSync(accounts, JSON.stringify({ accounts: [{ login: 'alice@suite.test', password: 'alice-password' }] }))
   server = await createServer({
-    plugins: [banPlugin],
     config: {
       services: ['@haraka/auth', 'smtp'],
-      plugins: 'auth_ban',
       ban: { main: { allowlist: ['192.0.2.0/24'] } },
       me: 'mail.suite.test',
       smtp: { 'listener:submission': { host: '127.0.0.1', port: 0, tls: 'none', auth: 'optional' } },
@@ -106,7 +103,7 @@ test('HTTP: /auth/token, then the admin API as the bootstrap operator', async ()
   assert.equal(anonymous.status, 401)
 })
 
-test('the ban plugin refuses a banned address at connect', async () => {
+test('the SMTP listener refuses an address banned through the admin API', async () => {
   const base = `http://127.0.0.1:${server.http?.port}`
   const res = await fetch(`${base}/auth/token`, {
     method: 'POST',
@@ -123,7 +120,7 @@ test('the ban plugin refuses a banned address at connect', async () => {
   assert.equal(ban.status, 204)
   const port = server.listeners.find((l) => l.name === 'submission')?.port as number
   const c = smtp(port)
-  assert.match(await c.reply(), /^421 Too many failed logins/)
+  assert.match(await c.reply(), /^421 /)
   c.close()
   assert.equal((await fetch(`${base}/api/v1/bans/127.0.0.1`, { method: 'DELETE', headers })).status, 204)
   const again = smtp(port)
