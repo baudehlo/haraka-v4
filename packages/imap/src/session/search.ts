@@ -1,6 +1,6 @@
 import type { Flag, SearchQuery } from '@haraka/store'
 import type { MessageId, ThreadId, Uid } from '@haraka/core'
-import type { SearchKey } from '../ast.ts'
+import type { SearchKey, SequenceSet } from '../ast.ts'
 import { resolveSet } from './resolve.ts'
 import { sortedUidSet, type View } from './view.ts'
 
@@ -8,6 +8,9 @@ export const SEARCH_CHARSETS = ['US-ASCII', 'UTF-8'] as const
 
 /** A SEARCH key the store cannot answer (RFC 5466 FILTER): a tagged NO. */
 export class UnsupportedKey extends Error {}
+
+/** A key that needs a selected mailbox, in a search of other mailboxes (RFC 7377 §2.2): a tagged BAD. */
+export class SearchRefused extends Error {}
 
 const FLAG_KEYS: Readonly<Record<string, readonly [Flag, boolean]>> = {
   ANSWERED: ['\\Answered', true],
@@ -45,8 +48,33 @@ const DATE_KEYS = {
 } as const
 
 export interface SearchContext {
-  readonly view: View
+  /** Null for MULTISEARCH over mailboxes that are not selected: sequence numbers, `$` and `\Recent` are refused. */
+  readonly view: View | null
   readonly saved: readonly Uid[] | null
+}
+
+const needsView = (ctx: SearchContext): View => {
+  if (!ctx.view) throw new SearchRefused('Sequence numbers, $ and RECENT need the selected mailbox')
+  return ctx.view
+}
+
+/** A UID set as sent: `*` is the highest UID there can be, since no view resolves it. */
+function rawUids(set: SequenceSet, ctx: SearchContext): SearchQuery {
+  if (set.type === 'saved') return uids(resolveSet(set, true, needsView(ctx), ctx.saved, false))
+  const ranges = set.ranges
+    .map(([a, b]): [number, number] => {
+      const x = a === '*' ? 0xffff_ffff : a
+      const y = b === '*' ? 0xffff_ffff : b
+      return [Math.min(x, y), Math.max(x, y)]
+    })
+    .sort((p, q) => p[0] - q[0])
+  const out: [number, number][] = []
+  for (const [a, b] of ranges) {
+    const last = out.at(-1)
+    if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return { key: 'uid', set: { ranges: out } }
 }
 
 const uids = (list: readonly Uid[]): SearchQuery => ({ key: 'uid', set: sortedUidSet(list) })
@@ -67,11 +95,11 @@ export function compileSearch(key: SearchKey, ctx: SearchContext): SearchQuery {
     case 'SAVEDATESUPPORTED':
       return { key: 'all' }
     case 'SEQ':
-      return uids(resolveSet(key.set, false, ctx.view, ctx.saved, false))
+      return uids(resolveSet(key.set, false, needsView(ctx), ctx.saved, false))
     case 'UID':
-      return uids(resolveSet(key.set, true, ctx.view, ctx.saved, false))
+      return ctx.view ? uids(resolveSet(key.set, true, ctx.view, ctx.saved, false)) : rawUids(key.set, ctx)
     case 'RECENT':
-      return uids(ctx.view.recentUids())
+      return uids(needsView(ctx).recentUids())
     case 'NEW':
       return { op: 'and', of: [compileSearch({ key: 'RECENT' }, ctx), { key: 'flag', flag: '\\Seen', present: false }] }
     case 'OLD':
