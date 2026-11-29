@@ -15,7 +15,6 @@ import type {
   ResolvedScope,
   Services,
   TlsInfo,
-  TraceId,
 } from '@haraka/core'
 import type { Kernel } from '@haraka/core'
 import type { SaslExchange, SaslService } from '@haraka/auth'
