@@ -293,25 +293,43 @@ describe('RFC 6455 server over node:http', () => {
     assert.equal(text.length, 1024)
   })
 
+  it('pings on the real clock by default', async () => {
+    await h.close()
+    h = await startServer({ pingIntervalMs: 5 })
+    const { client, closing } = await pair()
+    assert.equal((await client.nextFrame())?.opcode, PING)
+    // an unanswered ping may drop the peer before its Close arrives, so only the ping is checked
+    client.send({ opcode: CLOSE, payload: closePayload(1000) })
+    await closing
+  })
+
   it('keeps a peer that answers pings and drops one that does not', async () => {
     await h.close()
-    h = await startServer({ pingIntervalMs: 30 })
-    const { client: live, closing: liveClosing } = await pair()
-    let pings = 0
-    const answering = (async () => {
-      for (let f = await live.nextFrame(); f; f = await live.nextFrame()) {
-        if (f.opcode !== PING) continue
-        pings++
-        live.send({ opcode: PONG, payload: f.payload })
-      }
-    })()
+    const ticks: (() => void)[] = []
+    // a manual ping clock: each tick is one interval, so the test needs no real time
+    h = await startServer({
+      pingIntervalMs: 30,
+      pingTimer: (tick) => {
+        ticks.push(tick)
+        return () => {}
+      },
+    })
+    const tick = () => {
+      for (const t of ticks) t()
+    }
+    const { client: live, closing: liveClosing, ws: liveWs } = await pair()
     const { client: dead, closing: deadClosing } = await pair()
+    tick()
+    assert.equal((await live.nextFrame())?.opcode, PING)
     assert.equal((await dead.nextFrame())?.opcode, PING)
+    const ponged = once(liveWs, 'pong')
+    live.send({ opcode: PONG, payload: Buffer.alloc(0) })
+    await ponged
+    tick()
     assert.deepEqual(await deadClosing, [1006, ''])
-    assert.ok(pings >= 1)
+    assert.equal((await live.nextFrame())?.opcode, PING)
     live.send({ opcode: CLOSE, payload: closePayload(1000) })
     assert.deepEqual(await liveClosing, [1000, ''])
-    await answering
   })
 })
 
