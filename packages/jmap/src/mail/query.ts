@@ -12,7 +12,8 @@ import { flagOf, indexes } from './email.ts'
 /** Results are cut here when the client asks for more (RFC 8620 §5.5 lets the server limit). */
 export const MAX_QUERY_LIMIT = 1000
 
-export const COLLATIONS = ['i;ascii-casemap', 'i;octet', 'i;unicode-casemap']
+/** Sort keys are stored `i;unicode-casemap`-mapped (equal to `i;ascii-casemap` on ASCII); `i;octet` cannot be honoured. */
+export const COLLATIONS = ['i;ascii-casemap', 'i;unicode-casemap']
 
 type Filter = Readonly<Record<string, unknown>>
 
@@ -197,9 +198,9 @@ function comparator(account: JmapAccount, sort: unknown) {
         case 'sentAt':
           return (r) => r.sort.date
         case 'from':
-          return (r) => r.sort.from
+          return (r) => r.sort.displayFrom
         case 'to':
-          return (r) => r.sort.to
+          return (r) => r.sort.displayTo
         case 'subject':
           return (r) => r.sort.subject
         case 'hasKeyword':
@@ -270,7 +271,7 @@ export function queryMethods(resolve: AccountResolver) {
       position,
       ids: recs.slice(position, position + limit).map((r) => r.id),
       ...(optBool(args, 'calculateTotal', false) ? { total: recs.length } : {}),
-      ...(requested !== null && requested > MAX_QUERY_LIMIT ? { limit } : {}),
+      ...(requested === limit ? {} : { limit }),
     }
   }
 
