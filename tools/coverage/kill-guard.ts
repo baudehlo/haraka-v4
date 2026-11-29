@@ -7,7 +7,13 @@ import { syncBuiltinESMExports } from 'node:module'
  * report (decision N7). Loaded into every Node process of a coverage run (`--import` in NODE_OPTIONS), this records
  * each SIGKILL aimed at a live child that inherited NODE_V8_COVERAGE, so the gate can fail and name the spawn site.
  */
-const COVERED = Symbol('haraka.coverageChild')
+// Symbol.for and a global slot: the preload and a test may load this file as two module instances
+const COVERED = Symbol.for('haraka.coverageChild')
+const STATE = Symbol.for('haraka.killGuard')
+const state = ((globalThis as Record<symbol, unknown>)[STATE] ??= { installed: false, report: '' }) as {
+  installed: boolean
+  report: string
+}
 
 type Tagged = ChildProcess & { [COVERED]?: string }
 
@@ -28,19 +34,16 @@ function optionsOf(args: readonly unknown[]): { env?: NodeJS.ProcessEnv } | unde
   return undefined
 }
 
-let installed = false
-let reportFile = ''
-
 /** Patches once per process; a later call only moves the report (tests of the guard), returning the previous one. */
 export function installKillGuard(report: string): string {
-  const previous = reportFile
-  reportFile = report
-  if (installed) return previous
-  installed = true
+  const previous = state.report
+  state.report = report
+  if (state.installed) return previous
+  state.installed = true
   const live = new Map<number, string>()
   const record = (target: string) =>
     fs.appendFileSync(
-      report,
+      state.report,
       `[pid ${process.pid}] SIGKILL to ${target}, which inherited NODE_V8_COVERAGE\n${new Error('spawned/killed here').stack}\n\n`,
     )
   const cp = childProcess as unknown as Record<string, (...args: unknown[]) => Tagged>

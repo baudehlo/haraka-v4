@@ -3,7 +3,7 @@ import { execFile, fork, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 import { inheritsCoverage, installKillGuard } from '../../tools/coverage/kill-guard.ts'
 import { withKillGuard } from '../../tools/coverage/run.ts'
 import { withoutCoverage } from '../../conformance/lib/spawn.ts'
@@ -16,6 +16,8 @@ fs.writeFileSync(sleeper, 'setTimeout(() => {}, 10000)\n')
 const exited = (c: { once(e: 'exit', f: () => void): unknown }) => new Promise<void>((r) => c.once('exit', () => r()))
 const withCov = { ...process.env, NODE_V8_COVERAGE: path.join(dir, 'cov') }
 const noCov = { ...process.env, NODE_V8_COVERAGE: '' }
+
+after(() => fs.rmSync(dir, { recursive: true, force: true }))
 
 describe('withoutCoverage', () => {
   it('keeps a child from writing coverage even though Node propagates NODE_V8_COVERAGE', async () => {
@@ -38,8 +40,11 @@ describe('withoutCoverage', () => {
 })
 
 describe('kill guard (decision N7)', () => {
-  const outer = installKillGuard(report)
-  assert.equal(installKillGuard(report), report)
+  let outer = ''
+  before(() => {
+    outer = installKillGuard(report)
+    assert.equal(installKillGuard(report), report)
+  })
   after(() => {
     installKillGuard(outer)
   })
