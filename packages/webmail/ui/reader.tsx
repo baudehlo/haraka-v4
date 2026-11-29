@@ -53,7 +53,12 @@ export function Reader({ onBack }: { onBack: () => void }): JSX.Element | null {
   const identities = useStore(model.store, (s) => s.identities)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const threadId = open?.threadId
-  useEffect(() => setExpanded(new Set()), [threadId])
+  const loaded = open !== null && !open.loading
+  // Unread messages open expanded; captured once per thread, so marking them read does not fold them away.
+  useEffect(() => {
+    if (!loaded || open === null) return
+    setExpanded(new Set(open.emailIds.filter((id) => !model.emails.get(id)?.keywords.$seen)))
+  }, [threadId, loaded])
   if (open === null) return <div class="reader empty-reader">Select a conversation to read it</div>
   const emails = open.emailIds.flatMap((id) => model.emails.get(id) ?? [])
   const subject = emails[0]?.subject || '(no subject)'
@@ -69,7 +74,7 @@ export function Reader({ onBack }: { onBack: () => void }): JSX.Element | null {
       </header>
       {open.loading && emails.every((e) => e.bodyValues === undefined) ? <div class="loading">Loading…</div> : null}
       {emails.map((e) => {
-        const isOpen = e === last || !e.keywords.$seen || expanded.has(e.id) || e.bodyValues === undefined
+        const isOpen = e === last || expanded.has(e.id) || e.bodyValues === undefined
         return (
           <MessageView
             key={e.id}

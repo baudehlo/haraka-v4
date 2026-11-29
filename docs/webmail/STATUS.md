@@ -31,8 +31,8 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 
 ## Numbers
 
-- node:test (127 tests), `packages/webmail` group: 99.85 % lines, 97.91 % branches, 96.75 % functions (gate 95).
-- Playwright (Chromium, `e2e/`): 19 tests: sign-in/out, keyboard, search operators, bulk + drag-to-move, folders,
+- node:test (130 tests), `packages/webmail` group: 99.85 % lines, 97.91 % branches, 96.75 % functions (gate 95).
+- Playwright (Chromium, `e2e/`): 20 tests: address suggestions, sign-in/out, keyboard, search operators, bulk + drag-to-move, folders,
   push, deep links, compose/undo send/Sent/recipient delivery, reply/forward/autosave, attachments (picker + drop),
   hostile HTML, CSP headers, CSRF refusal, identity + vacation settings, dark mode, mobile, 10k performance.
 - 10,000 messages (6926 conversations after threading): first rows 297 ms after sign-in,
@@ -44,7 +44,7 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 
 - Runs against `test/support/jmap-fake.ts` (RFC 8620/8621 subset + the assumed `/auth` contract) until s-jmap and
   s-auth merge; then point the Playwright `webServer` at the suite (requests.md R1–R3).
-- Plain-text compose only (D9); no address autocomplete; no rich-text signatures; no contacts.
+- Plain-text compose only (D9); address suggestions come from loaded mail only (no JMAP Contacts yet); no rich-text signatures.
 - Filters wait for JMAP Sieve (D18). No quota display yet.
 - Server-side delayed send is not used (D8).
 
