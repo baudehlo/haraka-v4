@@ -131,6 +131,40 @@ describe('group commit', () => {
     const gone = gc.run(() => d.exec('COMMIT'))
     await assert.rejects(gone, code('STORE_UNAVAILABLE'))
   })
+  it('with a sync, resolves a group only after its sync and fills the next group meanwhile', async () => {
+    const d = db()
+    const syncs: (() => void)[] = []
+    const gc = new GroupCommit(d, 0, () => new Promise<void>((resolve) => syncs.push(resolve)))
+    const insert = (n: number) => gc.run(() => d.prepare('INSERT INTO p VALUES (?)').run(n).changes)
+    const resolved: number[] = []
+    const first = insert(1).then(() => resolved.push(1))
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    const rest = [2, 3, 4].map((n) => insert(n).then(() => resolved.push(n)))
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+    assert.deepEqual(resolved, [], 'nothing resolves before its sync')
+    assert.equal(syncs.length, 1, 'the second group waits for the first sync')
+    syncs.shift()?.()
+    await first
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    assert.deepEqual(resolved, [1])
+    syncs.shift()?.()
+    await Promise.all(rest)
+    assert.deepEqual(gc.stats, { commits: 2, calls: 4 })
+    const late = insert(5)
+    const drained = gc.drain()
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    syncs.shift()?.()
+    await drained
+    assert.equal(await late, 1)
+    assert.equal(d.isTransaction, false)
+  })
+  it('a failed sync rejects its group and every later call', async () => {
+    const d = db()
+    const gc = new GroupCommit(d, 0, () => Promise.reject(new Error('EIO')))
+    await assert.rejects(gc.run(() => 1), code('STORE_UNAVAILABLE'))
+    await assert.rejects(gc.run(() => 2), /fsync failed/)
+    await gc.drain()
+  })
 })
 
 describe('RPC', () => {

@@ -1,0 +1,55 @@
+import { fork } from 'node:child_process'
+import path from 'node:path'
+import { createPackBlobStore } from '@haraka/blob-pack'
+import { createSqliteDriver, createStoreClient, SQLITE_CAPABILITIES } from '@haraka/store-sqlite'
+import { type CrashTarget, storeOps } from '../store/crash-kit.ts'
+import { ALICE, service } from '../store/kit.ts'
+
+const PROCESS = path.join(import.meta.dirname, '..', '..', 'packages', 'store-sqlite', 'src', 'process.ts')
+
+/**
+ * The production shape for new mail: a store process with fullfsync (what gets kill -9'd) under this protocol
+ * process, which writes blobs to blob-pack.
+ */
+export function packStoreProcessTarget(root: string): CrashTarget {
+  const meta = path.join(root, 'meta')
+  const blobDir = path.join(root, 'blobs')
+  const socket = path.join(root, 'store.sock')
+  return {
+    async start() {
+      const child = fork(PROCESS, ['--dir', meta, '--socket', socket, '--fullfsync'], {
+        stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+      })
+      await new Promise<void>((resolve, reject) => {
+        child.once('message', () => resolve())
+        child.once('exit', (code) => reject(new Error(`store process exited ${code}`)))
+      })
+      const driver = createStoreClient({ sockets: [socket], capabilities: SQLITE_CAPABILITIES, connectTimeoutMs: 100 })
+      const blobs = await createPackBlobStore({ dir: blobDir })
+      const svc = service({ driver, blobs })
+      await svc.ensureAccount(ALICE)
+      const store = await svc.open(ALICE)
+      return {
+        child,
+        ops: storeOps(store),
+        async stop() {
+          await svc.close()
+          await driver.close()
+          await blobs.close()
+        },
+      }
+    },
+    async inspect() {
+      const driver = createSqliteDriver({ dir: meta, fullfsync: true })
+      const blobs = await createPackBlobStore({ dir: blobDir })
+      return {
+        driver,
+        blobs,
+        async close() {
+          await driver.close()
+          await blobs.close()
+        },
+      }
+    },
+  }
+}

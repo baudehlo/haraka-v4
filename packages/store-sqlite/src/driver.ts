@@ -24,7 +24,12 @@ export interface SqliteDriverOptions extends EngineOptions {
   readonly pageSize?: number
   /** Longest a group waits for more calls (store.ini `limits.group_commit_window`). */
   readonly groupCommitMs?: number
-  /** macOS: fsync does not reach the platter without F_FULLFSYNC (trial build §4.3). Off by default: slow. */
+  /**
+   * Durable past the drive cache. On macOS fsync stops at the drive cache (trial build §4.3); F_FULLFSYNC flushes it
+   * and costs ~5 ms, and concurrent ones serialize on the device. So a COMMIT keeps its plain fsync and then waits
+   * for one F_FULLFSYNC (libuv's fsync on macOS) of a barrier file, shared by every account file of this driver and
+   * run off the loop; the drive-cache flush covers every file already fsynced. Off: plain fsync only.
+   */
   readonly fullfsync?: boolean
   /** A store process serves only the accounts it owns (sharding by account hash). */
   readonly owns?: (account: AccountId) => boolean
@@ -56,6 +61,7 @@ interface Open {
   readonly db: DatabaseSync
   readonly gc: GroupCommit
   readonly engine: StoreEngine
+  close(): Promise<void>
 }
 
 function openDb(file: string, opts: SqliteDriverOptions): DatabaseSync {
@@ -64,6 +70,44 @@ function openDb(file: string, opts: SqliteDriverOptions): DatabaseSync {
   if (opts.fullfsync) db.exec('PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON')
   return db
 }
+
+/**
+ * A drive-cache flush shared by every caller: a caller is covered by a flush that starts after its call, so callers
+ * that arrive while one runs share the next. It rewrites one byte of `file` and fsyncs it on libuv's thread pool.
+ */
+export function createBarrier(file: string): { flush(): Promise<void>; close(): Promise<void> } {
+  let handle: fs.promises.FileHandle | null = null
+  let running: Promise<void> | null = null
+  let queued: Promise<void> | null = null
+  const once = async () => {
+    handle ??= await fs.promises.open(file, 'w')
+    await handle.write(ZERO, 0, 1, 0)
+    await handle.sync()
+  }
+  const start = (): Promise<void> => {
+    queued = null
+    const run = once().finally(() => {
+      if (running === run) running = null
+    })
+    running = run
+    return run
+  }
+  return {
+    flush() {
+      if (queued) return queued
+      if (!running) return start()
+      queued = running.then(start, start)
+      return queued
+    },
+    async close() {
+      await Promise.allSettled([running, queued])
+      await handle?.close()
+      handle = null
+    },
+  }
+}
+
+const ZERO = new Uint8Array(1)
 
 const versionOf = (db: DatabaseSync) =>
   Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)
@@ -99,6 +143,8 @@ function fsyncDir(dir: string): void {
 export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   const pageSize = opts.pageSize ?? 500
   const open = new Map<AccountId, Open>()
+  const shared = opts.fullfsync ? createBarrier(path.join(opts.dir, '.fullfsync')) : null
+  const barrier = shared ? () => shared.flush() : null
   const owns = opts.owns ?? (() => true)
 
   const check = (account: AccountId) => {
@@ -112,10 +158,17 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     if (!fs.existsSync(file)) throw new StoreError('STORE_NO_MAILBOX', `account ${account} does not exist`)
     const db = openDb(file, opts)
     migrateDb(db)
-    const entry = {
+    // checkpoint_fullfsync stays on: a checkpoint must reach the platter before the WAL it copied is reused.
+    if (barrier) db.exec('PRAGMA fullfsync = OFF')
+    const gc = new GroupCommit(db, opts.groupCommitMs ?? 2, barrier ?? undefined)
+    const entry: Open = {
       db,
-      gc: new GroupCommit(db, opts.groupCommitMs ?? 2),
+      gc,
       engine: new StoreEngine(account, new SqliteTables(db), opts),
+      async close() {
+        await gc.drain()
+        db.close()
+      },
     }
     open.set(account, entry)
     return entry
@@ -141,12 +194,11 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     }
   }
 
-  const close = (account: AccountId) => {
+  const close = async (account: AccountId) => {
     const o = open.get(account)
     if (!o) return
-    o.gc.flush()
-    o.db.close()
     open.delete(account)
+    await o.close()
   }
 
   async function* files(): AsyncGenerator<{ account: AccountId; file: string }> {
@@ -198,7 +250,7 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     async deleteAccount(account, signal) {
       signal?.throwIfAborted()
       check(account)
-      close(account)
+      await close(account)
       const file = accountFile(opts.dir, account)
       for (const f of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(f, { force: true })
     },
@@ -237,7 +289,8 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
       return total
     },
     async close() {
-      for (const account of [...open.keys()]) close(account)
+      for (const account of [...open.keys()]) await close(account)
+      await shared?.close()
     },
   }
 }

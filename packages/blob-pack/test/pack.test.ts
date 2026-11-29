@@ -331,6 +331,89 @@ describe('blob-pack', () => {
     await store.close()
   })
 
+  it('leaves an active segment alone while its owner process lives (or cannot be signalled)', async () => {
+    const dir = await tmpDir()
+    let store = await open(dir)
+    await put(store, bytesOf('owned'))
+    await store.close()
+    const boot = Date.now() - os.uptime() * 1000
+    const { spawnSync } = await import('node:child_process')
+    const gone = spawnSync(process.execPath, ['-e', '0']).pid as number
+    for (const [owner, state] of [
+      [`${process.ppid}:${boot}:parent`, 'active'],
+      [`1:${boot}:launchd`, 'active'],
+      [`${gone}:${boot}:exited`, 'sealed'],
+    ] as const) {
+      const d = db(dir)
+      d.prepare("UPDATE segments SET owner = ?, state = 'active'").run(owner)
+      d.close()
+      store = await open(dir)
+      await store.close()
+      const e = db(dir)
+      assert.equal((e.prepare('SELECT state FROM segments').get() as { state: string }).state, state, owner)
+      e.close()
+    }
+  })
+
+  it('compaction leaves a segment with a damaged record in place', async () => {
+    const dir = await tmpDir()
+    const store = await open(dir, { segmentBytes: 1500 })
+    const blobs = [] as { id: BlobId; bytes: Buffer }[]
+    for (let i = 0; i < 8; i++) {
+      const bytes = bytesOf(`damaged ${i}`, 300)
+      blobs.push({ id: (await put(store, bytes)).id, bytes })
+    }
+    const [bad, good] = blobs as [{ id: BlobId; bytes: Buffer }, { id: BlobId; bytes: Buffer }]
+    const d = db(dir)
+    const row = rowOf(d, bad.id)
+    d.close()
+    const fh = await fs.open(segFile(dir, row.segment), 'r+')
+    await fh.write(Buffer.from('Z'), 0, 1, row.offset + HEADER_BYTES + 2)
+    await fh.close()
+    const keep = new Set([bad.id, good.id])
+    await store.sweep((id) => keep.has(id), { graceMs: 0 })
+    assert.ok((await segmentFiles(dir)).includes(path.basename(segFile(dir, row.segment))))
+    assert.deepEqual(
+      (await store.verify()).problems.map((p) => p.code),
+      ['blob-corrupt'],
+    )
+    await intact(store, good.id, good.bytes)
+    await store.close()
+  })
+
+  it('sweep removes stale spool files but not an open writer\'s', async () => {
+    const dir = await tmpDir()
+    const store = await open(dir, { spoolBytes: 10 })
+    const stale = path.join(dir, 'tmp', 'crashed.spool')
+    await fs.writeFile(stale, 'x')
+    await fs.utimes(stale, new Date(0), new Date(0))
+    const w = store.writer()
+    await w.write(bytesOf('spooled'))
+    const [open1] = (await fs.readdir(path.join(dir, 'tmp'))).filter((n) => n !== 'crashed.spool')
+    await fs.utimes(path.join(dir, 'tmp', open1 as string), new Date(0), new Date(0))
+    await store.sweep(() => true, { graceMs: 1000 })
+    assert.deepEqual(await fs.readdir(path.join(dir, 'tmp')), [open1])
+    await w.abort()
+    await fs.rm(path.join(dir, 'tmp'), { recursive: true })
+    const w2 = store.writer()
+    await assert.rejects(w2.write(bytesOf('no tmp')), (e) => e instanceof StoreError && e.code === 'BLOB_IO')
+    await fs.mkdir(path.join(dir, 'tmp'))
+    await store.close()
+  })
+
+  it('reads store.ini [pack] with defaults', async () => {
+    const { schema } = await import('@haraka/config')
+    const { packConfigShape, packOptions } = await import('../src/index.ts')
+    const r = schema(packConfigShape)['~standard'].validate({}) as { value: import('../src/index.ts').PackConfig }
+    assert.deepEqual(packOptions(r.value, '/var/haraka'), {
+      dir: '/var/haraka/blobs-pack',
+      segmentBytes: 64 * 2 ** 20,
+      spoolBytes: 2 ** 20,
+      batchBytes: 16 * 2 ** 20,
+      compactBelow: 0.5,
+    })
+  })
+
   it('verifies, repairs and rebuilds from the command line', async () => {
     const { packCli } = await import('../src/cli.ts')
     const dir = await tmpDir()
