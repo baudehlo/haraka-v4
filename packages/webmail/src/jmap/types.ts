@@ -256,3 +256,14 @@ export interface UploadResponse {
   readonly type: string
   readonly size: number
 }
+
+/** RFC 9425 §4. */
+export interface Quota {
+  readonly id: Id
+  readonly resourceType: 'count' | 'octets' | string
+  readonly used: number
+  readonly hardLimit: number
+  readonly scope: 'account' | 'domain' | 'global' | string
+  readonly name: string
+  readonly types: readonly string[]
+}

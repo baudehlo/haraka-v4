@@ -19,6 +19,8 @@ Branch `s-blobpack`. Owns `packages/blob-pack`, `conformance/blob/**`, and (from
 - **store-sqlite** (`fullfsync`): commits in rounds shared by every account file, WAL fsynced off the loop, no commit
   during a sync (decision S1). Fixes the ~160 msg/s store-process APPEND of 10 KB messages (groups of 1.0 call).
   Regression test `packages/store-sqlite/test/throughput.test.ts` asserts groups batch (≥4 calls per commit).
+  A store process now exits when the process that forked it goes away (IPC disconnect); before, a killed protocol
+  process left its store processes running.
 - **Found and fixed while testing:** a compaction copy in an unindexed tail was indexed as a new blob by recovery
   (a deleted blob came back; caught by the crash kit) → copies carry a flag; processes opening a new directory at
   once got `database is locked` (busy_timeout set after the WAL switch); a sweep in one process removed another
@@ -83,6 +85,14 @@ driver, pack still ≥3× blob-fs.
 - Two-process races (a sweep's delete racing a dedup touch in another process, two compactions of one segment)
   are safe by construction (conditional SQL) but only exercised by the crash kit, not by targeted tests.
 - `index.text.body` still travels in every APPEND frame (decision S2).
+
+## Incident
+
+Twice (≈22:25 and ≈23:55) I removed "stale" directories in `$TMPDIR` by glob (`h4x-*`, `h4p-*`, `h4pc-*`, `h4pp-*`,
+`h4tp-*`, `haraka-v4-pack-*`, `haraka-v4-blob-pack-*`). My tests were already on main, so main's concurrent CI used
+the same prefixes; the deletes most likely caused main's `attempt to write a readonly database` (store-sqlite
+throughput test) and `writer exited 1 before ready` (blob crash test). Since then: delete only exact paths my own
+runs created; my test temp dirs carry `blobpack` in their prefix.
 
 ## Re-run
 

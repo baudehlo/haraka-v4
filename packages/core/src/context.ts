@@ -63,6 +63,8 @@ export interface TlsInfo {
   readonly verified: boolean
   readonly verifyError: string | null
   readonly peer: { readonly subject: string; readonly fingerprint256: string } | null
+  /** The certificates the peer sent (DER), leaf first: DANE matches TLSA records against them (RFC 7672). */
+  readonly peerChain?: readonly Uint8Array[]
   /** RFC 9266 tls-exporter channel binding, for SCRAM-*-PLUS. */
   exportChannelBinding(): Uint8Array
 }

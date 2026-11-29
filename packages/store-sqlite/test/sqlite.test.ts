@@ -288,6 +288,25 @@ describe('store processes', () => {
     assert.throws(() => parseStoreProcessArgs(['--dir', 'd']), /usage/)
   })
 
+  it('exits when the process that forked it goes away', async () => {
+    const { fork } = await import('node:child_process')
+    const dir = tmp()
+    const child = fork(
+      path.join(import.meta.dirname, '..', 'src', 'process.ts'),
+      ['--dir', dir, '--socket', path.join(dir, 's.sock')],
+      { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
+    )
+    try {
+      await new Promise((r) => child.once('message', r))
+      const exited = new Promise((r) => child.once('exit', r))
+      child.disconnect()
+      assert.equal(await exited, 0)
+    } finally {
+      child.kill('SIGKILL')
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('runs in process with a group-commit window', async () => {
     const dir = tmp()
     const stop = await runStoreProcess({

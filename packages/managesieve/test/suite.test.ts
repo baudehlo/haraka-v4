@@ -154,4 +154,70 @@ describe('examples/suite: a script uploaded over ManageSieve runs at delivery', 
     const text = await new Response(await server.services.get(queueStoreRef).body(redirect.id)).text()
     assert.match(text, /^X-Haraka-Sieve-Redirect: /)
   })
+
+  it('a filter created over JMAP Sieve (RFC 9661) files the next message', async () => {
+    const base = `http://127.0.0.1:${server.http?.port}`
+    const headers = { authorization: `Basic ${Buffer.from('alice@suite.test:alice-dev-password').toString('base64')}` }
+    const session = (await (await fetch(`${base}/jmap/session`, { headers })).json()) as {
+      primaryAccounts: Record<string, string>
+      capabilities: Record<string, unknown>
+      uploadUrl: string
+      downloadUrl: string
+    }
+    assert.ok(session.capabilities['urn:ietf:params:jmap:sieve'])
+    // jmap.ini's public_url names the suite's fixed port; this copy listens on port 0
+    const local = (url: string) => url.replace(/^https?:\/\/[^/]+/, base)
+    const accountId = session.primaryAccounts['urn:ietf:params:jmap:sieve'] as string
+    assert.equal(accountId, account)
+    const source =
+      'require ["fileinto", "mailbox"]; if header :contains "subject" "invoice" { fileinto :create "Invoices"; }'
+    const uploaded = (await (
+      await fetch(local(session.uploadUrl).replace('{accountId}', accountId), {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/sieve' },
+        body: source,
+      })
+    ).json()) as { blobId: string }
+    const api = async (calls: unknown[]) => {
+      const r = await fetch(`${base}/jmap/api`, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:sieve'],
+          methodCalls: calls,
+        }),
+      })
+      return ((await r.json()) as { methodResponses: [string, Record<string, unknown>, string][] }).methodResponses
+    }
+    const [set] = await api([
+      [
+        'SieveScript/set',
+        { accountId, create: { r: { name: 'invoices', blobId: uploaded.blobId } }, onSuccessActivateScript: '#r' },
+        '0',
+      ],
+    ])
+    assert.equal(set?.[0], 'SieveScript/set')
+    const created = (set?.[1].created as Record<string, { id: string; isActive: boolean }>).r
+    assert.equal(created?.isActive, true)
+    const [got] = await api([['SieveScript/get', { accountId, ids: null }, '1']])
+    const list = got?.[1].list as { name: string; isActive: boolean; blobId: string }[]
+    assert.deepEqual(
+      list.map((s) => [s.name, s.isActive]),
+      [
+        ['invoices', true],
+        ['main', false],
+      ],
+    )
+    const blobId = list[0]?.blobId as string
+    const download = local(session.downloadUrl)
+      .replace('{accountId}', accountId)
+      .replace('{blobId}', blobId)
+      .replace('{type}', 'application/sieve')
+      .replace('{name}', 'invoices.sieve')
+    assert.equal(await (await fetch(download, { headers })).text(), source)
+
+    await send('invoice 42 attached')
+    const c = await until(counts, (x) => x.Invoices === 1)
+    assert.equal(c.Invoices, 1)
+  })
 })

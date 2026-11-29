@@ -61,7 +61,10 @@ export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOpti
 if (import.meta.main) {
   const opts = parseStoreProcessArgs(process.argv.slice(2))
   const stop = await runStoreProcess(opts)
-  process.once('SIGTERM', () => void stop().then(() => process.exit(0)))
+  const exit = () => void stop().then(() => process.exit(0))
+  process.once('SIGTERM', exit)
+  // The protocol process that forked this one is gone (killed, crashed): nobody can reach these accounts any more.
+  process.once('disconnect', exit)
   // the supervisor forks store processes, so the IPC channel is always there
   process.send?.({ ready: true, socket: opts.socket, pid: process.pid })
 }

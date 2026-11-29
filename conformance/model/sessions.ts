@@ -477,6 +477,8 @@ export interface SessionModelOptions {
   seed?: number
   kinds?: Kind[]
   idlePushMs?: number
+  /** false stops at the first counterexample */
+  shrink?: boolean
 }
 
 /** one fresh mailbox per run, so a run (and fast-check's shrinking) needs no fresh server */
@@ -503,7 +505,7 @@ export async function runSessionModel(o: SessionModelOptions): Promise<{ runs: n
       if (model.failures.length)
         throw new Error(`${model.failures.join('\n')}\n--- transcript tail\n${model.log.slice(-40).join('\n')}`)
     }),
-    { numRuns: o.numRuns ?? 20, ...(o.seed === undefined ? {} : { seed: o.seed }) },
+    { numRuns: o.numRuns ?? 20, endOnFailure: o.shrink === false, ...(o.seed === undefined ? {} : { seed: o.seed }) },
   )
   return { runs, steps }
 }

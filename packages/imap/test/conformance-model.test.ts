@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import net from 'node:net'
 import { describe, it } from 'node:test'
 import type { ListenerName } from '@haraka/core'
 import { main as serverModelMain, serverModelSpec } from '../../../conformance/imap/model.ts'
@@ -57,12 +58,72 @@ describe('model-based multi-session tests (08 §8)', () => {
       assert.match(out, /Counterexample/)
       out = ''
       assert.equal(await serverModelMain(['--runs', '1', '--steps', '2', '--seed', '3', '--store', 'sqlite'], sink), 0)
+      assert.equal(await serverModelMain(['--runs', '1', '--steps', '2'], sink), 0)
       assert.match(out, /"ok":true/)
       assert.equal(await serverModelMain(['--steps', '0', '--store', 'memory'], sink), 1)
     } finally {
       await server.close()
     }
   })
+})
+
+/** a proxy in front of the server that rewrites or drops its response lines: one planted bug per run */
+async function planted(port: number, rewrite: (line: string) => string | null) {
+  const proxy = net.createServer((client) => {
+    const upstream = net.connect(port, '127.0.0.1')
+    let buf = ''
+    client.pipe(upstream)
+    upstream.setEncoding('latin1')
+    upstream.on('data', (d: string) => {
+      buf += d
+      const lines = buf.split('\r\n')
+      buf = lines.pop() as string
+      const out = lines.map(rewrite).filter((l): l is string => l !== null)
+      if (out.length) client.write(`${out.join('\r\n')}\r\n`, 'latin1')
+    })
+    const end = () => {
+      client.destroy()
+      upstream.destroy()
+    }
+    client.on('error', end).on('close', end)
+    upstream.on('error', end).on('close', end)
+  })
+  await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r))
+  return { port: (proxy.address() as net.AddressInfo).port, close: () => new Promise((r) => proxy.close(r)) }
+}
+
+describe('session model against planted bugs', () => {
+  const bugs: [string, (l: string) => string | null, RegExp][] = [
+    ['EXISTS never sent', (l) => (/^\* \d+ EXISTS$/.test(l) ? null : l), /before EXISTS|the view is|IDLE did not push/],
+    ['FETCH loses \\Flagged', (l) => (l.includes(' FETCH (') ? l.replace('\\Flagged', '') : l), /the model has/],
+    ['SEARCH answers nothing', (l) => (l.startsWith('* SEARCH') ? '* SEARCH' : l), /SEARCH ALL misses/],
+    ['SEARCH answers 999', (l) => (l.startsWith('* SEARCH') ? `${l} 999` : l), /outside 1:|misses/],
+    ['no COPYUID', (l) => l.replace(/\[COPYUID [^\]]*\] ?/, ''), /gave no COPYUID/],
+    ['no APPENDUID', (l) => l.replace(/\[APPENDUID [^\]]*\] ?/, ''), /APPEND failed/],
+  ]
+  for (const [name, rewrite, caught] of bugs) {
+    it(name, async () => {
+      const server = await startImap({ driver: anyPort })
+      const proxy = await planted(server.port, rewrite)
+      try {
+        await assert.rejects(
+          runSessionModel({
+            port: proxy.port,
+            user: 'alice',
+            pass: 'pw',
+            numRuns: 30,
+            maxSteps: 30,
+            seed: 7,
+            shrink: false,
+          }),
+          (err: Error) => caught.test(String(err.cause)),
+        )
+      } finally {
+        await proxy.close()
+        await server.close()
+      }
+    })
+  }
 })
 
 /** the oracle itself: planted violations in a session's untagged responses */

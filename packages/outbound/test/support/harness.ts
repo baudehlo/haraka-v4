@@ -1,4 +1,4 @@
-import type { AnyPluginDefinition, EsmtpParams, HookTable, TraceId } from '@haraka/core'
+import type { AnyPluginDefinition, DnsResolver, EsmtpParams, HookTable, TraceId } from '@haraka/core'
 import type { Destination, OutboundHooks, OutboundTransport, QueueItem } from '@haraka/queue'
 import { createTestKernel } from '@haraka/testing'
 import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
@@ -46,6 +46,7 @@ export interface HarnessOptions {
   readonly pool?: { maxMessages?: number; idleMs?: number }
   readonly lmtp?: boolean
   readonly onLine?: (line: string) => void
+  readonly dane?: DnsResolver
 }
 
 /** A runner on the real kernel, a memory queue, a zone resolver and the SMTP transport dialling `port` on every MX. */
@@ -72,6 +73,7 @@ export function harness(opts: HarnessOptions) {
       localMxOk: true,
       timeouts: { connectMs: 2000, greetingMs: 2000, commandMs: 2000, dataEndMs: 2000 },
       ca: [testCerts.ca],
+      ...(opts.dane && { dane: opts.dane }),
       dialer: (target, handler, log, signal) =>
         socketDialer(
           { ...target, port: opts.ports?.[target.servername] ?? opts.ports?.['*'] ?? target.port },

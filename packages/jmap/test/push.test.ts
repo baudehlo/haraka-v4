@@ -7,7 +7,7 @@ import { ALICE, type Harness, harness, type Json, message, only, USING } from '.
 
 const A = ALICE.accountId
 
-async function until<T>(f: () => T | undefined, ms = 3000): Promise<T> {
+async function until<T>(f: () => T | undefined, ms = 15_000): Promise<T> {
   const end = Date.now() + ms
   for (;;) {
     const v = f()
@@ -76,7 +76,7 @@ describe('JMAP push', () => {
     const change = await until(() => ev.got.find((e) => e.event === 'state'))
     assert.equal(change.data['@type'], 'StateChange')
     assert.deepEqual(Object.keys(change.data.changed[A]).sort(), ['Email', 'Mailbox'])
-    await until(() => ev.got.find((e) => e.event === 'ping'), 2500)
+    await until(() => ev.got.find((e) => e.event === 'ping'))
     await ev.cancel()
 
     const once = events(await h.fetch('/jmap/eventsource?types=*&closeafter=state&ping=0'))

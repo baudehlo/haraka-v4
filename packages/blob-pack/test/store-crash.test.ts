@@ -10,7 +10,7 @@ const ITERATIONS = Number(process.env.CRASH_ITERATIONS ?? 10)
 const host = path.join(import.meta.dirname, '..', '..', '..', 'conformance', 'blob', 'sqlite-pack-host.ts')
 
 it(`kill -9 of a process running store-sqlite (fullfsync) and blob-pack in-process: ${ITERATIONS} iterations`, async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4pc-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4-blobpack-pc-'))
   try {
     const result = await storeCrashTest(hostTarget(host, dir), { iterations: ITERATIONS, killAfterMs: [200, 600] })
     assert.deepEqual(result.failures, [])
@@ -23,7 +23,7 @@ it(`kill -9 of a process running store-sqlite (fullfsync) and blob-pack in-proce
 })
 
 it(`kill -9 of a fullfsync store process under a protocol process on blob-pack: ${ITERATIONS} iterations`, async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4pp-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4-blobpack-pp-'))
   try {
     const result = await storeCrashTest(packStoreProcessTarget(dir), {
       iterations: ITERATIONS,

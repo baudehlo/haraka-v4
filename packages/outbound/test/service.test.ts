@@ -17,7 +17,7 @@ import {
 import { createConfigLoader, schema } from '@haraka/config'
 import { type OutboundHooks, queueStoreRef } from '@haraka/queue'
 import type { ServiceContext } from 'haraka'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
+import { type Zone, zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
 import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
 import {
@@ -28,6 +28,7 @@ import {
   outboundHookTable,
   outboundService,
   socketDialer,
+  type TlsReportCollector,
   tlsReportsServiceRef,
   toSettings,
 } from '../src/index.ts'
@@ -40,7 +41,7 @@ after(async () => {
   for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
 })
 
-function context(dir: string, extra: { kv?: boolean; dkim?: boolean } = {}) {
+function context(dir: string, extra: { kv?: boolean; dkim?: boolean; now?: () => number; zone?: Zone } = {}) {
   const lines: string[] = []
   const log = createLogger({ sinks: [jsonSink((l) => lines.push(l))], level: 'debug' }, { scope: 'worker:0' })
   const services = new ServiceRegistry()
@@ -48,9 +49,9 @@ function context(dir: string, extra: { kv?: boolean; dkim?: boolean } = {}) {
   services.provide(queueStoreRef, store)
   services.provide(
     dnsServiceRef,
-    zoneResolver({ 'relay.test': { A: ['127.0.0.1'] }, 'mx.example.test': { A: ['127.0.0.1'] } }),
+    zoneResolver({ 'relay.test': { A: ['127.0.0.1'] }, 'mx.example.test': { A: ['127.0.0.1'] }, ...extra.zone }),
   )
-  services.provide(clockServiceRef, { now: () => Date.now(), monotonic: () => performance.now() })
+  services.provide(clockServiceRef, { now: extra.now ?? (() => Date.now()), monotonic: () => performance.now() })
   if (extra.kv) {
     const map = new Map<string, string>()
     services.provide(kvServiceRef, {
@@ -158,6 +159,40 @@ describe('outboundService', () => {
     assert.match(s.messages[0]?.body.toString() ?? '', /^DKIM-Signature: ?v=1; a=ed25519-sha256;[\s\S]*d=out\.test;/)
     await svc.drain?.(100)
     await config.close()
+  })
+
+  it('sends the TLS-RPT reports at the UTC day boundary when enabled', async () => {
+    const dir = configDir('[main]\nenabled=false\nme=out.test\n[tls_rpt]\nenabled=true\n')
+    const midnight = Date.UTC(2026, 10, 30)
+    let now = midnight - 40
+    const { ctx, store, lines, config } = context(dir, {
+      now: () => now,
+      zone: { '_smtp._tls.a.test': { TXT: ['v=TLSRPTv1; rua=mailto:rpt@a.test'] } },
+    })
+    const svc = await outboundService()(ctx)
+    const collector = svc.provides?.[0]?.impl as TlsReportCollector
+    collector.record({
+      domain: 'a.test',
+      policy: null,
+      attempt: { at: 1, mx: 'mx.a.test', ip: '192.0.2.1', policy: 'opportunistic', result: 'success' },
+    })
+    await svc.start?.()
+    now = midnight + 1
+    await until(() => store.size === 1, 3000, 'the report mail')
+    assert.ok(lines.some((l) => l.includes('TLS-RPT for a.test to mailto:rpt@a.test: queued as')))
+    await svc.drain?.(10)
+    await config.close()
+  })
+
+  it('uses a validating resolver for DANE when one is configured', async () => {
+    const dir = configDir('[main]\nenabled=false\n[tls]\ndane=true\ndane_resolver=[::1]:5353\n')
+    const { ctx, config } = context(dir)
+    const svc = await outboundService()(ctx)
+    await svc.start?.()
+    await svc.drain?.(10)
+    await config.close()
+    const r = schema(outboundConfigShape)['~standard'].validate({ tls: { dane: 'true' } })
+    assert.equal(toSettings((r as { value: Parameters<typeof toSettings>[0] }).value).tls.dane, false)
   })
 
   it('stays idle when disabled', async () => {

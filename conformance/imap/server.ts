@@ -15,6 +15,7 @@ import {
   createStoreService,
   type MailStoreDriver,
 } from '@haraka/store'
+import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
 import { createSqliteDriver } from '@haraka/store-sqlite'
 import { createWireDriver } from '@haraka/wire'
 import { fixtureSasl, driverOptions } from '../../packages/imap/test/support/fixtures.ts'
@@ -57,6 +58,8 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
       users: { type: 'string', default: 'imaptest:pass,alice:a,diffa:pass,diffb:pass' },
       log: { type: 'string' },
       level: { type: 'string', default: 'info' },
+      /** `none`, `fts5` (its own process) or `fts5-inline`: the SearchIndex for BODY/TEXT/HEADER (08 §6.3). */
+      search: { type: 'string', default: 'none' },
     },
   })
   const users = Object.fromEntries(
@@ -80,7 +83,22 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
     driver = createSqliteDriver({ dir: path.join(dir, 'meta') })
     blobs = await createFsBlobStore({ dir: path.join(dir, 'blobs') })
   }
-  const store = createStoreService({ driver, blobs, notifier: createInProcessNotifier(), indexer: messageIndexer })
+  if (values.search !== 'none' && !scratch && !values.data)
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-imap-'))
+  const searchDir = () => path.join(values.data ?? (scratch as string), 'search')
+  const search =
+    values.search === 'none'
+      ? null
+      : values.search === 'fts5'
+        ? startFts5Process({ dir: searchDir() })
+        : createFts5SearchIndex({ dir: searchDir() })
+  const store = createStoreService({
+    driver,
+    blobs,
+    notifier: createInProcessNotifier(),
+    indexer: messageIndexer,
+    ...(search ? { search } : {}),
+  })
   for (const name of Object.keys(users)) await store.ensureAccount(name as AccountId)
   const handler = createImapHandler({
     store,
@@ -125,6 +143,7 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
     await new Promise((r) => lmtp.close(r))
     await store.close()
     await driver.close()
+    await search?.close()
     logFile?.end()
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true })
   }
