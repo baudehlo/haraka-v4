@@ -14,9 +14,6 @@ def ci_loop():
             rc = subprocess.call(['npm', 'run', 'ci'], stdout=f, stderr=subprocess.STDOUT)
         ci.append({'run': n, 'rc': rc, 's': round(time.time() - t)})
         json.dump(ci, open(f'{OUT}/ci.json', 'w'))
-        if rc != 0:
-            done.wait()
-            return
 th = threading.Thread(target=ci_loop); th.start()
 time.sleep(20)
 res = {'pass': 0, 'fail': 0, 'hang': 0, 'max_s': 0, 'overlapping_ci': 0}
