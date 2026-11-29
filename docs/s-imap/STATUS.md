@@ -33,18 +33,21 @@ Branch `s-imap`. Packages: `packages/imap` (engine, session, handler, service; t
 | Check | Result |
 | --- | --- |
 | imaptest compliance (dovecot/imaptest container, sqlite store) | 74 groups; base protocol 0/460 failed; extensions 8/342 failed, all in `uidbatches` (imaptest disagrees with RFC 10022; Dovecot does not implement it, I16). 4 groups skipped (NOTIFY, URLAUTH ×3: Later tier, not parsed). Dovecot 2.4: 0 failed, 6 skipped |
-| imaptest stress | see [conformance.md](conformance.md) (s-imap-conf); the one error class found (FETCH NO on expunged messages) is fixed |
-| Dovecot differential replay, crash 300 × kill -9, model tests | [conformance.md](conformance.md) |
-| Performance, 100k mailbox | [perf.md](perf.md); store work in progress ([store-perf.md](store-perf.md)) |
+| imaptest stress, 10 clients | memory store 28.5 min (961k commands): 0 errors; sqlite 120 s: 0 errors (the 30-min sqlite soak was dropped for machine load). Before the EXPUNGEISSUED fix: 8,473 errors/min |
+| Dovecot differential replay | 0 unexplained differences (memory and sqlite); 22 documented RFC-permitted ones in `conformance/imap/dovecot-expected.json`; 4 bugs found and fixed |
+| Crash, 300 × kill -9 (sqlite, `verify` after each) | 0 failures |
+| Model tests | store model 200 × 30 steps; session-timing model (4 sessions, plain/CONDSTORE/QRESYNC) 200 × 40 on memory and sqlite: pass; CI version in conformance-model.test.ts. Details: [conformance.md](conformance.md) |
+| 100k mailbox, store-sqlite | SELECT rev2 24 ms (budget 50), rev1 SELECT reads `firstUnseen` from the status; header SEARCH 68–138 ms (200); `UID FETCH 1:* (FLAGS)` longest block ~6 ms at load 45 (5; store steps ≤ 2.3 ms CPU, the rest is session work and load); idle session 10–12 KB RSS (20). [perf.md](perf.md), [store-perf.md](store-perf.md) |
 | Coverage | `npm run ci` coverage gate (packages/imap ≥ 95/95/95; framer/parser/encoder 100%) |
 
 ## Gaps
 
-- M4 budgets on a 100k mailbox are missed in the store (SELECT, header SEARCH, FETCH 1:* blocking): s-imap-store is
-  moving the index out of the hot rows and adding a search-text prefilter.
+- 100k: STATUS (6–10 ms) and the UID list (~5 ms) are single store steps over 5 ms; BODY search ~0.9 s (needs the
+  FTS5 SearchIndex); SORT and STORE 1:* still load all UIDs; the FETCH block budget is at the edge.
+- The 30-minute imaptest stress on sqlite was not run (machine load); 120 s was clean.
 - NOTIFY, URLAUTH, MULTISEARCH, XAPPLEPUSHSERVICE: Later tier, not parsed yet.
-- Hooks: `imap_connect`, `imap_auth`, `imap_command`, `imap_append`, `imap_capabilities`, `imap_disconnect` are typed
-  but the session does not call the kernel yet.
+- Hooks run through the kernel (`imap_connect`, `imap_auth`, `imap_command` incl. `reply` for X-UNKNOWN, `imap_append`,
+  `imap_capabilities`, `imap_disconnect`); tested with a kernel seam, not with real plugins yet.
 - `\Recent`, session caps and the recent map are per process.
 - The real-client matrix (08 §8) is not run.
 
