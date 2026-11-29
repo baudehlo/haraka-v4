@@ -361,9 +361,15 @@ export async function composeEmail(
     { value?: unknown; isTruncated?: unknown; isEncodingProblem?: unknown }
   >
   if (!isObject(bodyValues)) invalid('bodyValues', 'must be an object')
-  for (const [id, v] of Object.entries(bodyValues))
-    if (!isObject(v) || typeof v.value !== 'string' || v.isTruncated === true || v.isEncodingProblem === true)
-      invalid(`bodyValues/${id}`, 'must be an untruncated EmailBodyValue without an encoding problem')
+  for (const [id, v] of Object.entries(bodyValues)) {
+    if (!isObject(v) || typeof v.value !== 'string') invalid(`bodyValues/${id}`, 'must be an EmailBodyValue')
+    const flagged = (['isTruncated', 'isEncodingProblem'] as const).filter((f) => v[f] === true)
+    if (flagged.length)
+      throw invalidProperties(
+        flagged.map((f) => `bodyValues/${id}/${f}`),
+        'a body value to store cannot be truncated or have an encoding problem',
+      )
+  }
   const usedValues = new Set<string>()
 
   const leaf = async (part: PartInput, path: string, defaultType: string): Promise<Built> => {

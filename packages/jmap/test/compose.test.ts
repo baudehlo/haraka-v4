@@ -434,8 +434,14 @@ describe('Email/set create (RFC 8621 §4.6)', () => {
         { bodyStructure: { type: 'multipart/mixed', subParts: [{ partId: 't', size: 2 }] }, bodyValues: tv },
         'bodyStructure/subParts/0/size',
       ],
-      [{ textBody: [{ partId: 't' }], bodyValues: { t: { value: 'x', isTruncated: true } } }, 'bodyValues/t'],
-      [{ textBody: [{ partId: 't' }], bodyValues: { t: { value: 'x', isEncodingProblem: true } } }, 'bodyValues/t'],
+      [
+        { textBody: [{ partId: 't' }], bodyValues: { t: { value: 'x', isTruncated: true } } },
+        'bodyValues/t/isTruncated',
+      ],
+      [
+        { textBody: [{ partId: 't' }], bodyValues: { t: { value: 'x', isEncodingProblem: true } } },
+        'bodyValues/t/isEncodingProblem',
+      ],
       [{ textBody: [{ partId: 't' }], bodyValues: { t: { value: 1 } } }, 'bodyValues/t'],
       [{ textBody: [{ partId: 't' }], bodyValues: { t: 'x' } }, 'bodyValues/t'],
       [{ bodyValues: [] }, 'bodyValues'],
