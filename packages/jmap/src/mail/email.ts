@@ -144,13 +144,13 @@ export function bodyOptions(args: Args): BodyOptions {
       throw new MethodError('invalidArguments', `unknown body property ${p}`)
     else if (p.startsWith('header:')) parseHeaderProperty(p)
   const max = optUint(args, 'maxBodyValueBytes')
-  if (max === 0) throw new MethodError('invalidArguments', 'maxBodyValueBytes must be positive')
   return {
     bodyProperties,
     fetchTextBodyValues: optBool(args, 'fetchTextBodyValues', false),
     fetchHTMLBodyValues: optBool(args, 'fetchHTMLBodyValues', false),
     fetchAllBodyValues: optBool(args, 'fetchAllBodyValues', false),
-    maxBodyValueBytes: max,
+    // RFC 8621 §4.2: 0 means no truncation
+    maxBodyValueBytes: max || null,
   }
 }
 
