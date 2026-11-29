@@ -2,6 +2,7 @@ import { fork } from 'node:child_process'
 import path from 'node:path'
 import { createPackBlobStore } from '@haraka/blob-pack'
 import { createSqliteDriver, createStoreClient, SQLITE_CAPABILITIES } from '@haraka/store-sqlite'
+import { withoutCoverage } from '../lib/spawn.ts'
 import { type CrashTarget, storeOps } from '../store/crash-kit.ts'
 import { ALICE, service } from '../store/kit.ts'
 
@@ -19,6 +20,8 @@ export function packStoreProcessTarget(root: string): CrashTarget {
     async start() {
       const child = fork(PROCESS, ['--dir', meta, '--socket', socket, '--fullfsync'], {
         stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+        // A killed child leaves an empty coverage file, which drops the whole coverage report.
+        env: withoutCoverage(process.env),
       })
       await new Promise<void>((resolve, reject) => {
         child.once('message', () => resolve())

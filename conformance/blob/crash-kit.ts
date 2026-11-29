@@ -4,7 +4,7 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import type { BlobId } from '@haraka/core'
-import { killHard } from '../lib/spawn.ts'
+import { killHard, withoutCoverage } from '../lib/spawn.ts'
 import type { BlobHostModule, ChildReport } from './crash-child.ts'
 
 const CHILD = path.join(import.meta.dirname, 'crash-child.ts')
@@ -30,7 +30,11 @@ export interface BlobCrashResult {
 }
 
 async function start(module: string, dir: string, role: string, onReport: (m: ChildReport) => void) {
-  const child = fork(CHILD, [module, dir, role], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+  // A killed child leaves an empty coverage file, which drops the whole coverage report.
+  const child = fork(CHILD, [module, dir, role], {
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    env: withoutCoverage(process.env),
+  })
   await new Promise<void>((resolve, reject) => {
     child.on('message', (m: ChildReport | { ready: true }) => {
       if ('ready' in m) resolve()
