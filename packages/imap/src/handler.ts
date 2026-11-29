@@ -1,5 +1,6 @@
 import type { HookKernel } from '@haraka/core'
 import type { DirectoryBackend, SaslService } from '@haraka/auth'
+import type { BanService } from '@haraka/ban'
 import type { StoreService } from '@haraka/store'
 import type { ConnectionInfo, DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { createImapEngine, type BindableImapEngine, type ImapEngineOptions } from './engine.ts'
@@ -12,6 +13,7 @@ export interface ImapHandlerOptions {
   readonly store: StoreService
   readonly sasl: SaslService
   readonly directory?: DirectoryBackend
+  readonly ban?: BanService
   readonly kernel?: HookKernel<ImapHooks>
   /** A function is read per connection, so a config reload applies to new sessions. */
   readonly settings?: Partial<ImapSettings> | (() => Partial<ImapSettings>)
@@ -65,6 +67,7 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
         settings,
         shared,
         ...(opts.directory ? { directory: opts.directory } : {}),
+        ...(opts.ban ? { ban: opts.ban } : {}),
         ...(opts.kernel ? { kernel: opts.kernel } : {}),
         ...(opts.now ? { now: opts.now } : {}),
       })

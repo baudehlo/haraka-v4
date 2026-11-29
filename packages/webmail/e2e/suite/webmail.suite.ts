@@ -77,6 +77,18 @@ test('compose and send: the message lands in Sent', async ({ page }) => {
   await expect(rows(page).first().locator('.subject')).toHaveText('From the suite webmail')
 })
 
+test('the message reaches bob through the queue and local delivery', async ({ browser }) => {
+  const page = await (await browser.newContext()).newPage()
+  await page.goto('/webmail/')
+  await page.getByLabel('Email address').fill('bob@suite.test')
+  await page.getByLabel('Password').fill('bob-dev-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.locator('.app[data-status=ready]')).toBeAttached()
+  await expect(rows(page).filter({ hasText: 'From the suite webmail' })).toHaveCount(1, { timeout: 30_000 })
+  await rows(page).filter({ hasText: 'From the suite webmail' }).click()
+  await expect(page.locator('.plain-body')).toContainText('Sent through JMAP submission.')
+})
+
 test('reply quotes the original and threads with it', async ({ page }) => {
   await login(page)
   await rows(page).filter({ hasText: 'Suite message 26' }).click()

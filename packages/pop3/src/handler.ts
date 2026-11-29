@@ -1,4 +1,5 @@
 import type { SaslService } from '@haraka/auth'
+import type { BanService } from '@haraka/ban'
 import type { StoreService } from '@haraka/store'
 import type { DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { MIN_AUTOLOGOUT_MS, type Pop3Config } from './config.ts'
@@ -14,6 +15,7 @@ export interface Pop3HandlerOptions {
   readonly starttls: boolean
   /** Shared between the listeners of one service: the per-IP count and the `exclusive` lock. */
   readonly shared?: Pop3Shared
+  readonly ban?: BanService
 }
 
 /** Binds the POP3 engine and session to the wire driver. */
@@ -47,9 +49,10 @@ export function createPop3Handler(opts: Pop3HandlerOptions): ProtocolHandler<Pop
         config,
         starttls: opts.starttls,
         shared,
+        ...(opts.ban ? { ban: opts.ban } : {}),
       })
       sessions.set(conn, session)
-      session.greet()
+      return session.greet()
     },
     onEvent(event, conn) {
       return sessions.get(conn)?.handle(event)

@@ -65,7 +65,8 @@ end.
 ## P6. `blob-fs` stays the default; `blob = pack` is opt-in
 
 Numbers (STATUS.md): pack takes 3,300 new 10 KB blobs/s at 32 writers and 8,000–9,900 at 128 (F_FULLFSYNC); blob-fs
-150–240. With store-sqlite on the full delivery path pack reaches the 1,000 msg/s target and blob-fs cannot.
+150–240. On the full delivery path pack reaches 1,000 msg/s with store-sqlite in-process and 590–810 through a
+store process on this machine; blob-fs stays below 240 in every shape.
 
 - **Why keep fs the default:** a small install delivers a few messages per second; one file per blob is simpler to
   inspect, back up (rsync), and repair by hand, and it has the longer test history. Pack's gain shows only under

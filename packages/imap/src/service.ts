@@ -1,4 +1,5 @@
 import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
+import { banServiceRef } from '@haraka/ban'
 import type { HookKernel } from '@haraka/core'
 import { schema } from '@haraka/config'
 import { storeServiceRef } from '@haraka/store'
@@ -29,7 +30,11 @@ export function settingsFromConfig(c: ImapConfig, starttls: boolean, hostname: s
     acl: x.acl,
     metadata: x.metadata,
     uidonly: x.uidonly,
-    disabled: x.disabled,
+    notify: x.notify,
+    urlauth: x.urlauth,
+    multisearch: x.multisearch,
+    // CATENATE and UIDBATCHES have no session switch of their own: off means not advertised
+    disabled: [...x.disabled, ...(x.catenate ? [] : ['CATENATE']), ...(x.uidbatches ? [] : ['UIDBATCHES'])],
   }
 }
 
@@ -49,6 +54,7 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
   const handle = await ctx.config.load('imap.ini', schema(imapConfigShape))
   const shared = new ImapShared()
   const directory = ctx.services.find(directoryServiceRef)
+  const ban = ctx.services.find(banServiceRef)
   const common = {
     store: ctx.services.get(storeServiceRef),
     sasl: ctx.services.get(saslServiceRef),
@@ -56,6 +62,7 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
     // HarakaHooks includes ImapHooks; the kernel is generic over the whole map
     kernel: ctx.kernel as unknown as HookKernel<ImapHooks>,
     ...(directory ? { directory } : {}),
+    ...(ban ? { ban } : {}),
   }
   const settings = (starttls: boolean) => () => settingsFromConfig(handle.current().value, starttls, ctx.me)
   const cfg = handle.current().value

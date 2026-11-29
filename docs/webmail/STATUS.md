@@ -41,15 +41,16 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
   (1098 frames, headless Chromium; 16.7 ms = 60 fps).
 - Bundle: 121 KB minified JS (Preact + DOMPurify + app), 11 KB CSS.
 
-- Real server (`npm run e2e:suite`: s-server + @haraka/auth + @haraka/jmap + @haraka/webmail): 6 tests pass: sign-in
+- Real server (`npm run e2e:suite`: s-server + @haraka/auth + @haraka/jmap + @haraka/webmail): 7 tests pass: delivery to a second local user, sign-in
   through `/auth` (cookie + CSRF), list, read with hostile HTML, flag/archive/undo surviving a reload, compose and
   send to Sent, reply quoting and threading, folders, drag-to-move, `from:` and `in:` search.
 
 ## Gaps
 
-- The suite test runs the full examples/suite. Mail that alice sends to bob over JMAP does not reach bob: s-jmap's
-  default submission route sends every recipient `remote` by MX (decision J11), so a local domain never gets the
-  `local` class that SMTP submissions get (s-server S11). Reported; the test for it is not in the suite until fixed.
+- Fixed in packages/jmap (parent's request): EmailSubmission recipients in a local or alias domain of the directory
+  now go to the `local` class (the delivery step), like SMTP (s-server S11); before, every recipient went `remote`
+  by MX (J11), so alice→bob never arrived. `directoryRoute` + `packages/jmap/test/route.test.ts`; the suite e2e
+  checks bob receives it.
 - Fixed in packages/jmap (parent's request): an aborted request (browser reload mid-sync) crashed the whole server
   through an unhandled rejection in `AccountView.sync`; `packages/jmap/test/abort.test.ts` is the regression test.
 - Plain-text compose only (D9); address suggestions come from loaded mail only (no JMAP Contacts yet); no rich-text signatures.
