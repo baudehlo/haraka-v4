@@ -187,7 +187,7 @@ describe('imap session: mailboxes', () => {
     assert.ok(special.every((l) => !/ INBOX$/.test(l)))
     assert.match(last(await c.run('UNSUBSCRIBE Work/Old')), /OK/)
     assert.match(last(await c.run('DELETE INBOX')), /NO \[CANNOT\]/)
-    assert.match(last(await c.run('DELETE Work')), /NO \[CANNOT\]/)
+    assert.match(last(await c.run('DELETE Work')), /NO \[HASCHILDREN\]/)
     assert.match(last(await c.run('DELETE Work/Old')), /OK/)
     assert.match(last(await c.run('DELETE Nope')), /NO \[NONEXISTENT\]/)
     const ns = await c.run('NAMESPACE')

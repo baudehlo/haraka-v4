@@ -1,5 +1,5 @@
 import type { AccountId, AuthIdentity, CommandId, Logger, MailboxId, Modseq, Uid } from '@haraka/core'
-import type { SaslContext, SaslExchange, SaslService } from '@haraka/auth'
+import type { DirectoryBackend, SaslContext, SaslExchange, SaslService } from '@haraka/auth'
 import {
   type AccountStore,
   type AppendInput,
@@ -118,6 +118,8 @@ export interface SessionDeps {
   readonly sasl: SaslService
   readonly settings: ImapSettings
   readonly shared: ImapShared
+  /** Quota limits come from the directory (07 §4.3); without one, QUOTA reports usage only. */
+  readonly directory?: DirectoryBackend
   readonly now?: () => number
 }
 
@@ -184,6 +186,7 @@ export class ImapSession {
   #tls = false
   #compressed = false
   #account: AccountId | null = null
+  #principal: AuthIdentity['principal'] | null = null
   #store: AccountStore | null = null
   #view: View | null = null
   #unwatch: (() => void) | null = null
@@ -737,7 +740,7 @@ export class ImapSession {
       this.#account = null
       throw err
     }
-    this.#auth = identity
+    this.#principal = identity.principal
     this.#state = 'authenticated'
     this.#conn.rebind({ account })
     this.#log = this.#conn.log
@@ -848,6 +851,14 @@ export class ImapSession {
       if (this.#rev2 || this.#qresync)
         out.push({ type: 'status', status: 'OK', code: { code: 'CLOSED' }, text: 'Previous mailbox closed' })
     }
+    try {
+      return await this.#open(cmd, out)
+    } catch (err) {
+      return { responses: [...out, this.#failure(cmd.tag, err)] }
+    }
+  }
+
+  async #open(cmd: Cmd<'SELECT' | 'EXAMINE'>, out: Response[]): Promise<Reply> {
     const q = cmd.params.qresync
     if (q && !this.#qresync) bad('QRESYNC is not enabled')
     if (cmd.params.condstore && this.#s.condstore && !this.#condstore) this.#enabled.add('CONDSTORE')
@@ -941,6 +952,9 @@ export class ImapSession {
   async #delete(cmd: Cmd<'DELETE'>): Promise<Reply> {
     const mb = await this.#find(cmd.mailbox)
     if (mb.name === 'INBOX') no('INBOX cannot be deleted', 'CANNOT')
+    // RFC 9051 §6.3.5: the store keeps hierarchy names, so a parent is refused while it has children
+    const all = await this.#st.mailboxes(this.#conn.signal)
+    if (all.some((m) => m.name.startsWith(`${mb.name}${DELIMITER}`))) no('Mailbox has children', 'HASCHILDREN')
     await this.#st.deleteMailbox(mb.id, this.#origin(), this.#conn.signal)
     if (this.#view?.mailbox.id === mb.id) {
       this.#deselect()
@@ -1600,21 +1614,20 @@ export class ImapSession {
     this.#contextDirty = true
     const failed = new Set(uidsOf(r.failed))
     const modified = new Set(uidsOf(r.modified))
-    const report = !cmd.silent || (this.#condstore && modified.size > 0)
-    if (report) {
-      for await (const page of this.#st.fetchMeta(view.mailbox.id, set, ['flags', 'modseq'], {}, this.#conn.signal)) {
-        for (const m of page) {
-          if (failed.has(m.uid)) continue
-          const seq = view.uidToSeq(m.uid)
-          if (seq === undefined) continue
-          if (m.modseq !== undefined) view.reported.set(m.uid, m.modseq)
-          if (cmd.silent && !modified.has(m.uid)) continue
-          const items: FetchResponseItem[] = []
-          if (cmd.uid || this.#qresync) items.push({ item: 'UID', uid: m.uid })
-          if (!cmd.silent) items.push({ item: 'FLAGS', flags: this.#flags(view, m) })
-          if (this.#condstore && m.modseq !== undefined) items.push({ item: 'MODSEQ', modseq: m.modseq })
-          out.push({ type: 'FETCH', seq, items })
-        }
+    // the client knows the result of its own STORE: record the MODSEQs so the change log does not repeat them
+    for await (const page of this.#st.fetchMeta(view.mailbox.id, set, ['flags', 'modseq'], {}, this.#conn.signal)) {
+      for (const m of page) {
+        if (failed.has(m.uid)) continue
+        const seq = view.uidToSeq(m.uid)
+        if (seq === undefined) continue
+        if (m.modseq !== undefined) view.reported.set(m.uid, m.modseq)
+        // RFC 7162 §3.1.3: with CONDSTORE on, even .SILENT reports the new MODSEQ of changed messages
+        if (cmd.silent && !(this.#condstore && modified.has(m.uid))) continue
+        const items: FetchResponseItem[] = []
+        if (cmd.uid || this.#qresync) items.push({ item: 'UID', uid: m.uid })
+        if (!cmd.silent) items.push({ item: 'FLAGS', flags: this.#flags(view, m) })
+        if (this.#condstore && m.modseq !== undefined) items.push({ item: 'MODSEQ', modseq: m.modseq })
+        out.push({ type: 'FETCH', seq, items })
       }
     }
     if (failed.size) {
@@ -1884,17 +1897,28 @@ export class ImapSession {
   async #quota(cmd: Cmd<'GETQUOTA' | 'GETQUOTAROOT' | 'SETQUOTA'>): Promise<Reply> {
     if (cmd.name === 'SETQUOTA') no('Quota is set by the administrator', 'NOPERM')
     const roots = await this.#st.quota(this.#conn.signal)
+    const principal = this.#principal && (await this.#deps.directory?.principal(this.#principal, this.#conn.signal))
+    const limits: Record<string, number | null | undefined> = {
+      STORAGE: principal?.quota?.storage,
+      MESSAGE: principal?.quota?.messages,
+      MAILBOX: principal?.quota?.mailboxes,
+    }
     const out: Response[] = []
+    // RFC 9208 §5.1: STORAGE is in units of 1024 octets; a resource without a limit is not listed
     const quota = (root: (typeof roots)[number]): Response => ({
       type: 'QUOTA',
       root: root.name,
-      resources: [...root.resources]
-        .filter(([, r]) => r.limit !== null)
-        .map(([name, r]) => ({
-          name,
-          usage: name === 'STORAGE' ? Math.ceil(r.usage / 1024) : r.usage,
-          limit: name === 'STORAGE' ? Math.floor((r.limit as number) / 1024) : (r.limit as number),
-        })),
+      resources: [...root.resources].flatMap(([name, r]) => {
+        const limit = r.limit ?? limits[name] ?? null
+        if (limit === null) return []
+        return [
+          {
+            name,
+            usage: name === 'STORAGE' ? Math.ceil(r.usage / 1024) : r.usage,
+            limit: name === 'STORAGE' ? Math.floor(limit / 1024) : limit,
+          },
+        ]
+      }),
     })
     if (cmd.name === 'GETQUOTAROOT') {
       const mb = await this.#find(cmd.mailbox)

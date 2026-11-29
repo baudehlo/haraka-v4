@@ -1,4 +1,4 @@
-import { saslServiceRef } from '@haraka/auth'
+import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
 import { storeServiceRef } from '@haraka/store'
 import type { HarakaService, ServiceFactory } from 'haraka'
@@ -37,7 +37,13 @@ export function settingsFromConfig(c: ImapConfig, starttls: boolean, hostname: s
 export const createImapService: ServiceFactory = async (ctx): Promise<HarakaService> => {
   const handle = await ctx.config.load('imap.ini', schema(imapConfigShape))
   const shared = new ImapShared()
-  const common = { store: ctx.services.get(storeServiceRef), sasl: ctx.services.get(saslServiceRef), shared }
+  const directory = ctx.services.find(directoryServiceRef)
+  const common = {
+    store: ctx.services.get(storeServiceRef),
+    sasl: ctx.services.get(saslServiceRef),
+    shared,
+    ...(directory ? { directory } : {}),
+  }
   const hostname = (await import('node:os')).hostname()
   const settings = (starttls: boolean) => () => settingsFromConfig(handle.current().value, starttls, hostname)
   const imap = createImapHandler({

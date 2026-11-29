@@ -1,4 +1,4 @@
-import type { SaslService } from '@haraka/auth'
+import type { DirectoryBackend, SaslService } from '@haraka/auth'
 import type { StoreService } from '@haraka/store'
 import type { ConnectionInfo, DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { createImapEngine, type BindableImapEngine, type ImapEngineOptions } from './engine.ts'
@@ -10,6 +10,7 @@ import { defaultSettings, ImapSession, type ImapSettings, ImapShared } from './s
 export interface ImapHandlerOptions {
   readonly store: StoreService
   readonly sasl: SaslService
+  readonly directory?: DirectoryBackend
   /** A function is read per connection, so a config reload applies to new sessions. */
   readonly settings?: Partial<ImapSettings> | (() => Partial<ImapSettings>)
   readonly shared?: ImapShared
@@ -61,6 +62,7 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
         sasl: opts.sasl,
         settings,
         shared,
+        ...(opts.directory ? { directory: opts.directory } : {}),
         ...(opts.now ? { now: opts.now } : {}),
       })
       sessions.set(conn, session)
