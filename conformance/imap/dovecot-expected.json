@@ -78,5 +78,9 @@
   {
     "command": "STORE 1 +FLAGS (\\Seen)",
     "reason": "STORE in an EXAMINEd mailbox: we answer NO [READ-ONLY] (RFC 9051 6.3.3: no permanent changes), Dovecot answers OK and stores nothing"
+  },
+  {
+    "command": "SELECT Nonexistent",
+    "reason": "a failed SELECT closes the selected mailbox; the CLOSED response code is required only after ENABLE QRESYNC (RFC 7162 3.2.11) or IMAP4rev2 (RFC 9051 7.1); this IMAP4rev1 session enabled neither, and we send it only then"
   }
 ]
