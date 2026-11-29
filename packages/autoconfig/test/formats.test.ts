@@ -71,9 +71,10 @@ test('POX requests with prefixed tags; missing fields are null', () => {
   })
 })
 
-test('autoconfig.ini hot-reloads into the settings', async () => {
+test('autoconfig.ini hot-reloads into the settings', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'autoconfig-ini-'))
   await fs.writeFile(path.join(dir, 'autoconfig.ini'), '[main]\nhost=one.example.org\n')
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
   const log = createLogger({ sinks: [] }, { scope: 'config' })
   const config = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
   const settings = await loadClientSettings({ config, me: 'me.example.org' })
@@ -85,5 +86,4 @@ test('autoconfig.ini hot-reloads into the settings', async () => {
   const profile = mobileconfig({ ...settings(), name: '' }, 'a@example.org') as string
   assert.match(profile, /<string>EmailTypeIMAP<\/string>/)
   assert.match(profile, /<key>PayloadDisplayName<\/key>\s*<string>example\.org<\/string>/)
-  await fs.rm(dir, { recursive: true, force: true })
 })

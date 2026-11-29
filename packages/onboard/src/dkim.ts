@@ -1,0 +1,147 @@
+import { createPublicKey, generateKeyPairSync, type KeyObject } from 'node:crypto'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { dkimKey } from '@haraka/outbound'
+
+export type DkimAlgorithm = 'rsa-sha256' | 'ed25519-sha256'
+export type DkimKeyState = 'active' | 'pending' | 'retired'
+
+export interface DkimKeyFile {
+  readonly domain: string
+  readonly selector: string
+  readonly algorithm: DkimAlgorithm
+  readonly bits?: number
+  readonly state: DkimKeyState
+  readonly createdAt: number
+  /** The `p=` value of the DNS record. */
+  readonly publicKey: string
+}
+
+export class DkimKeyError extends Error {
+  readonly code: 'invalid-domain' | 'invalid-selector' | 'not-found' | 'key-active'
+  constructor(code: DkimKeyError['code'], message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
+const SELECTOR = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+/** The `p=` value: SubjectPublicKeyInfo for RSA (RFC 6376 §3.6.1), the raw 32-byte key for Ed25519 (RFC 8463 §4.2). */
+export function dkimPublicKey(key: KeyObject): string {
+  const pub = key.type === 'private' ? createPublicKey(key) : key
+  const der = pub.export({ type: 'spki', format: 'der' })
+  return (pub.asymmetricKeyType === 'ed25519' ? der.subarray(der.length - 32) : der).toString('base64')
+}
+
+/** The TXT record text published at `<selector>._domainkey.<domain>`. */
+export function dkimRecordValue(algorithm: DkimAlgorithm, publicKey: string): string {
+  return `v=DKIM1; k=${algorithm === 'ed25519-sha256' ? 'ed25519' : 'rsa'}; p=${publicKey}`
+}
+
+/**
+ * The key directory s-outbound's `fileKeyStore` signs from: `<dir>/<domain>/<selector>.pem` are the active keys,
+ * each of which signs every message. Keys waiting for their DNS record live in `pending/`, replaced keys in `retired/`
+ * (their record stays published until messages signed with them have been verified).
+ */
+export class DkimKeyDirectory {
+  readonly dir: string
+  readonly #now: () => number
+
+  constructor(dir: string, now: () => number = Date.now) {
+    this.dir = dir
+    this.#now = now
+  }
+
+  #domainDir(domain: string): string {
+    const d = domain.toLowerCase()
+    if (!DOMAIN.test(d)) throw new DkimKeyError('invalid-domain', `not a domain name: ${domain}`)
+    return path.join(this.dir, d)
+  }
+
+  #file(domain: string, state: DkimKeyState, selector: string): string {
+    if (!SELECTOR.test(selector)) throw new DkimKeyError('invalid-selector', `not a selector: ${selector}`)
+    const base = this.#domainDir(domain)
+    return state === 'active' ? path.join(base, `${selector}.pem`) : path.join(base, state, `${selector}.pem`)
+  }
+
+  async list(domain: string): Promise<DkimKeyFile[]> {
+    const base = this.#domainDir(domain)
+    const out: DkimKeyFile[] = []
+    for (const state of ['active', 'pending', 'retired'] as const) {
+      const dir = state === 'active' ? base : path.join(base, state)
+      const names = await readdir(dir).catch(() => [] as string[])
+      for (const name of names.filter((n) => n.endsWith('.pem')).sort()) {
+        const file = path.join(dir, name)
+        const [pem, info] = await Promise.all([readFile(file), stat(file)])
+        out.push(describe(domain.toLowerCase(), name.slice(0, -4), state, pem, info.mtimeMs))
+      }
+    }
+    return out
+  }
+
+  /** A new key: active when the domain has none (nothing to verify against yet), else pending. */
+  async generate(domain: string, algorithm: DkimAlgorithm = 'rsa-sha256', bits = 2048): Promise<DkimKeyFile> {
+    const existing = await this.list(domain)
+    const state: DkimKeyState = existing.some((k) => k.state === 'active') ? 'pending' : 'active'
+    const selector = nextSelector(algorithm, this.#now(), new Set(existing.map((k) => k.selector)))
+    const { privateKey } =
+      algorithm === 'ed25519-sha256'
+        ? generateKeyPairSync('ed25519')
+        : generateKeyPairSync('rsa', { modulusLength: bits, publicExponent: 0x10001 })
+    const pem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
+    const file = this.#file(domain, state, selector)
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+    const tmp = `${file}.${process.pid}.tmp`
+    await writeFile(tmp, pem, { mode: 0o600 })
+    await rename(tmp, file)
+    return describe(domain.toLowerCase(), selector, state, Buffer.from(pem), this.#now())
+  }
+
+  /** Makes a pending (or retired) key the only active one; the keys it replaces are retired. */
+  async activate(domain: string, selector: string): Promise<DkimKeyFile[]> {
+    const keys = await this.list(domain)
+    const key = keys.find((k) => k.selector === selector)
+    if (!key) throw new DkimKeyError('not-found', `no DKIM key ${selector} for ${domain}`)
+    if (key.state === 'active') return keys
+    await mkdir(path.join(this.#domainDir(domain), 'retired'), { recursive: true, mode: 0o700 })
+    for (const old of keys.filter((k) => k.state === 'active'))
+      await rename(this.#file(domain, 'active', old.selector), this.#file(domain, 'retired', old.selector))
+    await rename(this.#file(domain, key.state, selector), this.#file(domain, 'active', selector))
+    return this.list(domain)
+  }
+
+  async remove(domain: string, selector: string): Promise<void> {
+    const key = (await this.list(domain)).find((k) => k.selector === selector)
+    if (!key) throw new DkimKeyError('not-found', `no DKIM key ${selector} for ${domain}`)
+    if (key.state === 'active') throw new DkimKeyError('key-active', `${selector} is signing; activate another first`)
+    await rm(this.#file(domain, key.state, selector))
+  }
+}
+
+function describe(domain: string, selector: string, state: DkimKeyState, pem: Buffer, createdAt: number): DkimKeyFile {
+  // the signer's own parser, so a key it cannot load fails here first
+  const key = dkimKey(domain, selector, pem)
+  const priv = key.privateKey
+  const bits = priv.asymmetricKeyDetails?.modulusLength
+  return {
+    domain,
+    selector,
+    algorithm: key.algorithm,
+    ...(bits ? { bits } : {}),
+    state,
+    createdAt,
+    publicKey: dkimPublicKey(priv),
+  }
+}
+
+/** `r20261129` (RSA) or `e20261129` (Ed25519): the creation date makes rotations visible in DNS; a suffix keeps it unique. */
+export function nextSelector(algorithm: DkimAlgorithm, now: number, taken: ReadonlySet<string>): string {
+  const base = `${algorithm === 'ed25519-sha256' ? 'e' : 'r'}${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}`
+  if (!taken.has(base)) return base
+  for (let i = 0; ; i++) {
+    const s = `${base}${String.fromCharCode(98 + (i % 25))}${i >= 25 ? Math.floor(i / 25) : ''}`
+    if (!taken.has(s)) return s
+  }
+}
