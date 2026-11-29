@@ -249,7 +249,11 @@ describe('createServer failures and library-mode stores', () => {
     const s = await createServer({
       config: {
         ...base,
-        store: { main: { driver: 'memory', blob: 'pack', search: 'fts5' }, search: { dir }, pack: { dir: `${dir}/pack` } },
+        store: {
+          main: { driver: 'memory', blob: 'pack', search: 'fts5' },
+          search: { dir },
+          pack: { dir: `${dir}/pack` },
+        },
       },
       log,
     })
