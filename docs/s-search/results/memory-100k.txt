@@ -1,1 +1,0 @@
-[bench] memory: 50000 indexed
