@@ -29,7 +29,7 @@ const MESSAGE_COLUMNS =
 const INDEX_JOIN = 'JOIN message_index i ON i.id = m.id JOIN message_body b ON b.id = m.id'
 const SEARCH_COLUMNS = 's.subject, s.from_text, s.to_text, s.cc_text, s.bcc_text, s.headers, s.sent_date, s.date_header'
 /** Messages one search step examines when SQL prefilters them: about 1-2 ms of `instr` over the text read. */
-const HEADER_WINDOW = 4000
+const HEADER_WINDOW = 2000
 const BODY_WINDOW = 250
 
 interface Prefilter {

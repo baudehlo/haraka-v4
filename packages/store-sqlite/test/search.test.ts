@@ -12,7 +12,7 @@ import { collect, message } from '../../../conformance/store/kit.ts'
 
 const ACCOUNT = 'search' as AccountId
 const INIT = { mailboxes: [{ name: 'INBOX', specialUse: [] }] }
-/** Above the 4,000 messages one prefiltered search step examines, so queries cross step boundaries. */
+/** Above the messages one prefiltered search step examines, so queries cross step boundaries. */
 const FILLER = 4_500
 
 interface Text {
