@@ -58,6 +58,7 @@ import {
   logSchema,
   queueSchema,
   readListeners,
+  workerCount,
   readMe,
   readServices,
   smtpSchema,
@@ -185,13 +186,20 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     registry.provide(clockServiceRef, { now: Date.now, monotonic: () => performance.now() })
   if (!injected.has(queueStoreRef.id)) {
     const queueCfg = (await loader.load('queue.ini', queueSchema)).current().value.main
+    const single = workerCount(smtpCfg.main.nodes) === 0
     // daemon mode keeps v3's <root>/queue; library mode queues only when given a store or a queue.ini dir
     const dir = queueCfg.dir ?? (root === null ? null : 'queue')
     const queue =
       options.queue ??
       (dir === null
         ? undefined
-        : createFsQueueStore({ dir: path.resolve(root ?? process.cwd(), dir), log, fsync: queueCfg.fsync }))
+        : createFsQueueStore({
+            dir: path.resolve(root ?? process.cwd(), dir),
+            log,
+            fsync: queueCfg.fsync,
+            // one process (nodes=0) owns the directory: leases stay in memory, no watcher
+            ...(single ? { exclusive: true, watch: false } : {}),
+          }))
     if (queue) registry.provide(queueStoreRef, queue)
   }
   if (options.store && !injected.has(storeServiceRef.id)) {

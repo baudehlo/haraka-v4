@@ -5,7 +5,15 @@ import { parseArgs } from 'node:util'
 import { runAuthCli } from '@haraka/auth'
 import { packCli } from '@haraka/blob-pack'
 import { createConfigLoader, type ConfigLoader } from '@haraka/config'
-import { createLogger, type Logger, parsePluginsFile, resolvePlugin, textSink } from '@haraka/core'
+import {
+  createLogger,
+  type Logger,
+  type Metrics,
+  metricsServiceRef,
+  parsePluginsFile,
+  resolvePlugin,
+  textSink,
+} from '@haraka/core'
 import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
 import { createServer } from './create-server.ts'
 import type { Server } from './server.ts'
@@ -114,7 +122,7 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
   }
   const server = await createServer({ config: { dir, watch: true } })
   await server.listen()
-  const unguard = guardProcess(log)
+  const unguard = guardProcess(log, undefined, server.services.find(metricsServiceRef))
   process.on('SIGHUP', () => void server.reload())
   return {
     server,
@@ -134,10 +142,17 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
 export function guardProcess(
   log: Logger,
   exit: (code: number) => void = (code) => process.exit(code),
+  metrics?: Metrics,
 ): { off(): void; rejected(reason: unknown): void; uncaught(err: Error): void } {
   const scoped = log.child({ origin: 'haraka' })
-  const rejected = (reason: unknown) =>
-    scoped.crit(`unhandled rejection: ${String(reason)}`, reason instanceof Error ? reason : undefined)
+  const dropped = metrics?.counter(
+    'unhandled_rejections_total',
+    'Promises rejected with no handler (logged, not fatal)',
+  )
+  const rejected = (reason: unknown) => {
+    dropped?.inc()
+    scoped.crit(`unhandled rejection: ${String(reason)}`, reason instanceof Error ? reason : new Error(String(reason)))
+  }
   const uncaught = (err: Error) => {
     scoped.crit(`uncaught exception, exiting: ${err.message}`, err)
     exit(1)

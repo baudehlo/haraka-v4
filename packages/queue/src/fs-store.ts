@@ -43,6 +43,12 @@ export interface FsQueueStoreOptions {
   readonly commitMs?: number
   /** Watch the directory for changes by other processes. Default true. */
   readonly watch?: boolean
+  /**
+   * This process is the only one using the directory (`nodes=0`): leases are held in memory with no rename, so a
+   * delivery costs one unlink and a directory fsync. After a crash a leased item is simply ready again; no `deferred`
+   * is reported for the lost attempt, as nothing that counted it survives the crash either. Default false.
+   */
+  readonly exclusive?: boolean
   /** Full rescan interval that heals missed watch events; 0 = never. Default 30 s. */
   readonly rescanMs?: number
   /** Temp files older than this are removed at open whoever wrote them. Default 1 hour. */
@@ -132,6 +138,7 @@ export class FsQueueStore implements QueueStore {
   readonly #clock: Clock
   readonly #log: Logger
   readonly #fsync: boolean
+  readonly #exclusive: boolean
   readonly #onAttemptEnd: ((item: QueueItem, end: AttemptEnd) => void) | undefined
   readonly #commitMs: number
   readonly #tmpMaxAgeMs: number
@@ -142,6 +149,12 @@ export class FsQueueStore implements QueueStore {
   readonly #suspended = new Map<string, number | null>()
   /** Names this instance renamed away or removed, so their watch events are not taken for another process. */
   readonly #gone = new Set<string>()
+  /** Names this instance created by rename, likewise: their watch events need no refresh. */
+  readonly #mine = new Set<string>()
+  /** The entries of each destination, so a lease looks only at its own queue. */
+  readonly #byDest = new Map<string, Set<Entry>>()
+  /** The earliest lease or commit deadline known; sweeps before it have nothing to do. */
+  #expiryAt = Number.POSITIVE_INFINITY
   readonly #warned = new Set<string>()
   #tmpCounter = 0
   #timer: NodeJS.Timeout | undefined
@@ -162,6 +175,7 @@ export class FsQueueStore implements QueueStore {
     this.#clock = options.clock ?? systemClock
     this.#log = (options.log ?? createLogger({ sinks: [] }, { scope: 'boot' })).child({ origin: 'queue' })
     this.#fsync = options.fsync ?? true
+    this.#exclusive = options.exclusive ?? false
     this.#onAttemptEnd = options.onAttemptEnd
     this.#commitMs = options.commitMs ?? 300_000
     this.#tmpMaxAgeMs = options.tmpMaxAgeMs ?? 3_600_000
@@ -285,10 +299,10 @@ export class FsQueueStore implements QueueStore {
       if (current && current.file !== before.get(id)) continue
       const known = current?.file
       const entry = await this.#load(file, parsed, current)
-      if (entry && this.#entries.get(id)?.file === known) this.#entries.set(id, entry)
+      if (entry && this.#entries.get(id)?.file === known) this.#put(id, entry)
     }
     for (const [id, file] of before) {
-      if (!best.has(id) && this.#entries.get(id)?.file === file) this.#entries.delete(id)
+      if (!best.has(id) && this.#entries.get(id)?.file === file) this.#remove(id)
     }
   }
 
@@ -373,7 +387,7 @@ export class FsQueueStore implements QueueStore {
       return
     }
     if (file.startsWith(TMP_PREFIX) || file.startsWith(ERROR_PREFIX)) return
-    if (this.#gone.delete(file)) return
+    if (this.#gone.delete(file) || this.#mine.delete(file)) return
     if (file !== SUSPEND_FILE && !parseName(file)) return
     this.#changed.add(file)
     this.#changedTimer ??= setTimeout(() => this.#refreshChanged(), 5)
@@ -384,6 +398,7 @@ export class FsQueueStore implements QueueStore {
     const files = [...this.#changed]
     this.#changed.clear()
     if (this.#gone.size > 10_000) this.#gone.clear()
+    if (this.#mine.size > 10_000) this.#mine.clear()
     if (files.length > BATCH_REFRESH_MAX) {
       this.#requestScan()
       return
@@ -408,12 +423,12 @@ export class FsQueueStore implements QueueStore {
     // Entries change in place, so compare names: a change made meanwhile by this instance is newer.
     if (this.#entries.get(id)?.file !== known) return
     if (!exists) {
-      if (known === file) this.#entries.delete(id)
+      if (known === file) this.#remove(id)
       return
     }
     if (current && (current.rev > rev || known === file)) return
     const entry = await this.#load(file, parsed, current)
-    if (entry && this.#entries.get(id)?.file === known) this.#entries.set(id, entry)
+    if (entry && this.#entries.get(id)?.file === known) this.#put(id, entry)
   }
 
   async #loadSuspended(): Promise<void> {
@@ -492,6 +507,30 @@ export class FsQueueStore implements QueueStore {
     if (patch.token !== undefined) e.token = patch.token
   }
 
+  #put(id: QueueId, entry: Entry): void {
+    const old = this.#entries.get(id)
+    if (old) this.#byDest.get(destKey(old.item.destination))?.delete(old)
+    this.#entries.set(id, entry)
+    const k = destKey(entry.item.destination)
+    let set = this.#byDest.get(k)
+    if (set === undefined) {
+      set = new Set()
+      this.#byDest.set(k, set)
+    }
+    set.add(entry)
+    if (entry.state === 'L' || entry.state === 'C') this.#expiryAt = Math.min(this.#expiryAt, entry.expires)
+  }
+
+  #remove(id: QueueId): void {
+    const old = this.#entries.get(id)
+    if (old === undefined) return
+    const k = destKey(old.item.destination)
+    const set = this.#byDest.get(k)
+    set?.delete(old)
+    if (set?.size === 0) this.#byDest.delete(k)
+    this.#entries.delete(id)
+  }
+
   /** The claim: renames the exact name this instance knows. False when another process changed it first. */
   async #rename(e: Entry, patch: Patch): Promise<boolean> {
     const to = this.#nameOf(e, patch)
@@ -503,7 +542,9 @@ export class FsQueueStore implements QueueStore {
       return false
     }
     this.#gone.add(e.file)
+    this.#mine.add(to)
     this.#apply(e, to, patch)
+    if (patch.state === 'L' || patch.state === 'C') this.#expiryAt = Math.min(this.#expiryAt, e.expires)
     return true
   }
 
@@ -601,6 +642,7 @@ export class FsQueueStore implements QueueStore {
       await this.#writeCopy(tmp, header, e.file, e.bodyOffset)
       const final = this.#nameOf(e, { fmt: 4, rev: e.rev + 1, expires: 0, token: '-', ...patch })
       await fsp.rename(path.join(this.#dir, tmp), path.join(this.#dir, final))
+      this.#mine.add(final)
       const claim = e.file
       this.#apply(e, final, { fmt: 4, rev: e.rev + 1, expires: 0, token: '-', ...patch })
       e.item = item
@@ -613,10 +655,24 @@ export class FsQueueStore implements QueueStore {
     }
   }
 
+  /** Removes a leased item in one step: unlinking the exact leased name fails if another process changed it. */
+  async #dropHeld(e: Entry, lease: Lease): Promise<void> {
+    try {
+      await fsp.unlink(path.join(this.#dir, e.file))
+    } catch (err) {
+      if (codeOf(err) !== 'ENOENT') throw io(err)
+      this.#requestScan()
+      throw this.#lost(lease)()
+    }
+    this.#gone.add(e.file)
+    this.#remove(e.item.id)
+    await this.#syncDir()
+  }
+
   /** Inside `#claimed`: removes the item. */
   async #drop(e: Entry): Promise<void> {
     await this.#unlinkQuiet(e.file)
-    this.#entries.delete(e.item.id)
+    this.#remove(e.item.id)
     await this.#syncDir()
   }
 
@@ -707,7 +763,15 @@ export class FsQueueStore implements QueueStore {
 
   async #sweep(): Promise<void> {
     const now = this.#clock.now()
-    const expired = [...this.#entries.values()].filter((e) => (e.state === 'L' || e.state === 'C') && e.expires <= now)
+    if (now < this.#expiryAt) return
+    const expired: Entry[] = []
+    let next = Number.POSITIVE_INFINITY
+    for (const e of this.#entries.values()) {
+      if (e.state !== 'L' && e.state !== 'C') continue
+      if (e.expires <= now) expired.push(e)
+      else next = Math.min(next, e.expires)
+    }
+    this.#expiryAt = next
     await Promise.all(expired.map((e) => this.#expire(e.item.id)))
   }
 
@@ -740,6 +804,8 @@ export class FsQueueStore implements QueueStore {
       return []
     }
     const now = this.#clock.now()
+    // a held item (JMAP delayed send) is not leased before `holdUntil`; remove() before then cancels it
+    const next = Math.max(now, req.holdUntil ?? now)
     const batch = randomUUID().toUpperCase()
     const stored: StoredItem[] = [...groups.values()].map((g, i) => ({
       id: this.#newId(req, i + 1, batch),
@@ -757,6 +823,7 @@ export class FsQueueStore implements QueueStore {
       tlsAttempts: [],
       dsn: req.dsn,
       priority: req.priority ?? 0,
+      ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
     }))
     const files = stored.map((item) => ({ item, tmp: this.#tmpName(), header: encodeHeader(encodeNative(item)) }))
     const handles: FileHandle[] = []
@@ -803,12 +870,13 @@ export class FsQueueStore implements QueueStore {
           id: f.item.id,
           rev: 1,
           state: 'R',
-          nextAttempt: now,
+          nextAttempt: next,
           attempts: 0,
           expires: 0,
           token: '-',
         })
         await fsp.rename(path.join(this.#dir, f.tmp), path.join(this.#dir, final))
+        this.#mine.add(final)
         published.push(final)
       }
       await this.#syncDir()
@@ -827,7 +895,7 @@ export class FsQueueStore implements QueueStore {
         fmt: 4,
         rev: 1,
         state: 'R',
-        next: now,
+        next,
         attempts: 0,
         expires: 0,
         token: '-',
@@ -835,7 +903,7 @@ export class FsQueueStore implements QueueStore {
         bodyOffset: f.header.length,
         announced: false,
       }
-      this.#entries.set(item.id, entry)
+      this.#put(item.id, entry)
       items.push(this.#itemOf(entry))
       this.#itemLog(item).info('queued', {
         class: item.destination.class,
@@ -845,6 +913,7 @@ export class FsQueueStore implements QueueStore {
       })
     }
     this.#announce(items.map((i) => this.#entries.get(i.id) as Entry))
+    if (next > now) this.#armAt(next)
     return items
   }
 
@@ -858,27 +927,41 @@ export class FsQueueStore implements QueueStore {
     await this.#sweep()
     const now = this.#clock.now()
     if (this.#suspendedUntil(destination, now) !== undefined) return []
-    const key = destKey(destination)
-    const candidates = [...this.#entries.values()]
-      .filter((e) => e.state === 'R' && e.next <= now && destKey(e.item.destination) === key)
+    const candidates = [...(this.#byDest.get(destKey(destination)) ?? [])]
+      .filter((e) => e.state === 'R' && e.next <= now)
       .sort(
         (a, b) => b.item.priority - a.item.priority || a.item.queuedAt - b.item.queuedAt || cmp(a.item.id, b.item.id),
       )
-    const leases: Lease[] = []
+    const slots: (Lease | undefined)[] = []
+    const claims: Promise<void>[] = []
     for (const e of candidates) {
-      if (leases.length >= limit) break
+      if (claims.length >= limit) break
       if (this.#locks.has(e.item.id)) continue
       signal?.throwIfAborted()
-      await this.#withId(e.item.id, async () => {
+      // the renames of one lease call run in parallel: each is its own claim
+      const slot = claims.length
+      const claim = this.#withId(e.item.id, async () => {
         if (this.#entries.get(e.item.id) !== e || e.state !== 'R' || e.next > now) return
         const expiresAt = this.#clock.now() + leaseMs
         const t = token()
-        if (!(await this.#rename(e, { state: 'L', expires: expiresAt, token: t }))) return
-        leases.push({ item: this.#itemOf(e), token: t, expiresAt })
+        const patch: Patch = { state: 'L', expires: expiresAt, token: t }
+        if (this.#exclusive) {
+          // in memory only: the file keeps its ready name, which no other process reads
+          this.#apply(e, e.file, patch)
+          this.#expiryAt = Math.min(this.#expiryAt, expiresAt)
+        } else if (!(await this.#rename(e, patch))) return
+        slots[slot] = { item: this.#itemOf(e), token: t, expiresAt }
         this.#armAt(expiresAt)
         this.#itemLog(e).debug(`leased for attempt ${e.attempts + 1}`, { expiresAt })
       })
+      claims.push(claim)
     }
+    const settled = await Promise.allSettled(claims)
+    // in candidate order (priority, then age), whatever order the renames finished in
+    const leases = slots.filter((l): l is Lease => l !== undefined)
+    const failed = settled.find((s) => s.status === 'rejected')
+    // an I/O failure with nothing leased is the caller's; leases that did succeed are handed out (they would expire)
+    if (failed && leases.length === 0) throw failed.reason
     return leases
   }
 
@@ -995,10 +1078,13 @@ export class FsQueueStore implements QueueStore {
       const at = nextAttemptAt ?? now
       const remaining = rcpts.some(pendingRcpt)
       const item: StoredItem = { ...e.item, rcpts }
-      await this.#claimed(e, this.#lost(lease), async () => {
-        if (!remaining) await this.#drop(e)
-        else await this.#rewrite(e, item, { state: 'R', nextAttempt: at, attempts: delayed ? e.attempts : attempt })
-      })
+      // Removing the leased name is itself the claim: if another process took the item, the name is gone (ENOENT)
+      if (!remaining) await this.#dropHeld(e, lease)
+      else {
+        await this.#claimed(e, this.#lost(lease), () =>
+          this.#rewrite(e, item, { state: 'R', nextAttempt: at, attempts: delayed ? e.attempts : attempt }),
+        )
+      }
       const final = this.#itemOf(e)
       const log = this.#itemLog(e)
       if (delayed) {
