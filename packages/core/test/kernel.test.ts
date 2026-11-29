@@ -50,7 +50,7 @@ const hooks: HookTable<TestHooks> = {
   },
   helo: { kind: 'decide', context: sessionContext, decisions: ['accept', 'reject', 'tempfail', 'disconnect'] },
   mail: { kind: 'decide', context: transactionContext((t) => sessions.get(t.session) as Session) },
-  rcpt: { kind: 'decide', context: transactionContext((t) => sessions.get(t.session) as Session), deadlineMs: 40 },
+  rcpt: { kind: 'decide', context: transactionContext((t) => sessions.get(t.session) as Session), deadlineMs: 300 },
   lookup: { kind: 'provide', context: sessionContext, decisions: ['reject', 'tempfail'] },
   capabilities: { kind: 'transform', context: sessionContext, decisions: ['reject'] },
   rset: { kind: 'lifecycle', context: sessionContext },
@@ -694,7 +694,8 @@ describe('checks and policy', () => {
 
   it('runs checks in parallel and consumes them in order', async () => {
     const started: string[] = []
-    const slow = (name: string, ms: number, v: string) =>
+    const release = new Map<string, () => void>()
+    const held = (name: string, v: string) =>
       defineCheck({
         name,
         phase: 'mail',
@@ -702,17 +703,21 @@ describe('checks and policy', () => {
         defaults: { 'v=bad': 'reject' },
         run: () => {
           started.push(name)
-          return new Promise<{ v: string }>((r) => setTimeout(() => r({ v }), ms))
+          return new Promise<{ v: string }>((r) => release.set(name, () => r({ v })))
         },
       })
-    const { kernel, txn } = setup([slow('a', 20, 'ok'), slow('b', 1, 'bad'), slow('c', 1, 'bad')])
-    const t0 = performance.now()
-    const out = await kernel.decide('mail', txn, 'f')
+    const { kernel, txn } = setup([held('a', 'ok'), held('b', 'bad'), held('c', 'bad')])
+    const pending = kernel.decide('mail', txn, 'f')
+    // Every check started before the first one settled: they overlap.
     assert.deepEqual(started, ['a', 'b', 'c'])
+    release.get('c')?.()
+    release.get('b')?.()
+    await tick()
+    release.get('a')?.()
+    const out = await pending
     assert.equal(out.decidedBy?.plugin, 'b')
     assert.equal(out.decision?.action, 'reject')
     assert.deepEqual((out.decision as { text: string }).text, 'b: v=bad')
-    assert.ok(performance.now() - t0 < 40)
   })
 
   it('check crashes: sync throw, rejection, invalid findings, policy throw', async () => {

@@ -35,7 +35,13 @@ Interface changes: [docs/wp0/changes.md](../wp0/changes.md). Requests for shared
   json, yaml (`yaml`, ISC), list/value/binary; plugin defaults dir merged under the install file key by key;
   `${env:}`/`${file:}` refs; env overrides `HARAKA_<FILE>__<SECTION>__<KEY>` or a field's `env`; frozen snapshots with
   sources; reload → swapped / unchanged / kept-old / restart-required (mixed: restart fields keep their old value);
-  `fs.watch` with debounce, also on `${file:}` targets; library-mode objects (env only when enabled); `pluginConfig`
+  directory watches (the config dir and each `${file:}` target's dir) through an injectable `WatchDir` seam: any
+  event re-reads every file held from that directory after one debounce per directory, so missing or wrong event
+  names (macOS FSEvents, editor temp files and rename-replace, k8s `..data` swaps) cannot hide a change; a
+  `${file:}` target is re-checked once when its watch is armed (a change between read and arm is not lost); every
+  new watch is re-checked 1 s later, and a stat poll (`pollMs`, default 10 s) catches anything else: measured on this
+  machine under load, FSEvents dropped 1 of 10 rename-replaces made right after `fs.watch` returned; reloads
+  of one file are serialized; a failed watch is logged and closed instead of an unhandled `error`; library-mode objects (env only when enabled); `pluginConfig`
   and `followConfig` for the plugin loader. Reads are property accesses.
 - **Plugin loader** (`packages/core/src/loader/`): `parsePluginsFile` (v3 lines, `[listener:]`, `[tenant:]`,
   `[sender:]`, `[domain:]`, `[account:]`, inline args, `on_error`, `timeout_ms`), `resolvePlugin` (by value,
@@ -85,7 +91,6 @@ Interface changes: [docs/wp0/changes.md](../wp0/changes.md). Requests for shared
 - Not built: haraka plugins audit / strict-legacy traps, external (MTA Hooks / NDJSON) checks, observe hooks after the
   reply (the kernel runs them in a microtask; the protocol calls `observe` after writing).
 - A crash in a legacy hook under tempfail is logged twice (runner's v3 line and the kernel's crit line).
-- `npm run format:check` fails on main's `tools/coverage/{gate,lcov,run}.ts` (not mine; requests.md).
 
 ## Re-run
 
