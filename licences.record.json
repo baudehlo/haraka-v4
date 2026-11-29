@@ -11,11 +11,47 @@
   "@exodus/bytes": [
     "MIT"
   ],
+  "@hapi/address": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/formula": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/hoek": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/pinpoint": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/tlds": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/topo": [
+    "BSD-3-Clause"
+  ],
   "@haraka/email-address": [
+    "MIT"
+  ],
+  "@nodable/entities": [
+    "MIT"
+  ],
+  "@peculiar/asn1-schema": [
+    "MIT"
+  ],
+  "@peculiar/asn1-x509": [
+    "MIT"
+  ],
+  "@peculiar/asn1-x509-logotype": [
+    "MIT"
+  ],
+  "@peculiar/utils": [
     "MIT"
   ],
   "@playwright/test": [
     "Apache-2.0"
+  ],
+  "@postalsys/vmc": [
+    "MIT"
   ],
   "@redis/bloom": [
     "MIT"
@@ -32,6 +68,9 @@
   "@redis/time-series": [
     "MIT"
   ],
+  "@standard-schema/spec": [
+    "MIT"
+  ],
   "@types/node": [
     "MIT"
   ],
@@ -44,10 +83,19 @@
   "@typescript/typescript-darwin-arm64": [
     "Apache-2.0"
   ],
+  "anynum": [
+    "MIT"
+  ],
+  "asn1js": [
+    "BSD-3-Clause"
+  ],
   "bcp-47": [
     "MIT"
   ],
   "bcp-47-match": [
+    "MIT"
+  ],
+  "commander": [
     "MIT"
   ],
   "data-urls": [
@@ -69,6 +117,12 @@
     "MIT"
   ],
   "fast-check": [
+    "MIT"
+  ],
+  "fast-xml-builder": [
+    "MIT"
+  ],
+  "fast-xml-parser": [
     "MIT"
   ],
   "haraka-config": [
@@ -122,6 +176,12 @@
   "is-potential-custom-element-name": [
     "MIT"
   ],
+  "is-unsafe": [
+    "MIT"
+  ],
+  "joi": [
+    "BSD-3-Clause"
+  ],
   "jsdom": [
     "MIT"
   ],
@@ -137,13 +197,22 @@
   "lru-cache": [
     "BlueOak-1.0.0"
   ],
+  "mailauth": [
+    "MIT"
+  ],
   "mitata": [
     "MIT"
+  ],
+  "nodemailer": [
+    "MIT-0"
   ],
   "parse5": [
     "MIT"
   ],
   "parse5-parser-stream": [
+    "MIT"
+  ],
+  "path-expression-matcher": [
     "MIT"
   ],
   "pg": [
@@ -194,7 +263,16 @@
   "punycode": [
     "MIT"
   ],
+  "punycode.js": [
+    "MIT"
+  ],
   "pure-rand": [
+    "MIT"
+  ],
+  "pvtsutils": [
+    "MIT"
+  ],
+  "pvutils": [
     "MIT"
   ],
   "redis": [
@@ -209,6 +287,9 @@
   "split2": [
     "ISC"
   ],
+  "strnum": [
+    "MIT"
+  ],
   "tldts": [
     "MIT"
   ],
@@ -220,6 +301,9 @@
   ],
   "tr46": [
     "MIT"
+  ],
+  "tslib": [
+    "0BSD"
   ],
   "typescript": [
     "Apache-2.0"
@@ -244,6 +328,9 @@
   ],
   "xml-name-validator": [
     "Apache-2.0"
+  ],
+  "xml-naming": [
+    "MIT"
   ],
   "xmlchars": [
     "MIT"

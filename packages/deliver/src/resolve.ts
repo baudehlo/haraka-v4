@@ -1,0 +1,202 @@
+import type { AccountId, Address, Cancellable, HookKernel, Logger } from '@haraka/core'
+import type { AddressResolution, DirectoryBackend, Principal } from '@haraka/auth'
+import { splitDetail, toAddress } from './address.ts'
+import type { DeliverHooks, LocalDelivery, LocalRecipient, RecipientOutcome } from './index.ts'
+import { deferred, fromRefusal, rejected, UNKNOWN_USER } from './replies.ts'
+
+export interface ResolveOptions {
+  readonly directory: DirectoryBackend
+  readonly kernel: HookKernel<DeliverHooks> | undefined
+  /** RFC 5233 subaddress separator. */
+  readonly detailSeparator: string
+  /** Alias, list and forward hops before a branch is refused as a loop (RFC 3463 X.4.6). */
+  readonly maxDepth: number
+}
+
+/** Where one queue recipient ends up after alias, list and forward expansion. */
+export interface Expansion {
+  /** Local mailboxes, one per account. */
+  readonly locals: Map<AccountId, LocalRecipient>
+  /** Addresses outside our local domains (alias targets, forwards). */
+  readonly forwards: Set<string>
+  /** Branches that failed; the recipient fails only when nothing else was reached. */
+  readonly failures: RecipientOutcome[]
+}
+
+const UNKNOWN: AddressResolution = { type: 'unknown' }
+
+/** Resolves one recipient recursively (07 §4.2): principal, alias, list, forward, subaddress, domain alias, catch-all. */
+export class Resolver {
+  readonly #o: ResolveOptions
+  readonly #log: Logger
+  readonly #signal: Cancellable
+  readonly #target: (rcpt: LocalRecipient) => LocalDelivery
+
+  constructor(o: ResolveOptions, log: Logger, target: (rcpt: LocalRecipient) => LocalDelivery, signal: Cancellable) {
+    this.#o = o
+    this.#log = log
+    this.#target = target
+    this.#signal = signal
+  }
+
+  async expand(rcpt: Address): Promise<Expansion> {
+    const out: Expansion = { locals: new Map(), forwards: new Set(), failures: [] }
+    await this.#address(rcpt.address, 0, new Set(), out)
+    return out
+  }
+
+  async #address(address: string, depth: number, seen: Set<string>, out: Expansion): Promise<void> {
+    const key = address.toLowerCase()
+    if (seen.has(key)) {
+      this.#log.info(`${address}: already expanded on this branch, skipped`)
+      return
+    }
+    if (depth > this.#o.maxDepth) {
+      this.#log.warn(`${address}: expansion deeper than ${this.#o.maxDepth}`)
+      out.failures.push(rejected(550, '5.4.6', `<${address}>: alias expansion too deep (loop?)`))
+      return
+    }
+    const branch = new Set(seen).add(key)
+    const found = await this.#lookup(toAddress(address))
+    if ('refusal' in found) {
+      out.failures.push(found.refusal)
+      return
+    }
+    const { resolution, detail } = found
+    switch (resolution.type) {
+      case 'principal':
+        return this.#principal(toAddress(address), resolution, detail ?? resolution.detail, depth, branch, out)
+      case 'alias':
+        for (const t of resolution.targets) await this.#address(t, depth + 1, branch, out)
+        return
+      case 'list':
+        for (const t of resolution.members) await this.#address(t, depth + 1, branch, out)
+        return
+      case 'forward': {
+        for (const t of resolution.targets) await this.#address(t, depth + 1, branch, out)
+        if (!resolution.keepCopy) return
+        const owner = await this.#o.directory.lookup(address, this.#signal)
+        if (owner)
+          return this.#principal(
+            toAddress(address),
+            { type: 'principal', principal: owner, detail: null },
+            null,
+            depth,
+            branch,
+            out,
+          )
+        out.failures.push(UNKNOWN_USER(address))
+        return
+      }
+      case 'unknown':
+        if (depth > 0 && (await this.#external(address))) {
+          out.forwards.add(address)
+          return
+        }
+        out.failures.push(UNKNOWN_USER(address))
+    }
+  }
+
+  /** An address our domains do not hold: alias and forward targets there are forwarded. */
+  async #external(address: string): Promise<boolean> {
+    const host = toAddress(address).host
+    if (host === null) return false
+    const domain = await this.#o.directory.domain(host, this.#signal)
+    return domain === null || domain.kind === 'relay'
+  }
+
+  /**
+   * Directory, then subaddress, then domain alias, then `deliver_resolve` plugins, then the domain catch-all. A
+   * refusal is returned in place of a resolution.
+   */
+  async #lookup(
+    address: Address,
+  ): Promise<{ resolution: AddressResolution; detail: string | null } | { refusal: RecipientOutcome }> {
+    const dir = this.#o.directory
+    const found = await dir.resolveAddress(address.address, this.#signal)
+    if (found.type !== 'unknown') return { resolution: found, detail: null }
+    const split = splitDetail(address.address, this.#o.detailSeparator)
+    if (split) {
+      const base = await dir.resolveAddress(split.base, this.#signal)
+      if (base.type !== 'unknown') return { resolution: base, detail: split.detail }
+    }
+    const domain = address.host === null ? null : await dir.domain(address.host, this.#signal)
+    if (domain?.kind === 'alias' && domain.aliasOf !== undefined)
+      return { resolution: { type: 'alias', targets: [`${address.user}@${domain.aliasOf}`] }, detail: null }
+    const plugin = await this.#plugins(address)
+    if (plugin) return plugin
+    if (domain?.catchAll !== undefined) {
+      const principal = await dir.principal(domain.catchAll, this.#signal)
+      if (principal)
+        return { resolution: { type: 'principal', principal, detail: null }, detail: split?.detail ?? null }
+    }
+    return { resolution: UNKNOWN, detail: null }
+  }
+
+  async #plugins(
+    address: Address,
+  ): Promise<{ resolution: AddressResolution; detail: null } | { refusal: RecipientOutcome } | undefined> {
+    const kernel = this.#o.kernel
+    if (!kernel) return undefined
+    const rcpt: LocalRecipient = { address, resolution: UNKNOWN, principal: null, account: null, detail: null }
+    const r = await kernel.provide('deliver_resolve', this.#target(rcpt), address)
+    if (r.decision) return { refusal: fromRefusal(r.decision) }
+    if (r.value === undefined || r.value.type === 'unknown') return undefined
+    return { resolution: r.value, detail: null }
+  }
+
+  async #principal(
+    address: Address,
+    resolution: Extract<AddressResolution, { type: 'principal' }>,
+    detail: string | null,
+    depth: number,
+    seen: Set<string>,
+    out: Expansion,
+  ): Promise<void> {
+    const p = resolution.principal
+    if (p.disabled) {
+      out.failures.push(rejected(550, '5.2.1', `<${address.address}>: mailbox disabled`))
+      return
+    }
+    if (p.account === null) return this.#members(address, p, depth, seen, out)
+    if (out.locals.has(p.account)) {
+      this.#log.info(`${address.address}: account ${p.account} already gets a copy`)
+      return
+    }
+    out.locals.set(p.account, { address, resolution, principal: p, account: p.account, detail })
+  }
+
+  /** A group or list principal without a mailbox of its own: its members get the copy. */
+  async #members(address: Address, p: Principal, depth: number, seen: Set<string>, out: Expansion): Promise<void> {
+    if (!p.members?.length) {
+      out.failures.push(UNKNOWN_USER(address.address))
+      return
+    }
+    if (depth >= this.#o.maxDepth) {
+      out.failures.push(rejected(550, '5.4.6', `<${address.address}>: group nesting too deep (loop?)`))
+      return
+    }
+    for (const id of p.members) {
+      const member = await this.#o.directory.principal(id, this.#signal)
+      if (member === null) {
+        this.#log.warn(`${address.address}: member ${id} does not exist`)
+        continue
+      }
+      if (seen.has(`principal:${id}`)) continue
+      const next = new Set(seen).add(`principal:${id}`)
+      const memberAddress = toAddress(member.emails[0] ?? address.address)
+      await this.#principal(
+        memberAddress,
+        { type: 'principal', principal: member, detail: null },
+        null,
+        depth + 1,
+        next,
+        out,
+      )
+    }
+  }
+}
+
+/** A directory failure is temporary: the recipient is retried. */
+export const directoryFailure = (address: string): RecipientOutcome =>
+  deferred(451, '4.4.3', `<${address}>: directory unavailable, try again later`)

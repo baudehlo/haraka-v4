@@ -1,0 +1,585 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: v3 server/plugin objects are untyped
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import { BlockList, isIPv6 } from 'node:net'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
+import { type ConfigLoader, createConfigLoader, pluginConfig, schema } from '@haraka/config'
+import {
+  type AnyPluginDefinition,
+  clockServiceRef,
+  createKernel,
+  createLogger,
+  dnsServiceRef,
+  HarakaError,
+  jsonSink,
+  type Kernel,
+  type KernelPlugin,
+  type ListenerInfo,
+  type ListenerName,
+  type Logger,
+  type LogSink,
+  loadPlugins,
+  logfmtSink,
+  metricsServiceRef,
+  parsePluginsFile,
+  type QueueId,
+  ServiceRegistry,
+  type ServerInfo,
+  createNotes,
+  textSink,
+  type TlsCredentials,
+  type TransactionId,
+} from '@haraka/core'
+import { logger as legacyLogger, registry as legacyRegistry } from '@haraka/legacy'
+import { queueStoreRef } from '@haraka/queue'
+import {
+  auth as authExtension,
+  chunking,
+  createExtensionRegistry,
+  dsn,
+  eightBitMime,
+  enhancedStatusCodes,
+  pipelining,
+  size,
+  smtpUtf8,
+  starttls,
+} from '@haraka/smtp'
+import { createStoreService, storeServiceRef } from '@haraka/store'
+import { messageIndexer } from '@haraka/message-index'
+import { createWireDriver, type RunningListener } from '@haraka/wire'
+import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
+import { httpSchema, logSchema, readListeners, readMe, readServices, smtpSchema, tlsSchema } from './config.ts'
+import { systemResolver } from './dns.ts'
+import { createHookTable } from './hook-table.ts'
+import type { HarakaHooks } from './hooks.ts'
+import { type RunningHttp, startHttp } from './http.ts'
+import { injectConnection } from './inject.ts'
+import { bindLegacy, legacyPluginDefinition, loadLegacyPlugin } from './legacy/plugins.ts'
+import { Registry, subscribeMetrics } from './metrics.ts'
+import { defaultEnqueue } from './queue-default.ts'
+import {
+  adminRoutesExtensionPoint,
+  type AdminRoute,
+  type CreateServerOptions,
+  type Explanation,
+  type HealthReport,
+  type InjectedConnection,
+  type Server,
+} from './server.ts'
+import type { HarakaService, HttpMount, ListenSpec, ServiceContext, ServiceFactory, TcpMount } from './service.ts'
+import { createSmtpHandler } from './smtp/handler.ts'
+import { storeService } from './store-service.ts'
+import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
+import type { SmtpSession } from './smtp/state.ts'
+
+interface Running {
+  readonly mount: TcpMount
+  readonly listener: RunningListener
+}
+
+function sinkFor(format: 'text' | 'json' | 'logfmt', write: (line: string) => void): LogSink {
+  return format === 'json' ? jsonSink(write) : format === 'logfmt' ? logfmtSink(write) : textSink(write)
+}
+
+/** Reads `<file>`'s text in daemon or library mode: a library object may be the text, a list of lines, or absent. */
+async function rawText(loader: ConfigLoader, file: string): Promise<string> {
+  const raw = ((await loader.raw(file, 'binary')) as unknown) ?? ''
+  if (Array.isArray(raw)) return raw.join('\n')
+  return Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw)
+}
+
+function blockList(cidrs: readonly string[]): BlockList | null {
+  if (cidrs.length === 0) return null
+  const list = new BlockList()
+  for (const cidr of cidrs) {
+    const [addr = '', bits] = cidr.split('/')
+    const type = isIPv6(addr) ? 'ipv6' : 'ipv4'
+    if (bits === undefined) list.addAddress(addr, type)
+    else list.addSubnet(addr, Number(bits), type)
+  }
+  return list
+}
+
+const isLoopback = (ip: string) => /^(::ffff:)?127\.|^::1$/.test(ip)
+
+/**
+ * Library mode and the daemon's core (00 §3.2.11): the same server the `haraka` CLI runs. Boot order: config, log,
+ * services, plugins (setup, then the kernel), service factories in `config/services` order, then `listen()`.
+ */
+export async function createServer(options: CreateServerOptions): Promise<Server> {
+  const dirMode = 'dir' in options.config
+  const configDir = dirMode ? path.resolve((options.config as { dir: string }).dir) : null
+  const root = configDir === null ? null : path.basename(configDir) === 'config' ? path.dirname(configDir) : configDir
+  const worker = Number(process.env.HARAKA_WORKER ?? 0)
+  const scope = `worker:${worker}` as const
+
+  // --- logging: config log.ini unless the embedder brings sinks
+  const bootLog = createLogger(
+    { sinks: options.log?.sinks ?? [textSink((l) => process.stdout.write(`${l}\n`))], level: 'info' },
+    { scope: 'boot' },
+  )
+  const loader = createConfigLoader(
+    configDir === null
+      ? { kind: 'objects', objects: options.config as Readonly<Record<string, unknown>>, env: options.env ?? false }
+      : { kind: 'directory', dir: configDir, watch: (options.config as { watch?: boolean }).watch ?? false },
+    bootLog,
+  )
+  const logCfg = (await loader.load('log.ini', logSchema)).current().value.main
+  const sinks = options.log?.sinks ?? [sinkFor(logCfg.format, (l) => process.stdout.write(`${l}\n`))]
+  const level = options.log?.level ?? logCfg.level
+  const log = createLogger({ sinks, level }, { scope })
+  const boot = log.child({ scope: 'boot', origin: 'haraka' })
+  // v3 plugins log through the v3 logger; route its lines to the same place at the same level
+  legacyLogger.set_loglevel(level.toUpperCase())
+  legacyLogger.set_format(logCfg.format === 'text' ? 'DEFAULT' : logCfg.format.toUpperCase())
+  const embedded = options.log?.sinks
+  if (embedded) {
+    legacyLogger.sink = (line) => {
+      for (const s of embedded) s.write({ time: Date.now(), level: 'info', msg: line, scope: 'boot' })
+    }
+  }
+
+  const smtpCfg = (await loader.load('smtp.ini', smtpSchema)).current().value
+  const httpCfg = (await loader.load('http.ini', httpSchema)).current().value
+  const me = await readMe(loader)
+  const listenerConfigs = await readListeners(loader)
+  const serviceNames = await readServices(loader)
+
+  // --- services
+  const registry = new ServiceRegistry()
+  const metrics = new Registry()
+  const unsubscribeMetrics = subscribeMetrics(metrics)
+  const injected = new Set((options.services ?? []).map((p) => p.ref.id))
+  for (const p of options.services ?? []) registry.provide(p.ref, p.impl)
+  if (!injected.has(metricsServiceRef.id)) registry.provide(metricsServiceRef, metrics)
+  if (!injected.has(dnsServiceRef.id)) registry.provide(dnsServiceRef, systemResolver())
+  if (!injected.has(clockServiceRef.id))
+    registry.provide(clockServiceRef, { now: Date.now, monotonic: () => performance.now() })
+  if (options.queue && !injected.has(queueStoreRef.id)) registry.provide(queueStoreRef, options.queue)
+  if (options.store && !injected.has(storeServiceRef.id)) {
+    registry.provide(
+      storeServiceRef,
+      createStoreService({
+        driver: options.store.mailStore,
+        blobs: options.store.blobs,
+        notifier: options.store.notifier,
+        indexer: messageIndexer,
+      }),
+    )
+  }
+  const adminRoutes: AdminRoute[] = []
+  registry.publish('haraka', adminRoutesExtensionPoint, { add: (route) => void adminRoutes.push(route) })
+
+  // --- plugins
+  if (root !== null) {
+    process.env.HARAKA ??= root
+    process.env.HARAKA_TEST_ROOT ??= root
+  }
+  const server: ServerInfo = {
+    name: me,
+    notes: createNotes('server', legacyRegistry.server.notes as Record<string, unknown>),
+    listeners: [],
+    worker,
+  }
+  const legacyServer = legacyRegistry.server as Record<string, any>
+  legacyServer.cluster = {
+    isPrimary: worker === 0,
+    isMaster: worker === 0,
+    worker: worker === 0 ? undefined : { id: worker },
+  }
+  legacyLogger.add_log_methods(legacyServer, 'server')
+  bindLegacy(server, { connection: legacyServer as never })
+  const sessionOf = new WeakMap<object, SmtpSession>()
+  const table = createHookTable((txn) => sessionOf.get(txn) as never)
+  const pluginsText = await rawText(loader, 'plugins')
+  const file = parsePluginsFile(pluginsText)
+  const configOf = pluginConfig(loader)
+  const loaded = await loadPlugins({
+    file,
+    root: root ?? process.cwd(),
+    byValue: options.plugins ?? [],
+    config: (def, binding) => configOf(def, binding),
+    legacy: async (source, binding) => {
+      const plugin = loadLegacyPlugin(path.basename(source.path, '.js'))
+      return legacyPluginDefinition(plugin as never, table, binding) as AnyPluginDefinition
+    },
+  })
+  const drain = new AbortController()
+  const shutdownSteps: (() => unknown)[] = []
+  await setupPlugins(loaded.plugins, registry, boot, drain.signal, shutdownSteps)
+  const kernel: Kernel<HarakaHooks> = createKernel<HarakaHooks>({
+    hooks: table,
+    plugins: loaded.plugins,
+    services: registry,
+    log,
+    deadlineMs: smtpCfg.main.plugin_timeout,
+    signal: drain.signal,
+    listeners: listenerConfigs.map((l) => l.name),
+  })
+  const init = await kernel.lifecycle(
+    worker === 0 && process.env.HARAKA_WORKER === undefined ? 'init_master' : 'init_child',
+    server,
+  )
+  if (init.failure) throw init.failure
+  boot.info(`loaded ${loaded.plugins.length} plugins: ${loaded.plugins.map((p) => p.binding.plugin).join(', ')}`)
+
+  // --- TLS certificates (tls.ini)
+  const tlsCfg = (await loader.load('tls.ini', tlsSchema)).current().value.main
+  const readPem = (name: string) => {
+    if (name.startsWith('-----BEGIN')) return Buffer.from(name)
+    if (configDir === null) return null
+    const p = path.resolve(configDir, name)
+    return fs.existsSync(p) ? fs.readFileSync(p) : null
+  }
+  const key = readPem(tlsCfg.key)
+  const cert = readPem(tlsCfg.cert)
+  const creds: TlsCredentials | null =
+    key && cert ? { key, cert, names: [me], notAfter: Number.MAX_SAFE_INTEGER } : null
+  const certStore = { name: 'tls.ini', lookup: async () => creds }
+
+  // --- delivery rules: directory when installed, else smtp.ini host_list
+  const hostList = new Set(smtpCfg.main.host_list.map((h) => h.toLowerCase()))
+  const rules: DeliveryRules = {
+    async domain(domain, signal) {
+      const dir = registry.find(directoryServiceRef)
+      if (dir === undefined) return hostList.has(domain) ? 'local' : null
+      const info = await dir.domain(domain, signal)
+      if (info === null) return null
+      return info.kind === 'relay' ? 'relay' : 'local'
+    },
+    async exists(address, signal) {
+      const dir = registry.find(directoryServiceRef)
+      if (dir === undefined) return true
+      return (await dir.resolveAddress(address, signal)).type !== 'unknown'
+    },
+    get enqueue() {
+      const q = registry.find(queueStoreRef)
+      return q === undefined ? null : defaultEnqueue(q, rules)
+    },
+  }
+
+  // --- explain
+  const explained = new Map<string, ExplainRecord>()
+  const recordExplain = (id: string, record: ExplainRecord) => {
+    explained.set(id, record)
+    if (explained.size > smtpCfg.main.explain_keep) explained.delete(explained.keys().next().value as string)
+  }
+
+  // --- service composition (config/services order)
+  const services: HarakaService[] = []
+  const ctx: ServiceContext = { config: loader, me, root, log, services: registry, kernel, signal: drain.signal }
+  let smtpDrivers = 0
+  const builtin: Record<string, ServiceFactory> = { smtp: smtpService, store: storeService }
+  for (const name of serviceNames) {
+    const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
+    for (const p of service.provides ?? []) registry.provide(p.ref, p.impl)
+    services.push(service)
+  }
+
+  function smtpService(): HarakaService {
+    const tcp: TcpMount[] = listenerConfigs.map((l) => {
+      const tlsMode = l.tls === 'starttls' && creds === null ? 'none' : l.tls
+      if (l.tls === 'starttls' && creds === null)
+        boot.warn(`listener ${l.name}: no certificate in tls.ini, STARTTLS off`)
+      if (l.tls === 'implicit' && creds === null)
+        throw new HarakaError('CONFIG_INVALID', `listener ${l.name}: implicit TLS needs tls.ini key and cert`)
+      const info: ListenerInfo = {
+        name: l.name,
+        protocol: 'smtp',
+        host: l.host,
+        port: l.port,
+        implicitTls: tlsMode === 'implicit',
+      }
+      const extensions = createExtensionRegistry([
+        pipelining,
+        size(smtpCfg.main.max_message_bytes),
+        eightBitMime,
+        smtpUtf8,
+        ...(tlsMode === 'starttls' ? [starttls] : []),
+        enhancedStatusCodes,
+        chunking,
+        dsn,
+      ])
+      const sasl = () => registry.find(saslServiceRef) ?? null
+      if (l.auth !== 'none') {
+        extensions.register(
+          authExtension((session) => {
+            const s = sasl()
+            if (s === null) return []
+            return s.mechanisms({
+              protocol: 'smtp',
+              remoteIp: session.remote.ip,
+              tls: session.tls,
+              service: 'smtp',
+              host: me,
+            })
+          }),
+        )
+      }
+      const rt: SmtpRuntime = {
+        listener: info,
+        kernel,
+        services: registry,
+        settings: {
+          me,
+          auth: l.auth,
+          xclient: blockList(smtpCfg.xclient.hosts),
+          maxMessageBytes: smtpCfg.main.max_message_bytes,
+          maxReceived: smtpCfg.main.max_received,
+          addReceived: smtpCfg.headers.add_received,
+          cleanAuthResults: smtpCfg.headers.clean_auth_results,
+          banner: smtpCfg.main.banner,
+        },
+        extensions,
+        rules,
+        get sasl() {
+          return sasl()
+        },
+        legacyServer,
+        sessionOf,
+        explained: recordExplain,
+      }
+      const handler = createSmtpHandler(
+        rt,
+        {
+          mode: 'smtp',
+          extensions,
+          maxCommandLine: 512,
+          maxDataLine: 992,
+          maxMessageBytes: smtpCfg.main.max_message_bytes,
+          maxErrors: smtpCfg.main.max_errors,
+          limits: {},
+          bareLineEndings: smtpCfg.main.bare_lf,
+          earlyTalkerDelayMs: smtpCfg.main.early_talker_delay,
+        },
+        { open: () => void smtpDrivers++, close: () => void smtpDrivers-- },
+      )
+      const listen: ListenSpec = {
+        host: l.host,
+        port: l.port,
+        protocol: 'smtp',
+        tls: tlsMode,
+        ...(l.proxy ? { proxyTrusted: l.proxy_trusted } : {}),
+        idleMs: smtpCfg.main.idle_timeout,
+      }
+      return { listener: l.name, listen, handler }
+    })
+    return { name: 'smtp', tcp, health: () => [{ name: 'smtp', ok: true, detail: `${smtpDrivers} sessions` }] }
+  }
+
+  // --- HTTP: admin API core + every service's mounts
+  const core = {
+    health: () => health(),
+    metrics: () => metrics.render(),
+    explain: (id: string) => explain(id as TransactionId),
+    queue: () => registry.find(queueStoreRef),
+  }
+  const routes = () => [...adminCoreRoutes(core), ...adminRoutes]
+  const mounts = (): HttpMount[] => [adminMount(routes), ...services.flatMap((s) => s.http ?? [])]
+  const adminToken = httpCfg.admin.token
+  const authorize = async (mount: HttpMount, request: Request, peer: string): Promise<Response | null> => {
+    if (mount.auth !== 'operator') return null
+    const p = new URL(request.url).pathname
+    if (PROBES.has(p)) return null
+    const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
+    if (adminToken ? given === adminToken : isLoopback(peer)) return null
+    return new Response('operator credentials required\n', { status: 401, headers: { 'www-authenticate': 'Bearer' } })
+  }
+
+  // --- the Server
+  const wire = createWireDriver()
+  const running: Running[] = []
+  let http: RunningHttp | null = null
+  let state: 'booted' | 'listening' | 'draining' | 'closed' = 'booted'
+
+  const listenerFor = async (service: HarakaService, mount: TcpMount): Promise<ListenSpec> => {
+    if (mount.listen) return mount.listen
+    const raw = ((await loader.raw(`${service.name}.ini`, 'ini')) ?? {}) as Record<string, Record<string, unknown>>
+    const section = raw[`listener:${mount.listener}`]
+    if (section === undefined)
+      throw new HarakaError('CONFIG_INVALID', `${service.name}.ini has no [listener:${mount.listener}]`)
+    const v = (await schema({
+      host: 'string=0.0.0.0',
+      port: 'int',
+      tls: 'enum:none|starttls|implicit=none',
+      proxy_trusted: 'list=',
+    })['~standard'].validate(section)) as {
+      value?: { host: string; port: number; tls: 'none' | 'starttls' | 'implicit'; proxy_trusted: string[] }
+      issues?: unknown
+    }
+    if (v.value === undefined)
+      throw new HarakaError('CONFIG_INVALID', `${service.name}.ini [listener:${mount.listener}] is invalid`)
+    return {
+      host: v.value.host,
+      port: v.value.port,
+      protocol: service.name as ListenSpec['protocol'],
+      tls: v.value.tls,
+      proxyTrusted: v.value.proxy_trusted.filter(Boolean),
+    }
+  }
+
+  function health(): HealthReport {
+    const checks = services.flatMap((s) => s.health?.() ?? [])
+    const ready = state === 'listening' && checks.every((c) => c.ok)
+    return { live: state !== 'closed', ready, checks }
+  }
+
+  async function explain(id: TransactionId | QueueId): Promise<Explanation | null> {
+    let txnId: string = id
+    const record =
+      explained.get(txnId) ??
+      (await (async () => {
+        const item = await registry.find(queueStoreRef)?.get(id as QueueId)
+        if (item?.origin.txn) {
+          txnId = item.origin.txn
+          return explained.get(txnId)
+        }
+        return undefined
+      })())
+    if (record === undefined) return null
+    return { id, decisions: record.decisions, changes: record.changes }
+  }
+
+  const result: Server = {
+    get listeners() {
+      return running.map((r) => r.listener.info)
+    },
+    async listen() {
+      for (const service of services) await service.start?.()
+      for (const service of services) {
+        for (const mount of service.tcp ?? []) {
+          const spec = await listenerFor(service, mount)
+          const listener = await wire.listen(
+            {
+              options: {
+                listener: {
+                  name: mount.listener as ListenerName,
+                  protocol: spec.protocol,
+                  host: spec.host,
+                  port: spec.port,
+                  implicitTls: spec.tls === 'implicit',
+                },
+                tls: { mode: spec.tls, certStore, handshakeTimeoutMs: 10_000, minVersion: tlsCfg.min_version },
+                proxy: {
+                  enabled: (spec.proxyTrusted?.length ?? 0) > 0,
+                  versions: [1, 2],
+                  trusted: spec.proxyTrusted ?? [],
+                  headerTimeoutMs: 30_000,
+                },
+                timeouts: { idleMs: spec.idleMs ?? 300_000, writeStallMs: 30_000 },
+                backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
+                logProtocol: log.isLevelEnabled('protocol'),
+              },
+              handler: mount.handler,
+              reusePort: process.env.HARAKA_REUSEPORT === '1',
+              backlog: 511,
+            },
+            log.child({ scope, origin: service.name }),
+          )
+          running.push({ mount, listener })
+        }
+      }
+      ;(server as { listeners: readonly ListenerInfo[] }).listeners = running.map((r) => r.listener.info)
+      if (httpCfg.main.enabled) {
+        http = await startHttp({
+          host: httpCfg.main.host,
+          port: httpCfg.main.port,
+          ...(httpCfg.main.tls && creds ? { tls: { key: creds.key, cert: creds.cert } } : {}),
+          mounts,
+          authorize,
+          log,
+        })
+      }
+      state = 'listening'
+      boot.notice(
+        `listening: ${running.map((r) => `${r.listener.info.name}=${r.listener.info.host}:${r.listener.info.port}`).join(' ')}${http ? ` http=${http.host}:${http.port}` : ''}`,
+      )
+      return running.map((r) => r.listener)
+    },
+    get http() {
+      return http
+    },
+    inject(listenerName: string, remote = { ip: '127.0.0.1', port: 40000 }): InjectedConnection {
+      for (const service of services) {
+        const mount = service.tcp?.find((m) => m.listener === listenerName)
+        if (mount === undefined) continue
+        return injectConnection(
+          mount.handler,
+          { remote, local: { ip: '127.0.0.1', port: 25 }, proxy: null, tls: null },
+          log.child({ scope }),
+        )
+      }
+      throw new HarakaError('LISTENER_UNKNOWN', `no listener named ${listenerName}`)
+    },
+    reload: () => loader.reload(),
+    health,
+    explain,
+    async drain(deadlineMs) {
+      if (state === 'closed' || state === 'draining') return
+      state = 'draining'
+      boot.notice(`draining, deadline ${deadlineMs} ms`)
+      await Promise.all([
+        ...running.map((r) => r.listener.drain(deadlineMs)),
+        ...services.map((s) => s.drain?.(deadlineMs)),
+      ])
+      drain.abort()
+    },
+    async close() {
+      if (state === 'closed') return
+      await result.drain(0)
+      state = 'closed'
+      await http?.close()
+      for (const step of shutdownSteps.reverse()) await step()
+      await registry.find(queueStoreRef)?.close()
+      await loader.close()
+      unsubscribeMetrics()
+    },
+  }
+  return result
+}
+
+/** `config/services` lines name packages: their `service` export (or default export) is the factory. */
+async function resolveFactory(name: string, root: string | null): Promise<ServiceFactory> {
+  let url: string
+  try {
+    url = pathToFileURL(createRequire(path.join(root ?? process.cwd(), 'package.json')).resolve(name)).href
+  } catch {
+    url = name
+  }
+  const mod = (await import(url)) as { service?: unknown; default?: unknown }
+  const factory = mod.service ?? mod.default
+  if (typeof factory !== 'function') throw new HarakaError('SERVICE_INVALID', `${name} exports no service factory`)
+  return factory as ServiceFactory
+}
+
+/**
+ * Native `setup()` (00 §4.3): modules before the plugins they extend, each with its config, the services, its
+ * extension points and shutdown steps.
+ */
+async function setupPlugins(
+  plugins: readonly KernelPlugin[],
+  registry: ServiceRegistry,
+  log: Logger,
+  signal: AbortSignal,
+  shutdown: (() => unknown)[],
+): Promise<void> {
+  const defs = plugins.map((p) => p.definition).filter((d, i, all) => all.findIndex((x) => x.name === d.name) === i)
+  for (const def of defs) for (const b of def.provides ?? []) registry.publish(def.name, b.point, b.api)
+  const order = [...defs].sort((a, b) => (b.extends?.length ?? 0) - (a.extends?.length ?? 0))
+  for (const def of order) {
+    if (def.setup === undefined) continue
+    const binding = plugins.find((p) => p.definition === def) as KernelPlugin
+    await def.setup({
+      log: log.child({ scope: 'boot', origin: def.name }),
+      config: binding.config as never,
+      services: registry,
+      signal,
+      provideService: (ref, impl) => registry.provide(ref, impl),
+      extensionPoint: (point) => registry.extensionPoint(def.name, def.extends ?? [], point),
+      onShutdown: (step) => void shutdown.push(step),
+      onReload: () => undefined,
+    })
+  }
+}
