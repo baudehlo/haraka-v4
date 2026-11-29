@@ -36,7 +36,9 @@ const ADDRESS_FIELDS = [
 const ID_FIELDS = ['message-id', 'in-reply-to', 'references', 'resent-message-id']
 const DATE_FIELDS = ['date', 'resent-date']
 const URL_FIELDS = ['list-help', 'list-unsubscribe', 'list-subscribe', 'list-post', 'list-owner', 'list-archive']
-const TEXT_FIELDS = ['subject', 'comments', 'keywords', 'list-id']
+const TEXT_FIELDS = ['subject', 'comments', 'keywords']
+/** Defined by RFC 5322 with no parsed form in RFC 8621 §4.1.2. */
+const RAW_FIELDS = ['return-path', 'received']
 
 /** RFC 8621 §4.1.2: the forms each known field may be parsed as. Unknown fields allow every form. */
 export function formAllowed(name: string, form: HeaderForm): boolean {
@@ -49,6 +51,7 @@ export function formAllowed(name: string, form: HeaderForm): boolean {
     known(DATE_FIELDS, ['Date']) ??
     known(URL_FIELDS, ['URLs']) ??
     known(TEXT_FIELDS, ['Text']) ??
+    known(RAW_FIELDS, []) ??
     true
   )
 }
@@ -77,12 +80,19 @@ export function parseHeaderProperty(property: string): HeaderProperty {
 
 const unfold = (raw: string) => raw.replace(/\r?\n(?=[ \t])/g, '')
 
+/** RFC 8621 §4.1.2.2: unfolded, leading spaces removed, encoded words decoded without control characters, NFC. */
 export function asText(raw: string): string {
-  return decodeWords(unfold(raw)).trim()
+  return decodeText(unfold(raw).replace(/^ +/, ''))
 }
 
+const decodeText = (s: string) =>
+  [...decodeWords(s)]
+    .filter((ch) => ch === '\t' || (ch.charCodeAt(0) >= 0x20 && ch.charCodeAt(0) !== 0x7f))
+    .join('')
+    .normalize('NFC')
+
 const toAddress = (a: EnvelopeAddress): EmailAddress => ({
-  name: a.name === null ? null : decodeWords(a.name),
+  name: a.name === null ? null : decodeText(a.name),
   email: a.host === null ? (a.mailbox ?? '') : `${a.mailbox ?? ''}@${a.host}`,
 })
 
@@ -91,7 +101,7 @@ export function asGroupedAddresses(raw: string): EmailAddressGroup[] {
   let group: EmailAddressGroup | null = null
   for (const a of parseAddresses(unfold(raw))) {
     if (a.host === null && a.mailbox !== null) {
-      group = { name: decodeWords(a.mailbox), addresses: [] }
+      group = { name: decodeText(a.mailbox), addresses: [] }
       out.push(group)
     } else if (a.host === null && a.mailbox === null) group = null
     else if (group) group.addresses.push(toAddress(a))
@@ -152,10 +162,10 @@ export function asDate(raw: string): string | null {
   const ms = parseDate(text)
   if (ms === null) return null
   const zone = /([+-])(\d\d)(\d\d)\s*$/.exec(text)
-  const named = /\b([A-Z]{1,3})\s*$/.exec(text)
+  const named = /\b([A-Z]{1,3})\s*$/i.exec(text)
   const offset = zone
     ? (zone[1] === '-' ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3]))
-    : (ZONES[named?.[1] ?? 'UT'] ?? 0)
+    : (ZONES[named?.[1]?.toUpperCase() ?? 'UT'] ?? 0)
   return offsetDate(ms, offset)
 }
 

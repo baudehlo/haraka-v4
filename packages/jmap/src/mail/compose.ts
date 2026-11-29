@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { isObject } from '../args.ts'
 import { invalidProperties, SetError } from '../errors.ts'
-import { type HeaderForm, parseHeaderProperty } from './headers.ts'
+import { type HeaderForm, type HeaderProperty, parseHeaderProperty } from './headers.ts'
 
 /** Resolves a blobId the client referenced to its bytes, or null when the account cannot see it. */
 export type BlobSource = (blobId: string) => Promise<Uint8Array | null>
@@ -9,6 +9,7 @@ export type BlobSource = (blobId: string) => Promise<Uint8Array | null>
 const CRLF = '\r\n'
 
 const isAscii = (s: string) => [...s].every((ch) => ch.charCodeAt(0) < 0x80)
+const hasControl = (s: string) => [...s].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
 
 /** RFC 2047 B-encoded words of at most 75 characters, never splitting a UTF-8 sequence. */
 export function encodeWords(text: string): string {
@@ -34,7 +35,8 @@ const ATEXT = /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ ]+$/
 
 /** A display name as an RFC 5322 phrase: atoms, a quoted string, or encoded words. */
 export function encodePhrase(name: string): string {
-  if (!isAscii(name)) return encodeWords(name)
+  // ASCII that looks like an encoded word is encoded too, so a reader cannot decode it into something else
+  if (!isAscii(name) || /=\?/.test(name)) return encodeWords(name)
   if (ATEXT.test(name) && !/^ | $| {2}/.test(name)) return name
   return `"${name.replace(/(["\\])/g, '\\$1')}"`
 }
@@ -46,16 +48,32 @@ export interface AddressInput {
 
 export const formatAddress = (a: AddressInput) => (a.name ? `${encodePhrase(a.name)} <${a.email}>` : a.email)
 
+function invalid(property: string, why: string): never {
+  throw invalidProperties([property], why)
+}
+
+const ZONE = /^(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i
+
 /** RFC 5322 §3.3 date-time from an RFC 3339 date keeping its offset. */
-export function rfc5322Date(date: string): string {
-  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)$/i.exec(date)
-  if (!m) throw invalidProperties(['sentAt'], 'sentAt must be an RFC 3339 date')
-  const [, y, mo, d, h, mi, s, z] = m as unknown as string[]
-  const zone = (z as string).toUpperCase() === 'Z' ? '+0000' : (z as string).replace(':', '')
-  const local = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)))
-  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][local.getUTCDay()]
-  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(mo) - 1]
-  return `${day}, ${Number(d)} ${month} ${y} ${h}:${mi}:${s} ${zone}`
+export function rfc5322Date(property: string, date: string): string {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(.*)$/i.exec(date)
+  const [y, mo, d, h, mi, s] = (m?.slice(1, 7) ?? []).map(Number) as number[]
+  const at = new Date(Date.UTC(y as number, (mo as number) - 1, d, h, mi, s))
+  if (
+    !m ||
+    !ZONE.test(m[7] as string) ||
+    at.getUTCMonth() !== (mo as number) - 1 ||
+    at.getUTCDate() !== d ||
+    at.getUTCHours() !== h ||
+    at.getUTCMinutes() !== mi ||
+    at.getUTCSeconds() !== s
+  )
+    invalid(property, 'must be an RFC 3339 date-time')
+  const z = m[7] as string
+  const zone = z.toUpperCase() === 'Z' ? '+0000' : z.replace(':', '')
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][at.getUTCDay()]
+  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][at.getUTCMonth()]
+  return `${day}, ${d} ${month} ${m[1]} ${m[4]}:${m[5]}:${m[6]} ${zone}`
 }
 
 /** Folds a header line at whitespace so lines stay within 78 characters where possible (RFC 5322 §2.2.3). */
@@ -74,15 +92,12 @@ export function fold(line: string): string {
   return out.join(CRLF)
 }
 
-function invalid(property: string, why: string): never {
-  throw invalidProperties([property], why)
-}
-
 const addressList = (property: string, v: unknown): AddressInput[] => {
   if (!Array.isArray(v) || !v.every((a) => isObject(a) && typeof a.email === 'string'))
     invalid(property, 'must be a list of EmailAddress')
   for (const a of v as AddressInput[])
-    if (/[\r\n<>]/.test(a.email) || (a.name && /[\r\n]/.test(a.name))) invalid(property, 'bad address')
+    if (/[\r\n<>]/.test(a.email) || (a.name !== undefined && a.name !== null && !/^[^\r\n]*$/.test(String(a.name))))
+      invalid(property, 'bad address')
   return v as AddressInput[]
 }
 
@@ -99,7 +114,11 @@ export function formatForm(property: string, form: HeaderForm, value: unknown): 
     case 'Addresses':
       return ` ${addressList(property, value).map(formatAddress).join(', ')}`
     case 'GroupedAddresses': {
-      if (!Array.isArray(value)) invalid(property, 'must be a list of groups')
+      if (
+        !Array.isArray(value) ||
+        !value.every((g) => isObject(g) && (g.name === null || (typeof g.name === 'string' && !/[\r\n]/.test(g.name))))
+      )
+        invalid(property, 'must be a list of EmailAddressGroup')
       return ` ${(value as { name: string | null; addresses: unknown }[])
         .map((g) => {
           const list = addressList(property, g.addresses).map(formatAddress).join(', ')
@@ -113,7 +132,7 @@ export function formatForm(property: string, form: HeaderForm, value: unknown): 
       return ` ${(value as string[]).map((id) => `<${id}>`).join(' ')}`
     case 'Date':
       if (typeof value !== 'string') invalid(property, 'must be a Date')
-      return ` ${rfc5322Date(value)}`
+      return ` ${rfc5322Date(property, value)}`
     case 'URLs':
       if (!Array.isArray(value) || !value.every((u) => typeof u === 'string' && !/[\s<>]/.test(u)))
         invalid(property, 'must be a list of URLs')
@@ -135,43 +154,55 @@ const CONVENIENCE: Readonly<Record<string, [string, HeaderForm]>> = {
   references: ['References', 'MessageIds'],
 }
 
-/** Header lines from an object's `headers`, `header:*` and (for the top level) convenience properties. */
-function headerLines(obj: Readonly<Record<string, unknown>>, convenience: boolean): { name: string; value: string }[] {
-  const out: { name: string; value: string }[] = []
-  const add = (property: string, name: string, value: string) => {
-    if (name.toLowerCase() === 'content-transfer-encoding')
-      invalid(property, 'Content-Transfer-Encoding is set by the server')
-    out.push({ name, value })
+/** One header field a client property asked for. */
+interface Field {
+  readonly property: string
+  readonly name: string
+  readonly line: string
+}
+
+const at = (path: string, key: string) => (path ? `${path}/${key}` : key)
+
+function headerProperty(property: string): HeaderProperty {
+  try {
+    return parseHeaderProperty(property.slice(property.lastIndexOf('/') + 1))
+  } catch (err) {
+    invalid(property, (err as Error).message)
   }
+}
+
+/**
+ * The fields of an object's `header:*` and (for the top level) convenience properties. RFC 8621 §4.6: no `headers`
+ * property, and no two properties for one field.
+ */
+function headerFields(obj: Readonly<Record<string, unknown>>, path: string, convenience: boolean): Field[] {
+  if (obj.headers !== undefined && obj.headers !== null)
+    invalid(at(path, 'headers'), 'set each header field as a header: property')
+  const out: Field[] = []
   const claimed = new Map<string, string>()
-  const claim = (property: string, name: string) => {
+  const add = (property: string, name: string, value: string, raw: boolean) => {
     const lower = name.toLowerCase()
     const other = claimed.get(lower)
     if (other !== undefined && other !== property) invalid(property, `${name} is also set by ${other}`)
     claimed.set(lower, property)
+    // a Raw value is sent as given; folding would change it
+    out.push({ property, name, line: raw ? `${name}:${value}` : fold(`${name}:${value}`) })
   }
-  if (obj.headers !== undefined && obj.headers !== null) {
-    if (!Array.isArray(obj.headers) || !obj.headers.every((h) => isObject(h) && typeof h.name === 'string'))
-      invalid('headers', 'must be a list of EmailHeader')
-    for (const h of obj.headers as { name: string; value: unknown }[]) {
-      if (!/^[\x21-\x39\x3b-\x7e]+$/.test(h.name)) invalid('headers', `bad header name ${h.name}`)
-      claim('headers', h.name)
-      add('headers', h.name, formatForm('headers', 'Raw', h.value))
-    }
-  }
-  for (const [property, value] of Object.entries(obj)) {
-    if (!property.startsWith('header:')) continue
-    const prop = parseHeaderProperty(property)
-    claim(property, prop.name)
+  for (const [key, value] of Object.entries(obj)) {
+    if (!key.startsWith('header:') || value === undefined || value === null) continue
+    const property = at(path, key)
+    const prop = headerProperty(property)
+    if (!/^[\x21-\x39\x3b-\x7e]+$/.test(prop.name)) invalid(property, `bad header name ${prop.name}`)
+    if (prop.name.toLowerCase() === 'content-transfer-encoding')
+      invalid(property, 'Content-Transfer-Encoding is set by the server')
     const values = prop.all ? (Array.isArray(value) ? value : invalid(property, 'must be a list')) : [value]
-    for (const v of values) add(property, prop.name, formatForm(property, prop.form, v))
+    for (const v of values) add(property, prop.name, formatForm(property, prop.form, v), prop.form === 'Raw')
   }
   if (convenience)
     for (const [property, [name, form]] of Object.entries(CONVENIENCE)) {
       const value = obj[property]
       if (value === undefined || value === null) continue
-      claim(property, name)
-      add(property, name, formatForm(property, form, value))
+      add(property, name, formatForm(property, form, value), false)
     }
   return out
 }
@@ -186,6 +217,7 @@ export interface PartInput {
   readonly language?: readonly string[] | null
   readonly location?: string | null
   readonly name?: string | null
+  readonly size?: number | null
   readonly subParts?: readonly PartInput[] | null
   readonly [property: string]: unknown
 }
@@ -204,6 +236,33 @@ const PART_PROPERTIES = new Set([
   'location',
   'subParts',
 ])
+
+const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+
+/** The string part properties that reach header fields; each is checked so it cannot inject a line. */
+const PART_STRINGS: Readonly<Record<string, RegExp>> = {
+  partId: /^.+$/,
+  blobId: /^.+$/,
+  type: /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/,
+  charset: TOKEN,
+  disposition: TOKEN,
+  cid: /^[^\s<>]+$/,
+  location: /^[\x21-\x7e]+$/,
+}
+
+function checkPart(part: PartInput, path: string): void {
+  const unknown = Object.keys(part).filter((k) => !PART_PROPERTIES.has(k) && !k.startsWith('header:'))
+  if (unknown.length) invalid(at(path, unknown[0] as string), 'unknown property')
+  for (const [key, re] of Object.entries(PART_STRINGS)) {
+    const v = part[key]
+    if (v !== undefined && v !== null && (typeof v !== 'string' || !re.test(v))) invalid(at(path, key), 'bad value')
+  }
+  if (part.name !== undefined && part.name !== null && (typeof part.name !== 'string' || hasControl(part.name)))
+    invalid(at(path, 'name'), 'bad value')
+  const lang = part.language
+  if (lang !== undefined && lang !== null && !(Array.isArray(lang) && lang.every((l) => /^[A-Za-z0-9-]+$/.test(l))))
+    invalid(at(path, 'language'), 'must be a list of language tags')
+}
 
 function qpEncode(text: string): string {
   const out: string[] = []
@@ -237,15 +296,55 @@ const base64Lines = (bytes: Uint8Array) =>
       .match(/.{1,76}/g) ?? []
   ).join(CRLF)
 
+const PARAM_SEGMENT = 60
+
+/** A MIME parameter: a token, a quoted string, or RFC 2231 extended value split into continuations when long. */
 function paramValue(name: string, value: string): string {
-  if (isAscii(value) && /^[\x21-\x7e]+$/.test(value) && !/[()<>@,;:\\"/[\]?=]/.test(value)) return `${name}=${value}`
-  if (isAscii(value)) return `${name}="${value.replace(/(["\\])/g, '\\$1')}"`
-  return `${name}*=utf-8''${encodeURIComponent(value).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`
+  if (value.length <= PARAM_SEGMENT && TOKEN.test(value)) return `${name}=${value}`
+  if (value.length <= PARAM_SEGMENT && isAscii(value)) return `${name}="${value.replace(/(["\\])/g, '\\$1')}"`
+  const encoded = encodeURIComponent(value).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+  if (encoded.length <= PARAM_SEGMENT) return `${name}*=utf-8''${encoded}`
+  const pieces: string[] = []
+  let piece = ''
+  for (const [t] of encoded.matchAll(/%[0-9A-F]{2}|[^%]/g)) {
+    if (piece.length + t.length > PARAM_SEGMENT) {
+      pieces.push(piece)
+      piece = ''
+    }
+    piece += t
+  }
+  pieces.push(piece)
+  return pieces.map((p, i) => `${name}*${i}*=${i ? '' : "utf-8''"}${p}`).join('; ')
 }
 
-/** Lines of a part; a message/rfc822 body is kept as its bytes. */
+/** A built part: its lines (a message/rfc822 body is kept as its bytes), media type, and client header fields. */
 interface Built {
+  readonly type: string
   readonly lines: (string | Uint8Array)[]
+  readonly custom: readonly Field[]
+}
+
+/** Content-Disposition, -ID, -Language and -Location from a part's properties. */
+function contentLines(part: PartInput): string[] {
+  const lines: string[] = []
+  if (part.disposition || part.name) {
+    const d = [part.disposition ?? 'attachment']
+    if (part.name) d.push(paramValue('filename', part.name))
+    lines.push(fold(`Content-Disposition: ${d.join('; ')}`))
+  }
+  if (part.cid) lines.push(`Content-ID: <${part.cid}>`)
+  if (part.language?.length) lines.push(`Content-Language: ${part.language.join(', ')}`)
+  if (part.location) lines.push(`Content-Location: ${part.location}`)
+  return lines
+}
+
+/** The part's own header fields; one the server writes from the part's properties may not be given again. */
+function customFields(part: PartInput, path: string, generated: readonly string[]): Field[] {
+  const names = new Set(generated.map((l) => l.slice(0, l.indexOf(':')).toLowerCase()))
+  const fields = headerFields(part, path, false)
+  for (const f of fields)
+    if (names.has(f.name.toLowerCase())) invalid(f.property, `${f.name} is set from the part's properties`)
+  return fields
 }
 
 /** Builds the RFC 5322 message for Email/set create (RFC 8621 §4.6). */
@@ -256,27 +355,32 @@ export async function composeEmail(
 ): Promise<Uint8Array> {
   for (const p of ['id', 'blobId', 'threadId', 'size', 'hasAttachment', 'preview'])
     if (p in email) invalid(p, `${p} is set by the server`)
-  const bodyValues = (email.bodyValues ?? {}) as Record<string, { value?: unknown; isTruncated?: unknown }>
+  const bodyValues = (email.bodyValues ?? {}) as Record<
+    string,
+    { value?: unknown; isTruncated?: unknown; isEncodingProblem?: unknown }
+  >
   if (!isObject(bodyValues)) invalid('bodyValues', 'must be an object')
   for (const [id, v] of Object.entries(bodyValues))
-    if (!isObject(v) || typeof v.value !== 'string' || v.isTruncated === true)
-      invalid(`bodyValues/${id}`, 'must be an untruncated EmailBodyValue')
+    if (!isObject(v) || typeof v.value !== 'string' || v.isTruncated === true || v.isEncodingProblem === true)
+      invalid(`bodyValues/${id}`, 'must be an untruncated EmailBodyValue without an encoding problem')
   const usedValues = new Set<string>()
 
-  const leaf = async (part: PartInput, path: string, defaultType: string | null): Promise<Built> => {
-    const type = (part.type ?? defaultType ?? 'application/octet-stream').toLowerCase()
-    const own = headerLines(part, false).filter((h) => !/^content-/i.test(h.name))
+  const leaf = async (part: PartInput, path: string, defaultType: string): Promise<Built> => {
+    const type = (part.type ?? defaultType).toLowerCase()
     let body: string | Uint8Array
     let cte: string
     let charset: string | null = null
     if (part.partId !== undefined && part.partId !== null) {
-      if (part.blobId) invalid(path, 'partId and blobId are exclusive')
+      if (part.blobId) invalid(at(path, 'blobId'), 'partId and blobId are exclusive')
+      if (part.charset !== undefined && part.charset !== null) invalid(at(path, 'charset'), 'not allowed with partId')
+      if (part.size !== undefined && part.size !== null) invalid(at(path, 'size'), 'not allowed with partId')
       const value = bodyValues[part.partId]?.value
-      if (typeof value !== 'string') invalid(path, `no bodyValue ${part.partId}`)
-      if (!type.startsWith('text/')) invalid(path, 'a partId part must be text')
+      if (typeof value !== 'string') invalid(at(path, 'partId'), `no bodyValue ${part.partId}`)
+      if (!type.startsWith('text/')) invalid(at(path, 'type'), 'a partId part must be text')
       usedValues.add(part.partId)
       charset = 'utf-8'
-      if (isAscii(value) && value.split(/\r?\n/).every((l) => l.length <= 998)) {
+      const lines = value.split(/\r?\n/)
+      if (lines.every((l) => isAscii(l) && !hasControl(l.replaceAll('\t', '')) && l.length <= 998)) {
         cte = '7bit'
         body = value.replace(/\r?\n/g, CRLF)
       } else {
@@ -298,45 +402,49 @@ export async function composeEmail(
     const params = [type]
     if (charset) params.push(`charset=${charset}`)
     if (part.name && !part.disposition) params.push(paramValue('name', part.name))
-    const lines: (string | Uint8Array)[] = [
-      fold(`Content-Type: ${params.join('; ')}`),
-      `Content-Transfer-Encoding: ${cte}`,
-    ]
-    if (part.disposition || part.name) {
-      const d = [part.disposition ?? 'attachment']
-      if (part.name) d.push(paramValue('filename', part.name))
-      lines.push(fold(`Content-Disposition: ${d.join('; ')}`))
+    const generated = [fold(`Content-Type: ${params.join('; ')}`), ...contentLines(part)]
+    const custom = customFields(part, path, generated)
+    return {
+      type,
+      custom,
+      lines: [...generated, `Content-Transfer-Encoding: ${cte}`, ...custom.map((f) => f.line), '', body],
     }
-    if (part.cid) lines.push(`Content-ID: <${part.cid}>`)
-    if (part.language?.length) lines.push(`Content-Language: ${part.language.join(', ')}`)
-    if (part.location) lines.push(`Content-Location: ${part.location}`)
-    for (const h of own) lines.push(fold(`${h.name}:${h.value}`))
-    lines.push('', body)
-    return { lines }
   }
 
-  const multipart = (subtype: string, parts: readonly Built[], extra: readonly string[] = []): Built => {
+  const multipart = (subtype: string, parts: readonly Built[], extra: readonly string[] = [], custom: Field[] = []) => {
     const boundary = `=_${randomBytes(12).toString('hex')}`
-    const lines: (string | Uint8Array)[] = [`Content-Type: multipart/${subtype}; boundary="${boundary}"`, ...extra, '']
+    // RFC 2387 §3.1: multipart/related names the media type of its root
+    const root = subtype === 'related' && parts[0] ? `; type="${parts[0].type}"` : ''
+    const lines: (string | Uint8Array)[] = [
+      `Content-Type: multipart/${subtype}; boundary="${boundary}"${root}`,
+      ...extra,
+      ...custom.map((f) => f.line),
+      '',
+    ]
     for (const p of parts) lines.push(`--${boundary}`, ...p.lines)
     lines.push(`--${boundary}--`, '')
-    return { lines }
+    return { type: `multipart/${subtype}`, lines, custom }
   }
 
   const structure = async (part: PartInput, path: string): Promise<Built> => {
     if (!isObject(part)) invalid(path, 'must be an EmailBodyPart')
-    const unknown = Object.keys(part).filter((k) => !PART_PROPERTIES.has(k) && !k.startsWith('header:'))
-    if (unknown.length) invalid(path, `unknown properties ${unknown.join(', ')}`)
+    checkPart(part, path)
     const type = (part.type ?? '').toLowerCase()
-    if (type.startsWith('multipart/') || part.subParts) {
-      if (!Array.isArray(part.subParts) || !type.startsWith('multipart/'))
-        invalid(path, 'multipart parts need a multipart type and subParts')
-      const subs: Built[] = []
-      for (const [i, s] of part.subParts.entries()) subs.push(await structure(s, `${path}/subParts/${i}`))
-      const extra = headerLines(part, false).map((h) => fold(`${h.name}:${h.value}`))
-      return multipart(type.slice('multipart/'.length), subs, extra)
-    }
-    return leaf(part, path, 'text/plain')
+    if (!type.startsWith('multipart/') && (part.subParts === undefined || part.subParts === null))
+      return leaf(part, path, 'text/plain')
+    if (!Array.isArray(part.subParts) || !type.startsWith('multipart/'))
+      invalid(at(path, 'subParts'), 'multipart parts need a multipart type and subParts')
+    for (const p of ['partId', 'blobId', 'charset'])
+      if (part[p] !== undefined && part[p] !== null) invalid(at(path, p), 'not allowed on a multipart part')
+    const subs: Built[] = []
+    for (const [i, s] of part.subParts.entries()) subs.push(await structure(s, `${path}/subParts/${i}`))
+    const extra = contentLines(part)
+    return multipart(
+      type.slice('multipart/'.length),
+      subs,
+      extra,
+      customFields(part, path, ['Content-Type:', ...extra]),
+    )
   }
 
   let body: Built
@@ -349,21 +457,23 @@ export async function composeEmail(
       const v = email[name]
       if (v === undefined || v === null) return []
       if (!Array.isArray(v) || !v.every(isObject)) invalid(name, 'must be a list of EmailBodyPart')
+      for (const [i, p] of v.entries()) checkPart(p, `${name}/${i}`)
       return v as PartInput[]
     }
     const text = list('textBody')
     const html = list('htmlBody')
     const attachments = list('attachments')
-    if (text.length > 1 || (text[0] && (text[0].type ?? 'text/plain') !== 'text/plain'))
-      invalid('textBody', 'one text/plain part at most')
-    if (html.length > 1 || (html[0] && (html[0].type ?? 'text/html') !== 'text/html'))
-      invalid('htmlBody', 'one text/html part at most')
+    if (text.length > 1 || (text[0] && (text[0].type ?? 'text/plain').toLowerCase() !== 'text/plain'))
+      invalid('textBody', 'must be one text/plain part')
+    if (html.length > 1 || (html[0] && (html[0].type ?? 'text/html').toLowerCase() !== 'text/html'))
+      invalid('htmlBody', 'must be one text/html part')
     const textPart = text[0] ? await leaf(text[0], 'textBody/0', 'text/plain') : null
     const htmlPart = html[0] ? await leaf(html[0], 'htmlBody/0', 'text/html') : null
     let main: Built =
       textPart && htmlPart
         ? multipart('alternative', [textPart, htmlPart])
-        : (textPart ?? htmlPart ?? { lines: ['Content-Type: text/plain; charset=utf-8', '', ''] })
+        : (textPart ??
+          htmlPart ?? { type: 'text/plain', lines: ['Content-Type: text/plain; charset=utf-8', '', ''], custom: [] })
     const inline: Built[] = []
     const files: Built[] = []
     for (const [i, a] of attachments.entries()) {
@@ -375,19 +485,23 @@ export async function composeEmail(
     body = files.length ? multipart('mixed', [main, ...files]) : main
   }
   const unused = Object.keys(bodyValues).filter((id) => !usedValues.has(id))
-  if (unused.length) invalid('bodyValues', `unreferenced values ${unused.join(', ')}`)
+  if (unused.length) invalid(`bodyValues/${unused[0]}`, 'unreferenced body value')
 
-  const headers = headerLines(email, true)
+  const headers = headerFields(email, '', true)
   const names = new Set(headers.map((h) => h.name.toLowerCase()))
-  for (const h of headers) if (/^content-/i.test(h.name)) invalid('headers', 'Content-* headers belong on body parts')
-  const top: string[] = headers.map((h) => fold(`${h.name}:${h.value}`))
-  if (!names.has('date')) top.push(`Date: ${rfc5322Date(new Date(opts.now()).toISOString().replace(/\.\d+Z$/, 'Z'))}`)
+  for (const h of headers) if (/^content-/i.test(h.name)) invalid(h.property, 'Content-* fields belong on body parts')
+  // the root part's fields are the message's: RFC 8621 §4.6 forbids giving one on both
+  for (const f of body.custom)
+    if (names.has(f.name.toLowerCase())) invalid(f.property, `${f.name} is also set on the Email`)
+  const top: string[] = headers.map((h) => h.line)
+  if (!names.has('date'))
+    top.push(`Date: ${rfc5322Date('sentAt', new Date(opts.now()).toISOString().replace(/\.\d+Z$/, 'Z'))}`)
   if (!names.has('message-id')) top.push(`Message-ID: <${randomBytes(12).toString('hex')}@${opts.hostname}>`)
   top.push('MIME-Version: 1.0')
   const chunks: Buffer[] = []
   for (const [i, line] of [...top, ...body.lines].entries()) {
     if (i) chunks.push(Buffer.from(CRLF))
-    chunks.push(typeof line === 'string' ? Buffer.from(line) : Buffer.from(line))
+    chunks.push(Buffer.from(line))
   }
   return new Uint8Array(Buffer.concat(chunks))
 }

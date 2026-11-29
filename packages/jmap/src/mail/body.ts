@@ -107,6 +107,8 @@ export function decodeTransfer(bytes: Uint8Array, encoding: string): Uint8Array 
   if (enc !== 'quoted-printable') return bytes
   const text = Buffer.from(bytes)
     .toString('latin1')
+    // RFC 2045 §6.7 (3): trailing whitespace on a line is transport padding
+    .replace(/[ \t]+(?=\r?\n|$)/g, '')
     .replace(/=\r?\n/g, '')
   const out: number[] = []
   for (let i = 0; i < text.length; i++) {

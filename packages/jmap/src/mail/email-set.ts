@@ -29,7 +29,6 @@ import {
   mailboxIdsObject,
   parsedProperties,
 } from './email.ts'
-import { parseHeaderProperty } from './headers.ts'
 
 export interface EmailSetOptions {
   readonly hostname: string
@@ -175,18 +174,17 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         .catch((err) => fail(op.ids, err))
     for (const m of moves) {
       try {
-        const add = [...m.add]
-        const remove = [...m.remove]
         // one add and one remove is an IMAP MOVE: one commit, and spam training sees it (07 §5)
-        while (add.length && remove.length) {
-          const from = remove.shift() as Copy
-          const to = add.shift() as MailboxId
+        const pairs = Math.min(m.add.length, m.remove.length)
+        // plain copies first, while every current copy still exists to copy from
+        const source = m.rec.copies[0] as Copy
+        for (const to of m.add.slice(pairs))
+          await account.store.copy(source.mailbox, uidSet([source.uid]), to, false, origin, ctx.signal)
+        for (const [i, to] of m.add.slice(0, pairs).entries()) {
+          const from = m.remove[i] as Copy
           await account.store.copy(from.mailbox, uidSet([from.uid]), to, true, origin, ctx.signal)
         }
-        const source = m.rec.copies.find((c) => !m.remove.includes(c)) ?? (m.rec.copies[0] as Copy)
-        for (const to of add)
-          await account.store.copy(source.mailbox, uidSet([source.uid]), to, false, origin, ctx.signal)
-        if (remove.length) await removeCopies(account, remove, ctx)
+        if (m.remove.length > pairs) await removeCopies(account, m.remove.slice(pairs), ctx)
       } catch (err) {
         fail([m.rawId], err)
       }
@@ -208,7 +206,6 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         for (const p of Object.keys(message))
           if (!EMAIL_PROPERTIES.includes(p) && !p.startsWith('header:'))
             throw invalidProperties([p], 'unknown property')
-        for (const p of Object.keys(message)) if (p.startsWith('header:')) parseHeaderProperty(p)
         const bytes = await composeEmail(
           message,
           (blobId) => blobBytes(account, ctx.resolveId(blobId) ?? blobId, ctx),
@@ -256,7 +253,8 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         const flags = keywordsArg(obj.keywords)
         const receivedAt = receivedAtArg(obj.receivedAt, opts.now())
         const blob = await resolveBlob(account, blobId, ctx)
-        if (!blob) throw new SetError('blobNotFound', `blob ${blobId} not found`, { notFound: [blobId] })
+        // RFC 8621 §4.8: an unknown blobId is invalidProperties here, not blobNotFound
+        if (!blob) throw invalidProperties(['blobId'], `blob ${blobId} not found`)
         const written = blobId.includes(':')
           ? await writeBlob(account, (await blobBytes(account, blobId, ctx)) as Uint8Array, ctx)
           : { id: blobId as BlobId, size: blob.size, created: false }
