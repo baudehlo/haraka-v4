@@ -26,6 +26,7 @@ import type { DirectoryBackend, PrincipalRole, TokenVerifier } from './directory
 import { DirectoryError } from './directory/errors.ts'
 import { createLdapDirectory, type LdapDirectoryOptions } from './directory/ldap.ts'
 import { openPostgresDb } from './directory/postgres.ts'
+import { routedDirectory } from './directory/routed.ts'
 import { sealKey } from './directory/sealed.ts'
 import type { SqlDb } from './directory/sql-db.ts'
 import { SqlKeyValueStore } from './directory/sql-kv.ts'
@@ -129,7 +130,7 @@ export async function ldapOptions(cfg: AuthConfig, cwd: string): Promise<LdapDir
   }
 }
 
-export async function openDirectory(
+async function openInternal(
   cfg: AuthConfig,
   cwd: string,
   log: Logger,
@@ -157,13 +158,37 @@ export async function openDirectory(
       throw new ConfigError('CONFIG_INVALID', 'auth.ini [directory] url is required for postgres', [])
     return sql(await openPostgresDb({ connectionString: cfg.directory.url, schema: cfg.directory.schema }))
   }
-  if (cfg.directory.backend === 'ldap') {
-    const directory = createLdapDirectory(await ldapOptions(cfg, cwd))
-    return { directory, db: null, close: () => directory.close() }
-  }
   const file = path.resolve(cwd, cfg.directory.path)
   await fs.mkdir(path.dirname(file), { recursive: true })
   return sql(openSqliteDb(file))
+}
+
+/**
+ * The directory auth.ini names. `backend = ldap` is LDAP only; an `[ldap] url` next to an internal backend routes the
+ * `[ldap] domains` to LDAP and everything else to the internal directory.
+ */
+export async function openDirectory(
+  cfg: AuthConfig,
+  cwd: string,
+  log: Logger,
+  seams: AuthServiceSeams,
+): Promise<{ directory: DirectoryBackend; db: SqlDb | null; close(): Promise<void> }> {
+  if (cfg.directory.backend === 'ldap' && !seams.directory) {
+    const directory = createLdapDirectory(await ldapOptions(cfg, cwd))
+    return { directory, db: null, close: () => directory.close() }
+  }
+  const internal = await openInternal(cfg, cwd, log, seams)
+  if (!cfg.ldap.url || seams.directory) return internal
+  const ldap = createLdapDirectory(await ldapOptions(cfg, cwd))
+  const domains = cfg.ldap.domains.map((d) => d.split(':')[0] as string)
+  return {
+    directory: routedDirectory([{ backend: ldap, domains }], internal.directory),
+    db: internal.db,
+    close: async () => {
+      await ldap.close()
+      await internal.close()
+    },
+  }
 }
 
 function openKv(
