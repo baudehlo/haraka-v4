@@ -28,6 +28,7 @@
     "@haraka/queue": "*",
     "@haraka/rspamd": "*",
     "@haraka/search-fts5": "*",
+    "@haraka/sieve": "*",
     "@haraka/smtp": "*",
     "@haraka/store": "*",
     "@haraka/store-sqlite": "*",

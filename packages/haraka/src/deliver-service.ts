@@ -1,8 +1,8 @@
 import { directoryServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
-import type { QueueId, TraceId } from '@haraka/core'
-import { createDeliverService, createLmtpHandler, type ForwardRequest, startLocalDelivery } from '@haraka/deliver'
-import { type QueueStore, queueStoreRef } from '@haraka/queue'
+import { createDeliverService, createLmtpHandler, startLocalDelivery } from '@haraka/deliver'
+import { sieveDeliverySeams } from '@haraka/sieve'
+import { queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
 import type { HarakaService, ServiceContext, TcpMount } from './service.ts'
 
@@ -11,33 +11,11 @@ const deliverSchema = schema({
     /** Local deliveries in flight at once per process. */
     concurrency: 'int=4',
   },
+  srs: {
+    /** HMAC secret for SRS on redirects and forwards; empty = keep the original sender. */
+    secret: 'secret?',
+  },
 })
-
-/** A redirect or forward becomes a new queue item to the targets' domains (class `remote`), same sender and notes. */
-function forwarder(queue: QueueStore) {
-  return async (req: ForwardRequest, signal?: AbortSignal): Promise<readonly QueueId[]> => {
-    const { Address } = await import('@haraka/email-address')
-    const items = await queue.enqueue(
-      {
-        traceId: req.item.traceId as TraceId,
-        tenant: req.item.tenant,
-        mailFrom: req.item.mailFrom,
-        mailParams: req.item.mailParams,
-        rcpts: req.to.map((to) => {
-          const address = new Address(`<${to}>`) as never as ForwardRequest['item']['mailFrom']
-          const domain = String(address.host).toLowerCase()
-          return { address, params: {}, destination: { class: 'remote', domain, transport: 'smtp', relay: null } }
-        }),
-        notes: req.item.notes,
-        origin: req.item.origin,
-        dsn: req.item.dsn,
-        body: req.body(),
-      },
-      signal,
-    )
-    return items.map((i) => i.id)
-  }
-}
 
 /**
  * The built-in `deliver` service (07 §4.2): the local delivery step behind the `local` queue class, and LMTP-in for
@@ -45,15 +23,23 @@ function forwarder(queue: QueueStore) {
  * listed before it in config/services; the queue store from `queueStoreRef`.
  */
 export async function deliverService(ctx: ServiceContext): Promise<HarakaService> {
-  const cfg = (await ctx.config.load('deliver.ini', deliverSchema)).current().value.main
+  const all = (await ctx.config.load('deliver.ini', deliverSchema)).current().value
+  const cfg = all.main
   const raw = ((await ctx.config.raw('deliver.ini', 'ini')) ?? {}) as Record<string, unknown>
   const queue = ctx.services.find(queueStoreRef)
+  const seams = sieveDeliverySeams({
+    services: ctx.services,
+    me: ctx.me,
+    log: ctx.log,
+    ...(all.srs.secret ? { srs: { secret: all.srs.secret } } : {}),
+  })
   const deliver = createDeliverService({
     directory: ctx.services.get(directoryServiceRef),
     store: ctx.services.get(storeServiceRef),
     log: ctx.log,
     kernel: ctx.kernel as never,
-    ...(queue === undefined ? {} : { forward: forwarder(queue) }),
+    sieve: seams.sieve,
+    forward: seams.forward,
   })
   let worker: ReturnType<typeof startLocalDelivery> | null = null
   const tcp: TcpMount[] =
