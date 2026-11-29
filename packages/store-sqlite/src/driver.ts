@@ -127,22 +127,15 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   const open = new Map<AccountId, Open>()
   const rounds = opts.fullfsync ? new CommitRounds() : null
   const owns = opts.owns ?? (() => true)
-  const syncHandles = new Map<string, Promise<fs.promises.FileHandle>>()
-  const syncHandle = (file: string) => {
-    let h = syncHandles.get(file)
-    if (h) return h
-    // segments are few and long-lived; keep the most recent handles open
-    if (syncHandles.size >= 8) {
-      const [oldest, old] = syncHandles.entries().next().value as [string, Promise<fs.promises.FileHandle>]
-      syncHandles.delete(oldest)
-      void old.then((o) => o.close()).catch(() => undefined)
+  // one open per blob batch: microseconds next to the F_FULLFSYNC, and no handle outlives its segment
+  const fsyncFile = async (file: string) => {
+    const handle = await fs.promises.open(file, 'r')
+    try {
+      await handle.sync()
+    } finally {
+      await handle.close()
     }
-    h = fs.promises.open(file, 'r')
-    syncHandles.set(file, h)
-    h.catch(() => syncHandles.delete(file))
-    return h
   }
-  const fsyncFile = async (file: string) => (await syncHandle(file)).sync()
 
   const check = (account: AccountId) => {
     if (!owns(account)) throw new StoreError('STORE_UNAVAILABLE', `account ${account} belongs to another store process`)
@@ -301,8 +294,6 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
         : fsyncFile(file),
     async close() {
       for (const account of [...open.keys()]) await close(account)
-      for (const h of syncHandles.values()) await h.then((o) => o.close()).catch(() => undefined)
-      syncHandles.clear()
     },
   }
 }
