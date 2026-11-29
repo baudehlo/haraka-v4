@@ -210,9 +210,10 @@ describe('Dovecot differential: replay', () => {
     ]
     await diffMain(args, out, fakeDocker)
     const calls = dockerCalls()
-    assert.deepEqual(calls[0], ['rm', '-f', 'haraka-v4-dovecot-diff'])
-    assert.ok(calls[1]?.includes(`127.0.0.1:${ref.imapPort}:31143`))
-    assert.deepEqual(calls.at(-1), ['rm', '-f', 'haraka-v4-dovecot-diff'])
+    const run = calls.find((c) => c[0] === 'run') ?? []
+    assert.match(run[3] ?? '', /^haraka-v4-dovecot-diff-/)
+    assert.ok(run.includes(`127.0.0.1:${ref.imapPort}:31143`))
+    assert.deepEqual(calls.at(-1), ['rm', '-f', run[3]])
     const container = await startDovecot(ref.imapPort, ref.lmtpPort, fakeDocker)
     await container.stop()
   })

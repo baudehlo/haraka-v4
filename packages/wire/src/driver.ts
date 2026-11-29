@@ -90,11 +90,22 @@ export interface RunningListener {
   drain(deadlineMs: number): Promise<void>
 }
 
+export interface ConnectTarget {
+  /** The address dialled. */
+  readonly host: string
+  readonly port: number
+  readonly tls?: TlsOptions
+  /** The name sent as SNI and checked against the server certificate; `host` by default. */
+  readonly servername?: string
+  /** The source IP to bind. */
+  readonly localAddress?: string
+}
+
 export interface WireDriver {
   listen<In, Ev>(spec: ListenerSpec<In, Ev>, log: Logger): Promise<RunningListener>
   /** Drive an engine over an already-connected socket (outbound client, LMTP to a store). */
   connect<In, Ev>(
-    target: { readonly host: string; readonly port: number; readonly tls?: TlsOptions },
+    target: ConnectTarget,
     handler: ProtocolHandler<In, Ev>,
     log: Logger,
     signal?: AbortSignal,
