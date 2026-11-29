@@ -27,6 +27,8 @@ export interface SuiteOptions {
   readonly assets?: string
   /** Keep the data here instead of a temp dir removed on close. */
   readonly dataDir?: string
+  /** http.ini `[admin] token`: the core's operator routes then refuse loopback clients without it. */
+  readonly adminToken?: string
 }
 
 /**
@@ -58,7 +60,10 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
           'listener:mx': { host: '127.0.0.1', port: 0, tls: 'none', auth: 'none' },
           'listener:submission': { host: '127.0.0.1', port: 0, tls: 'none', auth: 'required' },
         },
-        http: { main: { host: '127.0.0.1', port: opts.port ?? 0 } },
+        http: {
+          main: { host: '127.0.0.1', port: opts.port ?? 0 },
+          ...(opts.adminToken ? { admin: { token: opts.adminToken } } : {}),
+        },
         store: { main: { driver: 'memory', blob: 'memory' } },
         queue: { main: { dir: path.join(tmp, 'queue'), fsync: false } },
         outbound: { main: { me: ME } },
