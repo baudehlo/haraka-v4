@@ -24,6 +24,17 @@ with HTTP mounts `/.well-known/jmap`, `/jmap/session`, `/jmap/api`, `/jmap/uploa
 - Auth seam: Bearer token map, directory Basic/Bearer; s-auth's request verifier plugs in as an authenticator.
 - Store threading (decision N5) in `packages/store/src/service.ts` (`threadIdFor`).
 
+## Numbers (2026-11-29)
+
+- 233 tests in `packages/jmap/test` (HTTP end to end on the in-memory store, plus unit tests), about 3 s.
+- Coverage of `packages/jmap/src`: 99.6% lines, 96.9% branches, 97.2% functions.
+- Interop: jmap-client-ts 1.0.0 (MIT, dev dependency) runs session, Mailbox, Email query/get/set/changes against the
+  server (`test/client.test.ts`).
+- Suite smoke run (examples/suite copied to /tmp with ports 25025/25080 and `@haraka/jmap` in config/services): the
+  session and Email/query answer over the shared HTTP listener with the dev directory's Basic auth. The SMTP side
+  answered `451 Queuing declined or disabled` at end of DATA, so no mail reached the store in that run (s-server's
+  suite config; reported).
+
 ## Gaps
 
 - WebSocket needs the shared listener's `upgrade` event (requests.md R1); `serveJmap` handles it standalone.
