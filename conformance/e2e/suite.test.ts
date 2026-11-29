@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -681,5 +682,51 @@ describe('the quickstart install, end to end', () => {
     assert.equal(lifted.status, 204, lifted.body)
     const again = await imapLogin()
     again.close()
+  })
+  test('graceful drain: SIGTERM to `haraka -c` lets a session in DATA finish; the message is delivered', async () => {
+    await server.close()
+    const cli = path.join(import.meta.dirname, '..', '..', 'packages', 'haraka', 'src', 'cli.ts')
+    const child = spawn(process.execPath, [cli, '-c', root], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', (d: Buffer) => {
+      out += d.toString()
+    })
+    child.stderr.on('data', (d: Buffer) => {
+      out += d.toString()
+    })
+    const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)))
+    try {
+      const submissionPort = await eventually(
+        'the CLI is listening',
+        async () => Number(/listening:.*\bsubmission=[\d.]+:(\d+)/.exec(out)?.[1]) || null,
+        60_000,
+      )
+      const c = await LineClient.connect(submissionPort)
+      assert.match(await c.smtp(null), /^220 /m)
+      await c.smtp('EHLO client.test')
+      assert.match(await c.smtp('STARTTLS'), /^220 /m)
+      await c.starttls()
+      await c.smtp('EHLO client.test')
+      const plain = Buffer.from(`\0${ADMIN.user}\0${ADMIN.pass}`).toString('base64')
+      assert.match(await c.smtp(`AUTH PLAIN ${plain}`), /^235 /m)
+      await c.smtp(`MAIL FROM:<${ADMIN.user}>`)
+      await c.smtp(`RCPT TO:<postmaster@${DOMAIN}>`)
+      assert.match(await c.smtp('DATA'), /^354 /m)
+      c.write(`From: <${ADMIN.user}>\r\nTo: <postmaster@${DOMAIN}>\r\nSubject: e2e during drain\r\n\r\n`)
+      child.kill('SIGTERM')
+      await new Promise((r) => setTimeout(r, 500))
+      c.write('the server is draining\r\n.\r\n')
+      const reply = await c.smtp(null)
+      await new Promise((r) => setTimeout(r, 300))
+      assert.match(reply, /^250 /m, out.slice(-3000))
+      await c.smtp('QUIT').catch(() => '')
+      c.close()
+      assert.equal(await exited, 0, out.slice(-2000))
+    } finally {
+      child.kill('SIGKILL')
+    }
+    await bootServer()
+    const uids = await imapFind(ADMIN, 'INBOX', 'SUBJECT "e2e during drain"')
+    assert.equal(uids.length, 1)
   })
 })
