@@ -75,7 +75,7 @@ export const defaultSettings: ImapSettings = {
   literalPlus: true,
   sessionsPerAccount: 50,
   sessionsPerIp: 20,
-  compress: false,
+  compress: true,
   condstore: true,
   qresync: true,
   sort: true,
