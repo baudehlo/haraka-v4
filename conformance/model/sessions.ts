@@ -68,26 +68,27 @@ export function sessionSteps(sessions: number, maxSteps: number): fc.Arbitrary<S
     { weight: 8, arbitrary: fc.record({ s, a: action }) },
     { weight: 2, arbitrary: fc.record({ s, idle: fc.record({ s, a: change }) }) },
   )
-  return fc.array(step, { minLength: 1, maxLength: maxSteps })
+  return fc.array(step, { minLength: 1, maxLength: maxSteps, size: 'max' })
 }
 
 /** what a session's current command lets the server send (RFC 9051 section 7.5.1) */
-type Context = 'none' | 'seq' | 'uid' | 'other' | 'idle'
+export type Context = 'none' | 'seq' | 'uid' | 'other' | 'idle'
 
-interface View {
+export interface View {
   kind: Kind
   conn: RawImap
   /** UID per sequence number; null until a FETCH names it */
   slots: (number | null)[]
-  /** per UID: last MODSEQ and flags seen together */
-  seen: Map<number, { modseq: number; flags: string }>
+  /** per UID: the last MODSEQ and the flags seen with it (null: a FETCH with MODSEQ alone, e.g. after STORE .SILENT) */
+  seen: Map<number, { modseq: number; flags: string | null }>
   uidvalidity: number
   highestModseq: number
 }
 
+/** \Recent is per session; Dovecot sets $HasAttachment/$HasNoAttachment itself */
 const flagKey = (list: Iterable<string>) =>
   [...list]
-    .filter((f) => f !== '\\Recent')
+    .filter((f) => f !== '\\Recent' && !/^\$Has(No)?Attachment$/.test(f))
     .sort()
     .join(' ')
 
@@ -97,6 +98,8 @@ export class SessionModel {
   views: View[] = []
   failures: string[] = []
   log: string[] = []
+  /** how long an IDLE session waits for pushed updates; 0 skips the EXISTS-push check (Dovecot pushes later) */
+  idlePushMs = 200
   #idle = 0
 
   readonly port: number
@@ -151,9 +154,9 @@ export class SessionModel {
   /** runs one command in a session; lines that came before it were sent with no command in progress */
   async #command(v: View, command: string, ctx: Context): Promise<string[]> {
     await new Promise((r) => setImmediate(r))
-    this.#observe(v, v.conn.drain(), 'none')
+    this.observe(v, v.conn.drain(), 'none')
     const lines = await this.#run(v.conn, command)
-    this.#observe(v, lines.slice(0, -1), ctx)
+    this.observe(v, lines.slice(0, -1), ctx)
     return lines
   }
 
@@ -182,7 +185,7 @@ export class SessionModel {
   }
 
   /** `own` collects the flags of FETCH lines answering this FETCH or STORE; `fetching` exempts a FETCH's answers */
-  #observe(v: View, lines: string[], ctx: Context, own?: Map<number, string>, fetching = false): void {
+  observe(v: View, lines: string[], ctx: Context, own?: Map<number, string>, fetching = false): void {
     for (const line of lines) {
       let m = line.match(/^\* (\d+) EXISTS$/)
       if (m) {
@@ -258,9 +261,10 @@ export class SessionModel {
       const modseq = Number(modM[1])
       const last = v.seen.get(uid)
       if (last && modseq < last.modseq) this.fail(v, `UID ${uid} MODSEQ dropped ${last.modseq} -> ${modseq}`)
-      if (last && flags !== undefined && modseq === last.modseq && flags !== last.flags)
+      if (last?.flags != null && flags !== undefined && modseq === last.modseq && flags !== last.flags)
         this.fail(v, `UID ${uid} flags changed (${last.flags} -> ${flags}) at the same MODSEQ ${modseq}`)
-      if (!last || modseq >= last.modseq) v.seen.set(uid, { modseq, flags: flags ?? last?.flags ?? '' })
+      if (!last || modseq > last.modseq) v.seen.set(uid, { modseq, flags: flags ?? null })
+      else if (modseq === last.modseq && last.flags === null && flags !== undefined) last.flags = flags
     }
     if (own && flags !== undefined) own.set(uid, flags)
   }
@@ -279,9 +283,9 @@ export class SessionModel {
   async #fetch(v: View, command: string, ctx: Context, addressed: number[] | 'all', fetching: boolean): Promise<void> {
     const own = new Map<number, string>()
     await new Promise((r) => setImmediate(r))
-    this.#observe(v, v.conn.drain(), 'none')
+    this.observe(v, v.conn.drain(), 'none')
     const lines = await this.#run(v.conn, command)
-    this.#observe(v, lines.slice(0, -1), ctx, own, fetching)
+    this.observe(v, lines.slice(0, -1), ctx, own, fetching)
     for (const [uid, flags] of own) {
       const want = this.live.get(uid)
       if (want && (addressed === 'all' || addressed.includes(uid)) && flagKey(want) !== flags)
@@ -296,10 +300,10 @@ export class SessionModel {
         ? ` (QRESYNC (${v.uidvalidity} ${v.highestModseq}${before.length ? ` ${before.join(',')}` : ''}))`
         : ''
     await new Promise((r) => setImmediate(r))
-    this.#observe(v, v.conn.drain(), 'none')
+    this.observe(v, v.conn.drain(), 'none')
     const lines = await this.#run(v.conn, `SELECT "${this.mailbox}"${param}`)
     const closed = lines.findIndex((l) => /^\* OK \[CLOSED\]/.test(l))
-    if (closed >= 0) this.#observe(v, lines.slice(0, closed), 'other')
+    if (closed >= 0) this.observe(v, lines.slice(0, closed), 'other')
     v.slots = []
     const rest = lines.slice(closed + 1, -1)
     v.uidvalidity = Number(rest.join('\n').match(/UIDVALIDITY (\d+)/)?.[1] ?? 0)
@@ -310,7 +314,7 @@ export class SessionModel {
         if (!this.live.has(uid) && !vanished.has(uid))
           this.fail(v, `QRESYNC re-SELECT did not report expunged UID ${uid}`)
     }
-    this.#observe(v, rest, 'other')
+    this.observe(v, rest, 'other')
     if (resync) await this.#sync(v, param ? 'QRESYNC re-SELECT' : 're-SELECT')
   }
 
@@ -330,7 +334,7 @@ export class SessionModel {
       const flags = a.flags.map((i) => MODEL_FLAGS[i] as string)
       const body = `Subject: model\r\nX-Seq: ${this.ever.size}\r\n\r\nbody\r\n`
       await new Promise((r) => setImmediate(r))
-      this.#observe(v, v.conn.drain(), 'none')
+      this.observe(v, v.conn.drain(), 'none')
       // LITERAL+: a command is not in progress until its literal is received (RFC 9051 section 7.5.1)
       const lines = await v.conn.pipeline([{ command: `APPEND "${this.mailbox}" (${flags.join(' ')})`, literal: body }])
       this.log.push(`C: APPEND (${flags.join(' ')})`, ...lines.map((l) => `S: ${l}`))
@@ -338,7 +342,7 @@ export class SessionModel {
       if (!uid) throw new Error(`APPEND failed: ${lines.at(-1)}`)
       this.live.set(uid, new Set(flags))
       this.ever.add(uid)
-      this.#observe(v, lines.slice(0, -1), 'other')
+      this.observe(v, lines.slice(0, -1), 'other')
       return
     }
     if (a.t === 'noop') return this.#sync(v, 'NOOP')
@@ -420,7 +424,7 @@ export class SessionModel {
     const v = this.views[s] as View
     const other = inner.s === s ? (s + 1) % this.views.length : inner.s
     await new Promise((r) => setImmediate(r))
-    this.#observe(v, v.conn.drain(), 'none')
+    this.observe(v, v.conn.drain(), 'none')
     const tag = `I${++this.#idle}`
     v.conn.socket.write(`${tag} IDLE\r\n`)
     const pushed: string[] = []
@@ -432,7 +436,8 @@ export class SessionModel {
     }
     const before = this.ever.size
     await this.step({ s: other, a: inner.a })
-    for (let line = await v.conn.waitLine(200); line !== null; line = await v.conn.waitLine(50)) pushed.push(line)
+    for (let line = await v.conn.waitLine(this.idlePushMs || 50); line !== null; line = await v.conn.waitLine(50))
+      pushed.push(line)
     v.conn.socket.write('DONE\r\n')
     for (;;) {
       const line = await v.conn.waitLine(5000)
@@ -441,9 +446,9 @@ export class SessionModel {
       pushed.push(line)
     }
     this.log.push(`C: ${tag} IDLE (session ${s}) around session ${other}`, ...pushed.map((l) => `S: ${l}`))
-    if (this.ever.size > before && !pushed.some((l) => /^\* \d+ EXISTS$/.test(l)))
+    if (this.idlePushMs && this.ever.size > before && !pushed.some((l) => /^\* \d+ EXISTS$/.test(l)))
       this.fail(v, 'IDLE did not push EXISTS for a new message')
-    this.#observe(v, pushed, 'idle')
+    this.observe(v, pushed, 'idle')
   }
 
   async finish(): Promise<void> {
@@ -471,6 +476,7 @@ export interface SessionModelOptions {
   maxSteps?: number
   seed?: number
   kinds?: Kind[]
+  idlePushMs?: number
 }
 
 /** one fresh mailbox per run, so a run (and fast-check's shrinking) needs no fresh server */
@@ -482,6 +488,7 @@ export async function runSessionModel(o: SessionModelOptions): Promise<{ runs: n
   await fc.assert(
     fc.asyncProperty(sessionSteps(kinds.length, o.maxSteps ?? 30), async (list) => {
       const model = new SessionModel(o.port, o.user, o.pass, `model-${tag}-${++runs}`, kinds)
+      if (o.idlePushMs !== undefined) model.idlePushMs = o.idlePushMs
       try {
         await model.open()
         for (const step of list) {
@@ -496,12 +503,15 @@ export async function runSessionModel(o: SessionModelOptions): Promise<{ runs: n
       if (model.failures.length)
         throw new Error(`${model.failures.join('\n')}\n--- transcript tail\n${model.log.slice(-40).join('\n')}`)
     }),
-    { numRuns: o.numRuns ?? 20, ...(o.seed === undefined ? {} : { seed: o.seed }), endOnFailure: false },
+    { numRuns: o.numRuns ?? 20, ...(o.seed === undefined ? {} : { seed: o.seed }) },
   )
   return { runs, steps }
 }
 
-/** usage: node conformance/model/sessions.ts --port 23143 [--user imaptest --pass pass] [--runs 200 --steps 30 --seed 1] */
+/**
+ * usage: node conformance/model/sessions.ts --port 23143 [--user imaptest --pass pass] [--runs 200 --steps 30]
+ *   [--seed 1] [--idle-push-ms 200 (0: no IDLE push check)]
+ */
 export async function main(argv: string[], out: Writer = process.stdout): Promise<number> {
   const { values } = parseArgs({
     args: argv,
@@ -512,6 +522,7 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
       runs: { type: 'string', default: '200' },
       steps: { type: 'string', default: '30' },
       seed: { type: 'string' },
+      'idle-push-ms': { type: 'string', default: '200' },
     },
   })
   const opts = {
@@ -520,6 +531,7 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
     pass: values.pass,
     numRuns: Number(values.runs),
     maxSteps: Number(values.steps),
+    idlePushMs: Number(values['idle-push-ms']),
     ...(values.seed === undefined ? {} : { seed: Number(values.seed) }),
   }
   try {
@@ -527,7 +539,8 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
     out.write(`${JSON.stringify({ ok: true, ...r })}\n`)
     return 0
   } catch (err) {
-    out.write(`${JSON.stringify({ ok: false, error: (err as Error).message })}\n`)
+    // fast-check puts the shrunk counterexample in the message and the broken invariant in `cause`
+    out.write(`${(err as Error).message}\n${String((err as Error).cause)}\n`)
     return 1
   }
 }
