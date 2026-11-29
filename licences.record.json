@@ -5,7 +5,43 @@
   "@biomejs/cli-darwin-arm64": [
     "MIT OR Apache-2.0"
   ],
+  "@hapi/address": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/formula": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/hoek": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/pinpoint": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/tlds": [
+    "BSD-3-Clause"
+  ],
+  "@hapi/topo": [
+    "BSD-3-Clause"
+  ],
   "@haraka/email-address": [
+    "MIT"
+  ],
+  "@nodable/entities": [
+    "MIT"
+  ],
+  "@peculiar/asn1-schema": [
+    "MIT"
+  ],
+  "@peculiar/asn1-x509": [
+    "MIT"
+  ],
+  "@peculiar/asn1-x509-logotype": [
+    "MIT"
+  ],
+  "@peculiar/utils": [
+    "MIT"
+  ],
+  "@postalsys/vmc": [
     "MIT"
   ],
   "@redis/bloom": [
@@ -23,6 +59,9 @@
   "@redis/time-series": [
     "MIT"
   ],
+  "@standard-schema/spec": [
+    "MIT"
+  ],
   "@types/node": [
     "MIT"
   ],
@@ -32,10 +71,25 @@
   "@typescript/typescript-darwin-arm64": [
     "Apache-2.0"
   ],
+  "anynum": [
+    "MIT"
+  ],
+  "asn1js": [
+    "BSD-3-Clause"
+  ],
+  "commander": [
+    "MIT"
+  ],
   "encoding-japanese": [
     "MIT"
   ],
   "fast-check": [
+    "MIT"
+  ],
+  "fast-xml-builder": [
+    "MIT"
+  ],
+  "fast-xml-parser": [
     "MIT"
   ],
   "haraka-config": [
@@ -74,6 +128,12 @@
   "ipaddr.js": [
     "MIT"
   ],
+  "is-unsafe": [
+    "MIT"
+  ],
+  "joi": [
+    "BSD-3-Clause"
+  ],
   "libbase64": [
     "MIT"
   ],
@@ -83,7 +143,16 @@
   "libqp": [
     "MIT"
   ],
+  "mailauth": [
+    "MIT"
+  ],
   "mitata": [
+    "MIT"
+  ],
+  "nodemailer": [
+    "MIT-0"
+  ],
+  "path-expression-matcher": [
     "MIT"
   ],
   "pg": [
@@ -122,7 +191,16 @@
   "postgres-interval": [
     "MIT"
   ],
+  "punycode.js": [
+    "MIT"
+  ],
   "pure-rand": [
+    "MIT"
+  ],
+  "pvtsutils": [
+    "MIT"
+  ],
+  "pvutils": [
     "MIT"
   ],
   "redis": [
@@ -134,10 +212,28 @@
   "split2": [
     "ISC"
   ],
+  "strnum": [
+    "MIT"
+  ],
+  "tldts": [
+    "MIT"
+  ],
+  "tldts-core": [
+    "MIT"
+  ],
+  "tslib": [
+    "0BSD"
+  ],
   "typescript": [
     "Apache-2.0"
   ],
+  "undici": [
+    "MIT"
+  ],
   "undici-types": [
+    "MIT"
+  ],
+  "xml-naming": [
     "MIT"
   ],
   "xtend": [

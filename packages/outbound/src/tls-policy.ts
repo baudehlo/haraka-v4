@@ -1,0 +1,67 @@
+import type { MxHost, TlsPolicy, TlsPolicyMode } from '@haraka/queue'
+import { mxMatches, type StsPolicy } from './mta-sts.ts'
+
+export interface TlsSettings {
+  /** The floor for every destination. */
+  readonly mode: 'none' | 'opportunistic' | 'verify'
+  /** Domains that always get `verify` (v3 `force_tls_hosts`). */
+  readonly verifyDomains: readonly string[]
+  /** Domains that get no STARTTLS (v3 `no_tls_hosts`), unless MTA-STS or REQUIRETLS demand it. */
+  readonly noTlsDomains: readonly string[]
+  readonly mtaSts: boolean
+  readonly minVersion?: 'TLSv1.2' | 'TLSv1.3'
+}
+
+const RANK: Record<TlsPolicyMode, number> = { none: 0, opportunistic: 1, verify: 2, 'mta-sts': 3, dane: 4 }
+
+/**
+ * The per-message TLS policy before the `tls_policy` hook (06 M9): the strictest of the operator setting, the
+ * domain's MTA-STS policy and the message's REQUIRETLS. An MTA-STS `testing` policy never blocks delivery, so it only
+ * replaces a weaker mode and keeps cleartext fallback.
+ */
+export function basePolicy(
+  domain: string,
+  settings: TlsSettings,
+  sts: StsPolicy | null,
+  requireTls: boolean,
+): TlsPolicy {
+  const d = domain.toLowerCase()
+  let mode: TlsPolicyMode = settings.verifyDomains.includes(d)
+    ? 'verify'
+    : settings.noTlsDomains.includes(d)
+      ? 'none'
+      : settings.mode
+  let source = 'config:outbound.ini'
+  const stsActive = settings.mtaSts && sts !== null && sts.mode !== 'none'
+  const enforcing = stsActive && sts.mode === 'enforce'
+  if (stsActive && (enforcing || RANK[mode] < RANK.verify)) {
+    mode = 'mta-sts'
+    source = 'mta-sts'
+  }
+  if (requireTls && RANK[mode] < RANK.verify) {
+    mode = 'verify'
+    source = 'requiretls'
+  }
+  return {
+    mode,
+    requireTls,
+    source,
+    ...(stsActive && {
+      mtaSts: { id: sts.id, mode: sts.mode as 'enforce' | 'testing', mx: sts.mx, maxAge: sts.maxAge },
+    }),
+    ...(settings.minVersion && { minVersion: settings.minVersion }),
+    fallbackToCleartext: !requireTls && (mode === 'opportunistic' || (mode === 'mta-sts' && !enforcing)),
+  }
+}
+
+/** RFC 8461 §4.1/§5: under `enforce`, MX hosts the policy does not list are not tried; under `testing`, all are. */
+export function filterMx(
+  policy: TlsPolicy,
+  hosts: readonly MxHost[],
+): { readonly hosts: readonly MxHost[]; readonly unlisted: readonly string[] } {
+  const sts = policy.mtaSts
+  if (!sts) return { hosts, unlisted: [] }
+  const unlisted = hosts.filter((h) => !mxMatches(sts.mx, h.exchange)).map((h) => h.exchange)
+  if (sts.mode !== 'enforce') return { hosts, unlisted }
+  return { hosts: hosts.filter((h) => mxMatches(sts.mx, h.exchange)), unlisted }
+}
