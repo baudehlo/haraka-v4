@@ -58,7 +58,7 @@ Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peer
 
 ## Numbers
 
-- 133 tests in `packages/outbound/test` (≈ 3 s). Coverage of `packages/outbound/src`: 99.9 % lines, 98.0 % branches,
+- `packages/outbound/test` plus mailauth/rspamd/clamav/bench/kill-guard: 206 tests. Coverage of `packages/outbound/src`: 99.9 % lines, 98.0 % branches,
   98.9 % functions; `conformance/outbound`: 99.3 / 98.1 / 98.3.
 - Real peers: every transport, TLS, pool, runner and service test runs against the v4 engine sink over TCP on
   127.0.0.1 (and ::1), ports 22000–22999; raw TCP peers for broken servers; a real HTTPS server for MTA-STS.
@@ -93,13 +93,35 @@ TLS_AES_256_GCM_SHA384), pipelined envelope, Postfix's 550 5.1.1 for the unknown
 found in bob's mailbox, the second message on the reused connection, 0 problems. CI runs the same scenario against the
 v4 sink (`test/scenario.test.ts`).
 
+## Outbound benchmark (`node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|memory]`)
+
+The same 2000 queued 4 KB messages (one recipient each, one destination), drained to one v4-engine sink in its own
+process, concurrency 10 for both. v3.4.2's queue files are written in v3 format and v3 delivers them at boot (its time
+includes start-up); v4 starts with a filled queue. 2026-11-29 09:30, load 11, M4 Pro shared with other agents:
+
+| target | msg/s | CPU ms/msg | connections |
+|---|---|---|---|
+| v4, FS queue (`@haraka/queue` FS store, fsync on) | 206 | 1.41 | 10 |
+| v4, memory queue | 5,227 | 0.23 | 10 |
+| v3.4.2 (queue on disk, no fsync) | 754 | 0.68 | 2,000 |
+
+The delivery path (pools with RSET reuse, PIPELINING, one connection per concurrent slot) is 7× v3's throughput at a
+third of its CPU per message; the FS queue store is the bottleneck: 25× slower than the memory store, below v3. Likely
+causes, not yet profiled: an fsync per `complete` (v3 unlinks without fsync) and per-lease scans of every entry. That
+store is s-server's (`packages/queue/src/fs-store.ts`); profiling it is the next step. Earlier runs at load 60-90 gave
+the same ordering.
+
 ## Gaps
 
 - The crash count for quarantine is in memory; a restart resets it.
 - After a mid-DATA failure the next MX is tried on the next attempt, not the same one (one body stream per attempt).
 - An expired lease from a crashed process is turned into a deferral by the store; outbound does not fire `deferred`
   for that lost attempt (the store contract does not say which process fires it).
-- No outbound benchmark yet.
+
+## Housekeeping
+
+- Temp-dir cleanups I ran deleted only my own prefixes (`$TMPDIR/s-outbound-*`, `kill-guard-*`, `clamav-test-*`,
+  `/tmp/kgcov-*`, `/tmp/kg*.rep`), never shared ones.
 
 ## Re-run (mail authentication and filtering)
 
