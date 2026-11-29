@@ -19,8 +19,10 @@ import {
   createMemoryDriver,
   createStoreService,
   type MailStoreDriver,
+  type SearchIndex,
   type StoreService,
 } from '@haraka/store'
+import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
 import { createSqliteDriver } from '@haraka/store-sqlite'
 import { createWireDriver, type RunningListener } from '@haraka/wire'
 import { driverOptions, fixtureSasl } from '../../packages/imap/test/support/fixtures.ts'
@@ -49,6 +51,8 @@ export interface PerfOptions {
   /** Writes one `.cpuprofile` per measured command here (an extra, untimed run) and reports the top functions. */
   readonly profile: string | null
   readonly client: 'fork' | 'inline'
+  /** The SearchIndex (08 §6.3): `fts5` in its own process, `fts5-inline` in this one, `none` scans. */
+  readonly search: 'none' | 'fts5' | 'fts5-inline'
 }
 
 export interface LoopStats {
@@ -183,7 +187,8 @@ export interface GeneratedMessage {
 
 /**
  * Message `i` of `total`: dates ascending over five years, 400 senders, subjects of 3–7 words, 1–20 KB (median 2 KB, mean 4 KB),
- * a fifth multipart/alternative, 80% `\Seen`, a few `\Flagged` and keywords. `Message-ID: <i.perf@example.test>`.
+ * a fifth multipart/alternative, 80% `\Seen`, a few `\Flagged` and keywords. `Message-ID: <i.perf@example.test>`; the
+ * body starts with `Ticket TK<i>X`, a term only that message has.
  */
 export function generateMessage(i: number, total: number): GeneratedMessage {
   const r = rng(i * 2654435761)
@@ -201,12 +206,12 @@ export function generateMessage(i: number, total: number): GeneratedMessage {
     'MIME-Version: 1.0\r\n'
   let body: string
   if (r() < 0.2) {
-    const text = paragraph(r, size / 2)
+    const text = `Ticket TK${i}X\r\n${paragraph(r, size / 2)}`
     body =
       'Content-Type: multipart/alternative; boundary="b1"\r\n\r\n' +
       `--b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${text}` +
       `--b1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>${text}</p></body></html>\r\n--b1--\r\n`
-  } else body = `Content-Type: text/plain; charset=utf-8\r\n\r\n${paragraph(r, size)}`
+  } else body = `Content-Type: text/plain; charset=utf-8\r\n\r\nTicket TK${i}X\r\n${paragraph(r, size)}`
   const flags: string[] = []
   if (r() < 0.8) flags.push('\\Seen')
   if (r() < 0.05) flags.push('\\Flagged')
@@ -410,6 +415,14 @@ function delta(a: NodeJS.MemoryUsage, b: NodeJS.MemoryUsage, sessions: number): 
   }
 }
 
+/** Waits until the background indexer has applied every change; returns how long that took. */
+async function caughtUp(index: SearchIndex, account: AccountId, st: AccountStore, inbox: MailboxId) {
+  const started = performance.now()
+  const target = (await st.status(inbox)).highestModseq
+  while ((await index.watermark(account)) < target) await new Promise((r) => setTimeout(r, 200))
+  return { catchUpMs: Math.round(performance.now() - started) }
+}
+
 async function listen(handler: ReturnType<typeof createImapHandler>, port: number): Promise<RunningListener> {
   const log = textLogger(() => {}, { scope: 'boot', origin: 'imap-perf' })
   for (let p = port; ; p++) {
@@ -437,7 +450,22 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
     blobs = await createFsBlobStore({ dir: path.join(dir, 'blobs') })
   }
   const timings = new Map<string, number>()
-  const base = createStoreService({ driver, blobs, notifier: createInProcessNotifier(), indexer: messageIndexer })
+  const searchDir =
+    o.search === 'none' ? null : path.join(dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-imap-perf-')), 'search')
+  if (o.store === 'memory' && searchDir) dir = path.dirname(searchDir)
+  const search: (SearchIndex & { close(): Promise<void> }) | null =
+    searchDir === null
+      ? null
+      : o.search === 'fts5'
+        ? startFts5Process({ dir: searchDir })
+        : createFts5SearchIndex({ dir: searchDir })
+  const base = createStoreService({
+    driver,
+    blobs,
+    notifier: createInProcessNotifier(),
+    indexer: messageIndexer,
+    ...(search ? { search } : {}),
+  })
   const store = timedStore(base, timings)
   const account = USER as AccountId
   await store.ensureAccount(account)
@@ -450,6 +478,7 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
     present === 0
       ? await buildMailbox(st, inbox, o.messages)
       : { messages: present, ms: 0, msgPerSec: 0, bytes: 0, reused: true }
+  const indexing = search ? await caughtUp(search, account, st, inbox) : null
   const handler = createImapHandler({
     store,
     sasl: fixtureSasl({ [USER]: PASS }, { plaintext: true }),
@@ -529,6 +558,9 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
       await measure('search-from', rev1, 'UID SEARCH FROM Okafor'),
       await measure('search-message-id', rev1, `UID SEARCH HEADER Message-ID <${mid}.perf@example.test>`),
       await measure('search-unseen', rev1, 'UID SEARCH UNSEEN'),
+      await measure('search-body-rare', rev1, `UID SEARCH BODY TK${mid}X`),
+      await measure('search-text-rare', rev1, `UID SEARCH TEXT TK${mid}X`),
+      await measure('search-body-common', rev1, 'UID SEARCH BODY quarterly'),
     )
 
     const m0 = await memorySnapshot()
@@ -568,6 +600,8 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
       timed('search-subject', 200),
       timed('search-from', 200),
       timed('search-message-id', 200),
+      timed('search-body-rare', 200),
+      timed('search-text-rare', 200),
       {
         name: 'RSS per idle authenticated session',
         limit: '<= 20 KB',
@@ -589,7 +623,7 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
           .join(' '),
       },
       options: o,
-      build,
+      build: indexing ? { ...build, ...indexing } : build,
       commands,
       memory,
       budgets,
@@ -600,6 +634,7 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
     await st.close()
     await store.close()
     await driver.close()
+    await search?.close()
     if (dir && !o.keep) fs.rmSync(dir, { recursive: true, force: true })
   }
 }
@@ -618,10 +653,13 @@ export async function main(argv: readonly string[]): Promise<PerfReport> {
       'selected-sessions': { type: 'string', default: '10' },
       profile: { type: 'string' },
       client: { type: 'string', default: 'fork' },
+      search: { type: 'string', default: 'none' },
     },
   })
   if (values.store !== 'sqlite' && values.store !== 'memory') throw new Error('--store is sqlite or memory')
   if (values.client !== 'fork' && values.client !== 'inline') throw new Error('--client is fork or inline')
+  if (values.search !== 'none' && values.search !== 'fts5' && values.search !== 'fts5-inline')
+    throw new Error('--search is none, fts5 or fts5-inline')
   return runPerf({
     messages: Number(values.messages),
     store: values.store,
@@ -633,6 +671,7 @@ export async function main(argv: readonly string[]): Promise<PerfReport> {
     selectedSessions: Number(values['selected-sessions']),
     profile: values.profile ?? null,
     client: values.client,
+    search: values.search,
   })
 }
 
