@@ -357,3 +357,81 @@ describe('server-side undo send (maxDelayedSend)', () => {
     }
   })
 })
+
+describe('send later (HOLDUNTIL) and the Scheduled list', () => {
+  let f: Fixture
+  let m: MailModel
+  beforeEach(async () => {
+    f = await fixture(3, { maxDelayedSend: 30 * 86_400 })
+    m = new MailModel(f.client)
+    await m.start()
+  })
+  afterEach(() => f.close())
+
+  test('schedules with HOLDUNTIL, lists it, and cancel puts the draft back in Drafts', async () => {
+    const at = Date.now() + 3 * 3_600_000
+    const c = new ComposeController(
+      m,
+      { ...emptyDraft(), to: 'bob@example.net', subject: 'Later' },
+      { timers: new ManualTimers() },
+    )
+    assert.equal(await c.sendLater(at), true)
+    assert.equal(c.state.status, 'sent')
+    assert.match(m.state.toast?.message ?? '', /^Scheduled for /)
+    const sub = [...f.fake.account().submissions.values()][0] as {
+      envelope: { mailFrom: { parameters: Record<string, string> } }
+    }
+    assert.equal(sub.envelope.mailFrom.parameters.HOLDUNTIL, `${new Date(at).toISOString().slice(0, 19)}Z`)
+    assert.equal(f.fake.outbox.length, 0)
+    const sooner = new ComposeController(
+      m,
+      { ...emptyDraft(), to: 'bob@example.net', subject: 'Sooner' },
+      { timers: new ManualTimers() },
+    )
+    assert.equal(await sooner.sendLater(at - 3_600_000), true)
+    const all = await m.scheduled()
+    assert.deepEqual(
+      all.map((s) => s.subject),
+      ['Sooner', 'Later'],
+    )
+    assert.equal(await m.cancelScheduled(all[0] as (typeof all)[number]), true)
+    const list = await m.scheduled()
+    assert.deepEqual(
+      list.map((s) => [s.subject, s.to[0]?.email]),
+      [['Later', 'bob@example.net']],
+    )
+    const first = list[0] as (typeof list)[number]
+    assert.equal(await m.cancelScheduled(first), true)
+    assert.deepEqual(await m.scheduled(), [])
+    const e = f.fake.account().emails.get(c.state.savedId as string)
+    assert.equal(e?.keywords.$draft, true)
+    assert.deepEqual(Object.keys(e?.mailboxIds ?? {}), [m.mailbox('drafts')?.id])
+    assert.equal(await m.cancelScheduled(first), false)
+    assert.equal(m.state.toast?.message, 'It has already been sent')
+  })
+
+  test('refuses a time too soon, a server that cannot hold, and a draft that does not save', async () => {
+    const { JmapClient } = await import('../src/jmap/client.ts')
+    const { maxDelayedSend } = await import('../src/state/mail.ts')
+    assert.equal(maxDelayedSend(new MailModel(new JmapClient({ sessionUrl: 'http://x/s' }))), 0)
+    const c = new ComposeController(m, { ...emptyDraft(), to: 'bob@example.net' }, { timers: new ManualTimers() })
+    assert.equal(await c.sendLater(Date.now() + 1000), false)
+    assert.equal(c.state.error, 'Pick a time at least a minute from now')
+    const failing = new ComposeController(
+      m,
+      { ...emptyDraft(), to: 'bob@example.net', attachments: [{ blobId: 'missing', type: 'x/y', name: 'n', size: 1 }] },
+      { timers: new ManualTimers() },
+    )
+    assert.equal(await failing.sendLater(Date.now() + 3_600_000), false)
+    const g = await fixture(1)
+    try {
+      const n = new MailModel(g.client)
+      await n.start()
+      const d = new ComposeController(n, { ...emptyDraft(), to: 'x@example.org' }, { timers: new ManualTimers() })
+      assert.equal(await d.sendLater(Date.now() + 3_600_000), false)
+      assert.equal(d.state.error, 'This server cannot send later')
+    } finally {
+      await g.close()
+    }
+  })
+})

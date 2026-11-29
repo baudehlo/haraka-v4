@@ -41,7 +41,7 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
   (1098 frames, headless Chromium; 16.7 ms = 60 fps).
 - Bundle: 121 KB minified JS (Preact + DOMPurify + app), 11 KB CSS.
 
-- Real server (`npm run e2e:suite`: s-server + @haraka/auth + @haraka/jmap + @haraka/webmail): 8 tests pass: server-side undo send, delivery to a second local user, sign-in
+- Real server (`npm run e2e:suite`: s-server + @haraka/auth + @haraka/jmap + @haraka/webmail): 9 tests pass: send later + Scheduled cancel, server-side undo send, delivery to a second local user, sign-in
   through `/auth` (cookie + CSRF), list, read with hostile HTML, flag/archive/undo surviving a reload, compose and
   send to Sent, reply quoting and threading, folders, drag-to-move, `from:` and `in:` search.
 

@@ -15,6 +15,7 @@ import { type AppContext, Ctx, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
 import { MessageList } from './list.tsx'
 import { Reader, Toolbar } from './reader.tsx'
+import { ScheduledView } from './scheduled.tsx'
 import { Settings } from './settings.tsx'
 import { Sidebar } from './sidebar.tsx'
 import { composeMode } from './theme.ts'
@@ -228,7 +229,6 @@ export function App({
   }
 
   const closeCompose = useCallback(() => setCompose(null), [])
-  const settings = route.kind === 'settings'
 
   return (
     <Ctx.Provider value={ctx}>
@@ -264,8 +264,10 @@ export function App({
         </header>
         <Sidebar onPick={() => setNavOpen(false)} />
         <button type="button" class="scrim" aria-label="Close folders" onClick={() => setNavOpen(false)} />
-        {settings ? (
+        {route.kind === 'settings' ? (
           <Settings tab={route.tab} />
+        ) : route.kind === 'scheduled' ? (
+          <ScheduledView />
         ) : (
           <>
             <div class="list-col">

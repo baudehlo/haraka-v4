@@ -97,6 +97,14 @@ export interface Toast {
   readonly error?: boolean
 }
 
+export interface Scheduled {
+  readonly id: Id
+  readonly emailId: Id
+  readonly sendAt: string
+  readonly subject: string
+  readonly to: readonly { readonly name: string | null; readonly email: string }[]
+}
+
 export interface MailState {
   readonly status: 'loading' | 'ready' | 'error'
   readonly mailboxes: readonly Mailbox[]
@@ -203,6 +211,56 @@ export class MailModel {
       undefined,
     )
     this.store.set({ quota: q === undefined ? null : { used: q.used, limit: q.hardLimit } })
+  }
+
+  /** Submissions the server is holding (send later), soonest first. */
+  async scheduled(): Promise<Scheduled[]> {
+    const b = this.client.batch()
+    // RFC 8621 §7.3 offers no sort by sendAt, so the list is sorted here.
+    const q = b.call<QueryResponse>('EmailSubmission/query', { filter: { undoStatus: 'pending' } })
+    const subs = b.call<GetResponse<{ id: Id; emailId: Id; sendAt: string }>>('EmailSubmission/get', {
+      '#ids': q.ref('/ids'),
+      properties: ['emailId', 'sendAt'],
+    })
+    const emails = b.call<GetResponse<Email>>('Email/get', {
+      '#ids': subs.ref('/list/*/emailId'),
+      properties: ['subject', 'to'],
+    })
+    await b.send()
+    const byId = new Map((await emails.result).list.map((e) => [e.id, e]))
+    return (await subs.result).list
+      .map((s) => ({
+        id: s.id,
+        emailId: s.emailId,
+        sendAt: s.sendAt,
+        subject: byId.get(s.emailId)?.subject ?? '',
+        to: byId.get(s.emailId)?.to ?? [],
+      }))
+      .sort((x, y) => x.sendAt.localeCompare(y.sendAt))
+  }
+
+  /** Cancels a held submission (`undoStatus: canceled`) and puts its message back in Drafts. */
+  async cancelScheduled(s: Scheduled): Promise<boolean> {
+    const drafts = this.mailbox('drafts')?.id
+    try {
+      const res = await this.client.call<SetResponse<unknown>>('EmailSubmission/set', {
+        update: { [s.id]: { undoStatus: 'canceled' } },
+      })
+      const err = res.notUpdated?.[s.id]
+      if (err !== undefined)
+        throw new JmapError(
+          err.type,
+          err.type === 'cannotUnsend' ? 'It has already been sent' : (err.description ?? err.type),
+        )
+      const back: Record<string, unknown> = { 'keywords/$draft': true }
+      if (drafts !== undefined) back.mailboxIds = { [drafts]: true }
+      await this.client.call('Email/set', { update: { [s.emailId]: back } })
+      this.notify('Scheduled send canceled; the message is in Drafts')
+      return true
+    } catch (err) {
+      this.notify(errorText(err), true)
+      return false
+    }
   }
 
   /** Every contact card (JMAP Contacts, RFC 9610), for address suggestions; empty without the capability. */
@@ -960,4 +1018,14 @@ export function applyQueryChanges(
   }
   if (res.total !== undefined && next.length !== res.total) return undefined
   return next
+}
+
+/** The server's `maxDelayedSend` in seconds (RFC 8621 §7); 0 when it cannot hold mail. */
+export function maxDelayedSend(model: MailModel): number {
+  const client = model.client
+  if (!client.hasCapability(CAPABILITY.submission)) return 0
+  const caps = client.session.accounts[client.accountId]?.accountCapabilities[CAPABILITY.submission] as
+    | { maxDelayedSend?: number }
+    | undefined
+  return caps?.maxDelayedSend ?? 0
 }

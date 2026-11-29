@@ -1,5 +1,7 @@
 import type { JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { mondayMorning, tomorrowMorning } from '../src/schedule.ts'
+import { maxDelayedSend } from '../src/state/mail.ts'
 import { type ContactCard, collectContacts, mergeCards } from '../src/contacts.ts'
 import { formatSize } from '../src/format.ts'
 import type { ComposeController } from '../src/state/compose.ts'
@@ -201,6 +203,7 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
         <button type="button" class="primary" onClick={() => c.send()} title="Send (Ctrl+Enter)">
           Send
         </button>
+        <SendLater c={c} />
         <button type="button" onClick={() => files.current?.click()}>
           <Icon name="attach" /> Attach
         </button>
@@ -222,5 +225,53 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
         </button>
       </footer>
     </section>
+  )
+}
+
+/** Send later: presets and a custom time, held on the server until then (HOLDUNTIL). */
+function SendLater({ c }: { c: ComposeController }): JSX.Element | null {
+  const { model } = useApp()
+  const [open, setOpen] = useState(false)
+  const [custom, setCustom] = useState('')
+  if (maxDelayedSend(model) <= 0) return null
+  const at = (when: number): void => {
+    setOpen(false)
+    c.sendLater(when).catch(() => {})
+  }
+  const now = new Date()
+  return (
+    <span class="send-later">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        Send later
+      </button>
+      {open ? (
+        <div class="send-later-menu" role="menu">
+          <button type="button" role="menuitem" class="link" onClick={() => at(tomorrowMorning(now))}>
+            Tomorrow morning ({new Date(tomorrowMorning(now)).toLocaleString()})
+          </button>
+          <button type="button" role="menuitem" class="link" onClick={() => at(mondayMorning(now))}>
+            Monday morning ({new Date(mondayMorning(now)).toLocaleString()})
+          </button>
+          <label>
+            Pick a time
+            <input
+              type="datetime-local"
+              aria-label="Send at"
+              value={custom}
+              onInput={(e) => setCustom(e.currentTarget.value)}
+            />
+          </label>
+          <button
+            type="button"
+            role="menuitem"
+            class="primary"
+            disabled={custom === ''}
+            onClick={() => at(new Date(custom).getTime())}
+          >
+            Schedule
+          </button>
+        </div>
+      ) : null}
+    </span>
   )
 }

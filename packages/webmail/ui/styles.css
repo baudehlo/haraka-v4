@@ -1065,3 +1065,36 @@ kbd {
   border-left: 2px solid var(--line);
   color: var(--muted);
 }
+
+.send-later {
+  position: relative;
+}
+
+.send-later-menu {
+  position: absolute;
+  bottom: 110%;
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  min-width: 18rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.send-later-menu label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  width: 100%;
+}
+
+.scheduled-list {
+  list-style: none;
+  padding: 0;
+}
