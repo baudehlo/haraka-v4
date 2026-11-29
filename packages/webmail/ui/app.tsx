@@ -1,0 +1,263 @@
+import DOMPurify from 'dompurify'
+import type { JSX } from 'preact'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import type { AuthClient } from '../src/auth.ts'
+import { type Draft, emptyDraft, forwardDraft, replyDraft } from '../src/compose.ts'
+import type { RuntimeConfig } from '../src/runtime-config.ts'
+import { KeyMap } from '../src/keys.ts'
+import { formatRoute, parseRoute, type Route } from '../src/routes.ts'
+import { createSanitiser } from '../src/sanitise.ts'
+import { ComposeController } from '../src/state/compose.ts'
+import type { MailModel } from '../src/state/mail.ts'
+import { ComposePane } from './compose.tsx'
+import { HelpDialog, MoveDialog, ToastView } from './dialogs.tsx'
+import { type AppContext, Ctx, useStore } from './hooks.ts'
+import { Icon } from './icons.tsx'
+import { MessageList } from './list.tsx'
+import { Reader, Toolbar } from './reader.tsx'
+import { Settings } from './settings.tsx'
+import { Sidebar } from './sidebar.tsx'
+
+const sanitise = createSanitiser(DOMPurify)
+const composeKeys = new WeakMap<ComposeController, number>()
+let composeSeq = 0
+
+const inField = (t: EventTarget | null): boolean =>
+  t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+
+export function App({
+  model,
+  auth,
+  config,
+  onSignOut,
+}: {
+  model: MailModel
+  auth: AuthClient
+  config: RuntimeConfig
+  onSignOut: () => void
+}): JSX.Element {
+  const [route, setRoute] = useState<Route>(() => parseRoute(location.hash))
+  const [compose, setCompose] = useState<ComposeController | null>(null)
+  const [dialog, setDialog] = useState<'help' | 'move' | null>(null)
+  const [navOpen, setNavOpen] = useState(false)
+  const status = useStore(model.store, (s) => s.status)
+  const open = useStore(model.store, (s) => s.open !== null)
+  const search = useRef<HTMLInputElement>(null)
+  const keys = useMemo(() => new KeyMap(), [])
+
+  const navigate = useCallback((hash: string) => {
+    if (location.hash === hash) setRoute(parseRoute(hash))
+    else location.hash = hash
+  }, [])
+
+  const openCompose = useCallback(
+    (draft: Draft, savedId: string | null = null) => {
+      compose?.close().catch(() => {})
+      const c = new ComposeController(model, draft, { savedId, undoSendMs: config.undoSendMs })
+      composeSeq += 1
+      composeKeys.set(c, composeSeq)
+      setCompose(c)
+    },
+    [compose, model, config],
+  )
+
+  const ctx: AppContext = useMemo(
+    () => ({ model, auth, config, sanitise, compose: openCompose, navigate }),
+    [model, auth, config, openCompose, navigate],
+  )
+
+  useEffect(() => {
+    const onHash = (): void => setRoute(parseRoute(location.hash))
+    addEventListener('hashchange', onHash)
+    return () => removeEventListener('hashchange', onHash)
+  }, [])
+
+  // Start, then follow pushes until sign-out.
+  useEffect(() => {
+    const ac = new AbortController()
+    model.start().then(() => {
+      model.client
+        .push((c) => model.applyChange(c), ac.signal, { onOpen: () => model.resync().catch(() => {}) })
+        .catch(() => {})
+    })
+    return () => ac.abort()
+  }, [model])
+
+  // The route drives the view.
+  useEffect(() => {
+    if (status !== 'ready' || route.kind !== 'mail') return
+    const s = model.state
+    const mailboxId = route.search ? s.view.mailboxId : (route.mailboxId ?? model.mailbox('inbox')?.id ?? null)
+    const run = async (): Promise<void> => {
+      if (mailboxId !== s.view.mailboxId || route.search !== s.view.search)
+        await model.setView({ mailboxId, search: route.search })
+      if (route.thread === null) model.closeThread()
+      else if (model.state.open === null || model.emails.get(route.thread)?.threadId !== model.state.open.threadId)
+        await model.openThread(route.thread)
+    }
+    run().catch(() => {})
+  }, [route, status, model])
+
+  const view = useStore(model.store, (s) => s.view)
+  const backToList = useCallback(() => {
+    navigate(formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: null }))
+  }, [navigate, view])
+
+  const reply = useCallback(
+    async (mode: 'reply' | 'all' | 'forward') => {
+      const s = model.state
+      if (s.open === null && s.cursor !== null) await model.openThread(s.cursor)
+      const open = await model.threadReady()
+      const ids = open?.emailIds ?? []
+      const last = ids
+        .map((id) => model.emails.get(id))
+        .filter((e) => e !== undefined && !e.keywords.$draft)
+        .at(-1)
+      if (last === undefined || last.bodyValues === undefined) return
+      const opts = { identities: model.state.identities }
+      openCompose(mode === 'forward' ? forwardDraft(last, opts) : replyDraft(last, mode === 'all', opts))
+    },
+    [model, openCompose],
+  )
+
+  // A layout effect, so the shortcuts work from the first paint.
+  useLayoutEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (dialog !== null) {
+        if (e.key === 'Escape') setDialog(null)
+        return
+      }
+      const command = keys.command({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        inField: inField(e.target),
+      })
+      if (command === null) return
+      if (compose !== null && !['back', 'send', 'undo'].includes(command)) return
+      const s = model.state
+      const goto = (role: string): void => {
+        const m = model.mailbox(role)
+        if (m) navigate(`#/mailbox/${m.id}`)
+      }
+      const run: Record<string, () => unknown> = {
+        next: () => model.moveCursor(1),
+        prev: () => model.moveCursor(-1),
+        open: () => {
+          if (s.cursor !== null && s.open === null)
+            navigate(
+              formatRoute({ kind: 'mail', mailboxId: s.view.mailboxId, search: s.view.search, thread: s.cursor }),
+            )
+        },
+        back: () => {
+          if (compose !== null) compose.close().catch(() => {})
+          else if (s.open !== null) backToList()
+          else if (s.selected.size) model.clearSelection()
+          else if (document.activeElement === search.current) search.current?.blur()
+        },
+        reply: () => reply('reply'),
+        replyAll: () => reply('all'),
+        forward: () => reply('forward'),
+        archive: () => model.archive(),
+        delete: () => model.remove(),
+        flag: () => model.toggleFlag(),
+        markRead: () => model.setKeyword(model.targets(), '$seen', true),
+        markUnread: () => model.setKeyword(model.targets(), '$seen', false),
+        spam: () => model.markSpam(),
+        search: () => search.current?.focus(),
+        compose: () => openCompose(emptyDraft(s.identities[0])),
+        help: () => setDialog('help'),
+        select: () => s.cursor !== null && model.toggleSelect(s.cursor),
+        selectAll: () => model.selectAll(),
+        move: () => model.targets().length && setDialog('move'),
+        undo: () => (compose?.state.status === 'scheduled' ? compose.undoSend() : model.undo()),
+        send: () => compose?.send(),
+        goInbox: () => goto('inbox'),
+        goDrafts: () => goto('drafts'),
+        goSent: () => goto('sent'),
+        goArchive: () => goto('archive'),
+        goTrash: () => goto('trash'),
+      }
+      e.preventDefault()
+      Promise.resolve(run[command]?.()).catch(() => {})
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [dialog, compose, keys, model, navigate, reply, openCompose, backToList])
+
+  const [query, setQuery] = useState(view.search)
+  useEffect(() => setQuery(view.search), [view.search])
+  const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const onSearch = (q: string): void => {
+    setQuery(q)
+    clearTimeout(typing.current)
+    // Search as you type: each pause runs the query; replaceState keeps one history entry per search.
+    typing.current = setTimeout(() => {
+      const hash = formatRoute({ kind: 'mail', mailboxId: model.state.view.mailboxId, search: q.trim(), thread: null })
+      history.replaceState(null, '', hash)
+      setRoute(parseRoute(hash))
+    }, 200)
+  }
+
+  const closeCompose = useCallback(() => setCompose(null), [])
+  const settings = route.kind === 'settings'
+
+  return (
+    <Ctx.Provider value={ctx}>
+      <div class={`app${open || compose ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}`} data-status={status}>
+        <header class="topbar">
+          <button type="button" class="icon-btn menu" title="Folders" onClick={() => setNavOpen((v) => !v)}>
+            <Icon name="menu" label="Folders" />
+          </button>
+          <span class="brand">{config.title}</span>
+          <form class="search" onSubmit={(e) => e.preventDefault()}>
+            <Icon name="search" />
+            <input
+              ref={search}
+              type="search"
+              aria-label="Search mail"
+              placeholder="Search (from: to: subject: has:attachment before: after: in:)"
+              value={query}
+              onInput={(e) => onSearch(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') onSearch(e.currentTarget.value)
+              }}
+            />
+          </form>
+          <button type="button" class="icon-btn" title="Keyboard shortcuts (?)" onClick={() => setDialog('help')}>
+            ?
+          </button>
+          <button type="button" class="icon-btn" title="Settings" onClick={() => navigate('#/settings')}>
+            <Icon name="settings" label="Settings" />
+          </button>
+          <button type="button" class="icon-btn" title={`Sign out ${auth.current?.username ?? ''}`} onClick={onSignOut}>
+            <Icon name="logout" label="Sign out" />
+          </button>
+        </header>
+        <Sidebar onPick={() => setNavOpen(false)} />
+        <button type="button" class="scrim" aria-label="Close folders" onClick={() => setNavOpen(false)} />
+        {settings ? (
+          <Settings tab={route.tab} />
+        ) : (
+          <>
+            <div class="list-col">
+              <Toolbar onMove={() => model.targets().length && setDialog('move')} />
+              <MessageList />
+            </div>
+            <div class="reader-col">
+              {compose !== null ? (
+                <ComposePane key={composeKeys.get(compose)} c={compose} onClose={closeCompose} />
+              ) : (
+                <Reader onBack={backToList} />
+              )}
+            </div>
+          </>
+        )}
+        {dialog === 'help' ? <HelpDialog onClose={() => setDialog(null)} /> : null}
+        {dialog === 'move' ? <MoveDialog onClose={() => setDialog(null)} /> : null}
+        <ToastView />
+      </div>
+    </Ctx.Provider>
+  )
+}
