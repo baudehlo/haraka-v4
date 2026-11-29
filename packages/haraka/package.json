@@ -16,6 +16,7 @@
     "@haraka/ban": "*",
     "@haraka/blob-fs": "*",
     "@haraka/blob-pack": "*",
+    "@haraka/bundle": "*",
     "@haraka/clamav": "*",
     "@haraka/config": "*",
     "@haraka/core": "*",

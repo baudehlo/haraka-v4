@@ -4,10 +4,12 @@ import { createRequire } from 'node:module'
 import { BlockList, isIPv6 } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
+import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
 import { type ConfigLoader, createConfigLoader, pluginConfig, schema } from '@haraka/config'
 import {
   type AnyPluginDefinition,
+  type CertStore,
+  certStoresExtensionPoint,
   clockServiceRef,
   createKernel,
   createLogger,
@@ -50,6 +52,7 @@ import { createStoreService, storeServiceRef } from '@haraka/store'
 import { messageIndexer } from '@haraka/message-index'
 import { createWireDriver, type RunningListener } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
+import { layeredCertStore } from './cert-stores.ts'
 import {
   httpSchema,
   logSchema,
@@ -205,6 +208,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   }
   const adminRoutes: AdminRoute[] = []
   registry.publish('haraka', adminRoutesExtensionPoint, { add: (route) => void adminRoutes.push(route) })
+  registry.publish('haraka', certStoresExtensionPoint, { add: (store) => void certStores.push(store) })
 
   // --- plugins
   if (root !== null) {
@@ -231,7 +235,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     file,
     root: root ?? process.cwd(),
     // built-in native plugins load only when config/plugins names them
-    byValue: [...(options.plugins ?? []), ...builtinPlugins()],
+    byValue: [...(options.plugins ?? []), ...builtinPlugins(configDir)],
     config: (def, binding) => configOf(def, binding),
     legacy: async (source, binding) => {
       const plugin = loadLegacyPlugin(path.basename(source.path, '.js'))
@@ -269,7 +273,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const cert = readPem(tlsCfg.cert)
   const creds: TlsCredentials | null =
     key && cert ? { key, cert, names: [me], notAfter: Number.MAX_SAFE_INTEGER } : null
-  const certStore = { name: 'tls.ini', lookup: async () => creds }
+  const certStores: CertStore[] = []
+  const certStore = layeredCertStore(certStores, creds)
 
   // --- delivery rules: directory when installed, else smtp.ini host_list
   const hostList = new Set(smtpCfg.main.host_list.map((h) => h.toLowerCase()))
@@ -330,6 +335,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   for (const name of serviceNames) {
     const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
     for (const p of service.provides ?? []) registry.provide(p.ref, p.impl)
+    certStores.push(...(service.certStores ?? []))
     services.push(service)
   }
 
@@ -435,12 +441,20 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const routes = () => [...adminCoreRoutes(core), ...adminRoutes]
   const mounts = (): HttpMount[] => [adminMount(routes), ...services.flatMap((s) => s.http ?? [])]
   const adminToken = httpCfg.admin.token
+  const forbidden = () => new Response('operator role required\n', { status: 403 })
   const authorize = async (mount: HttpMount, request: Request, peer: string): Promise<Response | null> => {
     if (mount.auth !== 'operator') return null
     const p = new URL(request.url).pathname
     if (PROBES.has(p)) return null
     const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
     if (adminToken ? given === adminToken : isLoopback(peer)) return null
+    // an s-auth web session (cookie with CSRF, or a session Bearer token) of a principal with the operator role
+    const web = registry.find(webAuthServiceRef)
+    if (web) {
+      const verified = await web.verifyRequest(request, { ip: peer })
+      if (verified.ok) return verified.principal.roles?.includes('operator') ? null : forbidden()
+      if (verified.response.status !== 401) return verified.response
+    }
     return new Response('operator credentials required\n', { status: 401, headers: { 'www-authenticate': 'Bearer' } })
   }
 
@@ -555,7 +569,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         http = await startHttp({
           host: httpCfg.main.host,
           port: httpCfg.main.port,
-          ...(httpCfg.main.tls && creds ? { tls: { key: creds.key, cert: creds.cert } } : {}),
+          ...(httpCfg.main.tls && creds ? { tls: { key: creds.key, cert: creds.cert, certStore } } : {}),
           mounts,
           authorize,
           log,
@@ -612,8 +626,9 @@ export async function createServer(options: CreateServerOptions): Promise<Server
 }
 
 /** Native plugins that ship with the server; each loads only when config/plugins names it. */
-const builtinPlugins = (): AnyPluginDefinition[] => [
-  dkimSignPlugin(),
+const builtinPlugins = (configDir: string | null): AnyPluginDefinition[] => [
+  // dkim_sign.ini keys_dir is relative to the config directory (library mode: ./config)
+  dkimSignPlugin(configDir === null ? {} : { configDir }),
   spfCheck,
   dkimCheck,
   arcCheck,

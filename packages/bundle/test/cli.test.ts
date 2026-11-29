@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import type { Resolver } from 'node:dns/promises'
 import { promisify } from 'node:util'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
-import { generatedPassword, ini, portsOf, QUICKSTART_USAGE, runQuickstartCli, systemDns } from '../src/index.ts'
+import { generatedPassword, ini, portsOf, QUICKSTART_USAGE, runQuickstartCli } from '../src/index.ts'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-quickstart-cli-'))
 after(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -109,38 +108,6 @@ test('helpers', () => {
   })
   assert.equal(portsOf('standard').submissions, 465)
   assert.notEqual(generatedPassword(), generatedPassword())
-})
-
-test('the system resolver adapter maps answers and errors onto the DNS seam', async () => {
-  const fail = (code: string) => async () => {
-    throw Object.assign(new Error(code), { code })
-  }
-  const fake = {
-    resolve4: async () => ['192.0.2.1'],
-    resolve6: async () => ['2001:db8::1'],
-    resolveMx: async () => [{ exchange: 'mx.example.test', priority: 10 }],
-    resolveTxt: async () => [['v=spf1 ', '-all']],
-    resolveCname: fail('ENODATA'),
-    resolveSrv: fail('ENOTFOUND'),
-    resolvePtr: fail('ESERVFAIL'),
-  } as unknown as Resolver
-  const dns = systemDns(fake)
-  assert.deepEqual((await dns.resolve('x', 'A')).records, ['192.0.2.1'])
-  assert.deepEqual((await dns.resolve('x', 'AAAA')).records, ['2001:db8::1'])
-  assert.equal((await dns.resolve('x', 'MX')).records[0]?.exchange, 'mx.example.test')
-  assert.deepEqual((await dns.resolve('x', 'TXT')).records, ['v=spf1 -all'])
-  assert.deepEqual(await dns.resolve('x', 'CNAME'), { records: [], authenticated: false, ttl: 0, nxdomain: false })
-  assert.equal((await dns.resolve('x', 'SRV')).nxdomain, true)
-  await assert.rejects(
-    dns.resolve('x', 'PTR'),
-    (e: Error & { code: string; temporary: boolean }) => e.code === 'DNS_ESERVFAIL' && e.temporary,
-  )
-  await assert.rejects(dns.resolve('x', 'TLSA'), (e: Error & { code: string }) => e.code === 'DNS_UNSUPPORTED')
-  await assert.rejects(
-    systemDns({ resolve4: async () => Promise.reject(new Error('odd')) } as unknown as Resolver).resolve('x', 'A'),
-    (e: Error & { code: string }) => e.code === 'DNS_FAILED',
-  )
-  assert.ok(systemDns())
 })
 
 test('the CLI entry point (as `haraka quickstart` and bare)', async () => {

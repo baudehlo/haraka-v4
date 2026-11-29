@@ -19,6 +19,8 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /app /app
 COPY packages/bundle/docker/entrypoint.sh /usr/local/bin/haraka-entrypoint
+# a new volume takes this directory's owner, so the non-root user can write the install into it
+RUN mkdir /data && chown node:node /data
 USER node
 VOLUME ["/data"]
 # SMTP, submission (STARTTLS, implicit TLS), IMAP, IMAPS, HTTP-01 (ACME) and HTTPS
