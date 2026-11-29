@@ -2,7 +2,7 @@ import type { AccountId, Cancellable, MailboxId, Uid } from '@haraka/core'
 import type { MessageRow } from './core/tables.ts'
 import type { AccountDriver } from './driver.ts'
 import type { MessageMeta, MetaField, SearchQuery, UidSet } from './model.ts'
-import { matchesQuery, needsIndex } from './query.ts'
+import { matchesQuery, needsIndex, queryKeys } from './query.ts'
 import type { SearchIndex, TextTerm } from './search.ts'
 import { exactTerm } from './search-text.ts'
 import { uidSet } from './uidset.ts'
@@ -116,6 +116,11 @@ async function matching(
   signal?: Cancellable,
 ): Promise<Uid[]> {
   if (!uids.length) return []
+  if ([...queryKeys(q)].every((k) => k === 'uid')) {
+    // only UID sets left: the rows need not be read, only checked to still exist
+    const existing = new Set(await d.uids(mailbox, signal))
+    return uids.filter((uid) => existing.has(uid) && matchesQuery(q, { uid } as MessageRow, now))
+  }
   const out: Uid[] = []
   const fields = needsIndex(q) ? ROW_FIELDS_TEXT : ROW_FIELDS
   for await (const page of d.meta(mailbox, uidSet(uids), fields, signal))
