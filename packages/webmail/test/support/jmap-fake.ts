@@ -198,6 +198,8 @@ export interface FakeOptions {
   readonly maxCallsInRequest?: number
   /** Advertise VacationResponse; true by default. */
   readonly vacation?: boolean
+  /** The mail storage limit in octets (RFC 9425); `false` leaves quotas out. Default 1 GiB. */
+  readonly quota?: number | false
 }
 
 interface EventStream {
@@ -329,6 +331,7 @@ export class JmapFake {
       'urn:ietf:params:jmap:mail': {},
       'urn:ietf:params:jmap:submission': {},
       ...(this.#options.vacation === false ? {} : { 'urn:ietf:params:jmap:vacationresponse': {} }),
+      ...(this.#options.quota === false ? {} : { 'urn:ietf:params:jmap:quota': {} }),
     }
     return {
       capabilities: caps,
@@ -545,6 +548,30 @@ export class JmapFake {
         return [[name, vacationSet(a, args)]]
       case 'EmailSubmission/set':
         return this.#submissionSet(a, args, created)
+      case 'Quota/get': {
+        const used = [...a.emails.values()].reduce((n, e) => n + e.size, 0)
+        const quota = {
+          id: 'q1',
+          resourceType: 'octets',
+          used,
+          hardLimit: this.#options.quota || 2 ** 30,
+          scope: 'account',
+          name: 'Mail storage',
+          types: ['Mail'],
+          warnLimit: null,
+          softLimit: null,
+          description: null,
+        }
+        const count = {
+          ...quota,
+          id: 'q2',
+          resourceType: 'count',
+          used: a.emails.size,
+          hardLimit: 100_000,
+          name: 'Messages',
+        }
+        return [[name, { accountId: a.id, state: '0', list: [quota, count], notFound: [] }]]
+      }
       case 'EmailSubmission/get':
         return [[name, get(a, 'EmailSubmission', args, [...a.submissions.values()])]]
       default:

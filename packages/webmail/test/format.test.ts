@@ -86,3 +86,13 @@ test('htmlToText', () => {
   )
   assert.equal(htmlToText('a<div>b</div>\n\n\n\nc'), 'a\nb\n\nc')
 })
+
+test('snippetSegments reads escaped text and marks only', async () => {
+  const { snippetSegments } = await import('../src/format.ts')
+  assert.deepEqual(snippetSegments('a &lt;b&gt; <mark>Q3 &amp; co</mark> &quot;x&#39; <b>raw</b>'), [
+    { text: 'a <b> ', mark: false },
+    { text: 'Q3 & co', mark: true },
+    { text: ' "x\' <b>raw</b>', mark: false },
+  ])
+  assert.deepEqual(snippetSegments(''), [])
+})

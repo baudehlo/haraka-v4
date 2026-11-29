@@ -65,7 +65,7 @@ export async function runChild(module: string, dir: string, role: 'writer' | 'sw
         roll === 2 && idle.length ? (idle[randomInt(0, idle.length)] as { id: BlobId; bytes: Buffer }) : null
       if (original) busy.add(original.id)
       const dup = original?.bytes ?? null
-      const bytes = dup ?? randomBytes(randomInt(1, roll === 3 ? 3 * 2 ** 20 : 32 * 1024))
+      const bytes = dup ?? randomBytes(randomInt(1, roll === 3 ? 640 * 1024 : 32 * 1024))
       const w = store.writer()
       for (let off = 0; off < bytes.length; off += 64 * 1024) await w.write(bytes.subarray(off, off + 64 * 1024))
       const { id, size } = await w.commit()

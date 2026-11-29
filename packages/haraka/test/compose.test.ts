@@ -245,9 +245,20 @@ describe('createServer failures and library-mode stores', () => {
       }),
       /search bogus is not built in/,
     )
+    await assert.rejects(
+      createServer({ config: { ...base, store: { main: { driver: 'bogus', search: 'none' } } }, log }),
+      /driver bogus is not built in/,
+    )
     const dir = `.work/search-${process.pid}`
     const s = await createServer({
-      config: { ...base, store: { main: { driver: 'memory', blob: 'memory', search: 'fts5' }, search: { dir } } },
+      config: {
+        ...base,
+        store: {
+          main: { driver: 'memory', blob: 'pack', search: 'fts5' },
+          search: { dir },
+          pack: { dir: `${dir}/pack` },
+        },
+      },
       log,
     })
     try {

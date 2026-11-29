@@ -100,6 +100,7 @@ test('search as you type with operators', async ({ page }) => {
   await search.fill('subject:"Invoice" -from:dave')
   await expect(rows(page).first().locator('.subject')).toContainText('Invoice')
   for (const s of await rows(page).locator('.subject').allTextContents()) expect(s).toContain('Invoice')
+  await expect(rows(page).first().locator('.subject mark')).toHaveText('Invoice')
   await search.fill('zzzz-no-such-thing')
   await expect(page.locator('.empty')).toHaveText('No messages match your search')
   await search.fill('')
@@ -159,6 +160,25 @@ test('a pushed message appears without a reload', async ({ page, request }) => {
   await request.post('/__test/deliver', { data: { subject: 'Pushed while open', from: 'Nina Push' } })
   await expect(rows(page).first().locator('.subject')).toHaveText('Pushed while open')
   await expect(rows(page).first()).toHaveClass(/unread/)
+})
+
+test('per-message actions: download the original, reply to that message; storage use shown', async ({ page }) => {
+  await login(page)
+  await expect(page.locator('.quota')).toContainText(/of 1\.0 GB used/)
+  await rows(page).first().click()
+  const message = page.locator('.message.expanded').last()
+  const download = page.waitForEvent('download')
+  await message.getByRole('button', { name: 'Download' }).click()
+  expect((await download).suggestedFilename()).toMatch(/\.eml$/)
+  await message.getByRole('button', { name: 'Reply', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Compose' }).locator('input[name=subject]')).toHaveValue(/^Re: /)
+})
+
+test('an expired session returns to the sign-in form', async ({ page, request }) => {
+  await login(page)
+  await reset(request)
+  await page.locator('[data-role=archive] .folder-link').click()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
 })
 
 test('a thread link survives a reload', async ({ page }) => {

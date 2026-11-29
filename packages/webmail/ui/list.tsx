@@ -1,6 +1,6 @@
 import type { JSX } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { displayName, initials, hue, listDate } from '../src/format.ts'
+import { displayName, hue, initials, listDate, snippetSegments } from '../src/format.ts'
 import { formatRoute } from '../src/routes.ts'
 import { PAGE, type Row } from '../src/state/mail.ts'
 import { useApp, useStore } from './hooks.ts'
@@ -15,7 +15,7 @@ const OVERSCAN = 8
  * spacer as tall as the whole list, so 10k conversations scroll like 30.
  */
 export function MessageList(): JSX.Element {
-  const { model, navigate } = useApp()
+  const { model, navigate, editDraft } = useApp()
   const total = useStore(model.store, (s) => s.list.total)
   const loaded = useStore(model.store, (s) => s.list.loaded)
   const key = useStore(model.store, (s) => s.list.key)
@@ -78,6 +78,10 @@ export function MessageList(): JSX.Element {
     else {
       model.clearSelection()
       model.setCursor(id)
+      if (row.email.keywords.$draft === true && view.search === '' && model.mailbox('drafts')?.id === view.mailboxId) {
+        editDraft(id).catch(() => {})
+        return
+      }
       navigate(formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: id }))
     }
   }
@@ -144,8 +148,13 @@ export function MessageList(): JSX.Element {
             <time dateTime={row.email.receivedAt}>{listDate(row.email.receivedAt)}</time>
           </div>
           <div class="row-bottom">
-            <span class="subject">{row.email.subject || '(no subject)'}</span>
-            <span class="preview"> {row.email.preview}</span>
+            <span class="subject">
+              {row.snippet?.subject ? <Marked snippet={row.snippet.subject} /> : row.email.subject || '(no subject)'}
+            </span>
+            <span class="preview">
+              {' '}
+              {row.snippet?.preview ? <Marked snippet={row.snippet.preview} /> : row.email.preview}
+            </span>
           </div>
         </div>
       </div>,
@@ -165,4 +174,8 @@ export function MessageList(): JSX.Element {
       </div>
     </section>
   )
+}
+
+function Marked({ snippet }: { snippet: string }): JSX.Element {
+  return <>{snippetSegments(snippet).map((s, i) => (s.mark ? <mark key={i}>{s.text}</mark> : s.text))}</>
 }

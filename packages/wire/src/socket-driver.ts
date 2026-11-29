@@ -87,8 +87,18 @@ export class ContextCache {
   }
 }
 
+/** The DER certificates of a detailed peer certificate, leaf first, stopping at a self-issued one. */
+export function peerChain(cert: tls.DetailedPeerCertificate | undefined): Uint8Array[] {
+  const chain: Uint8Array[] = []
+  for (let c = cert; c?.raw && chain.length < 16; c = c.issuerCertificate) {
+    chain.push(new Uint8Array(c.raw))
+    if (c.issuerCertificate === c) break
+  }
+  return chain
+}
+
 export function tlsInfo(socket: tls.TLSSocket): TlsInfo {
-  const cert = socket.getPeerCertificate()
+  const cert = socket.getPeerCertificate(true)
   const authErr = socket.authorizationError as Error | string | null | undefined
   return {
     version: socket.getProtocol() as string,
@@ -100,6 +110,7 @@ export function tlsInfo(socket: tls.TLSSocket): TlsInfo {
     peer: cert?.fingerprint256
       ? { subject: String(cert.subject?.CN ?? ''), fingerprint256: cert.fingerprint256 }
       : null,
+    peerChain: peerChain(cert),
     // RFC 9266 tls-exporter: 32 bytes and this label; TLS 1.3 treats an empty context as none
     exportChannelBinding: () => socket.exportKeyingMaterial(32, 'EXPORTER-Channel-Binding', EMPTY),
   }

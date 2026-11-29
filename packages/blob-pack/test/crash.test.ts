@@ -9,7 +9,7 @@ const ITERATIONS = Number(process.env.CRASH_ITERATIONS ?? 5)
 const host = path.join(import.meta.dirname, '..', '..', '..', 'conformance', 'blob', 'pack-host.ts')
 
 it(`kill -9 of three writers and a compacting sweeper sharing one pack: ${ITERATIONS} iterations`, async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-pack-crash-'))
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-blobpack-crash-'))
   try {
     const result = await blobCrashTest({ module: host, dir, iterations: ITERATIONS })
     assert.deepEqual(result.failures, [])
@@ -22,7 +22,7 @@ it(`kill -9 of three writers and a compacting sweeper sharing one pack: ${ITERAT
 })
 
 it('the blob crash kit reports lost, torn, resurrected and leftover blobs', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-pack-lossy-'))
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-blobpack-lossy-'))
   try {
     const module = path.join(import.meta.dirname, 'fixtures', 'lossy-host.ts')
     const result = await blobCrashTest({

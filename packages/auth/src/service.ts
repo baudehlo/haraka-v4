@@ -392,6 +392,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
     origins: cfg.web.origins,
     issuer: cfg.web.issuer,
     minPasswordLength: cfg.web.min_password_length,
+    ...(cfg.web.rp_id ? { rpId: cfg.web.rp_id } : {}),
     ...(seams.now ? { now: seams.now } : {}),
   })
   const adminApi = new AdminApi({

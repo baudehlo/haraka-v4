@@ -19,8 +19,36 @@ it('measures SELECT, FETCH FLAGS, header SEARCH and session memory over store-sq
   assert.ok((cmd('search-subject')?.medianMs ?? Infinity) < 5000)
   assert.ok((cmd('fetch-flags')?.maxBlockMs ?? Infinity) < 250)
   assert.ok(r.memory.idlePerSession.heapBytes < 200 * 1024)
-  assert.equal(r.budgets.length, 7)
+  assert.equal(r.budgets.length, 9)
+  assert.match(cmd('search-body-rare')?.head[0] ?? '', new RegExp(`^\\* SEARCH ${messages / 2}$`))
   assert.equal(r.memory.examineFirstPerSession.sessions, 10)
+})
+
+it('answers BODY and TEXT through the FTS5 index once it caught up, in process and in its own process', async () => {
+  for (const search of ['fts5-inline', 'fts5']) {
+    for (const store of ['sqlite', 'memory']) {
+      const r = await main([
+        '--messages',
+        '200',
+        '--repeat',
+        '1',
+        '--idle-sessions',
+        '2',
+        '--selected-sessions',
+        '1',
+        '--port',
+        '0',
+        '--store',
+        store,
+        '--search',
+        search,
+      ])
+      const cmd = (name: string) => r.commands.find((c) => c.name === name)
+      assert.match(cmd('search-body-rare')?.head[0] ?? '', /^\* SEARCH 100$/)
+      assert.match(cmd('search-text-rare')?.head[0] ?? '', /^\* SEARCH 100$/)
+      assert.ok('catchUpMs' in r.build)
+    }
+  }
 })
 
 it('reuses a kept data directory, runs the memory store in-process, and profiles each command', async () => {
@@ -41,6 +69,7 @@ it('reuses a kept data directory, runs the memory store in-process, and profiles
     fs.rmSync(data, { recursive: true, force: true })
   }
   await assert.rejects(main(['--store', 'postgres']), /sqlite or memory/)
+  await assert.rejects(main(['--search', 'lucene']), /none, fts5 or fts5-inline/)
   await assert.rejects(main(['--client', 'remote']), /fork or inline/)
 })
 
