@@ -12,7 +12,14 @@ import {
   createStoreService,
   type StoreService,
 } from '@haraka/store'
-import { createJmapServer, type JmapPrincipal, type JmapServer, serveJmap, tokenAuthenticator } from '../src/index.ts'
+import {
+  createJmapServer,
+  type JmapPrincipal,
+  type JmapServer,
+  type JmapServerOptions,
+  serveJmap,
+  tokenAuthenticator,
+} from '../src/index.ts'
 
 export const ALICE: JmapPrincipal = {
   username: 'alice@example.com',
@@ -78,10 +85,7 @@ export interface Harness {
   readonly logs: string[]
   readonly queue: ReturnType<typeof memoryQueue>
   /** One JMAP request as alice (or `token`); returns methodResponses. */
-  call(
-    calls: unknown[][],
-    opts?: { token?: string; using?: string[] },
-  ): Promise<[string, Record<string, unknown>, string][]>
+  call(calls: unknown[][], opts?: { token?: string; using?: string[] }): Promise<Json[]>
   fetch(path: string, init?: RequestInit & { token?: string }): Promise<Response>
   /** Delivers raw RFC 5322 bytes to a mailbox (by role or name) the way the delivery step does. */
   deliver(raw: string, opts?: { account?: AccountId; mailbox?: string; flags?: string[]; date?: number }): Promise<void>
@@ -89,7 +93,9 @@ export interface Harness {
   close(): Promise<void>
 }
 
-export async function harness(opts: { now?: () => number } = {}): Promise<Harness> {
+export async function harness(
+  opts: { now?: () => number; server?: Partial<JmapServerOptions> } = {},
+): Promise<Harness> {
   const store = createStoreService({
     driver: createMemoryDriver(),
     blobs: createMemoryBlobStore(),
@@ -111,6 +117,7 @@ export async function harness(opts: { now?: () => number } = {}): Promise<Harnes
     queue: () => queue,
     hostname: 'test.example',
     ...(opts.now ? { now: opts.now } : {}),
+    ...opts.server,
   })
   const http = serveJmap(jmap)
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', r))

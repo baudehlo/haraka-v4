@@ -1,4 +1,4 @@
-import type { Cancellable, Logger } from '@haraka/core'
+import { type Cancellable, HarakaError, type Logger } from '@haraka/core'
 import { type Args, isObject } from './args.ts'
 import { MethodError, RequestError } from './errors.ts'
 import type { CoreLimits, Invocation, JmapPrincipal, JmapRequest, JmapResponse } from './protocol.ts'
@@ -119,8 +119,12 @@ export function resolveReferences(args: Record<string, unknown>, responses: read
   return out
 }
 
-const failure = (err: unknown): MethodError =>
-  err instanceof MethodError ? err : new MethodError('serverFail', 'internal error')
+/** A temporary store failure (process down, lock timeout) is `serverUnavailable`; the client may retry. */
+const failure = (err: unknown): MethodError => {
+  if (err instanceof MethodError) return err
+  if (err instanceof HarakaError && err.temporary) return new MethodError('serverUnavailable', err.message)
+  return new MethodError('serverFail', 'internal error')
+}
 
 /** Runs the method calls in order (RFC 8620 §3.6); a failed call becomes an `error` response and the rest go on. */
 export async function dispatch(request: JmapRequest, opts: DispatchOptions): Promise<JmapResponse> {

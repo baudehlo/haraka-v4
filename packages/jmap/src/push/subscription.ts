@@ -1,0 +1,240 @@
+import { randomBytes } from 'node:crypto'
+import type { AccountId, Logger } from '@haraka/core'
+import { type Args, isObject, optStrList } from '../args.ts'
+import { JmapAccount, newObjectId, type StoredObject } from '../account.ts'
+import type { MethodContext, MethodSpec } from '../dispatch.ts'
+import { invalidProperties, MethodError, SetError } from '../errors.ts'
+import { visible } from '../objects.ts'
+import { CAP } from '../protocol.ts'
+import { applyPatch, checkState, pick, SetResult } from '../standard.ts'
+import { fromBase64url } from './base64url.ts'
+import type { Changed, PushHub } from './hub.ts'
+import type { VapidKeys } from './vapid.ts'
+import { type PushTarget, sendPush } from './webpush.ts'
+
+/** RFC 8620 §7.2: `url` and `keys` are write-only; `expectedCode` never leaves the server. */
+export const PUSH_PROPERTIES = ['id', 'deviceClientId', 'verificationCode', 'expires', 'types']
+
+const TYPE = 'PushSubscription'
+
+export interface WebPushOptions {
+  readonly hub: PushHub
+  readonly log: Logger
+  readonly vapid?: VapidKeys & { readonly subject: string }
+  readonly maxAgeMs: number
+  readonly allowHttp: boolean
+  readonly now: () => number
+  /** Seam for the push service HTTP call; default `fetch`. */
+  readonly fetch?: typeof fetch
+}
+
+const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
+
+function validKeys(v: unknown): { p256dh: string; auth: string } | null {
+  if (v === undefined || v === null) return null
+  if (!isObject(v) || typeof v.p256dh !== 'string' || typeof v.auth !== 'string') throw invalidProperties(['keys'])
+  try {
+    if (fromBase64url(v.p256dh).length !== 65 || fromBase64url(v.auth).length !== 16) throw new Error('size')
+  } catch {
+    throw invalidProperties(['keys'], 'p256dh must be a P-256 point and auth 16 octets, base64url')
+  }
+  return { p256dh: v.p256dh, auth: v.auth }
+}
+
+/**
+ * RFC 8620 §7.2 PushSubscription with RFC 8030 delivery: verification on create, then a StateChange for every
+ * change of a subscribed type while the subscription is verified and unexpired. Subscriptions live in the owner's
+ * account metadata; a gone (404/410) endpoint destroys its subscription.
+ */
+export class WebPush {
+  readonly #opts: WebPushOptions
+  readonly #active = new Map<AccountId, () => void>()
+
+  constructor(opts: WebPushOptions) {
+    this.#opts = opts
+  }
+
+  async #send(target: PushTarget, body: unknown) {
+    return sendPush(target, JSON.stringify(body), {
+      ...(this.#opts.vapid ? { vapid: this.#opts.vapid } : {}),
+      ...(this.#opts.fetch ? { fetch: this.#opts.fetch } : {}),
+      now: this.#opts.now,
+    })
+  }
+
+  #target(s: StoredObject): PushTarget {
+    return { url: s.url as string, ...(s.keys ? { keys: s.keys as { p256dh: string; auth: string } } : {}) }
+  }
+
+  /** Starts or stops the account's hub listener to match its verified subscriptions. */
+  async refresh(account: JmapAccount): Promise<void> {
+    const live = [...(await account.live(TYPE)).values()].filter(
+      (s) => s.verificationCode === s.expectedCode && Date.parse(s.expires as string) > this.#opts.now(),
+    )
+    const running = this.#active.get(account.id)
+    if (!live.length) {
+      running?.()
+      this.#active.delete(account.id)
+      return
+    }
+    if (running) return
+    this.#active.set(account.id, () => {})
+    const stop = await this.#opts.hub.subscribe([account.id], null, (changed) => {
+      this.#deliver(account, changed).catch((err) => this.#opts.log.warn('web push failed', err as Error))
+    })
+    this.#active.set(account.id, stop)
+  }
+
+  async #deliver(account: JmapAccount, changed: Changed) {
+    const now = this.#opts.now()
+    const gone = new Map<string, null>()
+    for (const s of (await account.live(TYPE)).values()) {
+      if (s.verificationCode !== s.expectedCode || Date.parse(s.expires as string) <= now) continue
+      const types = s.types as string[] | null
+      const filtered: Changed = {}
+      for (const [id, states] of Object.entries(changed)) {
+        const kept = Object.fromEntries(Object.entries(states).filter(([t]) => types === null || types.includes(t)))
+        if (Object.keys(kept).length) filtered[id] = kept
+      }
+      if (!Object.keys(filtered).length) continue
+      const result = await this.#send(this.#target(s), { '@type': 'StateChange', changed: filtered })
+      if (result.gone) gone.set(s.id, null)
+    }
+    if (gone.size) {
+      await account.updateObjects(TYPE, () => gone)
+      await this.refresh(account)
+    }
+  }
+
+  close(): void {
+    for (const stop of this.#active.values()) stop()
+    this.#active.clear()
+  }
+
+  methods(open: (ctx: MethodContext) => Promise<JmapAccount>): [string, MethodSpec][] {
+    const get = async (args: Args, ctx: MethodContext) => {
+      if ('accountId' in args) throw new MethodError('invalidArguments', 'PushSubscription/get takes no accountId')
+      const account = await open(ctx)
+      const ids = optStrList(args, 'ids')
+      const properties = optStrList(args, 'properties')
+      for (const p of properties ?? [])
+        if (!PUSH_PROPERTIES.includes(p)) throw new MethodError('invalidArguments', `unknown property ${p}`)
+      const live = await account.live(TYPE, ctx.signal)
+      const list: Record<string, unknown>[] = []
+      const notFound: string[] = []
+      for (const id of ids ?? [...live.keys()]) {
+        const s = live.get(id)
+        if (!s) notFound.push(id)
+        else {
+          const { url: _u, keys: _k, expectedCode: _e, ...shown } = visible(s)
+          list.push(pick(shown, properties))
+        }
+      }
+      return { list, notFound }
+    }
+
+    const set = async (args: Args, ctx: MethodContext) => {
+      if ('accountId' in args) throw new MethodError('invalidArguments', 'PushSubscription/set takes no accountId')
+      const account = await open(ctx)
+      const create = isObject(args.create) ? (args.create as Record<string, Record<string, unknown>>) : {}
+      const update = isObject(args.update) ? (args.update as Record<string, Record<string, unknown>>) : {}
+      const destroy = optStrList(args, 'destroy') ?? []
+      checkState(
+        typeof args.ifInState === 'string' ? args.ifInState : null,
+        JmapAccount.state(await account.objects(TYPE)),
+      )
+      const result = new SetResult()
+      const verify: { id: string; target: PushTarget; code: string }[] = []
+      const maxExpires = this.#opts.now() + this.#opts.maxAgeMs
+      const expiresArg = (v: unknown) => {
+        if (v === undefined || v === null) return maxExpires
+        const ms = typeof v === 'string' ? Date.parse(v) : Number.NaN
+        if (Number.isNaN(ms)) throw invalidProperties(['expires'])
+        return Math.min(ms, maxExpires)
+      }
+      const typesArg = (v: unknown) => {
+        if (v === undefined || v === null) return null
+        if (!Array.isArray(v) || !v.every((t) => typeof t === 'string')) throw invalidProperties(['types'])
+        return v as string[]
+      }
+      await account.updateObjects(
+        TYPE,
+        async (live) => {
+          const out = new Map<string, Record<string, unknown> | null>()
+          for (const [cid, obj] of Object.entries(create))
+            await result.each('create', cid, ctx, async () => {
+              const unknown = Object.keys(obj).filter(
+                (k) => !['deviceClientId', 'url', 'keys', 'expires', 'types'].includes(k),
+              )
+              if (unknown.length || obj.verificationCode !== undefined)
+                throw invalidProperties([...unknown, ...('verificationCode' in obj ? ['verificationCode'] : [])])
+              if (typeof obj.deviceClientId !== 'string' || !obj.deviceClientId)
+                throw invalidProperties(['deviceClientId'])
+              let url: URL
+              try {
+                url = new URL(String(obj.url))
+              } catch {
+                throw invalidProperties(['url'])
+              }
+              if (url.protocol !== 'https:' && !(this.#opts.allowHttp && url.protocol === 'http:'))
+                throw invalidProperties(['url'], 'push endpoints must be https')
+              const keys = validKeys(obj.keys)
+              const expires = expiresArg(obj.expires)
+              const id = newObjectId('p')
+              const code = randomBytes(16).toString('hex')
+              out.set(id, {
+                deviceClientId: obj.deviceClientId,
+                url: url.href,
+                keys,
+                expires: iso(expires),
+                types: typesArg(obj.types),
+                verificationCode: null,
+                expectedCode: code,
+              })
+              ctx.createdIds.set(cid, id)
+              verify.push({ id, target: { url: url.href, ...(keys ? { keys } : {}) }, code })
+              result.created[cid] = { id, expires: iso(expires) }
+            })
+          for (const [rawId, patch] of Object.entries(update))
+            await result.each('update', rawId, ctx, async () => {
+              const id = ctx.resolveId(rawId) ?? rawId
+              const current = live.get(id)
+              if (!current) throw new SetError('notFound')
+              const bad = Object.keys(patch).filter((p) => !['verificationCode', 'expires', 'types'].includes(p))
+              if (bad.length) throw invalidProperties(bad)
+              const next = applyPatch(visible(current), patch)
+              if (next.verificationCode !== current.verificationCode && next.verificationCode !== current.expectedCode)
+                throw invalidProperties(['verificationCode'], 'wrong verification code')
+              const expires = 'expires' in patch ? expiresArg(next.expires) : Date.parse(current.expires as string)
+              out.set(id, { ...next, expires: iso(expires), types: typesArg(next.types) })
+              result.updated[rawId] = 'expires' in patch ? { expires: iso(expires) } : null
+            })
+          for (const rawId of destroy)
+            await result.each('destroy', rawId, ctx, async () => {
+              const id = ctx.resolveId(rawId) ?? rawId
+              if (!live.has(id)) throw new SetError('notFound')
+              out.set(id, null)
+              result.destroyed.push(rawId)
+            })
+          return out
+        },
+        ctx.signal,
+      )
+      for (const v of verify)
+        this.#send(v.target, { '@type': 'PushVerification', pushSubscriptionId: v.id, verificationCode: v.code })
+          .then((r) => {
+            if (!r.ok) this.#opts.log.warn(`push verification to ${new URL(v.target.url).host} got ${r.status}`)
+          })
+          .catch((err) => this.#opts.log.warn('push verification failed', err as Error))
+      await this.refresh(account)
+      const out = result.toJSON(account.id, '', '')
+      const { accountId: _a, oldState: _o, newState: _n, ...rest } = out
+      return rest
+    }
+
+    return [
+      ['PushSubscription/get', { capability: CAP.core, handler: get }],
+      ['PushSubscription/set', { capability: CAP.core, handler: set }],
+    ]
+  }
+}

@@ -82,6 +82,16 @@ export function vacationMethods(resolve: AccountResolver): [string, MethodSpec][
   return [
     ['VacationResponse/get', { capability: CAP.vacation, handler: get }],
     ['VacationResponse/set', { capability: CAP.vacation, handler: set }],
-    ['VacationResponse/changes', { capability: CAP.vacation, handler: objectChanges('VacationResponse', resolve) }],
+    [
+      'VacationResponse/changes',
+      {
+        capability: CAP.vacation,
+        // the singleton always exists, so its first write is an update
+        handler: async (args, ctx) => {
+          const r = await objectChanges('VacationResponse', resolve)(args, ctx)
+          return { ...r, created: [], updated: [...r.created, ...r.updated] }
+        },
+      },
+    ],
   ]
 }

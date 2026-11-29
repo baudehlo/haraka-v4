@@ -115,7 +115,8 @@ export class JmapAccount {
       const wanted = await change(live)
       const written = new Map<string, StoredObject | null>()
       if (!wanted.size) return written
-      const stamp = Number((await this.store.changesSince(0n, 1, signal)).highest) + 1
+      await this.view.sync(signal)
+      const stamp = Number(this.view.modseq) + 1
       const at = this.#now()
       const entries: { name: string; value: Uint8Array | null }[] = []
       const prefix = this.typePrefix(type)
