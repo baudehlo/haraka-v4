@@ -36,6 +36,8 @@ export interface QuickstartOptions {
   /** Public addresses for SPF, A/AAAA and the PTR check. */
   readonly ipv4?: readonly string[]
   readonly ipv6?: readonly string[]
+  /** Blob store: `pack` (segment files, B5) or `fs` (one file per blob). Default `pack`. */
+  readonly blob?: 'pack' | 'fs'
   /** Write over an existing install. */
   readonly force?: boolean
 }
@@ -120,10 +122,12 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
     'config/http.ini': ini({ main: { host: listen, port: ports.http, tls: true } }),
     'config/queue.ini': ini({ main: { dir: path.join(root, 'queue') } }),
     'config/store.ini': ini({
-      main: { driver: 'sqlite', blob: 'fs' },
+      main: { driver: 'sqlite', blob: o.blob ?? 'pack' },
       processes: { count: 0 },
       sqlite: { dir: data('accounts') },
       fs: { dir: data('blobs') },
+      pack: { dir: data('blobs-pack') },
+      search: { dir: data('search') },
     }),
     'config/outbound.ini': ini({ main: { me: o.host } }),
     'config/deliver.ini': ini({ main: { concurrency: 4 }, srs: { secret: randomBytes(24).toString('hex') } }),

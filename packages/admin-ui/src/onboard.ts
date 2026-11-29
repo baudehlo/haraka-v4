@@ -1,0 +1,140 @@
+import { type ApiClient, seg } from './api.ts'
+
+/** The onboard admin API (docs/s-admin/api.md), mounted at `/api/v1/onboard`. */
+export type RecordType = 'MX' | 'TXT' | 'CNAME' | 'SRV' | 'TLSA' | 'A' | 'AAAA'
+
+export interface DnsRecord {
+  readonly id: string
+  readonly type: RecordType
+  /** FQDN without the trailing dot. */
+  readonly name: string
+  /** Presentation form; TXT unquoted. */
+  readonly value: string
+  readonly ttl: number
+  readonly purpose: string
+  readonly required: boolean
+}
+
+export type CheckStatus = 'ok' | 'missing' | 'wrong' | 'warn' | 'error'
+
+export interface DoctorCheck {
+  readonly id: string
+  readonly status: CheckStatus
+  readonly expected?: DnsRecord
+  readonly found: readonly string[]
+  readonly message: string
+  /** A failing required check (or reverse DNS) fails the report; others are advice. */
+  readonly required: boolean
+}
+
+export interface DoctorReport {
+  readonly domain: string
+  readonly checkedAt: string
+  /** No required check failed. */
+  readonly ok: boolean
+  readonly checks: readonly DoctorCheck[]
+}
+
+export type DkimAlgorithm = 'rsa-sha256' | 'ed25519-sha256'
+
+export interface DkimKey {
+  readonly selector: string
+  readonly algorithm: DkimAlgorithm
+  readonly bits?: number
+  readonly state: 'active' | 'pending' | 'retired'
+  readonly createdAt: string
+  readonly record: DnsRecord
+}
+
+export interface Certificate {
+  readonly names: readonly string[]
+  readonly notAfter: string
+  readonly issuer: string
+  readonly source: 'acme' | 'file'
+}
+
+export interface AcmeOrder {
+  readonly id: string
+  readonly names: readonly string[]
+  readonly status: 'pending' | 'ready' | 'valid' | 'invalid'
+  readonly error?: string
+  readonly createdAt: string
+}
+
+export class OnboardApi {
+  readonly #api: ApiClient
+  constructor(api: ApiClient) {
+    this.#api = api
+  }
+
+  #domain = (d: string) => `/onboard/domains/${seg(d)}`
+
+  records = async (domain: string): Promise<readonly DnsRecord[]> =>
+    (await this.#api.get<{ records: DnsRecord[] }>(`${this.#domain(domain)}/records`)).records
+  doctor = (domain: string): Promise<DoctorReport> => this.#api.get(`${this.#domain(domain)}/doctor`)
+  dkim = async (domain: string): Promise<readonly DkimKey[]> =>
+    (await this.#api.get<{ keys: DkimKey[] }>(`${this.#domain(domain)}/dkim`)).keys
+  generateDkim = (domain: string, algorithm: DkimAlgorithm = 'rsa-sha256', bits?: number): Promise<DkimKey> =>
+    this.#api.post(`${this.#domain(domain)}/dkim`, { algorithm, ...(bits ? { bits } : {}) })
+  /** 409 `dkim-not-published` unless the TXT record resolves, or `force`. */
+  activateDkim = async (domain: string, selector: string, force = false): Promise<readonly DkimKey[]> =>
+    (
+      await this.#api.post<{ keys: DkimKey[] }>(`${this.#domain(domain)}/dkim/${seg(selector)}/activate`, {
+        ...(force ? { force } : {}),
+      })
+    ).keys
+  deleteDkim = (domain: string, selector: string): Promise<void> =>
+    this.#api.delete(`${this.#domain(domain)}/dkim/${seg(selector)}`)
+
+  certificates = (): Promise<{ certificates: readonly Certificate[]; orders: readonly AcmeOrder[] }> =>
+    this.#api.get('/onboard/certificates')
+  orderCertificate = (names: readonly string[]): Promise<AcmeOrder> =>
+    this.#api.post('/onboard/certificates', { names })
+  order = (id: string): Promise<AcmeOrder> => this.#api.get(`/onboard/certificates/orders/${seg(id)}`)
+}
+
+/** Records as zone-file lines (RFC 1035 §5.1), for pasting into a DNS host that takes a zone file. */
+export function zoneFile(records: readonly DnsRecord[]): string {
+  return records.map((r) => `${r.name}. ${r.ttl} IN ${r.type} ${zoneValue(r)}`).join('\n')
+}
+
+/** TXT values longer than 255 octets are split into quoted strings (RFC 7208 §3.3); MX/SRV/CNAME targets get a dot. */
+export function zoneValue(r: DnsRecord): string {
+  if (r.type === 'TXT') {
+    const chunks = r.value.match(/[\s\S]{1,255}/g) ?? ['']
+    return chunks.map((c) => `"${c.replace(/["\\]/g, (m) => `\\${m}`)}"`).join(' ')
+  }
+  if (r.type === 'MX' || r.type === 'SRV' || r.type === 'CNAME') return /\.$/.test(r.value) ? r.value : `${r.value}.`
+  return r.value
+}
+
+/** DKIM keys in the order an operator rotates them: active, then pending, then retired; newest first within each. */
+export function sortKeys(keys: readonly DkimKey[]): DkimKey[] {
+  const rank = { active: 0, pending: 1, retired: 2 } as const
+  return [...keys].sort((a, b) => rank[a.state] - rank[b.state] || b.createdAt.localeCompare(a.createdAt))
+}
+
+/** The record's short label, e.g. `DKIM (s202611)` for `dkim:s202611`. */
+export function recordLabel(id: string): string {
+  const [kind = id, arg] = id.split(':')
+  const names: Record<string, string> = {
+    mx: 'MX',
+    a: 'A',
+    aaaa: 'AAAA',
+    spf: 'SPF',
+    dkim: 'DKIM',
+    dmarc: 'DMARC',
+    'mta-sts': 'MTA-STS',
+    'mta-sts-host': 'MTA-STS host',
+    'mta-sts-policy': 'MTA-STS policy',
+    'tls-rpt': 'TLS-RPT',
+    autoconfig: 'Autoconfig',
+    autodiscover: 'Autodiscover',
+    srv: 'SRV',
+    tlsa: 'TLSA',
+    ptr: 'Reverse DNS (PTR)',
+    fcrdns: 'Forward-confirmed reverse DNS',
+  }
+  const label = names[kind] ?? kind
+  return arg === undefined ? label : `${label} (${arg})`
+}

@@ -178,6 +178,20 @@ describe('AcmeManager', () => {
     assert.deepEqual(calls, ['live'])
   })
 
+  it('a throwing watch listener neither fails the order nor stops the other listeners', async () => {
+    const m = manager()
+    await m.start()
+    const calls: string[] = []
+    m.certStore.watch?.(() => {
+      throw new Error('listener bug')
+    })
+    m.certStore.watch?.(() => calls.push('second'))
+    const done = await settledOrder(m, await m.order(['throwing.example']))
+    assert.equal(done.status, 'valid', done.error)
+    assert.deepEqual(calls, ['second'])
+    assert.ok(await m.certStore.lookup('throwing.example'))
+  })
+
   it('reports a certificate lacking a requested name and an unusable account key', async () => {
     const m = manager()
     await m.start()

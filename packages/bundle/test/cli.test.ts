@@ -40,6 +40,9 @@ test('usage and argument errors', async () => {
   const d = io()
   assert.equal(await runQuickstartCli(['example.test', '--port-offset', 'x'], d.io), 2)
   assert.match(d.o.err, /--port-offset must be a number/)
+  const f = io()
+  assert.equal(await runQuickstartCli(['example.test', '--blob', 's3'], f.io), 2)
+  assert.match(f.o.err, /--blob must be pack or fs/)
   const e = io()
   assert.equal(await runQuickstartCli(['bad domain', '--no-doctor', '--dir', path.join(tmp, 'x')], e.io), 1)
   assert.match(e.o.err, /not a domain name/)
@@ -83,13 +86,14 @@ test('a dev install with offset ports, then the doctor over the given DNS', asyn
   const again = io()
   assert.equal(
     await runQuickstartCli(
-      ['example.test', '--dir', dir, '--no-doctor', '--password', 'p-a-s-s-w-o-r-d', '--force'],
+      ['example.test', '--dir', dir, '--no-doctor', '--password', 'p-a-s-s-w-o-r-d', '--force', '--blob', 'fs'],
       again.io,
     ),
     0,
   )
   assert.doesNotMatch(again.o.out, /generated/)
   assert.doesNotMatch(again.o.out, /DNS check/)
+  assert.match(fs.readFileSync(path.join(dir, 'config', 'store.ini'), 'utf8'), /blob=fs/)
 })
 
 test('helpers', () => {

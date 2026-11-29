@@ -32,11 +32,6 @@ before(async () => {
     },
   )
   ca = fs.readFileSync(path.join(root, 'config', 'tls_cert.pem'), 'utf8')
-  const ui = (await import('@haraka/admin-ui')) as Record<string, unknown>
-  if (!('service' in ui)) {
-    const file = path.join(root, 'config', 'services')
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('@haraka/admin-ui\n', ''))
-  }
   server = await createServer({
     config: { dir: path.join(root, 'config') },
     log: { sinks: [{ format: 'json', write: () => {} }] },
@@ -179,6 +174,9 @@ describe('haraka quickstart', () => {
   })
 
   test('HTTPS: webmail, JMAP session, autoconfig, onboard records for the admin', async () => {
+    const admin = await httpsGet('/admin/')
+    assert.equal(admin.status, 200)
+    assert.match(String(admin.headers['content-security-policy']), /script-src 'self'/)
     const webmail = await httpsGet('/webmail/')
     assert.equal(webmail.status, 200)
     assert.match(webmail.body, /<html/i)
