@@ -585,7 +585,6 @@ describe('wire driver: edges', () => {
       await tick(100)
     }
     c.socket.destroy()
-    await h.conns[0]?.closed
     for (let i = 0; i < 50 && !engine.endless.cancelled; i++) await tick(10)
     assert.equal(engine.endless.cancelled, true)
     await listener.drain(100)
