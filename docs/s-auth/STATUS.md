@@ -28,8 +28,8 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 
 ## Numbers
 
-- 163 tests in `packages/auth/test` + `packages/ban/test`; coverage over `packages/auth/src`, `packages/ban/src`,
-  `conformance/auth`: 99.6% lines, 97.8% branches, 97.6% functions.
+- Coverage in the full `npm run ci` gate (2026-11-29, 92cb9bf): packages/auth 99.85% lines, 97.75% branches,
+  98.16% functions; packages/ban 100/100/100.
 
 ## Gaps
 
