@@ -1,4 +1,4 @@
-import type { Cancellable, DomainName, PrincipalId, TenantId } from '@haraka/core'
+import type { Cancellable, DomainName, Logger, PrincipalId, TenantId } from '@haraka/core'
 import type {
   AliasInfo,
   DirectoryAdmin,
@@ -19,6 +19,7 @@ import type { VerifiedRequest, WebAuth } from './web-auth.ts'
 export interface BanAdmin {
   ban(target: string, durationMs: number, reason: string): Promise<unknown>
   unban(target: string): Promise<boolean>
+  unlock(username: string): Promise<boolean>
   list(): Promise<readonly unknown[]>
 }
 
@@ -53,6 +54,8 @@ export interface AdminApiOptions {
   readonly sessions: SessionStore
   readonly bans?: BanAdmin
   readonly minPasswordLength?: number
+  /** Every change made through the API is logged here (an audit trail): who, what, the result. */
+  readonly log?: Logger
 }
 
 const DIRECTORY_STATUS: Record<string, [number, string]> = {
@@ -133,8 +136,10 @@ export class AdminApi {
   readonly #sessions: SessionStore
   readonly #bans: BanAdmin | undefined
   readonly #minPassword: number
+  readonly #log: Logger | undefined
 
   constructor(options: AdminApiOptions) {
+    this.#log = options.log
     this.#dir = options.directory
     this.#web = options.webAuth
     this.#sessions = options.sessions
@@ -375,6 +380,9 @@ export class AdminApi {
         )
         return noContent()
       }),
+      route('DELETE', 'bans/accounts/:username', 'operator', async (ctx) =>
+        (await this.#banService().unlock(ctx.params.username as string)) ? noContent() : problem(404, 'not-found'),
+      ),
       route('DELETE', 'bans/:target', 'operator', async (ctx) =>
         (await this.#banService().unban(ctx.params.target as string)) ? noContent() : problem(404, 'not-found'),
       ),
@@ -457,6 +465,21 @@ export class AdminApi {
   }
 
   async run(
+    route: DirectoryRoute,
+    params: Record<string, string>,
+    request: Request,
+    caller: Caller,
+    signal: Cancellable,
+  ): Promise<Response> {
+    const response = await this.#run(route, params, request, caller, signal)
+    if (route.method !== 'GET') {
+      const target = route.path.replace(/:(\w+)/g, (_, k: string) => params[k] ?? '')
+      this.#log?.info(`admin ${caller.principal.name} ${route.method} /api/v1/${target} -> ${response.status}`)
+    }
+    return response
+  }
+
+  async #run(
     route: DirectoryRoute,
     params: Record<string, string>,
     request: Request,

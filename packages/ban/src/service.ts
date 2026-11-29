@@ -56,6 +56,8 @@ export interface BanService {
   ban(ipOrCidr: string, durationMs: number, reason: string): Promise<BanEntry>
   /** Lifts a ban and forgets the address's failures and offences. False when nothing was banned. */
   unban(ipOrCidr: string): Promise<boolean>
+  /** Lifts an account lock and forgets its failures. False when the account was not locked. */
+  unlock(username: string): Promise<boolean>
   /** Active bans, from a best-effort index (see docs/s-auth/ban.md). */
   list(): Promise<BanEntry[]>
 }
@@ -279,6 +281,14 @@ export function createBanService(options: BanServiceOptions): BanService {
         await updateList(keys.ranges, without(cidrText(cidr)))
       }
       if (removed) log.notice(`ban: unbanned ${ipOrCidr}`)
+      return removed
+    },
+
+    async unlock(username) {
+      const user = username.toLowerCase()
+      const removed = await kv.delete(keys.lock(user))
+      await kv.delete(keys.userFailures(user))
+      if (removed) log.notice(`ban: unlocked account ${JSON.stringify(user)}`)
       return removed
     },
 

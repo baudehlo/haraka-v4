@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { AdminApi, type BanAdmin, SessionStore, SqlKeyValueStore, WebAuth } from '@haraka/auth'
 import type { DomainName, PrincipalId, TenantId } from '@haraka/core'
-import { authenticator, type Fixture, fixture, view } from './support.ts'
+import { authenticator, type Fixture, fixture, testLog, view } from './support.ts'
 
 let f: Fixture
 let api: AdminApi
@@ -11,6 +11,7 @@ const bans = new Map<string, { until: number; reason: string }>()
 const banAdmin: BanAdmin = {
   ban: async (t, ms, reason) => void bans.set(t, { until: ms, reason }),
   unban: async (t) => bans.delete(t),
+  unlock: async (u) => u === 'locked',
   list: async () => [...bans].map(([target, b]) => ({ target, ...b })),
 }
 const tokens: Record<string, string> = {}
@@ -253,6 +254,25 @@ describe('operator', () => {
     ])
     assert.equal((await call('root', 'DELETE', 'bans/192.0.2.9')).status, 204)
     assert.equal((await call('root', 'DELETE', 'bans/192.0.2.9')).status, 404)
+    assert.equal((await call('root', 'DELETE', 'bans/accounts/locked')).status, 204)
+    assert.equal((await call('root', 'DELETE', 'bans/accounts/free')).status, 404)
+  })
+
+  test('changes are logged with who made them; reads are not', async () => {
+    const { log, records } = testLog()
+    const kv = new SqlKeyValueStore(f.db)
+    const { auth } = authenticator(f.dir, { tokens: [sessions.verifier()] })
+    const webAuth = new WebAuth({ authenticator: auth, sessions, kv, cookieMaxAgeSeconds: 3600 })
+    const logged = new AdminApi({ directory: f.dir, webAuth, sessions, log })
+    const h = { authorization: `Bearer ${tokens.root}`, 'content-type': 'application/json' }
+    await logged.handle(
+      new Request(`${ORIGIN}/api/v1/directory/tenants/audit`, { method: 'PUT', headers: h, body: '{}' }),
+    )
+    await logged.handle(new Request(`${ORIGIN}/api/v1/directory/tenants`, { headers: h }))
+    assert.deepEqual(
+      records.map((r) => r.msg),
+      ['admin root PUT /api/v1/directory/tenants/audit -> 200'],
+    )
   })
 })
 

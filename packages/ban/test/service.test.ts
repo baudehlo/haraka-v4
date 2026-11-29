@@ -149,6 +149,18 @@ describe('per-account locks', () => {
     assert.ok(capture.lines.some((l) => l.includes('ban: locked account alice for 15m')))
   })
 
+  test('unlock lifts a lock and forgets the failures', async () => {
+    const { ban, fail, capture } = setup({ account_threshold: 3 })
+    await fail('192.0.2.1', 'alice', 3)
+    assert.equal((await ban.check('198.51.100.1', 'alice')).blocked, true)
+    assert.equal(await ban.unlock('ALICE'), true)
+    assert.equal((await ban.check('198.51.100.1', 'alice')).blocked, false)
+    assert.equal(await ban.unlock('alice'), false)
+    await fail('192.0.2.1', 'alice', 2)
+    assert.equal((await ban.check('198.51.100.1', 'alice')).blocked, false)
+    assert.ok(capture.lines.some((l) => l.includes('ban: unlocked account "alice"')))
+  })
+
   test('success clears the account counter, not the IP counter', async () => {
     const { ban, fail, clock } = setup({ account_threshold: 3 })
     await fail('192.0.2.1', 'alice', 2)

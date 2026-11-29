@@ -370,6 +370,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
     webAuth,
     sessions,
     minPasswordLength: cfg.web.min_password_length,
+    log: ctx.log.child({ scope: 'admin', origin: 'auth' }),
     ...(ban ? { bans: ban } : {}),
   })
 
