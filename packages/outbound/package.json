@@ -19,5 +19,8 @@
     "@haraka/smtp": "*",
     "@haraka/wire": "*",
     "haraka": "*"
+  },
+  "devDependencies": {
+    "@haraka/testing": "*"
   }
 }

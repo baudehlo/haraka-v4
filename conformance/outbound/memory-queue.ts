@@ -1,0 +1,262 @@
+import { randomUUID } from 'node:crypto'
+import { HarakaError, type QueueId } from '@haraka/core'
+import type {
+  Destination,
+  EnqueueRequest,
+  Lease,
+  QueueFilter,
+  QueueItem,
+  QueueRecipient,
+  QueueStats,
+  QueueStore,
+  TrafficClass,
+} from '@haraka/queue'
+
+interface Entry {
+  item: QueueItem
+  readonly body: Uint8Array
+  lease: { readonly token: string; readonly expiresAt: number } | null
+}
+
+const destKey = (d: Pick<Destination, 'class' | 'domain'> & Partial<Destination>) =>
+  `${d.class}\0${d.domain}\0${d.transport ?? ''}\0${d.relay ? `${d.relay.host}:${d.relay.port}` : ''}`
+const suspendKey = (d: Pick<Destination, 'class' | 'domain'>) => `${d.class}\0${d.domain}`
+const live = (r: QueueRecipient) => r.status === 'pending' || r.status === 'deferred'
+
+export interface MemoryQueue extends QueueStore {
+  /** Items in the store, including leased ones. */
+  readonly size: number
+  /** Ids completed (all recipients final) or removed, in order. */
+  readonly done: QueueId[]
+}
+
+/**
+ * An in-memory `QueueStore` that keeps the store contract (one holder per item, outcomes recorded with the state,
+ * an expired lease counted as one lost attempt). Nothing is durable: for tests until the FS store merges.
+ */
+export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQueue {
+  const now = opts.now ?? Date.now
+  const items = new Map<QueueId, Entry>()
+  const suspended = new Map<string, number | null>()
+  const listeners = new Set<(d: Destination) => void>()
+  const timers = new Set<NodeJS.Timeout>()
+  const done: QueueId[] = []
+  let closed = false
+
+  const notify = (d: Destination) => {
+    for (const l of listeners) l(d)
+  }
+  const wakeAt = (d: Destination, at: number) => {
+    const t = setTimeout(
+      () => {
+        timers.delete(t)
+        if (!closed) notify(d)
+      },
+      Math.max(0, at - now()),
+    )
+    t.unref()
+    timers.add(t)
+  }
+  const isSuspended = (d: Destination) => {
+    const until = suspended.get(suspendKey(d))
+    if (until === undefined) return false
+    if (until !== null && until <= now()) {
+      suspended.delete(suspendKey(d))
+      return false
+    }
+    return true
+  }
+  const leasable = (e: Entry, at: number) =>
+    !e.item.quarantined && (e.lease === null || e.lease.expiresAt <= at) && e.item.nextAttemptAt <= at
+  const held = (lease: Lease): Entry => {
+    const e = items.get(lease.item.id)
+    if (!e || e.lease?.token !== lease.token) {
+      throw new HarakaError('QUEUE_LEASE_LOST', `lease on ${lease.item.id} lost`, { temporary: true })
+    }
+    return e
+  }
+  const matches = (item: QueueItem, f: QueueFilter, at: number, e: Entry) =>
+    (f.class === undefined || item.destination.class === f.class) &&
+    (f.domain === undefined || item.destination.domain === f.domain) &&
+    (f.tenant === undefined || item.tenant === f.tenant) &&
+    (f.from === undefined || item.mailFrom.address === f.from) &&
+    (f.rcpt === undefined || item.rcpts.some((r) => r.address.address === f.rcpt)) &&
+    (f.olderThan === undefined || item.queuedAt < f.olderThan) &&
+    (f.state === undefined ||
+      (f.state === 'quarantined'
+        ? item.quarantined !== undefined
+        : f.state === 'leased'
+          ? e.lease !== null && e.lease.expiresAt > at
+          : f.state === 'deferred'
+            ? item.attempts > 0 && item.nextAttemptAt > at
+            : leasable(e, at)))
+
+  const store: MemoryQueue = {
+    name: 'memory',
+    done,
+    get size() {
+      return items.size
+    },
+    async enqueue(req: EnqueueRequest) {
+      const chunks: Uint8Array[] = []
+      for await (const c of req.body) chunks.push(c)
+      const body = Buffer.concat(chunks)
+      const groups = new Map<string, { destination: Destination; rcpts: EnqueueRequest['rcpts'][number][] }>()
+      for (const rcpt of req.rcpts) {
+        const key = destKey(rcpt.destination)
+        const g = groups.get(key) ?? { destination: rcpt.destination, rcpts: [] }
+        g.rcpts.push(rcpt)
+        groups.set(key, g)
+      }
+      const base = req.origin.txn ?? randomUUID().toUpperCase()
+      const at = now()
+      const out: QueueItem[] = []
+      let k = 0
+      for (const g of groups.values()) {
+        const item: QueueItem = {
+          id: `${base}.${++k}.${randomUUID().slice(0, 8)}` as QueueId,
+          traceId: req.traceId,
+          tenant: req.tenant,
+          destination: g.destination,
+          mailFrom: req.mailFrom,
+          mailParams: req.mailParams,
+          rcpts: g.rcpts.map((r) => ({ address: r.address, params: r.params, status: 'pending', attempts: 0 })),
+          notes: req.notes,
+          origin: req.origin,
+          size: body.byteLength,
+          queuedAt: at,
+          nextAttemptAt: at,
+          attempts: 0,
+          tlsPolicy: null,
+          tlsAttempts: [],
+          dsn: req.dsn,
+          priority: req.priority ?? 0,
+        }
+        items.set(item.id, { item, body, lease: null })
+        out.push(item)
+      }
+      for (const item of out) queueMicrotask(() => notify(item.destination))
+      return out
+    },
+    async lease(destination, limit, leaseMs) {
+      const at = now()
+      if (isSuspended(destination)) return []
+      const key = destKey(destination)
+      const ready = [...items.values()]
+        .filter((e) => destKey(e.item.destination) === key && leasable(e, at))
+        .sort((a, b) => b.item.priority - a.item.priority || a.item.queuedAt - b.item.queuedAt)
+        .slice(0, limit)
+      return ready.map((e) => {
+        // contract 3: an expired lease was one attempt that ended as deferred
+        if (e.lease) e.item = { ...e.item, attempts: e.item.attempts + 1 }
+        e.lease = { token: randomUUID(), expiresAt: at + leaseMs }
+        return { item: e.item, token: e.lease.token, expiresAt: e.lease.expiresAt }
+      })
+    },
+    async ready() {
+      const at = now()
+      const by = new Map<string, { destination: Destination; count: number; nextAt: number }>()
+      for (const e of items.values()) {
+        if (e.item.quarantined || (e.lease && e.lease.expiresAt > at) || isSuspended(e.item.destination)) continue
+        const key = destKey(e.item.destination)
+        const g = by.get(key) ?? { destination: e.item.destination, count: 0, nextAt: Number.POSITIVE_INFINITY }
+        g.count++
+        g.nextAt = Math.min(g.nextAt, e.item.nextAttemptAt)
+        by.set(key, g)
+      }
+      return [...by.values()]
+    },
+    async body(id) {
+      const e = items.get(id)
+      if (!e) throw new HarakaError('QUEUE_NOT_FOUND', `no item ${id}`)
+      const bytes = e.body
+      return new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(bytes)
+          c.close()
+        },
+      })
+    },
+    async complete(lease, rcpts) {
+      const e = held(lease)
+      if (!rcpts.some(live)) {
+        items.delete(e.item.id)
+        done.push(e.item.id)
+        return
+      }
+      e.item = { ...e.item, rcpts, attempts: e.item.attempts + 1, nextAttemptAt: now() }
+      e.lease = null
+      queueMicrotask(() => notify(e.item.destination))
+    },
+    async defer(lease, nextAttemptAt, rcpts) {
+      const e = held(lease)
+      e.item = { ...e.item, rcpts, attempts: e.item.attempts + 1, nextAttemptAt }
+      e.lease = null
+      wakeAt(e.item.destination, nextAttemptAt)
+    },
+    async release(lease) {
+      held(lease).lease = null
+    },
+    async quarantine(id, reason) {
+      const e = items.get(id)
+      if (!e) throw new HarakaError('QUEUE_NOT_FOUND', `no item ${id}`)
+      e.item = { ...e.item, quarantined: { reason, at: now() } }
+      e.lease = null
+    },
+    async get(id) {
+      return items.get(id)?.item ?? null
+    },
+    async list(filter, page) {
+      const at = now()
+      const all = [...items.values()].filter((e) => matches(e.item, filter, at, e)).map((e) => e.item)
+      const start = page.cursor ? Number(page.cursor) : 0
+      const slice = all.slice(start, start + page.limit)
+      return { items: slice, cursor: start + page.limit < all.length ? String(start + page.limit) : null }
+    },
+    async retryNow(filter) {
+      const at = now()
+      let n = 0
+      for (const e of items.values()) {
+        if (e.item.quarantined || !matches(e.item, filter, at, e) || e.item.nextAttemptAt <= at) continue
+        e.item = { ...e.item, nextAttemptAt: at }
+        n++
+        queueMicrotask(() => notify(e.item.destination))
+      }
+      return n
+    },
+    async remove(id) {
+      const had = items.delete(id)
+      if (had) done.push(id)
+      return had
+    },
+    async suspend(destination, until) {
+      suspended.set(suspendKey(destination), until)
+      if (until === null) return
+      for (const e of items.values()) {
+        if (suspendKey(e.item.destination) === suspendKey(destination)) wakeAt(e.item.destination, until)
+      }
+    },
+    async stats(): Promise<QueueStats> {
+      const byClass = new Map<TrafficClass, number>()
+      let bytes = 0
+      let oldest: number | null = null
+      for (const { item } of items.values()) {
+        byClass.set(item.destination.class, (byClass.get(item.destination.class) ?? 0) + 1)
+        bytes += item.size
+        oldest = oldest === null ? item.queuedAt : Math.min(oldest, item.queuedAt)
+      }
+      return { items: items.size, bytes, byClass, oldest }
+    },
+    onReady(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    async close() {
+      closed = true
+      for (const t of timers) clearTimeout(t)
+      timers.clear()
+      listeners.clear()
+    },
+  }
+  return store
+}
