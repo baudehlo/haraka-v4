@@ -10,7 +10,7 @@ import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, cre
 import { RawImap } from '../../../conformance/clients/imap-raw.ts'
 import { lmtpSend } from '../../../conformance/clients/lmtp.ts'
 import { startLmtp } from '../../../conformance/imap/lmtp.ts'
-import { main } from '../../../conformance/imap/server.ts'
+import { main, whileBusy } from '../../../conformance/imap/server.ts'
 import { main as verifyMain } from '../../../conformance/imap/verify.ts'
 import { textLogger } from '../../../conformance/smtp/log.ts'
 
@@ -137,7 +137,7 @@ describe('conformance/imap/server.ts', () => {
       assert.match(await c.send('RCPT TO:<diffa@example.org>'), /^250 /)
       assert.match(await c.send('DATA'), /^354 /)
       c.raw('Subject: split\r\n\r\n')
-      c.raw('..lead\r\n.\r\n')
+      c.raw('..lead\nbare\r\n.\r\n')
       assert.match(await c.reply(), /^250 2\.0\.0 diffa delivered uid=1$/)
       assert.match(await c.send('DATA'), /^503 /, 'recipients reset after delivery')
       assert.match(await c.send('QUIT'), /^221 /)
@@ -147,7 +147,7 @@ describe('conformance/imap/server.ts', () => {
       reset.resetAndDestroy()
       const s = await imap(srv.imapPort, 'diffa', 'pass')
       await s.run('SELECT INBOX')
-      assert.match((await s.run('FETCH 1 BODY.PEEK[TEXT]')).join('\n'), /\r\n\.lead\r\n/)
+      assert.match((await s.run('FETCH 1 BODY.PEEK[TEXT]')).join('\n'), /\r\n\.lead\r\nbare\r\n/)
       s.close()
     } finally {
       await srv.close()
@@ -192,5 +192,21 @@ describe('conformance/imap/server.ts', () => {
       busy.close()
       await store.close()
     }
+  })
+
+  test('whileBusy retries EADDRINUSE only, and gives up', async () => {
+    const busy = Object.assign(new Error('busy'), { code: 'EADDRINUSE' })
+    let calls = 0
+    assert.equal(await whileBusy(async () => (++calls < 3 ? Promise.reject(busy) : calls), 5, 1), 3)
+    await assert.rejects(whileBusy(() => Promise.reject(busy), 2, 1), /busy/)
+    calls = 0
+    await assert.rejects(
+      whileBusy(() => {
+        calls++
+        return Promise.reject(new Error('other'))
+      }),
+      /other/,
+    )
+    assert.equal(calls, 1)
   })
 })

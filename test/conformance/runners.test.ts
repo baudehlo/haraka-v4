@@ -167,7 +167,11 @@ describe('Dovecot differential: replay', () => {
 
   it('fails a run on an unexplained difference unless it is documented', async () => {
     const [a, b] = [await mini(), await mini('odd-fetch')]
-    writeTree(dir, { 'none/empty.mbox': '', 'expected.json': JSON.stringify(SCRIPT) })
+    writeTree(dir, {
+      'none/empty.mbox': '',
+      'expected.json': JSON.stringify(SCRIPT),
+      'reasons.json': JSON.stringify(SCRIPT.map((command) => ({ command, reason: 'documented' }))),
+    })
     const report = path.join(dir, 'out', 'report.json')
     const args = [
       '--ours',
@@ -187,6 +191,7 @@ describe('Dovecot differential: replay', () => {
     assert.equal(code, JSON.parse(fs.readFileSync(report, 'utf8')).canonicalDiffering ? 1 : 0)
     assert.equal(await diffMain([...args, '--expected', path.join(dir, 'expected.json')], out), 0)
     assert.match(out.text, /0 unexplained/)
+    assert.equal(await diffMain([...args, '--expected', path.join(dir, 'reasons.json')], out), 0)
     await assert.rejects(diffMain([], out), /--ours/)
   })
 

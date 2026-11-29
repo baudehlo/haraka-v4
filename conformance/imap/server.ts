@@ -22,6 +22,21 @@ import { startLmtp } from './lmtp.ts'
 import type { Writer } from '../../tools/lib/process.ts'
 
 /**
+ * Retries a listen while the port is taken: test runs on the shared machine borrow ports from every range for a
+ * moment, and one EADDRINUSE would end a 300-iteration crash loop.
+ */
+export async function whileBusy<T>(listen: () => Promise<T>, tries = 50, delayMs = 100): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await listen()
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || attempt >= tries) throw err
+      await new Promise((r) => setTimeout(r, delayMs))
+    }
+  }
+}
+
+/**
  * The IMAP server under test for imaptest, the Dovecot replay, the crash loop and the model test: the real session
  * and handler over store-sqlite + blob-fs (or the in-memory drivers), with a fixture SASL and a minimal LMTP.
  * Prints `{"ready":true,"imapPort":…,"lmtpPort":…}`.
@@ -68,18 +83,22 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
     sasl: fixtureSasl(users, { plaintext: true }),
     settings: { loginRequiresTls: false },
   })
-  const listener = await createWireDriver().listen(
-    { options: driverOptions(Number(values.port), { listener: { name: 'imap' as never, protocol: 'imap', host: '0.0.0.0', port: Number(values.port), implicitTls: false } }), handler, reusePort: false, backlog: 511 },
-    log,
+  const listener = await whileBusy(() =>
+    createWireDriver().listen(
+      { options: driverOptions(Number(values.port), { listener: { name: 'imap' as never, protocol: 'imap', host: '0.0.0.0', port: Number(values.port), implicitTls: false } }), handler, reusePort: false, backlog: 511 },
+      log,
+    ),
   )
-  const lmtp = await startLmtp(
-    Number(values['lmtp-port']),
-    store,
-    (rcpt) => {
-      const local = rcpt.split('@')[0] ?? ''
-      return Object.hasOwn(users, local) ? (local as AccountId) : null
-    },
-    log,
+  const lmtp = await whileBusy(() =>
+    startLmtp(
+      Number(values['lmtp-port']),
+      store,
+      (rcpt) => {
+        const local = rcpt.split('@')[0] ?? ''
+        return Object.hasOwn(users, local) ? (local as AccountId) : null
+      },
+      log,
+    ),
   )
   const ready = { ready: true, imapPort: listener.info.port, lmtpPort: (lmtp.address() as net.AddressInfo).port }
   if (process.send) process.send(ready)
