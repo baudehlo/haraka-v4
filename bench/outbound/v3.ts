@@ -61,9 +61,12 @@ export function writeV3Instance(
 
 /** CPU seconds a process has used, from ps (`[[dd-]hh:]mm:ss.cc`). */
 export function cpuSeconds(pid: number): number {
-  const out = execFileSync('ps', ['-o', 'time=', '-p', String(pid)])
-    .toString()
-    .trim()
+  return parseCpuTime(execFileSync('ps', ['-o', 'time=', '-p', String(pid)]).toString())
+}
+
+/** ps `time`: `[[dd-]hh:]mm:ss[.cc]`, in seconds. */
+export function parseCpuTime(text: string): number {
+  const out = text.trim()
   const [rest, days] = out.includes('-') ? (out.split('-').reverse() as [string, string]) : [out, '0']
   return Number(days) * 86400 + rest.split(':').reduce((acc, part) => acc * 60 + Number(part), 0)
 }
