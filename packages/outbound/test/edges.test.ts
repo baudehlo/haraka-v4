@@ -34,17 +34,8 @@ async function rawPeer(onLine: (line: string) => string | null) {
     socket.on('error', () => undefined)
   })
   servers.push(server)
-  for (let port = 22700 + Math.floor(Math.random() * 90); ; port++) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        server.once('error', reject)
-        server.listen(port, '127.0.0.1', () => resolve())
-      })
-      return port
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
-    }
-  }
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  return (server.address() as net.AddressInfo).port
 }
 
 const timeouts = { greetingMs: 300, commandMs: 300, dataEndMs: 300 }
