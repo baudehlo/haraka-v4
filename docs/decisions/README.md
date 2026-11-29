@@ -21,6 +21,8 @@ Sources: the design set in `/Users/matt/Dev/research/haraka-v4-2026/` (00 §9, 0
 | N9 | Test runs use `--test-force-exit` | packages/jmap/test/lifecycle.test.ts kept its process alive after its tests (a leaked handle) and stalled main's CI for 15+ min; the leak itself is fixed by the owner | Remove the flag in tools/coverage/run.ts once no package leaks handles |
 | N10 | npm install scripts stay unapproved (esbuild's postinstall included); esbuild runs from its optional platform package | Supply-chain hygiene; CI and the webmail build pass without it | `npm install-scripts approve esbuild` |
 
+| N11 | Tests remove their temp directories in `after`/`finally` (including on failure); the orchestrator deletes stale test temp dirs older than 90 min | 2,679 stale test temp dirs (blob-fs, blob-s3, node coverage, trial-build property runs) had grown the user temp dir to ~77 GB | Rule in AGENTS.md |
+| N12 | Overnight resource rules: full `npm run ci` only before MERGE READY; package-scoped tests with `--test-concurrency=2` while developing; one heavy job per agent; no new sub-agents after 22:30 | 10 agents plus sub-agents drove load to 60 and filled swap on a 24 GB/12-core Mac | Lift once fewer agents run |
 ## Decisions by area (one file per agent; each row has why, the alternative and how to change it)
 
 - [`docs/fix-wire/DECISIONS.md`](../fix-wire/DECISIONS.md) (0 decisions): 

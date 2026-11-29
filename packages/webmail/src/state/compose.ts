@@ -60,7 +60,6 @@ export class ComposeController {
   #autosave: unknown
   #sendTimer: unknown
   #saving: Promise<void> | undefined
-  #saveAgain = false
 
   constructor(model: MailModel, draft: Draft, opts: ComposeOptions = {}) {
     this.#model = model
@@ -111,20 +110,22 @@ export class ComposeController {
     }, this.#autosaveMs)
   }
 
-  /** Saves the draft; one save runs at a time, and a change made meanwhile is saved after it. */
+  /**
+   * Saves the draft as it is now. Saves queue behind each other, so when this resolves the current draft is on the
+   * server (a save already running started from older content).
+   */
   async save(): Promise<void> {
     this.#timers.clear(this.#autosave)
-    if (this.#saving !== undefined) {
-      this.#saveAgain = true
-      return this.#saving
-    }
-    this.#saving = this.#save().finally(() => {
-      this.#saving = undefined
-    })
-    await this.#saving
-    if (this.#saveAgain) {
-      this.#saveAgain = false
-      await this.save()
+    const prior = this.#saving
+    const run = (async () => {
+      await prior?.catch(() => {})
+      await this.#save()
+    })()
+    this.#saving = run
+    try {
+      await run
+    } finally {
+      if (this.#saving === run) this.#saving = undefined
     }
   }
 

@@ -47,6 +47,21 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   dropped promise in helo, ehlo, mail, rcpt, data_post, queue; v3 throw, never-next, next twice, async reject; Null MX
   bounce) — the real CLI process survives every case.
 
+## Done (milestone 3: the whole suite in one command)
+
+- examples/suite/config/services: @haraka/auth (SQLite directory bootstrapped from accounts.json, operator
+  admin@suite.test), store (SQLite + blob-fs + FTS5 search process), smtp, deliver, outbound, @haraka/imap,
+  @haraka/pop3, @haraka/jmap, @haraka/webmail; config/plugins runs the native mailauth checks (spf, dkim, arc, dmarc,
+  auth_results, junk, junk_classify), rspamd/clamav commented out.
+- Verified in a browser (Playwright): `node packages/haraka/src/cli.ts -c examples/suite`, open
+  http://127.0.0.1:21080/webmail/, sign in as alice@suite.test / alice-dev-password, the message sent over SMTP is in
+  the Inbox, Reply → Send → JMAP EmailSubmission → FS queue (remote) → outbound; the remote domain does not exist, so
+  the DSN comes back, is delivered to Alice's INBOX through the delivery step and appears in the webmail live.
+- HttpMount.handle gets `{ ip, secure }`; the ban service refuses banned clients at SMTP connect (421 4.7.0); SASL
+  success data (SCRAM `v=`) is sent as a 334 and the client's empty line ends the exchange (RFC 4954 §4); starttls
+  mounts without a certificate run plaintext (`ServiceContext.certificate` says so); built-in native plugins load by
+  name from config/plugins; outbound sends DSNs for local senders to the delivery step.
+
 ## Numbers
 
 - packages/haraka 98.0/97.4/95.5 (lines/branches/functions), packages/deliver 99.7/97.3/98.3, packages/queue
