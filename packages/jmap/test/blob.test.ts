@@ -5,7 +5,7 @@ import { createLogger, textSink } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, createStoreService } from '@haraka/store'
 import { type CoreLimits, createJmapServer, serveJmap, tokenAuthenticator } from '../src/index.ts'
-import { ALICE, BOB, type Harness, harness, type Json, message, only, USING } from './support.ts'
+import { ALICE, BOB, type Harness, harness, type Json, message, only, track, USING } from './support.ts'
 
 const A = ALICE.accountId
 
@@ -40,12 +40,13 @@ async function limited(limits: Partial<CoreLimits>) {
           })
         ).json()) as Json
       ).methodResponses,
-    async close() {
+    close: track(async () => {
       await jmap.close()
-      await new Promise((r) => http.close(r))
+      const closed = new Promise((r) => http.close(r))
       http.closeAllConnections()
+      await closed
       await store.close()
-    },
+    }),
   }
 }
 

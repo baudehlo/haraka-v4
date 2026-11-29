@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(testing): v4 haraka-test-fixtures, native kit
 - perf(bench): kernel micro-benchmarks
 - feat(smtp): sans-IO server and client engines
+- test(jmap): run Fastmail JMAP-TestSuite
 - feat(smtp): v3 reply table as data
 - feat(wire): socket driver with TLS and PROXY
 - test(smtp): v3 differential, fuzzer, split oracle

@@ -180,7 +180,8 @@ describe('Mailbox', () => {
       ['Mailbox/query', { accountId: A, sort: [{ property: 'colour' }] }, 'c'],
       ['Mailbox/query', { accountId: A, sort: 'name' }, 'd'],
       ['Mailbox/query', { accountId: A, sort: [{ nope: 1 }] }, 'e'],
-      ['Mailbox/queryChanges', { accountId: A, sinceQueryState: '0' }, 'f'],
+      ['Mailbox/queryChanges', { accountId: A, sinceQueryState: 'x' }, 'f'],
+      ['Mailbox/query', { accountId: A, limit: -1 }, 'g'],
     ])
     assert.deepEqual(
       errs.map((e) => e[1].type),
@@ -191,8 +192,50 @@ describe('Mailbox', () => {
         'invalidArguments',
         'invalidArguments',
         'cannotCalculateChanges',
+        'invalidArguments',
       ],
     )
+  })
+
+  it('pages from the end, orders creates by reference, and follows query changes', async () => {
+    const all = only(await h.call([['Mailbox/query', { accountId: A, sort: [{ property: 'name' }] }, 'q']]))
+    const last = only(
+      await h.call([['Mailbox/query', { accountId: A, sort: [{ property: 'name' }], position: -1 }, 'q']]),
+    )
+    assert.deepEqual([last.position, last.ids], [all.ids.length - 1, [all.ids.at(-1)]])
+    const made = only(
+      await h.call([
+        ['Mailbox/set', { accountId: A, create: { z: { name: 'Zed', parentId: '#y' }, y: { name: 'Why' } } }, 's'],
+      ]),
+    )
+    assert.deepEqual(Object.keys(made.created).sort(), ['y', 'z'])
+    const qc = only(
+      await h.call([
+        [
+          'Mailbox/queryChanges',
+          {
+            accountId: A,
+            sinceQueryState: all.queryState,
+            sort: [{ property: 'name' }],
+            calculateTotal: true,
+            maxChanges: 10,
+          },
+          'c',
+        ],
+      ]),
+    )
+    assert.deepEqual(qc.added.map((a: Json) => a.id).sort(), [made.created.y.id, made.created.z.id].sort())
+    assert.equal(qc.total, all.ids.length + 2)
+    const [tooMany] = await h.call([
+      ['Mailbox/queryChanges', { accountId: A, sinceQueryState: all.queryState, maxChanges: 1 }, 'c'],
+    ])
+    assert.equal(tooMany[1].type, 'tooManyChanges')
+    // a whole Mailbox object from /get, server-set values included, is a valid patch (RFC 8620 §5.3)
+    const got = only(await h.call([['Mailbox/get', { accountId: A, ids: [made.created.y.id] }, 'g']])).list[0]
+    const up = only(
+      await h.call([['Mailbox/set', { accountId: A, update: { [got.id]: { ...got, name: 'Why Not' } } }, 'u']]),
+    )
+    assert.ok(got.id in up.updated)
   })
 
   it('destroys mailboxes: children first, refuses mail unless asked', async () => {

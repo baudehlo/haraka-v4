@@ -244,11 +244,24 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
     const result = new SetResult()
     for (const [cid, obj] of Object.entries(emails))
       await result.each('create', cid, ctx, async () => {
-        const blobId = typeof obj.blobId === 'string' ? (ctx.resolveId(obj.blobId) ?? obj.blobId) : null
-        if (blobId === null) throw invalidProperties(['blobId'])
-        const mailboxes = mailboxIdsArg(account, ctx, obj.mailboxIds)
-        const flags = keywordsArg(obj.keywords)
-        const receivedAt = receivedAtArg(obj.receivedAt, opts.now())
+        // RFC 8620 §5.3: name every invalid property, not just the first
+        const bad: string[] = []
+        const check = <T>(f: () => T): T | undefined => {
+          try {
+            return f()
+          } catch (err) {
+            if (!(err instanceof SetError) || err.type !== 'invalidProperties') throw err
+            bad.push(...((err.extra.properties as string[] | undefined) ?? []))
+            return undefined
+          }
+        }
+        const blobId = typeof obj.blobId === 'string' ? ctx.resolveId(obj.blobId) : null
+        if (blobId === null) bad.push('blobId')
+        const mailboxes = check(() => mailboxIdsArg(account, ctx, obj.mailboxIds))
+        const flags = check(() => keywordsArg(obj.keywords))
+        const receivedAt = check(() => receivedAtArg(obj.receivedAt, opts.now()))
+        if (bad.length || blobId === null || !mailboxes || !flags || receivedAt === undefined)
+          throw invalidProperties(bad)
         const blob = await resolveBlob(account, blobId, ctx)
         // RFC 8621 §4.8: an unknown blobId is invalidProperties here, not blobNotFound
         if (!blob) throw invalidProperties(['blobId'], `blob ${blobId} not found`)
