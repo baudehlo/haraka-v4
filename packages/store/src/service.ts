@@ -1,5 +1,6 @@
-import type { AccountId, BlobId, Cancellable, MailboxId, MessageId, Modseq, Uid } from '@haraka/core'
-import type { IndexBuilder, MessageIndex, MessageIndexer } from '@haraka/message-index'
+import { createHash } from 'node:crypto'
+import type { AccountId, BlobId, Cancellable, MailboxId, MessageId, Modseq, ThreadId, Uid } from '@haraka/core'
+import type { IndexBuilder, MessageIndex, MessageIndexer, ThreadKeys } from '@haraka/message-index'
 import type {
   AccountEvent,
   AccountStore,
@@ -102,6 +103,19 @@ export function sectionRange(index: MessageIndex, section: string): { start: num
   return { ...part.body, encoding: part.transferEncoding }
 }
 
+/**
+ * THREADID (RFC 8474) and JMAP threadId without a lookup: messages that name the same conversation root share a
+ * thread. The root is the first References id, else In-Reply-To, else the message's own Message-ID; the account is
+ * hashed in so ids do not correlate across accounts. Null (a new thread) for a message without any id. Known limit
+ * (decision N5): a reply whose References omit the root, or a parent stored after a child that names a different
+ * root, starts a separate thread; a Message-ID index in the drivers is the later fix.
+ */
+export function threadIdFor(account: AccountId, thread: ThreadKeys): ThreadId | null {
+  const root = thread.references[0] ?? thread.inReplyTo ?? thread.messageId
+  if (root === null) return null
+  return `T${createHash('sha256').update(`${account}\u0000${root}`).digest('base64url').slice(0, 16)}` as ThreadId
+}
+
 interface Pending {
   readonly builder: IndexBuilder
   readonly at: number
@@ -129,16 +143,18 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
     return builder.end(meta)
   }
 
-  async function newMessage(input: AppendInput, signal?: Cancellable): Promise<NewMessage> {
+  async function newMessage(account: AccountId, input: AppendInput, signal?: Cancellable): Promise<NewMessage> {
     if (opts.maxMessageSize !== undefined && input.blob.size > opts.maxMessageSize)
       throw new StoreError('STORE_TOO_BIG', `message of ${input.blob.size} bytes is over the limit`)
     if (!(await blobs.has(input.blob.id, signal)))
       throw new StoreError('BLOB_NOT_FOUND', `blob ${input.blob.id} is not stored`)
+    const index = await indexFor(input, signal)
     return {
       blob: input.blob.id,
-      index: await indexFor(input, signal),
+      index,
       flags: input.flags,
       internalDate: input.internalDate,
+      threadId: threadIdFor(account, index.thread),
     }
   }
 
@@ -254,7 +270,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
       },
       async append(mailbox, messages, origin, signal) {
         const prepared: NewMessage[] = []
-        for (const m of messages) prepared.push(await newMessage(m, signal))
+        for (const m of messages) prepared.push(await newMessage(account, m, signal))
         const result = await d.append(mailbox, prepared, signal)
         await publish(mailbox, result.modseq, ['append'])
         if (opts.onEvent)
@@ -266,7 +282,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         return result
       },
       async replace(mailbox, old, message, origin, signal) {
-        const result = await d.replace(mailbox, old, await newMessage(message, signal), signal)
+        const result = await d.replace(mailbox, old, await newMessage(account, message, signal), signal)
         await publish(mailbox, result.modseq, ['append', 'expunge'])
         if (opts.onEvent) {
           const mb = await info(mailbox, signal)

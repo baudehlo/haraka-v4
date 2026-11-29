@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(jmap): JMAP core, mail, submission and push
 - feat(haraka): createServer, SMTP session on kernel
 - feat(haraka): v3 plugins on a compat view of v4
 - feat(haraka): haraka CLI, supervisor, drain
