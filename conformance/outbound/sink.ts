@@ -19,7 +19,7 @@ import {
   smtpUtf8,
   starttls,
 } from '@haraka/smtp'
-import { createWireDriver, type DriverConnection, type RunningListener } from '@haraka/wire'
+import { createWireDriver, type DriverConnection } from '@haraka/wire'
 import { textLogger } from '../smtp/log.ts'
 
 const FIXTURES = path.join(import.meta.dirname, 'fixtures')
@@ -47,7 +47,7 @@ export interface SinkMessage {
 }
 
 export interface SinkOptions {
-  /** First port tried; the next ones follow on EADDRINUSE. Default: a random port in 22000-22999. */
+  /** Default 0: the OS picks one; read it back from `port`. */
   readonly port?: number
   readonly host?: string
   readonly me?: string
@@ -213,69 +213,59 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
       creds ? { key: creds.key, cert: creds.cert, names: [me], notAfter: Number.MAX_SAFE_INTEGER } : null,
   }
   const driver = createWireDriver()
-  let port = opts.port ?? 22000 + Math.floor(Math.random() * 900)
-  let listener: RunningListener | undefined
-  for (let tries = 0; !listener; tries++) {
-    try {
-      listener = await driver.listen(
-        {
-          options: {
-            listener: {
-              name: 'sink' as ListenerName,
-              protocol: opts.mode ?? 'smtp',
-              host: opts.host ?? '127.0.0.1',
-              port,
-              implicitTls: false,
-            },
-            tls: { mode: creds || opts.brokenTls ? 'starttls' : 'none', certStore, handshakeTimeoutMs: 5000 },
-            proxy: { enabled: false, versions: [1, 2], trusted: [], headerTimeoutMs: 30_000 },
-            timeouts: { idleMs: 60_000, writeStallMs: 30_000 },
-            backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
-            logProtocol: false,
-          },
-          reusePort: false,
-          backlog: 511,
-          handler: {
-            createEngine: () =>
-              createServerEngine({
-                mode: opts.mode ?? 'smtp',
-                extensions,
-                maxCommandLine: 512,
-                maxDataLine: 1000,
-                maxMessageBytes: 50 * 1024 * 1024,
-                maxErrors: 0,
-                limits: {},
-                bareLineEndings: 'reject',
-                earlyTalkerDelayMs: 0,
-              }),
-            onClose: () => {
-              open--
-            },
-            onOpen: (conn) => {
-              peak = Math.max(peak, ++open)
-              states.set(conn, {
-                n: ++count,
-                tls: conn.info.tls !== null,
-                from: '',
-                mailParams: {},
-                to: [],
-                rcptParams: [],
-                body: [],
-                user: null,
-              })
-              conn.submit({ type: 'banner', reply: opts.greeting ?? r(220, `${me} ESMTP ready`) })
-            },
-            onEvent,
-          },
+  const running = await driver.listen(
+    {
+      options: {
+        listener: {
+          name: 'sink' as ListenerName,
+          protocol: opts.mode ?? 'smtp',
+          host: opts.host ?? '127.0.0.1',
+          port: opts.port ?? 0,
+          implicitTls: false,
         },
-        log,
-      )
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || tries > 50) throw err
-      port = 22000 + ((port - 22000 + 1) % 1000)
-    }
-  }
-  const running = listener
+        tls: { mode: creds || opts.brokenTls ? 'starttls' : 'none', certStore, handshakeTimeoutMs: 5000 },
+        proxy: { enabled: false, versions: [1, 2], trusted: [], headerTimeoutMs: 30_000 },
+        timeouts: { idleMs: 60_000, writeStallMs: 30_000 },
+        backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
+        logProtocol: false,
+      },
+      reusePort: false,
+      backlog: 511,
+      handler: {
+        createEngine: () =>
+          createServerEngine({
+            mode: opts.mode ?? 'smtp',
+            extensions,
+            maxCommandLine: 512,
+            maxDataLine: 1000,
+            maxMessageBytes: 50 * 1024 * 1024,
+            maxErrors: 0,
+            limits: {},
+            bareLineEndings: 'reject',
+            earlyTalkerDelayMs: 0,
+          }),
+        onClose: () => {
+          open--
+        },
+        onOpen: (conn) => {
+          peak = Math.max(peak, ++open)
+          states.set(conn, {
+            n: ++count,
+            tls: conn.info.tls !== null,
+            from: '',
+            mailParams: {},
+            to: [],
+            rcptParams: [],
+            body: [],
+            user: null,
+          })
+          conn.submit({ type: 'banner', reply: opts.greeting ?? r(220, `${me} ESMTP ready`) })
+        },
+        onEvent,
+      },
+    },
+    log,
+  )
   return {
     port: running.info.port,
     messages,
