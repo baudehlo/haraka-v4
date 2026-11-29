@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: Sieve scripts write variables as ${name}
 /**
  * Golden Sieve cases taken from the examples in the RFCs (each case names its section). A case runs `script` against
  * `message` (header lines, an empty line, body lines) and expects the actions in the compact form of
@@ -148,7 +149,8 @@ export const GOLDEN: readonly GoldenCase[] = [
   {
     name: 'exists',
     source: 'RFC 5228 §5.5',
-    script: 'require "fileinto"; if exists ["From","Date"] { fileinto "a"; } if exists ["From","X-None"] { fileinto "b"; }',
+    script:
+      'require "fileinto"; if exists ["From","Date"] { fileinto "a"; } if exists ["From","X-None"] { fileinto "b"; }',
     expect: ['fileinto:a'],
   },
   {
@@ -287,21 +289,24 @@ export const GOLDEN: readonly GoldenCase[] = [
   {
     name: 'matches wildcard escapes',
     source: 'RFC 5228 §2.7.1',
-    script: 'if header :matches "subject" "I have a present for you\\?" { discard; } if header :matches "subject" "* present ??? you" { keep; }',
+    script:
+      'if header :matches "subject" "I have a present for you\\?" { discard; } if header :matches "subject" "* present ??? you" { keep; }',
     expect: ['keep'],
   },
   // RFC 5229 variables
   {
     name: 'match variables from :matches',
     source: 'RFC 5229 §3.2',
-    script: 'require ["fileinto", "variables"]; if header :matches "List-ID" "*<*@*" { fileinto "INBOX.lists.${2}"; stop; }',
+    script:
+      'require ["fileinto", "variables"]; if header :matches "List-ID" "*<*@*" { fileinto "INBOX.lists.${2}"; stop; }',
     message: list('x', ['List-ID: Example list <listname@lists.example.org>']),
     expect: ['fileinto:INBOX.lists.listname'],
   },
   {
     name: 'non-greedy match variables',
     source: 'RFC 5229 §3.2',
-    script: 'require ["fileinto", "variables"]; if header :matches "Subject" "[*] *" { fileinto "INBOX.lists.${1}/${2}"; stop; }',
+    script:
+      'require ["fileinto", "variables"]; if header :matches "Subject" "[*] *" { fileinto "INBOX.lists.${1}/${2}"; stop; }',
     message: list('[acme-users] [fwd] version 1.0 is out'),
     expect: ['fileinto:INBOX.lists.acme-users/[fwd] version 1.0 is out'],
   },
@@ -316,7 +321,8 @@ export const GOLDEN: readonly GoldenCase[] = [
   {
     name: 'short-circuit leaves match variables unset',
     source: 'RFC 5229 §3.2',
-    script: 'require ["fileinto", "variables"]; if anyof (true, address :domain :matches "To" "*.com") { fileinto "x${1}y"; }',
+    script:
+      'require ["fileinto", "variables"]; if anyof (true, address :domain :matches "To" "*.com") { fileinto "x${1}y"; }',
     expect: ['fileinto:xy'],
   },
   {
@@ -414,7 +420,8 @@ if header :is "From" "grandma@example.net" { addflag "MyFlags" "\\\\Answered \\\
   {
     name: 'internal flags reach the implicit keep',
     source: 'RFC 5232 §5',
-    script: 'require "imap4flags"; addflag "\\\\Seen \\\\Flagged"; removeflag "\\\\flagged"; addflag "  $Label1   bad(flag \\\\Recent";',
+    script:
+      'require "imap4flags"; addflag "\\\\Seen \\\\Flagged"; removeflag "\\\\flagged"; addflag "  $Label1   bad(flag \\\\Recent";',
     expect: ['keep(implicit)[\\Seen $Label1]'],
   },
   {
@@ -476,7 +483,8 @@ if header :is "From" "grandma@example.net" { addflag "MyFlags" "\\\\Answered \\\
   {
     name: 'body :text (the default) reads text parts',
     source: 'RFC 5173 §5.3',
-    script: 'require ["body", "fileinto"]; if body :contains "Please say Hello" { fileinto "t"; } if body :contains "<html>" { fileinto "h"; }',
+    script:
+      'require ["body", "fileinto"]; if body :contains "Please say Hello" { fileinto "t"; } if body :contains "<html>" { fileinto "h"; }',
     message: BODY_5173,
     expect: ['fileinto:t'],
   },
@@ -511,7 +519,7 @@ if header :is "From" "grandma@example.net" { addflag "MyFlags" "\\\\Answered \\\
 vacation :days 23 :addresses ["tjs@example.edu", "ts4z@landru.example.edu"]
 "I'm away until October 19.
 If it's an emergency, call 911, I guess." ;`,
-    expect: ['vacation:I\'m away until October 19.\nIf it\'s an emergency, call 911, I guess.', 'keep(implicit)'],
+    expect: ["vacation:I'm away until October 19.\nIf it's an emergency, call 911, I guess.", 'keep(implicit)'],
   },
   {
     name: 'vacation with redirect',
@@ -544,7 +552,8 @@ else { vacation "Sorry, I'm away, I'll read your message when I get around to it
   {
     name: 'reject',
     source: 'RFC 5429 §2.2',
-    script: 'require ["reject"]; if size :over 1 { reject "I am not taking mail from you, and I don\'t want your birthday cake, either."; }',
+    script:
+      'require ["reject"]; if size :over 1 { reject "I am not taking mail from you, and I don\'t want your birthday cake, either."; }',
     expect: ["reject:I am not taking mail from you, and I don't want your birthday cake, either."],
   },
   {
@@ -599,7 +608,8 @@ else { vacation "Sorry, I'm away, I'll read your message when I get around to it
   {
     name: 'date of a Received header',
     source: 'RFC 5260 §4',
-    script: 'require ["date", "index", "fileinto"]; if date :index 1 :last :zone "+0000" "received" "date" "1997-04-01" { fileinto "first-hop"; }',
+    script:
+      'require ["date", "index", "fileinto"]; if date :index 1 :last :zone "+0000" "received" "date" "1997-04-01" { fileinto "first-hop"; }',
     message: [
       'Received: from a by b; Wed, 2 Apr 1997 10:00:00 +0000',
       'Received: from c by d; Tue, 1 Apr 1997 23:00:00 +0000',
@@ -651,13 +661,15 @@ else { vacation "Sorry, I'm away, I'll read your message when I get around to it
   {
     name: 'fileinto :create',
     source: 'RFC 5490 §3.2',
-    script: 'require ["fileinto", "reject", "mailbox"]; if mailboxexists "Partners" { fileinto :create "Partners"; } else { reject "x"; }',
+    script:
+      'require ["fileinto", "reject", "mailbox"]; if mailboxexists "Partners" { fileinto :create "Partners"; } else { reject "x"; }',
     expect: ['fileinto:Partners'],
   },
   {
     name: 'specialuse_exists',
     source: 'RFC 8579 §4',
-    script: 'require ["special-use", "fileinto"]; if specialuse_exists "\\\\Junk" { fileinto :specialuse "\\\\Junk" "Spam"; }',
+    script:
+      'require ["special-use", "fileinto"]; if specialuse_exists "\\\\Junk" { fileinto :specialuse "\\\\Junk" "Spam"; }',
     expect: ['fileinto:Spam'],
   },
   // RFC 7352 duplicate
@@ -746,7 +758,8 @@ else { vacation "Sorry, I'm away, I'll read your message when I get around to it
   {
     name: 'ihave',
     source: 'RFC 5463 §4',
-    script: 'require ["ihave"]; if ihave "xunknown" { xunknowncommand "a"; } elsif ihave "fileinto" { fileinto "known"; }',
+    script:
+      'require ["ihave"]; if ihave "xunknown" { xunknowncommand "a"; } elsif ihave "fileinto" { fileinto "known"; }',
     expect: ['fileinto:known'],
   },
   {
@@ -759,7 +772,8 @@ else { vacation "Sorry, I'm away, I'll read your message when I get around to it
   {
     name: 'environment',
     source: 'RFC 5183 §4',
-    script: 'require ["environment", "fileinto"]; if environment :contains "item" "x" { stop; } if environment :is "phase" "during" { fileinto "during"; }',
+    script:
+      'require ["environment", "fileinto"]; if environment :contains "item" "x" { stop; } if environment :is "phase" "during" { fileinto "during"; }',
     expect: ['fileinto:during'],
   },
 ]

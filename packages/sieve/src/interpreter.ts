@@ -460,6 +460,8 @@ class Run {
   }
 
   async duplicate(t: Extract<Test, { test: 'duplicate' }>): Promise<boolean> {
+    // RFC 7352 §3.3: zero seconds means never a duplicate
+    if (t.seconds === 0) return false
     let value: string
     if (t.source.kind === 'uniqueid') value = this.str(t.source.value)
     else {

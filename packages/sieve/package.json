@@ -13,7 +13,9 @@
   },
   "dependencies": {
     "@haraka/core": "*",
+    "@haraka/deliver": "*",
     "@haraka/message-index": "*",
+    "@haraka/queue": "*",
     "@haraka/store": "*",
     "re2js": "^2.10.0"
   }

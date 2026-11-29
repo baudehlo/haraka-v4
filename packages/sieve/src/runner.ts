@@ -1,0 +1,366 @@
+import { createHash } from 'node:crypto'
+import type { AccountId, Cancellable, Logger } from '@haraka/core'
+import type { SieveAction, SieveInput, SieveRunner } from '@haraka/deliver'
+import { StoreError, type StoreService } from '@haraka/store'
+import { type CompiledScript, compile, type CompileResult } from './compile.ts'
+import {
+  DEFAULT_RUN_LIMITS,
+  type RunLimits,
+  run,
+  type SieveEnvelope,
+  type SieveResult,
+  type SieveResultAction,
+} from './interpreter.ts'
+import { REDIRECT_HEADER } from './forward.ts'
+import { fieldValue, SieveMessage } from './message.ts'
+import { notifyMessage, notifyRefusal } from './notify.ts'
+import type { ScriptStore } from './storage.ts'
+import { metadataTrackingStore, type TrackingStore } from './tracking.ts'
+import {
+  type OutgoingMessage,
+  type VacationAction,
+  vacationRefusal,
+  vacationReply,
+  vacationTrackingId,
+} from './vacation.ts'
+
+export interface PeriodLimits {
+  readonly defaultSeconds: number
+  readonly minSeconds: number
+  readonly maxSeconds: number
+}
+
+export interface SieveRunnerOptions {
+  readonly scripts: ScriptStore
+  readonly store: StoreService
+  /** The process logger; used when the delivery step passes none with the input. */
+  readonly log: Logger
+  /** This server's name: Message-IDs of responses, `environment "host"`. */
+  readonly me: string
+  /** Sends vacation responses and notifications (the outbound queue). Without one they are logged and dropped. */
+  readonly send?: (message: OutgoingMessage, account: AccountId, signal?: Cancellable) => Promise<void>
+  /** The account owner's addresses (RFC 5230 §4.5 "known to the implementation"); the first is the primary one. */
+  readonly addresses?: (account: AccountId, signal?: Cancellable) => Promise<readonly string[]>
+  readonly tracking?: TrackingStore
+  /** Capabilities offered to scripts; default all. */
+  readonly extensions?: Iterable<string>
+  readonly limits?: Partial<RunLimits>
+  /** RFC 5230 response period. Default 7 days, at least 1 hour, at most 90 days. */
+  readonly vacation?: Partial<PeriodLimits>
+  /** RFC 7352 tracking period. Default 7 days, at most 30 days. */
+  readonly duplicate?: Partial<PeriodLimits>
+  /** RFC 6609 `:global` scripts by name. */
+  readonly globalScript?: (name: string, signal?: Cancellable) => Promise<string | null>
+  /** Apply an enabled JMAP VacationResponse (RFC 8621 §8) when the script sends none. Default true. */
+  readonly jmapVacation?: boolean
+  /** Spam likelihood 0–100 from the queue item's notes; null when untested. */
+  readonly spam?: (findings: Readonly<Record<string, unknown>>) => number | null
+  /** RFC 5235 virustest value 0–5 from the notes. */
+  readonly virus?: (findings: Readonly<Record<string, unknown>>) => number
+  readonly now?: () => number
+}
+
+/** The delivery step's input, plus fields `@haraka/deliver` may pass (docs/s-sieve/requests.md R1). */
+type Input = SieveInput & { readonly account?: AccountId; readonly log?: Logger }
+
+const DAY = 86_400
+
+export const JMAP_VACATION_ENTRY = '/private/vendor/haraka/jmap/vacationresponse/singleton'
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
+
+/**
+ * Spam likelihood from common scanner notes: rspamd (`score`/`required_score`, `is_spam`), SpamAssassin
+ * (`score`/`reqd`, `flag`), or a plain `spam` note. A score at the threshold is 70%.
+ */
+export function defaultSpam(findings: Readonly<Record<string, unknown>>): number | null {
+  const scored = (score: unknown, threshold: unknown, flagged: boolean) => {
+    const s = Number(score)
+    const t = Number(threshold)
+    if (Number.isFinite(s) && Number.isFinite(t) && t > 0) return Math.max(0, Math.min(100, (s / t) * 70))
+    return flagged ? 90 : 10
+  }
+  const r = findings.rspamd
+  if (isObject(r)) return scored(r.score, r.required_score ?? r.required, r.is_spam === true)
+  const sa = findings.spamassassin
+  if (isObject(sa)) return scored(sa.score ?? sa.hits, sa.reqd ?? sa.required, sa.flag === 'Yes')
+  if (typeof findings.spam === 'boolean') return findings.spam ? 90 : 10
+  return null
+}
+
+/** RFC 5235 virustest: 5 when a scanner note reports a virus, 1 when clean, 0 when untested. */
+export function defaultVirus(findings: Readonly<Record<string, unknown>>): number {
+  const c = findings.clamd ?? findings.virus
+  if (c === undefined) return 0
+  if (isObject(c)) return c.virus || c.found ? 5 : 1
+  return c ? 5 : 1
+}
+
+async function readAll(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(body).arrayBuffer())
+}
+
+const clampPeriod = (seconds: number | null, p: PeriodLimits) =>
+  Math.min(p.maxSeconds, Math.max(p.minSeconds, seconds ?? p.defaultSeconds))
+
+/**
+ * The `SieveRunner` for `@haraka/deliver`: the account's active script from the script store, run against the
+ * message, then the side effects the delivery step does not do itself (vacation, notify, duplicate tracking). The
+ * returned actions are those the step executes: keep, fileinto, redirect, discard, reject.
+ */
+export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
+  /** Runs a source against one message: what `run` does, for tests and the admin "try a script" view. */
+  evaluate(account: AccountId, source: string, input: Input, signal?: Cancellable): Promise<readonly SieveAction[]>
+} {
+  const tracking = opts.tracking ?? metadataTrackingStore(opts.store, { now: opts.now })
+  const now = opts.now ?? Date.now
+  const extensions = opts.extensions ? [...opts.extensions] : undefined
+  const limits = { ...DEFAULT_RUN_LIMITS, ...opts.limits }
+  const vacationPeriod = { defaultSeconds: 7 * DAY, minSeconds: 3600, maxSeconds: 90 * DAY, ...opts.vacation }
+  const duplicatePeriod = { defaultSeconds: 7 * DAY, minSeconds: 1, maxSeconds: 30 * DAY, ...opts.duplicate }
+  const spamOf = opts.spam ?? defaultSpam
+  const virusOf = opts.virus ?? defaultVirus
+  const owners = new WeakMap<object, AccountId>()
+  const cache = new Map<string, CompileResult>()
+
+  function compiled(source: string): CompiledScript {
+    const key = createHash('sha256').update(source).digest('hex')
+    let c = cache.get(key)
+    if (!c) {
+      c = compile(source, extensions ? { extensions } : {})
+      if (cache.size >= 256) cache.delete(cache.keys().next().value as string)
+      cache.set(key, c)
+    }
+    if (!c.ok) throw new Error(`script does not compile: ${c.error.message}`)
+    return c.script
+  }
+
+  async function jmapVacation(account: AccountId, signal?: Cancellable): Promise<VacationAction | null> {
+    if (opts.jmapVacation === false) return null
+    const s = await opts.store.open(account, signal)
+    let value: Record<string, unknown>
+    try {
+      const [e] = await s.getMetadata(null, [JMAP_VACATION_ENTRY], { depth: 0 }, signal)
+      if (!e?.value) return null
+      value = JSON.parse(new TextDecoder().decode(e.value)) as Record<string, unknown>
+    } finally {
+      await s.close()
+    }
+    if (value.isEnabled !== true || value.destroyed) return null
+    const t = now()
+    if (typeof value.fromDate === 'string' && Date.parse(value.fromDate) > t) return null
+    if (typeof value.toDate === 'string' && Date.parse(value.toDate) <= t) return null
+    const text = typeof value.textBody === 'string' ? value.textBody : null
+    const html = typeof value.htmlBody === 'string' ? value.htmlBody : null
+    if (text === null && html === null) return null
+    return {
+      action: 'vacation',
+      reason: html === null ? (text as string) : alternative(text, html),
+      seconds: null,
+      subject: typeof value.subject === 'string' ? value.subject : null,
+      from: null,
+      addresses: [],
+      mime: html !== null,
+      // a changed VacationResponse starts a new round of replies
+      handle: `jmap:${String(value.updatedAt ?? '')}`,
+    }
+  }
+
+  async function mailboxes(account: AccountId, signal?: Cancellable) {
+    try {
+      const s = await opts.store.open(account, signal)
+      try {
+        return await s.mailboxes(signal)
+      } finally {
+        await s.close()
+      }
+    } catch (err) {
+      if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return []
+      throw err
+    }
+  }
+
+  async function execute(
+    account: AccountId,
+    source: string | null,
+    input: Input,
+    signal?: Cancellable,
+  ): Promise<readonly SieveAction[]> {
+    const log = input.log ?? opts.log
+    const bytes = await readAll(input.body(signal))
+    const message = new SieveMessage(bytes, input.index)
+    const envelope: SieveEnvelope = { from: input.envelope.from.address, to: input.envelope.to.address }
+    const own = [...new Set([envelope.to, ...((await opts.addresses?.(account, signal)) ?? [])].filter(Boolean))]
+    let result: SieveResult = { actions: [], error: null, duplicates: [], edited: null, steps: 0 }
+    if (source !== null) {
+      let boxes: Awaited<ReturnType<typeof mailboxes>> | undefined
+      const known = async () => {
+        boxes ??= await mailboxes(account, signal)
+        return boxes
+      }
+      result = await run(compiled(source), {
+        message,
+        envelope,
+        now,
+        limits,
+        duplicate: (id) => tracking.seen(account, `dup:${id}`, signal),
+        mailboxExists: async (name) =>
+          (await known()).some((b) =>
+            name.toUpperCase() === 'INBOX' ? b.name.toUpperCase() === 'INBOX' : b.name === name,
+          ),
+        specialUseExists: async (mailbox, uses) => {
+          const list = await known()
+          const scope = mailbox === null ? list : list.filter((b) => b.name === mailbox)
+          return uses.every((u) => scope.some((b) => (b.specialUse as readonly string[]).includes(u)))
+        },
+        include: async (name, location) => {
+          const text =
+            location === 'personal'
+              ? ((await opts.scripts.get(account, name, signal))?.source ?? null)
+              : ((await opts.globalScript?.(name, signal)) ?? null)
+          return text === null ? null : compiled(text)
+        },
+        spam: spamOf(input.findings),
+        virus: virusOf(input.findings),
+        environment: {
+          domain: opts.me.split('.').slice(1).join('.') || opts.me,
+          host: opts.me,
+          location: 'MDA',
+          name: 'Haraka',
+          phase: 'during',
+          version: '4',
+        },
+      })
+      // RFC 5228 §2.10.6: deliver turns this into the implicit keep and logs it
+      if (result.error) throw result.error
+    }
+    const actions: SieveResultAction[] =
+      source === null ? [{ action: 'keep', flags: [], implicit: true }] : [...result.actions]
+    const rejected = actions.some((a) => a.action === 'reject' || a.action === 'ereject')
+    if (!rejected && !actions.some((a) => a.action === 'vacation')) {
+      const v = await jmapVacation(account, signal)
+      if (v) actions.push(v)
+    }
+
+    const t = now()
+    const marks = result.duplicates.map((d) => ({
+      id: `dup:${d.id}`,
+      expiresAt: t + clampPeriod(d.seconds, duplicatePeriod) * 1000,
+      refresh: d.refresh,
+    }))
+    const reply = { owner: own[0] ?? envelope.to, own, me: opts.me, now: t }
+    for (const a of actions) {
+      if (a.action === 'vacation') {
+        const refusal = vacationRefusal(message, envelope, [...own, ...a.addresses])
+        if (refusal) {
+          log.info(`vacation: no response to ${envelope.from || '<>'} (${refusal})`)
+          continue
+        }
+        const id = vacationTrackingId(a, envelope.from)
+        if (await tracking.seen(account, id, signal)) {
+          log.info(`vacation: already answered ${envelope.from} in this period`)
+          continue
+        }
+        if (await send(vacationReply(a, message, envelope, reply), account, log, signal))
+          marks.push({ id, expiresAt: t + clampPeriod(a.seconds, vacationPeriod) * 1000, refresh: true })
+      } else if (a.action === 'notify') {
+        const refusal = notifyRefusal(message)
+        if (refusal) log.info(`notify ${a.method}: not sent (${refusal})`)
+        else await send(notifyMessage(a, message, envelope, reply), account, log, signal)
+      }
+    }
+    if (marks.length) await tracking.record(account, marks, signal)
+    return toDeliver(actions, message, account, log)
+  }
+
+  async function send(m: OutgoingMessage, account: AccountId, log: Logger, signal?: Cancellable): Promise<boolean> {
+    if (!opts.send) {
+      log.warn(`${m.kind} to ${m.to.join(', ')} dropped: no outbound transport`)
+      return false
+    }
+    try {
+      await opts.send(m, account, signal)
+      log.info(`${m.kind} sent to ${m.to.join(', ')}`)
+      return true
+    } catch (err) {
+      log.warn(`${m.kind} to ${m.to.join(', ')} failed`, err as Error)
+      return false
+    }
+  }
+
+  return {
+    async script(account, signal) {
+      const active = await opts.scripts.active(account, signal)
+      // with no script, an enabled JMAP VacationResponse still needs a run
+      const script = { id: active?.id ?? '', source: active?.source ?? '' }
+      if (!active && (opts.jmapVacation === false || !(await jmapVacation(account, signal)))) return null
+      owners.set(script, account)
+      return script
+    },
+    async run(script, input: Input, signal) {
+      const account = input.account ?? owners.get(script)
+      if (!account) throw new Error('sieve script was not loaded through this runner')
+      return execute(account, script.id === '' ? null : script.source, input, signal)
+    },
+    evaluate(account, source, input, signal) {
+      return execute(account, source, input, signal)
+    },
+  }
+}
+
+/** RFC 5230 §4 `:mime` body for a JMAP VacationResponse with HTML. */
+function alternative(text: string | null, html: string): string {
+  const boundary = `=_${createHash('sha256').update(html).digest('hex').slice(0, 24)}`
+  const part = (type: string, body: string) =>
+    `--${boundary}\r\nContent-Type: ${type}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(
+      body,
+    )
+      .toString('base64')
+      .replace(/.{76}/g, '$&\r\n')}\r\n`
+  return `Content-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n${text === null ? '' : part('text/plain', text)}${part('text/html', html)}--${boundary}--\r\n`
+}
+
+/**
+ * Interpreter actions → the delivery step's. A redirect of a message this account already redirected (it carries
+ * the account in `REDIRECT_HEADER`) is a loop: it is dropped and the message kept (RFC 5228 §10).
+ */
+function toDeliver(
+  actions: readonly SieveResultAction[],
+  message: SieveMessage,
+  account: AccountId,
+  log: Logger,
+): SieveAction[] {
+  const marker = REDIRECT_HEADER.toLowerCase()
+  const looped = message.headers.some((h) => h.name.toLowerCase() === marker && fieldValue(h) === account)
+  const out: SieveAction[] = []
+  for (const a of actions) {
+    switch (a.action) {
+      case 'keep':
+        out.push({ action: 'keep', flags: a.flags })
+        break
+      case 'fileinto':
+        out.push({
+          action: 'fileinto',
+          mailbox: a.mailbox,
+          flags: a.flags,
+          create: a.create,
+          ...(a.specialUse !== null && { specialUse: a.specialUse }),
+        })
+        break
+      case 'redirect':
+        if (looped) {
+          log.warn(`redirect to ${a.address} dropped: this account redirected the message before`)
+          if (!a.copy) out.push({ action: 'keep' })
+        } else out.push({ action: 'redirect', address: a.address, copy: a.copy })
+        break
+      case 'discard':
+        out.push({ action: 'discard' })
+        break
+      case 'reject':
+      case 'ereject':
+        out.push({ action: a.action, reason: a.reason })
+        break
+    }
+  }
+  return out
+}
