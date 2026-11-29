@@ -1,0 +1,34 @@
+[
+  {
+    "mode": "blob",
+    "driver": "pack",
+    "concurrency": 128,
+    "msgPerSec": 9432,
+    "p50Ms": 12.629582999999911,
+    "p99Ms": 30.49487500000032
+  },
+  {
+    "mode": "blob",
+    "driver": "memory",
+    "concurrency": 128,
+    "msgPerSec": 75257,
+    "p50Ms": 1.4720000000002074,
+    "p99Ms": 4.435166000000208
+  },
+  {
+    "mode": "blob+append",
+    "driver": "pack",
+    "concurrency": 128,
+    "msgPerSec": 589,
+    "p50Ms": 195.12404199999946,
+    "p99Ms": 459.433
+  },
+  {
+    "mode": "blob+append",
+    "driver": "memory",
+    "concurrency": 128,
+    "msgPerSec": 2584,
+    "p50Ms": 49.16020800000115,
+    "p99Ms": 80.93412499999977
+  }
+]
