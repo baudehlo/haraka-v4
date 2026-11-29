@@ -22,5 +22,8 @@
   "files": [
     "src",
     "dist"
-  ]
+  ],
+  "devDependencies": {
+    "mailauth": "^8.1.0"
+  }
 }

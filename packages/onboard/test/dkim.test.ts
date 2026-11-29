@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, describe, test } from 'node:test'
+import { fileKeyStore, signMessage } from '@haraka/outbound'
+import { dkimVerify } from 'mailauth/lib/dkim/verify.js'
+import { DkimKeyDirectory, DkimKeyError, dkimRecordValue, nextSelector } from '../src/index.ts'
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-onboard-dkim-'))
+after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+const MESSAGE = Buffer.from(
+  ['From: Alice <alice@example.test>', 'To: bob@remote.test', 'Subject: hi', '', 'Hello', ''].join('\r\n'),
+)
+
+/** Signs with what s-outbound's file key store reads, and verifies with mailauth against the records we publish. */
+async function signAndVerify(dir: string, txt: Record<string, string>): Promise<string[]> {
+  const keys = await fileKeyStore(dir, 0).keys('example.test')
+  const sigs = signMessage(MESSAGE, keys)
+  const signed = Buffer.concat([Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join('')), MESSAGE])
+  const resolver = async (name: string, type: string) => {
+    const v = txt[name]
+    if (type !== 'TXT' || !v) throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' })
+    return [[v]]
+  }
+  const r = await dkimVerify(signed, { resolver })
+  return r.results.map((x) => `${x.selector}:${x.status.result}`)
+}
+
+describe('DKIM key directory', () => {
+  let day = Date.UTC(2026, 10, 29)
+  const dir = path.join(tmp, 'dkim')
+  const keys = new DkimKeyDirectory(dir, () => day)
+
+  test('the first key is active, in the signer’s layout, and its record verifies a real signature', async () => {
+    const k = await keys.generate('Example.Test', 'rsa-sha256', 2048)
+    assert.equal(k.state, 'active')
+    assert.equal(k.selector, 'r20261129')
+    assert.equal(k.bits, 2048)
+    const file = path.join(dir, 'example.test', 'r20261129.pem')
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+    const txt = { 'r20261129._domainkey.example.test': dkimRecordValue(k.algorithm, k.publicKey) }
+    assert.deepEqual(await signAndVerify(dir, txt), ['r20261129:pass'])
+  })
+
+  test('rotation: the next key waits in pending/, activation retires the old one', async () => {
+    day += 86_400_000 * 30
+    const next = await keys.generate('example.test', 'ed25519-sha256')
+    assert.equal(next.state, 'pending')
+    assert.equal(next.selector, 'e20261229')
+    assert.equal(next.bits, undefined)
+    assert.ok(fs.existsSync(path.join(dir, 'example.test', 'pending', 'e20261229.pem')))
+    const before = await keys.list('example.test')
+    assert.deepEqual(
+      before.map((k) => `${k.selector}:${k.state}`),
+      ['r20261129:active', 'e20261229:pending'],
+    )
+    // still signing with the old key only
+    assert.equal((await fileKeyStore(dir, 0).keys('example.test')).length, 1)
+    const after = await keys.activate('example.test', 'e20261229')
+    assert.deepEqual(
+      after.map((k) => `${k.selector}:${k.state}`),
+      ['e20261229:active', 'r20261129:retired'],
+    )
+    const txt = { 'e20261229._domainkey.example.test': dkimRecordValue(next.algorithm, next.publicKey) }
+    assert.deepEqual(await signAndVerify(dir, txt), ['e20261229:pass'])
+    assert.deepEqual(await keys.activate('example.test', 'e20261229'), after)
+  })
+
+  test('a retired key can come back; active keys cannot be removed; pending and retired can', async () => {
+    await keys.activate('example.test', 'r20261129')
+    await assert.rejects(keys.remove('example.test', 'r20261129'), (e: DkimKeyError) => e.code === 'key-active')
+    await keys.remove('example.test', 'e20261229')
+    assert.deepEqual(
+      (await keys.list('example.test')).map((k) => k.selector),
+      ['r20261129'],
+    )
+    const pending = await keys.generate('example.test', 'rsa-sha256', 1024)
+    assert.equal(pending.selector, 'r20261229')
+    await keys.remove('example.test', pending.selector)
+    await assert.rejects(keys.remove('example.test', 'nope'), (e: DkimKeyError) => e.code === 'not-found')
+    await assert.rejects(keys.activate('example.test', 'nope'), (e: DkimKeyError) => e.code === 'not-found')
+  })
+
+  test('names that could escape the directory are refused', async () => {
+    await assert.rejects(keys.list('../etc'), (e: DkimKeyError) => e.code === 'invalid-domain')
+    await assert.rejects(keys.activate('example.test', '../x'), (e: DkimKeyError) => e.code === 'not-found')
+    await assert.rejects(keys.generate('example..test'), DkimKeyError)
+    assert.deepEqual(await keys.list('unknown.test'), [])
+  })
+})
+
+test('selectors are unique per day', () => {
+  const now = Date.UTC(2027, 0, 2)
+  assert.equal(nextSelector('rsa-sha256', now, new Set()), 'r20270102')
+  assert.equal(nextSelector('rsa-sha256', now, new Set(['r20270102'])), 'r20270102b')
+  const taken = new Set([
+    'e20270102',
+    ...Array.from({ length: 25 }, (_, i) => `e20270102${String.fromCharCode(98 + i)}`),
+  ])
+  assert.equal(nextSelector('ed25519-sha256', now, taken), 'e20270102b1')
+})
