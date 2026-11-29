@@ -1,0 +1,24 @@
+{
+  "name": "@haraka/pop3",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "POP3 server: sans-IO engine, session and service",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/auth": "*",
+    "@haraka/config": "*",
+    "@haraka/core": "*",
+    "@haraka/store": "*",
+    "@haraka/wire": "*"
+  },
+  "devDependencies": {
+    "haraka": "*"
+  }
+}

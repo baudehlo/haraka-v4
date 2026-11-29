@@ -33,6 +33,13 @@ function day(ms: number, tzOffsetMinutes: number): string {
   return new Date(Math.floor((ms + tzOffsetMinutes * 60_000) / DAY_MS) * DAY_MS).toISOString().slice(0, 10)
 }
 
+/** The numeric zone of an RFC 5322 date (`+0200` → 120), or null when it has none. */
+export function headerZone(date: string | null): number | null {
+  const m = /([+-])(\d\d)(\d\d)\s*(?:\(.*\))?\s*$/.exec(date ?? '')
+  if (!m) return null
+  return (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
+}
+
 function indexOf(row: MessageRow) {
   if (!row.index) throw new StoreError('STORE_INVARIANT', 'query needs the message index')
   return row.index
@@ -60,7 +67,10 @@ export function matchesQuery(q: SearchQuery, row: MessageRow, now: number): bool
       const ms =
         q.field === 'internalDate' ? row.internalDate : q.field === 'saveDate' ? row.saveDate : indexOf(row).sort.date
       if (ms === null) return false
-      const d = day(ms, q.tzOffsetMinutes)
+      // RFC 9051 §6.4.4 SENT*: the Date header's own day, "disregarding time and timezone"
+      const tz =
+        q.field === 'sentDate' ? (headerZone(indexOf(row).envelope.date) ?? q.tzOffsetMinutes) : q.tzOffsetMinutes
+      const d = day(ms, tz)
       return q.cmp === 'before' ? d < q.day : q.cmp === 'on' ? d === q.day : d >= q.day
     }
     case 'age': {
