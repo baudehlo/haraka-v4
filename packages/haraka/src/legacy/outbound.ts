@@ -46,7 +46,12 @@ export function queueSender(queue: QueueStore, rules: Pick<DeliveryRules, 'domai
         notes: {},
         origin: { session: null, txn: null, remoteIp: null, auth: null },
         dsn: {},
-        body: new Blob([body]).stream() as ReadableStream<Uint8Array>,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(body)
+            controller.close()
+          },
+        }),
       },
       signal,
     )

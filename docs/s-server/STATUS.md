@@ -62,6 +62,18 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   mounts without a certificate run plaintext (`ServiceContext.certificate` says so); built-in native plugins load by
   name from config/plugins; outbound sends DSNs for local senders to the delivery step.
 
+## Done (after milestone 3)
+
+- store.ini `blob = pack` (blob-pack) and `search = fts5 | fts5-inline | none`; the suite uses pack + FTS5 process.
+- SRS: a bounce to `SRS0=`/`SRS1=` addresses in our domain (deliver.ini `[srs] secret`) is accepted and sent back to
+  the original sender; a forged or expired one gets 550 5.1.1.
+- v3 plugins: `outbound.send_email` reaches the v4 queue (local recipients to the delivery step, others to outbound);
+  `require('../outbound')` from bundled v3 plugins gets the shim (process_title loads).
+- CLI: `haraka auth …` (@haraka/auth), `haraka blob verify|repair|rebuild <dir>` (@haraka/blob-pack); `main` returns
+  the daemon, SIGTERM/SIGINT drain it.
+- Idle-session memory: cached session logger, no per-reply strings kept, compat Connection stays a fast-mode object, no
+  per-session closures for the compat host.
+
 ## Numbers
 
 - packages/haraka 98.0/97.4/95.5 (lines/branches/functions), packages/deliver 99.7/97.3/98.3, packages/queue
@@ -80,7 +92,16 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   | **idle-5000 RSS/conn** (exit check) | | **0.12** (v4 22 KB vs v3 2.7 KB) | |
   | 2k-c50-realistic | v4 failed: `process_title` requires `../outbound` | | |
 
-  Exit check (b): CPU/msg with 50 v3 no-op plugins passes (1.47); RSS/conn fails (0.12): being worked on.
+  Exit check (b): CPU/msg with 50 v3 no-op plugins passes (1.47); RSS/conn fails (0.12).
+
+  RSS/conn analysis (in-process, `--expose-gc`, heap retained per idle session after EHLO, 3,000 sessions): the wire
+  driver and engine alone (conformance/smtp mini server) retain ~6 KB per session; the full server ~9.7 KB before the
+  memory changes above. Per session the wire driver holds a SocketConnection with five bound closures, an
+  AbortController/AbortSignal, a `closed` promise, a ContextLogger and a timer map; the engine a Map of extensions; the
+  session layer the v3-shaped state, compat Connection, notes and haraka-results stores. v3 keeps all of it on one
+  Connection object. Getting under v3's 2.7 KB needs the wire driver to drop per-connection closures and allocate the
+  AbortController and logger lazily (packages/wire, not this branch's), and a re-measure on a quiet machine: every
+  bench run tonight had load average 40–80.
 
 ## Gaps
 
