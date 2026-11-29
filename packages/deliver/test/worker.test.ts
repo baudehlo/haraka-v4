@@ -210,7 +210,7 @@ describe('startLocalDelivery', () => {
     const counting: DeliverService = {
       deliver: async (...a) => {
         attempts++
-        return a[0].rcpts.length ? t.deliver.deliver(...a) : empty.deliver(...a)
+        return t.deliver.deliver(...a)
       },
     }
     const w2 = startLocalDelivery({ queue: lost, deliver: counting, log: t.log })

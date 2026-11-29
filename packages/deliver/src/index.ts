@@ -148,3 +148,4 @@ export {
   startLocalDelivery,
 } from './worker.ts'
 export { createLmtpHandler, type LmtpHandlerOptions } from './lmtp.ts'
+export { createLmtpStoreTransport, type LmtpStoreTransportOptions } from './lmtp-out.ts'
