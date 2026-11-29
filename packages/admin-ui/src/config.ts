@@ -1,0 +1,41 @@
+import type { Infer, Shape } from '@haraka/config'
+import type { RuntimeConfig } from './runtime-config.ts'
+
+export type { RuntimeConfig }
+
+/** `admin.ini`. The app reads `[main]` (except `assets`) at runtime from `<prefix>/config.json`. */
+export const adminConfigShape = {
+  main: {
+    title: 'string=Haraka Admin',
+    auth_url: 'string=/auth',
+    api_url: 'string=/api/v1',
+    /** The built app; empty = this package's `ui-dist`, built at start when missing. */
+    assets: 'string=',
+  },
+  csp: {
+    /** Extra `connect-src` origins, for an API on another origin. */
+    connect: 'list=',
+  },
+} as const satisfies Shape
+
+export type AdminConfig = Infer<typeof adminConfigShape>
+
+export function runtimeConfig(c: AdminConfig): RuntimeConfig {
+  return { title: c.main.title, authUrl: c.main.auth_url, apiUrl: c.main.api_url }
+}
+
+/** The app page's CSP: no inline script or style, no framing, no forms posting anywhere, API calls to self only. */
+export function appCsp(c: AdminConfig): string {
+  return [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    `connect-src ${["'self'", ...c.csp.connect].join(' ')}`,
+    "manifest-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+  ].join('; ')
+}

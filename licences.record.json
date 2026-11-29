@@ -332,6 +332,9 @@
   "undici-types": [
     "MIT"
   ],
+  "uqr": [
+    "MIT"
+  ],
   "w3c-xmlserializer": [
     "MIT"
   ],

@@ -140,11 +140,26 @@ export function createAcmeManager(o: AcmeManagerOptions): AcmeManager {
       install(cert)
       record.status = 'valid'
       log.info(`order ${record.id} issued ${record.names.join(',')} notAfter=${new Date(cert.notAfter).toISOString()}`)
-      for (const w of watchers) w(cert.names)
+      notify(cert.names)
     } catch (err) {
-      record.status = 'invalid'
-      record.error = (err as Error).message
-      log.warn(`order ${record.id} for ${record.names.join(',')} failed: ${record.error}`)
+      fail(record, err)
+    }
+  }
+
+  const fail = (record: AcmeOrder, err: unknown): void => {
+    record.status = 'invalid'
+    record.error = err instanceof Error ? err.message : String(err)
+    log.warn(`order ${record.id} for ${record.names.join(',')} failed: ${record.error}`)
+  }
+
+  /** A listener that throws must not undo an issued certificate or reach the process as an exception. */
+  const notify = (names: readonly string[]): void => {
+    for (const w of watchers) {
+      try {
+        w(names)
+      } catch (err) {
+        log.error(`certificate watcher failed for ${names.join(',')}: ${(err as Error).message}`)
+      }
     }
   }
 
@@ -167,7 +182,11 @@ export function createAcmeManager(o: AcmeManagerOptions): AcmeManager {
     const both = signal ? AbortSignal.any([signal, stopping.signal]) : stopping.signal
     running.set(
       record.id,
-      run(record, both).finally(() => running.delete(record.id)),
+      run(record, both)
+        // run() records its own failures; this catch only keeps a bug there from becoming an unhandled rejection
+        // node:coverage ignore next
+        .catch((err) => fail(record, err))
+        .finally(() => running.delete(record.id)),
     )
     return copy(record)
   }

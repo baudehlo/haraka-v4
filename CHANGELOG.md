@@ -4,6 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(onboard): DNS records and the DNS doctor
+- feat(onboard): DKIM key generation and rotation
+- feat(onboard): ACME HTTP-01 certificates
+- feat(autoconfig): Thunderbird, Outlook, Apple setup
+- feat(autoconfig): serve the MTA-STS policy
+- feat(admin-ui): operator and self-service web UI
+- feat(bundle): haraka quickstart
+- feat(bundle): Dockerfile and Compose example
+- feat(webmail): Sieve filter editor
+- feat(search-postgres): Postgres search index driver
 - feat(blob-pack): segment-file blob store
 - feat(sieve): Sieve interpreter and delivery runner
 - feat(managesieve): ManageSieve service
