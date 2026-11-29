@@ -149,7 +149,10 @@ describe('imap session: mailboxes', () => {
     const list = await c.run('LIST "" *')
     assert.ok(list.includes('* LIST (\\HasNoChildren) "/" INBOX'), list.join('\n'))
     assert.ok(list.includes('* LIST (\\HasChildren) "/" Work'), list.join('\n'))
-    assert.ok(list.some((l) => /\\Sent\) "\/" Sent/.test(l)), list.join('\n'))
+    assert.ok(
+      list.some((l) => /\\Sent\) "\/" Sent/.test(l)),
+      list.join('\n'),
+    )
     assert.equal((await c.run('LIST "" ""'))[0], '* LIST (\\Noselect) "/" ""')
     const pct = await c.run('LIST Work/ %')
     assert.deepEqual(pct.slice(0, -1), ['* LIST (\\HasNoChildren) "/" Work/Projects'])
@@ -163,16 +166,28 @@ describe('imap session: mailboxes', () => {
     const lsub2 = await c.run('LSUB "" *')
     assert.ok(lsub2.includes('* LSUB () "/" Work/Old'), lsub2.join('\n'))
     const ext = await c.run('LIST (SUBSCRIBED RECURSIVEMATCH) "" %')
-    assert.ok(ext.some((l) => l.includes('Work ("CHILDINFO" ("SUBSCRIBED"))')), ext.join('\n'))
+    assert.ok(
+      ext.some((l) => l.includes('Work ("CHILDINFO" ("SUBSCRIBED"))')),
+      ext.join('\n'),
+    )
     const sub = await c.run('LIST "" * RETURN (SUBSCRIBED CHILDREN SPECIAL-USE MYRIGHTS STATUS (MESSAGES UIDNEXT))')
-    assert.ok(sub.some((l) => /\\Subscribed\) "\/" Work\/Old/.test(l)), sub.join('\n'))
-    assert.ok(sub.some((l) => l.startsWith('* STATUS INBOX (MESSAGES 0 UIDNEXT 1)')), sub.join('\n'))
-    assert.ok(sub.some((l) => l.startsWith('* MYRIGHTS INBOX')), sub.join('\n'))
+    assert.ok(
+      sub.some((l) => /\\Subscribed\) "\/" Work\/Old/.test(l)),
+      sub.join('\n'),
+    )
+    assert.ok(
+      sub.some((l) => l.startsWith('* STATUS INBOX (MESSAGES 0 UIDNEXT 1)')),
+      sub.join('\n'),
+    )
+    assert.ok(
+      sub.some((l) => l.startsWith('* MYRIGHTS INBOX')),
+      sub.join('\n'),
+    )
     const special = await c.run('LIST (SPECIAL-USE) "" *')
     assert.ok(special.every((l) => !/ INBOX$/.test(l)))
     assert.match(last(await c.run('UNSUBSCRIBE Work/Old')), /OK/)
     assert.match(last(await c.run('DELETE INBOX')), /NO \[CANNOT\]/)
-    assert.match(last(await c.run('DELETE Work')), /NO \[CANNOT\]/)
+    assert.match(last(await c.run('DELETE Work')), /NO \[HASCHILDREN\]/)
     assert.match(last(await c.run('DELETE Work/Old')), /OK/)
     assert.match(last(await c.run('DELETE Nope')), /NO \[NONEXISTENT\]/)
     const ns = await c.run('NAMESPACE')
@@ -181,8 +196,13 @@ describe('imap session: mailboxes', () => {
 
   it('answers STATUS with every item', async () => {
     await c.run('APPEND INBOX (\\Deleted)', msg(1))
-    const st = await c.run('STATUS INBOX (MESSAGES UIDNEXT UIDVALIDITY UNSEEN DELETED SIZE HIGHESTMODSEQ APPENDLIMIT MAILBOXID RECENT DELETED-STORAGE)')
-    assert.match(st[0] as string, /^\* STATUS INBOX \(MESSAGES 1 UIDNEXT 2 UIDVALIDITY \d+ UNSEEN 1 DELETED 1 SIZE \d+ HIGHESTMODSEQ \d+ APPENDLIMIT 52428800 MAILBOXID \(\S+\) RECENT 1 DELETED-STORAGE 1\)$/)
+    const st = await c.run(
+      'STATUS INBOX (MESSAGES UIDNEXT UIDVALIDITY UNSEEN DELETED SIZE HIGHESTMODSEQ APPENDLIMIT MAILBOXID RECENT DELETED-STORAGE)',
+    )
+    assert.match(
+      st[0] as string,
+      /^\* STATUS INBOX \(MESSAGES 1 UIDNEXT 2 UIDVALIDITY \d+ UNSEEN 1 DELETED 1 SIZE \d+ HIGHESTMODSEQ \d+ APPENDLIMIT 52428800 MAILBOXID \(\S+\) RECENT 1 DELETED-STORAGE 1\)$/,
+    )
     assert.match(last(await c.run('STATUS Nope (MESSAGES)')), /NO \[NONEXISTENT\]/)
   })
 
@@ -243,11 +263,18 @@ describe('imap session: selected state', () => {
   })
 
   it('fetches every item kind', async () => {
-    const f = await c.run('FETCH 1 (FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE BODY EMAILID THREADID SAVEDATE PREVIEW MODSEQ)')
+    const f = await c.run(
+      'FETCH 1 (FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODYSTRUCTURE BODY EMAILID THREADID SAVEDATE PREVIEW MODSEQ)',
+    )
     assert.match(f.shift() as string, /^\* OK \[HIGHESTMODSEQ \d+\]/)
-    assert.match(f[0] as string, /^\* 1 FETCH \(FLAGS \(\\Seen\) INTERNALDATE "[^"]+" RFC822\.SIZE \d+ ENVELOPE \("Mon, 02 Mar 2026/)
+    assert.match(
+      f[0] as string,
+      /^\* 1 FETCH \(FLAGS \(\\Seen\) INTERNALDATE "[^"]+" RFC822\.SIZE \d+ ENVELOPE \("Mon, 02 Mar 2026/,
+    )
     assert.match(f[0] as string, /EMAILID \(\S+\) THREADID \(\S+\) SAVEDATE "[^"]+" PREVIEW "body 1" MODSEQ \(\d+\)\)$/)
-    const h = await c.run('FETCH 1 (BODY.PEEK[HEADER.FIELDS (Subject)] BODY.PEEK[HEADER.FIELDS.NOT (Subject From To Date Message-ID)] BODY.PEEK[TEXT]<0.4> RFC822.HEADER)')
+    const h = await c.run(
+      'FETCH 1 (BODY.PEEK[HEADER.FIELDS (Subject)] BODY.PEEK[HEADER.FIELDS.NOT (Subject From To Date Message-ID)] BODY.PEEK[TEXT]<0.4> RFC822.HEADER)',
+    )
     assert.match(h[0] as string, /BODY\[HEADER\.FIELDS \(Subject\)\] \{22\}\r\nSubject: message 1\r\n\r\n/)
     assert.match(h[0] as string, /BODY\[HEADER\.FIELDS\.NOT \(Subject From To Date Message-ID\)\] \{2\}\r\n\r\n/)
     assert.match(h[0] as string, /BODY\[TEXT\]<0> \{4\}\r\nbody/)
@@ -306,7 +333,10 @@ describe('imap session: selected state', () => {
   it('sorts and threads', async () => {
     assert.equal((await c.run('SORT (REVERSE SUBJECT) UTF-8 ALL'))[0], '* SORT 5 4 3 2 1')
     assert.equal((await c.run('UID SORT (ARRIVAL) UTF-8 1:2'))[0], '* SORT 1 2')
-    assert.match((await c.run('SORT RETURN (MIN MAX COUNT ALL) (REVERSE SUBJECT) UTF-8 ALL'))[0] as string, /ESEARCH \(TAG "T\d+"\) MIN 5 MAX 1 COUNT 5 ALL 5,4,3,2,1/)
+    assert.match(
+      (await c.run('SORT RETURN (MIN MAX COUNT ALL) (REVERSE SUBJECT) UTF-8 ALL'))[0] as string,
+      /ESEARCH \(TAG "T\d+"\) MIN 5 MAX 1 COUNT 5 ALL 5,4,3,2,1/,
+    )
     const upd = await c.run('SORT RETURN (UPDATE PARTIAL 1:2) (SIZE) UTF-8 ALL')
     assert.match(upd[0] as string, /NOUPDATE/)
     assert.match((await c.run('SORT (DISPLAYFROM) UTF-8 MODSEQ 1'))[0] as string, /^\* SORT 1 2 3 4 5 \(MODSEQ \d+\)$/)
@@ -373,10 +403,19 @@ describe('imap session: selected state', () => {
     await d.run('APPEND INBOX', msg('q3'))
     const q = await d.run(`SELECT INBOX (QRESYNC (${uv} ${hms}))`)
     assert.equal(q[0], '* OK [CLOSED] Previous mailbox closed')
-    assert.ok(q.some((l) => l.startsWith('* VANISHED (EARLIER)')), q.join('\n'))
-    assert.ok(q.some((l) => /^\* \d+ FETCH \(UID \d+ FLAGS/.test(l)), q.join('\n'))
+    assert.ok(
+      q.some((l) => l.startsWith('* VANISHED (EARLIER)')),
+      q.join('\n'),
+    )
+    assert.ok(
+      q.some((l) => /^\* \d+ FETCH \(UID \d+ FLAGS/.test(l)),
+      q.join('\n'),
+    )
     const v = await d.run(`UID FETCH 1:* FLAGS (CHANGEDSINCE ${hms} VANISHED)`)
-    assert.ok(v.some((l) => l.startsWith('* VANISHED (EARLIER)')), v.join('\n'))
+    assert.ok(
+      v.some((l) => l.startsWith('* VANISHED (EARLIER)')),
+      v.join('\n'),
+    )
     d.close()
   })
 })
@@ -414,7 +453,11 @@ describe('imap session: APPEND', () => {
   })
 
   it('MULTIAPPEND and CATENATE', async () => {
-    const m = await c.pipeline([{ command: `APPEND INBOX (\\Seen) {${msg('a').length}+}\r\n${msg('a')} (\\Flagged) "01-Jan-2026 10:00:00 +0100" {${msg('b').length}+}\r\n${msg('b')}` }])
+    const m = await c.pipeline([
+      {
+        command: `APPEND INBOX (\\Seen) {${msg('a').length}+}\r\n${msg('a')} (\\Flagged) "01-Jan-2026 10:00:00 +0100" {${msg('b').length}+}\r\n${msg('b')}`,
+      },
+    ])
     assert.match(last(m), /OK \[APPENDUID \d+ \d+:\d+\]/)
     const sel = await c.run('SELECT INBOX')
     const uv = /UIDVALIDITY (\d+)/.exec(sel.join('\n'))?.[1]

@@ -211,4 +211,19 @@ describe('MessageIndexer', () => {
     ac.abort()
     await assert.rejects(messageIndexer.tree(source('Subject: s\r\n\r\nx'), 15, ac.signal), { name: 'AbortError' })
   })
+
+  it('searches the text of embedded messages too', () => {
+    const b = messageIndexer.builder()
+    b.push(Buffer.from('Subject: nested\r\nContent-Type: message/rfc822\r\n\r\nSubject: inner\r\n\r\nzebra text\r\n'))
+    assert.match(b.end({ blob: 'x' as never, internalDate: 0 }).text.body, /zebra text/)
+  })
+
+  it('indexes group syntax and bare addresses for address search', () => {
+    const b = messageIndexer.builder()
+    b.push(Buffer.from('From: "Ann" <a@x>\r\nTo: team: b@x, c@x;\r\nCc: =?utf-8?q?J=C3=B6rg?= <j@x>\r\n\r\nx\r\n'))
+    const t = b.end({ blob: 'x' as never, internalDate: 0 }).text
+    assert.equal(t.to, 'team: b@x, c@x;\n<b@x>\n<c@x>')
+    assert.equal(t.cc, 'Jörg <j@x>\nJörg <j@x>')
+    assert.equal(t.bcc, '')
+  })
 })

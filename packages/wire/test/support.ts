@@ -25,6 +25,8 @@ export type LineEvent = { line: string } | { transport: string; name?: string; e
 export class LineEngine implements Engine<string, LineEvent> {
   #buf = ''
   #hold = false
+  /** State of the last ENDLESS source. */
+  endless = { pulls: 0, cancelled: false }
   get buffered() {
     return this.#buf.length
   }
@@ -102,12 +104,32 @@ export class LineEngine implements Engine<string, LineEvent> {
           },
         ]
       }
+      case 'ENDLESS': {
+        const state = { pulls: 0, cancelled: false }
+        this.endless = state
+        const chunk = Buffer.alloc(64 * 1024, 0x7a)
+        return [
+          {
+            type: 'write-stream',
+            source: new ReadableStream({
+              pull(c) {
+                state.pulls++
+                c.enqueue(chunk)
+              },
+              cancel() {
+                state.cancelled = true
+              },
+            }),
+          },
+        ]
+      }
       case 'BIG':
         return [w('x'.repeat(Number(arg)))]
       case 'CLOSE':
         return [w('BYE'), { type: 'close' }]
       case 'COMPRESS':
-        return [{ type: 'compress', algorithm: 'deflate' }]
+        if (arg === undefined) return [{ type: 'compress', algorithm: 'deflate' }, { type: 'close' }]
+        return [w('DEFLATE'), { type: 'compress', algorithm: 'deflate' }]
       default:
         return [{ type: 'event', event: { line } }]
     }
@@ -187,9 +209,10 @@ export class Client {
     this.socket.write(text)
     return this
   }
-  async until(pattern: RegExp | string, timeoutMs = 3000): Promise<string> {
+  /** A RegExp is not accepted: a pattern like /y{3000000}/ backtracks quadratically over a partial read and hangs. */
+  async until(pattern: string | ((data: string) => boolean), timeoutMs = 3000): Promise<string> {
     const deadline = Date.now() + timeoutMs
-    const test = () => (typeof pattern === 'string' ? this.data.includes(pattern) : pattern.test(this.data))
+    const test = () => (typeof pattern === 'string' ? this.data.includes(pattern) : pattern(this.data))
     while (!test()) {
       if (Date.now() > deadline) throw new Error(`timeout waiting for ${pattern}; got ${JSON.stringify(this.data)}`)
       await new Promise((r) => setTimeout(r, 5))

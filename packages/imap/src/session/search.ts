@@ -22,7 +22,15 @@ const FLAG_KEYS: Readonly<Record<string, readonly [Flag, boolean]>> = {
   UNSEEN: ['\\Seen', false],
 }
 
-const TEXT_KEYS = { BCC: 'bcc', BODY: 'body', CC: 'cc', FROM: 'from', SUBJECT: 'subject', TEXT: 'text', TO: 'to' } as const
+const TEXT_KEYS = {
+  BCC: 'bcc',
+  BODY: 'body',
+  CC: 'cc',
+  FROM: 'from',
+  SUBJECT: 'subject',
+  TEXT: 'text',
+  TO: 'to',
+} as const
 
 const DATE_KEYS = {
   BEFORE: ['internalDate', 'before'],

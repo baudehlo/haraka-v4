@@ -85,7 +85,20 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
   })
   const listener = await whileBusy(() =>
     createWireDriver().listen(
-      { options: driverOptions(Number(values.port), { listener: { name: 'imap' as never, protocol: 'imap', host: '0.0.0.0', port: Number(values.port), implicitTls: false } }), handler, reusePort: false, backlog: 511 },
+      {
+        options: driverOptions(Number(values.port), {
+          listener: {
+            name: 'imap' as never,
+            protocol: 'imap',
+            host: '0.0.0.0',
+            port: Number(values.port),
+            implicitTls: false,
+          },
+        }),
+        handler,
+        reusePort: false,
+        backlog: 511,
+      },
       log,
     ),
   )

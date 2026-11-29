@@ -177,6 +177,7 @@ describe('decide', () => {
                 plugin: ctx.plugin.name,
                 service: ctx.services.get(ref),
                 server: (ctx as unknown as { server: unknown }).server,
+                delivery: (ctx as unknown as { delivery: unknown }).delivery,
                 results: [ctx.results, ctx.results],
                 log: [ctx.log, ctx.log],
               }
@@ -196,6 +197,7 @@ describe('decide', () => {
     assert.equal(seen.plugin, 'ctx')
     assert.equal(seen.service, 'thing')
     assert.equal(seen.server, null)
+    assert.equal(seen.delivery, undefined)
     const [r1, r2] = seen.results as unknown[]
     const [l1, l2] = seen.log as unknown[]
     assert.equal(r1, r2)

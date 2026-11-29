@@ -99,7 +99,8 @@ class Engine implements BindableImapEngine {
     const out: Action[] = []
     if (!this.#started) {
       this.#started = true
-      if (this.#pstate.state === 'not-authenticated') out.push({ type: 'set-timer', name: 'pre-auth', ms: this.#preAuthMs })
+      if (this.#pstate.state === 'not-authenticated')
+        out.push({ type: 'set-timer', name: 'pre-auth', ms: this.#preAuthMs })
     }
     switch (input.type) {
       case 'responses':
@@ -183,7 +184,8 @@ class Engine implements BindableImapEngine {
   #encode(responses: readonly Response[], out: Action[]): void {
     let pending: Uint8Array[] = []
     const flush = () => {
-      if (pending.length) out.push({ type: 'write', bytes: pending.length === 1 ? (pending[0] as Uint8Array) : Buffer.concat(pending) })
+      if (pending.length)
+        out.push({ type: 'write', bytes: pending.length === 1 ? (pending[0] as Uint8Array) : Buffer.concat(pending) })
       pending = []
     }
     for (const r of responses) {
@@ -238,7 +240,11 @@ class Engine implements BindableImapEngine {
             this.#literal = null
           }
           if (e.final || e === events.at(-1)) {
-            this.#emit(out, { type: 'literal-chunk', bytes: chunk.length === 1 ? (chunk[0] as Uint8Array) : Buffer.concat(chunk), final: e.final })
+            this.#emit(out, {
+              type: 'literal-chunk',
+              bytes: chunk.length === 1 ? (chunk[0] as Uint8Array) : Buffer.concat(chunk),
+              final: e.final,
+            })
             chunk = []
             if (!e.final) this.#waiting = 'ack'
           }

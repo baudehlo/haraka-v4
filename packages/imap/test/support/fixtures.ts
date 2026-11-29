@@ -37,7 +37,9 @@ export function fixtureSasl(users: Readonly<Record<string, string>>, opts: { pla
             asked = true
             return { type: 'challenge', data: new Uint8Array(0) }
           }
-          const [authz = '', user = '', pass = ''] = Buffer.from(response ?? []).toString('utf8').split('\0')
+          const [authz = '', user = '', pass = ''] = Buffer.from(response ?? [])
+            .toString('utf8')
+            .split('\0')
           if (authz && authz !== user) return { type: 'failure', reason: 'bad-credentials' }
           return check(user, pass)
             ? { type: 'success', identity: identity(user, 'PLAIN') }
@@ -137,10 +139,12 @@ export async function startImap(
     store,
     sasl: opts.sasl ?? fixtureSasl(opts.users ?? { alice: 'pw', bob: 'pw' }, { plaintext: true }),
     ...opts,
-    settings: { loginRequiresTls: false, ...opts.settings },
+    settings: typeof opts.settings === 'function' ? opts.settings : { loginRequiresTls: false, ...opts.settings },
   })
   const lines: string[] = []
-  const logger = log ?? (await import('../../../../conformance/smtp/log.ts')).textLogger((l) => lines.push(l), { scope: 'boot' }, 'debug')
+  const logger =
+    log ??
+    (await import('../../../../conformance/smtp/log.ts')).textLogger((l) => lines.push(l), { scope: 'boot' }, 'debug')
   let listener: RunningListener | null = null
   for (let attempt = 0; !listener; attempt++) {
     try {

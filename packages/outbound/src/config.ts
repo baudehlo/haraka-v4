@@ -1,0 +1,122 @@
+import os from 'node:os'
+import type { Infer } from '@haraka/config'
+import { parseDuration, parseSchedule } from './classify.ts'
+import type { AddressPreference } from './mx.ts'
+import type { RunnerSettings } from './runner.ts'
+
+/** `outbound.ini`. Every key has a default, so an empty file is valid. */
+export const outboundConfigShape = {
+  main: {
+    enabled: 'bool=true',
+    /** HELO name, DSN Reporting-MTA and MAILER-DAEMON domain; the host name when unset. */
+    me: 'host?',
+    max_connections: 'int=100',
+    max_per_destination: 'int=10',
+    address_preference: 'enum:prefer-ipv4|prefer-ipv6|ipv4|ipv6=prefer-ipv4',
+    /** Deliver to MX hosts on loopback/link-local addresses (tests, a local relay). */
+    local_mx_ok: 'bool=false',
+    lease: 'duration=10m',
+    poll: 'duration=5s',
+  },
+  /** Concurrent attempts per destination of a traffic class, below `max_per_destination`. */
+  classes: {
+    dsn: 'int=2',
+    report: 'int=2',
+  },
+  pool: {
+    max_messages: 'int=100',
+    idle: 'duration=30s',
+  },
+  /** RFC 5321 §4.5.3.2 minimums. */
+  timeouts: {
+    connect: 'duration=30s',
+    greeting: 'duration=5m',
+    command: 'duration=5m',
+    data_end: 'duration=10m',
+  },
+  retry: {
+    /** One delay per attempt; `*n` repeats one. Past the end the message bounces. About 5 days. */
+    schedule: 'list=1m,5m,10m,20m,40m,1h*2,2h*2,4h*4,8h*12',
+    max_age: 'duration=5d',
+    /** A delay DSN once a message is this old; 0 = none. */
+    delay_notice: 'duration=4h',
+    quarantine_after_crashes: 'int=5',
+  },
+  dsn: {
+    /** RFC 3461 RET when the sender gave none. */
+    ret: 'enum:FULL|HDRS=HDRS',
+    max_full: 'bytes=10MB',
+  },
+  tls: {
+    mode: 'enum:none|opportunistic|verify=opportunistic',
+    verify_domains: 'list=',
+    no_tls_domains: 'list=',
+    mta_sts: 'bool=true',
+    min_version: 'enum:TLSv1.2|TLSv1.3=TLSv1.2',
+    /** Extra CA bundle (PEM) trusted next to the system roots. */
+    ca: 'path?',
+  },
+  /** Smarthost for all remote mail. */
+  relay: {
+    host: 'host?',
+    port: 'int=25',
+    user: 'string?',
+    pass: 'secret?',
+    lmtp: 'bool=false',
+  },
+} as const
+
+export type OutboundConfig = Infer<typeof outboundConfigShape>
+
+export interface ServiceSettings extends RunnerSettings {
+  readonly enabled: boolean
+  readonly preference: AddressPreference
+  readonly localMxOk: boolean
+  readonly pool: { readonly maxMessages: number; readonly idleMs: number }
+  readonly timeouts: { connectMs: number; greetingMs: number; commandMs: number; dataEndMs: number }
+  readonly caFile: string | null
+}
+
+export function toSettings(c: OutboundConfig, hostname: string = os.hostname()): ServiceSettings {
+  const me = c.main.me ?? hostname
+  return {
+    enabled: c.main.enabled,
+    me,
+    maxConnections: c.main.max_connections,
+    maxPerDestination: c.main.max_per_destination,
+    classLimits: { dsn: c.classes.dsn, report: c.classes.report },
+    leaseMs: c.main.lease,
+    pollMs: c.main.poll,
+    retryScheduleMs: parseSchedule(c.retry.schedule, parseDuration),
+    maxAgeMs: c.retry.max_age,
+    delayNoticeMs: c.retry.delay_notice,
+    quarantineAfterCrashes: c.retry.quarantine_after_crashes,
+    dsnRet: c.dsn.ret,
+    dsnMaxFullBytes: c.dsn.max_full,
+    tls: {
+      mode: c.tls.mode,
+      verifyDomains: c.tls.verify_domains.map((d) => d.toLowerCase()),
+      noTlsDomains: c.tls.no_tls_domains.map((d) => d.toLowerCase()),
+      mtaSts: c.tls.mta_sts,
+      minVersion: c.tls.min_version,
+    },
+    relay: c.relay.host
+      ? {
+          host: c.relay.host,
+          port: c.relay.port,
+          lmtp: c.relay.lmtp,
+          ...(c.relay.user && c.relay.pass && { auth: { user: c.relay.user, pass: c.relay.pass } }),
+        }
+      : null,
+    preference: c.main.address_preference,
+    localMxOk: c.main.local_mx_ok,
+    pool: { maxMessages: c.pool.max_messages, idleMs: c.pool.idle },
+    timeouts: {
+      connectMs: c.timeouts.connect,
+      greetingMs: c.timeouts.greeting,
+      commandMs: c.timeouts.command,
+      dataEndMs: c.timeouts.data_end,
+    },
+    caFile: c.tls.ca,
+  }
+}

@@ -17,7 +17,8 @@ export interface FetchOptions {
 
 type BodyItem = Extract<FetchItem, { item: 'BODY[]' | 'BINARY[]' | 'BINARY.SIZE' }>
 
-const bodyItem = (i: FetchItem): i is BodyItem => i.item === 'BODY[]' || i.item === 'BINARY[]' || i.item === 'BINARY.SIZE'
+const bodyItem = (i: FetchItem): i is BodyItem =>
+  i.item === 'BODY[]' || i.item === 'BINARY[]' || i.item === 'BINARY.SIZE'
 
 /** The metadata fields a FETCH needs. */
 export function fetchFields(items: readonly FetchItem[], opts: FetchOptions): MetaField[] {
@@ -67,7 +68,8 @@ export function fetchFields(items: readonly FetchItem[], opts: FetchOptions): Me
 /** Whether a FETCH sets `\Seen` (RFC 9051 §6.4.5: BODY[] without .PEEK, RFC822, RFC822.TEXT, BINARY[]). */
 export function setsSeen(items: readonly FetchItem[]): boolean {
   return items.some(
-    (i) => i.item === 'RFC822' || i.item === 'RFC822.TEXT' || ((i.item === 'BODY[]' || i.item === 'BINARY[]') && !i.peek),
+    (i) =>
+      i.item === 'RFC822' || i.item === 'RFC822.TEXT' || ((i.item === 'BODY[]' || i.item === 'BINARY[]') && !i.peek),
   )
 }
 
@@ -197,12 +199,21 @@ async function body(
   const named = item.item === 'RFC822' || item.item === 'RFC822.HEADER' || item.item === 'RFC822.TEXT'
   const respSection = named ? null : section
   if (item.item === 'BINARY[]' || item.item === 'BINARY.SIZE') {
-    const raw = range.end > range.start ? await readAll(await store.openPart({ blob, start: range.start, end: range.end }, signal)) : new Uint8Array(0)
+    const raw =
+      range.end > range.start
+        ? await readAll(await store.openPart({ blob, start: range.start, end: range.end }, signal))
+        : new Uint8Array(0)
     const multipart = range.part !== null && range.part.children.length > 0
     const decoded = multipart ? raw : decodePart(raw, range.part?.transferEncoding ?? '7bit')
     if (item.item === 'BINARY.SIZE') return { item: 'BINARY.SIZE', section, size: decoded.length }
     const [from, to] = clip(decoded.length, partial)
-    return { item: 'BINARY[]', section, origin: partial ? from : null, size: to - from, data: decoded.subarray(from, to) }
+    return {
+      item: 'BINARY[]',
+      section,
+      origin: partial ? from : null,
+      size: to - from,
+      data: decoded.subarray(from, to),
+    }
   }
   const out = named ? (item.item as 'RFC822' | 'RFC822.HEADER' | 'RFC822.TEXT') : 'BODY[]'
   if (section.fields) {
@@ -213,9 +224,11 @@ async function body(
   }
   const [from, to] = clip(range.end - range.start, partial)
   const size = to - from
-  if (size === 0) return { item: out, section: respSection, origin: partial ? from : null, size: 0, data: new Uint8Array(0) }
+  if (size === 0)
+    return { item: out, section: respSection, origin: partial ? from : null, size: 0, data: new Uint8Array(0) }
   const stream = await store.openPart({ blob, start: range.start + from, end: range.start + to }, signal)
-  if (size > INLINE_SECTION) return { item: out, section: respSection, origin: partial ? from : null, size, data: stream }
+  if (size > INLINE_SECTION)
+    return { item: out, section: respSection, origin: partial ? from : null, size, data: stream }
   let data = await readAll(stream)
   // RFC 3516 §4.3: NUL cannot go in a literal; the client gets it as base64 and can ask for BINARY[]
   if (data.includes(0)) data = Buffer.from(Buffer.from(data).toString('base64'))
@@ -275,7 +288,10 @@ export async function fetchResponse(
     }
   }
   if (opts.addFlags && !items.some((i) => i.item === 'FLAGS')) out.push({ item: 'FLAGS', flags: opts.flags(meta) })
-  if ((opts.modseq || (opts.addFlags && opts.condstore) || items.some((i) => i.item === 'MODSEQ')) && meta.modseq !== undefined)
+  if (
+    (opts.modseq || (opts.addFlags && opts.condstore) || items.some((i) => i.item === 'MODSEQ')) &&
+    meta.modseq !== undefined
+  )
     out.push({ item: 'MODSEQ', modseq: meta.modseq })
   return out
 }
