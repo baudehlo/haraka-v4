@@ -23,6 +23,8 @@ export interface ContextView {
   readonly relaying: boolean
   /** The delivery attempt outbound hooks run for (`DeliveryCtx.delivery`); absent elsewhere. */
   readonly delivery?: unknown
+  /** The store event store observe hooks run for (`AccountCtx.event`); absent elsewhere. */
+  readonly event?: unknown
 }
 
 /** How the kernel turns a hook's target into a context view; one per context kind. */
@@ -188,6 +190,10 @@ export class HookContext {
 
   get delivery() {
     return this.#phase.view.delivery
+  }
+
+  get event() {
+    return this.#phase.view.event
   }
 
   get results(): PluginResults | undefined {
