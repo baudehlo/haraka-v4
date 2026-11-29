@@ -167,7 +167,8 @@ export function blobStoreConformance(name: string, create: () => Promise<BlobSto
 
     it('sweeps unreferenced blobs older than the grace period; a re-commit makes a blob young again', async () => {
       const resolution = sut.ageResolutionMs ?? 0
-      const graceMs = 200 + resolution
+      // wide enough that `young` (written after the sleep) stays inside the grace window even under heavy load
+      const graceMs = 1500 + resolution
       const tag = Math.random()
       const old = await putChunks(store, [Buffer.from(`old ${tag}`)])
       const kept = await putChunks(store, [Buffer.from(`referenced ${tag}`)])

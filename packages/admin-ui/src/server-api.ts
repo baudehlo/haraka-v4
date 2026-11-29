@@ -81,8 +81,8 @@ export interface Explanation {
 }
 
 /**
- * These routes are an `operator` mount: the http.ini admin token, or a loopback peer when no token is set. They do not
- * take the s-auth session (docs/s-admin/admin-ui/requests.md), so a 401 here is `operator-required`, not a sign-out.
+ * These routes are an `operator` mount: the http.ini admin token, a loopback peer when no token is set, or an s-auth
+ * session with the operator role. A 401 here is `operator-required` (the session is not an operator's), not a sign-out.
  */
 export const OPERATOR_REQUIRED = 'operator-required'
 

@@ -1,0 +1,128 @@
+# Haraka v4 user guide
+
+Haraka v4 is one server for a mail domain: SMTP in and out, IMAP, POP3, JMAP, ManageSieve, a webmail at `/webmail`
+and an admin UI at `/admin`. The key design decisions, and how to change each one, are in
+[docs/decisions](../decisions/README.md).
+
+## Install
+
+### Quickstart
+
+Node 24.12 or later. From a checkout:
+
+```sh
+npm ci
+npm run quickstart -- example.com --dir /srv/haraka
+node packages/haraka/src/cli.ts -c /srv/haraka
+```
+
+Quickstart writes `config/`, `data/` and `queue/` under the install dir. It creates the first operator
+(`admin@<domain>`, password printed once), a `postmaster` alias, a DKIM key and a self-signed certificate. It prints
+the DNS records to publish and checks them. Run it again only with `--force`; that keeps the admin and the DKIM key.
+
+The certificate is self-signed. Set `[acme] enabled=true` in `config/onboard.ini` for Let's Encrypt (HTTP-01 on port
+80), or put your own certificate in `config/tls_key.pem` and `config/tls_cert.pem`.
+
+### Docker / Compose
+
+`packages/bundle/docker/` has a Dockerfile (non-root, read-only root filesystem) and `compose.yaml`. Mount one
+volume on the install dir. The optional Rspamd + Valkey profile adds spam scoring:
+
+```sh
+docker compose -f packages/bundle/docker/compose.yaml up -d
+```
+
+## Ports
+
+| Port | Use |
+| --- | --- |
+| 25 | inbound MX (STARTTLS) |
+| 587 | submission (STARTTLS, AUTH required) |
+| 465 | submission over implicit TLS |
+| 143 / 993 | IMAP (STARTTLS) / IMAPS |
+| 4190 | ManageSieve |
+| 443 | HTTPS: webmail, JMAP, admin, autoconfig, MTA-STS policy |
+
+Listeners are `[listener:<name>]` sections in `smtp.ini`, `imap.ini`, `managesieve.ini`, `http.ini`.
+
+## DNS
+
+Publish the records quickstart prints (also shown in the admin UI under the domain):
+
+- `MX` to the mail host, `A`/`AAAA` for the host.
+- SPF `TXT` (`v=spf1 ip4:… -all`).
+- DKIM `TXT` at `<selector>._domainkey.<domain>`.
+- DMARC `TXT` at `_dmarc.<domain>` (starts at `p=quarantine`).
+- MTA-STS (`_mta-sts` TXT and the `mta-sts` host), TLS-RPT (`_smtp._tls`).
+- SRV records for client setup, and `autoconfig`/`autodiscover` names.
+
+Ask your hosting provider to set the reverse DNS (PTR) of each address to the mail host. Re-run the DNS check from the
+admin UI after publishing.
+
+## Domains and users
+
+Sign in to `https://<host>/admin/` as the operator.
+
+- **Domains**: add a domain; the wizard shows its DNS records and checks them live. DKIM keys rotate from the same page.
+- **Accounts**: add users, set passwords and quotas, add aliases and groups.
+- **App passwords**: each user can create them under their own settings. Use one per client; scopes limit it to
+  `smtp`, `imap`, `pop3`, `sieve` or `http`.
+
+From the shell: `node packages/auth/src/cli.ts -c <dir> user add …`.
+
+## Mail clients
+
+Thunderbird, Outlook and Apple Mail configure themselves from the email address (autoconfig, Autodiscover,
+`.mobileconfig`). Manual settings:
+
+| | Server | Port | Security | Auth |
+| --- | --- | --- | --- | --- |
+| IMAP | mail host | 993 | TLS | password or app password |
+| SMTP | mail host | 465 (TLS) or 587 (STARTTLS) | | same |
+| POP3 | mail host | 995 | TLS | same |
+| JMAP | `https://<host>/.well-known/jmap` | 443 | TLS | same |
+
+The username is the full email address.
+
+## Webmail
+
+`https://<host>/webmail/`. Sign in with your address and password. Press `?` for the keyboard shortcuts. Search
+accepts `from:`, `to:`, `subject:`, `has:attachment`, `before:`, `after:` and more. Settings hold identities,
+signatures and the vacation reply.
+
+## Filters
+
+Filters are Sieve scripts (RFC 5228). Edit them in the webmail, or with any ManageSieve client on port 4190.
+`fileinto`, `vacation`, `redirect`, `reject`, `imap4flags` and most RFC extensions work. A vacation reply goes once per
+sender per period.
+
+## Admin
+
+The admin UI also shows the queue (retry, suspend, delete), bans, certificates and server health. The same actions are
+on the HTTP API under `/api/v1` (operator credentials). Repeated failed logins ban the client IP for a while
+(`ban.ini`); unban under Bans.
+
+## Backups
+
+Stop the server, or back up while it runs in this order:
+
+1. `data/directory.sqlite` and `data/accounts/` (the store databases): use `sqlite3 <file> ".backup <copy>"`.
+2. `data/blobs-pack/` (or `data/blobs/`): message bodies. Copy after step 1; extra blobs are harmless.
+3. `queue/`: mail not yet delivered.
+4. `config/`: includes the DKIM keys, TLS keys and `auth.ini`'s secret key. Keep it private.
+
+Restore by putting all four back and starting the server.
+
+## Upgrading from Haraka v3
+
+- v3 plugins run unchanged through the legacy layer: list them in `config/plugins` as before.
+- A plugin that throws or rejects now gives a temporary failure (`451`/`421`), so mail is retried, not lost. Set
+  `on_error = continue` for a plugin to keep v3's behaviour.
+- Stricter SMTP (decisions B1–B4): commands sent before the end-of-DATA reply get `503`; a bare LF line ending gets
+  `500`; a second `MAIL` in a transaction gets `503`; unknown MAIL/RCPT parameters get `555`.
+- Config: one `.ini` per service (`smtp.ini`, `imap.ini`, `jmap.ini`, `auth.ini`, `store.ini`, `outbound.ini`, …),
+  checked against a schema at start. `haraka config check -c <dir>` reports errors. Any key can be overridden with
+  `HARAKA_<FILE>__<SECTION>__<KEY>`. Services start in the order of `config/services`.
+- The v3 queue directory is read and delivered in place.
+
+Every decision listed here, with the reason and how to change it, is in [docs/decisions](../decisions/README.md).

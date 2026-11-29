@@ -1,8 +1,9 @@
 import http from 'node:http'
 import https from 'node:https'
+import tls from 'node:tls'
 import type { AddressInfo } from 'node:net'
 import { type Duplex, Readable } from 'node:stream'
-import type { Logger } from '@haraka/core'
+import type { CertStore, Logger } from '@haraka/core'
 import type { HttpMount } from './service.ts'
 
 /** Checks the credentials an `operator` or `user` mount needs; null = allowed, else the refusal to send. */
@@ -11,7 +12,12 @@ export type HttpAuthCheck = (mount: HttpMount, request: Request, peer: string) =
 export interface HttpListenerOptions {
   readonly host: string
   readonly port: number
-  readonly tls?: { readonly key: string | Uint8Array; readonly cert: string | Uint8Array }
+  /** The default certificate; `certStore` answers SNI names first (cached until its `watch` fires). */
+  readonly tls?: {
+    readonly key: string | Uint8Array
+    readonly cert: string | Uint8Array
+    readonly certStore?: CertStore
+  }
   readonly mounts: () => readonly HttpMount[]
   readonly authorize: HttpAuthCheck
   readonly log: Logger
@@ -72,6 +78,29 @@ export async function sendResponse(res: http.ServerResponse, response: Response)
 const text = (status: number, body: string) =>
   new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
 
+/** SNI → SecureContext from the cert store; undefined keeps the listener's default certificate. */
+function sniCallback(store: CertStore, log: Logger): tls.TlsOptions['SNICallback'] {
+  const cache = new Map<string, Promise<tls.SecureContext | undefined>>()
+  store.watch?.(() => cache.clear())
+  const pem = (v: string | Uint8Array) => (typeof v === 'string' ? v : Buffer.from(v))
+  return (servername, cb) => {
+    const name = servername.toLowerCase()
+    let ctx = cache.get(name)
+    if (ctx === undefined) {
+      ctx = store
+        .lookup(name)
+        .then((c) => (c ? tls.createSecureContext({ key: pem(c.key), cert: pem(c.cert) }) : undefined))
+        .catch((err: unknown) => {
+          cache.delete(name)
+          log.warn(`certificate for ${name}: ${(err as Error).message}`)
+          return undefined
+        })
+      cache.set(name, ctx)
+    }
+    void ctx.then((c) => cb(null, c))
+  }
+}
+
 /** The one shared HTTP(S) listener: JMAP, webmail, admin API and autoconfig by prefix (PLAN §Contracts). */
 export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp> {
   const log = opts.log.child({ scope: 'admin', origin: 'http' })
@@ -101,7 +130,14 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
   }
   const pem = (v: string | Uint8Array) => (typeof v === 'string' ? v : Buffer.from(v))
   const server = opts.tls
-    ? https.createServer({ key: pem(opts.tls.key), cert: pem(opts.tls.cert) }, handler)
+    ? https.createServer(
+        {
+          key: pem(opts.tls.key),
+          cert: pem(opts.tls.cert),
+          ...(opts.tls.certStore ? { SNICallback: sniCallback(opts.tls.certStore, log) } : {}),
+        },
+        handler,
+      )
     : http.createServer(handler)
   server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     const mount = matchMount(opts.mounts(), new URL(req.url as string, 'http://x').pathname)

@@ -209,3 +209,38 @@ describe('scheduler', () => {
     await h.close()
   })
 })
+
+describe('scheduler failures (00 §1.3)', () => {
+  it('a failing fill is logged at crit and counted; the runner keeps going', async () => {
+    const h = harness({ zone })
+    const counted: string[] = []
+    const metrics = {
+      counter: () => ({ inc: (l?: Record<string, string>) => void counted.push(String(l?.step)) }),
+      gauge: () => ({ set() {}, inc() {}, dec() {} }),
+      histogram: () => ({ observe() {} }),
+    }
+    let calls = 0
+    const base = settings()
+    const { OutboundRunner } = await import('../src/index.ts')
+    const runner = new OutboundRunner({
+      store: h.store,
+      kernel: h.kit.kernel,
+      transports: new Map(),
+      dns: h.dns,
+      sts: null,
+      tlsReports: null,
+      settings: () => {
+        if (++calls === 3) throw new Error('settings bug')
+        return base
+      },
+      log: h.kit.log,
+      metrics,
+    })
+    runner.start()
+    runner.kick({ class: 'remote', domain: 'a.test', transport: 'smtp', relay: null })
+    await until(() => counted.includes('fill'), 2000, 'fill failure counted')
+    await runner.drain(100)
+    await h.close()
+    assert.ok(h.kit.lines.some((l) => /outbound fill failed/.test(l) && /"level":"crit"/.test(l)))
+  })
+})

@@ -172,7 +172,7 @@ export async function runCrashCases(
   port: number,
   httpPort: number,
   cases: readonly CrashCase[] = crashCases,
-): Promise<{ results: CrashResult[]; alive: boolean }> {
+): Promise<{ results: CrashResult[]; alive: boolean; dropped: number }> {
   const results: CrashResult[] = []
   for (const c of cases) {
     const replies = await converse(port, c.lines).catch((err: Error) => [`connection failed: ${err.message}`])
@@ -183,7 +183,12 @@ export async function runCrashCases(
     (r) => r.ok,
     () => false,
   )
-  return { results, alive: live }
+  const metrics = await fetch(`http://127.0.0.1:${httpPort}/api/v1/metrics`).then(
+    (r) => r.text(),
+    () => '',
+  )
+  const dropped = Number(/^haraka_unhandled_rejections_total (\d+)$/m.exec(metrics)?.[1] ?? 0)
+  return { results, alive: live, dropped }
 }
 
 export async function main(
@@ -209,8 +214,9 @@ export async function main(
   const server = startServer({ command: process.execPath, args: [values.cli, '-c', dir], env })
   try {
     await waitForBanner(port, 20_000)
-    const { results, alive } = await runCrashCases(port, httpPort)
+    const { results, alive, dropped } = await runCrashCases(port, httpPort)
     for (const r of results) out(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}: ${r.reply.split('\n').at(-1)}\n`)
+    out(`unhandled rejections logged and counted: ${dropped}\n`)
     const exited = server.child.exitCode !== null || server.child.signalCode !== null
     out(`process alive: ${alive && !exited}\n`)
     return results.every((r) => r.ok) && alive && !exited ? 0 : 1

@@ -53,6 +53,14 @@ export function mailboxRights(rights: string) {
   }
 }
 
+/** Value equality for patches that repeat current values; numbers and ids may come back as strings. */
+function same(a: unknown, b: unknown): boolean {
+  if (isObject(a) && isObject(b))
+    return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => same(a[k], b[k]))
+  if (a === null || b === null || isObject(a) || isObject(b)) return a === b
+  return String(a) === String(b)
+}
+
 export function mailboxObject(account: JmapAccount, mb: MailboxInfo, rights: string) {
   return {
     id: mb.id,
@@ -245,7 +253,12 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
         const unknown = Object.keys(obj).filter(
           (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'].includes(k),
         )
-        if (unknown.length) throw invalidProperties(unknown)
+        if (unknown.length)
+          throw invalidProperties(
+            unknown.flatMap((k) =>
+              k === 'myRights' && isObject(obj.myRights) ? Object.keys(obj.myRights).map((r) => `myRights/${r}`) : [k],
+            ),
+          )
         const name = checkName(obj.name)
         const parent = parentName(obj.parentId)
         const role = obj.role === undefined || obj.role === null ? null : String(obj.role)
@@ -285,10 +298,20 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
           string,
           unknown
         >
-        for (const p of ['id', 'totalEmails', 'unreadEmails', 'totalThreads', 'unreadThreads', 'myRights'])
-          if (p in patch && JSON.stringify(patch[p]) === JSON.stringify(current[p])) delete patch[p]
+        const readOnly: string[] = []
+        for (const p of ['id', 'totalEmails', 'unreadEmails', 'totalThreads', 'unreadThreads', 'myRights']) {
+          if (!(p in patch)) continue
+          if (same(patch[p], current[p])) delete patch[p]
+          else if (p === 'myRights' && isObject(patch.myRights) && isObject(current.myRights)) {
+            const mine = current.myRights
+            const keys = new Set([...Object.keys(patch.myRights), ...Object.keys(mine)])
+            for (const r of keys)
+              if (!same((patch.myRights as Record<string, unknown>)[r], mine[r])) readOnly.push(`myRights/${r}`)
+          } else readOnly.push(p)
+        }
+        if (readOnly.length) throw invalidProperties(readOnly, 'server-set')
         for (const p of ['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'])
-          if (p in patch && JSON.stringify(patch[p]) === JSON.stringify(current[p])) delete patch[p]
+          if (p in patch && same(patch[p], current[p])) delete patch[p]
         const bad = Object.keys(patch).filter(
           (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'].includes(k),
         )

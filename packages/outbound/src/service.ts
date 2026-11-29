@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { clockServiceRef, dnsServiceRef, type HookKernel, kvServiceRef } from '@haraka/core'
+import { clockServiceRef, dnsServiceRef, type HookKernel, kvServiceRef, metricsServiceRef } from '@haraka/core'
 import { schema } from '@haraka/config'
 import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@haraka/queue'
 import { directoryServiceRef } from '@haraka/auth'
@@ -107,6 +107,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       log,
       ...(clock && { clock }),
       ...(signDsn && { signDsn }),
+      ...(ctx.services.find(metricsServiceRef) && { metrics: ctx.services.find(metricsServiceRef) }),
       localDomain: async (domain) => {
         const info = await ctx.services.find(directoryServiceRef)?.domain(domain)
         return ['local', 'alias'].includes(String(info?.kind))

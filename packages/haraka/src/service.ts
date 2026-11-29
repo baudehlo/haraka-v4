@@ -1,4 +1,4 @@
-import type { Cancellable, HookKernel, Logger, MaybePromise, Protocol, Services } from '@haraka/core'
+import type { Cancellable, CertStore, HookKernel, Logger, MaybePromise, Protocol, Services } from '@haraka/core'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { ConfigLoader } from '@haraka/config'
@@ -88,6 +88,8 @@ export interface HarakaService {
   readonly http?: readonly HttpMount[]
   /** Services this one provides to the others (e.g. the directory provides `directoryServiceRef`). */
   readonly provides?: readonly ServiceProvision[]
+  /** Certificates for the server's TLS listeners (e.g. ACME), consulted before tls.ini; `watch` swaps them live. */
+  readonly certStores?: readonly CertStore[]
   start?(): Promise<void>
   /** Stop new work; finish in-flight work up to the deadline. */
   drain?(deadlineMs: number): Promise<void>

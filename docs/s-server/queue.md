@@ -152,3 +152,15 @@ Coverage at the last commit: packages/queue/src 98.9% lines, 96.8% branches, 97.
 
 Haraka v3.4.2 `outbound/qfile.js`, `todo.js`, `queue.js`, `hmail.js`, `index.js` and `test/queue/` (MIT); the WP0
 contract; POSIX rename(2)/fsync(2) semantics. No other server's source was read.
+
+## Changes after the first merge (2026-11-29)
+
+- Speed: a per-destination index (a lease looks only at its own destination), sweeps only past the earliest known
+  lease deadline, own renames and creations skip the watch refresh, a delivered item is removed with one unlink of its
+  leased name (no claim rename), and the renames of one lease call run in parallel. `exclusive: true` (the server
+  sets it for `nodes=0`, with `watch: false`) keeps leases in memory: a delivery costs one unlink and a grouped
+  directory fsync. Outbound bench (`node bench/outbound/run.ts --only v4 --messages 2000`, 4 KB, 10 connections): from
+  204 msg/s to 600–870 msg/s on a machine at load 20–35 (v3.4.2: 754 msg/s in s-outbound's run); the store alone
+  (`.work`-style micro run, 10 workers) drains ~800 msg/s, bounded by APFS rename/unlink/fsync latency (4–10 ms each
+  under load).
+- `holdUntil` (EnqueueRequest, QueueItem): not leased before it, `remove()` cancels, kept in the file header.

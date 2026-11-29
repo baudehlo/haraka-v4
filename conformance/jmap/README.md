@@ -36,7 +36,15 @@ diagnostics are in the results JSON. To debug one file by hand, start `server.ts
 -e JMAP_SERVER_ADAPTER_FILE=/cfg/adapter.json s-jmap-testsuite-perl prove -v -Ilib -I/adapter t/<file>.t`, where
 `<cfg>/adapter.json` is `{"adapter":"Haraka","base_uri":"http://host.docker.internal:25600","admin_uri":"http://host.docker.internal:25601"}`.
 
-## Results (suite 2fa1934, 2026-11-29)
+## Re-run (suite 2fa1934, 2026-11-29, after the fixes)
+
+173 files: 159 pass, 10 fail, 4 skip (`pool_account_pair`). Of the 10, one was ours (`t/Mailbox/set/update/basic.t`:
+server-set values sent back as strings, myRights paths) and is fixed since; four (b) files may now pass because the
+server reports deeper `invalidProperties` paths and multipart-only `subParts` by default (marked `flaky` in
+`expected-failures.json` until the next run). `t/MDN/foreign-account.t` expects `accountNotFound` where RFC 9007 says
+`invalidArguments`; the server follows the RFC.
+
+## First run (suite 2fa1934, 2026-11-29)
 
 173 files: 140 pass, 29 fail, 4 skip (`pool_account_pair`). 12 failing files are our bugs (a), 17 are suite
 assumptions (b), none are adapter problems (c). `t/basic.t` fails only when Perl's hash order sends the `#x`
