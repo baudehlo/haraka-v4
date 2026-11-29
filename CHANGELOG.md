@@ -4,6 +4,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(auth): SASL service, directory and web sessions
+- feat(ban): auto-ban per IP and account
+- feat(imap): IMAP4rev2 server with Should tier
+- feat(pop3): POP3 service
+- feat(rspamd): Rspamd check and Junk training
+- feat(clamav): ClamAV check
+- feat(mailauth): SPF, DKIM, ARC and DMARC checks
+- feat(webmail): add JMAP webmail and its service
+- feat(jmap): JMAP Contacts
+- feat(queue): filesystem queue store
+- feat(haraka): end-to-end suite and crash injection
+- feat(jmap): JMAP core, mail, submission and push
 - feat(haraka): createServer, SMTP session on kernel
 - feat(haraka): v3 plugins on a compat view of v4
 - feat(haraka): haraka CLI, supervisor, drain

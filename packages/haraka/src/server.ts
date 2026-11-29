@@ -11,6 +11,7 @@ import type {
   ServiceRef,
   TransactionId,
   QueueId,
+  Services,
 } from '@haraka/core'
 import { createExtensionPoint } from '@haraka/core'
 import type { LibraryConfig, ReloadResult } from '@haraka/config'
@@ -79,6 +80,8 @@ export interface Server {
   readonly listeners: readonly ListenerInfo[]
   /** The shared HTTP listener once `listen()` opened it; null when http.ini disables it. */
   readonly http: { readonly host: string; readonly port: number } | null
+  /** The shared services (store, directory, queue store, ...), for embedders and the test kit. */
+  readonly services: Services
   inject(listener: string, remote?: { readonly ip: string; readonly port: number }): InjectedConnection
   reload(): Promise<readonly ReloadResult<unknown>[]>
   health(): HealthReport

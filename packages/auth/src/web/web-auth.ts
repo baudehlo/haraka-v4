@@ -1,0 +1,417 @@
+import { createHash } from 'node:crypto'
+import type { AuthIdentity, Cancellable, KeyValueStore, PrincipalId } from '@haraka/core'
+import type { Principal } from '../directory.ts'
+import { safeEqual } from '../directory/sql.ts'
+import { type Authenticator, identityOf } from '../sasl/authenticator.ts'
+import type { AuthResult, SaslContext } from '../sasl.ts'
+import { newTotpSecret, totpUri, verifyTotp } from '../totp.ts'
+import {
+  type ClientInfo,
+  cookies,
+  HttpError,
+  json,
+  noContent,
+  problem,
+  readBody,
+  SAFE_METHODS,
+  stringField,
+} from './http.ts'
+import type { SessionStore, WebSession } from './sessions.ts'
+
+export interface WebAuthOptions {
+  readonly authenticator: Authenticator
+  readonly sessions: SessionStore
+  /** Holds TOTP enrolments awaiting their first code. */
+  readonly kv: KeyValueStore
+  /** `__Host-` keeps the cookie on this exact origin over HTTPS (RFC 6265bis §4.1.3.2). */
+  readonly cookieName?: string
+  /** Session lifetime the cookie's Max-Age matches. */
+  readonly cookieMaxAgeSeconds: number
+  /** HTTP Basic for JMAP/DAV clients: app passwords, or the password of an account without TOTP. */
+  readonly allowBasic?: boolean
+  /** Origins allowed to send cookie-authenticated unsafe requests, besides the request's own. */
+  readonly origins?: readonly string[]
+  /** `issuer` in TOTP enrolment URIs. */
+  readonly issuer?: string
+  readonly minPasswordLength?: number
+  readonly now?: () => number
+}
+
+export type VerifiedRequest =
+  | {
+      readonly ok: true
+      readonly identity: AuthIdentity
+      readonly principal: Principal
+      readonly via: 'cookie' | 'bearer' | 'basic'
+      /** The web session, for cookie and session-token requests. */
+      readonly session: WebSession | null
+      readonly token: string | null
+    }
+  /** `response` is the 401/403/429/503 to send. */
+  | { readonly ok: false; readonly response: Response }
+
+const BASIC_CACHE_MS = 60_000
+const BASIC_CACHE_MAX = 1000
+const TOTP_PENDING_SECONDS = 600
+
+const statusOf = (result: AuthResult & { ok: false }): Response => {
+  if (result.reason === 'too-many-attempts')
+    return problem(429, 'too-many-attempts', undefined, { 'retry-after': '900' })
+  if (result.reason === 'temporary') return problem(503, 'temporarily-unavailable', undefined, { 'retry-after': '30' })
+  return problem(401, 'invalid-credentials')
+}
+
+/**
+ * Web session auth for JMAP, the webmail and the admin API (`/auth` mount, `verifyRequest`). Browsers get an opaque
+ * token in an HttpOnly, Secure, SameSite=Strict cookie plus a CSRF token for unsafe methods; API clients get the same
+ * kind of token as a Bearer.
+ */
+export class WebAuth {
+  readonly #auth: Authenticator
+  readonly #sessions: SessionStore
+  readonly #kv: KeyValueStore
+  readonly #cookie: string
+  readonly #maxAge: number
+  readonly #basic: boolean
+  readonly #origins: ReadonlySet<string>
+  readonly #issuer: string
+  readonly #minPassword: number
+  readonly #now: () => number
+  readonly #basicCache = new Map<string, { principal: PrincipalId; identity: AuthIdentity; until: number }>()
+
+  constructor(options: WebAuthOptions) {
+    this.#auth = options.authenticator
+    this.#sessions = options.sessions
+    this.#kv = options.kv
+    this.#cookie = options.cookieName ?? '__Host-haraka_session'
+    this.#maxAge = options.cookieMaxAgeSeconds
+    this.#basic = options.allowBasic ?? true
+    this.#origins = new Set(options.origins ?? [])
+    this.#issuer = options.issuer ?? 'Haraka'
+    this.#minPassword = options.minPasswordLength ?? 8
+    this.#now = options.now ?? Date.now
+  }
+
+  get sessions(): SessionStore {
+    return this.#sessions
+  }
+
+  #ctx(request: Request, info: ClientInfo | undefined, service: string): SaslContext {
+    return {
+      protocol: 'http',
+      remoteIp: info?.ip ?? '',
+      tls: null,
+      service,
+      host: new URL(request.url).hostname,
+      ...(info?.sessionId ? { sessionId: info.sessionId } : {}),
+    }
+  }
+
+  #unauthenticated(): Response {
+    const schemes = ['Bearer realm="haraka"', ...(this.#basic ? ['Basic realm="haraka", charset="UTF-8"'] : [])]
+    return problem(401, 'unauthenticated', undefined, { 'www-authenticate': schemes.join(', ') })
+  }
+
+  /** The request's own origin, or one in `origins`; a request without Origin must come from the same site. */
+  #sameOrigin(request: Request): boolean {
+    const origin = request.headers.get('origin')
+    if (origin) return origin === new URL(request.url).origin || this.#origins.has(origin)
+    const site = request.headers.get('sec-fetch-site')
+    return site === null || site === 'same-origin' || site === 'none'
+  }
+
+  async #fromSession(
+    token: string,
+    session: WebSession,
+    via: 'cookie' | 'bearer',
+    signal?: Cancellable,
+  ): Promise<VerifiedRequest> {
+    const principal = await this.#auth.directory.principal(session.principal, signal)
+    if (!principal || principal.disabled) return { ok: false, response: this.#unauthenticated() }
+    const identity = identityOf(principal, session.username, session.mechanism, session.credential)
+    return { ok: true, identity, principal, via, session, token }
+  }
+
+  /**
+   * Checks `Authorization: Bearer` (a session token, then the other token verifiers such as OIDC), `Basic`, or the
+   * session cookie. Cookie requests with an unsafe method need `X-CSRF-Token` and a same-origin Origin.
+   */
+  async verifyRequest(request: Request, info?: ClientInfo, signal?: Cancellable): Promise<VerifiedRequest> {
+    try {
+      const authorization = request.headers.get('authorization')
+      if (authorization) return await this.#authorization(request, authorization, info, signal)
+      const token = cookies(request).get(this.#cookie)
+      if (!token) return { ok: false, response: this.#unauthenticated() }
+      const session = await this.#sessions.get(token, signal)
+      if (session?.kind !== 'cookie') return { ok: false, response: this.#unauthenticated() }
+      if (!SAFE_METHODS.has(request.method)) {
+        const csrf = request.headers.get('x-csrf-token') ?? ''
+        if (!this.#sameOrigin(request) || !safeEqual(csrf, session.csrf)) {
+          return {
+            ok: false,
+            response: problem(403, 'csrf', 'missing or wrong X-CSRF-Token, or a cross-origin request'),
+          }
+        }
+      }
+      return await this.#fromSession(token, session, 'cookie', signal)
+    } catch (err) {
+      if (signal?.aborted) throw err
+      return { ok: false, response: problem(503, 'temporarily-unavailable', undefined, { 'retry-after': '30' }) }
+    }
+  }
+
+  async #authorization(
+    request: Request,
+    authorization: string,
+    info: ClientInfo | undefined,
+    signal?: Cancellable,
+  ): Promise<VerifiedRequest> {
+    const space = authorization.indexOf(' ')
+    const scheme = authorization.slice(0, space).toLowerCase()
+    const value = authorization.slice(space + 1).trim()
+    if (space > 0 && scheme === 'bearer' && value) {
+      const session = await this.#sessions.get(value, signal)
+      if (session) return this.#fromSession(value, session, 'bearer', signal)
+      const result = await this.#auth.token(this.#ctx(request, info, 'http'), 'BEARER', value, null, signal)
+      return this.#fromResult(result, 'bearer', value, signal)
+    }
+    if (space > 0 && scheme === 'basic' && this.#basic && info?.secure !== false) {
+      const decoded = Buffer.from(value, 'base64').toString('utf8')
+      const colon = decoded.indexOf(':')
+      if (colon < 1) return { ok: false, response: this.#unauthenticated() }
+      const key = createHash('sha256').update(decoded).digest('base64')
+      const cached = this.#basicCache.get(key)
+      if (cached && cached.until > this.#now()) {
+        const principal = await this.#auth.directory.principal(cached.principal, signal)
+        if (principal && !principal.disabled)
+          return { ok: true, identity: cached.identity, principal, via: 'basic', session: null, token: null }
+      }
+      const username = decoded.slice(0, colon)
+      const result = await this.#auth.password(
+        this.#ctx(request, info, 'http'),
+        'BASIC',
+        username,
+        decoded.slice(colon + 1),
+        null,
+        {},
+        signal,
+      )
+      const verified = await this.#fromResult(result, 'basic', null, signal)
+      if (verified.ok) {
+        if (this.#basicCache.size >= BASIC_CACHE_MAX) this.#basicCache.clear()
+        this.#basicCache.set(key, {
+          principal: verified.principal.id,
+          identity: verified.identity,
+          until: this.#now() + BASIC_CACHE_MS,
+        })
+      }
+      return verified
+    }
+    return { ok: false, response: this.#unauthenticated() }
+  }
+
+  async #fromResult(
+    result: AuthResult,
+    via: 'bearer' | 'basic',
+    token: string | null,
+    signal?: Cancellable,
+  ): Promise<VerifiedRequest> {
+    if (!result.ok)
+      return {
+        ok: false,
+        response:
+          result.reason === 'bad-credentials' || result.reason === 'unknown-user' || result.reason === 'disabled'
+            ? this.#unauthenticated()
+            : statusOf(result),
+      }
+    const principal = await this.#auth.directory.principal(result.identity.principal, signal)
+    if (!principal) return { ok: false, response: this.#unauthenticated() }
+    return { ok: true, identity: result.identity, principal, via, session: null, token }
+  }
+
+  #setCookie(token: string): string {
+    return `${this.#cookie}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${this.#maxAge}`
+  }
+
+  #clearCookie(): string {
+    return `${this.#cookie}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`
+  }
+
+  /** Password (plus TOTP when enrolled) → identity; app passwords only when `appPasswords`. */
+  async #login(
+    request: Request,
+    body: Record<string, unknown>,
+    info: ClientInfo | undefined,
+    appPasswords: boolean,
+    signal?: Cancellable,
+  ): Promise<AuthIdentity | Response> {
+    const username = stringField(body, 'username', true)
+    const password = stringField(body, 'password', true)
+    const code = stringField(body, 'totp')
+    const ctx = this.#ctx(request, info, 'http')
+    const result = await this.#auth.password(
+      ctx,
+      'PASSWORD',
+      username,
+      password,
+      null,
+      { appPasswords, secondFactor: true },
+      signal,
+    )
+    if (!result.ok) return statusOf(result)
+    if (result.identity.credential === 'app-password') return result.identity
+    const secret = await this.#auth.directory.totp?.secret(result.identity.principal, signal)
+    if (!secret) return result.identity
+    if (!code) return problem(401, 'totp-required')
+    const step = verifyTotp(secret, code, this.#now())
+    if (step === null || !(await this.#auth.directory.totp?.consume(result.identity.principal, step, signal))) {
+      return statusOf(this.#auth.fail(ctx, username, 'TOTP', 'bad-credentials') as AuthResult & { ok: false })
+    }
+    return result.identity
+  }
+
+  #describe(identity: AuthIdentity, session: WebSession | null) {
+    return {
+      principal: identity.principal,
+      account: identity.account,
+      username: identity.username,
+      tenant: identity.tenant,
+      domain: identity.domain,
+      ...(session?.kind === 'cookie' ? { csrfToken: session.csrf } : {}),
+      ...(session ? { expiresAt: session.createdAt + this.#maxAge * 1000 } : {}),
+    }
+  }
+
+  /** The `/auth` HttpMount: login, token, logout, session, password and TOTP enrolment. */
+  async handle(request: Request, signal?: Cancellable, info?: ClientInfo): Promise<Response> {
+    try {
+      const path = new URL(request.url).pathname.replace(/^\/auth/, '').replace(/\/$/, '') || '/'
+      const route = `${request.method} ${path}`
+      switch (route) {
+        case 'POST /login':
+        case 'POST /token': {
+          if (route === 'POST /login' && !this.#sameOrigin(request)) return problem(403, 'csrf', 'cross-origin login')
+          const body = await readBody(request)
+          const isToken = route === 'POST /token'
+          const identity = await this.#login(request, body, info, isToken, signal)
+          if (identity instanceof Response) return identity
+          const { token, session } = await this.#sessions.create(identity, isToken ? 'bearer' : 'cookie', signal)
+          if (isToken) {
+            return json({
+              access_token: token,
+              token_type: 'Bearer',
+              expires_in: this.#maxAge,
+              ...this.#describe(identity, session),
+            })
+          }
+          return json(this.#describe(identity, session), 200, { 'set-cookie': this.#setCookie(token) })
+        }
+        case 'GET /session': {
+          const auth = await this.verifyRequest(request, info, signal)
+          if (!auth.ok) return auth.response
+          return json(this.#describe(auth.identity, auth.session))
+        }
+        case 'POST /logout': {
+          const auth = await this.verifyRequest(request, info, signal)
+          if (!auth.ok) return auth.response
+          if (auth.session && auth.token) await this.#sessions.revoke(auth.token, signal)
+          return noContent(auth.via === 'cookie' ? { 'set-cookie': this.#clearCookie() } : {})
+        }
+        case 'POST /password':
+          return await this.#changePassword(request, info, signal)
+        case 'POST /totp/setup':
+        case 'POST /totp/confirm':
+        case 'POST /totp/disable':
+          return await this.#totp(request, path, info, signal)
+        default:
+          return problem(404, 'not-found')
+      }
+    } catch (err) {
+      if (err instanceof HttpError)
+        return problem(err.status, err.type, err.message === err.type ? undefined : err.message)
+      if (signal?.aborted) throw err
+      return problem(503, 'temporarily-unavailable', undefined, { 'retry-after': '30' })
+    }
+  }
+
+  async #signedIn(request: Request, info: ClientInfo | undefined, signal?: Cancellable) {
+    const auth = await this.verifyRequest(request, info, signal)
+    if (!auth.ok) return auth.response
+    const admin = this.#auth.directory.admin
+    if (!admin) throw new HttpError(405, 'read-only-directory')
+    return { auth, admin }
+  }
+
+  async #changePassword(request: Request, info: ClientInfo | undefined, signal?: Cancellable): Promise<Response> {
+    const signed = await this.#signedIn(request, info, signal)
+    if (signed instanceof Response) return signed
+    const { auth, admin } = signed
+    const body = await readBody(request)
+    const current = stringField(body, 'current', true)
+    const next = stringField(body, 'new', true)
+    if ([...next].length < this.#minPassword) {
+      throw new HttpError(400, 'weak-password', `at least ${this.#minPassword} characters`)
+    }
+    const ctx = this.#ctx(request, info, 'http')
+    const check = await this.#auth.password(
+      ctx,
+      'PASSWORD',
+      auth.principal.name,
+      current,
+      null,
+      { appPasswords: false, secondFactor: true },
+      signal,
+    )
+    if (!check.ok) return statusOf(check)
+    await admin.setPassword(auth.principal.id, next, signal)
+    await this.#sessions.revokeAll(auth.principal.id, signal)
+    const { token, session } = await this.#sessions.create(
+      auth.identity,
+      auth.via === 'cookie' ? 'cookie' : 'bearer',
+      signal,
+    )
+    const describe = this.#describe(auth.identity, session)
+    if (auth.via === 'cookie') return json(describe, 200, { 'set-cookie': this.#setCookie(token) })
+    return json({ ...describe, access_token: token, token_type: 'Bearer', expires_in: this.#maxAge })
+  }
+
+  async #totp(request: Request, path: string, info: ClientInfo | undefined, signal?: Cancellable): Promise<Response> {
+    const signed = await this.#signedIn(request, info, signal)
+    if (signed instanceof Response) return signed
+    const { auth, admin } = signed
+    const pendingKey = `auth:totp-pending:${auth.principal.id}`
+    const totp = this.#auth.directory.totp
+    if (!totp) throw new HttpError(405, 'totp-unsupported')
+    if (path === '/totp/setup') {
+      if (await totp.secret(auth.principal.id, signal)) throw new HttpError(409, 'totp-enrolled', 'disable TOTP first')
+      const secret = newTotpSecret()
+      await this.#kv.set(pendingKey, secret, TOTP_PENDING_SECONDS, signal)
+      return json({ secret, uri: totpUri(secret, auth.principal.emails[0] ?? auth.principal.name, this.#issuer) })
+    }
+    const code = stringField(await readBody(request), 'code', true)
+    const ctx = this.#ctx(request, info, 'http')
+    if (path === '/totp/confirm') {
+      const pending = await this.#kv.get(pendingKey, signal)
+      if (!pending) throw new HttpError(409, 'totp-not-pending', 'call /auth/totp/setup first')
+      const step = verifyTotp(pending, code, this.#now())
+      if (step === null)
+        return statusOf(
+          this.#auth.fail(ctx, auth.principal.name, 'TOTP', 'bad-credentials') as AuthResult & { ok: false },
+        )
+      await admin.setTotp(auth.principal.id, pending, signal)
+      await totp.consume(auth.principal.id, step, signal)
+      await this.#kv.delete(pendingKey, signal)
+      return noContent()
+    }
+    const secret = await totp.secret(auth.principal.id, signal)
+    if (!secret) throw new HttpError(409, 'totp-not-enrolled')
+    const step = verifyTotp(secret, code, this.#now())
+    if (step === null || !(await totp.consume(auth.principal.id, step, signal))) {
+      return statusOf(
+        this.#auth.fail(ctx, auth.principal.name, 'TOTP', 'bad-credentials') as AuthResult & { ok: false },
+      )
+    }
+    await admin.setTotp(auth.principal.id, null, signal)
+    return noContent()
+  }
+}

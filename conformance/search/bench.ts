@@ -21,9 +21,46 @@ export function prng(seed: number): () => number {
   }
 }
 
-const SYLLABLES = ['ka', 'lo', 'mi', 're', 'tan', 'ver', 'qu', 'is', 'ent', 'or', 'pha', 'son', 'del', 'ri', 'ux', 'bo']
+/** English letter frequencies (per mille): words drawn from them have a realistic spread of trigrams. */
+const LETTERS: readonly (readonly [string, number])[] = Object.entries({
+  e: 127,
+  t: 91,
+  a: 82,
+  o: 75,
+  i: 70,
+  n: 67,
+  s: 63,
+  h: 61,
+  r: 60,
+  d: 43,
+  l: 40,
+  c: 28,
+  u: 28,
+  m: 24,
+  w: 24,
+  f: 22,
+  g: 20,
+  y: 20,
+  p: 19,
+  b: 15,
+  v: 10,
+  k: 8,
+  j: 2,
+  x: 2,
+  q: 1,
+  z: 1,
+})
 /** Words of other scripts and with diacritics, mixed into the vocabulary at fixed ranks. */
 const FOREIGN = ['straße', 'größe', 'café', 'naïve', 'İstanbul', 'οδός', 'привет', 'договор', '会議', '請求書', 'ÅSA']
+
+function letter(rand: () => number): string {
+  let x = rand() * 1000
+  for (const [l, f] of LETTERS) {
+    x -= f
+    if (x < 0) return l
+  }
+  return 'e'
+}
 
 export interface Vocabulary {
   readonly words: readonly string[]
@@ -36,10 +73,10 @@ export function vocabulary(size: number, seed = 1): Vocabulary {
   const words: string[] = []
   const seen = new Set<string>()
   while (words.length < size) {
-    const n = 1 + Math.floor(rand() * 4)
+    const n = 2 + Math.floor(rand() * 4) + Math.floor(rand() * 5)
     let w = ''
-    for (let i = 0; i < n; i++) w += SYLLABLES[Math.floor(rand() * SYLLABLES.length)]
-    if (words.length % 997 === 500) w = `${FOREIGN[(words.length / 997) | (0 % FOREIGN.length)]}${w}`
+    for (let i = 0; i < n; i++) w += letter(rand)
+    if (words.length % 997 === 500) w = `${FOREIGN[Math.floor(words.length / 997) % FOREIGN.length]}${w}`
     if (seen.has(w)) continue
     seen.add(w)
     words.push(w)
@@ -123,7 +160,7 @@ export function benchQueries(v: Vocabulary): BenchQuery[] {
     { name: 'body rank-100 word', term: { field: 'body', value: w(100) } },
     { name: 'body rank-20000 word', term: { field: 'body', value: w(20_000) } },
     { name: 'body absent word', term: { field: 'body', value: 'zzqxvw' } },
-    { name: 'body 3 chars', term: { field: 'body', value: 'qur' } },
+    { name: 'body 3 chars', term: { field: 'body', value: 'ent' } },
     { name: 'body 10-char phrase', term: { field: 'body', value: `${w(3)} ${w(5)}`.slice(0, 10) } },
     { name: 'body non-latin', term: { field: 'body', value: 'привет' } },
     { name: 'subject rank-100 word', term: { field: 'subject', value: w(100) } },

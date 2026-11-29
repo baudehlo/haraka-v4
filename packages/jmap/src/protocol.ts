@@ -37,6 +37,7 @@ export const CAP = {
   websocket: 'urn:ietf:params:jmap:websocket',
   blob: 'urn:ietf:params:jmap:blob',
   quota: 'urn:ietf:params:jmap:quota',
+  contacts: 'urn:ietf:params:jmap:contacts',
   vapid: 'urn:ietf:params:jmap:webpush-vapid',
 } as const
 

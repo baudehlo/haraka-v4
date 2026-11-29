@@ -1,0 +1,382 @@
+import { createHash } from 'node:crypto'
+import type { ConnectionOptions } from 'node:tls'
+import type { AccountId, Cancellable, DomainName, PrincipalId } from '@haraka/core'
+import { Client, type Entry, FilterParser, ResultCodeError } from 'ldapts'
+import type { AddressResolution, DirectoryBackend, DomainInfo, PasswordCheck, Principal } from '../directory.ts'
+import { DirectoryError } from './errors.ts'
+import { type ResolveSource, resolveAddress } from './resolve.ts'
+import { normalizeAddress, normalizeLogin } from './sql.ts'
+
+export interface LdapAttributeMap {
+  /** A stable per-entry attribute for principal ids; null uses the DN. */
+  readonly id: string | null
+  /** The first present one names the principal (users `uid`, groups `cn`). */
+  readonly name: readonly string[]
+  /** All values, in this order; the first is the primary address. */
+  readonly emails: readonly string[]
+  readonly displayName: readonly string[]
+  /** An entry with any value here is a group; the values are member DNs. */
+  readonly members: readonly string[]
+}
+
+export interface LdapDomain {
+  readonly name: string
+  /** A login or address; the principal it finds takes the domain's otherwise unknown addresses. */
+  readonly catchAll?: string
+}
+
+export interface LdapDirectoryOptions {
+  /** `ldap://host:port` or `ldaps://host:port`. */
+  readonly url: string
+  /** RFC 4513 §3 StartTLS on an `ldap://` connection, before any bind. */
+  readonly startTls?: boolean
+  readonly tlsOptions?: ConnectionOptions
+  /** The read-only service account searches run as. */
+  readonly bindDn: string
+  readonly bindPassword: string
+  readonly baseDn: string
+  readonly name?: string
+  /** Entries that are users or groups; an id, a member DN or a password check reaches only these. */
+  readonly principalFilter?: string
+  /** Finds a user by login; `{login}` is the escaped, lower-cased login. */
+  readonly userFilter?: string
+  /** Finds the user or group holding an address; `{address}` is the escaped, lower-cased address. */
+  readonly addressFilter?: string
+  /** Finds the groups an entry is a member of; `{dn}` is the escaped member DN. */
+  readonly groupFilter?: string
+  /** An entry matching this is disabled; null skips the check. */
+  readonly disabledFilter?: string | null
+  readonly attributes?: Partial<LdapAttributeMap>
+  /** LDAP rarely holds the mail domains, so they are configured here; all are `local`. */
+  readonly domains: readonly (string | LdapDomain)[]
+  /** RFC 5233 subaddress separators. Default `+`. */
+  readonly separators?: string
+  /** Per operation and per TCP connect. */
+  readonly timeoutMs?: number
+  /** Lookups (hits and misses) are reused this long; password checks never are. */
+  readonly cacheTtlMs?: number
+  readonly cacheSize?: number
+  readonly now?: () => number
+}
+
+const PRINCIPALS = '(|(objectClass=inetOrgPerson)(objectClass=groupOfNames)(objectClass=groupOfUniqueNames))'
+
+export const LDAP_DEFAULTS = {
+  principalFilter: PRINCIPALS,
+  userFilter: '(&(objectClass=inetOrgPerson)(|(uid={login})(mail={login})))',
+  addressFilter: `(&${PRINCIPALS}(|(mail={address})(mailAlternateAddress={address})))`,
+  groupFilter: '(&(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames))(|(member={dn})(uniqueMember={dn})))',
+  disabledFilter: '(nsAccountLock=TRUE)',
+  attributes: {
+    id: 'entryUUID',
+    name: ['uid', 'cn'],
+    emails: ['mail', 'mailAlternateAddress'],
+    displayName: ['displayName', 'cn'],
+    members: ['member', 'uniqueMember'],
+  } satisfies LdapAttributeMap,
+  timeoutMs: 5_000,
+  cacheTtlMs: 60_000,
+  cacheSize: 10_000,
+} as const
+
+const NO_SUCH_OBJECT = 32
+const INVALID_DN_SYNTAX = 34
+const INVALID_CREDENTIALS = 49
+const PREFIX = 'ldap:'
+
+/** RFC 4515 §3: a filter assertion value escapes `*`, `(`, `)`, `\` and NUL as `\XX`. */
+export const escapeFilterValue = (value: string) =>
+  value.replace(/[*()\\\0]/g, (c) => `\\${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
+
+const fill = (template: string, key: string, value: string) => template.replaceAll(`{${key}}`, escapeFilterValue(value))
+
+/** RFC 4517 §3.3.21 NameAndOptionalUID: a `uniqueMember` value may end in `#'0101'B`. */
+const memberDn = (value: string) => value.replace(/#'[01]*'B$/, '')
+
+/** Stable for as long as the principal id is: the same key, hashed into a store-safe token. */
+export const ldapAccountId = (id: PrincipalId) =>
+  `ldap-${createHash('sha256').update(id).digest('hex').slice(0, 32)}` as AccountId
+
+const unavailable = (err: unknown) =>
+  new DirectoryError('DIRECTORY_UNAVAILABLE', `ldap: ${(err as Error).message}`, { cause: err })
+
+const noop = (): undefined => undefined
+/** Best effort: ldapts destroys the socket whether or not the unbind is sent. */
+const release = (client: Client | undefined) => client?.unbind().then(noop, noop)
+
+const resultCode = (err: unknown) => (err instanceof ResultCodeError ? err.code : null)
+
+/** ldapts gives every requested attribute a key, spelled as the server spells it. */
+function values(entry: Entry, attribute: string): string[] {
+  const key = Object.keys(entry).find((k) => k.toLowerCase() === attribute.toLowerCase()) as string
+  const value = entry[key]
+  return (Array.isArray(value) ? value : [value]).map(String)
+}
+
+const first = (entry: Entry, attributes: readonly string[]) =>
+  attributes.flatMap((a) => values(entry, a)).find((v) => v !== '')
+
+function addresses(entry: Entry, attributes: readonly string[]): string[] {
+  const out = new Set<string>()
+  for (const value of attributes.flatMap((a) => values(entry, a))) {
+    try {
+      out.add(normalizeAddress(value))
+    } catch {}
+  }
+  return [...out]
+}
+
+/**
+ * A read-only directory (07 §4.3 `directory/`) over LDAP (RFC 4511): users and groups come from the server, domains
+ * from config. Searches run on one service-bound connection; each password check binds as the user on its own.
+ */
+class LdapDirectory implements DirectoryBackend, ResolveSource {
+  readonly name: string
+  readonly capabilities = { write: false, scram: false, appPasswords: false, groups: true } as const
+  readonly #o: LdapDirectoryOptions
+  readonly #attrs: LdapAttributeMap
+  readonly #filters: { principal: string; user: string; address: string; group: string; disabled: string | null }
+  readonly #domains: Map<string, LdapDomain>
+  readonly #ttl: number
+  readonly #cacheSize: number
+  readonly #now: () => number
+  readonly #cache = new Map<string, { expires: number; value: Promise<unknown> }>()
+  #client: Client | undefined
+  #binding: Promise<Client> | undefined
+
+  constructor(options: LdapDirectoryOptions) {
+    this.#o = options
+    this.name = options.name ?? 'ldap'
+    this.#attrs = { ...LDAP_DEFAULTS.attributes, ...options.attributes }
+    this.#filters = {
+      principal: options.principalFilter ?? LDAP_DEFAULTS.principalFilter,
+      user: options.userFilter ?? LDAP_DEFAULTS.userFilter,
+      address: options.addressFilter ?? LDAP_DEFAULTS.addressFilter,
+      group: options.groupFilter ?? LDAP_DEFAULTS.groupFilter,
+      disabled: options.disabledFilter === undefined ? LDAP_DEFAULTS.disabledFilter : options.disabledFilter,
+    }
+    for (const filter of Object.values(this.#filters)) {
+      if (filter === null) continue
+      try {
+        FilterParser.parseString(filter.replace(/\{(login|address|dn)\}/g, 'x'))
+      } catch (err) {
+        throw new DirectoryError('DIRECTORY_INVALID', `ldap: bad filter ${filter}`, { cause: err })
+      }
+    }
+    this.#domains = new Map(
+      options.domains.map((d) => {
+        const domain = typeof d === 'string' ? { name: d } : d
+        return [domain.name.trim().toLowerCase().replace(/\.$/, ''), domain]
+      }),
+    )
+    this.#ttl = options.cacheTtlMs ?? LDAP_DEFAULTS.cacheTtlMs
+    this.#cacheSize = options.cacheSize ?? LDAP_DEFAULTS.cacheSize
+    this.#now = options.now ?? Date.now
+  }
+
+  #cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+    const now = this.#now()
+    const hit = this.#cache.get(key)
+    if (hit && hit.expires > now) return hit.value as Promise<T>
+    this.#cache.delete(key)
+    const value = load()
+    this.#cache.set(key, { expires: now + this.#ttl, value })
+    // A failure is not an answer: the next call asks the server again.
+    value.catch(() => this.#cache.get(key)?.value === value && this.#cache.delete(key))
+    if (this.#cache.size > this.#cacheSize) this.#cache.delete(this.#cache.keys().next().value as string)
+    return value
+  }
+
+  async #connect(): Promise<Client> {
+    const timeout = this.#o.timeoutMs ?? LDAP_DEFAULTS.timeoutMs
+    // ldapts treats constructor tlsOptions as implicit TLS even on ldap://, and startTLS writes into its options.
+    const client = new Client({
+      url: this.#o.url,
+      timeout,
+      connectTimeout: timeout,
+      strictDN: false,
+      ...(this.#o.startTls ? {} : { tlsOptions: this.#o.tlsOptions }),
+    })
+    try {
+      if (this.#o.startTls) await client.startTLS({ ...this.#o.tlsOptions })
+      return client
+    } catch (err) {
+      await release(client)
+      throw err
+    }
+  }
+
+  #service(): Promise<Client> {
+    if (this.#client?.isBound) return Promise.resolve(this.#client)
+    this.#binding ??= (async () => {
+      const client = await this.#connect()
+      try {
+        await client.bind(this.#o.bindDn, this.#o.bindPassword)
+      } catch (err) {
+        await release(client)
+        throw err
+      }
+      this.#client = client
+      return client
+    })().finally(() => {
+      this.#binding = undefined
+    })
+    return this.#binding
+  }
+
+  async #search(
+    base: string,
+    scope: 'base' | 'sub',
+    filter: string,
+    attributes: readonly string[],
+    signal?: Cancellable,
+  ): Promise<Entry[]> {
+    if (signal?.aborted) throw signal.reason
+    try {
+      const client = await this.#service()
+      const result = await client.search(base, { scope, filter, attributes: [...attributes], derefAliases: 'never' })
+      return result.searchEntries
+    } catch (err) {
+      const code = resultCode(err)
+      if (scope === 'base' && (code === NO_SUCH_OBJECT || code === INVALID_DN_SYNTAX)) return []
+      if (code === null) this.#client = undefined
+      throw unavailable(err)
+    }
+  }
+
+  get #idAttributes() {
+    return this.#attrs.id ? [this.#attrs.id] : ['1.1']
+  }
+
+  get #entryAttributes() {
+    const a = this.#attrs
+    return [...this.#idAttributes, ...a.name, ...a.emails, ...a.displayName, ...a.members].filter((x) => x !== '1.1')
+  }
+
+  #idOf(entry: Entry): PrincipalId {
+    const stable = this.#attrs.id ? values(entry, this.#attrs.id)[0] : undefined
+    return `${PREFIX}${stable || entry.dn}` as PrincipalId
+  }
+
+  /** The id of the entry at a DN, or null when there is none: a dangling member is dropped. */
+  #idByDn(dn: string, signal?: Cancellable): Promise<PrincipalId | null> {
+    return this.#cached(`dn:${dn.toLowerCase()}`, async () => {
+      const [entry] = await this.#search(dn, 'base', this.#filters.principal, this.#idAttributes, signal)
+      return entry ? this.#idOf(entry) : null
+    })
+  }
+
+  #memberDns(entry: Entry): string[] {
+    return this.#attrs.members.flatMap((a) => values(entry, a)).map(memberDn)
+  }
+
+  async #toPrincipal(entry: Entry, signal?: Cancellable): Promise<Principal> {
+    const id = this.#idOf(entry)
+    const memberDns = this.#memberDns(entry)
+    const group = memberDns.length > 0
+    const disabledFilter = this.#filters.disabled
+    const [disabled, groups, members] = await Promise.all([
+      disabledFilter
+        ? this.#search(entry.dn, 'base', disabledFilter, ['1.1'], signal).then((r) => r.length > 0)
+        : false,
+      this.#search(this.#o.baseDn, 'sub', fill(this.#filters.group, 'dn', entry.dn), this.#idAttributes, signal),
+      Promise.all(memberDns.map((dn) => this.#idByDn(dn, signal))),
+    ])
+    const displayName = first(entry, this.#attrs.displayName)
+    return {
+      id,
+      kind: group ? 'group' : 'individual',
+      name: normalizeLogin(first(entry, this.#attrs.name) ?? entry.dn),
+      tenant: null,
+      account: group ? null : ldapAccountId(id),
+      emails: addresses(entry, this.#attrs.emails),
+      ...(displayName === undefined ? {} : { displayName }),
+      disabled,
+      ...(group ? { members: [...new Set(members.filter((m) => m !== null))] } : {}),
+      memberOf: groups.map((g) => this.#idOf(g)),
+    }
+  }
+
+  /** Exactly one match, or null: an ambiguous login or address names nobody. */
+  async #one(filter: string, signal?: Cancellable): Promise<Principal | null> {
+    const entries = await this.#search(this.#o.baseDn, 'sub', filter, this.#entryAttributes, signal)
+    return entries.length === 1 && entries[0] ? this.#toPrincipal(entries[0], signal) : null
+  }
+
+  #entryById(id: PrincipalId, signal?: Cancellable): Promise<Entry | null> {
+    return this.#cached(`entry:${id}`, async () => {
+      if (!id.startsWith(PREFIX)) return null
+      const key = id.slice(PREFIX.length)
+      if (key.includes('='))
+        return (await this.#search(key, 'base', this.#filters.principal, this.#entryAttributes, signal))[0] ?? null
+      if (!this.#attrs.id) return null
+      const filter = `(&${this.#filters.principal}(${this.#attrs.id}=${escapeFilterValue(key)}))`
+      const entries = await this.#search(this.#o.baseDn, 'sub', filter, this.#entryAttributes, signal)
+      return entries.length === 1 ? (entries[0] as Entry) : null
+    })
+  }
+
+  principal(id: PrincipalId, signal?: Cancellable): Promise<Principal | null> {
+    return this.#cached(`principal:${id}`, async () => {
+      const entry = await this.#entryById(id, signal)
+      return entry ? this.#toPrincipal(entry, signal) : null
+    })
+  }
+
+  lookup(login: string, signal?: Cancellable): Promise<Principal | null> {
+    const key = normalizeLogin(login)
+    if (!key) return Promise.resolve(null)
+    return this.#cached(`login:${key}`, () => this.#one(fill(this.#filters.user, 'login', key), signal))
+  }
+
+  byEmail(address: string, signal?: Cancellable): Promise<Principal | null> {
+    return this.#cached(`address:${address}`, () => this.#one(fill(this.#filters.address, 'address', address), signal))
+  }
+
+  async alias(): Promise<readonly string[] | null> {
+    return null
+  }
+
+  resolveAddress(address: string, signal?: Cancellable): Promise<AddressResolution> {
+    return resolveAddress(this, address, { separators: this.#o.separators ?? '+' }, signal)
+  }
+
+  async domain(name: string, signal?: Cancellable): Promise<DomainInfo | null> {
+    const key = name.trim().toLowerCase().replace(/\.$/, '')
+    const domain = this.#domains.get(key)
+    if (!domain) return null
+    const catchAll = domain.catchAll ? (await this.lookup(domain.catchAll, signal))?.id : undefined
+    return { name: key as DomainName, tenant: null, kind: 'local', ...(catchAll ? { catchAll } : {}) }
+  }
+
+  async verifyPassword(principal: PrincipalId, password: string, signal?: Cancellable): Promise<PasswordCheck> {
+    // RFC 4513 §5.1.2: a simple bind with an empty password is an unauthenticated bind, which succeeds.
+    if (!password) return { ok: false }
+    const entry = await this.#entryById(principal, signal)
+    if (!entry || this.#memberDns(entry).length) return { ok: false }
+    if (signal?.aborted) throw signal.reason
+    const client = await this.#connect().catch((err) => {
+      throw unavailable(err)
+    })
+    try {
+      await client.bind(entry.dn, password)
+    } catch (err) {
+      await release(client)
+      if (resultCode(err) === INVALID_CREDENTIALS) return { ok: false }
+      throw unavailable(err)
+    }
+    await release(client)
+    return { ok: true, credential: 'password' }
+  }
+
+  async close(): Promise<void> {
+    const client = this.#client ?? (await this.#binding?.then((c) => c, noop))
+    this.#client = undefined
+    this.#cache.clear()
+    await release(client)
+  }
+}
+
+export function createLdapDirectory(options: LdapDirectoryOptions): DirectoryBackend & { close(): Promise<void> } {
+  return new LdapDirectory(options)
+}

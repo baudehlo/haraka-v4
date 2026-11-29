@@ -334,22 +334,32 @@ export class AccountView {
    */
   async #emailWindow(since: Modseq, max: number | null, signal?: Cancellable) {
     const window = await this.#window(since, signal)
+    // copies the window names: appends, and tombstones that carry their EMAILIDs
     const appended = new Map<string, MessageId>()
-    for (const c of window) if (c.type === 'append') appended.set(key(c.mailbox, c.uid), c.emailId)
+    const named = new Map<string, MessageId>()
+    for (const c of window) {
+      if (c.type === 'append') appended.set(key(c.mailbox, c.uid), c.emailId)
+      else if ((c.type === 'expunge' || c.type === 'mailbox-delete') && c.uids && c.emailIds) {
+        const ids = c.emailIds
+        for (const [i, uid] of [...uidsOf(c.uids)].entries()) named.set(key(c.mailbox, uid), ids[i] as MessageId)
+      }
+    }
+    const known = new Map([...named, ...appended])
     const must = (k: string): Tomb => {
-      const t = this.#resolve(k, appended)
+      const t = this.#resolve(k, known)
       if (!t) throw new MethodError('cannotCalculateChanges', 'a removed message can no longer be identified')
       return t
     }
     const removed = (c: Change): string[] => {
       if (c.type === 'expunge') return [...uidsOf(c.uids)].map((uid) => key(c.mailbox, uid))
-      if (c.type === 'mailbox-delete') return this.#deletedWith(c.mailbox, c.modseq)
+      if (c.type === 'mailbox-delete')
+        return c.uids ? [...uidsOf(c.uids)].map((uid) => key(c.mailbox, uid)) : this.#deletedWith(c.mailbox, c.modseq)
       return []
     }
     const keysOf = (c: Change): string[] => {
       if (c.type === 'append') return [key(c.mailbox, c.uid)]
       if (c.type === 'flags')
-        return [...uidsOf(c.uids)].map((uid) => key(c.mailbox, uid)).filter((k) => this.#resolve(k, appended))
+        return [...uidsOf(c.uids)].map((uid) => key(c.mailbox, uid)).filter((k) => this.#resolve(k, known))
       return removed(c)
     }
     // the cut: whole commits, at most `max` distinct emails
@@ -427,7 +437,11 @@ export class AccountView {
       // a thread changes when it gains or loses an email; untouched members existed throughout
       const threads = new Map<ThreadId, { existed: boolean; exists: boolean; changed: boolean }>()
       for (const [id, e] of touched) {
-        if (e.thread === null) continue
+        if (e.thread === null) {
+          // an email removed before this process loaded the account: its thread is unknown
+          if (e.existed) throw new MethodError('cannotCalculateChanges', 'a removed email has an unknown thread')
+          continue
+        }
         const exists = early.has(id) ? e.live.size > 0 : e.existed
         const others = [...(this.threads.get(e.thread) ?? [])].some((m) => !touched.has(m))
         const t = threads.get(e.thread) ?? { existed: others, exists: others, changed: false }

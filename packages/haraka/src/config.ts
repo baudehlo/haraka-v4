@@ -76,6 +76,17 @@ export const httpShape = {
 } as const
 export const httpSchema = schema(httpShape)
 
+/** `queue.ini`: the FS queue store (00 §3.2.7); a v3 queue directory is read in place. */
+export const queueShape = {
+  main: {
+    /** Relative to the install root. Daemon default `queue` (v3's place); library mode: no queue unless set. */
+    dir: 'string?',
+    /** Off only for benchmarks and tests: an acknowledged message may be lost on power failure. */
+    fsync: 'bool=true',
+  },
+} as const
+export const queueSchema = schema(queueShape)
+
 export const logShape = {
   main: {
     level: 'enum:data|protocol|debug|info|notice|warn|error|crit|alert|emerg=info',
