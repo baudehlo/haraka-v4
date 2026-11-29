@@ -19,6 +19,7 @@ import type {
 } from '@haraka/queue'
 import { recipientDsn } from '@haraka/smtp'
 import { domainOf, envelopeAddress } from './address.ts'
+import { readHeaderBlock, tlsRequiredNo } from './headers.ts'
 import { classify, type ClassRule, defaultClassRules, permanentStatus, planRetry } from './classify.ts'
 import { isLocal, localReply } from './client.ts'
 import { buildDsn, type DsnAction, type DsnRecipient } from './dsn.ts'
@@ -403,7 +404,12 @@ export class OutboundRunner {
         attempt: { at: this.#now, mx: '', ip: '', policy: 'mta-sts', result: 'failure', failure: sts.failure },
       })
     }
-    const base = basePolicy(dest.domain, settings.tls, sts?.policy ?? null, requireTls)
+    // only a recipient-side policy can be waived, so the header is read only when there is one
+    const waived =
+      sts?.policy && !requireTls
+        ? tlsRequiredNo(await readHeaderBlock(await this.#o.store.body(item.id, signal)))
+        : false
+    const base = basePolicy(dest.domain, settings.tls, sts?.policy ?? null, requireTls, waived)
     const policy = (await this.#o.kernel.transform('tls_policy', attempt, base)).value
     // RFC 8689 §4.2.1: the next hop's name must be authenticated by MTA-STS or DANE, or be a configured relay
     if (policy.requireTls && fromDns && !(policy.mode === 'mta-sts' && policy.mtaSts?.mode === 'enforce')) {

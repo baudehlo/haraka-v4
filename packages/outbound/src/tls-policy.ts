@@ -22,16 +22,19 @@ const RANK: Record<TlsPolicyMode, number> = { none: 0, opportunistic: 1, verify:
 export function basePolicy(
   domain: string,
   settings: TlsSettings,
-  sts: StsPolicy | null,
+  stsPolicy: StsPolicy | null,
   requireTls: boolean,
+  tlsRequiredNo = false,
 ): TlsPolicy {
+  // RFC 8689 §5: `TLS-Required: No` asks to ignore the recipient domain's TLS policies; REQUIRETLS overrides it
+  const sts = tlsRequiredNo && !requireTls ? null : stsPolicy
   const d = domain.toLowerCase()
   let mode: TlsPolicyMode = settings.verifyDomains.includes(d)
     ? 'verify'
     : settings.noTlsDomains.includes(d)
       ? 'none'
       : settings.mode
-  let source = 'config:outbound.ini'
+  let source = tlsRequiredNo && !requireTls && stsPolicy ? 'tls-required:no' : 'config:outbound.ini'
   const stsActive = settings.mtaSts && sts !== null && sts.mode !== 'none'
   const enforcing = stsActive && sts.mode === 'enforce'
   if (stsActive && (enforcing || RANK[mode] < RANK.verify)) {
