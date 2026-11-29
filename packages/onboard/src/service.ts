@@ -7,18 +7,20 @@ import { schema } from '@haraka/config'
 import { type DnsResolver, dnsServiceRef } from '@haraka/core'
 import { dkimSignConfigShape } from '@haraka/outbound'
 import type { HarakaService, HttpMount, ServiceContext, ServiceFactory } from 'haraka'
+import { createAcmeManager } from './acme/index.ts'
 import type { AcmeManagerLike } from './certificates.ts'
 import { type OnboardConfig, onboardConfigShape } from './config.ts'
 import { DkimKeyDirectory, type DkimKeyFile } from './dkim.ts'
 import { type PolicyFetcher, runDoctor } from './doctor.ts'
 import { domainRecords, mxHosts } from './records.ts'
+import { listenForChallenges, type ResponderListener } from './responder-listener.ts'
 import { type Onboarding, onboardMount } from './routes.ts'
 
 export interface OnboardServiceOptions {
   /** Default: the server's `dnsServiceRef`. */
   readonly dns?: DnsResolver
   readonly fetchPolicy?: PolicyFetcher
-  /** Builds the ACME manager when `[acme] enabled`; given the resolved `[acme]` settings. */
+  /** Builds the ACME manager when `[acme] enabled`; default `createAcmeManager` from the `[acme]` settings. */
   readonly acme?: (cfg: OnboardConfig['acme'] & { dir: string }, ctx: ServiceContext) => AcmeManagerLike
   readonly now?: () => number
 }
@@ -34,6 +36,15 @@ async function readPem(file: string): Promise<string | null> {
   return readFile(file, 'utf8').catch(() => null)
 }
 
+const defaultAcme: NonNullable<OnboardServiceOptions['acme']> = (cfg, ctx) =>
+  createAcmeManager({
+    directoryUrl: cfg.directory_url,
+    dir: cfg.dir,
+    log: ctx.log,
+    renewBeforeDays: cfg.renew_before_days,
+    ...(cfg.email ? { email: cfg.email } : {}),
+  })
+
 /** DNS records, the doctor, DKIM keys and ACME behind `/api/v1/onboard`, as a service for `config/services`. */
 export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory {
   return async (ctx: ServiceContext): Promise<HarakaService> => {
@@ -47,8 +58,9 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
     const log = ctx.log.child({ scope: 'admin', origin: 'onboard' })
     const acmeCfg = cfg().acme
     const acme = acmeCfg.enabled
-      ? opts.acme?.({ ...acmeCfg, dir: path.resolve(configDir, acmeCfg.dir || 'acme') }, ctx)
+      ? (opts.acme ?? defaultAcme)({ ...acmeCfg, dir: path.resolve(configDir, acmeCfg.dir || 'acme') }, ctx)
       : undefined
+    let challenges: ResponderListener | undefined
 
     /** The certificate each MX host presents: ACME's when it has one, else tls.ini's. */
     const certificates = async (hosts: readonly string[]): Promise<Map<string, string>> => {
@@ -133,9 +145,15 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
       name: 'onboard',
       http,
       start: async () => {
-        await acme?.start()
+        if (!acme) return
+        await acme.start()
+        if (acmeCfg.listen) {
+          challenges = await listenForChallenges(acmeCfg.listen, acme.responder)
+          log.info(`acme: HTTP-01 responder on ${acmeCfg.listen} (port ${challenges.port})`)
+        }
       },
       drain: async () => {
+        await challenges?.close()
         await acme?.stop()
       },
       health: () => [{ name: 'onboard', ok: true }],

@@ -2,6 +2,7 @@
 import { parseArgs } from 'node:util'
 import type { DnsResolver } from '@haraka/core'
 import { selfSignedCertificate } from '@haraka/onboard'
+import { systemDns } from './dns.ts'
 import { type PortPlan, quickstart } from './quickstart.ts'
 
 export const QUICKSTART_USAGE = `usage: haraka quickstart <domain> [options]
@@ -46,7 +47,7 @@ export async function runQuickstartCli(argv: readonly string[], io: QuickstartIo
   const ports: PortPlan = offset === undefined ? 'standard' : { offset: Number(offset) }
   const ips = values.ip ?? []
   let dns: DnsResolver | null = null
-  if (!values['no-doctor']) dns = io.dns ?? (await import('../../haraka/src/dns.ts')).systemResolver()
+  if (!values['no-doctor']) dns = io.dns ?? systemDns()
   try {
     await quickstart(
       {
