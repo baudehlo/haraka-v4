@@ -23,7 +23,8 @@
   `{ ip, secure, sessionId }` (`ClientInfo` in `@haraka/auth`): auth uses `ip` for auto-ban and `secure` to refuse
   HTTP Basic over plain HTTP. Without it, HTTP auth failures count per account only.
 - Listeners (SMTP, HTTP) call `services.get(banServiceRef).isBanned(remoteIp, signal)` at connect and refuse a
-  banned client (SMTP `421 4.7.0`).
+  banned client. Until then SMTP can list the plugin `@haraka/auth/ban-plugin` (`auth_ban`, a `connect` hook,
+  tested through `createServer`) in config/plugins.
 - SMTP AUTH drops `SaslStep` success `data`: SCRAM's server-final (`v=…`) never reaches the client
   (`packages/haraka/src/smtp/session.ts` sends 235 at once). RFC 4954 §4: send the data as a `334` challenge, wait
   for the client's empty line, then `235`. Strict SCRAM clients refuse a 235 without `v=`.
@@ -49,7 +50,8 @@
   tlsServerEndPoint(serverCert)` (an `X509Certificate`); TLS 1.3 uses `TlsInfo.exportChannelBinding()`.
 - `SaslStep` `success` may carry `data` (SCRAM's `v=`): IMAP sends it in the tagged OK's continuation per RFC 9051
   §6.2.2 (or as a `+` continuation the client answers with an empty line).
-- Call `isBanned` at connect (`* BYE`).
+- Call `isBanned` at connect (`* BYE`); `imap_connect` is declared but no session fires it yet, so the ban plugin
+  cannot cover IMAP.
 
 ## s-jmap, s-webmail, s-admin
 
