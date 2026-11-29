@@ -137,6 +137,12 @@
   "joi": [
     "BSD-3-Clause"
   ],
+  "jose": [
+    "MIT"
+  ],
+  "ldapts": [
+    "MIT"
+  ],
   "libbase64": [
     "MIT"
   ],
@@ -213,6 +219,9 @@
     "MIT"
   ],
   "split2": [
+    "ISC"
+  ],
+  "strict-event-emitter-types": [
     "ISC"
   ],
   "strnum": [

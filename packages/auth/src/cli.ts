@@ -1,0 +1,212 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import { createConfigLoader } from '@haraka/config'
+import { createLogger, type DomainName, type Logger, type TenantId, textSink } from '@haraka/core'
+import { type AuthConfig, authConfigSchema } from './config.ts'
+import type { DirectoryAdmin, DirectoryBackend, PrincipalRole } from './directory.ts'
+import { openDirectory } from './service.ts'
+
+export const AUTH_USAGE = `usage: haraka-auth -c <dir> <command>
+  user add <login> [--email <addr>]... [--password-stdin] [--display-name <n>] [--tenant <t>] [--operator|--tenant-admin]
+  user passwd <login> --password-stdin
+  user enable|disable|del <login>
+  user list [--tenant <t>]
+  domain add <name> [--tenant <t>] [--alias-of <domain>]
+  domain list
+  alias add <address> <target>...
+  alias del <address>
+  app-password <login> [--label <l>] [--scope <protocol>]...
+  resolve <address>`
+
+export interface AuthCliIo {
+  readonly out: (text: string) => void
+  readonly err: (text: string) => void
+  /** The password for `--password-stdin`. */
+  readonly stdin: () => Promise<string>
+}
+
+const readStdin = async () => {
+  const chunks: Buffer[] = []
+  for await (const c of process.stdin) chunks.push(c as Buffer)
+  return Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '')
+}
+
+const defaultIo: AuthCliIo = {
+  out: (t) => void process.stdout.write(t),
+  err: (t) => void process.stderr.write(t),
+  stdin: readStdin,
+}
+
+class UsageError extends Error {}
+
+/**
+ * Offline directory management for operators without the admin UI: opens the directory auth.ini names (SQLite WAL
+ * and Postgres are safe next to a running server) and runs one command. Returns the exit code.
+ */
+export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaultIo): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...argv],
+    allowPositionals: true,
+    options: {
+      config: { type: 'string', short: 'c', default: '.' },
+      email: { type: 'string', multiple: true, default: [] },
+      scope: { type: 'string', multiple: true, default: [] },
+      'password-stdin': { type: 'boolean', default: false },
+      'display-name': { type: 'string' },
+      tenant: { type: 'string' },
+      'alias-of': { type: 'string' },
+      label: { type: 'string' },
+      operator: { type: 'boolean', default: false },
+      'tenant-admin': { type: 'boolean', default: false },
+    },
+  })
+  const dir = fs.existsSync(path.join(values.config, 'config')) ? path.join(values.config, 'config') : values.config
+  const log: Logger = createLogger({ sinks: [textSink((l) => io.err(`${l}\n`))], level: 'warn' }, { scope: 'admin' })
+  const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
+  let opened: Awaited<ReturnType<typeof openDirectory>> | undefined
+  try {
+    const cfg = (await loader.load('auth.ini', authConfigSchema)).current().value as AuthConfig
+    const root = path.basename(path.resolve(dir)) === 'config' ? path.dirname(path.resolve(dir)) : dir
+    opened = await openDirectory(cfg, root, log, {})
+    await command(opened.directory, positionals, values, io)
+    return 0
+  } catch (err) {
+    io.err(`${err instanceof UsageError ? `${err.message}\n${AUTH_USAGE}` : (err as Error).message}\n`)
+    return err instanceof UsageError ? 2 : 1
+  } finally {
+    await opened?.close()
+    await loader.close()
+  }
+}
+
+type Values = {
+  email: string[]
+  scope: string[]
+  'password-stdin': boolean
+  'display-name'?: string | undefined
+  tenant?: string | undefined
+  'alias-of'?: string | undefined
+  label?: string | undefined
+  operator: boolean
+  'tenant-admin': boolean
+}
+
+async function command(directory: DirectoryBackend, args: readonly string[], v: Values, io: AuthCliIo): Promise<void> {
+  const admin = directory.admin
+  const need = (n: number) => {
+    if (args.length < n) throw new UsageError(`${args.slice(0, 2).join(' ') || 'command'}: missing arguments`)
+  }
+  const writable = (): DirectoryAdmin => {
+    if (!admin) throw new Error(`${directory.name} is read-only`)
+    return admin
+  }
+  const principal = async (login: string) => {
+    const p = await directory.lookup(login)
+    if (!p) throw new Error(`no principal ${login}`)
+    return p
+  }
+  const password = async () => {
+    if (!v['password-stdin']) throw new UsageError('--password-stdin is required')
+    const pw = await io.stdin()
+    if (!pw) throw new Error('empty password')
+    return pw
+  }
+  const json = (x: unknown) => io.out(`${JSON.stringify(x)}\n`)
+  const tenant = (v.tenant ?? null) as TenantId | null
+  const [verb, sub, arg, ...rest] = args
+  const key = verb === 'user' || verb === 'domain' || verb === 'alias' ? `${verb} ${sub}` : verb
+  switch (key) {
+    case 'user add': {
+      need(3)
+      const login = arg as string
+      const roles: PrincipalRole[] = [
+        ...(v.operator ? ['operator' as const] : []),
+        ...(v['tenant-admin'] ? ['tenant-admin' as const] : []),
+      ]
+      const pw = v['password-stdin'] ? await password() : null
+      const p = await writable().upsertPrincipal({
+        kind: 'individual',
+        name: login,
+        tenant,
+        account: null,
+        emails: v.email.length ? v.email : login.includes('@') ? [login] : [],
+        ...(v['display-name'] ? { displayName: v['display-name'] } : {}),
+        disabled: false,
+        roles,
+      })
+      if (pw) await writable().setPassword(p.id, pw)
+      return json(p)
+    }
+    case 'user passwd': {
+      need(3)
+      const p = await principal(arg as string)
+      await writable().setPassword(p.id, await password())
+      return io.out(`password set for ${p.name}\n`)
+    }
+    case 'user enable':
+    case 'user disable': {
+      need(3)
+      const p = await principal(arg as string)
+      return json(await writable().upsertPrincipal({ ...p, disabled: sub === 'disable' }))
+    }
+    case 'user del': {
+      need(3)
+      const p = await principal(arg as string)
+      await writable().deletePrincipal(p.id)
+      return io.out(`deleted ${p.name}\n`)
+    }
+    case 'user list': {
+      let after: string | undefined
+      do {
+        const page = await writable().listPrincipals({
+          ...(v.tenant ? { tenant } : {}),
+          limit: 1000,
+          ...(after ? { after } : {}),
+        })
+        for (const p of page.items)
+          io.out(`${p.name}\t${p.kind}\t${p.disabled ? 'disabled' : 'enabled'}\t${p.emails.join(',')}\n`)
+        after = page.next ?? undefined
+      } while (after)
+      return
+    }
+    case 'domain add': {
+      need(3)
+      const aliasOf = v['alias-of']
+      await writable().upsertDomain({
+        name: arg as DomainName,
+        tenant,
+        kind: aliasOf ? 'alias' : 'local',
+        ...(aliasOf ? { aliasOf: aliasOf as DomainName } : {}),
+      })
+      return json(await directory.domain(arg as string))
+    }
+    case 'domain list':
+      for (const d of await writable().listDomains({}))
+        io.out(`${d.name}\t${d.kind}${d.aliasOf ? `\t${d.aliasOf}` : ''}\n`)
+      return
+    case 'alias add':
+      need(4)
+      await writable().upsertAlias({ address: arg as string, targets: rest, tenant })
+      return io.out(`${arg} -> ${rest.join(', ')}\n`)
+    case 'alias del':
+      need(3)
+      await writable().deleteAlias(arg as string)
+      return io.out(`deleted ${arg}\n`)
+    case 'app-password': {
+      need(2)
+      const p = await principal(sub as string)
+      const { credential, secret } = await writable().createAppPassword(p.id, v.label ?? 'app password', v.scope)
+      return io.out(`${secret}\t${credential.id}\t${credential.scopes?.join(',') || 'all protocols'}\n`)
+    }
+    case 'resolve':
+      need(2)
+      return json(await directory.resolveAddress(sub as string))
+    default:
+      throw new UsageError(`unknown command: ${args.join(' ') || '(none)'}`)
+  }
+}
+
+if (import.meta.main) process.exitCode = await runAuthCli(process.argv.slice(2))
