@@ -1,0 +1,131 @@
+[
+  {
+    "mode": "none",
+    "messages": 20000,
+    "appendMsgPerSec": 4934,
+    "catchUpMs": 0,
+    "searches": [
+      {
+        "name": "BODY rank-20000 word",
+        "hits": 19,
+        "ms": 260.93391599999995
+      },
+      {
+        "name": "BODY rank-100 word",
+        "hits": 5866,
+        "ms": 274.813083
+      },
+      {
+        "name": "SUBJECT rank-100 word",
+        "hits": 122,
+        "ms": 228.1972080000005
+      },
+      {
+        "name": "FROM address",
+        "hits": 4,
+        "ms": 226.0055000000002
+      },
+      {
+        "name": "TEXT rank-5000 word",
+        "hits": 98,
+        "ms": 253.7947090000007
+      },
+      {
+        "name": "HEADER Message-ID",
+        "hits": 1,
+        "ms": 226.78533400000015
+      },
+      {
+        "name": "BODY rare AND UNSEEN",
+        "hits": 19,
+        "ms": 259.74633300000005
+      }
+    ]
+  },
+  {
+    "mode": "fts5",
+    "messages": 20000,
+    "appendMsgPerSec": 1226,
+    "catchUpMs": 22,
+    "searches": [
+      {
+        "name": "BODY rank-20000 word",
+        "hits": 19,
+        "ms": 15.813417000001209
+      },
+      {
+        "name": "BODY rank-100 word",
+        "hits": 5866,
+        "ms": 20.721792000000278
+      },
+      {
+        "name": "SUBJECT rank-100 word",
+        "hits": 122,
+        "ms": 15.767667000000074
+      },
+      {
+        "name": "FROM address",
+        "hits": 4,
+        "ms": 15.459666999999172
+      },
+      {
+        "name": "TEXT rank-5000 word",
+        "hits": 98,
+        "ms": 14.754292000001442
+      },
+      {
+        "name": "HEADER Message-ID",
+        "hits": 1,
+        "ms": 19.141250000000582
+      },
+      {
+        "name": "BODY rare AND UNSEEN",
+        "hits": 19,
+        "ms": 15.216749999999593
+      }
+    ]
+  },
+  {
+    "mode": "fts5-process",
+    "messages": 20000,
+    "appendMsgPerSec": 4614,
+    "catchUpMs": 5950,
+    "searches": [
+      {
+        "name": "BODY rank-20000 word",
+        "hits": 19,
+        "ms": 16.91437500000029
+      },
+      {
+        "name": "BODY rank-100 word",
+        "hits": 5866,
+        "ms": 22.31224999999904
+      },
+      {
+        "name": "SUBJECT rank-100 word",
+        "hits": 122,
+        "ms": 16.850166999996873
+      },
+      {
+        "name": "FROM address",
+        "hits": 4,
+        "ms": 16.013707999998587
+      },
+      {
+        "name": "TEXT rank-5000 word",
+        "hits": 98,
+        "ms": 15.95183299999917
+      },
+      {
+        "name": "HEADER Message-ID",
+        "hits": 1,
+        "ms": 15.18562500000553
+      },
+      {
+        "name": "BODY rare AND UNSEEN",
+        "hits": 19,
+        "ms": 15.532250000003842
+      }
+    ]
+  }
+]

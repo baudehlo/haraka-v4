@@ -1,7 +1,7 @@
 import type { JSX } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { formatAddresses, parseAddresses } from '../src/compose.ts'
-import { CAPABILITY, type Identity, type VacationResponse } from '../src/jmap/types.ts'
+import type { Identity, VacationResponse } from '../src/jmap/types.ts'
 import { errorText } from '../src/state/mail.ts'
 import {
   fromUtcDate,
@@ -12,6 +12,7 @@ import {
   updateIdentity,
 } from '../src/state/settings.ts'
 import { SHORTCUTS } from '../src/keys.ts'
+import { Filters } from './filters.tsx'
 import { useApp, useStore } from './hooks.ts'
 import { getTheme, setTheme, type Theme } from './theme.ts'
 
@@ -211,20 +212,6 @@ function Appearance(): JSX.Element {
           {t === 'system' ? 'Match the system' : t === 'light' ? 'Light' : 'Dark'}
         </label>
       ))}
-    </div>
-  )
-}
-
-function Filters(): JSX.Element {
-  const { model } = useApp()
-  return (
-    <div class="card">
-      <h2>Filters</h2>
-      <p>
-        {model.client.hasCapability(CAPABILITY.sieve)
-          ? 'Filter editing over JMAP Sieve is not built yet.'
-          : 'Filters need JMAP Sieve (RFC 9661), which this server does not offer yet.'}
-      </p>
     </div>
   )
 }

@@ -56,6 +56,17 @@ owners: [requests.md](requests.md). With the parent's go-ahead this branch also 
   SASL PLAIN files list mail into a created folder, answers a sender once with `<>` and NOTIFY=NEVER, and redirects
   with an SRS0 sender that `srsReverse` maps back, keeping a copy.
 
+- **JMAP Sieve in the suite**: the suite e2e also uploads a script through `/jmap/upload`, creates and activates it
+  with `SieveScript/set`, downloads it back, and checks the next SMTP message is filed by it.
+- **Webmail filter editor** (with the parent's go-ahead, in s-webmail's package; new files plus a hook-in in
+  `ui/settings.tsx`): `src/sieve-rules.ts` (rules ↔ Sieve: From/To/Subject contains or is, has attachment, size over/under;
+  move to folder, mark read, flag, discard, forward with or without a copy; all/any; stop), `src/state/filters.ts`
+  (SieveScript get/set/validate, upload/download of the source, activate, delete), `ui/filters.tsx` (script list, rule
+  builder, raw Sieve editor with Check, link to the Vacation response). The builder re-opens only scripts it wrote
+  unchanged; anything else opens in the raw editor. Playwright: `npm run e2e:filters -w @haraka/webmail` (the suite
+  with smtp + deliver + JMAP + webmail): a rule made in the editor files the next SMTP message into Archive; every
+  builder option becomes the expected Sieve; a hand edit opens the raw editor after a reload.
+
 ## Gaps
 
 - JMAP mounting (R3) is s-jmap's.
@@ -66,13 +77,14 @@ owners: [requests.md](requests.md). With the parent's go-ahead this branch also 
 
 ## Numbers (2026-11-29)
 
-- `packages/sieve` + `packages/managesieve`: 264 tests, about 6 s at concurrency 2. Coverage of both `src` trees:
+- `packages/sieve` + `packages/managesieve`: 271 tests, about 6 s at concurrency 2. Coverage of both `src` trees:
   lines 99.9%, branches 98.2%, functions 99.5%; `conformance/sieve`: 100%.
 
 ## Re-run
 
 ```sh
 node --test --test-concurrency=2 packages/sieve/test/*.test.ts packages/managesieve/test/*.test.ts
+npm run e2e:filters -w @haraka/webmail
 node --test --test-concurrency=2 --experimental-test-coverage --test-coverage-include='packages/sieve/src/**' \
   --test-coverage-include='packages/managesieve/src/**' packages/sieve/test/*.test.ts packages/managesieve/test/*.test.ts
 ```
@@ -82,3 +94,8 @@ node --test --test-concurrency=2 --experimental-test-coverage --test-coverage-in
 RFC 5228, 5229, 5230, 5231, 5232, 5233, 5173, 5183, 5235, 5260, 5293, 5429, 5435, 5436, 5463, 5490, 5804, 6131,
 6134, 6609, 7352, 8579, 9661, 4790, 5051, 3894, 3834, 6068; draft-ietf-sieve-regex-01; the SRS convention
 (Shevek's SRS paper, format only). No Sieve implementation's source was read; no `.svtest` file was opened.
+
+## Housekeeping
+
+Temp directories: tests use `haraka-v4-sieve-suite-*` and `haraka-v4-s-sieve-filters-*` and remove them in `after`/
+teardown. No broad deletes of shared temp prefixes were run; only this agent's own `/tmp/s-sieve-*` files were removed.

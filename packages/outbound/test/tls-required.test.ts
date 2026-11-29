@@ -39,7 +39,9 @@ describe('TLS-Required: No (RFC 8689 §5)', () => {
       ['opportunistic', 'tls-required:no', undefined, true],
     )
     assert.equal(basePolicy('x.test', settings, sts, true, true).mode, 'mta-sts')
-    assert.equal(basePolicy('x.test', settings, null, false, true).source, 'config:outbound.ini')
+    // the waiver is recorded even without an MTA-STS policy: the transport skips DANE on it
+    assert.equal(basePolicy('x.test', settings, null, false, true).source, 'tls-required:no')
+    assert.equal(basePolicy('x.test', settings, null, false, false).source, 'config:outbound.ini')
   })
 
   const sinks: Sink[] = []
