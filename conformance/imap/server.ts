@@ -75,7 +75,8 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
     blobs = createMemoryBlobStore()
   } else {
     // a data dir made here is removed by close (AGENTS.md N11)
-    const dir = values.data ?? (scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-imap-')))
+    if (!values.data) scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-imap-'))
+    const dir = values.data ?? (scratch as string)
     driver = createSqliteDriver({ dir: path.join(dir, 'meta') })
     blobs = await createFsBlobStore({ dir: path.join(dir, 'blobs') })
   }
