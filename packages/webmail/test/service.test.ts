@@ -15,10 +15,17 @@ import { appCsp, runtimeConfig, webmailConfigShape } from '../src/config.ts'
 import { DEFAULT_ASSETS, webmailService } from '../src/index.ts'
 import { asset, assetName, pickEncoding } from '../src/static.ts'
 
+/** Config directories made by `service()`, removed after the suite (N11). */
+const confDirs: string[] = []
+after(async () => {
+  for (const d of confDirs) await rm(d, { recursive: true, force: true })
+})
+
 async function service(dir: string, opts: Parameters<typeof webmailService>[0] = {}, ini = '') {
   const logs: LogRecord[] = []
   const log = createLogger({ sinks: [{ format: 'json', write: (r) => void logs.push(r) }] }, { scope: 'boot' })
   const confDir = await mkdtemp(path.join(tmpdir(), 'webmail-conf-'))
+  confDirs.push(confDir)
   await writeFile(path.join(confDir, 'webmail.ini'), `[main]\nassets=${dir}\n${ini}`)
   const config = createConfigLoader({ kind: 'directory', dir: confDir, watch: false }, log)
   const ctx = { config, log, services: undefined, kernel: undefined, signal: undefined } as unknown as ServiceContext
@@ -111,7 +118,13 @@ describe('webmail service', () => {
     assert.equal(app.status, 503)
     assert.match(app.headers.get('content-security-policy') ?? '', /connect-src 'self' https:\/\/jmap.example/)
     const c = await (await get('/webmail/config.json')).json()
-    assert.deepEqual(c, { title: 'Example Mail', sessionUrl: '/.well-known/jmap', authUrl: '/auth', undoSendMs: 5000 })
+    assert.deepEqual(c, {
+      title: 'Example Mail',
+      sessionUrl: '/.well-known/jmap',
+      authUrl: '/auth',
+      auth: 'cookie',
+      undoSendMs: 5000,
+    })
     await writeFile(path.join(confDir, 'webmail.ini'), `[main]\nassets=${missing}\ntitle=Renamed\n`)
     await config.reload('webmail.ini')
     assert.equal(((await (await get('/webmail/config.json')).json()) as { title: string }).title, 'Renamed')
@@ -185,10 +198,10 @@ test('pickEncoding follows q-values and what the asset has', () => {
 
 test('config helpers', () => {
   const c = {
-    main: { title: 'T', session_url: '/s', auth_url: '/a', undo_send: 0, assets: '' },
+    main: { title: 'T', session_url: '/s', auth_url: '/a', auth: 'basic' as const, undo_send: 0, assets: '' },
     csp: { connect: [] as string[] },
   }
-  assert.deepEqual(runtimeConfig(c), { title: 'T', sessionUrl: '/s', authUrl: '/a', undoSendMs: 0 })
+  assert.deepEqual(runtimeConfig(c), { title: 'T', sessionUrl: '/s', authUrl: '/a', auth: 'basic', undoSendMs: 0 })
   assert.match(appCsp(c), /connect-src 'self';/)
   assert.ok('main' in webmailConfigShape)
 })

@@ -16,6 +16,8 @@ export interface ServiceContext {
   readonly me: string
   /** The install root (`haraka -c <root>`); null in library mode. */
   readonly root: string | null
+  /** tls.ini has a certificate. Without one the server runs `starttls` mounts in plaintext: do not offer STARTTLS. */
+  readonly certificate?: boolean
   readonly log: Logger
   /** Shared services by ref: the store (`storeServiceRef`), SASL and directory, the queue store, DNS, clock. */
   readonly services: Services
@@ -49,6 +51,13 @@ export interface TcpMount {
   // biome-ignore-end lint/suspicious/noExplicitAny: see above
 }
 
+/** The peer of an HTTP request: auto-ban counts by `ip`; `secure` refuses passwords over plain HTTP. */
+export interface HttpClient {
+  readonly ip: string
+  /** The request arrived over TLS. */
+  readonly secure: boolean
+}
+
 /**
  * Routes on the shared HTTP(S) listener. `auth` says who may call `handle`: `none` (autoconfig, static webmail
  * assets), `user` (JMAP, webmail API: the mount authenticates the user itself, through the directory or s-auth's
@@ -58,7 +67,8 @@ export interface HttpMount {
   /** Path prefix, e.g. `/jmap`, `/.well-known/jmap`, `/webmail`, `/api/v1`. Longest prefix wins. */
   readonly prefix: string
   readonly auth: 'none' | 'user' | 'operator'
-  handle(request: Request, signal: Cancellable): Promise<Response>
+  /** `client` is always set by the server; optional so mounts can be called directly in tests. */
+  handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response>
   /**
    * An HTTP upgrade (RFC 8887 JMAP over WebSocket) on this prefix: the raw node:http request and socket, which a WHATWG
    * Request cannot carry. The mount checks credentials itself; without `upgrade` the server refuses the upgrade.

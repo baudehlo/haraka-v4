@@ -1,0 +1,150 @@
+import { randomBytes } from 'node:crypto'
+import type { AccountId, Address, Cancellable, DomainName, PrincipalId, QueueId, TraceId } from '@haraka/core'
+import type { ForwardRequest } from '@haraka/deliver'
+import type { Destination, QueueStore } from '@haraka/queue'
+import { type SrsOptions, srsForward } from './srs.ts'
+import type { OutgoingMessage } from './vacation.ts'
+
+/** Marks a message a Sieve redirect sent on; the runner drops a redirect of a message already marked by the account. */
+export const REDIRECT_HEADER = 'X-Haraka-Sieve-Redirect'
+
+export interface QueueSendOptions {
+  /** Read on each send, so a queue that starts later is picked up. */
+  readonly queue: () => QueueStore | undefined
+  /** Where a recipient goes; default `remote` by its domain. */
+  readonly route?: (rcpt: Address) => Destination
+  /** Rewrites the sender of forwarded mail; without it the original sender is kept. */
+  readonly srs?: SrsOptions & {
+    /** Senders in these domains are ours and are not rewritten. */
+    readonly local?: (domain: string) => boolean | Promise<boolean>
+  }
+}
+
+export function toAddress(email: string): Address {
+  const at = email.lastIndexOf('@')
+  const user = at < 0 ? null : email.slice(0, at)
+  const host = at < 0 ? null : email.slice(at + 1).toLowerCase()
+  return {
+    address: email,
+    user,
+    host,
+    original: email,
+    isNull: () => email === '',
+    format: () => `<${email}>`,
+  }
+}
+
+const remote = (rcpt: Address): Destination => ({
+  class: 'remote',
+  domain: rcpt.host ?? '',
+  transport: 'smtp',
+  relay: null,
+})
+
+function prefixed(header: string, body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const head = new TextEncoder().encode(header)
+  const reader = body.getReader()
+  let sent = false
+  return new ReadableStream({
+    async pull(c) {
+      if (!sent) {
+        sent = true
+        c.enqueue(head)
+        return
+      }
+      const r = await reader.read()
+      if (r.done) c.close()
+      else c.enqueue(r.value)
+    },
+    cancel(reason) {
+      return reader.cancel(reason)
+    },
+  })
+}
+
+function queueOf(opts: QueueSendOptions): QueueStore {
+  const q = opts.queue()
+  if (!q) throw new Error('the outbound queue is not running')
+  return q
+}
+
+/**
+ * Deliver's `forward` seam: Sieve redirects and directory forwards go to the outbound queue, with an SRS-rewritten
+ * envelope sender when `srs` is set (RFC 5228 §4.2 leaves the sender to the implementation; SPF needs a rewrite).
+ */
+export function createQueueForward(
+  opts: QueueSendOptions,
+): (req: ForwardRequest, signal?: Cancellable) => Promise<readonly QueueId[]> {
+  const route = opts.route ?? remote
+  return async (req, signal) => {
+    const sender = req.item.mailFrom.address
+    const domain = sender.slice(sender.lastIndexOf('@') + 1)
+    const rewritten = opts.srs && sender && !(await opts.srs.local?.(domain)) ? srsForward(sender, opts.srs) : sender
+    const mark = req.reason === 'redirect' && req.account ? `${REDIRECT_HEADER}: ${req.account}\r\n` : ''
+    const items = await queueOf(opts).enqueue(
+      {
+        traceId: req.item.traceId,
+        tenant: req.item.tenant,
+        mailFrom: toAddress(rewritten),
+        mailParams: req.item.mailParams,
+        rcpts: req.to.map((to) => {
+          const a = toAddress(to)
+          return { address: a, params: {}, destination: route(a) }
+        }),
+        notes: { ...req.item.notes, forward: { reason: req.reason, from: req.item.id, account: req.account } },
+        origin: req.item.origin,
+        dsn: req.item.dsn,
+        body: mark ? prefixed(mark, req.body()) : req.body(),
+      },
+      signal,
+    )
+    return items.map((i) => i.id)
+  }
+}
+
+/** The runner's `send` seam: vacation responses and notifications as new outbound queue items. */
+export function createQueueSender(
+  opts: QueueSendOptions,
+): (m: OutgoingMessage, account: AccountId, signal?: Cancellable) => Promise<void> {
+  const route = opts.route ?? remote
+  return async (m, account, signal) => {
+    await queueOf(opts).enqueue(
+      {
+        traceId: randomBytes(8).toString('hex') as TraceId,
+        tenant: null,
+        mailFrom: toAddress(m.from),
+        mailParams: {},
+        rcpts: m.to.map((to) => {
+          const a = toAddress(to)
+          // RFC 5230 §5.1: NOTIFY=NEVER, so a response that fails does not bounce
+          const params: Record<string, string> = m.kind === 'vacation' ? { NOTIFY: 'NEVER' } : {}
+          return { address: a, params, destination: route(a) }
+        }),
+        notes: { sieve: { kind: m.kind, account } },
+        origin: {
+          session: null,
+          txn: null,
+          remoteIp: null,
+          auth: {
+            principal: account as string as PrincipalId,
+            account,
+            username: account,
+            authzid: null,
+            mechanism: 'sieve',
+            credential: 'external',
+            tenant: null,
+            domain: null as DomainName | null,
+          },
+        },
+        dsn: {},
+        body: new ReadableStream({
+          start(c) {
+            c.enqueue(m.bytes)
+            c.close()
+          },
+        }),
+      },
+      signal,
+    )
+  }
+}

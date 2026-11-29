@@ -15,7 +15,8 @@
     "build:ui": "node src/build.ts",
     "typecheck:ui": "tsc -p tsconfig.json",
     "e2e": "node src/build.ts && playwright test -c e2e/playwright.config.ts",
-    "dev": "node src/build.ts && node test/support/dev-server.ts --port 26080"
+    "dev": "node src/build.ts && node test/support/dev-server.ts --port 26080",
+    "e2e:suite": "node src/build.ts && playwright test -c e2e/suite/playwright.config.ts"
   },
   "dependencies": {
     "@haraka/config": "*",

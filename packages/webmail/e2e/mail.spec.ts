@@ -26,6 +26,20 @@ test('sign-in: a wrong password is refused, the right one shows the inbox with u
   expect(errors).toEqual([])
 })
 
+test('an account with a second factor asks for the code', async ({ page }) => {
+  await page.goto('/webmail/')
+  await page.getByLabel('Email address').fill('carol@example.org')
+  await page.getByLabel('Password').fill('carol-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Enter the code from your authenticator app')
+  await page.getByLabel('Authentication code').fill('000000')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Wrong password or code')
+  await page.getByLabel('Authentication code').fill('123456')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.locator('.app[data-status=ready]')).toBeAttached()
+})
+
 test('keyboard: j/k, o, u, s, e with undo, ?, /, g-prefix', async ({ page, request }) => {
   await login(page)
   await page.keyboard.press('j')

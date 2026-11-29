@@ -1,19 +1,22 @@
 import type { JSX } from 'preact'
 import { useState } from 'preact/hooks'
-import type { AuthClient } from '../src/auth.ts'
+import { type AuthClient, AuthError } from '../src/auth.ts'
 
 export function Login({ auth, title, onDone }: { auth: AuthClient; title: string; onDone: () => void }): JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [needCode, setNeedCode] = useState(false)
   const submit = async (e: Event): Promise<void> => {
     e.preventDefault()
     const form = new FormData(e.currentTarget as HTMLFormElement)
     setBusy(true)
     setError(null)
     try {
-      await auth.login(String(form.get('username') ?? '').trim(), String(form.get('password') ?? ''))
+      const code = String(form.get('totp') ?? '').trim()
+      await auth.login(String(form.get('username') ?? '').trim(), String(form.get('password') ?? ''), code || undefined)
       onDone()
     } catch (err) {
+      if (err instanceof AuthError && err.code === 'totp-required') setNeedCode(true)
       setError((err as Error).message)
     } finally {
       setBusy(false)
@@ -31,6 +34,12 @@ export function Login({ auth, title, onDone }: { auth: AuthClient; title: string
           Password
           <input name="password" type="password" autocomplete="current-password" required />
         </label>
+        {needCode ? (
+          <label>
+            Authentication code
+            <input name="totp" inputMode="numeric" autocomplete="one-time-code" pattern="[0-9]*" required autofocus />
+          </label>
+        ) : null}
         {error ? (
           <p class="error" role="alert">
             {error}
