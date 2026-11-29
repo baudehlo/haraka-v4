@@ -1,0 +1,333 @@
+import assert from 'node:assert/strict'
+import { PassThrough } from 'node:stream'
+import { describe, it } from 'node:test'
+import { createConfigLoader } from '@haraka/config'
+import { accept, createLogger, disconnect, reject, reply, tempfail, textSink } from '@haraka/core'
+import constants from 'haraka-constants'
+import { adminCoreRoutes, adminMount } from '../src/admin.ts'
+import { readListeners, readMe, readServices, workerCount } from '../src/config.ts'
+import { systemResolver } from '../src/dns.ts'
+import { createHookTable, targetContext } from '../src/hook-table.ts'
+import { matchMount } from '../src/http.ts'
+import { LegacyHeader, LegacyMessageStream } from '../src/legacy/compat.ts'
+import { legacyVerdicts } from '../src/legacy/plugins.ts'
+import { Registry } from '../src/metrics.ts'
+import { jsonNotes } from '../src/queue-default.ts'
+import { MessageBody } from '../src/smtp/body.ts'
+import { Headers, unfold } from '../src/smtp/headers.ts'
+import { mapReply } from '../src/smtp/replies.ts'
+
+const C = constants as unknown as Record<string, number>
+const text = async (s: ReadableStream<Uint8Array>) => {
+  const parts: Uint8Array[] = []
+  for await (const c of s) parts.push(c)
+  return Buffer.concat(parts).toString('latin1')
+}
+const bodyOf = (...chunks: string[]) => {
+  const b = new MessageBody()
+  for (const c of chunks) b.push(Buffer.from(c))
+  b.end()
+  return b
+}
+
+describe('headers', () => {
+  it('parses folded fields, unfolds, decodes and edits with change records', () => {
+    const changes: string[] = []
+    const h = Headers.parse(
+      ' orphan\r\nSubject: =?UTF-8?B?aMOp?=\r\n  folded\r\nX-A: 1\r\nnot a header\r\nX-a: 2',
+      (c) => changes.push(`${c.op}:${c.field.name}:${c.index}`),
+    )
+    assert.deepEqual(h.get('subject'), ['=?UTF-8?B?aMOp?=  folded'])
+    assert.deepEqual(h.decoded('Subject'), ['hé  folded'])
+    assert.deepEqual(h.get('x-a'), ['1', '2'])
+    assert.equal(h.first('nope'), undefined)
+    assert.equal(h.has('X-A'), true)
+    h.prepend('Received', 'from x')
+    h.add('X-End', 'e')
+    assert.equal(h.remove('x-a', '2'), 1)
+    assert.equal(h.remove('x-a', /1/), 1)
+    assert.equal(h.remove('x-none'), 0)
+    assert.deepEqual(changes, ['add:Received:0', 'add:X-End:4', 'remove:X-a:3', 'remove:X-A:2'])
+    assert.match(h.render(), /^Received: from x\r\nSubject: =\?UTF-8\?B\?aMOp\?=\r\n {2}folded\r\nX-End: e\r\n\r\n$/)
+    assert.equal(h.size, Buffer.byteLength(h.render()))
+    assert.equal(unfold(' a\r\n b '), 'a b')
+    assert.equal(new Headers().first('x'), undefined)
+  })
+})
+
+describe('message body', () => {
+  it('finds the header block across chunks and streams every option', async () => {
+    const b = bodyOf('Subject: a\r', '\n\r\n.line\r\nsecond\r', '\nlast')
+    assert.equal(b.headersParsed, true)
+    assert.equal(b.complete, true)
+    assert.equal(b.spooled, false)
+    assert.equal(b.headers.first('subject'), 'a')
+    b.headers.add('X-New', 'y')
+    assert.equal(await text(b.stream()), 'Subject: a\r\nX-New: y\r\n\r\n.line\r\nsecond\r\nlast')
+    assert.equal(await text(b.stream({ edited: false })), 'Subject: a\r\n\r\n.line\r\nsecond\r\nlast')
+    assert.equal(await text(b.stream({ edited: false, skipHeaders: true })), '.line\r\nsecond\r\nlast')
+    assert.equal(await text(b.stream({ skipHeaders: true, lineEndings: 'lf' })), '.line\nsecond\nlast')
+    assert.equal(
+      await text(b.stream({ skipHeaders: true, dotStuffed: true, endingDot: true })),
+      '..line\r\nsecond\r\nlast\r\n.\r\n',
+    )
+    assert.equal(await text(b.stream({ skipHeaders: true, endingDot: true })), '.line\r\nsecond\r\nlast\r\n.\r\n')
+    assert.equal(Buffer.from(await b.bytes({ skipHeaders: true, lineEndings: 'lf' })).toString(), '.line\nsecond\nlast')
+    const tree = await b.mime()
+    assert.equal(tree, await b.mime())
+    assert.ok(tree.root)
+  })
+
+  it('handles a message with no body, no headers, a bare CR and an ending newline', async () => {
+    const none = bodyOf('\r\nonly body\r\n')
+    assert.equal(none.headers.fields().length, 0)
+    assert.equal(await text(none.stream({ endingDot: true })), '\r\nonly body\r\n.\r\n')
+    const all = bodyOf('X: 1\r\n')
+    assert.equal(all.headers.first('x'), '1')
+    const cr = bodyOf('\r\na\rb\r')
+    assert.equal(await text(cr.stream({ skipHeaders: true, lineEndings: 'lf', endingDot: true })), 'a\rb\r\n.\n')
+    const empty = new MessageBody()
+    empty.push(new Uint8Array(0))
+    empty.end()
+    assert.equal(empty.size, 0)
+    const lf = bodyOf('\r\nx\r\n')
+    assert.equal(await text(lf.stream({ skipHeaders: true, lineEndings: 'lf', endingDot: true })), 'x\n.\n')
+  })
+})
+
+describe('reply mapping (00 §3.2.2)', () => {
+  const legacy = (hook: string, retval: number, msg?: unknown) => {
+    const d = { action: 'reject', code: 550, enhanced: '5.7.1', text: 'x' } as const
+    legacyVerdicts.set(d, { hook, retval, msg, plugin: null, method: null })
+    return d
+  }
+  it('legacy verdicts use the v3 table, DSN objects override code and status', () => {
+    assert.deepEqual(mapReply('rcpt', legacy('rcpt', C.deny as number), { rcpt: '<a@b>' }).reply, {
+      code: 550,
+      enhanced: '5.7.1',
+      lines: ['<a@b> denied'],
+    })
+    const dsn = mapReply(
+      'mail',
+      legacy('mail', C.deny as number, { code: 553, cls: 5, sub: 1, det: 8, msg: 'bad sender' }),
+    )
+    assert.deepEqual(dsn.reply, { code: 553, enhanced: '5.1.8', lines: ['bad sender'] })
+    const plain = mapReply('mail', legacy('mail', C.denysoft as number, { code: 451, reply: 'later' }))
+    assert.deepEqual(plain.reply, { code: 451, lines: ['later'] })
+    assert.equal(mapReply('mail', legacy('mail', C.denydisconnect as number, ['a', 'b'])).close, true)
+    assert.deepEqual(mapReply('mail', legacy('mail', 12345)).reply?.code, 250)
+    assert.deepEqual(mapReply('mail', legacy('mail', C.deny as number, { not: 'dsn' })).reply?.lines, [
+      '{sender} denied',
+    ])
+  })
+  it('native decisions carry their own codes', () => {
+    assert.deepEqual(mapReply('mail', accept('fine')).reply, { code: 250, enhanced: '2.1.0', lines: ['fine'] })
+    assert.deepEqual(mapReply('connect', accept()).reply, { code: 220, lines: [''] })
+    assert.deepEqual(mapReply('rcpt', accept()).effects, ['next-phase'])
+    assert.deepEqual(mapReply('mail', reject(550, '5.7.1', 'a\nb', { disconnect: true })), {
+      reply: { code: 550, enhanced: '5.7.1', lines: ['a', 'b'] },
+      effects: ['reset-transaction'],
+      close: true,
+    })
+    assert.equal(mapReply('rcpt', tempfail(450, '4.1.1', ['x'])).reply?.code, 450)
+    assert.deepEqual(mapReply('mail', disconnect()).reply, {
+      code: 421,
+      enhanced: '4.3.2',
+      lines: ['Service closing transmission channel'],
+    })
+    assert.deepEqual(mapReply('mail', disconnect(421, '4.7.0', 'x')).reply?.lines, ['x'])
+    assert.equal(mapReply('unrecognized_command', reply(250, undefined, 'ok', { disconnect: true })).close, true)
+    for (const action of ['discard', 'continue'] as const) assert.equal(mapReply('mail', { action }).reply?.code, 250)
+    assert.equal(mapReply('mail', { action: 'quarantine', reason: 'r' }).reply?.code, 250)
+  })
+})
+
+describe('legacy header and message_stream views', () => {
+  it('reads and edits the v4 header list in v3 shapes', () => {
+    const h = Headers.parse('Subject: =?UTF-8?B?aMOp?=\r\nTo: a\r\nTo: b')
+    const v3 = new LegacyHeader(() => h)
+    assert.equal(v3.get('subject'), '=?UTF-8?B?aMOp?=\n')
+    assert.equal(v3.get_decoded('Subject'), 'hé\n')
+    assert.deepEqual(v3.get_all('to'), ['a\n', 'b\n'])
+    assert.equal(v3.get('none'), '')
+    assert.deepEqual(v3.get_all('none'), [])
+    assert.deepEqual(v3.headers_decoded.subject, ['hé\n'])
+    v3.add('X-Top', 'one\ntwo')
+    v3.add_end('X-End', 'e')
+    v3.remove('to')
+    assert.deepEqual(
+      v3.header_list,
+      ['X-Top: one\r\n two\n', 'Subject: =?UTF-8?B?aMOp?=\n', 'X-End: e\n'].map((l) => l.replace('\r\n', '\n')),
+    )
+    assert.match(v3.toString(), /^X-Top: one/)
+  })
+
+  it('pipes and buffers the body with v3 options', async () => {
+    const b = bodyOf('S: 1\r\n\r\nl1\r\n.l2\r\n')
+    const ms = new LegacyMessageStream(() => b)
+    const data = await new Promise<Buffer>((resolve) => ms.get_data(resolve))
+    assert.equal(data.toString(), 'S: 1\r\n\r\nl1\r\n.l2\r\n')
+    const lf = await new Promise<Buffer>((resolve) => ms.get_data({ line_endings: '\n', skip_headers: true }, resolve))
+    assert.equal(lf.toString(), 'l1\n.l2\n')
+    const sink = new PassThrough()
+    const chunks: Buffer[] = []
+    sink.on('data', (c: Buffer) => chunks.push(c))
+    const ended = new Promise((resolve) => sink.on('end', resolve))
+    ms.pipe(sink, { dot_stuffing: true, ending_dot: true, skip_headers: true })
+    await ended
+    assert.equal(Buffer.concat(chunks).toString(), 'l1\r\n..l2\r\n.\r\n')
+    const clamd = new PassThrough()
+    const cl: Buffer[] = []
+    clamd.on('data', (c: Buffer) => cl.push(c))
+    const clEnded = new Promise((resolve) => clamd.on('end', resolve))
+    ms.pipe(clamd, { clamd_style: true })
+    await clEnded
+    const all = Buffer.concat(cl)
+    assert.equal(all.subarray(0, 10).toString(), 'zINSTREAM\0')
+    assert.deepEqual([...all.subarray(-4)], [0, 0, 0, 0])
+    const none = new LegacyMessageStream(() => null)
+    assert.equal((await new Promise<Buffer>((resolve) => none.get_data(resolve))).length, 0)
+    const open = new PassThrough()
+    none.pipe(open, { end: false })
+    assert.equal(open.writableEnded, false)
+    const closed = new PassThrough()
+    none.pipe(closed)
+    assert.equal(closed.writableEnded, true)
+  })
+})
+
+describe('metrics, dns, notes, routes, config helpers', () => {
+  it('renders counters, gauges and histograms in Prometheus text', () => {
+    const m = new Registry()
+    m.counter('a_total', 'A', ['k']).inc({ k: 'x"y' })
+    m.counter('a_total', 'A', ['k']).inc({ k: 'x"y' }, 2)
+    const g = m.gauge('g', 'G')
+    g.set(5)
+    g.dec(undefined, 2)
+    m.gauge('empty', 'E')
+    m.histogram('h_seconds', 'H', [0.1, 1]).observe(0.5)
+    const out = m.render()
+    assert.match(out, /haraka_a_total\{k="x\\"y"\} 3/)
+    assert.match(out, /haraka_g 3/)
+    assert.match(out, /haraka_empty 0/)
+    assert.match(
+      out,
+      /haraka_h_seconds_bucket\{le="0\.1"\} 0\nharaka_h_seconds_bucket\{le="1"\} 1\nharaka_h_seconds_bucket\{le="\+Inf"\} 1/,
+    )
+  })
+
+  it('the system resolver maps node:dns answers and errors', async () => {
+    const fail = (code: string) => () => Promise.reject(Object.assign(new Error(code), { code }))
+    const seam = {
+      resolve4: async () => ['192.0.2.1'],
+      resolve6: async () => ['::1'],
+      resolveMx: async () => [{ exchange: 'mx', priority: 1 }],
+      resolveTxt: async () => [['a', 'b']],
+      resolvePtr: fail('ENOTFOUND'),
+      resolveCname: fail('ENODATA'),
+      resolveNs: fail('ETIMEOUT'),
+      resolveSrv: fail('EWEIRD'),
+      resolveSoa: async () => ({ nsname: 'ns' }),
+      cancel: () => undefined,
+    }
+    const dns = systemResolver(seam as never)
+    assert.deepEqual((await dns.resolve('x', 'A')).records, ['192.0.2.1'])
+    assert.deepEqual((await dns.resolve('x', 'AAAA')).records, ['::1'])
+    assert.equal((await dns.resolve('x', 'MX')).records.length, 1)
+    assert.deepEqual((await dns.resolve('x', 'TXT')).records, ['ab'])
+    assert.equal((await dns.resolve('x', 'PTR')).nxdomain, true)
+    assert.deepEqual((await dns.resolve('x', 'CNAME')).records, [])
+    await assert.rejects(dns.resolve('x', 'NS'), (e: { temporary: boolean }) => e.temporary)
+    await assert.rejects(
+      dns.resolve('x', 'SRV'),
+      (e: { code: string; temporary: boolean }) => e.code === 'DNS_EWEIRD' && !e.temporary,
+    )
+    assert.equal((await dns.resolve('x', 'SOA')).records.length, 1)
+    await assert.rejects(dns.resolve('x', 'TLSA'), /DNSSEC/)
+    const ac = new AbortController()
+    ac.abort()
+    await assert.rejects(dns.resolve('x', 'A', ac.signal))
+    const live = new AbortController()
+    assert.equal((await dns.resolve('x', 'A', live.signal)).authenticated, false)
+    const plain = systemResolver(
+      Object.assign({}, seam, {
+        resolve4: async () => {
+          throw new Error('x')
+        },
+      }) as never,
+    )
+    await assert.rejects(plain.resolve('x', 'A'), /DNS_FAILED|A x/)
+  })
+
+  it('notes keep JSON only; hook table defaults; mount matching', () => {
+    const circular: Record<string, unknown> = { a: 1, f: () => 1, n: 1n }
+    circular.self = circular
+    assert.deepEqual(jsonNotes(circular), { a: 1 })
+    const view = targetContext.view({ queue_id: 'q1', id: 'x' })
+    assert.deepEqual(view.logContext, { queue_id: 'q1' })
+    assert.deepEqual(targetContext.view(undefined).logContext, { scope: 'worker:0' })
+    assert.deepEqual(targetContext.view({ id: 'c1' }).logContext, { conn_id: 'c1' })
+    const table = createHookTable(() => undefined as never, {
+      imap_connect: { kind: 'decide', context: targetContext } as never,
+    })
+    assert.equal(table.imap_connect.kind, 'decide')
+    const m = (prefix: string) => ({ prefix, auth: 'none' as const, handle: async () => new Response() })
+    const mounts = [m('/'), m('/jmap'), m('/api/v1/')]
+    assert.equal(matchMount(mounts, '/jmap/x')?.prefix, '/jmap')
+    assert.equal(matchMount(mounts, '/jmapx')?.prefix, '/')
+    assert.equal(matchMount(mounts, '/api/v1/livez')?.prefix, '/api/v1/')
+    assert.equal(matchMount([m('/jmap')], '/other'), undefined)
+  })
+
+  it('config helpers', async () => {
+    const log = createLogger({ sinks: [textSink(() => undefined)], level: 'emerg' }, { scope: 'config' })
+    assert.equal(workerCount('0'), 0)
+    assert.equal(workerCount('3'), 3)
+    assert.ok(workerCount('cpus') >= 1)
+    assert.throws(() => workerCount('-1'), /nodes must be/)
+    const loader = createConfigLoader(
+      {
+        kind: 'objects',
+        objects: { me: ' mx.x ', services: ['smtp', 'imap'], smtp: { 'listener:a': { port: 'x' } } },
+        env: false,
+      },
+      log,
+    )
+    assert.equal(await readMe(loader), 'mx.x')
+    assert.deepEqual(await readServices(loader), ['smtp', 'imap'])
+    await assert.rejects(readListeners(loader), /listener:a/)
+    const empty = createConfigLoader({ kind: 'objects', objects: {}, env: false }, log)
+    assert.ok((await readMe(empty)).length > 0)
+    assert.deepEqual(await readServices(empty), ['smtp'])
+    assert.deepEqual(
+      (await readListeners(empty)).map((l) => [l.name, l.port]),
+      [['smtp', 25]],
+    )
+  })
+
+  it('admin routes without a queue answer 503; method mismatch 405', async () => {
+    const routes = adminCoreRoutes({
+      health: () => ({ live: false, ready: false, checks: [] }),
+      metrics: () => '',
+      explain: async () => null,
+      queue: () => undefined,
+    })
+    const mount = adminMount(() => routes)
+    const call = (path: string, method = 'GET') =>
+      mount.handle(new Request(`http://x/api/v1${path}`, { method }), new AbortController().signal)
+    assert.equal((await call('/livez')).status, 503)
+    assert.equal((await call('/readyz')).status, 503)
+    for (const [p, m] of [
+      ['/queue', 'GET'],
+      ['/queue/stats', 'GET'],
+      ['/queue/x', 'GET'],
+      ['/queue/retry', 'POST'],
+      ['/queue/x', 'DELETE'],
+      ['/queue/suspend', 'POST'],
+    ]) {
+      assert.equal((await call(p as string, m)).status, 503, `${m} ${p}`)
+    }
+    assert.equal((await call('/explain/x')).status, 404)
+    assert.equal((await mount.handle(new Request('http://x/api/v1'), new AbortController().signal)).status, 404)
+  })
+})

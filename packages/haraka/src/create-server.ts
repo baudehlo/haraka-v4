@@ -210,7 +210,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     config: (def, binding) => configOf(def, binding),
     legacy: async (source, binding) => {
       const plugin = loadLegacyPlugin(source.form === 'plain' ? path.basename(source.path, '.js') : binding.plugin)
-      return legacyPluginDefinition(plugin as never, table, binding, () => legacyServer as never) as AnyPluginDefinition
+      return legacyPluginDefinition(plugin as never, table, binding) as AnyPluginDefinition
     },
   })
   const drain = new AbortController()
@@ -235,6 +235,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   // --- TLS certificates (tls.ini)
   const tlsCfg = (await loader.load('tls.ini', tlsSchema)).current().value.main
   const readPem = (name: string) => {
+    if (name.startsWith('-----BEGIN')) return Buffer.from(name)
     if (configDir === null) return null
     const p = path.resolve(configDir, name)
     return fs.existsSync(p) ? fs.readFileSync(p) : null
@@ -421,7 +422,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       port: v.value.port,
       protocol: service.name as ListenSpec['protocol'],
       tls: v.value.tls,
-      proxyTrusted: v.value.proxy_trusted,
+      proxyTrusted: v.value.proxy_trusted.filter(Boolean),
     }
   }
 
@@ -468,7 +469,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
                 },
                 tls: { mode: spec.tls, certStore, handshakeTimeoutMs: 10_000, minVersion: tlsCfg.min_version },
                 proxy: {
-                  enabled: spec.proxyTrusted !== undefined,
+                  enabled: (spec.proxyTrusted?.length ?? 0) > 0,
                   versions: [1, 2],
                   trusted: spec.proxyTrusted ?? [],
                   headerTimeoutMs: 30_000,

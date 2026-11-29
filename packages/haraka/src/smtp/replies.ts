@@ -66,10 +66,12 @@ export function mapReply(
       const base = cont.reply
       // rcpt (CONT refuses) and data_post (CONT runs the queue): an accept moves on to the next phase
       if (base === null || base.code >= 300) return { reply: null, effects: ['next-phase'], close: false }
+      const own = decision.code !== undefined && decision.code !== base.code
+      const enhanced = own ? decision.enhanced : (decision.enhanced ?? base.enhanced)
       return {
         reply: {
           code: decision.code ?? base.code,
-          ...((decision.enhanced ?? base.enhanced) && { enhanced: decision.enhanced ?? base.enhanced }),
+          ...(enhanced && { enhanced }),
           lines: lines(decision.text) ?? base.lines,
         },
         effects: [],

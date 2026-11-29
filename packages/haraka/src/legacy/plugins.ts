@@ -113,7 +113,6 @@ export function legacyPluginDefinition(
   plugin: LegacyPlugin,
   table: Readonly<Record<string, LegacyHookInfo>>,
   binding: PluginBinding,
-  serverTarget: () => LegacyHookTarget & Record<string, any>,
 ): PluginDefinition<Record<string, never>> {
   const onError = () => binding.on_error ?? 'tempfail'
   const runner = new HookRunner({ onError })
@@ -123,13 +122,10 @@ export function legacyPluginDefinition(
     if (info === undefined) continue
     for (const method of methods) runner.register(hook, plugin as never, method)
     const allowed = new Set(info.decisions ?? [])
-    const settle = (r: LegacyResult | null, conn: Record<string, any>, value: unknown): unknown => {
-      if (info.kind === 'transform') return conn.capabilities ?? value
+    const settle = (r: LegacyResult | null, conn: Record<string, any>): unknown => {
+      if (r?.failure !== undefined) throw new PluginError(plugin.name, hook, r.failure)
+      if (info.kind === 'transform') return conn.capabilities
       if (r === null || r.retval === cont) return undefined
-      if (r.failure === 'throw' || r.failure === 'reject' || r.failure === 'timeout') {
-        if (r.failure === 'timeout') return undefined
-        throw new PluginError(plugin.name, hook, r.failure)
-      }
       if (info.kind === 'provide' && r.retval === ok) {
         if (hook === 'queue' || hook === 'queue_outbound') return receipt(conn, r.msg)
         if (hook === 'lookup_rdns') return typeof r.msg === 'string' && r.msg !== '' ? r.msg : 'Unknown'
@@ -141,14 +137,12 @@ export function legacyPluginDefinition(
           : legacyDecision(hook, r)
       if (decision === undefined) return undefined
       // A verdict the hook cannot carry natively (`OK` on noop) keeps the chain going; the table gives it no reply of its own.
-      if (allowed.size > 0 && !allowed.has(decision.action)) return undefined
+      if (!allowed.has(decision.action)) return undefined
       legacyVerdicts.set(decision, r)
       return decision
     }
     hooks[hook] = (ctx, ...args) => {
-      const target = ctx.session ?? ctx.server ?? null
-      const bound = target === null ? undefined : compat.get(target)
-      const conn = target === ctx.server ? serverTarget() : bound?.connection
+      const conn = compat.get((ctx.session ?? ctx.server) as object)?.connection
       if (conn === undefined) throw new Error(`${plugin.name}: no compat connection bound to this session`)
       // Observe hooks run after the reply, possibly beside the next phase: a child view keeps their chain state apart.
       const on = info.kind === 'observe' ? Object.create(conn) : conn
@@ -158,7 +152,7 @@ export function legacyPluginDefinition(
         on,
         paramsFor(hook, info.kind === 'transform' ? args.slice(1) : args, conn, plugin.address_shape),
       )
-      return r instanceof Promise ? r.then((x) => settle(x, conn, args[0])) : settle(r, conn, args[0])
+      return r instanceof Promise ? r.then((x) => settle(x, conn)) : settle(r, conn)
     }
   }
   return { kind: 'plugin', name: plugin.name, hooks: hooks as never }

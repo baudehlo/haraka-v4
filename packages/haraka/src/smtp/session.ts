@@ -106,7 +106,6 @@ export class SessionDriver {
   readonly #rt: SmtpRuntime
   readonly #conn: DriverConnection<SmtpServerInput>
   readonly session: SmtpSession
-  readonly #log: Logger
   /** v3 LOOP: after a connect-time refusal every command but QUIT gets the same reply. */
   #loop: Reply | null = null
   #sasl: SaslExchange | null = null
@@ -119,7 +118,6 @@ export class SessionDriver {
   constructor(rt: SmtpRuntime, conn: DriverConnection<SmtpServerInput>) {
     this.#rt = rt
     this.#conn = conn
-    this.#log = conn.log.child({ origin: 'smtp' })
     const info = conn.info
     this.session = new SmtpSession(conn.id, {
       protocol: 'smtp',
@@ -137,6 +135,11 @@ export class SessionDriver {
       server: rt.legacyServer,
     })
     bindLegacy(this.session, { connection: this.session.connection as never })
+  }
+
+  /** The connection's logger as last rebound (MAIL and RSET move the transaction id). */
+  get #log(): Logger {
+    return this.#conn.log.child({ origin: 'smtp' })
   }
 
   // --- output

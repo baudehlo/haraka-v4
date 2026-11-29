@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import { after, before, describe, it } from 'node:test'
+import { definePlugin } from 'haraka'
+import { adminRoutesExtensionPoint } from '../src/server.ts'
+import { Client, memoryQueue, type Started, start } from './support.ts'
+
+const queue = memoryQueue()
+const routes = definePlugin({
+  name: 'routes',
+  extends: ['haraka'],
+  setup(env) {
+    env.extensionPoint(adminRoutesExtensionPoint).add({
+      method: 'GET',
+      path: '/hello/:name',
+      scope: 'operator',
+      handle: (_req, p) => new Response(`hello ${p.name}`),
+    })
+  },
+})
+
+describe('HTTP listener and the admin API core (/api/v1)', () => {
+  let s: Started
+  let tokened: Started
+  before(async () => {
+    s = await start({ plugins: ['routes'] }, { queue, plugins: [routes] })
+    tokened = await start({ http: { main: { port: 0 }, admin: { token: 'sekrit' } } })
+  })
+  after(async () => {
+    await s.stop()
+    await tokened.stop()
+  })
+  const get = (path: string, init?: RequestInit, port = s.http) => fetch(`http://127.0.0.1:${port}${path}`, init)
+
+  it('probes, metrics and 404/405', async () => {
+    assert.deepEqual(await (await get('/api/v1/livez')).json(), { live: true })
+    const ready = await get('/api/v1/readyz')
+    assert.equal(ready.status, 200)
+    assert.equal(((await ready.json()) as { ready: boolean }).ready, true)
+    assert.equal((await get('/nope')).status, 404)
+    assert.equal((await get('/api/v1/nope')).status, 404)
+    assert.equal((await get('/api/v1/livez', { method: 'POST' })).status, 405)
+    assert.equal(await (await get('/api/v1/hello/world')).text(), 'hello world')
+  })
+
+  it('queues, lists, explains and removes a message', async () => {
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO c.test')
+    await c.send('MAIL FROM:<a@b.test> RET=HDRS ENVID=e1')
+    await c.send('RCPT TO:<x@example.com> NOTIFY=FAILURE')
+    await c.send('DATA')
+    c.write('Subject: q\r\n\r\nb\r\n.\r\n')
+    const reply = await c.read()
+    const txn = /Message Queued \(([^)]+)\)/.exec(reply)?.[1] as string
+    assert.ok(txn, reply)
+    c.close()
+    const [entry] = queue.items.values()
+    const item = entry?.item
+    assert.equal(item?.destination.class, 'local')
+    assert.deepEqual(item?.dsn, { ret: 'HDRS', envid: 'e1' })
+    assert.match(entry?.body.toString() ?? '', /^Received: /)
+    const list = (await (await get('/api/v1/queue?class=local&state=ready&limit=5')).json()) as {
+      items: { id: string }[]
+    }
+    assert.equal(list.items[0]?.id, item?.id)
+    const stats = (await (await get('/api/v1/queue/stats')).json()) as {
+      items: number
+      byClass: Record<string, number>
+    }
+    assert.equal(stats.byClass.local, 1)
+    assert.equal(((await (await get(`/api/v1/queue/${item?.id}`)).json()) as { id: string }).id, item?.id)
+    const explained = (await (await get(`/api/v1/explain/${item?.id}`)).json()) as {
+      decisions: { decidedBy: { plugin: string } }[]
+    }
+    assert.ok(explained.decisions.some((d) => d.decidedBy.plugin === 'core'))
+    assert.equal((await get(`/api/v1/explain/${txn}`)).status, 200)
+    assert.equal((await get('/api/v1/explain/none')).status, 404)
+    assert.deepEqual(await (await get('/api/v1/queue/retry', { method: 'POST' })).json(), { retried: 1 })
+    const susp = await get('/api/v1/queue/suspend', { method: 'POST', body: JSON.stringify({ domain: 'example.com' }) })
+    assert.deepEqual(await susp.json(), { suspended: true })
+    assert.equal((await get('/api/v1/queue/suspend', { method: 'POST', body: '{}' })).status, 400)
+    assert.equal((await get(`/api/v1/queue/${item?.id}`, { method: 'DELETE' })).status, 200)
+    assert.equal((await get(`/api/v1/queue/${item?.id}`, { method: 'DELETE' })).status, 404)
+    assert.equal((await get(`/api/v1/queue/${item?.id}`)).status, 404)
+    const metrics = await (await get('/api/v1/metrics')).text()
+    assert.match(metrics, /haraka_sessions_total \d+/)
+    assert.match(metrics, /haraka_transactions_total\{outcome="queued"\} \d+/)
+  })
+
+  it('operator routes need the token when one is set; probes never do', async () => {
+    const p = tokened.http
+    assert.equal((await get('/api/v1/livez', undefined, p)).status, 200)
+    assert.equal((await get('/api/v1/queue', undefined, p)).status, 401)
+    const ok = await get('/api/v1/queue', { headers: { authorization: 'Bearer sekrit' } }, p)
+    assert.equal(ok.status, 503)
+    assert.deepEqual(await ok.json(), { error: 'no queue store' })
+  })
+})

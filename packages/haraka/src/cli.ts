@@ -45,7 +45,9 @@ export async function checkConfig(dir: string): Promise<string[]> {
       problems.push(`${what}: ${(err as Error).message}`)
     }
   }
-  await step('smtp.ini', async () => workerCount((await loader.load('smtp.ini', smtpSchema)).current().value.main.nodes))
+  await step('smtp.ini', async () =>
+    workerCount((await loader.load('smtp.ini', smtpSchema)).current().value.main.nodes),
+  )
   await step('http.ini', () => loader.load('http.ini', httpSchema))
   await step('smtp.ini listeners', () => readListeners(loader))
   await step('services', () => readServices(loader))
@@ -132,7 +134,10 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
     io.err(`unknown command ${[cmd, sub, arg].filter(Boolean).join(' ')}\n${USAGE}\n`)
     return 2
   }
-  const log = createLogger({ sinks: [textSink((l) => process.stdout.write(`${l}\n`))], level: 'info' }, { scope: 'supervisor' })
+  const log = createLogger(
+    { sinks: [textSink((l) => process.stdout.write(`${l}\n`))], level: 'info' },
+    { scope: 'supervisor' },
+  )
   const daemon = await runDaemon(dir, log, process.argv[1] ?? import.meta.filename)
   const stop = () => {
     daemon.stop().then(
