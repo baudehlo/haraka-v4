@@ -10,10 +10,9 @@ import { syncBuiltinESMExports } from 'node:module'
 // Symbol.for and a global slot: the preload and a test may load this file as two module instances
 const COVERED = Symbol.for('haraka.coverageChild')
 const STATE = Symbol.for('haraka.killGuard')
-const state = ((globalThis as Record<symbol, unknown>)[STATE] ??= { installed: false, report: '' }) as {
-  installed: boolean
-  report: string
-}
+const slot = globalThis as Record<symbol, { installed: boolean; report: string } | undefined>
+slot[STATE] ??= { installed: false, report: '' }
+const state = slot[STATE]
 
 type Tagged = ChildProcess & { [COVERED]?: string }
 
