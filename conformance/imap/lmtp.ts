@@ -5,7 +5,8 @@ import type { StoreService } from '@haraka/store'
 /**
  * A minimal LMTP listener (RFC 2033) that delivers into INBOX through the store, for the conformance runners: the
  * crash loop and the model test deliver with it, and each 250 names the UID (`uid=<n>`). The real delivery step is the
- * deliver package's; this one has no hooks, no Sieve and no quota checks.
+ * deliver package's; this one has no hooks, no Sieve and no quota checks. It adds Return-Path as the final delivery
+ * does (RFC 5321 section 4.4), so the stored bytes match Dovecot's LMTP in the differential replay.
  */
 export async function startLmtp(
   port: number,
@@ -16,6 +17,7 @@ export async function startLmtp(
   const server = net.createServer((socket) => {
     let buf = Buffer.alloc(0)
     let rcpts: AccountId[] = []
+    let returnPath = ''
     let data: Buffer[] | null = null
     let busy = Promise.resolve()
     const send = (line: string) => socket.write(`${line}\r\n`)
@@ -48,15 +50,22 @@ export async function startLmtp(
     const line = async (text: string) => {
       if (data) {
         if (text === '.') {
-          const body = Buffer.concat(data)
+          const body = Buffer.concat([Buffer.from(`Return-Path: <${returnPath}>\r\n`, 'latin1'), ...data])
           data = null
           await deliver(body)
-        } else data.push(Buffer.from(`${text.startsWith('.') ? text.slice(1) : text}\r\n`, 'latin1'))
+        } else {
+          // a bare LF becomes CRLF, as Dovecot's LMTP stores it (RFC 5322 section 2.3 has no bare LF)
+          const unstuffed = text.startsWith('.') ? text.slice(1) : text
+          data.push(Buffer.from(`${unstuffed.replaceAll('\n', '\r\n')}\r\n`, 'latin1'))
+        }
         return
       }
       const verb = text.slice(0, 4).toUpperCase()
       if (verb === 'LHLO') send('250-localhost\r\n250-PIPELINING\r\n250 8BITMIME')
-      else if (verb === 'MAIL') send('250 2.1.0 ok')
+      else if (verb === 'MAIL') {
+        returnPath = /<([^>]*)>/.exec(text)?.[1] ?? ''
+        send('250 2.1.0 ok')
+      }
       else if (verb === 'RCPT') {
         const account = accountOf(/<([^>]*)>/.exec(text)?.[1] ?? '')
         if (account) {

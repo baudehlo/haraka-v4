@@ -3,15 +3,18 @@ import { describe, it } from 'node:test'
 import { RawImap } from '../../../conformance/clients/imap-raw.ts'
 import { lmtpSend } from '../../../conformance/clients/lmtp.ts'
 import { main } from '../../../conformance/imap/server.ts'
+import { freePort } from './support/fixtures.ts'
 
 describe('conformance IMAP + LMTP server', () => {
   for (const store of ['memory', 'sqlite']) {
     it(`delivers over LMTP and serves the message over IMAP (${store})`, async () => {
-      const { imapPort, lmtpPort, close } = await main([
+      const imapPort = freePort()
+      const lmtpPort = freePort()
+      const close = await main([
         '--port',
-        '0',
+        String(imapPort),
         '--lmtp-port',
-        '0',
+        String(lmtpPort),
         '--store',
         store,
         '--users',
