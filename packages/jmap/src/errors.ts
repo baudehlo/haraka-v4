@@ -63,6 +63,8 @@ export type SetErrorType =
   | 'forbiddenFrom'
   | 'forbiddenToSend'
   | 'cannotUnsend'
+  /** RFC 9610 §2.3 */
+  | 'addressBookHasContents'
 
 /** One object of a /set or /copy call fails; the others go on. */
 export class SetError extends Error {

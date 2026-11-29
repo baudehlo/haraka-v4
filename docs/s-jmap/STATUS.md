@@ -21,6 +21,8 @@ with HTTP mounts `/.well-known/jmap`, `/jmap/session`, `/jmap/api`, `/jmap/uploa
   capability when a key is configured).
 - RFC 9404 Blob/upload, Blob/get, Blob/lookup; upload and download endpoints with per-account access checks.
 - RFC 9425 Quota get/changes/query.
+- RFC 9610 Contacts: AddressBook get/changes/set (default book, onSuccessSetIsDefault, onDestroyRemoveContents), ContactCard get/changes/query (every filter, RFC 9610 §3.3.1 phrase/token matching)/queryChanges/set; JSContact Card checks (RFC 9553).
+- Store (now owned by s-jmap): tombstones carry EMAILIDs, `updateMailbox`, `setMetadata` MODSEQ, threading N5 plus `ThreadAssigner`.
 - Auth seam: Bearer token map, directory Basic/Bearer; s-auth's request verifier plugs in as an authenticator.
 - Store threading (decision N5) in `packages/store/src/service.ts` (`threadIdFor`).
 
@@ -38,9 +40,9 @@ with HTTP mounts `/.well-known/jmap`, `/jmap/session`, `/jmap/api`, `/jmap/uploa
 ## Gaps
 
 - WebSocket needs the shared listener's `upgrade` event (requests.md R1); `serveJmap` handles it standalone.
-- After a restart, `/changes` from a state older than the restart gives `cannotCalculateChanges` when a message the
-  client knew was expunged meanwhile (J4, R2).
-- Mailbox `role`/`sortOrder` updates refused (J23, R3). Delayed send not supported (J10).
+- After a restart, Thread/changes gives `cannotCalculateChanges` when an email removed before the restart had a thread
+  this process never saw (J4).
+- Delayed send not supported (J10). Contacts sharing (RFC 9670) and an Autosaved address book are not done.
 - Web Push subscriptions re-arm when their account is next used after a restart (J20).
 - JMAP-TestSuite and jmap-client-ts runs: not done yet.
 - Accounts stay in memory once opened (no idle eviction yet).
