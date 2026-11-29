@@ -22,6 +22,7 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 | Read-only LDAP directory (ldapts), `[ldap]` in auth.ini | `src/directory/ldap.ts` | `test/ldap*.test.ts` (osixia/openldap container) |
 | Auto-ban, memory and Redis KV | `packages/ban` | `packages/ban/test` (Valkey container) |
 | Composed by the real server (`createServer`, library mode): SMTP AUTH SCRAM, `/auth/token`, admin API | — | `test/server.test.ts` |
+| Directory CLI: `node packages/auth/src/cli.ts -c <dir> user add …` (users, passwords, domains, aliases, app passwords, resolve) | `src/cli.ts` | `test/cli.test.ts` |
 | Service factory (`auth.ini`, `ban.ini`), bootstrap operator and accounts file, health | `src/service.ts`, `src/config.ts` | `test/service.test.ts` (also checks it fits haraka's `ServiceFactory`) |
 
 ## Numbers

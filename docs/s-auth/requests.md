@@ -12,6 +12,7 @@
 - feat(ban): auto-ban per IP (/64) and account
 - feat(auth): SASL EXTERNAL with client certificates
 - feat(auth): audit log of admin API changes
+- feat(auth): directory CLI (users, domains, aliases)
 
 ## s-server (`packages/haraka`)
 
@@ -37,6 +38,8 @@
   The same `accounts.json` is imported into the SQLite directory (`data/directory.sqlite`) on first start. Verified
   2026-11-29 on a copy of the suite: SMTP AUTH PLAIN, SCRAM-SHA-256 and SCRAM-SHA-256-PLUS (tls-exporter) on 465;
   `/auth/login`, `/auth/token` and `/api/v1/directory/principals` on the HTTP listener.
+- CLI: `haraka auth <command>` could call `runAuthCli(argv)` from `@haraka/auth` (usage in `AUTH_USAGE`); today it
+  runs as `node packages/auth/src/cli.ts -c <dir> <command>`.
 - If the server provides a `kvServiceRef` (Redis), provide it before the auth factory runs: auth uses it for
   sessions and ban counters (`[kv] backend = auto`).
 

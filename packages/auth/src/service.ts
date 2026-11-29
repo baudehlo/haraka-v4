@@ -128,7 +128,7 @@ export async function ldapOptions(cfg: AuthConfig, cwd: string): Promise<LdapDir
   }
 }
 
-async function openDirectory(
+export async function openDirectory(
   cfg: AuthConfig,
   cwd: string,
   log: Logger,
