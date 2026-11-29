@@ -31,14 +31,19 @@ const fail = (code: string, text: string, temporary: boolean) => new HarakaError
 function udp(o: Required<StubResolverOptions>, query: Buffer, id: number, signal?: Cancellable): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const sock = dgram.createSocket(net.isIPv6(o.host) ? 'udp6' : 'udp4')
+    let settled = false
+    const onAbort = () => done(fail('DNS_TIMEOUT', 'aborted', true))
     const done = (err: Error | null, msg?: Buffer) => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
+      ;(signal as AbortSignal | undefined)?.removeEventListener('abort', onAbort)
       sock.close()
       if (err) reject(err)
       else resolve(msg as Buffer)
     }
     const timer = setTimeout(() => done(fail('DNS_TIMEOUT', `no answer from ${o.host}`, true)), o.timeoutMs)
-    ;(signal as AbortSignal | undefined)?.addEventListener('abort', () => done(fail('DNS_TIMEOUT', 'aborted', true)))
+    ;(signal as AbortSignal | undefined)?.addEventListener('abort', onAbort, { once: true })
     sock.on('error', (err) => done(fail('DNS_SERVFAIL', err.message, true)))
     sock.on('message', (msg) => {
       // a reply to another query (or a spoof attempt) is ignored
@@ -52,14 +57,16 @@ function tcp(o: Required<StubResolverOptions>, query: Buffer, signal?: Cancellab
   return new Promise((resolve, reject) => {
     const sock = net.connect({ host: o.host, port: o.port })
     let buf = Buffer.alloc(0)
+    const onAbort = () => done(fail('DNS_TIMEOUT', 'aborted', true))
     const done = (err: Error | null, msg?: Buffer) => {
       clearTimeout(timer)
+      ;(signal as AbortSignal | undefined)?.removeEventListener('abort', onAbort)
       sock.destroy()
       if (err) reject(err)
       else resolve(msg as Buffer)
     }
     const timer = setTimeout(() => done(fail('DNS_TIMEOUT', `no answer from ${o.host} over TCP`, true)), o.timeoutMs)
-    ;(signal as AbortSignal | undefined)?.addEventListener('abort', () => done(fail('DNS_TIMEOUT', 'aborted', true)))
+    ;(signal as AbortSignal | undefined)?.addEventListener('abort', onAbort, { once: true })
     sock.on('error', (err) => done(fail('DNS_SERVFAIL', err.message, true)))
     sock.on('connect', () => {
       const len = Buffer.alloc(2)

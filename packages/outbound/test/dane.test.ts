@@ -21,7 +21,7 @@ import {
   tlsaStrings,
 } from '../src/index.ts'
 import { createLogger, jsonSink } from '@haraka/core'
-import { enqueue } from './support/harness.ts'
+import { enqueue, harness, until } from './support/harness.ts'
 
 const der = (pem: string) => new Uint8Array(new X509Certificate(pem).raw)
 const leaf = new X509Certificate(testCerts.cert)
@@ -233,6 +233,33 @@ describe('DANE (RFC 7672)', () => {
     assert.equal((await daneLookup('mx.unsigned-tlsa.test', 25, dns, true)).state, 'insecure')
     const bogus = await daneLookup('mx.bogus.test', 25, dns, true)
     assert.equal(bogus.state, 'bogus')
+  })
+})
+
+describe('DANE through the runner', () => {
+  it('records TLS-RPT `tlsa` sessions and reads TLS-Required when DANE is on', async () => {
+    const s = await startSink({ tls: { key: testCerts.key, cert: testCerts.cert } })
+    const server = await startDnsServer({
+      'example.test': { secure: true, records: [{ type: 'MX', priority: 10, exchange: 'mx.example.test' }] },
+      'mx.example.test': { secure: true, records: [{ type: 'A', address: '127.0.0.1' }] },
+      '_25._tcp.mx.example.test': { secure: true, records: [{ type: 'TLSA', ...EE311 }] },
+    })
+    closers.push(server.close, () => s.close())
+    const dns = stubResolver({ host: '127.0.0.1', port: server.port })
+    const h = harness({
+      zone: {},
+      ports: { '*': s.port },
+      dane: dns,
+      settings: { tls: { mode: 'opportunistic', verifyDomains: [], noTlsDomains: [], mtaSts: false, dane: true } },
+    })
+    // the runner resolves MX through its own DNS; give it the same view
+    Object.assign(h.dns, { resolve: dns.resolve })
+    await enqueue(h.store, { to: ['b@example.test'] })
+    h.runner.start()
+    await until(() => h.store.size === 0, 5000, 'delivery')
+    await h.close()
+    const p = h.reports.report('example.test', { name: 'H', contact: 'c' }).policies[0]
+    assert.deepEqual([p?.policy['policy-type'], p?.summary['total-successful-session-count']], ['tlsa', 1])
   })
 })
 

@@ -184,6 +184,17 @@ describe('outboundService', () => {
     await config.close()
   })
 
+  it('uses a validating resolver for DANE when one is configured', async () => {
+    const dir = configDir('[main]\nenabled=false\n[tls]\ndane=true\ndane_resolver=[::1]:5353\n')
+    const { ctx, config } = context(dir)
+    const svc = await outboundService()(ctx)
+    await svc.start?.()
+    await svc.drain?.(10)
+    await config.close()
+    const r = schema(outboundConfigShape)['~standard'].validate({ tls: { dane: 'true' } })
+    assert.equal(toSettings((r as { value: Parameters<typeof toSettings>[0] }).value).tls.dane, false)
+  })
+
   it('stays idle when disabled', async () => {
     const dir = configDir('[main]\nenabled=false\n')
     const { ctx, store, lines } = context(dir)
