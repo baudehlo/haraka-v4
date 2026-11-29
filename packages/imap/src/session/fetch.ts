@@ -11,6 +11,8 @@ export interface FetchOptions {
   readonly uid: boolean
   /** CONDSTORE is enabled or CHANGEDSINCE was given: MODSEQ goes into every response (RFC 7162 §3.1.4). */
   readonly modseq: boolean
+  /** CONDSTORE is enabled: a FETCH that set `\\Seen` reports the new MODSEQ with the FLAGS. */
+  readonly condstore: boolean
 }
 
 type BodyItem = Extract<FetchItem, { item: 'BODY[]' | 'BINARY[]' | 'BINARY.SIZE' }>
@@ -273,7 +275,7 @@ export async function fetchResponse(
     }
   }
   if (opts.addFlags && !items.some((i) => i.item === 'FLAGS')) out.push({ item: 'FLAGS', flags: opts.flags(meta) })
-  if ((opts.modseq || items.some((i) => i.item === 'MODSEQ')) && meta.modseq !== undefined)
+  if ((opts.modseq || (opts.addFlags && opts.condstore) || items.some((i) => i.item === 'MODSEQ')) && meta.modseq !== undefined)
     out.push({ item: 'MODSEQ', modseq: meta.modseq })
   return out
 }

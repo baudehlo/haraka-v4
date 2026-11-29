@@ -10,7 +10,8 @@ import { defaultSettings, ImapSession, type ImapSettings, ImapShared } from './s
 export interface ImapHandlerOptions {
   readonly store: StoreService
   readonly sasl: SaslService
-  readonly settings?: Partial<ImapSettings>
+  /** A function is read per connection, so a config reload applies to new sessions. */
+  readonly settings?: Partial<ImapSettings> | (() => Partial<ImapSettings>)
   readonly shared?: ImapShared
   readonly framer?: Partial<FramerLimits>
   readonly parser?: Partial<ParserLimits>
@@ -19,38 +20,42 @@ export interface ImapHandlerOptions {
 }
 
 export interface ImapHandler extends ProtocolHandler<ImapEngineInput, ImapEngineEvent> {
-  readonly settings: ImapSettings
   readonly sessions: ReadonlySet<ImapSession>
 }
 
 /** Binds the IMAP engine and session to the wire driver (08 §3, WP9). */
 export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
-  const settings: ImapSettings = { ...defaultSettings, ...opts.settings }
+  const current = (): ImapSettings => ({
+    ...defaultSettings,
+    ...(typeof opts.settings === 'function' ? opts.settings() : opts.settings),
+  })
   const shared = opts.shared ?? new ImapShared()
-  const engines = new WeakMap<ConnectionInfo, BindableImapEngine>()
+  const engines = new WeakMap<ConnectionInfo, { engine: BindableImapEngine; settings: ImapSettings }>()
   const sessions = new Map<DriverConnection<ImapEngineInput>, ImapSession>()
   const live = new Set<ImapSession>()
-  const framer: FramerLimits = {
-    ...defaultFramerLimits,
-    maxLiteral: settings.appendLimit,
-    maxNonSyncLiteral: settings.literalPlus ? settings.appendLimit : defaultFramerLimits.maxNonSyncLiteral,
-    ...opts.framer,
-  }
-  const engineOpts: ImapEngineOptions = {
-    framer,
-    parser: { ...(opts.parser ? { limits: opts.parser } : {}) },
-    ...(opts.preAuthMs === undefined ? {} : { preAuthMs: opts.preAuthMs }),
-  }
   return {
-    settings,
     sessions: live,
     createEngine(info) {
+      const settings = current()
+      const framer: FramerLimits = {
+        ...defaultFramerLimits,
+        maxLiteral: settings.appendLimit,
+        maxNonSyncLiteral: settings.literalPlus ? settings.appendLimit : defaultFramerLimits.maxNonSyncLiteral,
+        ...opts.framer,
+      }
+      const engineOpts: ImapEngineOptions = {
+        framer,
+        parser: { ...(opts.parser ? { limits: opts.parser } : {}) },
+        ...(opts.preAuthMs === undefined ? {} : { preAuthMs: opts.preAuthMs }),
+      }
       const engine = createImapEngine(engineOpts)
-      engines.set(info, engine)
+      engines.set(info, { engine, settings })
       return engine
     },
     onOpen(conn) {
-      engines.get(conn.info)?.bind(conn.id)
+      const bound = engines.get(conn.info)
+      bound?.engine.bind(conn.id)
+      const settings = bound?.settings ?? current()
       const session = new ImapSession(conn, {
         store: opts.store,
         sasl: opts.sasl,
