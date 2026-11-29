@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | `fts5` (default) | `startFts5Process({ dir: <root>/store/search })` from `@haraka/search-fts5` (one search process; never in the protocol process) | `index.close()` |
 | `fts5-inline` | `createFts5SearchIndex({ dir })` (tests, `nodes=0` small installs) | `index.close()` |
-| `postgres` | `createPostgresSearchIndex({ connectionString, schema })` from `@haraka/search-postgres` (cluster default) | `index.close()` |
+| `postgres` | `await createPostgresSearchIndex({ connectionString, schema, ranking })` from `@haraka/search-postgres` (cluster default; async: it migrates; `ranking = bm25` needs pg_textsearch preloaded and a superuser for `CREATE EXTENSION`) | `index.close()` |
 | `none` | omit `search` (every text SEARCH scans the mailbox's stored indexes) | |
 
 Also `CreateServerOptions.store.search` is declared but not passed to `createStoreService` in create-server.ts.

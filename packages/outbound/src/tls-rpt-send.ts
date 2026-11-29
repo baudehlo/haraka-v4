@@ -143,7 +143,8 @@ export async function sendTlsReports(
               notes: {},
               origin: { session: null, txn: null, remoteIp: null, auth: null },
               dsn: {},
-              body: new Blob([body]).stream(),
+              // a copy: Blob takes only ArrayBuffer-backed views, and `body` may sit on a shared buffer
+              body: new Blob([new Uint8Array(body)]).stream(),
             },
             signal,
           )
