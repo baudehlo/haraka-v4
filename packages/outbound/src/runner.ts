@@ -1,5 +1,5 @@
 import diagnostics_channel from 'node:diagnostics_channel'
-import type { Clock, DnsResolver, EnhancedStatus, HookKernel, Logger, Reply } from '@haraka/core'
+import type { Clock, DnsResolver, EnhancedStatus, HookKernel, Logger, Reply, TlsaRecord } from '@haraka/core'
 import type {
   DeferInfo,
   DeliveryAttempt,
@@ -19,6 +19,7 @@ import type {
 } from '@haraka/queue'
 import { recipientDsn } from '@haraka/smtp'
 import { domainOf, envelopeAddress } from './address.ts'
+import { readHeaderBlock, tlsRequiredNo } from './headers.ts'
 import { classify, type ClassRule, defaultClassRules, permanentStatus, planRetry } from './classify.ts'
 import { isLocal, localReply } from './client.ts'
 import { buildDsn, type DsnAction, type DsnRecipient } from './dsn.ts'
@@ -346,9 +347,15 @@ export class OutboundRunner {
     }
     const body = await this.#o.store.body(item.id, signal)
     const result = await transport.deliver(item, tls.hosts, tls.policy, body, log, signal)
-    const extra = result as Partial<{ tlsAttempts: readonly TlsAttempt[]; peerDsn: boolean }>
+    const extra = result as Partial<{
+      tlsAttempts: readonly TlsAttempt[]
+      peerDsn: boolean
+      tlsa: ReadonlyMap<string, readonly TlsaRecord[]>
+    }>
     for (const a of extra.tlsAttempts ?? []) {
-      this.#o.tlsReports?.record({ domain: dest.domain, policy: tls.policy, attempt: a })
+      const tlsa = a.policy === 'dane' ? extra.tlsa?.get(a.mx) : undefined
+      const policy: TlsPolicy = tlsa ? { ...tls.policy, mode: 'dane', dane: { tlsa } } : tls.policy
+      this.#o.tlsReports?.record({ domain: dest.domain, policy, attempt: a })
     }
     const ended: Ended[] = result.results.map((r) => {
       const host = (r as { host?: string }).host
@@ -403,7 +410,12 @@ export class OutboundRunner {
         attempt: { at: this.#now, mx: '', ip: '', policy: 'mta-sts', result: 'failure', failure: sts.failure },
       })
     }
-    const base = basePolicy(dest.domain, settings.tls, sts?.policy ?? null, requireTls)
+    // only a recipient-side policy can be waived, so the header is read only when there is one
+    const waived =
+      sts?.policy && !requireTls
+        ? tlsRequiredNo(await readHeaderBlock(await this.#o.store.body(item.id, signal)))
+        : false
+    const base = basePolicy(dest.domain, settings.tls, sts?.policy ?? null, requireTls, waived)
     const policy = (await this.#o.kernel.transform('tls_policy', attempt, base)).value
     // RFC 8689 §4.2.1: the next hop's name must be authenticated by MTA-STS or DANE, or be a configured relay
     if (policy.requireTls && fromDns && !(policy.mode === 'mta-sts' && policy.mtaSts?.mode === 'enforce')) {

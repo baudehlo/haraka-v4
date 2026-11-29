@@ -5,12 +5,14 @@ import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@hara
 import type { HarakaService, ServiceFactory } from 'haraka'
 import { outboundConfigShape, type ServiceSettings, toSettings } from './config.ts'
 import type { Dialer } from './dial.ts'
+import { stubResolver } from './dns/client.ts'
 import { dkimKeyStoreRef } from './dkim/plugin.ts'
 import { signMessage } from './dkim/sign.ts'
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
 import { ConnectionPool } from './pool.ts'
 import { OutboundRunner } from './runner.ts'
 import { TlsReportCollector, tlsReportsServiceRef } from './tls-rpt.ts'
+import { sendTlsReports, untilUtcMidnight } from './tls-rpt-send.ts'
 import { SmtpTransport } from './transport.ts'
 
 export interface OutboundServiceOptions {
@@ -52,6 +54,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       idleMs: settings.pool.idleMs,
       maxIdlePerKey: settings.maxPerDestination,
     })
+    const dane = settings.daneResolver ? stubResolver(settings.daneResolver) : undefined
     const transport = (name: string, mode: 'smtp' | 'lmtp') =>
       new SmtpTransport({
         name,
@@ -65,6 +68,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         timeouts: settings.timeouts,
         ...(ca && { ca }),
         ...(clock && { now: () => clock.now() }),
+        ...(dane && { dane }),
         implicitTls: (host) =>
           settings.relay?.implicitTls === true &&
           host.exchange === settings.relay.host &&
@@ -103,14 +107,39 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       ...(clock && { clock }),
       ...(signDsn && { signDsn }),
     })
+    let reportTimer: NodeJS.Timeout | undefined
+    const sendReports = async () => {
+      const results = await sendTlsReports(reports, {
+        dns,
+        store,
+        org: { name: settings.tlsRpt.org, contact: settings.tlsRpt.contact },
+        from: settings.tlsRpt.from,
+        me: settings.me,
+        ...(signDsn && { sign: signDsn }),
+      })
+      for (const r of results) log[r.ok ? 'info' : 'warn'](`TLS-RPT for ${r.domain} to ${r.uri}: ${r.detail}`)
+    }
+    const scheduleReports = () => {
+      reportTimer = setTimeout(
+        () => {
+          if (settings.tlsRpt.enabled)
+            void sendReports().catch((err: Error) => log.error('TLS-RPT sending failed', err))
+          scheduleReports()
+        },
+        untilUtcMidnight((clock ?? Date).now()),
+      )
+      reportTimer.unref()
+    }
     return {
       name: 'outbound',
       provides: [{ ref: tlsReportsServiceRef, impl: reports }],
       async start() {
+        scheduleReports()
         if (settings.enabled) runner.start()
         else log.info('outbound delivery disabled (outbound.ini main.enabled=false)')
       },
       async drain(deadlineMs) {
+        clearTimeout(reportTimer)
         await runner.drain(deadlineMs)
         await pool.close()
       },
