@@ -28,18 +28,49 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
 - Shared HTTP(S) listener (WHATWG Request/Response, longest-prefix mounts, operator token) and the admin API core
   (`/api/v1` livez, readyz, metrics, explain, queue list/get/stats/retry/suspend/delete).
 
-## In progress
+## Done (milestone 2: the suite path)
 
-- Queue FS store (packages/queue, sub-worker `queue-fs`), deliver step + LMTP-in (packages/deliver, sub-worker
-  `deliver`), `npm run dev:suite` + examples/suite, bench v4 target, crash injection, org plugin suites through the
-  real server.
+- FS queue store (`createFsQueueStore`, docs/s-server/queue.md): durable enqueue, v3 queue read and delivered in
+  place, multi-process leases, terminal events, admin ops; conformance kit and kill -9 loop in conformance/server/queue.
+  The server opens it from `queue.ini` (daemon default `<root>/queue`).
+- Deliver (docs/s-server/deliver.md): resolve/alias/list/forward/catch-all, per-account fork, Sieve hook point,
+  classify → Junk, `AccountStore.append`; the local worker; LMTP-in and LMTP-out. Composed as the built-in `deliver`
+  service (deliver.ini, optional `[listener:lmtp]`).
+- Built-in services: `smtp`, `store` (store.ini), `deliver`, `outbound` (@haraka/outbound); hook tables of deliver and
+  outbound merged into the server's.
+- examples/suite: `node packages/haraka/src/cli.ts -c examples/suite` runs SMTP (21025/21587/21465), LMTP (21024),
+  HTTP (21080: JMAP, admin), the store under .work/suite, a DEV directory/SASL from accounts.json. Verified end to end:
+  SMTP in → FS queue → deliver → SQLite store → JMAP Email/query + Email/get.
+- `HttpMount.upgrade` for WebSocket; the process guard (dropped rejections logged, uncaught exceptions exit for the
+  supervisor to restart).
+- Phase 1 exit checks: (b) bench below; (c) crash injection `conformance/server/crash.ts` (native throw/reject/hang/
+  dropped promise in helo, ehlo, mail, rcpt, data_post, queue; v3 throw, never-next, next twice, async reject; Null MX
+  bounce) — the real CLI process survives every case.
 
 ## Numbers
 
-- packages/haraka: 50 tests; coverage 99.1 lines / 97.4 branches / 95.8 functions.
+- packages/haraka 98.0/97.4/95.5 (lines/branches/functions), packages/deliver 99.7/97.3/98.3, packages/queue
+  98.9/96.8/97.4 (from the coverage gate).
+- Bench (`node bench/v4-run.ts`, M4 Pro, load average ~42 from other agents, 10 s runs, v4/v3, ≥ 1 = v4 as good):
+
+  | scenario | msg/s | CPU ms/msg | p99 |
+  | --- | --- | --- | --- |
+  | 2k-lockstep-c50 | 1.72 | 1.64 | 1.65 |
+  | 2k-pipelined-c50 | 0.77 | 1.29 | 0.51 |
+  | 2k-1msg-c50 | 1.20 | 1.12 | 1.27 |
+  | 100k-c50 | 1.71 | 2.23 | 0.41 |
+  | 5m-c10 | 2.76 | 4.33 | 3.40 |
+  | starttls-1msg-c50 | 3.50 | 1.82 | 9.31 |
+  | **2k-c50-noop50** (exit check) | 1.12 | **1.47** | 0.37 |
+  | **idle-5000 RSS/conn** (exit check) | | **0.12** (v4 22 KB vs v3 2.7 KB) | |
+  | 2k-c50-realistic | v4 failed: `process_title` requires `../outbound` | | |
+
+  Exit check (b): CPU/msg with 50 v3 no-op plugins passes (1.47); RSS/conn fails (0.12): being worked on.
 
 ## Gaps
 
+- The realistic bench set: v3 plugins that `require('../outbound')` or other v3 core modules by relative path do not
+  load (no v3 core files in a v4 install).
 - Bodies are not spooled to disk; v3 `transaction.body` (parsed MIME body), attachment hooks and body filters are
   not wired for legacy plugins; `body_filter` and `rcpt_rewrite` are not run yet.
 - The kernel's cross-plugin legacy `deny` detour does not run (each v3 plugin is its own kernel entry).

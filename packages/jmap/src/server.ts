@@ -23,6 +23,7 @@ import { toBase64url } from './push/base64url.ts'
 import { WebPush } from './push/subscription.ts'
 import type { VapidKeys } from './push/vapid.ts'
 import { CloseCode, upgradeWebSocket } from './push/websocket.ts'
+import { contactMethods } from './contacts.ts'
 import { quotaMethods } from './quota.ts'
 import type { AccountResolver } from './standard.ts'
 
@@ -210,6 +211,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     ...vacationMethods(resolve),
     ...blobMethods(resolve, limits),
     ...quotaMethods(resolve),
+    ...contactMethods(resolve),
     ...webPush.methods((ctx) => openAccount(ctx.principal)),
   ])
   const capabilities = new Set<string>(Object.values(CAP).filter((c) => c !== CAP.vapid || opts.vapid))
@@ -244,6 +246,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         supportedDigestAlgorithms: ['sha', 'sha-256'],
       },
       [CAP.quota]: {},
+      [CAP.contacts]: { maxAddressBooksPerCard: null, mayCreateAddressBook: true },
     }
     const wsBase = base.replace(/^http/, 'ws')
     const body = {
@@ -255,6 +258,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         [CAP.websocket]: { url: `${wsBase}${PATHS.ws}`, supportsPush: true },
         [CAP.blob]: {},
         [CAP.quota]: {},
+        [CAP.contacts]: {},
         ...(opts.vapid ? { [CAP.vapid]: { applicationServerKey: toBase64url(opts.vapid.publicKey) } } : {}),
       },
       accounts: {
@@ -266,7 +270,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         },
       },
       primaryAccounts: Object.fromEntries(
-        [CAP.mail, CAP.submission, CAP.vacation, CAP.blob, CAP.quota].map((c) => [c, id]),
+        [CAP.mail, CAP.submission, CAP.vacation, CAP.blob, CAP.quota, CAP.contacts].map((c) => [c, id]),
       ),
       username: principal.username,
       apiUrl: `${base}${PATHS.api}`,

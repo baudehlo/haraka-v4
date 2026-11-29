@@ -1,0 +1,50 @@
+import type { Infer, Shape } from '@haraka/config'
+import type { RuntimeConfig } from './runtime-config.ts'
+
+export type { RuntimeConfig }
+
+/** `webmail.ini`. The app reads the `[main]` values at runtime from `<prefix>/config.json`. */
+export const webmailConfigShape = {
+  main: {
+    title: 'string=Haraka Webmail',
+    /** The JMAP session resource (RFC 8620 §2.2). Another origin must also be listed in `[csp] connect`. */
+    session_url: 'string=/.well-known/jmap',
+    /** Where the sign-in endpoints live (`POST <auth_url>/login`, `GET <auth_url>/session`, `POST <auth_url>/logout`). */
+    auth_url: 'string=/auth',
+    undo_send: { type: 'duration', default: '10s', min: 0, max: 60_000 },
+    /** The built app; empty = this package's `ui-dist`, built at start when missing. */
+    assets: 'string=',
+  },
+  csp: {
+    /** Extra `connect-src` origins (a JMAP server on another origin). */
+    connect: 'list=',
+  },
+} as const satisfies Shape
+
+export type WebmailConfig = Infer<typeof webmailConfigShape>
+
+export function runtimeConfig(c: WebmailConfig): RuntimeConfig {
+  return { title: c.main.title, sessionUrl: c.main.session_url, authUrl: c.main.auth_url, undoSendMs: c.main.undo_send }
+}
+
+/**
+ * The app page's CSP. The message frame is `srcdoc`, so it inherits this policy on top of its own: images allow
+ * any scheme (the frame's policy blocks remote ones until the reader allows them) and styles allow inline.
+ */
+export function appCsp(c: WebmailConfig): string {
+  const connect = ["'self'", ...c.csp.connect].join(' ')
+  return [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https: http:",
+    "font-src 'self' data:",
+    `connect-src ${connect}`,
+    "frame-src 'self' blob:",
+    "manifest-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+  ].join('; ')
+}

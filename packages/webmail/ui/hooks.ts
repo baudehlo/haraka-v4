@@ -1,0 +1,57 @@
+import { createContext } from 'preact'
+import { useContext, useEffect, useRef, useState } from 'preact/hooks'
+import type { AuthClient } from '../src/auth.ts'
+import type { RuntimeConfig } from '../src/runtime-config.ts'
+import type { Draft } from '../src/compose.ts'
+import type { Sanitiser } from '../src/sanitise.ts'
+import type { MailModel } from '../src/state/mail.ts'
+import type { Store } from '../src/state/store.ts'
+
+/** Re-renders when the selected slice changes (by `Object.is`). */
+export function useStore<S extends object, T>(store: Store<S>, select: (s: S) => T): T {
+  const [, force] = useState(0)
+  const selectRef = useRef(select)
+  selectRef.current = select
+  const value = select(store.get())
+  const valueRef = useRef(value)
+  valueRef.current = value
+  useEffect(
+    () =>
+      store.subscribe(() => {
+        if (!Object.is(selectRef.current(store.get()), valueRef.current)) force((n) => n + 1)
+      }),
+    [store],
+  )
+  return value
+}
+
+export interface AppContext {
+  readonly model: MailModel
+  readonly auth: AuthClient
+  readonly config: RuntimeConfig
+  readonly sanitise: Sanitiser
+  compose(draft: Draft, savedId?: string | null): void
+  navigate(hash: string): void
+}
+
+export const Ctx = createContext<AppContext | null>(null)
+
+export function useApp(): AppContext {
+  const ctx = useContext(Ctx)
+  if (ctx === null) throw new Error('no app context')
+  return ctx
+}
+
+/** Downloads a blob through the JMAP client (credentials and CSRF stay in the client) and saves it. */
+export async function saveBlob(model: MailModel, blobId: string, name: string, type: string): Promise<void> {
+  const blob = await model.client.download(blobId, name, type)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.rel = 'noopener'
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}

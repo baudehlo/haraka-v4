@@ -1,0 +1,20 @@
+export type Theme = 'system' | 'light' | 'dark'
+
+/** The theme is a display preference, so it may live in localStorage; nothing secret is ever stored there. */
+const KEY = 'webmail.theme'
+
+export function getTheme(): Theme {
+  const t = localStorage.getItem(KEY)
+  return t === 'light' || t === 'dark' ? t : 'system'
+}
+
+export function applyTheme(theme = getTheme()): void {
+  if (theme === 'system') delete document.documentElement.dataset.theme
+  else document.documentElement.dataset.theme = theme
+}
+
+export function setTheme(theme: Theme): void {
+  if (theme === 'system') localStorage.removeItem(KEY)
+  else localStorage.setItem(KEY, theme)
+  applyTheme(theme)
+}

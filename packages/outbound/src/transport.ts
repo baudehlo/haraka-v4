@@ -32,6 +32,8 @@ export interface SmtpTransportOptions {
   /** Extra trusted CAs for certificate checks; the system roots are used when unset. */
   readonly ca?: readonly (string | Uint8Array)[]
   readonly now?: () => number
+  /** Hosts spoken to with implicit TLS (RFC 8314, a relay on 465) instead of STARTTLS. */
+  readonly implicitTls?: (host: MxHost) => boolean
 }
 
 /** A recipient's outcome with the host that gave the reply, for a DSN's Remote-MTA. */
@@ -136,7 +138,7 @@ export class SmtpTransport implements OutboundTransport {
 
   #target(ip: string, host: MxHost, policy: TlsPolicy) {
     const tls: TlsOptions = {
-      mode: 'starttls',
+      mode: this.#o.implicitTls?.(host) ? 'implicit' : 'starttls',
       certStore: NO_CERTS,
       ...(this.#o.ca && { ca: this.#o.ca }),
       ...(policy.minVersion && { minVersion: policy.minVersion }),

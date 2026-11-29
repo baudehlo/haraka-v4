@@ -2,6 +2,7 @@ import { bodyStructure } from './bodystructure.ts'
 import { decodeWords } from './encoded-word.ts'
 import { envelope } from './envelope.ts'
 import { all, last } from './header.ts'
+import type { Envelope } from './imap-shapes.ts'
 import type { IndexBuilder, IndexedText, IndexMeta, MessageIndex } from './index-schema.ts'
 import { MESSAGE_INDEX_VERSION } from './index-schema.ts'
 import { jmapLists, jmapPart, partName } from './jmap.ts'
@@ -78,6 +79,18 @@ function walk(node: Node, visit: (n: Node) => void): void {
   if (node.message) walk(node.message, visit)
 }
 
+/** Text of the text/* parts inside embedded messages, which SEARCH BODY/TEXT also match (RFC 9051 §6.4.4). */
+function embeddedText(root: Node, sink: TextSink): string[] {
+  const out: string[] = []
+  const visit = (n: Node, embedded: boolean) => {
+    if (embedded && n.kind === 'leaf' && n.mediaType.startsWith('text/')) out.push(sink.text(n))
+    for (const c of n.children) visit(c, embedded)
+    if (n.message) visit(n.message, true)
+  }
+  visit(root, false)
+  return out
+}
+
 class Builder implements IndexBuilder {
   readonly #sink = new TextSink()
   readonly #parser: MimeParser
@@ -119,15 +132,23 @@ class Builder implements IndexBuilder {
       all(root.fields, name)
         .map((f) => decodeWords(f.value))
         .join(', ')
+    // SEARCH FROM/TO/CC/BCC also match the parsed form (RFC 9051 §6.4.4: comments and folding removed)
+    const addresses = (name: string, list: Envelope['from']) =>
+      [
+        decoded(name),
+        ...(list ?? []).flatMap((a) =>
+          a.host === null ? [] : [`${a.name === null ? '' : `${decodeWords(a.name)} `}<${a.mailbox}@${a.host}>`],
+        ),
+      ].join('\n')
     const bodyParts = [...new Set([...lists.textBody, ...lists.htmlBody])].filter((p) => p.type.startsWith('text/'))
     const text: IndexedText = {
       subject: decodeWords(env.subject ?? ''),
-      from: decoded('from'),
-      to: decoded('to'),
-      cc: decoded('cc'),
-      bcc: decoded('bcc'),
+      from: addresses('from', env.from),
+      to: addresses('to', env.to),
+      cc: addresses('cc', env.cc),
+      bcc: addresses('bcc', env.bcc),
       headers: root.fields.map((f) => ({ name: f.name, value: decodeWords(f.value) })),
-      body: bodyParts.map((p) => textOf(p.partId)).join('\n'),
+      body: [...bodyParts.map((p) => textOf(p.partId)), ...embeddedText(root, sink)].join('\n'),
       attachmentNames: lists.attachments.flatMap((p) => {
         const name = partName(nodes.get(p.partId as string) as Node)
         return name === null ? [] : [name]

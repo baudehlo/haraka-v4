@@ -16,9 +16,20 @@
 - `conformance/outbound/memory-queue.ts` is an in-memory `QueueStore` for tests until the FS store lands; the FS store
   should pass the same scenarios (`packages/outbound/test/memory-queue.test.ts` is a start for a queue conformance kit).
 
+## For s-server: mail authentication and filtering
+
+- Default plugin set: `spf`, `dkim`, `arc`, `dmarc` checks and the `auth_results`, `junk` policies from
+  `@haraka/mailauth` on inbound listeners (not on submission, where the client is authenticated); `rspamd`/`clamav`
+  checks when configured; `junkClassify` on `deliver_classify`; `rspamd_learn` with the store hooks.
+- The store observe hooks' ContextSpec must set `ContextView.event` (the `AccountEvent`), so `ctx.event` works.
+- The transaction notes must reach the queue item's `notes` (the `junk` note carries the Junk filing to delivery).
+- `MessageBody.stream({ edited: false })` must give the bytes as received (DKIM/ARC verification, Rspamd, ClamAV).
+
 ## Root files
 
-- `CHANGELOG.md`: `feat(outbound): add outbound delivery service`, `feat(outbound): add DKIM signing plugin`.
+- `CHANGELOG.md`: `feat(outbound): add outbound delivery service`, `feat(outbound): add DKIM signing plugin`,
+  `feat(mailauth): add SPF, DKIM, ARC and DMARC checks`, `feat(rspamd): add Rspamd check and training`,
+  `feat(clamav): add ClamAV check`, `fix(core): treat check results as findings`.
 - No `coverage.config.json` change needed; `packages/outbound/src/**` passes 95/95/95.
 
 ## Adjacent issue (not changed)
