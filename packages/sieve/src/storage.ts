@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import type { AccountId, Cancellable } from '@haraka/core'
+import { type AccountId, type Cancellable, createServiceRef } from '@haraka/core'
 import { type AccountStore, StoreError, type StoreService } from '@haraka/store'
 
 /** Account metadata (RFC 5464 server entries) under this prefix hold the scripts and the delivery-side state. */
@@ -68,6 +68,9 @@ export interface ScriptStore {
   /** Whether a new or replacing script of this size fits (`HAVESPACE`); throws the quota error. */
   checkSpace(account: AccountId, name: string, bytes: number, signal?: Cancellable): Promise<void>
 }
+
+/** The account script store, shared by ManageSieve, JMAP Sieve and delivery; whoever starts first provides it. */
+export const sieveScriptStoreRef = createServiceRef<ScriptStore>('sieve.scripts')
 
 /** RFC 5804 §1.6 names: non-empty, no controls, no U+2028/9; "/" is refused for RFC 6609 global names. */
 export function checkName(name: string, limits: ScriptLimits): void {

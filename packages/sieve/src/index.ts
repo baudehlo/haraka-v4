@@ -43,5 +43,6 @@ export {
   type ScriptLimits,
   type ScriptStore,
   SIEVE_METADATA_ROOT,
+  sieveScriptStoreRef,
   type StoredScript,
 } from './storage.ts'
