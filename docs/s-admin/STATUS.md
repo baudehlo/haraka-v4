@@ -22,10 +22,12 @@ Sources read: RFC 1035, 3596, 5321, 6186, 6376, 7208, 7489 and RFC 9989 (DMARCbi
 | Admin UI at `/admin` (sub-agent): dashboard, domains + onboarding wizard with live DNS checks, DKIM rotation, certificates/ACME, accounts/groups/aliases/tenants/quotas, queue, bans, self-service password/app passwords/TOTP/passkeys | packages/admin-ui | see [admin-ui/STATUS.md](admin-ui/STATUS.md) (46 node tests, 23 Playwright flows); the quickstart test fetches `/admin/` from the written install |
 | Dockerfile (node:26-slim, non-root, read-only root fs), entrypoint, Compose example (+ Rspamd/Valkey profile) | packages/bundle/docker | not built on this machine (load; see Gaps) |
 
+## Server pieces (built here at the orchestrator's request)
+
+- Operator routes accept s-auth operator sessions; TLS listeners use cert stores (ACME) before tls.ini with live swap; `dkim_sign` keys relative to the config dir; `systemResolver` exported; `haraka quickstart`; examples/suite serves `/admin`, the onboard API and autoconfig. Tests: packages/haraka/test/certs-operator.test.ts, packages/admin-ui/test/suite.test.ts.
+
 ## Gaps
 
-- ACME certificates do not reach the SMTP/IMAP/HTTPS listeners until s-server consumes `certStoresExtensionPoint` (requests.md R2).
-- The admin UI's queue and dashboard need s-server to accept s-auth operator sessions on `/api/v1` core routes (R1); from loopback they work today.
 - The Docker image has not been built here (the shared machine was at load 60); the Dockerfile follows the repo layout and was checked by reading only.
 - DNS provider APIs (publishing records automatically, 07 §7.3) are not built; the doctor checks what the operator published.
 

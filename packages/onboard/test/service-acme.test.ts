@@ -106,6 +106,7 @@ test('DANE records from tls.ini and ACME certificates; ACME routes; responder mo
     service.http?.map((m) => m.prefix),
     ['/api/v1/onboard', '/.well-known/acme-challenge'],
   )
+  assert.deepEqual(service.certStores, [acme.certStore])
   await service.start?.()
   await service.drain?.(1000)
   assert.equal(started, 1)

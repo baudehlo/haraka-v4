@@ -13,11 +13,16 @@
 
 ## s-server (`packages/haraka`)
 
-- R1 `authorize` for `operator` mounts: also accept a request that `services.find(webAuthServiceRef)?.verifyRequest(request)` verifies with a principal holding the `operator` role (that check enforces CSRF for cookies). Today `/api/v1/queue`, `readyz`, `metrics`, `explain` answer only the http.ini token or a loopback peer, so the admin UI's queue and dashboard work only from localhost.
-- R2 The wire driver's TLS certificates come from tls.ini read once at boot (`certStore` in create-server.ts). Please consult `certStoresExtensionPoint` stores (core) before tls.ini and honour `CertStore.watch` to swap the SecureContext; onboard's ACME manager provides a `CertStore` (`AcmeManager.certStore`) and would register it there. Until then a certificate issued by ACME is used by DANE records only; copy it to tls.ini's files and restart.
-- R3 `dkimSignPlugin()` is created without `configDir`, so a relative `dkim_sign.ini keys_dir` resolves against the process's working directory, not the config directory. Pass `configDir` (onboard resolves it against the config directory). Quickstart writes an absolute path meanwhile.
-- R4 Export `systemResolver` from `haraka`, so `@haraka/bundle` can drop its copy (`packages/bundle/src/dns.ts`).
-- R5 CLI: `haraka quickstart …` should call `runQuickstartCli(argv, io)` from `@haraka/bundle` (usage `QUICKSTART_USAGE`); today `node packages/bundle/src/cli.ts quickstart <domain>`.
+R1–R5 were built by s-admin at the orchestrator's request (small edits with tests in
+`packages/haraka/test/certs-operator.test.ts`):
+
+- R1 operator mounts also accept an s-auth web session whose principal has the `operator` role (CSRF enforced for
+  cookies; another principal gets 403).
+- R2 TLS listeners (wire and HTTPS) use `layeredCertStore` (`src/cert-stores.ts`): `certStoresExtensionPoint` stores
+  and `HarakaService.certStores` before tls.ini, with `watch` hot swap. WP0 row in docs/wp0/changes.md.
+- R3 `dkimSignPlugin({ configDir })`.
+- R4 `systemResolver` is exported from `haraka`; bundle's copy is gone.
+- R5 `haraka quickstart …` dispatches to `@haraka/bundle` (loaded on demand).
 
 ## Root files
 

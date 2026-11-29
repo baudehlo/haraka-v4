@@ -17,6 +17,7 @@ const USAGE = `usage:
   haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
   haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
   haraka blob verify|repair|rebuild <dir>   the blob pack store
+  haraka quickstart <domain>      write a working suite install (haraka quickstart --help)
   haraka --version`
 
 const readStdin = async (): Promise<string> => {
@@ -157,6 +158,11 @@ export function guardProcess(
 export async function main(argv: readonly string[], io: CliIo = defaultIo): Promise<number | Daemon> {
   // subcommands of other packages take their own options
   if (argv[0] === 'auth') return runAuthCli(argv.slice(1), { out: io.out, err: io.err, stdin: readStdin })
+  if (argv[0] === 'quickstart') {
+    // loaded on demand: the daemon never needs the onboarding and DNS code
+    const { runQuickstartCli } = await import('@haraka/bundle')
+    return runQuickstartCli(argv.slice(1), { out: io.out, err: io.err })
+  }
   if (argv[0] === 'blob') {
     const r = await packCli(argv.slice(1))
     ;(r.code === 0 ? io.out : io.err)(`${r.output}\n`)
