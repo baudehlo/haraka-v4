@@ -18,6 +18,7 @@ import {
 } from '@haraka/core'
 import type { Kernel } from '@haraka/core'
 import type { SaslExchange, SaslService } from '@haraka/auth'
+import { banServiceRef } from '@haraka/ban'
 import { Address as EmailAddress } from '@haraka/email-address'
 import {
   advertise,
@@ -111,6 +112,8 @@ export class SessionDriver {
   /** v3 LOOP: after a connect-time refusal every command but QUIT gets the same reply. */
   #loop: Reply | null = null
   #sasl: SaslExchange | null = null
+  /** Success with server-final data (SCRAM `v=`) sent as a 334, waiting for the client's empty line. */
+  #saslDone: AuthIdentity | null = null
   #authMechanism = ''
   #closed = false
   /** The command waiting for its reply; a v3 plugin answering through `connection.respond` fills it. */
@@ -191,6 +194,11 @@ export class SessionDriver {
     this.#log.notice(
       `connect ip=${s.remote.ip} port=${s.remote.port} local_ip=${s.local.ip} local_port=${s.local.port}`,
     )
+    const ban = await this.#rt.services.find(banServiceRef)?.isBanned(s.remote.ip, this.#conn.signal)
+    if (ban?.banned) {
+      this.#log.notice(`refused banned ${s.remote.ip}${ban.reason ? `: ${ban.reason}` : ''}`)
+      return this.#bannerReply(r(421, '4.7.0', `${s.local.host} Too many failures; try again later`), true)
+    }
     const init = await kernel.lifecycle('connect_init', s)
     if (init.decision) return this.#banner(init.decision, true)
     const rdns = await kernel.provide('lookup_rdns', s)
@@ -649,6 +657,12 @@ export class SessionDriver {
   }
 
   async #authStep(response: string): Promise<void> {
+    const done = this.#saslDone
+    if (done !== null) {
+      this.#saslDone = null
+      if (response === '') return this.#authenticated(done)
+      return this.#submit(r(501, '5.0.0', 'Authentication aborted'))
+    }
     const sasl = this.#sasl as SaslExchange
     if (response === '*') {
       sasl.abort()
@@ -674,6 +688,11 @@ export class SessionDriver {
       this.#log.notice(`AUTH ${this.#authMechanism} failed: ${step.reason}`)
       if (step.reason === 'temporary') return this.#submit(r(454, '4.7.0', 'Temporary authentication failure'))
       return this.#submit(r(535, '5.7.8', 'Authentication failed'))
+    }
+    if (step.data !== undefined && step.data.length > 0) {
+      // RFC 4954 §4: additional data with success goes in a 334; the client answers with an empty line
+      this.#saslDone = step.identity
+      return this.#submit(r(334, undefined, b64(step.data)))
     }
     await this.#authenticated(step.identity)
   }
