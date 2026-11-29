@@ -250,7 +250,11 @@ describe('wire driver: COMPRESS=DEFLATE (RFC 4978)', () => {
       else c.send(next)
       await c.closed
       await tick(20)
-      assert.match(s.lines.join('\n'), Buffer.isBuffer(next) ? /inflate failed/ : /on a compressed connection; closing/)
+      const want = Buffer.isBuffer(next) ? /inflate failed/ : /on a compressed connection; closing/
+      assert.ok(
+        s.lines.some((l) => want.test(l) && l.includes(`[${s.conns[0]?.id}]`)),
+        s.lines.join('\n'),
+      )
       await s.close()
     }
   })
