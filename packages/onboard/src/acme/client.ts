@@ -257,7 +257,9 @@ export class AcmeClient {
       const delay = Math.min(retryAfter ?? this.#o.pollIntervalMs, this.#o.maxRetryAfterMs)
       if (this.#o.now() + delay > deadline)
         throw new AcmeError(`acme: ${url} still ${answer.body.status} after ${this.#o.pollTimeoutMs} ms`)
-      await sleep(delay, undefined, { signal })
+      await sleep(delay, undefined, { signal }).catch((err: unknown) => {
+        throw signal?.reason ?? err
+      })
     }
   }
 

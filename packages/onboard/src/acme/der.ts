@@ -68,8 +68,9 @@ export function oid(dotted: string): Uint8Array {
   return tlv(TAG.OID, Uint8Array.from(out))
 }
 
-/** A BIT STRING of whole bytes: zero unused bits. */
-export const bitString = (bytes: Uint8Array): Uint8Array => tlv(TAG.BIT_STRING, Uint8Array.of(0), bytes)
+/** `unusedBits` trailing bits of the last byte are padding (a named-bit list such as keyUsage, X.690 §11.2.2). */
+export const bitString = (bytes: Uint8Array, unusedBits = 0): Uint8Array =>
+  tlv(TAG.BIT_STRING, Uint8Array.of(unusedBits), bytes)
 
 export const octetString = (bytes: Uint8Array): Uint8Array => tlv(TAG.OCTET_STRING, bytes)
 

@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, type KeyObject, randomBytes, verify } from 'node:crypto'
+import { createHash, createPublicKey, type JsonWebKey, type KeyObject, randomBytes, verify } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { OID } from '../../../packages/onboard/src/acme/index.ts'
@@ -315,7 +315,7 @@ export async function startFakeAcme(o: FakeAcmeOptions): Promise<FakeAcme> {
 
   type Reply = { status: number; body: unknown; headers?: Record<string, string> }
 
-  function signedRoute(route: Route, id: string, s: Signed): Reply {
+  function signedRoute(route: Exclude<Route, 'newNonce'>, id: string, s: Signed): Reply {
     switch (route) {
       case 'newAccount': {
         const tp = thumbprint(s.jwk as JsonWebKey)
@@ -416,8 +416,6 @@ export async function startFakeAcme(o: FakeAcmeOptions): Promise<FakeAcme> {
           headers: { 'content-type': 'application/pem-certificate-chain' },
         }
       }
-      default:
-        throw new Problem(404, `${ERR}malformed`, `no route ${route}`)
     }
   }
 
@@ -474,7 +472,7 @@ export async function startFakeAcme(o: FakeAcmeOptions): Promise<FakeAcme> {
       const fault = faults.failures.findIndex((f) => f.route === route)
       if (fault >= 0) {
         const f = faults.failures.splice(fault, 1)[0] as Fault
-        const headers = f.retryAfter ? { 'retry-after': f.retryAfter } : {}
+        const headers: Record<string, string> = f.retryAfter ? { 'retry-after': f.retryAfter } : {}
         if (f.type === undefined)
           return send(f.status, 'upstream exploded', { 'content-type': 'text/plain', ...headers })
         return send(
