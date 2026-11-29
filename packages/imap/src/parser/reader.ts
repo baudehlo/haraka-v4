@@ -193,10 +193,14 @@ export class Reader {
     return literal
   }
 
-  /** A literal or literal8 holding a whole message (APPEND); may be streamed. */
+  /**
+   * A literal or literal8 holding a whole message (APPEND); may be streamed. A plain literal is *CHAR8, so NUL needs
+   * literal8 (RFC 9051 §9, RFC 3516); a streamed one is checked by whoever reads the stream.
+   */
   literal(binary: boolean): LiteralData {
     const literal = this.#literalAt(binary)
     if (!literal) throw new Fail('Expected a literal')
+    if (literal.kind === 'buffered' && !literal.binary && literal.bytes.includes(0)) throw new Fail('NUL in literal')
     return literal
   }
 

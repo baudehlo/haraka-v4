@@ -110,6 +110,7 @@ describe('parser: authenticated commands', () => {
     const multi = ok('a APPEND x {1}\r\na (\\Seen) ~{1}\r\n\0', AUTH) as { messages: unknown[] }
     assert.equal(multi.messages.length, 2)
     bad('a APPEND x {1}\r\na {1}\r\nb', /MULTIAPPEND is not supported/, AUTH, ['IMAP4rev2'])
+    bad('a APPEND x {1}\r\n\0', /NUL in literal/, AUTH)
     assert.deepEqual((ok('a APPEND x UTF8 (~{2}\r\nhi)', AUTH) as { messages: unknown[] }).messages, [
       {
         flags: [],

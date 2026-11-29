@@ -10,7 +10,7 @@ Details: [imap-wire.md](imap-wire.md) (wire layer, quirks table, oracle results)
 | Check | Result |
 | --- | --- |
 | RFC corpus 100% | 2424 examples from 45 RFCs. 626 of 669 client examples parse to their golden AST. 1693 of 1755 server examples round-trip parse → encode up to canonical form. The other 105 are documented by category in `conformance/imap/corpus/expected.json` (RFC placeholders `[...]`, SASL/DONE lines, RFC ABNF errata, Later-tier syntax, type gaps). The test fails if a documented entry starts passing |
-| Chunk-split and ABNF fuzz clean for 1 h | FUZZ_RESULT |
+| Chunk-split and ABNF fuzz clean for 1 h | clean: seed 20261128, 104,191,146 inputs in 3600 s. Half were generated from RFC 9051 plus 19 extension grammars and half were mutated. 0 failures: every generated command was accepted, framer events and parse results were identical under random splits, nothing threw, max parse 47.6 ms (bound 100 ms), AST size stayed bounded. imap-handler differences: 0 on generated commands. On mutated ones, 12,195,728 are our X-UNKNOWN and 2,994,033 are inputs that imap-handler parses but that break arity or semantics. The rest (95) were NUL in a plain APPEND/REPLACE literal, which we accepted; that is now refused (RFC 9051 `literal` is *CHAR8). After that fix a 5-minute run (seed 20261129, 8.7 M inputs) was clean with 0 such differences |
 | Round trip | parse(encode(x)) = x and encode(parse(y)) = y over generated responses of every `Response` type (fast-check, 3000 cases per run, fixed seed in CI) |
 | 100% coverage | framer, parser, encoder and message-index: 100% lines, branches and functions (`npm run ci`) |
 | Index diff | 0 unexplained differences vs Dovecot 2.4.5 (ENVELOPE, BODYSTRUCTURE, BODY[section] bytes) over 480, 1505 and 3005 messages (imaptest mboxes, edge cases, generated nasty MIME). 3 documented classes: [index-diff.md](index-diff.md) |
@@ -45,6 +45,8 @@ Details: [imap-wire.md](imap-wire.md) (wire layer, quirks table, oracle results)
 - The imapkit diff uses imapkit's parser (imap-handler), not imapkit's per-command checks inside its server.
 - The ABNF generator covers RFC 9051 and the 19 extension RFCs in `EXTENSION_RFCS`. RFC 5256, 9208 and 2971 need
   hand-written glue rules (`GLUE` in generate.ts).
+- A streamed APPEND literal (above the stream threshold) is not checked for NUL by the parser; the session or blob
+  writer must refuse NUL in a non-binary streamed literal.
 - Encoder writes INTERNALDATE in UTC: the `Response` type holds an instant, not the sender's zone.
 
 ## Interface changes
