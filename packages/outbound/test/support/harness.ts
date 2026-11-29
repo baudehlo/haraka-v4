@@ -25,7 +25,7 @@ export const settings = (over: Partial<RunnerSettings> = {}): RunnerSettings => 
   leaseMs: 30_000,
   pollMs: 50,
   retryScheduleMs: [40, 40, 40],
-  maxAgeMs: 60_000,
+  maxAgeMs: 3_600_000,
   delayNoticeMs: 0,
   dsnRet: 'HDRS',
   dsnMaxFullBytes: 1 << 20,

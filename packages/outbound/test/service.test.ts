@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, describe, it } from 'node:test'
+import {
+  createKernel,
+  createLogger,
+  dnsServiceRef,
+  type HookTable,
+  jsonSink,
+  kvServiceRef,
+  clockServiceRef,
+  ServiceRegistry,
+} from '@haraka/core'
+import { createConfigLoader, schema } from '@haraka/config'
+import { type OutboundHooks, queueStoreRef } from '@haraka/queue'
+import type { ServiceContext } from 'haraka'
+import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
+import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
+import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
+import { outboundConfigShape, outboundHookTable, outboundService, tlsReportsServiceRef, toSettings } from '../src/index.ts'
+import { enqueue, until } from './support/harness.ts'
+
+const sinks: Sink[] = []
+const dirs: string[] = []
+after(async () => {
+  await Promise.all(sinks.map((s) => s.close()))
+  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
+})
+
+function context(dir: string, extra: { kv?: boolean } = {}) {
+  const lines: string[] = []
+  const log = createLogger({ sinks: [jsonSink((l) => lines.push(l))], level: 'debug' }, { scope: 'worker:0' })
+  const services = new ServiceRegistry()
+  const store = memoryQueue()
+  services.provide(queueStoreRef, store)
+  services.provide(dnsServiceRef, zoneResolver({ 'relay.test': { A: ['127.0.0.1'] }, 'mx.example.test': { A: ['127.0.0.1'] } }))
+  services.provide(clockServiceRef, { now: () => Date.now(), monotonic: () => performance.now() })
+  if (extra.kv) {
+    const map = new Map<string, string>()
+    services.provide(kvServiceRef, {
+      get: async (k: string) => map.get(k) ?? null,
+      set: async (k: string, v: string) => void map.set(k, v),
+      incr: async () => 0,
+      delete: async () => true,
+    })
+  }
+  const kernel = createKernel<OutboundHooks>({ hooks: outboundHookTable as HookTable<OutboundHooks>, plugins: [], services, log })
+  const config = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
+  const ctx = { config, log, services, kernel, signal: new AbortController().signal } as unknown as ServiceContext
+  return { ctx, store, lines, config }
+}
+
+function configDir(ini: string) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's-outbound-'))
+  dirs.push(dir)
+  fs.writeFileSync(path.join(dir, 'ca.pem'), testCerts.ca)
+  fs.writeFileSync(path.join(dir, 'outbound.ini'), ini.replaceAll('$DIR', dir))
+  return dir
+}
+
+describe('outboundService', () => {
+  it('an empty outbound.ini is valid', () => {
+    const r = schema(outboundConfigShape)['~standard'].validate({})
+    assert.ok(!('issues' in r && r.issues), JSON.stringify(r))
+    const s = toSettings((r as { value: Parameters<typeof toSettings>[0] }).value, 'host.test')
+    assert.equal(s.me, 'host.test')
+    assert.equal(s.retryScheduleMs.length, 25)
+    assert.ok(s.retryScheduleMs.reduce((a, b) => a + b) < s.maxAgeMs)
+    assert.equal(s.relay, null)
+    assert.equal(toSettings((r as { value: Parameters<typeof toSettings>[0] }).value).me, os.hostname())
+  })
+
+  it('delivers through the configured smarthost with AUTH and STARTTLS verify, and drains', async () => {
+    const s = await startSink({ auth: { user: 'u', pass: 'p' }, tls: { key: testCerts.key, cert: testCerts.cert } })
+    sinks.push(s)
+    const dir = configDir(
+      `[main]\nme=out.test\nlocal_mx_ok=true\npoll=50ms\n[tls]\nmode=verify\nca=$DIR/ca.pem\n[relay]\nhost=relay.test\nport=${s.port}\nuser=u\npass=p\n`,
+    )
+    const { ctx, store, lines, config } = context(dir, { kv: true })
+    const svc = await outboundService({ hostname: 'ignored.test' })(ctx)
+    assert.equal(svc.name, 'outbound')
+    assert.equal(svc.provides?.[0]?.ref, tlsReportsServiceRef)
+    await svc.start?.()
+    await enqueue(store, { to: ['x@example.test'] })
+    await until(() => store.size === 0, 5000, 'delivery')
+    assert.equal(s.messages[0]?.authUser, 'u')
+    assert.equal(s.messages[0]?.tls, true)
+    assert.ok(s.commands.some((c) => c.endsWith('EHLO out.test')))
+    assert.match(svc.health?.()[0]?.detail as string, /1 attempts/)
+
+    fs.writeFileSync(path.join(dir, 'outbound.ini'), '[retry]\nschedule=1m*0\n')
+    await config.reload('outbound.ini')
+    assert.ok(lines.some((l) => l.includes('outbound.ini reload ignored')))
+    fs.writeFileSync(path.join(dir, 'outbound.ini'), '[main]\nme=new.test\n')
+    await config.reload('outbound.ini')
+    await svc.drain?.(100)
+    await config.close()
+  })
+
+  it('stays idle when disabled', async () => {
+    const dir = configDir('[main]\nenabled=false\n')
+    const { ctx, store, lines } = context(dir)
+    const svc = await outboundService({ transports: [], ca: [testCerts.ca] })(ctx)
+    await svc.start?.()
+    await enqueue(store, { to: ['x@example.test'] })
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(store.size, 1)
+    assert.ok(lines.some((l) => l.includes('outbound delivery disabled')))
+    await svc.drain?.(10)
+  })
+})

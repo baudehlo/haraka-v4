@@ -185,27 +185,32 @@ export class OutboundRunner {
     for (;;) {
       const n = Math.min(this.#limit(d) - (this.#active.get(key) ?? 0), s.maxConnections - this.#total)
       if (n <= 0 || !this.#running) return
-      let leases: readonly Lease[]
+      // slots are taken before the lease awaits, so concurrent fills of other destinations see them
+      this.#take(key, n)
+      let leases: readonly Lease[] = []
       try {
         leases = await this.#o.store.lease(d, n, s.leaseMs, this.#abort.signal)
       } catch (err) {
         this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
-        return
       }
+      this.#take(key, -n)
       for (const lease of leases) this.#start(lease, key, d)
       if (leases.length < n) return
     }
   }
 
+  #take(key: string, n: number): void {
+    this.#total += n
+    const left = (this.#active.get(key) ?? 0) + n
+    if (left) this.#active.set(key, left)
+    else this.#active.delete(key)
+  }
+
   #start(lease: Lease, key: string, d: Destination): void {
-    this.#active.set(key, (this.#active.get(key) ?? 0) + 1)
-    this.#total++
+    this.#take(key, 1)
     const p = this.#attempt(lease).finally(() => {
       this.#inflight.delete(p)
-      this.#total--
-      const left = (this.#active.get(key) ?? 1) - 1
-      if (left) this.#active.set(key, left)
-      else this.#active.delete(key)
+      this.#take(key, -1)
       this.kick(d)
     })
     this.#inflight.add(p)
