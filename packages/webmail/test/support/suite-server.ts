@@ -84,7 +84,31 @@ async function seed(base: string): Promise<void> {
   if (boxes.list === undefined) throw new Error(`Mailbox/get failed: ${JSON.stringify(boxes)}`)
   const inbox = boxes.list.find((m) => m.role === 'inbox')?.id
   if (inbox === undefined) throw new Error(`no inbox in ${JSON.stringify(boxes)}`)
-  const create: Record<string, unknown> = {}
+  // A 1×1 PNG for the attachment preview.
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const up = (await (
+    await fetch(`${base}/jmap/upload/${accountId}/`, {
+      method: 'POST',
+      headers: { authorization: basic, 'content-type': 'image/png' },
+      body: png,
+    })
+  ).json()) as { blobId: string }
+  const create: Record<string, unknown> = {
+    pic: {
+      mailboxIds: { [inbox]: true },
+      keywords: { $seen: true },
+      from: [{ name: 'Carol Danvers', email: 'carol@example.org' }],
+      to: [{ name: 'Alice', email: ALICE.username }],
+      subject: 'With a picture',
+      receivedAt: '2026-10-01T09:00:00Z',
+      textBody: [{ partId: 't', type: 'text/plain' }],
+      bodyValues: { t: { value: 'See the picture.' } },
+      attachments: [{ blobId: up.blobId, type: 'image/png', name: 'dot.png', disposition: 'attachment' }],
+    },
+  }
   const people = ['Bob Builder <bob@suite.test>', 'Carol Danvers <carol@example.org>', 'Dave Lister <dave@example.net>']
   for (let i = 0; i < 30; i++) {
     const [name, email] = (people[i % people.length] as string).split(/ <|>/) as [string, string]

@@ -3,7 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { emptyDraft, forwardDraft, parseAddresses, replyDraft } from '../src/compose.ts'
 import { addressList, displayName, formatSize, fullDate, hue, initials, linkify, quoteBlocks } from '../src/format.ts'
 import type { Email, EmailBodyPart } from '../src/jmap/types.ts'
+import { previewKind } from '../src/preview.ts'
 import { FRAME_SANDBOX } from '../src/sanitise.ts'
+import type { MailModel } from '../src/state/mail.ts'
 import { saveBlob, useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
 
@@ -321,6 +323,9 @@ function Attachments({ email }: { email: Email }): JSX.Element | null {
     <ul class="attachments" aria-label="Attachments">
       {list.map((a) => (
         <li key={a.partId ?? a.blobId}>
+          {a.blobId && previewKind(a.type, a.size) === 'image' ? (
+            <ImagePreview blobId={a.blobId} name={a.name ?? 'image'} type={a.type} />
+          ) : null}
           <button
             type="button"
             class="attachment"
@@ -334,8 +339,74 @@ function Attachments({ email }: { email: Email }): JSX.Element | null {
             <Icon name="attach" /> <span class="att-name">{a.name ?? 'attachment'}</span>{' '}
             <span class="muted">{formatSize(a.size)}</span>
           </button>
+          {a.blobId && previewKind(a.type, a.size) === 'pdf' ? (
+            <button
+              type="button"
+              class="link"
+              onClick={() => {
+                openPdf(model, a.blobId as string, a.name ?? 'document.pdf').catch((err) =>
+                  model.notify(String(err), true),
+                )
+              }}
+            >
+              Preview
+            </button>
+          ) : null}
         </li>
       ))}
     </ul>
   )
+}
+
+/** A thumbnail from the bytes fetched through the client; `<img>` never runs script. Click to see it larger. */
+function ImagePreview({ blobId, name, type }: { blobId: string; name: string; type: string }): JSX.Element | null {
+  const { model } = useApp()
+  const [url, setUrl] = useState<string | null>(null)
+  const [big, setBig] = useState(false)
+  useEffect(() => {
+    let made: string | null = null
+    let alive = true
+    model.client.download(blobId, name, type).then(
+      (blob) => {
+        made = URL.createObjectURL(blob)
+        if (alive) setUrl(made)
+      },
+      () => {},
+    )
+    return () => {
+      alive = false
+      if (made) URL.revokeObjectURL(made)
+    }
+  }, [blobId, model])
+  if (url === null) return null
+  return (
+    <>
+      <button type="button" class="thumb" aria-label={`Preview ${name}`} onClick={() => setBig(true)}>
+        <img src={url} alt={name} />
+      </button>
+      {big ? (
+        // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively
+        <dialog
+          class="dialog lightbox"
+          open
+          aria-label={name}
+          onClick={() => setBig(false)}
+          onClose={() => setBig(false)}
+        >
+          <img src={url} alt={name} />
+        </dialog>
+      ) : null}
+    </>
+  )
+}
+
+/**
+ * PDF opens in the browser's own viewer in a new tab. The bytes are re-typed as application/pdf, so a mislabelled
+ * part can never be rendered as a page of this origin.
+ */
+async function openPdf(model: MailModel, blobId: string, name: string): Promise<void> {
+  const blob = await model.client.download(blobId, name, 'application/pdf')
+  const url = URL.createObjectURL(new Blob([await blob.arrayBuffer()], { type: 'application/pdf' }))
+  window.open(url, '_blank', 'noopener')
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

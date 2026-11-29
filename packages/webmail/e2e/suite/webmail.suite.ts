@@ -171,6 +171,19 @@ test('installable app: manifest, service worker, offline start, notification opt
   await expect(page.getByRole('button', { name: 'Turn on notifications' })).toBeVisible()
 })
 
+test('attachment previews: an image thumbnail opens larger', async ({ page }) => {
+  await login(page)
+  await page.getByLabel('Search mail').fill('subject:"With a picture"')
+  await expect(page).toHaveURL(/With%20a%20picture/)
+  await expect(rows(page)).toHaveCount(1)
+  await rows(page).first().click()
+  const thumb = page.getByRole('button', { name: 'Preview dot.png' })
+  await expect(thumb).toBeVisible()
+  expect(await thumb.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1)
+  await thumb.click()
+  await expect(page.getByRole('dialog', { name: 'dot.png' })).toBeVisible()
+})
+
 test('folders and search operators against the real query engine', async ({ page }) => {
   await login(page)
   page.once('dialog', (d) => d.accept('Projects'))
