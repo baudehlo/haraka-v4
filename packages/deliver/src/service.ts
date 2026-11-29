@@ -1,0 +1,469 @@
+import { createHash } from 'node:crypto'
+import diagnostics_channel from 'node:diagnostics_channel'
+import type { AccountId, BlobId, Cancellable, Decision, HookKernel, Logger, PrincipalId, QueueId } from '@haraka/core'
+import type { DirectoryBackend } from '@haraka/auth'
+import { type MessageIndex, messageIndexer } from '@haraka/message-index'
+import type { QueueItem } from '@haraka/queue'
+import {
+  type AccountStore,
+  type BlobWriteResult,
+  type ChangeOrigin,
+  type Flag,
+  type MailboxInfo,
+  type SpecialUse,
+  StoreError,
+  type StoreService,
+} from '@haraka/store'
+import { junkReason } from './classify.ts'
+import { deliveryLogContext } from './hooks.ts'
+import type {
+  DeliverHooks,
+  DeliverService,
+  LocalDelivery,
+  LocalRecipient,
+  RecipientOutcome,
+  SieveAction,
+  SieveRunner,
+} from './index.ts'
+import { deferred, failedDsn, fromRefusal, rejected, reply } from './replies.ts'
+import { directoryFailure, Resolver } from './resolve.ts'
+
+/** Alias forwards and Sieve redirects leave through the outbound queue; the server supplies the enqueue. */
+export interface ForwardRequest {
+  readonly item: QueueItem
+  readonly to: readonly string[]
+  readonly reason: 'alias' | 'redirect'
+  /** The account whose Sieve script redirected; null for directory forwards. */
+  readonly account: AccountId | null
+  body(): ReadableStream<Uint8Array>
+}
+
+export interface DeliverServiceOptions {
+  readonly directory: DirectoryBackend
+  readonly store: StoreService
+  /** The process logger; each item's lines are bound to its queue_id and txn_id. */
+  readonly log: Logger
+  /** Runs the `DeliverHooks`; without one only the built-in steps run. */
+  readonly kernel?: HookKernel<DeliverHooks>
+  /** Without one every account gets `keep`. */
+  readonly sieve?: SieveRunner
+  /** Without one, forwards and redirects defer with 451 4.3.5 (system not configured). */
+  readonly forward?: (req: ForwardRequest, signal?: Cancellable) => Promise<readonly QueueId[]>
+  /** The built-in classify policy when no `deliver_classify` plugin decides: a reason files the copy in Junk. */
+  readonly junk?: (item: QueueItem) => string | null
+  /** RFC 5233 subaddress separator. Default `+`. */
+  readonly detailSeparator?: string
+  /** Alias/list/forward hops before a branch is a loop. Default 10. */
+  readonly maxDepth?: number
+  /** Name of the Junk mailbox created when an account has no `\Junk` mailbox. Default `Junk`. */
+  readonly junkMailbox?: string
+  readonly now?: () => number
+}
+
+/** `diagnostics_channel` names the delivery step publishes; `tools/log-ids` marks deliveries from them. */
+export interface DeliverChannels {
+  'haraka:delivery:start': { readonly queue: QueueId }
+  'haraka:delivery:end': { readonly queue: QueueId; readonly outcomes: ReadonlyMap<string, RecipientOutcome> }
+}
+
+const startChannel = diagnostics_channel.channel('haraka:delivery:start')
+const endChannel = diagnostics_channel.channel('haraka:delivery:end')
+
+/** A step ended this account's delivery with an outcome other than `stored`. */
+class Refusal extends Error {
+  readonly outcome: RecipientOutcome
+  constructor(outcome: RecipientOutcome) {
+    super('refused')
+    this.outcome = outcome
+  }
+}
+
+/** Where a copy goes: Inbox, the Junk mailbox, or a named mailbox. */
+type Place =
+  | { readonly kind: 'inbox' }
+  | { readonly kind: 'junk' }
+  | { readonly kind: 'named'; readonly name: string; readonly create: boolean; readonly specialUse?: string }
+
+type Verdict =
+  | { readonly verdict: 'keep'; readonly place: Place }
+  | { readonly verdict: 'refuse'; readonly outcome: RecipientOutcome }
+
+const TEMPORARY_CODES = new Set(['STORE_UNAVAILABLE', 'STORE_IN_USE', 'BLOB_IO', 'SEARCH_UNAVAILABLE'])
+
+/**
+ * Store errors that are about the recipient bounce; every other failure defers, so a store bug retries until the
+ * retry schedule ends instead of bouncing at once.
+ */
+function storeFailure(err: unknown): RecipientOutcome {
+  if (err instanceof StoreError && !err.temporary && !TEMPORARY_CODES.has(err.code)) {
+    if (err.code === 'STORE_OVER_QUOTA' || err.code === 'STORE_LIMIT') return rejected(552, '5.2.2', 'Mailbox full')
+    if (err.code === 'STORE_TOO_BIG') return rejected(552, '5.3.4', 'Message too big for this mailbox')
+    if (err.code === 'STORE_NO_PERMISSION') return rejected(550, '5.7.1', 'Delivery to this mailbox is not permitted')
+  }
+  return deferred(451, '4.3.0', 'Mail store unavailable, try again later')
+}
+
+/** A crash under on_error=tempfail comes back as a tempfail decision on any hook kind. */
+function crashed(decision: Decision | undefined): void {
+  if (decision?.action === 'tempfail') throw new Refusal(fromRefusal(decision))
+}
+
+const PRECEDENCE: readonly RecipientOutcome['outcome'][] = ['deferred', 'stored', 'forwarded', 'discarded', 'rejected']
+
+/**
+ * One queue recipient's outcome over everything it expanded to. Any deferral defers the whole recipient, so a retry
+ * may store a second copy in accounts that already got one (at-least-once).
+ */
+function aggregate(list: readonly RecipientOutcome[], address: string): RecipientOutcome {
+  for (const kind of PRECEDENCE) {
+    const found = list.find((o) => o.outcome === kind)
+    if (found) return found
+  }
+  return rejected(550, '5.4.6', `<${address}>: alias loop`)
+}
+
+async function readAll(body: ReadableStream<Uint8Array>, signal?: Cancellable): Promise<Uint8Array[]> {
+  const chunks: Uint8Array[] = []
+  for await (const chunk of body) {
+    signal?.throwIfAborted()
+    chunks.push(chunk)
+  }
+  return chunks
+}
+
+const streamOf = (chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> =>
+  new ReadableStream({
+    start(c) {
+      for (const chunk of chunks) c.enqueue(chunk)
+      c.close()
+    },
+  })
+
+export function createDeliverService(opts: DeliverServiceOptions): DeliverService {
+  const { directory, store, kernel, sieve } = opts
+  const now = opts.now ?? Date.now
+  const junkName = opts.junkMailbox ?? 'Junk'
+  const isJunk = opts.junk ?? junkReason
+  const resolveOptions = {
+    directory,
+    kernel,
+    detailSeparator: opts.detailSeparator ?? '+',
+    maxDepth: opts.maxDepth ?? 10,
+  }
+
+  async function forward(req: ForwardRequest, log: Logger, signal?: Cancellable): Promise<RecipientOutcome> {
+    if (!opts.forward) {
+      log.warn(`cannot forward to ${req.to.join(', ')}: no forward transport`)
+      return deferred(451, '4.3.5', 'Forwarding is not configured')
+    }
+    try {
+      const queueIds = await opts.forward(req, signal)
+      log.info(`${req.reason} to ${req.to.join(', ')} queued as ${queueIds.join(', ')}`)
+      return { outcome: 'forwarded', queueIds }
+    } catch (err) {
+      signal?.throwIfAborted()
+      log.warn(`forward to ${req.to.join(', ')} failed`, err as Error)
+      return deferred(451, '4.4.0', 'Forwarding failed, try again later')
+    }
+  }
+
+  async function openAccount(account: AccountId, signal?: Cancellable): Promise<AccountStore> {
+    try {
+      return await store.open(account, signal)
+    } catch (err) {
+      if (!(err instanceof StoreError && err.code === 'STORE_NO_MAILBOX')) throw err
+      await store.ensureAccount(account, signal)
+      return store.open(account, signal)
+    }
+  }
+
+  return {
+    async deliver(item, body, signal) {
+      const log = opts.log.child({ ...deliveryLogContext(item), origin: 'deliver' })
+      if (startChannel.hasSubscribers) startChannel.publish({ queue: item.id })
+      const chunks = await readAll(body, signal)
+      const size = chunks.reduce((n, c) => n + c.byteLength, 0)
+      const hash = createHash('sha256')
+      const builder = messageIndexer.builder()
+      for (const c of chunks) {
+        hash.update(c)
+        builder.push(c)
+      }
+      const index = builder.end({ blob: hash.digest('hex') as BlobId, internalDate: now() })
+      const origin: ChangeOrigin = { protocol: 'deliver', session: item.origin.session }
+      const target = (rcpt: LocalRecipient): LocalDelivery => ({ item, rcpt, index })
+      const resolver = new Resolver(resolveOptions, log, target, signal)
+
+      const collected = new Map<string, RecipientOutcome[]>()
+      const accounts = new Map<AccountId, { readonly local: LocalRecipient; readonly rcpts: string[] }>()
+      const forwards = new Map<string, Set<string>>()
+      for (const rcpt of item.rcpts) {
+        if (rcpt.status === 'delivered' || rcpt.status === 'bounced') continue
+        const key = rcpt.address.address
+        const list = collected.get(key) ?? []
+        collected.set(key, list)
+        try {
+          const x = await resolver.expand(rcpt.address)
+          list.push(...x.failures)
+          for (const [account, local] of x.locals) {
+            const group = accounts.get(account)
+            if (group) group.rcpts.push(key)
+            else accounts.set(account, { local, rcpts: [key] })
+          }
+          for (const to of x.forwards) forwards.set(to, (forwards.get(to) ?? new Set()).add(key))
+        } catch (err) {
+          signal?.throwIfAborted()
+          log.warn(`${key}: resolve failed`, err as Error)
+          list.push(directoryFailure(key))
+        }
+      }
+
+      if (forwards.size) {
+        const outcome = await forward(
+          { item, to: [...forwards.keys()], reason: 'alias', account: null, body: () => streamOf(chunks) },
+          log,
+          signal,
+        )
+        for (const key of new Set([...forwards.values()].flatMap((s) => [...s]))) collected.get(key)?.push(outcome)
+      }
+
+      for (const { local, rcpts } of accounts.values()) {
+        const outcome = await deliverAccount(target(local), log.child({ account: local.account as AccountId }))
+        for (const key of rcpts) collected.get(key)?.push(outcome)
+      }
+
+      const outcomes = new Map<string, RecipientOutcome>()
+      for (const [key, list] of collected) {
+        const o = aggregate(list, key)
+        outcomes.set(key, o)
+        log.info(`${key}: ${o.outcome}${'reply' in o ? ` ${o.reply.code} ${o.reply.lines.join(' ')}` : ''}`)
+      }
+      if (endChannel.hasSubscribers) endChannel.publish({ queue: item.id, outcomes })
+      return outcomes
+
+      async function deliverAccount(delivery: LocalDelivery, alog: Logger): Promise<RecipientOutcome> {
+        let outcome: RecipientOutcome
+        try {
+          const actions = await sieveActions(delivery, alog)
+          const verdict = await classify(delivery)
+          outcome =
+            verdict.verdict === 'refuse' ? verdict.outcome : await execute(delivery, actions, verdict.place, alog)
+        } catch (err) {
+          signal?.throwIfAborted()
+          if (err instanceof Refusal) outcome = err.outcome
+          else {
+            alog.error(`delivery to ${delivery.rcpt.address.address} failed`, err as Error)
+            outcome = storeFailure(err)
+          }
+        }
+        kernel?.observe('delivered_local', delivery, outcome)
+        return outcome
+      }
+
+      async function sieveActions(delivery: LocalDelivery, alog: Logger): Promise<readonly SieveAction[]> {
+        let actions: readonly SieveAction[] = [{ action: 'keep' }]
+        const account = delivery.rcpt.account as AccountId
+        if (sieve) {
+          try {
+            const script = await sieve.script(account, signal)
+            if (script) {
+              actions = await sieve.run(
+                script,
+                {
+                  envelope: { from: item.mailFrom, to: delivery.rcpt.address },
+                  index,
+                  body: () => streamOf(chunks),
+                  findings: item.notes,
+                },
+                signal,
+              )
+            }
+          } catch (err) {
+            signal?.throwIfAborted()
+            // RFC 5228 §2.10.6: a run-time error means implicit keep
+            alog.warn('sieve failed, implicit keep', err as Error)
+          }
+        }
+        if (!kernel) return actions
+        const t = await kernel.transform('deliver_sieve', delivery, actions)
+        crashed(t.decision)
+        return t.value
+      }
+
+      async function classify(delivery: LocalDelivery): Promise<Verdict> {
+        const d = kernel ? (await kernel.decide('deliver_classify', delivery)).decision : undefined
+        switch (d?.action) {
+          case 'accept':
+            return { verdict: 'keep', place: { kind: 'inbox' } }
+          case 'quarantine':
+            return {
+              verdict: 'keep',
+              place: d.mailbox === undefined ? { kind: 'junk' } : { kind: 'named', name: d.mailbox, create: true },
+            }
+          case 'reject':
+          case 'tempfail':
+            return { verdict: 'refuse', outcome: fromRefusal(d) }
+          case 'discard':
+            return { verdict: 'refuse', outcome: { outcome: 'discarded', reason: d.reason ?? 'classify' } }
+        }
+        return { verdict: 'keep', place: isJunk(item) === null ? { kind: 'inbox' } : { kind: 'junk' } }
+      }
+
+      async function execute(
+        delivery: LocalDelivery,
+        actions: readonly SieveAction[],
+        keep: Place,
+        alog: Logger,
+      ): Promise<RecipientOutcome> {
+        const copies: { place: Place; flags: readonly Flag[] }[] = []
+        const redirects: string[] = []
+        let discarded = false
+        for (const a of actions) {
+          switch (a.action) {
+            case 'keep':
+              copies.push({ place: keep, flags: a.flags ?? [] })
+              break
+            case 'fileinto':
+              copies.push({
+                place: {
+                  kind: 'named',
+                  name: a.mailbox,
+                  create: a.create,
+                  ...(a.specialUse && { specialUse: a.specialUse }),
+                },
+                flags: a.flags ?? [],
+              })
+              break
+            case 'redirect':
+              redirects.push(a.address)
+              break
+            case 'discard':
+              discarded = true
+              break
+            case 'reject':
+            case 'ereject': {
+              const r = reply(550, '5.7.1', a.reason || 'Rejected by the recipient')
+              return { outcome: 'rejected', reply: r, dsn: failedDsn(r) }
+            }
+            default:
+              alog.info(`sieve ${a.action} is not supported yet; ignored`)
+          }
+        }
+        // the runner applies implicit keep; an empty list cancelled nothing
+        if (actions.length === 0) copies.push({ place: keep, flags: [] })
+        const results: RecipientOutcome[] = []
+        if (redirects.length) {
+          results.push(
+            await forward(
+              { item, to: redirects, reason: 'redirect', account: delivery.rcpt.account, body: () => streamOf(chunks) },
+              alog,
+              signal,
+            ),
+          )
+        }
+        if (copies.length) results.unshift(...(await storeCopies(delivery, copies, alog)))
+        if (results.length) return aggregate(results, delivery.rcpt.address.address)
+        return { outcome: 'discarded', reason: discarded ? 'sieve discard' : 'no action' }
+      }
+
+      async function storeCopies(
+        delivery: LocalDelivery,
+        copies: readonly { place: Place; flags: readonly Flag[] }[],
+        alog: Logger,
+      ): Promise<RecipientOutcome[]> {
+        const principal = delivery.rcpt.principal as NonNullable<LocalRecipient['principal']>
+        const account = delivery.rcpt.account as AccountId
+        const s = await openAccount(account, signal)
+        try {
+          await checkQuota(s, principal.quota)
+          const blob = await writeBlob(s, delivery, principal.id)
+          const done = new Set<string>()
+          const out: RecipientOutcome[] = []
+          for (const { place, flags } of copies) {
+            const mailbox = await mailboxFor(s, place, alog)
+            if (done.has(mailbox.id)) continue
+            done.add(mailbox.id)
+            const r = await s.append(mailbox.id, [{ blob, flags, internalDate: now() }], origin, signal)
+            alog.info(`stored in ${mailbox.name} uid ${r.uids[0]}`)
+            out.push({ outcome: 'stored', account, mailbox, uid: r.uids[0] as number })
+          }
+          return out
+        } finally {
+          await s.close()
+        }
+      }
+
+      async function checkQuota(s: AccountStore, quota: NonNullable<LocalRecipient['principal']>['quota']) {
+        if (!quota || (quota.storage === null && quota.messages === null)) return
+        const root = (await s.quota(signal))[0]
+        const storage = root?.resources.get('STORAGE')?.usage ?? 0
+        const messages = root?.resources.get('MESSAGE')?.usage ?? 0
+        if (
+          (quota.storage !== null && storage + size > quota.storage) ||
+          (quota.messages !== null && messages >= quota.messages)
+        )
+          throw new Refusal(rejected(552, '5.2.2', 'Mailbox full'))
+      }
+
+      async function writeBlob(
+        s: AccountStore,
+        delivery: LocalDelivery,
+        principal: PrincipalId,
+      ): Promise<BlobWriteResult> {
+        let bytes = streamOf(chunks)
+        if (kernel) {
+          const t = await kernel.transform('deliver_encrypt', delivery, bytes, principal)
+          crashed(t.decision)
+          bytes = t.value
+        }
+        const writer = s.blobWriter(signal)
+        try {
+          for await (const chunk of bytes) await writer.write(chunk)
+          return await writer.commit(signal)
+        } catch (err) {
+          await writer.abort()
+          throw err
+        }
+      }
+
+      async function mailboxFor(s: AccountStore, place: Place, alog: Logger): Promise<MailboxInfo> {
+        const boxes = await s.mailboxes(signal)
+        const named = (name: string) =>
+          boxes.find((b) => (name.toUpperCase() === 'INBOX' ? b.name.toUpperCase() === 'INBOX' : b.name === name))
+        const inbox = () => {
+          const found = named('INBOX')
+          if (!found) throw new StoreError('STORE_NO_MAILBOX', 'account has no INBOX')
+          return found
+        }
+        const create = async (name: string, specialUse: readonly SpecialUse[]) => {
+          try {
+            const created = await s.createMailbox(name, { specialUse }, origin, signal)
+            alog.info(`created mailbox ${name}`)
+            return created
+          } catch (err) {
+            if (!(err instanceof StoreError && err.code === 'STORE_EXISTS')) throw err
+            const raced = (await s.mailboxes(signal)).find((b) => b.name === name)
+            if (!raced) throw err
+            return raced
+          }
+        }
+        switch (place.kind) {
+          case 'inbox':
+            return inbox()
+          case 'junk':
+            return boxes.find((b) => b.specialUse.includes('\\Junk')) ?? named(junkName) ?? create(junkName, ['\\Junk'])
+          case 'named': {
+            const special = place.specialUse && boxes.find((b) => b.specialUse.includes(place.specialUse as SpecialUse))
+            if (special) return special
+            const found = named(place.name)
+            if (found?.selectable) return found
+            if (place.create) return create(place.name, place.specialUse ? [place.specialUse as SpecialUse] : [])
+            // RFC 5228 §4.1: filing into a missing mailbox is an error, and errors mean implicit keep
+            alog.info(`fileinto ${place.name}: no such mailbox, kept in INBOX`)
+            return inbox()
+          }
+        }
+      }
+    },
+  }
+}

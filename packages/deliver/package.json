@@ -16,6 +16,8 @@
     "@haraka/core": "*",
     "@haraka/message-index": "*",
     "@haraka/queue": "*",
-    "@haraka/store": "*"
+    "@haraka/smtp": "*",
+    "@haraka/store": "*",
+    "@haraka/wire": "*"
   }
 }
