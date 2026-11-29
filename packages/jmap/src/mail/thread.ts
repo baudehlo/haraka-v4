@@ -1,6 +1,6 @@
 import type { MessageId, ThreadId } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
-import { type Args, isObject, optObject, optStrList, str } from '../args.ts'
+import { type Args, optObject, optStrList, str } from '../args.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
 import { MethodError } from '../errors.ts'
 import { CAP } from '../protocol.ts'
@@ -95,7 +95,6 @@ export function snippetMethods(resolve: AccountResolver): [string, MethodSpec][]
     if (!emailIds) throw new MethodError('invalidArguments', 'emailIds must be given')
     if (emailIds.length > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
     const filter = optObject(args, 'filter')
-    if (filter !== null && !isObject(filter)) throw new MethodError('invalidArguments', 'bad filter')
     const subjectTerms = searchTerms(filter, ['text', 'subject'])
     const bodyTerms = searchTerms(filter, ['text', 'body'])
     const recs: EmailRec[] = []

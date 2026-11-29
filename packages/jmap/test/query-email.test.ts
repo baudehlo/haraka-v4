@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
-import { ALICE, type Harness, harness, type Json, only } from './support.ts'
+import { ALICE, type Harness, harness, type Json, message, only } from './support.ts'
 
 const A = ALICE.accountId
 
@@ -256,5 +256,84 @@ describe('Email/get', () => {
     assert.deepEqual(Object.keys(r.list[0]).toSorted(), ['blobId', 'id', 'receivedAt', 'size'])
     assert.equal(r.list[0].receivedAt, '2026-11-03T14:00:00Z')
     assert.deepEqual(r.notFound, ['missing'])
+  })
+})
+
+describe('SearchSnippet/get', () => {
+  let h: Harness
+  let ids: string[]
+  const LONG = `${'Filler words before the match. '.repeat(10)}The secret ingredient is cardamom & <love>.`
+  before(async () => {
+    h = await harness()
+    await h.deliver(message({ subject: 'Cardamom <buns> & tea', body: LONG, id: 'snip1' }), { date: 2 })
+    await h.deliver(message({ subject: 'Nothing here', body: 'plain words only', id: 'snip2' }), { date: 1 })
+    ids = only(await h.call([['Email/query', { accountId: A }, 'q']])).ids
+  })
+  after(() => h.close())
+
+  const snippets = async (filter: Json, emailIds: Json = ids) =>
+    only(await h.call([['SearchSnippet/get', { accountId: A, filter, emailIds }, 's']]))
+
+  it('marks the terms in the subject and a preview around the first body match, HTML-escaped', async () => {
+    const r = await snippets({ text: 'cardamom' })
+    const [first, second] = r.list
+    assert.equal(first.subject, '<mark>Cardamom</mark> &lt;buns&gt; &amp; tea')
+    assert.match(first.preview, /^.{0,60}The secret ingredient is <mark>cardamom<\/mark> &amp; &lt;love&gt;\.$/)
+    assert.ok(!first.preview.startsWith('Filler words before the match. Filler words before the match. Filler'))
+    assert.deepEqual(second, { emailId: ids[1], subject: null, preview: null })
+    assert.equal(r.notFound, null)
+  })
+
+  it('takes subject terms from subject conditions and body terms from body conditions', async () => {
+    const [first] = (
+      await snippets({ operator: 'AND', conditions: [{ subject: 'tea' }, { body: 'secret ingredient' }] })
+    ).list
+    assert.equal(first.subject, 'Cardamom &lt;buns&gt; &amp; <mark>tea</mark>')
+    assert.match(first.preview, /The <mark>secret<\/mark> <mark>ingredient<\/mark> is/)
+  })
+
+  it('highlights nothing for negated terms, a filter without text, or no filter', async () => {
+    for (const filter of [{ operator: 'NOT', conditions: [{ text: 'cardamom' }] }, { hasKeyword: '$seen' }, null]) {
+      const [first] = (await snippets(filter)).list
+      assert.deepEqual([first.subject, first.preview], [null, null], JSON.stringify(filter))
+    }
+    const [first] = (await snippets({ operator: 'OR' })).list
+    assert.equal(first.subject, null)
+  })
+
+  it('previews the start of the body when only the subject matches', async () => {
+    const [first] = (await snippets({ operator: 'OR', conditions: [{ subject: 'buns' }, { body: 'absent' }] })).list
+    assert.equal(first.subject, 'Cardamom &lt;<mark>buns</mark>&gt; &amp; tea')
+    assert.equal(first.preview, null)
+  })
+
+  it('resolves creation ids, reports unknown ids and checks its arguments', async () => {
+    const drafts = only(
+      await h.call([['Mailbox/get', { accountId: A, ids: null, properties: ['role'] }, 'm']]),
+    ).list.find((m: Json) => m.role === 'drafts').id
+    const [, s] = await h.call([
+      [
+        'Email/set',
+        {
+          accountId: A,
+          create: {
+            c: {
+              mailboxIds: { [drafts]: true },
+              subject: 'fresh cardamom',
+              textBody: [{ partId: 't' }],
+              bodyValues: { t: { value: 'x' } },
+            },
+          },
+        },
+        'e',
+      ],
+      ['SearchSnippet/get', { accountId: A, filter: { subject: 'fresh' }, emailIds: ['#c', 'missing'] }, 's'],
+    ])
+    assert.equal(s[1].list[0].subject, '<mark>fresh</mark> cardamom')
+    assert.deepEqual(s[1].notFound, ['missing'])
+    const err = async (args: Json) => (await h.call([['SearchSnippet/get', { accountId: A, ...args }, 's']]))[0][1].type
+    assert.equal(await err({ filter: null }), 'invalidArguments')
+    assert.equal(await err({ filter: 'x', emailIds: ids }), 'invalidArguments')
+    assert.equal(await err({ emailIds: Array.from({ length: 10_000 }, (_, i) => `e${i}`) }), 'requestTooLarge')
   })
 })
