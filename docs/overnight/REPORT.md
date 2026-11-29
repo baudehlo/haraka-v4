@@ -1,6 +1,6 @@
 # Haraka v4: state after the overnight build (2026-11-29)
 
-`main` at the latest commit passes `npm run ci`: 3,437 tests and the full coverage gate (≥95% per package, 100% on the
+`main` at the latest commit passes `npm run ci`: 3,442 tests and the full coverage gate (≥95% per package, 100% on the
 pure packages). Key decisions and how to change them: `docs/decisions/README.md` (N1–N15, plus one decision file per
 area).
 
@@ -45,17 +45,19 @@ Verified by hand this morning:
 - **Outbound:** v4's delivery path runs at 5,227 msg/s with the memory queue (v3: 754). The FS queue does 600–870 msg/s,
   at par with v3.
 - **IMAP on a 100k-message mailbox:** SELECT 13 ms, BODY search 16 ms, header search 10–43 ms. Every 08 budget is met.
-- **New-blob writes with blob-pack:** 1.4k–2.5k msg/s in-process; 590–810 msg/s through a store process (target 1k).
+- **New-blob writes with blob-pack:** 1.4k–2.5k msg/s in-process. Through a store process: 1,617–1,863 msg/s for one
+  account (target 1k met), but only 700–754 msg/s for 8 accounts. One SQLite file per store process is the next lever
+  (docs/s-packperf).
 
 ## Open (each agent's docs/<name>/STATUS.md has the detail)
 
-- **Performance:** blob-pack through a store process; a 30-minute IMAP soak was started this
+- **Performance:** blob-pack with many accounts per store process; a 30-minute IMAP soak was started this
   morning (results in docs/s-imap/STATUS.md).
 - **Not built:**
   - CalDAV/CardDAV and JMAP Calendars;
   - Sieve `mime`/`foreverypart` and imapsieve;
   - JMAP Contacts sharing;
-  - BURL on submission.
+  - BURL: rejected (N16, security); IMAP URLAUTH is off by default.
 - **Done since the first draft of this report:**
   - server-side Undo Send (JMAP FUTURERELEASE on queue holdUntil);
   - webmail rich-text compose and address-book autocomplete;
