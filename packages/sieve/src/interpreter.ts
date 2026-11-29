@@ -601,11 +601,11 @@ class Run {
         const subject = c.subject === null ? null : this.str(c.subject)
         const from = c.from === null ? null : this.str(c.from)
         const addresses = this.strs(c.addresses)
-        // RFC 5230 §4.2: without :handle, the arguments identify the response
+        // RFC 5230 §4.2: without :handle the arguments identify the response, before variable expansion
         const handle =
           c.handle === null
             ? createHash('sha256')
-                .update(JSON.stringify([reason, subject, from, addresses, c.mime]))
+                .update(JSON.stringify([c.reason, c.subject, c.from, c.addresses, c.mime]))
                 .digest('hex')
             : this.str(c.handle)
         this.add(
@@ -759,13 +759,19 @@ function addressPartOf(a: ParsedAddress, part: AddressPart, separator: string): 
   }
 }
 
-/** RFC 5232 §3: flags are space-separated in each string; duplicates (case-insensitive) collapse. */
+/** RFC 3501 flag: an atom, or a backslash and an atom; \Recent belongs to the server. */
+const FLAG = /^\\?[!#$&'+-[^-z|}~]+$/
+
+/**
+ * RFC 5232 §3: flags are space-separated in each string; duplicates (case-insensitive) collapse and invalid flags are
+ * ignored (§2.1).
+ */
 export function splitFlags(values: readonly string[]): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   for (const v of values)
     for (const f of v.split(' ')) {
-      if (!f || seen.has(f.toLowerCase())) continue
+      if (!FLAG.test(f) || f.toLowerCase() === '\\recent' || seen.has(f.toLowerCase())) continue
       seen.add(f.toLowerCase())
       out.push(f)
     }

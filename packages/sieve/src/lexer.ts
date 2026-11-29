@@ -114,7 +114,7 @@ export function tokenize(source: string): Token[] {
   /** `text:` up to a line holding only ".", with dot-stuffing removed (RFC 5228 §2.4.2). */
   function multiline(start: number): Token {
     const at = pos(start)
-    i += 5
+    i = start + 5
     while (source[i] === ' ' || source[i] === '\t') i++
     if (source[i] === '#') while (i < source.length && source[i] !== '\n') i++
     else if (source[i] === '\r') i++
