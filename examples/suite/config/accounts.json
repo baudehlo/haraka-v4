@@ -1,14 +1,10 @@
 {
-  "domains": [
-    "suite.test"
-  ],
+  "domains": ["suite.test"],
   "accounts": [
     {
       "login": "alice@suite.test",
       "password": "alice-dev-password",
-      "aliases": [
-        "postmaster@suite.test"
-      ]
+      "aliases": ["postmaster@suite.test"]
     },
     {
       "login": "bob@suite.test",

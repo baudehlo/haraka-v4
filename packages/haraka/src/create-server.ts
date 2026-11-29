@@ -74,7 +74,6 @@ import { storeService } from './store-service.ts'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
-
 interface Running {
   readonly mount: TcpMount
   readonly listener: RunningListener

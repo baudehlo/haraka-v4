@@ -14,7 +14,11 @@ import type { HarakaService, ServiceContext } from 'haraka'
 
 interface Accounts {
   readonly domains: readonly string[]
-  readonly accounts: readonly { readonly login: string; readonly password: string; readonly aliases?: readonly string[] }[]
+  readonly accounts: readonly {
+    readonly login: string
+    readonly password: string
+    readonly aliases?: readonly string[]
+  }[]
 }
 
 /**
@@ -56,7 +60,8 @@ export async function service(ctx: ServiceContext): Promise<HarakaService> {
     principal: async (id) => principals.get(id) ?? null,
     lookup: async (login) => principals.get(login.toLowerCase()) ?? null,
     resolveAddress: resolve,
-    domain: async (name) => (domains.has(name.toLowerCase()) ? { name: name as DomainName, tenant: null, kind: 'local' } : null),
+    domain: async (name) =>
+      domains.has(name.toLowerCase()) ? { name: name as DomainName, tenant: null, kind: 'local' } : null,
     verifyPassword: async (id, password) => ({ ok: principals.get(id)?.password === password, credential: 'password' }),
   }
   const identity = (p: Principal, mechanism: string): AuthIdentity => ({
