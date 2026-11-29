@@ -111,7 +111,8 @@ async function readFully(handle: FileHandle, buf: Buffer, position: number): Pro
   let done = 0
   while (done < buf.length) {
     const { bytesRead } = await handle.read(buf, done, buf.length - done, position + done)
-    // node:coverage ignore next 1 -- WHY: only a file truncated between fstat and read reaches this
+    // only a file truncated between fstat and read reaches this
+    /* node:coverage ignore next 1 */
     if (bytesRead === 0) throw new CorruptFileError('unexpected end of queue file')
     done += bytesRead
   }
