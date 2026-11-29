@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { AuthClient, AuthError } from '../src/auth.ts'
+import { JmapError } from '../src/jmap/client.ts'
+import { formatRoute, parseRoute } from '../src/routes.ts'
+import {
+  fromUtcDate,
+  getVacation,
+  setVacation,
+  supportsVacation,
+  toUtcDate,
+  updateIdentity,
+} from '../src/state/settings.ts'
+import { cookieFetch } from './support/http.ts'
+import { fixture } from './support/fixture.ts'
+
+test('identity and vacation settings round trip through JMAP', async () => {
+  const f = await fixture(1)
+  try {
+    const id = [...f.fake.account().identities.keys()][0] as string
+    await updateIdentity(f.client, id, {
+      name: 'Alice B',
+      textSignature: 'sig',
+      replyTo: [{ name: null, email: 'r@x.org' }],
+    })
+    assert.equal(f.fake.account().identities.get(id)?.textSignature, 'sig')
+    await assert.rejects(
+      updateIdentity(f.client, 'nope', { name: 'x' }),
+      (e: unknown) => e instanceof JmapError && e.type === 'notFound',
+    )
+    assert.equal(supportsVacation(f.client), true)
+    const v = await getVacation(f.client)
+    assert.equal(v.isEnabled, false)
+    await setVacation(f.client, {
+      isEnabled: true,
+      subject: 'Away',
+      textBody: 'Back Monday',
+      fromDate: '2026-12-01T00:00:00Z',
+      toDate: null,
+    })
+    const after = await getVacation(f.client)
+    assert.equal(after.isEnabled, true)
+    assert.equal(after.subject, 'Away')
+  } finally {
+    await f.close()
+  }
+})
+
+test('a server without VacationResponse', async () => {
+  const f = await fixture(1, { vacation: false })
+  try {
+    assert.equal(supportsVacation(f.client), false)
+    await assert.rejects(getVacation(f.client), (e: unknown) => e instanceof JmapError && e.type === 'unknownMethod')
+  } finally {
+    await f.close()
+  }
+})
+
+test('getVacation with an empty list', async () => {
+  const { JmapClient } = await import('../src/jmap/client.ts')
+  const client = new JmapClient({
+    sessionUrl: 'http://x/s',
+    fetch: async (url) =>
+      url === 'http://x/s'
+        ? Response.json({
+            capabilities: { 'urn:ietf:params:jmap:core': { maxCallsInRequest: 8 } },
+            accounts: {},
+            primaryAccounts: { 'urn:ietf:params:jmap:mail': 'A' },
+            apiUrl: '/api',
+            downloadUrl: '/d',
+            uploadUrl: '/u',
+            eventSourceUrl: '/e',
+            state: '1',
+            username: 'u',
+          })
+        : Response.json({ methodResponses: [['VacationResponse/get', { list: [] }, 'c1']] }),
+  })
+  await assert.rejects(getVacation(client), /no VacationResponse/)
+})
+
+test('datetime-local conversions', () => {
+  assert.equal(toUtcDate(''), null)
+  assert.equal(toUtcDate('garbage'), null)
+  assert.match(toUtcDate('2026-12-01T09:30') ?? '', /^2026-12-0\dT\d\d:30:00Z$/)
+  assert.equal(fromUtcDate(null), '')
+  assert.equal(fromUtcDate('2026-12-01T09:30:00Z', 0), '2026-12-01T09:30')
+  assert.equal(fromUtcDate('2026-12-01T09:30:00Z', -60), '2026-12-01T10:30')
+  assert.equal(typeof fromUtcDate('2026-12-01T09:30:00Z'), 'string')
+})
+
+test('AuthClient: session, login, CSRF header, logout', async () => {
+  const f = await fixture(1)
+  try {
+    const auth = new AuthClient(`${f.url}/auth/`, cookieFetch())
+    assert.equal(await auth.session(), null)
+    assert.deepEqual(auth.headers(), {})
+    await assert.rejects(
+      auth.login('alice@example.com', 'wrong'),
+      (e: unknown) => e instanceof AuthError && e.status === 401,
+    )
+    const s = await auth.login('alice@example.com', 'alice-password')
+    assert.equal(s.username, 'alice@example.com')
+    assert.equal(auth.current?.csrfToken, s.csrfToken)
+    assert.deepEqual(auth.headers(), { 'x-csrf-token': s.csrfToken })
+    assert.equal((await auth.session())?.csrfToken, s.csrfToken)
+    await auth.logout()
+    assert.equal(auth.current, null)
+    assert.equal(await auth.session(), null)
+    assert.equal(f.fake.sessions.size, 1)
+  } finally {
+    await f.close()
+  }
+})
+
+test('AuthClient error statuses', async () => {
+  const at = (status: number) => new AuthClient('/auth', async () => new Response('{}', { status }))
+  await assert.rejects(at(429).login('a', 'b'), /Too many attempts/)
+  await assert.rejects(at(500).login('a', 'b'), /Sign-in failed \(500\)/)
+  await assert.rejects(at(403).login('a', 'b'), /Wrong username/)
+  await assert.rejects(at(502).session(), /answered 502/)
+  await new AuthClient('/auth', async () => Promise.reject(new Error('down'))).logout()
+  const real = new AuthClient('http://127.0.0.1:1/auth')
+  await assert.rejects(real.session())
+})
+
+test('routes', () => {
+  assert.deepEqual(parseRoute(''), { kind: 'mail', mailboxId: null, search: '', thread: null })
+  assert.deepEqual(parseRoute('#/mailbox/m1/thread/e%2F2'), {
+    kind: 'mail',
+    mailboxId: 'm1',
+    search: '',
+    thread: 'e/2',
+  })
+  assert.deepEqual(parseRoute('#/search/from%3Abob/thread/e1'), {
+    kind: 'mail',
+    mailboxId: null,
+    search: 'from:bob',
+    thread: 'e1',
+  })
+  assert.deepEqual(parseRoute('#/search'), { kind: 'mail', mailboxId: null, search: '', thread: null })
+  assert.deepEqual(parseRoute('#/settings/vacation'), { kind: 'settings', tab: 'vacation' })
+  assert.deepEqual(parseRoute('#/settings'), { kind: 'settings', tab: '' })
+  assert.deepEqual(parseRoute('#/mailbox/%E0%A4%A'), { kind: 'mail', mailboxId: '%E0%A4%A', search: '', thread: null })
+  assert.equal(formatRoute({ kind: 'settings', tab: '' }), '#/settings')
+  assert.equal(formatRoute({ kind: 'settings', tab: 'a b' }), '#/settings/a%20b')
+  assert.equal(formatRoute({ kind: 'mail', mailboxId: null, search: '', thread: null }), '#/')
+  assert.equal(formatRoute({ kind: 'mail', mailboxId: null, search: '', thread: 't' }), '#/mailbox//thread/t')
+  assert.deepEqual(parseRoute('#/mailbox//thread/t'), { kind: 'mail', mailboxId: null, search: '', thread: 't' })
+  assert.equal(formatRoute({ kind: 'mail', mailboxId: 'm', search: 'a/b', thread: 't' }), '#/search/a%2Fb/thread/t')
+  assert.equal(formatRoute({ kind: 'mail', mailboxId: 'm', search: '', thread: null }), '#/mailbox/m')
+  for (const r of [
+    { kind: 'mail', mailboxId: 'm', search: '', thread: 'x' },
+    { kind: 'mail', mailboxId: null, search: 'q', thread: null },
+  ] as const)
+    assert.deepEqual(parseRoute(formatRoute(r)), r)
+})

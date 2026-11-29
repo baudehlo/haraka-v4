@@ -62,6 +62,8 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
       if (request.method !== 'GET' && request.method !== 'HEAD')
         return new Response('method not allowed', { status: 405, headers: headers({ allow: 'GET, HEAD' }) })
       const url = new URL(request.url)
+      if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`))
+        return new Response('not found', { status: 404, headers: headers({ 'content-type': 'text/plain' }) })
       const rest = url.pathname.slice(prefix.length)
       if (rest === '')
         return new Response(null, { status: 308, headers: headers({ location: `${prefix}/${url.search}` }) })

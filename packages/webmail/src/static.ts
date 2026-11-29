@@ -30,7 +30,9 @@ export interface Asset {
 export function asset(name: string, body: Uint8Array): Asset {
   const type = TYPES[path.extname(name).toLowerCase()] ?? 'application/octet-stream'
   const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`
-  const compressible = /^(text\/|application\/(json|manifest)|image\/svg)/.test(type) && body.length >= 1024
+  // Source maps are fetched only by developer tools; compressing them at q11 would dominate start time.
+  const compressible =
+    /^(text\/|application\/(json|manifest)|image\/svg)/.test(type) && body.length >= 1024 && !name.endsWith('.map')
   return {
     type,
     body,

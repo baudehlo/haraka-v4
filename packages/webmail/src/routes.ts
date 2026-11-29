@@ -10,7 +10,7 @@ export function parseRoute(hash: string): Route {
   const thread = parts[2] === 'thread' ? (parts[3] ?? null) : null
   if (parts[0] === 'settings') return { kind: 'settings', tab: parts[1] ?? '' }
   if (parts[0] === 'search') return { kind: 'mail', mailboxId: null, search: parts[1] ?? '', thread }
-  if (parts[0] === 'mailbox' && parts[1]) return { kind: 'mail', mailboxId: parts[1], search: '', thread }
+  if (parts[0] === 'mailbox') return { kind: 'mail', mailboxId: parts[1] || null, search: '', thread }
   return { kind: 'mail', mailboxId: null, search: '', thread: null }
 }
 

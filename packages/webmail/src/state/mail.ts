@@ -164,9 +164,10 @@ export class MailModel {
       await this.client.connect()
       const identities = this.client.call<GetResponse<Identity>>('Identity/get', {}).catch(() => ({ list: [] }))
       await this.loadMailboxes()
-      this.store.set({ identities: (await identities).list, status: 'ready' })
+      this.store.set({ identities: (await identities).list })
       const inbox = this.mailbox('inbox') ?? this.state.mailboxes[0]
       await this.setView({ mailboxId: inbox?.id ?? null, search: '' })
+      this.store.set({ status: 'ready' })
     } catch (err) {
       this.store.set({ status: 'error' })
       this.notify(errorText(err), true)
@@ -198,20 +199,21 @@ export class MailModel {
     const { filter, errors } = this.filterFor(view)
     this.store.set({
       view,
-      list: { ...emptyList(this.#key), filter, errors },
+      list: { ...emptyList(this.#key), filter, errors, loaded: errors.length > 0 },
       selected: new Set(),
       anchor: null,
       cursor: null,
       open: null,
     })
-    await this.ensureRange(0, PAGE)
+    // A search the parser could not fully read shows its errors and no results, not a broader result set.
+    if (errors.length === 0) await this.ensureRange(0, PAGE)
   }
 
   /** Loads the pages covering `[start, end)` that are not loaded or loading. */
   async ensureRange(start: number, end: number): Promise<void> {
     const list = this.state.list
     const first = Math.floor(Math.max(0, start) / PAGE)
-    const last = list.loaded ? Math.floor((Math.min(end, list.total) - 1) / PAGE) : first
+    const last = list.queryState !== null ? Math.floor((Math.min(end, list.total) - 1) / PAGE) : first
     const loads: Promise<void>[] = []
     for (let p = first; p <= last; p++) {
       if (this.#pages.has(p)) continue

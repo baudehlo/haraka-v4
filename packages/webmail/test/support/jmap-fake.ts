@@ -234,7 +234,7 @@ export class JmapFake {
   readonly outbox: { from: string; rcpt: string[]; subject: string; emailId: string }[] = []
   readonly #options: FakeOptions
   readonly #streams = new Set<EventStream>()
-  /** Fails the next N API requests with 500, for retry tests. */
+  /** Fails the next N API or upload requests with 500. */
   failNext = 0
 
   constructor(options: FakeOptions = {}) {
@@ -356,6 +356,10 @@ export class JmapFake {
   }
 
   async #upload(account: FakeAccount, req: Request): Promise<Response> {
+    if (this.failNext > 0) {
+      this.failNext -= 1
+      return problem('serverFail', 500, 'injected failure')
+    }
     const data = new Uint8Array(await req.arrayBuffer())
     const type = req.headers.get('content-type') ?? 'application/octet-stream'
     const blobId = account.addBlob(data, type)

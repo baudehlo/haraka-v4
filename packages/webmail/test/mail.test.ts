@@ -1,0 +1,433 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, describe, test } from 'node:test'
+import { JmapError } from '../src/jmap/client.ts'
+import type { Email, StateChange } from '../src/jmap/types.ts'
+import { applyPatch, applyQueryChanges, errorText, inversePatch, MailModel, PAGE } from '../src/state/mail.ts'
+import { type Fixture, fixture } from './support/fixture.ts'
+import type { FakeEmail } from './support/jmap-fake.ts'
+
+const incoming = (subject: string, extra: Partial<FakeEmail> = {}) => ({
+  keywords: {},
+  receivedAt: new Date('2026-11-29T10:00:00Z').toISOString(),
+  sentAt: new Date('2026-11-29T10:00:00Z').toISOString(),
+  messageId: [`${subject.replace(/\W/g, '')}@x`],
+  inReplyTo: null,
+  references: null,
+  from: [{ name: 'Zed', email: 'zed@example.net' }],
+  to: [{ name: null, email: 'alice@example.com' }],
+  cc: [],
+  bcc: [],
+  replyTo: null,
+  subject,
+  text: `body of ${subject}`,
+  html: null,
+  attachments: [],
+  ...extra,
+})
+
+describe('MailModel', () => {
+  let f: Fixture
+  let m: MailModel
+  beforeEach(async () => {
+    f = await fixture(130)
+    m = new MailModel(f.client, { now: () => new Date('2026-11-29T12:00:00Z') })
+    await m.start()
+  })
+  afterEach(() => f.close())
+
+  const box = (role: string) => m.mailbox(role)?.id as string
+
+  test('start loads folders, identities and the first inbox page', () => {
+    const s = m.state
+    assert.equal(s.status, 'ready')
+    assert.equal(s.tree[0]?.mailbox.role, 'inbox')
+    assert.equal(s.identities[0]?.email, 'alice@example.com')
+    assert.equal(s.view.mailboxId, box('inbox'))
+    assert.ok(s.list.total > PAGE)
+    assert.equal(s.list.ids.filter(Boolean).length, PAGE)
+    const row = m.row(0)
+    assert.ok(row !== undefined && row.count >= 1)
+    assert.equal(m.row(PAGE + 1), undefined)
+  })
+
+  test('ensureRange loads later pages once, and nothing past the end', async () => {
+    const total = m.state.list.total
+    await Promise.all([m.ensureRange(PAGE, total + 10), m.ensureRange(PAGE, PAGE + 1)])
+    assert.equal(m.state.list.ids.filter(Boolean).length, total)
+    assert.ok(m.row(total - 1) !== undefined)
+  })
+
+  test('the inbox list collapses threads: rows are thread representatives', async () => {
+    await m.ensureRange(0, m.state.list.total)
+    const reps = m.state.list.ids as string[]
+    const threads = new Set(reps.map((id) => m.emails.get(id)?.threadId))
+    assert.equal(threads.size, reps.length)
+    assert.ok(reps.some((_, i) => (m.row(i)?.count ?? 0) > 1))
+  })
+
+  test('cursor moves with j/k and opens the next thread when one is open', async () => {
+    await m.moveCursor(1)
+    const first = m.state.list.ids[0] as string
+    assert.equal(m.state.cursor, first)
+    await m.moveCursor(1)
+    assert.equal(m.state.cursor, m.state.list.ids[1])
+    await m.moveCursor(-5)
+    assert.equal(m.state.cursor, first)
+    await m.openThread(first)
+    await m.moveCursor(1)
+    const second = m.state.list.ids[1] as string
+    assert.equal(m.state.open?.threadId, m.emails.get(second)?.threadId)
+  })
+
+  test('opening a thread loads bodies and marks it read on the server', async () => {
+    await m.ensureRange(0, m.state.list.total)
+    const i = m.state.list.ids.findIndex((_, n) => m.row(n)?.unread)
+    const rep = m.state.list.ids[i] as string
+    await m.openThread(rep)
+    const open = m.state.open
+    assert.ok(open !== null && !open.loading)
+    const last = m.emails.get(open.emailIds.at(-1) as string) as Email
+    assert.ok(last.bodyValues !== undefined)
+    assert.equal(m.row(i)?.unread, false)
+    for (const id of open.emailIds) assert.equal(f.fake.account().emails.get(id)?.keywords.$seen, true)
+    m.closeThread()
+    assert.equal(m.state.open, null)
+  })
+
+  test('opening an uncached or vanished message', async () => {
+    const e = f.fake.deliver('alice@example.com', incoming('Deep link'))
+    await m.openThread(e.id)
+    assert.equal(m.state.open?.threadId, e.threadId)
+    await m.openThread('nope')
+    assert.match(m.state.toast?.message ?? '', /no longer exists/)
+  })
+
+  test('selection: toggle, shift-range, all, clear; targets prefer the selection', () => {
+    const ids = m.state.list.ids as string[]
+    m.toggleSelect(ids[2] as string)
+    m.selectRange(ids[5] as string)
+    assert.deepEqual([...m.state.selected].sort(), ids.slice(2, 6).sort())
+    m.toggleSelect(ids[3] as string)
+    assert.equal(m.state.selected.has(ids[3] as string), false)
+    assert.deepEqual(m.targets().sort(), [ids[2], ids[4], ids[5]].sort())
+    m.clearSelection()
+    m.selectRange('not-loaded')
+    assert.deepEqual([...m.state.selected], ['not-loaded'])
+    m.selectAll()
+    assert.equal(m.state.selected.size, PAGE)
+    m.clearSelection()
+    m.setCursor(ids[0] as string)
+    assert.deepEqual(m.targets(), [ids[0]])
+    m.setCursor(null)
+    assert.deepEqual(m.targets(), [])
+  })
+
+  test('flag toggles on the latest message, unflag clears the thread; undo restores', async () => {
+    await m.ensureRange(0, m.state.list.total)
+    const i = m.state.list.ids.findIndex((_, n) => (m.row(n)?.count ?? 0) > 1 && !m.row(n)?.flagged)
+    const rep = m.state.list.ids[i] as string
+    await m.toggleFlag([rep])
+    assert.equal(m.row(i)?.flagged, true)
+    const flagged = m.threadEmails([rep]).filter((id) => f.fake.account().emails.get(id)?.keywords.$flagged)
+    assert.equal(flagged.length, 1)
+    assert.match(m.state.toast?.message ?? '', /Flagged 1 conversation/)
+    await m.toggleFlag([rep])
+    assert.equal(m.row(i)?.flagged, false)
+    await m.undo()
+    assert.equal(m.row(i)?.flagged, true)
+    assert.equal(m.state.toast?.message, 'Undone')
+  })
+
+  test('toggleRead and setKeyword on the cursor', async () => {
+    m.setCursor(m.state.list.ids[0] as string)
+    const before = m.row(0)?.unread
+    await m.toggleRead()
+    assert.equal(m.row(0)?.unread, !before)
+    await m.setKeyword(m.targets(), '$custom', true)
+    assert.match(m.state.toast?.message ?? '', /Updated/)
+    await m.toggleFlag([])
+  })
+
+  test('archive moves the thread out of the view, advances the open thread, and undo brings it back', async () => {
+    const ids = m.state.list.ids as string[]
+    const total = m.state.list.total
+    const rep = ids[0] as string
+    await m.openThread(rep)
+    await m.archive([rep])
+    assert.equal(m.state.list.total, total - 1)
+    assert.equal(m.state.list.ids.includes(rep), false)
+    assert.equal(m.state.cursor, ids[1])
+    for (const id of m.threadEmails([rep]))
+      assert.ok(box('archive') in (f.fake.account().emails.get(id)?.mailboxIds ?? {}))
+    await m.undo()
+    assert.equal(m.state.list.ids.includes(rep), true)
+    assert.equal(m.state.list.total, total)
+  })
+
+  test('delete moves to Trash; in Trash it destroys; spam moves to Junk', async () => {
+    const rep = m.state.list.ids[0] as string
+    const threadIds = m.threadEmails([rep], true)
+    await m.remove([rep])
+    for (const id of threadIds) assert.ok(box('trash') in (f.fake.account().emails.get(id)?.mailboxIds ?? {}))
+    await m.setView({ mailboxId: box('trash'), search: '' })
+    assert.ok(m.state.list.ids.includes(rep))
+    m.setCursor(rep)
+    await m.remove()
+    for (const id of threadIds) assert.equal(f.fake.account().emails.has(id), false)
+    assert.match(m.state.toast?.message ?? '', /for good/)
+    await m.destroy([])
+    await m.setView({ mailboxId: box('inbox'), search: '' })
+    const next = m.state.list.ids[0] as string
+    await m.markSpam([next])
+    assert.ok(box('junk') in (f.fake.account().emails.get(next)?.mailboxIds ?? {}))
+  })
+
+  test('moving the only/last row clears the cursor; moving to the same folder does nothing', async () => {
+    await m.setView({ mailboxId: box('inbox'), search: 'subject:"Invoice"' })
+    const reps = m.state.list.ids as string[]
+    m.setCursor(reps[0] as string)
+    await m.move(reps, box('archive'))
+    assert.equal(m.state.cursor, null)
+    assert.equal(m.state.list.total, 0)
+    await m.setView({ mailboxId: box('inbox'), search: '' })
+    const toast = m.state.toast
+    await m.move([m.state.list.ids[0] as string], box('inbox'))
+    assert.equal(m.state.toast, toast)
+  })
+
+  test('missing Archive/Junk folders and a refused update are reported, and the local change reverted', async () => {
+    const a = f.fake.account()
+    for (const role of ['archive', 'junk']) {
+      const mb = a.role(role)
+      mb.role = null
+    }
+    await m.loadMailboxes()
+    await m.archive([m.state.list.ids[0] as string])
+    assert.equal(m.state.toast?.message, 'There is no Archive folder')
+    await m.markSpam([m.state.list.ids[0] as string])
+    assert.equal(m.state.toast?.message, 'There is no Junk folder')
+    const rep = m.state.list.ids[0] as string
+    const before = m.row(0)?.unread
+    f.fake.failNext = 1
+    await m.toggleRead([rep])
+    assert.equal(m.row(0)?.unread, before)
+    assert.equal(m.state.toast?.error, true)
+    const total = m.state.list.total
+    f.fake.failNext = 1
+    await m.move([rep], box('trash'))
+    assert.equal(m.state.list.total, total)
+  })
+
+  test('a server notUpdated rejects the mutation', async () => {
+    const rep = m.state.list.ids[0] as string
+    f.fake.account().emails.delete(rep)
+    await m.setKeyword([rep], '$seen', !m.emails.get(rep)?.keywords.$seen, { thread: false })
+    assert.equal(m.state.toast?.error, true)
+    assert.match(m.state.toast?.message ?? '', /not updated/)
+  })
+
+  test('undo that fails is reported', async () => {
+    const rep = m.state.list.ids[0] as string
+    await m.toggleFlag([rep])
+    f.fake.failNext = 1
+    await m.undo()
+    assert.equal(m.state.toast?.error, true)
+  })
+
+  test('folders: create, rename, refuse duplicates, delete only when empty', async () => {
+    const id = (await m.createMailbox('Projects')) as string
+    assert.ok(m.state.mailboxes.some((x) => x.id === id && x.name === 'Projects'))
+    assert.equal(await m.createMailbox('Projects'), undefined)
+    assert.match(m.state.toast?.message ?? '', /alreadyExists/)
+    assert.equal(await m.updateMailbox(id, { name: 'Work' }), true)
+    assert.equal(m.state.mailboxes.find((x) => x.id === id)?.name, 'Work')
+    assert.equal(await m.updateMailbox('nope', { name: 'x' }), false)
+    await m.move([m.state.list.ids[0] as string], id)
+    await m.setView({ mailboxId: id, search: '' })
+    assert.equal(await m.destroyMailbox(id), false)
+    assert.equal(m.state.toast?.message, 'The folder is not empty')
+    assert.equal(await m.destroyMailbox(box('inbox')), false)
+    await m.destroy(m.state.list.ids as string[])
+    assert.equal(await m.destroyMailbox(id), true)
+    assert.equal(m.state.view.mailboxId, box('inbox'))
+    const other = (await m.createMailbox('Empty')) as string
+    assert.equal(await m.destroyMailbox(other), true)
+  })
+
+  test('search views: free text, in:, and errors', async () => {
+    await m.setView({ mailboxId: box('inbox'), search: 'from:carol' })
+    assert.ok(m.state.list.total > 0)
+    for (let i = 0; i < Math.min(5, m.state.list.total); i++)
+      assert.match(m.row(i)?.email.from?.[0]?.email ?? '', /carol/)
+    assert.deepEqual(m.filterFor({ mailboxId: null, search: '' }), { filter: null, errors: [] })
+    assert.deepEqual(m.filterFor({ mailboxId: 'x', search: 'in:nowhere' }).errors, ['no folder "nowhere"'])
+    const scoped = m.filterFor({ mailboxId: 'x', search: 'in:archive' })
+    assert.deepEqual(scoped.filter, { inMailbox: box('archive') })
+    await m.setView({ mailboxId: box('inbox'), search: 'in:archive' })
+    assert.ok(m.state.list.total > 0)
+  })
+
+  test('a push applies new mail, flag changes and folder counts', async () => {
+    const changes: StateChange[] = []
+    const ac = new AbortController()
+    let opened!: () => void
+    const open = new Promise<void>((r) => {
+      opened = r
+    })
+    const pushing = f.client.push(
+      (c) => {
+        changes.push(c)
+      },
+      ac.signal,
+      { onOpen: () => opened() },
+    )
+    await open
+    const total = m.state.list.total
+    const unread = m.mailbox('inbox')?.unreadThreads ?? 0
+    const e = f.fake.deliver('alice@example.com', incoming('Brand new'))
+    const first = m.state.list.ids[1] as string
+    const fe = f.fake.account().emails.get(first) as FakeEmail
+    fe.keywords = { ...fe.keywords, $flagged: true }
+    f.fake.account().bump('Email', first, 'updated')
+    f.fake.notify(f.fake.account(), { ...f.fake.account().state, Email: 0 })
+    await new Promise((r) => setTimeout(r, 50))
+    ac.abort()
+    await pushing
+    for (const c of changes) await m.applyChange(c)
+    assert.equal(m.state.list.ids[0], e.id)
+    assert.equal(m.state.list.total, total + 1)
+    assert.equal(m.mailbox('inbox')?.unreadThreads, unread + 1)
+    assert.equal(m.emails.get(first)?.keywords.$flagged, true)
+    await m.applyChange({ '@type': 'StateChange', changed: { other: { Email: '1' } } })
+    await m.applyChange({ '@type': 'StateChange', changed: { [f.client.accountId]: { Identity: '9' } } })
+  })
+
+  test('resync updates the open thread when a reply arrives', async () => {
+    const rep = m.state.list.ids[0] as string
+    await m.openThread(rep)
+    const email = m.emails.get(rep) as Email
+    const reply = f.fake.deliver(
+      'alice@example.com',
+      incoming('Re: x', { inReplyTo: [...(email.messageId ?? [])], references: [...(email.messageId ?? [])] }),
+    )
+    assert.equal(reply.threadId, email.threadId)
+    await m.resync()
+    assert.ok(m.state.open?.emailIds.includes(reply.id))
+    assert.ok(m.emails.get(reply.id)?.bodyValues !== undefined)
+    // The open thread vanished:
+    for (const id of m.state.open?.emailIds ?? []) f.fake.account().destroyEmail(id)
+    await m.resync()
+    assert.equal(m.state.open, null)
+  })
+
+  test('resync falls back to a reload when the server cannot calculate changes', async () => {
+    const acct = f.fake.account()
+    acct.querySnapshots.clear()
+    f.fake.deliver('alice@example.com', incoming('After snapshot loss'))
+    await m.resync()
+    assert.equal(m.row(0)?.email.subject, 'After snapshot loss')
+    acct.state.Email = 0
+    await m.resync()
+    assert.ok(m.state.list.total > 0)
+  })
+
+  test('applyChange reports errors in a toast', async () => {
+    f.fake.failNext = 5
+    await m.applyChange({ '@type': 'StateChange', changed: { [f.client.accountId]: { Mailbox: '99' } } })
+    assert.equal(m.state.toast?.error, true)
+  })
+
+  test('a failed page load is reported and can be retried', async () => {
+    f.fake.failNext = 1
+    await m.setView({ mailboxId: box('archive'), search: '' })
+    assert.equal(m.state.toast?.error, true)
+    assert.equal(m.state.list.loaded, true)
+    await m.ensureRange(0, PAGE)
+    assert.ok(m.state.list.total > 0)
+  })
+
+  test('openThread failure clears the reading pane', async () => {
+    const rep = m.state.list.ids[0] as string
+    f.fake.failNext = 1
+    await m.openThread(rep)
+    assert.equal(m.state.open, null)
+    assert.equal(m.state.toast?.error, true)
+  })
+
+  test('toasts dismiss by id', () => {
+    m.notify('one')
+    const id = m.state.toast?.id as number
+    m.dismissToast(id + 1)
+    assert.equal(m.state.toast?.message, 'one')
+    m.dismissToast(id)
+    assert.equal(m.state.toast, null)
+  })
+})
+
+test('start failure sets error status', async () => {
+  const f = await fixture(1)
+  try {
+    const { JmapClient } = await import('../src/jmap/client.ts')
+    const m = new MailModel(new JmapClient({ sessionUrl: `${f.url}/.well-known/jmap` }))
+    await m.start()
+    assert.equal(m.state.status, 'error')
+    assert.match(m.state.toast?.message ?? '', /session has ended/)
+    assert.equal(typeof m.now().getTime(), 'number')
+  } finally {
+    await f.close()
+  }
+})
+
+test('a server without folders or identities', async () => {
+  const f = await fixture(0)
+  try {
+    const acct = f.fake.account()
+    acct.mailboxes.clear()
+    acct.identities.clear()
+    const m = new MailModel(f.client)
+    await m.start()
+    assert.equal(m.state.status, 'ready')
+    assert.equal(m.state.view.mailboxId, null)
+    await m.remove(['x'])
+  } finally {
+    await f.close()
+  }
+})
+
+test('applyQueryChanges', () => {
+  const base = { accountId: 'a', oldQueryState: '1', newQueryState: '2' }
+  assert.deepEqual(
+    applyQueryChanges(['a', 'b', 'c', undefined], {
+      ...base,
+      total: 4,
+      removed: ['b'],
+      added: [{ id: 'd', index: 0 }],
+    }),
+    ['d', 'a', 'c', undefined],
+  )
+  assert.deepEqual(applyQueryChanges(['a'], { ...base, removed: [], added: [{ id: 'z', index: 1 }] }), ['a', 'z'])
+  assert.equal(applyQueryChanges(['a'], { ...base, removed: [], added: [{ id: 'z', index: 5 }] }), undefined)
+  assert.equal(applyQueryChanges(['a', undefined], { ...base, total: 1, removed: ['x'], added: [] }), undefined)
+})
+
+test('applyPatch and inversePatch', () => {
+  const e = { keywords: { $seen: true }, mailboxIds: { A: true } } as unknown as Email
+  const p = { 'keywords/$seen': null, 'keywords/$flagged': true, 'mailboxIds/A': null, 'mailboxIds/B': true }
+  const after = applyPatch(e, p)
+  assert.deepEqual(after.keywords, { $flagged: true })
+  assert.deepEqual(after.mailboxIds, { B: true })
+  const inv = inversePatch(e, p)
+  assert.deepEqual(inv, { 'keywords/$seen': true, 'keywords/$flagged': null, mailboxIds: { A: true } })
+  assert.deepEqual(applyPatch(after, inv), { keywords: { $seen: true }, mailboxIds: { A: true } })
+  const whole = { keywords: { x: true }, mailboxIds: { C: true }, other: 1 }
+  assert.deepEqual(inversePatch(e, whole), { keywords: { $seen: true }, mailboxIds: { A: true } })
+  assert.deepEqual(applyPatch(e, whole), { keywords: { x: true }, mailboxIds: { C: true } })
+})
+
+test('errorText', () => {
+  assert.equal(errorText(new JmapError('network', 'x')), 'Cannot reach the server')
+  assert.equal(errorText(new JmapError('unauthenticated', 'x')), 'Your session has ended. Sign in again.')
+  assert.equal(errorText(new JmapError('forbidden', 'nope')), 'nope')
+  assert.equal(errorText(new Error('plain')), 'plain')
+  assert.equal(errorText('str'), 'str')
+})

@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { after, before, describe, test } from 'node:test'
+import { gunzipSync, brotliDecompressSync } from 'node:zlib'
+import { createConfigLoader } from '@haraka/config'
+import { createLogger, type LogRecord } from '@haraka/core'
+import type { HarakaService, HttpMount, ServiceContext } from 'haraka'
+import { buildUi } from '../src/build.ts'
+import { appCsp, runtimeConfig, webmailConfigShape } from '../src/config.ts'
+import { DEFAULT_ASSETS, webmailService } from '../src/index.ts'
+import { asset, assetName, pickEncoding } from '../src/static.ts'
+
+async function service(dir: string, opts: Parameters<typeof webmailService>[0] = {}, ini = '') {
+  const logs: LogRecord[] = []
+  const log = createLogger({ sinks: [{ format: 'json', write: (r) => void logs.push(r) }] }, { scope: 'boot' })
+  const confDir = await mkdtemp(path.join(tmpdir(), 'webmail-conf-'))
+  await writeFile(path.join(confDir, 'webmail.ini'), `[main]\nassets=${dir}\n${ini}`)
+  const config = createConfigLoader({ kind: 'directory', dir: confDir, watch: false }, log)
+  const ctx = { config, log, services: undefined, kernel: undefined, signal: undefined } as unknown as ServiceContext
+  const svc: HarakaService = await webmailService(opts)(ctx)
+  const mount = svc.http?.[0] as HttpMount
+  const get = (p: string, init: RequestInit = {}) =>
+    mount.handle(new Request(`http://mail.example${p}`, init), undefined)
+  return { svc, mount, get, logs, confDir, config }
+}
+
+describe('webmail service', () => {
+  let built: string
+  before(async () => {
+    built = await mkdtemp(path.join(tmpdir(), 'webmail-ui-'))
+    const r = await buildUi({ outDir: built, minify: false })
+    assert.match(r.script, /^assets\/app-[A-Z0-9]+\.js$/)
+    assert.ok(r.bytes > 10_000)
+  })
+  after(() => rm(built, { recursive: true, force: true }))
+
+  test('serves the app with security headers, caching, ETags and compression', async () => {
+    const { svc, mount, get, logs } = await service(built)
+    assert.equal(mount.prefix, '/webmail')
+    assert.equal(mount.auth, 'none')
+    await svc.start?.()
+    assert.deepEqual(svc.health?.(), [{ name: 'webmail', ok: true }])
+    assert.ok(logs.every((l) => l.scope === 'boot'))
+    const index = await get('/webmail/')
+    assert.equal(index.status, 200)
+    assert.equal(index.headers.get('content-type'), 'text/html; charset=utf-8')
+    assert.equal(index.headers.get('cache-control'), 'no-cache')
+    assert.equal(index.headers.get('x-frame-options'), 'DENY')
+    assert.equal(index.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(index.headers.get('referrer-policy'), 'no-referrer')
+    assert.match(index.headers.get('content-security-policy') ?? '', /script-src 'self'; .*frame-ancestors 'none'/)
+    const html = await index.text()
+    const script = /src="\.\/(assets\/app-[^"]+\.js)"/.exec(html)?.[1] as string
+    assert.ok(script)
+    const js = await get(`/webmail/${script}`, { headers: { 'accept-encoding': 'gzip, br;q=1' } })
+    assert.equal(js.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+    assert.equal(js.headers.get('content-encoding'), 'br')
+    const plain = await readFile(path.join(built, script))
+    assert.deepEqual(brotliDecompressSync(Buffer.from(await js.arrayBuffer())), plain)
+    const gz = await get(`/webmail/${script}`, { headers: { 'accept-encoding': 'br;q=0, gzip' } })
+    assert.equal(gz.headers.get('content-encoding'), 'gzip')
+    assert.deepEqual(gunzipSync(Buffer.from(await gz.arrayBuffer())), plain)
+    const etag = js.headers.get('etag') as string
+    const again = await get(`/webmail/${script}`, { headers: { 'if-none-match': `W/${etag}, "other"` } })
+    assert.equal(again.status, 304)
+    const head = await get('/webmail/favicon.svg', { method: 'HEAD' })
+    assert.equal(head.status, 200)
+    assert.equal(head.headers.get('content-type'), 'image/svg+xml')
+    assert.equal(await head.text(), '')
+  })
+
+  test('redirects, refuses odd paths and methods, 404s unknown files', async () => {
+    const { svc, get } = await service(built)
+    await svc.start?.()
+    const r = await get('/webmail?x=1')
+    assert.equal(r.status, 308)
+    assert.equal(r.headers.get('location'), '/webmail/?x=1')
+    assert.equal((await get('/webmail/../etc/passwd')).status, 404)
+    assert.equal((await get('/webmailx')).status, 404)
+    for (const p of [
+      '/webmail/%2e%2e%2fsecret',
+      '/webmail/a%00b',
+      '/webmail/a%5Cb',
+      '/webmail/.env',
+      '/webmail/%E0%A4%A',
+    ]) {
+      assert.equal((await get(p)).status, 400, p)
+    }
+    assert.equal((await get('/webmail/nope.js')).status, 404)
+    const post = await get('/webmail/', { method: 'POST', body: 'x' })
+    assert.equal(post.status, 405)
+    assert.equal(post.headers.get('allow'), 'GET, HEAD')
+  })
+
+  test('config.json carries the runtime config, follows reloads, and is served even when the app is missing', async () => {
+    const missing = path.join(built, 'does-not-exist')
+    const { svc, get, confDir, config } = await service(
+      missing,
+      {},
+      'title=Example Mail\nundo_send=5s\n[csp]\nconnect=https://jmap.example\n',
+    )
+    await svc.start?.()
+    assert.equal(svc.health?.()[0]?.ok, false)
+    assert.match(svc.health?.()[0]?.detail ?? '', /no index.html/)
+    const app = await get('/webmail/')
+    assert.equal(app.status, 503)
+    assert.match(app.headers.get('content-security-policy') ?? '', /connect-src 'self' https:\/\/jmap.example/)
+    const c = await (await get('/webmail/config.json')).json()
+    assert.deepEqual(c, { title: 'Example Mail', sessionUrl: '/.well-known/jmap', authUrl: '/auth', undoSendMs: 5000 })
+    await writeFile(path.join(confDir, 'webmail.ini'), `[main]\nassets=${missing}\ntitle=Renamed\n`)
+    await config.reload('webmail.ini')
+    assert.equal(((await (await get('/webmail/config.json')).json()) as { title: string }).title, 'Renamed')
+  })
+
+  test('builds the app at start when asked, and reports a failed build', async () => {
+    const out = await mkdtemp(path.join(tmpdir(), 'webmail-auto-'))
+    try {
+      const { svc, get } = await service(out, { build: true, prefix: '/mail/' })
+      assert.equal((await get('/mail/')).status, 503)
+      await svc.start?.()
+      assert.equal(svc.health?.()[0]?.ok, true)
+      assert.equal((await get('/mail/')).status, 200)
+    } finally {
+      await rm(out, { recursive: true, force: true })
+    }
+    const file = path.join(built, 'index.html')
+    const { svc, logs } = await service(path.join(file, 'sub'), { build: true })
+    await svc.start?.()
+    assert.equal(svc.health?.()[0]?.ok, false)
+    assert.match(svc.health?.()[0]?.detail ?? '', /building it failed/)
+    assert.ok(logs.some((l) => l.level === 'error'))
+  })
+
+  test('the default assets directory is the package ui-dist', () => {
+    assert.match(DEFAULT_ASSETS, /packages[/\\]webmail[/\\]ui-dist[/\\]?$/)
+  })
+})
+
+test('assetName maps URL paths safely', () => {
+  assert.equal(assetName('/'), 'index.html')
+  assert.equal(assetName(''), 'index.html')
+  assert.equal(assetName('/assets//app.js'), 'assets/app.js')
+  assert.equal(assetName('/a%20b.txt'), 'a b.txt')
+  assert.equal(assetName('/./x'), undefined)
+})
+
+test('pickEncoding follows q-values and what the asset has', () => {
+  const big = asset('a.js', new TextEncoder().encode('x'.repeat(4000)))
+  const small = asset('b.js', new TextEncoder().encode('x'))
+  const png = asset('c.png', new Uint8Array(4000))
+  assert.equal(pickEncoding(null, big), undefined)
+  assert.equal(pickEncoding('gzip, br', big), 'br')
+  assert.equal(pickEncoding('br;q=0, gzip;q=0.5', big), 'gzip')
+  assert.equal(pickEncoding('*', big), 'br')
+  assert.equal(pickEncoding('identity', big), undefined)
+  assert.equal(pickEncoding('gzip;q=bogus', big), undefined)
+  assert.equal(pickEncoding('br', small), undefined)
+  assert.equal(pickEncoding('br', png), undefined)
+  assert.equal(asset('x.unknown', new Uint8Array(1)).type, 'application/octet-stream')
+  assert.equal(asset('assets/app-ABCDEFGH.js', new Uint8Array(1)).immutable, true)
+  assert.equal(asset('index.html', new Uint8Array(1)).immutable, false)
+})
+
+test('config helpers', () => {
+  const c = {
+    main: { title: 'T', session_url: '/s', auth_url: '/a', undo_send: 0, assets: '' },
+    csp: { connect: [] as string[] },
+  }
+  assert.deepEqual(runtimeConfig(c), { title: 'T', sessionUrl: '/s', authUrl: '/a', undoSendMs: 0 })
+  assert.match(appCsp(c), /connect-src 'self';/)
+  assert.ok('main' in webmailConfigShape)
+})

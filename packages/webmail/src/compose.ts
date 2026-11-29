@@ -1,4 +1,4 @@
-import { addressList, displayName, fullDate, htmlToText } from './format.ts'
+import { fullDate, htmlToText } from './format.ts'
 import type { Email, EmailAddress, EmailBodyPart, Id, Identity } from './jmap/types.ts'
 
 export interface DraftAttachment {
@@ -135,8 +135,11 @@ export interface ReplyOptions {
 
 /** The identity a reply goes out from: the one the message was addressed to, else the first. */
 export function pickIdentity(email: Email, identities: readonly Identity[]): Identity | undefined {
-  const rcpts = new Set([...(email.to ?? []), ...(email.cc ?? []), ...(email.bcc ?? [])].map(lower))
-  return identities.find((i) => rcpts.has(i.email.toLowerCase())) ?? identities[0]
+  for (const a of [...(email.to ?? []), ...(email.cc ?? []), ...(email.bcc ?? [])]) {
+    const found = identities.find((i) => i.email.toLowerCase() === lower(a))
+    if (found !== undefined) return found
+  }
+  return identities[0]
 }
 
 const threadHeaders = (email: Email): Pick<Draft, 'inReplyTo' | 'references'> => {
@@ -270,8 +273,3 @@ export const isDraftEmpty = (d: Draft, signature = ''): boolean =>
   d.subject.trim() === '' &&
   d.attachments.length === 0 &&
   d.body.trim() === signature.trim()
-
-/** Shown when no recipients are given. */
-export const recipientSummary = (d: Draft): string =>
-  addressList(parseAddresses(`${d.to},${d.cc}`)) || '(no recipients)'
-export { displayName }

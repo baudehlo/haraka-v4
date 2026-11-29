@@ -140,10 +140,10 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
               <button
                 type="button"
                 class="icon-btn"
-                title={`Remove ${a.name}`}
+                aria-label={`Remove ${a.name}`}
                 onClick={() => c.removeAttachment(a.blobId)}
               >
-                <Icon name="close" label="Remove" />
+                <Icon name="close" />
               </button>
             </li>
           ))}
