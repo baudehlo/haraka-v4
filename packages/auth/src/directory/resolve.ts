@@ -50,7 +50,7 @@ export async function resolveAddress(
     if (info?.kind !== 'alias' || !info.aliasOf) break
     domain = info.aliasOf
   }
-  if (!info || info.kind !== 'local') return { type: 'unknown' }
+  if (info?.kind !== 'local') return { type: 'unknown' }
 
   const exact = await lookupLocal(source, `${parts.local}@${domain}`, null, signal)
   if (exact) return exact

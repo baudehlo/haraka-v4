@@ -163,8 +163,8 @@ export class Authenticator {
           (scopes.length === 0 || scopes.includes(ctx.service) || scopes.includes(ctx.protocol))
         if (!allowed) return this.fail(ctx, username, mechanism, 'bad-credentials')
       } else if (
+        !options.secondFactor &&
         this.policy.totpBlocksPasswords &&
-        ctx.protocol !== 'http' &&
         (await this.hasTotp(principal.id, signal))
       ) {
         return this.fail(ctx, username, mechanism, 'bad-credentials')

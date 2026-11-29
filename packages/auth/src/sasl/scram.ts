@@ -86,6 +86,7 @@ export function parseClientFirst(message: string): ClientFirst | null {
   const username = decodeSaslName(n.slice(2))
   const nonce = r.slice(2)
   if (!username || !PRINTABLE_NONCE.test(nonce)) return null
+  if (!attrs.slice(2).every((a) => /^[A-Za-z]=/.test(a))) return null
   return { gs2: parsed.gs2, username, nonce, bare: parsed.rest }
 }
 

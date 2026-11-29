@@ -22,7 +22,7 @@ export const fromResult = (result: AuthResult, data?: Uint8Array): SaslStep =>
     ? data
       ? { type: 'success', identity: result.identity, data }
       : { type: 'success', identity: result.identity }
-    : failure(result.reason)
+    : failure(result.reason, data)
 
 /**
  * A mechanism's conversation as an async generator: it yields challenges, receives the client's responses and returns
