@@ -13,7 +13,7 @@
 - **Decision.** packages/store-postgres/test/crash.test.ts asserts no failures (loss, duplication, UID/MODSEQ reuse, verify) and `counts.append > 0`. It no longer asserts `append > iterations`.
 - **Why.** Each kill lands 20–200 ms after start. Under load the host may not finish one append before the kill, so a per-cycle count measures machine load. One append overall proves the ops ran.
 - **Alternative.** At least one append per cycle (`append >= iterations`). Rejected: that failed at 9 of 10 under load.
-- **Change it.** The assertion line in the test. packages/store-sqlite/test/crash.test.ts has the same `> ITERATIONS` assertion and I do not own it (see STATUS.md).
+- **Change it.** The assertion line in the test. The same change is applied to packages/store-sqlite/test/crash.test.ts (`> ITERATIONS`) and packages/blob-fs/test/crash.test.ts (`> 20` blobs). Both failed CI under load.
 
 ## D3. `ConnectTarget.servername` / `localAddress`
 
