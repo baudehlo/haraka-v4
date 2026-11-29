@@ -63,7 +63,7 @@ export function md5Finish(state: readonly number[], message: Uint8Array, prefixB
   let h = [...state]
   for (let off = 0; off < padded.length; off += 64) h = md5Block(h, padded.subarray(off, off + 64))
   const out = Buffer.alloc(16)
-  h.forEach((word, i) => out.writeUInt32LE(word, i * 4))
+  for (const [i, word] of h.entries()) out.writeUInt32LE(word, i * 4)
   return out
 }
 

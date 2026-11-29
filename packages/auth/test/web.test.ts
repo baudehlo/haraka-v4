@@ -293,7 +293,7 @@ describe('bearer tokens and Basic', () => {
     const a = authenticator(f.dir)
     const web = new WebAuth({ authenticator: a.auth, sessions, kv: broken, cookieMaxAgeSeconds: 10 })
     const v = await web.verifyRequest(
-      req('GET', '/', { headers: { cookie: '__Host-haraka_session=hks_' + 'a'.repeat(43) } }),
+      req('GET', '/', { headers: { cookie: `__Host-haraka_session=hks_${'a'.repeat(43)}` } }),
     )
     assert.equal(!v.ok && v.response.status, 503)
     const res = await web.handle(req('POST', '/auth/login', { body: { username: 'alice', password: 'pencil' } }))
@@ -302,7 +302,7 @@ describe('bearer tokens and Basic', () => {
     ac.abort(new Error('gone'))
     await assert.rejects(
       web.verifyRequest(
-        req('GET', '/', { headers: { cookie: '__Host-haraka_session=hks_' + 'a'.repeat(43) } }),
+        req('GET', '/', { headers: { cookie: `__Host-haraka_session=hks_${'a'.repeat(43)}` } }),
         undefined,
         ac.signal,
       ),
