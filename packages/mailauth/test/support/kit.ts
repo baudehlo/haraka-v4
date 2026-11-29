@@ -91,7 +91,7 @@ export function kit(zone: Zone, plugins: readonly Plugged[]) {
 /** One SMTP transaction through `mail` and `data_post`. */
 export async function deliver(
   k: ReturnType<typeof kit>,
-  msg: { ip: string; helo?: string; from: string; raw: string | Uint8Array },
+  msg: { ip: string; helo?: string; from: string; raw: string | Uint8Array; rcpts?: string[]; user?: string },
 ): Promise<{
   txn: Transaction
   body: ReturnType<typeof messageBody>
@@ -102,7 +102,9 @@ export async function deliver(
   const txn = k.transaction(session)
   const body = messageBody(msg.raw)
   const from = envelopeAddress(msg.from)
-  Object.assign(txn, { mailFrom: from, body, headers: body.headers })
+  const rcpts = (msg.rcpts ?? []).map((r) => ({ address: envelopeAddress(r), params: {}, status: 'accepted' }))
+  Object.assign(txn, { mailFrom: from, body, headers: body.headers, rcpts })
+  if (msg.user) Object.assign(session, { auth: { username: msg.user } })
   const mail = await k.kernel.decide('mail', txn, from, {})
   const dataPost = await k.kernel.decide('data_post', txn)
   return { txn, body, mail, dataPost }

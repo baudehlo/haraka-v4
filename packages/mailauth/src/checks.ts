@@ -110,8 +110,7 @@ export type DmarcAction = 'none' | 'quarantine' | 'reject'
  * DMARC (RFC 9989) with the DNS Tree Walk. Findings: `result`, `policy` (the effective policy: `t=y` already one level
  * lower), `domain` (Organizational Domain), `from` (Author Domain), and `disposition` (RFC 9990's word): the policy
  * when DMARC failed, else `none`. Defaults: `disposition=reject` rejects with 550 5.7.1, `result=temperror` tempfails;
- * `disposition=quarantine` goes to Junk through the `junk` policy and the `deliver_classify` step. (A finding named
- * `action` with a decision's value would be read as a decision by the kernel.)
+ * `disposition=quarantine` goes to Junk through the `junk` policy and the `deliver_classify` step.
  */
 export const dmarcCheck = defineCheck<
   { result: Result; policy: string; domain: string; from: string; disposition: DmarcAction },
