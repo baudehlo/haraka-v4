@@ -113,10 +113,12 @@ describe('SPF, DKIM and DMARC (RFC 7208, 6376, 9989) through the kernel', () => 
     assert.deepEqual(r.txn.notes.get(junkNote), { reasons: ['dmarc.disposition=quarantine'], mailbox: 'Junk' })
     const notes = { junk: r.txn.notes.get(junkNote) } as never
     const ctx = { delivery: { item: { notes } } as unknown as DeliveryAttempt }
-    const verdict = (junkClassify.hooks?.deliver_classify as (c: unknown) => unknown)(ctx)
+    const verdict = (junkClassify.hooks as { deliver_classify: (c: unknown) => unknown }).deliver_classify(ctx)
     assert.deepEqual(verdict, { action: 'quarantine', reason: 'dmarc.disposition=quarantine', mailbox: 'Junk' })
     assert.equal(
-      (junkClassify.hooks?.deliver_classify as (c: unknown) => unknown)({ delivery: { item: { notes: {} } } }),
+      (junkClassify.hooks as { deliver_classify: (c: unknown) => unknown }).deliver_classify({
+        delivery: { item: { notes: {} } },
+      }),
       undefined,
     )
   })

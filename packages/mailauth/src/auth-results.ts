@@ -15,7 +15,7 @@ export const authResultsConfigShape = {
 
 export type AuthResultsConfig = Infer<typeof authResultsConfigShape>
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const oneLine = (s: string) => s.replace(/\s*\r?\n\s*/g, ' ').trim()
 
 /**
@@ -35,9 +35,10 @@ export const authResultsPolicy = definePolicyFor<SmtpHooks<MessageBody>>()<AuthR
     for (const r of dkim?.results ?? []) parts.push(oneLine(r.info))
     if (spf) parts.push(oneLine(spf.info))
     if (arc?.info) parts.push(oneLine(arc.info))
-    if (dmarc?.result && dmarc.result.info) parts.push(oneLine(dmarc.result.info))
+    const dmarcResult = dmarc?.result
+    if (dmarcResult) parts.push(oneLine(dmarcResult.info))
     else if (dmarc) parts.push(`dmarc=permerror (${dmarc.reason ?? 'not evaluated'})`)
-    ctx.headers.remove('Authentication-Results', new RegExp(`^\\s*${escape(id)}\\s*;`, 'i'))
+    ctx.headers.remove('Authentication-Results', new RegExp(`^\\s*${escapeRegExp(id)}\\s*;`, 'i'))
     if (spf && ctx.config.main.received_spf) {
       ctx.headers.remove('Received-SPF')
       ctx.headers.prepend('Received-SPF', oneLine(spf.header.replace(/^Received-SPF:\s*/i, '')))
