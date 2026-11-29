@@ -56,6 +56,16 @@ Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peer
 - Real peers: every transport, TLS, pool, runner and service test runs against the v4 engine sink over TCP on
   127.0.0.1 (and ::1), ports 22000–22999; raw TCP peers for broken servers; a real HTTPS server for MTA-STS.
 
+## Mail authentication (`@haraka/mailauth`, wave 2 s-mailauth task)
+
+- Checks (`defineCheck`): `spf` (mail), `dkim`, `arc`, `dmarc` (data_post), on mailauth 8.1.0 with the core DNS seam;
+  RFC 9989 DMARC with the Tree Walk (`sp=`, `np=`, `t=y`, relaxed alignment through Organizational Domains).
+- `auth_results` phase policy: one Authentication-Results (RFC 8601) + Received-SPF; forged fields with our authserv-id
+  removed.
+- `junk` policy + `junkClassify` (`deliver_classify`): DMARC quarantine and Rspamd soft actions → the Junk mailbox.
+- Tests (`packages/mailauth/test`): messages signed with the outbound DKIM signer (RSA + Ed25519), ARC sets sealed with
+  mailauth, DNS fixtures for SPF/DKIM/DMARC including SERVFAIL; 100 % lines, 96 % branches.
+
 ## Black-box Postfix
 
 `node conformance/outbound/postfix.ts [--port 22525]` starts Postfix (Alpine 3.20 package, container
