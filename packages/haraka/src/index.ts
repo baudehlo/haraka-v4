@@ -14,3 +14,4 @@ export {
 export type * from './server.ts'
 export type * from './service.ts'
 export { adminRoutesExtensionPoint } from './server.ts'
+export { createServer } from './create-server.ts'

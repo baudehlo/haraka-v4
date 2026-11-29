@@ -1,0 +1,659 @@
+import diagnostics_channel from 'node:diagnostics_channel'
+import type { Clock, DnsResolver, EnhancedStatus, HookKernel, Logger, Reply } from '@haraka/core'
+import type {
+  DeferInfo,
+  DeliveryAttempt,
+  DeliveryReport,
+  Destination,
+  EnqueueRequest,
+  Lease,
+  MxHost,
+  OutboundHooks,
+  OutboundTransport,
+  QueueItem,
+  QueueRecipient,
+  QueueStore,
+  RecipientOutcome,
+  TlsAttempt,
+  TlsPolicy,
+} from '@haraka/queue'
+import { recipientDsn } from '@haraka/smtp'
+import { domainOf, envelopeAddress } from './address.ts'
+import { classify, type ClassRule, defaultClassRules, permanentStatus, planRetry } from './classify.ts'
+import { isLocal, localReply } from './client.ts'
+import { buildDsn, type DsnAction, type DsnRecipient } from './dsn.ts'
+import type { StsResolver } from './mta-sts.ts'
+import { resolveMx, type RouteFailure } from './mx.ts'
+import { basePolicy, filterMx, type TlsSettings } from './tls-policy.ts'
+import type { TlsReportCollector } from './tls-rpt.ts'
+
+export interface RelaySettings {
+  readonly host: string
+  readonly port: number
+  readonly auth?: { readonly user: string; readonly pass: string }
+  readonly lmtp?: boolean
+}
+
+export interface RunnerSettings {
+  /** This server's name: DSN Reporting-MTA and MAILER-DAEMON domain. */
+  readonly me: string
+  readonly maxConnections: number
+  readonly maxPerDestination: number
+  /** Per traffic class cap on concurrent attempts per destination (e.g. `dsn: 2`). */
+  readonly classLimits: Readonly<Record<string, number>>
+  readonly leaseMs: number
+  readonly pollMs: number
+  readonly retryScheduleMs: readonly number[]
+  readonly maxAgeMs: number
+  /** A deferred recipient gets one delay DSN once its message is this old (RFC 3464 `delayed`); 0 = never. */
+  readonly delayNoticeMs: number
+  readonly dsnRet: 'FULL' | 'HDRS'
+  readonly dsnMaxFullBytes: number
+  readonly tls: TlsSettings
+  /** Smarthost for every remote destination without its own relay. */
+  readonly relay: RelaySettings | null
+  readonly quarantineAfterCrashes: number
+}
+
+export interface RunnerOptions {
+  readonly store: QueueStore
+  readonly kernel: HookKernel<OutboundHooks>
+  readonly transports: ReadonlyMap<string, OutboundTransport>
+  readonly dns: DnsResolver
+  readonly sts: StsResolver | null
+  readonly tlsReports: TlsReportCollector | null
+  readonly settings: () => RunnerSettings
+  /** Scope `worker:<n>`; attempts bind queue_id, trace_id and the original txn_id. */
+  readonly log: Logger
+  readonly clock?: Pick<Clock, 'now'>
+  readonly random?: () => number
+  readonly classRules?: readonly ClassRule[]
+}
+
+type Outcome = RecipientOutcome['outcome']
+interface Ended {
+  readonly rcpt: QueueRecipient
+  readonly outcome: Outcome
+  readonly reply: Reply
+  readonly host?: string
+  /** Dropped by a `deferred` handler's `discard`: no DSN. */
+  readonly discarded?: boolean
+}
+
+/** `node:diagnostics_channel` messages of outbound delivery (core `DiagnosticChannels` style; tools/log-ids marks). */
+export interface OutboundChannels {
+  'haraka:delivery:start': {
+    readonly queue: QueueItem['id']
+    readonly attempt: number
+    readonly destination: Destination
+  }
+  'haraka:delivery:end': { readonly queue: QueueItem['id']; readonly attempt: number }
+}
+
+const startChannel = diagnostics_channel.channel('haraka:delivery:start')
+const endChannel = diagnostics_channel.channel('haraka:delivery:end')
+
+const ok = (r: Reply) => r.code >= 200 && r.code < 300
+const destKey = (d: Destination) =>
+  `${d.class}\0${d.domain}\0${d.transport}\0${d.relay?.host ?? ''}:${d.relay?.port ?? ''}`
+const isPending = (r: QueueRecipient) => r.status === 'pending' || r.status === 'deferred'
+
+const replyOf = (d: { code: number; enhanced: EnhancedStatus; text: string | readonly string[] }): Reply => ({
+  code: d.code,
+  enhanced: d.enhanced,
+  lines: typeof d.text === 'string' ? [d.text] : d.text,
+})
+
+const bytesOf = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
+  const chunks: Uint8Array[] = []
+  for await (const c of stream) chunks.push(c)
+  return Buffer.concat(chunks)
+}
+
+const streamOf = (bytes: Uint8Array) =>
+  new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(bytes)
+      c.close()
+    },
+  })
+
+/**
+ * The outbound scheduler: leases ready items per destination within the concurrency limits, runs each attempt through
+ * the outbound hooks and a transport, and records the outcome. Every attempt ends in terminal events covering each
+ * recipient once (WP0 `AttemptEnd`): `delivered`, `bounce`, `deferred`, or `delayed` for a `send_email` DELAY. A crash
+ * inside an attempt defers the item, and quarantines it after `quarantineAfterCrashes`; it never ends the process.
+ */
+export class OutboundRunner {
+  readonly #o: RunnerOptions
+  readonly #active = new Map<string, number>()
+  readonly #limits = new Map<string, number>()
+  readonly #kicking = new Map<string, boolean>()
+  readonly #crashes = new Map<string, number>()
+  readonly #inflight = new Set<Promise<void>>()
+  readonly #abort = new AbortController()
+  #total = 0
+  #running = false
+  #unsubscribe: (() => void) | null = null
+  #timer: NodeJS.Timeout | null = null
+  /** Attempts started since `start`, by final event, for health and tests. */
+  readonly counts = { attempts: 0, delivered: 0, bounced: 0, deferred: 0, delayed: 0, crashed: 0 }
+
+  constructor(opts: RunnerOptions) {
+    this.#o = opts
+  }
+
+  get #now(): number {
+    return (this.#o.clock ?? Date).now()
+  }
+
+  get active(): number {
+    return this.#total
+  }
+
+  start(): void {
+    if (this.#running) return
+    this.#running = true
+    this.#unsubscribe = this.#o.store.onReady((d) => this.kick(d))
+    this.#timer = setInterval(() => void this.scan(), this.#o.settings().pollMs)
+    this.#timer.unref()
+    void this.scan()
+  }
+
+  /** Kicks every destination with items due now. */
+  async scan(): Promise<void> {
+    if (!this.#running) return
+    try {
+      const ready = await this.#o.store.ready(this.#abort.signal)
+      const now = this.#now
+      for (const r of ready) if (r.nextAt <= now) this.kick(r.destination)
+    } catch (err) {
+      this.#o.log.warn(`queue scan failed: ${(err as Error).message}`)
+    }
+  }
+
+  #limit(d: Destination): number {
+    const s = this.#o.settings()
+    const configured = Math.min(s.classLimits[d.class] ?? s.maxPerDestination, s.maxPerDestination)
+    return Math.min(this.#limits.get(destKey(d)) ?? configured, configured)
+  }
+
+  /** Leases as many items of `d` as the limits allow. Re-entrant calls while leasing collapse into one more round. */
+  kick(d: Destination): void {
+    if (!this.#running) return
+    const key = destKey(d)
+    if (this.#kicking.has(key)) {
+      this.#kicking.set(key, true)
+      return
+    }
+    this.#kicking.set(key, false)
+    void this.#fill(d, key).finally(() => {
+      const again = this.#kicking.get(key)
+      this.#kicking.delete(key)
+      if (again) this.kick(d)
+    })
+  }
+
+  async #fill(d: Destination, key: string): Promise<void> {
+    const s = this.#o.settings()
+    for (;;) {
+      const n = Math.min(this.#limit(d) - (this.#active.get(key) ?? 0), s.maxConnections - this.#total)
+      if (n <= 0 || !this.#running) return
+      // slots are taken before the lease awaits, so concurrent fills of other destinations see them
+      this.#take(key, n)
+      let leases: readonly Lease[] = []
+      try {
+        leases = await this.#o.store.lease(d, n, s.leaseMs, this.#abort.signal)
+      } catch (err) {
+        this.#o.log.warn(`lease for ${d.domain} failed: ${(err as Error).message}`)
+      }
+      this.#take(key, -n)
+      for (const lease of leases) this.#start(lease, key, d)
+      if (leases.length < n) return
+    }
+  }
+
+  #take(key: string, n: number): void {
+    this.#total += n
+    const left = (this.#active.get(key) ?? 0) + n
+    if (left) this.#active.set(key, left)
+    else this.#active.delete(key)
+  }
+
+  #start(lease: Lease, key: string, d: Destination): void {
+    this.#take(key, 1)
+    const p = this.#attempt(lease).finally(() => {
+      this.#inflight.delete(p)
+      this.#take(key, -1)
+      this.kick(d)
+    })
+    this.#inflight.add(p)
+  }
+
+  /** Runs one attempt of a leased item; resolves when its outcome is recorded. */
+  async #attempt(lease: Lease): Promise<void> {
+    const item = lease.item
+    const attempt: DeliveryAttempt = { item, attempt: item.attempts + 1, startedAt: this.#now }
+    const log = this.#o.log.child({
+      queue_id: item.id,
+      trace_id: item.traceId,
+      ...(item.origin.txn && { txn_id: item.origin.txn }),
+      origin: 'outbound',
+    })
+    this.counts.attempts++
+    if (startChannel.hasSubscribers) {
+      startChannel.publish({ queue: item.id, attempt: attempt.attempt, destination: item.destination })
+    }
+    const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(this.#o.settings().leaseMs * 0.9)])
+    try {
+      await this.#run(lease, attempt, log, signal)
+      this.#crashes.delete(item.id)
+    } catch (err) {
+      await this.#crashed(lease, attempt, log, err)
+    }
+    if (endChannel.hasSubscribers) endChannel.publish({ queue: item.id, attempt: attempt.attempt })
+  }
+
+  async #crashed(lease: Lease, attempt: DeliveryAttempt, log: Logger, err: unknown): Promise<void> {
+    const item = lease.item
+    this.counts.crashed++
+    const crashes = (this.#crashes.get(item.id) ?? 0) + 1
+    this.#crashes.set(item.id, crashes)
+    log.error(`delivery attempt ${attempt.attempt} crashed`, err instanceof Error ? err : new Error(String(err)))
+    const reply = localReply(451, '4.3.0', 'internal error during delivery')
+    const rcpts = item.rcpts.filter(isPending)
+    try {
+      const s = this.#o.settings()
+      const next = this.#now + (s.retryScheduleMs[Math.min(attempt.attempt, s.retryScheduleMs.length) - 1] ?? 60_000)
+      const updated = item.rcpts.map((r) =>
+        isPending(r) ? { ...r, status: 'deferred' as const, lastReply: reply } : r,
+      )
+      await this.#o.store.defer(lease, next, updated)
+      this.#terminal(attempt, 'deferred', rcpts.length)
+      void this.#o.kernel.decide('deferred', attempt, {
+        delayMs: next - this.#now,
+        error: reply.lines[0] as string,
+        rcpts,
+      })
+      if (crashes >= s.quarantineAfterCrashes) {
+        await this.#o.store.quarantine(item.id, `${crashes} delivery crashes: ${(err as Error)?.message ?? err}`)
+        log.warn(`quarantined after ${crashes} crashes`)
+        this.#crashes.delete(item.id)
+      }
+    } catch (err2) {
+      // the store failed too: the lease expires and the store turns it into a deferral (QueueStore contract 3)
+      log.error('could not record the crashed attempt', err2 instanceof Error ? err2 : new Error(String(err2)))
+    }
+  }
+
+  #terminal(_attempt: DeliveryAttempt, event: 'delivered' | 'bounced' | 'deferred' | 'delayed', n: number): void {
+    if (n > 0) this.counts[event]++
+  }
+
+  async #run(lease: Lease, attempt: DeliveryAttempt, log: Logger, signal: AbortSignal): Promise<void> {
+    const { kernel } = this.#o
+    const item = lease.item
+    const pending = item.rcpts.filter(isPending)
+    const all = (outcome: Outcome, reply: Reply): Ended[] => pending.map((rcpt) => ({ rcpt, outcome, reply }))
+
+    const sent = await kernel.decide('send_email', attempt)
+    const sd = sent.decision
+    if (sd?.action === 'accept') {
+      const reply: Reply = { code: 250, lines: [`accepted by ${sent.decidedBy?.plugin ?? 'plugin'}`] }
+      return this.#finish(lease, attempt, all('delivered', reply), null, log)
+    }
+    if (sd?.action === 'tempfail') {
+      if (sd.retryAfter !== undefined) return this.#delay(lease, attempt, sd.retryAfter * 1000, pending, log)
+      return this.#finish(lease, attempt, all('deferred', replyOf(sd)), null, log)
+    }
+
+    const settings = this.#o.settings()
+    const start: Destination =
+      item.destination.relay === null && item.destination.class !== 'local' && settings.relay
+        ? { ...item.destination, relay: { host: settings.relay.host, port: settings.relay.port } }
+        : item.destination
+    const dest = (await kernel.transform('route', attempt, start)).value
+    const routed = await this.#route(attempt, dest, settings, signal)
+    if ('failure' in routed) {
+      log.info(`routing ${dest.domain} failed: ${routed.failure.reply.lines[0]}`)
+      return this.#finish(
+        lease,
+        attempt,
+        all(routed.failure.permanent ? 'bounced' : 'deferred', routed.failure.reply),
+        null,
+        log,
+      )
+    }
+
+    const tls = await this.#policy(attempt, dest, routed, settings, signal)
+    if ('failure' in tls)
+      return this.#finish(
+        lease,
+        attempt,
+        all(tls.failure.permanent ? 'bounced' : 'deferred', tls.failure.reply),
+        null,
+        log,
+      )
+
+    const transport = this.#o.transports.get(dest.transport)
+    if (!transport) {
+      const reply = localReply(451, '4.3.5', `no outbound transport '${dest.transport}'`)
+      return this.#finish(lease, attempt, all('deferred', reply), null, log)
+    }
+    const body = await this.#o.store.body(item.id, signal)
+    const result = await transport.deliver(item, tls.hosts, tls.policy, body, log, signal)
+    const extra = result as Partial<{ tlsAttempts: readonly TlsAttempt[]; peerDsn: boolean }>
+    for (const a of extra.tlsAttempts ?? []) {
+      this.#o.tlsReports?.record({ domain: dest.domain, policy: tls.policy, attempt: a })
+    }
+    const ended: Ended[] = result.results.map((r) => {
+      const host = (r as { host?: string }).host
+      return { rcpt: r.rcpt, outcome: r.outcome, reply: r.reply, ...(host && { host }) }
+    })
+    return this.#finish(lease, attempt, ended, result.report, log, extra.peerDsn ?? false)
+  }
+
+  async #route(
+    attempt: DeliveryAttempt,
+    dest: Destination,
+    settings: RunnerSettings,
+    signal: AbortSignal,
+  ): Promise<{ hosts: readonly MxHost[]; relay: boolean } | { failure: RouteFailure }> {
+    if (dest.relay) {
+      const auth = settings.relay?.host === dest.relay.host ? settings.relay.auth : undefined
+      const host: MxHost = {
+        exchange: dest.relay.host,
+        priority: 0,
+        port: dest.relay.port,
+        lmtp: dest.transport === 'lmtp' || settings.relay?.lmtp === true,
+        fromDns: false,
+        ...(auth && { auth }),
+      }
+      return { hosts: [host], relay: true }
+    }
+    const provided = await this.#o.kernel.provide('get_mx', attempt, dest.domain)
+    const pd = provided.decision
+    if (pd?.action === 'reject' || pd?.action === 'tempfail') {
+      return { failure: { permanent: pd.action === 'reject', reply: replyOf(pd) } }
+    }
+    if (provided.value?.length) return { hosts: provided.value, relay: false }
+    const mx = await resolveMx(dest.domain, this.#o.dns, signal, this.#o.random)
+    return mx.ok ? { hosts: mx.hosts, relay: false } : { failure: mx.failure }
+  }
+
+  async #policy(
+    attempt: DeliveryAttempt,
+    dest: Destination,
+    routed: { hosts: readonly MxHost[]; relay: boolean },
+    settings: RunnerSettings,
+    signal: AbortSignal,
+  ): Promise<{ policy: TlsPolicy; hosts: readonly MxHost[] } | { failure: RouteFailure }> {
+    const item = attempt.item
+    const requireTls = item.mailParams.REQUIRETLS !== undefined
+    const fromDns = routed.hosts.some((h) => h.fromDns)
+    const sts = fromDns && settings.tls.mtaSts && this.#o.sts ? await this.#o.sts.lookup(dest.domain, signal) : null
+    if (sts?.failure) {
+      this.#o.tlsReports?.record({
+        domain: dest.domain,
+        policy: null,
+        attempt: { at: this.#now, mx: '', ip: '', policy: 'mta-sts', result: 'failure', failure: sts.failure },
+      })
+    }
+    const base = basePolicy(dest.domain, settings.tls, sts?.policy ?? null, requireTls)
+    const policy = (await this.#o.kernel.transform('tls_policy', attempt, base)).value
+    // RFC 8689 §4.2.1: the next hop's name must be authenticated by MTA-STS or DANE, or be a configured relay
+    if (policy.requireTls && fromDns && !(policy.mode === 'mta-sts' && policy.mtaSts?.mode === 'enforce')) {
+      return {
+        failure: {
+          permanent: true,
+          reply: localReply(550, '5.7.30', `REQUIRETLS: ${dest.domain} has no MTA-STS policy to authenticate its MX`),
+        },
+      }
+    }
+    const filtered = filterMx(policy, routed.hosts)
+    for (const mx of filtered.unlisted) {
+      this.#o.tlsReports?.record({
+        domain: dest.domain,
+        policy,
+        attempt: { at: this.#now, mx, ip: '', policy: policy.mode, result: 'failure', failure: 'validation-failure' },
+      })
+    }
+    if (filtered.hosts.length === 0) {
+      return {
+        failure: {
+          permanent: false,
+          reply: localReply(451, '4.7.5', `MTA-STS: no MX of ${dest.domain} matches the policy`),
+        },
+      }
+    }
+    return { policy, hosts: filtered.hosts }
+  }
+
+  async #delay(lease: Lease, attempt: DeliveryAttempt, ms: number, rcpts: readonly QueueRecipient[], log: Logger) {
+    await this.#o.store.defer(lease, this.#now + ms, lease.item.rcpts)
+    log.info(`delayed ${Math.round(ms / 1000)}s by send_email`)
+    this.#terminal(attempt, 'delayed', 1)
+    this.#o.kernel.observe('delayed', attempt, { retryAfterMs: ms, rcpts })
+  }
+
+  /**
+   * Records the attempt: DSNs are enqueued first, then the item's state, then the terminal hooks fire, so a crash in
+   * between can repeat a DSN but never lose one.
+   */
+  async #finish(
+    lease: Lease,
+    attempt: DeliveryAttempt,
+    ended: readonly Ended[],
+    report: DeliveryReport | null,
+    log: Logger,
+    peerDsn = false,
+  ): Promise<void> {
+    const item = lease.item
+    const s = this.#o.settings()
+    const now = this.#now
+    let deferred = ended.filter((e) => e.outcome === 'deferred')
+    let bounced = ended.filter((e) => e.outcome === 'bounced')
+    const delivered = ended.filter((e) => e.outcome === 'delivered')
+    let nextAt: number | null = null
+    let deferInfo: DeferInfo | null = null
+    if (deferred.length) {
+      const first = (deferred[0] as Ended).reply
+      const cls = classify(first, this.#o.classRules ?? defaultClassRules)
+      this.#adapt(item.destination, cls === 'throttle')
+      nextAt = planRetry({
+        attempt: attempt.attempt,
+        cls,
+        scheduleMs: s.retryScheduleMs,
+        queuedAt: item.queuedAt,
+        maxAgeMs: s.maxAgeMs,
+        now,
+        ...(this.#o.random && { random: this.#o.random }),
+      }).nextAttemptAt
+      if (nextAt === null) {
+        log.info(`giving up after ${attempt.attempt} attempts: ${first.lines[0]}`)
+        bounced = [...bounced, ...deferred.map((e) => ({ ...e, outcome: 'bounced' as const, reply: expired(e.reply) }))]
+        deferred = []
+      } else {
+        deferInfo = { delayMs: nextAt - now, error: first.lines.join(' '), rcpts: deferred.map((e) => e.rcpt) }
+        const verdict = await this.#o.kernel.decide('deferred', attempt, deferInfo)
+        if (verdict.decision?.action === 'discard') {
+          log.info(`deferred recipients discarded by ${verdict.decidedBy?.plugin}`)
+          bounced = [...bounced, ...deferred.map((e) => ({ ...e, outcome: 'bounced' as const, discarded: true }))]
+          deferred = []
+          nextAt = null
+        }
+      }
+    } else if (delivered.length) this.#adapt(item.destination, false)
+
+    const delayNotice =
+      s.delayNoticeMs > 0 && now - item.queuedAt >= s.delayNoticeMs
+        ? deferred.filter((e) => e.rcpt.dsn?.action !== 'delayed' && notifies(e.rcpt, 'DELAY'))
+        : []
+    const byAddress = new Map<string, { status: QueueRecipient['status']; reply: Reply; delayed?: boolean }>()
+    for (const e of [...delivered, ...bounced, ...deferred]) {
+      byAddress.set(e.rcpt.address.address, {
+        status: e.outcome === 'delivered' ? 'delivered' : e.outcome === 'bounced' ? 'bounced' : 'deferred',
+        reply: e.reply,
+      })
+    }
+    for (const e of delayNotice) (byAddress.get(e.rcpt.address.address) as { delayed?: boolean }).delayed = true
+    const rcpts = item.rcpts.map((r): QueueRecipient => {
+      const o = byAddress.get(r.address.address)
+      if (!o) return r
+      const delayedDsn = o.delayed
+        ? { dsn: { action: 'delayed' as const, status: (o.reply.enhanced ?? '4.0.0') as EnhancedStatus } }
+        : {}
+      return { ...r, status: o.status, attempts: r.attempts + 1, lastReply: o.reply, ...delayedDsn }
+    })
+
+    await this.#notify(
+      item,
+      'failed',
+      bounced.filter((e) => !e.discarded && notifies(e.rcpt, 'FAILURE')),
+      now,
+    )
+    await this.#notify(item, 'delayed', delayNotice, now)
+    if (!peerDsn)
+      await this.#notify(
+        item,
+        'relayed',
+        delivered.filter((e) => notifies(e.rcpt, 'SUCCESS')),
+        now,
+      )
+
+    if (nextAt !== null) await this.#o.store.defer(lease, nextAt, rcpts)
+    else await this.#o.store.complete(lease, rcpts)
+
+    const k = this.#o.kernel
+    if (delivered.length) {
+      this.#terminal(attempt, 'delivered', delivered.length)
+      log.info(`delivered ${delivered.length} recipient(s)${report ? ` to ${report.host}[${report.ip}]` : ''}`)
+      k.observe('delivered', attempt, report ?? pluginReport(delivered, now - item.queuedAt))
+    }
+    const real = bounced.filter((e) => !e.discarded)
+    if (real.length) {
+      this.#terminal(attempt, 'bounced', real.length)
+      log.info(`bounced ${real.length} recipient(s): ${(real[0] as Ended).reply.lines[0]}`)
+      k.observe(
+        'bounce',
+        attempt,
+        (real[0] as Ended).reply,
+        real.map((e) => e.rcpt),
+      )
+    }
+    if (deferInfo && deferred.length) {
+      this.#terminal(attempt, 'deferred', deferred.length)
+      log.info(
+        `deferred ${deferred.length} recipient(s) for ${Math.round(deferInfo.delayMs / 1000)}s: ${deferInfo.error}`,
+      )
+    }
+  }
+
+  /** Halves a destination's concurrency on a throttle reply; each success gives one slot back (slow start). */
+  #adapt(d: Destination, throttled: boolean): void {
+    const key = destKey(d)
+    const cur = this.#limit(d)
+    if (throttled) this.#limits.set(key, Math.max(1, Math.floor(cur / 2)))
+    else if (this.#limits.has(key)) this.#limits.set(key, cur + 1)
+  }
+
+  async #notify(item: QueueItem, action: DsnAction, ended: readonly Ended[], now: number) {
+    if (ended.length === 0 || item.mailFrom.isNull()) return
+    const s = this.#o.settings()
+    const recipients: DsnRecipient[] = ended.map((e) => {
+      const orcpt = recipientDsn(e.rcpt.params).orcpt
+      const remote = !isLocal(e.reply) && e.host !== undefined
+      return {
+        address: e.rcpt.address.address,
+        ...(orcpt && { orcpt }),
+        action,
+        status:
+          action === 'failed'
+            ? permanentStatus(e.reply.enhanced, '5.0.0')
+            : action === 'delayed'
+              ? ((e.reply.enhanced ?? '4.0.0') as EnhancedStatus)
+              : '2.0.0',
+        ...(remote && { remoteMta: e.host }),
+        ...(remote && !ok(e.reply) && { diagnostic: e.reply }),
+        lastAttemptAt: now,
+        ...(action === 'delayed' && { willRetryUntil: item.queuedAt + s.maxAgeMs }),
+      }
+    })
+    const original = await bytesOf(await this.#o.store.body(item.id))
+    const bytes = buildDsn({
+      reportingMta: s.me,
+      to: item.mailFrom.address,
+      ...(item.dsn.envid && { envid: item.dsn.envid }),
+      arrivalAt: item.queuedAt,
+      recipients,
+      ret: item.dsn.ret ?? s.dsnRet,
+      original,
+      now,
+      maxFullBytes: s.dsnMaxFullBytes,
+    })
+    const req: EnqueueRequest = {
+      traceId: item.traceId,
+      tenant: item.tenant,
+      mailFrom: envelopeAddress(''),
+      mailParams: {},
+      rcpts: [
+        {
+          address: item.mailFrom,
+          params: {},
+          destination: { class: 'dsn', domain: domainOf(item.mailFrom), transport: 'smtp', relay: null },
+        },
+      ],
+      notes: {},
+      origin: { session: null, txn: item.origin.txn, remoteIp: null, auth: null },
+      dsn: {},
+      priority: item.priority,
+      body: streamOf(bytes),
+    }
+    const queued = await this.#o.store.enqueue(req)
+    this.#o.log
+      .child({ queue_id: item.id, trace_id: item.traceId, origin: 'outbound' })
+      .info(`${action} DSN for ${recipients.length} recipient(s) queued as ${queued.map((q) => q.id).join(',')}`)
+  }
+
+  /** Stops leasing, lets attempts finish until the deadline, then aborts the rest (they defer). */
+  async drain(deadlineMs: number): Promise<void> {
+    this.#running = false
+    this.#unsubscribe?.()
+    if (this.#timer) clearInterval(this.#timer)
+    const all = Promise.allSettled([...this.#inflight])
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, deadlineMs)
+    })
+    await Promise.race([all, late])
+    clearTimeout(timer)
+    this.#abort.abort()
+    await Promise.allSettled([...this.#inflight])
+  }
+}
+
+/** RFC 3461 §4.1: no NOTIFY means FAILURE (and, at the MTA's choice, DELAY: Haraka sends delay notices). */
+function notifies(rcpt: QueueRecipient, kind: 'SUCCESS' | 'FAILURE' | 'DELAY'): boolean {
+  const notify = recipientDsn(rcpt.params).notify
+  if (!notify) return kind !== 'SUCCESS'
+  return notify.includes(kind)
+}
+
+const expired = (last: Reply): Reply => ({
+  code: 550,
+  enhanced: '5.4.7',
+  lines: [`delivery time expired; last error: ${last.code} ${last.lines.join(' ')}`],
+})
+
+const pluginReport = (delivered: readonly Ended[], delayMs: number): DeliveryReport => ({
+  host: '',
+  ip: '',
+  response: (delivered[0] as Ended).reply,
+  delayMs,
+  port: 0,
+  mode: 'plugin',
+  delivered: delivered.map((e) => e.rcpt),
+  secured: false,
+  authenticated: false,
+  tls: null,
+})
