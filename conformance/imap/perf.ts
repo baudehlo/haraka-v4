@@ -84,7 +84,7 @@ export interface MemoryDelta {
   readonly sessions: number
   readonly rssBytes: number
   readonly heapBytes: number
-  /** external + array buffers: socket and stream buffers */
+  /** `external` (it includes array buffers): typed arrays, socket and stream buffers */
   readonly externalBytes: number
 }
 
@@ -108,6 +108,8 @@ export interface PerfReport {
   }
   readonly commands: readonly CommandReport[]
   readonly memory: {
+    /** EXAMINE before any session selected the mailbox: every message is still rev1 `\Recent` to be claimed. */
+    readonly examineFirstPerSession: MemoryDelta
     readonly idlePerSession: MemoryDelta
     readonly selectedPerSession: MemoryDelta
     readonly selectedAfterFetchPerSession: MemoryDelta
@@ -313,7 +315,10 @@ export interface CpuProfile {
 
 export interface ProfileSummary {
   readonly top: readonly { readonly fn: string; readonly selfMs: number }[]
-  /** The longest run of samples without `(idle)`: the longest the loop was held, and what held it. */
+  /**
+   * The longest run of samples without `(idle)`, and what ran in it. Loop turns that follow each other without waiting
+   * join into one run, so this bounds the longest block from above; the samplers measure the block itself.
+   */
   readonly longestBusy: {
     readonly ms: number
     readonly top: readonly { readonly fn: string; readonly selfMs: number }[]
@@ -330,7 +335,7 @@ function selfTimes(profile: CpuProfile, from: number, to: number, n: number) {
   const self = new Map<string, number>()
   for (let i = from; i < to; i++) {
     const f = byId.get(samples[i] as number)
-    if (!f) continue
+    if (!f || f.url === 'node:inspector') continue
     const fn = `${f.functionName || '(anonymous)'} ${path.basename(f.url)}:${f.lineNumber + 1}`
     self.set(fn, (self.get(fn) ?? 0) + (deltas[i] ?? 0) / 1000)
   }
@@ -341,7 +346,12 @@ function selfTimes(profile: CpuProfile, from: number, to: number, n: number) {
 }
 
 export function summarizeProfile(profile: CpuProfile, n = 12): ProfileSummary {
-  const idle = new Set(profile.nodes.filter((node) => node.callFrame.functionName === '(idle)').map((node) => node.id))
+  // the profiler's own Profiler.stop call is sampled too: it counts as idle, so it neither ranks nor joins a busy run
+  const idle = new Set(
+    profile.nodes
+      .filter((node) => node.callFrame.functionName === '(idle)' || node.callFrame.url === 'node:inspector')
+      .map((node) => node.id),
+  )
   const samples = profile.samples ?? []
   const deltas = profile.timeDeltas ?? []
   let best = { ms: 0, from: 0, to: 0 }
@@ -360,6 +370,21 @@ export function summarizeProfile(profile: CpuProfile, n = 12): ProfileSummary {
     top: selfTimes(profile, 0, samples.length, n),
     longestBusy: { ms: round1(best.ms), top: selfTimes(profile, best.from, best.to, 6) },
   }
+}
+
+let session: Session | null = null
+
+/**
+ * One inspector session for the life of the process, never disabled: `Profiler.disable` (also run on disconnect)
+ * switches V8 to best-effort coverage, which loses the NODE_V8_COVERAGE counts of the test run.
+ */
+async function profilerSession(): Promise<Session> {
+  if (!session) {
+    session = new Session()
+    session.connect()
+    await session.post('Profiler.enable')
+  }
+  return session
 }
 
 const gc: () => void = (() => {
@@ -381,7 +406,7 @@ function delta(a: NodeJS.MemoryUsage, b: NodeJS.MemoryUsage, sessions: number): 
     sessions,
     rssBytes: per(b.rss - a.rss),
     heapBytes: per(b.heapUsed - a.heapUsed),
-    externalBytes: per(b.external + b.arrayBuffers - a.external - a.arrayBuffers),
+    externalBytes: per(b.external - a.external),
   }
 }
 
@@ -430,20 +455,20 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
     sasl: fixtureSasl({ [USER]: PASS }, { plaintext: true }),
     settings: {
       loginRequiresTls: false,
-      sessionsPerAccount: o.idleSessions + 10,
-      sessionsPerIp: o.idleSessions + 10,
+      sessionsPerAccount: o.idleSessions + o.selectedSessions + 10,
+      sessionsPerIp: o.idleSessions + o.selectedSessions + 10,
     },
   })
   const listener = await listen(handler, o.port)
   const client: PerfClient =
     o.client === 'fork' ? await forkedClient(listener.info.port) : inlineClient(listener.info.port)
-  const profiler = o.profile ? new Session() : null
-  if (profiler && o.profile) {
-    fs.mkdirSync(o.profile, { recursive: true })
-    profiler.connect()
-    await profiler.post('Profiler.enable')
-  }
+  const profiler = o.profile ? await profilerSession() : null
+  if (o.profile) fs.mkdirSync(o.profile, { recursive: true })
   try {
+    const first = await client.connect(o.selectedSessions, USER, PASS)
+    const f1 = await memorySnapshot()
+    for (const c of first) await client.run(c, 'EXAMINE INBOX')
+    const examineFirstPerSession = delta(f1, await memorySnapshot(), o.selectedSessions)
     const [rev1 = 0, rev2 = 0] = await client.connect(2, USER, PASS)
     await client.run(rev2, 'ENABLE IMAP4rev2')
     const mid = Math.ceil(o.messages / 2)
@@ -515,6 +540,7 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
     for (const c of selected) await client.run(c, 'UID FETCH 1:* (FLAGS)')
     const m3 = await memorySnapshot()
     const memory = {
+      examineFirstPerSession,
       idlePerSession: delta(m0, m1, o.idleSessions),
       selectedPerSession: delta(m1, m2, o.selectedSessions),
       selectedAfterFetchPerSession: delta(m1, m3, o.selectedSessions),
@@ -569,7 +595,6 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
       budgets,
     }
   } finally {
-    profiler?.disconnect()
     await client.close()
     await listener.drain(100)
     await st.close()

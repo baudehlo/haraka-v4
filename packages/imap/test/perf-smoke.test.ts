@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { it } from 'node:test'
 import { generateMessage, main, summarizeProfile } from '../../../conformance/imap/perf.ts'
+import { forkedClient } from '../../../conformance/imap/perf-client.ts'
 
 /** CI-sized runs of the 08 §10 M4 measurement; the bounds are generous, the 100k numbers are in docs/s-imap/perf.md. */
 it('measures SELECT, FETCH FLAGS, header SEARCH and session memory over store-sqlite + blob-fs', async () => {
@@ -19,6 +20,7 @@ it('measures SELECT, FETCH FLAGS, header SEARCH and session memory over store-sq
   assert.ok((cmd('fetch-flags')?.maxBlockMs ?? Infinity) < 250)
   assert.ok(r.memory.idlePerSession.heapBytes < 200 * 1024)
   assert.equal(r.budgets.length, 7)
+  assert.equal(r.memory.examineFirstPerSession.sessions, 10)
 })
 
 it('reuses a kept data directory, runs the memory store in-process, and profiles each command', async () => {
@@ -32,7 +34,8 @@ it('reuses a kept data directory, runs the memory store in-process, and profiles
     assert.equal(again.build.reused, true)
     await assert.rejects(main(['--messages', '301', '--data', data, '--port', '0']), /holds 300 messages/)
     const mem = await main([...small, '--store', 'memory', '--client', 'inline', '--profile', profile, '--port', '0'])
-    assert.ok(mem.commands.every((c) => c.profile && c.profile.top.length > 0 && c.profile.longestBusy.ms >= 0))
+    assert.ok(mem.commands.every((c) => c.profile !== undefined))
+    assert.ok(mem.commands.some((c) => (c.profile?.top.length ?? 0) > 0))
     assert.ok(fs.readdirSync(profile).includes('memory-fetch-flags.cpuprofile'))
   } finally {
     fs.rmSync(data, { recursive: true, force: true })
@@ -49,15 +52,22 @@ it('generates the same message for the same number, and sums self time per funct
       { id: 1, callFrame: { functionName: 'a', url: 'file:///x/a.ts', lineNumber: 0 } },
       { id: 2, callFrame: { functionName: '', url: '', lineNumber: 4 } },
       { id: 3, callFrame: { functionName: '(idle)', url: '', lineNumber: -1 } },
+      { id: 5, callFrame: { functionName: 'post', url: 'node:inspector', lineNumber: 114 } },
     ],
-    samples: [1, 2, 3, 1, 1, 1, 4],
-    timeDeltas: [1000, 500, 9000, 1000, 1000, 1000, 1],
+    samples: [1, 2, 3, 1, 1, 1, 4, 5, 1],
+    timeDeltas: [1000, 500, 9000, 1000, 1000, 1000, 1, 50000, 1000],
   })
   assert.deepEqual(summary.top, [
     { fn: '(idle) :0', selfMs: 9 },
-    { fn: 'a a.ts:1', selfMs: 4 },
+    { fn: 'a a.ts:1', selfMs: 5 },
     { fn: '(anonymous) :5', selfMs: 0.5 },
   ])
   assert.deepEqual(summary.longestBusy, { ms: 3, top: [{ fn: 'a a.ts:1', selfMs: 3 }] })
   assert.deepEqual(summarizeProfile({ nodes: [] }), { top: [], longestBusy: { ms: 0, top: [] } })
+})
+
+it('passes a client error back from the child process', async () => {
+  const client = await forkedClient(1)
+  await assert.rejects(client.run(3, 'NOOP'), /no connection 3/)
+  await client.close()
 })
