@@ -58,8 +58,13 @@ export class View implements MailboxView {
   readonly expunged = new Set<Uid>()
   readonly arrived: Uid[] = []
   readonly changed = new Set<Uid>()
-  /** rev1 `\Recent` (RFC 3501 §2.3.2): messages this session was the first to be told about. */
+  /**
+   * rev1 `\Recent` (RFC 3501 §2.3.2): messages this session was the first to be told about. Those present at SELECT
+   * are a UID range (`recentAbove`, `recentTo`], so a 100k mailbox costs no set; later arrivals it claimed are a set.
+   */
   readonly recent = new Set<Uid>()
+  recentAbove: Uid = 0
+  recentTo: Uid = 0
   /** MODSEQ last reported to the client per UID, so a change the client already saw is not repeated. */
   readonly reported = new Map<Uid, Modseq>()
   /** Keywords announced in FLAGS, lower-cased to their case. */
@@ -108,6 +113,20 @@ export class View implements MailboxView {
   /** Index range [from, to) of the UIDs within [lo, hi]. */
   span(lo: Uid, hi: Uid): [number, number] {
     return [lowerBound(this.uids, lo), lowerBound(this.uids, hi + 1)]
+  }
+
+  isRecent(uid: Uid): boolean {
+    return (uid > this.recentAbove && uid <= this.recentTo) || this.recent.has(uid)
+  }
+
+  get recentCount(): number {
+    const [from, to] = this.span(this.recentAbove + 1, this.recentTo)
+    return Math.max(0, to - from) + this.recent.size
+  }
+
+  recentUids(): Uid[] {
+    const [from, to] = this.span(this.recentAbove + 1, this.recentTo)
+    return [...this.uids.subarray(from, Math.max(from, to)), ...[...this.recent].sort((a, b) => a - b)]
   }
 
   /** Removes the given UIDs; returns the sequence numbers to report, each valid when its EXPUNGE is sent. */
