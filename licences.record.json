@@ -5,8 +5,17 @@
   "@biomejs/cli-darwin-arm64": [
     "MIT OR Apache-2.0"
   ],
+  "@esbuild/darwin-arm64": [
+    "MIT"
+  ],
+  "@exodus/bytes": [
+    "MIT"
+  ],
   "@haraka/email-address": [
     "MIT"
+  ],
+  "@playwright/test": [
+    "Apache-2.0"
   ],
   "@redis/bloom": [
     "MIT"
@@ -29,10 +38,34 @@
   "@types/pg": [
     "MIT"
   ],
+  "@types/trusted-types": [
+    "MIT"
+  ],
   "@typescript/typescript-darwin-arm64": [
     "Apache-2.0"
   ],
+  "bcp-47": [
+    "MIT"
+  ],
+  "bcp-47-match": [
+    "MIT"
+  ],
+  "data-urls": [
+    "MIT"
+  ],
+  "decimal.js": [
+    "MIT"
+  ],
+  "dompurify": [
+    "(MPL-2.0 OR Apache-2.0)"
+  ],
   "encoding-japanese": [
+    "MIT"
+  ],
+  "entities": [
+    "BSD-2-Clause"
+  ],
+  "esbuild": [
     "MIT"
   ],
   "fast-check": [
@@ -62,6 +95,9 @@
   "hjson": [
     "MIT"
   ],
+  "html-encoding-sniffer": [
+    "MIT"
+  ],
   "iconv-lite": [
     "MIT"
   ],
@@ -74,6 +110,21 @@
   "ipaddr.js": [
     "MIT"
   ],
+  "is-alphabetical": [
+    "MIT"
+  ],
+  "is-alphanumerical": [
+    "MIT"
+  ],
+  "is-decimal": [
+    "MIT"
+  ],
+  "is-potential-custom-element-name": [
+    "MIT"
+  ],
+  "jsdom": [
+    "MIT"
+  ],
   "libbase64": [
     "MIT"
   ],
@@ -83,7 +134,16 @@
   "libqp": [
     "MIT"
   ],
+  "lru-cache": [
+    "BlueOak-1.0.0"
+  ],
   "mitata": [
+    "MIT"
+  ],
+  "parse5": [
+    "MIT"
+  ],
+  "parse5-parser-stream": [
     "MIT"
   ],
   "pg": [
@@ -110,6 +170,12 @@
   "pgpass": [
     "MIT"
   ],
+  "playwright": [
+    "Apache-2.0"
+  ],
+  "playwright-core": [
+    "Apache-2.0"
+  ],
   "postgres-array": [
     "MIT"
   ],
@@ -122,6 +188,12 @@
   "postgres-interval": [
     "MIT"
   ],
+  "preact": [
+    "MIT"
+  ],
+  "punycode": [
+    "MIT"
+  ],
   "pure-rand": [
     "MIT"
   ],
@@ -131,13 +203,49 @@
   "safer-buffer": [
     "MIT"
   ],
+  "saxes": [
+    "ISC"
+  ],
   "split2": [
     "ISC"
+  ],
+  "tldts": [
+    "MIT"
+  ],
+  "tldts-core": [
+    "MIT"
+  ],
+  "tough-cookie": [
+    "BSD-3-Clause"
+  ],
+  "tr46": [
+    "MIT"
   ],
   "typescript": [
     "Apache-2.0"
   ],
+  "undici": [
+    "MIT"
+  ],
   "undici-types": [
+    "MIT"
+  ],
+  "w3c-xmlserializer": [
+    "MIT"
+  ],
+  "webidl-conversions": [
+    "BSD-2-Clause"
+  ],
+  "whatwg-mimetype": [
+    "MIT"
+  ],
+  "whatwg-url": [
+    "MIT"
+  ],
+  "xml-name-validator": [
+    "Apache-2.0"
+  ],
+  "xmlchars": [
     "MIT"
   ],
   "xtend": [

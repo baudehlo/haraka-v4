@@ -1,0 +1,128 @@
+import type { EmailAddress } from './jmap/types.ts'
+
+export interface DateFormatOptions {
+  readonly now?: Date
+  readonly locale?: string
+  readonly timeZone?: string
+}
+
+/** Message-list dates, Fastmail style: a time today, day and month this year, a full date before. */
+export function listDate(iso: string, opts: DateFormatOptions = {}): string {
+  const date = new Date(iso)
+  const now = opts.now ?? new Date()
+  const base = { timeZone: opts.timeZone }
+  const day = (d: Date): string => new Intl.DateTimeFormat('en-CA', { ...base, dateStyle: 'short' }).format(d)
+  if (day(date) === day(now))
+    return new Intl.DateTimeFormat(opts.locale, { ...base, hour: 'numeric', minute: '2-digit' }).format(date)
+  const year = (d: Date): string => new Intl.DateTimeFormat('en', { ...base, year: 'numeric' }).format(d)
+  if (year(date) === year(now))
+    return new Intl.DateTimeFormat(opts.locale, { ...base, month: 'short', day: 'numeric' }).format(date)
+  return new Intl.DateTimeFormat(opts.locale, { ...base, dateStyle: 'medium' }).format(date)
+}
+
+/** The reader's full date line. */
+export function fullDate(iso: string, opts: DateFormatOptions = {}): string {
+  return new Intl.DateTimeFormat(opts.locale, { timeZone: opts.timeZone, dateStyle: 'full', timeStyle: 'short' }).format(
+    new Date(iso),
+  )
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KB', 'MB', 'GB']
+  let v = bytes / 1024
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`
+}
+
+export function displayName(a: EmailAddress): string {
+  return a.name?.trim() || a.email
+}
+
+export function addressList(list: readonly EmailAddress[] | null | undefined): string {
+  return (list ?? []).map(displayName).join(', ')
+}
+
+export function initials(a: EmailAddress): string {
+  const words = displayName(a)
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+  const first = words[0]?.[0] ?? '?'
+  const last = words.length > 1 ? (words.at(-1)?.[0] ?? '') : ''
+  return (first + last).toUpperCase()
+}
+
+/** A stable hue (0–359) per address, for avatars. */
+export function hue(email: string): number {
+  let h = 0
+  for (const c of email.toLowerCase()) h = (h * 31 + (c.codePointAt(0) ?? 0)) % 360
+  return h
+}
+
+export type TextSegment = { readonly text: string } | { readonly url: string; readonly text: string }
+
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"']+|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/gi
+
+/** Splits plain text into text and link segments; trailing punctuation stays outside a link. */
+export function linkify(text: string): TextSegment[] {
+  const out: TextSegment[] = []
+  let last = 0
+  for (const m of text.matchAll(URL_RE)) {
+    let raw = m[0]
+    const trail = /[.,;:!?)\]}]+$/.exec(raw)
+    if (trail !== null && !(trail[0].startsWith(')') && raw.includes('('))) raw = raw.slice(0, -trail[0].length)
+    const start = m.index
+    if (start > last) out.push({ text: text.slice(last, start) })
+    const url = raw.includes('@') && !raw.includes('/') ? `mailto:${raw}` : raw.startsWith('www.') ? `https://${raw}` : raw
+    out.push({ url, text: raw })
+    last = start + raw.length
+  }
+  if (last < text.length) out.push({ text: text.slice(last) })
+  return out
+}
+
+export interface QuoteBlock {
+  readonly level: number
+  readonly text: string
+}
+
+/** Groups `>`-quoted lines (RFC 3676 §4.5) into blocks by depth, so the reader can fold quotes. */
+export function quoteBlocks(text: string): QuoteBlock[] {
+  const blocks: { level: number; lines: string[] }[] = []
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const m = /^((?:>\s?)*)(.*)$/.exec(line) as RegExpExecArray
+    const level = ((m[1] as string).match(/>/g) ?? []).length
+    const last = blocks.at(-1)
+    if (last !== undefined && last.level === level) last.lines.push(m[2] as string)
+    else blocks.push({ level, lines: [m[2] as string] })
+  }
+  return blocks.map((b) => ({ level: b.level, text: b.lines.join('\n') }))
+}
+
+const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+
+/** A plain-text rendering of HTML for quoting and previews; not a sanitiser. */
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<(p|div|tr|h[1-6]|blockquote|ul|ol)\b[^>]*>/gi, '\n')
+    .replace(/<\/(p|div|tr|h[1-6]|li|blockquote)>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, e: string) => {
+      if (e[0] === '#') {
+        const code = e[1] === 'x' || e[1] === 'X' ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1))
+        return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+      }
+      return ENTITIES[e.toLowerCase()] ?? whole
+    })
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
