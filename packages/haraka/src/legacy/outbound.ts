@@ -46,7 +46,8 @@ export function queueSender(queue: QueueStore, rules: Pick<DeliveryRules, 'domai
         notes: {},
         origin: { session: null, txn: null, remoteIp: null, auth: null },
         dsn: {},
-        body: new Blob([body]).stream() as ReadableStream<Uint8Array>,
+        // a copy: Blob takes only ArrayBuffer-backed views, and `body` may sit on a shared buffer
+        body: new Blob([new Uint8Array(body)]).stream() as ReadableStream<Uint8Array>,
       },
       signal,
     )
