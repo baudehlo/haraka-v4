@@ -328,7 +328,10 @@ export class FsQueueStore implements QueueStore {
       if (item.id !== id) throw new CorruptFileError(`file holds item ${item.id}`)
       return { ...fields, item, bodyOffset: offset, announced: false }
     } catch (err) {
-      if (!(err instanceof CorruptFileError) && !(err instanceof SyntaxError)) throw err
+      if (!(err instanceof CorruptFileError) && !(err instanceof SyntaxError)) {
+        this.#log.error(`cannot read queue file ${file}, skipped: ${(err as Error).message}`)
+        return null
+      }
       this.#log.error(`unreadable queue file ${file}, moved to ${ERROR_PREFIX}${file}: ${err.message}`)
       await fsp.rename(path.join(this.#dir, file), path.join(this.#dir, `${ERROR_PREFIX}${file}`)).catch(() => {})
       return null
@@ -361,12 +364,7 @@ export class FsQueueStore implements QueueStore {
     }
     if (file.startsWith(TMP_PREFIX) || file.startsWith(ERROR_PREFIX)) return
     if (this.#gone.delete(file)) return
-    if (file !== SUSPEND_FILE) {
-      const parsed = parseName(file)
-      if (!parsed) return
-      const id = parsed.kind === 'native' ? parsed.name.id : parsed.id
-      if (this.#entries.get(id)?.file === file) return
-    }
+    if (file !== SUSPEND_FILE && !parseName(file)) return
     this.#changed.add(file)
     this.#changedTimer ??= setTimeout(() => this.#refreshChanged(), 5)
   }
@@ -401,7 +399,7 @@ export class FsQueueStore implements QueueStore {
       if (current?.file === file) this.#entries.delete(id)
       return
     }
-    if (current && current.rev > rev) return
+    if (current && (current.rev > rev || current.file === file)) return
     const entry = await this.#load(file, parsed, current)
     if (entry && this.#entries.get(id) === current) this.#entries.set(id, entry)
   }
@@ -678,7 +676,8 @@ export class FsQueueStore implements QueueStore {
 
   /** Expired lease or abandoned commit: one `deferred` for the lost attempt, then ready again. */
   async #expire(id: QueueId): Promise<void> {
-    if (this.#locks.has(id)) return
+    const busy = this.#locks.get(id)
+    if (busy) return void (await busy)
     await this.#withId(id, async () => {
       const e = this.#entries.get(id)
       const now = this.#clock.now()
@@ -1043,7 +1042,7 @@ export class FsQueueStore implements QueueStore {
       const e = this.#entries.get(id)
       if (e?.state !== 'C' || e.expires <= this.#clock.now()) return e
       await new Promise((r) => setTimeout(r, 5))
-      await this.#refreshFile(e.file)
+      await this.#scan()
     }
     throw queueError('QUEUE_IO', `queue item ${id} is being rewritten`, undefined, true)
   }
