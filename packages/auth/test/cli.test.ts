@@ -14,8 +14,12 @@ async function cli(args: string, stdin = '') {
   let out = ''
   let err = ''
   const code = await runAuthCli(['-c', root, ...args.split(' ').filter(Boolean)], {
-    out: (t) => void (out += t),
-    err: (t) => void (err += t),
+    out: (t) => {
+      out += t
+    },
+    err: (t) => {
+      err += t
+    },
     stdin: async () => stdin,
   })
   return { code, out, err }
@@ -90,7 +94,9 @@ test('a read-only directory refuses writes', async () => {
   let err = ''
   const code = await runAuthCli(['-c', ro, 'domain', 'list'], {
     out: () => {},
-    err: (t) => void (err += t),
+    err: (t) => {
+      err += t
+    },
     stdin: async () => '',
   })
   assert.equal(code, 1)
