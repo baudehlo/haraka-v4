@@ -612,10 +612,12 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       if (state === 'closed' || state === 'draining') return
       state = 'draining'
       boot.notice(`draining, deadline ${deadlineMs} ms`)
-      await Promise.all([
-        ...running.map((r) => r.listener.drain(deadlineMs)),
-        ...services.map((s) => s.drain?.(deadlineMs)),
-      ])
+      const end = Date.now() + deadlineMs
+      const left = () => Math.max(0, end - Date.now())
+      // reverse start order: stop accepting and let sessions finish, then the workers (deliver, outbound) and the
+      // services they use, the store and the directory last, so no session loses its directory mid-transaction
+      await Promise.all(running.map((r) => r.listener.drain(left())))
+      for (const service of [...services].reverse()) await service.drain?.(left())
       drain.abort()
     },
     async close() {
