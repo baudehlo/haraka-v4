@@ -18,10 +18,11 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 | Directory: principals (individual, group, list, shared, resource), domains (local, relay, alias, catch-all), aliases, tenants, quotas, roles, app passwords, TOTP, SCRAM keys | `src/directory/sql.ts`, `resolve.ts` | `conformance/auth/directory-kit.ts` on SQLite and on Postgres 17 (container) |
 | SQLite and Postgres drivers, migrations, KV table | `src/directory/{sqlite,postgres,sql-kv}.ts` | `test/directory-{sqlite,postgres}.test.ts` |
 | Web sessions: `/auth/login`, `/token`, `/logout`, `/session`, `/password`, `/totp/{setup,confirm,disable}`; cookie + Bearer + Basic; CSRF | `src/web/{web-auth,sessions,http}.ts` | `test/web.test.ts` |
+| Passkeys (WebAuthn): register, passwordless sign-in; CBOR/COSE/assertion verification on node:crypto | `src/webauthn.ts`, `src/web/web-auth.ts` | `test/webauthn.test.ts` (a software authenticator: ES256, EdDSA, RS256) |
 | Admin API: `/api/v1/directory/*`, `/api/v1/me/*`, `/api/v1/bans/*` with operator/tenant/user scopes | `src/web/admin.ts` | `test/admin.test.ts` |
 | Read-only LDAP directory (ldapts), `[ldap]` in auth.ini; LDAP domains beside the internal directory (`routedDirectory`) | `src/directory/ldap.ts` | `test/ldap*.test.ts` (osixia/openldap container) |
 | Auto-ban, memory and Redis KV | `packages/ban` | `packages/ban/test` (Valkey container) |
-| Composed by the real server (`createServer`, library mode): SMTP AUTH SCRAM, `/auth/token`, admin API | — | `test/server.test.ts` |
+| Composed by the real server (`createServer`, library mode): SMTP AUTH SCRAM, `/auth/token`, admin API, a ban set through the API refusing SMTP connects | — | `test/server.test.ts` |
 | Directory CLI: `node packages/auth/src/cli.ts -c <dir> user add …` (users, passwords, domains, aliases, app passwords, resolve) | `src/cli.ts` | `test/cli.test.ts` |
 | Service factory (`auth.ini`, `ban.ini`), bootstrap operator and accounts file, health | `src/service.ts`, `src/config.ts` | `test/service.test.ts` (also checks it fits haraka's `ServiceFactory`) |
 
@@ -32,7 +33,7 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 
 ## Gaps
 
-- TOTP secrets are sealed only when `[main] secret_key` is set; WebAuthn not built.
+- TOTP secrets are sealed only when `[main] secret_key` is set. Passkeys do not verify attestation statements (D36).
 - No impersonation (D18); the admin audit trail is log lines only (D34).
 - auth.ini changes need a restart (D31).
 - Web login over plain HTTP is not refused (only Basic is, when the listener says so).

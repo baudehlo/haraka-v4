@@ -1,10 +1,11 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import type { AuthIdentity, Cancellable, KeyValueStore, PrincipalId } from '@haraka/core'
 import type { Principal } from '../directory.ts'
 import { safeEqual } from '../directory/sql.ts'
 import { type Authenticator, identityOf } from '../sasl/authenticator.ts'
 import type { AuthResult, SaslContext } from '../sasl.ts'
 import { newTotpSecret, totpUri, verifyTotp } from '../totp.ts'
+import { type Expected, verifyAssertion, verifyRegistration, WebAuthnError } from '../webauthn.ts'
 import {
   type ClientInfo,
   cookies,
@@ -34,6 +35,8 @@ export interface WebAuthOptions {
   /** `issuer` in TOTP enrolment URIs. */
   readonly issuer?: string
   readonly minPasswordLength?: number
+  /** WebAuthn relying party id; default the request's host name. */
+  readonly rpId?: string
   readonly now?: () => number
 }
 
@@ -49,6 +52,10 @@ export type VerifiedRequest =
     }
   /** `response` is the 401/403/429/503 to send. */
   | { readonly ok: false; readonly response: Response }
+
+/** Browsers send Fetch Metadata on every request; native JMAP/DAV clients do not. */
+const fromBrowser = (request: Request) =>
+  request.headers.has('sec-fetch-mode') || request.headers.has('cookie') || request.headers.has('x-csrf-token')
 
 const BASIC_CACHE_MS = 60_000
 const BASIC_CACHE_MAX = 1000
@@ -76,6 +83,7 @@ export class WebAuth {
   readonly #origins: ReadonlySet<string>
   readonly #issuer: string
   readonly #minPassword: number
+  readonly #rpId: string | undefined
   readonly #now: () => number
   readonly #basicCache = new Map<string, { principal: PrincipalId; identity: AuthIdentity; until: number }>()
 
@@ -89,6 +97,7 @@ export class WebAuth {
     this.#origins = new Set(options.origins ?? [])
     this.#issuer = options.issuer ?? 'Haraka'
     this.#minPassword = options.minPasswordLength ?? 8
+    this.#rpId = options.rpId
     this.#now = options.now ?? Date.now
   }
 
@@ -137,6 +146,18 @@ export class WebAuth {
    * session cookie. Cookie requests with an unsafe method need `X-CSRF-Token` and a same-origin Origin.
    */
   async verifyRequest(request: Request, info?: ClientInfo, signal?: Cancellable): Promise<VerifiedRequest> {
+    const verified = await this.#verify(request, info, signal)
+    // A Basic challenge on a page's fetch() makes browsers open their own password dialog over the app's sign-in.
+    if (!verified.ok && verified.response.status === 401 && this.#basic && fromBrowser(request)) {
+      return {
+        ok: false,
+        response: problem(401, 'unauthenticated', undefined, { 'www-authenticate': 'Bearer realm="haraka"' }),
+      }
+    }
+    return verified
+  }
+
+  async #verify(request: Request, info?: ClientInfo, signal?: Cancellable): Promise<VerifiedRequest> {
     try {
       const authorization = request.headers.get('authorization')
       if (authorization) return await this.#authorization(request, authorization, info, signal)
@@ -319,6 +340,11 @@ export class WebAuth {
         }
         case 'POST /password':
           return await this.#changePassword(request, info, signal)
+        case 'POST /webauthn/register/options':
+        case 'POST /webauthn/register':
+        case 'POST /webauthn/login/options':
+        case 'POST /webauthn/login':
+          return await this.#webauthn(request, path, info, signal)
         case 'POST /totp/setup':
         case 'POST /totp/confirm':
         case 'POST /totp/disable':
@@ -413,5 +439,183 @@ export class WebAuth {
     }
     await admin.setTotp(auth.principal.id, null, signal)
     return noContent()
+  }
+
+  #expected(request: Request, type: Expected['type'], challenge: string): Expected {
+    const url = new URL(request.url)
+    return {
+      type,
+      challenge,
+      origins: new Set([url.origin, ...this.#origins]),
+      rpId: this.#rpId ?? url.hostname,
+      userVerification: true,
+    }
+  }
+
+  /**
+   * Passkeys (W3C WebAuthn Level 2): a signed-in user registers one; `login` then signs in without a password. User
+   * verification is required, so a passkey stands for both factors.
+   */
+  async #webauthn(
+    request: Request,
+    path: string,
+    info: ClientInfo | undefined,
+    signal?: Cancellable,
+  ): Promise<Response> {
+    const store = this.#auth.directory.webauthn
+    if (!store) throw new HttpError(405, 'webauthn-unsupported')
+    const rpId = this.#rpId ?? new URL(request.url).hostname
+    const ctx = this.#ctx(request, info, 'http')
+    if (path === '/webauthn/login/options') {
+      if (!this.#sameOrigin(request)) return problem(403, 'csrf', 'cross-origin login')
+      const body = await readBody(request)
+      const username = stringField(body, 'username')
+      const challenge = randomBytes(32).toString('base64url')
+      await this.#kv.set(`auth:webauthn:login:${challenge}`, '1', WEBAUTHN_CHALLENGE_SECONDS, signal)
+      const principal = username ? await this.#auth.directory.lookup(username, signal) : null
+      const allow = principal ? await store.list(principal.id, signal) : []
+      return json({
+        challenge,
+        rpId,
+        timeout: WEBAUTHN_CHALLENGE_SECONDS * 1000,
+        userVerification: 'required',
+        allowCredentials: allow.map((c) => ({ type: 'public-key', id: c.id })),
+      })
+    }
+    if (path === '/webauthn/login') {
+      if (!this.#sameOrigin(request)) return problem(403, 'csrf', 'cross-origin login')
+      const credential = credentialField(await readBody(request))
+      const clientData = bytesField(credential.response, 'clientDataJSON')
+      const challenge = challengeOf(clientData)
+      const stored = await this.#auth.directory.webauthn?.find(credential.id, signal)
+      const label = stored?.principal ?? ''
+      const refused = await this.#auth.throttled(ctx, label, signal)
+      if (refused) return statusOf(refused as AuthResult & { ok: false })
+      if (!challenge || !(await this.#kv.delete(`auth:webauthn:login:${challenge}`, signal)) || !stored) {
+        return statusOf(this.#auth.fail(ctx, label, 'WEBAUTHN', 'bad-credentials') as AuthResult & { ok: false })
+      }
+      let signCount: number
+      try {
+        ;({ signCount } = verifyAssertion(
+          {
+            clientDataJSON: clientData,
+            authenticatorData: bytesField(credential.response, 'authenticatorData'),
+            signature: bytesField(credential.response, 'signature'),
+          },
+          stored.publicKey,
+          this.#expected(request, 'webauthn.get', challenge),
+        ))
+      } catch (err) {
+        if (!(err instanceof WebAuthnError)) throw err
+        return statusOf(this.#auth.fail(ctx, label, 'WEBAUTHN', 'bad-credentials') as AuthResult & { ok: false })
+      }
+      const principal = await this.#auth.directory.principal(stored.principal, signal)
+      if (!principal || principal.disabled || !(await store.used(stored.id, signCount, this.#now(), signal))) {
+        return statusOf(
+          this.#auth.fail(
+            ctx,
+            label,
+            'WEBAUTHN',
+            principal?.disabled ? 'disabled' : 'bad-credentials',
+          ) as AuthResult & { ok: false },
+        )
+      }
+      const result = this.#auth.succeed(ctx, principal, principal.name, 'WEBAUTHN', 'certificate')
+      const identity = (result as AuthResult & { ok: true }).identity
+      const { token, session } = await this.#sessions.create(identity, 'cookie', signal)
+      return json(this.#describe(identity, session), 200, { 'set-cookie': this.#setCookie(token) })
+    }
+    const signed = await this.#signedIn(request, info, signal)
+    if (signed instanceof Response) return signed
+    const { auth } = signed
+    const pendingKey = `auth:webauthn:register:${auth.principal.id}`
+    if (path === '/webauthn/register/options') {
+      const challenge = randomBytes(32).toString('base64url')
+      await this.#kv.set(pendingKey, challenge, WEBAUTHN_CHALLENGE_SECONDS, signal)
+      const existing = await store.list(auth.principal.id, signal)
+      return json({
+        challenge,
+        rp: { id: rpId, name: this.#issuer },
+        user: {
+          id: Buffer.from(auth.principal.id).toString('base64url'),
+          name: auth.principal.emails[0] ?? auth.principal.name,
+          displayName: auth.principal.displayName ?? auth.principal.name,
+        },
+        pubKeyCredParams: [-7, -8, -257].map((alg) => ({ type: 'public-key', alg })),
+        timeout: WEBAUTHN_CHALLENGE_SECONDS * 1000,
+        attestation: 'none',
+        authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+        excludeCredentials: existing.map((c) => ({ type: 'public-key', id: c.id })),
+      })
+    }
+    const body = await readBody(request)
+    const credential = credentialField(body)
+    const challenge = await this.#kv.get(pendingKey, signal)
+    if (!challenge) throw new HttpError(409, 'webauthn-not-pending', 'call /auth/webauthn/register/options first')
+    await this.#kv.delete(pendingKey, signal)
+    let created: ReturnType<typeof verifyRegistration>
+    try {
+      created = verifyRegistration(
+        {
+          clientDataJSON: bytesField(credential.response, 'clientDataJSON'),
+          attestationObject: bytesField(credential.response, 'attestationObject'),
+        },
+        this.#expected(request, 'webauthn.create', challenge),
+      )
+    } catch (err) {
+      if (!(err instanceof WebAuthnError)) throw err
+      throw new HttpError(400, 'webauthn-invalid', err.message)
+    }
+    const label = stringField(body, 'label') ?? 'passkey'
+    await store.add(
+      {
+        id: created.id,
+        principal: auth.principal.id,
+        publicKey: created.publicKey,
+        signCount: created.signCount,
+        label,
+        createdAt: this.#now(),
+      },
+      signal,
+    )
+    return json({ id: created.id, kind: 'webauthn', label, createdAt: this.#now() }, 201)
+  }
+}
+
+const WEBAUTHN_CHALLENGE_SECONDS = 300
+
+interface CredentialBody {
+  readonly id: string
+  readonly response: Record<string, unknown>
+}
+
+/** `{ credential: { id, response: { …base64url fields } } }`, as `PublicKeyCredential.toJSON()` gives it. */
+function credentialField(body: Record<string, unknown>): CredentialBody {
+  const c = body.credential as Record<string, unknown> | undefined
+  if (
+    typeof c !== 'object' ||
+    c === null ||
+    typeof c.id !== 'string' ||
+    typeof c.response !== 'object' ||
+    c.response === null
+  ) {
+    throw new HttpError(400, 'invalid-request', 'credential { id, response } is required')
+  }
+  return { id: c.id, response: c.response as Record<string, unknown> }
+}
+
+function bytesField(response: Record<string, unknown>, name: string): Uint8Array {
+  const v = response[name]
+  if (typeof v !== 'string' || !/^[A-Za-z0-9_-]*$/.test(v))
+    throw new HttpError(400, 'invalid-request', `${name} must be base64url`)
+  return Buffer.from(v, 'base64url')
+}
+
+function challengeOf(clientDataJSON: Uint8Array): string | null {
+  try {
+    const challenge = (JSON.parse(new TextDecoder().decode(clientDataJSON)) as { challenge?: unknown }).challenge
+    return typeof challenge === 'string' && /^[A-Za-z0-9_-]{43}$/.test(challenge) ? challenge : null
+  } catch {
+    return null
   }
 }

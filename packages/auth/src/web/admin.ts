@@ -361,8 +361,8 @@ export class AdminApi {
       route('DELETE', 'me/credentials/:credential', 'user', async (ctx) => {
         const own = (await this.#dir.credentials?.(ctx.caller.principal.id, ctx.signal)) ?? []
         const target = own.find((c) => c.id === ctx.params.credential)
-        // Password and TOTP have their own flows under /auth; here only app passwords are revoked.
-        if (target?.kind !== 'app-password') throw notFound()
+        // Password and TOTP have their own flows under /auth; here app passwords and passkeys are revoked.
+        if (target?.kind !== 'app-password' && target?.kind !== 'webauthn') throw notFound()
         await this.#admin.revokeCredential(ctx.caller.principal.id, target.id, ctx.signal)
         return noContent()
       }),

@@ -366,6 +366,9 @@ describe('self-service /me', () => {
     await f.dir.admin.setPassword((await f.dir.lookup('user'))?.id as PrincipalId, 'user-password')
     const pw = (await call('user', 'GET', 'me/credentials')).json?.items?.[0]
     assert.equal((await call('user', 'DELETE', `me/credentials/${pw?.id}`)).status, 404)
+    const user = (await f.dir.lookup('user'))?.id as PrincipalId
+    await f.dir.webauthn.add({ id: 'pk-1', principal: user, publicKey: { kty: 'OKP' }, signCount: 0, createdAt: 1 })
+    assert.equal((await call('user', 'DELETE', 'me/credentials/pk-1')).status, 204)
   })
 })
 
