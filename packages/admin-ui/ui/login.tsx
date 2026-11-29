@@ -2,6 +2,7 @@ import type { JSX } from 'preact'
 import type { AdminSession } from '../src/session.ts'
 import { totpCode } from '../src/validate.ts'
 import { formValues, useStore } from './hooks.ts'
+import { getPasskey, passkeysSupported } from './passkey.ts'
 import { ErrorText } from './widgets.tsx'
 
 export function Login({ session, title }: { session: AdminSession; title: string }): JSX.Element {
@@ -27,6 +28,19 @@ export function Login({ session, title }: { session: AdminSession; title: string
         <button class="primary" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+        {passkeysSupported() ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={(e) => {
+              const form = (e.currentTarget as HTMLButtonElement).form as HTMLFormElement
+              const username = String(new FormData(form).get('username') ?? '').trim()
+              void session.signInWithPasskey(username, getPasskey)
+            }}
+          >
+            Sign in with a passkey
+          </button>
+        ) : null}
       </form>
     </main>
   )

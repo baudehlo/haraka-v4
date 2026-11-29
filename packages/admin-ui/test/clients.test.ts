@@ -122,6 +122,27 @@ describe('session', () => {
     assert.equal(back.state.status, 'signed-out')
   })
 
+  test('passkeys: options from s-auth; a forged credential is refused at registration and sign-in', async () => {
+    const op = await signedIn()
+    const reg = await op.auth.passkeyRegisterOptions()
+    assert.equal(reg.rp.id, '127.0.0.1')
+    assert.ok(reg.challenge.length > 20)
+    const forged = { id: 'AAAA', response: { clientDataJSON: 'e30', attestationObject: 'oA' } }
+    await assert.rejects(op.auth.passkeyRegister(forged, 'x'), (e: ApiError) => e.type === 'webauthn-invalid')
+    const opts = await op.auth.passkeyLoginOptions(OPERATOR.username)
+    assert.equal(opts.userVerification, 'required')
+    assert.deepEqual(opts.allowCredentials, [])
+    const s = new AdminSession(config(), cookieFetch(suite.url))
+    let seen: string | null = null
+    await s.signInWithPasskey('', async (o) => {
+      seen = o.challenge
+      return { id: 'AAAA', response: { clientDataJSON: 'e30', authenticatorData: 'AA', signature: 'AA' } }
+    })
+    assert.ok(seen)
+    assert.equal(s.state.status, 'signed-out')
+    assert.match(s.state.error ?? '', /Wrong/)
+  })
+
   test('password change keeps this session under a new token and ends the others', async () => {
     const op = await signedIn()
     const name = `${unique('pw')}@admin.test`

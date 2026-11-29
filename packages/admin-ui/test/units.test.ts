@@ -6,7 +6,16 @@ import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { accessOf, allowed, canManageDomains, home, sections } from '../src/nav.ts'
 import { type DkimKey, type DnsRecord, recordLabel, sortKeys, zoneFile, zoneValue } from '../src/onboard.ts'
 import { qrPath } from '../src/qr.ts'
-import { addressText, filterFromForm, itemState, lastError, pendingRecipients } from '../src/queue.ts'
+import {
+  addressText,
+  changeValue,
+  explainRows,
+  filterFromForm,
+  itemState,
+  lastError,
+  pendingRecipients,
+  replyText,
+} from '../src/queue.ts'
 import { formatRoute, parseRoute } from '../src/routes.ts'
 import { OPERATOR_REQUIRED, type QueueItem, queueQuery } from '../src/server-api.ts'
 import { Store } from '../src/store.ts'
@@ -20,8 +29,10 @@ import {
   parseDuration,
   parseSize,
   passwordProblem,
+  quotaFrom,
   totpCode,
 } from '../src/validate.ts'
+import { creationOptions, credentialJson, fromB64url, requestOptions, toB64url } from '../src/webauthn.ts'
 
 test('domain names', () => {
   assert.equal(domainName(' Example.COM. '), 'example.com')
@@ -344,4 +355,66 @@ test('Store notifies subscribers until they leave', () => {
   s.set({ n: 9 })
   assert.deepEqual(seen, [1, 2])
   assert.deepEqual(s.get(), { n: 9, m: 'x' })
+})
+
+test('quota fields', () => {
+  assert.deepEqual(quotaFrom({ storage: '1 GB', messages: '10', mailboxes: '' }), {
+    storage: 1024 ** 3,
+    messages: 10,
+    mailboxes: null,
+  })
+  assert.deepEqual(quotaFrom({}), { storage: null, messages: null, mailboxes: null })
+  assert.match(quotaFrom({ storage: 'big' }) as string, /Storage quota/)
+  assert.match(quotaFrom({ mailboxes: '1.5' }) as string, /whole numbers/)
+})
+
+test('explain rows, replies and change values', () => {
+  const rows = explainRows({
+    id: 'q',
+    decisions: [
+      { decision: { action: 'accept' }, decidedBy: { plugin: 'core', hook: 'rcpt', reason: 'default' } },
+      {
+        decision: { action: 'reject' },
+        decidedBy: { plugin: 'dnsbl', hook: 'connect', reason: 'listed' },
+        reply: { code: 554, enhanced: '5.7.1', lines: ['go', 'away'] },
+      },
+    ],
+    changes: [],
+  })
+  assert.deepEqual(rows, [
+    { hook: 'rcpt', plugin: 'core', action: 'accept', reason: 'default', reply: '' },
+    { hook: 'connect', plugin: 'dnsbl', action: 'reject', reason: 'listed', reply: '554 5.7.1 go away' },
+  ])
+  assert.equal(replyText({ code: 250, lines: ['ok'] }), '250 ok')
+  assert.equal(changeValue(undefined), '—')
+  assert.equal(changeValue('x'), 'x')
+  assert.equal(changeValue({ a: 1 }), '{"a":1}')
+})
+
+test('WebAuthn JSON ⇄ browser buffers', () => {
+  const bytes = new Uint8Array([0, 1, 250, 251, 252, 253, 254, 255])
+  assert.equal(toB64url(bytes), 'AAH6-_z9_v8')
+  assert.deepEqual([...fromB64url('AAH6-_z9_v8')], [...bytes])
+  assert.equal(toB64url(bytes.buffer), 'AAH6-_z9_v8')
+  assert.equal(toB64url(new DataView(bytes.buffer, 2, 2)), '-vs')
+  const created = creationOptions({
+    challenge: 'AAE',
+    rp: { id: 'localhost', name: 'Haraka' },
+    user: { id: 'cDE', name: 'a@b.c', displayName: 'A' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+    timeout: 1000,
+    attestation: 'none',
+    authenticatorSelection: {},
+    excludeCredentials: [{ type: 'public-key', id: 'AQI' }],
+  })
+  assert.deepEqual([...created.challenge], [0, 1])
+  assert.deepEqual([...created.user.id], [112, 49])
+  assert.deepEqual([...(created.excludeCredentials[0]?.id ?? [])], [1, 2])
+  const req = requestOptions({ challenge: 'AQ', rpId: 'localhost', timeout: 1, userVerification: 'required', allowCredentials: [] })
+  assert.deepEqual([...req.challenge], [1])
+  const json = credentialJson({
+    id: 'id1',
+    response: { clientDataJSON: new Uint8Array([1]).buffer, signature: new Uint8Array([2]).buffer, userHandle: null },
+  })
+  assert.deepEqual(json, { id: 'id1', response: { clientDataJSON: 'AQ', signature: 'Ag' } })
 })

@@ -1,4 +1,5 @@
 import { ApiError, type FetchLike } from './api.ts'
+import type { CredentialJson, LoginOptionsJson, RegisterOptionsJson } from './webauthn.ts'
 
 /** What `/auth/login` and `/auth/session` answer for a cookie session (docs/s-auth/DECISIONS.md D21-D24). */
 export interface AuthSession {
@@ -108,5 +109,23 @@ export class AuthClient {
 
   async totpDisable(code: string): Promise<void> {
     await this.#call('/totp/disable', 'POST', { code })
+  }
+
+  async passkeyRegisterOptions(): Promise<RegisterOptionsJson> {
+    return (await (await this.#call('/webauthn/register/options', 'POST')).json()) as RegisterOptionsJson
+  }
+
+  async passkeyRegister(credential: CredentialJson, label: string): Promise<void> {
+    await this.#call('/webauthn/register', 'POST', { credential, label })
+  }
+
+  /** Without a username the authenticator offers its discoverable passkeys for this site. */
+  async passkeyLoginOptions(username?: string): Promise<LoginOptionsJson> {
+    return (await (await this.#call('/webauthn/login/options', 'POST', username ? { username } : {})).json()) as LoginOptionsJson
+  }
+
+  async passkeyLogin(credential: CredentialJson): Promise<AuthSession> {
+    this.#session = (await (await this.#call('/webauthn/login', 'POST', { credential })).json()) as AuthSession
+    return this.#session
   }
 }

@@ -60,7 +60,7 @@ export interface Tenant {
 }
 
 export interface Credential {
-  readonly kind: 'password-hash' | 'scram-sha-256' | 'cram-md5' | 'app-password' | 'totp'
+  readonly kind: 'password-hash' | 'scram-sha-256' | 'cram-md5' | 'app-password' | 'totp' | 'webauthn'
   readonly id: string
   readonly scopes?: readonly string[]
   readonly label?: string
@@ -158,6 +158,7 @@ export class MeApi {
     (await this.#api.get<{ items: Credential[] }>('/me/credentials')).items
   createAppPassword = (input: AppPasswordInput): Promise<CreatedAppPassword> =>
     this.#api.post('/me/app-passwords', input)
+  /** An app password or a passkey. */
   revoke = (credential: string): Promise<void> => this.#api.delete(`/me/credentials/${seg(credential)}`)
 }
 

@@ -7,6 +7,7 @@ import { OnboardApi } from './onboard.ts'
 import type { RuntimeConfig } from './runtime-config.ts'
 import { ServerApi } from './server-api.ts'
 import { Store } from './store.ts'
+import type { CredentialJson, LoginOptionsJson } from './webauthn.ts'
 
 export interface SessionState {
   /** `totp`: the password was right and the account needs its second factor. */
@@ -90,6 +91,23 @@ export class AdminSession {
         this.store.set({ status: 'totp', busy: false, error: null })
         return
       }
+      this.store.set({ status: 'signed-out', busy: false, error: describeError(err) })
+    }
+  }
+
+  /**
+   * Passwordless sign-in. `getCredential` is the browser's `navigator.credentials.get` around the options; a cancelled
+   * prompt rejects with the browser's own error, which is shown as it is.
+   */
+  async signInWithPasskey(
+    username: string,
+    getCredential: (options: LoginOptionsJson) => Promise<CredentialJson>,
+  ): Promise<void> {
+    this.store.set({ busy: true, error: null })
+    try {
+      await this.auth.passkeyLogin(await getCredential(await this.auth.passkeyLoginOptions(username || undefined)))
+      await this.#load()
+    } catch (err) {
       this.store.set({ status: 'signed-out', busy: false, error: describeError(err) })
     }
   }

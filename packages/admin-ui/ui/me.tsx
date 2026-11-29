@@ -2,10 +2,12 @@ import type { JSX } from 'preact'
 import { useState } from 'preact/hooks'
 import type { TotpEnrolment } from '../src/auth.ts'
 import { qrPath } from '../src/qr.ts'
+import { formatTime } from '../src/format.ts'
 import { passwordProblem, totpCode } from '../src/validate.ts'
 import { AppPasswords } from './accounts.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
-import { Badge, Card, CopyButton, ErrorText, Page } from './widgets.tsx'
+import { createPasskey, passkeysSupported } from './passkey.ts'
+import { Badge, Card, ConfirmButton, CopyButton, ErrorText, Page, Table } from './widgets.tsx'
 
 export function Me(): JSX.Element {
   const { session } = useApp()
@@ -28,6 +30,7 @@ export function Me(): JSX.Element {
       ) : null}
       <ChangePassword />
       <TwoStep />
+      <Passkeys />
       <AppPasswords
         list={() => session.me.credentials()}
         create={(label, scopes) => session.me.createAppPassword({ label, scopes })}
@@ -170,5 +173,77 @@ function QrCode({ text, label }: { text: string; label: string }): JSX.Element {
       <rect width={qr.size} height={qr.size} fill="#fff" />
       <path d={qr.d} fill="#000" />
     </svg>
+  )
+}
+
+function Passkeys(): JSX.Element {
+  const { session, notify } = useApp()
+  const creds = useLoad(() => session.me.credentials(), [])
+  const action = useAction()
+  const keys = (creds.data ?? []).filter((c) => c.kind === 'webauthn')
+  const add = (e: Event) => {
+    const form = e.currentTarget as HTMLFormElement
+    const label = (formValues(e).label ?? '').trim() || 'passkey'
+    void action.run(async () => {
+      await session.auth.passkeyRegister(await createPasskey(await session.auth.passkeyRegisterOptions()), label)
+      form.reset()
+      notify(`Added passkey ${label}`)
+      creds.reload()
+    })
+  }
+  return (
+    <Card title="Passkeys">
+      <p class="muted">A passkey signs you in without a password; your device checks your fingerprint, face or PIN.</p>
+      <ErrorText error={creds.error ?? action.error} />
+      {keys.length === 0 ? (
+        <p>No passkeys.</p>
+      ) : (
+        <Table label="Passkeys">
+          <thead>
+            <tr>
+              <th scope="col">Label</th>
+              <th scope="col">Added</th>
+              <th scope="col">Last used</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {keys.map((k) => (
+              <tr key={k.id}>
+                <th scope="row">{k.label ?? 'passkey'}</th>
+                <td>{formatTime(k.createdAt)}</td>
+                <td>{k.lastUsedAt ? formatTime(k.lastUsedAt) : 'never'}</td>
+                <td>
+                  <ConfirmButton
+                    label="Remove"
+                    confirm={`Remove passkey ${k.label ?? ''}?`}
+                    onConfirm={() =>
+                      action.run(async () => {
+                        await session.me.revoke(k.id)
+                        notify(`Removed passkey ${k.label ?? ''}`)
+                        creds.reload()
+                      })
+                    }
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      {passkeysSupported() ? (
+        <form class="inline" onSubmit={add}>
+          <label>
+            Passkey label
+            <input name="label" placeholder="e.g. Laptop" autocomplete="off" />
+          </label>
+          <button type="submit" disabled={action.busy}>
+            Add a passkey
+          </button>
+        </form>
+      ) : (
+        <p class="muted">This browser does not support passkeys.</p>
+      )}
+    </Card>
   )
 }
