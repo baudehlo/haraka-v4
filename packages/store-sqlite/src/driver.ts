@@ -14,7 +14,7 @@ import {
   StoreError,
   type VerifyReport,
 } from '@haraka/store'
-import { GroupCommit, type GroupCommitStats } from './group-commit.ts'
+import { CommitRounds, GroupCommit, type GroupCommitStats } from './group-commit.ts'
 import { MIGRATIONS, SCHEMA_VERSION } from './schema.ts'
 import { SqliteTables } from './tables.ts'
 
@@ -25,10 +25,10 @@ export interface SqliteDriverOptions extends EngineOptions {
   /** Longest a group waits for more calls (store.ini `limits.group_commit_window`). */
   readonly groupCommitMs?: number
   /**
-   * Durable past the drive cache. On macOS fsync stops at the drive cache (trial build §4.3); F_FULLFSYNC flushes it
-   * and costs ~5 ms, and concurrent ones serialize on the device. So a COMMIT keeps its plain fsync and then waits
-   * for one F_FULLFSYNC (libuv's fsync on macOS) of a barrier file, shared by every account file of this driver and
-   * run off the loop; the drive-cache flush covers every file already fsynced. Off: plain fsync only.
+   * Durable past the drive cache: on macOS fsync stops at the drive cache (trial build §4.3) and F_FULLFSYNC costs
+   * ~5 ms. Commits run synchronous=NORMAL and each WAL is fsynced by libuv (F_FULLFSYNC on macOS) off the loop, in
+   * rounds shared by every account file (`CommitRounds`). Off: synchronous=FULL with SQLite's plain fsync, which
+   * blocks the loop and on macOS stops at the drive cache.
    */
   readonly fullfsync?: boolean
   /** A store process serves only the accounts it owns (sharding by account hash). */
@@ -71,42 +71,20 @@ function openDb(file: string, opts: SqliteDriverOptions): DatabaseSync {
   return db
 }
 
-/**
- * A drive-cache flush shared by every caller: a caller is covered by a flush that starts after its call, so callers
- * that arrive while one runs share the next. It rewrites one byte of `file` and fsyncs it on libuv's thread pool.
- */
-export function createBarrier(file: string): { flush(): Promise<void>; close(): Promise<void> } {
+/** fsync of an account's WAL on libuv's thread pool (F_FULLFSYNC on macOS). The WAL exists while the file is open. */
+function walSyncer(file: string): { sync(): Promise<void>; close(): Promise<void> } {
   let handle: fs.promises.FileHandle | null = null
-  let running: Promise<void> | null = null
-  let queued: Promise<void> | null = null
-  const once = async () => {
-    handle ??= await fs.promises.open(file, 'w')
-    await handle.write(ZERO, 0, 1, 0)
-    await handle.sync()
-  }
-  const start = (): Promise<void> => {
-    queued = null
-    running = once().finally(() => {
-      running = null
-    })
-    return running
-  }
   return {
-    flush() {
-      if (queued) return queued
-      if (!running) return start()
-      queued = running.then(start, start)
-      return queued
+    async sync() {
+      handle ??= await fs.promises.open(`${file}-wal`, 'r+')
+      await handle.sync()
     },
     async close() {
-      await Promise.allSettled([running, queued])
       await handle?.close()
       handle = null
     },
   }
 }
-
-const ZERO = new Uint8Array(1)
 
 const versionOf = (db: DatabaseSync) =>
   Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)
@@ -142,8 +120,7 @@ function fsyncDir(dir: string): void {
 export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   const pageSize = opts.pageSize ?? 500
   const open = new Map<AccountId, Open>()
-  const shared = opts.fullfsync ? createBarrier(path.join(opts.dir, '.fullfsync')) : null
-  const barrier = shared ? () => shared.flush() : null
+  const rounds = opts.fullfsync ? new CommitRounds() : null
   const owns = opts.owns ?? (() => true)
 
   const check = (account: AccountId) => {
@@ -158,14 +135,21 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     const db = openDb(file, opts)
     migrateDb(db)
     // checkpoint_fullfsync stays on: a checkpoint must reach the platter before the WAL it copied is reused.
-    if (barrier) db.exec('PRAGMA fullfsync = OFF')
-    const gc = new GroupCommit(db, opts.groupCommitMs ?? 2, barrier ?? undefined)
+    // NORMAL: COMMIT only writes the WAL; GroupCommit fsyncs it before any call of the group resolves.
+    const wal = rounds ? walSyncer(file) : null
+    if (wal) db.exec('PRAGMA synchronous = NORMAL')
+    const gc = new GroupCommit(
+      db,
+      opts.groupCommitMs ?? 2,
+      wal ? { rounds: rounds as CommitRounds, sync: wal.sync } : undefined,
+    )
     const entry: Open = {
       db,
       gc,
       engine: new StoreEngine(account, new SqliteTables(db), opts),
       async close() {
         await gc.drain()
+        await wal?.close()
         db.close()
       },
     }
@@ -289,7 +273,6 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     },
     async close() {
       for (const account of [...open.keys()]) await close(account)
-      await shared?.close()
     },
   }
 }

@@ -14,8 +14,63 @@ interface Waiter {
 
 interface Group {
   readonly waiters: Waiter[]
-  /** The window closed while the previous group's sync ran: commit as soon as it ends. */
-  due: boolean
+  joined: boolean
+}
+
+interface RoundEntry {
+  /** COMMITs one group; false when the commit failed (its calls are already rejected). */
+  readonly commit: () => boolean
+  /** Makes that commit durable, off the loop. */
+  readonly sync: () => Promise<void>
+  readonly resolve: () => void
+  readonly reject: (err: unknown) => void
+}
+
+/**
+ * Rounds of commits and their syncs, shared by every account file of a driver. A round commits every group that is
+ * ready, then syncs those files together; groups that become ready meanwhile wait for the next round. No COMMIT
+ * runs while a sync is in flight: on APFS a write during an F_FULLFSYNC (of any file) stalls for milliseconds, and a
+ * stalled loop stops reading requests.
+ */
+export class CommitRounds {
+  #due: RoundEntry[] = []
+  #flushing: Promise<void> | null = null
+  #scheduled = false
+
+  /** Runs `commit` in the next round; resolves once its `sync` is done. */
+  join(commit: () => boolean, sync: () => Promise<void>): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.#due.push({ commit, sync, resolve, reject })
+      this.#schedule()
+    })
+  }
+
+  #schedule(): void {
+    if (this.#flushing || this.#scheduled) return
+    this.#scheduled = true
+    // One turn later, so the groups of every account that closed in this turn share the round.
+    setImmediate(() => {
+      this.#scheduled = false
+      this.#round()
+    })
+  }
+
+  #round(): void {
+    const committed = this.#due.splice(0).filter((e) => e.commit())
+    if (!committed.length) return
+    this.#flushing = Promise.all(
+      committed.map((e) =>
+        e.sync().then(
+          () => e.resolve(),
+          (err: unknown) => e.reject(err),
+        ),
+      ),
+    ).then(() => undefined)
+    void this.#flushing.then(() => {
+      this.#flushing = null
+      if (this.#due.length) this.#schedule()
+    })
+  }
 }
 
 /**
@@ -24,24 +79,28 @@ interface Group {
  * closes with one COMMIT, and its calls resolve only once that commit is durable: nothing is sent before it (trial
  * build RESULTS §3.2). Reads join the group too, so a read never reports state that a failed commit then loses.
  *
- * Without `sync`, COMMIT's own fsync is the durability point. With `sync` (a drive-cache flush, see
- * `createSqliteDriver`'s `fullfsync`), the calls resolve after it; the next group stays open meanwhile and commits
- * when it ends, so the loop keeps reading requests while the drive flushes and a group spans many socket reads. A
- * failed `sync` poisons the instance: the commit may be lost, so every later call fails until the file is reopened.
+ * Without `durable`, COMMIT's own fsync is the durability point. With it (see `createSqliteDriver`'s `fullfsync`),
+ * a closed group waits for the next round, keeps taking calls until then, and resolves after `durable.sync`; so a
+ * group spans every request that arrived during the previous sync. A failed sync poisons the instance: the commit
+ * may be lost, so every later call fails until the file is reopened.
  */
 export class GroupCommit {
   readonly db: DatabaseSync
   readonly windowMs: number
   readonly stats: GroupCommitStats = { commits: 0, calls: 0 }
-  readonly #sync: (() => Promise<void>) | undefined
+  readonly #durable: { readonly rounds: CommitRounds; readonly sync: () => Promise<void> } | undefined
   #group: Group | null = null
-  #syncing: Promise<void> | null = null
   #failed: StoreError | null = null
+  readonly #pending = new Set<Promise<void>>()
 
-  constructor(db: DatabaseSync, windowMs = 2, sync?: () => Promise<void>) {
+  constructor(
+    db: DatabaseSync,
+    windowMs = 2,
+    durable?: { readonly rounds: CommitRounds; readonly sync: () => Promise<void> },
+  ) {
     this.db = db
     this.windowMs = windowMs
-    this.#sync = sync
+    this.#durable = durable
   }
 
   run<T>(fn: () => T, signal?: Cancellable): Promise<T> {
@@ -67,7 +126,7 @@ export class GroupCommit {
    */
   #open(): Group {
     this.db.exec('BEGIN IMMEDIATE')
-    const group: Group = { waiters: [], due: false }
+    const group: Group = { waiters: [], joined: false }
     this.#group = group
     const deadline = performance.now() + this.windowMs
     let seen = 0
@@ -82,56 +141,52 @@ export class GroupCommit {
   }
 
   #close(group: Group): void {
-    if (this.#group !== group) return
-    if (this.#syncing) {
-      group.due = true
+    if (this.#group !== group || group.joined) return
+    if (!this.#durable) {
+      if (this.#commit(group)) for (const w of group.waiters) w.resolve()
       return
     }
-    this.#group = null
+    group.joined = true
+    const done = this.#durable.rounds
+      .join(() => this.#commit(group), this.#durable.sync)
+      .then(
+        () => {
+          for (const w of group.waiters) w.resolve()
+        },
+        (cause: unknown) => {
+          this.#failed = new StoreError('STORE_UNAVAILABLE', 'fsync failed; reopen the store', {
+            cause,
+            temporary: true,
+          })
+          for (const w of group.waiters) w.reject(this.#failed)
+        },
+      )
+    this.#pending.add(done)
+    void done.then(() => this.#pending.delete(done))
+  }
+
+  #commit(group: Group): boolean {
+    if (this.#group === group) this.#group = null
     try {
       this.db.exec('COMMIT')
     } catch (cause) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK')
       const err = new StoreError('STORE_UNAVAILABLE', 'commit failed', { cause, temporary: true })
       for (const w of group.waiters) w.reject(err)
-      return
+      return false
     }
     this.stats.commits++
-    if (!this.#sync) {
-      for (const w of group.waiters) w.resolve()
-      return
-    }
-    this.#syncing = this.#sync().then(
-      () => {
-        for (const w of group.waiters) w.resolve()
-      },
-      (cause: unknown) => {
-        this.#failed = new StoreError('STORE_UNAVAILABLE', 'fsync failed; reopen the store', { cause, temporary: true })
-        for (const w of group.waiters) w.reject(this.#failed)
-      },
-    )
-    void this.#syncing.then(() => {
-      this.#syncing = null
-      const next = this.#group
-      if (next?.due) this.#close(next)
-    })
+    return true
   }
 
-  /** Commits an open group now, without waiting for its sync (tests; `drain` for close). */
+  /** Closes an open group now (tests; `drain` for close). */
   flush(): void {
-    const group = this.#group
-    if (!group) return
-    group.due = true
-    this.#close(group)
+    if (this.#group) this.#close(this.#group)
   }
 
   /** Commits the open group and waits until every commit is durable (close). */
   async drain(): Promise<void> {
-    for (;;) {
-      this.flush()
-      if (!this.#syncing) return
-      await this.#syncing
-      await new Promise<void>((r) => setImmediate(r))
-    }
+    this.flush()
+    await Promise.all(this.#pending)
   }
 }
