@@ -1,3 +1,6 @@
+/** Rows whose flags JSON holds an entry not starting with a backslash: a keyword. Index and query must match it. */
+export const KEYWORD_ROWS = `flags GLOB '*[[,]"[^\\]*'`
+
 /**
  * The per-account schema, by version. A version's DDL is frozen once released: an upgrade adds a migration, and
  * the upgrade tests build a store from every frozen version (07 §4.4: never strand a store).
@@ -66,7 +69,41 @@ CREATE TABLE metadata (
 ) WITHOUT ROWID;
 `
 
+/**
+ * The message index leaves the hot `message` rows (status, flag and UID scans read only small rows). Searches read
+ * `message_search` (decoded subject, addresses, header fields, sent date) and `message_body` (the body text, which
+ * `message_index.idx` no longer holds). `message_keywords` covers the rows whose flags hold a keyword.
+ */
+export const V1_TO_V2 = `
+CREATE TABLE message_index (
+  id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  idx TEXT NOT NULL
+);
+CREATE TABLE message_search (
+  id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  subject TEXT NOT NULL,
+  from_text TEXT NOT NULL,
+  to_text TEXT NOT NULL,
+  cc_text TEXT NOT NULL,
+  bcc_text TEXT NOT NULL,
+  headers TEXT NOT NULL,
+  sent_date INTEGER NOT NULL,
+  date_header TEXT
+);
+CREATE TABLE message_body (
+  id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  body TEXT NOT NULL
+);
+INSERT INTO message_index (id, idx) SELECT id, json_remove(idx, '$.text.body') FROM message;
+INSERT INTO message_search (id, subject, from_text, to_text, cc_text, bcc_text, headers, sent_date, date_header)
+  SELECT id, idx ->> '$.text.subject', idx ->> '$.text.from', idx ->> '$.text.to', idx ->> '$.text.cc',
+    idx ->> '$.text.bcc', idx -> '$.text.headers', idx ->> '$.sort.date', idx ->> '$.envelope.date' FROM message;
+INSERT INTO message_body (id, body) SELECT id, idx ->> '$.text.body' FROM message;
+ALTER TABLE message DROP COLUMN idx;
+CREATE INDEX message_keywords ON message (mailbox, uid) WHERE ${KEYWORD_ROWS};
+`
+
 /** `MIGRATIONS[n]` takes a store from version n to n + 1; version 0 is an empty file. */
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1]
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2]
 
 export const SCHEMA_VERSION = MIGRATIONS.length

@@ -10,16 +10,31 @@ import {
   type MailboxCounts,
   type MailboxRow,
   type MessageRow,
+  needsBody,
+  needsIndex,
+  type QueryRow,
+  type SearchQuery,
   type SpecialUse,
   type Tables,
 } from '@haraka/store'
+import { KEYWORD_ROWS } from './schema.ts'
 
 type Row = Record<string, unknown>
 
 const n = (v: unknown) => Number(v)
 const big = (v: unknown) => BigInt(v as bigint)
 
-const MESSAGE_COLUMNS = 'mailbox, uid, email_id, thread_id, blob, size, internal_date, save_date, flags, modseq'
+const MESSAGE_COLUMNS =
+  'm.mailbox, m.uid, m.email_id, m.thread_id, m.blob, m.size, m.internal_date, m.save_date, m.flags, m.modseq'
+const INDEX_JOIN = 'JOIN message_index i ON i.id = m.id JOIN message_body b ON b.id = m.id'
+const SEARCH_COLUMNS = 's.subject, s.from_text, s.to_text, s.cc_text, s.bcc_text, s.headers, s.sent_date, s.date_header'
+/** Messages one search step examines when SQL prefilters them: about 2 ms of `instr` over header text. */
+const SEARCH_WINDOW = 4000
+
+interface Prefilter {
+  readonly sql: string
+  readonly params: readonly SQLInputValue[]
+}
 
 function toMailbox(r: Row): MailboxRow {
   return {
@@ -47,7 +62,83 @@ function toMessage(r: Row): MessageRow {
     flags: JSON.parse(r.flags as string) as Flag[],
     modseq: big(r.modseq),
   }
-  return r.idx === undefined ? row : { ...row, index: JSON.parse(r.idx as string) as MessageIndex }
+  if (r.idx === undefined) return row
+  const index = JSON.parse(r.idx as string) as { text: { body: string } }
+  index.text.body = r.body as string
+  return { ...row, index: index as unknown as MessageIndex }
+}
+
+function toQueryRow(r: Row): QueryRow {
+  const row = toMessage(r)
+  if (r.headers === undefined) return row
+  let headers: { name: string; value: string }[] | undefined
+  const text = {
+    subject: r.subject as string,
+    from: r.from_text as string,
+    to: r.to_text as string,
+    cc: r.cc_text as string,
+    bcc: r.bcc_text as string,
+    get headers() {
+      headers ??= JSON.parse(r.headers as string) as { name: string; value: string }[]
+      return headers
+    },
+    // selected only when the query reads it (needsBody)
+    body: r.body as string,
+  }
+  return { ...row, index: { text, sort: { date: n(r.sent_date) }, envelope: { date: r.date_header as string | null } } }
+}
+
+/**
+ * `lower(column)` folds ASCII only, so it can drive a case-insensitive prefilter only for an ASCII needle. JavaScript
+ * also lowercases U+0130 to "i̇" and U+212A to "k", so those are folded too when the needle holds an i or a k.
+ */
+function folded(column: string, needle: string): string {
+  let sql = `lower(${column})`
+  if (needle.includes('i')) sql = `replace(${sql}, '\u0130', 'i')`
+  if (needle.includes('k')) sql = `replace(${sql}, '\u212A', 'k')`
+  return sql
+}
+
+const isAscii = (s: string) => !/[^\p{ASCII}]/u.test(s)
+/** JSON escapes character by character, so a value holding the needle serializes to a string holding this. */
+const inJson = (needle: string) => JSON.stringify(needle).slice(1, -1)
+
+const TEXT_COLUMNS = { subject: 's.subject', from: 's.from_text', to: 's.to_text', cc: 's.cc_text', bcc: 's.bcc_text' }
+
+/** A SQL condition every match of `q` meets, or null when SQL cannot narrow it. */
+function prefilter(q: SearchQuery): Prefilter | null {
+  if ('op' in q) {
+    if (q.op === 'not') return null
+    const parts = q.of.map(prefilter)
+    const kept = parts.filter((p) => p !== null)
+    if (q.op === 'or' ? kept.length < parts.length : !kept.length) return null
+    return {
+      sql: kept.map((p) => `(${p.sql})`).join(q.op === 'or' ? ' OR ' : ' AND '),
+      params: kept.flatMap((p) => p.params),
+    }
+  }
+  if (q.key === 'flag') {
+    const column = q.flag === '\\Seen' ? 'm.seen' : q.flag === '\\Deleted' ? 'm.deleted' : null
+    return column && { sql: `${column} = ?`, params: [q.present ? 1 : 0] }
+  }
+  if (q.key !== 'text' && q.key !== 'header') return null
+  const needle = q.value.toLowerCase()
+  if (!isAscii(needle)) return null
+  const has = (column: string, value: string) => ({ sql: `instr(${folded(column, value)}, ?) > 0`, params: [value] })
+  if (q.key === 'header') {
+    const name = q.name.toLowerCase()
+    if (!isAscii(name)) return null
+    const a = has('s.headers', `"${inJson(name)}"`)
+    const b = has('s.headers', inJson(needle))
+    return { sql: `${a.sql} AND ${b.sql}`, params: [...a.params, ...b.params] }
+  }
+  if (q.field === 'body') return has('b.body', needle)
+  if (q.field === 'text') {
+    const a = has('b.body', needle)
+    const b = has('s.headers', inJson(needle))
+    return { sql: `${a.sql} OR ${b.sql}`, params: [...a.params, ...b.params] }
+  }
+  return has(TEXT_COLUMNS[q.field], needle)
 }
 
 function toChange(r: Row): Change {
@@ -59,6 +150,7 @@ function toChange(r: Row): Change {
 export class SqliteTables implements Tables {
   readonly db: DatabaseSync
   readonly #stmts = new Map<string, StatementSync>()
+  readonly #arrayStmts = new Map<string, StatementSync>()
   #depth = 0
 
   constructor(db: DatabaseSync) {
@@ -71,6 +163,17 @@ export class SqliteTables implements Tables {
       stmt = this.db.prepare(sql)
       stmt.setReadBigInts(true)
       this.#stmts.set(sql, stmt)
+    }
+    return stmt
+  }
+
+  /** Rows as arrays of plain numbers: no BigInt and no row object per row, for hot single-column reads. */
+  #arrays(sql: string): StatementSync {
+    let stmt = this.#arrayStmts.get(sql)
+    if (!stmt) {
+      stmt = this.db.prepare(sql)
+      stmt.setReturnArrays(true)
+      this.#arrayStmts.set(sql, stmt)
     }
     return stmt
   }
@@ -167,28 +270,61 @@ export class SqliteTables implements Tables {
   }
 
   uids(mailbox: MailboxId): Uint32Array {
-    const rows = this.#q('SELECT uid FROM message WHERE mailbox = ? ORDER BY uid').all(mailbox) as Row[]
-    return Uint32Array.from(rows, (r) => n(r.uid))
+    const rows = this.#arrays('SELECT uid FROM message WHERE mailbox = ? ORDER BY uid').all(mailbox) as unknown as [
+      number,
+    ][]
+    return Uint32Array.from(rows, (r) => r[0])
   }
 
   messages(mailbox: MailboxId, uids: readonly Uid[], withIndex: boolean): MessageRow[] {
     if (!uids.length) return []
-    const cols = withIndex ? `${MESSAGE_COLUMNS}, idx` : MESSAGE_COLUMNS
     return this.#all(
-      `SELECT ${cols} FROM message WHERE mailbox = ? AND uid IN (SELECT value FROM json_each(?)) ORDER BY uid`,
+      `SELECT ${withIndex ? `${MESSAGE_COLUMNS}, i.idx, b.body` : MESSAGE_COLUMNS} FROM message m ${withIndex ? INDEX_JOIN : ''}
+       WHERE m.mailbox = ? AND m.uid IN (SELECT value FROM json_each(?)) ORDER BY m.uid`,
       mailbox,
       JSON.stringify(uids),
     ).map(toMessage)
   }
 
-  scan(mailbox: MailboxId, after: Uid, limit: number, withIndex: boolean): MessageRow[] {
-    const cols = withIndex ? `${MESSAGE_COLUMNS}, idx` : MESSAGE_COLUMNS
+  scan(mailbox: MailboxId, after: Uid, limit: number, withIndex: boolean, until = 0xffff_ffff): MessageRow[] {
     return this.#all(
-      `SELECT ${cols} FROM message WHERE mailbox = ? AND uid > ? ORDER BY uid LIMIT ?`,
+      `SELECT ${withIndex ? `${MESSAGE_COLUMNS}, i.idx, b.body` : MESSAGE_COLUMNS} FROM message m ${withIndex ? INDEX_JOIN : ''}
+       WHERE m.mailbox = ? AND m.uid > ? AND m.uid <= ? ORDER BY m.uid LIMIT ?`,
       mailbox,
       after,
+      until,
       limit,
     ).map(toMessage)
+  }
+
+  /**
+   * With a prefilter, SQL examines up to SEARCH_WINDOW messages and returns only candidates; without one, every
+   * message of the page is a candidate. Text keys read `message_search` and `message_body`, never the full index.
+   */
+  search(mailbox: MailboxId, q: SearchQuery, after: Uid, limit: number) {
+    const filter = prefilter(q)
+    const body = needsBody(q)
+    const cols = [MESSAGE_COLUMNS, ...(needsIndex(q) ? [SEARCH_COLUMNS] : []), ...(body ? ['b.body'] : [])]
+    const joins = [
+      ...(needsIndex(q) ? ['JOIN message_search s ON s.id = m.id'] : []),
+      ...(body ? ['JOIN message_body b ON b.id = m.id'] : []),
+    ]
+    const window = filter ? SEARCH_WINDOW : limit
+    const stmt = this.db.prepare(
+      `SELECT ${cols.join(', ')}
+       FROM (SELECT * FROM message WHERE mailbox = ? AND uid > ? ORDER BY uid LIMIT ?) m ${joins.join(' ')}
+       ${filter ? `WHERE ${filter.sql}` : ''} ORDER BY m.uid LIMIT ?`,
+    )
+    stmt.setReadBigInts(true)
+    const rows = (stmt.all(mailbox, after, window, ...(filter?.params ?? []), limit) as Row[]).map(toQueryRow)
+    if (rows.length === limit) return { rows, last: (rows.at(-1) as QueryRow).uid }
+    if (!filter) return { rows, last: null }
+    const end = this.#arrays('SELECT uid FROM message WHERE mailbox = ? AND uid > ? ORDER BY uid LIMIT 1 OFFSET ?').get(
+      mailbox,
+      after,
+      window - 1,
+    ) as unknown as [number] | undefined
+    return { rows, last: end ? end[0] : null }
   }
 
   changedUids(mailbox: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {
@@ -203,20 +339,21 @@ export class SqliteTables implements Tables {
 
   counts(mailbox: MailboxId): MailboxCounts {
     const r = this.#get(
-      `SELECT count(*) AS messages, coalesce(sum(1 - seen), 0) AS unseen, coalesce(sum(deleted), 0) AS deleted,
-         coalesce(sum(size), 0) AS size FROM message WHERE mailbox = ?`,
+      `SELECT count(*) AS messages, coalesce(sum(1 - seen), 0) AS unseen, min(CASE seen WHEN 0 THEN uid END) AS first,
+         coalesce(sum(deleted), 0) AS deleted, coalesce(sum(size), 0) AS size FROM message WHERE mailbox = ?`,
       mailbox,
     ) as Row
     const keywords = new Map<string, string>()
     for (const k of this.#all(
       `SELECT DISTINCT j.value AS k FROM message, json_each(message.flags) AS j
-       WHERE message.mailbox = ? AND substr(j.value, 1, 1) != '\\'`,
+       WHERE message.mailbox = ? AND ${KEYWORD_ROWS} AND substr(j.value, 1, 1) != '\\'`,
       mailbox,
     ))
       if (!keywords.has((k.k as string).toLowerCase())) keywords.set((k.k as string).toLowerCase(), k.k as string)
     return {
       messages: n(r.messages),
       unseen: n(r.unseen),
+      firstUnseen: r.first === null ? null : n(r.first),
       deleted: n(r.deleted),
       size: n(r.size),
       keywords: [...keywords.values()],
@@ -224,9 +361,9 @@ export class SqliteTables implements Tables {
   }
 
   insertMessage(m: MessageRow & { readonly index: MessageIndex }): void {
-    this.#run(
-      `INSERT INTO message (mailbox, uid, email_id, thread_id, blob, size, internal_date, save_date, flags, seen, deleted, modseq, idx)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    const { id } = this.#get(
+      `INSERT INTO message (mailbox, uid, email_id, thread_id, blob, size, internal_date, save_date, flags, seen, deleted, modseq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       m.mailbox,
       m.uid,
       m.emailId,
@@ -239,8 +376,23 @@ export class SqliteTables implements Tables {
       hasFlag(m.flags, '\\Seen') ? 1 : 0,
       hasFlag(m.flags, '\\Deleted') ? 1 : 0,
       m.modseq,
-      JSON.stringify(m.index),
+    ) as { id: bigint }
+    const { body, ...text } = m.index.text
+    this.#run('INSERT INTO message_index (id, idx) VALUES (?, ?)', id, JSON.stringify({ ...m.index, text }))
+    this.#run(
+      `INSERT INTO message_search (id, subject, from_text, to_text, cc_text, bcc_text, headers, sent_date, date_header)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      text.subject,
+      text.from,
+      text.to,
+      text.cc,
+      text.bcc,
+      JSON.stringify(text.headers),
+      m.index.sort.date,
+      m.index.envelope.date,
     )
+    this.#run('INSERT INTO message_body (id, body) VALUES (?, ?)', id, body)
   }
 
   setFlags(mailbox: MailboxId, uid: Uid, flags: readonly Flag[], modseq: Modseq): void {
