@@ -74,7 +74,11 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       auth,
       handle: (request, signal) => server.handle(request, signal),
     })
-    ctx.signal?.addEventListener('abort', () => void server.close(), { once: true })
+    ctx.signal?.addEventListener(
+      'abort',
+      () => server.close().catch((err) => log.warn('closing JMAP failed', err as Error)),
+      { once: true },
+    )
     const service: HarakaService & { readonly jmap: typeof server } = {
       name: 'jmap',
       http: [
