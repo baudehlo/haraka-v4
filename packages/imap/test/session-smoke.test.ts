@@ -15,7 +15,10 @@ describe('imap session smoke', () => {
     assert.match(await c.greeting, /^\* OK \[CAPABILITY IMAP4rev1/)
     const login = await c.run('LOGIN alice pw')
     assert.match(login.at(-1) as string, /OK \[CAPABILITY/)
-    const app = await c.run('APPEND INBOX (\\Seen) "01-Jan-2026 10:00:00 +0000"', 'Subject: hi\r\nFrom: a@b.c\r\n\r\nhello\r\n')
+    const app = await c.run(
+      'APPEND INBOX (\\Seen) "01-Jan-2026 10:00:00 +0000"',
+      'Subject: hi\r\nFrom: a@b.c\r\n\r\nhello\r\n',
+    )
     assert.match(app.at(-1) as string, /OK \[APPENDUID \d+ 1\]/)
     const sel = await c.run('SELECT INBOX')
     assert.ok(sel.includes('* 1 EXISTS'), sel.join('\n'))

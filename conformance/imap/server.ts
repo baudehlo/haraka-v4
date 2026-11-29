@@ -66,7 +66,20 @@ export async function main(argv: string[]): Promise<() => Promise<void>> {
     settings: { loginRequiresTls: false },
   })
   const listener = await createWireDriver().listen(
-    { options: driverOptions(Number(values.port), { listener: { name: 'imap' as never, protocol: 'imap', host: '0.0.0.0', port: Number(values.port), implicitTls: false } }), handler, reusePort: false, backlog: 511 },
+    {
+      options: driverOptions(Number(values.port), {
+        listener: {
+          name: 'imap' as never,
+          protocol: 'imap',
+          host: '0.0.0.0',
+          port: Number(values.port),
+          implicitTls: false,
+        },
+      }),
+      handler,
+      reusePort: false,
+      backlog: 511,
+    },
     log,
   )
   const lmtp = await startLmtp(

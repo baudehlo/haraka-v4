@@ -9,7 +9,13 @@ export class InvalidSet extends Error {}
  * The UIDs a sequence set names in the view, ascending. `*` is the last message (or the highest UID); a UID range
  * matches only UIDs the view has. Sequence numbers past EXISTS are refused when `strict` (FETCH, STORE, COPY, MOVE).
  */
-export function resolveSet(set: SequenceSet, uid: boolean, view: View, saved: readonly Uid[] | null, strict: boolean): Uid[] {
+export function resolveSet(
+  set: SequenceSet,
+  uid: boolean,
+  view: View,
+  saved: readonly Uid[] | null,
+  strict: boolean,
+): Uid[] {
   if (set.type === 'saved') return (saved ?? []).filter((u) => view.has(u))
   const spans: [number, number][] = []
   const n = view.exists

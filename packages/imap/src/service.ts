@@ -45,7 +45,11 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
     settings: settings(true),
     preAuthMs: handle.current().value.timeouts.pre_auth,
   })
-  const imaps = createImapHandler({ ...common, settings: settings(false), preAuthMs: handle.current().value.timeouts.pre_auth })
+  const imaps = createImapHandler({
+    ...common,
+    settings: settings(false),
+    preAuthMs: handle.current().value.timeouts.pre_auth,
+  })
   return {
     name: 'imap',
     tcp: [

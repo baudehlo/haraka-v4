@@ -352,7 +352,13 @@ describe('SENT* dates', () => {
     const on = (day: string) =>
       matchesQuery({ key: 'date', field: 'sentDate', cmp: 'on', day, tzOffsetMinutes: 0 }, row, 0)
     assert.equal(on('2007-03-24'), true)
-    const utc = { ...row, index: { ...row.index, envelope: { date: 'Sat, 24 Mar 2007 23:00:00 GMT' } } } as unknown as MessageRow
-    assert.equal(matchesQuery({ key: 'date', field: 'sentDate', cmp: 'on', day: '2007-03-24', tzOffsetMinutes: 0 }, utc, 0), true)
+    const utc = {
+      ...row,
+      index: { ...row.index, envelope: { date: 'Sat, 24 Mar 2007 23:00:00 GMT' } },
+    } as unknown as MessageRow
+    assert.equal(
+      matchesQuery({ key: 'date', field: 'sentDate', cmp: 'on', day: '2007-03-24', tzOffsetMinutes: 0 }, utc, 0),
+      true,
+    )
   })
 })

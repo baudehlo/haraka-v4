@@ -68,7 +68,8 @@ export function matchesQuery(q: SearchQuery, row: MessageRow, now: number): bool
         q.field === 'internalDate' ? row.internalDate : q.field === 'saveDate' ? row.saveDate : indexOf(row).sort.date
       if (ms === null) return false
       // RFC 9051 §6.4.4 SENT*: the Date header's own day, "disregarding time and timezone"
-      const tz = q.field === 'sentDate' ? (headerZone(indexOf(row).envelope.date) ?? q.tzOffsetMinutes) : q.tzOffsetMinutes
+      const tz =
+        q.field === 'sentDate' ? (headerZone(indexOf(row).envelope.date) ?? q.tzOffsetMinutes) : q.tzOffsetMinutes
       const d = day(ms, tz)
       return q.cmp === 'before' ? d < q.day : q.cmp === 'on' ? d === q.day : d >= q.day
     }

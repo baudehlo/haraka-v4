@@ -10,7 +10,10 @@ const enc = (s: string) => Buffer.from(s, 'latin1')
 const events = (a: readonly Action[]) => a.flatMap((x) => (x.type === 'event' ? [x.event] : []))
 const written = (a: readonly Action[]) =>
   a.flatMap((x) => (x.type === 'write' ? [Buffer.from(x.bytes).toString('latin1')] : [])).join('')
-const ok = (tag: string) => ({ type: 'responses' as const, responses: [{ type: 'tagged' as const, tag, status: 'OK' as const, text: 'done' }] })
+const ok = (tag: string) => ({
+  type: 'responses' as const,
+  responses: [{ type: 'tagged' as const, tag, status: 'OK' as const, text: 'done' }],
+})
 
 describe('imap engine', () => {
   it('names the verb of a partial first line', () => {
@@ -24,11 +27,17 @@ describe('imap engine', () => {
   it('emits one command at a time and parses the next after the tagged reply', () => {
     const e = createImapEngine({ id: 'S' as SessionId })
     const first = events(e.push(enc('a NOOP\r\nb CAPABILITY\r\n')))
-    assert.deepEqual(first.map((x) => x.type === 'command' && [x.command.name, x.id]), [['NOOP', 'S.1']])
+    assert.deepEqual(
+      first.map((x) => x.type === 'command' && [x.command.name, x.id]),
+      [['NOOP', 'S.1']],
+    )
     assert.ok(e.buffered > 0)
     const next = e.submit(ok('a'))
     assert.match(written(next), /^a OK done\r\n$/)
-    assert.deepEqual(events(next).map((x) => x.type === 'command' && x.command.name), ['CAPABILITY'])
+    assert.deepEqual(
+      events(next).map((x) => x.type === 'command' && x.command.name),
+      ['CAPABILITY'],
+    )
     assert.deepEqual(events(e.submit(ok('b'))), [])
   })
 
@@ -135,7 +144,9 @@ describe('imap engine', () => {
     const idle = t.transport({ type: 'timer', name: 'idle' })
     assert.match(written(idle), /^\* BYE Autologout/)
     const f = createImapEngine()
-    assert.deepEqual(events(f.transport({ type: 'eof', error: new Error('reset') })), [{ type: 'closed', error: new Error('reset') }])
+    assert.deepEqual(events(f.transport({ type: 'eof', error: new Error('reset') })), [
+      { type: 'closed', error: new Error('reset') },
+    ])
     const g = createImapEngine()
     assert.deepEqual(events(g.transport({ type: 'eof' })), [{ type: 'closed' }])
     const h = createImapEngine()
