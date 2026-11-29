@@ -169,6 +169,18 @@ describe('run', () => {
     assert.equal(gate(config, lcov, dir).ok, true)
   })
 
+  it('on a full run, fails when a source file is missing from the report', () => {
+    const dir = tmpDir('gate')
+    writeTree(dir, { 'packages/smtp/src/engine.ts': '', 'tools/x.ts': '' })
+    const lcov = record(path.join(dir, 'packages/smtp/src/engine.ts'), [10, 10], [2, 2], [1, 1])
+    const report = gate(config, lcov, dir, true)
+    assert.equal(report.ok, false)
+    assert.match(report.text, /missing from the coverage report \(1\):\ntools\/x\.ts/)
+    assert.equal(gate(config, '', dir, true).ok, false)
+    const both = `${lcov}\n${record(path.join(dir, 'tools/x.ts'), [1, 1], [0, 0], [1, 1])}`
+    assert.equal(gate(config, both, dir, true).ok, true)
+  })
+
   it('runs node --test, then the gate, and returns the worst exit code', async () => {
     const dir = tmpDir('main')
     const cfgFile = path.join(dir, 'coverage.config.json')
