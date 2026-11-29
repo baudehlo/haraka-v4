@@ -13,6 +13,8 @@ import {
   transactionContext,
 } from '@haraka/core'
 import { type DeliverHooks, deliverHookTable } from '@haraka/deliver'
+import { outboundHookTable } from '@haraka/outbound'
+import type { OutboundHooks } from '@haraka/queue'
 import type { HarakaHooks } from './hooks.ts'
 
 const VERDICT: readonly Action[] = ['accept', 'reject', 'tempfail', 'disconnect']
@@ -104,14 +106,7 @@ export function createHookTable(
     mailbox_changed: generic('observe'),
     ...(deliverHookTable as unknown as Record<keyof DeliverHooks, HookInfo<never>>),
     pre_send_trans_email: t('lifecycle'),
-    send_email: generic('decide', ['accept', 'tempfail']),
-    route: generic('transform', []),
-    get_mx: generic('provide', ['tempfail', 'reject']),
-    tls_policy: generic('transform', []),
-    deferred: generic('decide', ['discard']),
-    bounce: generic('observe'),
-    delivered: generic('observe'),
-    delayed: generic('observe'),
+    ...(outboundHookTable as unknown as Record<Exclude<keyof OutboundHooks, 'pre_send_trans_email'>, HookInfo<never>>),
   }
   return { ...table, ...overrides } as HookTable<HarakaHooks>
 }

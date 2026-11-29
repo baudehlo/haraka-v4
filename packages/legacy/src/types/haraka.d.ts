@@ -67,21 +67,3 @@ declare module 'haraka-email-message' {
   const message: { Header: any; Body: any; stream: any; [k: string]: any }
   export default message
 }
-
-declare module '@haraka/email-address' {
-  export class Address {
-    constructor(user: string, host?: string)
-    user: string | null
-    host: string | null
-    address: string
-    original: string
-    is_null(): boolean
-    isNull(): boolean
-    format(use_punycode?: boolean): string
-    toString(): string
-    [k: string]: any
-  }
-  export function isValid(addr: string): boolean
-  const mod: { Address: typeof Address; [k: string]: any }
-  export default mod
-}

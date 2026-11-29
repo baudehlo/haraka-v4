@@ -72,6 +72,7 @@ import type { HarakaService, HttpMount, ListenSpec, ServiceContext, ServiceFacto
 import { createSmtpHandler } from './smtp/handler.ts'
 import { storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
+import { dkimSignPlugin, outboundService } from '@haraka/outbound'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
@@ -200,7 +201,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const loaded = await loadPlugins({
     file,
     root: root ?? process.cwd(),
-    byValue: options.plugins ?? [],
+    // built-in native plugins load only when config/plugins names them
+    byValue: [...(options.plugins ?? []), dkimSignPlugin()],
     config: (def, binding) => configOf(def, binding),
     legacy: async (source, binding) => {
       const plugin = loadLegacyPlugin(path.basename(source.path, '.js'))
@@ -272,7 +274,12 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const services: HarakaService[] = []
   const ctx: ServiceContext = { config: loader, me, root, log, services: registry, kernel, signal: drain.signal }
   let smtpDrivers = 0
-  const builtin: Record<string, ServiceFactory> = { smtp: smtpService, store: storeService, deliver: deliverService }
+  const builtin: Record<string, ServiceFactory> = {
+    smtp: smtpService,
+    store: storeService,
+    deliver: deliverService,
+    outbound: outboundService(),
+  }
   for (const name of serviceNames) {
     const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
     for (const p of service.provides ?? []) registry.provide(p.ref, p.impl)
