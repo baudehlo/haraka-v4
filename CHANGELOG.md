@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(outbound): add outbound delivery service
+- feat(outbound): add DKIM signing plugin
 - feat(imap): framer, parser and encoder
 - test(imap): RFC corpus, fuzz and Dovecot oracles
 - feat(message-index): MIME tree and message index
