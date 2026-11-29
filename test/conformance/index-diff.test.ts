@@ -279,9 +279,10 @@ describe('index diff: runner', () => {
         .trim()
         .split('\n')
         .map((l) => JSON.parse(l) as string[])
-      assert.deepEqual(calls[0], ['rm', '-f', container])
-      assert.ok(calls[1]?.includes(`127.0.0.1:${s.imapPort}:31143`))
-      assert.deepEqual(calls.at(-1), ['rm', '-f', container])
+      const run = calls.find((c) => c[0] === 'run') ?? []
+      assert.ok(run[3]?.startsWith(`${container}-`))
+      assert.ok(run.includes(`127.0.0.1:${s.imapPort}:31143`))
+      assert.deepEqual(calls.at(-1), ['rm', '-f', run[3]])
     }
   })
 
