@@ -12,7 +12,7 @@ import {
   type MailboxInfo,
 } from '@haraka/store'
 import { createJmapServer, tokenAuthenticator } from '../src/index.ts'
-import { ALICE, type Harness, harness, type Json, only, USING } from './support.ts'
+import { ALICE, type Harness, harness, type Json, only, track, USING } from './support.ts'
 
 const A = ALICE.accountId
 const IMAP = { protocol: 'imap', session: null } as const
@@ -368,11 +368,11 @@ async function stack() {
     return call
   }
   const trim = async (before: Modseq) => (await driver.open(A)).trimTombstones(before)
-  const close = async () => {
+  const close = track(async () => {
     for (const j of servers) await j.close()
     await s.close()
     await store.close()
-  }
+  })
   return { s, server, trim, close }
 }
 

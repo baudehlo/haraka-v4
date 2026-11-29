@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, AuthIdentity, DomainName, PrincipalId } from '@haraka/core'
 import { type DirectoryBackend, directoryServiceRef, type SaslService, saslServiceRef } from '@haraka/auth'
+import { banServiceRef } from '@haraka/ban'
 import { definePlugin, reject } from 'haraka'
 import { Client, memoryQueue, recordSink, type Started, start, tlsCert, tlsKey } from './support.ts'
 
@@ -25,6 +26,12 @@ const sasl: SaslService = {
         step: async () => {
           throw new Error('backend down')
         },
+        abort: () => undefined,
+      }
+    }
+    if (mechanism === 'FINAL') {
+      return {
+        step: async () => ({ type: 'success', identity: identity('final'), data: Buffer.from('v=server-final') }),
         abort: () => undefined,
       }
     }
@@ -88,6 +95,15 @@ describe('submission, AUTH, STARTTLS, XCLIENT, relay rules', () => {
         services: [
           { ref: saslServiceRef, impl: sasl },
           { ref: directoryServiceRef, impl: directory },
+          {
+            ref: banServiceRef,
+            impl: {
+              isBanned: async (ip: string) => ({
+                banned: ip === '192.0.2.99',
+                ...(ip === '192.0.2.99' && { reason: 'auth failures' }),
+              }),
+            },
+          },
         ],
       },
     )
@@ -131,8 +147,10 @@ describe('submission, AUTH, STARTTLS, XCLIENT, relay rules', () => {
     assert.equal(await c.send('AUTH PLAIN'), '334')
     assert.equal(await c.send('*'), '501 5.0.0 Authentication aborted')
     assert.equal(await c.send(`AUTH PLAIN ${b64('\0banned\0secret')}`), '535 5.7.8 account disabled')
-    assert.equal(await c.send('AUTH PLAIN'), '334')
-    assert.equal(await c.send(b64('\0alice\0secret')), '235 2.7.0 Authentication successful')
+    assert.equal(await c.send('AUTH FINAL'), `334 ${b64('v=server-final')}`)
+    assert.equal(await c.send('junk'), '501 5.0.0 Authentication aborted')
+    assert.equal(await c.send('AUTH FINAL'), `334 ${b64('v=server-final')}`)
+    assert.equal(await c.send(''), '235 2.7.0 Authentication successful')
     await c.send('MAIL FROM:<alice@local.test>')
     assert.equal(await c.send('RCPT TO:<x@far.test>'), '250 2.1.5 <x@far.test> OK')
     await c.send('DATA')
@@ -140,9 +158,15 @@ describe('submission, AUTH, STARTTLS, XCLIENT, relay rules', () => {
     assert.match(await c.read(), /^250 /)
     const out = [...queue.items.values()].find((x) => x.item.destination.domain === 'far.test')
     assert.equal(out?.item.destination.class, 'remote')
-    assert.equal(out?.item.origin.auth?.username, 'alice')
+    assert.equal(out?.item.origin.auth?.username, 'final')
     assert.match(out?.body.toString() ?? '', /with ESMTPSA id/)
     c.close()
+  })
+
+  it('a banned client gets 421 4.7.0 at connect', async () => {
+    const c = s.server.inject('mx', { ip: '192.0.2.99', port: 1 })
+    assert.match((await c.read()).toString(), /^421 mx\.test Too many failures/)
+    await c.end()
   })
 
   it('XCLIENT from a trusted peer replaces the client and greets again', async () => {

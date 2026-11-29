@@ -287,6 +287,9 @@
   "pvutils": [
     "MIT"
   ],
+  "re2js": [
+    "MIT"
+  ],
   "redis": [
     "MIT"
   ],
