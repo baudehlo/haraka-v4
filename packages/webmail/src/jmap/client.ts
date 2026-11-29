@@ -50,6 +50,8 @@ const USING: Readonly<Record<string, readonly string[]>> = {
   VacationResponse: [CAPABILITY.mail, CAPABILITY.vacation],
   Quota: [CAPABILITY.quota],
   SieveScript: [CAPABILITY.sieve],
+  ContactCard: [CAPABILITY.contacts],
+  AddressBook: [CAPABILITY.contacts],
 }
 
 /** The capabilities a method needs in `using`; unknown types get only core. */

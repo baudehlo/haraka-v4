@@ -72,3 +72,42 @@ export function complete(field: string, chosen: string): string {
   const head = field.slice(0, start).replace(/\s*$/, '')
   return `${head}${head ? ' ' : ''}${chosen}, `
 }
+
+/** A JSContact card (RFC 9553) as JMAP Contacts (RFC 9610) returns it; only the parts suggestions use. */
+export interface ContactCard {
+  readonly name?: {
+    readonly full?: string
+    readonly components?: readonly { readonly kind?: string; readonly value?: string }[]
+  }
+  readonly emails?: Readonly<Record<string, { readonly address?: string }>>
+}
+
+const cardName = (c: ContactCard): string | null => {
+  if (c.name?.full) return c.name.full
+  const parts = (c.name?.components ?? [])
+    .filter((p) => p.kind === 'given' || p.kind === 'surname')
+    .map((p) => p.value ?? '')
+  return parts.join(' ').trim() || null
+}
+
+/**
+ * Address-book entries (every book, the Autosaved one included) merged with the mail-derived contacts. A card counts
+ * like two letters received; its name wins over a header's.
+ */
+export function mergeCards(contacts: readonly Contact[], cards: readonly ContactCard[]): Contact[] {
+  const byEmail = new Map(contacts.map((c) => [c.email.toLowerCase(), c]))
+  for (const card of cards) {
+    const name = cardName(card)
+    for (const e of Object.values(card.emails ?? {})) {
+      if (!e.address) continue
+      const key = e.address.toLowerCase()
+      const known = byEmail.get(key)
+      byEmail.set(key, {
+        name: name ?? known?.name ?? null,
+        email: known?.email ?? e.address,
+        score: (known?.score ?? 0) + 2,
+      })
+    }
+  }
+  return [...byEmail.values()]
+}

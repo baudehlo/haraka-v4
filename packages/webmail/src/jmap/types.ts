@@ -10,6 +10,7 @@ export const CAPABILITY = {
   vacation: 'urn:ietf:params:jmap:vacationresponse',
   quota: 'urn:ietf:params:jmap:quota',
   sieve: 'urn:ietf:params:jmap:sieve',
+  contacts: 'urn:ietf:params:jmap:contacts',
 } as const
 
 export interface CoreCapability {
