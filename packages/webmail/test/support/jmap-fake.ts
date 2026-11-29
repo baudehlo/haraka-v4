@@ -370,7 +370,7 @@ export class JmapFake {
     const [, , , accountId, blobId, name] = path.split('/')
     const blob = account.blobs.get(blobId ?? '')
     if (accountId !== account.id || blob === undefined) return new Response('not found', { status: 404 })
-    return new Response(blob.data, {
+    return new Response(blob.data as Uint8Array<ArrayBuffer>, {
       headers: {
         'content-type': url.searchParams.get('type') || blob.type,
         'content-disposition': `attachment; filename*=UTF-8''${name ?? 'download'}`,
