@@ -12,6 +12,7 @@ import { ANY, AUTH, type CommandBody, type CommandSpec, type Ctx, NOT_AUTH, SELE
 import { fetchItems, fetchModifiers } from './fetch.ts'
 import { Fail, type Reader } from './reader.ts'
 import { searchCriteria, searchProgram, searchReturn } from './search.ts'
+import { laterCommands } from './later.ts'
 import { dateTime, flag, listMailbox, mailbox, storeFlag, storeFlagList } from './values.ts'
 
 const simple = (
@@ -416,6 +417,7 @@ const SORT_KEYS: Record<string, string> = {
 
 /** Commands of extensions beyond the rev2 base, each named by the capability that brings it. */
 export const extensionCommands: Readonly<Record<string, readonly CommandSpec[]>> = {
+  ...laterCommands,
   ID: [
     {
       verb: 'ID',

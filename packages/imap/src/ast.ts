@@ -285,7 +285,8 @@ export type Command = Tagged<
   /** RFC 7377 MULTISEARCH. */
   | {
       readonly name: 'ESEARCH'
-      readonly source: SearchSource
+      /** RFC 7377 `IN (...)`: one or more source filters; `selected` when absent. */
+      readonly sources: readonly SearchSource[]
       readonly return: readonly SearchReturnOption[]
       readonly charset: string | null
       readonly keys: SearchKey

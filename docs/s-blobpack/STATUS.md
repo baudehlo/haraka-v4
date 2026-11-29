@@ -43,24 +43,26 @@ the next. New 10 KB messages, `node conformance/blob/pack-bench.ts`.
 
 Earlier runs at lighter load: pack 3,271–3,399 at 32 writers and 8,763–9,864 at 128; blob-fs 153–238.
 
-**Full delivery path** (new blob + APPEND, store-sqlite `fullfsync`, 128 writers, msg/s). Best runs per shape,
-21:40–22:05, load 30–50:
+**Full delivery path, final code** (new blob + APPEND, store-sqlite `fullfsync`, 128 writers, msg/s, two runs;
+load 25 → 10, the quietest window of the night; [results/final-0948](results/final-0948)):
 
-| store-sqlite | accounts | pack | blob-fs | memory blobs (ceiling) |
-| --- | --- | --- | --- | --- |
-| in-process | 1 | 2,408 | 174 | 2,665 |
-| in-process | 8 | 1,953 | 185 | 2,797 |
-| 1 store process | 1 | 2,215 | 198 | 3,843 |
-| 1 store process | 8 | 856 | 157 | 1,261 |
-| 2 store processes | 1 | 2,399 | 193 | 3,728 |
+| store-sqlite | accounts | pack | memory blobs (ceiling) |
+| --- | --- | --- | --- |
+| in-process | 1 | 756 / 2,463 | 1,559 / 4,254 |
+| in-process | 8 | 1,356 / 1,932 | 2,027 / 3,017 |
+| 1 store process | 1 | 718 / 589 | 2,561 / 2,584 |
+| 1 store process | 8 | 730 / 812 | 1,016 / 1,042 |
 
-Before S1 (same harness): 1 store process, 1 account: pack 120, memory 169; 8 accounts: pack 107, memory 161.
-A run at load ~50 (22:10, [results/grid-2210-load50](results/grid-2210-load50)) gave 1/4 to 1/3 of these for every
-driver, pack still ≥3× blob-fs.
+blob-fs on the same path: 60–200 msg/s in every shape (grid runs). Before S1 (same harness, store process): 1 account
+pack 120, memory 169; 8 accounts pack 107, memory 161. An intermediate S1 design (barrier flush) measured 2,215
+(1 account) and 856 (8 accounts) with pack through a store process at load ~45; the A/B against the final design at
+equal load favoured the final one (8 accounts, memory blobs: 1,142/1,261 vs 855/857), so the 2,215 is noise in its
+favour. A run at load ~50 ([results/grid-2210-load50](results/grid-2210-load50)) gave 1/4 to 1/3 of these.
 
-- **Target ≥1,000 new msg/s per node with F_FULLFSYNC:** met with blob-pack for 1 account in every shape and for 8
-  accounts in-process; 8 accounts through a store process measured 412–856 on this loaded machine (memory blobs:
-  526–1,261), so that shape is not shown to meet it here. blob-fs never exceeds ~240.
+- **Target ≥1,000 new msg/s per node with F_FULLFSYNC:** met with blob-pack in-process (1 and 8 accounts, 1,356–
+  2,463). Through a store process it is not met on this machine: 589–812 with pack, while memory blobs reach
+  1,016–2,584. The gap is the two processes' F_FULLFSYNCs: the protocol process flushes blob batches while the store
+  process commits, and on APFS a write during any F_FULLFSYNC stalls. blob-fs never exceeds ~240.
 - **F_FULLFSYNC:** libuv's `fsync`/`fdatasync` on macOS is F_FULLFSYNC (measured: Node `FileHandle.sync()` 3.8 ms
   per 10 KB write, Python `os.fsync` 0.07 ms, `fcntl(F_FULLFSYNC)` 3.7 ms). So blob-fs's earlier numbers (wp5d) were
   already F_FULLFSYNC, and every blob-pack number here is.
@@ -76,8 +78,9 @@ driver, pack still ≥3× blob-fs.
 
 ## Gaps
 
-- 8 accounts through a store process below 1,000 msg/s on this machine (see Numbers). Next levers: one SQLite
-  file per store process (one fsync per round), or the drive-cache-flush barrier on a quiet machine.
+- Through a store process, pack + store-sqlite stays below 1,000 msg/s here (see Numbers). Next levers, in order:
+  measure on Linux (no F_FULLFSYNC, larger unix-socket buffers); let the store process flush the blob segment in
+  its round (blob writes through the store process, one flush for both); one SQLite file per store process.
 - `blob = pack` is not wired into the server: `packages/haraka/src/store-service.ts` is s-server's (requests.md #1).
 - Power loss: not testable on macOS. Recovery after a lost index commit is tested by editing the index (tail
   re-scan, adoption), not by cutting power.

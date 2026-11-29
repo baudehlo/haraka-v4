@@ -159,3 +159,25 @@ The default port is 23400, and the next free one is used up to 23499. The report
 
 Only this repository's code, the Node.js documentation (`perf_hooks`, `inspector`, `node:sqlite`) and the SQLite
 documentation (FTS5, `json_extract`, `EXPLAIN QUERY PLAN`). No other IMAP server's code was read.
+
+## With the FTS5 SearchIndex (2026-11-29 morning)
+
+`node conformance/imap/perf.ts --messages 100000 --store sqlite --search fts5 --repeat 3` after the store-sqlite v2
+work and with `@haraka/search-fts5` in its own process (store.ini `[main] search=fts5`, the default). The index caught
+up 774 ms after the build. Load average 24.8 16.6 11.0. Raw report: [perf-100k-fts5.json](perf-100k-fts5.json).
+
+| command | wall ms (median) | CPU ms | longest block ms (worst run) |
+| --- | --- | --- | --- |
+| SELECT (rev1, [UNSEEN] from `firstUnseen`) | 13.0 | 13.1 | 9.0 |
+| SELECT (rev2) | 12.8 | 12.9 | 7.2 |
+| STATUS | 8.1 | 8.4 | 7.4 |
+| `UID FETCH 1:* (FLAGS)` | 209 | 273 | 17.4 (median of runs 3.1) |
+| SEARCH SUBJECT | 42.7 | 23.3 | 15.1 |
+| SEARCH FROM | 24.5 | 20.0 | 15.3 |
+| SEARCH HEADER Message-ID | 9.9 | 8.6 | 9.1 |
+| SEARCH BODY (one match) | 16.4 | 15.9 | 12.5 |
+| SEARCH TEXT (one match) | 16.5 | 16.2 | 13.3 |
+| SEARCH BODY (common word) | 204 | 61.7 | 36.5 |
+
+Every M4 budget passes, BODY/TEXT included (≤ 200 ms). The block maxima over 5 ms are single store steps under load;
+the FETCH median run stays at 3.1 ms.
