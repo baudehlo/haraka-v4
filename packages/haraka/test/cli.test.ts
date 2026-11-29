@@ -44,6 +44,21 @@ describe('the haraka CLI', () => {
   })
   after(() => fs.rmSync(root, { recursive: true, force: true }))
 
+  it('hands auth and blob subcommands to their packages', async () => {
+    const a = io()
+    assert.equal(await main(['blob', 'nope'], a.io), 2)
+    assert.match(a.err.join(''), /usage: blob-pack/)
+    const pack = fs.mkdtempSync(path.join(work, 'pack-'))
+    try {
+      assert.equal(await main(['blob', 'verify', pack], a.io), 0)
+      assert.match(a.out.join(''), /blobs 0/)
+    } finally {
+      fs.rmSync(pack, { recursive: true, force: true })
+    }
+    assert.equal(await main(['auth', 'frobnicate'], a.io), 2)
+    assert.match(a.err.join(''), /usage: haraka-auth/)
+  })
+
   it('--version, --help, unknown commands', async () => {
     const a = io()
     assert.equal(await main(['--version'], a.io), 0)

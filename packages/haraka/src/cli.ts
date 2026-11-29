@@ -2,6 +2,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import { runAuthCli } from '@haraka/auth'
+import { packCli } from '@haraka/blob-pack'
 import { createConfigLoader, type ConfigLoader } from '@haraka/config'
 import { createLogger, type Logger, parsePluginsFile, resolvePlugin, textSink } from '@haraka/core'
 import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
@@ -13,7 +15,15 @@ const USAGE = `usage:
   haraka -c <dir>                 run the server (config in <dir>/config)
   haraka config check [-c <dir>]  validate the configuration
   haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
+  haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
+  haraka blob verify|repair|rebuild <dir>   the blob pack store
   haraka --version`
+
+const readStdin = async (): Promise<string> => {
+  const chunks: Buffer[] = []
+  for await (const c of process.stdin) chunks.push(c as Buffer)
+  return Buffer.concat(chunks).toString('utf8').replace(/\r?\n$/, '')
+}
 
 export interface CliIo {
   readonly out: (text: string) => void
@@ -142,6 +152,13 @@ export function guardProcess(
 }
 
 export async function main(argv: readonly string[], io: CliIo = defaultIo): Promise<number> {
+  // subcommands of other packages take their own options
+  if (argv[0] === 'auth') return runAuthCli(argv.slice(1), { out: io.out, err: io.err, stdin: readStdin })
+  if (argv[0] === 'blob') {
+    const r = await packCli(argv.slice(1))
+    ;(r.code === 0 ? io.out : io.err)(`${r.output}\n`)
+    return r.code
+  }
   const { values, positionals } = parseArgs({
     args: [...argv],
     allowPositionals: true,
