@@ -136,7 +136,7 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
     'config/autoconfig.ini': ini({ main: { host: o.host, name: o.domain }, mta_sts: { mode: 'testing' } }),
     'config/onboard.ini': ini({
       main: { mx: o.host, ipv4: (o.ipv4 ?? []).join(','), ipv6: (o.ipv6 ?? []).join(',') },
-      acme: { enabled: false, email: `postmaster@${o.domain}` },
+      acme: { enabled: false, email: `postmaster@${o.domain}`, listen: ports.http === 443 ? `${ip6}:80` : '' },
     }),
     'config/dkim_sign.ini': ini({ main: { keys_dir: path.join(root, 'config', 'dkim') } }),
   }
