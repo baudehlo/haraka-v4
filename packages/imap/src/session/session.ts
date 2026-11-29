@@ -16,6 +16,7 @@ import {
 import type { DriverConnection } from '@haraka/wire'
 import type {
   AppendMessage,
+  CatenatePart,
   Command,
   CommandName,
   FetchItem,
@@ -23,6 +24,7 @@ import type {
   MailboxName,
   SearchKey,
   SearchReturnOption,
+  Section,
   SequenceSet,
   StatusItem,
 } from '../ast.ts'
@@ -30,7 +32,7 @@ import { REV2_BASE } from '../parser/index.ts'
 import type { EsearchData, FetchResponseItem, ListResponseData, Response, ResponseCode } from '../responses.ts'
 import type { ImapEngineEvent, ImapEngineInput, ImapState } from '../session.ts'
 import { storeFailure } from './errors.ts'
-import { fetchFields, fetchResponse, setsSeen } from './fetch.ts'
+import { fetchFields, fetchResponse, resolveSection, setsSeen, UnknownCte } from './fetch.ts'
 import { canonicalPattern, DELIMITER, listEntries, patternMatcher } from './list.ts'
 import { InvalidSet, resolveSet } from './resolve.ts'
 import { compileSearch, SEARCH_CHARSETS, UnsupportedKey, usesModseq } from './search.ts'
@@ -197,6 +199,9 @@ export class ImapSession {
   #counted = false
   #closed = false
   #authFailures = 0
+  /** RFC 5267 CONTEXT=SEARCH: searches whose results this session keeps current, by tag. */
+  #updates = new Map<string, { readonly uid: boolean; readonly keys: SearchKey; results: Set<Uid> }>()
+  #contextDirty = false
 
   constructor(conn: Conn, deps: SessionDeps) {
     this.#conn = conn
@@ -310,12 +315,13 @@ export class ImapSession {
     if (s.qresync) caps.push('QRESYNC')
     if (s.compress && !this.#compressed) caps.push('COMPRESS=DEFLATE')
     caps.push('QUOTA', 'QUOTA=RES-STORAGE', 'QUOTA=RES-MESSAGE')
-    if (s.sort) caps.push('SORT', 'SORT=DISPLAY', 'ESORT')
+    caps.push('CONTEXT=SEARCH')
+    if (s.sort) caps.push('SORT', 'SORT=DISPLAY', 'ESORT', 'CONTEXT=SORT')
     if (s.thread) caps.push('THREAD=ORDEREDSUBJECT', 'THREAD=REFERENCES')
     caps.push('PARTIAL', 'PREVIEW')
     if (s.acl) caps.push('ACL', 'RIGHTS=texk')
     if (s.metadata) caps.push('METADATA', 'METADATA-SERVER', 'LIST-METADATA')
-    caps.push('OBJECTID', 'MULTIAPPEND', 'WITHIN', 'SAVEDATE', 'REPLACE', 'UIDBATCHES')
+    caps.push('OBJECTID', 'MULTIAPPEND', 'WITHIN', 'SAVEDATE', 'REPLACE', 'CATENATE', 'UIDBATCHES')
     if (s.uidonly) caps.push('UIDONLY')
     if (s.jmapUrl) caps.push('JMAPACCESS')
     return caps.filter((c) => !s.disabled.includes(c))
@@ -444,6 +450,7 @@ export class ImapSession {
       if (last?.type === 'tagged' && this.#state === 'selected' && !this.#closed) {
         try {
           const updates = await this.#sync(!NO_EXPUNGE.has(cmd.name) || ('uid' in cmd && cmd.uid === true))
+          updates.push(...(await this.#contextUpdates()))
           responses.splice(responses.length - 1, 0, ...updates)
         } catch (err) {
           this.#log.warn(`sync failed: ${(err as Error).message}`)
@@ -466,6 +473,7 @@ export class ImapSession {
     if (err instanceof Failure) return tagged(tag, err.status, err.message, err.code)
     if (err instanceof InvalidSet) return tagged(tag, 'BAD', 'Error in IMAP command: Invalid messageset')
     if (err instanceof UnsupportedKey) return tagged(tag, 'NO', err.message, { code: 'CANNOT' })
+    if (err instanceof UnknownCte) return tagged(tag, 'NO', err.message, { code: 'UNKNOWN-CTE' })
     const store = storeFailure(err)
     if (store) {
       if (!(err as StoreError).temporary && store.code?.code === 'SERVERBUG') this.#log.error('store invariant', err as Error)
@@ -576,6 +584,9 @@ export class ImapSession {
         return { responses: [{ type: 'JMAPACCESS', url: this.#s.jmapUrl }, tagged(cmd.tag, 'OK', 'JMAP access completed')] }
       case 'UIDBATCHES':
         return this.#uidBatches(cmd)
+      case 'CANCELUPDATE':
+        for (const tag of cmd.tags) this.#updates.delete(tag)
+        return { responses: [tagged(cmd.tag, 'OK', 'Updates cancelled')] }
       default:
         return { responses: [tagged(cmd.tag, 'BAD', `Unknown command ${cmd.name === 'X-UNKNOWN' ? cmd.verb : cmd.name}`)] }
     }
@@ -767,6 +778,7 @@ export class ImapSession {
   }
 
   #deselect(): void {
+    this.#updates.clear()
     this.#unwatch?.()
     this.#unwatch = null
     this.#view = null
@@ -1034,6 +1046,7 @@ export class ImapSession {
 
   #beacon(): void {
     this.#dirty = true
+    this.#contextDirty = true
     if (this.#idle) this.#idleWork = this.#idleWork.then(() => this.#idleUpdate())
   }
 
@@ -1059,6 +1072,7 @@ export class ImapSession {
       }
       for (const c of r.changes) {
         if (c.mailbox !== id) continue
+        this.#contextDirty = true
         if (c.modseq > view.highestModseq) view.highestModseq = c.modseq
         switch (c.type) {
           case 'append':
@@ -1134,11 +1148,52 @@ export class ImapSession {
   /** EXPUNGE responses (each sequence number valid when sent), or one VANISHED under QRESYNC (RFC 7162 §3.2.10). */
   #expunged(view: View, gone: Set<Uid>): Response[] {
     const uids = [...gone].filter((u) => view.has(u)).sort((a, b) => a - b)
+    const out: Response[] = []
+    // RFC 5267 §4.4: REMOVEFROM names the expunged messages by the numbers they had, so it goes first
+    for (const [tag, u] of this.#updates) {
+      const removed = uids.filter((uid) => u.results.delete(uid))
+      if (removed.length)
+        out.push({
+          type: 'ESEARCH',
+          data: {
+            tag,
+            uid: u.uid,
+            removeFrom: [{ position: 0, set: formatSet(u.uid ? removed : removed.map((x) => view.uidToSeq(x) as number)) }],
+          },
+        })
+    }
     const seqs = view.remove(new Set(uids))
     gone.clear()
-    if (!uids.length) return []
-    if (this.#qresync) return [{ type: 'VANISHED', earlier: false, uids: formatSet(uids) }]
-    return seqs.map((seq) => ({ type: 'EXPUNGE', seq }))
+    if (!uids.length) return out
+    if (this.#qresync) out.push({ type: 'VANISHED', earlier: false, uids: formatSet(uids) })
+    else for (const seq of seqs) out.push({ type: 'EXPUNGE', seq })
+    return out
+  }
+
+  /** RFC 5267 UPDATE: re-runs each kept search after a change and reports what joined or left its result. */
+  async #contextUpdates(): Promise<Response[]> {
+    if (!this.#updates.size || !this.#contextDirty || !this.#view) return []
+    this.#contextDirty = false
+    const view = this.#view
+    const out: Response[] = []
+    for (const [tag, u] of this.#updates) {
+      const now = new Set(await this.#matches(u.keys))
+      const added = [...now].filter((x) => !u.results.has(x))
+      const removed = [...u.results].filter((x) => !now.has(x))
+      u.results = now
+      const nums = (list: Uid[]) => formatSet((u.uid ? list : list.map((x) => view.uidToSeq(x) as number)).sort((a, b) => a - b))
+      if (!added.length && !removed.length) continue
+      out.push({
+        type: 'ESEARCH',
+        data: {
+          tag,
+          uid: u.uid,
+          ...(added.length ? { addTo: [{ position: 0, set: nums(added) }] } : {}),
+          ...(removed.length ? { removeFrom: [{ position: 0, set: nums(removed) }] } : {}),
+        },
+      })
+    }
+    return out
   }
 
   #flags(view: View, m: MessageMeta): string[] {
@@ -1226,6 +1281,7 @@ export class ImapSession {
     const r = await this.#st.expunge(view.mailbox.id, set, this.#origin(), this.#conn.signal)
     for (const uid of uidsOf(r.expunged)) if (view.has(uid)) view.expunged.add(uid)
     this.#dirty = true
+    this.#contextDirty = true
     const out = this.#expunged(view, view.expunged)
     if (r.modseq !== null && r.modseq > view.highestModseq) view.highestModseq = r.modseq
     const code: ResponseCode | undefined =
@@ -1274,6 +1330,10 @@ export class ImapSession {
     }
     const modseq = usesModseq(cmd.keys) ? await this.#maxModseq(reportedOf(uids, options)) : undefined
     const numbers = cmd.uid ? uids : uids.map((u) => this.#v.uidToSeq(u) as number)
+    if (options?.some((o) => o.option === 'UPDATE')) {
+      if (this.#updates.size >= 10) no('Too many searches with UPDATE', 'LIMIT')
+      this.#updates.set(cmd.tag, { uid: cmd.uid, keys: cmd.keys, results: new Set(uids) })
+    }
     if (options === null && !this.#rev2) {
       out.push({ type: 'SEARCH', numbers, ...(modseq !== undefined && numbers.length ? { modseq } : {}) })
     } else {
@@ -1296,7 +1356,8 @@ export class ImapSession {
     const names = new Set(options.map((o) => o.option))
     if (names.has('SAVE')) this.#saved = [...uids]
     if (names.size === 1 && names.has('SAVE')) return null
-    const all = names.size === 0 || (names.size === 1 && names.has('SAVE')) || names.has('ALL')
+    const shown = [...names].filter((n) => n !== 'SAVE' && n !== 'UPDATE' && n !== 'CONTEXT')
+    const all = shown.length === 0 || names.has('ALL')
     const data: { -readonly [K in keyof EsearchData]: EsearchData[K] } = { tag, uid }
     const sorted = [...numbers].sort((a, b) => a - b)
     if (names.has('MIN') && sorted.length) data.min = sorted[0] as number
@@ -1310,7 +1371,7 @@ export class ImapSession {
       const lo = x < 0 ? n + x + 1 : x
       const hi = y < 0 ? n + y + 1 : y
       const picked = numbers.slice(Math.max(0, Math.min(lo, hi) - 1), Math.max(0, Math.max(lo, hi)))
-      data.partial = { range: partial.range, set: formatSet([...picked].sort((a, b) => a - b)) }
+      data.partial = { range: ordered(partial.range), set: formatSet([...picked].sort((a, b) => a - b)) }
     }
     if (modseq !== undefined && numbers.length) data.modseq = modseq
     return data
@@ -1342,6 +1403,7 @@ export class ImapSession {
       const r = await this.#st.store(mailbox, sortedUidSet(uids), { op: 'add', flags: ['\\Seen'] }, null, this.#origin(), this.#conn.signal)
       marked = new Set(uidsOf(r.modified))
       if (marked.size) this.#dirty = true
+    this.#contextDirty = true
     }
     const wanted = new Set(uids)
     let found = 0
@@ -1415,6 +1477,7 @@ export class ImapSession {
       this.#conn.signal,
     )
     this.#dirty = true
+    this.#contextDirty = true
     const failed = new Set(uidsOf(r.failed))
     const modified = new Set(uidsOf(r.modified))
     const report = !cmd.silent || (this.#condstore && modified.size > 0)
@@ -1449,6 +1512,7 @@ export class ImapSession {
     const move = cmd.name === 'MOVE'
     const r = await this.#st.copy(view.mailbox.id, sortedUidSet(uids), to.id, move, this.#origin(), this.#conn.signal)
     this.#dirty = true
+    this.#contextDirty = true
     const out: Response[] = []
     const from = r.mapping.map(([a]) => a)
     const dest = r.mapping.map(([, b]) => b)
@@ -1466,7 +1530,7 @@ export class ImapSession {
 
   /** One APPEND message's bytes as a committed blob; streamed literals were written while they arrived. */
   async #blob(m: AppendMessage, streamed: () => Promise<BlobWriteResult | { nul: true } | { error: unknown }> | undefined) {
-    if (m.data.type !== 'literal') return no('CATENATE is not supported', 'CANNOT')
+    if (m.data.type === 'catenate') return this.#catenate(m.data.parts, streamed)
     const literal = m.data.literal
     if (literal.kind === 'streamed') {
       const r = await streamed()
@@ -1486,6 +1550,67 @@ export class ImapSession {
     }
   }
 
+  /** RFC 4469 CATENATE: TEXT parts and IMAP URLs (RFC 5092) into one new blob. */
+  async #catenate(
+    parts: readonly CatenatePart[],
+    streamed: () => Promise<BlobWriteResult | { nul: true } | { error: unknown }> | undefined,
+  ): Promise<BlobWriteResult> {
+    const w = this.#st.blobWriter(this.#conn.signal)
+    try {
+      let size = 0
+      for (const part of parts) {
+        if (part.kind === 'TEXT') {
+          const literal = part.text as NonNullable<CatenatePart['text']>
+          if (literal.kind === 'buffered') {
+            await w.write(literal.bytes)
+            size += literal.bytes.length
+            continue
+          }
+          const blob = await this.#blob({ flags: [], internalDate: null, data: { type: 'literal', literal, utf8: false } }, streamed)
+          for await (const chunk of await this.#st.openPart({ blob: blob.id, start: 0, end: blob.size }, this.#conn.signal)) await w.write(chunk)
+          size += blob.size
+          continue
+        }
+        const url = part.url as string
+        const stream = await this.#urlPart(url).catch((err: unknown) => {
+          if (err instanceof Failure || err instanceof StoreError) throw new Failure('NO', `Bad URL ${url}`, { code: 'BADURL', url })
+          throw err
+        })
+        for await (const chunk of stream) {
+          size += chunk.length
+          await w.write(chunk)
+        }
+      }
+      if (size > this.#s.appendLimit) no('Message too large', 'TOOBIG')
+      return await w.commit(this.#conn.signal)
+    } catch (err) {
+      await w.abort().catch(() => undefined)
+      throw err
+    }
+  }
+
+  /** The bytes an IMAP URL names: `[imap://authority]/mailbox[;UIDVALIDITY=n]/;UID=n[/;SECTION=s][/;PARTIAL=o[.l]]`. */
+  async #urlPart(url: string): Promise<ReadableStream<Uint8Array>> {
+    const m = /^(?:imap:\/\/[^/]*)?(?:\/([^;/]*(?:\/[^;/]+)*)(?:;UIDVALIDITY=(\d+))?)?\/;UID=(\d+)(?:\/;SECTION=([^/;]*))?(?:\/;PARTIAL=(\d+)(?:\.(\d+))?)?$/i.exec(url)
+    if (!m) return no('Invalid URL')
+    const name = m[1] === undefined ? this.#view?.mailbox.name : decodeURIComponent(m[1])
+    if (name === undefined) return no('Relative URL without a selected mailbox')
+    const mb = await this.#find(name)
+    if (m[2] !== undefined && Number(m[2]) !== mb.uidValidity) no('UIDVALIDITY changed')
+    const uid = Number(m[3])
+    let meta: MessageMeta | undefined
+    for await (const page of this.#st.fetchMeta(mb.id, sortedUidSet([uid]), ['index', 'blob'], {}, this.#conn.signal))
+      meta ??= page.find((x) => x.uid === uid)
+    if (!meta?.index || !meta.blob) return no('No such message')
+    const section = parseSection(m[4] ?? '')
+    const range = section ? resolveSection(meta.index.root, section) : null
+    if (!range) return no('No such section')
+    const offset = m[5] === undefined ? 0 : Number(m[5])
+    const start = Math.min(range.end, range.start + offset)
+    const end = m[6] === undefined ? range.end : Math.min(range.end, start + Number(m[6]))
+    return this.#st.openPart({ blob: meta.blob, start, end }, this.#conn.signal)
+  }
+
   #appendInput(m: AppendMessage, blob: BlobWriteResult): AppendInput {
     if (blob.size > this.#s.appendLimit) no('Message too large', 'TOOBIG')
     const date = m.internalDate === null ? this.#now() : Date.parse(m.internalDate)
@@ -1500,11 +1625,12 @@ export class ImapSession {
     const streamed = this.#streamed
     let next = 0
     const take = () => streamed[next++]
+    const mb = await this.#find(cmd.mailbox, 'TRYCREATE')
     const inputs: AppendInput[] = []
     for (const m of cmd.messages) inputs.push(this.#appendInput(m, await this.#blob(m, take)))
-    const mb = await this.#find(cmd.mailbox, 'TRYCREATE')
     const r = await this.#st.append(mb.id, inputs, this.#origin(), this.#conn.signal)
     if (this.#view?.mailbox.id === mb.id) this.#dirty = true
+    this.#contextDirty = true
     return {
       responses: [
         tagged(cmd.tag, 'OK', 'Append completed', { code: 'APPENDUID', uidValidity: r.uidValidity, uids: formatList(r.uids) }),
@@ -1537,6 +1663,7 @@ export class ImapSession {
       code = { code: 'APPENDUID', uidValidity: r.uidValidity, uids: formatList(r.uids) }
     }
     this.#dirty = true
+    this.#contextDirty = true
     out.push({ type: 'status', status: 'OK', code, text: 'Replacement message saved' })
     view.expunged.add(old as Uid)
     out.push(...this.#expunged(view, view.expunged))
@@ -1554,6 +1681,8 @@ export class ImapSession {
     const numbers = cmd.uid ? uids : uids.map((u) => view.uidToSeq(u) as number)
     const out: Response[] = []
     const modseq = usesModseq(cmd.keys) ? await this.#maxModseq(uids) : undefined
+    if (cmd.return?.some((o) => o.option === 'UPDATE'))
+      out.push({ type: 'status', status: 'OK', code: { code: 'NOUPDATE', tag: cmd.tag }, text: 'SORT updates are not supported' })
     if (cmd.return === null) out.push({ type: 'SORT', numbers, ...(modseq !== undefined && numbers.length ? { modseq } : {}) })
     else {
       const data = this.#esearch(cmd.tag, cmd.uid, numbers, cmd.return, modseq, uids)
@@ -1706,6 +1835,21 @@ const SORT_KEYS = {
   DISPLAYFROM: 'displayFrom',
   DISPLAYTO: 'displayTo',
 } as const
+
+/** An IMAP URL section (`1.2`, `HEADER`, `1.TEXT`, `2.MIME`, ''); null when malformed. */
+function parseSection(spec: string): Section | null {
+  const m = /^((?:[1-9]\d*)(?:\.[1-9]\d*)*)?(?:\.?(HEADER|TEXT|MIME))?$/i.exec(spec)
+  if (!m) return null
+  const part = m[1] ? m[1].split('.').map(Number) : []
+  const text = m[2]?.toUpperCase() as Section['text']
+  if (text === 'MIME' && !part.length) return null
+  return text ? { part, text } : { part }
+}
+
+/** A PARTIAL range as reported: low first (RFC 9394 §3). */
+function ordered([a, b]: readonly [number, number]): [number, number] {
+  return a <= b ? [a, b] : [b, a]
+}
 
 /** RFC 7162 §3.1.5: with only MIN and/or MAX, MODSEQ is that of the returned messages. */
 function reportedOf(uids: readonly Uid[], options: readonly SearchReturnOption[] | null): readonly Uid[] {
