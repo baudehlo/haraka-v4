@@ -126,7 +126,6 @@ const certStore = (): CertStore => ({
 })
 
 export interface ServerOptions {
-  readonly port: number
   readonly tls?: 'none' | 'starttls' | 'implicit'
   readonly config?: DeepPartial<Pop3Config>
   readonly sasl?: Partial<FixtureSaslOptions>
@@ -166,7 +165,10 @@ export function memoryStore(): StoreService {
 }
 
 /** A POP3 listener on `port` over the real wire driver, the in-memory store and the SASL fixture. */
-export async function startServer(opts: ServerOptions): Promise<TestServer> {
+let sessions = 0
+
+/** Binds port 0 and reports the port the OS chose (AGENTS.md N8). */
+export async function startServer(opts: ServerOptions = {}): Promise<TestServer> {
   const source = writerSource()
   const capture = new LogCapture([source])
   const log = jsonLogger((l) => source.write(l), { scope: 'worker:1' })
@@ -175,10 +177,9 @@ export async function startServer(opts: ServerOptions): Promise<TestServer> {
   const sasl = fixtureSasl({ users: USERS, ...opts.sasl })
   const config = pop3Config(opts.config)
   const mode = opts.tls ?? 'none'
-  let n = 0
   const driver = createWireDriver({
     newId: () => {
-      const id = `POP-${opts.port}-${++n}` as SessionId
+      const id = `POP-${process.pid}-${++sessions}` as SessionId
       capture.sessionStart(id)
       return id
     },
@@ -188,7 +189,7 @@ export async function startServer(opts: ServerOptions): Promise<TestServer> {
       name: 'pop3' as ListenerName,
       protocol: 'pop3',
       host: '127.0.0.1',
-      port: opts.port,
+      port: 0,
       implicitTls: mode === 'implicit',
     },
     tls: { mode, certStore: certStore(), handshakeTimeoutMs: 2000 },
@@ -212,7 +213,7 @@ export async function startServer(opts: ServerOptions): Promise<TestServer> {
     return { store: s, id: box.id }
   }
   return {
-    port: opts.port,
+    port: listener.info.port,
     store,
     capture,
     sasl,

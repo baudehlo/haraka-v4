@@ -3,13 +3,12 @@ import { after, before, describe, it } from 'node:test'
 import { assertLogIds } from '../../../tools/log-ids/index.ts'
 import { ORIGIN, Pop3Client, startServer, type TestServer } from './support/server.ts'
 
-/** Ports 23930-23939. */
 const message = (n: number) => `Subject: m${n}\r\n\r\nbody ${n}\r\n`
 
 describe('two sessions on one maildrop (RFC 1939 §6)', () => {
   let server: TestServer
   before(async () => {
-    server = await startServer({ port: 23930, config: { main: { login_requires_tls: false } } })
+    server = await startServer({ config: { main: { login_requires_tls: false } } })
   })
   after(() => server.close())
 

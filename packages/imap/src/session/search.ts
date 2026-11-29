@@ -1,5 +1,5 @@
 import type { Flag, SearchQuery } from '@haraka/store'
-import type { Uid } from '@haraka/core'
+import type { MessageId, ThreadId, Uid } from '@haraka/core'
 import type { SearchKey } from '../ast.ts'
 import { resolveSet } from './resolve.ts'
 import { sortedUidSet, type View } from './view.ts'
@@ -99,9 +99,9 @@ export function compileSearch(key: SearchKey, ctx: SearchContext): SearchQuery {
     case 'MODSEQ':
       return { key: 'modseq', min: key.modseq, ...(key.entry ? { entry: key.entry } : {}) }
     case 'EMAILID':
-      return { key: 'emailId', id: key.id as never }
+      return { key: 'emailId', id: key.id as MessageId }
     case 'THREADID':
-      return { key: 'threadId', id: key.id as never }
+      return { key: 'threadId', id: key.id as ThreadId }
     case 'FILTER':
       throw new UnsupportedKey(`Unknown filter ${key.name}`)
     default: {

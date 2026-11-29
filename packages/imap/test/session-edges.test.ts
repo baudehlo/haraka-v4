@@ -15,7 +15,7 @@ import {
 import type { HarakaHooks } from 'haraka'
 import { RawImap } from '../../../conformance/clients/imap-raw.ts'
 import { textLogger } from '../../../conformance/smtp/log.ts'
-import { createImapService, imapConfigShape, settingsFromConfig } from '../src/index.ts'
+import { createImapService, imapConfigShape, listenSpec, service, settingsFromConfig } from '../src/index.ts'
 import { storeFailure } from '../src/session/errors.ts'
 import { fixtureSasl, memoryStore, startImap } from './support/fixtures.ts'
 
@@ -36,9 +36,12 @@ describe('imap service factory', () => {
       },
       log,
     )
-    const service = await createImapService({
+    assert.equal(service, createImapService)
+    const svc = await createImapService({
       config,
       log,
+      me: 'mx.example',
+      root: null,
       services: services([
         [storeServiceRef, memoryStore()],
         [saslServiceRef, fixtureSasl({ alice: 'pw' })],
@@ -47,12 +50,23 @@ describe('imap service factory', () => {
       kernel: {} as HookKernel<HarakaHooks>,
       signal: new AbortController().signal,
     })
-    assert.equal(service.name, 'imap')
+    assert.equal(svc.name, 'imap')
     assert.deepEqual(
-      service.tcp?.map((m) => m.listener),
-      ['imap', 'imaps'],
+      svc.tcp?.map((m) => [m.listener, m.listen?.port, m.listen?.tls]),
+      [
+        ['imap', 143, 'starttls'],
+        ['imaps', 993, 'implicit'],
+      ],
     )
-    assert.deepEqual(service.health?.(), [{ name: 'imap', ok: true, detail: '0 sessions' }])
+    assert.deepEqual(listenSpec('10.0.0.1:1143', 'none', 5), {
+      host: '10.0.0.1',
+      port: 1143,
+      protocol: 'imap',
+      tls: 'none',
+      idleMs: 1_800_000,
+    })
+    assert.equal(listenSpec('143', 'none', 0).host, '::')
+    assert.deepEqual(svc.health?.(), [{ name: 'imap', ok: true, detail: '0 sessions' }])
     await config.close()
   })
 
@@ -64,6 +78,7 @@ describe('imap service factory', () => {
     assert.equal(s.hostname, 'mx.example')
     assert.equal(s.compress, true)
     assert.equal(s.appendLimit, 50 * 1024 * 1024)
+    assert.equal(s.jmapUrl, null)
   })
 })
 
@@ -126,12 +141,17 @@ describe('imap session: edges', () => {
     await server.close()
   })
 
-  it('counts its sessions and logs every line with the session id', async () => {
-    const server = await startImap()
+  it('counts its sessions and logs every line with the session id', async (t) => {
+    const server = await startImap({ now: () => Date.UTC(2026, 0, 1), parser: { maxNesting: 4 }, preAuthMs: 60_000 })
+    t.after(() => server.close())
     const c = new RawImap(server.port)
     await c.greeting
     await c.run('LOGIN alice pw')
     assert.equal([...server.handler.sessions][0]?.state, 'authenticated')
+    await c.run('APPEND INBOX', 'Subject: d\r\n\r\nx\r\n')
+    await c.run('SELECT INBOX')
+    assert.match((await c.run('FETCH 1 INTERNALDATE'))[0] as string, /" 1-Jan-2026 00:00:00 \+0000"/)
+    assert.match((await c.run('SEARCH ((((ALL)))))'))[0] as string, /BAD|SEARCH/)
     await c.run('LOGOUT')
     await c.closed
     await new Promise((r) => setTimeout(r, 50))

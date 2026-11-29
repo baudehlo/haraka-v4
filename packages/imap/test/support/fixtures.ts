@@ -8,7 +8,7 @@ import {
   createStoreService,
   type StoreService,
 } from '@haraka/store'
-import { createWireDriver, type DriverOptions, type RunningListener } from '@haraka/wire'
+import { createWireDriver, type DriverOptions } from '@haraka/wire'
 import { createImapHandler, type ImapHandler, type ImapHandlerOptions } from '../../src/index.ts'
 
 /** An in-memory SASL service (PLAIN, LOGIN, password check) until the auth package's merges. */
@@ -121,15 +121,6 @@ export interface TestServer {
   close(): Promise<void>
 }
 
-let nextPort = 23000 + (process.pid % 40) * 20
-
-/** A port of this agent's range (23000–23899), different per test process. */
-export function freePort(): number {
-  nextPort++
-  if (nextPort >= 23900) nextPort = 23000
-  return nextPort
-}
-
 export async function startImap(
   opts: Partial<ImapHandlerOptions> & { users?: Record<string, string>; driver?: Partial<DriverOptions> } = {},
   log?: Logger,
@@ -145,18 +136,11 @@ export async function startImap(
   const logger =
     log ??
     (await import('../../../../conformance/smtp/log.ts')).textLogger((l) => lines.push(l), { scope: 'boot' }, 'debug')
-  let listener: RunningListener | null = null
-  for (let attempt = 0; !listener; attempt++) {
-    try {
-      listener = await createWireDriver().listen(
-        { options: driverOptions(freePort(), opts.driver), handler, reusePort: false, backlog: 128 },
-        logger,
-      )
-    } catch (err) {
-      if (attempt > 20 || (err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
-    }
-  }
-  const running = listener
+  // tests bind port 0 and read the port back (AGENTS.md N8)
+  const running = await createWireDriver().listen(
+    { options: driverOptions(0, opts.driver), handler, reusePort: false, backlog: 128 },
+    logger,
+  )
   return {
     port: running.info.port,
     store,

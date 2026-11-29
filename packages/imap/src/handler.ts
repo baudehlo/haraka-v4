@@ -1,16 +1,18 @@
+import type { HookKernel } from '@haraka/core'
 import type { DirectoryBackend, SaslService } from '@haraka/auth'
 import type { StoreService } from '@haraka/store'
 import type { ConnectionInfo, DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { createImapEngine, type BindableImapEngine, type ImapEngineOptions } from './engine.ts'
 import { defaultFramerLimits, type FramerLimits } from './framer.ts'
 import type { ParserLimits } from './parser/reader.ts'
-import type { ImapEngineEvent, ImapEngineInput } from './session.ts'
+import type { ImapEngineEvent, ImapEngineInput, ImapHooks } from './session.ts'
 import { defaultSettings, ImapSession, type ImapSettings, ImapShared } from './session/session.ts'
 
 export interface ImapHandlerOptions {
   readonly store: StoreService
   readonly sasl: SaslService
   readonly directory?: DirectoryBackend
+  readonly kernel?: HookKernel<ImapHooks>
   /** A function is read per connection, so a config reload applies to new sessions. */
   readonly settings?: Partial<ImapSettings> | (() => Partial<ImapSettings>)
   readonly shared?: ImapShared
@@ -63,11 +65,12 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
         settings,
         shared,
         ...(opts.directory ? { directory: opts.directory } : {}),
+        ...(opts.kernel ? { kernel: opts.kernel } : {}),
         ...(opts.now ? { now: opts.now } : {}),
       })
       sessions.set(conn, session)
       live.add(session)
-      session.open()
+      return session.open()
     },
     onEvent(event, conn) {
       return sessions.get(conn)?.onEvent(event)

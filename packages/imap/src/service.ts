@@ -1,9 +1,11 @@
 import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
+import type { HookKernel } from '@haraka/core'
 import { schema } from '@haraka/config'
 import { storeServiceRef } from '@haraka/store'
-import type { HarakaService, ServiceFactory } from 'haraka'
+import type { HarakaService, ListenSpec, ServiceFactory } from 'haraka'
 import { type ImapConfig, imapConfigShape } from './config.ts'
 import { createImapHandler } from './handler.ts'
+import type { ImapHooks } from './session.ts'
 import { type ImapSettings, ImapShared } from './session/session.ts'
 
 /** `imap.ini` values as session settings; `starttls` is the listener's (143 offers it, 993 is already TLS). */
@@ -12,6 +14,7 @@ export function settingsFromConfig(c: ImapConfig, starttls: boolean, hostname: s
   return {
     hostname,
     greeting: c.main.greeting,
+    jmapUrl: c.main.jmap_url ?? null,
     rev2: c.main.rev2,
     loginRequiresTls: c.main.login_requires_tls,
     starttls,
@@ -30,6 +33,14 @@ export function settingsFromConfig(c: ImapConfig, starttls: boolean, hostname: s
   }
 }
 
+/** `[::]:143`, `0.0.0.0:143` or `143` as a listen spec; RFC 9051 §5.4: the idle timer is at least 30 minutes. */
+export function listenSpec(address: string, tls: ListenSpec['tls'], idleMs: number): ListenSpec {
+  const m = /^(?:\[([^\]]*)\]|([^:]*)):(\d+)$/.exec(address)
+  const host = m ? (m[1] ?? m[2] ?? '') : '::'
+  const port = Number(m ? m[3] : address)
+  return { host: host || '::', port, protocol: 'imap', tls, idleMs: Math.max(idleMs, 30 * 60_000) }
+}
+
 /**
  * The IMAP service (08 §3): `imap` (143, STARTTLS) and `imaps` (993, implicit TLS, RFC 8314). The server owns the
  * listeners and their TLS mode; this supplies the handlers. Both share one process-wide session state.
@@ -42,10 +53,12 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
     store: ctx.services.get(storeServiceRef),
     sasl: ctx.services.get(saslServiceRef),
     shared,
+    // HarakaHooks includes ImapHooks; the kernel is generic over the whole map
+    kernel: ctx.kernel as unknown as HookKernel<ImapHooks>,
     ...(directory ? { directory } : {}),
   }
-  const hostname = (await import('node:os')).hostname()
-  const settings = (starttls: boolean) => () => settingsFromConfig(handle.current().value, starttls, hostname)
+  const settings = (starttls: boolean) => () => settingsFromConfig(handle.current().value, starttls, ctx.me)
+  const cfg = handle.current().value
   const imap = createImapHandler({
     ...common,
     settings: settings(true),
@@ -59,9 +72,12 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
   return {
     name: 'imap',
     tcp: [
-      { listener: 'imap', handler: imap },
-      { listener: 'imaps', handler: imaps },
+      { listener: 'imap', listen: listenSpec(cfg.listener.imap, 'starttls', cfg.timeouts.auth_idle), handler: imap },
+      { listener: 'imaps', listen: listenSpec(cfg.listener.imaps, 'implicit', cfg.timeouts.auth_idle), handler: imaps },
     ],
     health: () => [{ name: 'imap', ok: true, detail: `${imap.sessions.size + imaps.sessions.size} sessions` }],
   }
 }
+
+/** `config/services` resolves a package's `service` export. */
+export const service = createImapService
