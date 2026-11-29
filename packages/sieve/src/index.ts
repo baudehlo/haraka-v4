@@ -59,3 +59,11 @@ export { type OutgoingMessage, vacationRefusal, vacationReply } from './vacation
 export { notifyMessage } from './notify.ts'
 export { type SrsOptions, srsForward, srsReverse } from './srs.ts'
 export { createQueueForward, createQueueSender, type QueueSendOptions, REDIRECT_HEADER } from './forward.ts'
+export {
+  JMAP_SIEVE_CAPABILITY,
+  type SieveJmapOptions,
+  type SieveMethodContext,
+  type SieveMethodHandler,
+  sieveCapabilities,
+  sieveMethods,
+} from './jmap.ts'
