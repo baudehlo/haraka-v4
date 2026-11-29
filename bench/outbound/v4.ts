@@ -1,0 +1,133 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createKernel, createLogger, type HookTable, jsonSink, ServiceRegistry, type TraceId } from '@haraka/core'
+import { createFsQueueStore, type OutboundHooks, type OutboundTransport } from '@haraka/queue'
+import {
+  ConnectionPool,
+  envelopeAddress,
+  OutboundRunner,
+  outboundHookTable,
+  SmtpTransport,
+  socketDialer,
+  TlsReportCollector,
+} from '@haraka/outbound'
+import { zoneResolver } from '../../conformance/outbound/fake-dns.ts'
+import { memoryQueue } from '../../conformance/outbound/memory-queue.ts'
+
+export interface V4Run {
+  /** `fs`: the durable FS queue (fsync on); `memory`: the in-memory test store, to separate queue cost from delivery. */
+  readonly queue?: 'fs' | 'memory'
+  readonly port: number
+  readonly messages: number
+  readonly size: number
+  readonly concurrency: number
+}
+
+export const MESSAGE = (i: number, size: number) =>
+  `From: <bench@src.test>\r\nTo: <u${i}@bench.test>\r\nSubject: outbound bench ${i}\r\nMessage-ID: <b${i}@src.test>\r\n\r\n${'x'
+    .repeat(76)
+    .concat('\r\n')
+    .repeat(Math.ceil(size / 78))}`
+
+/**
+ * v4 outbound in this process: a durable FS queue (fsync on) filled first, then drained by the runner to the sink.
+ * Reports wall time and this process's CPU for the drain only.
+ */
+export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssMb: number; reused: number }> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-outbound-v4-'))
+  try {
+    const log = createLogger({ sinks: [jsonSink(() => undefined)], level: 'warn' }, { scope: 'worker:0' })
+    const store = o.queue === 'memory' ? memoryQueue() : createFsQueueStore({ dir, log })
+    for (let i = 0; i < o.messages; i++) {
+      await store.enqueue({
+        traceId: `b${i}` as TraceId,
+        tenant: null,
+        mailFrom: envelopeAddress('bench@src.test'),
+        mailParams: {},
+        rcpts: [
+          {
+            address: envelopeAddress(`u${i}@bench.test`),
+            params: {},
+            destination: { class: 'remote', domain: 'bench.test', transport: 'smtp', relay: null },
+          },
+        ],
+        notes: {},
+        origin: { session: null, txn: null, remoteIp: null, auth: null },
+        dsn: {},
+        body: new Blob([MESSAGE(i, o.size)]).stream(),
+      })
+    }
+    const dns = zoneResolver({
+      'bench.test': { MX: [{ exchange: 'mx.bench.test', priority: 10 }] },
+      'mx.bench.test': { A: ['127.0.0.1'] },
+    })
+    const pool = new ConnectionPool({ maxMessages: 1000, idleMs: 5000, maxIdlePerKey: o.concurrency })
+    const smtp = new SmtpTransport({
+      name: 'smtp',
+      mode: 'smtp',
+      helo: 'bench.v4',
+      dns,
+      pool,
+      localMxOk: true,
+      timeouts: { connectMs: 5000, greetingMs: 30_000, commandMs: 30_000, dataEndMs: 30_000 },
+      dialer: (target, handler, l, signal) => socketDialer({ ...target, port: o.port }, handler, l, signal),
+    })
+    const runner = new OutboundRunner({
+      store,
+      kernel: createKernel<OutboundHooks>({
+        hooks: outboundHookTable as HookTable<OutboundHooks>,
+        plugins: [],
+        services: new ServiceRegistry(),
+        log,
+      }),
+      transports: new Map<string, OutboundTransport>([['smtp', smtp]]),
+      dns,
+      sts: null,
+      tlsReports: new TlsReportCollector(),
+      settings: () => ({
+        me: 'bench.v4',
+        maxConnections: o.concurrency,
+        maxPerDestination: o.concurrency,
+        classLimits: {},
+        leaseMs: 600_000,
+        pollMs: 1000,
+        retryScheduleMs: [60_000],
+        maxAgeMs: 86_400_000,
+        delayNoticeMs: 0,
+        dsnRet: 'HDRS',
+        dsnMaxFullBytes: 1 << 20,
+        tls: { mode: 'none', verifyDomains: [], noTlsDomains: [], mtaSts: false },
+        relay: null,
+        quarantineAfterCrashes: 3,
+      }),
+      log,
+    })
+    const cpu0 = process.cpuUsage()
+    const t0 = performance.now()
+    runner.start()
+    while (runner.counts.delivered + runner.counts.deferred + runner.counts.bounced < o.messages) {
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    const ms = performance.now() - t0
+    const cpu = process.cpuUsage(cpu0)
+    await runner.drain(1000)
+    await pool.close()
+    await store.close()
+    if (runner.counts.delivered !== o.messages)
+      throw new Error(`v4 delivered ${runner.counts.delivered} of ${o.messages}`)
+    return {
+      ms,
+      cpuMs: (cpu.user + cpu.system) / 1000,
+      rssMb: process.memoryUsage().rss / 2 ** 20,
+      reused: pool.reused,
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+if (import.meta.main) {
+  const o = JSON.parse(process.argv[2] as string) as V4Run
+  process.send?.(await runV4(o))
+}
