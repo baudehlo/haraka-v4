@@ -91,6 +91,20 @@ describe('kill guard (decision N7)', () => {
     if (saved !== undefined) process.env.NODE_V8_COVERAGE = saved
   })
 
+  it('keeps util.promisify(execFile) resolving { stdout, stderr }, with the child, and rejecting with them', async () => {
+    const { promisify } = await import('node:util')
+    const cp = await import('node:child_process')
+    const run = promisify(cp.execFile)
+    const p = run(process.execPath, ['-e', 'process.stdout.write("out"); process.stderr.write("err")'])
+    assert.ok((p as unknown as { child: unknown }).child)
+    assert.deepEqual(await p, { stdout: 'out', stderr: 'err' })
+    await assert.rejects(
+      run(process.execPath, ['-e', 'process.stdout.write("x"); process.exit(2)']),
+      (e: Error & { stdout?: string; code?: number }) => e.stdout === 'x' && e.code === 2,
+    )
+    assert.equal((await promisify(cp.exec)('echo hi')).stdout, 'hi\n')
+  })
+
   it('withKillGuard sets NODE_OPTIONS and the report path for the run, then restores them', async () => {
     const saved = process.env.NODE_OPTIONS
     process.env.NODE_OPTIONS = '--no-warnings'

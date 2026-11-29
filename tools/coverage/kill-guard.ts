@@ -1,6 +1,7 @@
 import childProcess, { type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import { promisify } from 'node:util'
 
 /**
  * A child SIGKILLed while NODE_V8_COVERAGE is set can leave an empty coverage file, and node:test then drops the whole
@@ -59,6 +60,20 @@ export function installKillGuard(report: string): string {
         child.once('exit', () => live.delete(pid))
       }
       return child
+    }
+    // util.promisify(execFile/exec) resolves { stdout, stderr } through this symbol; keep that shape, and the child
+    const custom = (original as unknown as Record<symbol, unknown>)[promisify.custom]
+    if (custom) {
+      const wrapped = cp[name] as (...args: unknown[]) => Tagged
+      ;(wrapped as unknown as Record<symbol, unknown>)[promisify.custom] = (...args: unknown[]) => {
+        let child: Tagged | undefined
+        const p = new Promise((resolve, reject) => {
+          child = wrapped(...args, (err: (Error & Record<string, unknown>) | null, stdout: unknown, stderr: unknown) =>
+            err ? reject(Object.assign(err, { stdout, stderr })) : resolve({ stdout, stderr }),
+          )
+        })
+        return Object.assign(p, { child })
+      }
     }
   }
   const proto = (childProcess.ChildProcess as unknown as { prototype: Tagged }).prototype
