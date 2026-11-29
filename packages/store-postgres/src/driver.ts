@@ -328,13 +328,20 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
       uids: readonly bigint[],
       modseq: Modseq,
     ): Promise<void> => {
-      await tx.query('DELETE FROM messages WHERE aid = $1 AND mailbox = $2 AND uid = ANY($3::int8[])', [
-        aid,
-        mb.id,
-        uids,
-      ])
+      const gone = (
+        await tx.query<{ uid: bigint; email_id: string }>(
+          'DELETE FROM messages WHERE aid = $1 AND mailbox = $2 AND uid = ANY($3::int8[]) RETURNING uid, email_id',
+          [aid, mb.id, uids],
+        )
+      ).rows.toSorted((a, b) => Number(a.uid) - Number(b.uid))
       await addChanges(tx, [
-        { type: 'expunge', modseq, mailbox: `${mb.id}` as MailboxId, uids: uidSet(uids.map(Number)) },
+        {
+          type: 'expunge',
+          modseq,
+          mailbox: `${mb.id}` as MailboxId,
+          uids: uidSet(gone.map((r) => Number(r.uid))),
+          emailIds: gone.map((r) => r.email_id as MessageId),
+        },
       ])
     }
 
@@ -351,10 +358,18 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
       const modseq = move ? await allocate(tx) : await allocate(tx, found.length, size)
       const next = Number(dst.uid_next)
       const mapping = found.map((r, i) => [Number(r.uid), next + i] as const)
-      if (move)
+      if (move) {
+        const moved = found.toSorted((a, b) => Number(a.uid) - Number(b.uid))
         await addChanges(tx, [
-          { type: 'expunge', modseq, mailbox: `${src.id}` as MailboxId, uids: uidSet(mapping.map(([s]) => s)) },
+          {
+            type: 'expunge',
+            modseq,
+            mailbox: `${src.id}` as MailboxId,
+            uids: uidSet(moved.map((r) => Number(r.uid))),
+            emailIds: moved.map((r) => r.email_id as MessageId),
+          },
         ])
+      }
       await tx.query(
         `INSERT INTO messages (aid, mailbox, uid, email_id, thread_id, blob, size, internal_date, save_date, sent_date,
            flags, flags_lower, modseq, index)
@@ -783,10 +798,41 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
             'SELECT count(*) AS n, COALESCE(sum(size), 0)::int8 AS size FROM messages WHERE aid = $1 AND mailbox = $2',
             [aid, mb.id],
           )) as { n: bigint; size: bigint }
+          const gone = await selectIn<{ uid: bigint; email_id: string }>(tx, mb.id, null, 'm.uid, m.email_id')
           const modseq = await allocate(tx, -Number(c.n), -Number(c.size))
           await tx.query('DELETE FROM mailboxes WHERE aid = $1 AND id = $2', [aid, mb.id])
           await tx.query('DELETE FROM metadata WHERE aid = $1 AND mailbox = $2', [aid, mb.id])
-          await addChanges(tx, [{ type: 'mailbox-delete', modseq, mailbox }])
+          await addChanges(tx, [
+            {
+              type: 'mailbox-delete',
+              modseq,
+              mailbox,
+              uids: uidSet(gone.map((r) => Number(r.uid))),
+              emailIds: gone.map((r) => r.email_id as MessageId),
+            },
+          ])
+        }, signal),
+      updateMailbox: (mailbox, patch, signal) =>
+        write(async (tx) => {
+          const mb = await mailboxRow(tx, mailbox, 'FOR UPDATE')
+          if (patch.sortOrder !== undefined && !(Number.isSafeInteger(patch.sortOrder) && patch.sortOrder >= 0))
+            throw new StoreError('STORE_CANNOT', 'sortOrder must be an unsigned integer')
+          const specialUse = patch.specialUse ? [...new Set(patch.specialUse)] : undefined
+          const changed = {
+            ...(specialUse && specialUse.join(' ') !== mb.special_use.join(' ') ? { specialUse } : {}),
+            ...(patch.sortOrder !== undefined && patch.sortOrder !== mb.sort_order
+              ? { sortOrder: patch.sortOrder }
+              : {}),
+          }
+          if (!Object.keys(changed).length) return info(tx, mb.id)
+          const modseq = await allocate(tx)
+          await setMailbox(tx, mb, 'special_use = $3, sort_order = $4, modseq = $5', [
+            changed.specialUse ?? mb.special_use,
+            changed.sortOrder ?? mb.sort_order,
+            modseq,
+          ])
+          await addChanges(tx, [{ type: 'mailbox-update', modseq, mailbox, ...changed }])
+          return info(tx, mb.id)
         }, signal),
       setSubscribed: (name, on, signal) =>
         write(async (tx) => {

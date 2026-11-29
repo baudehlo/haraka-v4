@@ -1,12 +1,31 @@
-import { directoryServiceRef } from '@haraka/auth'
+import { directoryServiceRef, type Principal } from '@haraka/auth'
+import { createServiceRef } from '@haraka/core'
 import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
 import { queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
-import { anyOf, type Authenticator, directoryAuthenticator } from './auth.ts'
+import { anyOf, type Authenticator, directoryAuthenticator, principalFromDirectory } from './auth.ts'
 import { jmapConfigShape } from './config.ts'
 import type { SubmissionRoute } from './mail/submission.ts'
 import { createJmapServer, PATHS } from './server.ts'
+
+/**
+ * s-auth's web session verifier (`auth.web`: session cookie with CSRF, Bearer session tokens, OIDC). Declared by its
+ * shape so JMAP needs no build-time dependency on it; browsers' EventSource and WebSocket carry only the cookie.
+ */
+interface WebAuthLike {
+  verifyRequest(
+    request: Request,
+  ): Promise<{ readonly ok: true; readonly principal: Principal } | { readonly ok: false }>
+}
+export const webAuthRef = createServiceRef<WebAuthLike>('auth.web')
+
+export function webAuthenticator(web: WebAuthLike): Authenticator {
+  return async (request) => {
+    const r = await web.verifyRequest(request)
+    return r.ok ? principalFromDirectory(r.principal) : null
+  }
+}
 
 export interface JmapServiceOptions {
   /** Extra authenticators tried before the directory (s-auth's request verifier, test tokens). */
@@ -23,9 +42,10 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
     const cfg = (await ctx.config.load('jmap.ini', schema(jmapConfigShape))).current().value
     const log = ctx.log.child({ origin: 'jmap' })
     const directory = ctx.services.find(directoryServiceRef)
+    const web = ctx.services.find(webAuthRef)
     const authenticate = anyOf(
       ...(options.authenticators ?? []),
-      ...(directory ? [directoryAuthenticator(directory)] : []),
+      ...(web ? [webAuthenticator(web)] : directory ? [directoryAuthenticator(directory)] : []),
     )
     const server = createJmapServer({
       store: ctx.services.get(storeServiceRef),

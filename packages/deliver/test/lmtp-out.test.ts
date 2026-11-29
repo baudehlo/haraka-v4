@@ -9,7 +9,14 @@ import { createDeliverService, createLmtpHandler, createLmtpStoreTransport } fro
 import { memoryDirectory } from './support/directory.ts'
 import { bodyOf, counts, logger, MESSAGE, makeItem, memoryStore, stored } from './support/harness.ts'
 
-let nextPort = 21950
+/** A port nothing listens on: bound by the OS, then released. */
+async function closedPort(): Promise<number> {
+  const server = net.createServer()
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const { port } = server.address() as net.AddressInfo
+  await new Promise<void>((r) => server.close(() => r()))
+  return port
+}
 
 async function lmtpStore() {
   const directory = memoryDirectory({
@@ -22,11 +29,10 @@ async function lmtpStore() {
   const store = memoryStore()
   const { log } = logger()
   const deliver = createDeliverService({ directory, store, log })
-  const port = nextPort++
   const listener = await createWireDriver().listen(
     {
       options: {
-        listener: { name: 'lmtp' as ListenerName, protocol: 'lmtp', host: '127.0.0.1', port, implicitTls: false },
+        listener: { name: 'lmtp' as ListenerName, protocol: 'lmtp', host: '127.0.0.1', port: 0, implicitTls: false },
         tls: { mode: 'none', certStore: { name: 'none', lookup: async () => null } },
         proxy: { enabled: false, versions: [1, 2], trusted: [], headerTimeoutMs: 30_000 },
         timeouts: { idleMs: 30_000, writeStallMs: 30_000 },
@@ -39,12 +45,11 @@ async function lmtpStore() {
     },
     log,
   )
-  return { store, port, listener }
+  return { store, port: listener.info.port, listener }
 }
 
 /** A scripted peer: answers each line it reads with the next canned reply. */
 async function scripted(replies: string[]) {
-  const port = nextPort++
   const sockets = new Set<net.Socket>()
   const server = net.createServer((socket) => {
     sockets.add(socket)
@@ -60,9 +65,9 @@ async function scripted(replies: string[]) {
       }
     })
   })
-  await new Promise<void>((r) => server.listen(port, '127.0.0.1', r))
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   return {
-    port,
+    port: (server.address() as net.AddressInfo).port,
     close: () =>
       new Promise<void>((r) => {
         for (const s of sockets) s.destroy()
@@ -106,7 +111,7 @@ describe('LMTP-out to a store (Level A)', () => {
   })
 
   it('maps RCPT refusals and skips DATA when nobody was accepted', async () => {
-    const mini = await startMiniServer({ port: nextPort++, mode: 'lmtp', hostList: ['example.com'] })
+    const mini = await startMiniServer({ port: 0, mode: 'lmtp', hostList: ['example.com'] })
     try {
       const r = await send(mini.port, makeItem(['x@other.test', 'y@other.test']))
       assert.deepEqual(summary(r), ['x@other.test bounced 550', 'y@other.test bounced 550'])
@@ -139,7 +144,7 @@ describe('LMTP-out to a store (Level A)', () => {
 
   it('defers when the store is unreachable, skips finished recipients, and refuses TLS targets', async () => {
     const item = makeItem(['alice@example.com', { status: 'delivered' }])
-    const r = await send(nextPort++, item)
+    const r = await send(await closedPort(), item)
     assert.deepEqual(summary(r), ['alice@example.com deferred 451'])
     assert.throws(
       () => createLmtpStoreTransport({ target: { host: 'h', port: 24, tls: true, pipelining: true }, me: 'x' }),

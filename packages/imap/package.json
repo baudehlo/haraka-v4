@@ -12,6 +12,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@haraka/auth": "*",
     "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/message-index": "*",
@@ -19,6 +20,7 @@
     "@haraka/wire": "*"
   },
   "devDependencies": {
-    "imapkit": "^5.3.2"
+    "imapkit": "^5.3.2",
+    "haraka": "*"
   }
 }

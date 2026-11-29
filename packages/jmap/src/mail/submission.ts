@@ -12,6 +12,7 @@ import { type AccountResolver, applyPatch, checkState, SetResult, setArgs } from
 import { readAll } from './body.ts'
 import { indexes } from './email.ts'
 import { asAddresses, utcDate } from './headers.ts'
+import { autosaveRecipients } from '../contacts.ts'
 import { maySendAs } from './identity.ts'
 
 export const SUBMISSION_PROPERTIES = [
@@ -110,10 +111,12 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
     return account
   }
 
+  /** Queues one submission; adds the message's recipients to `sent` for the Autosaved address book. */
   async function send(
     account: JmapAccount,
     obj: Readonly<Record<string, unknown>>,
     ctx: MethodContext,
+    sent: { name: string | null; email: string }[],
   ): Promise<Record<string, unknown>> {
     const queue = opts.queue()
     if (!queue) throw new SetError('forbiddenToSend', 'no outbound queue is configured')
@@ -187,6 +190,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
       ctx.signal,
     )
     ctx.log.info(`queued submission of ${rec.id}`, { trace_id: traceId, rcpts: envelope.rcptTo.length })
+    sent.push(...header('to'), ...header('cc'), ...header('bcc'))
     return {
       identityId: identity.id,
       emailId: rec.id,
@@ -212,6 +216,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
     checkState(ifInState, oldState)
     const result = new SetResult()
     const createdIds = new Map<string, string>()
+    const sent: { name: string | null; email: string }[] = []
     await account.updateObjects(
       'EmailSubmission',
       async (live) => {
@@ -221,7 +226,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
             for (const p of Object.keys(obj))
               if (!['identityId', 'emailId', 'envelope'].includes(p)) throw invalidProperties([p])
             const id = newObjectId('s')
-            out.set(id, await send(account, obj, ctx))
+            out.set(id, await send(account, obj, ctx, sent))
             createdIds.set(cid, id)
             result.created[cid] = { id, ...(out.get(id) as Record<string, unknown>) }
           })
@@ -246,6 +251,11 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
       ctx.signal,
     )
     for (const [cid, id] of createdIds) ctx.createdIds.set(cid, id)
+    // after the submission write: object writes of one account are serialised
+    if (sent.length)
+      await autosaveRecipients(account, sent, ctx.signal).catch((err) =>
+        ctx.log.warn('autosaving recipients failed', err as Error),
+      )
     const newState = JmapAccount.state(await account.objects('EmailSubmission', ctx.signal))
     const response = result.toJSON(account.id, oldState, newState)
     // RFC 8621 §7.5: implicit Email/set for the submissions that succeeded

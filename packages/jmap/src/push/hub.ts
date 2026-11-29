@@ -7,7 +7,14 @@ export type TypeState = Record<string, string>
 /** RFC 8620 §7.1 StateChange `changed`: account id → changed types and their new states. */
 export type Changed = Record<string, TypeState>
 
-const OBJECT_TYPES = ['Identity', 'EmailSubmission', 'VacationResponse', 'PushSubscription'] as const
+const OBJECT_TYPES = [
+  'Identity',
+  'EmailSubmission',
+  'VacationResponse',
+  'PushSubscription',
+  'AddressBook',
+  'ContactCard',
+] as const
 
 /** Every pushable type's current state for the account (RFC 8620 §7.1). */
 export async function accountStates(account: JmapAccount): Promise<TypeState> {

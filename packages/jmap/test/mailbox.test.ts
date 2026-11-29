@@ -80,7 +80,7 @@ describe('Mailbox', () => {
               [m.Projects.id]: { isSubscribed: false },
               [m.Inbox.id]: { name: 'Elsewhere' },
               [m.Sent.id]: { role: 'trash' },
-              [m.Trash.id]: { sortOrder: 99 },
+              [m.Trash.id]: { sortOrder: -1 },
               [m.Archive.id]: { colour: 'red' },
               [m.Flagged.id]: { parentId: m.Flagged.id },
               [m.Junk.id]: { isSubscribed: 'yes' },
@@ -99,6 +99,37 @@ describe('Mailbox', () => {
     const after = await byName()
     assert.equal(after['Haraka v4'].parentId, null)
     assert.equal(after.Projects.isSubscribed, false)
+  })
+
+  it('changes roles and sort orders', async () => {
+    const m = await byName()
+    const r = only(
+      await h.call([
+        [
+          'Mailbox/set',
+          {
+            accountId: A,
+            create: { s: { name: 'Sorted', sortOrder: 5 } },
+            update: {
+              [m.Archive.id]: { role: null, sortOrder: 9 },
+              [m.Projects.id]: { role: 'archive' },
+              [m.Inbox.id]: { role: 'trash' },
+              [m.Junk.id]: { role: 'inbox' },
+              [m.Sent.id]: { role: 'nonsense' },
+              [m.Drafts.id]: { role: 'trash' },
+            },
+          },
+          's',
+        ],
+      ]),
+    )
+    assert.equal(r.created.s.sortOrder, 5)
+    assert.ok(m.Archive.id in r.updated && m.Projects.id in r.updated)
+    for (const k of [m.Inbox.id, m.Junk.id, m.Sent.id, m.Drafts.id])
+      assert.equal(r.notUpdated[k].type, 'invalidProperties')
+    const after = await byName()
+    assert.deepEqual([after.Archive.role, after.Archive.sortOrder], [null, 9])
+    assert.equal(after.Projects.role, 'archive')
   })
 
   it('queries with filters, sorts and trees', async () => {

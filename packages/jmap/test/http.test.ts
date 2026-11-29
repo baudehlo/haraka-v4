@@ -20,6 +20,7 @@ import {
   directoryAuthenticator,
   jmapServiceFactory,
   principalFromDirectory,
+  webAuthRef,
   serveJmap,
   tokenAuthenticator,
 } from '../src/index.ts'
@@ -216,6 +217,41 @@ describe('jmap service factory', () => {
     await new Promise((r) => http.close(r))
     await service.drain?.(1000)
     ac.abort()
+    await store.close()
+  })
+
+  it('authenticates through the web session verifier when s-auth provides one', async () => {
+    const log = createLogger({ sinks: [textSink(() => {})] }, { scope: 'boot' })
+    const services = new ServiceRegistry()
+    const store = createStoreService({
+      driver: createMemoryDriver(),
+      blobs: createMemoryBlobStore(),
+      notifier: createInProcessNotifier(),
+      indexer: messageIndexer,
+    })
+    services.provide(storeServiceRef, store)
+    services.provide(directoryServiceRef, directory)
+    services.provide(webAuthRef, {
+      verifyRequest: async (request: Request) =>
+        request.headers.get('cookie') === 'sid=good' ? { ok: true as const, principal: carol } : { ok: false as const },
+    })
+    const config = createConfigLoader({ kind: 'objects', objects: {}, env: false }, log)
+    const service = await jmapServiceFactory()({
+      config,
+      log,
+      services,
+      kernel: {} as never,
+      signal: undefined,
+      me: 'm',
+      root: null,
+    })
+    const handle = (headers: Record<string, string>) =>
+      service.http?.[1]?.handle(new Request('http://internal/jmap/session', { headers }), undefined)
+    assert.equal((await handle({ cookie: 'sid=good' }))?.status, 200)
+    assert.equal((await handle({ cookie: 'sid=bad' }))?.status, 401)
+    // with a web verifier the directory's Basic path is not used directly
+    assert.equal((await handle({ authorization: basic('carol', 'secret') }))?.status, 401)
+    await service.drain?.(0)
     await store.close()
   })
 })

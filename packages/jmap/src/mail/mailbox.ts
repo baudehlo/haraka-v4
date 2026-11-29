@@ -220,7 +220,11 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
         if (use && [...view.mailboxes.values()].some((m) => m.specialUse.includes(use)))
           throw invalidProperties(['role'], 'role in use')
         const full = parent === null ? name : `${parent}/${name}`
+        if (obj.sortOrder !== undefined && (!Number.isSafeInteger(obj.sortOrder) || (obj.sortOrder as number) < 0))
+          throw invalidProperties(['sortOrder'], 'sortOrder must be an UnsignedInt')
         const mb = await account.store.createMailbox(full, use ? { specialUse: [use] } : {}, origin, ctx.signal)
+        if (typeof obj.sortOrder === 'number' && obj.sortOrder !== mb.sortOrder)
+          await account.store.updateMailbox(mb.id, { sortOrder: obj.sortOrder }, origin, ctx.signal)
         if (obj.isSubscribed === true) await account.store.subscribe(mb.name, true, ctx.signal)
         await view.sync(ctx.signal)
         ctx.createdIds.set(cid, mb.id)
@@ -246,9 +250,22 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
           (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'].includes(k),
         )
         if (bad.length) throw invalidProperties(bad)
-        if ('role' in patch && patch.role !== roleOf(mb)) throw invalidProperties(['role'], 'roles cannot be changed')
-        if ('sortOrder' in patch && patch.sortOrder !== mb.sortOrder)
-          throw invalidProperties(['sortOrder'], 'sortOrder cannot be changed')
+        const mailboxPatch: { specialUse?: SpecialUse[]; sortOrder?: number } = {}
+        if ('role' in patch && patch.role !== roleOf(mb)) {
+          if (mb.name === 'INBOX' || patch.role === 'inbox')
+            throw invalidProperties(['role'], 'the inbox role is fixed')
+          const use = patch.role === null ? null : ROLES.get(String(patch.role))
+          if (use === undefined) throw invalidProperties(['role'], 'unknown role')
+          if (use && [...view.mailboxes.values()].some((o) => o.id !== mb.id && o.specialUse.includes(use)))
+            throw invalidProperties(['role'], 'role in use')
+          mailboxPatch.specialUse = use ? [use] : []
+        }
+        if ('sortOrder' in patch) {
+          if (!Number.isSafeInteger(patch.sortOrder) || (patch.sortOrder as number) < 0)
+            throw invalidProperties(['sortOrder'], 'sortOrder must be an UnsignedInt')
+          mailboxPatch.sortOrder = patch.sortOrder as number
+        }
+        if (Object.keys(mailboxPatch).length) await account.store.updateMailbox(mb.id, mailboxPatch, origin, ctx.signal)
         if ('name' in patch || 'parentId' in patch) {
           if (mb.name === 'INBOX') throw new SetError('forbidden', 'the inbox cannot be renamed')
           const name = 'name' in patch ? checkName(patch.name) : leaf(mb)
