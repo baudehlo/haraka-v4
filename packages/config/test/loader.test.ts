@@ -1,5 +1,6 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: config refs are literal ${…} strings
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 
@@ -265,44 +266,32 @@ describe('loader: directory', () => {
     assert.equal(r?.status, 'swapped')
   })
 
-  it('watch: a change to the file or a ${file:} target reloads it after the debounce', async () => {
+  // Real fs.watch, so timing belongs to the OS: generous timeouts, behaviour only. Branches are covered in watch.test.ts.
+  it('fs.watch: an editor-style atomic rename-replace of the file is picked up', async () => {
     const dir = tmpDir('cfg')
-    const secrets = tmpDir('cfg-secret')
-    writeTree(dir, { 'smtp.ini': `[main]\nport=25\nsecret=\${file:${path.join(secrets, 'pw')}}\n`, list: 'a\n' })
-    writeTree(secrets, { pw: 'one' })
-    const loader = createConfigLoader({ kind: 'directory', dir, watch: true, debounceMs: 5 }, logger().log, { env: {} })
+    writeTree(dir, { 'smtp.ini': '[main]\nport=25\n' })
+    const loader = createConfigLoader({ kind: 'directory', dir, watch: true, debounceMs: 20 }, logger().log, {
+      env: {},
+    })
     after(() => loader.close())
     const h = await loader.load('smtp.ini', smtp)
-    assert.deepEqual(await loader.raw('list', 'list'), ['a'])
-    writeTree(dir, { 'smtp.ini': `[main]\nport=26\nsecret=\${file:${path.join(secrets, 'pw')}}\n` })
-    await until(() => h.current().value.main.port === 26)
-    writeTree(secrets, { pw: 'two' })
-    await until(() => h.current().value.main.secret === 'two')
-    writeTree(dir, { list: 'b\n', unrelated: 'x' })
-    let list: unknown
-    const end = Date.now() + 2000
-    while (JSON.stringify(list) !== '["b"]' && Date.now() < end) {
-      await wait(10)
-      list = await loader.raw('list', 'list')
-    }
-    assert.deepEqual(list, ['b'])
-    await loader.close()
-    await loader.close()
+    writeTree(dir, { 'smtp.ini.swp': '[main]\nport=26\n' })
+    fs.renameSync(path.join(dir, 'smtp.ini.swp'), path.join(dir, 'smtp.ini'))
+    await until(() => h.current().value.main.port === 26, 10_000)
   })
 
-  it('watch: default debounce, env refs are not watched, close drops a pending reload', async () => {
+  it('fs.watch: a change to a ${file:} target in another directory is picked up', async () => {
     const dir = tmpDir('cfg')
-    writeTree(dir, { 'smtp.ini': '[main]\nhost=${env:H}\n' })
-    const loader = createConfigLoader({ kind: 'directory', dir, watch: true }, logger().log, { env: { H: 'a' } })
+    const secrets = tmpDir('cfg-secret')
+    writeTree(dir, { 'smtp.ini': `[main]\nsecret=\${file:${path.join(secrets, 'pw')}}\n` })
+    writeTree(secrets, { pw: 'one' })
+    const loader = createConfigLoader({ kind: 'directory', dir, watch: true, debounceMs: 20 }, logger().log, {
+      env: {},
+    })
     after(() => loader.close())
     const h = await loader.load('smtp.ini', smtp)
-    writeTree(dir, { 'smtp.ini': '[main]\nhost=${env:H}\nport=9\n' })
-    await until(() => h.current().value.main.port === 9)
-    writeTree(dir, { 'smtp.ini': '[main]\nport=10\n' })
-    await wait(20)
-    await loader.close()
-    await wait(80)
-    assert.equal(h.current().value.main.port, 9)
+    writeTree(secrets, { pw: 'two' })
+    await until(() => h.current().value.main.secret === 'two', 10_000)
   })
 
   it('a watched dir that does not exist logs a warning', async () => {
