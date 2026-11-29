@@ -12,6 +12,7 @@ import {
   type Transaction,
   transactionContext,
 } from '@haraka/core'
+import { type DeliverHooks, deliverHookTable } from '@haraka/deliver'
 import type { HarakaHooks } from './hooks.ts'
 
 const VERDICT: readonly Action[] = ['accept', 'reject', 'tempfail', 'disconnect']
@@ -101,11 +102,7 @@ export function createHookTable(
     message_moved: generic('observe'),
     message_expunged: generic('observe'),
     mailbox_changed: generic('observe'),
-    deliver_resolve: generic('provide', ['reject', 'tempfail']),
-    deliver_sieve: generic('transform', []),
-    deliver_classify: generic('decide', ['accept', 'quarantine', 'reject', 'tempfail', 'discard']),
-    deliver_encrypt: generic('transform', []),
-    delivered_local: generic('observe'),
+    ...(deliverHookTable as unknown as Record<keyof DeliverHooks, HookInfo<never>>),
     pre_send_trans_email: t('lifecycle'),
     send_email: generic('decide', ['accept', 'tempfail']),
     route: generic('transform', []),

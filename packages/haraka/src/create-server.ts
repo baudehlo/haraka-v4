@@ -71,6 +71,7 @@ import {
 import type { HarakaService, HttpMount, ListenSpec, ServiceContext, ServiceFactory, TcpMount } from './service.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
 import { storeService } from './store-service.ts'
+import { deliverService } from './deliver-service.ts'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
@@ -271,7 +272,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const services: HarakaService[] = []
   const ctx: ServiceContext = { config: loader, me, root, log, services: registry, kernel, signal: drain.signal }
   let smtpDrivers = 0
-  const builtin: Record<string, ServiceFactory> = { smtp: smtpService, store: storeService }
+  const builtin: Record<string, ServiceFactory> = { smtp: smtpService, store: storeService, deliver: deliverService }
   for (const name of serviceNames) {
     const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
     for (const p of service.provides ?? []) registry.provide(p.ref, p.impl)
@@ -405,8 +406,15 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       port: 'int',
       tls: 'enum:none|starttls|implicit=none',
       proxy_trusted: 'list=',
+      protocol: 'string?',
     })['~standard'].validate(section)) as {
-      value?: { host: string; port: number; tls: 'none' | 'starttls' | 'implicit'; proxy_trusted: string[] }
+      value?: {
+        host: string
+        port: number
+        tls: 'none' | 'starttls' | 'implicit'
+        proxy_trusted: string[]
+        protocol: string | null
+      }
       issues?: unknown
     }
     if (v.value === undefined)
@@ -414,7 +422,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     return {
       host: v.value.host,
       port: v.value.port,
-      protocol: service.name as ListenSpec['protocol'],
+      protocol: (v.value.protocol ?? service.name) as ListenSpec['protocol'],
       tls: v.value.tls,
       proxyTrusted: v.value.proxy_trusted.filter(Boolean),
     }
@@ -501,6 +509,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     get http() {
       return http
     },
+    services: registry,
     inject(listenerName: string, remote = { ip: '127.0.0.1', port: 40000 }): InjectedConnection {
       for (const service of services) {
         const mount = service.tcp?.find((m) => m.listener === listenerName)
