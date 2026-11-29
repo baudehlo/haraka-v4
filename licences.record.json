@@ -74,6 +74,9 @@
   "ipaddr.js": [
     "MIT"
   ],
+  "jmap-client-ts": [
+    "MIT"
+  ],
   "libbase64": [
     "MIT"
   ],

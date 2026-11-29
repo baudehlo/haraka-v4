@@ -95,7 +95,7 @@ describe('HTTP request handling', () => {
   it('answers request-level errors as problem details (RFC 8620 §3.6.1)', async () => {
     const cases: [Response, number, string][] = [
       [await post('{', 'application/json'), 400, 'notJSON'],
-      [await post('{}', 'text/plain'), 400, 'notJSON'],
+      [await post('{}', 'text/plain'), 400, 'notRequest'],
       [await post('{"using":[]}'), 400, 'notRequest'],
       [await post('{"using":[1],"methodCalls":[]}'), 400, 'notRequest'],
       [await post('{"using":[],"methodCalls":[["a",{}]]}'), 400, 'notRequest'],

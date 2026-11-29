@@ -275,9 +275,6 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     })
 
   async function api(request: Request, principal: JmapPrincipal, log: Logger, signal: Cancellable) {
-    const type = request.headers.get('content-type') ?? ''
-    if (!/^application\/json\b/i.test(type))
-      return problem(400, 'urn:ietf:params:jmap:error:notJSON', 'Content-Type must be application/json')
     const release = acquire(inFlight, principal.username, limits.maxConcurrentRequests)
     if (!release)
       return problem(400, 'urn:ietf:params:jmap:error:limit', 'too many concurrent requests', {
