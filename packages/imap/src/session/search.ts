@@ -71,7 +71,7 @@ export function compileSearch(key: SearchKey, ctx: SearchContext): SearchQuery {
     case 'UID':
       return uids(resolveSet(key.set, true, ctx.view, ctx.saved, false))
     case 'RECENT':
-      return uids([...ctx.view.recent].sort((a, b) => a - b))
+      return uids(ctx.view.recentUids())
     case 'NEW':
       return { op: 'and', of: [compileSearch({ key: 'RECENT' }, ctx), { key: 'flag', flag: '\\Seen', present: false }] }
     case 'OLD':

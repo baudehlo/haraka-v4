@@ -112,6 +112,17 @@ export class ImapShared {
   readonly perAccount = new Map<AccountId, number>()
   readonly perIp = new Map<string, number>()
 
+  /**
+   * The UIDs above which no session was told about messages yet; `claim` (SELECT, not EXAMINE) moves the mark to
+   * `max`, making them this session's.
+   */
+  claimRecentAbove(account: AccountId, mailbox: MailboxId, max: Uid, claim: boolean): Uid {
+    const key = `${account}\0${mailbox}`
+    const from = this.recent.get(key) ?? 0
+    if (claim && max > from) this.recent.set(key, max)
+    return from
+  }
+
   /** The UIDs no session was told about yet; `claim` (SELECT, not EXAMINE) makes them this session's. */
   claimRecent(account: AccountId, mailbox: MailboxId, uids: ArrayLike<Uid>, claim: boolean): Uid[] {
     const key = `${account}\0${mailbox}`
@@ -991,13 +1002,13 @@ export class ImapSession {
     const sel = await this.#st.select(mb.id, q ? { qresync: this.#qresyncParams(q) } : {}, this.#conn.signal)
     const info = sel.info
     const view = new View(mb, readOnly, sel.uids, info.uidNext, info.highestModseq)
-    for (const uid of this.#deps.shared.claimRecent(this.#account as AccountId, mb.id, sel.uids, !readOnly))
-      view.recent.add(uid)
+    view.recentTo = sel.uids[sel.uids.length - 1] ?? 0
+    view.recentAbove = this.#deps.shared.claimRecentAbove(this.#account as AccountId, mb.id, view.recentTo, !readOnly)
     for (const k of info.keywords) view.keywords.set(k.toLowerCase(), k)
     out.push(...this.#flagsResponses(view))
     out.push({ type: 'EXISTS', count: view.exists })
     if (!this.#rev2) {
-      out.push({ type: 'RECENT', count: view.recent.size })
+      out.push({ type: 'RECENT', count: view.recentCount })
       const unseen = await this.#firstUnseen(mb.id, view)
       if (unseen)
         out.push({ type: 'status', status: 'OK', code: { code: 'UNSEEN', seq: unseen }, text: `First unseen` })
@@ -1350,7 +1361,7 @@ export class ImapSession {
         !view.readOnly,
       ))
         view.recent.add(uid)
-      if (!this.#rev2) out.push({ type: 'RECENT', count: view.recent.size })
+      if (!this.#rev2) out.push({ type: 'RECENT', count: view.recentCount })
     }
     if (view.changed.size) {
       const uids = [...view.changed].filter((u) => !view.expunged.has(u)).sort((a, b) => a - b)
@@ -1432,7 +1443,7 @@ export class ImapSession {
 
   #flags(view: View, m: MessageMeta): string[] {
     const flags = [...(m.flags ?? [])]
-    if (!this.#rev2 && view.recent.has(m.uid)) flags.push('\\Recent')
+    if (!this.#rev2 && view.isRecent(m.uid)) flags.push('\\Recent')
     return flags
   }
 
@@ -1675,8 +1686,8 @@ export class ImapSession {
           { ...opts, addFlags: marked.has(m.uid), flags: (x) => this.#flags(view, x) },
           this.#conn.signal,
         )
-        if (m.modseq !== undefined && (marked.has(m.uid) || items.some((i) => i.item === 'FLAGS')))
-          view.reported.set(m.uid, m.modseq)
+        // only where a change is pending: a FETCH 1:* FLAGS of 100k messages must not build a 100k map
+        if (m.modseq !== undefined && (marked.has(m.uid) || view.changed.has(m.uid))) view.reported.set(m.uid, m.modseq)
         pending.push({ type: 'FETCH', seq, items: data })
       }
       if (pending.length >= page) {
