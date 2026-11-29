@@ -37,7 +37,9 @@ Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peer
   cert, no redirects, 64 KiB, cache in KV or memory, cached policy survives TXT/fetch failure), enforce filters MX,
   testing reports only; REQUIRETLS needs MTA-STS enforce for DNS routes and a hop offering REQUIRETLS (5.7.30);
   TLS-RPT collector with RFC 8460 JSON reports.
-- **Smarthost**: `[relay]` host/port/AUTH/LMTP for all remote mail; `route` per destination.
+- **Smarthost**: `[relay]` host/port/AUTH/LMTP/implicit TLS (RFC 8314, port 465) for all remote mail; `route` per
+  destination.
+- **DSN signing**: with a `dkimKeyStoreRef` service, DSNs are DKIM-signed with the keys of `main.me`.
 - **DKIM signing** (`src/dkim/`): native `dkimSignPlugin` on `queue_outbound`; RSA-SHA256 and Ed25519-SHA256 (RFC 8463)
   per key of the From (else envelope) domain; streaming body hash; simple/relaxed both ways; oversigning; `x=`; key
   stores: `dkimKeyStoreRef` service, `fileKeyStore` (`config/dkim/<domain>/<selector>.pem`), `memoryKeyStore`. Verified
@@ -89,14 +91,12 @@ v4 sink (`test/scenario.test.ts`).
 ## Gaps
 
 - DANE (RFC 7672): needs a DNSSEC-validating resolver (no AD bit in Node); `planTls` fails `dane` policies.
-- Implicit-TLS relays (port 465) are not supported; 587/25 with STARTTLS are.
 - TLS-RPT reports are collected and built, not sent (needs a reporter with a schedule and `rua` delivery).
 - `TLS-Required: No` (RFC 8689 §5) is not read.
 - The crash count for quarantine is in memory; a restart resets it.
 - After a mid-DATA failure the next MX is tried on the next attempt, not the same one (one body stream per attempt).
 - An expired lease from a crashed process is turned into a deferral by the store; outbound does not fire `deferred`
   for that lost attempt (the store contract does not say which process fires it).
-- DSNs are not DKIM-signed (the signer is a `queue_outbound` plugin; DSNs are made inside outbound).
 - No outbound benchmark yet.
 
 ## Re-run (mail authentication and filtering)
