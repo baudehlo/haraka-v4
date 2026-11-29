@@ -1,0 +1,60 @@
+import { type Infer, type Shape, schema } from '@haraka/config'
+
+/** `auth.ini`. Durations are milliseconds once validated. */
+export const authConfigShape = {
+  main: {
+    /** Advertisement order; CRAM-MD5 is not built (06 M16: it needs reversible password storage). */
+    mechanisms: 'list=SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN LOGIN OAUTHBEARER XOAUTH2',
+    /** 06 M16: PLAIN, LOGIN, IMAP LOGIN and POP3 PASS only after TLS. */
+    plaintext_without_tls: 'bool=false',
+    /** An account with TOTP enrolled uses app passwords for IMAP/SMTP/POP3. */
+    totp_blocks_passwords: 'bool=true',
+    /** Keys SCRAM decoy salts for unknown users; generated and kept in the KV store when unset. */
+    server_secret: 'secret?',
+    scram_iterations: { type: 'int', default: 16384, min: 4096 },
+    /** log2 of scrypt's N for new password hashes. */
+    scrypt_cost: { type: 'int', default: 15, min: 10, max: 20 },
+    /** RFC 5233 subaddress separators. */
+    separators: 'string=+',
+  },
+  directory: {
+    backend: 'enum:sqlite|postgres|ldap=sqlite',
+    /** SQLite file; a relative path is relative to the working directory. */
+    path: 'path=data/directory.sqlite',
+    /** Postgres connection string. */
+    url: 'secret?',
+    schema: 'string=haraka_directory',
+  },
+  /** Sessions, TOTP enrolments and ban counters. `auto`: the server's KV service, else the SQL directory's table. */
+  kv: {
+    backend: 'enum:auto|sql|memory|redis=auto',
+    redis_url: 'secret?',
+  },
+  oidc: {
+    /** OAUTHBEARER/XOAUTH2 and Bearer JWTs from this issuer; unset = off. */
+    issuer: 'url?',
+    audience: 'list=',
+    jwks_uri: 'url?',
+    username_claim: 'string=email',
+    required_scope: 'string?',
+  },
+  web: {
+    cookie_name: 'string=__Host-haraka_session',
+    /** A session ends after this long unused, and this long after login in any case. */
+    idle: 'duration=8h',
+    absolute: 'duration=30d',
+    allow_basic: 'bool=true',
+    /** Extra origins allowed to send cookie-authenticated writes (the webmail's, if on another origin). */
+    origins: 'list=',
+    issuer: 'string=Haraka',
+    min_password_length: { type: 'int', default: 8, min: 1 },
+  },
+  /** First start with an empty directory: create this operator. */
+  bootstrap: {
+    operator: 'email?',
+    password: 'secret?',
+  },
+} as const satisfies Shape
+
+export type AuthConfig = Infer<typeof authConfigShape>
+export const authConfigSchema = schema(authConfigShape)

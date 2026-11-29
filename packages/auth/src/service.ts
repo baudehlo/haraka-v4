@@ -1,0 +1,366 @@
+import { randomBytes } from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import {
+  type Cancellable,
+  type DomainName,
+  type KeyValueStore,
+  kvServiceRef,
+  type Logger,
+  type ServiceRef,
+  type Services,
+  type TenantId,
+  createServiceRef,
+} from '@haraka/core'
+import { type ConfigLoader, ConfigError } from '@haraka/config'
+import {
+  banConfigSchema,
+  banServiceRef,
+  createBanService,
+  createMemoryKv,
+  createRedisKv,
+  type BanService,
+} from '@haraka/ban'
+import { type AuthConfig, authConfigSchema } from './config.ts'
+import type { DirectoryBackend, TokenVerifier } from './directory.ts'
+import { DirectoryError } from './directory/errors.ts'
+import { openPostgresDb } from './directory/postgres.ts'
+import type { SqlDb } from './directory/sql-db.ts'
+import { SqlKeyValueStore } from './directory/sql-kv.ts'
+import { migrate, SqlDirectory } from './directory/sql.ts'
+import { openSqliteDb } from './directory/sqlite.ts'
+import { createOidcVerifier } from './oidc.ts'
+import { Authenticator } from './sasl/authenticator.ts'
+import {
+  loginMechanism,
+  oauthBearerMechanism,
+  plainMechanism,
+  scramMechanism,
+  xoauth2Mechanism,
+} from './sasl/mechanisms.ts'
+import { createSaslService, type SaslServiceImpl } from './sasl/service.ts'
+import type { SaslMechanism } from './sasl.ts'
+import { authFailureSinkRef, directoryServiceRef, saslServiceRef } from './refs.ts'
+import { AdminApi } from './web/admin.ts'
+import type { ClientInfo } from './web/http.ts'
+import { SessionStore } from './web/sessions.ts'
+import { WebAuth } from './web/web-auth.ts'
+
+/** JMAP, the webmail and other HTTP services verify requests with this (`verifyRequest`). */
+export const webAuthServiceRef = createServiceRef<WebAuth>('auth.web')
+
+/** The part of haraka's `ServiceContext` this service reads. */
+export interface AuthServiceContext {
+  readonly config: ConfigLoader
+  readonly log: Logger
+  readonly services: Services
+  readonly signal?: Cancellable
+}
+
+export interface AuthHttpMount {
+  readonly prefix: string
+  /** `none`: every route checks its own credentials through `WebAuth.verifyRequest`. */
+  readonly auth: 'none'
+  handle(request: Request, signal: Cancellable, info?: ClientInfo): Promise<Response>
+}
+
+/** Shaped as haraka's `HarakaService`. */
+export interface AuthService {
+  readonly name: 'auth'
+  readonly http: readonly AuthHttpMount[]
+  readonly provides: readonly { readonly ref: ServiceRef<unknown>; readonly impl: unknown }[]
+  readonly sasl: SaslServiceImpl
+  readonly directory: DirectoryBackend
+  readonly webAuth: WebAuth
+  readonly ban: BanService | null
+  start(): Promise<void>
+  drain(deadlineMs: number): Promise<void>
+  health(): readonly { readonly name: string; readonly ok: boolean; readonly detail?: string }[]
+  close(): Promise<void>
+}
+
+export interface AuthServiceSeams {
+  /** Resolves relative paths in auth.ini. Default `process.cwd()`. */
+  readonly cwd?: string
+  readonly now?: () => number
+  /** A directory backend for `backend = ldap` (or any other), built from auth.ini. */
+  readonly directory?: (config: AuthConfig, log: Logger) => Promise<DirectoryBackend & { close?(): Promise<void> }>
+}
+
+const HEALTH_INTERVAL_MS = 30_000
+
+async function openDirectory(
+  cfg: AuthConfig,
+  cwd: string,
+  log: Logger,
+  seams: AuthServiceSeams,
+): Promise<{ directory: DirectoryBackend; db: SqlDb | null; close(): Promise<void> }> {
+  const sql = async (db: SqlDb) => {
+    await migrate(db)
+    const directory = new SqlDirectory({
+      db,
+      separators: cfg.main.separators,
+      scrypt: { ln: cfg.main.scrypt_cost, r: 8, p: 1 },
+      scramIterations: cfg.main.scram_iterations,
+      ...(seams.now ? { now: seams.now } : {}),
+    })
+    return { directory, db, close: () => db.close() }
+  }
+  if (seams.directory) {
+    const directory = await seams.directory(cfg, log)
+    return { directory, db: null, close: async () => directory.close?.() }
+  }
+  if (cfg.directory.backend === 'postgres') {
+    if (!cfg.directory.url)
+      throw new ConfigError('CONFIG_INVALID', 'auth.ini [directory] url is required for postgres', [])
+    return sql(await openPostgresDb({ connectionString: cfg.directory.url, schema: cfg.directory.schema }))
+  }
+  if (cfg.directory.backend === 'ldap') {
+    throw new ConfigError('CONFIG_INVALID', 'auth.ini [directory] backend = ldap needs the ldap section', [])
+  }
+  const file = path.resolve(cwd, cfg.directory.path)
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  return sql(openSqliteDb(file))
+}
+
+function openKv(
+  cfg: AuthConfig,
+  services: Services,
+  db: SqlDb | null,
+  log: Logger,
+  now: (() => number) | undefined,
+): { kv: KeyValueStore; close(): Promise<void> } {
+  const none = async () => {}
+  const backend = cfg.kv.backend
+  if (backend === 'redis') {
+    if (!cfg.kv.redis_url) throw new ConfigError('CONFIG_INVALID', 'auth.ini [kv] redis_url is required for redis', [])
+    const kv = createRedisKv({ url: cfg.kv.redis_url, log: log.child({ origin: 'kv' }) })
+    return { kv, close: () => kv.close() }
+  }
+  const shared = backend === 'auto' ? services.find(kvServiceRef) : undefined
+  if (shared) return { kv: shared, close: none }
+  if (backend !== 'memory' && db) return { kv: new SqlKeyValueStore(db, now), close: none }
+  if (backend === 'sql')
+    throw new ConfigError('CONFIG_INVALID', 'auth.ini [kv] backend = sql needs a SQL directory', [])
+  const kv = createMemoryKv()
+  return { kv, close: async () => kv.close() }
+}
+
+async function serverSecret(cfg: AuthConfig, kv: KeyValueStore): Promise<Buffer> {
+  if (cfg.main.server_secret) return Buffer.from(cfg.main.server_secret)
+  const stored = await kv.get('auth:server-secret')
+  if (stored) return Buffer.from(stored, 'base64')
+  const fresh = randomBytes(32)
+  await kv.set('auth:server-secret', fresh.toString('base64'))
+  return fresh
+}
+
+/**
+ * Token mechanisms are offered only with an external token source (OIDC, the backend's own): web session tokens alone
+ * do not justify advertising OAuth to mail clients.
+ */
+function mechanisms(
+  cfg: AuthConfig,
+  auth: Authenticator,
+  secret: Buffer,
+  log: Logger,
+  oidcConfig: string | undefined,
+  externalTokens: boolean,
+): SaslMechanism[] {
+  const oauth = {
+    ...(oidcConfig ? { openidConfiguration: oidcConfig } : {}),
+    ...(cfg.oidc.required_scope ? { scope: cfg.oidc.required_scope } : {}),
+  }
+  const scram = { serverSecret: secret, iterations: cfg.main.scram_iterations }
+  const factories: Record<string, () => SaslMechanism> = {
+    PLAIN: () => plainMechanism(auth),
+    LOGIN: () => loginMechanism(auth),
+    'SCRAM-SHA-256': () => scramMechanism(auth, scram),
+    'SCRAM-SHA-256-PLUS': () => scramMechanism(auth, scram, true),
+    OAUTHBEARER: () => oauthBearerMechanism(auth, oauth),
+    XOAUTH2: () => xoauth2Mechanism(auth, oauth),
+  }
+  const out: SaslMechanism[] = []
+  for (const name of cfg.main.mechanisms) {
+    const upper = name.toUpperCase()
+    const make = factories[upper]
+    if (make && (externalTokens || (upper !== 'OAUTHBEARER' && upper !== 'XOAUTH2'))) out.push(make())
+    else if (make) log.debug(`auth.ini: ${name} needs [oidc] issuer or a token-capable directory; not offered`)
+    else log.warn(`auth.ini: mechanism ${name} is not available; skipped`)
+  }
+  return out
+}
+
+/** First start with an empty directory and `[bootstrap]` set: creates the operator and its domain. */
+async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, log: Logger): Promise<void> {
+  const { operator, password } = cfg.bootstrap
+  const admin = directory.admin
+  if (!operator || !password || !admin) return
+  if ((await admin.listPrincipals({ limit: 1 })).items.length > 0) return
+  const domain = operator.slice(operator.lastIndexOf('@') + 1).toLowerCase() as DomainName
+  if (!(await directory.domain(domain))) await admin.upsertDomain({ name: domain, tenant: null, kind: 'local' })
+  const p = await admin.upsertPrincipal({
+    kind: 'individual',
+    name: operator,
+    tenant: null as TenantId | null,
+    account: null,
+    emails: [operator],
+    disabled: false,
+    roles: ['operator'],
+  })
+  await admin.setPassword(p.id, password)
+  log.notice(`created the bootstrap operator ${operator}`)
+}
+
+/**
+ * The auth service (docs/overnight/PLAN.md, s-auth): the directory, the shared SASL service, web sessions (`/auth`),
+ * the directory admin API (`/api/v1/directory`, `/api/v1/me`, `/api/v1/bans`) and auto-ban. Provides
+ * `saslServiceRef`, `directoryServiceRef`, `authFailureSinkRef`, `banServiceRef` and `webAuthServiceRef`.
+ */
+export async function createAuthService(ctx: AuthServiceContext, seams: AuthServiceSeams = {}): Promise<AuthService> {
+  const log = ctx.log.child({ origin: 'auth' })
+  const cfg = (await ctx.config.load('auth.ini', authConfigSchema)).current().value as AuthConfig
+  const banCfg = (await ctx.config.load('ban.ini', banConfigSchema)).current().value
+  const opened = await openDirectory(cfg, seams.cwd ?? process.cwd(), log, seams)
+  const store = openKv(cfg, ctx.services, opened.db, log, seams.now)
+  const kv = store.kv
+  const ban = banCfg.main.enabled
+    ? createBanService({
+        kv,
+        log: log.child({ origin: 'ban' }),
+        config: banCfg,
+        ...(seams.now ? { clock: { now: seams.now, monotonic: seams.now } } : {}),
+      })
+    : null
+  const sessions = new SessionStore({
+    kv,
+    idleMs: cfg.web.idle,
+    absoluteMs: cfg.web.absolute,
+    ...(seams.now ? { now: seams.now } : {}),
+  })
+  const tokens: TokenVerifier[] = [sessions.verifier()]
+  const issuer = cfg.oidc.issuer?.replace(/\/$/, '')
+  if (issuer) {
+    tokens.push(
+      createOidcVerifier({
+        issuer,
+        ...(cfg.oidc.audience.length ? { audience: cfg.oidc.audience } : {}),
+        ...(cfg.oidc.jwks_uri ? { jwksUri: cfg.oidc.jwks_uri } : {}),
+        usernameClaim: cfg.oidc.username_claim,
+        ...(cfg.oidc.required_scope ? { requiredScope: cfg.oidc.required_scope } : {}),
+      }),
+    )
+  }
+  const directory = opened.directory
+  const verifyToken = directory.verifyToken?.bind(directory)
+  if (verifyToken) {
+    tokens.push({
+      name: directory.name,
+      verify: async (token, signal) => {
+        const principal = await verifyToken(token, 'oauthbearer', signal)
+        return principal ? { principal } : null
+      },
+    })
+  }
+  const authenticator = new Authenticator({
+    directory,
+    log,
+    ...(ban ? { throttle: ban } : {}),
+    tokens,
+    policy: {
+      plaintextWithoutTls: cfg.main.plaintext_without_tls,
+      totpBlocksPasswords: cfg.main.totp_blocks_passwords,
+    },
+    ...(seams.now ? { now: seams.now } : {}),
+  })
+  const secret = await serverSecret(cfg, kv)
+  const sasl = createSaslService({
+    authenticator,
+    mechanisms: mechanisms(
+      cfg,
+      authenticator,
+      secret,
+      log,
+      issuer ? `${issuer}/.well-known/openid-configuration` : undefined,
+      tokens.length > 1,
+    ),
+  })
+  const webAuth = new WebAuth({
+    authenticator,
+    sessions,
+    kv,
+    cookieName: cfg.web.cookie_name,
+    cookieMaxAgeSeconds: Math.floor(cfg.web.absolute / 1000),
+    allowBasic: cfg.web.allow_basic,
+    origins: cfg.web.origins,
+    issuer: cfg.web.issuer,
+    minPasswordLength: cfg.web.min_password_length,
+    ...(seams.now ? { now: seams.now } : {}),
+  })
+  const adminApi = new AdminApi({
+    directory,
+    webAuth,
+    sessions,
+    minPasswordLength: cfg.web.min_password_length,
+    ...(ban ? { bans: ban } : {}),
+  })
+
+  let healthy: { ok: boolean; detail: string } = { ok: true, detail: directory.name }
+  const ping = async () => {
+    try {
+      await directory.domain('health.invalid')
+      healthy = { ok: true, detail: directory.name }
+    } catch (err) {
+      healthy = { ok: false, detail: err instanceof DirectoryError ? err.code : String(err) }
+    }
+  }
+  let timer: ReturnType<typeof setInterval> | undefined
+  let closed = false
+  const close = async () => {
+    if (closed) return
+    closed = true
+    clearInterval(timer)
+    await store.close()
+    await opened.close()
+  }
+  ctx.signal?.addEventListener('abort', () => void close(), { once: true })
+
+  const mount = (prefix: string, handle: AuthHttpMount['handle']): AuthHttpMount => ({ prefix, auth: 'none', handle })
+  const admin = (request: Request, signal: Cancellable, info?: ClientInfo) => adminApi.handle(request, signal, info)
+  return {
+    name: 'auth',
+    sasl,
+    directory,
+    webAuth,
+    ban,
+    http: [
+      mount('/auth', (request, signal, info) => webAuth.handle(request, signal, info)),
+      mount('/api/v1/directory', admin),
+      mount('/api/v1/me', admin),
+      mount('/api/v1/bans', admin),
+    ],
+    provides: [
+      { ref: saslServiceRef as ServiceRef<unknown>, impl: sasl },
+      { ref: directoryServiceRef as ServiceRef<unknown>, impl: directory },
+      { ref: webAuthServiceRef as ServiceRef<unknown>, impl: webAuth },
+      ...(ban
+        ? [
+            { ref: authFailureSinkRef as ServiceRef<unknown>, impl: ban },
+            { ref: banServiceRef as ServiceRef<unknown>, impl: ban },
+          ]
+        : []),
+    ],
+    async start() {
+      await bootstrap(cfg, directory, log)
+      timer = setInterval(() => void ping(), HEALTH_INTERVAL_MS)
+      timer.unref()
+    },
+    async drain() {
+      await close()
+    },
+    health: () => [{ name: 'auth.directory', ...healthy }],
+    close,
+  }
+}
+
+export const authServiceFactory = (ctx: AuthServiceContext): Promise<AuthService> => createAuthService(ctx)

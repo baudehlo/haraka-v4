@@ -12,10 +12,12 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@haraka/ban": "*",
+    "@haraka/config": "*",
     "@haraka/core": "*",
-    "pg": "^8.23.1",
+    "jose": "^6.2.18",
     "ldapts": "^9.3.6",
-    "jose": "^6.2.18"
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1"

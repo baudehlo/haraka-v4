@@ -35,7 +35,7 @@ before(async () => {
   })
   await new Promise<void>((r) => server.listen(port, '127.0.0.1', r))
   const signer =
-    (key: CryptoKey) =>
+    (key: Parameters<SignJWT['sign']>[0]) =>
     (claims: Record<string, unknown>, opts: { exp?: string; iss?: string; aud?: string } = {}) =>
       new SignJWT(claims)
         .setProtectedHeader({ alg: 'ES256', kid: 'k1' })

@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, test } from 'node:test'
+import {
+  type AuthServiceSeams,
+  authServiceFactory,
+  createAuthService,
+  directoryServiceRef,
+  migrate,
+  openSqliteDb,
+  saslServiceRef,
+  SqlDirectory,
+  webAuthServiceRef,
+} from '@haraka/auth'
+import { banServiceRef, createMemoryKv } from '@haraka/ban'
+import { createConfigLoader } from '@haraka/config'
+import { kvServiceRef, ServiceRegistry } from '@haraka/core'
+import type { ServiceFactory } from 'haraka'
+import { ctx as saslCtx, testLog } from './support.ts'
+
+// Compile-time: the factory fits haraka's ServiceFactory.
+const asFactory: ServiceFactory = authServiceFactory
+void asFactory
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-svc-'))
+after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+function context(objects: Record<string, unknown>, services = new ServiceRegistry()) {
+  const { log, records } = testLog()
+  const config = createConfigLoader({ kind: 'objects', objects, env: false }, log)
+  return { ctx: { config, log, services }, records }
+}
+
+const fast = { scrypt_cost: 10, scram_iterations: 4096 }
+
+test('sqlite directory by default; bootstrap operator; mounts, refs and health', async () => {
+  const ac = new AbortController()
+  const { ctx } = context({
+    auth: { main: fast, bootstrap: { operator: 'Root@Example.com', password: 'operator-password' } },
+  })
+  const svc = await createAuthService({ ...ctx, signal: ac.signal }, { cwd: tmp })
+  assert.ok(fs.existsSync(path.join(tmp, 'data', 'directory.sqlite')))
+  await svc.start()
+  await svc.start()
+  const root = await svc.directory.lookup('root@example.com')
+  assert.deepEqual(root?.roles, ['operator'])
+  assert.deepEqual(
+    svc.http.map((m) => m.prefix),
+    ['/auth', '/api/v1/directory', '/api/v1/me', '/api/v1/bans'],
+  )
+  assert.deepEqual(
+    svc.provides.map((p) => p.ref.id),
+    [saslServiceRef.id, directoryServiceRef.id, webAuthServiceRef.id, 'auth.failures', banServiceRef.id],
+  )
+  assert.deepEqual(svc.sasl.mechanisms(saslCtx()), ['SCRAM-SHA-256-PLUS', 'SCRAM-SHA-256', 'PLAIN', 'LOGIN'])
+  const auth = svc.http[0] as (typeof svc.http)[number]
+  const token = await auth.handle(
+    new Request('https://mail.example.com/auth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'root@example.com', password: 'operator-password' }),
+    }),
+    undefined,
+  )
+  const { access_token } = (await token.json()) as { access_token: string }
+  const me = await (svc.http[2] as (typeof svc.http)[number]).handle(
+    new Request('https://mail.example.com/api/v1/me', { headers: { authorization: `Bearer ${access_token}` } }),
+    undefined,
+  )
+  assert.equal(((await me.json()) as { name: string }).name, 'root@example.com')
+  const bans = await (svc.http[3] as (typeof svc.http)[number]).handle(
+    new Request('https://mail.example.com/api/v1/bans', { headers: { authorization: `Bearer ${access_token}` } }),
+    undefined,
+  )
+  assert.equal(bans.status, 200)
+  assert.deepEqual(svc.health(), [{ name: 'auth.directory', ok: true, detail: 'sql-sqlite' }])
+  for (let i = 0; i < 12; i++)
+    await svc.sasl.verifyPassword('root@example.com', 'wrong', saslCtx({ remoteIp: '203.0.113.9' }))
+  assert.equal((await svc.ban?.isBanned('203.0.113.9'))?.banned, true)
+  ac.abort()
+  await svc.drain(0)
+  await svc.close()
+})
+
+test('the SCRAM decoy secret persists in the KV store across restarts', async () => {
+  const cwd = fs.mkdtempSync(path.join(tmp, 'secret-'))
+  const decoySalt = async () => {
+    const { ctx } = context({ auth: { main: fast } })
+    const svc = await createAuthService(ctx, { cwd })
+    const ex = svc.sasl.start('SCRAM-SHA-256', saslCtx())
+    const step = await ex?.step(new TextEncoder().encode('n,,n=ghost,r=abc'))
+    await svc.close()
+    return step?.type === 'challenge' ? new TextDecoder().decode(step.data).split(',')[1] : null
+  }
+  const a = await decoySalt()
+  assert.ok(a?.startsWith('s='))
+  assert.equal(await decoySalt(), a)
+  const { ctx } = context({ auth: { main: { ...fast, server_secret: 'configured' } } })
+  const svc = await createAuthService(ctx, { cwd })
+  const step = await svc.sasl.start('SCRAM-SHA-256', saslCtx())?.step(new TextEncoder().encode('n,,n=ghost,r=abc'))
+  assert.notEqual(step?.type === 'challenge' && new TextDecoder().decode(step.data).split(',')[1], a)
+  await svc.close()
+})
+
+test('options: memory KV, shared KV service, no ban, OIDC, mechanism list', async () => {
+  const seams: AuthServiceSeams = {
+    directory: async () => {
+      const db = openSqliteDb(':memory:')
+      await migrate(db)
+      return new SqlDirectory({ db, scrypt: { ln: 4, r: 8, p: 1 } })
+    },
+    now: () => 1_800_000_000_000,
+  }
+  const { ctx, records } = context({
+    auth: {
+      main: { mechanisms: ['PLAIN', 'CRAM-MD5', 'OAUTHBEARER', 'XOAUTH2'] },
+      kv: { backend: 'memory' },
+      oidc: {
+        issuer: 'https://idp.example/realm/',
+        audience: ['haraka'],
+        jwks_uri: 'https://idp.example/jwks',
+        required_scope: 'mail',
+      },
+    },
+    ban: { main: { enabled: false } },
+  })
+  const svc = await createAuthService(ctx, seams)
+  assert.deepEqual(svc.sasl.mechanisms(saslCtx()), ['PLAIN', 'OAUTHBEARER', 'XOAUTH2'])
+  assert.ok(records.some((r) => r.msg.includes('CRAM-MD5 is not available')))
+  assert.equal(svc.ban, null)
+  assert.equal(svc.provides.length, 3)
+  await svc.close()
+
+  const shared = createMemoryKv()
+  const services = new ServiceRegistry()
+  services.provide(kvServiceRef, shared)
+  const { ctx: c2 } = context({ auth: {} }, services)
+  const s2 = await createAuthService(c2, seams)
+  assert.ok(await shared.get('auth:server-secret'))
+  await s2.close()
+  shared.close()
+})
+
+test('a directory backend with verifyToken joins the bearer verifiers', async () => {
+  const db = openSqliteDb(':memory:')
+  await migrate(db)
+  const dir = new SqlDirectory({ db, scrypt: { ln: 4, r: 8, p: 1 } })
+  await dir.admin.upsertDomain({ name: 'example.com' as never, tenant: null, kind: 'local' })
+  const p = await dir.admin.upsertPrincipal({
+    kind: 'individual',
+    name: 'tok',
+    tenant: null,
+    account: null,
+    emails: [],
+    disabled: false,
+  })
+  const withTokens = Object.assign(dir, { verifyToken: async (t: string) => (t === 'opaque' ? p.id : null) })
+  const { ctx } = context({ auth: { kv: { backend: 'memory' } } })
+  const svc = await createAuthService(ctx, { directory: async () => withTokens })
+  const ok = await svc.webAuth.verifyRequest(new Request('https://x/', { headers: { authorization: 'Bearer opaque' } }))
+  assert.equal(ok.ok && ok.principal.id, p.id)
+  assert.equal(
+    (await svc.webAuth.verifyRequest(new Request('https://x/', { headers: { authorization: 'Bearer other' } }))).ok,
+    false,
+  )
+  await svc.close()
+})
+
+test('configuration errors', async () => {
+  const bad = async (objects: Record<string, unknown>, seams: AuthServiceSeams = {}) => {
+    const { ctx } = context(objects)
+    await assert.rejects(createAuthService(ctx, { cwd: tmp, ...seams }), /auth\.ini/)
+  }
+  await bad({ auth: { directory: { backend: 'postgres' } } })
+  await bad({ auth: { directory: { backend: 'ldap' } } })
+  await bad({ auth: { kv: { backend: 'redis' } } })
+  await bad(
+    { auth: { kv: { backend: 'sql' } } },
+    { directory: async () => new SqlDirectory({ db: openSqliteDb(':memory:') }) },
+  )
+})
+
+test('redis KV backend and an unhealthy directory', async () => {
+  const { ctx } = context({
+    auth: { main: { ...fast, server_secret: 's' }, kv: { backend: 'redis', redis_url: 'redis://127.0.0.1:1' } },
+  })
+  const svc = await createAuthService(ctx, { cwd: fs.mkdtempSync(path.join(tmp, 'redis-')) })
+  assert.ok(svc.ban)
+  await svc.close()
+})

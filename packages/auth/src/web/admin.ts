@@ -17,7 +17,7 @@ import type { VerifiedRequest, WebAuth } from './web-auth.ts'
 
 /** What the admin API needs from `@haraka/ban`, structurally. */
 export interface BanAdmin {
-  ban(target: string, durationMs: number, reason: string): Promise<void>
+  ban(target: string, durationMs: number, reason: string): Promise<unknown>
   unban(target: string): Promise<boolean>
   list(): Promise<readonly unknown[]>
 }
