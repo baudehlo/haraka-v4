@@ -62,6 +62,8 @@ export class View implements MailboxView {
   readonly recent = new Set<Uid>()
   /** MODSEQ last reported to the client per UID, so a change the client already saw is not repeated. */
   readonly reported = new Map<Uid, Modseq>()
+  /** Keywords announced in FLAGS, lower-cased to their case. */
+  readonly keywords = new Map<string, string>()
   deleted = false
 
   constructor(mailbox: MailboxInfo, readOnly: boolean, uids: Uint32Array, uidNext: Uid, highestModseq: Modseq) {

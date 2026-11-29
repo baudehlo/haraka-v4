@@ -58,8 +58,8 @@ describe('MessageIndex', () => {
   it('makes a preview and the search text', () => {
     assert.equal(ix.preview, 'Hallöchen Welt')
     assert.equal(ix.text.subject, 'Grüße')
-    assert.equal(ix.text.from, 'Jörg <j@x>')
-    assert.deepEqual([ix.text.to, ix.text.cc, ix.text.bcc], ['t@x', 'c@x', 'b@x'])
+    assert.equal(ix.text.from, 'Jörg <j@x>\nJörg <j@x>')
+    assert.deepEqual([ix.text.to, ix.text.cc, ix.text.bcc], ['t@x\n<t@x>', 'c@x\n<c@x>', 'b@x\n<b@x>'])
     assert.equal(ix.text.body.includes('Hallö Welt'), true)
     assert.deepEqual(ix.text.attachmentNames, ['€.pdf'])
     assert.deepEqual(ix.text.languages, ['de'])

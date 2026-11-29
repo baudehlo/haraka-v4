@@ -1,5 +1,6 @@
 import type { Cancellable, Uid } from '@haraka/core'
-import { type AccountStore, type MessageMeta, type MetaField, sectionRange, StoreError } from '@haraka/store'
+import type { MimePart } from '@haraka/message-index'
+import { type AccountStore, type MessageMeta, type MetaField, StoreError } from '@haraka/store'
 import type { FetchItem, Section } from '../ast.ts'
 import type { FetchResponseItem } from '../responses.ts'
 
@@ -68,10 +69,75 @@ export function setsSeen(items: readonly FetchItem[]): boolean {
   )
 }
 
-/** IMAP section spec for the store: part numbers plus HEADER, TEXT or MIME. */
-function sectionSpec(s: Section): string {
-  const text = s.text === 'HEADER.FIELDS' || s.text === 'HEADER.FIELDS.NOT' ? 'HEADER' : s.text
-  return [...s.part, ...(text ? [text] : [])].join('.')
+/** BINARY[] of a part whose Content-Transfer-Encoding is not known (RFC 3516 §4.2): NO [UNKNOWN-CTE]. */
+export class UnknownCte extends Error {}
+
+/** The parts numbered directly under `part` (RFC 9051 §6.4.5): a multipart's children, or a message's body parts. */
+function subparts(part: MimePart, top: boolean): readonly MimePart[] {
+  if (part.children.length) return part.children
+  const inner = top ? part : part.message
+  if (!inner) return []
+  return inner.children.length ? inner.children : [inner]
+}
+
+/** The byte range (and the part, for its encoding) a section names; null when the message has no such part. */
+export function resolveSection(root: MimePart, s: Section): { start: number; end: number; part: MimePart } | null {
+  let part = root
+  for (const [i, n] of s.part.entries()) {
+    const next = subparts(part, i === 0)[n - 1]
+    if (!next) return null
+    part = next
+  }
+  const top = s.part.length === 0
+  const message = top ? root : part.message
+  switch (s.text) {
+    case undefined:
+      return top ? { start: root.header.start, end: root.body.end, part } : { ...part.body, part }
+    case 'MIME':
+      return top ? null : { ...part.header, part }
+    case 'TEXT':
+      return message ? { ...message.body, part } : null
+    default:
+      return message ? { ...message.header, part } : null
+  }
+}
+
+/** RFC 2045 §6.7, including rule 3: trailing whitespace on a line is not part of the data. */
+export function decodeQp(input: Uint8Array): Uint8Array {
+  const text = Buffer.from(input).toString('latin1')
+  const out: number[] = []
+  for (const raw of text.split(/(?<=\n)/)) {
+    const eol = raw.endsWith('\r\n') ? 2 : raw.endsWith('\n') ? 1 : 0
+    const line = raw.slice(0, raw.length - eol).replace(/[ \t]+$/, '')
+    const soft = line.endsWith('=')
+    const body = soft ? line.slice(0, -1) : line
+    for (let i = 0; i < body.length; i++) {
+      const c = body[i] as string
+      const hex = c === '=' ? body.slice(i + 1, i + 3) : ''
+      if (c === '=' && /^[0-9A-Fa-f]{2}$/.test(hex)) {
+        out.push(Number.parseInt(hex, 16))
+        i += 2
+      } else out.push(c.charCodeAt(0))
+    }
+    if (!soft && eol) out.push(0x0d, 0x0a)
+  }
+  return Uint8Array.from(out)
+}
+
+/** BINARY[]: the part with its transfer encoding removed (RFC 3516). */
+export function decodePart(bytes: Uint8Array, encoding: string): Uint8Array {
+  switch (encoding.toLowerCase()) {
+    case '7bit':
+    case '8bit':
+    case 'binary':
+      return bytes
+    case 'base64':
+      return Buffer.from(Buffer.from(bytes).toString('latin1'), 'base64')
+    case 'quoted-printable':
+      return decodeQp(bytes)
+    default:
+      throw new UnknownCte(`Unknown Content-Transfer-Encoding ${encoding}`)
+  }
 }
 
 export async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
@@ -123,26 +189,15 @@ async function body(
         : item.item === 'RFC822.TEXT'
           ? { part: [], text: 'TEXT' }
           : (item as BodyItem).section
-  let range: { start: number; end: number; encoding?: string }
-  try {
-    range = sectionRange(index, sectionSpec(section))
-  } catch (err) {
-    if (!(err instanceof StoreError)) throw err
-    range = { start: 0, end: 0 }
-  }
+  const resolved = resolveSection(index.root, section)
+  const range = resolved ?? { start: 0, end: 0, part: null }
   const partial = 'partial' in item ? item.partial : undefined
   const named = item.item === 'RFC822' || item.item === 'RFC822.HEADER' || item.item === 'RFC822.TEXT'
   const respSection = named ? null : section
   if (item.item === 'BINARY[]' || item.item === 'BINARY.SIZE') {
-    const decoded =
-      range.end > range.start
-        ? await readAll(
-            await store.openPart(
-              { blob, start: range.start, end: range.end, decode: true, encoding: range.encoding ?? '7bit' },
-              signal,
-            ),
-          )
-        : new Uint8Array(0)
+    const raw = range.end > range.start ? await readAll(await store.openPart({ blob, start: range.start, end: range.end }, signal)) : new Uint8Array(0)
+    const multipart = range.part !== null && range.part.children.length > 0
+    const decoded = multipart ? raw : decodePart(raw, range.part?.transferEncoding ?? '7bit')
     if (item.item === 'BINARY.SIZE') return { item: 'BINARY.SIZE', section, size: decoded.length }
     const [from, to] = clip(decoded.length, partial)
     return { item: 'BINARY[]', section, origin: partial ? from : null, size: to - from, data: decoded.subarray(from, to) }
@@ -158,8 +213,11 @@ async function body(
   const size = to - from
   if (size === 0) return { item: out, section: respSection, origin: partial ? from : null, size: 0, data: new Uint8Array(0) }
   const stream = await store.openPart({ blob, start: range.start + from, end: range.start + to }, signal)
-  const data = size <= INLINE_SECTION ? await readAll(stream) : stream
-  return { item: out, section: respSection, origin: partial ? from : null, size, data }
+  if (size > INLINE_SECTION) return { item: out, section: respSection, origin: partial ? from : null, size, data: stream }
+  let data = await readAll(stream)
+  // RFC 3516 §4.3: NUL cannot go in a literal; the client gets it as base64 and can ask for BINARY[]
+  if (data.includes(0)) data = Buffer.from(Buffer.from(data).toString('base64'))
+  return { item: out, section: respSection, origin: partial ? from : null, size: data.length, data }
 }
 
 /**

@@ -93,12 +93,13 @@ export class ImapShared {
   readonly perAccount = new Map<AccountId, number>()
   readonly perIp = new Map<string, number>()
 
-  claimRecent(account: AccountId, mailbox: MailboxId, uids: ArrayLike<Uid>): Uid[] {
+  /** The UIDs no session was told about yet; `claim` (SELECT, not EXAMINE) makes them this session's. */
+  claimRecent(account: AccountId, mailbox: MailboxId, uids: ArrayLike<Uid>, claim: boolean): Uid[] {
     const key = `${account}\0${mailbox}`
     const from = this.recent.get(key) ?? 0
     const out: Uid[] = []
     for (let i = 0; i < uids.length; i++) if ((uids[i] as Uid) > from) out.push(uids[i] as Uid)
-    if (out.length) this.recent.set(key, out.at(-1) as Uid)
+    if (claim && out.length) this.recent.set(key, out.at(-1) as Uid)
     return out
   }
 
@@ -210,7 +211,44 @@ export class ImapSession {
   }
 
   #send(responses: readonly Response[]): void {
-    this.#conn.submit({ type: 'responses', responses })
+    this.#conn.submit({ type: 'responses', responses: this.#view ? this.#announceKeywords(responses) : responses })
+  }
+
+  /** A keyword a client sees in FETCH FLAGS must be in FLAGS first (RFC 9051 §7.3.5): send FLAGS again when one is new. */
+  #announceKeywords(responses: readonly Response[]): readonly Response[] {
+    const view = this.#view as View
+    let out: Response[] | null = null
+    for (const [i, r] of responses.entries()) {
+      if (r.type === 'FETCH') {
+        let added = false
+        for (const item of r.items)
+          if (item.item === 'FLAGS')
+            for (const f of item.flags)
+              if (!f.startsWith('\\') && !view.keywords.has(f.toLowerCase())) {
+                view.keywords.set(f.toLowerCase(), f)
+                added = true
+              }
+        if (added) {
+          out ??= responses.slice(0, i)
+          out.push(...this.#flagsResponses(view))
+        }
+      }
+      out?.push(r)
+    }
+    return out ?? responses
+  }
+
+  #flagsResponses(view: View): Response[] {
+    const flags = [...SYSTEM_FLAGS, ...view.keywords.values()]
+    return [
+      { type: 'FLAGS', flags },
+      {
+        type: 'status',
+        status: 'OK',
+        code: { code: 'PERMANENTFLAGS', flags: view.readOnly ? [] : [...flags, '\\*'] },
+        text: view.readOnly ? 'No permanent flags permitted' : 'Flags permitted',
+      },
+    ]
   }
 
   #origin(): ChangeOrigin {
@@ -293,7 +331,9 @@ export class ImapSession {
         if (this.#idle) return this.#idleGarbage()
         this.#streamed = []
         this.#send([
-          event.error.tag === null
+          event.error.tag !== null && /^Mailbox name is not valid/.test(event.error.reason)
+            ? tagged(event.error.tag, 'NO', event.error.reason, { code: 'CANNOT' })
+            : event.error.tag === null
             ? { type: 'status', status: 'BAD', text: event.error.reason }
             : tagged(event.error.tag, 'BAD', `Error in IMAP command: ${event.error.reason}`, event.error.code),
         ])
@@ -685,6 +725,14 @@ export class ImapSession {
     return { responses: out }
   }
 
+  /** A CONDSTORE-enabling command (RFC 7162 §3.1) turns it on; the first one reports HIGHESTMODSEQ. */
+  #enableCondstore(out: Response[]): void {
+    if (this.#condstore || !this.#s.condstore) return
+    this.#enabled.add('CONDSTORE')
+    if (this.#view)
+      out.push({ type: 'status', status: 'OK', code: { code: 'HIGHESTMODSEQ', modseq: this.#view.highestModseq }, text: 'Highest' })
+  }
+
   get #condstore(): boolean {
     return this.#enabled.has('CONDSTORE')
   }
@@ -742,15 +790,9 @@ export class ImapSession {
     const sel = await this.#st.select(mb.id, q ? { qresync: this.#qresyncParams(q) } : {}, this.#conn.signal)
     const info = sel.info
     const view = new View(mb, readOnly, sel.uids, info.uidNext, info.highestModseq)
-    if (!readOnly) for (const uid of this.#deps.shared.claimRecent(this.#account as AccountId, mb.id, sel.uids)) view.recent.add(uid)
-    const flags = [...SYSTEM_FLAGS, ...info.keywords]
-    out.push({ type: 'FLAGS', flags })
-    out.push({
-      type: 'status',
-      status: 'OK',
-      code: { code: 'PERMANENTFLAGS', flags: readOnly ? [] : [...flags, '\\*'] },
-      text: readOnly ? 'No permanent flags permitted' : 'Flags permitted',
-    })
+    for (const uid of this.#deps.shared.claimRecent(this.#account as AccountId, mb.id, sel.uids, !readOnly)) view.recent.add(uid)
+    for (const k of info.keywords) view.keywords.set(k.toLowerCase(), k)
+    out.push(...this.#flagsResponses(view))
     out.push({ type: 'EXISTS', count: view.exists })
     if (!this.#rev2) {
       out.push({ type: 'RECENT', count: view.recent.size })
@@ -864,10 +906,13 @@ export class ImapSession {
       this.#st.subscriptions(this.#conn.signal),
     ])
     const entries = listEntries(mailboxes, subscriptions)
+    const matched = (name: string) => matchers.some((m) => m(name))
     for (const e of entries) {
-      if (!matchers.some((m) => m(e.name))) continue
+      if (!matched(e.name)) continue
       const attrs: string[] = []
-      const childInfo = recursive && subscribedOnly && e.childSubscribed && !e.subscribed
+      // RFC 5258 §3.5: CHILDINFO names a subscribed descendant the patterns do not list themselves
+      const childInfo =
+        recursive && subscribedOnly && subscriptions.some((s) => s.startsWith(`${e.name}${DELIMITER}`) && !matched(s))
       if (subscribedOnly && !e.subscribed && !childInfo) continue
       if (!e.mailbox && !e.hasChildren && !subscribedOnly) continue
       if (specialOnly && !e.mailbox?.specialUse.length) continue
@@ -880,7 +925,7 @@ export class ImapSession {
         attributes: attrs,
         delimiter: DELIMITER,
         mailbox: e.name,
-        ...(childInfo || (recursive && subscribedOnly && e.childSubscribed) ? { childInfo: ['SUBSCRIBED' as const] } : {}),
+        ...(childInfo ? { childInfo: ['SUBSCRIBED' as const] } : {}),
       }
       out.push({ type: 'LIST', data })
       if (statusItems && e.mailbox?.selectable) {
@@ -1064,8 +1109,8 @@ export class ImapSession {
       const arrived = view.arrived.splice(0)
       view.append(arrived)
       out.push({ type: 'EXISTS', count: view.exists })
-      if (!view.readOnly)
-        for (const uid of this.#deps.shared.claimRecent(this.#account as AccountId, view.mailbox.id, arrived)) view.recent.add(uid)
+      for (const uid of this.#deps.shared.claimRecent(this.#account as AccountId, view.mailbox.id, arrived, !view.readOnly))
+        view.recent.add(uid)
       if (!this.#rev2) out.push({ type: 'RECENT', count: view.recent.size })
     }
     if (view.changed.size) {
@@ -1218,6 +1263,8 @@ export class ImapSession {
   async #search(cmd: Cmd<'SEARCH'>): Promise<Reply> {
     this.#checkCharset(cmd.charset)
     const options = cmd.return
+    const out: Response[] = []
+    if (usesModseq(cmd.keys)) this.#enableCondstore(out)
     let uids: Uid[]
     try {
       uids = await this.#matches(cmd.keys)
@@ -1225,9 +1272,8 @@ export class ImapSession {
       if (options?.some((o) => o.option === 'SAVE')) this.#saved = []
       throw err
     }
-    const modseq = usesModseq(cmd.keys) ? await this.#maxModseq(uids) : undefined
+    const modseq = usesModseq(cmd.keys) ? await this.#maxModseq(reportedOf(uids, options)) : undefined
     const numbers = cmd.uid ? uids : uids.map((u) => this.#v.uidToSeq(u) as number)
-    const out: Response[] = []
     if (options === null && !this.#rev2) {
       out.push({ type: 'SEARCH', numbers, ...(modseq !== undefined && numbers.length ? { modseq } : {}) })
     } else {
@@ -1275,10 +1321,10 @@ export class ImapSession {
     const mailbox = view.mailbox.id
     let uids = resolveSet(cmd.set, cmd.uid, view, this.#saved, !cmd.uid)
     const changedSince = cmd.modifiers.changedSince
-    if (changedSince !== undefined && !this.#condstore) this.#enabled.add('CONDSTORE')
     if (cmd.modifiers.vanished && (!cmd.uid || !this.#qresync || changedSince === undefined))
       bad('VANISHED needs UID FETCH with CHANGEDSINCE and QRESYNC enabled')
     const out: Response[] = []
+    if (changedSince !== undefined || cmd.items.some((i) => i.item === 'MODSEQ')) this.#enableCondstore(out)
     if (cmd.modifiers.vanished && changedSince !== undefined) {
       const gone = await this.#vanishedSince(mailbox, changedSince, cmd.set)
       if (gone.length) out.push({ type: 'VANISHED', earlier: true, uids: formatSet(gone) })
@@ -1355,8 +1401,8 @@ export class ImapSession {
   async #storeCmd(cmd: Cmd<'STORE'>): Promise<Reply> {
     const view = this.#writable()
     const uids = resolveSet(cmd.set, cmd.uid, view, this.#saved, !cmd.uid)
-    if (cmd.unchangedSince !== undefined && !this.#condstore) this.#enabled.add('CONDSTORE')
     const out: Response[] = []
+    if (cmd.unchangedSince !== undefined) this.#enableCondstore(out)
     if (!uids.length) return { responses: [tagged(cmd.tag, 'OK', 'Store completed')] }
     const op = cmd.op === '+' ? 'add' : cmd.op === '-' ? 'remove' : 'replace'
     const set = sortedUidSet(uids)
@@ -1632,13 +1678,16 @@ export class ImapSession {
     return { responses: out }
   }
 
+  /** RFC 10022: batches of `size` UIDs from the highest down, each `high:low`; `range` picks batches by number. */
   #uidBatches(cmd: Cmd<'UIDBATCHES'>): Reply {
+    if (cmd.size < 500) return no('Minimum batch size is 500', 'TOOFEW')
+    if (cmd.range && cmd.range[0] > cmd.range[1]) bad('Invalid batch range')
     const view = this.#v
     const batches: [Uid, Uid][] = []
-    const [from, to] = cmd.range ? [cmd.range[0] - 1, cmd.range[1]] : [0, Math.ceil(view.exists / cmd.size)]
-    for (let b = Math.max(0, from); b < to; b++) {
+    const count = Math.ceil(view.exists / cmd.size)
+    const [from, to] = cmd.range ? [cmd.range[0] - 1, Math.min(count, cmd.range[1])] : [0, count]
+    for (let b = from; b < to; b++) {
       const hiIdx = view.exists - 1 - b * cmd.size
-      if (hiIdx < 0) break
       const loIdx = Math.max(0, hiIdx - cmd.size + 1)
       batches.push([view.uids[hiIdx] as Uid, view.uids[loIdx] as Uid])
     }
@@ -1657,6 +1706,17 @@ const SORT_KEYS = {
   DISPLAYFROM: 'displayFrom',
   DISPLAYTO: 'displayTo',
 } as const
+
+/** RFC 7162 §3.1.5: with only MIN and/or MAX, MODSEQ is that of the returned messages. */
+function reportedOf(uids: readonly Uid[], options: readonly SearchReturnOption[] | null): readonly Uid[] {
+  const names = new Set((options ?? []).map((o) => o.option))
+  names.delete('SAVE')
+  if (!names.size || [...names].some((n) => n !== 'MIN' && n !== 'MAX')) return uids
+  const out: Uid[] = []
+  if (names.has('MIN') && uids.length) out.push(uids[0] as Uid)
+  if (names.has('MAX') && uids.length) out.push(uids.at(-1) as Uid)
+  return out
+}
 
 /** INBOX is case-insensitive (RFC 9051 §5.1). */
 export function normalName(name: string): string {
