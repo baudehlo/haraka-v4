@@ -131,7 +131,7 @@ export async function fetchUrlauth(
   signal?: Cancellable,
 ): Promise<Uint8Array | null> {
   const u = parseUrlauth(url)
-  if (!u || u.mechanism !== 'INTERNAL' || u.token === null) return null
+  if (u?.mechanism !== 'INTERNAL' || u.token === null) return null
   if (u.expire !== null && u.expire <= now) return null
   const same = (a: string | null) => a !== null && a.toLowerCase() === requester.user.toLowerCase()
   if (u.access.kind === 'user' && !same(u.access.user)) return null

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { type ChildProcess, spawn } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -22,7 +21,7 @@ import { type Sink, startSink } from '../outbound/sink.ts'
 const DOMAIN = 'example.test'
 const HOST = `mail.${DOMAIN}`
 const ADMIN = { user: `admin@${DOMAIN}`, pass: 'admin-password-1' }
-const BOB = { user: `bob@${DOMAIN}`, pass: 'bob-password-e2e-1' }
+const _BOB = { user: `bob@${DOMAIN}`, pass: 'bob-password-e2e-1' }
 /** The remote sender domain: SPF, DKIM and DMARC records for mail it sends to the MX from 127.0.0.1. */
 const SENDER = 'sender.test'
 
@@ -45,12 +44,14 @@ const port = (name: string) => {
 function zoneOf(result: QuickstartResult): Zone {
   const zone: Record<string, { MX?: { priority: number; exchange: string }[]; TXT?: string[]; A?: string[] }> = {}
   for (const r of result.records) {
-    const entry = (zone[r.name.toLowerCase().replace(/\.$/, '')] ??= {})
-    if (r.type === 'TXT') (entry.TXT ??= []).push(r.value)
-    if (r.type === 'A') (entry.A ??= []).push(r.value)
+    const name = r.name.toLowerCase().replace(/\.$/, '')
+    const entry = zone[name] ?? {}
+    zone[name] = entry
+    if (r.type === 'TXT') entry.TXT = [...(entry.TXT ?? []), r.value]
+    if (r.type === 'A') entry.A = [...(entry.A ?? []), r.value]
     if (r.type === 'MX') {
       const [pref, exchange = ''] = r.value.split(/\s+/)
-      ;(entry.MX ??= []).push({ priority: Number(pref), exchange: exchange.replace(/\.$/, '') })
+      entry.MX = [...(entry.MX ?? []), { priority: Number(pref), exchange: exchange.replace(/\.$/, '') }]
     }
   }
   const spki = senderKey.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
@@ -338,7 +339,7 @@ async function jmapSession(user: { user: string; pass: string }): Promise<JmapSe
 
 type Invocation = [string, Record<string, unknown>, string]
 
-async function jmap(user: { user: string; pass: string }, calls: Invocation[]): Promise<Invocation[]> {
+async function _jmap(user: { user: string; pass: string }, calls: Invocation[]): Promise<Invocation[]> {
   const s = await jmapSession(user)
   const r = await request(
     'POST',
