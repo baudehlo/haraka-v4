@@ -55,7 +55,7 @@ export const defaultRoute: SubmissionRoute = (rcpt) => ({
   relay: null,
 })
 
-interface Envelope {
+export interface Envelope {
   readonly mailFrom: { readonly email: string; readonly parameters: Record<string, string | null> | null }
   readonly rcptTo: readonly { readonly email: string; readonly parameters: Record<string, string | null> | null }[]
 }
@@ -96,6 +96,57 @@ export function withoutBcc(message: Uint8Array): Uint8Array {
     .filter((field, i) => !/^bcc[ \t]*:/i.test(i === 0 ? field : field.replace(/^\r?\n/, '')))
   const out = kept.join('').replace(/^\r?\n/, '')
   return new Uint8Array(Buffer.from(out + (end < 0 ? '' : text.slice(end)), 'latin1'))
+}
+
+/** Hands one message to the outbound queue as the account's owner; returns its trace id. */
+export async function enqueueMessage(
+  queue: QueueStore,
+  route: SubmissionRoute,
+  account: JmapAccount,
+  envelope: Envelope,
+  bytes: Uint8Array,
+  note: Readonly<Record<string, string>>,
+  ctx: MethodContext,
+): Promise<TraceId> {
+  const traceId = randomBytes(8).toString('hex') as TraceId
+  const owner = account.owner
+  await queue.enqueue(
+    {
+      traceId,
+      tenant: null,
+      mailFrom: address(envelope.mailFrom.email),
+      mailParams: params(envelope.mailFrom.parameters),
+      rcpts: envelope.rcptTo.map((r) => {
+        const a = address(r.email)
+        return { address: a, params: params(r.parameters), destination: route(a) }
+      }),
+      notes: { jmap: { account: account.id, ...note } },
+      origin: {
+        session: null,
+        txn: null,
+        remoteIp: null,
+        auth: {
+          principal: (owner.principalId ?? owner.username) as PrincipalId,
+          account: owner.accountId,
+          username: owner.username,
+          authzid: null,
+          mechanism: 'jmap',
+          credential: 'token',
+          tenant: null,
+          domain: (owner.username.split('@')[1] ?? null) as DomainName | null,
+        },
+      },
+      dsn: {},
+      body: new ReadableStream({
+        start(c) {
+          c.enqueue(bytes)
+          c.close()
+        },
+      }),
+    },
+    ctx.signal,
+  )
+  return traceId
 }
 
 export interface SubmissionOptions {
@@ -151,44 +202,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
         await readAll(await account.store.openPart({ blob: rec.blobId, start: 0, end: rec.size }, ctx.signal)),
       ),
     )
-    const traceId = randomBytes(8).toString('hex') as TraceId
-    const owner = account.owner
-    await queue.enqueue(
-      {
-        traceId,
-        tenant: null,
-        mailFrom: address(envelope.mailFrom.email),
-        mailParams: params(envelope.mailFrom.parameters),
-        rcpts: envelope.rcptTo.map((r) => {
-          const a = address(r.email)
-          return { address: a, params: params(r.parameters), destination: opts.route(a) }
-        }),
-        notes: { jmap: { account: account.id, emailId: rec.id } },
-        origin: {
-          session: null,
-          txn: null,
-          remoteIp: null,
-          auth: {
-            principal: (owner.principalId ?? owner.username) as PrincipalId,
-            account: owner.accountId,
-            username: owner.username,
-            authzid: null,
-            mechanism: 'jmap',
-            credential: 'token',
-            tenant: null,
-            domain: (owner.username.split('@')[1] ?? null) as DomainName | null,
-          },
-        },
-        dsn: {},
-        body: new ReadableStream({
-          start(c) {
-            c.enqueue(bytes)
-            c.close()
-          },
-        }),
-      },
-      ctx.signal,
-    )
+    const traceId = await enqueueMessage(queue, opts.route, account, envelope, bytes, { emailId: rec.id }, ctx)
     ctx.log.info(`queued submission of ${rec.id}`, { trace_id: traceId, rcpts: envelope.rcptTo.length })
     sent.push(...header('to'), ...header('cc'), ...header('bcc'))
     return {

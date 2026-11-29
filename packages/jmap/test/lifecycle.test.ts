@@ -13,7 +13,7 @@ import {
 } from '@haraka/store'
 import { createJmapServer, type JmapPrincipal, serveJmap, tokenAuthenticator } from '../src/index.ts'
 import { PushService } from './push/push-service.ts'
-import { type Harness, harness, type Json, message, only, USING } from './support.ts'
+import { type Harness, harness, type Json, message, only, track, USING } from './support.ts'
 
 const NOBODY: JmapPrincipal = { username: 'nobody', accountId: 'acc-n' as AccountId, name: 'n', emails: [] }
 
@@ -51,11 +51,11 @@ async function serve(store: StoreService, principal: JmapPrincipal) {
     logs,
     call,
     jmap,
-    async close() {
+    close: track(async () => {
       await jmap.close()
       http.closeAllConnections()
       await new Promise((r) => http.close(r))
-    },
+    }),
   }
 }
 

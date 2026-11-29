@@ -38,6 +38,7 @@ export const CAP = {
   blob: 'urn:ietf:params:jmap:blob',
   quota: 'urn:ietf:params:jmap:quota',
   contacts: 'urn:ietf:params:jmap:contacts',
+  mdn: 'urn:ietf:params:jmap:mdn',
   vapid: 'urn:ietf:params:jmap:webpush-vapid',
 } as const
 

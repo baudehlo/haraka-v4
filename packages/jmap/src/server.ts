@@ -13,6 +13,7 @@ import { emailMethods } from './mail/email.ts'
 import { emailSetMethods } from './mail/email-set.ts'
 import { identityMethods } from './mail/identity.ts'
 import { mailboxMethods } from './mail/mailbox.ts'
+import { mdnMethods } from './mail/mdn.ts'
 import { COLLATIONS, queryMethods } from './mail/query.ts'
 import { defaultRoute, type SubmissionRoute, submissionMethods } from './mail/submission.ts'
 import { snippetMethods, threadMethods } from './mail/thread.ts'
@@ -190,6 +191,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     return openAccount(ctx.principal)
   }
 
+  const submission = { queue: opts.queue ?? (() => undefined), route: opts.route ?? defaultRoute, now }
   const email = emailMethods(resolve)
   const query = queryMethods(resolve)
   const sets = emailSetMethods(resolve, { hostname: opts.hostname ?? 'localhost', now })
@@ -207,7 +209,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     ...threadMethods(resolve),
     ...snippetMethods(resolve),
     ...identityMethods(resolve),
-    ...submissionMethods(resolve, { queue: opts.queue ?? (() => undefined), route: opts.route ?? defaultRoute, now }),
+    ...submissionMethods(resolve, submission),
+    ...mdnMethods(resolve, submission),
     ...vacationMethods(resolve),
     ...blobMethods(resolve, limits),
     ...quotaMethods(resolve),
@@ -247,6 +250,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       },
       [CAP.quota]: {},
       [CAP.contacts]: { maxAddressBooksPerCard: null, mayCreateAddressBook: true },
+      [CAP.mdn]: {},
     }
     const wsBase = base.replace(/^http/, 'ws')
     const body = {
@@ -259,6 +263,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         [CAP.blob]: {},
         [CAP.quota]: {},
         [CAP.contacts]: {},
+        [CAP.mdn]: {},
         ...(opts.vapid ? { [CAP.vapid]: { applicationServerKey: toBase64url(opts.vapid.publicKey) } } : {}),
       },
       accounts: {
