@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import DOMPurify from 'dompurify'
 import { JSDOM } from 'jsdom'
-import { createSanitiser, FRAME_SANDBOX, frameCsp, frameDocument } from '../src/sanitise.ts'
+import { cleanComposeHtml, createSanitiser, FRAME_SANDBOX, frameCsp, frameDocument } from '../src/sanitise.ts'
 
 const window = new JSDOM('').window
 const sanitise = createSanitiser(DOMPurify(window as unknown as Parameters<typeof DOMPurify>[0]))
@@ -98,4 +98,16 @@ test('a hook error does not leave the sanitiser in a pass', () => {
     /boom/,
   )
   assert.equal(broken('<img src="https://x/y">', { allowRemote: false }).remoteBlocked, 1)
+})
+
+test('cleanComposeHtml keeps formatting and drops active content, styles sheets, ids and classes', () => {
+  const purify = DOMPurify(window as unknown as Parameters<typeof DOMPurify>[0])
+  createSanitiser(purify)
+  assert.equal(
+    cleanComposeHtml(
+      purify,
+      '<b id="x" class="y">bold</b><style>p{}</style><script>1</script><a href="javascript:1">j</a><a href="https://ex.com">ok</a><ul><li style="color:red">i</li></ul><form><input></form>',
+    ),
+    '<b>bold</b><a>j</a><a href="https://ex.com">ok</a><ul><li style="color:red">i</li></ul>',
+  )
 })

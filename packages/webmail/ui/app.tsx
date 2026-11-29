@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify'
 import type { JSX } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { AuthClient } from '../src/auth.ts'
-import { type Draft, draftFromEmail, emptyDraft, forwardDraft, replyDraft } from '../src/compose.ts'
+import { type Draft, draftFromEmail, emptyDraft, forwardDraft, replyDraft, textToHtml } from '../src/compose.ts'
 import type { RuntimeConfig } from '../src/runtime-config.ts'
 import { KeyMap } from '../src/keys.ts'
 import { formatRoute, parseRoute, type Route } from '../src/routes.ts'
@@ -17,6 +17,7 @@ import { MessageList } from './list.tsx'
 import { Reader, Toolbar } from './reader.tsx'
 import { Settings } from './settings.tsx'
 import { Sidebar } from './sidebar.tsx'
+import { composeMode } from './theme.ts'
 
 const sanitise = createSanitiser(DOMPurify)
 const composeKeys = new WeakMap<ComposeController, number>()
@@ -53,7 +54,12 @@ export function App({
   const openCompose = useCallback(
     (draft: Draft, savedId: string | null = null) => {
       compose?.close().catch(() => {})
-      const c = new ComposeController(model, draft, { savedId, undoSendMs: config.undoSendMs })
+      // A new message follows the remembered mode; a saved draft keeps its own.
+      const start =
+        savedId === null && draft.html === undefined && composeMode() === 'rich'
+          ? { ...draft, html: textToHtml(draft.body) }
+          : draft
+      const c = new ComposeController(model, start, { savedId, undoSendMs: config.undoSendMs })
       composeSeq += 1
       composeKeys.set(c, composeSeq)
       setCompose(c)

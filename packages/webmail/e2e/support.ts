@@ -9,7 +9,15 @@ export interface ServerState {
   outbox: { from: string; rcpt: string[]; subject: string }[]
   vacation: Record<string, unknown>
   identities: Record<string, unknown>[]
-  emails: { id: string; subject: string; mailboxes: string[]; keywords: Record<string, true>; attachments: string[] }[]
+  emails: {
+    id: string
+    subject: string
+    mailboxes: string[]
+    keywords: Record<string, true>
+    attachments: string[]
+    text: string | null
+    html: string | null
+  }[]
 }
 
 export async function serverState(request: APIRequestContext): Promise<ServerState> {

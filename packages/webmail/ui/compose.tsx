@@ -4,7 +4,10 @@ import { collectContacts } from '../src/contacts.ts'
 import { formatSize } from '../src/format.ts'
 import type { ComposeController } from '../src/state/compose.ts'
 import { useApp, useStore } from './hooks.ts'
+import { textToHtml } from '../src/compose.ts'
 import { AddressInput } from './address-input.tsx'
+import { setComposeMode } from './theme.ts'
+import { RichEditor } from './rich-editor.tsx'
 import { Icon } from './icons.tsx'
 
 export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () => void }): JSX.Element {
@@ -35,6 +38,8 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
     const t = setInterval(() => setNow(Date.now()), 250)
     return () => clearInterval(t)
   }, [s.status])
+
+  const rich = s.draft.html !== undefined && s.draft.html !== null
 
   const contacts = useMemo(
     () => collectContacts(model.emails.values(), new Set(identities.map((i) => i.email.toLowerCase()))),
@@ -151,14 +156,18 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
           <input type="text" name="subject" {...field('subject')} />
         </label>
       </div>
-      <textarea
-        ref={body}
-        class="compose-body"
-        name="body"
-        aria-label="Message"
-        value={s.draft.body}
-        onInput={(e) => c.update({ body: e.currentTarget.value })}
-      />
+      {rich ? (
+        <RichEditor initial={s.draft.html ?? ''} onChange={(html, text) => c.update({ html, body: text })} />
+      ) : (
+        <textarea
+          ref={body}
+          class="compose-body"
+          name="body"
+          aria-label="Message"
+          value={s.draft.body}
+          onInput={(e) => c.update({ body: e.currentTarget.value })}
+        />
+      )}
       {s.draft.attachments.length || s.uploads ? (
         <ul class="attachments">
           {s.draft.attachments.map((a) => (
@@ -191,6 +200,17 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
           <Icon name="attach" /> Attach
         </button>
         <input ref={files} type="file" multiple hidden onChange={(e) => addFiles(e.currentTarget.files)} />
+        <button
+          type="button"
+          class="link"
+          onClick={() => {
+            const next = !rich
+            setComposeMode(next ? 'rich' : 'plain')
+            c.update({ html: next ? textToHtml(s.draft.body) : null })
+          }}
+        >
+          {rich ? 'Plain text' : 'Rich text'}
+        </button>
         <span class="grow" />
         <button type="button" class="link danger" onClick={() => c.discard()}>
           Discard

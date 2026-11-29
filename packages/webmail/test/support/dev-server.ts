@@ -103,6 +103,8 @@ export async function devServer(opts: DevServerOptions = {}): Promise<DevServer>
           mailboxes: Object.keys(e.mailboxIds).map((m) => a.mailboxes.get(m)?.name),
           keywords: e.keywords,
           attachments: e.attachments.map((x) => x.name),
+          text: e.text,
+          html: e.html,
         })),
       })
     }

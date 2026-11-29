@@ -18,3 +18,14 @@ export function setTheme(theme: Theme): void {
   else localStorage.setItem(KEY, theme)
   applyTheme(theme)
 }
+
+/** Whether new messages start in rich text; the compose window's toggle remembers the last choice. */
+const COMPOSE_KEY = 'webmail.compose'
+
+export function composeMode(): 'rich' | 'plain' {
+  return localStorage.getItem(COMPOSE_KEY) === 'rich' ? 'rich' : 'plain'
+}
+
+export function setComposeMode(mode: 'rich' | 'plain'): void {
+  localStorage.setItem(COMPOSE_KEY, mode)
+}
