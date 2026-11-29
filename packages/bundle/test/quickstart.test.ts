@@ -142,6 +142,7 @@ describe('haraka quickstart', () => {
   })
 
   test('SMTP submission over TLS with the admin login delivers to the local mailbox; IMAP reads it', async () => {
+    assert.ok(port('managesieve') > 0)
     const smtp = await tlsClient(port('submissions'))
     await smtp.until(/^220 .*\r\n/m)
     smtp.send('EHLO client.test')

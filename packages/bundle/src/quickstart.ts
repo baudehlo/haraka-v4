@@ -61,6 +61,7 @@ const SERVICES = [
   '@haraka/auth',
   'store',
   'smtp',
+  '@haraka/managesieve',
   'deliver',
   'outbound',
   '@haraka/imap',
@@ -88,7 +89,7 @@ export function generatedPassword(): string {
 }
 
 export function portsOf(plan: PortPlan) {
-  const std = { mx: 25, submission: 587, submissions: 465, imap: 143, imaps: 993, http: 443 }
+  const std = { mx: 25, submission: 587, submissions: 465, imap: 143, imaps: 993, managesieve: 4190, http: 443 }
   if (plan === 'standard') return std
   const add = plan === 'ephemeral' ? null : plan.offset
   return Object.fromEntries(Object.entries(std).map(([k, v]) => [k, add === null ? 0 : v + add])) as typeof std
@@ -125,6 +126,10 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
       fs: { dir: data('blobs') },
     }),
     'config/outbound.ini': ini({ main: { me: o.host } }),
+    'config/deliver.ini': ini({ main: { concurrency: 4 }, srs: { secret: randomBytes(24).toString('hex') } }),
+    'config/managesieve.ini': ini({
+      'listener:managesieve': { host: listen, port: ports.managesieve, tls: 'starttls' },
+    }),
     'config/auth.ini': ini({
       main: { secret_key: randomBytes(32).toString('hex') },
       directory: { backend: 'sqlite', path: data('directory.sqlite') },
@@ -171,7 +176,7 @@ export async function quickstart(options: QuickstartOptions, seams: QuickstartSe
 
   for (const d of ['config', 'data', 'queue']) await fs.mkdir(path.join(root, d), { recursive: true, mode: 0o750 })
   for (const [name, content] of Object.entries(files)) {
-    const secret = name === 'config/auth.ini'
+    const secret = name === 'config/auth.ini' || name === 'config/deliver.ini'
     await fs.writeFile(path.join(root, name), content, { mode: secret ? 0o600 : 0o644 })
   }
   const tls = seams.certificate([host, `mta-sts.${domain}`, `autoconfig.${domain}`, `autodiscover.${domain}`])

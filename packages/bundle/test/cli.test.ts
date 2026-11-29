@@ -94,7 +94,15 @@ test('a dev install with offset ports, then the doctor over the given DNS', asyn
 
 test('helpers', () => {
   assert.equal(ini({ a: { x: 1, y: true } }), '[a]\nx=1\ny=true\n')
-  assert.deepEqual(portsOf('ephemeral'), { mx: 0, submission: 0, submissions: 0, imap: 0, imaps: 0, http: 0 })
+  assert.deepEqual(portsOf('ephemeral'), {
+    mx: 0,
+    submission: 0,
+    submissions: 0,
+    imap: 0,
+    imaps: 0,
+    managesieve: 0,
+    http: 0,
+  })
   assert.equal(portsOf('standard').submissions, 465)
   assert.notEqual(generatedPassword(), generatedPassword())
 })
