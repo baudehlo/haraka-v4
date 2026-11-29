@@ -206,12 +206,12 @@ describe('one timer per chain', () => {
     const runner = new HookRunner()
     runner.register(
       'mail',
-      plugin('slowish', (next: () => void) => setTimeout(next, 30), 0.05),
+      plugin('slowish', (next: () => void) => setTimeout(next, 30), 5),
       'hook',
     )
     runner.register(
       'mail',
-      plugin('quick', (next: () => void) => setTimeout(next, 30), 0.05),
+      plugin('quick', (next: () => void) => setTimeout(next, 30), 5),
       'hook',
     )
     runner.register(
@@ -227,7 +227,8 @@ describe('one timer per chain', () => {
       msg: 'plugin timeout',
     })
     const took = performance.now() - start
-    assert.ok(took >= 75 && took < 140, `${took}`)
+    // 30 + 30 + stuck's own 20 ms; the earlier plugins' 5 s timeout would take far longer.
+    assert.ok(took >= 75 && took < 2500, `${took}`)
     assert.deepEqual(
       conn.logs.filter((l) => l.startsWith('logcrit')),
       ['logcrit Plugin stuck timed out on hook mail - make sure it calls the callback'],
