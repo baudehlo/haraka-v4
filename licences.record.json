@@ -125,6 +125,9 @@
   "fast-xml-parser": [
     "MIT"
   ],
+  "fsevents": [
+    "MIT"
+  ],
   "haraka-config": [
     "MIT"
   ],
@@ -324,6 +327,9 @@
     "MIT"
   ],
   "undici-types": [
+    "MIT"
+  ],
+  "uqr": [
     "MIT"
   ],
   "w3c-xmlserializer": [

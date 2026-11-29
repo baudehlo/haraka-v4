@@ -1,0 +1,133 @@
+import { ApiError, type ApiClient, seg } from './api.ts'
+
+/** The server core's routes under `/api/v1` (packages/haraka/src/admin.ts). */
+export interface HealthReport {
+  readonly live: boolean
+  readonly ready: boolean
+  readonly checks: readonly { readonly name: string; readonly ok: boolean; readonly detail?: string }[]
+}
+
+export type QueueState = 'ready' | 'deferred' | 'leased' | 'quarantined'
+
+export interface QueueFilter {
+  readonly class?: string
+  readonly domain?: string
+  readonly from?: string
+  readonly rcpt?: string
+  readonly state?: QueueState
+  /** Epoch ms: items queued before. */
+  readonly olderThan?: number
+}
+
+export interface QueueRecipient {
+  readonly address: unknown
+  readonly status: 'pending' | 'delivered' | 'deferred' | 'bounced'
+  readonly attempts: number
+  readonly lastReply?: { readonly code: number; readonly enhanced?: string; readonly lines: readonly string[] }
+}
+
+export interface QueueItem {
+  readonly id: string
+  readonly traceId: string
+  readonly tenant: string | null
+  readonly destination: {
+    readonly class: string
+    readonly domain: string
+    readonly transport: string
+    readonly relay: { host: string; port: number } | null
+  }
+  readonly mailFrom: unknown
+  readonly rcpts: readonly QueueRecipient[]
+  readonly origin: { readonly session: string | null; readonly txn: string | null; readonly remoteIp: string | null }
+  readonly size: number
+  readonly queuedAt: number
+  readonly nextAttemptAt: number
+  readonly attempts: number
+  readonly priority: number
+  readonly quarantined?: { readonly reason: string; readonly at: number }
+}
+
+export interface QueueStats {
+  readonly items: number
+  readonly bytes: number
+  readonly byClass: Readonly<Record<string, number>>
+  readonly oldest: number | null
+}
+
+export interface Explanation {
+  readonly id: string
+  readonly decisions: readonly {
+    readonly hook?: string
+    readonly plugin?: string
+    readonly decision?: unknown
+    readonly decidedBy?: unknown
+    readonly [k: string]: unknown
+  }[]
+  readonly changes: readonly Record<string, unknown>[]
+}
+
+/**
+ * These routes are an `operator` mount: the http.ini admin token, or a loopback peer when no token is set. They do not
+ * take the s-auth session (docs/s-admin/admin-ui/requests.md), so a 401 here is `operator-required`, not a sign-out.
+ */
+export const OPERATOR_REQUIRED = 'operator-required'
+
+export class ServerApi {
+  readonly #api: ApiClient
+  constructor(api: ApiClient) {
+    this.#api = api
+  }
+
+  async #call<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run()
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) throw new ApiError(401, OPERATOR_REQUIRED, err.detail)
+      throw err
+    }
+  }
+
+  /** 503 still carries the report (not ready); it is returned, not thrown. */
+  readyz = (): Promise<HealthReport> =>
+    this.#call(async () => {
+      try {
+        return await this.#api.get<HealthReport>('/readyz')
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 503 && err.type === 'http-503') {
+          return { live: true, ready: false, checks: [{ name: 'server', ok: false, detail: err.detail ?? 'not ready' }] }
+        }
+        throw err
+      }
+    })
+  metrics = (): Promise<string> => this.#call(() => this.#api.text('/metrics'))
+  queue = (filter: QueueFilter = {}, page: { cursor?: string; limit?: number } = {}) =>
+    this.#call(() =>
+      this.#api.get<{ items: readonly QueueItem[]; cursor: string | null }>(
+        `/queue${queueQuery(filter, page.limit === undefined ? {} : { limit: String(page.limit) }, page.cursor)}`,
+      ),
+    )
+  stats = (): Promise<QueueStats> => this.#call(() => this.#api.get('/queue/stats'))
+  item = (id: string): Promise<QueueItem> => this.#call(() => this.#api.get(`/queue/${seg(id)}`))
+  /** Makes matching deferred items ready now; the number retried. */
+  retry = async (filter: QueueFilter = {}): Promise<number> =>
+    (await this.#call(() => this.#api.post<{ retried: number }>(`/queue/retry${queueQuery(filter)}`))).retried
+  remove = (id: string): Promise<void> =>
+    this.#call(async () => {
+      await this.#api.json('DELETE', `/queue/${seg(id)}`)
+    })
+  explain = (id: string): Promise<Explanation> => this.#call(() => this.#api.get(`/explain/${seg(id)}`))
+}
+
+/** The query string the core's `queueFilter()` reads; empty fields are left out. */
+export function queueQuery(filter: QueueFilter, extra: Readonly<Record<string, string>> = {}, cursor?: string): string {
+  const p = new URLSearchParams()
+  for (const k of ['class', 'domain', 'from', 'rcpt', 'state'] as const) {
+    const v = filter[k]
+    if (v) p.set(k, v)
+  }
+  if (filter.olderThan !== undefined) p.set('older_than', String(filter.olderThan))
+  for (const [k, v] of Object.entries(extra)) p.set(k, v)
+  if (cursor) p.set('cursor', cursor)
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
