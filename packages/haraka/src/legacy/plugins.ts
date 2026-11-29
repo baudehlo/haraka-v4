@@ -1,0 +1,165 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: v3 plugin objects are untyped
+import type { Action, Decision, PluginDefinition, PluginBinding, Session, Transaction } from '@haraka/core'
+import { PluginError } from '@haraka/core'
+import {
+  HookRunner,
+  type LegacyHookTarget,
+  type LegacyResult,
+  legacyDecision,
+  Plugin,
+  toShape,
+  type AddressShape,
+} from '@haraka/legacy'
+import constants from 'haraka-constants'
+
+const { cont, ok } = constants
+
+/** The verdict behind each decision a legacy plugin returned; the reply mapper reads it (01 §2.5 table). */
+export const legacyVerdicts = new WeakMap<object, LegacyResult>()
+
+/** A loaded v3 plugin as the runner needs it. */
+export interface LegacyPlugin {
+  readonly name: string
+  timeout: number
+  readonly hooks: Record<string, string[]>
+  readonly address_shape: AddressShape
+  [method: string]: unknown
+}
+
+/**
+ * Loads a v3 plugin the way plugins.js does: compile, `register()`, then every `hook_<name>` method (plugins.js
+ * `_register_plugin`). The install root (`HARAKA`) decides where `plugins/`, `node_modules/` and `config/` are.
+ */
+export function loadLegacyPlugin(name: string): LegacyPlugin {
+  const plugin = new Plugin(name) as unknown as LegacyPlugin & {
+    register(): void
+    register_hook(h: string, m: string): void
+  }
+  plugin.register()
+  for (const method in plugin) {
+    const hook = /^hook_(\w+)\b/.exec(method)?.[1]
+    if (hook !== undefined && !(plugin.hooks[hook] ?? []).includes(method)) plugin.register_hook(hook, method)
+  }
+  return plugin
+}
+
+/** What the wrapper needs to know about each hook of the composed map. */
+export interface LegacyHookInfo {
+  readonly kind: 'decide' | 'provide' | 'transform' | 'lifecycle' | 'observe'
+  readonly decisions?: readonly Action[]
+}
+
+/** The compat objects a session's legacy hooks run on; the SMTP session binds them when it starts. */
+export interface CompatBinding {
+  readonly connection: LegacyHookTarget & Record<string, any>
+}
+
+const compat = new WeakMap<object, CompatBinding>()
+
+export function bindLegacy(target: Session | object, binding: CompatBinding): void {
+  compat.set(target, binding)
+}
+
+const v3Params = (params: Readonly<Record<string, string | true>>) => {
+  const out: Record<string, string | null> = {}
+  for (const [k, v] of Object.entries(params)) out[k] = v === true ? null : v
+  return out
+}
+
+type Ctx = { readonly session?: Session | null; readonly txn?: Transaction | null; readonly server?: object | null }
+
+/**
+ * v3's positional hook params (connection.js `run_hooks` calls), built from the v4 arguments and the compat
+ * transaction. Addresses are re-shaped per plugin (02 §5.4).
+ */
+function paramsFor(hook: string, args: readonly unknown[], conn: Record<string, any>, shape: AddressShape): unknown {
+  const shaped = (a: unknown) => toShape(a, shape)
+  const txn = conn.transaction
+  switch (hook) {
+    case 'mail':
+      return [shaped(txn?.mail_from), v3Params((args[1] ?? {}) as Record<string, string | true>)]
+    case 'rcpt': {
+      const rcpt = txn?.rcpt_to[txn.rcpt_to.length - 1]
+      const params = (args[0] as { params?: Record<string, string | true> } | undefined)?.params ?? {}
+      return [shaped(rcpt), v3Params(params)]
+    }
+    case 'rcpt_ok':
+      return shaped(txn?.rcpt_to[txn.rcpt_to.length - 1])
+    case 'unrecognized_command':
+      return [args[0], args[1]]
+    case 'queue_ok':
+      return (args[0] as { text?: string } | undefined)?.text
+    case 'init_master':
+    case 'init_child':
+      return conn
+    default:
+      return args.length > 1 ? args : args[0]
+  }
+}
+
+/** A receipt for v3 `queue`/`queue_outbound` OK: the plugin's msg becomes the 250 text (connection.js queue_msg). */
+const receipt = (conn: Record<string, any>, msg: unknown) => ({
+  id: String(conn.transaction?.uuid ?? conn.uuid),
+  ...(typeof msg === 'string' && msg !== '' ? { text: msg } : {}),
+})
+
+/**
+ * A v3 plugin as one kernel definition (00 §5.1), so legacy and native plugins interleave in config/plugins order.
+ * Each hook runs the plugin's methods through the faithful v3 runner on the session's compat Connection. The verdict
+ * is kept beside the decision so the SMTP session answers with the v3 reply table, oddities included. A crash under
+ * on_error=tempfail is rethrown as a PluginError so the kernel answers it like a native crash.
+ */
+export function legacyPluginDefinition(
+  plugin: LegacyPlugin,
+  table: Readonly<Record<string, LegacyHookInfo>>,
+  binding: PluginBinding,
+  serverTarget: () => LegacyHookTarget & Record<string, any>,
+): PluginDefinition<Record<string, never>> {
+  const onError = () => binding.on_error ?? 'tempfail'
+  const runner = new HookRunner({ onError })
+  const hooks: Record<string, (ctx: Ctx, ...args: unknown[]) => unknown> = {}
+  for (const [hook, methods] of Object.entries(plugin.hooks)) {
+    const info = table[hook]
+    if (info === undefined) continue
+    for (const method of methods) runner.register(hook, plugin as never, method)
+    const allowed = new Set(info.decisions ?? [])
+    const settle = (r: LegacyResult | null, conn: Record<string, any>, value: unknown): unknown => {
+      if (info.kind === 'transform') return conn.capabilities ?? value
+      if (r === null || r.retval === cont) return undefined
+      if (r.failure === 'throw' || r.failure === 'reject' || r.failure === 'timeout') {
+        if (r.failure === 'timeout') return undefined
+        throw new PluginError(plugin.name, hook, r.failure)
+      }
+      if (info.kind === 'provide' && r.retval === ok) {
+        if (hook === 'queue' || hook === 'queue_outbound') return receipt(conn, r.msg)
+        if (hook === 'lookup_rdns') return typeof r.msg === 'string' && r.msg !== '' ? r.msg : 'Unknown'
+      }
+      if (info.kind !== 'decide' && info.kind !== 'provide') return undefined
+      const decision: Decision | undefined =
+        hook === 'unrecognized_command' && r.retval === ok
+          ? { action: 'reply', reply: { code: 0, lines: [] } }
+          : legacyDecision(hook, r)
+      if (decision === undefined) return undefined
+      // A verdict the hook cannot carry natively (`OK` on noop) keeps the chain going; the table gives it no reply of its own.
+      if (allowed.size > 0 && !allowed.has(decision.action)) return undefined
+      legacyVerdicts.set(decision, r)
+      return decision
+    }
+    hooks[hook] = (ctx, ...args) => {
+      const target = ctx.session ?? ctx.server ?? null
+      const bound = target === null ? undefined : compat.get(target)
+      const conn = target === ctx.server ? serverTarget() : bound?.connection
+      if (conn === undefined) throw new Error(`${plugin.name}: no compat connection bound to this session`)
+      // Observe hooks run after the reply, possibly beside the next phase: a child view keeps their chain state apart.
+      const on = info.kind === 'observe' ? Object.create(conn) : conn
+      if (info.kind === 'transform') conn.capabilities = [...(args[0] as string[])]
+      const r = runner.run(
+        hook,
+        on,
+        paramsFor(hook, info.kind === 'transform' ? args.slice(1) : args, conn, plugin.address_shape),
+      )
+      return r instanceof Promise ? r.then((x) => settle(x, conn, args[0])) : settle(r, conn, args[0])
+    }
+  }
+  return { kind: 'plugin', name: plugin.name, hooks: hooks as never }
+}
