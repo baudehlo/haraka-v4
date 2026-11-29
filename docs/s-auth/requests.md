@@ -21,6 +21,20 @@
   HTTP Basic over plain HTTP. Without it, HTTP auth failures count per account only.
 - Listeners (SMTP, HTTP) call `services.get(banServiceRef).isBanned(remoteIp, signal)` at connect and refuse a
   banned client (SMTP `421 4.7.0`).
+- SMTP AUTH drops `SaslStep` success `data`: SCRAM's server-final (`v=…`) never reaches the client
+  (`packages/haraka/src/smtp/session.ts` sends 235 at once). RFC 4954 §4: send the data as a `334` challenge, wait
+  for the client's empty line, then `235`. Strict SCRAM clients refuse a 235 without `v=`.
+- `examples/suite`: replace `./dev-directory.ts` in `config/services` with `@haraka/auth` (first line) and add
+  `config/auth.ini`:
+  ```ini
+  [bootstrap]
+  accounts=config/accounts.json
+  operator=admin@suite.test
+  password=admin-dev-password
+  ```
+  The same `accounts.json` is imported into the SQLite directory (`data/directory.sqlite`) on first start. Verified
+  2026-11-29 on a copy of the suite: SMTP AUTH PLAIN, SCRAM-SHA-256 and SCRAM-SHA-256-PLUS (tls-exporter) on 465;
+  `/auth/login`, `/auth/token` and `/api/v1/directory/principals` on the HTTP listener.
 - If the server provides a `kvServiceRef` (Redis), provide it before the auth factory runs: auth uses it for
   sessions and ban counters (`[kv] backend = auto`).
 
