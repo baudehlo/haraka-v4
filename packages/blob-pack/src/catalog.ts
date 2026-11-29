@@ -92,9 +92,9 @@ export class Catalog {
 
   constructor(file: string) {
     this.db = new DatabaseSync(file)
-    this.db.exec(
-      'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA checkpoint_fullfsync = ON; PRAGMA busy_timeout = 10000',
-    )
+    // busy_timeout first: processes opening a new directory together race for the WAL switch and the schema.
+    this.db.exec('PRAGMA busy_timeout = 10000')
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA checkpoint_fullfsync = ON')
     this.db.exec(SCHEMA)
     this.#s = prepare(this.db)
   }

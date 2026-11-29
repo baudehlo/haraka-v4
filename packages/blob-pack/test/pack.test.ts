@@ -491,7 +491,7 @@ describe('blob-pack', () => {
     await w.write(bytesOf('signalled'))
     const { id } = await w.commit(live)
     assert.equal(await store.has(id, live), true)
-    assert.ok((await store.size(id, live)) ?? 0 > 0)
+    assert.ok(((await store.size(id, live)) ?? 0) > 0)
     assert.ok((await readAll(await store.get(id, { start: 0, end: 4 }, live))).length === 4)
     for await (const page of store.list(live)) assert.ok(page.length)
     assert.deepEqual(await store.sweep(() => true, { graceMs: 0 }, live), { removed: 0, bytes: 0 })
