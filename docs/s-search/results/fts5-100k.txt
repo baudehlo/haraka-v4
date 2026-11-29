@@ -1,0 +1,15 @@
+[bench] fts5: 50000 indexed
+[bench] fts5: 100000 indexed
+fts5: 100000 messages, 255.3 MiB text, 1240 msg/s, index 693.3 MiB (2.72× text)
+| query | hits | p50 ms | p95 ms |
+| --- | --- | --- | --- |
+| body common word | 100000 | 245.0 | 285.8 |
+| body rank-100 word | 72359 | 144.2 | 462.1 |
+| body rank-20000 word | 84 | 91.4 | 573.2 |
+| body absent word | 0 | 0.0 | 0.2 |
+| body 3 chars | 93359 | 77.0 | 108.4 |
+| body 10-char phrase | 30239 | 203.6 | 240.6 |
+| body non-latin | 298 | 0.3 | 0.8 |
+| subject rank-100 word | 3142 | 20.9 | 24.0 |
+| from address | 21 | 2.5 | 2.8 |
+| text rank-5000 word | 3637 | 45.2 | 49.1 |
