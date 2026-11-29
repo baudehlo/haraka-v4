@@ -59,3 +59,10 @@ node conformance/imap/server.ts --port 23143 --lmtp-port 23024 --store sqlite --
 docker run --rm -v $PWD/conformance/work/imaptest-src/src/tests:/tests:ro dovecot/imaptest:latest \
   host=host.docker.internal port=23143 user=imaptest pass=pass test=/tests
 ```
+
+## Note on temp-dir cleanup (2026-11-29, ~03:20)
+
+During the disk alert I ran `find $TMPDIR -maxdepth 1 -name 'haraka-v4-model-*' -mmin +30 -exec rm -rf {} +`. That
+prefix is `conformance/lib/system.ts`'s, which any agent's model runs use, so it may have removed another agent's
+directory older than 30 minutes. I also removed `/tmp/haraka-imap-*` (made by `conformance/imap/server.ts`, used only
+by my runs). Since then only paths my runs created are deleted.
