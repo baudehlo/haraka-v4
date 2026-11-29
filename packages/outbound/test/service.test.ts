@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -20,6 +21,9 @@ import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
 import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
 import {
+  dkimKey,
+  dkimKeyStoreRef,
+  memoryKeyStore,
   outboundConfigShape,
   outboundHookTable,
   outboundService,
@@ -36,7 +40,7 @@ after(async () => {
   for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
 })
 
-function context(dir: string, extra: { kv?: boolean } = {}) {
+function context(dir: string, extra: { kv?: boolean; dkim?: boolean } = {}) {
   const lines: string[] = []
   const log = createLogger({ sinks: [jsonSink((l) => lines.push(l))], level: 'debug' }, { scope: 'worker:0' })
   const services = new ServiceRegistry()
@@ -55,6 +59,13 @@ function context(dir: string, extra: { kv?: boolean } = {}) {
       incr: async () => 0,
       delete: async () => true,
     })
+  }
+  if (extra.dkim) {
+    const { privateKey } = generateKeyPairSync('ed25519')
+    services.provide(
+      dkimKeyStoreRef,
+      memoryKeyStore([dkimKey('out.test', 'd1', privateKey.export({ type: 'pkcs8', format: 'pem' }) as string)]),
+    )
   }
   const kernel = createKernel<OutboundHooks>({
     hooks: outboundHookTable as HookTable<OutboundHooks>,
@@ -110,6 +121,41 @@ describe('outboundService', () => {
     assert.ok(lines.some((l) => l.includes('outbound.ini reload ignored')))
     fs.writeFileSync(path.join(dir, 'outbound.ini'), '[main]\nme=new.test\n')
     await config.reload('outbound.ini')
+    await svc.drain?.(100)
+    await config.close()
+  })
+
+  it('speaks implicit TLS to a relay on a submissions port (RFC 8314)', async () => {
+    const s = await startSink({ implicitTls: true, tls: { key: testCerts.key, cert: testCerts.cert } })
+    sinks.push(s)
+    const dir = configDir(
+      `[main]\nme=out.test\nlocal_mx_ok=true\npoll=50ms\n[tls]\nmode=verify\nca=$DIR/ca.pem\n[relay]\nhost=relay.test\nport=${s.port}\nimplicit_tls=true\n`,
+    )
+    const { ctx, store, config } = context(dir)
+    const svc = await outboundService()(ctx)
+    await svc.start?.()
+    await enqueue(store, { to: ['x@example.test'] })
+    await until(() => store.size === 0, 5000, 'delivery')
+    assert.equal(s.messages[0]?.tls, true)
+    assert.ok(!s.commands.some((c) => c.endsWith('STARTTLS')))
+    await svc.drain?.(100)
+    await config.close()
+  })
+
+  it('DKIM-signs the DSNs it sends when a key store is provided', async () => {
+    const s = await startSink({
+      onRcpt: (to) => (to.startsWith('bad') ? { code: 550, enhanced: '5.1.1', lines: ['no'] } : undefined),
+    })
+    sinks.push(s)
+    const dir = configDir(
+      `[main]\nme=out.test\nlocal_mx_ok=true\npoll=50ms\n[relay]\nhost=relay.test\nport=${s.port}\n`,
+    )
+    const { ctx, store, config } = context(dir, { dkim: true })
+    const svc = await outboundService()(ctx)
+    await svc.start?.()
+    await enqueue(store, { to: ['bad@example.test'] })
+    await until(() => s.messages.length === 1 && store.size === 0, 5000, 'the DSN')
+    assert.match(s.messages[0]?.body.toString() ?? '', /^DKIM-Signature: ?v=1; a=ed25519-sha256;[\s\S]*d=out\.test;/)
     await svc.drain?.(100)
     await config.close()
   })

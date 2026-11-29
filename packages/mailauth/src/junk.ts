@@ -9,7 +9,7 @@ export const junkNote = defineNote<{ reasons: string[]; mailbox: string }>('junk
 export const junkConfigShape = {
   main: {
     /** `check.finding=value` rules that file the message in Junk. */
-    rules: 'list=dmarc.disposition=quarantine,rspamd.verdict=add_header,rspamd.verdict=rewrite_subject',
+    rules: 'list=dmarc.disposition=quarantine,rspamd.action=add_header,rspamd.action=rewrite_subject',
     mailbox: 'string=Junk',
   },
 } as const

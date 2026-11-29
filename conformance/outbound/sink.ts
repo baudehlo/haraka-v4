@@ -55,6 +55,8 @@ export interface SinkOptions {
   readonly tls?: { readonly key: string; readonly cert: string } | null
   /** Offer STARTTLS without a certificate, so every handshake fails. */
   readonly brokenTls?: boolean
+  /** TLS from the first byte (RFC 8314) with `tls`; no STARTTLS then. */
+  readonly implicitTls?: boolean
   readonly pipelining?: boolean
   readonly dsn?: boolean
   readonly requireTls?: boolean
@@ -114,7 +116,7 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
     size(opts.maxSize ?? 0),
     enhancedStatusCodes,
     ...(opts.dsn === false ? [] : [dsn]),
-    ...(opts.tls || opts.brokenTls ? [starttls] : []),
+    ...((opts.tls && !opts.implicitTls) || opts.brokenTls ? [starttls] : []),
     ...(opts.requireTls ? [requireTls] : []),
     ...(opts.auth ? [auth(() => ['PLAIN'])] : []),
   ]
@@ -221,9 +223,13 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
           protocol: opts.mode ?? 'smtp',
           host: opts.host ?? '127.0.0.1',
           port: opts.port ?? 0,
-          implicitTls: false,
+          implicitTls: opts.implicitTls === true,
         },
-        tls: { mode: creds || opts.brokenTls ? 'starttls' : 'none', certStore, handshakeTimeoutMs: 5000 },
+        tls: {
+          mode: opts.implicitTls ? 'implicit' : creds || opts.brokenTls ? 'starttls' : 'none',
+          certStore,
+          handshakeTimeoutMs: 5000,
+        },
         proxy: { enabled: false, versions: [1, 2], trusted: [], headerTimeoutMs: 30_000 },
         timeouts: { idleMs: 60_000, writeStallMs: 30_000 },
         backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },

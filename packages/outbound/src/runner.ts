@@ -32,6 +32,7 @@ export interface RelaySettings {
   readonly port: number
   readonly auth?: { readonly user: string; readonly pass: string }
   readonly lmtp?: boolean
+  readonly implicitTls?: boolean
 }
 
 export interface RunnerSettings {
@@ -68,6 +69,8 @@ export interface RunnerOptions {
   readonly clock?: Pick<Clock, 'now'>
   readonly random?: () => number
   readonly classRules?: readonly ClassRule[]
+  /** Signs a DSN before it is queued (DKIM for `me`, so the report passes DMARC at the sender's provider). */
+  readonly signDsn?: (message: Uint8Array) => Promise<Uint8Array>
 }
 
 type Outcome = RecipientOutcome['outcome']
@@ -607,7 +610,7 @@ export class OutboundRunner {
       origin: { session: null, txn: item.origin.txn, remoteIp: null, auth: null },
       dsn: {},
       priority: item.priority,
-      body: streamOf(bytes),
+      body: streamOf(this.#o.signDsn ? await this.#o.signDsn(bytes) : bytes),
     }
     const queued = await this.#o.store.enqueue(req)
     this.#o.log

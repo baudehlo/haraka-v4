@@ -8,7 +8,7 @@ export interface DialTarget {
   /** SNI and the certificate name check: the MX or relay host name. */
   readonly servername: string
   readonly localAddress?: string
-  /** Plaintext first; STARTTLS follows when the policy asks. A relay on implicit TLS (465) is not supported yet. */
+  /** `starttls`: plaintext first, STARTTLS when the policy asks; `implicit`: TLS before the greeting (RFC 8314). */
   readonly tls: TlsOptions
   readonly connectTimeoutMs: number
 }
