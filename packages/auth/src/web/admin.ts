@@ -169,12 +169,16 @@ export class AdminApi {
     return { ...input, tenant: caller.tenant }
   }
 
-  async #setPassword(id: PrincipalId, body: Record<string, unknown>, signal: Cancellable) {
+  #password(body: Record<string, unknown>): string {
     const password = optionalString(body.password, 'password')
     if (!password || [...password].length < this.#minPassword) {
       throw new HttpError(400, 'weak-password', `at least ${this.#minPassword} characters`)
     }
-    await this.#admin.setPassword(id, password, signal)
+    return password
+  }
+
+  async #setPassword(id: PrincipalId, body: Record<string, unknown>, signal: Cancellable) {
+    await this.#admin.setPassword(id, this.#password(body), signal)
     await this.#sessions.revokeAll(id, signal)
   }
 
@@ -270,8 +274,9 @@ export class AdminApi {
       route('POST', 'directory/principals', 'tenant', async (ctx) => {
         const b = await body(ctx)
         const input = this.#checkPrincipalInput(ctx.caller, principalInput(b))
+        const password = b.password === undefined ? null : this.#password(b)
         const created = await this.#admin.upsertPrincipal(input, ctx.signal)
-        if (typeof b.password === 'string') await this.#setPassword(created.id, b, ctx.signal)
+        if (password !== null) await this.#admin.setPassword(created.id, password, ctx.signal)
         return json(created, 201)
       }),
       route('GET', 'directory/principals/:id', 'tenant', async ({ caller, params, signal }) =>
