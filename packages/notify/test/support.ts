@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import net from 'node:net'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { docker, runDetached } from '../../../conformance/lib/docker.ts'
+import { type Container, docker, runDetached } from '../../../conformance/lib/docker.ts'
 import type { WireBeacon } from '../src/subscriptions.ts'
 
 export async function freePort(): Promise<number> {
@@ -29,11 +29,20 @@ export interface Valkey {
 }
 
 /** valkey/valkey (BSD-3-Clause) on 127.0.0.1; a fixed host port so `docker restart` keeps it */
-export async function startValkey(name: string): Promise<Valkey> {
-  const port = await freePort()
+export async function startValkey(base: string): Promise<Valkey> {
   const password = 'haraka-test'
-  const args = ['-p', `127.0.0.1:${port}:6379`, 'valkey/valkey:latest', 'valkey-server', '--requirepass', password]
-  const container = await runDetached(name, [...args, '--save', '', '--appendonly', 'no'])
+  let port = 0
+  let container: Container | undefined
+  // another run can take the free port before Docker binds it
+  for (let attempt = 1; !container; attempt++) {
+    port = await freePort()
+    const args = ['-p', `127.0.0.1:${port}:6379`, 'valkey/valkey:latest', 'valkey-server', '--requirepass', password]
+    container = await runDetached(base, [...args, '--save', '', '--appendonly', 'no']).catch((err: Error) => {
+      if (attempt >= 5 || !/port is already allocated|address already in use/i.test(err.message)) throw err
+      return undefined
+    })
+  }
+  const { name } = container
   const ready = async () => {
     for (let i = 0; i < 300; i++) {
       const pong = await docker(['exec', name, 'valkey-cli', '-a', password, '--no-auth-warning', 'ping']).catch(

@@ -15,17 +15,17 @@ export interface S3Mock {
   stop(): Promise<void>
 }
 
-/** adobe/s3mock (Apache-2.0) on 127.0.0.1 and a free port; it accepts any credentials and checks no signatures */
+/** adobe/s3mock (Apache-2.0) on 127.0.0.1 and a Docker-chosen port; it accepts any credentials and checks no signatures */
 export async function startS3Mock(name: string): Promise<S3Mock> {
-  const port = await freePort()
-  const container = await runDetached(name, ['-p', `127.0.0.1:${port}:9090`, 'adobe/s3mock:latest'])
+  const container = await runDetached(name, ['-p', '127.0.0.1::9090', 'adobe/s3mock:latest'])
+  const port = (await docker(['port', container.name, '9090/tcp'])).trim().split('\n')[0]?.split(':').at(-1)
   const endpoint = `http://127.0.0.1:${port}`
   for (let i = 0; ; i++) {
     try {
       if ((await fetch(`${endpoint}/`)).status < 500) break
     } catch (err) {
       if (i > 300) {
-        const logs = await docker(['logs', name]).catch(() => '')
+        const logs = await docker(['logs', container.name]).catch(() => '')
         await container.stop()
         throw new Error(`s3mock did not start: ${(err as Error).message}\n${logs}`)
       }
