@@ -186,11 +186,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     worker,
   }
   const legacyServer = legacyRegistry.server as Record<string, any>
-  legacyServer.cluster = {
-    isPrimary: worker === 0,
-    isMaster: worker === 0,
-    worker: worker === 0 ? undefined : { id: worker },
-  }
+  // v3 sets server.cluster only in cluster mode; v4 plugin processes are always workers, never the primary
+  legacyServer.cluster = worker === 0 ? undefined : { isPrimary: false, isMaster: false, worker: { id: worker } }
   legacyLogger.add_log_methods(legacyServer, 'server')
   bindLegacy(server, { connection: legacyServer as never })
   const sessionOf = new WeakMap<object, SmtpSession>()

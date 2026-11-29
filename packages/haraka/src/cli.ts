@@ -94,12 +94,35 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
   }
   const server = await createServer({ config: { dir, watch: true } })
   await server.listen()
+  const unguard = guardProcess(log)
   process.on('SIGHUP', () => void server.reload())
   return {
     async stop() {
       await server.drain(main.drain_timeout)
       await server.close()
+      unguard()
     },
+  }
+}
+
+/**
+ * The daemon's last line of defence (00 §8 phase 1 exit check c). A promise a plugin dropped (rejected, never
+ * awaited) is logged and the process keeps serving: nothing is left half-done by it. An uncaught exception may have
+ * left any state broken, so it is logged and the process exits; the supervisor (nodes > 0) starts a fresh worker.
+ */
+export function guardProcess(log: Logger, exit: (code: number) => void = (code) => process.exit(code)): () => void {
+  const scoped = log.child({ origin: 'haraka' })
+  const rejected = (reason: unknown) =>
+    scoped.crit(`unhandled rejection: ${String(reason)}`, reason instanceof Error ? reason : undefined)
+  const uncaught = (err: Error) => {
+    scoped.crit(`uncaught exception, exiting: ${err.message}`, err)
+    exit(1)
+  }
+  process.on('unhandledRejection', rejected)
+  process.on('uncaughtException', uncaught)
+  return () => {
+    process.off('unhandledRejection', rejected)
+    process.off('uncaughtException', uncaught)
   }
 }
 

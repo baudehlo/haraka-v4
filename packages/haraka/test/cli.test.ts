@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
-import { checkConfig, configDir, main, runDaemon } from '../src/cli.ts'
+import { checkConfig, configDir, guardProcess, main, runDaemon } from '../src/cli.ts'
 import { supervise } from '../src/supervisor.ts'
 import { Client } from './support.ts'
 
@@ -82,6 +82,18 @@ describe('the haraka CLI', () => {
     assert.match(a.err.join(''), /no record of unknown/)
     assert.equal(await main(['explain', 'broken', '-c', root], a.io), 1)
     assert.match(a.err.join(''), /answered 500/)
+  })
+
+  it('the process guard logs dropped rejections and exits on an uncaught exception', () => {
+    const exits: number[] = []
+    const off = guardProcess(log, (code) => void exits.push(code))
+    process.emit('unhandledRejection', new Error('dropped'), Promise.resolve())
+    process.emit('unhandledRejection', 'plain', Promise.resolve())
+    process.emit('uncaughtException', new Error('broken'), 'uncaughtException')
+    off()
+    assert.deepEqual(exits, [1])
+    assert.ok(lines.some((l) => /unhandled rejection: Error: dropped/.test(l)))
+    assert.ok(lines.some((l) => /uncaught exception, exiting: broken/.test(l)))
   })
 
   it('runs the daemon in one process (nodes=0) and drains on stop', async () => {
