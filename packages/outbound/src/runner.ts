@@ -1,5 +1,5 @@
 import diagnostics_channel from 'node:diagnostics_channel'
-import type { Clock, DnsResolver, EnhancedStatus, HookKernel, Logger, Reply } from '@haraka/core'
+import type { Clock, DnsResolver, EnhancedStatus, HookKernel, Logger, Reply, TlsaRecord } from '@haraka/core'
 import type {
   DeferInfo,
   DeliveryAttempt,
@@ -347,9 +347,15 @@ export class OutboundRunner {
     }
     const body = await this.#o.store.body(item.id, signal)
     const result = await transport.deliver(item, tls.hosts, tls.policy, body, log, signal)
-    const extra = result as Partial<{ tlsAttempts: readonly TlsAttempt[]; peerDsn: boolean }>
+    const extra = result as Partial<{
+      tlsAttempts: readonly TlsAttempt[]
+      peerDsn: boolean
+      tlsa: ReadonlyMap<string, readonly TlsaRecord[]>
+    }>
     for (const a of extra.tlsAttempts ?? []) {
-      this.#o.tlsReports?.record({ domain: dest.domain, policy: tls.policy, attempt: a })
+      const tlsa = a.policy === 'dane' ? extra.tlsa?.get(a.mx) : undefined
+      const policy: TlsPolicy = tlsa ? { ...tls.policy, mode: 'dane', dane: { tlsa } } : tls.policy
+      this.#o.tlsReports?.record({ domain: dest.domain, policy, attempt: a })
     }
     const ended: Ended[] = result.results.map((r) => {
       const host = (r as { host?: string }).host

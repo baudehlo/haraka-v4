@@ -5,6 +5,7 @@ import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@hara
 import type { HarakaService, ServiceFactory } from 'haraka'
 import { outboundConfigShape, type ServiceSettings, toSettings } from './config.ts'
 import type { Dialer } from './dial.ts'
+import { stubResolver } from './dns/client.ts'
 import { dkimKeyStoreRef } from './dkim/plugin.ts'
 import { signMessage } from './dkim/sign.ts'
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
@@ -53,6 +54,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       idleMs: settings.pool.idleMs,
       maxIdlePerKey: settings.maxPerDestination,
     })
+    const dane = settings.daneResolver ? stubResolver(settings.daneResolver) : undefined
     const transport = (name: string, mode: 'smtp' | 'lmtp') =>
       new SmtpTransport({
         name,
@@ -66,6 +68,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         timeouts: settings.timeouts,
         ...(ca && { ca }),
         ...(clock && { now: () => clock.now() }),
+        ...(dane && { dane }),
         implicitTls: (host) =>
           settings.relay?.implicitTls === true &&
           host.exchange === settings.relay.host &&

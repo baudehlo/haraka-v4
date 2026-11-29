@@ -9,6 +9,8 @@ export interface TlsSettings {
   /** Domains that get no STARTTLS (v3 `no_tls_hosts`), unless MTA-STS or REQUIRETLS demand it. */
   readonly noTlsDomains: readonly string[]
   readonly mtaSts: boolean
+  /** DANE (RFC 7672) through a validating resolver; the transport applies it per MX host. */
+  readonly dane?: boolean
   readonly minVersion?: 'TLSv1.2' | 'TLSv1.3'
 }
 
@@ -34,7 +36,7 @@ export function basePolicy(
     : settings.noTlsDomains.includes(d)
       ? 'none'
       : settings.mode
-  let source = tlsRequiredNo && !requireTls && stsPolicy ? 'tls-required:no' : 'config:outbound.ini'
+  let source = tlsRequiredNo && !requireTls ? 'tls-required:no' : 'config:outbound.ini'
   const stsActive = settings.mtaSts && sts !== null && sts.mode !== 'none'
   const enforcing = stsActive && sts.mode === 'enforce'
   if (stsActive && (enforcing || RANK[mode] < RANK.verify)) {
