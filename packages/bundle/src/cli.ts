@@ -13,6 +13,7 @@ export const QUICKSTART_USAGE = `usage: haraka quickstart <domain> [options]
   --password <secret>  its password (default: generated and printed once)
   --ip <address>       a public IPv4/IPv6 address of the server (repeatable): SPF, A/AAAA, PTR check
   --listen <address>   bind address (default 0.0.0.0)
+  --blob pack|fs       blob store: segment files (default) or one file per message
   --port-offset <n>    add n to every port (25 → 25+n, ...), for a trial without root
   --no-doctor          skip the DNS check
   --force              overwrite an existing install`
@@ -44,6 +45,11 @@ export async function runQuickstartCli(argv: readonly string[], io: QuickstartIo
     io.err(`--port-offset must be a number\n`)
     return 2
   }
+  const blob = values.blob ?? 'pack'
+  if (blob !== 'pack' && blob !== 'fs') {
+    io.err('--blob must be pack or fs\n')
+    return 2
+  }
   const ports: PortPlan = offset === undefined ? 'standard' : { offset: Number(offset) }
   const ips = values.ip ?? []
   let dns: DnsResolver | null = null
@@ -54,6 +60,7 @@ export async function runQuickstartCli(argv: readonly string[], io: QuickstartIo
         domain,
         dir: values.dir ?? `haraka-${domain}`,
         ports,
+        blob,
         ipv4: ips.filter((ip) => !ip.includes(':')),
         ipv6: ips.filter((ip) => ip.includes(':')),
         ...(values.host ? { host: values.host } : {}),
@@ -82,6 +89,7 @@ function parse(argv: readonly string[]) {
       password: { type: 'string' },
       ip: { type: 'string', multiple: true },
       listen: { type: 'string' },
+      blob: { type: 'string' },
       'port-offset': { type: 'string' },
       'no-doctor': { type: 'boolean' },
       force: { type: 'boolean' },
