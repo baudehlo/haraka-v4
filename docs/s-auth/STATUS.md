@@ -19,7 +19,7 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 | SQLite and Postgres drivers, migrations, KV table | `src/directory/{sqlite,postgres,sql-kv}.ts` | `test/directory-{sqlite,postgres}.test.ts` |
 | Web sessions: `/auth/login`, `/token`, `/logout`, `/session`, `/password`, `/totp/{setup,confirm,disable}`; cookie + Bearer + Basic; CSRF | `src/web/{web-auth,sessions,http}.ts` | `test/web.test.ts` |
 | Admin API: `/api/v1/directory/*`, `/api/v1/me/*`, `/api/v1/bans/*` with operator/tenant/user scopes | `src/web/admin.ts` | `test/admin.test.ts` |
-| Read-only LDAP directory (ldapts), `[ldap]` in auth.ini | `src/directory/ldap.ts` | `test/ldap*.test.ts` (osixia/openldap container) |
+| Read-only LDAP directory (ldapts), `[ldap]` in auth.ini; LDAP domains beside the internal directory (`routedDirectory`) | `src/directory/ldap.ts` | `test/ldap*.test.ts` (osixia/openldap container) |
 | Auto-ban, memory and Redis KV | `packages/ban` | `packages/ban/test` (Valkey container) |
 | Composed by the real server (`createServer`, library mode): SMTP AUTH SCRAM, `/auth/token`, admin API | — | `test/server.test.ts` |
 | Directory CLI: `node packages/auth/src/cli.ts -c <dir> user add …` (users, passwords, domains, aliases, app passwords, resolve) | `src/cli.ts` | `test/cli.test.ts` |
