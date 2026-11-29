@@ -255,8 +255,7 @@ export class JmapClient {
       } else call.resolve(args)
     }
     for (const call of byId.values()) call.reject(new JmapError('serverFail', 'no response', { method: call.method }))
-    if (body.sessionState !== undefined && body.sessionState !== this.#session?.state)
-      this.connect().catch(() => {})
+    if (body.sessionState !== undefined && body.sessionState !== this.#session?.state) this.connect().catch(() => {})
   }
 
   async upload(blob: Blob, signal?: AbortSignal): Promise<UploadResponse> {

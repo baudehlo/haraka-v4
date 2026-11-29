@@ -63,16 +63,19 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
         return new Response('method not allowed', { status: 405, headers: headers({ allow: 'GET, HEAD' }) })
       const url = new URL(request.url)
       const rest = url.pathname.slice(prefix.length)
-      if (rest === '') return new Response(null, { status: 308, headers: headers({ location: `${prefix}/${url.search}` }) })
+      if (rest === '')
+        return new Response(null, { status: 308, headers: headers({ location: `${prefix}/${url.search}` }) })
       const name = assetName(rest)
-      if (name === undefined) return new Response('bad path', { status: 400, headers: headers({ 'content-type': 'text/plain' }) })
+      if (name === undefined)
+        return new Response('bad path', { status: 400, headers: headers({ 'content-type': 'text/plain' }) })
       if (problem !== undefined && name !== 'config.json')
         return new Response(`webmail unavailable: ${problem}\n`, {
           status: 503,
           headers: headers({ 'content-type': 'text/plain; charset=utf-8', 'retry-after': '5' }),
         })
       const a = name === 'config.json' ? configAsset : assets.get(name)
-      if (a === undefined) return new Response('not found', { status: 404, headers: headers({ 'content-type': 'text/plain' }) })
+      if (a === undefined)
+        return new Response('not found', { status: 404, headers: headers({ 'content-type': 'text/plain' }) })
       const common = {
         'content-type': a.type,
         etag: a.etag,
@@ -86,7 +89,11 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
       const body = encoding === undefined ? a.body : (a[encoding] as Uint8Array)
       return new Response(request.method === 'HEAD' ? null : (body as Uint8Array<ArrayBuffer>), {
         status: 200,
-        headers: headers({ ...common, 'content-length': String(body.length), ...(encoding ? { 'content-encoding': encoding } : {}) }),
+        headers: headers({
+          ...common,
+          'content-length': String(body.length),
+          ...(encoding ? { 'content-encoding': encoding } : {}),
+        }),
       })
     }
 
@@ -114,7 +121,9 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
         problem = undefined
         log.info(`webmail: serving ${assets.size} files from ${dir} at ${prefix}/`)
       },
-      health: () => [{ name: 'webmail', ok: problem === undefined, ...(problem === undefined ? {} : { detail: problem }) }],
+      health: () => [
+        { name: 'webmail', ok: problem === undefined, ...(problem === undefined ? {} : { detail: problem }) },
+      ],
     }
   }
 }

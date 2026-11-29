@@ -1,0 +1,117 @@
+import type { JSX } from 'preact'
+import { useState } from 'preact/hooks'
+import { isDescendant } from '../src/state/mailboxes.ts'
+import { emptyDraft } from '../src/compose.ts'
+import { Icon, roleIcon } from './icons.tsx'
+import { useApp, useStore } from './hooks.ts'
+
+export const DRAG_TYPE = 'application/x-webmail-emails'
+const FOLDER_DRAG = 'application/x-webmail-folder'
+
+export function Sidebar({ onPick }: { onPick: () => void }): JSX.Element {
+  const { model, compose, navigate } = useApp()
+  const tree = useStore(model.store, (s) => s.tree)
+  const mailboxes = useStore(model.store, (s) => s.mailboxes)
+  const current = useStore(model.store, (s) => (s.view.search === '' ? s.view.mailboxId : null))
+  const identities = useStore(model.store, (s) => s.identities)
+  const [over, setOver] = useState<string | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+
+  const drop =
+    (id: string) =>
+    (e: DragEvent): void => {
+      e.preventDefault()
+      setOver(null)
+      const emails = e.dataTransfer?.getData(DRAG_TYPE)
+      const folder = e.dataTransfer?.getData(FOLDER_DRAG)
+      if (emails) model.move(JSON.parse(emails) as string[], id).catch(() => {})
+      else if (folder && folder !== id && !isDescendant(mailboxes, id, folder))
+        model.updateMailbox(folder, { parentId: id }).catch(() => {})
+    }
+
+  const newFolder = async (): Promise<void> => {
+    const name = window.prompt('New folder name')?.trim()
+    if (name) await model.createMailbox(name)
+  }
+
+  return (
+    <nav class="sidebar" aria-label="Folders">
+      <button type="button" class="primary compose-btn" onClick={() => compose(emptyDraft(identities[0]))}>
+        <Icon name="compose" /> Compose
+      </button>
+      <ul class="folders" role="tree">
+        {tree.map(({ mailbox: m, depth }) => (
+          <li
+            key={m.id}
+            role="treeitem"
+            aria-selected={current === m.id}
+            class={`folder${current === m.id ? ' current' : ''}${over === m.id ? ' drop' : ''}`}
+            style={{ paddingLeft: `${0.75 + depth * 1}rem` }}
+            data-role={m.role ?? undefined}
+            data-mailbox={m.name}
+            draggable={m.role === null}
+            onDragStart={(e) => e.dataTransfer?.setData(FOLDER_DRAG, m.id)}
+            onDragOver={(e) => {
+              const types = e.dataTransfer?.types ?? []
+              if (types.includes(DRAG_TYPE) || types.includes(FOLDER_DRAG)) {
+                e.preventDefault()
+                setOver(m.id)
+              }
+            }}
+            onDragLeave={() => setOver((o) => (o === m.id ? null : o))}
+            onDrop={drop(m.id)}
+            onClick={() => {
+              navigate(`#/mailbox/${m.id}`)
+              onPick()
+            }}
+            onDblClick={() => m.role === null && setEditing(m.id)}
+          >
+            <Icon name={roleIcon(m.role)} />
+            {editing === m.id ? (
+              <input
+                class="rename"
+                aria-label="Folder name"
+                value={m.name}
+                ref={(el) => el?.focus()}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  const el = e.currentTarget
+                  if (e.key === 'Enter') {
+                    setEditing(null)
+                    if (el.value.trim() && el.value !== m.name) model.updateMailbox(m.id, { name: el.value.trim() })
+                  } else if (e.key === 'Escape') setEditing(null)
+                }}
+                onBlur={() => setEditing(null)}
+              />
+            ) : (
+              <span class="name">{m.name}</span>
+            )}
+            {m.unreadThreads > 0 && m.role !== 'sent' && m.role !== 'drafts' ? (
+              <span class="count" aria-label={`${m.unreadThreads} unread`}>
+                {m.unreadThreads}
+              </span>
+            ) : m.role === 'drafts' && m.totalEmails > 0 ? (
+              <span class="count muted">{m.totalEmails}</span>
+            ) : null}
+            {m.role === null && editing !== m.id ? (
+              <button
+                type="button"
+                class="icon-btn folder-delete"
+                title={`Delete ${m.name}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (window.confirm(`Delete the folder "${m.name}"?`)) model.destroyMailbox(m.id)
+                }}
+              >
+                <Icon name="close" />
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <button type="button" class="link new-folder" onClick={newFolder}>
+        <Icon name="plus" /> New folder
+      </button>
+    </nav>
+  )
+}

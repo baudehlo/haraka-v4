@@ -1,4 +1,12 @@
-import { type Draft, type DraftAttachment, draftEmail, invalidAddresses, isDraftEmpty, recipients, signatureBlock } from '../compose.ts'
+import {
+  type Draft,
+  type DraftAttachment,
+  draftEmail,
+  invalidAddresses,
+  isDraftEmpty,
+  recipients,
+  signatureBlock,
+} from '../compose.ts'
 import { JmapError } from '../jmap/client.ts'
 import type { Email, Id, Identity, SetResponse } from '../jmap/types.ts'
 import { errorText, type MailModel } from './mail.ts'
@@ -149,7 +157,12 @@ export class ComposeController {
     this.store.set((s) => ({ uploads: s.uploads + 1, error: null }))
     try {
       const up = await this.#model.client.upload(file)
-      const att: DraftAttachment = { blobId: up.blobId, type: up.type || file.type || 'application/octet-stream', name, size: up.size }
+      const att: DraftAttachment = {
+        blobId: up.blobId,
+        type: up.type || file.type || 'application/octet-stream',
+        name,
+        size: up.size,
+      }
       this.store.set((s) => ({ uploads: s.uploads - 1 }))
       this.update({ attachments: [...this.state.draft.attachments, att] })
     } catch (err) {
@@ -253,7 +266,8 @@ export class ComposeController {
     if (this.state.status === 'scheduled' || this.state.status === 'sending') return
     this.#timers.clear(this.#autosave)
     const { draft, dirty, status } = this.state
-    if (status === 'editing' && dirty && !isDraftEmpty(draft, signatureBlock(this.identity()))) await this.save().catch(() => {})
+    if (status === 'editing' && dirty && !isDraftEmpty(draft, signatureBlock(this.identity())))
+      await this.save().catch(() => {})
     this.store.set({ status: 'closed' })
   }
 }

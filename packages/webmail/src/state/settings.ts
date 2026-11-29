@@ -1,5 +1,12 @@
 import { JmapError, type JmapClient } from '../jmap/client.ts'
-import { CAPABILITY, type GetResponse, type Id, type Identity, type SetResponse, type VacationResponse } from '../jmap/types.ts'
+import {
+  CAPABILITY,
+  type GetResponse,
+  type Id,
+  type Identity,
+  type SetResponse,
+  type VacationResponse,
+} from '../jmap/types.ts'
 
 export type IdentityPatch = Partial<Pick<Identity, 'name' | 'replyTo' | 'bcc' | 'textSignature' | 'htmlSignature'>>
 
@@ -26,7 +33,10 @@ export async function getVacation(client: JmapClient): Promise<VacationResponse>
 export type VacationPatch = Partial<Omit<VacationResponse, 'id'>>
 
 export async function setVacation(client: JmapClient, patch: VacationPatch): Promise<void> {
-  check(await client.call<SetResponse<VacationResponse>>('VacationResponse/set', { update: { singleton: patch } }), 'singleton')
+  check(
+    await client.call<SetResponse<VacationResponse>>('VacationResponse/set', { update: { singleton: patch } }),
+    'singleton',
+  )
 }
 
 /** `<input type="datetime-local">` value ↔ UTCDate. */

@@ -4,7 +4,11 @@ import type { AddressInfo } from 'node:net'
 export type Handler = (request: Request, signal: AbortSignal) => Promise<Response>
 
 /** A node:http server around a WHATWG handler, as the shared HTTP listener adapts requests (PLAN §Contracts). */
-export async function serve(handler: Handler, port = 0, host = '127.0.0.1'): Promise<{ url: string; close(): Promise<void> }> {
+export async function serve(
+  handler: Handler,
+  port = 0,
+  host = '127.0.0.1',
+): Promise<{ url: string; close(): Promise<void> }> {
   const sockets = new Set<import('node:net').Socket>()
   const server = http.createServer(async (req, res) => {
     const ac = new AbortController()

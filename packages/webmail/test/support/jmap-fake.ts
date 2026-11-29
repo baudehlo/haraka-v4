@@ -59,9 +59,31 @@ export class FakeAccount {
   readonly identities = new Map<string, Obj>()
   readonly submissions = new Map<string, Obj>()
   readonly blobs = new Map<string, { type: string; data: Uint8Array }>()
-  vacation: Obj = { id: 'singleton', isEnabled: false, fromDate: null, toDate: null, subject: null, textBody: null, htmlBody: null }
-  readonly state: Record<TypeName, number> = { Mailbox: 0, Email: 0, Thread: 0, Identity: 0, EmailSubmission: 0, VacationResponse: 0 }
-  readonly changes: Record<TypeName, Change[]> = { Mailbox: [], Email: [], Thread: [], Identity: [], EmailSubmission: [], VacationResponse: [] }
+  vacation: Obj = {
+    id: 'singleton',
+    isEnabled: false,
+    fromDate: null,
+    toDate: null,
+    subject: null,
+    textBody: null,
+    htmlBody: null,
+  }
+  readonly state: Record<TypeName, number> = {
+    Mailbox: 0,
+    Email: 0,
+    Thread: 0,
+    Identity: 0,
+    EmailSubmission: 0,
+    VacationResponse: 0,
+  }
+  readonly changes: Record<TypeName, Change[]> = {
+    Mailbox: [],
+    Email: [],
+    Thread: [],
+    Identity: [],
+    EmailSubmission: [],
+    VacationResponse: [],
+  }
   readonly querySnapshots = new Map<string, string[]>()
   readonly threadSizes = new Map<string, number>()
   #seq = 0
@@ -132,7 +154,11 @@ export class FakeAccount {
     return email
   }
 
-  threadFor(input: { inReplyTo: string[] | null; references: string[] | null; messageId: string[] }): string | undefined {
+  threadFor(input: {
+    inReplyTo: string[] | null
+    references: string[] | null
+    messageId: string[]
+  }): string | undefined {
     const refs = new Set([...(input.inReplyTo ?? []), ...(input.references ?? [])])
     if (refs.size === 0) return undefined
     for (const e of this.emails.values()) if (e.messageId.some((m) => refs.has(m))) return e.threadId
@@ -213,7 +239,9 @@ export class JmapFake {
 
   constructor(options: FakeOptions = {}) {
     this.#options = options
-    for (const u of options.users ?? [{ username: 'alice@example.com', password: 'alice-password', name: 'Alice Example' }])
+    for (const u of options.users ?? [
+      { username: 'alice@example.com', password: 'alice-password', name: 'Alice Example' },
+    ])
       this.accounts.set(u.username, new FakeAccount(u.username, u.password, u.name))
   }
 
@@ -234,7 +262,9 @@ export class JmapFake {
     if (path === '/auth/login' && req.method === 'POST') return this.#login(req)
     if (path === '/auth/session' && req.method === 'GET') {
       const s = this.#auth(req)
-      return s === undefined ? problem('unauthenticated', 401, 'not signed in') : json({ username: s.username, csrfToken: s.csrf })
+      return s === undefined
+        ? problem('unauthenticated', 401, 'not signed in')
+        : json({ username: s.username, csrfToken: s.csrf })
     }
     if (path === '/auth/logout' && req.method === 'POST') {
       const token = cookie(req, COOKIE)
@@ -385,14 +415,19 @@ export class JmapFake {
     if (Object.keys(changed).length === 0) return
     for (const s of this.#streams) {
       if (s.account !== account.id) continue
-      const types = s.types.has('*') ? changed : Object.fromEntries(Object.entries(changed).filter(([k]) => s.types.has(k)))
+      const types = s.types.has('*')
+        ? changed
+        : Object.fromEntries(Object.entries(changed).filter(([k]) => s.types.has(k)))
       if (Object.keys(types).length === 0) continue
       s.send(`event: state\ndata: ${JSON.stringify({ '@type': 'StateChange', changed: { [account.id]: types } })}\n\n`)
     }
   }
 
   /** Delivers a message to a local account as if it came in over SMTP, and pushes the change. */
-  deliver(username: string, email: Omit<FakeEmail, 'id' | 'blobId' | 'threadId' | 'size' | 'mailboxIds'> & { mailbox?: string }): FakeEmail {
+  deliver(
+    username: string,
+    email: Omit<FakeEmail, 'id' | 'blobId' | 'threadId' | 'size' | 'mailboxIds'> & { mailbox?: string },
+  ): FakeEmail {
     const account = this.account(username)
     const before = { ...account.state }
     const { mailbox, ...rest } = email
@@ -428,7 +463,8 @@ export class JmapFake {
         if (!name.startsWith('Core/') && args.accountId !== account.id) throw new MethodError('accountNotFound')
         for (const r of this.#method(account, name, args, created)) responses.push([r[0], r[1], callId])
       } catch (err) {
-        if (err instanceof MethodError) responses.push(['error', { type: err.type, description: err.message, ...err.extra }, callId])
+        if (err instanceof MethodError)
+          responses.push(['error', { type: err.type, description: err.message, ...err.extra }, callId])
         else responses.push(['error', { type: 'serverFail', description: String(err) }, callId])
       }
     }
@@ -441,11 +477,34 @@ export class JmapFake {
       case 'Core/echo':
         return [[name, args]]
       case 'Mailbox/get':
-        return [[name, get(a, 'Mailbox', args, [...a.mailboxes.values()].map((m) => mailboxView(a, m)))]]
+        return [
+          [
+            name,
+            get(
+              a,
+              'Mailbox',
+              args,
+              [...a.mailboxes.values()].map((m) => mailboxView(a, m)),
+            ),
+          ],
+        ]
       case 'Mailbox/changes':
         return [[name, changes(a, 'Mailbox', args)]]
       case 'Mailbox/query':
-        return [[name, { accountId: a.id, queryState: String(a.state.Mailbox), canCalculateChanges: false, position: 0, ids: [...a.mailboxes.values()].sort((x, y) => x.sortOrder - y.sortOrder || x.name.localeCompare(y.name)).map((m) => m.id) }]]
+        return [
+          [
+            name,
+            {
+              accountId: a.id,
+              queryState: String(a.state.Mailbox),
+              canCalculateChanges: false,
+              position: 0,
+              ids: [...a.mailboxes.values()]
+                .sort((x, y) => x.sortOrder - y.sortOrder || x.name.localeCompare(y.name))
+                .map((m) => m.id),
+            },
+          ],
+        ]
       case 'Mailbox/set':
         return [[name, this.#mailboxSet(a, args, created)]]
       case 'Thread/get':
@@ -486,7 +545,16 @@ export class JmapFake {
   #mailboxSet(a: FakeAccount, args: Obj, created: Map<string, string>): Obj {
     checkState(a, 'Mailbox', args)
     const oldState = String(a.state.Mailbox)
-    const res: Obj = { accountId: a.id, oldState, created: {}, updated: {}, destroyed: [], notCreated: {}, notUpdated: {}, notDestroyed: {} }
+    const res: Obj = {
+      accountId: a.id,
+      oldState,
+      created: {},
+      updated: {},
+      destroyed: [],
+      notCreated: {},
+      notUpdated: {},
+      notDestroyed: {},
+    }
     for (const [cid, raw] of Object.entries((args.create ?? {}) as Record<string, Obj>)) {
       const name = String(raw.name ?? '').trim()
       if (name === '') {
@@ -499,7 +567,14 @@ export class JmapFake {
         continue
       }
       const id = a.newId('m')
-      a.mailboxes.set(id, { id, name, parentId, role: null, sortOrder: Number(raw.sortOrder ?? 10), isSubscribed: true })
+      a.mailboxes.set(id, {
+        id,
+        name,
+        parentId,
+        role: null,
+        sortOrder: Number(raw.sortOrder ?? 10),
+        isSubscribed: true,
+      })
       created.set(cid, id)
       a.bump('Mailbox', id, 'created')
       ;(res.created as Obj)[cid] = { id, ...mailboxView(a, a.mailboxes.get(id) as FakeMailbox) }
@@ -553,7 +628,10 @@ export class JmapFake {
       const email = a.emails.get(emailId)
       const identity = a.identities.get(String(raw.identityId ?? ''))
       if (email === undefined || identity === undefined) {
-        ;(res.notCreated as Obj)[cid] = { type: email === undefined ? 'invalidEmail' : 'invalidProperties', properties: [email === undefined ? 'emailId' : 'identityId'] }
+        ;(res.notCreated as Obj)[cid] = {
+          type: email === undefined ? 'invalidEmail' : 'invalidProperties',
+          properties: [email === undefined ? 'emailId' : 'identityId'],
+        }
         continue
       }
       const envelope = raw.envelope as { mailFrom: { email: string }; rcptTo: { email: string }[] } | undefined
@@ -563,7 +641,16 @@ export class JmapFake {
         continue
       }
       const id = a.newId('s')
-      const sub = { id, identityId: identity.id, emailId, threadId: email.threadId, envelope: envelope ?? null, sendAt: new Date().toISOString(), undoStatus: 'final', deliveryStatus: null }
+      const sub = {
+        id,
+        identityId: identity.id,
+        emailId,
+        threadId: email.threadId,
+        envelope: envelope ?? null,
+        sendAt: new Date().toISOString(),
+        undoStatus: 'final',
+        deliveryStatus: null,
+      }
       a.submissions.set(id, sub)
       a.bump('EmailSubmission', id, 'created')
       done.set(cid, id)
@@ -574,7 +661,13 @@ export class JmapFake {
         const target = this.accounts.get(r.toLowerCase())
         if (target === undefined) continue
         const before = { ...target.state }
-        target.insert({ ...structuredClone(email), bcc: [], keywords: {}, receivedAt: new Date().toISOString(), mailboxIds: { [target.role('inbox').id]: true } })
+        target.insert({
+          ...structuredClone(email),
+          bcc: [],
+          keywords: {},
+          receivedAt: new Date().toISOString(),
+          mailboxIds: { [target.role('inbox').id]: true },
+        })
         if (target !== a) this.notify(target, before)
       }
     }
@@ -608,7 +701,8 @@ function cookie(req: Request, name: string): string | undefined {
   return undefined
 }
 
-const resolveId = (id: string, created: Map<string, string>): string => (id.startsWith('#') ? (created.get(id.slice(1)) ?? id) : id)
+const resolveId = (id: string, created: Map<string, string>): string =>
+  id.startsWith('#') ? (created.get(id.slice(1)) ?? id) : id
 
 /** RFC 8620 §3.7: `#name` arguments are result references, evaluated as JSON pointers with `*`. */
 function resolveRefs(args: Obj, responses: [string, Obj, string][]): Obj {
@@ -627,7 +721,10 @@ function resolveRefs(args: Obj, responses: [string, Obj, string][]): Obj {
 }
 
 function pointer(value: unknown, path: string): unknown {
-  const parts = path.split('/').slice(1).map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'))
+  const parts = path
+    .split('/')
+    .slice(1)
+    .map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'))
   let current: unknown = value
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i] as string
@@ -638,7 +735,8 @@ function pointer(value: unknown, path: string): unknown {
         return Array.isArray(r) ? r : [r]
       })
     }
-    if (current === null || typeof current !== 'object' || !(p in current)) throw new MethodError('invalidResultReference', path)
+    if (current === null || typeof current !== 'object' || !(p in current))
+      throw new MethodError('invalidResultReference', path)
     current = (current as Obj)[p]
   }
   return current
@@ -705,7 +803,14 @@ function changes(a: FakeAccount, type: TypeName, args: Obj): Obj {
     created,
     updated,
     destroyed,
-    ...(type === 'Mailbox' ? { updatedProperties: countsOnly && updated.length && !created.length && !destroyed.length ? ['totalEmails', 'unreadEmails', 'totalThreads', 'unreadThreads'] : null } : {}),
+    ...(type === 'Mailbox'
+      ? {
+          updatedProperties:
+            countsOnly && updated.length && !created.length && !destroyed.length
+              ? ['totalEmails', 'unreadEmails', 'totalThreads', 'unreadThreads']
+              : null,
+        }
+      : {}),
   }
 }
 
@@ -732,38 +837,103 @@ function mailboxView(a: FakeAccount, m: FakeMailbox): Obj {
     unreadEmails: unread.length,
     totalThreads: new Set(inside.map((e) => e.threadId)).size,
     unreadThreads: new Set(unread.map((e) => e.threadId)).size,
-    myRights: { mayReadItems: true, mayAddItems: true, mayRemoveItems: true, maySetSeen: true, maySetKeywords: true, mayCreateChild: true, mayRename: m.role === null, mayDelete: m.role === null, maySubmit: true },
+    myRights: {
+      mayReadItems: true,
+      mayAddItems: true,
+      mayRemoveItems: true,
+      maySetSeen: true,
+      maySetKeywords: true,
+      mayCreateChild: true,
+      mayRename: m.role === null,
+      mayDelete: m.role === null,
+      maySubmit: true,
+    },
   }
 }
 
 function preview(e: FakeEmail): string {
-  const text = e.text ?? (e.html ?? '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ')
+  const text = e.text ?? (e.html ?? '').replace(/<(style|script)[\s\S]*?<\/\1>/gi, '').replace(/<[^>]+>/g, ' ')
   return text.replace(/\s+/g, ' ').trim().slice(0, 256)
 }
 
 const BODY_PROPS = ['partId', 'blobId', 'size', 'name', 'type', 'charset', 'disposition', 'cid']
 
-function parts(a: FakeAccount, e: FakeEmail): { text: Obj[]; html: Obj[]; attachments: Obj[]; values: Record<string, string> } {
+function parts(
+  a: FakeAccount,
+  e: FakeEmail,
+): { text: Obj[]; html: Obj[]; attachments: Obj[]; values: Record<string, string> } {
   const values: Record<string, string> = {}
   const text: Obj[] = []
   const html: Obj[] = []
   const enc = new TextEncoder()
   if (e.text !== null) {
     values['1'] = e.text
-    text.push({ partId: '1', blobId: `${e.blobId}.1`, size: enc.encode(e.text).length, name: null, type: 'text/plain', charset: 'utf-8', disposition: null, cid: null })
+    text.push({
+      partId: '1',
+      blobId: `${e.blobId}.1`,
+      size: enc.encode(e.text).length,
+      name: null,
+      type: 'text/plain',
+      charset: 'utf-8',
+      disposition: null,
+      cid: null,
+    })
   }
   if (e.html !== null) {
     values['2'] = e.html
-    html.push({ partId: '2', blobId: `${e.blobId}.2`, size: enc.encode(e.html).length, name: null, type: 'text/html', charset: 'utf-8', disposition: null, cid: null })
+    html.push({
+      partId: '2',
+      blobId: `${e.blobId}.2`,
+      size: enc.encode(e.html).length,
+      name: null,
+      type: 'text/html',
+      charset: 'utf-8',
+      disposition: null,
+      cid: null,
+    })
   }
   if (text.length === 0) text.push(...html)
   if (html.length === 0) html.push(...text)
-  const attachments = e.attachments.map((x, i) => ({ partId: String(3 + i), blobId: x.blobId, size: x.size, name: x.name, type: x.type, charset: null, disposition: x.disposition, cid: x.cid }))
+  const attachments = e.attachments.map((x, i) => ({
+    partId: String(3 + i),
+    blobId: x.blobId,
+    size: x.size,
+    name: x.name,
+    type: x.type,
+    charset: null,
+    disposition: x.disposition,
+    cid: x.cid,
+  }))
   void a
   return { text, html, attachments, values }
 }
 
-const DEFAULT_EMAIL_PROPS = ['id', 'blobId', 'threadId', 'mailboxIds', 'keywords', 'size', 'receivedAt', 'messageId', 'inReplyTo', 'references', 'sender', 'from', 'to', 'cc', 'bcc', 'replyTo', 'subject', 'sentAt', 'hasAttachment', 'preview', 'bodyValues', 'textBody', 'htmlBody', 'attachments']
+const DEFAULT_EMAIL_PROPS = [
+  'id',
+  'blobId',
+  'threadId',
+  'mailboxIds',
+  'keywords',
+  'size',
+  'receivedAt',
+  'messageId',
+  'inReplyTo',
+  'references',
+  'sender',
+  'from',
+  'to',
+  'cc',
+  'bcc',
+  'replyTo',
+  'subject',
+  'sentAt',
+  'hasAttachment',
+  'preview',
+  'bodyValues',
+  'textBody',
+  'htmlBody',
+  'attachments',
+]
 
 function emailGet(a: FakeAccount, args: Obj): Obj {
   const ids = args.ids as string[] | null | undefined
@@ -859,7 +1029,9 @@ function matches(e: FakeEmail, f: Obj): boolean {
         case 'body':
           return matchText(preview(e), String(v)) || matchText(e.text, String(v))
         case 'text':
-          return [addrText(e.from), addrText(e.to), addrText(e.cc), e.subject, e.text, preview(e)].some((h) => matchText(h, String(v)))
+          return [addrText(e.from), addrText(e.to), addrText(e.cc), e.subject, e.text, preview(e)].some((h) =>
+            matchText(h, String(v)),
+          )
         default:
           throw new MethodError('unsupportedFilter', k)
       }
@@ -907,7 +1079,8 @@ function runQuery(a: FakeAccount, args: Obj): string[] {
   return list.map((e) => e.id)
 }
 
-const queryKey = (args: Obj): string => JSON.stringify([args.filter ?? null, args.sort ?? null, args.collapseThreads === true])
+const queryKey = (args: Obj): string =>
+  JSON.stringify([args.filter ?? null, args.sort ?? null, args.collapseThreads === true])
 
 function emailQuery(a: FakeAccount, args: Obj): Obj {
   const ids = runQuery(a, args)
@@ -947,7 +1120,14 @@ function emailQueryChanges(a: FakeAccount, args: Obj): Obj {
   const finalRemoved = stable ? removed : old
   const finalGone = new Set(finalRemoved)
   const added = now.flatMap((id, index) => (!oldSet.has(id) || finalGone.has(id) ? [{ id, index }] : []))
-  return { accountId: a.id, oldQueryState: String(args.sinceQueryState), newQueryState: String(a.state.Email), total: now.length, removed: finalRemoved, added }
+  return {
+    accountId: a.id,
+    oldQueryState: String(args.sinceQueryState),
+    newQueryState: String(a.state.Email),
+    total: now.length,
+    removed: finalRemoved,
+    added,
+  }
 }
 
 function applyPatch(e: FakeEmail, patch: Obj): string | undefined {
@@ -969,7 +1149,16 @@ function applyPatch(e: FakeEmail, patch: Obj): string | undefined {
 
 function emailSet(a: FakeAccount, args: Obj, created: Map<string, string>): Obj {
   checkState(a, 'Email', args)
-  const res: Obj = { accountId: a.id, oldState: String(a.state.Email), created: {}, updated: {}, destroyed: [], notCreated: {}, notUpdated: {}, notDestroyed: {} }
+  const res: Obj = {
+    accountId: a.id,
+    oldState: String(a.state.Email),
+    created: {},
+    updated: {},
+    destroyed: [],
+    notCreated: {},
+    notUpdated: {},
+    notDestroyed: {},
+  }
   for (const [cid, raw] of Object.entries((args.create ?? {}) as Record<string, Obj>)) {
     const mailboxIds = resolveMap((raw.mailboxIds ?? {}) as Record<string, true>, created)
     if (Object.keys(mailboxIds).length === 0 || Object.keys(mailboxIds).some((m) => !a.mailboxes.has(m))) {
@@ -981,7 +1170,13 @@ function emailSet(a: FakeAccount, args: Obj, created: Map<string, string>): Obj 
       const p = (list as { partId: string; type: string }[] | undefined)?.find((x) => x.type === type)
       return p === undefined ? null : (values[p.partId]?.value ?? '')
     }
-    const atts = ((raw.attachments ?? []) as Obj[]).map((x) => ({ blobId: String(x.blobId), type: String(x.type ?? 'application/octet-stream'), name: String(x.name ?? 'attachment'), cid: (x.cid as string | undefined) ?? null, disposition: String(x.disposition ?? 'attachment') }))
+    const atts = ((raw.attachments ?? []) as Obj[]).map((x) => ({
+      blobId: String(x.blobId),
+      type: String(x.type ?? 'application/octet-stream'),
+      name: String(x.name ?? 'attachment'),
+      cid: (x.cid as string | undefined) ?? null,
+      disposition: String(x.disposition ?? 'attachment'),
+    }))
     const missing = atts.find((x) => !a.blobs.has(x.blobId))
     if (missing !== undefined) {
       ;(res.notCreated as Obj)[cid] = { type: 'blobNotFound', notFound: [missing.blobId] }
@@ -1059,14 +1254,33 @@ function resolvePatch(patch: Obj, created: Map<string, string>): Obj {
 }
 
 function identitySet(a: FakeAccount, args: Obj): Obj {
-  const res: Obj = { accountId: a.id, oldState: String(a.state.Identity), created: {}, updated: {}, destroyed: [], notCreated: {}, notUpdated: {}, notDestroyed: {} }
+  const res: Obj = {
+    accountId: a.id,
+    oldState: String(a.state.Identity),
+    created: {},
+    updated: {},
+    destroyed: [],
+    notCreated: {},
+    notUpdated: {},
+    notDestroyed: {},
+  }
   for (const [cid, raw] of Object.entries((args.create ?? {}) as Record<string, Obj>)) {
     if (String(raw.email ?? '').toLowerCase() !== a.username) {
       ;(res.notCreated as Obj)[cid] = { type: 'forbiddenFrom' }
       continue
     }
     const id = a.newId('i')
-    a.identities.set(id, { id, name: '', replyTo: null, bcc: null, textSignature: '', htmlSignature: '', ...raw, email: a.username, mayDelete: true })
+    a.identities.set(id, {
+      id,
+      name: '',
+      replyTo: null,
+      bcc: null,
+      textSignature: '',
+      htmlSignature: '',
+      ...raw,
+      email: a.username,
+      mayDelete: true,
+    })
     a.bump('Identity', id, 'created')
     ;(res.created as Obj)[cid] = { id, mayDelete: true }
   }
@@ -1129,7 +1343,11 @@ function snippets(a: FakeAccount, args: Obj): Obj {
   const mark = (s: string): string => {
     let out = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     for (const t of terms) {
-      const safe = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const safe = t
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       out = out.replace(new RegExp(safe, 'gi'), (m) => `<mark>${m}</mark>`)
     }
     return out
@@ -1170,15 +1388,27 @@ export function seed(fake: JmapFake, username: string, count: number, now = Date
     { name: 'Eve Polastri', email: 'eve@example.net' },
     { name: null, email: 'noreply@shop.example' },
   ]
-  const topics = ['Quarterly report', 'Lunch on Friday?', 'Server migration plan', 'Invoice 2026-114', 'Holiday photos', 'Re: build failures', 'Welcome to the team', 'Conference tickets']
+  const topics = [
+    'Quarterly report',
+    'Lunch on Friday?',
+    'Server migration plan',
+    'Invoice 2026-114',
+    'Holiday photos',
+    'Re: build failures',
+    'Welcome to the team',
+    'Conference tickets',
+  ]
   const me: Addr = { name: a.username.split('@')[0] ?? null, email: a.username }
   const inbox = a.role('inbox').id
   const archive = a.role('archive').id
   const threads: { id: string; msgid: string; subject: string }[] = []
+  // mulberry32: small, deterministic, and good enough in the low bits.
   let r = 42
   const rand = (n: number): number => {
-    r = (r * 1103515245 + 12345) % 2 ** 31
-    return r % n
+    r = (r + 0x6d2b79f5) | 0
+    let t = Math.imul(r ^ (r >>> 15), 1 | r)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) % n
   }
   for (let i = 0; i < count; i++) {
     const from = people[rand(people.length)] as Addr
@@ -1203,9 +1433,15 @@ export function seed(fake: JmapFake, username: string, count: number, now = Date
       bcc: [],
       replyTo: null,
       subject,
-      text: html ? null : `Hello,\n\nThis is message ${i} about ${subject}.\nSee https://example.com/doc/${i} for details.\n\n> quoted line\n> another\n\n-- \n${from.name ?? from.email}`,
-      html: html ? `<html><head><style>p{color:#234}</style></head><body><p>Message <b>${i}</b> with a <a href="https://example.com/x/${i}">link</a>.</p><img src="https://tracker.example/pixel/${i}.gif" alt="pixel"><script>window.top.pwned=1</script><p onclick="alert(1)">click</p></body></html>` : null,
-      attachments: blobId ? [{ blobId, type: 'text/plain', name: `report-${i}.txt`, size: 10, cid: null, disposition: 'attachment' }] : [],
+      text: html
+        ? null
+        : `Hello,\n\nThis is message ${i} about ${subject}.\nSee https://example.com/doc/${i} for details.\n\n> quoted line\n> another\n\n-- \n${from.name ?? from.email}`,
+      html: html
+        ? `<html><head><style>p{color:#234}</style></head><body><p>Message <b>${i}</b> with a <a href="https://example.com/x/${i}">link</a>.</p><img src="https://tracker.example/pixel/${i}.gif" alt="pixel"><script>window.top.pwned=1</script><p onclick="alert(1)">click</p></body></html>`
+        : null,
+      attachments: blobId
+        ? [{ blobId, type: 'text/plain', name: `report-${i}.txt`, size: 10, cid: null, disposition: 'attachment' }]
+        : [],
       ...(reply ? { threadId: reply.id } : {}),
     })
     if (!reply) threads.push({ id: e.threadId, msgid, subject })

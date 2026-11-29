@@ -1,4 +1,7 @@
 import type { Infer, Shape } from '@haraka/config'
+import type { RuntimeConfig } from './runtime-config.ts'
+
+export type { RuntimeConfig }
 
 /** `webmail.ini`. The app reads the `[main]` values at runtime from `<prefix>/config.json`. */
 export const webmailConfigShape = {
@@ -19,14 +22,6 @@ export const webmailConfigShape = {
 } as const satisfies Shape
 
 export type WebmailConfig = Infer<typeof webmailConfigShape>
-
-/** What the app fetches at start. No secrets: it is served without authentication. */
-export interface RuntimeConfig {
-  readonly title: string
-  readonly sessionUrl: string
-  readonly authUrl: string
-  readonly undoSendMs: number
-}
 
 export function runtimeConfig(c: WebmailConfig): RuntimeConfig {
   return { title: c.main.title, sessionUrl: c.main.session_url, authUrl: c.main.auth_url, undoSendMs: c.main.undo_send }

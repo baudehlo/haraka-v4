@@ -19,9 +19,7 @@ describe('JmapClient against the fake server', () => {
   })
 
   test('calls in one tick share requests, split by maxCallsInRequest, each resolving its own result', async () => {
-    const results = await Promise.all(
-      [1, 2, 3, 4, 5].map((n) => f.client.call<{ n: number }>('Core/echo', { n })),
-    )
+    const results = await Promise.all([1, 2, 3, 4, 5].map((n) => f.client.call<{ n: number }>('Core/echo', { n })))
     assert.deepEqual(
       results.map((r) => r.n),
       [1, 2, 3, 4, 5],
@@ -49,12 +47,18 @@ describe('JmapClient against the fake server', () => {
     const ok = f.client.call<GetResponse<Mailbox>>('Mailbox/get', {})
     const bad = f.client.call('Nope/get', {})
     assert.ok((await ok).list.length >= 6)
-    await assert.rejects(bad, (e: unknown) => e instanceof JmapError && e.type === 'unknownMethod' && e.method === 'Nope/get')
+    await assert.rejects(
+      bad,
+      (e: unknown) => e instanceof JmapError && e.type === 'unknownMethod' && e.method === 'Nope/get',
+    )
   })
 
   test('a request-level problem rejects every call with its type', async () => {
     f.fake.failNext = 1
-    await assert.rejects(f.client.call('Core/echo', {}), (e: unknown) => e instanceof JmapError && e.type === 'serverFail' && e.status === 500)
+    await assert.rejects(
+      f.client.call('Core/echo', {}),
+      (e: unknown) => e instanceof JmapError && e.type === 'serverFail' && e.status === 500,
+    )
   })
 
   test('upload then download round trip', async () => {
@@ -72,10 +76,14 @@ describe('JmapClient against the fake server', () => {
     const open = new Promise<void>((r) => {
       opened = r
     })
-    const done = f.client.push((c) => {
-      seen.push(c)
-      ac.abort()
-    }, ac.signal, { onOpen: () => opened(), types: ['Email', 'Mailbox'] })
+    const done = f.client.push(
+      (c) => {
+        seen.push(c)
+        ac.abort()
+      },
+      ac.signal,
+      { onOpen: () => opened(), types: ['Email', 'Mailbox'] },
+    )
     await open
     f.fake.deliver('alice@example.com', {
       keywords: {},
@@ -134,7 +142,10 @@ describe('JmapClient errors', () => {
     try {
       const client = new JmapClient({ sessionUrl: `${f.url}/.well-known/jmap`, fetch: f.fetch })
       await client.connect()
-      await assert.rejects(client.call('Core/echo', {}), (e: unknown) => e instanceof JmapError && e.type === 'forbidden' && e.status === 403)
+      await assert.rejects(
+        client.call('Core/echo', {}),
+        (e: unknown) => e instanceof JmapError && e.type === 'forbidden' && e.status === 403,
+      )
     } finally {
       await f.close()
     }
@@ -147,20 +158,40 @@ describe('JmapClient errors', () => {
       sessionUrl: 'http://x/s',
       fetch: async () => new Response('short and stout', { status: 418 }),
     })
-    await assert.rejects(teapot.connect(), (e: unknown) => e instanceof JmapError && e.type === 'http' && /418: short/.test(e.message))
+    await assert.rejects(
+      teapot.connect(),
+      (e: unknown) => e instanceof JmapError && e.type === 'http' && /418: short/.test(e.message),
+    )
     const ac = new AbortController()
     ac.abort()
-    const aborted = new JmapClient({ sessionUrl: 'http://x/s', fetch: async () => Promise.reject(new Error('aborted')) })
+    const aborted = new JmapClient({
+      sessionUrl: 'http://x/s',
+      fetch: async () => Promise.reject(new Error('aborted')),
+    })
     await assert.rejects(aborted.connect(ac.signal), /aborted/)
   })
 
   test('a session without a mail account', async () => {
     const client = new JmapClient({
       sessionUrl: 'http://x/s',
-      fetch: async () => Response.json({ capabilities: {}, accounts: {}, primaryAccounts: {}, apiUrl: '/api', downloadUrl: '/d', uploadUrl: '/u', eventSourceUrl: '/e', state: '1', username: 'u' }),
+      fetch: async () =>
+        Response.json({
+          capabilities: {},
+          accounts: {},
+          primaryAccounts: {},
+          apiUrl: '/api',
+          downloadUrl: '/d',
+          uploadUrl: '/u',
+          eventSourceUrl: '/e',
+          state: '1',
+          username: 'u',
+        }),
     })
     await client.connect()
-    assert.throws(() => client.accountId, (e: unknown) => e instanceof JmapError && e.type === 'noMailAccount')
+    assert.throws(
+      () => client.accountId,
+      (e: unknown) => e instanceof JmapError && e.type === 'noMailAccount',
+    )
   })
 
   test('a response missing a call fails that call; a changed sessionState refetches the session', async () => {
@@ -185,7 +216,10 @@ describe('JmapClient errors', () => {
         return Response.json({ methodResponses: [['Other/x', {}, 'zzz']], sessionState: 'two' })
       },
     })
-    await assert.rejects(client.call('Email/get', {}), (e: unknown) => e instanceof JmapError && e.type === 'serverFail')
+    await assert.rejects(
+      client.call('Email/get', {}),
+      (e: unknown) => e instanceof JmapError && e.type === 'serverFail',
+    )
     await new Promise((r) => setTimeout(r, 10))
     assert.equal(sessions, 2)
     await client.send([])
@@ -195,6 +229,9 @@ describe('JmapClient errors', () => {
 test('capabilitiesFor and expandTemplate', () => {
   assert.deepEqual(capabilitiesFor('Email/get'), ['urn:ietf:params:jmap:mail'])
   assert.deepEqual(capabilitiesFor('Frob/get'), [])
-  assert.equal(expandTemplate('/d/{blobId}/{name}?t={type}', { blobId: 'b1', name: "it's (1)!", type: 'a/b' }), "/d/b1/it%27s%20%281%29%21?t=a%2Fb")
+  assert.equal(
+    expandTemplate('/d/{blobId}/{name}?t={type}', { blobId: 'b1', name: "it's (1)!", type: 'a/b' }),
+    '/d/b1/it%27s%20%281%29%21?t=a%2Fb',
+  )
   assert.equal(expandTemplate('/x/{missing}', {}), '/x/')
 })

@@ -185,7 +185,8 @@ export class MailModel {
 
   /** The filter for a view: the folder, or the parsed search (excluding Trash and Junk unless `in:` says). */
   filterFor(view: View): { filter: Filter | null; errors: readonly string[] } {
-    if (view.search.trim() === '') return { filter: view.mailboxId === null ? null : { inMailbox: view.mailboxId }, errors: [] }
+    if (view.search.trim() === '')
+      return { filter: view.mailboxId === null ? null : { inMailbox: view.mailboxId }, errors: [] }
     const parsed = parseSearch(view.search, { mailbox: (n) => findMailbox(this.state.tree, n), now: this.now() })
     const exclude = ['trash', 'junk'].flatMap((r) => this.mailbox(r)?.id ?? [])
     return { filter: searchFilter(parsed, exclude), errors: parsed.errors }
@@ -308,7 +309,10 @@ export class MailModel {
   #openRep(): Id | null {
     const open = this.state.open
     if (open === null) return null
-    return this.state.list.ids.find((id) => id !== undefined && this.emails.get(id)?.threadId === open.threadId) ?? this.state.cursor
+    return (
+      this.state.list.ids.find((id) => id !== undefined && this.emails.get(id)?.threadId === open.threadId) ??
+      this.state.cursor
+    )
   }
 
   toggleSelect(id: Id): void {
@@ -370,9 +374,14 @@ export class MailModel {
   // Reading
 
   async openThread(rep: Id): Promise<void> {
-    const email = this.emails.get(rep)
-    if (email === undefined) return
-    const threadId = email.threadId
+    let threadId = this.emails.get(rep)?.threadId
+    if (threadId === undefined) {
+      const res = await this.client
+        .call<GetResponse<Email>>('Email/get', { ids: [rep], properties: ['threadId'] })
+        .catch(() => undefined)
+      threadId = res?.list[0]?.threadId
+      if (threadId === undefined) return this.notify('That message no longer exists', true)
+    }
     this.store.set({ open: { threadId, emailIds: this.threads.get(threadId) ?? [rep], loading: true }, cursor: rep })
     const b = this.client.batch()
     const t = b.call<GetResponse<Thread>>('Thread/get', { ids: [threadId] })
@@ -424,7 +433,11 @@ export class MailModel {
       version: s.version + 1,
       ...(removed.size
         ? {
-            list: { ...s.list, ids: s.list.ids.filter((x) => x === undefined || !removed.has(x)), total: s.list.total - [...removed].filter((x) => s.list.ids.includes(x)).length },
+            list: {
+              ...s.list,
+              ids: s.list.ids.filter((x) => x === undefined || !removed.has(x)),
+              total: s.list.total - [...removed].filter((x) => s.list.ids.includes(x)).length,
+            },
             selected: new Set([...s.selected].filter((x) => !removed.has(x))),
           }
         : {}),
@@ -433,10 +446,14 @@ export class MailModel {
     try {
       const res = await this.client.call<SetResponse<Email>>('Email/set', { update: Object.fromEntries(patches) })
       const failed = Object.keys(res.notUpdated ?? {})
-      if (failed.length) throw new JmapError(res.notUpdated?.[failed[0] as Id]?.type ?? 'serverFail', `${failed.length} not updated`)
+      if (failed.length)
+        throw new JmapError(res.notUpdated?.[failed[0] as Id]?.type ?? 'serverFail', `${failed.length} not updated`)
     } catch (err) {
       for (const [id, e] of before) this.emails.set(id, e)
-      this.store.set((s) => ({ version: s.version + 1, ...(removed.size && s.list.key === prevList.key ? { list: prevList } : {}) }))
+      this.store.set((s) => ({
+        version: s.version + 1,
+        ...(removed.size && s.list.key === prevList.key ? { list: prevList } : {}),
+      }))
       throw err
     }
     return inverse
@@ -451,7 +468,12 @@ export class MailModel {
     }
   }
 
-  async #mutate(label: string, patches: Map<Id, Patch>, removeRows: readonly Id[], opts: { undoable?: boolean } = {}): Promise<void> {
+  async #mutate(
+    label: string,
+    patches: Map<Id, Patch>,
+    removeRows: readonly Id[],
+    opts: { undoable?: boolean } = {},
+  ): Promise<void> {
     if (patches.size === 0) return
     let inverse: Map<Id, Patch>
     try {
@@ -480,14 +502,29 @@ export class MailModel {
     await this.#lastUndo?.()
   }
 
-  setKeyword(reps: readonly Id[], keyword: string, on: boolean, opts: { undoable?: boolean; thread?: boolean } = {}): Promise<void> {
+  setKeyword(
+    reps: readonly Id[],
+    keyword: string,
+    on: boolean,
+    opts: { undoable?: boolean; thread?: boolean } = {},
+  ): Promise<void> {
     const ids = opts.thread === false ? [...reps] : this.threadEmails(reps)
     const patches = new Map<Id, Patch>()
     for (const id of ids) {
       const e = this.emails.get(id)
-      if (e !== undefined && (e.keywords[keyword] === true) !== on) patches.set(id, { [`keywords/${keyword}`]: on ? true : null })
+      if (e !== undefined && (e.keywords[keyword] === true) !== on)
+        patches.set(id, { [`keywords/${keyword}`]: on ? true : null })
     }
-    const what = keyword === '$seen' ? (on ? 'Marked read' : 'Marked unread') : keyword === '$flagged' ? (on ? 'Flagged' : 'Unflagged') : 'Updated'
+    const what =
+      keyword === '$seen'
+        ? on
+          ? 'Marked read'
+          : 'Marked unread'
+        : keyword === '$flagged'
+          ? on
+            ? 'Flagged'
+            : 'Unflagged'
+          : 'Updated'
     return this.#mutate(`${what} ${count(reps.length)}`, patches, [], opts)
   }
 
@@ -502,7 +539,13 @@ export class MailModel {
     // Fastmail flags the latest message of a conversation.
     const latest = reps.flatMap((rep) => {
       const ids = this.threadEmails([rep])
-      return ids.length ? [ids.reduce((a, b) => ((this.emails.get(a)?.receivedAt ?? '') >= (this.emails.get(b)?.receivedAt ?? '') ? a : b))] : []
+      return ids.length
+        ? [
+            ids.reduce((a, b) =>
+              (this.emails.get(a)?.receivedAt ?? '') >= (this.emails.get(b)?.receivedAt ?? '') ? a : b,
+            ),
+          ]
+        : []
     })
     return this.setKeyword(latest, '$flagged', true, { thread: false })
   }
@@ -524,7 +567,12 @@ export class MailModel {
     for (const id of this.threadEmails(reps, true)) {
       const e = this.emails.get(id)
       if (e === undefined || (to in e.mailboxIds && Object.keys(e.mailboxIds).length === 1)) continue
-      patches.set(id, from !== null && from in e.mailboxIds ? { [`mailboxIds/${from}`]: null, [`mailboxIds/${to}`]: true } : { mailboxIds: { [to]: true } })
+      patches.set(
+        id,
+        from !== null && from in e.mailboxIds
+          ? { [`mailboxIds/${from}`]: null, [`mailboxIds/${to}`]: true }
+          : { mailboxIds: { [to]: true } },
+      )
     }
     const name = this.state.mailboxes.find((m) => m.id === to)?.name ?? 'folder'
     this.#advanceFrom(reps)
@@ -538,14 +586,19 @@ export class MailModel {
     if (open === null && s.cursor === null) return
     const gone = new Set(reps)
     const at = Math.max(...reps.map((r) => this.indexOf(r)))
-    const next = s.list.ids.slice(at + 1).find((x) => x !== undefined && !gone.has(x)) ??
-      s.list.ids.slice(0, at).reverse().find((x) => x !== undefined && !gone.has(x))
+    const next =
+      s.list.ids.slice(at + 1).find((x) => x !== undefined && !gone.has(x)) ??
+      s.list.ids
+        .slice(0, at)
+        .reverse()
+        .find((x) => x !== undefined && !gone.has(x))
     if (next === undefined) {
       this.store.set({ open: null, cursor: null })
       return
     }
     this.store.set({ cursor: next })
-    if (open !== null && reps.some((r) => this.emails.get(r)?.threadId === open.threadId)) this.openThread(next).catch(() => {})
+    if (open !== null && reps.some((r) => this.emails.get(r)?.threadId === open.threadId))
+      this.openThread(next).catch(() => {})
   }
 
   async archive(reps = this.targets()): Promise<void> {
@@ -616,11 +669,19 @@ export class MailModel {
 
   async destroyMailbox(id: Id): Promise<boolean> {
     try {
-      const res = await this.client.call<SetResponse<Mailbox>>('Mailbox/set', { destroy: [id], onDestroyRemoveEmails: false })
+      const res = await this.client.call<SetResponse<Mailbox>>('Mailbox/set', {
+        destroy: [id],
+        onDestroyRemoveEmails: false,
+      })
       const err = res.notDestroyed?.[id]
-      if (err !== undefined) throw new JmapError(err.type, err.type === 'mailboxHasEmail' ? 'The folder is not empty' : (err.description ?? err.type))
+      if (err !== undefined)
+        throw new JmapError(
+          err.type,
+          err.type === 'mailboxHasEmail' ? 'The folder is not empty' : (err.description ?? err.type),
+        )
       await this.loadMailboxes()
-      if (this.state.view.mailboxId === id) await this.setView({ mailboxId: this.mailbox('inbox')?.id ?? null, search: '' })
+      if (this.state.view.mailboxId === id)
+        await this.setView({ mailboxId: this.mailbox('inbox')?.id ?? null, search: '' })
       return true
     } catch (err) {
       this.notify(errorText(err), true)
@@ -656,7 +717,16 @@ export class MailModel {
       if (ids === undefined) this.store.set({ open: null })
       else if (ids.join() !== open.emailIds.join()) {
         const missing = ids.filter((id) => this.emails.get(id)?.bodyValues === undefined)
-        if (missing.length) this.#cache(await this.client.call<GetResponse<Email>>('Email/get', { ids: missing, properties: READ_PROPERTIES, fetchTextBodyValues: true, fetchHTMLBodyValues: true, maxBodyValueBytes: 1_000_000 }))
+        if (missing.length)
+          this.#cache(
+            await this.client.call<GetResponse<Email>>('Email/get', {
+              ids: missing,
+              properties: READ_PROPERTIES,
+              fetchTextBodyValues: true,
+              fetchHTMLBodyValues: true,
+              maxBodyValueBytes: 1_000_000,
+            }),
+          )
         this.threads.set(open.threadId, ids)
         this.store.set((s) => ({ open: s.open === null ? null : { ...s.open, emailIds: ids }, version: s.version + 1 }))
       }
@@ -709,7 +779,8 @@ export class MailModel {
         calculateTotal: true,
       })
     } catch (err) {
-      if (err instanceof JmapError && (err.type === 'cannotCalculateChanges' || err.type === 'unknownMethod')) return this.#reload()
+      if (err instanceof JmapError && (err.type === 'cannotCalculateChanges' || err.type === 'unknownMethod'))
+        return this.#reload()
       throw err
     }
     if (list.key !== this.state.list.key) return
@@ -717,7 +788,10 @@ export class MailModel {
     if (next === undefined) return this.#reload()
     const missing = res.added.map((a) => a.id).filter((id) => !this.emails.has(id))
     if (missing.length) await this.#fetchRows(missing)
-    this.store.set((s) => ({ list: { ...s.list, ids: next, total: next.length, queryState: res.newQueryState }, version: s.version + 1 }))
+    this.store.set((s) => ({
+      list: { ...s.list, ids: next, total: next.length, queryState: res.newQueryState },
+      version: s.version + 1,
+    }))
     this.#repage()
   }
 
@@ -725,7 +799,10 @@ export class MailModel {
     const b = this.client.batch()
     const r = b.call<GetResponse<Email>>('Email/get', { ids: reps, properties: ['threadId'] })
     const t = b.call<GetResponse<Thread>>('Thread/get', { '#ids': r.ref('/list/*/threadId') })
-    const e = b.call<GetResponse<Email>>('Email/get', { '#ids': t.ref('/list/*/emailIds'), properties: LIST_PROPERTIES })
+    const e = b.call<GetResponse<Email>>('Email/get', {
+      '#ids': t.ref('/list/*/emailIds'),
+      properties: LIST_PROPERTIES,
+    })
     await b.send()
     this.#cache(await e.result, (await t.result).list)
   }
@@ -794,7 +871,10 @@ export function inversePatch(e: Email, patch: Patch): Patch {
  * Applies /queryChanges to a partly loaded list (RFC 8620 §5.6). Returns `undefined` when the result cannot be
  * trusted (an unknown id was removed from an unloaded slot), so the caller reloads.
  */
-export function applyQueryChanges(ids: readonly (Id | undefined)[], res: QueryChangesResponse): (Id | undefined)[] | undefined {
+export function applyQueryChanges(
+  ids: readonly (Id | undefined)[],
+  res: QueryChangesResponse,
+): (Id | undefined)[] | undefined {
   const removed = new Set(res.removed)
   const next = ids.filter((id) => id === undefined || !removed.has(id))
   for (const a of [...res.added].sort((x, y) => x.index - y.index)) {

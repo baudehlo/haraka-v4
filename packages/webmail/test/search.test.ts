@@ -40,7 +40,10 @@ describe('parseSearch', () => {
     })
     assert.deepEqual(p('x -(y z)').filter, {
       operator: 'AND',
-      conditions: [{ text: 'x' }, { operator: 'NOT', conditions: [{ operator: 'AND', conditions: [{ text: 'y' }, { text: 'z' }] }] }],
+      conditions: [
+        { text: 'x' },
+        { operator: 'NOT', conditions: [{ operator: 'AND', conditions: [{ text: 'y' }, { text: 'z' }] }] },
+      ],
     })
     assert.deepEqual(p('-x').terms, [])
     assert.deepEqual(p('a - b').filter, { operator: 'AND', conditions: [{ text: 'a' }, { text: '-' }, { text: 'b' }] })
@@ -85,8 +88,13 @@ describe('parseSearch', () => {
   })
 
   test('dates are local midnights in UTC', () => {
-    assert.deepEqual(p('after:2026-11-01 before:2026/11/15').filter, { after: '2026-11-01T00:00:00Z', before: '2026-11-15T00:00:00Z' })
-    assert.deepEqual(parseSearch('after:2026-11-01', { ...opts, tzOffsetMinutes: -60 }).filter, { after: '2026-10-31T23:00:00Z' })
+    assert.deepEqual(p('after:2026-11-01 before:2026/11/15').filter, {
+      after: '2026-11-01T00:00:00Z',
+      before: '2026-11-15T00:00:00Z',
+    })
+    assert.deepEqual(parseSearch('after:2026-11-01', { ...opts, tzOffsetMinutes: -60 }).filter, {
+      after: '2026-10-31T23:00:00Z',
+    })
     assert.deepEqual(p('before:2026-02-30').errors, ['cannot read before:2026-02-30'])
     assert.deepEqual(p('before:soon').errors, ['cannot read before:soon'])
   })
@@ -132,8 +140,11 @@ test('searchFilter adds the default scope unless in: was given', () => {
 
 test('and() keeps operators and splits clashing keys', () => {
   assert.deepEqual(and([{ text: 'a' }]), { text: 'a' })
-  assert.deepEqual(and([{ text: 'a' }, { operator: 'NOT', conditions: [{ text: 'b' }] }, { text: 'c' }, { from: 'd' }]), {
-    operator: 'AND',
-    conditions: [{ text: 'a', from: 'd' }, { text: 'c' }, { operator: 'NOT', conditions: [{ text: 'b' }] }],
-  })
+  assert.deepEqual(
+    and([{ text: 'a' }, { operator: 'NOT', conditions: [{ text: 'b' }] }, { text: 'c' }, { from: 'd' }]),
+    {
+      operator: 'AND',
+      conditions: [{ text: 'a', from: 'd' }, { text: 'c' }, { operator: 'NOT', conditions: [{ text: 'b' }] }],
+    },
+  )
 })

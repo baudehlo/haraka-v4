@@ -29,7 +29,21 @@ type Token =
   | { readonly kind: 'word'; readonly field: string | undefined; readonly value: string; readonly quoted: boolean }
   | { readonly kind: 'not' | 'or' | 'open' | 'close' }
 
-const FIELDS = new Set(['from', 'to', 'cc', 'bcc', 'subject', 'body', 'in', 'has', 'is', 'before', 'after', 'larger', 'smaller'])
+const FIELDS = new Set([
+  'from',
+  'to',
+  'cc',
+  'bcc',
+  'subject',
+  'body',
+  'in',
+  'has',
+  'is',
+  'before',
+  'after',
+  'larger',
+  'smaller',
+])
 
 export function tokenize(input: string): Token[] {
   const tokens: Token[] = []
@@ -92,7 +106,16 @@ const KEYWORD_IS: Readonly<Record<string, FilterCondition>> = {
   replied: { hasKeyword: '$answered' },
 }
 
-const SIZE_UNITS: Readonly<Record<string, number>> = { '': 1, b: 1, k: 1024, kb: 1024, m: 1024 ** 2, mb: 1024 ** 2, g: 1024 ** 3, gb: 1024 ** 3 }
+const SIZE_UNITS: Readonly<Record<string, number>> = {
+  '': 1,
+  b: 1,
+  k: 1024,
+  kb: 1024,
+  m: 1024 ** 2,
+  mb: 1024 ** 2,
+  g: 1024 ** 3,
+  gb: 1024 ** 3,
+}
 
 export function parseSize(value: string): number | undefined {
   const m = /^(\d+(?:\.\d+)?)([a-z]*)$/i.exec(value)

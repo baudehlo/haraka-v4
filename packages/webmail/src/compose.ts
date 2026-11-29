@@ -71,7 +71,10 @@ export function parseAddresses(input: string): EmailAddress[] {
     const m = /^(.*?)<([^>]*)>?\s*$/.exec(part)
     if (m === null) out.push({ name: null, email: part })
     else {
-      const name = (m[1] as string).trim().replace(/^"(.*)"$/, '$1').replace(/\\(.)/g, '$1')
+      const name = (m[1] as string)
+        .trim()
+        .replace(/^"(.*)"$/, '$1')
+        .replace(/\\(.)/g, '$1')
       out.push({ name: name || null, email: (m[2] as string).trim() })
     }
   }
@@ -269,5 +272,6 @@ export const isDraftEmpty = (d: Draft, signature = ''): boolean =>
   d.body.trim() === signature.trim()
 
 /** Shown when no recipients are given. */
-export const recipientSummary = (d: Draft): string => addressList(parseAddresses(`${d.to},${d.cc}`)) || '(no recipients)'
+export const recipientSummary = (d: Draft): string =>
+  addressList(parseAddresses(`${d.to},${d.cc}`)) || '(no recipients)'
 export { displayName }

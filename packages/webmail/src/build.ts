@@ -40,7 +40,9 @@ export async function buildUi(opts: BuildOptions): Promise<BuildResult> {
     logLevel: 'silent',
     define: { 'process.env.NODE_ENV': '"production"' },
   })
-  const outputs = Object.keys(result.metafile.outputs).map((o) => path.relative(opts.outDir, o).split(path.sep).join('/'))
+  const outputs = Object.keys(result.metafile.outputs).map((o) =>
+    path.relative(opts.outDir, o).split(path.sep).join('/'),
+  )
   const script = outputs.find((o) => /^assets\/app-.*\.js$/.test(o))
   const style = outputs.find((o) => /^assets\/app-.*\.css$/.test(o))
   if (script === undefined || style === undefined) throw new Error(`unexpected esbuild outputs: ${outputs.join(', ')}`)

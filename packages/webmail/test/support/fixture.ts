@@ -11,7 +11,10 @@ export interface Fixture {
 }
 
 /** A fake JMAP server on an ephemeral port, signed in as alice, with `count` seeded messages. */
-export async function fixture(count = 30, opts: { maxCallsInRequest?: number; vacation?: boolean } = {}): Promise<Fixture> {
+export async function fixture(
+  count = 30,
+  opts: { maxCallsInRequest?: number; vacation?: boolean } = {},
+): Promise<Fixture> {
   const fake = new JmapFake({
     users: [
       { username: 'alice@example.com', password: 'alice-password', name: 'Alice Example' },

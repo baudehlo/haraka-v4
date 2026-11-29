@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addressList, displayName, formatSize, fullDate, htmlToText, hue, initials, linkify, listDate, quoteBlocks } from '../src/format.ts'
+import {
+  addressList,
+  displayName,
+  formatSize,
+  fullDate,
+  htmlToText,
+  hue,
+  initials,
+  linkify,
+  listDate,
+  quoteBlocks,
+} from '../src/format.ts'
 
 const now = new Date('2026-11-29T15:00:00Z')
 const o = { now, locale: 'en-GB', timeZone: 'UTC' }
@@ -24,7 +35,13 @@ test('formatSize', () => {
 
 test('names, initials, hue', () => {
   assert.equal(displayName({ name: '  ', email: 'a@b' }), 'a@b')
-  assert.equal(addressList([{ name: 'A B', email: 'a@b' }, { name: null, email: 'c@d' }]), 'A B, c@d')
+  assert.equal(
+    addressList([
+      { name: 'A B', email: 'a@b' },
+      { name: null, email: 'c@d' },
+    ]),
+    'A B, c@d',
+  )
   assert.equal(addressList(null), '')
   assert.equal(initials({ name: 'Ada Lovelace (work)', email: 'a@b' }), 'AW')
   assert.equal(initials({ name: 'Ada', email: 'a@b' }), 'A')
@@ -62,7 +79,9 @@ test('quoteBlocks', () => {
 
 test('htmlToText', () => {
   assert.equal(
-    htmlToText('<head><title>x</title></head><style>p{}</style><p>One&nbsp;&amp; two</p><ul><li>a</li></ul>x<br>y &#65;&#x42; &bogus; &#99999999;'),
+    htmlToText(
+      '<head><title>x</title></head><style>p{}</style><p>One&nbsp;&amp; two</p><ul><li>a</li></ul>x<br>y &#65;&#x42; &bogus; &#99999999;',
+    ),
     'One & two\n\n• a\nx\ny AB &bogus; &#99999999;',
   )
   assert.equal(htmlToText('a<div>b</div>\n\n\n\nc'), 'a\nb\n\nc')

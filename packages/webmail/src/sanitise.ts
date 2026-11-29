@@ -57,7 +57,7 @@ const CSS_URL = /url\(\s*(['"]?)(.*?)\1\s*\)/gi
 const CSS_IMPORT = /@import\b[^;]*;?/gi
 
 export function frameCsp(allowRemote: boolean): string {
-  const img = allowRemote ? "data: blob: https: http:" : 'data: blob:'
+  const img = allowRemote ? 'data: blob: https: http:' : 'data: blob:'
   return `default-src 'none'; img-src ${img}; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'`
 }
 
@@ -81,14 +81,16 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
   let pass: Pass | undefined
 
   const cleanCss = (css: string, p: Pass): string =>
-    css.replace(CSS_IMPORT, () => {
-      p.blocked += 1
-      return ''
-    }).replace(CSS_URL, (whole, _q: string, url: string) => {
-      if (p.opts.allowRemote || !REMOTE.test(url)) return whole
-      p.blocked += 1
-      return 'none'
-    })
+    css
+      .replace(CSS_IMPORT, () => {
+        p.blocked += 1
+        return ''
+      })
+      .replace(CSS_URL, (whole, _q: string, url: string) => {
+        if (p.opts.allowRemote || !REMOTE.test(url)) return whole
+        p.blocked += 1
+        return 'none'
+      })
 
   purify.addHook('uponSanitizeElement', (node, data) => {
     if (pass === undefined || data.tagName !== 'style') return

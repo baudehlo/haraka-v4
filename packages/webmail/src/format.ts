@@ -22,9 +22,11 @@ export function listDate(iso: string, opts: DateFormatOptions = {}): string {
 
 /** The reader's full date line. */
 export function fullDate(iso: string, opts: DateFormatOptions = {}): string {
-  return new Intl.DateTimeFormat(opts.locale, { timeZone: opts.timeZone, dateStyle: 'full', timeStyle: 'short' }).format(
-    new Date(iso),
-  )
+  return new Intl.DateTimeFormat(opts.locale, {
+    timeZone: opts.timeZone,
+    dateStyle: 'full',
+    timeStyle: 'short',
+  }).format(new Date(iso))
 }
 
 export function formatSize(bytes: number): string {
@@ -78,7 +80,8 @@ export function linkify(text: string): TextSegment[] {
     if (trail !== null && !(trail[0].startsWith(')') && raw.includes('('))) raw = raw.slice(0, -trail[0].length)
     const start = m.index
     if (start > last) out.push({ text: text.slice(last, start) })
-    const url = raw.includes('@') && !raw.includes('/') ? `mailto:${raw}` : raw.startsWith('www.') ? `https://${raw}` : raw
+    const url =
+      raw.includes('@') && !raw.includes('/') ? `mailto:${raw}` : raw.startsWith('www.') ? `https://${raw}` : raw
     out.push({ url, text: raw })
     last = start + raw.length
   }
