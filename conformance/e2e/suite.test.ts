@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { type ChildProcess, spawn } from 'node:child_process'
+import { generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
 import net from 'node:net'
@@ -6,22 +8,32 @@ import os from 'node:os'
 import path from 'node:path'
 import tls from 'node:tls'
 import { after, before, describe, test } from 'node:test'
-import { quickstart } from '@haraka/bundle'
+import { quickstart, type QuickstartResult } from '@haraka/bundle'
 import { dnsServiceRef } from '@haraka/core'
 import { selfSignedCertificate } from '@haraka/onboard'
+import { dkimKey, signMessage } from '@haraka/outbound'
 import { createServer, type Server } from 'haraka'
-import { zoneResolver } from '../outbound/fake-dns.ts'
+import { dkimVerify } from 'mailauth/lib/dkim/verify.js'
+import { type Zone, zoneResolver } from '../outbound/fake-dns.ts'
+import { type Sink, startSink } from '../outbound/sink.ts'
 
 // The whole suite through real protocols: `haraka quickstart` writes an install into a temp dir, the server boots
 // from it, and every check is a client talking to a listener. Run: node --test conformance/e2e/suite.test.ts
 const DOMAIN = 'example.test'
 const HOST = `mail.${DOMAIN}`
 const ADMIN = { user: `admin@${DOMAIN}`, pass: 'admin-password-1' }
+const BOB = { user: `bob@${DOMAIN}`, pass: 'bob-password-e2e-1' }
+/** The remote sender domain: SPF, DKIM and DMARC records for mail it sends to the MX from 127.0.0.1. */
+const SENDER = 'sender.test'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-e2e-'))
 const root = path.join(tmp, 'install')
 let server: Server
 let ca: string
+let sink: Sink
+let installed: QuickstartResult
+const senderKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const senderPem = senderKey.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
 
 const port = (name: string) => {
   const l = server.listeners.find((x) => x.name === name)
@@ -29,21 +41,66 @@ const port = (name: string) => {
   return l.port
 }
 
+/** The records quickstart printed, as the resolver's zone, plus the remote sender's. */
+function zoneOf(result: QuickstartResult): Zone {
+  const zone: Record<string, { MX?: { priority: number; exchange: string }[]; TXT?: string[]; A?: string[] }> = {}
+  for (const r of result.records) {
+    const entry = (zone[r.name.toLowerCase().replace(/\.$/, '')] ??= {})
+    if (r.type === 'TXT') (entry.TXT ??= []).push(r.value)
+    if (r.type === 'A') (entry.A ??= []).push(r.value)
+    if (r.type === 'MX') {
+      const [pref, exchange = ''] = r.value.split(/\s+/)
+      ;(entry.MX ??= []).push({ priority: Number(pref), exchange: exchange.replace(/\.$/, '') })
+    }
+  }
+  const spki = senderKey.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+  zone[SENDER] = { TXT: ['v=spf1 ip4:127.0.0.1 -all'] }
+  zone[`s1._domainkey.${SENDER}`] = { TXT: [`v=DKIM1; k=rsa; p=${spki}`] }
+  zone[`_dmarc.${SENDER}`] = { TXT: ['v=DMARC1; p=reject'] }
+  return zone as Zone
+}
+
+/** An operator edit after quickstart: sets `key=value` in `[section]` of a config file. */
+function setIni(file: string, section: string, key: string, value: string | number) {
+  const p = path.join(root, 'config', file)
+  const text = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''
+  const header = `[${section}]`
+  fs.writeFileSync(
+    p,
+    text.includes(header)
+      ? text.replace(header, `${header}\n${key}=${value}`)
+      : `${text}\n${header}\n${key}=${value}\n`,
+  )
+}
+
+const bootServer = async () => {
+  server = await createServer({
+    config: { dir: path.join(root, 'config') },
+    log: { sinks: [{ format: 'json', write: () => {} }] },
+    services: [{ ref: dnsServiceRef, impl: zoneResolver(zoneOf(installed)) }],
+  })
+  await server.listen()
+}
+
 before(async () => {
-  await quickstart(
+  sink = await startSink({
+    onRcpt: (to) => (to.startsWith('nobody@') ? { code: 550, lines: ['5.1.1 no such user'] } : undefined),
+  })
+  installed = await quickstart(
     { domain: DOMAIN, dir: root, ports: 'ephemeral', ipv4: ['127.0.0.1'], password: ADMIN.pass },
     { certificate: (names) => selfSignedCertificate(names), dns: null, out: () => {} },
   )
   ca = fs.readFileSync(path.join(root, 'config', 'tls_cert.pem'), 'utf8')
-  server = await createServer({
-    config: { dir: path.join(root, 'config') },
-    log: { sinks: [{ format: 'json', write: () => {} }] },
-    services: [{ ref: dnsServiceRef, impl: zoneResolver({}) }],
-  })
-  await server.listen()
+  // The internet stands in as one smart host (the sink); loopback is allowlisted from bans by default.
+  setIni('outbound.ini', 'relay', 'host', '127.0.0.1')
+  setIni('outbound.ini', 'relay', 'port', sink.port)
+  setIni('ban.ini', 'main', 'allowlist', '192.0.2.0/24')
+  setIni('ban.ini', 'main', 'ip_threshold', 3)
+  await bootServer()
 })
 after(async () => {
   await server?.close()
+  await sink?.close()
   fs.rmSync(tmp, { recursive: true, force: true })
 })
 
@@ -77,6 +134,10 @@ class LineClient {
       this.closed = true
     })
     this.socket.on('error', () => {})
+  }
+
+  write(data: string) {
+    this.socket.write(data)
   }
 
   send(line: string) {
@@ -167,22 +228,129 @@ async function eventually<T>(what: string, fn: () => Promise<T | null | undefine
   throw new Error(`timed out: ${what}`)
 }
 
-async function submit(subject: string): Promise<void> {
-  const c = await LineClient.connect(port('submission'))
-  assert.match(await c.smtp(null), /^220 /m)
-  const ehlo = await c.smtp('EHLO client.test')
-  assert.match(ehlo, /STARTTLS/)
-  assert.match(await c.smtp('STARTTLS'), /^220 /m)
-  await c.starttls()
-  assert.match(await c.smtp('EHLO client.test'), /AUTH .*PLAIN/)
-  assert.match(await c.smtp(`AUTH PLAIN ${Buffer.from(`\0${ADMIN.user}\0${ADMIN.pass}`).toString('base64')}`), /^235 /m)
-  await c.smtp(`MAIL FROM:<${ADMIN.user}>`)
-  assert.match(await c.smtp(`RCPT TO:<postmaster@${DOMAIN}>`), /^250 /m)
-  assert.match(await c.smtp('DATA'), /^354 /m)
-  c.send(`From: ${ADMIN.user}\r\nTo: postmaster@${DOMAIN}\r\nSubject: ${subject}\r\n\r\nhello from the e2e suite\r\n.`)
-  assert.match(await c.smtp(null), /^250 /m)
-  await c.smtp('QUIT')
-  c.close()
+interface Mail {
+  readonly from: string
+  readonly to: readonly string[]
+  readonly subject: string
+  readonly headers?: string
+  readonly body?: string
+}
+
+const rfc5322 = (m: Mail) =>
+  `From: <${m.from}>\r\nTo: ${m.to.map((t) => `<${t}>`).join(', ')}\r\nSubject: ${m.subject}\r\n` +
+  `Message-ID: <${Math.random().toString(36).slice(2)}@e2e.test>\r\nDate: ${new Date().toUTCString()}\r\n` +
+  `${m.headers ?? ''}\r\n${m.body ?? 'hello from the e2e suite'}\r\n`
+
+/** One SMTP transaction; returns the end-of-data reply. `auth` = submission with STARTTLS + AUTH PLAIN. */
+async function smtpSend(
+  listener: string,
+  mail: Mail,
+  opts: { auth?: { user: string; pass: string }; raw?: string } = {},
+): Promise<string> {
+  const c = await LineClient.connect(port(listener))
+  try {
+    assert.match(await c.smtp(null), /^220 /m)
+    assert.match(await c.smtp('EHLO client.test'), /STARTTLS/)
+    assert.match(await c.smtp('STARTTLS'), /^220 /m)
+    await c.starttls()
+    await c.smtp('EHLO client.test')
+    if (opts.auth) {
+      const plain = Buffer.from(`\0${opts.auth.user}\0${opts.auth.pass}`).toString('base64')
+      assert.match(await c.smtp(`AUTH PLAIN ${plain}`), /^235 /m)
+    }
+    assert.match(await c.smtp(`MAIL FROM:<${mail.from}>`), /^250 /m)
+    for (const to of mail.to) assert.match(await c.smtp(`RCPT TO:<${to}>`), /^250 /m, to)
+    assert.match(await c.smtp('DATA'), /^354 /m)
+    c.write(`${(opts.raw ?? rfc5322(mail)).replace(/\r\n$/, '')}\r\n.\r\n`)
+    const reply = await c.smtp(null)
+    await c.smtp('QUIT')
+    return reply
+  } finally {
+    c.close()
+  }
+}
+
+const submit = (subject: string) =>
+  smtpSend('submission', { from: ADMIN.user, to: [`postmaster@${DOMAIN}`], subject }, { auth: ADMIN }).then((r) =>
+    assert.match(r, /^250 /m),
+  )
+
+async function imapLogin(user = ADMIN): Promise<LineClient> {
+  const imap = await LineClient.connect(port('imaps'), true)
+  await imap.until(/^\* OK.*\r\n/m)
+  assert.match(await imap.imap('l', `LOGIN ${user.user} ${user.pass}`), /^l OK/m)
+  return imap
+}
+
+/** UIDs in `mailbox` that SEARCH finds, once at least one does. */
+async function imapFind(user: { user: string; pass: string }, mailbox: string, criteria: string): Promise<number[]> {
+  const imap = await imapLogin(user)
+  try {
+    return await eventually(`${mailbox}: UID SEARCH ${criteria}`, async () => {
+      await imap.imap('s', `EXAMINE ${mailbox}`)
+      const r = await imap.imap('u', `UID SEARCH ${criteria}`)
+      const uids = (/^\* SEARCH ([\d ]+)\r\n/m.exec(r)?.[1] ?? '').trim()
+      return uids ? uids.split(' ').map(Number) : null
+    })
+  } finally {
+    imap.close()
+  }
+}
+
+async function imapFetch(user: { user: string; pass: string }, mailbox: string, uid: number): Promise<string> {
+  const imap = await imapLogin(user)
+  try {
+    await imap.imap('s', `EXAMINE ${mailbox}`)
+    return await imap.imap('f', `UID FETCH ${uid} BODY.PEEK[]`)
+  } finally {
+    imap.close()
+  }
+}
+
+const sinkMessages = (match: (m: Sink['messages'][number]) => boolean, n = 1) =>
+  eventually(`${n} sink message(s)`, async () => {
+    const found = sink.messages.filter(match)
+    return found.length >= n ? found : null
+  })
+
+const basicOf = (u: { user: string; pass: string }) => `Basic ${Buffer.from(`${u.user}:${u.pass}`).toString('base64')}`
+
+interface JmapSession {
+  readonly accountId: string
+  readonly apiUrl: string
+  readonly eventSourceUrl: string
+}
+
+async function jmapSession(user: { user: string; pass: string }): Promise<JmapSession> {
+  const r = await request('GET', '/.well-known/jmap', { authorization: basicOf(user) })
+  assert.equal(r.status, 200, r.body)
+  const s = JSON.parse(r.body) as {
+    primaryAccounts: Record<string, string>
+    apiUrl: string
+    eventSourceUrl: string
+  }
+  return {
+    accountId: s.primaryAccounts['urn:ietf:params:jmap:mail'] as string,
+    apiUrl: new URL(s.apiUrl, `https://${HOST}`).pathname,
+    eventSourceUrl: s.eventSourceUrl,
+  }
+}
+
+type Invocation = [string, Record<string, unknown>, string]
+
+async function jmap(user: { user: string; pass: string }, calls: Invocation[]): Promise<Invocation[]> {
+  const s = await jmapSession(user)
+  const r = await request(
+    'POST',
+    s.apiUrl,
+    { authorization: basicOf(user), 'content-type': 'application/json' },
+    JSON.stringify({
+      using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail', 'urn:ietf:params:jmap:submission'],
+      methodCalls: calls.map(([m, args, id]) => [m, { accountId: s.accountId, ...args }, id]),
+    }),
+  )
+  assert.equal(r.status, 200, r.body)
+  return (JSON.parse(r.body) as { methodResponses: Invocation[] }).methodResponses
 }
 
 describe('the quickstart install, end to end', () => {
@@ -246,13 +414,76 @@ describe('the quickstart install, end to end', () => {
     assert.equal(r.status, 200, r.body)
   })
 
-  test('mail authentication checks are enabled (inbound Authentication-Results)', () => {
-    const plugins = fs.readFileSync(path.join(root, 'config', 'plugins'), 'utf8')
-    for (const p of ['spf', 'dkim', 'dmarc', 'auth_results']) assert.match(plugins, new RegExp(`^${p}$`, 'm'), p)
+  test('inbound MX: SPF, DKIM and DMARC pass and are recorded in Authentication-Results', async () => {
+    const mail = { from: `friend@${SENDER}`, to: [ADMIN.user], subject: 'e2e signed inbound' }
+    const message = Buffer.from(rfc5322(mail))
+    const sigs = signMessage(message, [dkimKey(SENDER, 's1', senderPem)])
+    const raw = `${sigs.map((sig) => `DKIM-Signature:${sig}\r\n`).join('')}${message}`
+    assert.match(await smtpSend('mx', mail, { raw }), /^250 /m)
+    const [uid] = await imapFind(ADMIN, 'INBOX', 'SUBJECT "e2e signed inbound"')
+    const fetched = await imapFetch(ADMIN, 'INBOX', uid as number)
+    const ar = /^Authentication-Results:[^\r]*(\r\n[ \t][^\r]*)*/im.exec(fetched)?.[0] ?? ''
+    assert.match(ar, new RegExp(HOST.replace(/\./g, '\\.')))
+    assert.match(ar, /spf=pass/)
+    assert.match(ar, /dkim=pass/)
+    assert.match(ar, /dmarc=pass/)
   })
 
-  test('POP3 is offered', () => {
-    const services = fs.readFileSync(path.join(root, 'config', 'services'), 'utf8')
-    assert.match(services, /^@haraka\/pop3$/m)
+  test('POP3 over implicit TLS: USER/PASS, STAT, RETR', async () => {
+    const pop = await LineClient.connect(port('pop3s'), true)
+    try {
+      await pop.until(/^\+OK.*\r\n/m)
+      pop.send(`USER ${ADMIN.user}`)
+      await pop.until(/^\+OK.*\r\n/m)
+      pop.send(`PASS ${ADMIN.pass}`)
+      assert.match(await pop.until(/^[+-](OK|ERR).*\r\n/m), /^\+OK/m)
+      pop.send('STAT')
+      const stat = await pop.until(/^[+-](OK|ERR).*\r\n/m)
+      const count = Number(/^\+OK (\d+) /m.exec(stat)?.[1])
+      assert.ok(count >= 1, stat)
+      pop.send(`RETR ${count}`)
+      assert.match(await pop.until(/\r\n\.\r\n/), /^\+OK[\s\S]*Subject: /m)
+      pop.send('QUIT')
+      await pop.until(/^\+OK.*\r\n/m)
+    } finally {
+      pop.close()
+    }
+  })
+
+  test('outbound: submitted mail reaches the remote host DKIM-signed for the domain; the signature verifies', async () => {
+    const reply = await smtpSend(
+      'submission',
+      { from: ADMIN.user, to: ['someone@remote.test'], subject: 'e2e outbound signed' },
+      { auth: ADMIN },
+    )
+    assert.match(reply, /^250 /m)
+    const [msg] = await sinkMessages((m) => m.body.toString().includes('e2e outbound signed'))
+    assert.ok(msg)
+    assert.deepEqual(msg.to, ['someone@remote.test'])
+    const zone = zoneOf(installed)
+    const resolver = async (name: string, type: string) => {
+      const txt = zone[name.toLowerCase()]?.TXT
+      if (type !== 'TXT' || !txt) throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' })
+      return txt.map((t) => [t])
+    }
+    const verified = await dkimVerify(msg.body, { resolver })
+    assert.deepEqual(
+      verified.results.map((x) => [x.signingDomain, x.status.result]),
+      [[DOMAIN, 'pass']],
+    )
+  })
+
+  test('bounce: a remote 550 comes back to the sender as a DSN in INBOX', async () => {
+    const reply = await smtpSend(
+      'submission',
+      { from: ADMIN.user, to: ['nobody@remote.test'], subject: 'e2e will bounce' },
+      { auth: ADMIN },
+    )
+    assert.match(reply, /^250 /m)
+    const [uid] = await imapFind(ADMIN, 'INBOX', 'HEADER Content-Type "delivery-status"')
+    const dsn = await imapFetch(ADMIN, 'INBOX', uid as number)
+    assert.match(dsn, /Final-Recipient: rfc822; ?nobody@remote\.test/i)
+    assert.match(dsn, /Action: failed/i)
+    assert.match(dsn, /Status: 5\.\d\.\d/)
   })
 })
