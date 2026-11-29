@@ -155,7 +155,6 @@ export function createRedisKv(opts: RedisKvOptions): RedisKv {
       if (closed) return reject(unavailable('redis kv: closed'))
       if (socket === undefined) return reject(unavailable(`redis kv: ${where} is unreachable`))
       const onAbort = () => {
-        if (p.settled) return
         p.settled = true
         reject(signal?.reason)
       }

@@ -1,5 +1,5 @@
-/** RESP2: command encoding and an incremental reply parser. */
-export type RespValue = string | number | null | RespError | RespValue[]
+/** RESP2: command encoding and an incremental reply parser. No command the KV store sends returns an array. */
+export type RespValue = string | number | null | RespError
 
 export class RespError extends Error {
   override name = 'RespError'
@@ -32,19 +32,6 @@ function parseAt(buf: Buffer, at: number): Parsed {
       if (len < 0) return { value: null, end: next }
       if (buf.length < next + len + 2) return INCOMPLETE
       return { value: buf.toString('utf8', next, next + len), end: next + len + 2 }
-    }
-    case '*': {
-      const count = Number(line)
-      if (count < 0) return { value: null, end: next }
-      const items: RespValue[] = []
-      let end = next
-      for (let i = 0; i < count; i++) {
-        const item = parseAt(buf, end)
-        if (item === INCOMPLETE) return INCOMPLETE
-        items.push(item.value)
-        end = item.end
-      }
-      return { value: items, end }
     }
     default:
       throw new RespError(`RESP: unexpected type byte ${JSON.stringify(type)}`)
