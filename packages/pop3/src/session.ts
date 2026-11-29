@@ -111,10 +111,6 @@ export class Pop3Session {
     this.#tls = conn.info.tls
   }
 
-  get state(): Pop3State {
-    return this.#state
-  }
-
   greet(): void {
     this.#conn.submit(ok(this.#opts.config.main.greeting))
   }

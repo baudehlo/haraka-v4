@@ -237,6 +237,7 @@ export async function startServer(opts: ServerOptions): Promise<TestServer> {
 export class Pop3Client {
   socket: net.Socket
   data = ''
+  greeting = ''
   closed: Promise<void>
 
   constructor(socket: net.Socket) {
@@ -260,7 +261,7 @@ export class Pop3Client {
       s.once('error', reject)
     })
     const client = new Pop3Client(socket)
-    await client.read()
+    client.greeting = await client.read()
     return client
   }
 
