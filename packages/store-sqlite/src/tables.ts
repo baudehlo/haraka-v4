@@ -28,8 +28,9 @@ const MESSAGE_COLUMNS =
   'm.mailbox, m.uid, m.email_id, m.thread_id, m.blob, m.size, m.internal_date, m.save_date, m.flags, m.modseq'
 const INDEX_JOIN = 'JOIN message_index i ON i.id = m.id JOIN message_body b ON b.id = m.id'
 const SEARCH_COLUMNS = 's.subject, s.from_text, s.to_text, s.cc_text, s.bcc_text, s.headers, s.sent_date, s.date_header'
-/** Messages one search step examines when SQL prefilters them: about 2 ms of `instr` over header text. */
-const SEARCH_WINDOW = 4000
+/** Messages one search step examines when SQL prefilters them: about 1-2 ms of `instr` over the text read. */
+const HEADER_WINDOW = 4000
+const BODY_WINDOW = 250
 
 interface Prefilter {
   readonly sql: string
@@ -128,9 +129,8 @@ function prefilter(q: SearchQuery): Prefilter | null {
   if (q.key === 'header') {
     const name = q.name.toLowerCase()
     if (!isAscii(name)) return null
-    const a = has('s.headers', `"${inJson(name)}"`)
-    const b = has('s.headers', inJson(needle))
-    return { sql: `${a.sql} AND ${b.sql}`, params: [...a.params, ...b.params] }
+    // the name narrows a presence test; with a value, one pass over the header text is cheaper than two
+    return has('s.headers', needle ? inJson(needle) : `"${inJson(name)}"`)
   }
   if (q.field === 'body') return has('b.body', needle)
   if (q.field === 'text') {
@@ -150,7 +150,6 @@ function toChange(r: Row): Change {
 export class SqliteTables implements Tables {
   readonly db: DatabaseSync
   readonly #stmts = new Map<string, StatementSync>()
-  readonly #arrayStmts = new Map<string, StatementSync>()
   #depth = 0
 
   constructor(db: DatabaseSync) {
@@ -163,17 +162,6 @@ export class SqliteTables implements Tables {
       stmt = this.db.prepare(sql)
       stmt.setReadBigInts(true)
       this.#stmts.set(sql, stmt)
-    }
-    return stmt
-  }
-
-  /** Rows as arrays of plain numbers: no BigInt and no row object per row, for hot single-column reads. */
-  #arrays(sql: string): StatementSync {
-    let stmt = this.#arrayStmts.get(sql)
-    if (!stmt) {
-      stmt = this.db.prepare(sql)
-      stmt.setReturnArrays(true)
-      this.#arrayStmts.set(sql, stmt)
     }
     return stmt
   }
@@ -270,10 +258,12 @@ export class SqliteTables implements Tables {
   }
 
   uids(mailbox: MailboxId): Uint32Array {
-    const rows = this.#arrays('SELECT uid FROM message WHERE mailbox = ? ORDER BY uid').all(mailbox) as unknown as [
-      number,
-    ][]
-    return Uint32Array.from(rows, (r) => r[0])
+    // one JSON text is several times faster than a row per UID
+    const r = this.#get(
+      'SELECT json_group_array(uid) AS uids FROM (SELECT uid FROM message WHERE mailbox = ? ORDER BY uid)',
+      mailbox,
+    ) as Row
+    return Uint32Array.from(JSON.parse(r.uids as string) as number[])
   }
 
   messages(mailbox: MailboxId, uids: readonly Uid[], withIndex: boolean): MessageRow[] {
@@ -298,8 +288,9 @@ export class SqliteTables implements Tables {
   }
 
   /**
-   * With a prefilter, SQL examines up to SEARCH_WINDOW messages and returns only candidates; without one, every
-   * message of the page is a candidate. Text keys read `message_search` and `message_body`, never the full index.
+   * With a prefilter, SQL examines a window of messages (smaller when it reads the body) and returns only candidates;
+   * without one, every message of the page is a candidate. Text keys read `message_search` and `message_body`, never
+   * the full index.
    */
   search(mailbox: MailboxId, q: SearchQuery, after: Uid, limit: number) {
     const filter = prefilter(q)
@@ -309,7 +300,7 @@ export class SqliteTables implements Tables {
       ...(needsIndex(q) ? ['JOIN message_search s ON s.id = m.id'] : []),
       ...(body ? ['JOIN message_body b ON b.id = m.id'] : []),
     ]
-    const window = filter ? SEARCH_WINDOW : limit
+    const window = !filter ? limit : body ? BODY_WINDOW : HEADER_WINDOW
     const stmt = this.db.prepare(
       `SELECT ${cols.join(', ')}
        FROM (SELECT * FROM message WHERE mailbox = ? AND uid > ? ORDER BY uid LIMIT ?) m ${joins.join(' ')}
@@ -319,12 +310,13 @@ export class SqliteTables implements Tables {
     const rows = (stmt.all(mailbox, after, window, ...(filter?.params ?? []), limit) as Row[]).map(toQueryRow)
     if (rows.length === limit) return { rows, last: (rows.at(-1) as QueryRow).uid }
     if (!filter) return { rows, last: null }
-    const end = this.#arrays('SELECT uid FROM message WHERE mailbox = ? AND uid > ? ORDER BY uid LIMIT 1 OFFSET ?').get(
+    const end = this.#get(
+      'SELECT uid FROM message WHERE mailbox = ? AND uid > ? ORDER BY uid LIMIT 1 OFFSET ?',
       mailbox,
       after,
       window - 1,
-    ) as unknown as [number] | undefined
-    return { rows, last: end ? end[0] : null }
+    )
+    return { rows, last: end ? n(end.uid) : null }
   }
 
   changedUids(mailbox: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {

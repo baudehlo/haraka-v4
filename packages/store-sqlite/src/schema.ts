@@ -70,17 +70,37 @@ CREATE TABLE metadata (
 `
 
 /**
- * The message index leaves the hot `message` rows (status, flag and UID scans read only small rows). Searches read
+ * The message index leaves the hot `message` rows (status, flag and UID scans read only small rows); the table is
+ * rebuilt because dropping a column leaves its rows spread over the old pages. Searches read
  * `message_search` (decoded subject, addresses, header fields, sent date) and `message_body` (the body text, which
- * `message_index.idx` no longer holds). `message_keywords` covers the rows whose flags hold a keyword.
+ * `message_index.idx` no longer holds). `message_keywords` covers the rows whose flags hold a keyword;
+ * `message_status` covers the counts of STATUS and SELECT.
  */
 export const V1_TO_V2 = `
+CREATE TABLE message_v2 (
+  id INTEGER PRIMARY KEY,
+  mailbox TEXT NOT NULL REFERENCES mailbox(id) ON DELETE CASCADE,
+  uid INTEGER NOT NULL,
+  email_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  blob TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  internal_date INTEGER NOT NULL,
+  save_date INTEGER,
+  flags TEXT NOT NULL,
+  seen INTEGER NOT NULL,
+  deleted INTEGER NOT NULL,
+  modseq INTEGER NOT NULL,
+  UNIQUE (mailbox, uid)
+);
+INSERT INTO message_v2 SELECT id, mailbox, uid, email_id, thread_id, blob, size, internal_date, save_date, flags, seen,
+  deleted, modseq FROM message;
 CREATE TABLE message_index (
-  id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  id INTEGER PRIMARY KEY REFERENCES message_v2(id) ON DELETE CASCADE,
   idx TEXT NOT NULL
 );
 CREATE TABLE message_search (
-  id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  id INTEGER PRIMARY KEY REFERENCES message_v2(id) ON DELETE CASCADE,
   subject TEXT NOT NULL,
   from_text TEXT NOT NULL,
   to_text TEXT NOT NULL,
@@ -91,7 +111,7 @@ CREATE TABLE message_search (
   date_header TEXT
 );
 CREATE TABLE message_body (
-  id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  id INTEGER PRIMARY KEY REFERENCES message_v2(id) ON DELETE CASCADE,
   body TEXT NOT NULL
 );
 INSERT INTO message_index (id, idx) SELECT id, json_remove(idx, '$.text.body') FROM message;
@@ -99,8 +119,12 @@ INSERT INTO message_search (id, subject, from_text, to_text, cc_text, bcc_text, 
   SELECT id, idx ->> '$.text.subject', idx ->> '$.text.from', idx ->> '$.text.to', idx ->> '$.text.cc',
     idx ->> '$.text.bcc', idx -> '$.text.headers', idx ->> '$.sort.date', idx ->> '$.envelope.date' FROM message;
 INSERT INTO message_body (id, body) SELECT id, idx ->> '$.text.body' FROM message;
-ALTER TABLE message DROP COLUMN idx;
+DROP TABLE message;
+ALTER TABLE message_v2 RENAME TO message;
+CREATE INDEX message_modseq ON message (mailbox, modseq);
+CREATE INDEX message_blob ON message (blob);
 CREATE INDEX message_keywords ON message (mailbox, uid) WHERE ${KEYWORD_ROWS};
+CREATE INDEX message_status ON message (mailbox, seen, deleted, size, uid);
 `
 
 /** `MIGRATIONS[n]` takes a store from version n to n + 1; version 0 is an empty file. */
