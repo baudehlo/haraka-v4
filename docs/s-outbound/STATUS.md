@@ -66,6 +66,16 @@ Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peer
 - Tests (`packages/mailauth/test`): messages signed with the outbound DKIM signer (RSA + Ed25519), ARC sets sealed with
   mailauth, DNS fixtures for SPF/DKIM/DMARC including SERVFAIL; 100 % lines, 96 % branches.
 
+## Rspamd and ClamAV (`@haraka/rspamd`, `@haraka/clamav`)
+
+- `rspamdCheck` (data_post, `/checkv2`), `rspamdLearn` (store `message_moved` → `/learnspam`/`/learnham`), `scan`,
+  `learn`; `clamavCheck` (clamd INSTREAM, TCP or unix socket), `instream`.
+- Black box, 2026-11-29 (`node conformance/mailauth/blackbox.ts`, Rspamd 4.3.1 + Redis 7 + ClamAV stable): EICAR →
+  `Eicar-Signature`, rejected 554 by `clamav`; GTUBE → Rspamd `reject`, rejected 550 by `rspamd`; a clean message →
+  ClamAV clean (Rspamd `soft_reject`, score 11.8, from the container's DNS-less view of the test domains);
+  `/learnspam` with the controller password → `{"success":true}`; 0 problems; containers and network removed.
+- Coverage: rspamd 100/96/100, clamav 100/97/100.
+
 ## Black-box Postfix
 
 `node conformance/outbound/postfix.ts [--port 22525]` starts Postfix (Alpine 3.20 package, container
@@ -88,6 +98,13 @@ v4 sink (`test/scenario.test.ts`).
   for that lost attempt (the store contract does not say which process fires it).
 - DSNs are not DKIM-signed (the signer is a `queue_outbound` plugin; DSNs are made inside outbound).
 - No outbound benchmark yet.
+
+## Re-run (mail authentication and filtering)
+
+```sh
+node --test packages/mailauth/test/*.test.ts packages/rspamd/test/*.test.ts packages/clamav/test/*.test.ts
+node conformance/mailauth/blackbox.ts        # needs docker; pulls rspamd/rspamd, redis:7, clamav/clamav-debian
+```
 
 ## Re-run
 
