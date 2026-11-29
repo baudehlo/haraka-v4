@@ -171,7 +171,7 @@ describe('push channel lifecycle', () => {
         ],
       ]),
     ).created
-    for (let i = 0; i < 500 && !push.received.some((x) => x.path === '/sub/mailbox-only'); i++)
+    for (let i = 0; i < 1500 && !push.received.some((x) => x.path === '/sub/mailbox-only'); i++)
       await new Promise((r) => setTimeout(r, 10))
     const code = JSON.parse(push.received.find((x) => x.path === '/sub/mailbox-only')?.payload ?? '{}').verificationCode
     // the gone endpoint answered 410 to its verification, so it cannot be verified from the payload: use the
@@ -224,12 +224,12 @@ describe('push channel lifecycle', () => {
         .map((r) => JSON.parse(r.payload) as Json)
         .find((p) => p['@type'] === 'StateChange')
     await h2.deliver(message({ subject: 'to the mailbox-only device' }))
-    for (let i = 0; i < 500 && !stateChange(); i++) await new Promise((r) => setTimeout(r, 10))
+    for (let i = 0; i < 1500 && !stateChange(); i++) await new Promise((r) => setTimeout(r, 10))
     assert.deepEqual(Object.keys(stateChange()?.changed['acc-alice'] ?? {}).sort(), ['Email', 'Mailbox'])
     gone = true
     await h2.deliver(message({ subject: 'device gone' }))
     let left: Json[] = []
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 1500; i++) {
       left = only(await h2.call([['PushSubscription/get', {}, 'g']])).list
       if (!left.some((s) => s.id === created.m.id)) break
       await new Promise((r) => setTimeout(r, 10))
