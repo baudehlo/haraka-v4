@@ -19,3 +19,17 @@ export const directoryBackendsExtensionPoint = createExtensionPoint<{
     match?: { readonly domains?: readonly string[]; readonly tenants?: readonly string[] },
   ): void
 }>('auth.directoryBackends')
+
+export * from './password.ts'
+export * from './sasl/scram.ts'
+export * from './sasl/exchange.ts'
+export * from './sasl/authenticator.ts'
+export * from './sasl/mechanisms.ts'
+export * from './sasl/service.ts'
+export * from './directory/errors.ts'
+export * from './directory/sql-db.ts'
+export * from './directory/resolve.ts'
+export * from './directory/schema.ts'
+export * from './directory/sql.ts'
+export * from './directory/sqlite.ts'
+export * from './directory/postgres.ts'

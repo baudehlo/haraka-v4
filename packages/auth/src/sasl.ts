@@ -35,6 +35,10 @@ export interface SaslContext {
   /** `smtp`, `imap`, ...: the GSS service name SCRAM and OAUTHBEARER carry. */
   readonly service: string
   readonly host: string
+  /** RFC 5929 tls-server-end-point binding of the certificate this connection presented (`tlsServerEndPoint()`). */
+  readonly tlsServerEndPoint?: Uint8Array | null
+  /** Session id for log lines. */
+  readonly sessionId?: string
 }
 
 export interface SaslExchange {

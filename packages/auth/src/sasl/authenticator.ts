@@ -1,0 +1,235 @@
+import {
+  type AuthIdentity,
+  type Cancellable,
+  type DomainName,
+  HarakaError,
+  type Logger,
+  type PrincipalId,
+  type SessionId,
+} from '@haraka/core'
+import type {
+  AuthFailureSink,
+  AuthThrottle,
+  DirectoryBackend,
+  Principal,
+  ScramSecrets,
+  TokenVerifier,
+} from '../directory.ts'
+import type { AuthFailureReason, AuthResult, SaslContext } from '../sasl.ts'
+
+export interface AuthPolicy {
+  /** 06 M16: PLAIN, LOGIN and IMAP LOGIN only after TLS. */
+  readonly plaintextWithoutTls: boolean
+  /** An account with TOTP enrolled logs in to IMAP/SMTP/POP3 with app passwords only (its password needs the code). */
+  readonly totpBlocksPasswords: boolean
+}
+
+export const DEFAULT_POLICY: AuthPolicy = { plaintextWithoutTls: false, totpBlocksPasswords: true }
+
+export interface AuthenticatorOptions {
+  readonly directory: DirectoryBackend
+  readonly log: Logger
+  readonly throttle?: AuthThrottle
+  readonly failureSinks?: readonly AuthFailureSink[]
+  readonly tokens?: readonly TokenVerifier[]
+  readonly policy?: Partial<AuthPolicy>
+  readonly now?: () => number
+}
+
+export interface PasswordOptions {
+  /** App passwords count. Web logins say false: an app password must not skip the TOTP code. */
+  readonly appPasswords?: boolean
+}
+
+const domainOf = (p: Principal): DomainName | null => {
+  const email = p.emails[0]
+  const at = email?.lastIndexOf('@') ?? -1
+  return at > 0 ? ((email as string).slice(at + 1).toLowerCase() as DomainName) : null
+}
+
+/**
+ * The one place credentials are checked: every mechanism, IMAP LOGIN, POP3 and the web login call it, so throttling,
+ * failure reporting and the disabled/TOTP/app-password rules hold for every protocol.
+ */
+export class Authenticator {
+  readonly directory: DirectoryBackend
+  readonly policy: AuthPolicy
+  readonly tokens: readonly TokenVerifier[]
+  readonly #log: Logger
+  readonly #throttle: AuthThrottle | undefined
+  readonly #sinks: readonly AuthFailureSink[]
+  readonly #now: () => number
+
+  constructor(options: AuthenticatorOptions) {
+    this.directory = options.directory
+    this.policy = { ...DEFAULT_POLICY, ...options.policy }
+    this.tokens = options.tokens ?? []
+    this.#log = options.log
+    this.#throttle = options.throttle
+    this.#sinks = [...(options.throttle ? [options.throttle] : []), ...(options.failureSinks ?? [])]
+    this.#now = options.now ?? Date.now
+  }
+
+  log(ctx: SaslContext): Logger {
+    return ctx.sessionId ? this.#log.child({ conn_id: ctx.sessionId as SessionId }) : this.#log
+  }
+
+  /** Null to go ahead; a failure when the IP or the account is banned. */
+  async throttled(ctx: SaslContext, username: string, signal?: Cancellable): Promise<AuthResult | null> {
+    if (!this.#throttle) return null
+    const verdict = await this.#throttle.check(ctx.remoteIp, username, signal)
+    if (!verdict.blocked) return null
+    this.log(ctx).notice(`auth refused: too many failures ip=${ctx.remoteIp} user=${JSON.stringify(username)}`)
+    return { ok: false, reason: 'too-many-attempts' }
+  }
+
+  /** Reports the failure to the ban service and every sink, then returns it. */
+  fail(ctx: SaslContext, username: string, mechanism: string, reason: AuthFailureReason): AuthResult {
+    if (reason !== 'aborted' && reason !== 'temporary' && reason !== 'too-many-attempts') {
+      const event = { ip: ctx.remoteIp, username, protocol: ctx.protocol, reason, at: this.#now() }
+      for (const sink of this.#sinks) sink.record(event)
+    }
+    this.log(ctx).info(`auth failed mech=${mechanism} user=${JSON.stringify(username)} reason=${reason}`)
+    return { ok: false, reason }
+  }
+
+  succeed(
+    ctx: SaslContext,
+    principal: Principal,
+    username: string,
+    mechanism: string,
+    credential: AuthIdentity['credential'],
+  ): AuthResult {
+    this.#throttle?.success({ ip: ctx.remoteIp, username, protocol: ctx.protocol, at: this.#now() })
+    this.log(ctx).info(`auth ok mech=${mechanism} user=${JSON.stringify(username)} principal=${principal.id}`)
+    return {
+      ok: true,
+      identity: {
+        principal: principal.id,
+        account: principal.account,
+        username,
+        authzid: null,
+        mechanism,
+        credential,
+        tenant: principal.tenant,
+        domain: domainOf(principal),
+      },
+    }
+  }
+
+  /** A login usable as a mailbox owner: found, an individual or shared principal, enabled. */
+  async #principal(username: string, signal?: Cancellable): Promise<Principal | AuthFailureReason> {
+    const principal = await this.directory.lookup(username, signal)
+    if (!principal || (principal.kind !== 'individual' && principal.kind !== 'shared')) return 'unknown-user'
+    return principal.disabled ? 'disabled' : principal
+  }
+
+  /** RFC 4616 §2: an authzid naming another identity is refused unless it resolves to the same principal. */
+  async authorize(principalId: PrincipalId, authzid: string | null, signal?: Cancellable): Promise<boolean> {
+    if (authzid === null) return true
+    const target = await this.directory.lookup(authzid, signal)
+    return target?.id === principalId
+  }
+
+  async password(
+    ctx: SaslContext,
+    mechanism: string,
+    username: string,
+    password: string,
+    authzid: string | null,
+    options: PasswordOptions = {},
+    signal?: Cancellable,
+  ): Promise<AuthResult> {
+    try {
+      const refused = await this.throttled(ctx, username, signal)
+      if (refused) return refused
+      const principal = await this.#principal(username, signal)
+      if (typeof principal === 'string') return this.fail(ctx, username, mechanism, principal)
+      const check = await this.directory.verifyPassword(principal.id, password, signal)
+      if (!check.ok) return this.fail(ctx, username, mechanism, 'bad-credentials')
+      const credential = check.credential ?? 'password'
+      if (credential === 'app-password') {
+        const scopes = check.scopes ?? []
+        const allowed =
+          options.appPasswords !== false &&
+          (scopes.length === 0 || scopes.includes(ctx.service) || scopes.includes(ctx.protocol))
+        if (!allowed) return this.fail(ctx, username, mechanism, 'bad-credentials')
+      } else if (
+        this.policy.totpBlocksPasswords &&
+        ctx.protocol !== 'http' &&
+        (await this.hasTotp(principal.id, signal))
+      ) {
+        return this.fail(ctx, username, mechanism, 'bad-credentials')
+      }
+      if (!(await this.authorize(principal.id, authzid, signal)))
+        return this.fail(ctx, username, mechanism, 'bad-credentials')
+      const ok = this.succeed(ctx, principal, username, mechanism, credential)
+      return ok.ok && authzid ? { ok: true, identity: { ...ok.identity, authzid } } : ok
+    } catch (err) {
+      return this.#error(ctx, username, mechanism, err)
+    }
+  }
+
+  async hasTotp(principal: PrincipalId, signal?: Cancellable): Promise<boolean> {
+    const credentials = (await this.directory.credentials?.(principal, signal)) ?? []
+    return credentials.some((c) => c.kind === 'totp')
+  }
+
+  /** SCRAM key material, or null for an unknown or unusable login; the mechanism then runs on decoy secrets. */
+  async scram(
+    username: string,
+    signal?: Cancellable,
+  ): Promise<{ principal: Principal; secrets: ScramSecrets } | AuthFailureReason> {
+    const principal = await this.#principal(username, signal)
+    if (typeof principal === 'string') return principal
+    if (this.policy.totpBlocksPasswords && (await this.hasTotp(principal.id, signal))) return 'bad-credentials'
+    const secrets = await this.directory.scramSecrets?.(principal.id, 'SCRAM-SHA-256', signal)
+    return secrets ? { principal, secrets } : 'bad-credentials'
+  }
+
+  /** A bearer token: the first verifier that recognises it names the principal; `username`, when given, must match. */
+  async token(
+    ctx: SaslContext,
+    mechanism: string,
+    token: string,
+    username: string | null,
+    signal?: Cancellable,
+  ): Promise<AuthResult> {
+    const label = username ?? ''
+    try {
+      const refused = await this.throttled(ctx, label, signal)
+      if (refused) return refused
+      let found: Principal | null = null
+      for (const verifier of this.tokens) {
+        const hit = await verifier.verify(token, signal)
+        if (!hit) continue
+        found =
+          'principal' in hit
+            ? await this.directory.principal(hit.principal, signal)
+            : await this.directory.lookup(hit.login, signal)
+        break
+      }
+      if (!found) return this.fail(ctx, label, mechanism, 'bad-credentials')
+      if (found.disabled) return this.fail(ctx, label, mechanism, 'disabled')
+      if (username !== null && !(await this.authorize(found.id, username, signal))) {
+        return this.fail(ctx, label, mechanism, 'bad-credentials')
+      }
+      return this.succeed(ctx, found, username ?? found.name, mechanism, 'token')
+    } catch (err) {
+      return this.#error(ctx, label, mechanism, err)
+    }
+  }
+
+  #error(ctx: SaslContext, username: string, mechanism: string, err: unknown): AuthResult {
+    if (signalAborted(err)) return { ok: false, reason: 'aborted' }
+    this.log(ctx).error(`auth backend error mech=${mechanism} user=${JSON.stringify(username)}`, err as Error)
+    const error =
+      err instanceof HarakaError
+        ? err
+        : new HarakaError('AUTH_BACKEND', 'directory backend failed', { cause: err, temporary: true })
+    return { ok: false, reason: 'temporary', error }
+  }
+}
+
+const signalAborted = (err: unknown) =>
+  err instanceof Error && (err.name === 'AbortError' || (err as { code?: string }).code?.startsWith('ABORT_') === true)
