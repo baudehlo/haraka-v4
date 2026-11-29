@@ -1,0 +1,573 @@
+import assert from 'node:assert/strict'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { test } from 'node:test'
+import type { Address, Clock, QueueId, TraceId } from '@haraka/core'
+import type { AttemptEnd, Destination, EnqueueRequest, QueueItem, QueueRecipient, QueueStore } from '@haraka/queue'
+import { spawnQueueHosts } from './processes.ts'
+
+/** What the store under test reports besides the QueueStore calls: its terminal events (decisions-needed #18). */
+export interface QueueOpenOptions {
+  readonly clock: Clock
+  readonly onAttemptEnd: (item: QueueItem, end: AttemptEnd) => void
+}
+
+export interface QueueInstance {
+  readonly store: QueueStore
+  /** A second store on the same data, open at the same time: another worker. */
+  peer(opts: QueueOpenOptions): Promise<QueueStore>
+  /** Closes `store` and opens the same data again: a restart. */
+  restart(opts: QueueOpenOptions): Promise<QueueStore>
+  /** For the cross-process section: a module exporting `openQueue` (QueueHostModule) and the data it opens. */
+  readonly host?: { readonly module: string; readonly ref: string }
+  destroy(): Promise<void>
+}
+
+export interface QueueHarness {
+  /** One fresh, empty queue per call. */
+  open(opts: QueueOpenOptions): Promise<QueueInstance>
+}
+
+export interface TestClock extends Clock {
+  advance(ms: number): void
+}
+
+/** Wall clock plus an offset tests can move forward. */
+export function testClock(): TestClock {
+  let offset = 0
+  return {
+    now: () => Date.now() + offset,
+    monotonic: () => performance.now() + offset,
+    advance: (ms) => {
+      offset += ms
+    },
+  }
+}
+
+export function address(addr: string): Address {
+  const at = addr.lastIndexOf('@')
+  const user = at < 0 ? (addr === '' ? null : addr) : addr.slice(0, at)
+  const host = at < 0 ? null : addr.slice(at + 1).toLowerCase()
+  const normal = host === null ? addr : `${user}@${host}`
+  return { address: normal, user, host, original: addr, isNull: () => addr === '', format: () => `<${normal}>` }
+}
+
+export const remote = (domain: string): Destination => ({ class: 'remote', domain, transport: 'smtp', relay: null })
+
+export function bodyStream(text: string | Uint8Array): ReadableStream<Uint8Array> {
+  const bytes = typeof text === 'string' ? new TextEncoder().encode(text) : text
+  return new ReadableStream({
+    start(c) {
+      // Two chunks, so stores that buffer are exercised across a boundary.
+      const mid = Math.ceil(bytes.length / 2)
+      if (mid) c.enqueue(bytes.subarray(0, mid))
+      if (bytes.length > mid) c.enqueue(bytes.subarray(mid))
+      c.close()
+    },
+  })
+}
+
+export interface RequestSpec {
+  readonly rcpts: readonly (string | { readonly address: string; readonly destination: Destination })[]
+  readonly body?: string | Uint8Array
+  readonly priority?: number
+  readonly from?: string
+  readonly notes?: EnqueueRequest['notes']
+}
+
+export function request(spec: RequestSpec): EnqueueRequest {
+  return {
+    traceId: '0af7651916cd43dd8448eb211c80319c' as TraceId,
+    tenant: null,
+    mailFrom: address(spec.from ?? 'sender@example.org'),
+    mailParams: { BODY: '8BITMIME' },
+    rcpts: spec.rcpts.map((r) => {
+      const a = typeof r === 'string' ? r : r.address
+      const destination = typeof r === 'string' ? remote(a.slice(a.lastIndexOf('@') + 1)) : r.destination
+      return { address: address(a), params: {}, destination }
+    }),
+    notes: spec.notes ?? { spf: 'pass' },
+    origin: { session: null, txn: null, remoteIp: '192.0.2.1', auth: null },
+    dsn: { ret: 'HDRS' },
+    ...(spec.priority === undefined ? {} : { priority: spec.priority }),
+    body: bodyStream(spec.body ?? 'Subject: test\r\n\r\nhello\r\n'),
+  }
+}
+
+export async function readBody(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const chunks: Uint8Array[] = []
+  for await (const c of stream) chunks.push(c)
+  return Buffer.concat(chunks).toString()
+}
+
+/** Every event per item id, for the terminal-event checks. */
+export class EventLog {
+  readonly events: { id: QueueId; end: AttemptEnd }[] = []
+  readonly onAttemptEnd = (item: QueueItem, end: AttemptEnd): void => {
+    this.events.push({ id: item.id, end })
+  }
+  of(id: QueueId): AttemptEnd[] {
+    return this.events.filter((e) => e.id === id).map((e) => e.end)
+  }
+  /** Per attempt: each recipient address with the event it ended in. */
+  outcomes(id: QueueId): Map<number, Map<string, string>> {
+    const out = new Map<number, Map<string, string>>()
+    for (const end of this.of(id)) {
+      const per = out.get(end.attempt) ?? new Map<string, string>()
+      out.set(end.attempt, per)
+      for (const r of rcptsOf(end)) {
+        assert.equal(per.has(r.address.address), false, `${r.address.address} reported twice in attempt ${end.attempt}`)
+        per.set(r.address.address, end.event)
+      }
+    }
+    return out
+  }
+}
+
+export function rcptsOf(end: AttemptEnd): readonly QueueRecipient[] {
+  switch (end.event) {
+    case 'delivered':
+      return end.report.delivered
+    case 'bounce':
+      return end.rcpts
+    default:
+      return end.info.rcpts
+  }
+}
+
+const outcome = (r: QueueRecipient, status: QueueRecipient['status'], code: number): QueueRecipient => ({
+  ...r,
+  status,
+  lastReply: { code, lines: [`${code} ${status}`] },
+})
+export const delivered = (r: QueueRecipient) => outcome(r, 'delivered', 250)
+export const bounced = (r: QueueRecipient) => outcome(r, 'bounced', 550)
+export const deferred = (r: QueueRecipient) => outcome(r, 'deferred', 451)
+
+/** Registers node:test cases for every point of the QueueStore contract (store.ts) and AttemptEnd (outbound.ts). */
+export function queueStoreConformance(name: string, harness: QueueHarness): void {
+  const setup = async () => {
+    const clock = testClock()
+    const log = new EventLog()
+    const opts: QueueOpenOptions = { clock, onAttemptEnd: log.onAttemptEnd }
+    const q = await harness.open(opts)
+    return { q, store: q.store, clock, log, opts }
+  }
+  const t = (title: string, fn: (s: Awaited<ReturnType<typeof setup>>) => Promise<void>) =>
+    test(`${name} queue: ${title}`, async () => {
+      const s = await setup()
+      try {
+        await fn(s)
+      } finally {
+        await s.q.destroy()
+      }
+    })
+
+  t('enqueue splits per destination and is durable when it resolves', async ({ q, store, opts }) => {
+    const items = await store.enqueue(
+      request({ rcpts: ['a@one.example', 'b@two.example', 'c@One.example'], body: 'X: 1\r\n\r\nbody\r\n' }),
+    )
+    assert.equal(items.length, 2)
+    const one = items.find((i) => i.destination.domain === 'one.example') as QueueItem
+    assert.deepEqual(
+      one.rcpts.map((r) => [r.address.address, r.status, r.attempts]),
+      [
+        ['a@one.example', 'pending', 0],
+        ['c@one.example', 'pending', 0],
+      ],
+    )
+    assert.notEqual(items[0]?.id, items[1]?.id)
+    assert.equal(one.size, 14)
+    assert.equal(one.attempts, 0)
+    const again = await q.restart(opts)
+    const got = (await again.get(one.id)) as QueueItem
+    assert.equal(got.mailFrom.address, 'sender@example.org')
+    assert.equal(got.mailFrom.isNull(), false)
+    assert.equal(got.rcpts[1]?.address.format(), '<c@one.example>')
+    assert.deepEqual(got.mailParams, { BODY: '8BITMIME' })
+    assert.deepEqual(got.notes, { spf: 'pass' })
+    assert.deepEqual(got.dsn, { ret: 'HDRS' })
+    assert.equal(got.origin.remoteIp, '192.0.2.1')
+    assert.equal(got.size, 14)
+    assert.equal(await readBody(await again.body(one.id)), 'X: 1\r\n\r\nbody\r\n')
+  })
+
+  t('enqueue with no recipients, and an aborted enqueue, store nothing', async ({ store }) => {
+    assert.deepEqual(await store.enqueue(request({ rcpts: [] })), [])
+    const ac = new AbortController()
+    ac.abort(new Error('client gone'))
+    await assert.rejects(store.enqueue(request({ rcpts: ['a@x.example'] }), ac.signal), /client gone/)
+    const big = new Uint8Array(512 * 1024).fill(65)
+    const late = new AbortController()
+    const req = request({ rcpts: ['a@x.example'], body: big })
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        c.enqueue(big.subarray(0, 1024))
+        late.abort(new Error('mid-body'))
+        c.close()
+      },
+    })
+    await assert.rejects(store.enqueue({ ...req, body: stream }, late.signal), /mid-body/)
+    assert.equal((await store.stats()).items, 0)
+  })
+
+  t('ready() and onReady() announce ready destinations; deferred items wake on time', async ({ store, clock }) => {
+    const woke: string[] = []
+    const off = store.onReady((d) => woke.push(d.domain))
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+    assert.deepEqual(woke, ['x.example'])
+    const ready = await store.ready()
+    assert.equal(ready.length, 1)
+    assert.equal(ready[0]?.count, 1)
+    assert.deepEqual(ready[0]?.destination, remote('x.example'))
+    const [lease] = await store.lease(remote('x.example'), 10, 60_000)
+    assert.deepEqual(await store.ready(), [])
+    await store.defer(lease as never, clock.now() + 80, (item as QueueItem).rcpts.map(deferred))
+    const later = await store.ready()
+    assert.equal(later[0]?.count, 0)
+    assert.ok((later[0]?.nextAt as number) > clock.now())
+    for (let i = 0; i < 100 && woke.length < 2; i++) await sleep(20)
+    assert.deepEqual(woke, ['x.example', 'x.example'])
+    assert.equal((await store.ready())[0]?.count, 1)
+    off()
+    await store.enqueue(request({ rcpts: ['b@x.example'] }))
+    assert.equal(woke.length, 2)
+  })
+
+  t('lease order: priority first, then age', async ({ store, clock }) => {
+    const low = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+    clock.advance(5)
+    const high = await store.enqueue(request({ rcpts: ['b@x.example'], priority: 5 }))
+    clock.advance(5)
+    const low2 = await store.enqueue(request({ rcpts: ['c@x.example'] }))
+    const leases = await store.lease(remote('x.example'), 10, 60_000)
+    assert.deepEqual(
+      leases.map((l) => l.item.id),
+      [high[0]?.id, low[0]?.id, low2[0]?.id],
+    )
+    assert.deepEqual(await store.lease(remote('y.example'), 10, 60_000), [])
+  })
+
+  t('one holder: a leased item goes to no other lease, also from a peer store', async ({ q, store, opts }) => {
+    const peer = await q.peer(opts)
+    try {
+      await Promise.all(Array.from({ length: 20 }, (_, i) => store.enqueue(request({ rcpts: [`r${i}@x.example`] }))))
+      const [a, b] = await Promise.all([
+        store.lease(remote('x.example'), 15, 60_000),
+        peer.lease(remote('x.example'), 15, 60_000),
+      ])
+      const ids = [...a, ...b].map((l) => l.item.id)
+      assert.equal(new Set(ids).size, ids.length)
+      let rest = await peer.lease(remote('x.example'), 20, 60_000)
+      for (let i = 0; i < 50 && ids.length + rest.length < 20; i++) {
+        await sleep(10)
+        rest = [...rest, ...(await peer.lease(remote('x.example'), 20, 60_000))]
+      }
+      assert.equal(new Set([...ids, ...rest.map((l) => l.item.id)]).size, 20)
+      await store.release(a[0] ?? (b[0] as never))
+      const holder = a[0] ? peer : store
+      let again = await holder.lease(remote('x.example'), 5, 60_000)
+      for (let i = 0; i < 50 && again.length === 0; i++) {
+        await sleep(10)
+        again = await holder.lease(remote('x.example'), 5, 60_000)
+      }
+      assert.equal(again.length, 1)
+    } finally {
+      await peer.close()
+    }
+  })
+
+  t('release keeps the attempt count and fires no event', async ({ store, log }) => {
+    await store.enqueue(request({ rcpts: ['a@x.example'] }))
+    const [lease] = await store.lease(remote('x.example'), 1, 60_000)
+    await store.release(lease as never)
+    await assert.rejects(store.release(lease as never), { code: 'QUEUE_LEASE_LOST' })
+    const [again] = await store.lease(remote('x.example'), 1, 60_000)
+    assert.equal(again?.item.attempts, 0)
+    assert.equal(log.events.length, 0)
+  })
+
+  t('complete: all delivered removes the item; one delivered event per attempt', async ({ store, log }) => {
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example'] }))
+    const [lease] = await store.lease(remote('x.example'), 1, 60_000)
+    const l = lease as never as { item: QueueItem }
+    await store.complete(lease as never, l.item.rcpts.map(delivered))
+    const id = (item as QueueItem).id
+    assert.equal(await store.get(id), null)
+    assert.deepEqual(
+      log.of(id).map((e) => [e.event, e.attempt, rcptsOf(e).length]),
+      [['delivered', 1, 2]],
+    )
+    await assert.rejects(store.complete(lease as never, []), { code: 'QUEUE_LEASE_LOST' })
+    await assert.rejects(store.body(id), { code: 'QUEUE_NOT_FOUND' })
+  })
+
+  t(
+    'partial delivery reports each recipient once; done recipients are never attempted again',
+    async ({ store, log, clock }) => {
+      const [item] = await store.enqueue(
+        request({ rcpts: ['a@x.example', 'b@x.example', 'c@x.example', 'd@x.example'] }),
+      )
+      const id = (item as QueueItem).id
+      const [l1] = await store.lease(remote('x.example'), 1, 60_000)
+      const [a, b, c] = (l1 as { item: QueueItem }).item.rcpts as QueueRecipient[]
+      // d is omitted: it must end as deferred.
+      await store.defer(l1 as never, clock.now(), [
+        delivered(a as QueueRecipient),
+        bounced(b as QueueRecipient),
+        deferred(c as QueueRecipient),
+      ])
+      assert.deepEqual([...(log.outcomes(id).get(1) as Map<string, string>).entries()].sort(), [
+        ['a@x.example', 'delivered'],
+        ['b@x.example', 'bounce'],
+        ['c@x.example', 'deferred'],
+        ['d@x.example', 'deferred'],
+      ])
+      const bounce = log.of(id).find((e) => e.event === 'bounce')
+      assert.equal(bounce?.event === 'bounce' && bounce.error.code, 550)
+      const after = (await store.get(id)) as QueueItem
+      assert.equal(after.attempts, 1)
+      assert.deepEqual(
+        after.rcpts.map((r) => [r.status, r.attempts, r.lastReply?.code]),
+        [
+          ['delivered', 1, 250],
+          ['bounced', 1, 550],
+          ['deferred', 1, 451],
+          ['deferred', 1, undefined],
+        ],
+      )
+      const [l2] = await store.lease(remote('x.example'), 1, 60_000)
+      assert.equal(l2?.item.attempts, 1)
+      // Outcomes for recipients this attempt does not cover are ignored.
+      await store.complete(l2 as never, [
+        delivered(a as QueueRecipient),
+        delivered(c as QueueRecipient),
+        delivered(after.rcpts[3] as QueueRecipient),
+      ])
+      assert.deepEqual([...(log.outcomes(id).get(2) as Map<string, string>).entries()].sort(), [
+        ['c@x.example', 'delivered'],
+        ['d@x.example', 'delivered'],
+      ])
+      assert.equal(await store.get(id), null)
+    },
+  )
+
+  t('complete with recipients left keeps the item ready', async ({ store, log }) => {
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example'] }))
+    const [l1] = await store.lease(remote('x.example'), 1, 60_000)
+    await store.complete(l1 as never, [delivered((item as QueueItem).rcpts[0] as QueueRecipient)])
+    const [l2] = await store.lease(remote('x.example'), 1, 60_000)
+    assert.deepEqual(
+      l2?.item.rcpts.map((r) => r.status),
+      ['delivered', 'deferred'],
+    )
+    assert.deepEqual(
+      log.of((item as QueueItem).id).map((e) => e.event),
+      ['delivered', 'deferred'],
+    )
+  })
+
+  t('a DELAY (every recipient back as pending) is one delayed event and no attempt', async ({ store, log, clock }) => {
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example'] }))
+    const id = (item as QueueItem).id
+    const [l1] = await store.lease(remote('x.example'), 1, 60_000)
+    await store.defer(l1 as never, clock.now() + 1000, (l1 as { item: QueueItem }).item.rcpts)
+    const events = log.of(id)
+    assert.equal(events.length, 1)
+    assert.equal(events[0]?.event, 'delayed')
+    assert.equal(rcptsOf(events[0] as AttemptEnd).length, 2)
+    const after = (await store.get(id)) as QueueItem
+    assert.equal(after.attempts, 0)
+    assert.ok(after.nextAttemptAt >= clock.now() + 900)
+    assert.deepEqual(await store.lease(remote('x.example'), 1, 60_000), [])
+  })
+
+  t('an expired lease ends as one deferred before the item is leased again', async ({ store, log, clock }) => {
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example'] }))
+    const id = (item as QueueItem).id
+    const [l1] = await store.lease(remote('x.example'), 1, 1000)
+    assert.deepEqual(await store.lease(remote('x.example'), 1, 1000), [])
+    clock.advance(1001)
+    const [l2] = await store.lease(remote('x.example'), 1, 1000)
+    assert.equal(l2?.item.attempts, 1)
+    const events = log.of(id)
+    assert.deepEqual(
+      events.map((e) => [e.event, e.attempt, rcptsOf(e).length]),
+      [['deferred', 1, 2]],
+    )
+    await assert.rejects(store.complete(l1 as never, (item as QueueItem).rcpts.map(delivered)), {
+      code: 'QUEUE_LEASE_LOST',
+    })
+    await store.complete(l2 as never, (item as QueueItem).rcpts.map(delivered))
+    assert.deepEqual(
+      log.of(id).map((e) => [e.event, e.attempt]),
+      [
+        ['deferred', 1],
+        ['delivered', 2],
+      ],
+    )
+  })
+
+  t(
+    'an expired lease found after a restart ends as one deferred, fired by the new store',
+    async ({ q, store, clock, opts, log }) => {
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      await store.lease(remote('x.example'), 1, 1000)
+      const again = await q.restart(opts)
+      assert.equal((await again.list({ state: 'leased' }, { limit: 10 })).items.length, 1)
+      clock.advance(1001)
+      const ready = await again.ready()
+      assert.equal(ready[0]?.count, 1)
+      await again.ready()
+      const [l2] = await again.lease(remote('x.example'), 1, 1000)
+      assert.equal(l2?.item.attempts, 1)
+      assert.deepEqual(
+        log.of((item as QueueItem).id).map((e) => [e.event, e.attempt]),
+        [['deferred', 1]],
+      )
+    },
+  )
+
+  t('the store wakes itself when a lease expires', async ({ store, log }) => {
+    const woke: string[] = []
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+    store.onReady((d) => woke.push(d.domain))
+    await store.lease(remote('x.example'), 1, 40)
+    for (let i = 0; i < 100 && woke.length === 0; i++) await sleep(20)
+    assert.deepEqual(woke, ['x.example'])
+    assert.deepEqual(
+      log.of((item as QueueItem).id).map((e) => e.event),
+      ['deferred'],
+    )
+  })
+
+  t('admin: get, list with filters and paging, stats', async ({ store, clock }) => {
+    const a = await store.enqueue(request({ rcpts: ['a@x.example'], from: 'Alice@example.org' }))
+    clock.advance(10)
+    const b = await store.enqueue(request({ rcpts: ['b@y.example', 'c@y.example'] }))
+    clock.advance(10)
+    await store.enqueue(
+      request({
+        rcpts: [
+          { address: 'd@shard1', destination: { class: 'local', domain: 'shard1', transport: 'store', relay: null } },
+        ],
+      }),
+    )
+    assert.equal(await store.get('nope' as QueueId), null)
+    const all = await store.list({}, { limit: 2 })
+    assert.equal(all.items.length, 2)
+    assert.equal(all.items[0]?.id, a[0]?.id)
+    const rest = await store.list({}, { limit: 2, cursor: all.cursor as string })
+    assert.equal(rest.items.length, 1)
+    assert.equal(rest.cursor, null)
+    assert.deepEqual(
+      (await store.list({ domain: 'Y.example' }, { limit: 10 })).items.map((i) => i.id),
+      [b[0]?.id],
+    )
+    assert.equal((await store.list({ class: 'local' }, { limit: 10 })).items.length, 1)
+    assert.equal((await store.list({ from: 'alice' }, { limit: 10 })).items.length, 1)
+    assert.equal((await store.list({ rcpt: 'C@Y' }, { limit: 10 })).items.length, 1)
+    assert.equal((await store.list({ tenant: 't1' as never }, { limit: 10 })).items.length, 0)
+    assert.equal((await store.list({ olderThan: b[0]?.queuedAt as number }, { limit: 10 })).items.length, 1)
+    assert.equal((await store.list({ state: 'ready' }, { limit: 10 })).items.length, 3)
+    const stats = await store.stats()
+    assert.equal(stats.items, 3)
+    assert.deepEqual([...stats.byClass].sort(), [
+      ['local', 1],
+      ['remote', 2],
+    ])
+    assert.ok(stats.bytes > 0)
+    assert.equal(stats.oldest, a[0]?.queuedAt)
+  })
+
+  t('admin: retryNow makes deferred items ready', async ({ store, clock }) => {
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+    const [l] = await store.lease(remote('x.example'), 1, 60_000)
+    await store.defer(l as never, clock.now() + 3_600_000, (item as QueueItem).rcpts.map(deferred))
+    assert.equal((await store.list({ state: 'deferred' }, { limit: 10 })).items.length, 1)
+    assert.equal(await store.retryNow({ domain: 'other.example' }), 0)
+    assert.equal(await store.retryNow({ domain: 'x.example' }), 1)
+    assert.equal((await store.lease(remote('x.example'), 1, 60_000)).length, 1)
+  })
+
+  t('admin: remove, also of a leased item (its attempt ends as deferred)', async ({ store, log }) => {
+    const [a] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+    const [b] = await store.enqueue(request({ rcpts: ['b@y.example'] }))
+    assert.equal(await store.remove((a as QueueItem).id), true)
+    assert.equal(await store.remove((a as QueueItem).id), false)
+    const [l] = await store.lease(remote('y.example'), 1, 60_000)
+    assert.equal(await store.remove((b as QueueItem).id), true)
+    assert.deepEqual(
+      log.of((b as QueueItem).id).map((e) => [e.event, e.attempt]),
+      [['deferred', 1]],
+    )
+    await assert.rejects(store.complete(l as never, []), { code: 'QUEUE_LEASE_LOST' })
+    assert.equal((await store.stats()).items, 0)
+  })
+
+  t('admin: suspend a destination, then resume it', async ({ q, store, clock, opts }) => {
+    await store.enqueue(request({ rcpts: ['a@x.example'] }))
+    await store.enqueue(request({ rcpts: ['b@y.example'] }))
+    await store.suspend({ class: 'remote', domain: 'X.example' }, null)
+    assert.deepEqual(await store.lease(remote('x.example'), 1, 60_000), [])
+    assert.deepEqual(
+      (await store.ready()).map((r) => r.destination.domain),
+      ['y.example'],
+    )
+    const peer = await q.peer(opts)
+    try {
+      assert.deepEqual(await peer.lease(remote('x.example'), 1, 60_000), [])
+    } finally {
+      await peer.close()
+    }
+    const woke: string[] = []
+    store.onReady((d) => woke.push(d.domain))
+    await store.suspend({ class: 'remote', domain: 'x.example' }, clock.now() + 60_000)
+    const row = (await store.ready()).find((r) => r.destination.domain === 'x.example')
+    assert.equal(row?.count, 0)
+    assert.ok((row?.nextAt as number) >= clock.now() + 59_000)
+    await store.suspend({ class: 'remote', domain: 'x.example' }, clock.now())
+    assert.deepEqual(woke, ['x.example'])
+    assert.equal((await store.lease(remote('x.example'), 1, 60_000)).length, 1)
+  })
+
+  t('admin: quarantine takes an item out of delivery until retried', async ({ store, log }) => {
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+    const id = (item as QueueItem).id
+    await store.lease(remote('x.example'), 1, 60_000)
+    await store.quarantine(id, 'crashed 3 times')
+    await store.quarantine(id, 'again')
+    assert.deepEqual(
+      log.of(id).map((e) => e.event),
+      ['deferred'],
+    )
+    const q1 = (await store.get(id)) as QueueItem
+    assert.equal(q1.quarantined?.reason, 'crashed 3 times')
+    assert.deepEqual(await store.lease(remote('x.example'), 1, 60_000), [])
+    assert.deepEqual(await store.ready(), [])
+    assert.equal((await store.list({ state: 'quarantined' }, { limit: 10 })).items.length, 1)
+    assert.equal(await store.retryNow({}), 0)
+    assert.equal(await store.retryNow({ state: 'quarantined' }), 1)
+    const [l] = await store.lease(remote('x.example'), 1, 60_000)
+    assert.equal(l?.item.quarantined, undefined)
+    await assert.rejects(store.quarantine('nope' as QueueId, 'x'), { code: 'QUEUE_NOT_FOUND' })
+  })
+
+  t('no loss, no duplicates across processes: every item is held by one process at a time', async ({ q, store }) => {
+    if (!q.host) return
+    const total = 60
+    for (let i = 0; i < total; i++) await store.enqueue(request({ rcpts: [`r${i}@x.example`] }))
+    const hosts = await spawnQueueHosts(q.host.module, q.host.ref, 3)
+    try {
+      const done = await Promise.all(hosts.map((h) => h.drain('x.example')))
+      const ids = done.flat()
+      assert.equal(ids.length, total)
+      assert.equal(new Set(ids).size, total)
+      const delivered = hosts.flatMap((h) => h.events.filter((e) => e.event === 'delivered').map((e) => e.id))
+      assert.equal(delivered.length, total)
+      assert.equal(new Set(delivered).size, total)
+    } finally {
+      await Promise.all(hosts.map((h) => h.stop()))
+    }
+    assert.equal((await store.stats()).items, 0)
+  })
+}
