@@ -125,13 +125,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   const channels = new Set<() => void>()
   const owners = new Map<AccountId, JmapPrincipal>()
   let closed = false
-  const hub = new PushHub(async (id) => {
-    const account = accounts.get(id)
-    if (account) return account
-    const owner = owners.get(id)
-    if (!owner) throw new Error(`account ${id} is not open`)
-    return openAccount(owner)
-  }, opts.log)
+  // every account a channel subscribes to was opened first, so its owner is known
+  const hub = new PushHub((id) => openAccount(owners.get(id) as JmapPrincipal), opts.log)
   const webPush = new WebPush({
     hub,
     log: opts.log,
@@ -287,7 +282,13 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       } catch {
         return problem(400, 'urn:ietf:params:jmap:error:notJSON', 'the body is not valid JSON')
       }
-      const req = parseRequest(body, limits, capabilities)
+      let req: ReturnType<typeof parseRequest>
+      try {
+        req = parseRequest(body, limits, capabilities)
+      } catch (err) {
+        const e = err as RequestError
+        return problem(e.status, `urn:ietf:params:jmap:error:${e.type}`, e.message, { ...e.extra })
+      }
       const session = sessionObject(principal, baseOf(request))
       const response = await dispatch(req, {
         methods,
@@ -299,10 +300,6 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         sessionState: () => session.state,
       })
       return json(response)
-    } catch (err) {
-      if (err instanceof RequestError)
-        return problem(err.status, `urn:ietf:params:jmap:error:${err.type}`, err.message, { ...err.extra })
-      throw err
     } finally {
       const n = (inFlight.get(key) ?? 1) - 1
       if (n) inFlight.set(key, n)

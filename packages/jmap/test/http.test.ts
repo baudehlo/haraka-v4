@@ -51,8 +51,7 @@ const directory: DirectoryBackend = {
 const basic = (u: string, p: string) => `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}`
 
 describe('authentication', () => {
-  const req = (authorization?: string) =>
-    new Request('http://x/', authorization ? { headers: { authorization } } : {})
+  const req = (authorization?: string) => new Request('http://x/', authorization ? { headers: { authorization } } : {})
 
   it('maps directory principals', async () => {
     const auth = directoryAuthenticator(directory)
@@ -103,7 +102,11 @@ describe('HTTP request handling', () => {
       [await post('{"using":[],"methodCalls":[],"createdIds":1}'), 400, 'notRequest'],
       [await post('{"using":["urn:nope"],"methodCalls":[]}'), 400, 'unknownCapability'],
       [await post(JSON.stringify({ using: USING, methodCalls: Array(4).fill(['Core/echo', {}, 'c']) })), 400, 'limit'],
-      [await post(JSON.stringify({ using: USING, methodCalls: [['Core/echo', { pad: 'x'.repeat(3000) }, 'c']] })), 400, 'limit'],
+      [
+        await post(JSON.stringify({ using: USING, methodCalls: [['Core/echo', { pad: 'x'.repeat(3000) }, 'c']] })),
+        400,
+        'limit',
+      ],
     ]
     for (const [res, status, type] of cases) {
       assert.equal(res.status, status)
@@ -182,7 +185,15 @@ describe('jmap service factory', () => {
     assert.equal(service.name, 'jmap')
     assert.deepEqual(
       service.http?.map((m) => m.prefix),
-      ['/.well-known/jmap', '/jmap/session', '/jmap/api', '/jmap/upload', '/jmap/download', '/jmap/eventsource', '/jmap/ws'],
+      [
+        '/.well-known/jmap',
+        '/jmap/session',
+        '/jmap/api',
+        '/jmap/upload',
+        '/jmap/download',
+        '/jmap/eventsource',
+        '/jmap/ws',
+      ],
     )
     const mount = service.http?.[0]
     const res = await mount?.handle(
