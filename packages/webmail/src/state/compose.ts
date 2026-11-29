@@ -8,7 +8,7 @@ import {
   signatureBlock,
 } from '../compose.ts'
 import { JmapError } from '../jmap/client.ts'
-import type { Email, Id, Identity, SetResponse } from '../jmap/types.ts'
+import { CAPABILITY, type Email, type Id, type Identity, type SetResponse } from '../jmap/types.ts'
 import { errorText, type MailModel } from './mail.ts'
 import { Store } from './store.ts'
 
@@ -47,8 +47,9 @@ export interface ComposeOptions {
 }
 
 /**
- * One compose window: autosaved drafts, attachments, send with an undo window. The undo window is held in the
- * client: the draft is saved before the window opens, so closing the tab leaves it in Drafts and nothing is sent.
+ * One compose window: autosaved drafts, attachments, send with an undo window. A server that can hold mail
+ * (`maxDelayedSend`) keeps the message until the window ends and cancels it on undo; otherwise the window is held in
+ * the client, after saving, so closing the tab leaves the draft in Drafts and nothing is sent.
  */
 export class ComposeController {
   readonly store: Store<ComposeState>
@@ -59,6 +60,8 @@ export class ComposeController {
   readonly #now: () => number
   #autosave: unknown
   #sendTimer: unknown
+  /** The server-held submission while its undo window is open. */
+  #held: Id | null = null
   #saving: Promise<void> | undefined
 
   constructor(model: MailModel, draft: Draft, opts: ComposeOptions = {}) {
@@ -199,6 +202,8 @@ export class ComposeController {
       return false
     }
     if (this.#undoSendMs === 0) return this.#submit()
+    const holdSeconds = this.#serverHold()
+    if (holdSeconds > 0) return this.#submit(holdSeconds)
     this.store.set({ status: 'scheduled', sendAt: this.#now() + this.#undoSendMs })
     this.#sendTimer = this.#timers.set(() => {
       this.#submit().catch(() => {})
@@ -206,13 +211,66 @@ export class ComposeController {
     return true
   }
 
-  undoSend(): void {
-    if (this.state.status !== 'scheduled') return
-    this.#timers.clear(this.#sendTimer)
-    this.store.set({ status: 'editing', sendAt: null })
+  /**
+   * Seconds to hold the submission on the server (RFC 8621 §7 `maxDelayedSend`, RFC 4865 HOLDFOR), or 0 when the
+   * server cannot hold mail and the undo window stays in the client (DECISIONS.md D8).
+   */
+  #serverHold(): number {
+    const client = this.#model.client
+    const caps = client.session.accounts[client.accountId]?.accountCapabilities[CAPABILITY.submission] as
+      | { maxDelayedSend?: number }
+      | undefined
+    const max = caps?.maxDelayedSend ?? 0
+    return max > 0 ? Math.min(max, Math.ceil(this.#undoSendMs / 1000)) : 0
   }
 
-  async #submit(): Promise<boolean> {
+  /** Cancels a scheduled send: in the client, or on the server while it still holds the message. */
+  async undoSend(): Promise<void> {
+    if (this.state.status !== 'scheduled') return
+    this.#timers.clear(this.#sendTimer)
+    const held = this.#held
+    if (held === null) {
+      this.store.set({ status: 'editing', sendAt: null })
+      return
+    }
+    const drafts = this.#model.mailbox('drafts')?.id
+    const sent = this.#model.mailbox('sent')?.id
+    const back: Record<string, unknown> = { 'keywords/$draft': true }
+    if (drafts !== undefined && sent !== undefined) {
+      back[`mailboxIds/${sent}`] = null
+      back[`mailboxIds/${drafts}`] = true
+    }
+    try {
+      const res = await this.#model.client.call<SetResponse<unknown>>('EmailSubmission/set', {
+        update: { [held]: { undoStatus: 'canceled' } },
+      })
+      const err = res.notUpdated?.[held]
+      if (err !== undefined) throw new JmapError(err.type, err.description ?? err.type)
+      this.#held = null
+      await this.#model.client.call('Email/set', { update: { [this.state.savedId as Id]: back } })
+      this.store.set({ status: 'editing', sendAt: null })
+    } catch (err) {
+      // cannotUnsend: it already left; the send stands.
+      await this.#finish()
+      if (err instanceof JmapError && err.type === 'cannotUnsend')
+        this.#model.notify('Too late to undo: the message was sent')
+      else this.#model.notify(errorText(err), true)
+    }
+  }
+
+  /** The send is final: mark the original answered or forwarded, and close. */
+  async #finish(): Promise<void> {
+    this.#held = null
+    const replyOf = this.state.draft.replyOf
+    if (replyOf !== null)
+      await this.#model.client
+        .call('Email/set', { update: { [replyOf.emailId]: { [`keywords/${replyOf.keyword}`]: true } } })
+        .catch(() => {})
+    this.store.set({ status: 'sent', sendAt: null })
+    this.#model.notify('Message sent')
+  }
+
+  async #submit(holdSeconds = 0): Promise<boolean> {
     const { draft, savedId } = this.state
     const identity = this.identity() as Identity
     const drafts = this.#model.mailbox('drafts')?.id
@@ -224,27 +282,41 @@ export class ComposeController {
       onSuccess[`mailboxIds/${sent}`] = true
     }
     try {
-      const res = await this.#model.client.call<SetResponse<{ id: Id }>>('EmailSubmission/set', {
-        create: {
-          send: {
-            identityId: identity.id,
-            emailId: savedId,
-            envelope: {
-              mailFrom: { email: identity.email, parameters: null },
-              rcptTo: recipients(draft).map((email) => ({ email, parameters: null })),
+      const res = await this.#model.client.call<SetResponse<{ id: Id; sendAt?: string; undoStatus?: string }>>(
+        'EmailSubmission/set',
+        {
+          create: {
+            send: {
+              identityId: identity.id,
+              emailId: savedId,
+              envelope: {
+                mailFrom: {
+                  email: identity.email,
+                  parameters: holdSeconds > 0 ? { HOLDFOR: String(holdSeconds) } : null,
+                },
+                rcptTo: recipients(draft).map((email) => ({ email, parameters: null })),
+              },
             },
           },
+          onSuccessUpdateEmail: { '#send': onSuccess },
         },
-        onSuccessUpdateEmail: { '#send': onSuccess },
-      })
+      )
       const err = res.notCreated?.send
       if (err !== undefined) throw new JmapError(err.type, err.description ?? `Not sent: ${err.type}`)
-      if (draft.replyOf !== null)
-        await this.#model.client
-          .call('Email/set', { update: { [draft.replyOf.emailId]: { [`keywords/${draft.replyOf.keyword}`]: true } } })
-          .catch(() => {})
-      this.store.set({ status: 'sent' })
-      this.#model.notify('Message sent')
+      const created = res.created?.send
+      if (holdSeconds > 0 && created?.undoStatus === 'pending') {
+        const sendAt = created.sendAt === undefined ? this.#now() + holdSeconds * 1000 : Date.parse(created.sendAt)
+        this.#held = created.id
+        this.store.set({ status: 'scheduled', sendAt })
+        this.#sendTimer = this.#timers.set(
+          () => {
+            this.#finish().catch(() => {})
+          },
+          Math.max(0, sendAt - this.#now()),
+        )
+        return true
+      }
+      await this.#finish()
       return true
     } catch (err) {
       this.store.set({ status: 'editing', error: errorText(err) })

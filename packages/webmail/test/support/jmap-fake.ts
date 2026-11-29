@@ -200,6 +200,8 @@ export interface FakeOptions {
   readonly maxCallsInRequest?: number
   /** Advertise VacationResponse; true by default. */
   readonly vacation?: boolean
+  /** Advertised `maxDelayedSend` seconds (RFC 8621 §7); 0 (default) means no server-side hold. */
+  readonly maxDelayedSend?: number
   /** The mail storage limit in octets (RFC 9425); `false` leaves quotas out. Default 1 GiB. */
   readonly quota?: number | false
 }
@@ -241,6 +243,8 @@ export class JmapFake {
   readonly outbox: { from: string; rcpt: string[]; subject: string; emailId: string }[] = []
   readonly #options: FakeOptions
   readonly #streams = new Set<EventStream>()
+  /** Submissions held by HOLDFOR, by id: calling one releases it. */
+  readonly held = new Map<string, () => void>()
   /** Fails the next N API or upload requests with 500. */
   failNext = 0
 
@@ -256,6 +260,14 @@ export class JmapFake {
     const a = this.accounts.get(username)
     if (a === undefined) throw new Error(`no user ${username}`)
     return a
+  }
+
+  /** Sends every held submission now, as the server does when HOLDFOR ends. */
+  releaseHeld(): void {
+    for (const [id, release] of this.held) {
+      this.held.delete(id)
+      release()
+    }
   }
 
   close(): void {
@@ -352,7 +364,10 @@ export class JmapFake {
               emailQuerySortOptions: ['receivedAt', 'sentAt', 'size', 'from', 'to', 'subject'],
               mayCreateTopLevelMailbox: true,
             },
-            'urn:ietf:params:jmap:submission': { maxDelayedSend: 0, submissionExtensions: {} },
+            'urn:ietf:params:jmap:submission': {
+              maxDelayedSend: this.#options.maxDelayedSend ?? 0,
+              submissionExtensions: { FUTURERELEASE: [] },
+            },
             ...(this.#options.vacation === false ? {} : { 'urn:ietf:params:jmap:vacationresponse': {} }),
           },
         },
@@ -683,7 +698,7 @@ export class JmapFake {
         continue
       }
       const id = a.newId('s')
-      const sub = {
+      const sub: Obj = {
         id,
         identityId: identity.id,
         emailId,
@@ -697,20 +712,45 @@ export class JmapFake {
       a.bump('EmailSubmission', id, 'created')
       done.set(cid, id)
       created.set(cid, id)
-      ;(res.created as Obj)[cid] = { id, sendAt: sub.sendAt, undoStatus: 'final' }
-      this.outbox.push({ from: String(identity.email), rcpt, subject: email.subject, emailId })
-      for (const r of rcpt) {
-        const target = this.accounts.get(r.toLowerCase())
-        if (target === undefined) continue
-        const before = { ...target.state }
-        target.insert({
-          ...structuredClone(email),
-          bcc: [],
-          keywords: {},
-          receivedAt: new Date().toISOString(),
-          mailboxIds: { [target.role('inbox').id]: true },
-        })
-        if (target !== a) this.notify(target, before)
+      const hold = Number(
+        (envelope?.mailFrom as { parameters?: Record<string, string> | null } | undefined)?.parameters?.HOLDFOR ?? 0,
+      )
+      const release = (): void => {
+        this.outbox.push({ from: String(identity.email), rcpt, subject: email.subject, emailId })
+        for (const r of rcpt) {
+          const target = this.accounts.get(r.toLowerCase())
+          if (target === undefined) continue
+          const before = { ...target.state }
+          target.insert({
+            ...structuredClone(email),
+            bcc: [],
+            keywords: {},
+            receivedAt: new Date().toISOString(),
+            mailboxIds: { [target.role('inbox').id]: true },
+          })
+          if (target !== a) this.notify(target, before)
+        }
+      }
+      if (hold > 0 && (this.#options.maxDelayedSend ?? 0) > 0) {
+        // RFC 4865 HOLDFOR: kept until released (`releaseHeld`) or canceled.
+        sub.undoStatus = 'pending'
+        sub.sendAt = new Date(Date.now() + hold * 1000).toISOString()
+        this.held.set(id, release)
+      } else release()
+      ;(res.created as Obj)[cid] = { id, sendAt: sub.sendAt, undoStatus: sub.undoStatus }
+    }
+    for (const [id, patch] of Object.entries((args.update ?? {}) as Record<string, Obj>)) {
+      const sub = a.submissions.get(id) as Obj | undefined
+      ;(res.updated as Obj) ??= {}
+      ;(res.notUpdated as Obj) ??= {}
+      if (sub === undefined) (res.notUpdated as Obj)[id] = { type: 'notFound' }
+      else if (patch.undoStatus !== 'canceled') (res.notUpdated as Obj)[id] = { type: 'invalidProperties' }
+      else if (!this.held.has(id)) (res.notUpdated as Obj)[id] = { type: 'cannotUnsend' }
+      else {
+        this.held.delete(id)
+        sub.undoStatus = 'canceled'
+        a.bump('EmailSubmission', id, 'updated')
+        ;(res.updated as Obj)[id] = null
       }
     }
     res.newState = String(a.state.EmailSubmission)
