@@ -138,10 +138,13 @@ describe('store-postgres errors', () => {
   })
 
   it('a deadlock is retried; with no retries left it is STORE_UNAVAILABLE', async () => {
-    for (const retries of [5, 0]) {
-      const { a, schema, inbox, archive } = await account({ retries, pool: { options: '-c deadlock_timeout=50' } })
+    // Postgres checks for a deadlock once, deadlock_timeout after a backend starts waiting. The driver (1 s) must check
+    // after the admin is queued, so it is the victim. Under load the admin can queue late; then the admin (3 s) is the
+    // victim, the move goes through without a retry, and the round is repeated.
+    const round = async (retries: number) => {
+      const { a, schema, inbox, archive } = await account({ retries, pool: { options: '-c deadlock_timeout=1000' } })
       await a.append(inbox, [newMessage('1')])
-      await admin.query("SET deadlock_timeout = '10s'")
+      await admin.query("SET deadlock_timeout = '3s'")
       await admin.query('BEGIN')
       await admin.query(`SELECT 1 FROM ${schema}.mailboxes WHERE id = $1 FOR UPDATE`, [archive])
       const move = a.copy(inbox, uidSet([1]), archive, true).then(
@@ -149,11 +152,19 @@ describe('store-postgres errors', () => {
         (err: StoreError) => err.code,
       )
       await blocked()
-      // completes once the driver's transaction is chosen as the deadlock victim
-      await admin.query(`SELECT 1 FROM ${schema}.mailboxes WHERE id = $1 FOR UPDATE`, [inbox])
-      await admin.query('COMMIT')
-      assert.deepEqual(await move, retries ? [[1, 1]] : 'STORE_UNAVAILABLE', `retries ${retries}`)
+      const adminVictim = await admin.query(`SELECT 1 FROM ${schema}.mailboxes WHERE id = $1 FOR UPDATE`, [inbox]).then(
+        () => false,
+        (err: { code?: string }) => err.code === '40P01',
+      )
+      await admin.query(adminVictim ? 'ROLLBACK' : 'COMMIT')
       await admin.query('RESET deadlock_timeout')
+      const result = await move
+      return adminVictim ? null : result
+    }
+    for (const retries of [5, 0]) {
+      let result: Awaited<ReturnType<typeof round>> = null
+      for (let attempt = 0; attempt < 5 && result === null; attempt++) result = await round(retries)
+      assert.deepEqual(result, retries ? [[1, 1]] : 'STORE_UNAVAILABLE', `retries ${retries}`)
     }
   })
 

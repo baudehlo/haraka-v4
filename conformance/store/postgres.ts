@@ -38,9 +38,8 @@ export async function waitForPostgres(url: string, timeoutMs = 60_000): Promise<
 
 /** A throwaway `postgres:17` on 127.0.0.1 with a random free port, data on tmpfs; `stop` removes the container. */
 export async function startPostgres(image = 'postgres:17', bin = 'docker'): Promise<PostgresServer> {
-  const name = `haraka-v4-t2s-pg-${randomBytes(4).toString('hex')}`
   const c = await runDetached(
-    name,
+    'haraka-v4-t2s-pg',
     [
       '-e',
       'POSTGRES_PASSWORD=haraka',
@@ -55,7 +54,7 @@ export async function startPostgres(image = 'postgres:17', bin = 'docker'): Prom
     bin,
   )
   try {
-    const port = (await docker(['port', name, '5432/tcp'], bin)).trim().split('\n')[0]?.split(':').at(-1)
+    const port = (await docker(['port', c.name, '5432/tcp'], bin)).trim().split('\n')[0]?.split(':').at(-1)
     const url = `postgres://postgres:haraka@127.0.0.1:${port}/postgres`
     await waitForPostgres(url)
     return { url, stop: () => c.stop() }
