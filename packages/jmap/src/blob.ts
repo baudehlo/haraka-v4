@@ -4,7 +4,7 @@ import type { BlobWriteResult } from '@haraka/store'
 import { type Args, isObject, optStrList, optUint, str } from './args.ts'
 import type { JmapAccount } from './account.ts'
 import type { MethodContext, MethodSpec } from './dispatch.ts'
-import { MethodError, SetError } from './errors.ts'
+import { invalidProperties, MethodError, SetError } from './errors.ts'
 import { CAP } from './protocol.ts'
 import { type AccountResolver, SetResult } from './standard.ts'
 import type { EmailRec } from './view.ts'
@@ -42,10 +42,12 @@ export async function resolveBlob(
     const rec = emailByBlob(account, blobId.slice(0, colon))
     if (!rec) return null
     const index = (await indexes(account, [rec], ctx as MethodContext)).get(rec.id)
+    // an IMAP expunge between the view sync and this fetch
+    if (!index) return null
     const partId = blobId.slice(colon + 1)
-    const part = index ? mimePart(index.root, partId) : null
-    const jmap = index ? jmapParts(index.jmap.bodyStructure).get(partId) : undefined
-    if (!index || !part || !jmap) return null
+    const part = mimePart(index.root, partId)
+    const jmap = jmapParts(index.jmap.bodyStructure).get(partId)
+    if (!part || !jmap) return null
     return {
       id: blobId,
       size: jmap.size,
@@ -72,6 +74,15 @@ export async function resolveBlob(
     size,
     type: upload?.type ?? 'message/rfc822',
     open: (signal) => store.openPart({ blob: blobId as BlobId, start: 0, end: size }, signal),
+  }
+}
+
+/** The octets as text when they are UTF-8; a leading BOM is content and kept. */
+function utf8(bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    return null
   }
 }
 
@@ -108,7 +119,41 @@ export async function storeUpload(
   return result
 }
 
-type DataSource = { readonly 'data:asText'?: string; readonly 'data:asBase64'?: string; readonly blobId?: string }
+const DATA_SOURCES = ['data:asText', 'data:asBase64', 'blobId']
+
+/** RFC 9404 §4.2 request properties; the digests are those the session's supportedDigestAlgorithms lists. */
+const BLOB_PROPERTIES = ['data', 'data:asText', 'data:asBase64', 'size', 'digest:sha', 'digest:sha-256']
+
+const isUint = (v: unknown) => v === undefined || v === null || (Number.isSafeInteger(v) && (v as number) >= 0)
+
+/** RFC 9404 §4.1 DataSourceObject: exactly one source; invalid base64 or UTF-8 is refused, not guessed at. */
+async function sourceBytes(account: JmapAccount, item: unknown, ctx: MethodContext): Promise<Uint8Array> {
+  if (!isObject(item)) throw invalidProperties(['data'], 'bad data source')
+  const given = DATA_SOURCES.filter((k) => item[k] !== undefined && item[k] !== null)
+  if (given.length !== 1)
+    throw invalidProperties(['data'], 'a data source needs one of data:asText, data:asBase64, blobId')
+  const text = item['data:asText']
+  const base64 = item['data:asBase64']
+  if (given[0] === 'data:asText') {
+    if (typeof text !== 'string' || !text.isWellFormed()) throw invalidProperties(['data'], 'data:asText must be UTF-8')
+    return Buffer.from(text)
+  }
+  if (given[0] === 'data:asBase64') {
+    if (typeof base64 !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || base64.length % 4 === 1)
+      throw invalidProperties(['data'], 'data:asBase64 is not base64')
+    return Buffer.from(base64, 'base64')
+  }
+  const { blobId, offset, length } = item
+  if (typeof blobId !== 'string' || !isUint(offset) || !isUint(length))
+    throw invalidProperties(['data'], 'bad blobId source')
+  const id = ctx.resolveId(blobId) ?? blobId
+  const bytes = await blobBytes(account, id, ctx)
+  if (!bytes) throw new SetError('blobNotFound', `blob ${id} not found`, { notFound: [id] })
+  const start = (offset as number | null) ?? 0
+  const end = length === undefined || length === null ? bytes.length : start + (length as number)
+  if (start > bytes.length || end > bytes.length) throw invalidProperties(['data'], 'range outside the blob')
+  return bytes.subarray(start, end)
+}
 
 /** RFC 9404 Blob/upload, Blob/get, Blob/lookup. */
 export function blobMethods(
@@ -128,31 +173,13 @@ export function blobMethods(
     const result = new SetResult()
     for (const [cid, obj] of Object.entries(create)) {
       await result.each('create', cid, ctx, async () => {
-        if (!isObject(obj) || !Array.isArray(obj.data)) throw new SetError('invalidProperties', 'data must be a list')
+        if (!isObject(obj) || !Array.isArray(obj.data)) throw invalidProperties(['data'], 'data must be a list')
         const chunks: Uint8Array[] = []
-        for (const item of obj.data as DataSource[]) {
-          if (!isObject(item)) throw new SetError('invalidProperties', 'bad data source')
-          if (typeof item['data:asText'] === 'string') chunks.push(Buffer.from(item['data:asText']))
-          else if (typeof item['data:asBase64'] === 'string') chunks.push(Buffer.from(item['data:asBase64'], 'base64'))
-          else if (typeof item.blobId === 'string') {
-            const id = ctx.resolveId(item.blobId) ?? item.blobId
-            const bytes = await blobBytes(account, id, ctx)
-            if (!bytes) throw new SetError('blobNotFound', `blob ${id} not found`, { notFound: [id] })
-            const offset = Number((item as { offset?: number }).offset ?? 0)
-            const length = (item as { length?: number }).length
-            if (offset > bytes.length || (length !== undefined && offset + length > bytes.length))
-              throw new SetError('invalidProperties', 'range outside the blob')
-            chunks.push(bytes.subarray(offset, length === undefined ? undefined : offset + length))
-          } else throw new SetError('invalidProperties', 'a data source needs data:asText, data:asBase64 or blobId')
-        }
+        for (const item of obj.data) chunks.push(await sourceBytes(account, item, ctx))
         const type = typeof obj.type === 'string' ? obj.type : 'application/octet-stream'
-        let made: BlobWriteResult
-        try {
-          made = await storeUpload(account, chunks, type, limits.maxSizeUpload, ctx.signal)
-        } catch (err) {
-          if (err instanceof UploadTooLarge) throw new SetError('tooLarge', err.message)
-          throw err
-        }
+        const size = chunks.reduce((n, c) => n + c.length, 0)
+        if (size > limits.maxSizeUpload) throw new SetError('tooLarge', `upload is over ${limits.maxSizeUpload} bytes`)
+        const made = await storeUpload(account, chunks, type, limits.maxSizeUpload, ctx.signal)
         ctx.createdIds.set(cid, made.id)
         result.created[cid] = { id: made.id, type, size: made.size }
       })
@@ -167,6 +194,8 @@ export function blobMethods(
     if (!ids) throw new MethodError('invalidArguments', 'ids must be given')
     if (ids.length > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
     const properties = optStrList(args, 'properties') ?? ['data', 'size']
+    for (const p of properties)
+      if (!BLOB_PROPERTIES.includes(p)) throw new MethodError('invalidArguments', `unknown property ${p}`)
     const offset = optUint(args, 'offset') ?? 0
     const length = optUint(args, 'length')
     const list: Record<string, unknown>[] = []
@@ -184,21 +213,19 @@ export function blobMethods(
       for (const p of properties) {
         if (p === 'size') o.size = bytes.length
         else if (p === 'data:asText' || p === 'data') {
-          try {
-            o[p] = new TextDecoder('utf-8', { fatal: true }).decode(slice)
-          } catch {
+          const text = utf8(slice)
+          // RFC 9404 §4.2: `data` answers as data:asText when the octets are UTF-8, else as data:asBase64
+          if (text !== null) o['data:asText'] = text
+          else {
+            o.isEncodingProblem = true
             if (p === 'data') o['data:asBase64'] = Buffer.from(slice).toString('base64')
-            else o.isEncodingProblem = true
-            if (p === 'data:asText') o[p] = null
+            else o[p] = null
           }
         } else if (p === 'data:asBase64') o[p] = Buffer.from(slice).toString('base64')
-        else if (p.startsWith('digest:')) {
-          const algo = p.slice(7)
-          if (algo !== 'sha' && algo !== 'sha-256') throw new MethodError('invalidArguments', `unknown digest ${algo}`)
-          o[p] = createHash(algo === 'sha' ? 'sha1' : 'sha256')
+        else
+          o[p] = createHash(p === 'digest:sha' ? 'sha1' : 'sha256')
             .update(slice)
             .digest('base64')
-        } else throw new MethodError('invalidArguments', `unknown property ${p}`)
       }
       if (truncated) o.isTruncated = true
       list.push(o)
@@ -210,18 +237,19 @@ export function blobMethods(
     const account = await synced(ctx, args)
     const typeNames = optStrList(args, 'typeNames') ?? []
     for (const t of typeNames)
-      if (!['Email', 'Thread', 'Mailbox'].includes(t)) throw new MethodError('unknownDataType', `cannot look up ${t}`)
+      if (!['Email', 'Thread', 'Mailbox'].includes(t) || !ctx.using.has(CAP.mail))
+        throw new MethodError('unknownDataType', `cannot look up ${t}`)
     const ids = optStrList(args, 'ids') ?? []
     const list: Record<string, unknown>[] = []
     const notFound: string[] = []
     for (const raw of ids) {
       const id = ctx.resolveId(raw) ?? raw
-      const base = id.includes(':') ? id.slice(0, id.indexOf(':')) : id
-      const recs = [...account.view.emails.values()].filter((r) => r.blobId === base)
-      if (!recs.length && !(await resolveBlob(account, id, ctx))) {
+      if (!(await resolveBlob(account, id, ctx))) {
         notFound.push(raw)
         continue
       }
+      const base = id.includes(':') ? id.slice(0, id.indexOf(':')) : id
+      const recs = [...account.view.emails.values()].filter((r) => r.blobId === base)
       const matchedIds: Record<string, string[]> = {}
       for (const t of typeNames)
         matchedIds[t] =

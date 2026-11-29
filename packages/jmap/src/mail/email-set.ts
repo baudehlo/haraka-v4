@@ -1,5 +1,5 @@
 import type { BlobId, MailboxId, MessageId } from '@haraka/core'
-import { messageIndexer } from '@haraka/message-index'
+import { type MimePart, messageIndexer } from '@haraka/message-index'
 import type { BlobWriteResult, Flag, FlagChange } from '@haraka/store'
 import { uidSet } from '@haraka/store'
 import { type Args, isObject, optStrList, str } from '../args.ts'
@@ -29,7 +29,6 @@ import {
   mailboxIdsObject,
   parsedProperties,
 } from './email.ts'
-import { parseHeaderProperty } from './headers.ts'
 
 export interface EmailSetOptions {
   readonly hostname: string
@@ -81,9 +80,8 @@ async function place(
   for (const to of rest) await account.store.copy(first, uidSet([uid]), to, false, origin, ctx.signal)
   await account.view.sync(ctx.signal)
   const id = account.view.byCopy.get(`${first}\u0000${uid}`)
-  const rec = id && account.view.emails.get(id)
-  if (!rec) throw new SetError('notFound', 'the email vanished after it was stored')
-  return rec
+  // the view indexes every message appended without \Deleted, as this one was
+  return account.view.emails.get(id as MessageId) as EmailRec
 }
 
 /** Removes copies: `\Deleted` then UID EXPUNGE of exactly those UIDs, per mailbox. */
@@ -141,8 +139,8 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
           if (!('keywords' in patch)) {
             for (const path of Object.keys(patch).filter((p) => p.startsWith('keywords/'))) {
               const kw = path.slice('keywords/'.length).replaceAll('~1', '/').replaceAll('~0', '~')
-              if (!isKeyword(kw) || (patch[path] !== true && patch[path] !== null))
-                throw invalidProperties(['keywords'], `bad keyword patch ${path}`)
+              // a value other than true is refused by keywordsArg above; removing an invalid keyword is not
+              if (!isKeyword(kw)) throw invalidProperties(['keywords'], `bad keyword patch ${path}`)
               const change: FlagChange = { op: patch[path] === null ? 'remove' : 'add', flags: [flagOf(kw)] }
               for (const c of rec.copies) changeFlags(c.mailbox, c.uid, change)
             }
@@ -164,9 +162,7 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
     const fail = (ids: readonly string[], err: unknown) => {
       for (const id of ids) {
         delete result.updated[id]
-        result.notUpdated[id] = (
-          err instanceof SetError ? err : new SetError('notFound', (err as Error).message)
-        ).toJSON()
+        result.notUpdated[id] = new SetError('notFound', (err as Error).message).toJSON()
       }
     }
     for (const op of flagOps.values())
@@ -175,18 +171,17 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         .catch((err) => fail(op.ids, err))
     for (const m of moves) {
       try {
-        const add = [...m.add]
-        const remove = [...m.remove]
         // one add and one remove is an IMAP MOVE: one commit, and spam training sees it (07 §5)
-        while (add.length && remove.length) {
-          const from = remove.shift() as Copy
-          const to = add.shift() as MailboxId
+        const pairs = Math.min(m.add.length, m.remove.length)
+        // plain copies first, while every current copy still exists to copy from
+        const source = m.rec.copies[0] as Copy
+        for (const to of m.add.slice(pairs))
+          await account.store.copy(source.mailbox, uidSet([source.uid]), to, false, origin, ctx.signal)
+        for (const [i, to] of m.add.slice(0, pairs).entries()) {
+          const from = m.remove[i] as Copy
           await account.store.copy(from.mailbox, uidSet([from.uid]), to, true, origin, ctx.signal)
         }
-        const source = m.rec.copies.find((c) => !m.remove.includes(c)) ?? (m.rec.copies[0] as Copy)
-        for (const to of add)
-          await account.store.copy(source.mailbox, uidSet([source.uid]), to, false, origin, ctx.signal)
-        if (remove.length) await removeCopies(account, remove, ctx)
+        if (m.remove.length > pairs) await removeCopies(account, m.remove.slice(pairs), ctx)
       } catch (err) {
         fail([m.rawId], err)
       }
@@ -208,7 +203,6 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         for (const p of Object.keys(message))
           if (!EMAIL_PROPERTIES.includes(p) && !p.startsWith('header:'))
             throw invalidProperties([p], 'unknown property')
-        for (const p of Object.keys(message)) if (p.startsWith('header:')) parseHeaderProperty(p)
         const bytes = await composeEmail(
           message,
           (blobId) => blobBytes(account, ctx.resolveId(blobId) ?? blobId, ctx),
@@ -256,7 +250,8 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         const flags = keywordsArg(obj.keywords)
         const receivedAt = receivedAtArg(obj.receivedAt, opts.now())
         const blob = await resolveBlob(account, blobId, ctx)
-        if (!blob) throw new SetError('blobNotFound', `blob ${blobId} not found`, { notFound: [blobId] })
+        // RFC 8621 §4.8: an unknown blobId is invalidProperties here, not blobNotFound
+        if (!blob) throw invalidProperties(['blobId'], `blob ${blobId} not found`)
         const written = blobId.includes(':')
           ? await writeBlob(account, (await blobBytes(account, blobId, ctx)) as Uint8Array, ctx)
           : { id: blobId as BlobId, size: blob.size, created: false }
@@ -303,11 +298,14 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
       })
     const out = result.toJSON(account.id, oldState, String(account.view.states.Email))
     if (args.onSuccessDestroyOriginal === true && destroyFrom.length)
-      await ctx.invoke('Email/set', {
-        accountId: fromId,
-        destroy: destroyFrom,
-        ...(typeof args.destroyFromIfInState === 'string' ? { ifInState: args.destroyFromIfInState } : {}),
-      })
+      await ctx
+        .invoke('Email/set', {
+          accountId: fromId,
+          destroy: destroyFrom,
+          ...(typeof args.destroyFromIfInState === 'string' ? { ifInState: args.destroyFromIfInState } : {}),
+        })
+        // the copies exist: a failed destroy (e.g. stateMismatch) must not turn this response into an error
+        .catch((err) => ctx.log.warn(`Email/copy kept the originals: ${(err as Error).message}`))
     return {
       fromAccountId: fromId,
       accountId: account.id,
@@ -348,8 +346,9 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         continue
       }
       const read = async (partId: string) => {
-        const part = mimePart(index.root, partId)
-        return part ? decodeTransfer(bytes.subarray(part.body.start, part.body.end), part.transferEncoding) : null
+        // partIds come from this index
+        const part = mimePart(index.root, partId) as MimePart
+        return decodeTransfer(bytes.subarray(part.body.start, part.body.end), part.transferEncoding)
       }
       const o = await parsedProperties(index, props, body, read)
       for (const p of ['id', 'mailboxIds', 'keywords', 'receivedAt', 'threadId']) if (props.has(p)) o[p] = null

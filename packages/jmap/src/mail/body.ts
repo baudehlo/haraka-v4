@@ -27,20 +27,9 @@ export function jmapParts(root: JmapBodyPart): Map<string, JmapBodyPart> {
   return out
 }
 
-export async function readAll(stream: ReadableStream<Uint8Array>, limit = Number.POSITIVE_INFINITY): Promise<Buffer> {
+export async function readAll(stream: ReadableStream<Uint8Array>): Promise<Buffer> {
   const chunks: Uint8Array[] = []
-  let size = 0
-  const reader = stream.getReader()
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(value)
-    size += value.length
-    if (size >= limit) {
-      await reader.cancel()
-      break
-    }
-  }
+  for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) chunks.push(chunk)
   return Buffer.concat(chunks)
 }
 
@@ -64,15 +53,11 @@ export interface BodyValue {
   readonly isTruncated: boolean
 }
 
-function decoderFor(charset: string | null): { decoder: TextDecoder; known: boolean } {
-  const label = (charset ?? 'utf-8').trim().toLowerCase()
+const strictDecode = (label: string, bytes: Uint8Array): string | null => {
   try {
-    return {
-      decoder: new TextDecoder(label === 'us-ascii' || label === 'ascii' ? 'windows-1252' : label, { fatal: true }),
-      known: true,
-    }
+    return new TextDecoder(label, { fatal: true }).decode(bytes)
   } catch {
-    return { decoder: new TextDecoder('utf-8', { fatal: true }), known: false }
+    return null
   }
 }
 
@@ -85,19 +70,34 @@ export function truncateUtf8(text: string, max: number): { text: string; truncat
   return { text: bytes.subarray(0, end).toString('utf8'), truncated: true }
 }
 
-/** RFC 8621 §4.1.4 EmailBodyValue: decoded to text; undecodable bytes become U+FFFD and flag the problem. */
-export function bodyValue(bytes: Uint8Array, charset: string | null, max: number | null): BodyValue {
-  const { decoder, known } = decoderFor(charset)
-  let value: string
-  let problem = !known
+const isLabel = (label: string) => {
   try {
-    value = decoder.decode(bytes)
+    new TextDecoder(label)
+    return true
   } catch {
-    problem = true
-    value = new TextDecoder(known ? decoder.encoding : 'utf-8').decode(bytes)
+    return false
   }
+}
+
+/**
+ * RFC 8621 §4.1.4 EmailBodyValue: decoded to text; undecodable bytes become U+FFFD and flag the problem, as does an
+ * unknown charset (read as UTF-8). 8-bit text declared or defaulted (RFC 2045 §5.2) as US-ASCII is read as UTF-8
+ * when it is valid UTF-8 (RFC 6532), else as windows-1252 with the problem flagged.
+ */
+export function bodyValue(bytes: Uint8Array, charset: string | null, max: number | null): BodyValue {
+  let label = (charset ?? 'us-ascii').trim().toLowerCase()
+  let problem = false
+  if (label === 'us-ascii' || label === 'ascii') {
+    label = strictDecode('utf-8', bytes) === null ? 'windows-1252' : 'utf-8'
+    problem = label !== 'utf-8'
+  } else if (!isLabel(label)) {
+    label = 'utf-8'
+    problem = true
+  }
+  const strict = strictDecode(label, bytes)
+  const value = strict ?? new TextDecoder(label).decode(bytes)
   const cut = max ? truncateUtf8(value, max) : { text: value, truncated: false }
-  return { value: cut.text, isEncodingProblem: problem, isTruncated: cut.truncated }
+  return { value: cut.text, isEncodingProblem: problem || strict === null, isTruncated: cut.truncated }
 }
 
 /** Content-Transfer-Encoding decoding for bytes already in memory (Email/parse). */
@@ -107,6 +107,8 @@ export function decodeTransfer(bytes: Uint8Array, encoding: string): Uint8Array 
   if (enc !== 'quoted-printable') return bytes
   const text = Buffer.from(bytes)
     .toString('latin1')
+    // RFC 2045 §6.7 (3): trailing whitespace on a line is transport padding
+    .replace(/[ \t]+(?=\r?\n|$)/g, '')
     .replace(/=\r?\n/g, '')
   const out: number[] = []
   for (let i = 0; i < text.length; i++) {
