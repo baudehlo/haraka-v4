@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { after, before, describe, it } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import type { AccountId } from '@haraka/core'
@@ -19,7 +20,7 @@ describe('inbound to the mailbox: smtp → queue (local) → deliver → store',
     s = await start(
       {
         services: ['store', 'smtp', 'deliver'],
-        store: { main: { driver: 'memory', blob: 'memory' } },
+        store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
         deliver: { 'listener:lmtp': { host: '127.0.0.1', port: 0, protocol: 'lmtp' } },
       },
       { queue, services: [{ ref: directoryServiceRef, impl: directory }] },
@@ -63,5 +64,61 @@ describe('inbound to the mailbox: smtp → queue (local) → deliver → store',
     lmtp.write('Subject: via lmtp\r\n\r\nb\r\n.\r\n')
     assert.match(await lmtp.read(), /^250 /)
     lmtp.close()
+  })
+})
+
+describe('a bounce to a local sender is delivered to its mailbox', () => {
+  it('relayed mail to a Null MX domain bounces; the DSN goes to the local class and into INBOX', async () => {
+    const { definePlugin } = await import('haraka')
+    const { dnsServiceRef } = await import('@haraka/core')
+    const { zoneResolver } = await import('../../../conformance/outbound/fake-dns.ts')
+    const queue = memoryQueue()
+    const directory = memoryDirectory({
+      principals: [{ name: 'alice', emails: ['alice@local.test'] }],
+      domains: [{ name: 'local.test' }],
+    })
+    const relay = definePlugin({ name: 'relay_all', hooks: { connect: (ctx) => void ctx.session.setRelaying(true) } })
+    const s = await start(
+      {
+        services: ['store', 'smtp', 'deliver', 'outbound'],
+        store: {
+          main: { driver: 'memory', blob: 'memory', search: 'fts5-inline' },
+          search: { dir: `.work/suite-search-${process.pid}` },
+        },
+        outbound: { main: { poll: '50ms' } },
+        plugins: 'relay_all',
+      },
+      {
+        queue,
+        plugins: [relay],
+        services: [
+          { ref: directoryServiceRef, impl: directory },
+          { ref: dnsServiceRef, impl: zoneResolver({ 'nullmx.test': { MX: [{ exchange: '', priority: 0 }] } }) },
+        ],
+      },
+    )
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO c.test')
+    await c.send('MAIL FROM:<alice@local.test>')
+    await c.send('RCPT TO:<x@nullmx.test>')
+    await c.send('DATA')
+    c.write('Subject: to null mx\r\n\r\nb\r\n.\r\n')
+    assert.match(await c.read(), /^250 /)
+    c.close()
+    let count = 0
+    for (let i = 0; i < 150 && count === 0; i++) {
+      await new Promise((r) => setTimeout(r, 20))
+      const acc = await s.server.services
+        .get(storeServiceRef)
+        .open('alice' as AccountId)
+        .catch(() => null)
+      if (acc === null) continue
+      const inbox = (await acc.mailboxes()).find((m) => m.name === 'INBOX')
+      count = inbox ? (await acc.status(inbox.id)).messages : 0
+    }
+    await s.stop()
+    fs.rmSync(`.work/suite-search-${process.pid}`, { recursive: true, force: true })
+    assert.equal(count, 1)
   })
 })

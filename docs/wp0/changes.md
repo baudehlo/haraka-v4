@@ -59,3 +59,5 @@ Every change to a WP0 interface after the freeze: date, package, change, why, wh
 | 2026-11-29 | haraka (`service.ts`) | `HttpMount.upgrade?(request, socket, head)`: node:http upgrade events on the mount's prefix; without it the server answers 404 | RFC 8887 WebSocket (JMAP `/jmap/ws`) needs the raw upgrade, which WHATWG Request cannot carry | s-jmap (set it on the ws mount) |
 | 2026-11-29 | queue | `createFsQueueStore`, `FsQueueStore`, `FsQueueStoreOptions` exported (implementation; `QueueStore` unchanged) | the FS store (00 §3.2.7) | haraka (queue.ini) |
 >>>>>>> main
+| 2026-11-29 | haraka (`service.ts`) | `HttpMount.handle(request, signal, client?)` with `HttpClient { ip, secure }`; `ServiceContext.certificate?` | auth needs the peer for auto-ban and to refuse Basic over plain HTTP; services must not offer STARTTLS when the server has no certificate | s-auth, s-imap, s-pop3 (optional, additive) |
+| 2026-11-29 | outbound (`runner.ts`) | `RunnerOptions.localDomain?`; `kick` skips class `local` | DSNs to local senders and local queue items belong to the delivery step | outbound (internal) |
