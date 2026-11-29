@@ -399,7 +399,7 @@ describe('changes across a trimmed log and a restarted server', () => {
     }
   })
 
-  it('cannot name the mail of a mailbox deleted before the server loaded the account', async () => {
+  it('names the mail of a mailbox deleted before the server loaded the account (tombstone EMAILIDs)', async () => {
     const st = await stack()
     try {
       const box = await st.s.createMailbox('Gone', {}, IMAP)
@@ -410,10 +410,13 @@ describe('changes across a trimmed log and a restarted server', () => {
       // a later change to a remaining mailbox puts the new server's starting position past the deletion
       await append(st.s, await mailboxNamed(st.s, 'INBOX'), [raw()])
       const second = st.server()
-      const [r] = await second([['Email/changes', { accountId: A, sinceState: e0 }, 'c']])
-      assert.deepEqual([r[0], r[1].type], ['error', 'cannotCalculateChanges'])
+      const later = only(await second([['Email/changes', { accountId: A, sinceState: e0 }, 'c']]))
       const ok = only(await first([['Email/changes', { accountId: A, sinceState: e0 }, 'c']]))
       assert.deepEqual([ok.created.length, ok.destroyed.length], [1, 1])
+      assert.deepEqual([later.created, later.destroyed], [ok.created, ok.destroyed])
+      // its thread is unknown to the second server, which says so rather than guessing
+      const [t] = await second([['Thread/changes', { accountId: A, sinceState: e0 }, 'c']])
+      assert.deepEqual([t[0], t[1].type], ['error', 'cannotCalculateChanges'])
     } finally {
       await st.close()
     }

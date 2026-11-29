@@ -177,17 +177,8 @@ describe('httpsStsFetch against a real HTTPS server', () => {
       }
       route(res)
     })
-    for (port = 22900 + Math.floor(Math.random() * 90); ; port++) {
-      try {
-        await new Promise<void>((resolve, reject) => {
-          server.once('error', reject)
-          server.listen(port, '127.0.0.1', () => resolve())
-        })
-        break
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
-      }
-    }
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    port = (server.address() as import('node:net').AddressInfo).port
   })
   after(() => new Promise<void>((resolve) => server.close(() => resolve())))
 

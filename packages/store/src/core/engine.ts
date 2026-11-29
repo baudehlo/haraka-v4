@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { AccountId, BlobId, MailboxId, MessageId, Modseq, ThreadId, Uid } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Change, ChangesResult } from '../changes.ts'
-import type { CopyResult, NewMessage, VerifyReport } from '../driver.ts'
+import type { CopyResult, MailboxPatch, NewMessage, VerifyReport } from '../driver.ts'
 import { StoreError } from '../errors.ts'
 import { applyFlagChange, hasFlag, normalizeFlags, sameFlags } from '../flags.ts'
 import type {
@@ -43,6 +43,8 @@ export type CopyMove = {
 }
 
 const randomId = (kind: 'email' | 'thread') => `${kind === 'email' ? 'M' : 'T'}${randomBytes(9).toString('base64url')}`
+
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
 const noMailbox = (id: string) => new StoreError('STORE_NO_MAILBOX', `mailbox ${id} does not exist`)
 
@@ -250,7 +252,14 @@ export class StoreEngine {
 
   #remove(mb: MailboxRow, rows: readonly MessageRow[], modseq: Modseq): void {
     for (const r of rows) this.tables.deleteMessage(mb.id, r.uid)
-    this.tables.addChange({ type: 'expunge', modseq, mailbox: mb.id, uids: uidSet(rows.map((r) => r.uid)) })
+    const sorted = rows.toSorted((a, b) => a.uid - b.uid)
+    this.tables.addChange({
+      type: 'expunge',
+      modseq,
+      mailbox: mb.id,
+      uids: uidSet(sorted.map((r) => r.uid)),
+      emailIds: sorted.map((r) => r.emailId),
+    })
     this.#quota(-rows.length, -rows.reduce((n, r) => n + r.size, 0))
   }
 
@@ -410,10 +419,36 @@ export class StoreEngine {
       if (this.tables.mailboxes().some((r) => isWithin(r.name, mb.name)))
         throw new StoreError('STORE_CANNOT', `mailbox ${mb.name} has children`)
       const c = this.tables.counts(id)
+      const rows = this.tables.messages(id, [...this.tables.uids(id)], false).toSorted((a, b) => a.uid - b.uid)
       const modseq = this.#allocate()
       this.tables.removeMailbox(id)
       this.#quota(-c.messages, -c.size)
-      this.tables.addChange({ type: 'mailbox-delete', modseq, mailbox: id })
+      this.tables.addChange({
+        type: 'mailbox-delete',
+        modseq,
+        mailbox: id,
+        uids: uidSet(rows.map((r) => r.uid)),
+        emailIds: rows.map((r) => r.emailId),
+      })
+    })
+  }
+
+  /** Changes a mailbox's special-use attributes (RFC 6154) or JMAP sort order; a no-op patch writes nothing. */
+  updateMailbox(id: MailboxId, patch: MailboxPatch): MailboxInfo {
+    return this.tables.atomic(() => {
+      const mb = this.#mailbox(id)
+      const specialUse = patch.specialUse ? [...new Set(patch.specialUse)] : undefined
+      if (patch.sortOrder !== undefined && !(Number.isSafeInteger(patch.sortOrder) && patch.sortOrder >= 0))
+        throw new StoreError('STORE_CANNOT', 'sortOrder must be an unsigned integer')
+      const changed = {
+        ...(specialUse && !sameList(specialUse, mb.specialUse) ? { specialUse } : {}),
+        ...(patch.sortOrder !== undefined && patch.sortOrder !== mb.sortOrder ? { sortOrder: patch.sortOrder } : {}),
+      }
+      if (!Object.keys(changed).length) return this.mailboxInfo(id)
+      const modseq = this.#allocate()
+      this.tables.putMailbox({ ...mb, ...changed, modseq })
+      this.tables.addChange({ type: 'mailbox-update', modseq, mailbox: id, ...changed })
+      return this.mailboxInfo(id)
     })
   }
 

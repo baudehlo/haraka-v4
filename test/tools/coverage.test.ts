@@ -155,6 +155,7 @@ describe('run', () => {
     assert.ok(args.includes('--test-reporter-destination=cov/lcov.info'))
     assert.equal(args.at(-1), 'test/**/*.test.ts')
     assert.ok(!args.some((a) => a.startsWith('--test-timeout')))
+    assert.ok(args.includes('--test-force-exit'))
     assert.ok(nodeTestArgs({ ...config, testTimeoutMs: 1000 }, 'cov/lcov.info').includes('--test-timeout=1000'))
   })
 
