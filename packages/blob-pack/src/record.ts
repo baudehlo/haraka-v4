@@ -8,7 +8,7 @@ import { crc32 } from 'node:zlib'
  * | offset | bytes | field                                   |
  * | ------ | ----- | --------------------------------------- |
  * | 0      | 4     | magic `HBP1`                            |
- * | 4      | 4     | flags, 0 (reserved)                     |
+ * | 4      | 4     | flags: bit 0 = written by compaction    |
  * | 8      | 8     | payload length, little-endian           |
  * | 16     | 32    | sha256 of the payload (the blob id)     |
  * | 48     | 4     | crc32 of bytes 0–47                     |
@@ -18,23 +18,28 @@ import { crc32 } from 'node:zlib'
  */
 export const HEADER_BYTES = 52
 const MAGIC = 0x31504248
+/** A compaction copy: indexed only by the move that wrote it, never as a new blob (see `scanRecords`). */
+export const MOVED = 1
 
-export function encodeHeader(id: Buffer, length: number): Buffer {
+export function encodeHeader(id: Buffer, length: number, flags = 0): Buffer {
   const h = Buffer.alloc(HEADER_BYTES)
   h.writeUInt32LE(MAGIC, 0)
+  h.writeUInt32LE(flags, 4)
   h.writeBigUInt64LE(BigInt(length), 8)
   id.copy(h, 16)
   h.writeUInt32LE(crc32(h.subarray(0, 48)), 48)
   return h
 }
 
-export function decodeHeader(h: Uint8Array): { readonly id: Buffer; readonly length: number } | null {
+export function decodeHeader(
+  h: Uint8Array,
+): { readonly id: Buffer; readonly length: number; readonly flags: number } | null {
   const b = Buffer.from(h.buffer, h.byteOffset, h.byteLength)
   if (b.length < HEADER_BYTES || b.readUInt32LE(0) !== MAGIC) return null
   if (b.readUInt32LE(48) !== crc32(b.subarray(0, 48))) return null
   const length = b.readBigUInt64LE(8)
   if (length > BigInt(Number.MAX_SAFE_INTEGER)) return null
-  return { id: Buffer.from(b.subarray(16, 48)), length: Number(length) }
+  return { id: Buffer.from(b.subarray(16, 48)), length: Number(length), flags: b.readUInt32LE(4) }
 }
 
 const READ_CHUNK = 1 << 20
@@ -68,6 +73,11 @@ export interface ScannedRecord {
   readonly length: number
   /** The payload hashes to the id. */
   readonly intact: boolean
+  /**
+   * A compaction copy. Found past a segment's indexed end, its move never committed: the row still points at the
+   * original (which compaction keeps until the move commits durably) or the blob was deleted meanwhile.
+   */
+  readonly moved: boolean
 }
 
 /**
@@ -82,7 +92,13 @@ export async function* scanRecords(handle: FileHandle, from: number, to: number)
     const end = pos + HEADER_BYTES + header.length
     if (end > to) return
     const digest = await hashAt(handle, pos + HEADER_BYTES, header.length)
-    yield { offset: pos, id: header.id, length: header.length, intact: digest?.equals(header.id) === true }
+    yield {
+      offset: pos,
+      id: header.id,
+      length: header.length,
+      intact: digest?.equals(header.id) === true,
+      moved: (header.flags & MOVED) !== 0,
+    }
     pos = end
   }
 }

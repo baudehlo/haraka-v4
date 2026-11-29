@@ -98,7 +98,7 @@ export async function blobCrashTest(o: BlobCrashOptions): Promise<BlobCrashResul
     await store.sweep((id) => acked.has(id), { graceMs: 0 })
     const left = new Set<BlobId>()
     for await (const page of store.list()) for (const id of page) left.add(id)
-    for (const id of acked) if (!left.has(id)) failures.push(`after the final sweep: ${id} missing`)
+    for (const id of acked.keys()) if (!left.has(id)) failures.push(`after the final sweep: ${id} missing`)
     for (const id of left) if (!acked.has(id)) failures.push(`after the final sweep: unacknowledged ${id} left`)
   } finally {
     await store.close()

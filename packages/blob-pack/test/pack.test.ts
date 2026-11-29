@@ -355,6 +355,26 @@ describe('blob-pack', () => {
     }
   })
 
+  it('recovery does not index a compaction copy whose move never committed', async () => {
+    const dir = await tmpDir()
+    let store = await open(dir, { segmentBytes: 1000 })
+    const kept = await put(store, bytesOf('kept', 100))
+    const before = rowOf(db(dir), kept.id)
+    const dropped = await put(store, bytesOf('dropped', 1000))
+    await store.sweep((id) => id !== dropped.id, { graceMs: 0 })
+    const moved = rowOf(db(dir), kept.id)
+    assert.notEqual(moved.segment, before.segment)
+    await store.close()
+    // As if the move's commit was lost and the blob deleted since: the copy sits past the segment's end.
+    const d = db(dir)
+    d.prepare('DELETE FROM blobs WHERE id = ?').run(Buffer.from(kept.id, 'hex'))
+    d.prepare('UPDATE segments SET state = ?, owner = ?, "end" = ? WHERE id = ?').run('active', DEAD, moved.offset, moved.segment)
+    d.close()
+    store = await open(dir)
+    assert.equal(await store.has(kept.id), false)
+    await store.close()
+  })
+
   it('compaction leaves a segment with a damaged record in place', async () => {
     const dir = await tmpDir()
     const store = await open(dir, { segmentBytes: 1500 })

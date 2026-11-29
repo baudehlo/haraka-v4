@@ -7,7 +7,7 @@ import { setImmediate as yieldLoop } from 'node:timers/promises'
 import type { BlobId, Cancellable } from '@haraka/core'
 import { type BlobStore, type BlobWriter, type BlobWriteResult, bytesStream, StoreError } from '@haraka/store'
 import { type BatchEntry, Catalog, type SegmentRow } from './catalog.ts'
-import { decodeHeader, encodeHeader, HEADER_BYTES, hashAt, readAt, scanRecords } from './record.ts'
+import { decodeHeader, encodeHeader, HEADER_BYTES, hashAt, MOVED, readAt, scanRecords } from './record.ts'
 
 const HASH = /^[0-9a-f]{64}$/
 const SEGMENT_FILE = /^(\d{10})\.seg$/
@@ -212,7 +212,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
     const offsets: number[] = []
     for (const q of batch) {
       offsets.push(pos)
-      pending.push(encodeHeader(q.id, q.length))
+      pending.push(encodeHeader(q.id, q.length, q.entry.kind === 'move' ? MOVED : 0))
       pos += HEADER_BYTES
       if ('chunks' in q.source) {
         pending.push(...q.source.chunks)
@@ -362,7 +362,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
       let end = row.end
       for await (const r of scanRecords(handle, row.end, (await handle.stat()).size)) {
         if (!r.intact) break
-        found.push(r)
+        if (!r.moved) found.push(r)
         end = r.offset + HEADER_BYTES + r.length
       }
       await handle.sync()
@@ -372,14 +372,18 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
     }
   }
 
-  /** A segment file without a row: its row was lost (power loss before the index reached the disk). */
-  async function adopt(id: number): Promise<void> {
+  /**
+   * A segment file without a row: its row was lost (power loss before the index reached the disk), or the index is
+   * new (`rebuildPackIndex`). Only a new index takes compaction copies: otherwise the moves that wrote them are lost
+   * too, and the rows still point at the originals.
+   */
+  async function adopt(id: number, withMoves: boolean): Promise<void> {
     const handle = await fsp.open(segPath(id), 'r')
     try {
       const found: { id: Buffer; offset: number; length: number }[] = []
       let end = 0
       for await (const r of scanRecords(handle, 0, (await handle.stat()).size)) {
-        if (r.intact) found.push(r)
+        if (r.intact && (withMoves || !r.moved)) found.push(r)
         end = r.offset + HEADER_BYTES + r.length
       }
       await handle.sync()
@@ -407,7 +411,8 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
       if (row.state === 'dead') await removeSegmentFile(row.id)
       else if (row.state === 'active' && !ownerAlive(row.owner)) await recoverSegment(row)
     }
-    for (const id of files) if (!known.has(id)) await adopt(id)
+    const fresh = rows.length === 0
+    for (const id of files) if (!known.has(id)) await adopt(id, fresh)
   }
 
   async function compactSegment(id: number, signal?: Cancellable): Promise<{ moved: number; intact: boolean }> {
