@@ -1,0 +1,331 @@
+import { randomBytes } from 'node:crypto'
+import type { Address, DomainName, MessageId, PrincipalId, TraceId } from '@haraka/core'
+import type { MessageIndex } from '@haraka/message-index'
+import type { Destination, QueueStore } from '@haraka/queue'
+import { type Args, isObject, optObject, optStrList } from '../args.ts'
+import { JmapAccount, newObjectId, type StoredObject } from '../account.ts'
+import type { MethodContext, MethodSpec } from '../dispatch.ts'
+import { invalidProperties, MethodError, SetError } from '../errors.ts'
+import { objectChanges, objectGet, visible } from '../objects.ts'
+import { CAP } from '../protocol.ts'
+import { type AccountResolver, applyPatch, checkState, SetResult, setArgs } from '../standard.ts'
+import { readAll } from './body.ts'
+import { indexes } from './email.ts'
+import { asAddresses, utcDate } from './headers.ts'
+import { maySendAs } from './identity.ts'
+
+export const SUBMISSION_PROPERTIES = [
+  'id',
+  'identityId',
+  'emailId',
+  'threadId',
+  'envelope',
+  'sendAt',
+  'undoStatus',
+  'deliveryStatus',
+  'dsnBlobIds',
+  'mdnBlobIds',
+]
+
+export const MAX_RECIPIENTS = 100
+
+/** The core `Address` shape for a `user@host` (submission addresses are checked to have one `@` first). */
+export function address(email: string): Address {
+  const at = email.lastIndexOf('@')
+  const user = email.slice(0, at)
+  const host = email.slice(at + 1).toLowerCase()
+  return {
+    address: email,
+    user,
+    host,
+    original: email,
+    isNull: () => email === '',
+    format: () => `<${email}>`,
+  }
+}
+
+/** Where a recipient's copy goes. The default hands every recipient to outbound SMTP by MX. */
+export type SubmissionRoute = (rcpt: Address) => Destination
+
+export const defaultRoute: SubmissionRoute = (rcpt) => ({
+  class: 'remote',
+  domain: rcpt.host as string,
+  transport: 'smtp',
+  relay: null,
+})
+
+interface Envelope {
+  readonly mailFrom: { readonly email: string; readonly parameters: Record<string, string | null> | null }
+  readonly rcptTo: readonly { readonly email: string; readonly parameters: Record<string, string | null> | null }[]
+}
+
+const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+$/
+
+function envelopeArg(v: unknown): Envelope | null {
+  if (v === undefined || v === null) return null
+  const addr = (a: unknown) =>
+    isObject(a) &&
+    typeof a.email === 'string' &&
+    (a.parameters === undefined || a.parameters === null || isObject(a.parameters))
+  if (!isObject(v) || !addr(v.mailFrom) || !Array.isArray(v.rcptTo) || !v.rcptTo.every(addr))
+    throw invalidProperties(['envelope'])
+  const norm = (a: { email: string; parameters?: Record<string, string | null> | null }) => ({
+    email: a.email,
+    parameters: a.parameters ?? null,
+  })
+  return {
+    mailFrom: norm(v.mailFrom as { email: string }),
+    rcptTo: (v.rcptTo as { email: string }[]).map(norm),
+  }
+}
+
+const params = (p: Record<string, string | null> | null) =>
+  Object.fromEntries(Object.entries(p ?? {}).map(([k, v]) => [k.toUpperCase(), v === null ? true : v])) as Record<
+    string,
+    string | true
+  >
+
+/** RFC 8621 §7.5: Bcc is never sent; every other byte goes as stored. */
+export function withoutBcc(message: Uint8Array): Uint8Array {
+  const text = Buffer.from(message).toString('latin1')
+  const end = text.search(/\r?\n\r?\n/)
+  const head = end < 0 ? text : text.slice(0, end)
+  const kept = head
+    .split(/(?=\r?\n(?![ \t]))/)
+    .filter((field, i) => !/^bcc[ \t]*:/i.test(i === 0 ? field : field.replace(/^\r?\n/, '')))
+  const out = kept.join('').replace(/^\r?\n/, '')
+  return new Uint8Array(Buffer.from(out + (end < 0 ? '' : text.slice(end)), 'latin1'))
+}
+
+export interface SubmissionOptions {
+  readonly queue: () => QueueStore | undefined
+  readonly route: SubmissionRoute
+  readonly now: () => number
+}
+
+export function submissionMethods(resolve: AccountResolver, opts: SubmissionOptions): [string, MethodSpec][] {
+  const synced: AccountResolver = async (ctx, id) => {
+    const account = await resolve(ctx, id)
+    await account.view.sync(ctx.signal)
+    return account
+  }
+
+  async function send(
+    account: JmapAccount,
+    obj: Readonly<Record<string, unknown>>,
+    ctx: MethodContext,
+  ): Promise<Record<string, unknown>> {
+    const queue = opts.queue()
+    if (!queue) throw new SetError('forbiddenToSend', 'no outbound queue is configured')
+    const identities = await account.live('Identity', ctx.signal)
+    const identity = identities.get(ctx.resolveId(String(obj.identityId)))
+    if (!identity) throw invalidProperties(['identityId'], 'no such identity')
+    const rec = account.view.emails.get(ctx.resolveId(String(obj.emailId)) as MessageId)
+    if (!rec) throw invalidProperties(['emailId'], 'no such email')
+    const index = (await indexes(account, [rec], ctx)).get(rec.id) as MessageIndex
+    const header = (name: string) =>
+      index.jmap.bodyStructure.headers.filter((h) => h.name.toLowerCase() === name).flatMap((h) => asAddresses(h.value))
+    const from = header('from')
+    if (!from.length || !from.every((a) => maySendAs(account, a.email)))
+      throw new SetError('forbiddenFrom', 'From is not an address of this account')
+    let envelope = envelopeArg(obj.envelope)
+    if (!envelope) {
+      const sender = header('sender')[0] ?? from[0]
+      const rcpts = [...new Set([...header('to'), ...header('cc'), ...header('bcc')].map((a) => a.email))]
+      envelope = {
+        mailFrom: { email: (sender as { email: string }).email, parameters: null },
+        rcptTo: rcpts.map((email) => ({ email, parameters: null })),
+      }
+    }
+    if (!maySendAs(account, envelope.mailFrom.email))
+      throw new SetError('forbiddenMailFrom', `cannot send as ${envelope.mailFrom.email}`)
+    if (!envelope.rcptTo.length) throw new SetError('noRecipients')
+    if (envelope.rcptTo.length > MAX_RECIPIENTS) throw new SetError('tooManyRecipients', `at most ${MAX_RECIPIENTS}`)
+    const invalid = envelope.rcptTo.filter((r) => !EMAIL_RE.test(r.email)).map((r) => r.email)
+    if (invalid.length) throw new SetError('invalidRecipients', 'bad recipient address', { invalidRecipients: invalid })
+    const bytes = withoutBcc(
+      new Uint8Array(
+        await readAll(await account.store.openPart({ blob: rec.blobId, start: 0, end: rec.size }, ctx.signal)),
+      ),
+    )
+    const traceId = randomBytes(8).toString('hex') as TraceId
+    const owner = account.owner
+    await queue.enqueue(
+      {
+        traceId,
+        tenant: null,
+        mailFrom: address(envelope.mailFrom.email),
+        mailParams: params(envelope.mailFrom.parameters),
+        rcpts: envelope.rcptTo.map((r) => {
+          const a = address(r.email)
+          return { address: a, params: params(r.parameters), destination: opts.route(a) }
+        }),
+        notes: { jmap: { account: account.id, emailId: rec.id } },
+        origin: {
+          session: null,
+          txn: null,
+          remoteIp: null,
+          auth: {
+            principal: (owner.principalId ?? owner.username) as PrincipalId,
+            account: owner.accountId,
+            username: owner.username,
+            authzid: null,
+            mechanism: 'jmap',
+            credential: 'token',
+            tenant: null,
+            domain: (owner.username.split('@')[1] ?? null) as DomainName | null,
+          },
+        },
+        dsn: {},
+        body: new ReadableStream({
+          start(c) {
+            c.enqueue(bytes)
+            c.close()
+          },
+        }),
+      },
+      ctx.signal,
+    )
+    ctx.log.info(`queued submission of ${rec.id}`, { trace_id: traceId, rcpts: envelope.rcptTo.length })
+    return {
+      identityId: identity.id,
+      emailId: rec.id,
+      threadId: rec.threadId,
+      envelope,
+      sendAt: utcDate(opts.now()),
+      undoStatus: 'final',
+      deliveryStatus: Object.fromEntries(
+        envelope.rcptTo.map((r) => [
+          r.email,
+          { smtpReply: '250 2.0.0 Queued', delivered: 'queued', displayed: 'unknown' },
+        ]),
+      ),
+      dsnBlobIds: [],
+      mdnBlobIds: [],
+    }
+  }
+
+  async function set(args: Args, ctx: MethodContext) {
+    const { account, ifInState, create, update, destroy } = await setArgs(args, ctx, synced)
+    const before = await account.objects('EmailSubmission', ctx.signal)
+    const oldState = JmapAccount.state(before)
+    checkState(ifInState, oldState)
+    const result = new SetResult()
+    const createdIds = new Map<string, string>()
+    await account.updateObjects(
+      'EmailSubmission',
+      async (live) => {
+        const out = new Map<string, Record<string, unknown> | null>()
+        for (const [cid, obj] of Object.entries(create))
+          await result.each('create', cid, ctx, async () => {
+            for (const p of Object.keys(obj))
+              if (!['identityId', 'emailId', 'envelope'].includes(p)) throw invalidProperties([p])
+            const id = newObjectId('s')
+            out.set(id, await send(account, obj, ctx))
+            createdIds.set(cid, id)
+            result.created[cid] = { id, ...(out.get(id) as Record<string, unknown>) }
+          })
+        for (const [rawId, patch] of Object.entries(update))
+          await result.each('update', rawId, ctx, async () => {
+            const current = live.get(ctx.resolveId(rawId))
+            if (!current) throw new SetError('notFound')
+            const next = applyPatch(visible(current), patch)
+            if (next.undoStatus === 'canceled') throw new SetError('cannotUnsend', 'the message was already sent')
+            if (Object.keys(patch).some((p) => p !== 'undoStatus')) throw invalidProperties(Object.keys(patch))
+            result.updated[rawId] = null
+          })
+        for (const rawId of destroy)
+          await result.each('destroy', rawId, ctx, async () => {
+            const id = ctx.resolveId(rawId)
+            if (!live.has(id)) throw new SetError('notFound')
+            out.set(id, null)
+            result.destroyed.push(rawId)
+          })
+        return out
+      },
+      ctx.signal,
+    )
+    for (const [cid, id] of createdIds) ctx.createdIds.set(cid, id)
+    const newState = JmapAccount.state(await account.objects('EmailSubmission', ctx.signal))
+    const response = result.toJSON(account.id, oldState, newState)
+    // RFC 8621 §7.5: implicit Email/set for the submissions that succeeded
+    const succeeded = (ref: string) =>
+      ref.startsWith('#')
+        ? Object.hasOwn(result.created, ref.slice(1))
+        : Object.hasOwn(result.updated, ref) || result.destroyed.includes(ref)
+    const emailOf = (ref: string) =>
+      (ref.startsWith('#') ? result.created[ref.slice(1)]?.emailId : before.get(ref)?.emailId) as string
+    const onUpdate = optObject(args, 'onSuccessUpdateEmail')
+    const onDestroy = optStrList(args, 'onSuccessDestroyEmail')
+    const emailUpdate: Record<string, unknown> = {}
+    for (const [ref, patch] of Object.entries(onUpdate ?? {})) if (succeeded(ref)) emailUpdate[emailOf(ref)] = patch
+    const emailDestroy = (onDestroy ?? []).filter(succeeded).map(emailOf)
+    if (Object.keys(emailUpdate).length || emailDestroy.length)
+      await ctx.invoke('Email/set', {
+        accountId: account.id,
+        ...(Object.keys(emailUpdate).length ? { update: emailUpdate } : {}),
+        ...(emailDestroy.length ? { destroy: emailDestroy } : {}),
+      })
+    return response
+  }
+
+  async function query(args: Args, ctx: MethodContext) {
+    const account = await synced(ctx, String(args.accountId))
+    const filter = optObject(args, 'filter') ?? {}
+    const all = [...(await account.live('EmailSubmission', ctx.signal)).values()]
+    const inList = (key: string, v: unknown) => {
+      const list = filter[key]
+      return list === undefined || (Array.isArray(list) && list.includes(v))
+    }
+    const ok = (s: StoredObject) =>
+      inList('identityIds', s.identityId) &&
+      inList('emailIds', s.emailId) &&
+      inList('threadIds', s.threadId) &&
+      (filter.undoStatus === undefined || filter.undoStatus === s.undoStatus) &&
+      (filter.before === undefined || (s.sendAt as string) < (filter.before as string)) &&
+      (filter.after === undefined || (s.sendAt as string) >= (filter.after as string))
+    const sort = (Array.isArray(args.sort) ? args.sort : [{ property: 'sentAt', isAscending: false }]) as {
+      property: string
+      isAscending?: boolean
+    }[]
+    const value = (s: StoredObject, p: string) => String(p === 'sentAt' ? s.sendAt : s[p])
+    for (const k of sort)
+      if (!['emailId', 'threadId', 'sentAt'].includes(k.property))
+        throw new MethodError('unsupportedSort', `cannot sort by ${k.property}`)
+    const ids = all
+      .filter(ok)
+      .toSorted((a, b) => {
+        for (const k of sort) {
+          const c = value(a, k.property).localeCompare(value(b, k.property))
+          if (c) return k.isAscending === false ? -c : c
+        }
+        return a.id < b.id ? -1 : 1
+      })
+      .map((s) => s.id)
+    const position = Number(args.position ?? 0)
+    const limit = args.limit === undefined || args.limit === null ? ids.length : Number(args.limit)
+    return {
+      accountId: account.id,
+      queryState: JmapAccount.state(await account.objects('EmailSubmission', ctx.signal)),
+      canCalculateChanges: false,
+      position,
+      ids: ids.slice(position, position + limit),
+      ...(args.calculateTotal === true ? { total: ids.length } : {}),
+    }
+  }
+
+  async function queryChanges(_args: Args, _ctx: MethodContext): Promise<Record<string, unknown>> {
+    throw new MethodError('cannotCalculateChanges', 'EmailSubmission/queryChanges is not supported; query again')
+  }
+
+  return [
+    [
+      'EmailSubmission/get',
+      { capability: CAP.submission, handler: objectGet('EmailSubmission', synced, SUBMISSION_PROPERTIES) },
+    ],
+    ['EmailSubmission/changes', { capability: CAP.submission, handler: objectChanges('EmailSubmission', synced) }],
+    ['EmailSubmission/query', { capability: CAP.submission, handler: query }],
+    ['EmailSubmission/queryChanges', { capability: CAP.submission, handler: queryChanges }],
+    ['EmailSubmission/set', { capability: CAP.submission, handler: set }],
+  ]
+}

@@ -131,6 +131,9 @@
   "is-unsafe": [
     "MIT"
   ],
+  "jmap-client-ts": [
+    "MIT"
+  ],
   "joi": [
     "BSD-3-Clause"
   ],
