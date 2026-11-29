@@ -42,10 +42,12 @@ export async function resolveBlob(
     const rec = emailByBlob(account, blobId.slice(0, colon))
     if (!rec) return null
     const index = (await indexes(account, [rec], ctx as MethodContext)).get(rec.id)
+    // an IMAP expunge between the view sync and this fetch
+    if (!index) return null
     const partId = blobId.slice(colon + 1)
-    const part = index ? mimePart(index.root, partId) : null
-    const jmap = index ? jmapParts(index.jmap.bodyStructure).get(partId) : undefined
-    if (!index || !part || !jmap) return null
+    const part = mimePart(index.root, partId)
+    const jmap = jmapParts(index.jmap.bodyStructure).get(partId)
+    if (!part || !jmap) return null
     return {
       id: blobId,
       size: jmap.size,
@@ -119,6 +121,9 @@ export async function storeUpload(
 
 const DATA_SOURCES = ['data:asText', 'data:asBase64', 'blobId']
 
+/** RFC 9404 §4.2 request properties; the digests are those the session's supportedDigestAlgorithms lists. */
+const BLOB_PROPERTIES = ['data', 'data:asText', 'data:asBase64', 'size', 'digest:sha', 'digest:sha-256']
+
 const isUint = (v: unknown) => v === undefined || v === null || (Number.isSafeInteger(v) && (v as number) >= 0)
 
 /** RFC 9404 §4.1 DataSourceObject: exactly one source; invalid base64 or UTF-8 is refused, not guessed at. */
@@ -172,13 +177,9 @@ export function blobMethods(
         const chunks: Uint8Array[] = []
         for (const item of obj.data) chunks.push(await sourceBytes(account, item, ctx))
         const type = typeof obj.type === 'string' ? obj.type : 'application/octet-stream'
-        let made: BlobWriteResult
-        try {
-          made = await storeUpload(account, chunks, type, limits.maxSizeUpload, ctx.signal)
-        } catch (err) {
-          if (err instanceof UploadTooLarge) throw new SetError('tooLarge', err.message)
-          throw err
-        }
+        const size = chunks.reduce((n, c) => n + c.length, 0)
+        if (size > limits.maxSizeUpload) throw new SetError('tooLarge', `upload is over ${limits.maxSizeUpload} bytes`)
+        const made = await storeUpload(account, chunks, type, limits.maxSizeUpload, ctx.signal)
         ctx.createdIds.set(cid, made.id)
         result.created[cid] = { id: made.id, type, size: made.size }
       })
@@ -193,6 +194,8 @@ export function blobMethods(
     if (!ids) throw new MethodError('invalidArguments', 'ids must be given')
     if (ids.length > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
     const properties = optStrList(args, 'properties') ?? ['data', 'size']
+    for (const p of properties)
+      if (!BLOB_PROPERTIES.includes(p)) throw new MethodError('invalidArguments', `unknown property ${p}`)
     const offset = optUint(args, 'offset') ?? 0
     const length = optUint(args, 'length')
     const list: Record<string, unknown>[] = []
@@ -219,13 +222,10 @@ export function blobMethods(
             else o[p] = null
           }
         } else if (p === 'data:asBase64') o[p] = Buffer.from(slice).toString('base64')
-        else if (p.startsWith('digest:')) {
-          const algo = p.slice(7)
-          if (algo !== 'sha' && algo !== 'sha-256') throw new MethodError('invalidArguments', `unknown digest ${algo}`)
-          o[p] = createHash(algo === 'sha' ? 'sha1' : 'sha256')
+        else
+          o[p] = createHash(p === 'digest:sha' ? 'sha1' : 'sha256')
             .update(slice)
             .digest('base64')
-        } else throw new MethodError('invalidArguments', `unknown property ${p}`)
       }
       if (truncated) o.isTruncated = true
       list.push(o)
