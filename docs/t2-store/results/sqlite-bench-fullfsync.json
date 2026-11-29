@@ -1,0 +1,112 @@
+{
+  "ipc": {
+    "inProcessUs": 21.8218955,
+    "storeProcessUs": 37.2174585,
+    "costUs": 15.395563,
+    "pipelinedUs": 9.876854
+  },
+  "append": [
+    {
+      "mode": "in-process",
+      "accounts": 1,
+      "concurrency": 1,
+      "msgPerSec": 239
+    },
+    {
+      "mode": "store-process",
+      "accounts": 1,
+      "concurrency": 1,
+      "msgPerSec": 242.33333333333334
+    },
+    {
+      "mode": "in-process",
+      "accounts": 1,
+      "concurrency": 8,
+      "msgPerSec": 1800
+    },
+    {
+      "mode": "store-process",
+      "accounts": 1,
+      "concurrency": 8,
+      "msgPerSec": 657
+    },
+    {
+      "mode": "in-process",
+      "accounts": 1,
+      "concurrency": 32,
+      "msgPerSec": 4192
+    },
+    {
+      "mode": "store-process",
+      "accounts": 1,
+      "concurrency": 32,
+      "msgPerSec": 532
+    },
+    {
+      "mode": "in-process",
+      "accounts": 1,
+      "concurrency": 128,
+      "msgPerSec": 4608
+    },
+    {
+      "mode": "store-process",
+      "accounts": 1,
+      "concurrency": 128,
+      "msgPerSec": 395
+    },
+    {
+      "mode": "in-process",
+      "accounts": 8,
+      "concurrency": 1,
+      "msgPerSec": 196
+    },
+    {
+      "mode": "store-process",
+      "accounts": 8,
+      "concurrency": 1,
+      "msgPerSec": 191.33333333333334
+    },
+    {
+      "mode": "in-process",
+      "accounts": 8,
+      "concurrency": 8,
+      "msgPerSec": 184
+    },
+    {
+      "mode": "store-process",
+      "accounts": 8,
+      "concurrency": 8,
+      "msgPerSec": 198.66666666666666
+    },
+    {
+      "mode": "in-process",
+      "accounts": 8,
+      "concurrency": 32,
+      "msgPerSec": 669.3333333333334
+    },
+    {
+      "mode": "store-process",
+      "accounts": 8,
+      "concurrency": 32,
+      "msgPerSec": 139.33333333333334
+    },
+    {
+      "mode": "in-process",
+      "accounts": 8,
+      "concurrency": 128,
+      "msgPerSec": 2549.3333333333335
+    },
+    {
+      "mode": "store-process",
+      "accounts": 8,
+      "concurrency": 128,
+      "msgPerSec": 232.66666666666666
+    },
+    {
+      "mode": "store-process+blob-fs",
+      "accounts": 1,
+      "concurrency": 128,
+      "msgPerSec": 180
+    }
+  ]
+}

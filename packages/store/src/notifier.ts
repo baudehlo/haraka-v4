@@ -18,6 +18,7 @@ export type MailboxSet =
 /**
  * Beacons only: "account X changed up to MODSEQ m". Subscribers pull details with `changesSince` (08 §6.4).
  * Drivers: in-process, local IPC, Redis; Postgres LISTEN/NOTIFY possible. Delivery is at-least-once and may coalesce.
+ * A remote notifier that may have missed beacons (first subscription, reconnect) sends `resyncBeacon(account)`.
  */
 export interface Notifier {
   readonly name: string

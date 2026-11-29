@@ -16,6 +16,7 @@ export function nodeTestArgs(config: CoverageConfig, lcovFile: string, tests = c
     `--test-coverage-lines=${config.threshold.lines}`,
     `--test-coverage-branches=${config.threshold.branches}`,
     `--test-coverage-functions=${config.threshold.functions}`,
+    ...(config.testTimeoutMs === undefined ? [] : [`--test-timeout=${config.testTimeoutMs}`]),
     '--test-reporter=spec',
     '--test-reporter-destination=stdout',
     '--test-reporter=lcov',

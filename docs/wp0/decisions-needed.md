@@ -62,3 +62,15 @@ likely to be argued about.
 | 38  | queue  | One `QueueItem` per destination (v3's split per domain, `QueueId` = `<txn>.<k>`); local delivery is the `store` transport on class `local`                                                                                            | One item per transaction with per-recipient routing |
 | 39  | legacy | Per-plugin `on_error` replaces the trial build's global `ErrorPolicy`; `continue` gives v3's CONT for both a sync throw and a rejection                                                                                               | Keep a global switch                                |
 | 40  | wire   | Timers and clocks are driver-owned; engines ask with `set-timer`/`clear-timer` actions                                                                                                                                                | Engines read an injected clock                      |
+
+## Build decisions (2026-11-28, Matt S. accepted the recommendations)
+
+| # | Where | Decision |
+|---|---|---|
+| B1 | smtp | Commands that arrive after end-of-DATA, before the final reply, are refused 503, as in v3. Pipelined commands run only after `BDAT n LAST` |
+| B2 | smtp | A command line ending in a bare LF gets 500 5.5.2 (v3 accepted it) |
+| B3 | smtp | A second MAIL inside a transaction gets 503 (RFC 5321; v3 silently reset) |
+| B4 | smtp | Unknown MAIL/RCPT parameters get 555; plugins that add parameters register an SMTP extension |
+| B5 | blob | A blob pack format (shared segment files, one fsync per batch, compaction for GC) ships in 4.0 behind `BlobStore`, so new mail reaches ≥1,000 msg/s per node. `blob-fs` (one file per blob) stays for small installs |
+| B6 | licences | ISC (and the rest of `licences.policy.json`: MIT, MIT-0, BSD, Apache-2.0, 0BSD, CC0, BlueOak, PostgreSQL) counts as MIT-compatible; the rule is "MIT-compatible permissive", not MIT only |
+| B7 | store | Default store process count is 2 (one process measured ≥4,000 msg/s with F_FULLFSYNC); configurable |

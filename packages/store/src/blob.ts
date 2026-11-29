@@ -34,5 +34,15 @@ export interface BlobStore {
   delete(id: BlobId, signal?: Cancellable): Promise<void>
   /** For `store verify` and GC: every stored id, paged. */
   list(signal?: Cancellable): AsyncIterable<readonly BlobId[]>
+  /**
+   * GC's sweep: deletes every id `referenced` rejects whose age exceeds `graceMs`, and stale temporary files. A blob is
+   * committed before the row that references it, so a young unreferenced blob may be an append in flight. A commit
+   * of bytes that already exist resets their age, so a deduplicated append is protected the same way.
+   */
+  sweep(
+    referenced: (id: BlobId) => boolean,
+    opts: { readonly graceMs: number },
+    signal?: Cancellable,
+  ): Promise<{ readonly removed: number; readonly bytes: number }>
   close(): Promise<void>
 }

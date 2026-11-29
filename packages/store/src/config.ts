@@ -15,8 +15,8 @@ export const storeConfigShape = {
     max_message_size: 'bytes=50MB',
   },
   processes: {
-    /** store-sqlite only; 0 = half the cores (08 §11 open item 2). */
-    count: 'int=0',
+    /** store-sqlite only. One process measured ≥4,000 msg/s; the second spreads accounts (decided B7). */
+    count: 'int=2',
     sharding: 'enum:account-hash=account-hash',
     socket_dir: 'path?',
   },

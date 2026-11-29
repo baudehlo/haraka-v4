@@ -13,6 +13,8 @@ export interface CoverageConfig {
   exclude: string[]
   threshold: Thresholds
   full: string[]
+  /** Per-test timeout passed to node:test, so a hung test fails the run instead of stalling CI. */
+  testTimeoutMs?: number
 }
 
 const listKeys = ['tests', 'include', 'exclude', 'full'] as const
@@ -30,6 +32,10 @@ export function parseCoverageConfig(text: string): CoverageConfig {
   for (const m of metrics) {
     const v = threshold?.[m]
     if (typeof v !== 'number' || v < 0 || v > 100) throw new Error(`coverage config: "threshold.${m}" must be 0-100`)
+  }
+  const timeout = raw.testTimeoutMs
+  if (timeout !== undefined && (typeof timeout !== 'number' || timeout <= 0)) {
+    throw new Error('coverage config: "testTimeoutMs" must be a positive number')
   }
   return raw as unknown as CoverageConfig
 }

@@ -1,0 +1,16 @@
+# Key decisions
+
+One place to find every decision that shapes Haraka v4, so any of them can be revisited. Each row says where the
+detail lives. Newest last.
+
+Sources: the design set in `/Users/matt/Dev/research/haraka-v4-2026/` (00 §9, 07 §11, 08 §11) and
+`docs/wp0/decisions-needed.md` (interface and build decisions, B1–B7).
+
+## Overnight build, 2026-11-28 → 29 (made by the orchestrating agent; Matt S. asked for autonomous decisions)
+
+| # | Decision | Why | How to change it |
+|---|---|---|---|
+| N1 | Every test run has a per-test timeout of 300 s (`coverage.config.json` `testTimeoutMs`, `npm test`) | A hung wire test stalled CI for 1.7 h; a hang must fail the run | Edit `testTimeoutMs` |
+| N2 | Build order: server assembly + inbound, outbound, IMAP session, auth/directory, JMAP, webmail and the blob pack format run in parallel; Sieve, search drivers, admin UI/onboarding/autoconfig and packaging follow | Each pair of waves depends only on merged interfaces | `docs/overnight/PLAN.md` |
+| N3 | Protocol packages export a service factory; only the `haraka` package composes services into a server | One owner for assembly avoids merge conflicts and keeps `HarakaHooks`-style composition (WP0 #2) | `docs/overnight/PLAN.md` §Contracts |
+| N4 | Webmail is a JMAP-only SPA following Fastmail's interaction patterns; it starts from `root-fr/jmap-webmail` (MIT) if its code fits, otherwise a fresh build | Matt S.: Fastmail's UI is the guideline; JMAP-only per 07 T7; MIT fork base exists (verified licence MIT, TypeScript, 2026-09) | `docs/webmail/DECISIONS.md` |

@@ -10,7 +10,7 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "node --test 'packages/*/test/**/*.test.ts' 'test/**/*.test.ts'",
+    "test": "node --test --test-timeout=300000 'packages/*/test/**/*.test.ts' 'test/**/*.test.ts'",
     "test:coverage": "node tools/coverage/run.ts",
     "test:coverage:lcov": "node tools/coverage/run.ts --lcov coverage/lcov.info",
     "lint": "biome lint .",
@@ -29,7 +29,9 @@
     "format:check": "biome format .",
     "bench:smtp": "node bench/smtp/budget.ts",
     "conformance:smtp-diff": "node conformance/smtp/diff.ts",
-    "bench:kernel": "node bench/kernel/kernel.bench.ts"
+    "bench:kernel": "node bench/kernel/kernel.bench.ts",
+    "conformance:store-crash": "CRASH_ITERATIONS=300 node --test packages/store-sqlite/test/crash.test.ts",
+    "bench:store": "node conformance/store/sqlite-bench.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

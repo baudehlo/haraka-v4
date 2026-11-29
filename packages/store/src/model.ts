@@ -206,4 +206,6 @@ export interface BlobRange {
   readonly end: number
   /** Transfer-decoded bytes (BINARY[]) instead of raw. */
   readonly decode?: boolean
+  /** The range's Content-Transfer-Encoding, set by `resolvePart`; `decode` needs it. */
+  readonly encoding?: string
 }

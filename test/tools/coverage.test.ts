@@ -48,6 +48,8 @@ describe('coverage config', () => {
       /threshold.lines/,
     )
     assert.throws(() => parseCoverageConfig(JSON.stringify({ ...config, threshold: undefined })), /threshold.lines/)
+    assert.throws(() => parseCoverageConfig(JSON.stringify({ ...config, testTimeoutMs: 0 })), /testTimeoutMs/)
+    assert.equal(parseCoverageConfig(JSON.stringify({ ...config, testTimeoutMs: 5 })).testTimeoutMs, 5)
   })
 
   it('lists included files minus excluded ones', () => {
@@ -152,6 +154,8 @@ describe('run', () => {
     assert.ok(args.includes('--test-coverage-branches=95'))
     assert.ok(args.includes('--test-reporter-destination=cov/lcov.info'))
     assert.equal(args.at(-1), 'test/**/*.test.ts')
+    assert.ok(!args.some((a) => a.startsWith('--test-timeout')))
+    assert.ok(nodeTestArgs({ ...config, testTimeoutMs: 1000 }, 'cov/lcov.info').includes('--test-timeout=1000'))
   })
 
   it('gates on the lcov report and the ignore scan', () => {

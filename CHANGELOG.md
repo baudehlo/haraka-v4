@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(store): AccountStore over pluggable drivers
+- feat(store): in-memory driver and conformance kit
+- feat(store-sqlite): store processes, group commit
+- feat(store-postgres): Postgres mail store driver
+- feat(blob-fs, blob-s3): content-addressed blobs
+- feat(notify): IPC, Redis and LISTEN/NOTIFY beacons
 - feat(core): hook kernel with checks, policy, deny
 - feat(core): config/plugins parser, plugin loader
 - feat(config): loader with refs, env, reload, watch

@@ -1,0 +1,427 @@
+import type { AccountId, BlobId, Cancellable, MailboxId, MessageId, Modseq, Uid } from '@haraka/core'
+import type { IndexBuilder, MessageIndex, MessageIndexer } from '@haraka/message-index'
+import type {
+  AccountEvent,
+  AccountStore,
+  AppendInput,
+  ChangeOrigin,
+  SelectResult,
+  StoreHooks,
+  StoreService,
+} from './account-store.ts'
+import type { BlobStore, BlobWriter } from './blob.ts'
+import type { ChangeType } from './changes.ts'
+import { decodeStream } from './decode.ts'
+import type { AccountDriver, MailStoreDriver, NewMessage, VerifyReport } from './driver.ts'
+import { StoreError } from './errors.ts'
+import type { MailboxInfo, MessageMeta, SearchQuery, SpecialUse, UidSet } from './model.ts'
+import type { Notifier } from './notifier.ts'
+import { matchesQuery, queryKeys, sortRows } from './query.ts'
+import { orderedSubject, references } from './thread.ts'
+import { intersectSorted, pages, uidSet, uidsOf } from './uidset.ts'
+import type { MessageRow } from './core/tables.ts'
+import type { MimePart } from '@haraka/message-index'
+
+/** A store observe hook with its arguments, as `StoreServiceOptions.onEvent` receives it. */
+export type StoreEvent = {
+  [K in keyof StoreHooks]: { readonly hook: K; readonly event: AccountEvent; readonly args: StoreHooks[K]['args'] }
+}[keyof StoreHooks]
+
+export interface StoreServiceOptions {
+  readonly driver: MailStoreDriver
+  readonly blobs: BlobStore
+  readonly notifier: Notifier
+  /** Only `builder` is used: indexes are built while APPEND and LMTP bytes stream in. */
+  readonly indexer: Pick<MessageIndexer, 'builder'>
+  /** Fired after commit; the kernel maps these to the store observe hooks. */
+  readonly onEvent?: (event: StoreEvent) => void
+  readonly pageSize?: number
+  readonly maxMessageSize?: number
+  readonly defaultMailboxes?: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[]
+  /** GC keeps unreferenced blobs younger than this (appends in flight). */
+  readonly gcGraceMs?: number
+  readonly now?: () => number
+}
+
+export const DEFAULT_MAILBOXES: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[] = [
+  { name: 'INBOX', specialUse: [] },
+  { name: 'Sent', specialUse: ['\\Sent'] },
+  { name: 'Drafts', specialUse: ['\\Drafts'] },
+  { name: 'Trash', specialUse: ['\\Trash'] },
+  { name: 'Junk', specialUse: ['\\Junk'] },
+  { name: 'Archive', specialUse: ['\\Archive'] },
+]
+
+/** RFC 4314 rights of the account owner. */
+export const OWNER_RIGHTS = 'acdeiklprstwx'
+
+const ROW_FIELDS = ['flags', 'modseq', 'internalDate', 'saveDate', 'size', 'blob', 'ids', 'index'] as const
+
+/** Meta with every ROW_FIELDS field is a row for the query evaluator. */
+const toRow = (m: MessageMeta): MessageRow => m as unknown as MessageRow
+
+/** Reads a whole stream; for rebuilding an index from a stored blob. */
+async function* chunks(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+  const reader = stream.getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return
+    yield value
+  }
+}
+
+function findPart(root: MimePart, section: string): MimePart | undefined {
+  if (root.section === section) return root
+  for (const child of [...root.children, ...(root.message ? [root.message] : [])]) {
+    const found = findPart(child, section)
+    if (found) return found
+  }
+  // RFC 9051 §6.4.5: a non-multipart message (or embedded message) has part 1 = its body
+  if (root.children.length === 0 && section === (root.section ? `${root.section}.1` : '1')) return root
+  return undefined
+}
+
+/** The byte range of an IMAP section spec (`1.2`, `HEADER`, `1.MIME`, `2.TEXT`, ''). */
+export function sectionRange(index: MessageIndex, section: string): { start: number; end: number; encoding?: string } {
+  if (section === '') return { start: 0, end: index.size }
+  const match = /^(?:([\d.]*\d)\.)?(HEADER|TEXT|MIME)$/i.exec(section)
+  const spec = match?.[2]?.toUpperCase()
+  const path = match ? (match[1] ?? '') : section
+  const part = path === '' ? index.root : findPart(index.root, path)
+  if (!part || (!match && !/^\d+(\.\d+)*$/.test(section)))
+    throw new StoreError('STORE_NO_MESSAGE', `no section ${section}`)
+  if (spec === 'MIME') {
+    if (path === '') throw new StoreError('STORE_CANNOT', 'MIME needs a part number')
+    return part.header
+  }
+  const message = path === '' ? part : part.message
+  if (spec === 'HEADER' || spec === 'TEXT') {
+    if (!message) throw new StoreError('STORE_NO_MESSAGE', `section ${section} is not a message`)
+    return spec === 'HEADER' ? message.header : message.body
+  }
+  return { ...part.body, encoding: part.transferEncoding }
+}
+
+interface Pending {
+  readonly builder: IndexBuilder
+  readonly at: number
+}
+
+/** Index builders of committed blobs waiting for their append; bounded, oldest out. */
+const PENDING_LIMIT = 1024
+
+export function createStoreService(opts: StoreServiceOptions): StoreService {
+  const { driver, blobs, notifier, indexer } = opts
+  const pageSize = opts.pageSize ?? 500
+  const now = opts.now ?? Date.now
+  const pending = new Map<BlobId, Pending>()
+
+  async function indexFor(input: AppendInput, signal?: Cancellable): Promise<MessageIndex> {
+    const meta = { blob: input.blob.id, internalDate: input.internalDate }
+    const held = pending.get(input.blob.id)
+    if (held) {
+      pending.delete(input.blob.id)
+      return held.builder.end(meta)
+    }
+    // the blob came from another process or before a restart: rebuild from the stored bytes
+    const builder = indexer.builder()
+    for await (const chunk of chunks(await blobs.get(input.blob.id, undefined, signal))) builder.push(chunk)
+    return builder.end(meta)
+  }
+
+  async function newMessage(input: AppendInput, signal?: Cancellable): Promise<NewMessage> {
+    if (opts.maxMessageSize !== undefined && input.blob.size > opts.maxMessageSize)
+      throw new StoreError('STORE_TOO_BIG', `message of ${input.blob.size} bytes is over the limit`)
+    if (!(await blobs.has(input.blob.id, signal)))
+      throw new StoreError('BLOB_NOT_FOUND', `blob ${input.blob.id} is not stored`)
+    return {
+      blob: input.blob.id,
+      index: await indexFor(input, signal),
+      flags: input.flags,
+      internalDate: input.internalDate,
+    }
+  }
+
+  function accountStore(account: AccountId, d: AccountDriver): AccountStore {
+    const publish = async (mailbox: MailboxId | null, modseq: Modseq, types: readonly ChangeType[]) => {
+      await notifier.publish({ account, mailbox, modseq, types })
+    }
+    const emit = (e: StoreEvent) => opts.onEvent?.(e)
+    const event = (origin: ChangeOrigin, modseq: Modseq): AccountEvent => ({ account, origin, modseq })
+    const info = async (id: MailboxId, signal?: Cancellable) => {
+      const found = (await d.mailboxes(signal)).find((m) => m.id === id)
+      if (!found) throw new StoreError('STORE_NO_MAILBOX', `mailbox ${id} does not exist`)
+      return found
+    }
+    const rows = async (mailbox: MailboxId, uids: UidSet, signal?: Cancellable) => {
+      const out: MessageRow[] = []
+      for await (const page of d.meta(mailbox, uids, ROW_FIELDS, signal)) out.push(...page.map(toRow))
+      return out
+    }
+    const all = async (mailbox: MailboxId, signal?: Cancellable) => uidSet(await d.uids(mailbox, signal))
+
+    const search = async (mailbox: MailboxId, query: SearchQuery, signal?: Cancellable): Promise<UidSet> => {
+      const keys = queryKeys(query)
+      if ([...keys].every((k) => driver.capabilities.queryKeys.includes(k)))
+        return (await d.query(mailbox, query, signal)) as UidSet
+      const t = now()
+      return uidSet(
+        (await rows(mailbox, await all(mailbox, signal), signal))
+          .filter((r) => matchesQuery(query, r, t))
+          .map((r) => r.uid),
+      )
+    }
+
+    const store: AccountStore = {
+      account,
+      mailboxes: (signal) => d.mailboxes(signal),
+      status: (mailbox, signal) => d.status(mailbox, signal),
+      async select(mailbox, { qresync }, signal): Promise<SelectResult> {
+        const status = await d.status(mailbox, signal)
+        const uids = await d.uids(mailbox, signal)
+        if (!qresync || qresync.uidValidity !== status.uidValidity) return { info: status, uids }
+        const vanished = await d.vanished(mailbox, qresync.modseq, qresync.knownUids, signal)
+        const changed = store.fetchMeta(
+          mailbox,
+          { ranges: [[1, 0xffff_ffff]] },
+          ['flags', 'modseq'],
+          { changedSince: qresync.modseq },
+          signal,
+        )
+        return { info: status, uids, vanished, changed }
+      },
+      async *fetchMeta(mailbox, uids, fields, { changedSince }, signal) {
+        if (changedSince === undefined) {
+          yield* d.meta(mailbox, uids, fields, signal)
+          return
+        }
+        for await (const changed of d.changedUids(mailbox, changedSince, signal)) {
+          const wanted = intersectSorted(uids, changed)
+          if (wanted.length) yield* d.meta(mailbox, uidSet(wanted), fields, signal)
+        }
+      },
+      async openPart(range, signal) {
+        const stream = await blobs.get(range.blob, { start: range.start, end: range.end }, signal)
+        return range.decode ? decodeStream(range.encoding ?? '7bit', stream) : stream
+      },
+      async resolvePart(ref, signal) {
+        const status = await d.status(ref.mailbox, signal)
+        if (status.uidValidity !== ref.uidValidity)
+          throw new StoreError('STORE_UIDVALIDITY', `mailbox ${ref.mailbox} UIDVALIDITY changed`)
+        const [meta] = await rows(ref.mailbox, uidSet([ref.uid]), signal)
+        if (!meta?.index) throw new StoreError('STORE_NO_MESSAGE', `message ${ref.uid} does not exist`)
+        const r = sectionRange(meta.index, ref.section)
+        const start = ref.partial ? Math.min(r.end, r.start + ref.partial.offset) : r.start
+        const end = ref.partial ? Math.min(r.end, start + ref.partial.length) : r.end
+        return { blob: meta.blob, start, end, ...(r.encoding ? { encoding: r.encoding } : {}) }
+      },
+      search,
+      async searchAccount(mailboxes, query, signal) {
+        const ids = mailboxes ?? (await d.mailboxes(signal)).map((m) => m.id)
+        const out: { mailbox: MailboxId; uids: UidSet }[] = []
+        for (const mailbox of ids) out.push({ mailbox, uids: await search(mailbox, query, signal) })
+        return out
+      },
+      async sort(mailbox, keys, query, signal) {
+        const within = await search(mailbox, query, signal)
+        if (driver.capabilities.sortInDriver) return d.sort(mailbox, keys, within, signal)
+        return Uint32Array.from(sortRows(await rows(mailbox, within, signal), keys))
+      },
+      async thread(mailbox, algorithm, query, signal) {
+        const within = await search(mailbox, query, signal)
+        const input: { uid: Uid; thread: NonNullable<MessageMeta['thread']> }[] = []
+        for await (const page of d.meta(mailbox, within, ['thread'], signal))
+          for (const m of page) input.push({ uid: m.uid, thread: m.thread as NonNullable<MessageMeta['thread']> })
+        return algorithm === 'ORDEREDSUBJECT' ? orderedSubject(input) : references(input)
+      },
+      blobWriter(signal): BlobWriter {
+        const writer = blobs.writer(signal)
+        const builder = indexer.builder()
+        return {
+          async write(chunk) {
+            await writer.write(chunk)
+            builder.push(chunk)
+          },
+          async commit(s) {
+            const result = await writer.commit(s)
+            pending.delete(result.id)
+            pending.set(result.id, { builder, at: now() })
+            if (pending.size > PENDING_LIMIT) pending.delete(pending.keys().next().value as BlobId)
+            return result
+          },
+          abort: () => writer.abort(),
+        }
+      },
+      async append(mailbox, messages, origin, signal) {
+        const prepared: NewMessage[] = []
+        for (const m of messages) prepared.push(await newMessage(m, signal))
+        const result = await d.append(mailbox, prepared, signal)
+        await publish(mailbox, result.modseq, ['append'])
+        if (opts.onEvent)
+          emit({
+            hook: 'message_appended',
+            event: event(origin, result.modseq),
+            args: [await info(mailbox, signal), result.uids],
+          })
+        return result
+      },
+      async replace(mailbox, old, message, origin, signal) {
+        const result = await d.replace(mailbox, old, await newMessage(message, signal), signal)
+        await publish(mailbox, result.modseq, ['append', 'expunge'])
+        if (opts.onEvent) {
+          const mb = await info(mailbox, signal)
+          emit({ hook: 'message_expunged', event: event(origin, result.modseq), args: [mb, uidSet([old])] })
+          emit({ hook: 'message_appended', event: event(origin, result.modseq), args: [mb, [result.uid]] })
+        }
+        return result
+      },
+      async store(mailbox, uids, change, unchangedSince, origin, signal) {
+        const members = intersectSorted(uids, await d.uids(mailbox, signal))
+        const modified: Uid[] = []
+        const failed: Uid[] = []
+        for (const page of pages(members, pageSize)) {
+          const r = await d.setFlags(mailbox, uidSet(page), change, unchangedSince, signal)
+          failed.push(...uidsOf(r.failed))
+          if (r.modseq === null) continue
+          modified.push(...uidsOf(r.modified))
+          await publish(mailbox, r.modseq, ['flags'])
+          if (opts.onEvent)
+            emit({
+              hook: 'flags_changed',
+              event: event(origin, r.modseq),
+              args: [await info(mailbox, signal), r.modified, change],
+            })
+        }
+        return { modified: uidSet(modified), failed: uidSet(failed) }
+      },
+      async copy(from, uids, to, move, origin, signal) {
+        const result = await d.copy(from, uids, to, move, signal)
+        if (!result.mapping.length) return result
+        if (move) await publish(from, result.modseq, ['expunge'])
+        await publish(to, result.modseq, ['append'])
+        if (opts.onEvent) {
+          const [src, dst] = [await info(from, signal), await info(to, signal)]
+          const ev = event(origin, result.modseq)
+          if (move) emit({ hook: 'message_moved', event: ev, args: [src, dst, result.mapping] })
+          else emit({ hook: 'message_appended', event: ev, args: [dst, result.mapping.map(([, u]) => u)] })
+        }
+        return result
+      },
+      async expunge(mailbox, uids, origin, signal) {
+        const result = await d.expunge(mailbox, uids, signal)
+        if (result.modseq === null) return result
+        await publish(mailbox, result.modseq, ['expunge'])
+        if (opts.onEvent)
+          emit({
+            hook: 'message_expunged',
+            event: event(origin, result.modseq),
+            args: [await info(mailbox, signal), result.expunged],
+          })
+        return result
+      },
+      async createMailbox(name, o, origin, signal) {
+        const mb = await d.createMailbox(name, o, signal)
+        await mailboxChanged(mb, 'created', 'mailbox-create', origin)
+        return mb
+      },
+      async renameMailbox(mailbox, name, origin, signal) {
+        const mb = await d.renameMailbox(mailbox, name, signal)
+        await mailboxChanged(mb, 'renamed', 'mailbox-rename', origin)
+        return mb
+      },
+      async deleteMailbox(mailbox, origin, signal) {
+        const mb = await info(mailbox, signal)
+        await d.deleteMailbox(mailbox, signal)
+        await mailboxChanged({ ...mb, modseq: await d.highestModseq(signal) }, 'deleted', 'mailbox-delete', origin)
+      },
+      async subscribe(name, subscribed, signal) {
+        await d.setSubscribed(name, subscribed, signal)
+        await publish(null, await d.highestModseq(signal), ['mailbox-update'])
+      },
+      subscriptions: (signal) => d.subscriptions(signal),
+      getAcl: (mailbox, signal) => d.getAcl(mailbox, signal),
+      async setAcl(mailbox, entry, signal) {
+        await publish(mailbox, await d.setAcl(mailbox, entry, signal), ['acl'])
+      },
+      async myRights(mailbox, signal) {
+        await info(mailbox, signal)
+        return OWNER_RIGHTS
+      },
+      getMetadata: (mailbox, names, o, signal) => d.getMetadata(mailbox, names, o, signal),
+      async setMetadata(mailbox, entries, signal) {
+        await publish(mailbox, await d.setMetadata(mailbox, entries, signal), ['metadata'])
+      },
+      quota: (signal) => d.quota(signal),
+      changesSince: (modseq, limit, signal) => d.changesSince(modseq, limit, signal),
+      watch: (set, listener, signal) => notifier.subscribe(account, set, listener, signal),
+      async emailIds(mailbox, uids, signal) {
+        const out = new Map<Uid, MessageId>()
+        for await (const page of d.meta(mailbox, uids, ['ids'], signal))
+          for (const m of page) out.set(m.uid, m.emailId as MessageId)
+        return out
+      },
+      close: () => d.close(),
+    }
+
+    async function mailboxChanged(
+      mb: MailboxInfo,
+      change: 'created' | 'renamed' | 'deleted',
+      type: ChangeType,
+      origin: ChangeOrigin,
+    ) {
+      await publish(mb.id, mb.modseq, [type])
+      emit({ hook: 'mailbox_changed', event: event(origin, mb.modseq), args: [mb, change] })
+    }
+    return store
+  }
+
+  return {
+    async open(account, signal) {
+      return accountStore(account, await driver.open(account, signal))
+    },
+    async ensureAccount(account, signal) {
+      await driver
+        .createAccount(account, { mailboxes: opts.defaultMailboxes ?? DEFAULT_MAILBOXES }, signal)
+        .catch((err) => {
+          if (!(err instanceof StoreError && err.code === 'STORE_EXISTS')) throw err
+        })
+    },
+    deleteAccount: (account, signal) => driver.deleteAccount(account, signal),
+    async verify(account, signal) {
+      const problems: VerifyReport['problems'][number][] = []
+      const ids: AccountId[] = []
+      if (account) ids.push(account)
+      else for await (const page of driver.accounts(signal)) ids.push(...page)
+      for (const id of ids) {
+        const d = await driver.open(id, signal)
+        try {
+          problems.push(...(await d.verify(signal)).problems)
+          for await (const page of d.blobs(signal))
+            for (const blob of page)
+              if (!(await blobs.has(blob, signal)))
+                problems.push({ code: 'blob-missing', detail: `${id} references ${blob}` })
+        } finally {
+          await d.close()
+        }
+      }
+      return { ok: problems.length === 0, problems }
+    },
+    async gc(signal) {
+      const referenced = new Set<BlobId>()
+      for await (const page of driver.accounts(signal)) {
+        for (const id of page) {
+          const d = await driver.open(id, signal)
+          try {
+            for await (const blobsPage of d.blobs(signal)) for (const b of blobsPage) referenced.add(b)
+          } finally {
+            await d.close()
+          }
+        }
+      }
+      return blobs.sweep((id) => referenced.has(id), { graceMs: opts.gcGraceMs ?? 3_600_000 }, signal)
+    },
+    async close() {
+      pending.clear()
+    },
+  }
+}
