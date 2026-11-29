@@ -38,7 +38,7 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-outbound-v4-'))
   try {
     const log = createLogger({ sinks: [], level: 'warn' }, { scope: 'worker:0' })
-    const store = o.queue === 'memory' ? memoryQueue() : createFsQueueStore({ dir, log })
+    const store = o.queue === 'memory' ? memoryQueue() : createFsQueueStore({ dir, log, exclusive: process.env.QX !== '0' })
     for (let i = 0; i < o.messages; i++) {
       await store.enqueue({
         traceId: `b${i}` as TraceId,

@@ -43,6 +43,12 @@ export interface FsQueueStoreOptions {
   readonly commitMs?: number
   /** Watch the directory for changes by other processes. Default true. */
   readonly watch?: boolean
+  /**
+   * This process is the only one using the directory (`nodes=0`): leases are held in memory with no rename, so a
+   * delivery costs one unlink and a directory fsync. After a crash a leased item is simply ready again; no `deferred`
+   * is reported for the lost attempt, as nothing that counted it survives the crash either. Default false.
+   */
+  readonly exclusive?: boolean
   /** Full rescan interval that heals missed watch events; 0 = never. Default 30 s. */
   readonly rescanMs?: number
   /** Temp files older than this are removed at open whoever wrote them. Default 1 hour. */
@@ -132,6 +138,7 @@ export class FsQueueStore implements QueueStore {
   readonly #clock: Clock
   readonly #log: Logger
   readonly #fsync: boolean
+  readonly #exclusive: boolean
   readonly #onAttemptEnd: ((item: QueueItem, end: AttemptEnd) => void) | undefined
   readonly #commitMs: number
   readonly #tmpMaxAgeMs: number
@@ -168,6 +175,7 @@ export class FsQueueStore implements QueueStore {
     this.#clock = options.clock ?? systemClock
     this.#log = (options.log ?? createLogger({ sinks: [] }, { scope: 'boot' })).child({ origin: 'queue' })
     this.#fsync = options.fsync ?? true
+    this.#exclusive = options.exclusive ?? false
     this.#onAttemptEnd = options.onAttemptEnd
     this.#commitMs = options.commitMs ?? 300_000
     this.#tmpMaxAgeMs = options.tmpMaxAgeMs ?? 3_600_000
@@ -931,7 +939,12 @@ export class FsQueueStore implements QueueStore {
         if (this.#entries.get(e.item.id) !== e || e.state !== 'R' || e.next > now) return
         const expiresAt = this.#clock.now() + leaseMs
         const t = token()
-        if (!(await this.#rename(e, { state: 'L', expires: expiresAt, token: t }))) return
+        const patch: Patch = { state: 'L', expires: expiresAt, token: t }
+        if (this.#exclusive) {
+          // in memory only: the file keeps its ready name, which no other process reads
+          this.#apply(e, e.file, patch)
+          this.#expiryAt = Math.min(this.#expiryAt, expiresAt)
+        } else if (!(await this.#rename(e, patch))) return
         leases.push({ item: this.#itemOf(e), token: t, expiresAt })
         this.#armAt(expiresAt)
         this.#itemLog(e).debug(`leased for attempt ${e.attempts + 1}`, { expiresAt })

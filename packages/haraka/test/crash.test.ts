@@ -63,6 +63,7 @@ describe('crash injection never takes the process down (00 §8 phase 1 exit chec
       )
       assert.equal(code, 0, lines.join(''))
       assert.ok(lines.includes('process alive: true\n'))
+      assert.ok(lines.includes('unhandled rejections logged and counted: 1\n'), lines.join(''))
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
