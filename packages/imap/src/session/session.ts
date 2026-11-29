@@ -1009,7 +1009,7 @@ export class ImapSession {
     out.push({ type: 'EXISTS', count: view.exists })
     if (!this.#rev2) {
       out.push({ type: 'RECENT', count: view.recentCount })
-      const unseen = await this.#firstUnseen(mb.id, view)
+      const unseen = info.firstUnseen === null ? undefined : view.uidToSeq(info.firstUnseen)
       if (unseen)
         out.push({ type: 'status', status: 'OK', code: { code: 'UNSEEN', seq: unseen }, text: `First unseen` })
     }
@@ -1060,13 +1060,6 @@ export class ImapSession {
         : []
     const known = q.knownUids ? { knownUids: unionRanges(ranges(q.knownUids)) } : {}
     return { uidValidity: q.uidValidity, modseq: q.modseq, ...known }
-  }
-
-  async #firstUnseen(mailbox: MailboxId, view: View): Promise<number | null> {
-    if (!view.exists) return null
-    const unseen = await this.#st.search(mailbox, { key: 'flag', flag: '\\Seen', present: false }, this.#conn.signal)
-    const first = unseen.ranges[0]?.[0]
-    return first === undefined ? null : (view.uidToSeq(first) ?? null)
   }
 
   async #create(cmd: Cmd<'CREATE'>): Promise<Reply> {
