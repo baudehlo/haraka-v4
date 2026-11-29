@@ -86,7 +86,7 @@ export function identityMethods(resolve: AccountResolver): [string, MethodSpec][
           })
         for (const [rawId, patch] of Object.entries(update))
           await result.each('update', rawId, ctx, async () => {
-            const id = ctx.resolveId(rawId) ?? rawId
+            const id = ctx.resolveId(rawId)
             const current = live.get(id)
             if (!current) throw new SetError('notFound')
             if ('email' in patch && patch.email !== current.email) throw invalidProperties(['email'], 'immutable')
@@ -98,7 +98,7 @@ export function identityMethods(resolve: AccountResolver): [string, MethodSpec][
           })
         for (const rawId of destroy)
           await result.each('destroy', rawId, ctx, async () => {
-            const id = ctx.resolveId(rawId) ?? rawId
+            const id = ctx.resolveId(rawId)
             const current = live.get(id)
             if (!current) throw new SetError('notFound')
             if (current.mayDelete === false) throw new SetError('forbidden', 'this identity comes from the directory')

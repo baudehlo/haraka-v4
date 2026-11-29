@@ -137,7 +137,7 @@ describe('dispatch', () => {
     ])
     assert.deepEqual(r.methodResponses, [
       ['T/chain', { done: true }, 'a'],
-      ['T/ok', { nested: 'server-id', missing: null, plain: 'p' }, 'a'],
+      ['T/ok', { nested: 'server-id', missing: '#zz', plain: 'p' }, 'a'],
       ['error', { type: 'unknownMethod', description: 'unknown method T/mail' }, 'b'],
       ['error', { type: 'serverUnavailable', description: 'down' }, 'c'],
       ['error', { type: 'serverFail', description: 'internal error' }, 'd'],

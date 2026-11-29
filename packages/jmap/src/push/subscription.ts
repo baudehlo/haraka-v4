@@ -197,7 +197,7 @@ export class WebPush {
             })
           for (const [rawId, patch] of Object.entries(update))
             await result.each('update', rawId, ctx, async () => {
-              const id = ctx.resolveId(rawId) ?? rawId
+              const id = ctx.resolveId(rawId)
               const current = live.get(id)
               if (!current) throw new SetError('notFound')
               const bad = Object.keys(patch).filter((p) => !['verificationCode', 'expires', 'types'].includes(p))
@@ -211,7 +211,7 @@ export class WebPush {
             })
           for (const rawId of destroy)
             await result.each('destroy', rawId, ctx, async () => {
-              const id = ctx.resolveId(rawId) ?? rawId
+              const id = ctx.resolveId(rawId)
               if (!live.has(id)) throw new SetError('notFound')
               out.set(id, null)
               result.destroyed.push(rawId)

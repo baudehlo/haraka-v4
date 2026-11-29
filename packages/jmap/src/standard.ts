@@ -31,7 +31,7 @@ export async function getArgs(
   }
   return {
     account,
-    ids: ids ? ids.map((id) => ctx.resolveId(id) ?? id) : null,
+    ids: ids ? ids.map((id) => ctx.resolveId(id)) : null,
     properties,
   }
 }

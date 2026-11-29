@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { Address, DomainName, MessageId, PrincipalId, TraceId } from '@haraka/core'
+import type { MessageIndex } from '@haraka/message-index'
 import type { Destination, QueueStore } from '@haraka/queue'
 import { type Args, isObject, optObject, optStrList } from '../args.ts'
 import { JmapAccount, newObjectId, type StoredObject } from '../account.ts'
@@ -28,11 +29,11 @@ export const SUBMISSION_PROPERTIES = [
 
 export const MAX_RECIPIENTS = 100
 
-/** The core `Address` shape for a plain `user@host`. */
+/** The core `Address` shape for a `user@host` (submission addresses are checked to have one `@` first). */
 export function address(email: string): Address {
   const at = email.lastIndexOf('@')
-  const user = at < 0 ? email || null : email.slice(0, at)
-  const host = at < 0 ? null : email.slice(at + 1).toLowerCase()
+  const user = email.slice(0, at)
+  const host = email.slice(at + 1).toLowerCase()
   return {
     address: email,
     user,
@@ -48,7 +49,7 @@ export type SubmissionRoute = (rcpt: Address) => Destination
 
 export const defaultRoute: SubmissionRoute = (rcpt) => ({
   class: 'remote',
-  domain: rcpt.host ?? '',
+  domain: rcpt.host as string,
   transport: 'smtp',
   relay: null,
 })
@@ -116,15 +117,12 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
   ): Promise<Record<string, unknown>> {
     const queue = opts.queue()
     if (!queue) throw new SetError('forbiddenToSend', 'no outbound queue is configured')
-    const identityId = typeof obj.identityId === 'string' ? (ctx.resolveId(obj.identityId) ?? obj.identityId) : null
-    const emailId = typeof obj.emailId === 'string' ? (ctx.resolveId(obj.emailId) ?? obj.emailId) : null
     const identities = await account.live('Identity', ctx.signal)
-    const identity = identityId === null ? undefined : identities.get(identityId)
+    const identity = identities.get(ctx.resolveId(String(obj.identityId)))
     if (!identity) throw invalidProperties(['identityId'], 'no such identity')
-    const rec = emailId === null ? undefined : account.view.emails.get(emailId as MessageId)
+    const rec = account.view.emails.get(ctx.resolveId(String(obj.emailId)) as MessageId)
     if (!rec) throw invalidProperties(['emailId'], 'no such email')
-    const index = (await indexes(account, [rec], ctx)).get(rec.id)
-    if (!index) throw invalidProperties(['emailId'], 'the email cannot be read')
+    const index = (await indexes(account, [rec], ctx)).get(rec.id) as MessageIndex
     const header = (name: string) =>
       index.jmap.bodyStructure.headers.filter((h) => h.name.toLowerCase() === name).flatMap((h) => asAddresses(h.value))
     const from = header('from')
@@ -209,7 +207,8 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
 
   async function set(args: Args, ctx: MethodContext) {
     const { account, ifInState, create, update, destroy } = await setArgs(args, ctx, synced)
-    const oldState = JmapAccount.state(await account.objects('EmailSubmission', ctx.signal))
+    const before = await account.objects('EmailSubmission', ctx.signal)
+    const oldState = JmapAccount.state(before)
     checkState(ifInState, oldState)
     const result = new SetResult()
     const createdIds = new Map<string, string>()
@@ -228,7 +227,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
           })
         for (const [rawId, patch] of Object.entries(update))
           await result.each('update', rawId, ctx, async () => {
-            const current = live.get(ctx.resolveId(rawId) ?? rawId)
+            const current = live.get(ctx.resolveId(rawId))
             if (!current) throw new SetError('notFound')
             const next = applyPatch(visible(current), patch)
             if (next.undoStatus === 'canceled') throw new SetError('cannotUnsend', 'the message was already sent')
@@ -237,7 +236,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
           })
         for (const rawId of destroy)
           await result.each('destroy', rawId, ctx, async () => {
-            const id = ctx.resolveId(rawId) ?? rawId
+            const id = ctx.resolveId(rawId)
             if (!live.has(id)) throw new SetError('notFound')
             out.set(id, null)
             result.destroyed.push(rawId)
@@ -254,25 +253,13 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
       ref.startsWith('#')
         ? Object.hasOwn(result.created, ref.slice(1))
         : Object.hasOwn(result.updated, ref) || result.destroyed.includes(ref)
-    const emailOf = (ref: string) => {
-      const id = ref.startsWith('#') ? createdIds.get(ref.slice(1)) : ref
-      const created = ref.startsWith('#') ? result.created[ref.slice(1)] : undefined
-      return (created?.emailId as string | undefined) ?? (id ? (live(id) as string | undefined) : undefined)
-    }
-    const liveObjects = await account.live('EmailSubmission', ctx.signal)
-    const live = (id: string) => liveObjects.get(id)?.emailId
+    const emailOf = (ref: string) =>
+      (ref.startsWith('#') ? result.created[ref.slice(1)]?.emailId : before.get(ref)?.emailId) as string
     const onUpdate = optObject(args, 'onSuccessUpdateEmail')
     const onDestroy = optStrList(args, 'onSuccessDestroyEmail')
     const emailUpdate: Record<string, unknown> = {}
-    for (const [ref, patch] of Object.entries(onUpdate ?? {})) {
-      if (!succeeded(ref)) continue
-      const emailId = emailOf(ref)
-      if (emailId) emailUpdate[emailId] = patch
-    }
-    const emailDestroy = (onDestroy ?? [])
-      .filter(succeeded)
-      .map(emailOf)
-      .filter((id): id is string => !!id)
+    for (const [ref, patch] of Object.entries(onUpdate ?? {})) if (succeeded(ref)) emailUpdate[emailOf(ref)] = patch
+    const emailDestroy = (onDestroy ?? []).filter(succeeded).map(emailOf)
     if (Object.keys(emailUpdate).length || emailDestroy.length)
       await ctx.invoke('Email/set', {
         accountId: account.id,

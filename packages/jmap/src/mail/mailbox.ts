@@ -198,7 +198,7 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
     const parentName = (parentId: unknown): string | null => {
       if (parentId === null || parentId === undefined) return null
       const id = ctx.resolveId(String(parentId))
-      const parent = id === null ? undefined : view.mailboxes.get(id as MailboxId)
+      const parent = view.mailboxes.get(id as MailboxId)
       if (!parent) throw invalidProperties(['parentId'], 'no such parent')
       return parent.name
     }
@@ -238,7 +238,7 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
         }
       })
     for (const [rawId, patch] of Object.entries(update)) {
-      const id = (ctx.resolveId(rawId) ?? rawId) as MailboxId
+      const id = ctx.resolveId(rawId) as MailboxId
       await result.each('update', rawId, ctx, async () => {
         const mb = view.mailboxes.get(id)
         if (!mb) throw new SetError('notFound')
@@ -274,10 +274,9 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
       })
     }
     const removeEmails = optBool(args, 'onDestroyRemoveEmails', false)
-    const depth = (rawId: string) =>
-      view.mailboxes.get((ctx.resolveId(rawId) ?? rawId) as MailboxId)?.name.split('/').length ?? 0
+    const depth = (rawId: string) => view.mailboxes.get(ctx.resolveId(rawId) as MailboxId)?.name.split('/').length ?? 0
     for (const rawId of destroy.toSorted((a, b) => depth(b) - depth(a))) {
-      const id = (ctx.resolveId(rawId) ?? rawId) as MailboxId
+      const id = ctx.resolveId(rawId) as MailboxId
       await result.each('destroy', rawId, ctx, async () => {
         const mb = view.mailboxes.get(id)
         if (!mb) throw new SetError('notFound')

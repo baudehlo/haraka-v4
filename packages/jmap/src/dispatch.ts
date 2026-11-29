@@ -11,8 +11,8 @@ export interface MethodContext {
   readonly signal: Cancellable
   /** Creation id → server id, shared by every call of the request (RFC 8620 §3.3). */
   readonly createdIds: Map<string, string>
-  /** `#creationId` → the id it was created as; other ids unchanged; null for an unknown creation id. */
-  resolveId(id: string): string | null
+  /** `#creationId` → the id it was created as; any other id (and an unknown creation id) unchanged. */
+  resolveId(id: string): string
   /** Runs another method as part of this call; its response follows this call's, with the same call id. */
   invoke(name: string, args: Args): Promise<Record<string, unknown>>
 }
@@ -143,7 +143,7 @@ export async function dispatch(request: JmapRequest, opts: DispatchOptions): Pro
       log: opts.log,
       signal: opts.signal,
       createdIds,
-      resolveId: (id) => (id.startsWith('#') ? (createdIds.get(id.slice(1)) ?? null) : id),
+      resolveId: (id) => (id.startsWith('#') ? (createdIds.get(id.slice(1)) ?? id) : id),
       async invoke(next, nextArgs) {
         const result = await run(next, nextArgs, callId)
         extra.push([next, result, callId])
