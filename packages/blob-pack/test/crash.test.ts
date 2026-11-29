@@ -17,7 +17,8 @@ it(`kill -9 of three writers and a compacting sweeper sharing one pack: ${ITERAT
     assert.ok(result.acked > ITERATIONS * 10, JSON.stringify(result))
     t.diagnostic(JSON.stringify(result))
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    // children killed on a failure may still be closing files: retry, so the test's own error is the one reported
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
 
@@ -40,6 +41,7 @@ it('the blob crash kit reports lost, torn, resurrected and leftover blobs', asyn
       assert.ok(kinds.has(k), `${k}: ${[...kinds]}`)
     assert.equal(result.iterations, 1)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    // children killed on a failure may still be closing files: retry, so the test's own error is the one reported
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })

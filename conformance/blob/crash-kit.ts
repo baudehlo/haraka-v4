@@ -1,4 +1,4 @@
-import { type ChildProcess, fork } from 'node:child_process'
+import { fork } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -79,7 +79,14 @@ export async function blobCrashTest(o: BlobCrashOptions): Promise<BlobCrashResul
       ...Array.from({ length: o.writers ?? 3 }, () => 'writer'),
       ...(o.sweeper === false ? [] : ['sweeper']),
     ]
-    const children: ChildProcess[] = await Promise.all(roles.map((r) => start(o.module, o.dir, r, report)))
+    const started = await Promise.allSettled(roles.map((r) => start(o.module, o.dir, r, report)))
+    const children = started.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))
+    const failedStart = started.find((s): s is PromiseRejectedResult => s.status === 'rejected')
+    if (failedStart) {
+      // the children that did start would keep writing into the directory the caller removes next
+      await Promise.all(children.map(killHard))
+      throw failedStart.reason
+    }
     await sleep(min + Math.floor(Math.random() * (max - min)))
     await Promise.all(children.map(killHard))
     const store = await mod.openBlobs(o.dir)
