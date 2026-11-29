@@ -3,6 +3,7 @@
 ## CHANGELOG.md (root)
 
 - feat(auth): SASL service: PLAIN, LOGIN, SCRAM-SHA-256(-PLUS)
+- feat(auth): CRAM-MD5, off by default
 - feat(auth): OAUTHBEARER and XOAUTH2 with OIDC JWTs
 - feat(auth): directory on SQLite and Postgres
 - feat(auth): read-only LDAP directory

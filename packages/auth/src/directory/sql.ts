@@ -16,7 +16,15 @@ import type {
   StoredCredential,
   TenantInfo,
 } from '../directory.ts'
-import { DEFAULT_SCRYPT, hashPassword, needsRehash, type ScryptParams, verifyPassword } from '../password.ts'
+import {
+  DEFAULT_SCRYPT,
+  hashPassword,
+  needsRehash,
+  preparePassword,
+  type ScryptParams,
+  verifyPassword,
+} from '../password.ts'
+import { cramMd5Contexts } from '../sasl/md5.ts'
 import { DEFAULT_SCRAM_ITERATIONS, scramSecrets } from '../sasl/scram.ts'
 import { base32Encode } from '../totp.ts'
 import { DirectoryError } from './errors.ts'
@@ -31,6 +39,8 @@ export interface SqlDirectoryOptions {
   readonly separators?: string
   readonly scrypt?: ScryptParams
   readonly scramIterations?: number
+  /** Also keep CRAM-MD5 contexts when a password is set (password-equivalent for CRAM-MD5 only; off by default). */
+  readonly cramMd5?: boolean
   readonly now?: () => number
   readonly newId?: (prefix: string) => string
 }
@@ -109,6 +119,7 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
   readonly #separators: string
   readonly #scrypt: ScryptParams
   readonly #scramIterations: number
+  readonly #cramMd5: boolean
   readonly #now: () => number
   readonly #newId: (prefix: string) => string
 
@@ -118,6 +129,7 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
     this.#separators = options.separators ?? '+'
     this.#scrypt = options.scrypt ?? DEFAULT_SCRYPT
     this.#scramIterations = options.scramIterations ?? DEFAULT_SCRAM_ITERATIONS
+    this.#cramMd5 = options.cramMd5 ?? false
     this.#now = options.now ?? Date.now
     this.#newId = options.newId ?? randomId
     this.admin = new SqlDirectoryAdmin(this, this.#now, this.#newId)
@@ -263,6 +275,15 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
     }
   }
 
+  async cramMd5(principal: PrincipalId, signal?: Cancellable): Promise<string | null> {
+    const rows = await this.db.all(
+      "SELECT secret FROM credentials WHERE principal = $1 AND kind = 'cram-md5'",
+      [principal],
+      signal,
+    )
+    return rows[0] ? str(rows[0].secret) : null
+  }
+
   async credentials(principal: PrincipalId, signal?: Cancellable): Promise<readonly StoredCredential[]> {
     const rows = await this.db.all(
       'SELECT id, kind, label, scopes, created_at, last_used_at FROM credentials WHERE principal = $1 ORDER BY created_at, id',
@@ -273,7 +294,7 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
   }
 
   /** Secrets for a new password: the scrypt hash and the SCRAM keys, both from the same input. */
-  async passwordRows(password: string): Promise<{ hash: string; scram: string }> {
+  async passwordRows(password: string): Promise<{ hash: string; scram: string; cram: string | null }> {
     const [hash, scram] = await Promise.all([
       hashPassword(password, this.#scrypt),
       scramSecrets(password, this.#scramIterations),
@@ -286,6 +307,7 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
         storedKey: b64(scram.storedKey),
         serverKey: b64(scram.serverKey),
       }),
+      cram: this.#cramMd5 ? cramMd5Contexts(Buffer.from(preparePassword(password))) : null,
     }
   }
 
@@ -434,18 +456,19 @@ class SqlDirectoryAdmin implements DirectoryAdmin {
 
   async setPassword(id: PrincipalId, password: string, signal?: Cancellable): Promise<void> {
     if (!password) throw new DirectoryError('DIRECTORY_INVALID', 'empty password')
-    const { hash, scram } = await this.#dir.passwordRows(password)
+    const { hash, scram, cram } = await this.#dir.passwordRows(password)
     const now = this.#now()
     await this.#db.transaction(async (tx) => {
       await this.#requirePrincipal(tx, id, signal)
       await tx.run(
-        "DELETE FROM credentials WHERE principal = $1 AND kind IN ('password-hash', 'scram-sha-256')",
+        "DELETE FROM credentials WHERE principal = $1 AND kind IN ('password-hash', 'scram-sha-256', 'cram-md5')",
         [id],
         signal,
       )
       const insert = 'INSERT INTO credentials (id, principal, kind, secret, created_at) VALUES ($1, $2, $3, $4, $5)'
       await tx.run(insert, [this.#newId('c'), id, 'password-hash', hash, now], signal)
       await tx.run(insert, [this.#newId('c'), id, 'scram-sha-256', scram, now], signal)
+      if (cram) await tx.run(insert, [this.#newId('c'), id, 'cram-md5', cram, now], signal)
     }, signal)
   }
 

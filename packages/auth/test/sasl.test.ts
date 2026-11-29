@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import {
+  cramMd5Mechanism,
   createSaslService,
+  migrate,
+  openSqliteDb,
+  SqlDirectory,
   type DirectoryBackend,
   decodeSaslName,
   loginMechanism,
@@ -19,7 +23,7 @@ import {
   xoauth2Mechanism,
 } from '@haraka/auth'
 import type { PrincipalId } from '@haraka/core'
-import { authenticator, ctx, drive, type Fixture, fixture, scramClient, text, tlsInfo } from './support.ts'
+import { authenticator, ctx, drive, type Fixture, fixture, scramClient, text, tlsInfo, view } from './support.ts'
 
 let f: Fixture
 before(async () => {
@@ -511,5 +515,97 @@ describe('SaslService', () => {
         .ok,
       true,
     )
+  })
+})
+
+describe('CRAM-MD5 (RFC 2195)', () => {
+  const answer = (challenge: Uint8Array, user: string, password: string) =>
+    `${user} ${createHmac('md5', password).update(challenge).digest('hex')}`
+
+  test('works from stored HMAC-MD5 contexts, without the password', async () => {
+    const db = openSqliteDb(':memory:')
+    await migrate(db)
+    const dir = new SqlDirectory({ db, scrypt: { ln: 4, r: 8, p: 1 }, scramIterations: 4096, cramMd5: true })
+    await dir.admin.upsertDomain({ name: 'example.com' as never, tenant: null, kind: 'local' })
+    const carol = await dir.admin.upsertPrincipal({
+      kind: 'individual',
+      name: 'carol',
+      tenant: null,
+      account: null,
+      emails: [],
+      disabled: false,
+    })
+    await dir.admin.setPassword(carol.id, 'tanstaaftanstaaf')
+    assert.match((await dir.cramMd5(carol.id)) as string, /^[0-9a-f]{64}$/)
+    const { auth, failures } = authenticator(dir)
+    const m = cramMd5Mechanism(auth, () => 697170952)
+    const ex = m.start(ctx({ tls: null, host: 'postoffice.example' }))
+    const challenge = await ex.step(null)
+    assert.equal(challenge.type, 'challenge')
+    const data = (challenge as { data: Uint8Array }).data
+    assert.match(text(data), /^<[0-9a-f]{16}\.697170952@postoffice\.example>$/)
+    const ok = await ex.step(new TextEncoder().encode(answer(data, 'carol', 'tanstaaftanstaaf')))
+    assert.equal(ok.type === 'success' && ok.identity.mechanism, 'CRAM-MD5')
+
+    const wrong = m.start(ctx())
+    const c2 = (await wrong.step(null)) as { data: Uint8Array }
+    assert.deepEqual(await wrong.step(new TextEncoder().encode(answer(c2.data, 'carol', 'nope'))), {
+      type: 'failure',
+      reason: 'bad-credentials',
+    })
+    assert.equal(failures.at(-1)?.username, 'carol')
+    const other = m.start(ctx())
+    const c3 = (await other.step(null)) as { data: Uint8Array }
+    assert.deepEqual(await other.step(new TextEncoder().encode(answer(c3.data, 'ghost', 'x'))), {
+      type: 'failure',
+      reason: 'unknown-user',
+    })
+    for (const bad of ['carol', 'carol xyz', ' 0123456789abcdef0123456789abcdef']) {
+      const e = m.start(ctx())
+      await e.step(null)
+      assert.deepEqual(await e.step(new TextEncoder().encode(bad)), { type: 'failure', reason: 'malformed' })
+    }
+    assert.deepEqual(await m.start(ctx()).step(new TextEncoder().encode('early')), {
+      type: 'failure',
+      reason: 'malformed',
+    })
+
+    await dir.admin.setTotp(carol.id, 'JBSWY3DPEHPK3PXP')
+    const totp = m.start(ctx())
+    const c4 = (await totp.step(null)) as { data: Uint8Array }
+    assert.equal(
+      (await totp.step(new TextEncoder().encode(answer(c4.data, 'carol', 'tanstaaftanstaaf')))).type,
+      'failure',
+    )
+
+    const { auth: blockedAuth, blocked } = authenticator(dir)
+    blocked.add('carol')
+    const b = cramMd5Mechanism(blockedAuth).start(ctx())
+    const c5 = (await b.step(null)) as { data: Uint8Array }
+    assert.deepEqual(await b.step(new TextEncoder().encode(answer(c5.data, 'carol', 'x'))), {
+      type: 'failure',
+      reason: 'too-many-attempts',
+    })
+
+    const broken = view(dir, { lookup: async () => Promise.reject(new Error('down')) })
+    const e = cramMd5Mechanism(authenticator(broken).auth).start(ctx())
+    const c6 = (await e.step(null)) as { data: Uint8Array }
+    assert.equal(
+      ((await e.step(new TextEncoder().encode(answer(c6.data, 'carol', 'x')))) as { reason: string }).reason,
+      'temporary',
+    )
+    await db.close()
+  })
+
+  test('without stored contexts CRAM-MD5 always fails', async () => {
+    const { auth } = authenticator(f.dir)
+    const ex = cramMd5Mechanism(auth).start(ctx())
+    const c = (await ex.step(null)) as { data: Uint8Array }
+    assert.equal((await ex.step(new TextEncoder().encode(answer(c.data, 'alice', 'pencil')))).type, 'failure')
+    assert.equal(await f.dir.cramMd5(f.alice.id), null)
+    const noMethod = view(f.dir, { cramMd5: undefined })
+    const e2 = cramMd5Mechanism(authenticator(noMethod).auth).start(ctx())
+    const c2 = (await e2.step(null)) as { data: Uint8Array }
+    assert.equal((await e2.step(new TextEncoder().encode(answer(c2.data, 'alice', 'pencil')))).type, 'failure')
   })
 })

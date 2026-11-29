@@ -33,6 +33,7 @@ import { openSqliteDb } from './directory/sqlite.ts'
 import { createOidcVerifier } from './oidc.ts'
 import { Authenticator } from './sasl/authenticator.ts'
 import {
+  cramMd5Mechanism,
   loginMechanism,
   oauthBearerMechanism,
   plainMechanism,
@@ -137,6 +138,7 @@ async function openDirectory(
       separators: cfg.main.separators,
       scrypt: { ln: cfg.main.scrypt_cost, r: 8, p: 1 },
       scramIterations: cfg.main.scram_iterations,
+      cramMd5: cfg.main.cram_md5,
       ...(seams.now ? { now: seams.now } : {}),
     })
     return { directory, db, close: () => db.close() }
@@ -215,6 +217,7 @@ function mechanisms(
     'SCRAM-SHA-256-PLUS': () => scramMechanism(auth, scram, true),
     OAUTHBEARER: () => oauthBearerMechanism(auth, oauth),
     XOAUTH2: () => xoauth2Mechanism(auth, oauth),
+    'CRAM-MD5': () => cramMd5Mechanism(auth),
   }
   const out: SaslMechanism[] = []
   for (const name of cfg.main.mechanisms) {

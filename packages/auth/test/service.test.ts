@@ -115,7 +115,7 @@ test('options: memory KV, shared KV service, no ban, OIDC, mechanism list', asyn
   }
   const { ctx, records } = context({
     auth: {
-      main: { mechanisms: ['PLAIN', 'CRAM-MD5', 'OAUTHBEARER', 'XOAUTH2'] },
+      main: { mechanisms: ['PLAIN', 'GSSAPI', 'CRAM-MD5', 'OAUTHBEARER', 'XOAUTH2'], cram_md5: true },
       kv: { backend: 'memory' },
       oidc: {
         issuer: 'https://idp.example/realm/',
@@ -127,8 +127,8 @@ test('options: memory KV, shared KV service, no ban, OIDC, mechanism list', asyn
     ban: { main: { enabled: false } },
   })
   const svc = await createAuthService(ctx, seams)
-  assert.deepEqual(svc.sasl.mechanisms(saslCtx()), ['PLAIN', 'OAUTHBEARER', 'XOAUTH2'])
-  assert.ok(records.some((r) => r.msg.includes('CRAM-MD5 is not available')))
+  assert.deepEqual(svc.sasl.mechanisms(saslCtx()), ['PLAIN', 'CRAM-MD5', 'OAUTHBEARER', 'XOAUTH2'])
+  assert.ok(records.some((r) => r.msg.includes('GSSAPI is not available')))
   assert.equal(svc.ban, null)
   assert.equal(svc.provides.length, 3)
   await svc.close()

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import {
   type AuthIdentity,
   type Cancellable,
@@ -16,6 +17,7 @@ import type {
   TokenVerifier,
 } from '../directory.ts'
 import type { AuthFailureReason, AuthResult, SaslContext } from '../sasl.ts'
+import { cramMd5Digest } from './md5.ts'
 
 export interface AuthPolicy {
   /** 06 M16: PLAIN, LOGIN and IMAP LOGIN only after TLS. */
@@ -181,6 +183,32 @@ export class Authenticator {
   async hasTotp(principal: PrincipalId, signal?: Cancellable): Promise<boolean> {
     const credentials = (await this.directory.credentials?.(principal, signal)) ?? []
     return credentials.some((c) => c.kind === 'totp')
+  }
+
+  /** CRAM-MD5 (RFC 2195): `digest` is the client's lower-case hex HMAC-MD5 of `challenge`. */
+  async cramMd5(
+    ctx: SaslContext,
+    username: string,
+    challenge: Uint8Array,
+    digest: string,
+    signal?: Cancellable,
+  ): Promise<AuthResult> {
+    try {
+      const refused = await this.throttled(ctx, username, signal)
+      if (refused) return refused
+      const principal = await this.#principal(username, signal)
+      if (typeof principal === 'string') return this.fail(ctx, username, 'CRAM-MD5', principal)
+      const contexts = await this.directory.cramMd5?.(principal.id, signal)
+      const expected = contexts ? cramMd5Digest(contexts, challenge) : null
+      const given = Buffer.from(digest.toLowerCase(), 'hex')
+      const ok = expected !== null && given.length === expected.length && timingSafeEqual(given, expected)
+      if (!ok || (this.policy.totpBlocksPasswords && (await this.hasTotp(principal.id, signal)))) {
+        return this.fail(ctx, username, 'CRAM-MD5', 'bad-credentials')
+      }
+      return this.succeed(ctx, principal, username, 'CRAM-MD5', 'password')
+    } catch (err) {
+      return this.#error(ctx, username, 'CRAM-MD5', err)
+    }
   }
 
   /** SCRAM key material, or null for an unknown or unusable login; the mechanism then runs on decoy secrets. */

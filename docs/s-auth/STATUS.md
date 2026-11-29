@@ -12,7 +12,7 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 | Part | Where | Tests |
 | --- | --- | --- |
 | scrypt PHC hashes, OpaqueString normalisation, rehash on new parameters | `src/password.ts` | `test/password-totp.test.ts` |
-| PLAIN, LOGIN, SCRAM-SHA-256, SCRAM-SHA-256-PLUS (tls-exporter, tls-server-end-point), OAUTHBEARER, XOAUTH2 | `src/sasl/*` | `test/sasl.test.ts` (RFC 7677 vector; a client written from RFC 5802 in `test/support.ts`) |
+| PLAIN, LOGIN, SCRAM-SHA-256, SCRAM-SHA-256-PLUS (tls-exporter, tls-server-end-point), OAUTHBEARER, XOAUTH2, CRAM-MD5 (off by default) | `src/sasl/*` | `test/sasl.test.ts` (RFC 7677 vector; a client written from RFC 5802 in `test/support.ts`) |
 | One `Authenticator` for every protocol: throttle, disabled, app-password scopes, TOTP rule, authzid, failure sinks | `src/sasl/authenticator.ts` | `test/sasl.test.ts` |
 | OIDC JWT verifier (discovery, JWKS, iss/aud/exp, scope) | `src/oidc.ts` | `test/oidc.test.ts` (local issuer on 127.0.0.1:245xx) |
 | Directory: principals (individual, group, list, shared, resource), domains (local, relay, alias, catch-all), aliases, tenants, quotas, roles, app passwords, TOTP, SCRAM keys | `src/directory/sql.ts`, `resolve.ts` | `conformance/auth/directory-kit.ts` on SQLite and on Postgres 17 (container) |
@@ -30,7 +30,7 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 
 ## Gaps
 
-- CRAM-MD5 not built (D15). EXTERNAL (client certificates) not built.
+- EXTERNAL (client certificates) not built. CRAM-MD5 is built, off by default (D15).
 - TOTP secrets are stored unencrypted in the directory (protect the database); WebAuthn not built.
 - No impersonation (D18); no audit log of admin changes.
 - auth.ini changes need a restart (D31).

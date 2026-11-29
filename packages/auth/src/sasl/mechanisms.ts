@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import type { SaslContext, SaslMechanism } from '../sasl.ts'
 import type { Authenticator } from './authenticator.ts'
 import { conversation, EMPTY, failure, fromResult, text, utf8 } from './exchange.ts'
@@ -184,6 +185,31 @@ export function xoauth2Mechanism(auth: Authenticator, options: OAuthOptions = {}
           JSON.stringify({ status: '401', schemes: 'bearer', ...(options.scope ? { scope: options.scope } : {}) }),
         )
         return fromResult(result)
+      }),
+  }
+}
+
+/**
+ * RFC 2195 CRAM-MD5: a `<random.time@host>` challenge, answered `user SP hex(HMAC-MD5)`. Needs CRAM-MD5 contexts in the
+ * directory (`auth.ini [main] cram_md5`), so it is off unless listed (06 M16).
+ */
+export function cramMd5Mechanism(auth: Authenticator, now: () => number = Date.now): SaslMechanism {
+  return {
+    name: 'CRAM-MD5',
+    requiresTls: false,
+    channelBinding: false,
+    verifies: ['password'],
+    start: (ctx) =>
+      conversation(async function* (initial, signal) {
+        if (initial?.length) return fromResult(auth.fail(ctx, '', 'CRAM-MD5', 'malformed'))
+        const challenge = utf8(`<${randomBytes(8).toString('hex')}.${now()}@${ctx.host}>`)
+        const response = text(yield challenge) ?? ''
+        const space = response.lastIndexOf(' ')
+        const username = response.slice(0, space)
+        const digest = response.slice(space + 1)
+        if (space < 1 || !/^[0-9a-fA-F]{32}$/.test(digest))
+          return fromResult(auth.fail(ctx, username, 'CRAM-MD5', 'malformed'))
+        return fromResult(await auth.cramMd5(ctx, username, challenge, digest, signal()))
       }),
   }
 }

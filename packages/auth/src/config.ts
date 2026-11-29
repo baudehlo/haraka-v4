@@ -3,8 +3,10 @@ import { type Infer, type Shape, schema } from '@haraka/config'
 /** `auth.ini`. Durations are milliseconds once validated. */
 export const authConfigShape = {
   main: {
-    /** Advertisement order; CRAM-MD5 is not built (06 M16: it needs reversible password storage). */
+    /** Advertisement order. CRAM-MD5 also needs `cram_md5` (06 M16: off by default). */
     mechanisms: 'list=SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN LOGIN OAUTHBEARER XOAUTH2',
+    /** Keep CRAM-MD5 contexts (password-equivalent for CRAM-MD5) when passwords are set. */
+    cram_md5: 'bool=false',
     /** 06 M16: PLAIN, LOGIN, IMAP LOGIN and POP3 PASS only after TLS. */
     plaintext_without_tls: 'bool=false',
     /** An account with TOTP enrolled uses app passwords for IMAP/SMTP/POP3. */

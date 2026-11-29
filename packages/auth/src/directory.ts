@@ -47,7 +47,7 @@ export type AddressResolution =
   | { readonly type: 'unknown' }
 
 export interface StoredCredential {
-  readonly kind: 'password-hash' | 'scram-sha-256' | 'app-password' | 'totp'
+  readonly kind: 'password-hash' | 'scram-sha-256' | 'cram-md5' | 'app-password' | 'totp'
   readonly id: string
   /** App passwords: which protocols may use it. */
   readonly scopes?: readonly string[]
@@ -76,6 +76,8 @@ export interface DirectoryBackend {
   verifyPassword(principal: PrincipalId, password: string, signal?: Cancellable): Promise<PasswordCheck>
   /** SCRAM stored key material (RFC 5802 StoredKey/ServerKey/salt/iterations). */
   scramSecrets?(principal: PrincipalId, mechanism: 'SCRAM-SHA-256', signal?: Cancellable): Promise<ScramSecrets | null>
+  /** CRAM-MD5 (RFC 2195): the HMAC-MD5 inner and outer states (`cramMd5Contexts`), when the backend keeps them. */
+  cramMd5?(principal: PrincipalId, signal?: Cancellable): Promise<string | null>
   verifyToken?(token: string, kind: 'oauthbearer' | 'xoauth2', signal?: Cancellable): Promise<PrincipalId | null>
   credentials?(principal: PrincipalId, signal?: Cancellable): Promise<readonly StoredCredential[]>
   /** TOTP second factor for web logins (RFC 6238); `consume` refuses a time step at or below the last one used. */
