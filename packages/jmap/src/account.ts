@@ -44,7 +44,7 @@ export class JmapAccount {
   readonly store: AccountStore
   readonly view: AccountView
   readonly owner: JmapPrincipal
-  lastUsed = Date.now()
+  lastUsed: number
   /** hasAttachment per email, filled the first time a query filters on it; emails never change content. */
   readonly attachments = new Map<MessageId, boolean>()
   /** Uploaded blobs this account may reference (RFC 8620 §6.1); dropped after `UPLOAD_TTL_MS`. */
@@ -58,6 +58,7 @@ export class JmapAccount {
     this.view = new AccountView(store)
     this.owner = owner
     this.#now = now
+    this.lastUsed = now()
   }
 
   origin(session: SessionId | null): ChangeOrigin {

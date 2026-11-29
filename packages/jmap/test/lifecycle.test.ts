@@ -238,6 +238,22 @@ describe('push channel lifecycle', () => {
   })
 })
 
+describe('idle accounts', () => {
+  it('are dropped from memory and reopened on the next request', async () => {
+    let clock = 1_000_000
+    const h = await harness({ now: () => clock, server: { accountIdleMs: 1000 } })
+    await h.call([['Mailbox/get', { accountId: 'acc-alice' }, 'm']])
+    assert.equal(h.jmap.stats().accounts, 1)
+    clock += 5000
+    await h.call([['Mailbox/get', { accountId: 'acc-bob' }, 'm']], { token: 'bob-token' })
+    assert.equal(h.jmap.stats().accounts, 1)
+    const again = only(await h.call([['Mailbox/get', { accountId: 'acc-alice' }, 'm']]))
+    assert.ok(again.list.length > 0)
+    assert.equal(h.jmap.stats().accounts, 2)
+    await h.close()
+  })
+})
+
 describe('messages arrive while nobody listens', () => {
   it('still counts them for the next session', async () => {
     const h = await harness()

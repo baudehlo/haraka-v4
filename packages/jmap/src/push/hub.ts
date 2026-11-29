@@ -112,6 +112,11 @@ export class PushHub {
     }
   }
 
+  /** Whether any channel listens to the account. */
+  watching(id: AccountId): boolean {
+    return this.#watches.has(id)
+  }
+
   close(): void {
     for (const w of this.#watches.values()) w.stop()
     this.#watches.clear()

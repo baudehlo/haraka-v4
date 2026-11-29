@@ -38,6 +38,8 @@ export interface JmapServerOptions {
   readonly publicUrl?: string
   readonly hostname?: string
   readonly maxPingSeconds?: number
+  /** Accounts unused this long, with no push channel, are dropped from memory; default 10 minutes. */
+  readonly accountIdleMs?: number
   /** RFC 8292 VAPID key pair for Web Push (advertised per RFC 9749). */
   readonly vapid?: VapidKeys & { readonly subject: string }
   /** PushSubscription lifetime cap; default 7 days. */
@@ -149,7 +151,18 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     ...(opts.pushFetch ? { fetch: opts.pushFetch } : {}),
   })
 
+  const idleMs = opts.accountIdleMs ?? 600_000
+  function evictIdle() {
+    const before = now() - idleMs
+    for (const [id, account] of accounts)
+      if (account.lastUsed < before && !hub.watching(id)) {
+        accounts.delete(id)
+        void account.store.close()
+      }
+  }
+
   async function openAccount(principal: JmapPrincipal): Promise<JmapAccount> {
+    evictIdle()
     const id = principal.accountId
     const found = accounts.get(id)
     if (found) {

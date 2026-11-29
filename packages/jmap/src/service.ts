@@ -36,6 +36,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       ...(cfg.main.public_url ? { publicUrl: cfg.main.public_url } : {}),
       hostname: cfg.main.hostname,
       maxPingSeconds: cfg.push.max_ping,
+      accountIdleMs: cfg.limits.account_idle,
       limits: {
         maxSizeUpload: cfg.limits.max_size_upload,
         maxConcurrentUpload: cfg.limits.max_concurrent_upload,
