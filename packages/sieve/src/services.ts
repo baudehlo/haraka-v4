@@ -1,7 +1,7 @@
 import { directoryServiceRef } from '@haraka/auth'
-import type { Logger, PrincipalId, Services } from '@haraka/core'
+import type { Address, Logger, PrincipalId, Services } from '@haraka/core'
 import type { DeliverServiceOptions, SieveRunner } from '@haraka/deliver'
-import { queueStoreRef } from '@haraka/queue'
+import { type Destination, queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
 import { createQueueForward, createQueueSender } from './forward.ts'
 import { createSieveRunner, type SieveRunnerOptions } from './runner.ts'
@@ -35,18 +35,25 @@ export function sieveDeliverySeams(opts: {
     const d = await directory?.domain(domain.toLowerCase())
     return d !== undefined && d !== null && d.kind !== 'relay'
   }
+  // our own domains go to the delivery step, as the SMTP queue default routes them
+  const route = async (rcpt: Address): Promise<Destination> => {
+    const domain = (rcpt.host ?? '').toLowerCase()
+    return (await isLocal(domain))
+      ? { class: 'local', domain, transport: 'store', relay: null }
+      : { class: 'remote', domain, transport: 'smtp', relay: null }
+  }
   const sieve = createSieveRunner({
     scripts,
     store,
-    log: opts.log,
     me: opts.me,
-    send: createQueueSender({ queue }),
+    send: createQueueSender({ queue, route }),
     addresses: async (account, signal) =>
       (await directory?.principal(account as string as PrincipalId, signal))?.emails ?? [],
     ...opts.runner,
   })
   const forward = createQueueForward({
     queue,
+    route,
     ...(opts.srs && { srs: { domain: opts.me, ...opts.srs, local: isLocal } }),
   })
   return { sieve, forward }

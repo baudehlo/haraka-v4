@@ -2,6 +2,7 @@ import { fork } from 'node:child_process'
 import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import { createSqliteDriver, createStoreClient, SQLITE_CAPABILITIES } from '@haraka/store-sqlite'
+import { withoutCoverage } from '../lib/spawn.ts'
 import { type CrashTarget, storeOps } from './crash-kit.ts'
 import { ALICE, service } from './kit.ts'
 
@@ -19,6 +20,7 @@ export function storeProcessTarget(root: string): CrashTarget {
     async start() {
       const child = fork(PROCESS, ['--dir', meta, '--socket', socket], {
         stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+        env: withoutCoverage(process.env),
       })
       await new Promise<void>((resolve, reject) => {
         child.once('message', () => resolve())

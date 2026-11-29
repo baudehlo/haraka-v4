@@ -6,7 +6,7 @@ import type { JmapAccount } from '../account.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
 import { invalidProperties, MethodError, SetError } from '../errors.ts'
 import { CAP } from '../protocol.ts'
-import { type AccountResolver, changesArgs, checkState, getArgs, pick, SetResult, setArgs } from '../standard.ts'
+import { type AccountResolver, changesArgs, checkState, getArgs, page, pick, SetResult, setArgs } from '../standard.ts'
 
 export const MAILBOX_PROPERTIES = [
   'id',
@@ -118,7 +118,7 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
     return { accountId: account.id, ...(await account.view.mailboxChanges(since, maxChanges, ctx.signal)) }
   }
 
-  async function query(args: Args, ctx: MethodContext) {
+  async function results(args: Args, ctx: MethodContext) {
     const account = await syncedAccount(resolve, ctx, args)
     const filter = optObject(args, 'filter')
     const sort = (args.sort ?? []) as unknown
@@ -171,21 +171,41 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
         matches(m, filter) && (!asTree || m.parent === null || ok(byId.get(m.parent) as MailboxInfo))
       ids = ids.filter(ok)
     }
-    const position = Math.max(0, Number(args.position ?? 0))
-    const limit = args.limit === undefined || args.limit === null ? ids.length : Number(args.limit)
+    return { account, ids }
+  }
+
+  async function query(args: Args, ctx: MethodContext) {
+    const { account, ids } = await results(args, ctx)
+    const { position, items } = page(ids, args)
     return {
       accountId: account.id,
       queryState: String(account.view.states.Mailbox),
-      canCalculateChanges: false,
+      canCalculateChanges: true,
       position,
-      ids: ids.slice(position, position + limit).map((m) => m.id),
+      ids: items.map((m) => m.id),
       total: ids.length,
     }
   }
 
-  async function queryChanges(args: Args, ctx: MethodContext): Promise<Record<string, unknown>> {
-    await syncedAccount(resolve, ctx, args)
-    throw new MethodError('cannotCalculateChanges', 'Mailbox/queryChanges is not supported; query again')
+  /** RFC 8620 §5.6 as for Email (J14): every changed mailbox is removed, and added back where it now sorts. */
+  async function queryChanges(args: Args, ctx: MethodContext) {
+    const { account, ids } = await results(args, ctx)
+    const raw = str(args, 'sinceQueryState')
+    const since = /^(0|[1-9]\d{0,18})$/.test(raw) ? BigInt(raw) : null
+    const ch = await account.view.mailboxChanges(since, null, ctx.signal)
+    const changed = new Set([...ch.created, ...ch.updated, ...ch.destroyed])
+    const added = ids.flatMap((mb, index) => (changed.has(mb.id) ? [{ id: mb.id, index }] : []))
+    const removed = [...ch.updated, ...ch.destroyed]
+    const max = args.maxChanges
+    if (typeof max === 'number' && removed.length + added.length > max) throw new MethodError('tooManyChanges')
+    return {
+      accountId: account.id,
+      oldQueryState: raw,
+      newQueryState: String(account.view.states.Mailbox),
+      removed,
+      added,
+      ...(args.calculateTotal === true ? { total: ids.length } : {}),
+    }
   }
 
   async function set(args: Args, ctx: MethodContext) {
@@ -206,7 +226,21 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
       if (typeof name !== 'string' || !name || name.includes('/')) throw invalidProperties(['name'], 'bad name')
       return name
     }
-    for (const [cid, obj] of Object.entries(create))
+    // RFC 8620 §5.3: a create runs after the create whose creation id its parentId references
+    const order: [string, Record<string, unknown>][] = []
+    const waiting = new Map(Object.entries(create))
+    while (waiting.size) {
+      const ready = [...waiting].filter(([, o]) => {
+        const p = typeof o.parentId === 'string' && o.parentId.startsWith('#') ? o.parentId.slice(1) : null
+        return p === null || !waiting.has(p)
+      })
+      const next = ready.length ? ready : [...waiting]
+      for (const [cid, o] of next) {
+        order.push([cid, o])
+        waiting.delete(cid)
+      }
+    }
+    for (const [cid, obj] of order)
       await result.each('create', cid, ctx, async () => {
         const unknown = Object.keys(obj).filter(
           (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'].includes(k),
@@ -246,6 +280,15 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
       await result.each('update', rawId, ctx, async () => {
         const mb = view.mailboxes.get(id)
         if (!mb) throw new SetError('notFound')
+        // RFC 8620 §5.3: server-set properties may come back in a patch when they equal the current value
+        const current = mailboxObject(account, mb, await account.store.myRights(mb.id, ctx.signal)) as Record<
+          string,
+          unknown
+        >
+        for (const p of ['id', 'totalEmails', 'unreadEmails', 'totalThreads', 'unreadThreads', 'myRights'])
+          if (p in patch && JSON.stringify(patch[p]) === JSON.stringify(current[p])) delete patch[p]
+        for (const p of ['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'])
+          if (p in patch && JSON.stringify(patch[p]) === JSON.stringify(current[p])) delete patch[p]
         const bad = Object.keys(patch).filter(
           (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'].includes(k),
         )

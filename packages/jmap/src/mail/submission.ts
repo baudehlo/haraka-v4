@@ -2,13 +2,13 @@ import { randomBytes } from 'node:crypto'
 import type { Address, DomainName, MessageId, PrincipalId, TraceId } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Destination, QueueStore } from '@haraka/queue'
-import { type Args, isObject, optObject, optStrList } from '../args.ts'
+import { type Args, isObject, optObject, optStrList, str } from '../args.ts'
 import { JmapAccount, newObjectId, type StoredObject } from '../account.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
 import { invalidProperties, MethodError, SetError } from '../errors.ts'
 import { objectChanges, objectGet, visible } from '../objects.ts'
 import { CAP } from '../protocol.ts'
-import { type AccountResolver, applyPatch, checkState, SetResult, setArgs } from '../standard.ts'
+import { type AccountResolver, applyPatch, checkState, page, SetResult, setArgs } from '../standard.ts'
 import { readAll } from './body.ts'
 import { indexes } from './email.ts'
 import { asAddresses, utcDate } from './headers.ts'
@@ -55,7 +55,7 @@ export const defaultRoute: SubmissionRoute = (rcpt) => ({
   relay: null,
 })
 
-interface Envelope {
+export interface Envelope {
   readonly mailFrom: { readonly email: string; readonly parameters: Record<string, string | null> | null }
   readonly rcptTo: readonly { readonly email: string; readonly parameters: Record<string, string | null> | null }[]
 }
@@ -96,6 +96,57 @@ export function withoutBcc(message: Uint8Array): Uint8Array {
     .filter((field, i) => !/^bcc[ \t]*:/i.test(i === 0 ? field : field.replace(/^\r?\n/, '')))
   const out = kept.join('').replace(/^\r?\n/, '')
   return new Uint8Array(Buffer.from(out + (end < 0 ? '' : text.slice(end)), 'latin1'))
+}
+
+/** Hands one message to the outbound queue as the account's owner; returns its trace id. */
+export async function enqueueMessage(
+  queue: QueueStore,
+  route: SubmissionRoute,
+  account: JmapAccount,
+  envelope: Envelope,
+  bytes: Uint8Array,
+  note: Readonly<Record<string, string>>,
+  ctx: MethodContext,
+): Promise<TraceId> {
+  const traceId = randomBytes(8).toString('hex') as TraceId
+  const owner = account.owner
+  await queue.enqueue(
+    {
+      traceId,
+      tenant: null,
+      mailFrom: address(envelope.mailFrom.email),
+      mailParams: params(envelope.mailFrom.parameters),
+      rcpts: envelope.rcptTo.map((r) => {
+        const a = address(r.email)
+        return { address: a, params: params(r.parameters), destination: route(a) }
+      }),
+      notes: { jmap: { account: account.id, ...note } },
+      origin: {
+        session: null,
+        txn: null,
+        remoteIp: null,
+        auth: {
+          principal: (owner.principalId ?? owner.username) as PrincipalId,
+          account: owner.accountId,
+          username: owner.username,
+          authzid: null,
+          mechanism: 'jmap',
+          credential: 'token',
+          tenant: null,
+          domain: (owner.username.split('@')[1] ?? null) as DomainName | null,
+        },
+      },
+      dsn: {},
+      body: new ReadableStream({
+        start(c) {
+          c.enqueue(bytes)
+          c.close()
+        },
+      }),
+    },
+    ctx.signal,
+  )
+  return traceId
 }
 
 export interface SubmissionOptions {
@@ -151,44 +202,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
         await readAll(await account.store.openPart({ blob: rec.blobId, start: 0, end: rec.size }, ctx.signal)),
       ),
     )
-    const traceId = randomBytes(8).toString('hex') as TraceId
-    const owner = account.owner
-    await queue.enqueue(
-      {
-        traceId,
-        tenant: null,
-        mailFrom: address(envelope.mailFrom.email),
-        mailParams: params(envelope.mailFrom.parameters),
-        rcpts: envelope.rcptTo.map((r) => {
-          const a = address(r.email)
-          return { address: a, params: params(r.parameters), destination: opts.route(a) }
-        }),
-        notes: { jmap: { account: account.id, emailId: rec.id } },
-        origin: {
-          session: null,
-          txn: null,
-          remoteIp: null,
-          auth: {
-            principal: (owner.principalId ?? owner.username) as PrincipalId,
-            account: owner.accountId,
-            username: owner.username,
-            authzid: null,
-            mechanism: 'jmap',
-            credential: 'token',
-            tenant: null,
-            domain: (owner.username.split('@')[1] ?? null) as DomainName | null,
-          },
-        },
-        dsn: {},
-        body: new ReadableStream({
-          start(c) {
-            c.enqueue(bytes)
-            c.close()
-          },
-        }),
-      },
-      ctx.signal,
-    )
+    const traceId = await enqueueMessage(queue, opts.route, account, envelope, bytes, { emailId: rec.id }, ctx)
     ctx.log.info(`queued submission of ${rec.id}`, { trace_id: traceId, rcpts: envelope.rcptTo.length })
     sent.push(...header('to'), ...header('cc'), ...header('bcc'))
     return {
@@ -312,19 +326,19 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
         return a.id < b.id ? -1 : 1
       })
       .map((s) => s.id)
-    const position = Number(args.position ?? 0)
-    const limit = args.limit === undefined || args.limit === null ? ids.length : Number(args.limit)
+    const { position, items } = page(ids, args)
     return {
       accountId: account.id,
       queryState: JmapAccount.state(await account.objects('EmailSubmission', ctx.signal)),
       canCalculateChanges: false,
       position,
-      ids: ids.slice(position, position + limit),
+      ids: items,
       ...(args.calculateTotal === true ? { total: ids.length } : {}),
     }
   }
 
-  async function queryChanges(_args: Args, _ctx: MethodContext): Promise<Record<string, unknown>> {
+  async function queryChanges(args: Args, ctx: MethodContext): Promise<Record<string, unknown>> {
+    await resolve(ctx, str(args, 'accountId'))
     throw new MethodError('cannotCalculateChanges', 'EmailSubmission/queryChanges is not supported; query again')
   }
 

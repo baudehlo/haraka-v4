@@ -24,11 +24,15 @@ import { quotedPrintable, textEntity, vacationRefusal } from '../src/vacation.ts
 
 const ALICE = 'alice' as AccountId
 
+const { log: LOG, lines: LINES } = logger()
+
 function input(text: string, extra: Partial<SieveInput> = {}): SieveInput {
   const bytes = new TextEncoder().encode(text)
   const b = messageIndexer.builder()
   b.push(bytes)
   return {
+    account: ALICE,
+    log: LOG,
     envelope: { from: toAddress('sender@remote.example'), to: toAddress('alice@example.com') },
     index: b.end({ blob: 'x' as never, internalDate: 0 }),
     body: () =>
@@ -47,19 +51,17 @@ const MAIL = 'From: sender@remote.example\r\nTo: alice@example.com\r\nSubject: h
 
 function runner(extra: Partial<Parameters<typeof createSieveRunner>[0]> = {}) {
   const store = memoryStore()
-  const { log, lines } = logger()
   const sent: OutgoingMessage[] = []
   const r = createSieveRunner({
     scripts: metadataScriptStore(store),
     store,
-    log,
     me: 'mx.example.com',
     send: async (m) => {
       sent.push(m)
     },
     ...extra,
   })
-  return { r, store, lines, sent }
+  return { r, store, lines: LINES, sent }
 }
 
 describe('scanner findings', () => {
@@ -87,7 +89,6 @@ describe('createSieveRunner', () => {
     const { r, store } = runner({ globalScript: async (n) => (n === 'g' ? 'require "fileinto"; fileinto "G";' : null) })
     await store.ensureAccount(ALICE)
     const out = await r.evaluate(
-      ALICE,
       `require ["spamtest", "relational", "comparator-i;ascii-numeric", "fileinto", "mailbox", "special-use", "include", "environment"];
 if spamtest :value "ge" :comparator "i;ascii-numeric" "8" { fileinto "spam"; }
 if mailboxexists ["INBOX", "inbox"] { fileinto "has-inbox"; }
@@ -106,20 +107,25 @@ include :global :optional "missing";`,
   })
   it('a compile error and a run on an unknown account', async () => {
     const { r } = runner()
-    await assert.rejects(r.evaluate(ALICE, 'if {', input(MAIL)), /does not compile/)
+    await assert.rejects(r.evaluate('if {', input(MAIL)), /does not compile/)
     // mailbox tests on an account that has no mailboxes yet
     const out = await r.evaluate(
-      'nobody' as AccountId,
       'require ["mailbox", "fileinto"]; if mailboxexists "INBOX" { fileinto "x"; }',
-      input(MAIL),
+      input(MAIL, { account: 'nobody' as AccountId }),
     )
     assert.deepEqual(out, [{ action: 'keep', flags: [] }])
-    await assert.rejects(r.run({ id: 'x', source: 'keep;' }, input(MAIL)), /not loaded through this runner/)
+  })
+  it('returns the edited message first when editheader changed the header', async () => {
+    const { r } = runner()
+    const out = await r.evaluate('require "editheader"; addheader "X-Seen" "yes";', input(MAIL))
+    assert.equal(out[0]?.action, 'edit')
+    assert.match(new TextDecoder().decode((out[0] as { message: Uint8Array }).message), /^X-Seen: yes\r\nFrom:/)
+    assert.deepEqual(out.slice(1), [{ action: 'keep', flags: [] }])
   })
   it('compiles each source once and honours offered extensions', async () => {
     const { r } = runner({ extensions: ['fileinto'] })
-    await assert.rejects(r.evaluate(ALICE, 'require "vacation"; vacation "x";', input(MAIL)), /unsupported extension/)
-    for (let i = 0; i < 260; i++) await r.evaluate(ALICE, `# ${i}\nkeep;`, input(MAIL))
+    await assert.rejects(r.evaluate('require "vacation"; vacation "x";', input(MAIL)), /unsupported extension/)
+    for (let i = 0; i < 260; i++) await r.evaluate(`# ${i}\nkeep;`, input(MAIL))
   })
   it('logs a failed send and does not track it', async () => {
     const { r, lines } = runner({
@@ -127,13 +133,12 @@ include :global :optional "missing";`,
         throw new Error('queue down')
       },
     })
-    await r.evaluate(ALICE, 'require "vacation"; vacation "away";', input(MAIL))
+    await r.evaluate('require "vacation"; vacation "away";', input(MAIL))
     assert.ok(lines.some((l) => l.includes('vacation to sender@remote.example failed')))
   })
   it('does not notify about auto-submitted mail and ignores JMAP vacation when disabled', async () => {
     const { r, sent, store } = runner({ jmapVacation: false })
     await r.evaluate(
-      ALICE,
       'require "enotify"; notify "mailto:a@b.example";',
       input(`Auto-Submitted: auto-replied\r\n${MAIL}`),
     )
