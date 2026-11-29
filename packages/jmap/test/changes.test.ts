@@ -267,6 +267,18 @@ describe('Email, Thread and Mailbox changes from IMAP-style store writes', () =>
     assert.equal(one[0][1].type, 'cannotCalculateChanges')
   })
 
+  it('replays a window longer than one page of the store log', async () => {
+    const e0 = await stateOf(call, 'Email')
+    await append(
+      s,
+      inbox,
+      Array.from({ length: 1001 }, () => raw()),
+    )
+    await append(s, inbox, [raw()])
+    const [r] = await pages(call, 'Email', e0)
+    assert.equal(r.created.length, 1002)
+  })
+
   it('cannot calculate changes from unknown or future states', async () => {
     for (const type of ['Email', 'Thread', 'Mailbox'])
       for (const since of ['x', '', '-1', '007', '999999999999']) {

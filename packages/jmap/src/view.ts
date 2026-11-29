@@ -66,8 +66,6 @@ export class AccountView {
   readonly byCopy = new Map<string, MessageId>()
   mailboxes = new Map<MailboxId, MailboxInfo>()
   readonly states: Record<ViewType, Modseq> = { Mailbox: 0n, Email: 0n, Thread: 0n, EmailDelivery: 0n }
-  /** Metadata-backed object types (Identity, VacationResponse, ...) by entry-name prefix → last change. */
-  readonly metadataStates = new Map<string, Modseq>()
   readonly #graveyard = new Map<string, Tomb>()
   #syncing: Promise<void> | null = null
   #built = false
@@ -238,8 +236,7 @@ export class AccountView {
           mark(['Mailbox', 'Email', 'Thread'], c.modseq)
           break
         case 'metadata':
-          if (c.mailbox === null) this.metadataStates.set(c.name, c.modseq)
-          else mark(['Mailbox'], c.modseq)
+          if (c.mailbox !== null) mark(['Mailbox'], c.modseq)
           break
         default:
           mailboxesChanged = true
@@ -251,13 +248,6 @@ export class AccountView {
       if (!this.mailboxes.has(mailbox)) continue
       await this.#load(mailbox, uids, signal)
     }
-  }
-
-  /** The state of a metadata-backed type: the newest change to any entry under `prefix`. */
-  metadataState(prefix: string): Modseq {
-    let best = 0n
-    for (const [name, modseq] of this.metadataStates) if (name.startsWith(prefix) && modseq > best) best = modseq
-    return best
   }
 
   keywordsOf(rec: EmailRec): Set<string> {
