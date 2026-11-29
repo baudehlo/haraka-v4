@@ -71,6 +71,8 @@ export interface RunnerOptions {
   readonly classRules?: readonly ClassRule[]
   /** Signs a DSN before it is queued (DKIM for `me`, so the report passes DMARC at the sender's provider). */
   readonly signDsn?: (message: Uint8Array) => Promise<Uint8Array>
+  /** True for a domain with mailboxes here: a DSN to it goes to the delivery step (class `local`), not to an MX. */
+  readonly localDomain?: (domain: string) => Promise<boolean>
 }
 
 type Outcome = RecipientOutcome['outcome']
@@ -604,7 +606,9 @@ export class OutboundRunner {
         {
           address: item.mailFrom,
           params: {},
-          destination: { class: 'dsn', domain: domainOf(item.mailFrom), transport: 'smtp', relay: null },
+          destination: (await this.#o.localDomain?.(domainOf(item.mailFrom)))
+            ? { class: 'local', domain: domainOf(item.mailFrom), transport: 'store', relay: null }
+            : { class: 'dsn', domain: domainOf(item.mailFrom), transport: 'smtp', relay: null },
         },
       ],
       notes: {},

@@ -487,12 +487,20 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
       mailboxes: listMailboxes,
       async status(mailbox, signal) {
         const [s] = await query<
-          MailboxRow & { n: bigint; unseen: bigint; deleted: bigint; size: bigint; keywords: string[] | null }
+          MailboxRow & {
+            n: bigint
+            unseen: bigint
+            first_unseen: bigint | null
+            deleted: bigint
+            size: bigint
+            keywords: string[] | null
+          }
         >(
           pool,
-          `SELECT ${MB}, c.n, c.unseen, c.deleted, c.size, k.keywords FROM mailboxes mb
+          `SELECT ${MB}, c.n, c.unseen, c.first_unseen, c.deleted, c.size, k.keywords FROM mailboxes mb
            CROSS JOIN LATERAL (SELECT count(*) AS n,
                count(*) FILTER (WHERE NOT '\\seen' = ANY(m.flags_lower)) AS unseen,
+               min(m.uid) FILTER (WHERE NOT '\\seen' = ANY(m.flags_lower)) AS first_unseen,
                count(*) FILTER (WHERE '\\deleted' = ANY(m.flags_lower)) AS deleted,
                COALESCE(sum(m.size), 0)::int8 AS size
              FROM messages m WHERE m.aid = mb.aid AND m.mailbox = mb.id) c
@@ -513,6 +521,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
           highestModseq: s.highest_modseq,
           messages: Number(s.n),
           unseen: Number(s.unseen),
+          firstUnseen: s.first_unseen === null ? null : Number(s.first_unseen),
           size: Number(s.size),
           deleted: Number(s.deleted),
           appendLimit: null,

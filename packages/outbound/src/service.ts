@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { clockServiceRef, dnsServiceRef, type HookKernel, kvServiceRef } from '@haraka/core'
 import { schema } from '@haraka/config'
 import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@haraka/queue'
+import { directoryServiceRef } from '@haraka/auth'
 import type { HarakaService, ServiceFactory } from 'haraka'
 import { outboundConfigShape, type ServiceSettings, toSettings } from './config.ts'
 import type { Dialer } from './dial.ts'
@@ -102,6 +103,10 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       log,
       ...(clock && { clock }),
       ...(signDsn && { signDsn }),
+      localDomain: async (domain) => {
+        const info = await ctx.services.find(directoryServiceRef)?.domain(domain)
+        return ['local', 'alias'].includes(String(info?.kind))
+      },
     })
     return {
       name: 'outbound',

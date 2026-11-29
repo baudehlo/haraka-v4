@@ -19,6 +19,7 @@ export async function fixture(
     users: [
       { username: 'alice@example.com', password: 'alice-password', name: 'Alice Example' },
       { username: 'bob@example.net', password: 'bob-password', name: 'Bob Builder' },
+      { username: 'carol@example.org', password: 'carol-password', name: 'Carol', totp: '123456' },
     ],
     ...opts,
   })

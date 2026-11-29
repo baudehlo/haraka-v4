@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, type JsonWebKey, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { AccountId, Cancellable, DomainName, PrincipalId, TenantId } from '@haraka/core'
 import type {
   AddressResolution,
@@ -15,6 +15,8 @@ import type {
   ScramSecrets,
   StoredCredential,
   TenantInfo,
+  WebAuthnCredential,
+  WebAuthnStore,
 } from '../directory.ts'
 import {
   DEFAULT_SCRYPT,
@@ -118,6 +120,7 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
   readonly capabilities = { write: true, scram: true, appPasswords: true, groups: true } as const
   readonly admin: DirectoryAdmin
   readonly totp: NonNullable<DirectoryBackend['totp']>
+  readonly webauthn: WebAuthnStore
   readonly db: SqlDb
   readonly #separators: string
   readonly #scrypt: ScryptParams
@@ -138,6 +141,35 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
     this.#now = options.now ?? Date.now
     this.#newId = options.newId ?? randomId
     this.admin = new SqlDirectoryAdmin(this, this.#now, this.#newId)
+    this.webauthn = {
+      find: async (credentialId, signal) => {
+        const rows = await this.db.all('SELECT * FROM webauthn_credentials WHERE id = $1', [credentialId], signal)
+        return rows[0] ? webauthnFrom(rows[0]) : null
+      },
+      list: async (principal, signal) =>
+        (
+          await this.db.all(
+            'SELECT * FROM webauthn_credentials WHERE principal = $1 ORDER BY created_at, id',
+            [principal],
+            signal,
+          )
+        ).map(webauthnFrom),
+      add: async (c, signal) => {
+        await this.db.run(
+          `INSERT INTO webauthn_credentials (id, principal, public_key, sign_count, label, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [c.id, c.principal, JSON.stringify(c.publicKey), c.signCount, c.label ?? null, c.createdAt],
+          signal,
+        )
+      },
+      used: async (credentialId, signCount, at, signal) =>
+        (await this.db.run(
+          `UPDATE webauthn_credentials SET sign_count = $1, last_used_at = $2
+           WHERE id = $3 AND (sign_count < $1 OR (sign_count = 0 AND $1 = 0))`,
+          [signCount, at, credentialId],
+          signal,
+        )) === 1,
+    }
     this.totp = {
       secret: async (principal, signal) => {
         const rows = await this.db.all(
@@ -291,7 +323,9 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
 
   async credentials(principal: PrincipalId, signal?: Cancellable): Promise<readonly StoredCredential[]> {
     const rows = await this.db.all(
-      'SELECT id, kind, label, scopes, created_at, last_used_at FROM credentials WHERE principal = $1 ORDER BY created_at, id',
+      `SELECT id, kind, label, scopes, created_at, last_used_at FROM credentials WHERE principal = $1
+       UNION ALL SELECT id, 'webauthn' AS kind, label, NULL AS scopes, created_at, last_used_at
+       FROM webauthn_credentials WHERE principal = $1 ORDER BY created_at, id`,
       [principal],
       signal,
     )
@@ -328,6 +362,17 @@ function domainFrom(row: SqlRow): DomainInfo {
     kind: str(row.kind) as DomainInfo['kind'],
     ...(row.alias_of === null ? {} : { aliasOf: str(row.alias_of) as DomainName }),
     ...(row.catch_all === null ? {} : { catchAll: str(row.catch_all) as PrincipalId }),
+  }
+}
+
+function webauthnFrom(row: SqlRow): WebAuthnCredential {
+  return {
+    id: str(row.id),
+    principal: str(row.principal) as PrincipalId,
+    publicKey: JSON.parse(str(row.public_key)) as JsonWebKey,
+    signCount: Number(row.sign_count),
+    ...(row.label === null ? {} : { label: str(row.label) }),
+    createdAt: Number(row.created_at),
   }
 }
 
@@ -501,7 +546,13 @@ class SqlDirectoryAdmin implements DirectoryAdmin {
   }
 
   async revokeCredential(id: PrincipalId, credentialId: string, signal?: Cancellable): Promise<void> {
-    const n = await this.#db.run('DELETE FROM credentials WHERE principal = $1 AND id = $2', [id, credentialId], signal)
+    const n =
+      (await this.#db.run('DELETE FROM credentials WHERE principal = $1 AND id = $2', [id, credentialId], signal)) +
+      (await this.#db.run(
+        'DELETE FROM webauthn_credentials WHERE principal = $1 AND id = $2',
+        [id, credentialId],
+        signal,
+      ))
     if (n === 0) throw new DirectoryError('DIRECTORY_NOT_FOUND', `no credential ${credentialId}`)
   }
 

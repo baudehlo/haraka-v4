@@ -19,6 +19,7 @@ before(async () => {
   server = await createServer({
     config: {
       services: ['@haraka/auth', 'smtp'],
+      ban: { main: { allowlist: ['192.0.2.0/24'] } },
       me: 'mail.suite.test',
       smtp: { 'listener:submission': { host: '127.0.0.1', port: 0, tls: 'none', auth: 'optional' } },
       http: { main: { host: '127.0.0.1', port: 0 } },
@@ -100,4 +101,29 @@ test('HTTP: /auth/token, then the admin API as the bootstrap operator', async ()
   assert.deepEqual(names, ['alice@suite.test', 'root@suite.test'])
   const anonymous = await fetch(`${base}/api/v1/me`)
   assert.equal(anonymous.status, 401)
+})
+
+test('the SMTP listener refuses an address banned through the admin API', async () => {
+  const base = `http://127.0.0.1:${server.http?.port}`
+  const res = await fetch(`${base}/auth/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'root@suite.test', password: 'root-password' }),
+  })
+  const { access_token } = (await res.json()) as { access_token: string }
+  const headers = { authorization: `Bearer ${access_token}`, 'content-type': 'application/json' }
+  const ban = await fetch(`${base}/api/v1/bans/127.0.0.1`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ seconds: 60, reason: 'test' }),
+  })
+  assert.equal(ban.status, 204)
+  const port = server.listeners.find((l) => l.name === 'submission')?.port as number
+  const c = smtp(port)
+  assert.match(await c.reply(), /^421 /)
+  c.close()
+  assert.equal((await fetch(`${base}/api/v1/bans/127.0.0.1`, { method: 'DELETE', headers })).status, 204)
+  const again = smtp(port)
+  assert.match(await again.reply(), /^220 /)
+  again.close()
 })

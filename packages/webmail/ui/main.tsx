@@ -39,7 +39,7 @@ async function boot(): Promise<void> {
   try {
     const config = (await (await fetch('./config.json', { credentials: 'same-origin' })).json()) as RuntimeConfig
     document.title = config.title
-    const auth = new AuthClient(config.authUrl)
+    const auth = new AuthClient(config.authUrl, { mode: config.auth, sessionUrl: config.sessionUrl })
     const session = await auth.session()
     root.textContent = ''
     render(<Root config={config} auth={auth} signedIn={session !== null} />, root)

@@ -1,0 +1,868 @@
+import { createHash } from 'node:crypto'
+import { parseDate } from '@haraka/message-index'
+import type { MimePart } from '@haraka/message-index'
+import type { AddressPart, Command, CompiledScript, IndexSpec, MatchSpec, SetModifier, Str, Test } from './compile.ts'
+import { validAddress } from './compile.ts'
+import { datePart, originalZone, zoneMinutes } from './date.ts'
+import type { Position } from './lexer.ts'
+import { compare, matchOne, PatternError, relationHolds } from './match.ts'
+import {
+  ADDRESS_HEADERS,
+  addressesOf,
+  fieldValue,
+  type HeaderField,
+  type ParsedAddress,
+  type SieveMessage,
+  splitAddress,
+} from './message.ts'
+import { encodeHeaderValue } from './mime-encode.ts'
+
+type MaybePromise<T> = T | Promise<T>
+
+export interface RunLimits {
+  /** Commands run, tests evaluated and value/key comparisons made. */
+  readonly maxSteps: number
+  /** Distinct redirect addresses per message. */
+  readonly maxRedirects: number
+  /** Nesting of include. */
+  readonly maxIncludeDepth: number
+  /** Value length of one variable (RFC 5229 §6 lets it be truncated). */
+  readonly maxVariableLength: number
+  readonly maxActions: number
+}
+
+export const DEFAULT_RUN_LIMITS: RunLimits = {
+  maxSteps: 250_000,
+  maxRedirects: 4,
+  maxIncludeDepth: 8,
+  maxVariableLength: 64 * 1024,
+  maxActions: 64,
+}
+
+export interface SieveEnvelope {
+  /** The reverse-path, empty for the null sender. */
+  readonly from: string
+  readonly to: string
+  readonly auth?: string | null
+}
+
+/** Everything a script may ask about the world. Each seam is optional; a missing one answers "no". */
+export interface SieveEnvironment {
+  readonly message: SieveMessage
+  readonly envelope: SieveEnvelope
+  readonly now?: () => number
+  /** Minutes east of UTC for `date`/`currentdate` without `:zone`; default the process's local zone. */
+  readonly localZone?: (ms: number) => number
+  /** RFC 7352: the id was recorded and has not expired. */
+  readonly duplicate?: (id: string) => MaybePromise<boolean>
+  readonly mailboxExists?: (name: string) => MaybePromise<boolean>
+  readonly specialUseExists?: (mailbox: string | null, uses: readonly string[]) => MaybePromise<boolean>
+  /** RFC 6609: the named script, compiled; null when it does not exist. A compile error throws. */
+  readonly include?: (name: string, location: 'personal' | 'global') => MaybePromise<CompiledScript | null>
+  /** RFC 5235: the spam likelihood 0–100, null when the message was not tested. */
+  readonly spam?: number | null
+  /** RFC 5235: 0 (not tested) to 5. */
+  readonly virus?: number
+  /** RFC 6134: whether `value` is a member of the list. */
+  readonly list?: (name: string, value: string) => MaybePromise<boolean>
+  readonly validList?: (name: string) => boolean
+  /** RFC 5183 items (`domain`, `host`, `name`, `version`, `location`, `phase`, `remote-host`, `remote-ip`). */
+  readonly environment?: Readonly<Record<string, string>>
+  readonly limits?: Partial<RunLimits>
+}
+
+export type SieveResultAction =
+  | { readonly action: 'keep'; readonly flags: readonly string[]; readonly implicit: boolean }
+  | {
+      readonly action: 'fileinto'
+      readonly mailbox: string
+      readonly flags: readonly string[]
+      readonly create: boolean
+      readonly specialUse: string | null
+    }
+  | { readonly action: 'redirect'; readonly address: string; readonly copy: boolean }
+  | { readonly action: 'discard' }
+  | { readonly action: 'reject' | 'ereject'; readonly reason: string }
+  | {
+      readonly action: 'vacation'
+      readonly reason: string
+      readonly seconds: number | null
+      readonly subject: string | null
+      readonly from: string | null
+      readonly addresses: readonly string[]
+      readonly mime: boolean
+      /** RFC 5230 §4.2: the tracking handle, explicit or derived from the arguments. */
+      readonly handle: string
+    }
+  | {
+      readonly action: 'notify'
+      readonly method: string
+      readonly from: string | null
+      readonly importance: '1' | '2' | '3'
+      readonly options: readonly string[]
+      readonly message: string | null
+    }
+
+export interface DuplicateMark {
+  readonly id: string
+  readonly seconds: number | null
+  /** `:last`, or a first sighting: the expiry restarts now. */
+  readonly refresh: boolean
+}
+
+export interface SieveResult {
+  readonly actions: readonly SieveResultAction[]
+  /** Set when the script failed; `actions` is then the implicit keep alone (RFC 5228 §2.10.6). */
+  readonly error: SieveRuntimeError | null
+  /** RFC 7352 ids to record; only on success. */
+  readonly duplicates: readonly DuplicateMark[]
+  /** The message with the header as editheader left it, or null when unchanged. */
+  readonly edited: Uint8Array | null
+  readonly steps: number
+}
+
+export class SieveRuntimeError extends Error {
+  readonly pos: Position | null
+  constructor(message: string, pos: Position | null) {
+    super(pos ? `line ${pos.line}: ${message}` : message)
+    this.pos = pos
+  }
+}
+
+class Stop {}
+class Return {}
+
+const FLAGS_VAR = '\u0000flags'
+
+/** RFC 5293 §6: these may never be deleted. */
+const PROTECTED = new Set(['received', 'auto-submitted'])
+
+const SUPPORTED_NOTIFY = new Set(['mailto'])
+
+interface Scope {
+  readonly vars: Map<string, string>
+  readonly globals: Set<string>
+}
+
+/** Runs a compiled script. Never throws for a script problem: failures come back in `error` with an implicit keep. */
+export async function run(script: CompiledScript, env: SieveEnvironment): Promise<SieveResult> {
+  const r = new Run(script, env)
+  return r.execute()
+}
+
+class Run {
+  readonly script: CompiledScript
+  readonly env: SieveEnvironment
+  readonly limits: RunLimits
+  readonly msg: SieveMessage
+  headers: readonly HeaderField[]
+  edited = false
+  readonly actions: SieveResultAction[] = []
+  readonly duplicates: DuplicateMark[] = []
+  readonly globals = new Map<string, string>()
+  readonly included = new Set<string>()
+  readonly chain: string[] = []
+  steps = 0
+  implicitKeep = true
+  captures: string[] = []
+  scope: Scope = { vars: new Map(), globals: new Set() }
+  extensions: CompiledScript['extensions']
+
+  constructor(script: CompiledScript, env: SieveEnvironment) {
+    this.script = script
+    this.env = env
+    this.limits = { ...DEFAULT_RUN_LIMITS, ...env.limits }
+    this.msg = env.message
+    this.headers = env.message.headers
+    this.extensions = script.extensions
+  }
+
+  async execute(): Promise<SieveResult> {
+    try {
+      try {
+        await this.block(this.script.commands)
+      } catch (e) {
+        if (!(e instanceof Stop || e instanceof Return)) throw e
+      }
+      this.checkConflicts()
+      if (this.implicitKeep) this.actions.push({ action: 'keep', flags: this.flags(FLAGS_VAR), implicit: true })
+      return {
+        actions: this.actions,
+        error: null,
+        duplicates: this.duplicates,
+        edited: this.edited ? this.msg.withHeaders(this.headers) : null,
+        steps: this.steps,
+      }
+    } catch (e) {
+      if (!(e instanceof SieveRuntimeError)) throw e
+      // RFC 5293 §7: the implicit keep after an error uses the original header
+      return {
+        actions: [{ action: 'keep', flags: [], implicit: true }],
+        error: e,
+        duplicates: [],
+        edited: null,
+        steps: this.steps,
+      }
+    }
+  }
+
+  fail(message: string, pos: Position | null): never {
+    throw new SieveRuntimeError(message, pos)
+  }
+
+  step(pos: Position, n = 1): void {
+    this.steps += n
+    if (this.steps > this.limits.maxSteps) this.fail('instruction limit reached', pos)
+  }
+
+  has(ext: string): boolean {
+    return (this.extensions as ReadonlySet<string>).has(ext)
+  }
+
+  // --- strings and variables
+
+  lookup(name: string, namespace: 'global' | null): string {
+    if (/^[0-9]+$/.test(name)) return this.captures[Number(name)] ?? ''
+    if (namespace === 'global' || this.scope.globals.has(name)) return this.globals.get(name) ?? ''
+    return this.scope.vars.get(name) ?? ''
+  }
+
+  assign(name: string, value: string): void {
+    const v = value.length > this.limits.maxVariableLength ? value.slice(0, this.limits.maxVariableLength) : value
+    if (name.startsWith('global.')) this.globals.set(name.slice(7), v)
+    else if (this.scope.globals.has(name)) this.globals.set(name, v)
+    else this.scope.vars.set(name, v)
+  }
+
+  str(s: Str): string {
+    if (typeof s === 'string') return s
+    let out = ''
+    for (const p of s.parts) out += typeof p === 'string' ? p : this.lookup(p.name, p.namespace)
+    return out
+  }
+
+  strs(list: readonly Str[]): string[] {
+    return list.map((s) => this.str(s))
+  }
+
+  // --- matching
+
+  /** Any value against any key; sets match variables on a :matches/:regex success when variables are in force. */
+  async matchAny(m: MatchSpec, values: readonly string[], keys: readonly Str[], pos: Position): Promise<boolean> {
+    const expanded = this.strs(keys)
+    if (m.match.type === 'count') {
+      const count = String(values.length)
+      this.step(pos, expanded.length)
+      return expanded.some((k) =>
+        relationHolds((m.match as { relation: 'eq' }).relation, compare(m.comparator, count, k)),
+      )
+    }
+    if (m.match.type === 'list') {
+      const list = this.env.list
+      if (!list) return false
+      for (const name of expanded)
+        for (const v of values) {
+          this.step(pos)
+          if (await list(name, v)) return true
+        }
+      return false
+    }
+    const capture = this.has('variables') && (m.match.type === 'matches' || m.match.type === 'regex')
+    const captures: string[] = []
+    for (const v of values)
+      for (const k of expanded) {
+        this.step(pos)
+        let hit: boolean
+        try {
+          hit = matchOne(m, v, k, capture ? captures : undefined)
+        } catch (e) {
+          if (e instanceof PatternError) this.fail(`bad regular expression: ${e.message}`, pos)
+          throw e
+        }
+        if (hit) {
+          if (capture) this.captures = captures
+          return true
+        }
+      }
+    return false
+  }
+
+  // --- header access
+
+  fields(name: string, index: IndexSpec | null): HeaderField[] {
+    const lower = name.toLowerCase()
+    const all = this.headers.filter((h) => h.name.toLowerCase() === lower)
+    if (!index) return all
+    const at = index.last ? all.length - index.index : index.index - 1
+    const f = all[at]
+    return f ? [f] : []
+  }
+
+  addressValues(headers: readonly string[], part: AddressPart, index: IndexSpec | null): string[] {
+    const out: string[] = []
+    for (const h of headers) {
+      if (!ADDRESS_HEADERS.has(h.toLowerCase())) continue
+      for (const f of this.fields(h, index))
+        for (const a of addressesOf(fieldValue(f))) {
+          const v = addressPartOf(a, part, this.detailSeparator())
+          if (v !== null) out.push(v)
+        }
+    }
+    return out
+  }
+
+  detailSeparator(): string {
+    return '+'
+  }
+
+  // --- tests
+
+  async test(t: Test): Promise<boolean> {
+    this.step(t.pos)
+    switch (t.test) {
+      case 'true':
+        return true
+      case 'false':
+        return false
+      case 'not':
+        return !(await this.test(t.operand))
+      case 'allof':
+        for (const o of t.operands) if (!(await this.test(o))) return false
+        return true
+      case 'anyof':
+        for (const o of t.operands) if (await this.test(o)) return true
+        return false
+      case 'exists':
+        return this.strs(t.headers).every((h) => this.headers.some((f) => f.name.toLowerCase() === h.toLowerCase()))
+      case 'size':
+        return t.over ? this.msg.size > t.limit : this.msg.size < t.limit
+      case 'header': {
+        const values = this.strs(t.headers).flatMap((h) => this.fields(h, t.index).map(fieldValue))
+        return this.matchAny(t.match, values, t.keys, t.pos)
+      }
+      case 'address':
+        return this.matchAny(t.match, this.addressValues(this.strs(t.headers), t.part, t.index), t.keys, t.pos)
+      case 'envelope': {
+        const values: string[] = []
+        for (const p of this.strs(t.parts)) {
+          const which = p.toLowerCase()
+          const raw =
+            which === 'from' ? this.env.envelope.from : which === 'to' ? this.env.envelope.to : this.env.envelope.auth
+          if (raw === undefined || raw === null) continue
+          if (which !== 'from' && which !== 'to' && which !== 'auth') this.fail(`unknown envelope part "${p}"`, t.pos)
+          // RFC 5228 §5.4: the null reverse-path is the empty string whatever the address part
+          if (raw === '') {
+            values.push('')
+            continue
+          }
+          const v = addressPartOf(splitAddress(raw), t.part, this.detailSeparator())
+          if (v !== null) values.push(v)
+        }
+        return this.matchAny(t.match, values, t.keys, t.pos)
+      }
+      case 'body':
+        return this.matchAny(t.match, this.bodyValues(t.transform), t.keys, t.pos)
+      case 'date': {
+        const values: string[] = []
+        const part = this.str(t.datePart)
+        for (const f of this.fields(this.str(t.header), t.index)) {
+          const text = fieldValue(f)
+          // RFC 5260 §4: Received carries the date after the last ";"
+          const dateText = f.name.toLowerCase() === 'received' ? text.slice(text.lastIndexOf(';') + 1) : text
+          const ms = parseDate(dateText)
+          if (ms === null) continue
+          const zone = this.zoneFor(t.zone, ms, dateText, t.pos)
+          const v = datePart(ms, zone, part)
+          if (v === null) this.fail(`unknown date part "${part}"`, t.pos)
+          values.push(v as string)
+        }
+        return this.matchAny(t.match, values, t.keys, t.pos)
+      }
+      case 'currentdate': {
+        const ms = this.now()
+        const part = this.str(t.datePart)
+        const v = datePart(ms, this.zoneFor(t.zone, ms, '', t.pos), part)
+        if (v === null) this.fail(`unknown date part "${part}"`, t.pos)
+        return this.matchAny(t.match, [v as string], t.keys, t.pos)
+      }
+      case 'string': {
+        const sources = this.strs(t.sources)
+        // RFC 5229 §5: for :count, empty source strings are not counted
+        const values = t.match.match.type === 'count' ? sources.filter((s) => s !== '') : sources
+        return this.matchAny(t.match, values, t.keys, t.pos)
+      }
+      case 'hasflag': {
+        const names = t.variables ?? [FLAGS_VAR]
+        const flags = names.flatMap((n) => this.flags(n))
+        return this.matchAny(t.match, flags, t.keys, t.pos)
+      }
+      case 'duplicate':
+        return this.duplicate(t)
+      case 'spamtest': {
+        const spam = this.env.spam
+        const value =
+          spam === null || spam === undefined
+            ? '0'
+            : t.percent
+              ? String(Math.round(clamp(spam, 0, 100)))
+              : String(1 + Math.round((clamp(spam, 0, 100) * 9) / 100))
+        return this.matchAny(t.match, [value], [t.value], t.pos)
+      }
+      case 'virustest':
+        return this.matchAny(t.match, [String(clamp(this.env.virus ?? 0, 0, 5))], [t.value], t.pos)
+      case 'valid_notify_method':
+        return this.strs(t.uris).every((u) => validNotifyMethod(u))
+      case 'notify_method_capability': {
+        const uri = this.str(t.uri)
+        if (!validNotifyMethod(uri)) return false
+        // RFC 5435 §5: mailto cannot tell whether the recipient is online
+        if (this.str(t.capability).toLowerCase() !== 'online') return false
+        return this.matchAny(t.match, ['maybe'], t.keys, t.pos)
+      }
+      case 'mailboxexists': {
+        const exists = this.env.mailboxExists
+        if (!exists) return false
+        for (const n of this.strs(t.names)) if (!(await exists(n))) return false
+        return true
+      }
+      case 'specialuse_exists': {
+        const f = this.env.specialUseExists
+        if (!f) return false
+        return f(t.mailbox === null ? null : this.str(t.mailbox), this.strs(t.uses))
+      }
+      case 'valid_ext_list': {
+        const valid = this.env.validList
+        return !!valid && this.strs(t.names).every((n) => valid(n))
+      }
+      case 'ihave':
+        return t.result
+      case 'environment': {
+        const name = this.str(t.name).toLowerCase()
+        const v = this.env.environment?.[name]
+        if (v === undefined) return false
+        return this.matchAny(t.match, [v], t.keys, t.pos)
+      }
+    }
+  }
+
+  now(): number {
+    return (this.env.now ?? Date.now)()
+  }
+
+  zoneFor(zone: Extract<Test, { test: 'date' }>['zone'], ms: number, text: string, pos: Position): number {
+    if (zone.kind === 'zone') {
+      const z = zoneMinutes(this.str(zone.zone))
+      if (z === null) this.fail(`bad time zone "${this.str(zone.zone)}"`, pos)
+      return z as number
+    }
+    if (zone.kind === 'original') return originalZone(text) ?? 0
+    return (this.env.localZone ?? ((t: number) => -new Date(t).getTimezoneOffset()))(ms)
+  }
+
+  async duplicate(t: Extract<Test, { test: 'duplicate' }>): Promise<boolean> {
+    // RFC 7352 §3.3: zero seconds means never a duplicate
+    if (t.seconds === 0) return false
+    let value: string
+    if (t.source.kind === 'uniqueid') value = this.str(t.source.value)
+    else {
+      const name = this.str(t.source.name)
+      // RFC 7352 §3.1: an invalid header name yields false, not an error
+      const f = /^[!-9;-~]+$/.test(name) ? this.fields(name, null)[0] : undefined
+      if (!f) return false
+      value = fieldValue(f)
+    }
+    const id = createHash('sha256')
+      .update(`${this.str(t.handle)}\u0000${value}`)
+      .digest('hex')
+    // RFC 7352 §3: only earlier executions count, so identical tests in one run agree
+    const seen = (await this.env.duplicate?.(id)) ?? false
+    if (!this.duplicates.some((d) => d.id === id))
+      this.duplicates.push({ id, seconds: t.seconds, refresh: t.last || !seen })
+    return seen
+  }
+
+  bodyValues(transform: Extract<Test, { test: 'body' }>['transform']): string[] {
+    if (transform.kind === 'raw') return [this.msg.rawBody()]
+    const out: string[] = []
+    const types = transform.kind === 'content' ? this.strs(transform.types).map((s) => s.toLowerCase()) : null
+    const wanted = (p: MimePart) => {
+      const ct = `${p.contentType.type}/${p.contentType.subtype}`
+      if (!types) return p.contentType.type === 'text'
+      return types.some((t) => {
+        if (t === '') return true
+        if (t.startsWith('/') || t.endsWith('/') || t.split('/').length > 2) return false
+        return t.includes('/') ? t === ct : t === p.contentType.type
+      })
+    }
+    const walk = (p: MimePart) => {
+      if (!types) {
+        if (p.contentType.type === 'text') {
+          const text = this.msg.decodedText(p)
+          out.push(p.contentType.subtype === 'html' ? htmlText(text) : text)
+        }
+      } else if (wanted(p)) {
+        if (p.contentType.type === 'multipart') out.push(...this.prologueEpilogue(p))
+        else if (p.message) out.push(this.msg.text(p.message.header.start, p.message.header.end))
+        else out.push(this.msg.decodedText(p))
+      }
+      for (const c of p.children) walk(c)
+      if (p.message) walk(p.message)
+    }
+    walk(this.msg.root)
+    return out
+  }
+
+  /** RFC 5173 §5.2: a multipart matches with its prologue and epilogue as two strings. */
+  prologueEpilogue(p: MimePart): string[] {
+    const boundary = p.contentType.params.boundary
+    const text = this.msg.text(p.body.start, p.body.end)
+    if (!boundary) return [text]
+    const delimiter = `--${boundary}`
+    const first = text.indexOf(delimiter)
+    const prologue = first < 0 ? text : text.slice(0, first)
+    const close = text.lastIndexOf(`${delimiter}--`)
+    let epilogue = ''
+    if (close >= 0) {
+      const after = text.indexOf('\n', close)
+      epilogue = after < 0 ? '' : text.slice(after + 1)
+    }
+    return [prologue.replace(/\r?\n$/, ''), epilogue]
+  }
+
+  // --- commands
+
+  async block(commands: readonly Command[]): Promise<void> {
+    for (const c of commands) await this.command(c)
+  }
+
+  async command(c: Command): Promise<void> {
+    this.step(c.pos)
+    switch (c.command) {
+      case 'if':
+        for (const b of c.branches)
+          if (b.test === null || (await this.test(b.test))) {
+            await this.block(b.block)
+            return
+          }
+        return
+      case 'stop':
+        throw new Stop()
+      case 'return':
+        throw new Return()
+      case 'keep':
+        this.implicitKeep = false
+        this.add(
+          { action: 'keep', flags: c.flags ? splitFlags(this.strs(c.flags)) : this.flags(FLAGS_VAR), implicit: false },
+          c.pos,
+        )
+        return
+      case 'discard':
+        this.implicitKeep = false
+        this.add({ action: 'discard' }, c.pos)
+        return
+      case 'fileinto': {
+        if (!c.copy) this.implicitKeep = false
+        const mailbox = this.str(c.mailbox)
+        if (!validMailboxName(mailbox)) this.fail(`bad mailbox name "${mailbox}"`, c.pos)
+        this.add(
+          {
+            action: 'fileinto',
+            mailbox,
+            flags: c.flags ? splitFlags(this.strs(c.flags)) : this.flags(FLAGS_VAR),
+            create: c.create,
+            specialUse: c.specialUse === null ? null : this.str(c.specialUse),
+          },
+          c.pos,
+        )
+        return
+      }
+      case 'redirect': {
+        const address = this.str(c.address)
+          .trim()
+          .replace(/^<(.*)>$/, '$1')
+        if (!validAddress(address)) this.fail(`bad redirect address "${address}"`, c.pos)
+        if (!c.copy) this.implicitKeep = false
+        const lower = address.toLowerCase()
+        const redirects = this.actions.filter((a) => a.action === 'redirect')
+        if (redirects.some((a) => a.address.toLowerCase() === lower)) return
+        if (redirects.length >= this.limits.maxRedirects) this.fail('too many redirects', c.pos)
+        this.add({ action: 'redirect', address, copy: c.copy }, c.pos)
+        return
+      }
+      case 'reject':
+      case 'ereject': {
+        if (this.actions.some((a) => a.action === 'reject' || a.action === 'ereject'))
+          this.fail('only one reject per message', c.pos)
+        this.implicitKeep = false
+        this.add({ action: c.command, reason: this.str(c.reason) }, c.pos)
+        return
+      }
+      case 'vacation': {
+        if (this.actions.some((a) => a.action === 'vacation')) this.fail('only one vacation per message', c.pos)
+        const reason = this.str(c.reason)
+        const subject = c.subject === null ? null : this.str(c.subject)
+        const from = c.from === null ? null : this.str(c.from)
+        const addresses = this.strs(c.addresses)
+        // RFC 5230 §4.2: without :handle the arguments identify the response, before variable expansion
+        const handle =
+          c.handle === null
+            ? createHash('sha256')
+                .update(JSON.stringify([c.reason, c.subject, c.from, c.addresses, c.mime]))
+                .digest('hex')
+            : this.str(c.handle)
+        this.add(
+          { action: 'vacation', reason, seconds: c.seconds, subject, from, addresses, mime: c.mime, handle },
+          c.pos,
+        )
+        return
+      }
+      case 'setflag':
+      case 'addflag':
+      case 'removeflag': {
+        const name = c.variable ?? FLAGS_VAR
+        const given = splitFlags(this.strs(c.flags))
+        const current = c.command === 'setflag' ? [] : this.flags(name)
+        let next: string[]
+        if (c.command === 'removeflag') {
+          const drop = new Set(given.map((f) => f.toLowerCase()))
+          next = current.filter((f) => !drop.has(f.toLowerCase()))
+        } else next = splitFlags([...current, ...given])
+        this.assign(name, next.join(' '))
+        return
+      }
+      case 'set':
+        this.assign(c.name, applyModifiers(this.str(c.value), c.modifiers))
+        return
+      case 'notify': {
+        const method = this.str(c.method)
+        if (!validNotifyMethod(method)) this.fail(`unsupported notification method "${method}"`, c.pos)
+        const importance = c.importance === null ? '2' : this.str(c.importance)
+        if (!['1', '2', '3'].includes(importance)) this.fail(':importance must be 1, 2 or 3', c.pos)
+        // RFC 5435 §3.8: duplicate notifications to one method are sent once
+        if (this.actions.some((a) => a.action === 'notify' && a.method === method)) return
+        this.add(
+          {
+            action: 'notify',
+            method,
+            from: c.from === null ? null : this.str(c.from),
+            importance: importance as '1',
+            options: this.strs(c.options),
+            message: c.message === null ? null : this.str(c.message),
+          },
+          c.pos,
+        )
+        return
+      }
+      case 'addheader': {
+        const name = this.str(c.name)
+        if (!/^[!-9;-~]+$/.test(name)) this.fail(`bad header name "${name}"`, c.pos)
+        const field: HeaderField = { name, raw: `${name}: ${encodeHeaderValue(this.str(c.value), name.length + 2)}` }
+        const list = [...this.headers]
+        if (c.last) list.push(field)
+        else list.unshift(field)
+        this.setHeaders(list)
+        return
+      }
+      case 'deleteheader': {
+        const name = this.str(c.name)
+        if (!/^[!-9;-~]+$/.test(name)) this.fail(`bad header name "${name}"`, c.pos)
+        if (PROTECTED.has(name.toLowerCase())) return
+        const candidates = this.fields(name, c.index)
+        const drop = new Set<HeaderField>()
+        for (const f of candidates)
+          if (!c.patterns || (await this.matchAny(c.match, [fieldValue(f)], c.patterns, c.pos))) drop.add(f)
+        if (drop.size) this.setHeaders(this.headers.filter((f) => !drop.has(f)))
+        return
+      }
+      case 'include':
+        await this.include(c)
+        return
+      case 'global':
+        for (const n of c.names) this.scope.globals.add(n)
+        return
+      case 'error':
+        this.fail(this.str(c.message), c.pos)
+    }
+  }
+
+  async include(c: Extract<Command, { command: 'include' }>): Promise<void> {
+    const key = `${c.location}:${c.name}`
+    if (c.once && this.included.has(key)) return
+    if (this.chain.includes(key)) this.fail(`include loop through "${c.name}"`, c.pos)
+    if (this.chain.length >= this.limits.maxIncludeDepth) this.fail('includes nested too deeply', c.pos)
+    let script: CompiledScript | null
+    try {
+      script = this.env.include ? await this.env.include(c.name, c.location) : null
+    } catch (e) {
+      this.fail(`cannot include "${c.name}": ${(e as Error).message}`, c.pos)
+    }
+    if (!script) {
+      if (c.optional) return
+      this.fail(`included script "${c.name}" does not exist`, c.pos)
+    }
+    this.included.add(key)
+    this.chain.push(key)
+    const saved = { scope: this.scope, extensions: this.extensions }
+    this.scope = { vars: new Map(), globals: new Set() }
+    this.extensions = (script as CompiledScript).extensions
+    try {
+      await this.block((script as CompiledScript).commands)
+    } catch (e) {
+      if (!(e instanceof Return)) throw e
+    } finally {
+      this.scope = saved.scope
+      this.extensions = saved.extensions
+      this.chain.pop()
+    }
+  }
+
+  setHeaders(fields: readonly HeaderField[]): void {
+    this.headers = fields
+    this.edited = true
+  }
+
+  add(a: SieveResultAction, pos: Position): void {
+    if (this.actions.length >= this.limits.maxActions) this.fail('too many actions', pos)
+    this.actions.push(a)
+  }
+
+  flags(name: string): string[] {
+    return splitFlags([this.lookup(name, null)])
+  }
+
+  /** RFC 5429 §2.4 and RFC 5230 §4.7: reject excludes delivery and vacation. */
+  checkConflicts(): void {
+    const reject = this.actions.find((a) => a.action === 'reject' || a.action === 'ereject')
+    if (!reject) return
+    const other = this.actions.find((a) => ['keep', 'fileinto', 'redirect', 'vacation'].includes(a.action))
+    if (other) this.fail(`${reject.action} cannot be combined with ${other.action}`, null)
+  }
+}
+
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
+
+function addressPartOf(a: ParsedAddress, part: AddressPart, separator: string): string | null {
+  switch (part) {
+    case 'all':
+      return a.address
+    case 'localpart':
+      return a.localpart
+    case 'domain':
+      return a.domain
+    case 'user': {
+      const i = a.localpart.indexOf(separator)
+      return i < 0 ? a.localpart : a.localpart.slice(0, i)
+    }
+    case 'detail': {
+      // RFC 5233 §4: no separator means no detail, which matches nothing
+      const i = a.localpart.indexOf(separator)
+      return i < 0 ? null : a.localpart.slice(i + separator.length)
+    }
+  }
+}
+
+/** RFC 3501 flag: an atom, or a backslash and an atom; \Recent belongs to the server. */
+const FLAG = /^\\?[!#$&'+-[^-z|}~]+$/
+
+/**
+ * RFC 5232 §3: flags are space-separated in each string; duplicates (case-insensitive) collapse and invalid flags are
+ * ignored (§2.1).
+ */
+export function splitFlags(values: readonly string[]): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const v of values)
+    for (const f of v.split(' ')) {
+      if (!FLAG.test(f) || f.toLowerCase() === '\\recent' || seen.has(f.toLowerCase())) continue
+      seen.add(f.toLowerCase())
+      out.push(f)
+    }
+  return out
+}
+
+/** RFC 5229 §4.1 (`:quoteregex` from the regex draft, `:encodeurl` from RFC 5435 §6). */
+export function applyModifiers(value: string, modifiers: readonly SetModifier[]): string {
+  let v = value
+  for (const m of modifiers) {
+    switch (m) {
+      case 'length':
+        v = String([...v].length)
+        break
+      case 'quotewildcard':
+        v = v.replace(/[*?\\]/g, '\\$&')
+        break
+      case 'quoteregex':
+        v = v.replace(/[\\^$.|?*+()[\]{}]/g, '\\$&')
+        break
+      case 'encodeurl':
+        v = encodeURIComponent(v).replace(
+          /[!'()*]/g,
+          (c) => `%${(c.codePointAt(0) as number).toString(16).toUpperCase()}`,
+        )
+        break
+      case 'lower':
+        v = v.toLowerCase()
+        break
+      case 'upper':
+        v = v.toUpperCase()
+        break
+      case 'lowerfirst':
+        v = v.charAt(0).toLowerCase() + v.slice(1)
+        break
+      case 'upperfirst':
+        v = v.charAt(0).toUpperCase() + v.slice(1)
+        break
+    }
+  }
+  return v
+}
+
+/** RFC 5436: `mailto:` with at least one valid recipient address. */
+export function validNotifyMethod(uri: string): boolean {
+  const colon = uri.indexOf(':')
+  if (colon <= 0 || !SUPPORTED_NOTIFY.has(uri.slice(0, colon).toLowerCase())) return false
+  return mailtoRecipients(uri).length > 0
+}
+
+/** RFC 6068 recipients of a mailto URI: the path and every `to=` field. */
+export function mailtoRecipients(uri: string): string[] {
+  const rest = uri.slice(uri.indexOf(':') + 1)
+  const q = rest.indexOf('?')
+  const path = q < 0 ? rest : rest.slice(0, q)
+  const out: string[] = []
+  const add = (s: string) => {
+    for (const part of s.split(',')) {
+      let a: string
+      try {
+        a = decodeURIComponent(part).trim()
+      } catch {
+        continue
+      }
+      if (a && validAddress(a)) out.push(a)
+    }
+  }
+  add(path)
+  if (q >= 0)
+    for (const pair of rest.slice(q + 1).split('&')) {
+      const eq = pair.indexOf('=')
+      if (eq > 0 && pair.slice(0, eq).toLowerCase() === 'to') add(pair.slice(eq + 1))
+    }
+  return out
+}
+
+/** RFC 5490 / RFC 3501: a mailbox name must be non-empty UTF-8 without control characters. */
+function validMailboxName(name: string): boolean {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: mailbox names exclude exactly these
+  return name.length > 0 && name.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(name)
+}
+
+function htmlText(html: string): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+}

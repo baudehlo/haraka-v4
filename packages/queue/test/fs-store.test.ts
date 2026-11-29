@@ -360,6 +360,12 @@ test('an unusable directory fails open and every call; a closed store refuses ca
     await assert.rejects(store.ready(), { code: 'QUEUE_IO' })
   }))
 
+/** Waits for `cond` with a deadline long enough for a loaded CI machine (fsync on every write). */
+async function until(cond: () => boolean, ms = 30_000): Promise<void> {
+  const end = Date.now() + ms
+  while (!cond() && Date.now() < end) await sleep(5)
+}
+
 test('the conformance host serves its ops over a channel', async () =>
   withDir(async ({ dir }) => {
     const sent: { id?: number; ok?: boolean; result?: unknown; error?: string; event?: unknown; ready?: boolean }[] = []
@@ -375,7 +381,7 @@ test('the conformance host serves its ops over a channel', async () =>
       assert.deepEqual(sent.shift(), { ready: true })
       const call = async (id: number, op: string, ...args: unknown[]) => {
         deliver({ id, op, args } as never)
-        for (let i = 0; i < 200 && !sent.some((m) => m.id === id); i++) await sleep(5)
+        await until(() => sent.some((m) => m.id === id))
         return sent.find((m) => m.id === id)
       }
       const ids = (await call(1, 'enqueue', ['a@x.example'], 'body'))?.result as string[]
@@ -388,6 +394,7 @@ test('the conformance host serves its ops over a channel', async () =>
       const second = (await call(7, 'lease', 'y.example', 1, 60_000))?.result as { token: string }[]
       assert.equal((await call(8, 'finish', second[0]?.token, 'complete'))?.ok, true)
       assert.equal((await call(5, 'nope'))?.ok, false)
+      await until(() => sent.filter((m) => m.event).length >= 3)
       assert.deepEqual(
         sent.filter((m) => m.event).map((m) => (m.event as { event: string }).event),
         ['deferred', 'delivered', 'delivered'],

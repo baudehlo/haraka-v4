@@ -1,0 +1,264 @@
+import { randomBytes } from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { type AuthConfig, authConfigSchema, openDirectory } from '@haraka/auth'
+import { autoconfigConfigShape, clientSettings, mtaStsPolicy } from '@haraka/autoconfig'
+import { schema } from '@haraka/config'
+import { createLogger, type DnsResolver, type DomainName, type PrincipalId } from '@haraka/core'
+import {
+  DkimKeyDirectory,
+  type DnsRecord,
+  type DoctorReport,
+  domainRecords,
+  mxHosts,
+  type OnboardConfig,
+  onboardConfigShape,
+  runDoctor,
+  zoneFile,
+} from '@haraka/onboard'
+
+/** Port numbers for the listeners; `ephemeral` binds every one to port 0 (tests). */
+export type PortPlan = 'standard' | 'ephemeral' | { readonly offset: number }
+
+export interface QuickstartOptions {
+  readonly domain: string
+  /** The install root to create. */
+  readonly dir: string
+  /** The server's host name (config/me, MX, client settings). Default `mail.<domain>`. */
+  readonly host?: string
+  /** The first operator; default `admin@<domain>`. */
+  readonly admin?: string
+  /** Default: a generated one, printed once. */
+  readonly password?: string
+  readonly ports?: PortPlan
+  /** Listen address; default `0.0.0.0` (standard ports), else `127.0.0.1`. */
+  readonly listen?: string
+  /** Public addresses for SPF, A/AAAA and the PTR check. */
+  readonly ipv4?: readonly string[]
+  readonly ipv6?: readonly string[]
+  /** Write over an existing install. */
+  readonly force?: boolean
+}
+
+export interface QuickstartSeams {
+  /** A first TLS certificate for these names (PEM). */
+  readonly certificate: (names: readonly string[]) => { readonly key: string; readonly cert: string }
+  /** The doctor's resolver; null skips the doctor. */
+  readonly dns: DnsResolver | null
+  readonly out: (text: string) => void
+  readonly now?: () => number
+}
+
+export interface QuickstartResult {
+  readonly dir: string
+  readonly admin: string
+  readonly password: string
+  readonly records: readonly DnsRecord[]
+  readonly doctor: DoctorReport | null
+}
+
+const SERVICES = [
+  '@haraka/auth',
+  'store',
+  'smtp',
+  '@haraka/managesieve',
+  'deliver',
+  'outbound',
+  '@haraka/imap',
+  '@haraka/jmap',
+  '@haraka/webmail',
+  '@haraka/autoconfig',
+  '@haraka/onboard',
+  '@haraka/admin-ui',
+]
+
+type Ini = Readonly<Record<string, Readonly<Record<string, string | number | boolean>>>>
+
+export function ini(sections: Ini): string {
+  return `${Object.entries(sections)
+    .map(([name, keys]) => [`[${name}]`, ...Object.entries(keys).map(([k, v]) => `${k}=${v}`)].join('\n'))
+    .join('\n\n')}\n`
+}
+
+const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
+
+/** A password users can read back: 20 base32 characters, 100 bits. */
+export function generatedPassword(): string {
+  const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789'
+  return [...randomBytes(20)].map((b) => alphabet[b % 32]).join('')
+}
+
+export function portsOf(plan: PortPlan) {
+  const std = { mx: 25, submission: 587, submissions: 465, imap: 143, imaps: 993, managesieve: 4190, http: 443 }
+  if (plan === 'standard') return std
+  const add = plan === 'ephemeral' ? null : plan.offset
+  return Object.fromEntries(Object.entries(std).map(([k, v]) => [k, add === null ? 0 : v + add])) as typeof std
+}
+
+/** The config files of a suite install (path relative to the root → content). Absolute paths keep it location-proof. */
+export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | 'dir' | 'host'>> & QuickstartOptions) {
+  const root = path.resolve(o.dir)
+  const data = (p: string) => path.join(root, 'data', p)
+  const ports = portsOf(o.ports ?? 'standard')
+  const listen = o.listen ?? (o.ports === undefined || o.ports === 'standard' ? '0.0.0.0' : '127.0.0.1')
+  const ip6 = listen.includes(':') ? `[${listen}]` : listen
+  const publicPort = (p: number, std: number) => (p === std || p === 0 ? '' : `:${p}`)
+  const url = `https://${o.host}${publicPort(ports.http, 443)}`
+  const files: Record<string, string> = {
+    'config/me': `${o.host}\n`,
+    'config/services': `# Services in start order (docs/s-server/DECISIONS.md S1). Written by haraka quickstart.\n${SERVICES.join('\n')}\n`,
+    'config/plugins':
+      '# Native DKIM signing of outgoing mail with the keys in config/dkim (onboard manages them).\ndkim_sign\n',
+    'config/log.ini': ini({ main: { level: 'info', format: 'text' } }),
+    'config/smtp.ini': ini({
+      main: { nodes: 0, drain_timeout: '10s' },
+      'listener:mx': { host: listen, port: ports.mx, tls: 'starttls', auth: 'none' },
+      'listener:submission': { host: listen, port: ports.submission, tls: 'starttls', auth: 'required' },
+      'listener:submissions': { host: listen, port: ports.submissions, tls: 'implicit', auth: 'required' },
+    }),
+    'config/tls.ini': ini({ main: { key: 'tls_key.pem', cert: 'tls_cert.pem', min_version: 'TLSv1.2' } }),
+    'config/http.ini': ini({ main: { host: listen, port: ports.http, tls: true } }),
+    'config/queue.ini': ini({ main: { dir: path.join(root, 'queue') } }),
+    'config/store.ini': ini({
+      main: { driver: 'sqlite', blob: 'fs' },
+      processes: { count: 0 },
+      sqlite: { dir: data('accounts') },
+      fs: { dir: data('blobs') },
+    }),
+    'config/outbound.ini': ini({ main: { me: o.host } }),
+    'config/deliver.ini': ini({ main: { concurrency: 4 }, srs: { secret: randomBytes(24).toString('hex') } }),
+    'config/managesieve.ini': ini({
+      'listener:managesieve': { host: listen, port: ports.managesieve, tls: 'starttls' },
+    }),
+    'config/auth.ini': ini({
+      main: { secret_key: randomBytes(32).toString('hex') },
+      directory: { backend: 'sqlite', path: data('directory.sqlite') },
+      web: { origins: url },
+    }),
+    'config/imap.ini': ini({ listener: { imap: `${ip6}:${ports.imap}`, imaps: `${ip6}:${ports.imaps}` } }),
+    'config/jmap.ini': ini({ main: { hostname: o.host, public_url: url } }),
+    'config/webmail.ini': ini({ main: { title: `${o.domain} mail` } }),
+    'config/autoconfig.ini': ini({ main: { host: o.host, name: o.domain }, mta_sts: { mode: 'testing' } }),
+    'config/onboard.ini': ini({
+      main: { mx: o.host, ipv4: (o.ipv4 ?? []).join(','), ipv6: (o.ipv6 ?? []).join(',') },
+      acme: { enabled: false, email: `postmaster@${o.domain}`, listen: ports.http === 443 ? `${ip6}:80` : '' },
+    }),
+    'config/dkim_sign.ini': ini({ main: { keys_dir: path.join(root, 'config', 'dkim') } }),
+  }
+  return files
+}
+
+const parse = <T>(s: { '~standard': { validate(v: unknown): unknown } }, v: unknown): T => {
+  const r = s['~standard'].validate(v) as { value?: T; issues?: unknown }
+  if (r.issues) throw new Error(`quickstart: invalid generated config: ${JSON.stringify(r.issues)}`)
+  return r.value as T
+}
+
+/**
+ * `haraka quickstart <domain>`: writes a working install (SMTP, IMAP, JMAP, webmail, admin; SQLite + blob-fs), creates
+ * the first operator, a DKIM key and a self-signed certificate, prints the DNS records to publish and runs the doctor.
+ */
+export async function quickstart(options: QuickstartOptions, seams: QuickstartSeams): Promise<QuickstartResult> {
+  const domain = options.domain.toLowerCase()
+  if (!DOMAIN.test(domain)) throw new Error(`quickstart: not a domain name: ${options.domain}`)
+  const host = (options.host ?? `mail.${domain}`).toLowerCase()
+  if (!DOMAIN.test(host)) throw new Error(`quickstart: not a host name: ${host}`)
+  const admin = (options.admin ?? `admin@${domain}`).toLowerCase()
+  if (!admin.endsWith(`@${domain}`)) throw new Error(`quickstart: the admin address must be in ${domain}`)
+  const root = path.resolve(options.dir)
+  const exists = await fs.stat(path.join(root, 'config', 'services')).then(
+    () => true,
+    () => false,
+  )
+  if (exists && !options.force) throw new Error(`quickstart: ${root} already has an install (use --force to overwrite)`)
+  const password = options.password ?? generatedPassword()
+  const files = quickstartFiles({ ...options, domain, host, dir: root })
+
+  for (const d of ['config', 'data', 'queue']) await fs.mkdir(path.join(root, d), { recursive: true, mode: 0o750 })
+  for (const [name, content] of Object.entries(files)) {
+    const secret = name === 'config/auth.ini' || name === 'config/deliver.ini'
+    await fs.writeFile(path.join(root, name), content, { mode: secret ? 0o600 : 0o644 })
+  }
+  const tls = seams.certificate([host, `mta-sts.${domain}`, `autoconfig.${domain}`, `autodiscover.${domain}`])
+  await fs.writeFile(path.join(root, 'config', 'tls_key.pem'), tls.key, { mode: 0o600 })
+  await fs.writeFile(path.join(root, 'config', 'tls_cert.pem'), tls.cert)
+
+  // the first operator, written straight into the directory so no password sits in a config file
+  const log = createLogger({ sinks: [] }, { scope: 'boot' })
+  const authCfg = parse<AuthConfig>(authConfigSchema, {
+    main: { secret_key: /secret_key=(\w+)/.exec(files['config/auth.ini'] as string)?.[1] },
+    directory: { backend: 'sqlite', path: path.join(root, 'data', 'directory.sqlite') },
+  })
+  const dir = await openDirectory(authCfg, root, log, {})
+  try {
+    const a = dir.directory.admin
+    if (!a) throw new Error('quickstart: the directory is read-only')
+    await a.upsertDomain({ name: domain as DomainName, tenant: null, kind: 'local' })
+    const existing = await dir.directory.lookup(admin)
+    const p =
+      existing ??
+      (await a.upsertPrincipal({
+        kind: 'individual',
+        name: admin,
+        tenant: null,
+        account: null,
+        emails: [admin],
+        disabled: false,
+        members: [] as PrincipalId[],
+        roles: ['operator'],
+      }))
+    await a.setPassword(p.id, password)
+    // RFC 5321 §4.5.1: postmaster must exist; it also receives the DMARC and TLS-RPT reports
+    if (admin !== `postmaster@${domain}`)
+      await a.upsertAlias({ address: `postmaster@${domain}`, targets: [admin], tenant: null })
+  } finally {
+    await dir.close()
+  }
+
+  const keys = new DkimKeyDirectory(path.join(root, 'config', 'dkim'), seams.now)
+  if (!(await keys.list(domain)).some((k) => k.state === 'active')) await keys.generate(domain)
+
+  const onboardCfg = parse<OnboardConfig>(schema(onboardConfigShape), {
+    main: { mx: host, ipv4: (options.ipv4 ?? []).join(','), ipv6: (options.ipv6 ?? []).join(',') },
+  })
+  const client = clientSettings(
+    parse(schema(autoconfigConfigShape), { main: { host, name: domain }, mta_sts: { mode: 'testing' } }),
+    host,
+  )
+  const records = domainRecords({ domain, me: host, config: onboardCfg, client, dkim: await keys.list(domain) })
+
+  const out = seams.out
+  out(`Haraka is set up in ${root}\n\n`)
+  out(
+    `  admin:     ${admin}\n  password:  ${password}${options.password ? '' : '   (generated: shown once, change it in the admin UI)'}\n`,
+  )
+  const ports = portsOf(options.ports ?? 'standard')
+  const web = `https://${host}${ports.http === 443 ? '' : `:${ports.http}`}`
+  out(`  admin UI:  ${web}/admin/\n  webmail:   ${web}/webmail/\n\n`)
+  out('Start it with:\n\n')
+  out(`  haraka -c ${root}\n\n`)
+  out('The certificate is self-signed: browsers and mail clients warn until you set [acme] enabled=true in\n')
+  out("config/onboard.ini (Let's Encrypt, HTTP-01 on port 80) or put a real certificate in config/tls_*.pem.\n\n")
+  out(`Publish these DNS records for ${domain} (zone-file form):\n\n${zoneFile(records)}\n\n`)
+  out(`Reverse DNS (PTR) of the server's addresses must name ${host}; ask your hosting provider.\n\n`)
+
+  let doctor: DoctorReport | null = null
+  if (seams.dns) {
+    doctor = await runDoctor(
+      {
+        domain,
+        records,
+        mxHosts: mxHosts({ config: onboardCfg, me: host }),
+        addresses: [...onboardCfg.main.ipv4, ...onboardCfg.main.ipv6],
+        mtaStsPolicy: mtaStsPolicy(client.mtaSts),
+      },
+      { dns: seams.dns, ...(seams.now ? { now: seams.now } : {}) },
+    )
+    out(`DNS check (re-run it from the admin UI once the records are published):\n\n`)
+    for (const c of doctor.checks) out(`  ${c.status.padEnd(7)} ${c.id}${c.status === 'ok' ? '' : `: ${c.message}`}\n`)
+    out(
+      `\n${doctor.ok ? 'All required records are in place.' : 'Some required records are missing or wrong (see above).'}\n`,
+    )
+  }
+  return { dir: root, admin, password, records, doctor }
+}

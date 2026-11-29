@@ -66,5 +66,19 @@ export const SCHEMA_V1: readonly string[] = [
   )`,
 ]
 
-export const MIGRATIONS: readonly (readonly string[])[] = [SCHEMA_V1]
+/** v2: WebAuthn credentials (passkeys), looked up by credential id at sign-in. */
+export const SCHEMA_V2: readonly string[] = [
+  `CREATE TABLE webauthn_credentials (
+    id TEXT PRIMARY KEY,
+    principal TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+    public_key TEXT NOT NULL,
+    sign_count BIGINT NOT NULL,
+    label TEXT,
+    created_at BIGINT NOT NULL,
+    last_used_at BIGINT
+  )`,
+  'CREATE INDEX webauthn_principal ON webauthn_credentials(principal)',
+]
+
+export const MIGRATIONS: readonly (readonly string[])[] = [SCHEMA_V1, SCHEMA_V2]
 export const SCHEMA_VERSION = MIGRATIONS.length

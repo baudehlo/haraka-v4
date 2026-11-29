@@ -3,7 +3,8 @@ import type { MessageIndex } from '@haraka/message-index'
 import type { Change } from '../changes.ts'
 import type { AccountRow, MailboxCounts, MailboxRow, MessageRow, Tables } from '../core/tables.ts'
 import { hasFlag, keywordsOf } from '../flags.ts'
-import type { AclEntry, Flag } from '../model.ts'
+import type { AclEntry, Flag, SearchQuery } from '../model.ts'
+import { needsIndex } from '../query.ts'
 
 type StoredMessage = MessageRow & { readonly index: MessageIndex }
 
@@ -31,6 +32,8 @@ export class MemoryTables implements Tables {
   readonly #acl = new Map<MailboxId, Map<string, string>>()
   readonly #metadata = new Map<MailboxId | null, Map<string, Uint8Array>>()
   #journal: (() => void)[] | null = null
+  /** Each mailbox's UIDs, ascending, built on demand; dropped by every insert, delete and rollback. */
+  readonly #sorted = new Map<MailboxId, Uint32Array>()
 
   #undo(fn: () => void): void {
     this.#journal?.push(fn)
@@ -55,6 +58,7 @@ export class MemoryTables implements Tables {
     } catch (err) {
       this.#journal = null
       for (const undo of journal.reverse()) undo()
+      this.#sorted.clear()
       throw err
     }
   }
@@ -88,6 +92,7 @@ export class MemoryTables implements Tables {
   }
 
   removeMailbox(id: MailboxId): void {
+    this.#sorted.delete(id)
     this.#put(this.#mailboxes, id, undefined)
     this.#put(this.#messages, id, undefined)
     this.#put(this.#acl, id, undefined)
@@ -99,8 +104,17 @@ export class MemoryTables implements Tables {
   }
 
   /** Map order is UID order: inserts only ever take UIDNEXT, and an undone delete re-sorts. */
+  #uids(id: MailboxId): Uint32Array {
+    let uids = this.#sorted.get(id)
+    if (!uids) {
+      uids = Uint32Array.from(this.#box(id).keys())
+      this.#sorted.set(id, uids)
+    }
+    return uids
+  }
+
   uids(id: MailboxId): Uint32Array {
-    return Uint32Array.from(this.#box(id).keys())
+    return this.#uids(id).slice()
   }
 
   messages(id: MailboxId, uids: readonly Uid[], withIndex: boolean): MessageRow[] {
@@ -113,14 +127,27 @@ export class MemoryTables implements Tables {
     return out
   }
 
-  scan(id: MailboxId, after: Uid, limit: number, withIndex: boolean): MessageRow[] {
+  scan(id: MailboxId, after: Uid, limit: number, withIndex: boolean, until = Number.POSITIVE_INFINITY): MessageRow[] {
+    const uids = this.#uids(id)
+    const box = this.#box(id)
+    let lo = 0
+    let hi = uids.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if ((uids[mid] as number) <= after) lo = mid + 1
+      else hi = mid
+    }
     const out: MessageRow[] = []
-    for (const row of this.#box(id).values()) {
-      if (row.uid <= after) continue
-      if (out.length === limit) break
+    for (let i = lo; i < uids.length && out.length < limit && (uids[i] as number) <= until; i++) {
+      const row = box.get(uids[i] as number) as StoredMessage
       out.push(withIndex ? row : withoutIndex(row))
     }
     return out
+  }
+
+  search(id: MailboxId, q: SearchQuery, after: Uid, limit: number) {
+    const rows = this.scan(id, after, limit, needsIndex(q))
+    return { rows, last: rows.length < limit ? null : (rows.at(-1) as MessageRow).uid }
   }
 
   changedUids(id: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {
@@ -134,20 +161,25 @@ export class MemoryTables implements Tables {
 
   counts(id: MailboxId): MailboxCounts {
     let unseen = 0
+    let firstUnseen: Uid | null = null
     let deleted = 0
     let size = 0
     const keywords = new Map<string, string>()
     const box = this.#box(id)
     for (const row of box.values()) {
-      if (!hasFlag(row.flags, '\\Seen')) unseen++
+      if (!hasFlag(row.flags, '\\Seen')) {
+        unseen++
+        firstUnseen ??= row.uid
+      }
       if (hasFlag(row.flags, '\\Deleted')) deleted++
       size += row.size
       for (const k of keywordsOf(row.flags)) if (!keywords.has(k.toLowerCase())) keywords.set(k.toLowerCase(), k)
     }
-    return { messages: box.size, unseen, deleted, size, keywords: [...keywords.values()] }
+    return { messages: box.size, unseen, firstUnseen, deleted, size, keywords: [...keywords.values()] }
   }
 
   insertMessage(row: StoredMessage): void {
+    this.#sorted.delete(row.mailbox)
     this.#put(this.#box(row.mailbox), row.uid, row)
   }
 
@@ -160,6 +192,7 @@ export class MemoryTables implements Tables {
     const box = this.#box(id)
     const row = box.get(uid) as StoredMessage
     box.delete(uid)
+    this.#sorted.delete(id)
     this.#undo(() => {
       box.set(uid, row)
       const sorted = [...box.entries()].sort((a, b) => a[0] - b[0])

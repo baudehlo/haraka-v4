@@ -280,3 +280,25 @@ test('bootstrap accounts file: domains, accounts with aliases, roles; ctx.root r
   const { service } = await import('@haraka/auth')
   assert.equal(service, authServiceFactory)
 })
+
+test('an [ldap] url next to the internal directory routes its domains to LDAP', async () => {
+  const { ctx } = context({
+    auth: {
+      main: fast,
+      kv: { backend: 'memory' },
+      ldap: {
+        url: 'ldap://127.0.0.1:1',
+        bind_dn: 'cn=x',
+        bind_password: 'x',
+        base_dn: 'dc=x',
+        domains: ['corp.example:postmaster'],
+        timeout: '200ms',
+      },
+    },
+  })
+  const svc = await createAuthService(ctx, { cwd: fs.mkdtempSync(path.join(tmp, 'routed-')) })
+  assert.match(svc.directory.name, /^routed\(/)
+  await assert.rejects(svc.directory.lookup('x@corp.example'))
+  assert.equal(await svc.directory.lookup('x@example.com'), null)
+  await svc.close()
+})

@@ -344,6 +344,38 @@ export function directoryKit(name: string, target: KitTarget): void {
       await rejectsCode(admin().setTotp('p-ghost' as PrincipalId, null), 'DIRECTORY_NOT_FOUND')
     })
 
+    test('WebAuthn credentials: add, find, list, counter, revoke', async () => {
+      const bob = (await dir.lookup('bob')) as NonNullable<Awaited<ReturnType<typeof dir.lookup>>>
+      const cred = {
+        id: 'cred-1',
+        principal: bob.id,
+        publicKey: { kty: 'OKP', crv: 'Ed25519', x: 'AA' },
+        signCount: 0,
+        label: 'key',
+        createdAt: now,
+      }
+      await dir.webauthn.add(cred)
+      await rejectsCode(dir.webauthn.add(cred), 'DIRECTORY_CONFLICT')
+      assert.deepEqual(await dir.webauthn.find('cred-1'), cred)
+      assert.equal(await dir.webauthn.find('nope'), null)
+      assert.deepEqual(
+        (await dir.webauthn.list(bob.id)).map((c) => c.id),
+        ['cred-1'],
+      )
+      assert.equal(await dir.webauthn.used('cred-1', 0, now), true)
+      assert.equal(await dir.webauthn.used('cred-1', 5, now), true)
+      assert.equal(await dir.webauthn.used('cred-1', 5, now), false)
+      assert.equal(await dir.webauthn.used('cred-1', 0, now), false)
+      assert.equal((await dir.webauthn.find('cred-1'))?.signCount, 5)
+      const listed = (await dir.credentials(bob.id)).find((c) => c.id === 'cred-1')
+      assert.deepEqual([listed?.kind, listed?.label, listed?.lastUsedAt], ['webauthn', 'key', now])
+      await dir.webauthn.add({ ...cred, id: 'cred-2', label: undefined })
+      assert.equal((await dir.webauthn.find('cred-2'))?.label, undefined)
+      await admin().revokeCredential(bob.id, 'cred-1')
+      await admin().revokeCredential(bob.id, 'cred-2')
+      assert.deepEqual(await dir.webauthn.list(bob.id), [])
+    })
+
     test('listing principals: tenant, kind, search, paging', async () => {
       const page1 = await admin().listPrincipals({ limit: 2 })
       assert.equal(page1.items.length, 2)

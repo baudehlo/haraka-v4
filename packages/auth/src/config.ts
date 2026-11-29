@@ -76,6 +76,8 @@ export const authConfigShape = {
     origins: 'list=',
     issuer: 'string=Haraka',
     min_password_length: { type: 'int', default: 8, min: 1 },
+    /** WebAuthn relying party id (a registrable domain suffix of the web host); unset = the request's host. */
+    rp_id: 'host?',
   },
   /** First start with an empty directory: create this operator. */
   bootstrap: {

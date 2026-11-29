@@ -26,10 +26,11 @@ describe('crash injection never takes the process down (00 §8 phase 1 exit chec
   let server: Server
   let port = 0
   let http = 0
+  let dir = ''
   const log = recordSink()
   before(async () => {
     fs.mkdirSync(work, { recursive: true })
-    const dir = writeCrashInstance(path.join(work, `crash-${process.pid}`), 0, 0)
+    dir = writeCrashInstance(path.join(work, `crash-${process.pid}`), 0, 0)
     process.env.HARAKA = dir
     process.env.HARAKA_TEST_ROOT = dir
     server = await createServer({ config: { dir: path.join(dir, 'config') }, log: { sinks: [log] } })
@@ -37,9 +38,10 @@ describe('crash injection never takes the process down (00 §8 phase 1 exit chec
     http = server.http?.port as number
   })
   after(async () => {
-    await server.close()
+    await server?.close()
     delete process.env.HARAKA
     delete process.env.HARAKA_TEST_ROOT
+    fs.rmSync(dir, { recursive: true, force: true })
   })
 
   it('every injected crash costs one 4xx; the server keeps serving', async () => {
@@ -54,13 +56,16 @@ describe('crash injection never takes the process down (00 §8 phase 1 exit chec
   it('the real CLI process survives every case, a dropped promise included', async () => {
     const lines: string[] = []
     const dir = path.join(work, `crash-cli-${process.pid}`)
-    const code = await main(
-      ['--dir', dir, '--port', String(await closedPort()), '--http', String(await closedPort())],
-      (s) => void lines.push(s),
-    )
-    assert.equal(code, 0, lines.join(''))
-    assert.ok(lines.includes('process alive: true\n'))
-    fs.rmSync(dir, { recursive: true, force: true })
+    try {
+      const code = await main(
+        ['--dir', dir, '--port', String(await closedPort()), '--http', String(await closedPort())],
+        (s) => void lines.push(s),
+      )
+      assert.equal(code, 0, lines.join(''))
+      assert.ok(lines.includes('process alive: true\n'))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
