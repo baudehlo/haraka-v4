@@ -1,0 +1,300 @@
+import type { Cancellable, DnsResolver, EsmtpParams, Logger, Reply } from '@haraka/core'
+import type {
+  DeliveryReport,
+  MxHost,
+  OutboundTransport,
+  QueueItem,
+  QueueRecipient,
+  RecipientOutcome,
+  TlsAttempt,
+  TlsFailureType,
+  TlsPolicy,
+} from '@haraka/queue'
+import { mailParams, planTls, rcptParams, recipientDsn, type TlsStep, type Unsendable } from '@haraka/smtp'
+import type { TlsOptions } from '@haraka/wire'
+import { isUtf8 } from './address.ts'
+import { type ClientTimeouts, localReply, SmtpClient, SmtpFailure } from './client.ts'
+import { type Dialer, socketDialer } from './dial.ts'
+import { type AddressPreference, isLocalAddress, resolveHost } from './mx.ts'
+import type { ConnectionPool } from './pool.ts'
+
+export interface SmtpTransportOptions {
+  readonly name: string
+  readonly mode: 'smtp' | 'lmtp'
+  readonly helo: string
+  readonly dns: DnsResolver
+  readonly pool: ConnectionPool
+  readonly dialer?: Dialer
+  readonly preference?: AddressPreference
+  /** Deliver to loopback/link-local MX addresses (off: an MX there is a misconfiguration or a loop). */
+  readonly localMxOk?: boolean
+  readonly timeouts: ClientTimeouts & { readonly connectMs: number; readonly idleMs: number }
+  /** Extra trusted CAs for certificate checks; the system roots are used when unset. */
+  readonly ca?: readonly (string | Uint8Array)[]
+  readonly now?: () => number
+}
+
+/** A recipient's outcome with the host that gave the reply, for a DSN's Remote-MTA. */
+export type HostOutcome = RecipientOutcome & { readonly host?: string }
+
+/** What the SMTP transport adds to `OutboundTransport.deliver`'s result. */
+export interface SmtpDeliveryResult {
+  readonly results: readonly HostOutcome[]
+  readonly report: DeliveryReport | null
+  /** One per TLS session tried this attempt, for TLS-RPT (RFC 8460). */
+  readonly tlsAttempts: readonly TlsAttempt[]
+  /** The host that took the message offered DSN, so it reports success itself (RFC 3461 §5.2.2). */
+  readonly peerDsn: boolean
+}
+
+const NO_TLS: TlsPolicy = { mode: 'none', requireTls: false, source: 'none', fallbackToCleartext: true }
+const NO_CERTS = { name: 'none', lookup: () => Promise.resolve(null) }
+const ok = (r: Reply) => r.code >= 200 && r.code < 300
+
+const tlsFailureReply = (report: TlsFailureType, policy: TlsPolicy): Reply =>
+  policy.requireTls && report === 'validation-failure'
+    ? localReply(550, '5.7.30', 'REQUIRETLS: the server does not offer REQUIRETLS')
+    : localReply(421, '4.7.10', `TLS policy ${policy.mode} not met: ${report}`)
+
+/**
+ * The SMTP (and LMTP) transport: tries each MX in order and each of its addresses, applying the per-message TLS
+ * policy on every connection. Connection failures move to the next address; a transaction's replies are final for
+ * this attempt. Connections go back to the pool after RSET.
+ */
+export class SmtpTransport implements OutboundTransport {
+  readonly name: string
+  readonly #o: SmtpTransportOptions
+  readonly #dial: Dialer
+
+  constructor(opts: SmtpTransportOptions) {
+    this.name = opts.name
+    this.#o = opts
+    this.#dial = opts.dialer ?? socketDialer
+  }
+
+  async deliver(
+    item: QueueItem,
+    mx: readonly MxHost[],
+    tls: TlsPolicy | null,
+    body: ReadableStream<Uint8Array>,
+    log: Logger,
+    signal?: Cancellable,
+  ): Promise<SmtpDeliveryResult> {
+    const policy = tls ?? NO_TLS
+    const attempts: TlsAttempt[] = []
+    const pending = item.rcpts.filter((r) => r.status === 'pending' || r.status === 'deferred')
+    let last: Reply = localReply(451, '4.4.4', 'no MX host could be tried')
+    let permanent = true
+    for (const host of mx) {
+      const addrs = await resolveHost(host.exchange, this.#o.dns, this.#o.preference, signal)
+      let ips = addrs.ips
+      if (!this.#o.localMxOk && host.fromDns) ips = ips.filter((ip) => !isLocalAddress(ip))
+      if (ips.length === 0) {
+        const local = addrs.ips.length > 0
+        last = local
+          ? localReply(550, '5.4.6', `MX ${host.exchange} points to a local address`)
+          : addrs.temporary
+            ? localReply(451, '4.4.3', `MX ${host.exchange}: ${addrs.error}`)
+            : localReply(550, '5.4.4', `MX ${host.exchange} has no address: ${addrs.error}`)
+        permanent &&= last.code >= 500
+        log.info(`skip MX ${host.exchange}: ${last.lines[0]}`)
+        continue
+      }
+      for (const ip of ips) {
+        if ((signal as AbortSignal | undefined)?.aborted) break
+        let client: SmtpClient | null = null
+        try {
+          const session = await this.#session(item, ip, host, policy, attempts, log, signal)
+          client = session.client
+          const result = await this.#send(client, item, pending, host, ip, policy, body, session.attempt)
+          void this.#o.pool.give(session.key, client)
+          return { ...result, tlsAttempts: attempts }
+        } catch (err) {
+          if (!(err instanceof SmtpFailure)) throw err
+          client?.close('transaction failed')
+          last = err.reply
+          permanent &&= err.reply.code >= 500
+          log.info(`${host.exchange}[${ip}]:${host.port}: ${err.message}`)
+          // a body stream cannot be read twice: the next host gets it on the next attempt
+          if (client?.bodyUsed) return this.#unsent(pending, last, false, attempts)
+        }
+      }
+    }
+    return this.#unsent(pending, last, permanent, attempts)
+  }
+
+  #unsent(rcpts: readonly QueueRecipient[], reply: Reply, permanent: boolean, attempts: TlsAttempt[]) {
+    const outcome = permanent && reply.code >= 500 ? 'bounced' : 'deferred'
+    return {
+      results: rcpts.map((rcpt) => ({ rcpt, outcome, reply }) as const),
+      report: null,
+      tlsAttempts: attempts,
+      peerDsn: false,
+    }
+  }
+
+  #target(ip: string, host: MxHost, policy: TlsPolicy) {
+    const tls: TlsOptions = {
+      mode: 'starttls',
+      certStore: NO_CERTS,
+      ...(this.#o.ca && { ca: this.#o.ca }),
+      ...(policy.minVersion && { minVersion: policy.minVersion }),
+      handshakeTimeoutMs: this.#o.timeouts.commandMs,
+    }
+    return {
+      ip,
+      port: host.port,
+      servername: host.exchange,
+      ...(host.bindIp && { localAddress: host.bindIp }),
+      tls,
+      connectTimeoutMs: this.#o.timeouts.connectMs,
+      idleMs: this.#o.timeouts.idleMs,
+    }
+  }
+
+  async #connect(ip: string, host: MxHost, policy: TlsPolicy, log: Logger, signal?: Cancellable) {
+    return SmtpClient.connect(
+      this.#target(ip, host, policy),
+      { helo: this.#o.helo, mode: this.#o.mode, timeouts: this.#o.timeouts },
+      this.#dial,
+      log,
+      signal as AbortSignal | undefined,
+    )
+  }
+
+  /** A pooled connection that satisfies this message's policy, or a new one with STARTTLS as the policy says. */
+  async #session(
+    item: QueueItem,
+    ip: string,
+    host: MxHost,
+    policy: TlsPolicy,
+    attempts: TlsAttempt[],
+    log: Logger,
+    signal?: Cancellable,
+  ): Promise<{ client: SmtpClient; key: string; attempt: TlsAttempt | null }> {
+    const key = [ip, host.port, host.exchange, host.bindIp ?? '', this.#o.mode, host.auth?.user ?? ''].join('|')
+    const pooled = this.#o.pool.take(key)
+    if (pooled) {
+      if (planTls(policy, pooled.capabilities, pooled.tls).step === 'proceed') {
+        pooled.log.info(`reusing connection for ${item.id} (message ${pooled.messages + 1})`)
+        return { client: pooled, key, attempt: null }
+      }
+      void pooled.quit()
+    }
+    const now = this.#o.now ?? Date.now
+    const record = (result: TlsAttempt['result'], client: SmtpClient | null, failure?: TlsFailureType) => {
+      const a: TlsAttempt = {
+        at: now(),
+        mx: host.exchange,
+        ip,
+        policy: policy.mode,
+        result,
+        ...(failure && { failure }),
+        ...(client?.tls && { version: client.tls.version, cipher: client.tls.cipher }),
+      }
+      attempts.push(a)
+      return a
+    }
+    let client = await this.#connect(ip, host, policy, log, signal)
+    let step: TlsStep = planTls(policy, client.capabilities, client.tls)
+    if (step.step === 'starttls') {
+      try {
+        await client.starttls()
+        step = planTls(policy, client.capabilities, client.tls)
+      } catch (err) {
+        if (!(err instanceof SmtpFailure)) throw err
+        client.close('STARTTLS failed')
+        const failure: TlsFailureType = err.remote ? 'starttls-not-supported' : 'validation-failure'
+        record('failure', null, failure)
+        if (!policy.fallbackToCleartext) throw new SmtpFailure('starttls', tlsFailureReply(failure, policy), false)
+        log.info(`${host.exchange}[${ip}]: STARTTLS failed (${err.message}); retrying in cleartext`)
+        client = await this.#connect(ip, host, { ...policy, mode: 'none' }, log, signal)
+        step = { step: 'proceed', report: 'cleartext' }
+      }
+    }
+    if (step.step === 'fail') {
+      record('failure', client, step.report)
+      client.close('TLS policy not met')
+      throw new SmtpFailure('starttls', tlsFailureReply(step.report, policy), false)
+    }
+    const report = (step as Extract<TlsStep, { step: 'proceed' }>).report
+    const attempt = !client.tls
+      ? record('cleartext', client)
+      : report === 'success'
+        ? record('success', client)
+        : record('failure', client, report as TlsFailureType)
+    if (host.auth) {
+      try {
+        await client.auth(host.auth.user, host.auth.pass)
+      } catch (err) {
+        client.close('AUTH failed')
+        throw err
+      }
+    }
+    return { client, key, attempt }
+  }
+
+  async #send(
+    client: SmtpClient,
+    item: QueueItem,
+    rcpts: readonly QueueRecipient[],
+    host: MxHost,
+    ip: string,
+    policy: TlsPolicy,
+    body: ReadableStream<Uint8Array>,
+    attempt: TlsAttempt | null,
+  ): Promise<Omit<SmtpDeliveryResult, 'tlsAttempts'>> {
+    const caps = client.capabilities
+    const bodyParam = String(item.mailParams.BODY ?? '').toUpperCase()
+    const params = mailParams(caps, {
+      size: item.size,
+      eightBit: bodyParam === '8BITMIME' || bodyParam === 'BINARYMIME',
+      utf8:
+        item.mailParams.SMTPUTF8 !== undefined ||
+        isUtf8(item.mailFrom.address) ||
+        rcpts.some((r) => isUtf8(r.address.address)),
+      requireTls: policy.requireTls,
+      dsn: item.dsn,
+    })
+    if (params.error === true) {
+      const why = params as Unsendable
+      const reply = localReply(why.permanent ? 554 : 452, why.enhanced, why.text)
+      return {
+        results: rcpts.map((rcpt) => ({ rcpt, outcome: 'bounced' as const, reply })),
+        report: null,
+        peerDsn: false,
+      }
+    }
+    const env = {
+      from: item.mailFrom.address,
+      mailParams: params as EsmtpParams,
+      rcpts: rcpts.map((r) => ({ address: r.address.address, params: rcptParams(caps, recipientDsn(r.params)) })),
+    }
+    const tx = await client.transaction(env, body)
+    const results: HostOutcome[] = []
+    let lmtpIndex = 0
+    rcpts.forEach((rcpt, i) => {
+      let reply = ok(tx.mail) ? (tx.rcpts[i] as Reply) : tx.mail
+      if (ok(reply)) reply = (tx.lmtp ? tx.lmtp[lmtpIndex++] : tx.final) ?? reply
+      const outcome = ok(reply) ? 'delivered' : reply.code >= 500 ? 'bounced' : 'deferred'
+      results.push({ rcpt, outcome, reply, host: host.exchange })
+    })
+    const delivered = results.filter((r) => r.outcome === 'delivered').map((r) => r.rcpt)
+    const report: DeliveryReport | null =
+      delivered.length && tx.final
+        ? {
+            host: host.exchange,
+            ip,
+            response: tx.final,
+            delayMs: (this.#o.now ?? Date.now)() - item.queuedAt,
+            port: host.port,
+            mode: this.#o.mode === 'lmtp' ? 'LMTP' : 'SMTP',
+            delivered,
+            secured: client.tls !== null,
+            authenticated: client.authenticated,
+            tls: attempt,
+          }
+        : null
+    return { results, report, peerDsn: caps.has('DSN') }
+  }
+}

@@ -1,0 +1,111 @@
+import { readFile } from 'node:fs/promises'
+import { clockServiceRef, dnsServiceRef, type HookKernel, kvServiceRef } from '@haraka/core'
+import { schema } from '@haraka/config'
+import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@haraka/queue'
+import type { HarakaService, ServiceFactory } from 'haraka'
+import { outboundConfigShape, type ServiceSettings, toSettings } from './config.ts'
+import type { Dialer } from './dial.ts'
+import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
+import { ConnectionPool } from './pool.ts'
+import { OutboundRunner } from './runner.ts'
+import { TlsReportCollector, tlsReportsServiceRef } from './tls-rpt.ts'
+import { SmtpTransport } from './transport.ts'
+
+export interface OutboundServiceOptions {
+  /** Transports besides the built-in `smtp` and `lmtp` (an ESP API, the local store). */
+  readonly transports?: readonly OutboundTransport[]
+  readonly dialer?: Dialer
+  readonly stsFetch?: StsFetch
+  /** Extra trusted CAs for SMTP and MTA-STS certificates, next to `tls.ca`. */
+  readonly ca?: readonly (string | Uint8Array)[]
+  /** For `main.me` when unset; the OS host name by default. */
+  readonly hostname?: string
+}
+
+/**
+ * The outbound delivery service (docs/decisions N3): it reads `outbound.ini`, takes the queue store, DNS and
+ * optionally KV and clock services by ref, and provides the TLS-RPT collector (`tlsReportsServiceRef`). Pool and
+ * timeout settings apply at start; scheduling, retry, DSN and TLS settings follow config reloads.
+ */
+export function outboundService(opts: OutboundServiceOptions = {}): ServiceFactory {
+  return async (ctx): Promise<HarakaService> => {
+    const log = ctx.log.child({ origin: 'outbound' })
+    const handle = await ctx.config.load('outbound.ini', schema(outboundConfigShape))
+    let settings: ServiceSettings = toSettings(handle.current().value, opts.hostname)
+    handle.subscribe((next) => {
+      try {
+        settings = toSettings(next.value, opts.hostname)
+      } catch (err) {
+        log.error(`outbound.ini reload ignored: ${(err as Error).message}`)
+      }
+    })
+    const store = ctx.services.get(queueStoreRef)
+    const dns = ctx.services.get(dnsServiceRef)
+    const kv = ctx.services.find(kvServiceRef)
+    const clock = ctx.services.find(clockServiceRef)
+    const caFile = settings.caFile ? [await readFile(settings.caFile, 'utf8')] : []
+    const ca = opts.ca || caFile.length ? [...(opts.ca ?? []), ...caFile] : undefined
+    const pool = new ConnectionPool({
+      maxMessages: settings.pool.maxMessages,
+      idleMs: settings.pool.idleMs,
+      maxIdlePerKey: settings.maxPerDestination,
+    })
+    const transport = (name: string, mode: 'smtp' | 'lmtp') =>
+      new SmtpTransport({
+        name,
+        mode,
+        helo: settings.me,
+        dns,
+        pool,
+        ...(opts.dialer && { dialer: opts.dialer }),
+        preference: settings.preference,
+        localMxOk: settings.localMxOk,
+        timeouts: { ...settings.timeouts, idleMs: settings.pool.idleMs + settings.timeouts.commandMs },
+        ...(ca && { ca }),
+        ...(clock && { now: () => clock.now() }),
+      })
+    const transports = new Map<string, OutboundTransport>([
+      ['smtp', transport('smtp', 'smtp')],
+      ['lmtp', transport('lmtp', 'lmtp')],
+    ])
+    for (const t of opts.transports ?? []) transports.set(t.name, t)
+    const reports = new TlsReportCollector(clock?.now())
+    const sts = new StsResolver({
+      dns,
+      fetch: opts.stsFetch ?? httpsStsFetch({ dns, ...(ca && { ca }) }),
+      cache: kv ? kvStsCache(kv) : memoryStsCache(),
+      ...(clock && { clock }),
+    })
+    const runner = new OutboundRunner({
+      store,
+      // HarakaHooks extends OutboundHooks: the composed kernel serves every outbound hook
+      kernel: ctx.kernel as unknown as HookKernel<OutboundHooks>,
+      transports,
+      dns,
+      sts,
+      tlsReports: reports,
+      settings: () => settings,
+      log,
+      ...(clock && { clock }),
+    })
+    return {
+      name: 'outbound',
+      provides: [{ ref: tlsReportsServiceRef, impl: reports }],
+      async start() {
+        if (settings.enabled) runner.start()
+        else log.info('outbound delivery disabled (outbound.ini main.enabled=false)')
+      },
+      async drain(deadlineMs) {
+        await runner.drain(deadlineMs)
+        await pool.close()
+      },
+      health: () => [
+        {
+          name: 'outbound',
+          ok: true,
+          detail: `${runner.active} active, ${pool.idle} idle connections, ${runner.counts.attempts} attempts`,
+        },
+      ],
+    }
+  }
+}
