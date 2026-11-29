@@ -71,7 +71,9 @@ interface Request {
   readonly args: readonly unknown[]
 }
 
-type Reply = { readonly id: number; readonly ok: true; readonly value: unknown } | { readonly id: number; readonly ok: false; readonly error: string }
+type Reply =
+  | { readonly id: number; readonly ok: true; readonly value: unknown }
+  | { readonly id: number; readonly ok: false; readonly error: string }
 
 /**
  * The same client in a child process, so its parsing never shows up in the server's event-loop measurements and

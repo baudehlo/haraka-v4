@@ -77,7 +77,7 @@ export interface CommandReport {
   readonly medianMs: number
   readonly medianCpuMs: number
   readonly maxBlockMs: number
-  readonly profile?: readonly { readonly fn: string; readonly selfMs: number }[]
+  readonly profile?: ProfileSummary
 }
 
 export interface MemoryDelta {
@@ -127,8 +127,14 @@ const WORDS = (
   'delivery customer support ticket question answer agenda minutes notes draft final approval request reminder ' +
   'holiday party birthday welcome farewell training workshop conference keynote'
 ).split(' ')
-const FIRST = 'Ada Ben Chloe Dmitri Elena Farid Grace Hiro Ines Jamal Kofi Lena Mateo Nadia Oskar Priya Quinn Rosa Sven Tomoko'.split(' ')
-const LAST = 'Abara Bianchi Chen Dubois Eriksen Fischer Garcia Haddad Ishikawa Jensen Kowalski Lindqvist Moreau Nakamura Okafor Petrov Quist Rossi Silva Tanaka'.split(' ')
+const FIRST =
+  'Ada Ben Chloe Dmitri Elena Farid Grace Hiro Ines Jamal Kofi Lena Mateo Nadia Oskar Priya Quinn Rosa Sven Tomoko'.split(
+    ' ',
+  )
+const LAST =
+  'Abara Bianchi Chen Dubois Eriksen Fischer Garcia Haddad Ishikawa Jensen Kowalski Lindqvist Moreau Nakamura Okafor Petrov Quist Rossi Silva Tanaka'.split(
+    ' ',
+  )
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const START = Date.UTC(2021, 0, 1)
@@ -174,7 +180,7 @@ export interface GeneratedMessage {
 }
 
 /**
- * Message `i` of `total`: dates ascending over five years, 400 senders, five-word subjects, 1–20 KB (log-uniform),
+ * Message `i` of `total`: dates ascending over five years, 400 senders, subjects of 3–7 words, 1–20 KB (median 2 KB, mean 4 KB),
  * a fifth multipart/alternative, 80% `\Seen`, a few `\Flagged` and keywords. `Message-ID: <i.perf@example.test>`.
  */
 export function generateMessage(i: number, total: number): GeneratedMessage {
@@ -183,7 +189,7 @@ export function generateMessage(i: number, total: number): GeneratedMessage {
   const first = pick(r, FIRST)
   const last = pick(r, LAST)
   const subject = Array.from({ length: 3 + Math.floor(r() * 5) }, () => pick(r, WORDS)).join(' ')
-  const size = Math.floor(1024 * 20 ** r())
+  const size = Math.floor(1024 * 20 ** (r() ** 2))
   const head =
     `From: "${first} ${last}" <${first.toLowerCase()}.${last.toLowerCase()}@example.org>\r\n` +
     `To: perf@example.test\r\n` +
@@ -296,18 +302,34 @@ const median = (xs: readonly number[]) => {
   return s.length % 2 ? (s[mid] as number) : ((s[mid - 1] as number) + (s[mid] as number)) / 2
 }
 
-/** Self time per function of a V8 CPU profile, top `n`. */
-export function topFunctions(profile: {
-  nodes: { id: number; callFrame: { functionName: string; url: string; lineNumber: number } }[]
-  samples?: number[]
-  timeDeltas?: number[]
-}, n = 12) {
-  const byId = new Map(profile.nodes.map((node) => [node.id, node]))
-  const self = new Map<string, number>()
+export interface CpuProfile {
+  readonly nodes: readonly {
+    readonly id: number
+    readonly callFrame: { readonly functionName: string; readonly url: string; readonly lineNumber: number }
+  }[]
+  readonly samples?: readonly number[]
+  readonly timeDeltas?: readonly number[]
+}
+
+export interface ProfileSummary {
+  readonly top: readonly { readonly fn: string; readonly selfMs: number }[]
+  /** The longest run of samples without `(idle)`: the longest the loop was held, and what held it. */
+  readonly longestBusy: {
+    readonly ms: number
+    readonly top: readonly { readonly fn: string; readonly selfMs: number }[]
+  }
+}
+
+const round1 = (x: number) => Math.round(x * 10) / 10
+
+/** Self time per function over samples [from, to), top `n`. */
+function selfTimes(profile: CpuProfile, from: number, to: number, n: number) {
+  const byId = new Map(profile.nodes.map((node) => [node.id, node.callFrame]))
   const samples = profile.samples ?? []
   const deltas = profile.timeDeltas ?? []
-  for (const [i, id] of samples.entries()) {
-    const f = byId.get(id)?.callFrame
+  const self = new Map<string, number>()
+  for (let i = from; i < to; i++) {
+    const f = byId.get(samples[i] as number)
     if (!f) continue
     const fn = `${f.functionName || '(anonymous)'} ${path.basename(f.url)}:${f.lineNumber + 1}`
     self.set(fn, (self.get(fn) ?? 0) + (deltas[i] ?? 0) / 1000)
@@ -315,7 +337,29 @@ export function topFunctions(profile: {
   return [...self.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, n)
-    .map(([fn, selfMs]) => ({ fn, selfMs: Math.round(selfMs * 10) / 10 }))
+    .map(([fn, selfMs]) => ({ fn, selfMs: round1(selfMs) }))
+}
+
+export function summarizeProfile(profile: CpuProfile, n = 12): ProfileSummary {
+  const idle = new Set(profile.nodes.filter((node) => node.callFrame.functionName === '(idle)').map((node) => node.id))
+  const samples = profile.samples ?? []
+  const deltas = profile.timeDeltas ?? []
+  let best = { ms: 0, from: 0, to: 0 }
+  let start = 0
+  let ms = 0
+  for (let i = 0; i <= samples.length; i++) {
+    if (i < samples.length && !idle.has(samples[i] as number)) {
+      ms += (deltas[i] ?? 0) / 1000
+      continue
+    }
+    if (ms > best.ms) best = { ms, from: start, to: i }
+    start = i + 1
+    ms = 0
+  }
+  return {
+    top: selfTimes(profile, 0, samples.length, n),
+    longestBusy: { ms: round1(best.ms), top: selfTimes(profile, best.from, best.to, 6) },
+  }
 }
 
 const gc: () => void = (() => {
@@ -417,7 +461,15 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
         if (!/^T\d+ OK/.test(r.tagged)) throw new Error(`${command}: ${r.tagged}`)
         head = r.head
         const storeMs = Object.fromEntries([...timings].map(([k, v]) => [k, Math.round(v * 100) / 100]))
-        runs.push({ ms: r.ms, cpuMs: (used.user + used.system) / 1000, lines: r.lines, bytes: r.bytes, tagged: r.tagged, loop, storeMs })
+        runs.push({
+          ms: r.ms,
+          cpuMs: (used.user + used.system) / 1000,
+          lines: r.lines,
+          bytes: r.bytes,
+          tagged: r.tagged,
+          loop,
+          storeMs,
+        })
       }
       let profile: CommandReport['profile']
       if (profiler && o.profile) {
@@ -426,7 +478,7 @@ export async function runPerf(o: PerfOptions): Promise<PerfReport> {
         await client.run(conn, command)
         const { profile: p } = await profiler.post('Profiler.stop')
         fs.writeFileSync(path.join(o.profile, `${o.store}-${name}.cpuprofile`), JSON.stringify(p))
-        profile = topFunctions(p)
+        profile = summarizeProfile(p)
       }
       return {
         name,
