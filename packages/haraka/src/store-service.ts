@@ -56,13 +56,19 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
   const dir = (d: string) => path.resolve(base, d)
   let stop: () => Promise<void> = async () => undefined
   let driver: MailStoreDriver
+  // store-sqlite runs the pack's segment fsyncs in its own commit rounds, so blob and WAL flushes never overlap
+  let syncFile: ((file: string) => Promise<void>) | undefined
   switch (cfg.main.driver) {
     case 'memory':
       driver = createMemoryDriver()
       break
     case 'sqlite':
       if (cfg.processes.count === 0) {
-        driver = createSqliteDriver({ dir: dir(cfg.sqlite.dir), fullfsync: cfg.sqlite.fullfsync })
+        {
+          const sqlite = createSqliteDriver({ dir: dir(cfg.sqlite.dir), fullfsync: cfg.sqlite.fullfsync })
+          driver = sqlite
+          syncFile = (file) => sqlite.syncFile(file)
+        }
         break
       }
       {
@@ -72,7 +78,9 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
           count: cfg.processes.count,
           fullfsync: cfg.sqlite.fullfsync,
         })
-        driver = procs.client()
+        const client = procs.client()
+        driver = client
+        syncFile = (file) => client.syncFile(file)
         stop = () => procs.close()
       }
       break
@@ -83,7 +91,7 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
     cfg.main.blob === 'memory'
       ? createMemoryBlobStore()
       : cfg.main.blob === 'pack'
-        ? await createPackBlobStore(packOptions(cfg.pack, base))
+        ? await createPackBlobStore({ ...packOptions(cfg.pack, base), ...(syncFile ? { sync: syncFile } : {}) })
         : await createFsBlobStore({ dir: dir(cfg.fs.dir) })
   const search = searchIndex(cfg.main.search, dir(cfg.search.dir))
   const service = createStoreService({
