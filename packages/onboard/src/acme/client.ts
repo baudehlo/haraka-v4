@@ -257,8 +257,9 @@ export class AcmeClient {
       const delay = Math.min(retryAfter ?? this.#o.pollIntervalMs, this.#o.maxRetryAfterMs)
       if (this.#o.now() + delay > deadline)
         throw new AcmeError(`acme: ${url} still ${answer.body.status} after ${this.#o.pollTimeoutMs} ms`)
-      await sleep(delay, undefined, { signal }).catch((err: unknown) => {
-        throw signal?.reason ?? err
+      // Only an abort rejects the sleep; reject with the caller's reason (core signal convention).
+      await sleep(delay, undefined, { signal }).catch(() => {
+        throw (signal as AbortSignal).reason
       })
     }
   }
@@ -283,26 +284,21 @@ export class AcmeClient {
     signal?: AbortSignal,
     useJwk = false,
     accept = 'application/json',
+    retried = false,
   ): Promise<Answer<T>> {
-    for (let attempt = 0; ; attempt++) {
-      const nonce = await this.#nonce(signal)
-      const keyId = useJwk || this.#kid === undefined ? { jwk: this.#o.accountKey.jwk } : { kid: this.#kid }
-      const body = JSON.stringify(signJws(this.#o.accountKey, { ...keyId, nonce, url }, payload))
-      const res = await this.#o.fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': JOSE, accept },
-        body,
-        signal,
-      })
-      const fresh = res.headers.get('replay-nonce')
-      if (fresh !== null) this.#nonces.push(fresh)
-      try {
-        return await this.#answer<T>(res, accept)
-      } catch (err) {
-        // RFC 8555 §6.5: a badNonce answer carries a fresh nonce; retry once with it.
-        if (attempt === 0 && err instanceof AcmeProblemError && err.type === `${ACME_ERROR}badNonce`) continue
-        throw err
-      }
+    const nonce = await this.#nonce(signal)
+    const keyId = useJwk || this.#kid === undefined ? { jwk: this.#o.accountKey.jwk } : { kid: this.#kid }
+    const body = JSON.stringify(signJws(this.#o.accountKey, { ...keyId, nonce, url }, payload))
+    const res = await this.#o.fetch(url, { method: 'POST', headers: { 'content-type': JOSE, accept }, body, signal })
+    const fresh = res.headers.get('replay-nonce')
+    if (fresh !== null) this.#nonces.push(fresh)
+    try {
+      return await this.#answer<T>(res, accept)
+    } catch (err) {
+      // RFC 8555 §6.5: a badNonce answer carries a fresh nonce; retry once with it.
+      if (!retried && err instanceof AcmeProblemError && err.type === `${ACME_ERROR}badNonce`)
+        return this.#post<T>(url, payload, signal, useJwk, accept, true)
+      throw err
     }
   }
 
@@ -319,7 +315,6 @@ export class AcmeClient {
       if (!type.startsWith(PEM_CHAIN)) throw new AcmeError(`acme: certificate download answered ${type || 'no type'}`)
       return { status: res.status, headers: res.headers, body: (await res.text()) as T }
     }
-    const text = await res.text()
-    return { status: res.status, headers: res.headers, body: (text === '' ? {} : JSON.parse(text)) as T }
+    return { status: res.status, headers: res.headers, body: (await res.json()) as T }
   }
 }

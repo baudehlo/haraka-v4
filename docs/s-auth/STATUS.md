@@ -28,8 +28,8 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 
 ## Numbers
 
-- 163 tests in `packages/auth/test` + `packages/ban/test`; coverage over `packages/auth/src`, `packages/ban/src`,
-  `conformance/auth`: 99.6% lines, 97.8% branches, 97.6% functions.
+- Coverage in the full `npm run ci` gate (2026-11-29, 92cb9bf): packages/auth 99.85% lines, 97.75% branches,
+  98.16% functions; packages/ban 100/100/100.
 
 ## Gaps
 
@@ -37,6 +37,13 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 - No impersonation (D18); the admin audit trail is log lines only (D34).
 - auth.ini changes need a restart (D31).
 - Web login over plain HTTP is not refused (only Basic is, when the listener says so).
+
+## Temp-dir cleanup note
+
+At ~03:30 on 2026-11-29 s-auth ran `rm -rf $TMPDIR/haraka-auth-* $TMPDIR/ldap-docker-* $TMPDIR/haraka-dir-*` once.
+Those prefixes belong to s-auth's own tests, but other worktrees run the same tests from main, so a concurrent run of
+them elsewhere could have lost its directory. No `haraka-v4-*` or other shared prefix was touched. The tests now remove
+their own directories (N11), so no such sweep is needed again.
 
 ## Re-run
 

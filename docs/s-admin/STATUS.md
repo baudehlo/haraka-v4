@@ -18,7 +18,7 @@ Sources read: RFC 1035, 3596, 5321, 6186, 6376, 7208, 7489 and RFC 9989 (DMARCbi
 | DKIM keys in s-outbound's signer layout with pending/retired rotation, verified by signing with s-outbound's `fileKeyStore` and verifying with mailauth | src/dkim.ts | `test/dkim.test.ts` |
 | `/api/v1/onboard` behind s-auth sessions (CSRF, roles, tenant scoping) | src/routes.ts, src/service.ts | `test/service.test.ts` (real server, s-auth), `test/service-acme.test.ts` |
 | ACME HTTP-01 client (sub-agent) + standalone port-80 challenge listener; `selfSignedCertificate` | src/acme/, src/responder-listener.ts | see acme/STATUS.md |
-| `haraka quickstart <domain>`: install dir, first operator + postmaster alias, DKIM key, self-signed cert, records, doctor | packages/bundle | `test/quickstart.test.ts` boots the real server from the written dir and uses SMTP submission (implicit TLS, AUTH) → local delivery → IMAPS SEARCH, HTTPS webmail, JMAP session, autoconfig, onboard API |
+| `haraka quickstart <domain>`: install dir (SQLite + blob-pack, or `--blob fs`), first operator + postmaster alias, DKIM key, self-signed cert, records, doctor | packages/bundle | `test/quickstart.test.ts` boots the real server from the written dir and uses SMTP submission (implicit TLS, AUTH) → local delivery → IMAPS SEARCH, HTTPS webmail, JMAP session, autoconfig, onboard API |
 | Dockerfile (node:26-slim, non-root, read-only root fs), entrypoint, Compose example (+ Rspamd/Valkey profile) | packages/bundle/docker | not built on this machine (load; see Gaps) |
 
 ## Gaps
@@ -26,7 +26,6 @@ Sources read: RFC 1035, 3596, 5321, 6186, 6376, 7208, 7489 and RFC 9989 (DMARCbi
 - ACME certificates do not reach the SMTP/IMAP/HTTPS listeners until s-server consumes `certStoresExtensionPoint` (requests.md R2).
 - The admin UI's queue and dashboard need s-server to accept s-auth operator sessions on `/api/v1` core routes (R1); from loopback they work today.
 - The Docker image has not been built here (the shared machine was at load 60); the Dockerfile follows the repo layout and was checked by reading only.
-- Blob-pack is not merged; quickstart uses blob-fs.
 - DNS provider APIs (publishing records automatically, 07 §7.3) are not built; the doctor checks what the operator published.
 
 ## Re-run

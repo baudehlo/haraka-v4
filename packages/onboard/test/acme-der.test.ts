@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { createPublicKey, verify, X509Certificate } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { createTestCa } from '../../../conformance/admin/acme/ca.ts'
-import { children, oidString, read } from '../../../conformance/admin/acme/der-read.ts'
+import { at, children, oidString, read } from '../../../conformance/admin/acme/der-read.ts'
 import { parseCsr } from '../../../conformance/admin/acme/server.ts'
 import {
+  AcmeProblemError,
   boolean,
   buildCsr,
   contextPrimitive,
@@ -83,6 +84,8 @@ describe('acme DER writer (X.690)', () => {
     assert.equal(s?.value.length, 300)
     assert.throws(() => read(Uint8Array.of(0x30)), /truncated/)
     assert.throws(() => read(Uint8Array.of(0x30, 5, 1)), /past the end/)
+    assert.throws(() => read(Uint8Array.of(0x30, 0x82, 1)), /past the end/)
+    assert.throws(() => at([], 0), /element 0 missing/)
   })
 })
 
@@ -159,6 +162,16 @@ describe('acme JWS (RFC 7515 / 7638 / 8555 §6.2)', () => {
       verify('sha256', Buffer.from(`${jws.protected}.${jws.payload}`), { key: pub, dsaEncoding: 'ieee-p1363' }, sig),
     )
     assert.equal(signJws(key, { jwk: key.jwk, nonce: 'n', url: 'u' }, null).payload, '')
+  })
+})
+
+describe('acme errors', () => {
+  it('formats problem documents with and without detail and subproblem identifiers', () => {
+    assert.equal(new AcmeProblemError({ type: 'urn:x' }, 400).message, 'urn:x')
+    const e = new AcmeProblemError({ type: 'urn:x', detail: 'd', subproblems: [{ type: 'urn:y' }] }, 400)
+    assert.equal(e.message, 'urn:x: d (?: urn:y)')
+    assert.equal(e.retryAfterMs, undefined)
+    assert.equal(e.name, 'AcmeProblemError')
   })
 })
 

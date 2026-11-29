@@ -2,6 +2,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import { runAuthCli } from '@haraka/auth'
+import { packCli } from '@haraka/blob-pack'
 import { createConfigLoader, type ConfigLoader } from '@haraka/config'
 import { createLogger, type Logger, parsePluginsFile, resolvePlugin, textSink } from '@haraka/core'
 import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
@@ -13,7 +15,17 @@ const USAGE = `usage:
   haraka -c <dir>                 run the server (config in <dir>/config)
   haraka config check [-c <dir>]  validate the configuration
   haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
+  haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
+  haraka blob verify|repair|rebuild <dir>   the blob pack store
   haraka --version`
+
+const readStdin = async (): Promise<string> => {
+  const chunks: Buffer[] = []
+  for await (const c of process.stdin) chunks.push(c as Buffer)
+  return Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '')
+}
 
 export interface CliIo {
   readonly out: (text: string) => void
@@ -141,7 +153,15 @@ export function guardProcess(
   }
 }
 
-export async function main(argv: readonly string[], io: CliIo = defaultIo): Promise<number> {
+/** A command's exit code, or the running daemon (`haraka -c <dir>`). */
+export async function main(argv: readonly string[], io: CliIo = defaultIo): Promise<number | Daemon> {
+  // subcommands of other packages take their own options
+  if (argv[0] === 'auth') return runAuthCli(argv.slice(1), { out: io.out, err: io.err, stdin: readStdin })
+  if (argv[0] === 'blob') {
+    const r = await packCli(argv.slice(1))
+    ;(r.code === 0 ? io.out : io.err)(`${r.output}\n`)
+    return r.code
+  }
   const { values, positionals } = parseArgs({
     args: [...argv],
     allowPositionals: true,
@@ -172,30 +192,26 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
     io.err(`unknown command ${[cmd, sub, arg].filter(Boolean).join(' ')}\n${USAGE}\n`)
     return 2
   }
-  const log = createLogger(
-    { sinks: [textSink((l) => process.stdout.write(`${l}\n`))], level: 'info' },
-    { scope: 'supervisor' },
-  )
-  const daemon = await runDaemon(dir, log, process.argv[1] ?? import.meta.filename)
-  const stop = () => {
-    daemon.stop().then(
-      () => process.exit(0),
-      (err: unknown) => {
-        log.error(`shutdown failed: ${(err as Error).message}`)
-        process.exit(1)
-      },
-    )
-  }
-  process.once('SIGTERM', stop)
-  process.once('SIGINT', stop)
-  return -1
+  const log = createLogger({ sinks: [textSink((l) => io.out(`${l}\n`))], level: 'info' }, { scope: 'supervisor' })
+  return runDaemon(dir, log, process.argv[1] ?? import.meta.filename)
 }
 
+/** SIGTERM and SIGINT drain the daemon (00 §3.2.6), then the process exits. */
+export function stopOnSignals(daemon: Daemon, exit: (code: number) => void = (code) => process.exit(code)): void {
+  const stop = () =>
+    daemon.stop().then(
+      () => exit(0),
+      () => exit(1),
+    )
+  process.once('SIGTERM', stop)
+  process.once('SIGINT', stop)
+}
+
+// the CLI entry runs only as its own process, which the coverage run does not measure
+/* node:coverage ignore next 9 */
 if (import.meta.main) {
   main(process.argv.slice(2)).then(
-    (code) => {
-      if (code >= 0) process.exit(code)
-    },
+    (r) => (typeof r === 'number' ? process.exit(r) : stopOnSignals(r)),
     (err: unknown) => {
       process.stderr.write(`[boot] ${(err as Error).stack ?? err}\n`)
       process.exit(1)

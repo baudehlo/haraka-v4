@@ -52,9 +52,23 @@ export const outboundConfigShape = {
     verify_domains: 'list=',
     no_tls_domains: 'list=',
     mta_sts: 'bool=true',
+    /** DANE (RFC 7672): needs `dane_resolver`, a DNSSEC-validating resolver on a trusted path. */
+    dane: 'bool=false',
+    /** `host` or `host:port` of the validating resolver, e.g. a local Unbound. */
+    dane_resolver: 'string?',
     min_version: 'enum:TLSv1.2|TLSv1.3=TLSv1.2',
     /** Extra CA bundle (PEM) trusted next to the system roots. */
     ca: 'path?',
+  },
+  /** RFC 8460 reports to the domains that publish `_smtp._tls`, sent after each UTC day. */
+  tls_rpt: {
+    enabled: 'bool=false',
+    /** organization-name; `main.me` when unset. */
+    org: 'string?',
+    /** contact-info; `postmaster@<me>` when unset. */
+    contact: 'string?',
+    /** From address of report mail; `noreply-tlsrpt@<me>` when unset. */
+    from: 'string?',
   },
   /** Smarthost for all remote mail. */
   relay: {
@@ -77,6 +91,14 @@ export interface ServiceSettings extends RunnerSettings {
   readonly pool: { readonly maxMessages: number; readonly idleMs: number }
   readonly timeouts: { connectMs: number; greetingMs: number; commandMs: number; dataEndMs: number }
   readonly caFile: string | null
+  readonly daneResolver: { readonly host: string; readonly port: number } | null
+  readonly tlsRpt: { readonly enabled: boolean; readonly org: string; readonly contact: string; readonly from: string }
+}
+
+/** `host`, `host:port`, `[v6]` or `[v6]:port`. */
+export function hostPort(text: string, port: number): { readonly host: string; readonly port: number } {
+  const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(text) ?? /^([^:]+)(?::(\d+))?$/.exec(text)
+  return m ? { host: m[1] as string, port: m[2] ? Number(m[2]) : port } : { host: text, port }
 }
 
 export function toSettings(c: OutboundConfig, hostname: string = os.hostname()): ServiceSettings {
@@ -100,6 +122,7 @@ export function toSettings(c: OutboundConfig, hostname: string = os.hostname()):
       verifyDomains: c.tls.verify_domains.map((d) => d.toLowerCase()),
       noTlsDomains: c.tls.no_tls_domains.map((d) => d.toLowerCase()),
       mtaSts: c.tls.mta_sts,
+      dane: c.tls.dane && c.tls.dane_resolver !== null,
       minVersion: c.tls.min_version,
     },
     relay: c.relay.host
@@ -121,5 +144,12 @@ export function toSettings(c: OutboundConfig, hostname: string = os.hostname()):
       dataEndMs: c.timeouts.data_end,
     },
     caFile: c.tls.ca,
+    daneResolver: c.tls.dane && c.tls.dane_resolver ? hostPort(c.tls.dane_resolver, 53) : null,
+    tlsRpt: {
+      enabled: c.tls_rpt.enabled,
+      org: c.tls_rpt.org ?? me,
+      contact: c.tls_rpt.contact ?? `postmaster@${me}`,
+      from: c.tls_rpt.from ?? `noreply-tlsrpt@${me}`,
+    },
   }
 }

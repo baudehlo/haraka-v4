@@ -129,3 +129,36 @@ export function htmlToText(html: string): string {
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
+
+export interface Highlighted {
+  readonly text: string
+  readonly mark: boolean
+}
+
+const SNIPPET_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  '#39': "'",
+  apos: "'",
+}
+
+/**
+ * A SearchSnippet (RFC 8621 §5) is HTML-escaped text with `<mark>` around matches. Read it as text segments so it can
+ * be shown without inserting server HTML; any other markup stays literal text.
+ */
+export function snippetSegments(snippet: string): Highlighted[] {
+  const out: Highlighted[] = []
+  let mark = false
+  for (const piece of snippet.split(/(<\/?mark>)/i)) {
+    if (/^<mark>$/i.test(piece)) mark = true
+    else if (/^<\/mark>$/i.test(piece)) mark = false
+    else if (piece !== '')
+      out.push({
+        text: piece.replace(/&(amp|lt|gt|quot|#39|apos);/g, (_, e: string) => SNIPPET_ENTITIES[e] as string),
+        mark,
+      })
+  }
+  return out
+}
