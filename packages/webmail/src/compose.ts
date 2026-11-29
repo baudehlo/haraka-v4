@@ -23,6 +23,11 @@ export interface Draft {
   readonly references: readonly string[] | null
   /** The email being replied to or forwarded: gets `$answered`/`$forwarded` once sent. */
   readonly replyOf: { readonly emailId: Id; readonly keyword: '$answered' | '$forwarded' } | null
+  /**
+   * Rich text: sanitised HTML from the editor, sent as text/html next to `body` (its text form) in a
+   * multipart/alternative. `null` composes plain text.
+   */
+  readonly html?: string | null
 }
 
 export const emptyDraft = (identity?: Identity): Draft => ({
@@ -224,12 +229,20 @@ export function draftFromEmail(email: Email): Draft {
     inReplyTo: email.inReplyTo ?? null,
     references: email.references ?? null,
     replyOf: null,
+    html: htmlPart(email),
   }
+}
+
+/** The draft's own text/html part, or `null` for a plain-text draft. */
+function htmlPart(email: Email): string | null {
+  const part = (email.htmlBody ?? []).find((p) => p.type === 'text/html' && p.partId !== null)
+  return part === undefined ? null : (email.bodyValues?.[part.partId as string]?.value ?? null)
 }
 
 /** The `Email/set` create object for a draft (RFC 8621 §4.6). */
 export function draftEmail(draft: Draft, identity: Identity | undefined, draftsId: Id): Record<string, unknown> {
   const from: EmailAddress[] = identity === undefined ? [] : [{ name: identity.name || null, email: identity.email }]
+  const rich = draft.html !== undefined && draft.html !== null
   return {
     mailboxIds: { [draftsId]: true },
     keywords: { $draft: true, $seen: true },
@@ -241,8 +254,9 @@ export function draftEmail(draft: Draft, identity: Identity | undefined, draftsI
     subject: draft.subject,
     ...(draft.inReplyTo === null ? {} : { inReplyTo: draft.inReplyTo }),
     ...(draft.references === null ? {} : { references: draft.references }),
-    bodyValues: { body: { value: draft.body } },
+    bodyValues: rich ? { body: { value: draft.body }, html: { value: draft.html } } : { body: { value: draft.body } },
     textBody: [{ partId: 'body', type: 'text/plain' }],
+    ...(rich ? { htmlBody: [{ partId: 'html', type: 'text/html' }] } : {}),
     attachments: draft.attachments.map((a) => ({
       blobId: a.blobId,
       type: a.type,
@@ -273,3 +287,31 @@ export const isDraftEmpty = (d: Draft, signature = ''): boolean =>
   d.subject.trim() === '' &&
   d.attachments.length === 0 &&
   d.body.trim() === signature.trim()
+
+const escapeHtml = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** Plain text to editor HTML: `>` quotes become `<blockquote type="cite">` (RFC 3676 §4.5), lines become breaks. */
+export function textToHtml(text: string): string {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  let depth = 0
+  let out = ''
+  for (const [i, raw] of lines.entries()) {
+    const m = /^((?:>\s?)*)(.*)$/.exec(raw) as RegExpExecArray
+    const level = ((m[1] as string).match(/>/g) ?? []).length
+    while (depth < level) {
+      out += '<blockquote type="cite">'
+      depth++
+    }
+    while (depth > level) {
+      out += '</blockquote>'
+      depth--
+    }
+    out += escapeHtml(m[2] as string)
+    const next = lines[i + 1]
+    const nextLevel =
+      next === undefined ? -1 : ((/^((?:>\s?)*)/.exec(next) as RegExpExecArray)[1]?.match(/>/g) ?? []).length
+    if (next !== undefined && nextLevel === level) out += '<br>'
+  }
+  return out + '</blockquote>'.repeat(depth)
+}

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import type { Address, DomainName, MessageId, PrincipalId, TraceId } from '@haraka/core'
+import type { Address, Cancellable, DomainName, MessageId, PrincipalId, TraceId } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Destination, QueueStore } from '@haraka/queue'
 import { type Args, isObject, optObject, optStrList, str } from '../args.ts'
@@ -46,7 +46,7 @@ export function address(email: string): Address {
 }
 
 /** Where a recipient's copy goes. The default hands every recipient to outbound SMTP by MX. */
-export type SubmissionRoute = (rcpt: Address) => Destination
+export type SubmissionRoute = (rcpt: Address, signal?: Cancellable) => Destination | Promise<Destination>
 
 export const defaultRoute: SubmissionRoute = (rcpt) => ({
   class: 'remote',
@@ -54,6 +54,23 @@ export const defaultRoute: SubmissionRoute = (rcpt) => ({
   transport: 'smtp',
   relay: null,
 })
+
+/** The directory's answer for a domain: `local` and `alias` domains are delivered here, others leave by MX. */
+export type DomainLookup = (domain: string, signal?: Cancellable) => Promise<{ readonly kind: string } | null>
+
+/**
+ * Routes like the SMTP queue default (s-server S11): recipients in a local or alias domain of the directory go to the
+ * `local` class (the delivery step), the rest to `remote` by MX.
+ */
+export function directoryRoute(lookup: DomainLookup): SubmissionRoute {
+  return async (rcpt, signal) => {
+    const domain = String(rcpt.host).toLowerCase()
+    const info = await lookup(domain, signal)
+    return info !== null && info.kind !== 'relay'
+      ? { class: 'local', domain, transport: 'store', relay: null }
+      : { class: 'remote', domain, transport: 'smtp', relay: null }
+  }
+}
 
 export interface Envelope {
   readonly mailFrom: { readonly email: string; readonly parameters: Record<string, string | null> | null }
@@ -116,10 +133,12 @@ export async function enqueueMessage(
       tenant: null,
       mailFrom: address(envelope.mailFrom.email),
       mailParams: params(envelope.mailFrom.parameters),
-      rcpts: envelope.rcptTo.map((r) => {
-        const a = address(r.email)
-        return { address: a, params: params(r.parameters), destination: route(a) }
-      }),
+      rcpts: await Promise.all(
+        envelope.rcptTo.map(async (r) => {
+          const a = address(r.email)
+          return { address: a, params: params(r.parameters), destination: await route(a, ctx.signal) }
+        }),
+      ),
       notes: { jmap: { account: account.id, ...note } },
       origin: {
         session: null,
