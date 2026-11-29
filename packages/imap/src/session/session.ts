@@ -1679,7 +1679,11 @@ export class ImapSession {
           view.reported.set(m.uid, m.modseq)
         pending.push({ type: 'FETCH', seq, items: data })
       }
-      if (pending.length >= page) this.#send(pending.splice(0))
+      if (pending.length >= page) {
+        this.#send(pending.splice(0))
+        // 08 §7: one page per turn, so other sessions run between pages (a synchronous store resolves at once)
+        await new Promise((resolve) => setImmediate(resolve))
+      }
     }
     // RFC 2180 §4.1.3, RFC 9051 §7.1: messages another session expunged are skipped; the FETCH still succeeds
     const missing = !cmd.uid && changedSince === undefined && found < uids.length
