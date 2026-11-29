@@ -82,6 +82,9 @@ import { createSmtpHandler } from './smtp/handler.ts'
 import { storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
 import { dkimSignPlugin, outboundService } from '@haraka/outbound'
+import { arcCheck, authResultsPolicy, dkimCheck, dmarcCheck, junkClassify, junkPolicy, spfCheck } from '@haraka/mailauth'
+import { rspamdCheck, rspamdLearn } from '@haraka/rspamd'
+import { clamavCheck } from '@haraka/clamav'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
@@ -218,7 +221,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     file,
     root: root ?? process.cwd(),
     // built-in native plugins load only when config/plugins names them
-    byValue: [...(options.plugins ?? []), dkimSignPlugin()],
+    byValue: [...(options.plugins ?? []), ...builtinPlugins()],
     config: (def, binding) => configOf(def, binding),
     legacy: async (source, binding) => {
       const plugin = loadLegacyPlugin(path.basename(source.path, '.js'))
@@ -288,7 +291,16 @@ export async function createServer(options: CreateServerOptions): Promise<Server
 
   // --- service composition (config/services order)
   const services: HarakaService[] = []
-  const ctx: ServiceContext = { config: loader, me, root, log, services: registry, kernel, signal: drain.signal }
+  const ctx: ServiceContext = {
+    config: loader,
+    me,
+    root,
+    certificate: creds !== null,
+    log,
+    services: registry,
+    kernel,
+    signal: drain.signal,
+  }
   let smtpDrivers = 0
   const builtin: Record<string, ServiceFactory> = {
     smtp: smtpService,
@@ -481,7 +493,10 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       for (const service of services) await service.start?.()
       for (const service of services) {
         for (const mount of service.tcp ?? []) {
-          const spec = await listenerFor(service, mount)
+          const given = await listenerFor(service, mount)
+          if (given.tls === 'implicit' && creds === null)
+            throw new HarakaError('CONFIG_INVALID', `listener ${mount.listener}: implicit TLS needs tls.ini key and cert`)
+          const spec: ListenSpec = given.tls === 'starttls' && creds === null ? { ...given, tls: 'none' } : given
           const listener = await wire.listen(
             {
               options: {
@@ -571,6 +586,21 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   }
   return result
 }
+
+/** Native plugins that ship with the server; each loads only when config/plugins names it. */
+const builtinPlugins = (): AnyPluginDefinition[] => [
+  dkimSignPlugin(),
+  spfCheck,
+  dkimCheck,
+  arcCheck,
+  dmarcCheck,
+  authResultsPolicy,
+  junkPolicy,
+  junkClassify,
+  rspamdCheck,
+  rspamdLearn,
+  clamavCheck,
+]
 
 /** `config/services` lines name packages: their `service` export (or default export) is the factory. */
 async function resolveFactory(name: string, root: string | null): Promise<ServiceFactory> {
