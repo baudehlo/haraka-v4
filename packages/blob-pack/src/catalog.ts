@@ -1,4 +1,4 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 
 export type SegmentState = 'active' | 'sealed' | 'dead'
 
@@ -66,7 +66,7 @@ function prepare(db: DatabaseSync) {
     page: p('SELECT id FROM blobs WHERE id > ? ORDER BY id LIMIT ?'),
     oldPage: p('SELECT id, length FROM blobs WHERE id > ? AND touched < ? ORDER BY id LIMIT ?'),
     newSegment: p("INSERT INTO segments (owner, state) VALUES (?, 'active') RETURNING id"),
-    adoptSegment: p('INSERT INTO segments (id, owner, state, "end") VALUES (?, \'adopted\', \'sealed\', ?)'),
+    adoptSegment: p("INSERT INTO segments (id, owner, state, \"end\") VALUES (?, 'adopted', 'sealed', ?)"),
     segment: p('SELECT id, owner, state, "end" FROM segments WHERE id = ?'),
     segments: p('SELECT id, owner, state, "end" FROM segments ORDER BY id'),
     advance: p('UPDATE segments SET "end" = ?, state = ? WHERE id = ? AND state = \'active\' AND "end" = ?'),

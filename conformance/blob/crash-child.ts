@@ -32,7 +32,11 @@ export async function runChild(module: string, dir: string, role: 'writer' | 'sw
   const send = (m: ChildReport | { ready: true }) => new Promise<void>((resolve) => process.send?.(m, () => resolve()))
   await send({ ready: true })
   if (role === 'sweeper') {
-    for (;;) await store.sweep(() => true, { graceMs: 0 })
+    const compact = (store as { compact?: () => Promise<unknown> }).compact
+    for (;;) {
+      await store.sweep(() => true, { graceMs: 0 })
+      await compact?.call(store)
+    }
   }
   const mine: { id: BlobId; bytes: Buffer }[] = []
   const busy = new Set<BlobId>()
@@ -57,7 +61,8 @@ export async function runChild(module: string, dir: string, role: 'writer' | 'sw
         if (!got.equals(bytes)) await send({ torn: id, detail: `read ${got.length} bytes, want ${bytes.length}` })
         continue
       }
-      const original = roll === 2 && idle.length ? (idle[randomInt(0, idle.length)] as { id: BlobId; bytes: Buffer }) : null
+      const original =
+        roll === 2 && idle.length ? (idle[randomInt(0, idle.length)] as { id: BlobId; bytes: Buffer }) : null
       if (original) busy.add(original.id)
       const dup = original?.bytes ?? null
       const bytes = dup ?? randomBytes(randomInt(1, roll === 3 ? 3 * 2 ** 20 : 32 * 1024))

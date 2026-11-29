@@ -70,7 +70,7 @@ export interface PackBlobStore extends BlobStore {
   verify(signal?: Cancellable): Promise<PackVerifyReport>
   /** Re-indexes segments without a live owner, repoints damaged rows to intact copies, drops rows with none. */
   repair(signal?: Cancellable): Promise<PackRepairReport>
-  /** Retires empty sealed segments and rewrites sparse ones (`compactBelow`); `sweep` runs it after deleting. */
+  /** Retires empty sealed segments and rewrites sparse ones (`compactBelow`); `sweep` starts one after deleting. */
   compact(signal?: Cancellable): Promise<CompactReport>
 }
 
@@ -104,7 +104,9 @@ async function openIfExists(file: string, flags: string): Promise<FileHandle | n
 type Source = { readonly chunks: readonly Buffer[] } | { readonly handle: FileHandle; readonly offset: number }
 
 interface Queued {
-  readonly entry: { readonly kind: 'new' } | { readonly kind: 'move'; readonly from: { segment: number; offset: number } }
+  readonly entry:
+    | { readonly kind: 'new' }
+    | { readonly kind: 'move'; readonly from: { segment: number; offset: number } }
   readonly id: Buffer
   readonly length: number
   readonly source: Source
@@ -124,6 +126,9 @@ interface Active {
  */
 const BOOT_MS = Date.now() - os.uptime() * 1000
 const liveOwners = new Set<string>()
+/** Spool files of this process's open writers, across every store instance in it. */
+const openSpools = new Set<string>()
+const SPOOL_NAME = /^(\d+)\.(\d+)\.[0-9a-f-]+\.spool$/
 
 function ownerAlive(owner: string): boolean {
   const [pid, boot] = owner.split(':').map(Number)
@@ -144,7 +149,7 @@ function ownerAlive(owner: string): boolean {
  * batch is fsynced and indexed. Several processes may open one directory; each appends to its own active segment.
  *
  * `sweep` deletes index rows (`referenced` rejects the id and it is older than `graceMs`; a commit of bytes already
- * stored refreshes the age), then compacts: live records of sparse sealed segments are copied forward through the
+ * stored refreshes the age), then starts a compaction in the background: live records of sparse sealed segments are copied forward through the
  * same batches, their rows moved, and the old file unlinked only after a durable commit shows no row points into it.
  * An open read keeps its file descriptor, so a reader never sees a segment vanish mid-stream.
  */
@@ -164,7 +169,6 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
   const owner = `${process.pid}:${BOOT_MS}:${randomUUID()}`
   liveOwners.add(owner)
   const segPath = (id: number) => path.join(segDir, `${String(id).padStart(10, '0')}.seg`)
-  const openSpools = new Set<string>()
   const inflight = new Map<string, Promise<void>>()
   const queue: Queued[] = []
   let active: Active | null = null
@@ -254,7 +258,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
         }
         seg.size = end
         if (seal) await dropActive()
-        batch.forEach((q, i) => q.resolve(done[i] as boolean))
+        for (const [i, q] of batch.entries()) q.resolve(done[i] as boolean)
         return
       } catch (err) {
         if (seg && active === seg) await dropActive().catch(() => undefined)
@@ -426,6 +430,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
         if (!rows.length) break
         after = (rows.at(-1) as { offset: number }).offset
         const moves: Promise<boolean>[] = []
+        let failure: unknown = null
         for (const r of rows) {
           const digest = await hashAt(handle, r.offset + HEADER_BYTES, r.length)
           // A damaged record stays where it is, and so does the segment: repair decides.
@@ -439,10 +444,14 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
               id: r.id,
               length: r.length,
               source: { handle, offset: r.offset + HEADER_BYTES },
+            }).catch((err: unknown) => {
+              failure ??= err
+              return false
             }),
           )
         }
         for (const m of await Promise.all(moves)) if (m) moved++
+        if (failure) throw failure
       }
     } finally {
       await handle.close()
@@ -450,8 +459,20 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
     return { moved, intact }
   }
 
+  let compacting: Promise<CompactReport> | null = null
+  /** One compaction at a time; a call during one waits for it, then runs a fresh pass. */
   async function compact(signal?: Cancellable): Promise<CompactReport> {
     signal?.throwIfAborted()
+    await compacting?.catch(() => undefined)
+    if (closed) throw new StoreError('BLOB_IO', 'blob store closed')
+    const run = compactPass(signal).finally(() => {
+      if (compacting === run) compacting = null
+    })
+    compacting = run
+    return run
+  }
+
+  async function compactPass(signal?: Cancellable): Promise<CompactReport> {
     const live = catalog.liveBytes()
     let segments = 0
     let moved = 0
@@ -474,10 +495,16 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
     return { segments, moved, freedBytes }
   }
 
+  /** A spool goes when its writer's process is gone, or is this one and closed it; anything else when it is old. */
   async function removeStaleSpools(cutoff: number): Promise<void> {
     for (const name of await fsp.readdir(tmp)) {
       const file = path.join(tmp, name)
-      if (openSpools.has(file)) continue
+      const m = SPOOL_NAME.exec(name)
+      if (m) {
+        if (!openSpools.has(file) && !(Number(m[1]) !== process.pid && ownerAlive(`${m[1]}:${m[2]}`)))
+          await fsp.rm(file, { force: true })
+        continue
+      }
       const st = await fsp.stat(file).catch(() => null)
       if (st && st.mtimeMs < cutoff) await fsp.rm(file, { force: true })
     }
@@ -581,7 +608,10 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
       dropped,
       after: {
         ...after,
-        problems: [...after.problems, ...dropped.map((id) => ({ code: 'blob-lost' as const, detail: `${id}: no intact copy` }))],
+        problems: [
+          ...after.problems,
+          ...dropped.map((id) => ({ code: 'blob-lost' as const, detail: `${id}: no intact copy` })),
+        ],
       },
     }
   }
@@ -616,7 +646,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
           signal?.throwIfAborted()
           try {
             if (!spool && size + chunk.length > spoolBytes) {
-              const file = path.join(tmp, `${randomUUID()}${SPOOL}`)
+              const file = path.join(tmp, `${process.pid}.${BOOT_MS}.${randomUUID()}${SPOOL}`)
               openSpools.add(file)
               spool = { path: file, handle: await fsp.open(file, 'wx+', 0o640) }
               await writeAll(spool.handle, Buffer.concat(chunks), 0)
@@ -690,20 +720,23 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
         if (!page.length) break
         after = (page.at(-1) as { id: Buffer }).id
         const victims = page.filter((r) => !referenced(hexOf(r.id)))
-        catalog.deleteOld(
-          victims.map((v) => v.id),
-          cutoff,
-        ).forEach((gone, i) => {
-          if (!gone) return
-          removed++
-          bytes += (victims[i] as { length: number }).length
-        })
+        catalog
+          .deleteOld(
+            victims.map((v) => v.id),
+            cutoff,
+          )
+          .forEach((gone, i) => {
+            if (!gone) return
+            removed++
+            bytes += (victims[i] as { length: number }).length
+          })
         signal?.throwIfAborted()
         await yieldLoop()
       }
       await removeStaleSpools(cutoff)
       await recoverAll()
-      await compact(signal)
+      // Compaction copies bytes and can take long; the sweep's caller must not wait for it.
+      if (!compacting) void compact().catch(() => undefined)
       return { removed, bytes }
     },
     verify,
@@ -712,6 +745,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
     async close() {
       if (closed) return
       closed = true
+      while (compacting) await compacting.catch(() => undefined)
       await flushing
       await dropActive()
       liveOwners.delete(owner)

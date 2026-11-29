@@ -47,7 +47,14 @@ const INIT = { mailboxes: [{ name: 'INBOX', specialUse: [] }] }
 function messageOfSize(n: number, size: number): Buffer {
   const head = message(`b${n}`, {}, '')
   const pad = Math.max(0, size - head.length)
-  return Buffer.concat([Buffer.from(head), Buffer.from(randomBytes(Math.ceil(pad / 2)).toString('hex').slice(0, pad))])
+  return Buffer.concat([
+    Buffer.from(head),
+    Buffer.from(
+      randomBytes(Math.ceil(pad / 2))
+        .toString('hex')
+        .slice(0, pad),
+    ),
+  ])
 }
 
 async function openBlobs(driver: BlobDriverName, dir: string): Promise<BlobStore> {
@@ -124,7 +131,9 @@ export async function runPackBench(o: PackBenchOptions): Promise<PackBenchRow[]>
             const bytes = messageOfSize(n, o.size)
             const { id } = await put(blobs, bytes)
             const t = targets[n % targets.length] as (typeof targets)[number]
-            await t.d.append(t.inbox, [{ blob: id, index: buildFixtureIndex(bytes, id, 0), flags: [], internalDate: 0 }])
+            await t.d.append(t.inbox, [
+              { blob: id, index: buildFixtureIndex(bytes, id, 0), flags: [], internalDate: 0 },
+            ])
           })
           rows.push({ mode: 'blob+append', driver, concurrency, ...r })
         } finally {

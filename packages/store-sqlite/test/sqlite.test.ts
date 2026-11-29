@@ -13,6 +13,7 @@ import {
   decode,
   encode,
   fromWire,
+  createBarrier,
   GroupCommit,
   parseStoreProcessArgs,
   runStoreProcess,
@@ -158,11 +159,30 @@ describe('group commit', () => {
     assert.equal(await late, 1)
     assert.equal(d.isTransaction, false)
   })
+  it('a barrier shares one flush among callers that arrive while one runs', async () => {
+    const dir = tmp()
+    const barrier = createBarrier(path.join(dir, '.fullfsync'))
+    const first = barrier.flush()
+    const second = barrier.flush()
+    assert.equal(barrier.flush(), second)
+    assert.notEqual(first, second)
+    await Promise.all([first, second])
+    await barrier.flush()
+    await barrier.close()
+    await barrier.close()
+    fs.rmSync(dir, { recursive: true })
+  })
   it('a failed sync rejects its group and every later call', async () => {
     const d = db()
     const gc = new GroupCommit(d, 0, () => Promise.reject(new Error('EIO')))
-    await assert.rejects(gc.run(() => 1), code('STORE_UNAVAILABLE'))
-    await assert.rejects(gc.run(() => 2), /fsync failed/)
+    await assert.rejects(
+      gc.run(() => 1),
+      code('STORE_UNAVAILABLE'),
+    )
+    await assert.rejects(
+      gc.run(() => 2),
+      /fsync failed/,
+    )
     await gc.drain()
   })
 })

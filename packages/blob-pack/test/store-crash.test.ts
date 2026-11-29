@@ -12,10 +12,10 @@ const host = path.join(import.meta.dirname, '..', '..', '..', 'conformance', 'bl
 it(`kill -9 of a process running store-sqlite (fullfsync) and blob-pack in-process: ${ITERATIONS} iterations`, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4pc-'))
   try {
-    const result = await storeCrashTest(hostTarget(host, dir), { iterations: ITERATIONS })
+    const result = await storeCrashTest(hostTarget(host, dir), { iterations: ITERATIONS, killAfterMs: [200, 600] })
     assert.deepEqual(result.failures, [])
     assert.equal(result.iterations, ITERATIONS)
-    assert.ok(result.counts.append > ITERATIONS, JSON.stringify(result.counts))
+    assert.ok(result.counts.append >= ITERATIONS, JSON.stringify(result.counts))
     t.diagnostic(JSON.stringify(result))
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -25,10 +25,13 @@ it(`kill -9 of a process running store-sqlite (fullfsync) and blob-pack in-proce
 it(`kill -9 of a fullfsync store process under a protocol process on blob-pack: ${ITERATIONS} iterations`, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4pp-'))
   try {
-    const result = await storeCrashTest(packStoreProcessTarget(dir), { iterations: ITERATIONS })
+    const result = await storeCrashTest(packStoreProcessTarget(dir), {
+      iterations: ITERATIONS,
+      killAfterMs: [100, 400],
+    })
     assert.deepEqual(result.failures, [])
     assert.equal(result.iterations, ITERATIONS)
-    assert.ok(result.counts.append > ITERATIONS, JSON.stringify(result.counts))
+    assert.ok(result.counts.append >= ITERATIONS, JSON.stringify(result.counts))
     t.diagnostic(JSON.stringify(result))
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })

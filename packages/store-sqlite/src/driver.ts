@@ -86,11 +86,10 @@ export function createBarrier(file: string): { flush(): Promise<void>; close(): 
   }
   const start = (): Promise<void> => {
     queued = null
-    const run = once().finally(() => {
-      if (running === run) running = null
+    running = once().finally(() => {
+      running = null
     })
-    running = run
-    return run
+    return running
   }
   return {
     flush() {

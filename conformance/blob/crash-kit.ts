@@ -67,7 +67,10 @@ export async function blobCrashTest(o: BlobCrashOptions): Promise<BlobCrashResul
   }
   let i = 0
   for (; i < o.iterations && !failures.length; i++) {
-    const roles = [...Array.from({ length: o.writers ?? 3 }, () => 'writer'), ...(o.sweeper === false ? [] : ['sweeper'])]
+    const roles = [
+      ...Array.from({ length: o.writers ?? 3 }, () => 'writer'),
+      ...(o.sweeper === false ? [] : ['sweeper']),
+    ]
     const children: ChildProcess[] = await Promise.all(roles.map((r) => start(o.module, o.dir, r, report)))
     await sleep(min + Math.floor(Math.random() * (max - min)))
     await Promise.all(children.map(killHard))
@@ -85,7 +88,8 @@ export async function blobCrashTest(o: BlobCrashOptions): Promise<BlobCrashResul
           failures.push(`iteration ${i}: deleted ${id} came back`)
       const verify = (store as { verify?: () => Promise<{ problems: readonly { code: string; detail: string }[] }> })
         .verify
-      if (verify) for (const p of (await verify.call(store)).problems) failures.push(`iteration ${i}: ${p.code} ${p.detail}`)
+      if (verify)
+        for (const p of (await verify.call(store)).problems) failures.push(`iteration ${i}: ${p.code} ${p.detail}`)
     } finally {
       await store.close()
     }

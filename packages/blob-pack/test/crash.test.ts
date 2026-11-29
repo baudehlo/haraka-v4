@@ -20,3 +20,26 @@ it(`kill -9 of three writers and a compacting sweeper sharing one pack: ${ITERAT
     await fs.rm(dir, { recursive: true, force: true })
   }
 })
+
+it('the blob crash kit reports lost, torn, resurrected and leftover blobs', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-pack-lossy-'))
+  try {
+    const module = path.join(import.meta.dirname, 'fixtures', 'lossy-host.ts')
+    const result = await blobCrashTest({
+      module,
+      dir,
+      iterations: 3,
+      writers: 1,
+      sweeper: false,
+      killAfterMs: [1500, 1600],
+    })
+    const kinds = new Set(
+      result.failures.map((f) => /(lost|torn read|came back|do not hash|missing|left)/.exec(f)?.[1]),
+    )
+    for (const k of ['lost', 'torn read', 'came back', 'do not hash', 'missing'])
+      assert.ok(kinds.has(k), `${k}: ${[...kinds]}`)
+    assert.equal(result.iterations, 1)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
