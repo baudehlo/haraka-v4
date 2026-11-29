@@ -48,6 +48,12 @@ so that difference hides no other failure.
 
 ### (a) Our bugs
 
+Fixed on s-jmap after this run (2026-11-29, not yet re-run): 1 (create order), 2 (sortOrder), 3 (server-set values in a
+patch), 4 (negative position, negative limit), 5 (LF in body values), 6 (`ThreadAssigner` joins replies to a recent
+non-root member), 7 (`maxBodyValueBytes: null`), 8 (all invalid properties), 9 (account first). From (b),
+`receivedAt` is now whole seconds and `bodyStructure` carries `subParts` by default. `expected-failures.json` still
+lists the old run; refresh it with the next run.
+
 Requests below are trimmed: `accountId` and `using` (core, mail) are implied.
 
 1. **Creates are not ordered by creation-id references** (RFC 8620 §5.3: "the server MUST order the creates ... so

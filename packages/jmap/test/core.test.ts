@@ -146,6 +146,38 @@ describe('dispatch', () => {
     assert.equal(r.sessionState, 's')
   })
 
+  it('logs an aborted call at debug, not as a server failure', async () => {
+    const lines: string[] = []
+    const ac = new AbortController()
+    const quiet = createLogger({ sinks: [textSink((l) => lines.push(l))], level: 'debug' }, { scope: 'boot' })
+    const r = await dispatch(
+      { using: [CAP.core], methodCalls: [['T/abort', {}, 'a']] },
+      {
+        methods: new Map([
+          [
+            'T/abort',
+            {
+              capability: CAP.core,
+              handler: async () => {
+                ac.abort(new Error('client went away'))
+                throw new Error('aborted')
+              },
+            },
+          ],
+        ]),
+        capabilities: new Set([CAP.core]),
+        limits: DEFAULT_LIMITS,
+        principal: ALICE,
+        log: quiet,
+        signal: ac.signal,
+        sessionState: () => 's',
+      },
+    )
+    assert.equal(r.methodResponses[0]?.[0], 'error')
+    assert.ok(lines.some((l) => l.startsWith('[DEBUG]') && l.includes('T/abort aborted')))
+    assert.ok(!lines.some((l) => l.startsWith('[ERROR]')))
+  })
+
   it('stops when the request is aborted', async () => {
     const ac = new AbortController()
     ac.abort(new Error('gone'))

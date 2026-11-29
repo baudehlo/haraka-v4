@@ -1,4 +1,4 @@
-import { type Args, isObject, optStr, optStrList, optUint, str } from './args.ts'
+import { type Args, isObject, optInt, optStr, optStrList, optUint, str } from './args.ts'
 import type { JmapAccount } from './account.ts'
 import type { MethodContext } from './dispatch.ts'
 import { MethodError, SetError } from './errors.ts'
@@ -187,3 +187,14 @@ export function applyPatch(target: Readonly<Record<string, unknown>>, patch: Rea
 export const patchedProperties = (patch: Readonly<Record<string, unknown>>) => [
   ...new Set(Object.keys(patch).map((p) => (p.split('/')[0] as string).replaceAll('~1', '/').replaceAll('~0', '~'))),
 ]
+
+/**
+ * RFC 8620 §5.5 paging without anchors: a negative `position` counts from the end (clamped to 0), `limit` is an
+ * UnsignedInt.
+ */
+export function page<T>(items: readonly T[], args: Args): { position: number; items: T[] } {
+  const asked = optInt(args, 'position') ?? 0
+  const limit = optUint(args, 'limit')
+  const position = asked < 0 ? Math.max(0, items.length + asked) : asked
+  return { position, items: items.slice(position, limit === null ? undefined : position + limit) }
+}

@@ -454,7 +454,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       if (path === PATHS.ws) return problem(426, 'about:blank', 'WebSocket upgrade required', {})
       return problem(404, 'about:blank', 'not found')
     } catch (err) {
-      log.error(`${request.method} ${url.pathname} failed`, err as Error)
+      if (signal?.aborted) log.debug(`${request.method} ${url.pathname} aborted`)
+      else log.error(`${request.method} ${url.pathname} failed`, err as Error)
       return problem(500, 'about:blank', 'internal error')
     }
   }
