@@ -197,6 +197,7 @@ export class ImapSession {
   #streaming: Streaming | null = null
   #streamed: Promise<BlobWriteResult | { nul: true } | { error: unknown }>[] = []
   #counted = false
+  #ipCounted = false
   #closed = false
   #authFailures = 0
   /** RFC 5267 CONTEXT=SEARCH: searches whose results this session keeps current, by tag. */
@@ -286,6 +287,7 @@ export class ImapSession {
       this.#closed = true
       return
     }
+    this.#ipCounted = true
     this.#send([
       {
         type: 'status',
@@ -374,7 +376,6 @@ export class ImapSession {
   }
 
   async close(): Promise<void> {
-    if (this.#closed && !this.#counted && this.#store === null) return
     this.#closed = true
     this.#unwatch?.()
     this.#unwatch = null
@@ -383,11 +384,10 @@ export class ImapSession {
     await this.#streaming?.writer.abort().catch(() => undefined)
     this.#streaming = null
     const shared = this.#deps.shared
-    if (this.#counted) {
-      ImapShared.count(shared.perIp, this.#conn.info.remote.ip, -1)
-      if (this.#account) ImapShared.count(shared.perAccount, this.#account, -1)
-      this.#counted = false
-    }
+    if (this.#ipCounted) ImapShared.count(shared.perIp, this.#conn.info.remote.ip, -1)
+    this.#ipCounted = false
+    if (this.#counted && this.#account) ImapShared.count(shared.perAccount, this.#account, -1)
+    this.#counted = false
     const store = this.#store
     this.#store = null
     await store?.close()
@@ -1393,7 +1393,7 @@ export class ImapSession {
     if (cmd.modifiers.partial) uids = partialOf(uids, cmd.modifiers.partial)
     const items = cmd.items
     const modseq = this.#condstore && (changedSince !== undefined || items.some((i) => i.item === 'MODSEQ'))
-    const opts = { uid: cmd.uid, modseq }
+    const opts = { uid: cmd.uid, modseq, condstore: this.#condstore }
     const seen = setsSeen(items) && !view.readOnly
     const fields = fetchFields(items, opts)
     if (seen && !fields.includes('flags')) fields.push('flags')
@@ -1428,10 +1428,11 @@ export class ImapSession {
       }
       if (pending.length >= page) this.#send(pending.splice(0))
     }
-    const missing = changedSince === undefined && found < uids.length
+    // RFC 2180 §4.1.3, RFC 9051 §7.1: messages another session expunged are skipped; the FETCH still succeeds
+    const missing = !cmd.uid && changedSince === undefined && found < uids.length
     out.push(
       missing
-        ? tagged(cmd.tag, 'NO', 'Some messages were expunged', { code: 'EXPUNGEISSUED' })
+        ? tagged(cmd.tag, 'OK', 'Some messages were already expunged', { code: 'EXPUNGEISSUED' })
         : tagged(cmd.tag, 'OK', 'Fetch completed'),
     )
     return { responses: out }
