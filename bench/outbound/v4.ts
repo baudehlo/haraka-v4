@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createKernel, createLogger, type HookTable, jsonSink, ServiceRegistry, type TraceId } from '@haraka/core'
+import { createKernel, createLogger, type HookTable, ServiceRegistry, type TraceId } from '@haraka/core'
 import { createFsQueueStore, type OutboundHooks, type OutboundTransport } from '@haraka/queue'
 import {
   ConnectionPool,
@@ -37,7 +37,7 @@ export const MESSAGE = (i: number, size: number) =>
 export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssMb: number; reused: number }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-outbound-v4-'))
   try {
-    const log = createLogger({ sinks: [jsonSink(() => undefined)], level: 'warn' }, { scope: 'worker:0' })
+    const log = createLogger({ sinks: [], level: 'warn' }, { scope: 'worker:0' })
     const store = o.queue === 'memory' ? memoryQueue() : createFsQueueStore({ dir, log })
     for (let i = 0; i < o.messages; i++) {
       await store.enqueue({
