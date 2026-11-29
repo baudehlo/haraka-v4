@@ -74,6 +74,8 @@ const queueError = (code: QueueErrorCode, message: string, cause?: unknown, temp
   new HarakaError<QueueErrorCode>(code, message, { cause, temporary })
 const io = (err: unknown) => queueError('QUEUE_IO', `queue: ${(err as Error).message}`, err, true)
 const codeOf = (err: unknown) => (err as NodeJS.ErrnoException).code
+/** For best-effort cleanup on a path that already reports an error. */
+const ignore = () => {}
 const systemClock: Clock = { now: () => Date.now(), monotonic: () => performance.now() }
 const destKey = (d: Destination) =>
   `${d.class}|${d.domain.toLowerCase()}|${d.transport}|${d.relay ? `${d.relay.host}:${d.relay.port}` : ''}`
@@ -151,6 +153,7 @@ export class FsQueueStore implements QueueStore {
   #scanAgain = false
   #dirSync: { running?: Promise<void>; queued?: Promise<void> } = {}
   #closed = false
+  #suspendGen = 0
 
   constructor(options: FsQueueStoreOptions) {
     this.#dir = path.resolve(options.dir)
@@ -163,7 +166,7 @@ export class FsQueueStore implements QueueStore {
     this.#tmpMaxAgeMs = options.tmpMaxAgeMs ?? 3_600_000
     this.opened = this.#open(options.watch ?? true, options.rescanMs ?? 30_000)
     // Callers see an open failure on their first call; this keeps it from also being an unhandled rejection.
-    this.opened.catch(() => undefined)
+    this.opened.catch(ignore)
   }
 
   // ---------------------------------------------------------------------------------------------- open and index
@@ -239,11 +242,15 @@ export class FsQueueStore implements QueueStore {
     return this.#scanning
   }
 
+  #failed(what: string): (err: unknown) => void {
+    return (err) => this.#log.error(`${what} failed`, err as Error)
+  }
+
   #requestScan(): void {
     if (this.#closed) return
     this.#scan()
       .then(() => this.#wake())
-      .catch((err) => this.#log.error('queue scan failed', err as Error))
+      .catch(this.#failed('queue scan'))
   }
 
   async #scanOnce(): Promise<void> {
@@ -273,10 +280,9 @@ export class FsQueueStore implements QueueStore {
       if (current?.file === file) continue
       // Changed by this instance while the scan ran: the in-memory entry is newer than the listing.
       if (current && current.file !== before.get(id)) continue
+      const known = current?.file
       const entry = await this.#load(file, parsed, current)
-      const now = this.#entries.get(id)
-      if (now !== current) continue
-      if (entry) this.#entries.set(id, entry)
+      if (entry && this.#entries.get(id)?.file === known) this.#entries.set(id, entry)
     }
     for (const [id, file] of before) {
       if (!best.has(id) && this.#entries.get(id)?.file === file) this.#entries.delete(id)
@@ -315,8 +321,9 @@ export class FsQueueStore implements QueueStore {
     try {
       handle = await fsp.open(path.join(this.#dir, file), 'r')
     } catch (err) {
-      if (codeOf(err) === 'ENOENT') return null
-      throw err
+      if (codeOf(err) !== 'ENOENT')
+        this.#log.error(`cannot open queue file ${file}, skipped: ${(err as Error).message}`)
+      return null
     }
     try {
       const { size } = await handle.stat()
@@ -333,7 +340,7 @@ export class FsQueueStore implements QueueStore {
         return null
       }
       this.#log.error(`unreadable queue file ${file}, moved to ${ERROR_PREFIX}${file}: ${err.message}`)
-      await fsp.rename(path.join(this.#dir, file), path.join(this.#dir, `${ERROR_PREFIX}${file}`)).catch(() => {})
+      await fsp.rename(path.join(this.#dir, file), path.join(this.#dir, `${ERROR_PREFIX}${file}`)).catch(ignore)
       return null
     } finally {
       await handle.close()
@@ -384,7 +391,7 @@ export class FsQueueStore implements QueueStore {
         else await this.#refreshFile(file)
       }
       this.#wake()
-    })().catch((err) => this.#log.error('queue refresh failed', err as Error))
+    })().catch(this.#failed('queue refresh'))
   }
 
   /** One file another process created or removed. */
@@ -393,24 +400,29 @@ export class FsQueueStore implements QueueStore {
     const id = parsed.kind === 'native' ? parsed.name.id : parsed.id
     const rev = parsed.kind === 'native' ? parsed.name.rev : 0
     const current = this.#entries.get(id)
+    const known = current?.file
     const exists = (await this.#statOrNull(file)) !== null
-    if (this.#entries.get(id) !== current) return
+    // Entries change in place, so compare names: a change made meanwhile by this instance is newer.
+    if (this.#entries.get(id)?.file !== known) return
     if (!exists) {
-      if (current?.file === file) this.#entries.delete(id)
+      if (known === file) this.#entries.delete(id)
       return
     }
-    if (current && (current.rev > rev || current.file === file)) return
+    if (current && (current.rev > rev || known === file)) return
     const entry = await this.#load(file, parsed, current)
-    if (entry && this.#entries.get(id) === current) this.#entries.set(id, entry)
+    if (entry && this.#entries.get(id)?.file === known) this.#entries.set(id, entry)
   }
 
   async #loadSuspended(): Promise<void> {
+    const gen = this.#suspendGen
     let raw: Record<string, number | null> = {}
     try {
       raw = JSON.parse(await fsp.readFile(path.join(this.#dir, SUSPEND_FILE), 'utf8'))
     } catch (err) {
       if (codeOf(err) !== 'ENOENT') this.#log.error(`unreadable ${SUSPEND_FILE}: ${(err as Error).message}`)
     }
+    // A suspend() in this instance during the read is newer than what was read.
+    if (gen !== this.#suspendGen) return
     this.#suspended.clear()
     for (const [k, until] of Object.entries(raw)) {
       this.#suspended.set(k, until)
@@ -496,7 +508,7 @@ export class FsQueueStore implements QueueStore {
   async #withId<T>(id: QueueId, fn: () => Promise<T>): Promise<T> {
     const prev = this.#locks.get(id) ?? Promise.resolve()
     const run = prev.then(fn, fn)
-    const tail = run.catch(() => undefined)
+    const tail = run.catch(ignore)
     this.#locks.set(id, tail)
     try {
       return await run
@@ -573,7 +585,7 @@ export class FsQueueStore implements QueueStore {
     try {
       await fn()
     } catch (err) {
-      await this.#rename(e, prev).catch(() => false)
+      await this.#rename(e, prev).catch(ignore)
       throw err instanceof HarakaError ? err : io(err)
     }
   }
@@ -593,7 +605,7 @@ export class FsQueueStore implements QueueStore {
       await this.#unlinkQuiet(claim)
       await this.#syncDir()
     } catch (err) {
-      await fsp.unlink(path.join(this.#dir, tmp)).catch(() => {})
+      await fsp.unlink(path.join(this.#dir, tmp)).catch(ignore)
       throw err
     }
   }
@@ -687,7 +699,7 @@ export class FsQueueStore implements QueueStore {
       if (!(await this.#rename(e, { state: 'R', nextAttempt: now, attempts: attempt, expires: 0, token: '-' }))) return
       this.#lostAttempt(e, attempt, was)
       this.#announce([e])
-    }).catch((err) => this.#log.error(`expiring ${id} failed`, err as Error))
+    }).catch(this.#failed(`expiring ${id}`))
   }
 
   async #sweep(): Promise<void> {
@@ -798,9 +810,9 @@ export class FsQueueStore implements QueueStore {
       }
       await this.#syncDir()
     } catch (err) {
-      await Promise.all(handles.map((h) => h.close().catch(() => {})))
-      for (const f of files) await fsp.unlink(path.join(this.#dir, f.tmp)).catch(() => {})
-      for (const p of published) await this.#unlinkQuiet(p).catch(() => {})
+      await Promise.all(handles.map((h) => h.close().catch(ignore)))
+      for (const f of files) await fsp.unlink(path.join(this.#dir, f.tmp)).catch(ignore)
+      for (const p of published) await this.#unlinkQuiet(p).catch(ignore)
       if (signal?.aborted && err === signal.reason) throw err
       throw err instanceof HarakaError ? err : io(err)
     }
@@ -949,6 +961,7 @@ export class FsQueueStore implements QueueStore {
       const now = this.#clock.now()
       const attempt = e.attempts + 1
       const given = new Map(outcomes.map((r) => [r.address.address, r]))
+      const replyOf = (group: readonly QueueRecipient[]) => given.get(group[0]?.address.address as string)?.lastReply
       const covered = e.item.rcpts.filter(pendingRcpt)
       const delayed = covered.length > 0 && covered.every((r) => given.get(r.address.address)?.status === 'pending')
       const groups = {
@@ -998,7 +1011,7 @@ export class FsQueueStore implements QueueStore {
           report: {
             host: '',
             ip: '',
-            response: groups.delivered[0]?.lastReply ?? { code: 250, lines: [] },
+            response: replyOf(groups.delivered) ?? { code: 250, lines: [] },
             delayMs: now - e.item.queuedAt,
             port: 0,
             mode: '',
@@ -1010,12 +1023,12 @@ export class FsQueueStore implements QueueStore {
         })
       }
       if (groups.bounced.length) {
-        const error = groups.bounced[0]?.lastReply ?? { code: 550, enhanced: '5.0.0', lines: ['bounced'] }
+        const error = replyOf(groups.bounced) ?? { code: 550, enhanced: '5.0.0', lines: ['bounced'] }
         log.info(`attempt ${attempt}: bounced`, { rcpts: groups.bounced.length, code: error.code })
         this.#emit(final, { event: 'bounce', attempt, error, rcpts: groups.bounced })
       }
       if (groups.deferred.length) {
-        const error = groups.deferred[0]?.lastReply?.lines.join(' ') ?? 'deferred'
+        const error = replyOf(groups.deferred)?.lines.join(' ') ?? 'deferred'
         const info = { delayMs: Math.max(0, at - now), error, rcpts: groups.deferred }
         log.info(`attempt ${attempt}: deferred`, { rcpts: groups.deferred.length, delayMs: info.delayMs })
         this.#emit(final, { event: 'deferred', attempt, info })
@@ -1170,21 +1183,25 @@ export class FsQueueStore implements QueueStore {
     await this.#ready(undefined)
     await this.#loadSuspended()
     const k = suspendKey(destination)
-    const now = this.#clock.now()
-    const resume = until !== null && until <= now
-    if (resume) this.#suspended.delete(k)
-    else this.#suspended.set(k, until)
-    this.#unannounceSuspended()
+    const resume = until !== null && until <= this.#clock.now()
+    const written = new Map(this.#suspended)
+    if (resume) written.delete(k)
+    else written.set(k, until)
     const tmp = this.#tmpName()
     try {
-      await fsp.writeFile(path.join(this.#dir, tmp), JSON.stringify(Object.fromEntries(this.#suspended)))
+      await fsp.writeFile(path.join(this.#dir, tmp), JSON.stringify(Object.fromEntries(written)))
       await fsp.rename(path.join(this.#dir, tmp), path.join(this.#dir, SUSPEND_FILE))
     } catch (err) {
-      await fsp.unlink(path.join(this.#dir, tmp)).catch(() => {})
+      await fsp.unlink(path.join(this.#dir, tmp)).catch(ignore)
       throw io(err)
     }
     this.#gone.add(SUSPEND_FILE)
     await this.#syncDir()
+    // A watch-triggered reload that read the file before the rename must not undo this change.
+    this.#suspendGen++
+    this.#suspended.clear()
+    for (const [key, u] of written) this.#suspended.set(key, u)
+    this.#unannounceSuspended()
     this.#log.info(resume ? `resumed ${k}` : `suspended ${k} until ${until ?? 'resumed'}`)
     if (resume) this.#wake()
     else if (until !== null) this.#armAt(until)
@@ -1216,9 +1233,9 @@ export class FsQueueStore implements QueueStore {
     clearInterval(this.#rescan)
     clearTimeout(this.#changedTimer)
     this.#watcher?.close()
-    await this.opened.catch(() => undefined)
+    await this.opened.catch(ignore)
     await Promise.all([...this.#locks.values()])
-    await this.#scanning?.catch(() => undefined)
+    await this.#scanning?.catch(ignore)
     this.#listeners.clear()
   }
 }

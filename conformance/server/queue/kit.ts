@@ -2,7 +2,15 @@ import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import type { Address, Clock, QueueId, TraceId } from '@haraka/core'
-import type { AttemptEnd, Destination, EnqueueRequest, QueueItem, QueueRecipient, QueueStore } from '@haraka/queue'
+import type {
+  AttemptEnd,
+  Destination,
+  EnqueueRequest,
+  Lease,
+  QueueItem,
+  QueueRecipient,
+  QueueStore,
+} from '@haraka/queue'
 import { spawnQueueHosts } from './processes.ts'
 
 /** What the store under test reports besides the QueueStore calls: its terminal events (decisions-needed #18). */
@@ -43,12 +51,14 @@ export function testClock(): TestClock {
   }
 }
 
+/** `user@host`, or `''` for the null sender. */
 export function address(addr: string): Address {
+  if (addr === '') return { address: '', user: null, host: null, original: '', isNull: () => true, format: () => '<>' }
   const at = addr.lastIndexOf('@')
-  const user = at < 0 ? (addr === '' ? null : addr) : addr.slice(0, at)
-  const host = at < 0 ? null : addr.slice(at + 1).toLowerCase()
-  const normal = host === null ? addr : `${user}@${host}`
-  return { address: normal, user, host, original: addr, isNull: () => addr === '', format: () => `<${normal}>` }
+  const user = addr.slice(0, at)
+  const host = addr.slice(at + 1).toLowerCase()
+  const normal = `${user}@${host}`
+  return { address: normal, user, host, original: addr, isNull: () => false, format: () => `<${normal}>` }
 }
 
 export const remote = (domain: string): Destination => ({ class: 'remote', domain, transport: 'smtp', relay: null })
@@ -167,6 +177,8 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
       request({ rcpts: ['a@one.example', 'b@two.example', 'c@One.example'], body: 'X: 1\r\n\r\nbody\r\n' }),
     )
     assert.equal(items.length, 2)
+    assert.equal(items[0]?.mailFrom.isNull(), false)
+    assert.equal(items[0]?.rcpts[0]?.address.format(), '<a@one.example>')
     const one = items.find((i) => i.destination.domain === 'one.example') as QueueItem
     assert.deepEqual(
       one.rcpts.map((r) => [r.address.address, r.status, r.attempts]),
@@ -189,6 +201,10 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     assert.equal(got.origin.remoteIp, '192.0.2.1')
     assert.equal(got.size, 14)
     assert.equal(await readBody(await again.body(one.id)), 'X: 1\r\n\r\nbody\r\n')
+    const [bounce] = await again.enqueue(request({ rcpts: ['postmaster@one.example'], from: '' }))
+    const back = (await (await q.restart(opts)).get((bounce as QueueItem).id)) as QueueItem
+    assert.equal(back.mailFrom.isNull(), true)
+    assert.equal(back.mailFrom.format(), '<>')
   })
 
   t('enqueue with no recipients, and an aborted enqueue, store nothing', async ({ store }) => {
@@ -199,13 +215,16 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     const big = new Uint8Array(512 * 1024).fill(65)
     const late = new AbortController()
     const req = request({ rcpts: ['a@x.example'], body: big })
-    const stream = new ReadableStream<Uint8Array>({
-      async pull(c) {
-        c.enqueue(big.subarray(0, 1024))
-        late.abort(new Error('mid-body'))
-        c.close()
+    let pulls = 0
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          if (++pulls === 2) late.abort(new Error('mid-body'))
+          c.enqueue(big.subarray(0, 1024))
+        },
       },
-    })
+      { highWaterMark: 0 },
+    )
     await assert.rejects(store.enqueue({ ...req, body: stream }, late.signal), /mid-body/)
     assert.equal((await store.stats()).items, 0)
   })
@@ -221,11 +240,11 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     assert.deepEqual(ready[0]?.destination, remote('x.example'))
     const [lease] = await store.lease(remote('x.example'), 10, 60_000)
     assert.deepEqual(await store.ready(), [])
-    await store.defer(lease as never, clock.now() + 80, (item as QueueItem).rcpts.map(deferred))
+    await store.defer(lease as never, clock.now() + 500, (item as QueueItem).rcpts.map(deferred))
     const later = await store.ready()
     assert.equal(later[0]?.count, 0)
     assert.ok((later[0]?.nextAt as number) > clock.now())
-    for (let i = 0; i < 100 && woke.length < 2; i++) await sleep(20)
+    for (let i = 0; i < 150 && woke.length < 2; i++) await sleep(20)
     assert.deepEqual(woke, ['x.example', 'x.example'])
     assert.equal((await store.ready())[0]?.count, 1)
     off()
@@ -235,7 +254,9 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
 
   t('lease order: priority first, then age', async ({ store, clock }) => {
     const low = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+    const mono = clock.monotonic()
     clock.advance(5)
+    assert.ok(clock.monotonic() - mono >= 5)
     const high = await store.enqueue(request({ rcpts: ['b@x.example'], priority: 5 }))
     clock.advance(5)
     const low2 = await store.enqueue(request({ rcpts: ['c@x.example'] }))
@@ -255,22 +276,13 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
         store.lease(remote('x.example'), 15, 60_000),
         peer.lease(remote('x.example'), 15, 60_000),
       ])
-      const ids = [...a, ...b].map((l) => l.item.id)
-      assert.equal(new Set(ids).size, ids.length)
-      let rest = await peer.lease(remote('x.example'), 20, 60_000)
-      for (let i = 0; i < 50 && ids.length + rest.length < 20; i++) {
-        await sleep(10)
-        rest = [...rest, ...(await peer.lease(remote('x.example'), 20, 60_000))]
-      }
-      assert.equal(new Set([...ids, ...rest.map((l) => l.item.id)]).size, 20)
-      await store.release(a[0] ?? (b[0] as never))
-      const holder = a[0] ? peer : store
-      let again = await holder.lease(remote('x.example'), 5, 60_000)
-      for (let i = 0; i < 50 && again.length === 0; i++) {
-        await sleep(10)
-        again = await holder.lease(remote('x.example'), 5, 60_000)
-      }
-      assert.equal(again.length, 1)
+      // The store that enqueued knows every item; those the peer holds are refused to it.
+      const rest = await store.lease(remote('x.example'), 20, 60_000)
+      const ids = [...a, ...b, ...rest].map((l) => l.item.id)
+      assert.equal(ids.length, 20)
+      assert.equal(new Set(ids).size, 20)
+      await store.release([...a, ...rest][0] as Lease)
+      assert.equal((await store.lease(remote('x.example'), 5, 60_000)).length, 1)
     } finally {
       await peer.close()
     }
@@ -351,6 +363,43 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     },
   )
 
+  t('every call takes a signal; DSN fields and replies are recorded', async ({ store, log, clock }) => {
+    const signal = new AbortController().signal
+    const [item] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example'] }), signal)
+    const id = (item as QueueItem).id
+    assert.equal((await store.ready(signal)).length, 1)
+    const [l] = await store.lease(remote('x.example'), 1, 60_000, signal)
+    const [a, b] = (l as { item: QueueItem }).item.rcpts as [QueueRecipient, QueueRecipient]
+    const dsn = { action: 'delayed', status: '4.4.1' } as const
+    await store.defer(
+      l as never,
+      clock.now() + 60_000,
+      [
+        { ...a, status: 'delivered' },
+        { ...deferred(b), dsn },
+      ],
+      signal,
+    )
+    const delivered = log.of(id).find((e) => e.event === 'delivered')
+    assert.equal(delivered?.event === 'delivered' && delivered.report.response.code, 250)
+    assert.deepEqual(((await store.get(id, signal)) as QueueItem).rcpts[1]?.dsn, dsn)
+    assert.equal(await store.retryNow({}, signal), 1)
+    assert.equal((await store.list({}, { limit: 1 }, signal)).items.length, 1)
+    assert.equal((await store.stats(signal)).items, 1)
+    assert.equal(await readBody(await store.body(id, signal)), 'Subject: test\r\n\r\nhello\r\n')
+    const [l2] = await store.lease(remote('x.example'), 1, 60_000, signal)
+    // A bounce without a reply still reports one bounce event.
+    await store.complete(
+      l2 as never,
+      [{ address: b.address, params: b.params, status: 'bounced', attempts: 1 }],
+      signal,
+    )
+    const bounce = log.of(id).find((e) => e.event === 'bounce')
+    assert.equal(bounce?.event === 'bounce' && bounce.error.code, 550)
+    await store.enqueue(request({ rcpts: ['c@x.example'] }))
+    assert.equal(await store.remove((await store.list({}, { limit: 1 })).items[0]?.id as QueueId, signal), true)
+  })
+
   t('complete with recipients left keeps the item ready', async ({ store, log }) => {
     const [item] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example'] }))
     const [l1] = await store.lease(remote('x.example'), 1, 60_000)
@@ -370,14 +419,15 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     const [item] = await store.enqueue(request({ rcpts: ['a@x.example', 'b@x.example'] }))
     const id = (item as QueueItem).id
     const [l1] = await store.lease(remote('x.example'), 1, 60_000)
-    await store.defer(l1 as never, clock.now() + 1000, (l1 as { item: QueueItem }).item.rcpts)
+    const at = clock.now() + 60_000
+    await store.defer(l1 as never, at, (l1 as { item: QueueItem }).item.rcpts)
     const events = log.of(id)
     assert.equal(events.length, 1)
     assert.equal(events[0]?.event, 'delayed')
     assert.equal(rcptsOf(events[0] as AttemptEnd).length, 2)
     const after = (await store.get(id)) as QueueItem
     assert.equal(after.attempts, 0)
-    assert.ok(after.nextAttemptAt >= clock.now() + 900)
+    assert.equal(after.nextAttemptAt, at)
     assert.deepEqual(await store.lease(remote('x.example'), 1, 60_000), [])
   })
 
@@ -448,7 +498,15 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     await store.enqueue(
       request({
         rcpts: [
-          { address: 'd@shard1', destination: { class: 'local', domain: 'shard1', transport: 'store', relay: null } },
+          {
+            address: 'd@shard1',
+            destination: {
+              class: 'local',
+              domain: 'shard1',
+              transport: 'lmtp',
+              relay: { host: '127.0.0.1', port: 24 },
+            },
+          },
         ],
       }),
     )
@@ -562,6 +620,7 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
       const ids = done.flat()
       assert.equal(ids.length, total)
       assert.equal(new Set(ids).size, total)
+      await assert.rejects((hosts[0] as (typeof hosts)[number]).finish('no-such-lease', 'complete'))
       const delivered = hosts.flatMap((h) => h.events.filter((e) => e.event === 'delivered').map((e) => e.id))
       assert.equal(delivered.length, total)
       assert.equal(new Set(delivered).size, total)

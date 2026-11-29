@@ -3,7 +3,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { runQueueCrashLoop } from '../../../conformance/server/queue/crash-kit.ts'
+import { QueueLedger, runQueueCrashLoop } from '../../../conformance/server/queue/crash-kit.ts'
+import { request } from '../../../conformance/server/queue/kit.ts'
+import type { QueueId } from '@haraka/core'
 import { createFsQueueStore } from '../src/index.ts'
 import { parseName, TMP_PREFIX } from '../src/qfile.ts'
 
@@ -49,6 +51,49 @@ test(`fs queue: kill -9 under enqueue and delivery load loses no acknowledged it
         `${JSON.stringify({ iterations: result.iterations, meanKillMs: result.meanKillMs, ...result.ledger.counts, acked: result.ledger.acked.size, completed: result.ledger.completed.size })}\n`,
       )
     }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('the crash ledger catches lost, resurrected and altered items', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-queue-ledger-'))
+  const store = createFsQueueStore({ dir })
+  try {
+    const [a] = await store.enqueue(request({ rcpts: ['a@x.example'], body: 'A' }))
+    const [b] = await store.enqueue(request({ rcpts: ['b@x.example'], body: 'B' }))
+    const ledger = new QueueLedger()
+    ledger.acked.set(a?.id as QueueId, 'not A')
+    ledger.acked.set(b?.id as QueueId, 'B')
+    ledger.completed.add(b?.id as QueueId)
+    ledger.acked.set('lost.1' as QueueId, 'L')
+    ledger.acked.set('landed.1' as QueueId, 'C')
+    ledger.completing.add('landed.1' as QueueId)
+    assert.deepEqual(
+      (await ledger.check(store)).sort(),
+      [`${a?.id} body differs`, `${b?.id} completed but still queued`, 'acknowledged lost.1 lost'].sort(),
+    )
+    assert.equal(ledger.completed.has('landed.1' as QueueId), true)
+    // A store that lists an item twice is caught too.
+    const twice = { list: async () => ({ items: [a, a], cursor: null }), body: store.body.bind(store) }
+    const dup = new QueueLedger()
+    assert.deepEqual(await dup.check(twice as never), [`${a?.id} listed 2 times`])
+  } finally {
+    await store.close()
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('fs queue: one kill without a store-specific check', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-queue-crash1-'))
+  try {
+    const result = await runQueueCrashLoop({
+      module: HOST_MODULE,
+      ref: dir,
+      iterations: 1,
+      inspect: async () => createFsQueueStore({ dir, watch: false }),
+    })
+    assert.deepEqual(result.failures, [])
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }

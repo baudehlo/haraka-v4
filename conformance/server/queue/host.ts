@@ -2,7 +2,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Clock, QueueId } from '@haraka/core'
 import type { AttemptEnd, Lease, QueueItem, QueueStore } from '@haraka/queue'
-import { delivered, deferred, remote, request } from './kit.ts'
+import { delivered, deferred, remote, request, testClock } from './kit.ts'
 
 /** What a store module hands the host process: a store on `ref`, the data the parent named. */
 export interface QueueHostModule {
@@ -63,7 +63,7 @@ export interface HostChannel {
 export async function serveQueueHost(module: string, ref: string, channel: HostChannel): Promise<QueueStore> {
   const mod = (await import(pathToFileURL(path.resolve(module)).href)) as QueueHostModule
   const store = await mod.openQueue(ref, {
-    clock: { now: () => Date.now(), monotonic: () => performance.now() },
+    clock: testClock(),
     onAttemptEnd: (item, end) => channel.send({ event: { id: item.id, event: end.event, attempt: end.attempt } }),
   })
   const ops = hostOps(store) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>

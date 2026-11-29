@@ -13,8 +13,6 @@ import { encodeHeader, formatNative, formatTmp, parseName } from '../src/qfile.t
 import { makeV3Queue, SAMPLE_MESSAGE, v3Address, writeV3File } from './fixtures/make-v3-queue.ts'
 
 const FIXTURES = path.join(import.meta.dirname, 'fixtures', 'v3-queue')
-const REAL_V3 = '1508269674999_1508269674999_0_34002_socVUF_1_haraka'
-
 interface Ctx {
   dir: string
   records: LogRecord[]
@@ -382,17 +380,113 @@ test('the conformance host serves its ops over a channel', async () =>
       }
       const ids = (await call(1, 'enqueue', ['a@x.example'], 'body'))?.result as string[]
       assert.equal(ids.length, 1)
-      const [l] = (await call(2, 'lease', 'x.example', 1, 60_000))?.result as { token: string }[]
+      const leased = (await call(2, 'lease', 'x.example', 1, 60_000))?.result as { token: string }[]
+      const l = leased[0]
       assert.equal((await call(3, 'finish', l?.token, 'defer'))?.ok, true)
-      assert.equal(((await call(4, 'drain', 'x.example'))?.result as string[]).length, 1)
+      assert.deepEqual((await call(4, 'drain', 'x.example'))?.result, ids)
+      await call(6, 'enqueue', ['b@y.example'], 'body')
+      const second = (await call(7, 'lease', 'y.example', 1, 60_000))?.result as { token: string }[]
+      assert.equal((await call(8, 'finish', second[0]?.token, 'complete'))?.ok, true)
       assert.equal((await call(5, 'nope'))?.ok, false)
       assert.deepEqual(
         sent.filter((m) => m.event).map((m) => (m.event as { event: string }).event),
-        ['deferred', 'delivered'],
+        ['deferred', 'delivered', 'delivered'],
       )
     } finally {
       await store.close()
     }
     const ops = hostOps(store)
     assert.equal(typeof ops.drain, 'function')
+  }))
+
+const isRoot = process.getuid?.() === 0
+
+test(
+  'I/O failures surface as QUEUE_IO and leave the item as it was',
+  { skip: isRoot && 'root ignores permissions' },
+  () =>
+    withDir(async ({ dir, open, log }) => {
+      const store = await open()
+      const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
+      const id = item?.id as QueueId
+      const [l] = await store.lease(remote('x.example'), 1, 60_000)
+      const file = path.join(dir, (await files(dir))[0] as string)
+      // An unreadable file: the claim succeeds, the rewrite fails, the claim is undone and the lease still holds.
+      await fs.chmod(file, 0o000)
+      await assert.rejects(store.defer(l as never, Date.now(), [deferred(item?.rcpts[0] as never)]), {
+        code: 'QUEUE_IO',
+      })
+      await assert.rejects(store.body(id), { code: 'QUEUE_IO' })
+      const peer = await open({ watch: false })
+      assert.equal(await peer.get(id), null)
+      await fs.chmod(path.join(dir, (await files(dir))[0] as string), 0o644)
+      // A read-only directory: nothing can be claimed, written or renamed.
+      await fs.chmod(dir, 0o500)
+      try {
+        await assert.rejects(store.complete(l as never, (item as QueueItem).rcpts.map(delivered)), { code: 'QUEUE_IO' })
+        await assert.rejects(store.enqueue(request({ rcpts: ['b@x.example'] })), { code: 'QUEUE_IO' })
+        await assert.rejects(store.suspend({ class: 'remote', domain: 'x.example' }, null), { code: 'QUEUE_IO' })
+      } finally {
+        await fs.chmod(dir, 0o700)
+      }
+      await store.complete(l as never, (item as QueueItem).rcpts.map(delivered))
+      assert.deepEqual(
+        log.of(id).map((e) => e.event),
+        ['delivered'],
+      )
+    }),
+)
+
+test('a change by another process under a stale index: claims fail cleanly', () =>
+  withDir(async ({ dir, open }) => {
+    const store = await open({ watch: false, rescanMs: 0, onAttemptEnd: undefined })
+    const [a, b] = await Promise.all([
+      store.enqueue(request({ rcpts: ['a@x.example'] })),
+      store.enqueue(request({ rcpts: ['b@y.example'] })),
+    ])
+    const [la] = await store.lease(remote('x.example'), 1, 60_000)
+    const [lb] = await store.lease(remote('y.example'), 1, 60_000)
+    const takeOver = async (id: string) => {
+      const f = (await files(dir)).find((n) => n.includes(id)) as string
+      const p = parseName(f)
+      const to = formatNative({
+        ...(p?.kind === 'native' ? p.name : ({} as never)),
+        state: 'R',
+        expires: 0,
+        token: '-',
+      })
+      await fs.rename(path.join(dir, f), path.join(dir, to))
+    }
+    await takeOver(a?.[0]?.id as string)
+    await assert.rejects(store.release(la as never), { code: 'QUEUE_LEASE_LOST' })
+    await takeOver(b?.[0]?.id as string)
+    await assert.rejects(store.complete(lb as never, []), { code: 'QUEUE_LEASE_LOST' })
+    const [c] = await store.enqueue(request({ rcpts: ['c@z.example'] }))
+    await takeOver(c?.id as string)
+    const f = (await files(dir)).find((n) => n.includes(c?.id as string)) as string
+    await fs.rename(path.join(dir, f), path.join(dir, f.replace('_R_', '_Q_')))
+    assert.equal(await store.remove(c?.id as QueueId), false)
+    // The failed claims scheduled rescans; the index catches up.
+    const domains = async () =>
+      (await store.ready())
+        .map((r) => r.destination.domain)
+        .sort()
+        .join()
+    for (let i = 0; i < 100 && (await domains()) !== 'x.example,y.example'; i++) await sleep(10)
+    assert.equal(await domains(), 'x.example,y.example')
+  }))
+
+test('a burst of foreign changes is refreshed by one scan; unreadable suspensions and scan failures are logged', () =>
+  withDir(async ({ dir, open, records }) => {
+    await fs.writeFile(path.join(dir, '.suspended.json'), '{not json')
+    const a = await open()
+    const b = await open({ rescanMs: 20 })
+    assert.ok(records.some((r) => r.msg.startsWith('unreadable .suspended.json')))
+    await Promise.all(Array.from({ length: 80 }, (_, i) => a.enqueue(request({ rcpts: [`r${i}@x.example`] }))))
+    for (let i = 0; i < 150 && (await b.ready())[0]?.count !== 80; i++) await sleep(20)
+    assert.equal((await b.ready())[0]?.count, 80)
+    await fs.rm(dir, { recursive: true, force: true })
+    for (let i = 0; i < 100 && !records.some((r) => r.msg === 'queue scan failed'); i++) await sleep(20)
+    assert.ok(records.some((r) => r.msg === 'queue scan failed'))
+    await fs.mkdir(dir)
   }))
