@@ -34,8 +34,8 @@ export async function resolveBlob(
   account: JmapAccount,
   blobId: string,
   ctx: Pick<MethodContext, 'signal'>,
-  now = Date.now(),
 ): Promise<ResolvedBlob | null> {
+  const now = account.now()
   const store = account.store
   const colon = blobId.indexOf(':')
   if (colon > 0) {
@@ -100,8 +100,8 @@ export async function storeUpload(
   type: string,
   maxSize: number,
   signal?: Cancellable,
-  now = Date.now(),
 ): Promise<BlobWriteResult> {
+  const now = account.now()
   const writer = account.store.blobWriter(signal)
   let size = 0
   try {

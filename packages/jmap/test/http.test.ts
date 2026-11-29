@@ -181,6 +181,8 @@ describe('jmap service factory', () => {
       services,
       kernel: {} as never,
       signal: ac.signal,
+      me: 'mail.example.com',
+      root: null,
     })
     assert.equal(service.name, 'jmap')
     assert.deepEqual(

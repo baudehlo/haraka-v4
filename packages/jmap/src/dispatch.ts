@@ -13,8 +13,11 @@ export interface MethodContext {
   readonly createdIds: Map<string, string>
   /** `#creationId` → the id it was created as; any other id (and an unknown creation id) unchanged. */
   resolveId(id: string): string
-  /** Runs another method as part of this call; its response follows this call's, with the same call id. */
-  invoke(name: string, args: Args): Promise<Record<string, unknown>>
+  /**
+   * Runs another method as part of this call; its response (or error response) follows this call's, with the same
+   * call id. Null when it failed.
+   */
+  invoke(name: string, args: Args): Promise<Record<string, unknown> | null>
 }
 
 export type MethodHandler = (args: Args, ctx: MethodContext) => Promise<Record<string, unknown>>
@@ -145,9 +148,15 @@ export async function dispatch(request: JmapRequest, opts: DispatchOptions): Pro
       createdIds,
       resolveId: (id) => (id.startsWith('#') ? (createdIds.get(id.slice(1)) ?? id) : id),
       async invoke(next, nextArgs) {
-        const result = await run(next, nextArgs, callId)
-        extra.push([next, result, callId])
-        return result
+        try {
+          const result = await run(next, nextArgs, callId)
+          extra.push([next, result, callId])
+          return result
+        } catch (err) {
+          // RFC 8620 §5.4: the implicit call's failure is its own error response; the calling method still succeeds
+          extra.push(['error', failure(err).toJSON(), callId])
+          return null
+        }
       },
     }
     const result = await spec.handler(args, ctx)

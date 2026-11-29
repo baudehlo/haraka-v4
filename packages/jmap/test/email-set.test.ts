@@ -474,15 +474,22 @@ describe('Email/copy between accounts', () => {
       ['Email/copy', { accountId: A, fromAccountId: BOB.accountId, create: [] }, 'e'],
       ['Email/copy', { accountId: A, fromAccountId: 'acc-readonly', create: {} }, 'f'],
     ])
-    // the refused destroy leaves no Email/set response (see dispatch.ts invoke) but keeps the copy's
+    // RFC 8620 §5.4: the refused implicit destroy is an error response after the copy's, which still succeeds
     assert.deepEqual(
-      res.map((r) => r[0]),
-      ['Email/copy', 'error', 'error', 'error'],
+      res.map((r) => [r[0], r[2]]),
+      [
+        ['Email/copy', 'c'],
+        ['error', 'c'],
+        ['error', 'd'],
+        ['error', 'e'],
+        ['error', 'f'],
+      ],
     )
     assert.equal(typeof res[0][1].created.k.id, 'string')
     assert.equal(res[1][1].type, 'stateMismatch')
-    assert.equal(res[2][1].type, 'invalidArguments')
-    assert.deepEqual([res[3][0], res[3][1].type], ['error', 'accountReadOnly'])
+    assert.equal(res[2][1].type, 'stateMismatch')
+    assert.equal(res[3][1].type, 'invalidArguments')
+    assert.deepEqual([res[4][0], res[4][1].type], ['error', 'accountReadOnly'])
     await bob.view.sync()
     assert.equal(bob.view.emails.size, 1)
   })

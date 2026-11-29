@@ -298,14 +298,11 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
       })
     const out = result.toJSON(account.id, oldState, String(account.view.states.Email))
     if (args.onSuccessDestroyOriginal === true && destroyFrom.length)
-      await ctx
-        .invoke('Email/set', {
-          accountId: fromId,
-          destroy: destroyFrom,
-          ...(typeof args.destroyFromIfInState === 'string' ? { ifInState: args.destroyFromIfInState } : {}),
-        })
-        // the copies exist: a failed destroy (e.g. stateMismatch) must not turn this response into an error
-        .catch((err) => ctx.log.warn(`Email/copy kept the originals: ${(err as Error).message}`))
+      await ctx.invoke('Email/set', {
+        accountId: fromId,
+        destroy: destroyFrom,
+        ...(typeof args.destroyFromIfInState === 'string' ? { ifInState: args.destroyFromIfInState } : {}),
+      })
     return {
       fromAccountId: fromId,
       accountId: account.id,

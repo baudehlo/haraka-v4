@@ -131,10 +131,12 @@ describe('blobs over HTTP (RFC 8620 §6)', () => {
   })
 
   it('forgets uploads after the upload lifetime', async () => {
-    const past = await harness({ now: () => Date.now() - 2 * 86_400_000 })
+    let clock = Date.now()
+    const past = await harness({ now: () => clock })
     try {
       const res = await past.fetch(`/jmap/upload/${A}/`, { method: 'POST', body: 'old' })
       const { blobId } = (await res.json()) as Json
+      clock += 2 * 86_400_000
       const r = only(await past.call([['Blob/get', { accountId: A, ids: [blobId], properties: ['size'] }, 'g']]))
       assert.deepEqual(r.notFound, [blobId])
     } finally {

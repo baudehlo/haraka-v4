@@ -338,7 +338,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       const account = await openAccount(principal)
       const type = request.headers.get('content-type') ?? 'application/octet-stream'
       const body = (request.body ?? []) as AsyncIterable<Uint8Array>
-      const result = await storeUpload(account, body, type, limits.maxSizeUpload, signal, now())
+      const result = await storeUpload(account, body, type, limits.maxSizeUpload, signal)
       return json({ accountId, blobId: result.id, type, size: result.size }, 201)
     } catch (err) {
       if (err instanceof UploadTooLarge)
@@ -354,7 +354,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     if (!accountId || !blobId || accountId !== principal.accountId) return problem(404, 'about:blank', 'not found')
     const account = await openAccount(principal)
     await account.view.sync(signal)
-    const blob = await resolveBlob(account, blobId, { signal }, now())
+    const blob = await resolveBlob(account, blobId, { signal })
     if (!blob) return problem(404, 'about:blank', 'not found')
     const accept = new URL(request.url).searchParams.get('accept') || blob.type
     return new Response(await blob.open(signal), {

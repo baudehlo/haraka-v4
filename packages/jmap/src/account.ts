@@ -50,14 +50,15 @@ export class JmapAccount {
   /** Uploaded blobs this account may reference (RFC 8620 §6.1); dropped after `UPLOAD_TTL_MS`. */
   readonly uploads = new Map<string, { readonly size: number; readonly type: string; readonly expires: number }>()
   #writing: Promise<unknown> = Promise.resolve()
-  readonly #now: () => number
+  /** The server's clock (injectable in tests). */
+  readonly now: () => number
 
   constructor(store: AccountStore, owner: JmapPrincipal, now: () => number = Date.now) {
     this.id = store.account
     this.store = store
     this.view = new AccountView(store)
     this.owner = owner
-    this.#now = now
+    this.now = now
     this.lastUsed = now()
   }
 
@@ -118,7 +119,7 @@ export class JmapAccount {
       if (!wanted.size) return written
       await this.view.sync(signal)
       const stamp = Number(this.view.modseq) + 1
-      const at = this.#now()
+      const at = this.now()
       const entries: { name: string; value: Uint8Array | null }[] = []
       const prefix = this.typePrefix(type)
       for (const [id, value] of wanted) {
