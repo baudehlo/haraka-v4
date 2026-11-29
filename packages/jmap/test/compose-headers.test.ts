@@ -107,7 +107,8 @@ describe('header:Name:asForm on delivered mail', () => {
       'header:X-Date-Offset:asDate',
     ])
     assert.equal(e.sentAt, '2026-11-03T07:08:09-05:00')
-    assert.equal(e.receivedAt, '2026-11-03T12:00:00.250Z')
+    // receivedAt is reported at whole seconds, as IMAP INTERNALDATE (J31)
+    assert.equal(e.receivedAt, '2026-11-03T12:00:00Z')
     assert.equal(e['header:Resent-Date:asDate'], '2026-11-03T07:08:09-07:00')
     assert.equal(e['header:X-Date-A:asDate'], '2026-11-03T07:08:09Z')
     assert.equal(e['header:X-Date-None:asDate'], '2026-11-03T07:08:09Z')

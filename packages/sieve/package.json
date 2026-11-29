@@ -1,0 +1,23 @@
+{
+  "name": "@haraka/sieve",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Sans-IO Sieve parser and interpreter (RFC 5228 and extensions), delivery runner, script storage",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/auth": "*",
+    "@haraka/core": "*",
+    "@haraka/deliver": "*",
+    "@haraka/message-index": "*",
+    "@haraka/queue": "*",
+    "@haraka/store": "*",
+    "re2js": "^2.10.0"
+  }
+}

@@ -450,8 +450,8 @@ export async function composeEmail(
 
   let body: Built
   if (email.bodyStructure !== undefined && email.bodyStructure !== null) {
-    for (const p of ['textBody', 'htmlBody', 'attachments'])
-      if (email[p] !== undefined && email[p] !== null) invalid(p, 'not allowed with bodyStructure')
+    const both = ['textBody', 'htmlBody', 'attachments'].filter((p) => email[p] !== undefined && email[p] !== null)
+    if (both.length) throw invalidProperties(both, 'not allowed with bodyStructure')
     body = await structure(email.bodyStructure as PartInput, 'bodyStructure')
   } else {
     const list = (name: string) => {

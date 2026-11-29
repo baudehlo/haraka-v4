@@ -1,4 +1,5 @@
 import type { AddressInfo } from 'node:net'
+import { after } from 'node:test'
 import type { Server } from 'node:http'
 import type { AccountId, QueueId } from '@haraka/core'
 import { createLogger, textSink } from '@haraka/core'
@@ -77,6 +78,24 @@ export function memoryQueue(): QueueStore & { readonly items: { req: EnqueueRequ
   }
 }
 
+/** Servers a test file opened and has not closed; closed when the file ends, even after a failed test. */
+const open = new Set<() => Promise<void>>()
+after(async () => {
+  for (const close of [...open]) await close()
+})
+
+/** Registers a close function; the returned function runs it once and forgets it. */
+export function track(close: () => Promise<void>): () => Promise<void> {
+  let done: Promise<void> | null = null
+  const once = () => {
+    open.delete(once)
+    done ??= close()
+    return done
+  }
+  open.add(once)
+  return once
+}
+
 export interface Harness {
   readonly store: StoreService
   readonly jmap: JmapServer
@@ -122,13 +141,13 @@ export async function harness(
   const http = serveJmap(jmap)
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', r))
   const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
-  const open = new Map<AccountId, AccountStore>()
+  const stores = new Map<AccountId, AccountStore>()
   const account = async (id: AccountId = ALICE.accountId) => {
-    let s = open.get(id)
+    let s = stores.get(id)
     if (!s) {
       await store.ensureAccount(id)
       s = await store.open(id)
-      open.set(id, s)
+      stores.set(id, s)
     }
     return s
   }
@@ -170,13 +189,15 @@ export async function harness(
       })
     },
     account,
-    async close() {
+    close: track(async () => {
       await jmap.close()
-      await new Promise((r) => http.close(r))
+      // close() waits for every connection, so drop the keep-alive ones first
+      const closed = new Promise((r) => http.close(r))
       http.closeAllConnections()
-      for (const s of open.values()) await s.close()
+      await closed
+      for (const s of stores.values()) await s.close()
       await store.close()
-    },
+    }),
   }
 }
 
