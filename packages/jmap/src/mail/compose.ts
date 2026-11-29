@@ -296,7 +296,8 @@ const base64Lines = (bytes: Uint8Array) =>
       .match(/.{1,76}/g) ?? []
   ).join(CRLF)
 
-const PARAM_SEGMENT = 60
+/** Short enough that `filename*0*=utf-8''` plus a segment fits a folded line. */
+const PARAM_SEGMENT = 50
 
 /** A MIME parameter: a token, a quoted string, or RFC 2231 extended value split into continuations when long. */
 function paramValue(name: string, value: string): string {
@@ -416,7 +417,7 @@ export async function composeEmail(
     // RFC 2387 §3.1: multipart/related names the media type of its root
     const root = subtype === 'related' && parts[0] ? `; type="${parts[0].type}"` : ''
     const lines: (string | Uint8Array)[] = [
-      `Content-Type: multipart/${subtype}; boundary="${boundary}"${root}`,
+      fold(`Content-Type: multipart/${subtype}; boundary="${boundary}"${root}`),
       ...extra,
       ...custom.map((f) => f.line),
       '',

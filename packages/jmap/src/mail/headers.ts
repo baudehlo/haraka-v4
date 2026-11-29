@@ -1,4 +1,13 @@
-import { decodeWords, type EnvelopeAddress, messageIds, parseAddresses, parseDate } from '@haraka/message-index'
+import {
+  decodeWords,
+  type EnvelopeAddress,
+  MISSING_DOMAIN,
+  MISSING_MAILBOX,
+  messageIds,
+  parseAddresses,
+  parseDate,
+  SYNTAX_ERROR,
+} from '@haraka/message-index'
 import { MethodError } from '../errors.ts'
 
 export type HeaderForm = 'Raw' | 'Text' | 'Addresses' | 'GroupedAddresses' | 'MessageIds' | 'Date' | 'URLs'
@@ -91,19 +100,27 @@ const decodeText = (s: string) =>
     .join('')
     .normalize('NFC')
 
-const toAddress = (a: EnvelopeAddress): EmailAddress => ({
-  name: a.name === null ? null : decodeText(a.name),
-  email: a.host === null ? (a.mailbox ?? '') : `${a.mailbox ?? ''}@${a.host}`,
-})
+/** The addr-spec as written: the IMAP envelope's placeholders for a missing part (RFC 9051 §7.5.2) become nothing. */
+const toAddress = (a: EnvelopeAddress): EmailAddress => {
+  const mailbox = a.mailbox === MISSING_MAILBOX ? '' : (a.mailbox as string)
+  return {
+    // RFC 8621 §4.1.2.3: the name is unfolded and trimmed
+    name: a.name === null ? null : decodeText(a.name).trim(),
+    email: a.host === MISSING_DOMAIN || a.host === SYNTAX_ERROR ? mailbox : `${mailbox}@${a.host}`,
+  }
+}
+
+const isEmpty = (a: EnvelopeAddress) => a.name === null && a.mailbox === MISSING_MAILBOX && a.host === MISSING_DOMAIN
 
 export function asGroupedAddresses(raw: string): EmailAddressGroup[] {
   const out: EmailAddressGroup[] = []
   let group: EmailAddressGroup | null = null
   for (const a of parseAddresses(unfold(raw))) {
     if (a.host === null && a.mailbox !== null) {
-      group = { name: decodeText(a.mailbox), addresses: [] }
+      group = { name: decodeText(a.mailbox).trim(), addresses: [] }
       out.push(group)
     } else if (a.host === null && a.mailbox === null) group = null
+    else if (isEmpty(a)) continue
     else if (group) group.addresses.push(toAddress(a))
     else {
       const last = out.at(-1)
