@@ -197,7 +197,8 @@ describe('examples/suite: a script uploaded over ManageSieve runs at delivery', 
       ],
     ])
     assert.equal(set?.[0], 'SieveScript/set')
-    const created = (set?.[1].created as Record<string, { id: string; isActive: boolean }>).r
+    assert.ok(set)
+    const created = (set[1].created as Record<string, { id: string; isActive: boolean }>).r
     assert.equal(created?.isActive, true)
     const [got] = await api([['SieveScript/get', { accountId, ids: null }, '1']])
     const list = got?.[1].list as { name: string; isActive: boolean; blobId: string }[]
