@@ -49,7 +49,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   'key-active': 'This is the active key. Activate another key first.',
   'dkim-not-published': 'The DKIM record is not visible in DNS yet. Publish it, wait for the TTL, and try again.',
   [OPERATOR_REQUIRED]:
-    'The server refused this operator route. The queue, explain and metrics routes accept only the http.ini admin token, or a loopback client when no token is set; they do not take your sign-in session yet.',
+    'The server refused this operator route: the queue, explain and metrics routes need an operator sign-in, the http.ini admin token, or a loopback client when no token is set.',
 }
 
 /** A sentence for the user, with the server's detail when it adds something. */

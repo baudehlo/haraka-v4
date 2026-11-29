@@ -36,7 +36,7 @@ routes, metrics, service contract). No GPL/AGPL/LGPL/EUPL source was opened.
 
 ## Gaps
 
-- The core's queue/explain routes refuse the session (requests.md R1): the queue screens work from loopback on an
+- (Done in packages/haraka: the core routes take an operator session.) Formerly: the core's queue/explain routes refused the session (requests.md R1): the queue screens work from loopback on an
   install without an http.ini admin token, and say why otherwise.
 - "Messages out" is not on the dashboard: outbound exports no metrics yet (R5).
 - Banning an allow-listed or malformed target answers 500 from s-auth (R6); the UI shows "The server answered 500"

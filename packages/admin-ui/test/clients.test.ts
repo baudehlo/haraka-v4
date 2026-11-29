@@ -430,7 +430,7 @@ describe('server core', () => {
   })
 })
 
-test('with an http.ini admin token the core routes refuse the session: operator-required, still signed in', async () => {
+test('with an http.ini admin token the core routes take the operator session; without one they refuse', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'admin-ui-token-'))
   fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html>')
   const locked = await startSuite({ assets: dir, adminToken: 'sekret-token' })
@@ -440,11 +440,16 @@ test('with an http.ini admin token the core routes refuse the session: operator-
       cookieFetch(locked.url),
     )
     await s.signIn(OPERATOR.username, OPERATOR.password)
-    await assert.rejects(s.server.queue(), (e: ApiError) => e.type === OPERATOR_REQUIRED && e.status === 401)
-    await assert.rejects(s.server.explain('x'), (e: ApiError) => e.type === OPERATOR_REQUIRED)
+    assert.ok(Array.isArray((await s.server.queue()).items))
+    await assert.rejects(s.server.explain('x'), (e: ApiError) => e.status === 404)
     assert.equal((await s.server.readyz()).ready, true)
     assert.ok((await s.server.metrics()).includes('haraka_sessions_total'))
     assert.equal(s.state.status, 'ready')
+    const anonymous = new AdminSession(
+      { title: 'T', authUrl: `${locked.url}/auth`, apiUrl: `${locked.url}/api/v1` },
+      cookieFetch(locked.url),
+    )
+    await assert.rejects(anonymous.server.queue(), (e: ApiError) => e.type === OPERATOR_REQUIRED && e.status === 401)
   } finally {
     await locked.close()
     fs.rmSync(dir, { recursive: true, force: true })
