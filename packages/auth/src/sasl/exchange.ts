@@ -47,7 +47,12 @@ export function conversation(run: Conversation): SaslExchange {
         finished = true
         return failure('aborted')
       }
-      const next = gen ? await gen.next(response ?? EMPTY) : await (gen = run(response, current)).next()
+      let next: IteratorResult<Uint8Array, SaslStep>
+      if (gen) next = await gen.next(response ?? EMPTY)
+      else {
+        gen = run(response, current)
+        next = await gen.next()
+      }
       if (next.done) {
         finished = true
         return next.value

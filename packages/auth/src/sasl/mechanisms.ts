@@ -24,7 +24,7 @@ export function plainMechanism(auth: Authenticator): SaslMechanism {
       conversation(async function* (initial, signal) {
         const message = text(initial ?? (yield EMPTY))
         const parts = message?.split('\0')
-        if (!parts || parts.length !== 3) return fromResult(auth.fail(ctx, '', 'PLAIN', 'malformed'))
+        if (parts?.length !== 3) return fromResult(auth.fail(ctx, '', 'PLAIN', 'malformed'))
         const [authzid, authcid, password] = parts as [string, string, string]
         if (!authcid || !password) return fromResult(auth.fail(ctx, authcid, 'PLAIN', 'malformed'))
         const result = await auth.password(ctx, 'PLAIN', authcid, password, authzid || null, {}, signal())
