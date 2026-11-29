@@ -17,11 +17,20 @@ export interface Spawned<E> {
  * Starts a server under test. It reports readiness with `{ "ready": true, ...endpoints }`, either as an IPC message
  * (Node servers: process.send) or as one JSON line on stdout (anything else).
  */
+/**
+ * Servers under test are often SIGKILLed. A killed child that inherited NODE_V8_COVERAGE can leave an empty coverage
+ * file, which makes node:test drop the whole report (seen 2026-11-28), so they run without coverage.
+ */
+export function withoutCoverage(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { NODE_V8_COVERAGE: _, ...rest } = env
+  return rest
+}
+
 export function spawnServer<E>(cmd: ServerCommand, timeoutMs = 20_000): Promise<Spawned<E>> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd.command, cmd.args, {
       cwd: cmd.cwd,
-      env: { ...process.env, ...cmd.env },
+      env: withoutCoverage({ ...process.env, ...cmd.env }),
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     })
     let output = ''
