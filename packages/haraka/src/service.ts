@@ -1,4 +1,4 @@
-import type { Cancellable, HookKernel, Logger, MaybePromise, Services } from '@haraka/core'
+import type { Cancellable, HookKernel, Logger, MaybePromise, Protocol, Services } from '@haraka/core'
 import type { ConfigLoader } from '@haraka/config'
 import type { ProtocolHandler } from '@haraka/wire'
 import type { HarakaHooks } from './hooks.ts'
@@ -10,6 +10,10 @@ import type { ServiceProvision } from './server.ts'
  */
 export interface ServiceContext {
   readonly config: ConfigLoader
+  /** This server's name (config/me). */
+  readonly me: string
+  /** The install root (`haraka -c <root>`); null in library mode. */
+  readonly root: string | null
   readonly log: Logger
   /** Shared services by ref: the store (`storeServiceRef`), SASL and directory, the queue store, DNS, clock. */
   readonly services: Services
@@ -18,9 +22,25 @@ export interface ServiceContext {
   readonly signal: Cancellable
 }
 
-/** A TCP listener the service serves, named as in that service's config (`[listener:imap]`, `[listener:submission]`). */
+/** Where a TCP mount listens. TLS certificates come from the server's cert store (tls.ini). */
+export interface ListenSpec {
+  readonly host: string
+  readonly port: number
+  readonly protocol: Protocol
+  /** `starttls`: plaintext until the protocol upgrades; `implicit`: RFC 8314 (465, 993, 995). */
+  readonly tls: 'none' | 'starttls' | 'implicit'
+  /** PROXY v1/v2 from these CIDRs only. */
+  readonly proxyTrusted?: readonly string[]
+  readonly idleMs?: number
+}
+
+/**
+ * A TCP listener the service serves, named as in that service's config (`[listener:imap]`, `[listener:submission]`).
+ * Without `listen` the server reads `[listener:<name>]` (host, port, tls, proxy, proxy_trusted) from `<service>.ini`.
+ */
 export interface TcpMount {
   readonly listener: string
+  readonly listen?: ListenSpec
   // biome-ignore-start lint/suspicious/noExplicitAny: engines have unrelated input and event types; handler
   // parameters are contravariant, so `unknown` would reject every concrete handler.
   readonly handler: ProtocolHandler<any, any>

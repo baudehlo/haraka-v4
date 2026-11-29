@@ -1,0 +1,121 @@
+import { readdir, readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { type Cancellable, createServiceRef, definePluginFor, type MessageBody } from '@haraka/core'
+import { type Infer, schema } from '@haraka/config'
+import type { SmtpHooks } from '@haraka/smtp'
+import { BodyHasher, DEFAULT_OVERSIGNED, DEFAULT_SIGNED_HEADERS, type DkimKey, dkimKey, signHeaders } from './sign.ts'
+import type { Canon } from './canon.ts'
+
+/** Where signing keys come from: files, a database, a secret manager (06 M11 "pluggable key store"). */
+export interface DkimKeyStore {
+  /** Every key to sign with for a domain, in signature order (e.g. RSA, then Ed25519). */
+  keys(domain: string, signal?: Cancellable): Promise<readonly DkimKey[]>
+}
+
+export const dkimKeyStoreRef = createServiceRef<DkimKeyStore>('outbound.dkimKeys')
+
+export function memoryKeyStore(keys: readonly DkimKey[]): DkimKeyStore {
+  return { keys: async (domain) => keys.filter((k) => k.domain === domain.toLowerCase()) }
+}
+
+/**
+ * `<dir>/<domain>/<selector>.pem`, one file per key; the key type picks the algorithm. RSA keys sort before Ed25519
+ * ones, so receivers that ignore Ed25519 (RFC 8463 is not universal) still see a verifiable first signature.
+ */
+export function fileKeyStore(dir: string, ttlMs = 60_000): DkimKeyStore {
+  const cache = new Map<string, { at: number; keys: readonly DkimKey[] }>()
+  return {
+    async keys(domain) {
+      const d = domain.toLowerCase()
+      if (!/^[a-z0-9.-]+$/.test(d) || d.includes('..')) return []
+      const hit = cache.get(d)
+      if (hit && Date.now() - hit.at < ttlMs) return hit.keys
+      const keyDir = path.join(dir, d)
+      const names = await readdir(keyDir).catch(() => [] as string[])
+      const keys: DkimKey[] = []
+      for (const name of names.filter((n) => n.endsWith('.pem')).sort()) {
+        keys.push(dkimKey(d, name.slice(0, -4), await readFile(path.join(keyDir, name))))
+      }
+      keys.sort((a, b) => (a.algorithm === b.algorithm ? 0 : a.algorithm === 'rsa-sha256' ? -1 : 1))
+      cache.set(d, { at: Date.now(), keys })
+      return keys
+    },
+  }
+}
+
+export const dkimSignConfigShape = {
+  main: {
+    /** `header/body` canonicalization (RFC 6376 §3.4). */
+    canonicalization: 'enum:relaxed/relaxed|relaxed/simple|simple/relaxed|simple/simple=relaxed/relaxed',
+    headers: `list=${DEFAULT_SIGNED_HEADERS.join(',')}`,
+    oversign: `list=${DEFAULT_OVERSIGNED.join(',')}`,
+    /** Signature lifetime; 0 = no `x=`. */
+    expire: 'duration=0',
+    /** Key directory for the file key store, relative to the config dir. */
+    keys_dir: 'string=dkim',
+  },
+} as const
+
+export type DkimSignConfig = Infer<typeof dkimSignConfigShape>
+
+const domainOfHeader = (value: string | undefined): string | null => {
+  const m = /@([A-Za-z0-9.-]+)>?\s*(?:\([^)]*\))?\s*$/.exec(value?.trim() ?? '')
+  return m ? (m[1] as string).toLowerCase() : null
+}
+
+export interface DkimSignOptions {
+  /** Overrides the `dkimKeyStoreRef` service and the file store. */
+  readonly store?: DkimKeyStore
+  /** The config dir `keys_dir` is relative to. */
+  readonly configDir?: string
+}
+
+/**
+ * Native DKIM signing (06 M11) on `queue_outbound`, so it runs on relayed mail just before it is queued, as v3's
+ * `dkim_sign` did. It signs for the From domain (DMARC alignment), else the envelope sender's, once per key of that
+ * domain (RSA and Ed25519 side by side). The body hash is computed while the body streams.
+ */
+export function dkimSignPlugin(opts: DkimSignOptions = {}) {
+  return definePluginFor<SmtpHooks<MessageBody>>()<DkimSignConfig>({
+    name: 'dkim_sign',
+    config: { file: 'dkim_sign.ini', schema: schema(dkimSignConfigShape) },
+    hooks: {
+      async queue_outbound(ctx) {
+        const txn = ctx.txn
+        if (!txn.body) return
+        const store =
+          opts.store ??
+          ctx.services.find(dkimKeyStoreRef) ??
+          fileKeyStore(path.resolve(opts.configDir ?? 'config', ctx.config.main.keys_dir))
+        const domains = [domainOfHeader(txn.headers.first('From')), txn.mailFrom?.host?.toLowerCase() ?? null]
+        let keys: readonly DkimKey[] = []
+        for (const d of domains) {
+          if (d && keys.length === 0) keys = await store.keys(d, ctx.signal)
+        }
+        if (keys.length === 0) {
+          ctx.results.add({ skip: 'no key for the sender domain' })
+          return
+        }
+        const [hc, bc] = ctx.config.main.canonicalization.split('/') as [Canon, Canon]
+        const hasher = new BodyHasher(bc)
+        for await (const chunk of txn.body.stream({ skipHeaders: true })) hasher.update(chunk)
+        const bh = hasher.digest()
+        const fields = txn.headers.fields()
+        const now = Math.floor(Date.now() / 1000)
+        const values = keys.map((key) =>
+          signHeaders(key, fields, bh, {
+            headerCanon: hc,
+            bodyCanon: bc,
+            headers: ctx.config.main.headers.map((h) => h.toLowerCase()),
+            oversign: ctx.config.main.oversign.map((h) => h.toLowerCase()),
+            ...(ctx.config.main.expire > 0 && { expireSeconds: Math.round(ctx.config.main.expire / 1000) }),
+            now,
+          }),
+        )
+        // the first key's signature ends up on top, where receivers look first
+        for (const v of values.reverse()) txn.headers.prepend('DKIM-Signature', v.trimStart())
+        ctx.results.add({ pass: keys.map((k) => `${k.selector}._domainkey.${k.domain} ${k.algorithm}`) })
+      },
+    },
+  })
+}

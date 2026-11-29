@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { TraceId } from '@haraka/core'
+import type { AttemptEnd, Destination, QueueItem } from '@haraka/queue'
+import { assertLogIds, LogCapture, marksFromChannels, writerSource } from '../../../tools/log-ids/index.ts'
+import { createDeliverService, type DeliverService, LOCAL_RETRY_SCHEDULE, startLocalDelivery } from '../src/index.ts'
+import { toAddress } from '../src/address.ts'
+import { memoryDirectory } from './support/directory.ts'
+import { bodyOf, counts, logger, memoryStore } from './support/harness.ts'
+import { memoryQueue } from './support/memory-queue.ts'
+
+const LOCAL: Destination = { class: 'local', domain: 'store', transport: 'store', relay: null }
+const REMOTE: Destination = { class: 'remote', domain: 'elsewhere.test', transport: 'smtp', relay: null }
+
+function setup(onLine?: (l: string) => void) {
+  const directory = memoryDirectory({
+    principals: [
+      { name: 'alice', emails: ['alice@example.com'] },
+      { name: 'carol', emails: ['carol@example.com'] },
+    ],
+    domains: [{ name: 'example.com' }],
+  })
+  const store = memoryStore()
+  const { log, lines } = logger(onLine)
+  const deliver = createDeliverService({ directory, store, log })
+  return { directory, store, log, lines, deliver, queue: memoryQueue() }
+}
+
+const enqueue = (q: ReturnType<typeof memoryQueue>, rcpts: string[], destination = LOCAL) =>
+  q.enqueue({
+    traceId: 't' as TraceId,
+    tenant: null,
+    mailFrom: toAddress('sender@example.net'),
+    mailParams: {},
+    rcpts: rcpts.map((r) => ({ address: toAddress(r), params: {}, destination })),
+    notes: {},
+    origin: { session: null, txn: null, remoteIp: null, auth: null },
+    dsn: {},
+    body: bodyOf(),
+  })
+
+/** Resolves when `fn` returns true, checked after each attempt ends. */
+function waitFor(fn: () => boolean, ends: { item: QueueItem; ends: readonly AttemptEnd[] }[], ms = 2000) {
+  return new Promise<void>((resolve, reject) => {
+    const t0 = Date.now()
+    const check = () => {
+      if (fn()) return resolve()
+      if (Date.now() - t0 > ms)
+        return reject(new Error(`timed out; ends: ${JSON.stringify(ends.map((e) => e.ends.map((x) => x.event)))}`))
+      setTimeout(check, 5)
+    }
+    check()
+  })
+}
+
+describe('startLocalDelivery', () => {
+  it('ends each attempt with one event per recipient, retries the deferred ones only, then completes', async () => {
+    const s = setup()
+    s.directory.failing.add('carol@example.com')
+    const ends: { item: QueueItem; ends: readonly AttemptEnd[] }[] = []
+    const w = startLocalDelivery({
+      queue: s.queue,
+      deliver: s.deliver,
+      log: s.log,
+      retrySchedule: [0.05],
+      onAttemptEnd: (item, e) => {
+        ends.push({ item, ends: e })
+        s.directory.failing.clear()
+      },
+    })
+    const [item] = await enqueue(s.queue, ['alice@example.com', 'nobody@example.com', 'carol@example.com'])
+    await waitFor(() => ends.length === 2, ends)
+    await w.close()
+    const first = ends[0]?.ends ?? []
+    assert.deepEqual(
+      first.map((e) => e.event),
+      ['delivered', 'bounce', 'deferred'],
+    )
+    const covered = first.flatMap((e) =>
+      e.event === 'delivered'
+        ? e.report.delivered
+        : e.event === 'bounce'
+          ? e.rcpts
+          : e.event === 'deferred'
+            ? e.info.rcpts
+            : [],
+    )
+    assert.deepEqual(covered.map((r) => r.address.address).sort(), [
+      'alice@example.com',
+      'carol@example.com',
+      'nobody@example.com',
+    ])
+    const bounce = first[1]
+    assert.equal(bounce?.event === 'bounce' && bounce.error.enhanced, '5.1.1')
+    assert.equal(first[2]?.event === 'deferred' && first[2].info.delayMs, 50)
+    assert.deepEqual(
+      ends[1]?.ends.map((e) => [e.event, e.event === 'delivered' && e.report.delivered.map((r) => r.address.address)]),
+      [['delivered', ['carol@example.com']]],
+    )
+    assert.deepEqual(
+      s.queue.log.map((l) => [l.op, l.rcpts.map((r) => r.status).join()]),
+      [
+        ['defer', 'delivered,bounced,deferred'],
+        ['complete', 'delivered,bounced,delivered'],
+      ],
+    )
+    assert.equal(await s.queue.get(item?.id as never), null)
+    assert.deepEqual(await counts(s.store, 'alice'), { INBOX: 1 })
+    assert.deepEqual(await counts(s.store, 'carol'), { INBOX: 1 })
+  })
+
+  it('bounces a recipient still deferred at the end of the retry schedule with 5.4.7', async () => {
+    const s = setup()
+    s.directory.failing.add('carol@example.com')
+    const ends: { item: QueueItem; ends: readonly AttemptEnd[] }[] = []
+    const w = startLocalDelivery({
+      queue: s.queue,
+      deliver: s.deliver,
+      log: s.log,
+      retrySchedule: [],
+      onAttemptEnd: (item, e) => ends.push({ item, ends: e }),
+    })
+    await enqueue(s.queue, ['carol@example.com'])
+    await waitFor(() => ends.length === 1, ends)
+    await w.close()
+    const rcpt = s.queue.log[0]?.rcpts[0]
+    assert.equal(rcpt?.status, 'bounced')
+    assert.equal(rcpt?.lastReply?.enhanced, '5.4.7')
+    assert.match(rcpt?.lastReply?.lines[0] ?? '', /Delivery time expired: <carol@example.com>: directory unavailable/)
+    assert.equal(rcpt?.dsn?.status, '5.4.7')
+    assert.equal(LOCAL_RETRY_SCHEDULE.length > 0, true)
+  })
+
+  it('takes only its traffic classes and respects the concurrency limit', async () => {
+    const s = setup()
+    let active = 0
+    let peak = 0
+    let done = 0
+    const slow: DeliverService = {
+      async deliver(item, body, signal) {
+        active++
+        peak = Math.max(peak, active)
+        await new Promise((r) => setTimeout(r, 10))
+        try {
+          return await s.deliver.deliver(item, body, signal)
+        } finally {
+          active--
+          done++
+        }
+      },
+    }
+    await enqueue(s.queue, ['alice@example.com'], REMOTE)
+    for (let i = 0; i < 5; i++) await enqueue(s.queue, ['alice@example.com'])
+    const w = startLocalDelivery({ queue: s.queue, deliver: slow, log: s.log, concurrency: 2 })
+    await enqueue(s.queue, ['alice@example.com'], REMOTE)
+    await waitFor(() => done === 5, [])
+    await w.drain(1000)
+    assert.equal(peak, 2)
+    assert.deepEqual(await counts(s.store, 'alice'), { INBOX: 5 })
+    assert.equal((await s.queue.stats()).items, 2)
+  })
+
+  it('waits for future items with a timer, not by polling', async () => {
+    const s = setup()
+    const [item] = await enqueue(s.queue, ['alice@example.com'])
+    const [lease] = await s.queue.lease(LOCAL, 1, 1000)
+    await s.queue.defer(lease as never, Date.now() + 40, (item as QueueItem).rcpts)
+    const ready: unknown[] = []
+    const queue = {
+      ...s.queue,
+      ready: async (signal?: AbortSignal) => {
+        const r = await s.queue.ready(signal)
+        ready.push(r)
+        return r
+      },
+    }
+    const w = startLocalDelivery({ queue, deliver: s.deliver, log: s.log })
+    await waitFor(() => s.queue.log.length === 2, [])
+    await w.close()
+    assert.ok(ready.length <= 3, `ready() called ${ready.length} times`)
+  })
+
+  it('defers when the body or the delivery fails, and logs a lost lease', async () => {
+    const s = setup()
+    const ends: { item: QueueItem; ends: readonly AttemptEnd[] }[] = []
+    s.queue.failBody = true
+    const w = startLocalDelivery({
+      queue: s.queue,
+      deliver: s.deliver,
+      log: s.log,
+      onAttemptEnd: (item, e) => ends.push({ item, ends: e }),
+    })
+    await enqueue(s.queue, ['alice@example.com'])
+    await waitFor(() => ends.length === 1, ends)
+    await w.close()
+    const rcpt = s.queue.log[0]?.rcpts[0]
+    assert.equal(rcpt?.status, 'deferred')
+    assert.equal(rcpt?.lastReply?.enhanced, '4.3.0')
+    assert.equal(s.queue.log[0]?.nextAttemptAt !== undefined, true)
+
+    const t = setup()
+    const empty: DeliverService = { deliver: async () => new Map() }
+    const lost = {
+      ...t.queue,
+      complete: async () => {
+        throw new Error('lease lost')
+      },
+    }
+    let attempts = 0
+    const counting: DeliverService = {
+      deliver: async (...a) => {
+        attempts++
+        return t.deliver.deliver(...a)
+      },
+    }
+    const w2 = startLocalDelivery({ queue: lost, deliver: counting, log: t.log })
+    await enqueue(t.queue, ['alice@example.com'])
+    await waitFor(() => t.lines.some((l) => l.includes('could not record the attempt')), [])
+    await w2.close()
+    assert.equal(attempts, 1)
+
+    const u = setup()
+    const w3 = startLocalDelivery({ queue: u.queue, deliver: empty, log: u.log })
+    await enqueue(u.queue, ['alice@example.com'])
+    await waitFor(() => u.queue.log.length === 1, [])
+    await w3.close()
+    assert.equal(u.queue.log[0]?.rcpts[0]?.lastReply?.lines[0], 'No outcome for recipient')
+  })
+
+  it('recovers from a failing queue on the next wake-up', async () => {
+    const s = setup()
+    s.queue.failReady = true
+    const w = startLocalDelivery({ queue: s.queue, deliver: s.deliver, log: s.log })
+    await new Promise((r) => setTimeout(r, 5))
+    assert.ok(s.lines.some((l) => l.includes('queue unavailable') && l.includes('"scope":"worker:0"')))
+    s.queue.failReady = false
+    await enqueue(s.queue, ['alice@example.com'])
+    await waitFor(() => s.queue.log.length === 1, [])
+    await w.close()
+    s.queue.failReady = true
+    await s.queue.retryNow({})
+  })
+
+  it('drain waits for attempts in flight, then aborts them past the deadline; they defer for an early retry', async () => {
+    const s = setup()
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const held: DeliverService = {
+      async deliver(item, body, signal) {
+        await Promise.race([gate, new Promise((_, rej) => signal?.addEventListener('abort', () => rej(signal.reason)))])
+        return s.deliver.deliver(item, body, signal)
+      },
+    }
+    const w = startLocalDelivery({ queue: s.queue, deliver: held, log: s.log })
+    await enqueue(s.queue, ['alice@example.com'])
+    await waitFor(() => w.active === 1, [])
+    const draining = w.drain(1000)
+    release()
+    await draining
+    assert.equal(s.queue.log[0]?.op, 'complete')
+
+    const t = setup()
+    const never: DeliverService = {
+      deliver: (_i, _b, signal) => new Promise((_, rej) => signal?.addEventListener('abort', () => rej(signal.reason))),
+    }
+    const w2 = startLocalDelivery({ queue: t.queue, deliver: never, log: t.log })
+    await enqueue(t.queue, ['alice@example.com'])
+    await waitFor(() => w2.active === 1, [])
+    const before = Date.now()
+    await w2.drain(20)
+    const rec = t.queue.log[0]
+    assert.equal(rec?.op, 'defer')
+    assert.equal(rec?.rcpts[0]?.lastReply?.enhanced, '4.3.2')
+    assert.ok((rec?.nextAttemptAt ?? 0) <= Date.now() && (rec?.nextAttemptAt ?? 0) >= before)
+    assert.ok(t.lines.some((l) => l.includes('attempt interrupted by shutdown')))
+    await enqueue(t.queue, ['alice@example.com'])
+    assert.equal(w2.active, 0)
+  })
+
+  it('every worker line carries a queue id or the worker scope', async () => {
+    const source = writerSource()
+    const capture = new LogCapture([source])
+    const stop = marksFromChannels(capture)
+    try {
+      const s = setup(source.write)
+      const ends: { item: QueueItem; ends: readonly AttemptEnd[] }[] = []
+      const w = startLocalDelivery({
+        queue: s.queue,
+        deliver: s.deliver,
+        log: s.log,
+        onAttemptEnd: (item, e) => ends.push({ item, ends: e }),
+      })
+      await enqueue(s.queue, ['alice@example.com', 'nobody@example.com'])
+      await waitFor(() => ends.length === 1, ends)
+      await w.close()
+      capture.stop()
+      assert.ok(capture.lines.some((l) => l.includes('attempt 1: 1 delivered, 1 bounced, 0 deferred')))
+      assertLogIds(capture)
+    } finally {
+      stop()
+    }
+  })
+})
