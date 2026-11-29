@@ -51,32 +51,64 @@ class ContextLogger implements Logger {
   /** A plugin-level logger: a line without ids takes them from `logScope`, else `fallback`. */
   readonly #scoped: boolean
 
-  data: LogMethod
-  protocol: LogMethod
-  debug: LogMethod
-  info: LogMethod
-  notice: LogMethod
-  warn: LogMethod
-  error: LogMethod
-  crit: LogMethod
-  alert: LogMethod
-  emerg: LogMethod
+  /** Level methods, built on first use: most loggers (one per session) only ever call one or two. */
+  #methods: { [L in LogLevel]?: LogMethod } | undefined
 
   constructor(sinks: readonly LogSink[], context: LogContext, state: LoggerState, scoped: boolean) {
     this.#sinks = sinks
     this.context = context
     this.#state = state
     this.#scoped = scoped
-    this.data = this.#method('data')
-    this.protocol = this.#method('protocol')
-    this.debug = this.#method('debug')
-    this.info = this.#method('info')
-    this.notice = this.#method('notice')
-    this.warn = this.#method('warn')
-    this.error = this.#method('error')
-    this.crit = this.#method('crit')
-    this.alert = this.#method('alert')
-    this.emerg = this.#method('emerg')
+  }
+
+  #level(level: LogLevel): LogMethod {
+    this.#methods ??= {}
+    let m = this.#methods[level]
+    if (m === undefined) {
+      m = this.#method(level)
+      this.#methods[level] = m
+    }
+    return m
+  }
+
+  get data(): LogMethod {
+    return this.#level('data')
+  }
+
+  get protocol(): LogMethod {
+    return this.#level('protocol')
+  }
+
+  get debug(): LogMethod {
+    return this.#level('debug')
+  }
+
+  get info(): LogMethod {
+    return this.#level('info')
+  }
+
+  get notice(): LogMethod {
+    return this.#level('notice')
+  }
+
+  get warn(): LogMethod {
+    return this.#level('warn')
+  }
+
+  get error(): LogMethod {
+    return this.#level('error')
+  }
+
+  get crit(): LogMethod {
+    return this.#level('crit')
+  }
+
+  get alert(): LogMethod {
+    return this.#level('alert')
+  }
+
+  get emerg(): LogMethod {
+    return this.#level('emerg')
   }
 
   #method(level: LogLevel): LogMethod {

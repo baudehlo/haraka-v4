@@ -128,7 +128,6 @@ export class SessionDriver implements CompatHost {
   constructor(rt: SmtpRuntime, conn: DriverConnection<SmtpServerInput>) {
     this.#rt = rt
     this.#conn = conn
-    this.#log = conn.log.child({ origin: 'smtp' })
     const info = conn.info
     this.session = new SmtpSession(conn.id, {
       protocol: 'smtp',
@@ -145,12 +144,17 @@ export class SessionDriver implements CompatHost {
     bindLegacy(this.session, { connection: this.session.connection as never })
   }
 
-  /** The connection's logger, re-derived whenever this session rebinds the transaction id. */
-  #log: Logger
+  /** The connection's logger with origin `smtp`, built on first use and again after a transaction rebind. */
+  #logger: Logger | undefined
+
+  get #log(): Logger {
+    this.#logger ??= this.#conn.log.child({ origin: 'smtp' })
+    return this.#logger
+  }
 
   #rebind(txn: TransactionId | undefined): void {
     this.#conn.rebind({ txn_id: txn })
-    this.#log = this.#conn.log.child({ origin: 'smtp' })
+    this.#logger = undefined
   }
 
   // --- output
