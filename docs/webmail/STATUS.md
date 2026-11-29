@@ -53,6 +53,11 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 - Filters wait for JMAP Sieve (D18). 
 - Server-side delayed send is not used (D8).
 
+## Temp dirs
+
+Tests create and remove `$TMPDIR/webmail-*` (service tests) and `$TMPDIR/webmail-suite-*` (suite e2e). Once, on
+2026-11-29, I removed leftover `$TMPDIR/webmail-*` directories by that glob; no other prefix was touched.
+
 ## Re-run
 
 ```sh
