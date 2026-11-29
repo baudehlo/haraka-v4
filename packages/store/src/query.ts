@@ -1,4 +1,5 @@
 import type { Uid } from '@haraka/core'
+import type { Envelope, IndexedText, SortKeys } from '@haraka/message-index'
 import type { MessageRow } from './core/tables.ts'
 import { StoreError } from './errors.ts'
 import { hasFlag } from './flags.ts'
@@ -16,15 +17,27 @@ export function queryKeys(q: SearchQuery, into = new Set<SearchKeyName>()): Set<
   return into
 }
 
-/** Keys that read the message index (text, sent date); the rest read only row columns. */
-export function needsIndex(q: SearchQuery): boolean {
-  const keys = queryKeys(q)
-  return keys.has('text') || keys.has('header') || (keys.has('date') && usesSentDate(q))
+/** The parts of a message index `matchesQuery` reads. */
+export interface QueryIndex {
+  readonly text: Pick<IndexedText, 'subject' | 'from' | 'to' | 'cc' | 'bcc' | 'headers' | 'body'>
+  readonly sort: Pick<SortKeys, 'date'>
+  readonly envelope: Pick<Envelope, 'date'>
 }
 
-function usesSentDate(q: SearchQuery): boolean {
-  if ('op' in q) return (q.op === 'not' ? [q.of] : q.of).some(usesSentDate)
-  return q.key === 'date' && q.field === 'sentDate'
+/** A row as `matchesQuery` sees it: a full `MessageRow` qualifies. */
+export type QueryRow = Omit<MessageRow, 'index'> & { readonly index?: QueryIndex }
+
+const someLeaf = (q: SearchQuery, test: (leaf: Exclude<SearchQuery, { op: unknown }>) => boolean): boolean =>
+  'op' in q ? (q.op === 'not' ? [q.of] : q.of).some((s) => someLeaf(s, test)) : test(q)
+
+/** Keys that read the message index (text, sent date); the rest read only row columns. */
+export function needsIndex(q: SearchQuery): boolean {
+  return someLeaf(q, (l) => l.key === 'text' || l.key === 'header' || (l.key === 'date' && l.field === 'sentDate'))
+}
+
+/** Keys that read the body text, the largest part of the index. */
+export function needsBody(q: SearchQuery): boolean {
+  return someLeaf(q, (l) => l.key === 'text' && (l.field === 'body' || l.field === 'text'))
 }
 
 const contains = (haystack: string, needle: string) => haystack.toLowerCase().includes(needle.toLowerCase())
@@ -40,7 +53,7 @@ export function headerZone(date: string | null): number | null {
   return (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
 }
 
-function indexOf(row: MessageRow) {
+function indexOf<I>(row: { readonly index?: I }): I {
   if (!row.index) throw new StoreError('STORE_INVARIANT', 'query needs the message index')
   return row.index
 }
@@ -49,7 +62,7 @@ function indexOf(row: MessageRow) {
  * Evaluates the store-level query on one message (RFC 9051 §6.4.4 semantics: substring text matching, case-
  * insensitive; dates at day granularity). `now` is for WITHIN (RFC 5032).
  */
-export function matchesQuery(q: SearchQuery, row: MessageRow, now: number): boolean {
+export function matchesQuery(q: SearchQuery, row: QueryRow, now: number): boolean {
   if ('op' in q) {
     if (q.op === 'not') return !matchesQuery(q.of, row, now)
     return q.op === 'and' ? q.of.every((s) => matchesQuery(s, row, now)) : q.of.some((s) => matchesQuery(s, row, now))

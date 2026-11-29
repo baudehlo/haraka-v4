@@ -35,7 +35,6 @@ function setup(extra: Partial<Parameters<typeof createSieveRunner>[0]> = {}) {
   const runner = createSieveRunner({
     scripts,
     store,
-    log,
     me: 'mx.example.com',
     now,
     send: createQueueSender({ queue: () => queue }),
@@ -264,6 +263,16 @@ if header :matches "subject" "*?" { addflag "\\\\Flagged"; fileinto :create "Foo
     await s.activate('require "vacation"; vacation "Away.";')
     assert.equal((await s.deliver(mail())).outcome, 'stored')
     assert.ok(s.lines.some((l) => l.includes('no outbound transport')))
+  })
+
+  it('stores the copy with the header editheader left', async () => {
+    const s = setup()
+    await s.activate('require "editheader"; addheader "X-Filtered" "by sieve"; deleteheader "message-id";')
+    await s.deliver(mail())
+    assert.equal(
+      await stored(s.store, 'alice', 'INBOX'),
+      `X-Filtered: by sieve\r\n${mail().replace('Message-ID: <m1@remote.example>\r\n', '')}`,
+    )
   })
 
   it('stored copy is the original message', async () => {

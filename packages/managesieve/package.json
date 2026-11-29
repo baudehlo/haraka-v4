@@ -21,6 +21,7 @@
     "haraka": "*"
   },
   "devDependencies": {
-    "@haraka/message-index": "*"
+    "@haraka/message-index": "*",
+    "@haraka/queue": "*"
   }
 }

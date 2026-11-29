@@ -33,8 +33,6 @@ export interface PeriodLimits {
 export interface SieveRunnerOptions {
   readonly scripts: ScriptStore
   readonly store: StoreService
-  /** The process logger; used when the delivery step passes none with the input. */
-  readonly log: Logger
   /** This server's name: Message-IDs of responses, `environment "host"`. */
   readonly me: string
   /** Sends vacation responses and notifications (the outbound queue). Without one they are logged and dropped. */
@@ -59,9 +57,6 @@ export interface SieveRunnerOptions {
   readonly virus?: (findings: Readonly<Record<string, unknown>>) => number
   readonly now?: () => number
 }
-
-/** The delivery step's input, plus fields `@haraka/deliver` may pass (docs/s-sieve/requests.md R1). */
-type Input = SieveInput & { readonly account?: AccountId; readonly log?: Logger }
 
 const DAY = 86_400
 
@@ -110,7 +105,7 @@ const clampPeriod = (seconds: number | null, p: PeriodLimits) =>
  */
 export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
   /** Runs a source against one message: what `run` does, for tests and the admin "try a script" view. */
-  evaluate(account: AccountId, source: string, input: Input, signal?: Cancellable): Promise<readonly SieveAction[]>
+  evaluate(source: string, input: SieveInput, signal?: Cancellable): Promise<readonly SieveAction[]>
 } {
   const tracking = opts.tracking ?? metadataTrackingStore(opts.store, { now: opts.now })
   const now = opts.now ?? Date.now
@@ -120,7 +115,6 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
   const duplicatePeriod = { defaultSeconds: 7 * DAY, minSeconds: 1, maxSeconds: 30 * DAY, ...opts.duplicate }
   const spamOf = opts.spam ?? defaultSpam
   const virusOf = opts.virus ?? defaultVirus
-  const owners = new WeakMap<object, AccountId>()
   const cache = new Map<string, CompileResult>()
 
   function compiled(source: string): CompiledScript {
@@ -187,12 +181,11 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
   }
 
   async function execute(
-    account: AccountId,
     source: string | null,
-    input: Input,
+    input: SieveInput,
     signal?: Cancellable,
   ): Promise<readonly SieveAction[]> {
-    const log = input.log ?? opts.log
+    const { account, log } = input
     const bytes = await readAll(input.body(signal))
     const message = new SieveMessage(bytes, input.index)
     const envelope: SieveEnvelope = { from: input.envelope.from.address, to: input.envelope.to.address }
@@ -276,7 +269,9 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
       }
     }
     if (marks.length) await tracking.record(account, marks, signal)
-    return toDeliver(actions, message, account, log)
+    const out = toDeliver(actions, message, account, log)
+    // RFC 5293 §7: stores and redirects carry the edited header
+    return result.edited ? [{ action: 'edit', message: result.edited }, ...out] : out
   }
 
   async function send(m: OutgoingMessage, account: AccountId, log: Logger, signal?: Cancellable): Promise<boolean> {
@@ -297,19 +292,15 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
   return {
     async script(account, signal) {
       const active = await opts.scripts.active(account, signal)
+      if (active) return { id: active.id, source: active.source }
       // with no script, an enabled JMAP VacationResponse still needs a run
-      const script = { id: active?.id ?? '', source: active?.source ?? '' }
-      if (!active && (opts.jmapVacation === false || !(await jmapVacation(account, signal)))) return null
-      owners.set(script, account)
-      return script
+      return (await jmapVacation(account, signal)) ? { id: '', source: '' } : null
     },
-    async run(script, input: Input, signal) {
-      const account = input.account ?? owners.get(script)
-      if (!account) throw new Error('sieve script was not loaded through this runner')
-      return execute(account, script.id === '' ? null : script.source, input, signal)
+    run(script, input, signal) {
+      return execute(script.id === '' ? null : script.source, input, signal)
     },
-    evaluate(account, source, input, signal) {
-      return execute(account, source, input, signal)
+    evaluate(source, input, signal) {
+      return execute(source, input, signal)
     },
   }
 }

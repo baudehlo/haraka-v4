@@ -2,6 +2,7 @@
 @haraka/auth
 store
 smtp
+@haraka/managesieve
 deliver
 outbound
 @haraka/imap

@@ -366,6 +366,41 @@ describe('createDeliverService: sieve', () => {
     }
   })
 
+  it('stores and redirects the edited message of an edit action', async () => {
+    const edited = new TextEncoder().encode('X-Edited: yes\r\nSubject: hello\r\n\r\nHi there.\r\n')
+    const s = setup({
+      sieve: runner([
+        { action: 'edit', message: edited },
+        { action: 'redirect', address: 'x@elsewhere.test', copy: true },
+        { action: 'keep' },
+      ]),
+    })
+    await deliver(s, ['alice@example.com'])
+    assert.equal(await stored(s.store, 'alice', 'INBOX'), new TextDecoder().decode(edited))
+    const forwarded = await new Response(s.forwards[0]?.body()).text()
+    assert.equal(forwarded, new TextDecoder().decode(edited))
+  })
+
+  it('passes the account and a bound logger to the runner', async () => {
+    const seen: { account: string; log: boolean }[] = []
+    const s = setup({
+      sieve: {
+        script: async () => ({ id: 'main', source: 'keep;' }),
+        run: async (_script, input) => {
+          seen.push({ account: input.account, log: typeof input.log.info === 'function' })
+          input.log.info('from the runner')
+          return [{ action: 'keep' }]
+        },
+      },
+    })
+    await deliver(s, ['alice@example.com'])
+    assert.deepEqual(seen, [{ account: 'alice', log: true }])
+    const line = s.lines.find((l) => l.includes('from the runner'))
+    assert.ok(line)
+    assert.match(line, /"account":"alice"/)
+    assert.match(line, /"queue_id":"Q\d+"/)
+  })
+
   it('discards, rejects, redirects and ignores what is not built yet', async () => {
     const cases: [readonly SieveAction[], string][] = [
       [[{ action: 'discard' }], 'discarded'],

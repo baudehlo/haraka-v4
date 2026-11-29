@@ -78,6 +78,7 @@ describe('imap service factory', () => {
     assert.equal(s.hostname, 'mx.example')
     assert.equal(s.compress, true)
     assert.equal(s.appendLimit, 50 * 1024 * 1024)
+    assert.equal(s.jmapUrl, null)
   })
 })
 

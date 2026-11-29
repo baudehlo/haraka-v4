@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { AccountId, MailboxId } from '@haraka/core'
-import { type SpecialUse, uidRange } from '@haraka/store'
+import type { AccountId, BlobId, MailboxId } from '@haraka/core'
+import { type SpecialUse, uidRange, uidSet } from '@haraka/store'
+import { buildFixtureIndex } from './fixture-index.ts'
 import { collect, input, message, ORIGIN, readAll, type StoreHarness, service } from './kit.ts'
 
 export interface DatasetMessage {
@@ -67,6 +68,24 @@ export function upgradeTests(h: StoreHarness): void {
             )
             for (const [i, m] of metas.entries())
               assert.equal((await readAll(await inst.blobs.get(m.blob as never))).toString(), want.messages[i]?.text)
+            const indexes = await collect(store.fetchMeta(mb.id, uidRange(1, 100), ['index'], {}))
+            assert.deepEqual(
+              indexes.map((m) => m.index),
+              metas.map((m, i) => {
+                const w = want.messages[i] as DatasetMessage
+                return buildFixtureIndex(Buffer.from(w.text), m.blob as BlobId, w.internalDate)
+              }),
+            )
+            for (const m of want.messages) {
+              const n = m.text.match(/^Subject: message (\S+)/m)?.[1] as string
+              const one = uidSet([m.uid])
+              assert.deepEqual(
+                await store.search(mb.id, { key: 'text', field: 'subject', value: n.toUpperCase() }),
+                one,
+              )
+              assert.deepEqual(await store.search(mb.id, { key: 'text', field: 'body', value: `body ${n}` }), one)
+              assert.deepEqual(await store.search(mb.id, { key: 'header', name: 'message-id', value: `<m${n}@` }), one)
+            }
           }
           const inbox = (boxes.find((m) => m.name === 'INBOX') as { id: MailboxId }).id
           const r = await store.append(inbox, [await input(store, message('new'))], ORIGIN)
