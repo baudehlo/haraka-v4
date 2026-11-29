@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import type { Address, Cancellable, DomainName, MessageId, PrincipalId, TraceId } from '@haraka/core'
+import type { Address, Cancellable, DomainName, MessageId, PrincipalId, QueueId, TraceId } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Destination, QueueStore } from '@haraka/queue'
 import { type Args, isObject, optObject, optStrList, str } from '../args.ts'
@@ -8,7 +8,7 @@ import type { MethodContext, MethodSpec } from '../dispatch.ts'
 import { invalidProperties, MethodError, SetError } from '../errors.ts'
 import { objectChanges, objectGet, visible } from '../objects.ts'
 import { CAP } from '../protocol.ts'
-import { type AccountResolver, applyPatch, checkState, page, SetResult, setArgs } from '../standard.ts'
+import { type AccountResolver, checkState, page, SetResult, setArgs } from '../standard.ts'
 import { readAll } from './body.ts'
 import { indexes } from './email.ts'
 import { asAddresses, utcDate } from './headers.ts'
@@ -124,11 +124,13 @@ export async function enqueueMessage(
   bytes: Uint8Array,
   note: Readonly<Record<string, string>>,
   ctx: MethodContext,
-): Promise<TraceId> {
+  holdUntil?: number,
+): Promise<{ readonly traceId: TraceId; readonly queueIds: string[] }> {
   const traceId = randomBytes(8).toString('hex') as TraceId
   const owner = account.owner
-  await queue.enqueue(
+  const items = await queue.enqueue(
     {
+      ...(holdUntil === undefined ? {} : { holdUntil }),
       traceId,
       tenant: null,
       mailFrom: address(envelope.mailFrom.email),
@@ -165,8 +167,43 @@ export async function enqueueMessage(
     },
     ctx.signal,
   )
-  return traceId
+  return { traceId, queueIds: items.map((i) => i.id) }
 }
+
+/** A pending submission whose time has come is final; the queue has it now. */
+export const statusOf = (s: StoredObject, now: number): string =>
+  s.undoStatus === 'pending' && Date.parse(s.sendAt as string) <= now ? 'final' : (s.undoStatus as string)
+
+/** RFC 8621 §7 `maxDelayedSend`: the longest hold a submission may ask for, in seconds. */
+export const MAX_DELAYED_SEND = 30 * 86_400
+
+/** Stored with a submission, never shown: the queue items a cancel removes. */
+export const QUEUE_IDS = '_queueIds'
+
+/**
+ * RFC 4865 FUTURERELEASE on the JMAP envelope (RFC 8621 §7): `HOLDFOR` seconds or `HOLDUNTIL` an RFC 3339 time.
+ * Undefined for no hold; a SetError when the hold is malformed or longer than `MAX_DELAYED_SEND`.
+ */
+export function holdUntilOf(params: Record<string, string | null> | null, now: number): number | undefined {
+  const upper = Object.fromEntries(Object.entries(params ?? {}).map(([k, v]) => [k.toUpperCase(), v]))
+  const holdFor = upper.HOLDFOR
+  const holdUntil = upper.HOLDUNTIL
+  if (holdFor === undefined && holdUntil === undefined) return undefined
+  const at =
+    holdFor !== undefined
+      ? /^\d{1,9}$/.test(holdFor ?? '')
+        ? now + Number(holdFor) * 1000
+        : Number.NaN
+      : Date.parse(holdUntil ?? '')
+  if (Number.isNaN(at) || (holdFor !== undefined && holdUntil !== undefined))
+    throw invalidProperties(['envelope'], 'HOLDFOR must be seconds or HOLDUNTIL a date, not both')
+  if (at - now > MAX_DELAYED_SEND * 1000)
+    throw invalidProperties(['envelope'], `holds are limited to ${MAX_DELAYED_SEND} s`)
+  return at > now ? at : undefined
+}
+
+const withoutHold = (params: Record<string, string | null> | null) =>
+  params === null ? null : Object.fromEntries(Object.entries(params).filter(([k]) => !/^HOLD(FOR|UNTIL)$/i.test(k)))
 
 export interface SubmissionOptions {
   readonly queue: () => QueueStore | undefined
@@ -221,7 +258,18 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
         await readAll(await account.store.openPart({ blob: rec.blobId, start: 0, end: rec.size }, ctx.signal)),
       ),
     )
-    const traceId = await enqueueMessage(queue, opts.route, account, envelope, bytes, { emailId: rec.id }, ctx)
+    const holdUntil = holdUntilOf(envelope.mailFrom.parameters, opts.now())
+    const { traceId, queueIds } = await enqueueMessage(
+      queue,
+      opts.route,
+      account,
+      // RFC 4865: the hold is the queue's job; the parameters do not travel on to the next hop
+      { ...envelope, mailFrom: { ...envelope.mailFrom, parameters: withoutHold(envelope.mailFrom.parameters) } },
+      bytes,
+      { emailId: rec.id },
+      ctx,
+      holdUntil,
+    )
     ctx.log.info(`queued submission of ${rec.id}`, { trace_id: traceId, rcpts: envelope.rcptTo.length })
     sent.push(...header('to'), ...header('cc'), ...header('bcc'))
     return {
@@ -229,8 +277,9 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
       emailId: rec.id,
       threadId: rec.threadId,
       envelope,
-      sendAt: utcDate(opts.now()),
-      undoStatus: 'final',
+      sendAt: utcDate(holdUntil ?? opts.now()),
+      undoStatus: holdUntil === undefined ? 'final' : 'pending',
+      [QUEUE_IDS]: queueIds,
       deliveryStatus: Object.fromEntries(
         envelope.rcptTo.map((r) => [
           r.email,
@@ -261,15 +310,35 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
             const id = newObjectId('s')
             out.set(id, await send(account, obj, ctx, sent))
             createdIds.set(cid, id)
-            result.created[cid] = { id, ...(out.get(id) as Record<string, unknown>) }
+            const { [QUEUE_IDS]: _q, ...shown } = out.get(id) as Record<string, unknown>
+            result.created[cid] = { id, ...shown }
           })
         for (const [rawId, patch] of Object.entries(update))
           await result.each('update', rawId, ctx, async () => {
-            const current = live.get(ctx.resolveId(rawId))
+            const id = ctx.resolveId(rawId)
+            const current = live.get(id)
             if (!current) throw new SetError('notFound')
-            const next = applyPatch(visible(current), patch)
-            if (next.undoStatus === 'canceled') throw new SetError('cannotUnsend', 'the message was already sent')
-            if (Object.keys(patch).some((p) => p !== 'undoStatus')) throw invalidProperties(Object.keys(patch))
+            const bad = Object.keys(patch).filter((p) => p !== 'undoStatus')
+            if (bad.length) throw invalidProperties(bad)
+            const status = statusOf(current, opts.now())
+            if (patch.undoStatus !== status) {
+              if (patch.undoStatus !== 'canceled') throw invalidProperties(['undoStatus'])
+              if (status !== 'pending') throw new SetError('cannotUnsend', 'the message was already sent')
+              const queue = opts.queue()
+              const ids = (current[QUEUE_IDS] as string[] | undefined) ?? []
+              const removed = await Promise.all(
+                ids.map((q) => (queue ? queue.remove(q as QueueId, ctx.signal) : false)),
+              )
+              if (!removed.every(Boolean)) throw new SetError('cannotUnsend', 'the message left the queue')
+              const envelope = current.envelope as Envelope
+              out.set(id, {
+                ...visible(current),
+                undoStatus: 'canceled',
+                deliveryStatus: Object.fromEntries(
+                  envelope.rcptTo.map((r) => [r.email, { smtpReply: '', delivered: 'no', displayed: 'unknown' }]),
+                ),
+              })
+            }
             result.updated[rawId] = null
           })
         for (const rawId of destroy)
@@ -312,6 +381,8 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
     return response
   }
 
+  const getSubmissions = objectGet('EmailSubmission', synced, SUBMISSION_PROPERTIES)
+
   async function query(args: Args, ctx: MethodContext) {
     const account = await synced(ctx, String(args.accountId))
     const filter = optObject(args, 'filter') ?? {}
@@ -324,7 +395,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
       inList('identityIds', s.identityId) &&
       inList('emailIds', s.emailId) &&
       inList('threadIds', s.threadId) &&
-      (filter.undoStatus === undefined || filter.undoStatus === s.undoStatus) &&
+      (filter.undoStatus === undefined || filter.undoStatus === statusOf(s, opts.now())) &&
       (filter.before === undefined || (s.sendAt as string) < (filter.before as string)) &&
       (filter.after === undefined || (s.sendAt as string) >= (filter.after as string))
     const sort = (Array.isArray(args.sort) ? args.sort : [{ property: 'sentAt', isAscending: false }]) as {
@@ -364,7 +435,18 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
   return [
     [
       'EmailSubmission/get',
-      { capability: CAP.submission, handler: objectGet('EmailSubmission', synced, SUBMISSION_PROPERTIES) },
+      {
+        capability: CAP.submission,
+        handler: async (args, ctx) => {
+          const r = await getSubmissions(args, ctx)
+          const now = opts.now()
+          for (const o of r.list as Record<string, unknown>[]) {
+            delete o[QUEUE_IDS]
+            if (o.undoStatus === 'pending') o.undoStatus = statusOf(o as StoredObject, now)
+          }
+          return r
+        },
+      },
     ],
     ['EmailSubmission/changes', { capability: CAP.submission, handler: objectChanges('EmailSubmission', synced) }],
     ['EmailSubmission/query', { capability: CAP.submission, handler: query }],
