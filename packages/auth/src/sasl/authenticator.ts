@@ -39,12 +39,32 @@ export interface AuthenticatorOptions {
 export interface PasswordOptions {
   /** App passwords count. Web logins say false: an app password must not skip the TOTP code. */
   readonly appPasswords?: boolean
+  /** The caller checks the TOTP code itself (web login), so an enrolled account may use its password. */
+  readonly secondFactor?: boolean
 }
 
 const domainOf = (p: Principal): DomainName | null => {
   const email = p.emails[0]
   const at = email?.lastIndexOf('@') ?? -1
   return at > 0 ? ((email as string).slice(at + 1).toLowerCase() as DomainName) : null
+}
+
+export function identityOf(
+  principal: Principal,
+  username: string,
+  mechanism: string,
+  credential: AuthIdentity['credential'],
+): AuthIdentity {
+  return {
+    principal: principal.id,
+    account: principal.account,
+    username,
+    authzid: null,
+    mechanism,
+    credential,
+    tenant: principal.tenant,
+    domain: domainOf(principal),
+  }
 }
 
 /**
@@ -102,19 +122,7 @@ export class Authenticator {
   ): AuthResult {
     this.#throttle?.success({ ip: ctx.remoteIp, username, protocol: ctx.protocol, at: this.#now() })
     this.log(ctx).info(`auth ok mech=${mechanism} user=${JSON.stringify(username)} principal=${principal.id}`)
-    return {
-      ok: true,
-      identity: {
-        principal: principal.id,
-        account: principal.account,
-        username,
-        authzid: null,
-        mechanism,
-        credential,
-        tenant: principal.tenant,
-        domain: domainOf(principal),
-      },
-    }
+    return { ok: true, identity: identityOf(principal, username, mechanism, credential) }
   }
 
   /** A login usable as a mailbox owner: found, an individual or shared principal, enabled. */

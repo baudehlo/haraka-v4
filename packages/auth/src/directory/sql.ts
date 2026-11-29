@@ -18,6 +18,7 @@ import type {
 } from '../directory.ts'
 import { DEFAULT_SCRYPT, hashPassword, needsRehash, type ScryptParams, verifyPassword } from '../password.ts'
 import { DEFAULT_SCRAM_ITERATIONS, scramSecrets } from '../sasl/scram.ts'
+import { base32Encode } from '../totp.ts'
 import { DirectoryError } from './errors.ts'
 import { type ResolveSource, resolveAddress, splitAddress } from './resolve.ts'
 import { MIGRATIONS, SCHEMA_VERSION } from './schema.ts'
@@ -42,21 +43,7 @@ const DOMAIN_KINDS: readonly DomainInfo['kind'][] = ['local', 'relay', 'alias']
 /** A `last_used_at` write at most this often per credential, so a client polling every minute is not a write each. */
 const LAST_USED_GRANULARITY_MS = 5 * 60_000
 
-const base32 = (bytes: Uint8Array) => {
-  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567'
-  let bits = 0
-  let value = 0
-  let out = ''
-  for (const byte of bytes) {
-    value = (value << 8) | byte
-    bits += 8
-    while (bits >= 5) {
-      out += alphabet[(value >>> (bits - 5)) & 31]
-      bits -= 5
-    }
-  }
-  return bits > 0 ? out + alphabet[(value << (5 - bits)) & 31] : out
-}
+const base32 = (bytes: Uint8Array) => base32Encode(bytes).toLowerCase()
 
 export const randomId = (prefix: string) => `${prefix}${base32(randomBytes(10))}`
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
