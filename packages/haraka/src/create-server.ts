@@ -614,10 +614,14 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       boot.notice(`draining, deadline ${deadlineMs} ms`)
       const end = Date.now() + deadlineMs
       const left = () => Math.max(0, end - Date.now())
-      // reverse start order: stop accepting and let sessions finish, then the workers (deliver, outbound) and the
-      // services they use, the store and the directory last, so no session loses its directory mid-transaction
-      await Promise.all(running.map((r) => r.listener.drain(left())))
-      for (const service of [...services].reverse()) await service.drain?.(left())
+      // Protocol services drain beside their listeners (they send their goodbyes: SMTP 421, IMAP and ManageSieve
+      // BYE); the services without listeners (outbound, the store, the directory) follow in reverse start order, so a
+      // session still finishing never loses its directory or store
+      const protocols = services.filter((s) => (s.tcp?.length ?? 0) > 0)
+      await Promise.all([...running.map((r) => r.listener.drain(left())), ...protocols.map((s) => s.drain?.(left()))])
+      for (const service of [...services].reverse()) {
+        if (!protocols.includes(service)) await service.drain?.(left())
+      }
       drain.abort()
     },
     async close() {
