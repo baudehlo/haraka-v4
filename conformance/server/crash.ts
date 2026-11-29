@@ -141,6 +141,7 @@ async function converse(port: number, lines: readonly string[]): Promise<string[
     socket.on('close', () => resolve())
     let sent = 0
     socket.on('data', (d: string) => {
+      if (want <= 0) return
       buf += d
       for (
         let m = /^(?:\d{3}-[^\n]*\n)*\d{3}(?: [^\n]*)?\n/.exec(buf);
@@ -170,9 +171,10 @@ export interface CrashResult {
 export async function runCrashCases(
   port: number,
   httpPort: number,
+  cases: readonly CrashCase[] = crashCases,
 ): Promise<{ results: CrashResult[]; alive: boolean }> {
   const results: CrashResult[] = []
-  for (const c of crashCases) {
+  for (const c of cases) {
     const replies = await converse(port, c.lines).catch((err: Error) => [`connection failed: ${err.message}`])
     const reply = replies.at(-1) ?? ''
     results.push({ name: c.name, reply, ok: c.expect.test(reply) })

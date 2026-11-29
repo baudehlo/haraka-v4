@@ -180,6 +180,8 @@ export class FsQueueStore implements QueueStore {
     } catch (err) {
       throw err instanceof HarakaError ? err : io(err)
     }
+    // closed while indexing: no watcher or timer may outlive close()
+    if (this.#closed) return
     if (watch) this.#watch()
     if (rescanMs > 0) {
       this.#rescan = setInterval(() => this.#requestScan(), rescanMs)

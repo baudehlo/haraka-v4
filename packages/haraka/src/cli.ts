@@ -6,6 +6,7 @@ import { createConfigLoader, type ConfigLoader } from '@haraka/config'
 import { createLogger, type Logger, parsePluginsFile, resolvePlugin, textSink } from '@haraka/core'
 import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
 import { createServer } from './create-server.ts'
+import type { Server } from './server.ts'
 import { supervise } from './supervisor.ts'
 
 const USAGE = `usage:
@@ -82,7 +83,13 @@ export async function explainId(dir: string, id: string, io: CliIo): Promise<num
 }
 
 /** The daemon: a single process (`nodes=0`), or a supervisor with N workers (00 §3.2.6). */
-export async function runDaemon(dir: string, log: Logger, script: string): Promise<{ stop(): Promise<void> }> {
+/** The running daemon: the server when single-process, null under a supervisor. */
+export interface Daemon {
+  readonly server: Server | null
+  stop(): Promise<void>
+}
+
+export async function runDaemon(dir: string, log: Logger, script: string): Promise<Daemon> {
   const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
   const main = (await loader.load('smtp.ini', smtpSchema)).current().value.main
   await loader.close()
@@ -90,17 +97,18 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
   if (workers > 0 && process.env.HARAKA_WORKER === undefined) {
     const sup = supervise({ workers, exec: script, args: ['-c', dir], drainMs: main.drain_timeout, log })
     process.on('SIGHUP', () => sup.reload())
-    return sup
+    return { server: null, stop: () => sup.stop() }
   }
   const server = await createServer({ config: { dir, watch: true } })
   await server.listen()
   const unguard = guardProcess(log)
   process.on('SIGHUP', () => void server.reload())
   return {
+    server,
     async stop() {
       await server.drain(main.drain_timeout)
       await server.close()
-      unguard()
+      unguard.off()
     },
   }
 }
@@ -110,7 +118,10 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
  * awaited) is logged and the process keeps serving: nothing is left half-done by it. An uncaught exception may have
  * left any state broken, so it is logged and the process exits; the supervisor (nodes > 0) starts a fresh worker.
  */
-export function guardProcess(log: Logger, exit: (code: number) => void = (code) => process.exit(code)): () => void {
+export function guardProcess(
+  log: Logger,
+  exit: (code: number) => void = (code) => process.exit(code),
+): { off(): void; rejected(reason: unknown): void; uncaught(err: Error): void } {
   const scoped = log.child({ origin: 'haraka' })
   const rejected = (reason: unknown) =>
     scoped.crit(`unhandled rejection: ${String(reason)}`, reason instanceof Error ? reason : undefined)
@@ -120,9 +131,13 @@ export function guardProcess(log: Logger, exit: (code: number) => void = (code) 
   }
   process.on('unhandledRejection', rejected)
   process.on('uncaughtException', uncaught)
-  return () => {
-    process.off('unhandledRejection', rejected)
-    process.off('uncaughtException', uncaught)
+  return {
+    rejected,
+    uncaught,
+    off() {
+      process.off('unhandledRejection', rejected)
+      process.off('uncaughtException', uncaught)
+    },
   }
 }
 

@@ -86,11 +86,11 @@ describe('the haraka CLI', () => {
 
   it('the process guard logs dropped rejections and exits on an uncaught exception', () => {
     const exits: number[] = []
-    const off = guardProcess(log, (code) => void exits.push(code))
-    process.emit('unhandledRejection', new Error('dropped'), Promise.resolve())
-    process.emit('unhandledRejection', 'plain', Promise.resolve())
-    process.emit('uncaughtException' as never, new Error('broken') as never)
-    off()
+    const guard = guardProcess(log, (code) => void exits.push(code))
+    guard.rejected(new Error('dropped'))
+    guard.rejected('plain')
+    guard.uncaught(new Error('broken'))
+    guard.off()
     assert.deepEqual(exits, [1])
     assert.ok(lines.some((l) => /unhandled rejection: Error: dropped/.test(l)))
     assert.ok(lines.some((l) => /uncaught exception, exiting: broken/.test(l)))
@@ -177,11 +177,11 @@ if (process.send) process.send('up')
 
   it('a single-process server answers SMTP through runDaemon', async () => {
     const dir = fs.mkdtempSync(path.join(work, 'daemon-'))
-    fs.writeFileSync(path.join(dir, 'smtp.ini'), '[listener:mx]\nhost=127.0.0.1\nport=21031\ntls=none\n')
+    fs.writeFileSync(path.join(dir, 'smtp.ini'), '[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n')
     fs.writeFileSync(path.join(dir, 'http.ini'), '[main]\nenabled=false\n')
     fs.writeFileSync(path.join(dir, 'log.ini'), '[main]\nlevel=emerg\n')
     const daemon = await runDaemon(dir, log, 'unused')
-    const c = await Client.connect(21031)
+    const c = await Client.connect(daemon.server?.listeners[0]?.port as number)
     assert.match(await c.read(), /^220 /)
     c.close()
     await daemon.stop()

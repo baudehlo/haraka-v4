@@ -180,7 +180,8 @@ export class OutboundRunner {
 
   /** Leases as many items of `d` as the limits allow. Re-entrant calls while leasing collapse into one more round. */
   kick(d: Destination): void {
-    if (!this.#running) return
+    // `local` items belong to the delivery step (07 §4.2), which leases them itself
+    if (!this.#running || d.class === 'local') return
     const key = destKey(d)
     if (this.#kicking.has(key)) {
       this.#kicking.set(key, true)

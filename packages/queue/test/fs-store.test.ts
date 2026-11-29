@@ -490,3 +490,12 @@ test('a burst of foreign changes is refreshed by one scan; unreadable suspension
     assert.ok(records.some((r) => r.msg === 'queue scan failed'))
     await fs.mkdir(dir)
   }))
+
+test('close() before the directory is indexed leaves no watcher or rescan timer', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-queue-fs-'))
+  const store = createFsQueueStore({ dir, rescanMs: 50 })
+  await store.close()
+  const handles = (process as unknown as { _getActiveHandles(): object[] })._getActiveHandles()
+  assert.ok(!handles.some((h) => h.constructor.name === 'FSWatcher'))
+  await fs.rm(dir, { recursive: true, force: true })
+})

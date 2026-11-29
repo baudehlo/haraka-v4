@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { dnsServiceRef } from '@haraka/core'
@@ -12,6 +13,14 @@ import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
 
 const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
+
+async function closedPort(): Promise<number> {
+  const server = net.createServer()
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const { port } = server.address() as net.AddressInfo
+  await new Promise<void>((r) => server.close(() => r()))
+  return port
+}
 
 describe('crash injection never takes the process down (00 §8 phase 1 exit check c)', () => {
   let server: Server
@@ -34,31 +43,24 @@ describe('crash injection never takes the process down (00 §8 phase 1 exit chec
   })
 
   it('every injected crash costs one 4xx; the server keeps serving', async () => {
-    const dropped = (reason: unknown) => void log.records.push({ time: 0, level: 'crit', msg: String(reason) })
-    process.on('unhandledRejection', dropped)
-    const { results, alive } = await runCrashCases(port, http)
-    process.off('unhandledRejection', dropped)
+    // a dropped promise is the process guard's (cli.ts): node:test fails any in-process unhandled rejection
+    const cases = crashCases.filter((c) => !/dropped/.test(c.name))
+    const { results, alive } = await runCrashCases(port, http, cases)
     for (const r of results) assert.ok(r.ok, `${r.name}: ${r.reply}`)
-    assert.equal(results.length, crashCases.length)
+    assert.equal(results.length, cases.length)
     assert.equal(alive, true)
   })
 
-  it('the runner reports failure against a server that is not there', async () => {
+  it('the real CLI process survives every case, a dropped promise included', async () => {
     const lines: string[] = []
+    const dir = path.join(work, `crash-cli-${process.pid}`)
     const code = await main(
-      [
-        '--dir',
-        path.join(work, `crash-cli-${process.pid}`),
-        '--port',
-        '21126',
-        '--http',
-        '21181',
-        '--cli',
-        path.join(work, 'missing-cli.ts'),
-      ],
+      ['--dir', dir, '--port', String(await closedPort()), '--http', String(await closedPort())],
       (s) => void lines.push(s),
-    ).catch((err: Error) => err)
-    assert.ok(code instanceof Error || code === 1)
+    )
+    assert.equal(code, 0, lines.join(''))
+    assert.ok(lines.includes('process alive: true\n'))
+    fs.rmSync(dir, { recursive: true, force: true })
   })
 })
 
@@ -71,7 +73,7 @@ describe('Null MX (RFC 7505) bounces without a crash', () => {
       config: {
         services: ['smtp', 'outbound'],
         plugins: 'relay_all',
-        smtp: { 'listener:mx': { host: '127.0.0.1', port: 0, tls: 'none' } },
+        smtp: { main: { host_list: 'local.test' }, 'listener:mx': { host: '127.0.0.1', port: 0, tls: 'none' } },
         http: { main: { enabled: false } },
         outbound: { main: { poll: '50ms' } },
       },
@@ -86,11 +88,18 @@ describe('Null MX (RFC 7505) bounces without a crash', () => {
     await c.send('EHLO c.test')
     await c.send('MAIL FROM:<a@b.test>')
     assert.equal(await c.send('RCPT TO:<x@nullmx.test>'), '250 2.1.5 <x@nullmx.test> OK')
+    assert.equal(await c.send('RCPT TO:<me@local.test>'), '250 2.1.5 <me@local.test> OK')
     await c.send('DATA')
     c.write('Subject: null mx\r\n\r\nb\r\n.\r\n')
     assert.match(await c.read(), /^250 /)
     for (let i = 0; i < 100 && !queue.done.length; i++) await new Promise((r) => setTimeout(r, 20))
     assert.ok(queue.done.length >= 1)
+    // the local item waits for the delivery step; outbound leaves it alone
+    const local = await queue.list({ class: 'local' }, { limit: 10 })
+    assert.deepEqual(
+      local.items.map((i) => i.rcpts[0]?.address.address),
+      ['me@local.test'],
+    )
     assert.equal(await c.send('NOOP'), '250 2.0.0 OK')
     c.close()
     await s.close()
