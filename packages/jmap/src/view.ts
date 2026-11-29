@@ -77,10 +77,6 @@ export class AccountView {
     this.store = store
   }
 
-  async #highest(signal?: Cancellable): Promise<Modseq> {
-    return (await this.store.changesSince(0n, 1, signal)).highest
-  }
-
   #add(meta: MessageMeta, mailbox: MailboxId): void {
     const id = meta.emailId as MessageId
     const k = key(mailbox, meta.uid)
@@ -139,8 +135,17 @@ export class AccountView {
       for (const meta of page) this.#add(meta, mailbox)
   }
 
+  /**
+   * Loads every mailbox, starting the log position at the highest MODSEQ the mailboxes show; changes after it (and
+   * account-level ones such as metadata) are replayed by the catch-up, which is idempotent.
+   */
   async #build(signal?: Cancellable): Promise<void> {
-    this.modseq = await this.#highest(signal)
+    let start = 0n
+    for (const mb of await this.store.mailboxes(signal)) {
+      const status = await this.store.status(mb.id, signal)
+      for (const m of [mb.modseq, status.highestModseq]) if (m > start) start = m
+    }
+    this.modseq = start
     for (const mb of await this.store.mailboxes(signal)) {
       this.mailboxes.set(mb.id, mb)
       await this.#load(mb.id, null, signal)

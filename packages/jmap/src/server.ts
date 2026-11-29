@@ -19,6 +19,9 @@ import { snippetMethods, threadMethods } from './mail/thread.ts'
 import { vacationMethods } from './mail/vacation.ts'
 import { CAP, type CoreLimits, DEFAULT_LIMITS, type JmapPrincipal } from './protocol.ts'
 import { type Changed, PushHub, type TypeState } from './push/hub.ts'
+import { toBase64url } from './push/base64url.ts'
+import { WebPush } from './push/subscription.ts'
+import type { VapidKeys } from './push/vapid.ts'
 import { CloseCode, upgradeWebSocket } from './push/websocket.ts'
 import { quotaMethods } from './quota.ts'
 import type { AccountResolver } from './standard.ts'
@@ -35,6 +38,14 @@ export interface JmapServerOptions {
   readonly publicUrl?: string
   readonly hostname?: string
   readonly maxPingSeconds?: number
+  /** RFC 8292 VAPID key pair for Web Push (advertised per RFC 9749). */
+  readonly vapid?: VapidKeys & { readonly subject: string }
+  /** PushSubscription lifetime cap; default 7 days. */
+  readonly maxSubscriptionAgeMs?: number
+  /** Allow `http:` push endpoints (tests, private push services). */
+  readonly allowHttpPush?: boolean
+  /** Seam for Web Push HTTP calls. */
+  readonly pushFetch?: typeof fetch
   readonly now?: () => number
 }
 
@@ -112,7 +123,24 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   const inFlight = new Map<string, number>()
   const uploadsInFlight = new Map<string, number>()
   const channels = new Set<() => void>()
+  const owners = new Map<AccountId, JmapPrincipal>()
   let closed = false
+  const hub = new PushHub(async (id) => {
+    const account = accounts.get(id)
+    if (account) return account
+    const owner = owners.get(id)
+    if (!owner) throw new Error(`account ${id} is not open`)
+    return openAccount(owner)
+  }, opts.log)
+  const webPush = new WebPush({
+    hub,
+    log: opts.log,
+    ...(opts.vapid ? { vapid: opts.vapid } : {}),
+    maxAgeMs: opts.maxSubscriptionAgeMs ?? 7 * 86_400_000,
+    allowHttp: opts.allowHttpPush ?? false,
+    now,
+    ...(opts.pushFetch ? { fetch: opts.pushFetch } : {}),
+  })
 
   async function openAccount(principal: JmapPrincipal): Promise<JmapAccount> {
     const id = principal.accountId
@@ -127,6 +155,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         await opts.store.ensureAccount(id)
         const account = new JmapAccount(await opts.store.open(id), principal, now)
         accounts.set(id, account)
+        owners.set(id, principal)
+        webPush.refresh(account).catch((err) => opts.log.warn(`web push for ${id} failed`, err as Error))
         return account
       })().finally(() => opening.delete(id))
       opening.set(id, pending)
@@ -134,7 +164,6 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     return pending
   }
 
-  const owners = new Map<AccountId, JmapPrincipal>()
   const resolve: AccountResolver = async (ctx: MethodContext, accountId: string) => {
     if (accountId !== ctx.principal.accountId) throw new MethodError('accountNotFound', `no account ${accountId}`)
     return openAccount(ctx.principal)
@@ -161,16 +190,9 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     ...vacationMethods(resolve),
     ...blobMethods(resolve, limits),
     ...quotaMethods(resolve),
+    ...webPush.methods((ctx) => openAccount(ctx.principal)),
   ])
-  const capabilities = new Set<string>(Object.values(CAP).filter((c) => c !== CAP.vapid))
-
-  const hub = new PushHub(async (id) => {
-    const account = accounts.get(id)
-    if (account) return account
-    const owner = owners.get(id)
-    if (!owner) throw new Error(`account ${id} is not open`)
-    return openAccount(owner)
-  }, opts.log)
+  const capabilities = new Set<string>(Object.values(CAP).filter((c) => c !== CAP.vapid || opts.vapid))
 
   function sessionObject(principal: JmapPrincipal, base: string) {
     const id = principal.accountId
@@ -213,6 +235,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         [CAP.websocket]: { url: `${wsBase}${PATHS.ws}`, supportsPush: true },
         [CAP.blob]: {},
         [CAP.quota]: {},
+        ...(opts.vapid ? { [CAP.vapid]: { applicationServerKey: toBase64url(opts.vapid.publicKey) } } : {}),
       },
       accounts: {
         [id]: {
@@ -344,7 +367,6 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     const closeAfter = params.get('closeafter') === 'state'
     const ping = Math.min(Number(params.get('ping') ?? 0) || 0, opts.maxPingSeconds ?? 300)
     await openAccount(principal)
-    owners.set(principal.accountId, principal)
     const encoder = new TextEncoder()
     let stop = () => {}
     let timer: NodeJS.Timeout | null = null
@@ -447,7 +469,6 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     const log = requestLog(principal)
     log.info('websocket open')
     await openAccount(principal)
-    owners.set(principal.accountId, principal)
     let unsubscribe: (() => void) | null = null
     const end = () => ws.close(CloseCode.goingAway, 'server shutting down')
     channels.add(end)
@@ -529,6 +550,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       if (closed) return
       closed = true
       for (const end of [...channels]) end()
+      webPush.close()
       hub.close()
       for (const a of accounts.values()) await a.store.close()
       accounts.clear()
