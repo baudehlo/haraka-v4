@@ -5,7 +5,15 @@ import { parseArgs } from 'node:util'
 import { runAuthCli } from '@haraka/auth'
 import { packCli } from '@haraka/blob-pack'
 import { createConfigLoader, type ConfigLoader } from '@haraka/config'
-import { createLogger, type Logger, parsePluginsFile, resolvePlugin, textSink } from '@haraka/core'
+import {
+  createLogger,
+  type Logger,
+  type Metrics,
+  metricsServiceRef,
+  parsePluginsFile,
+  resolvePlugin,
+  textSink,
+} from '@haraka/core'
 import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
 import { createServer } from './create-server.ts'
 import type { Server } from './server.ts'
@@ -17,6 +25,7 @@ const USAGE = `usage:
   haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
   haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
   haraka blob verify|repair|rebuild <dir>   the blob pack store
+  haraka quickstart <domain>      write a working suite install (haraka quickstart --help)
   haraka --version`
 
 const readStdin = async (): Promise<string> => {
@@ -113,7 +122,7 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
   }
   const server = await createServer({ config: { dir, watch: true } })
   await server.listen()
-  const unguard = guardProcess(log)
+  const unguard = guardProcess(log, undefined, server.services.find(metricsServiceRef))
   process.on('SIGHUP', () => void server.reload())
   return {
     server,
@@ -133,10 +142,17 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
 export function guardProcess(
   log: Logger,
   exit: (code: number) => void = (code) => process.exit(code),
+  metrics?: Metrics,
 ): { off(): void; rejected(reason: unknown): void; uncaught(err: Error): void } {
   const scoped = log.child({ origin: 'haraka' })
-  const rejected = (reason: unknown) =>
-    scoped.crit(`unhandled rejection: ${String(reason)}`, reason instanceof Error ? reason : undefined)
+  const dropped = metrics?.counter(
+    'unhandled_rejections_total',
+    'Promises rejected with no handler (logged, not fatal)',
+  )
+  const rejected = (reason: unknown) => {
+    dropped?.inc()
+    scoped.crit(`unhandled rejection: ${String(reason)}`, reason instanceof Error ? reason : new Error(String(reason)))
+  }
   const uncaught = (err: Error) => {
     scoped.crit(`uncaught exception, exiting: ${err.message}`, err)
     exit(1)
@@ -157,6 +173,11 @@ export function guardProcess(
 export async function main(argv: readonly string[], io: CliIo = defaultIo): Promise<number | Daemon> {
   // subcommands of other packages take their own options
   if (argv[0] === 'auth') return runAuthCli(argv.slice(1), { out: io.out, err: io.err, stdin: readStdin })
+  if (argv[0] === 'quickstart') {
+    // loaded on demand: the daemon never needs the onboarding and DNS code
+    const { runQuickstartCli } = await import('@haraka/bundle')
+    return runQuickstartCli(argv.slice(1), { out: io.out, err: io.err })
+  }
   if (argv[0] === 'blob') {
     const r = await packCli(argv.slice(1))
     ;(r.code === 0 ? io.out : io.err)(`${r.output}\n`)

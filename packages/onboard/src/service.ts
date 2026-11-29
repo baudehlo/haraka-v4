@@ -144,6 +144,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
     return {
       name: 'onboard',
       http,
+      ...(acme ? { certStores: [acme.certStore] } : {}),
       start: async () => {
         if (!acme) return
         await acme.start()

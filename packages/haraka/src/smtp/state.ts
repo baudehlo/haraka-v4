@@ -264,8 +264,11 @@ export class SmtpTransaction implements Transaction<MimeBody> {
     return this.body
   }
 
-  /** Called once the body is complete: fields added before DATA go on top of the received block, in order. */
-  finishBody(): void {
+  /**
+   * Called once the body is complete: fields added before DATA go on top of the received block, in order; a v3
+   * plugin that set `parse_body` gets `transaction.body`, the haraka-email-message MIME tree, as v3 built it.
+   */
+  async finishBody(): Promise<void> {
     const body = this.body as MessageBody
     body.end()
     const early = this.#preData.fields()
@@ -273,6 +276,16 @@ export class SmtpTransaction implements Transaction<MimeBody> {
       const f = early[i] as { name: string; raw: string }
       body.headers.prepend(f.name, f.raw.replace(/^ /, ''))
     }
+    if (!this.legacy.parse_body) return
+    this.legacy.ensure_body()
+    const text = Buffer.from(await body.bytes({ skipHeaders: true, edited: false, lineEndings: 'lf' }))
+    let start = 0
+    for (let nl = text.indexOf(0x0a); nl >= 0; nl = text.indexOf(0x0a, start)) {
+      this.legacy.body.parse_more(text.subarray(start, nl + 1))
+      start = nl + 1
+    }
+    if (start < text.length) this.legacy.body.parse_more(text.subarray(start))
+    this.legacy.body.parse_end()
   }
 
   get mailFrom(): Address | null {

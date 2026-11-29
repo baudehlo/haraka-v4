@@ -9,3 +9,6 @@ outbound
 @haraka/pop3
 @haraka/jmap
 @haraka/webmail
+@haraka/autoconfig
+@haraka/onboard
+@haraka/admin-ui

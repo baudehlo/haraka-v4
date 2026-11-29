@@ -207,6 +207,28 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     assert.equal(back.mailFrom.format(), '<>')
   })
 
+  t(
+    'holdUntil: not leased before it, remove() before it cancels, and it survives a restart',
+    async ({ q, store, clock, opts }) => {
+      const at = clock.now() + 60_000
+      const [held] = await store.enqueue({ ...request({ rcpts: ['a@hold.example'] }), holdUntil: at })
+      const [other] = await store.enqueue({ ...request({ rcpts: ['b@hold.example'] }), holdUntil: at })
+      assert.equal(held?.holdUntil, at)
+      assert.equal(held?.nextAttemptAt, at)
+      assert.deepEqual(await store.lease(remote('hold.example'), 10, 60_000), [])
+      assert.equal(await store.remove((other as QueueItem).id), true)
+      const again = await q.restart(opts)
+      assert.equal((await again.get((held as QueueItem).id))?.holdUntil, at)
+      assert.equal(await again.get((other as QueueItem).id), null)
+      clock.advance(60_001)
+      const leased = await again.lease(remote('hold.example'), 10, 60_000)
+      assert.deepEqual(
+        leased.map((l) => l.item.id),
+        [(held as QueueItem).id],
+      )
+    },
+  )
+
   t('enqueue with no recipients, and an aborted enqueue, store nothing', async ({ store }) => {
     assert.deepEqual(await store.enqueue(request({ rcpts: [] })), [])
     const ac = new AbortController()

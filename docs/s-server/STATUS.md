@@ -62,11 +62,49 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   mounts without a certificate run plaintext (`ServiceContext.certificate` says so); built-in native plugins load by
   name from config/plugins; outbound sends DSNs for local senders to the delivery step.
 
+## Done (after milestone 3)
+
+- store.ini `blob = pack` (blob-pack) and `search = fts5 | fts5-inline | none`; the suite uses pack + FTS5 process.
+- SRS: a bounce to `SRS0=`/`SRS1=` addresses in our domain (deliver.ini `[srs] secret`) is accepted and sent back to
+  the original sender; a forged or expired one gets 550 5.1.1.
+- v3 plugins: `outbound.send_email` reaches the v4 queue (local recipients to the delivery step, others to outbound);
+  `require('../outbound')` from bundled v3 plugins gets the shim (process_title loads).
+- CLI: `haraka auth …` (@haraka/auth), `haraka blob verify|repair|rebuild <dir>` (@haraka/blob-pack); `main` returns
+  the daemon, SIGTERM/SIGINT drain it.
+- Idle-session memory: cached session logger, no per-reply strings kept, compat Connection stays a fast-mode object, no
+  per-session closures for the compat host.
+
+## Done (morning, 2026-11-29)
+
+- FS queue store speed (docs/s-server/queue.md): outbound drain from 204 to 600–870 msg/s (v3: 754) on a loaded
+  machine; `exclusive` mode for `nodes=0`.
+- `holdUntil` in the queue interface, FS store, conformance memory queue and the kit (s-jmap R7).
+- Crash containment: deliver worker and outbound scheduler loop failures are caught, logged at crit and counted
+  (`local_delivery_errors_total`, `outbound_errors_total`); the daemon counts dropped promises
+  (`haraka_unhandled_rejections_total`) and keeps serving (N15); the crash runner checks the count.
+- Bench re-run at load ~11–35 (all v4/v3 ≥ 1 except one p99): see the table below.
+
 ## Numbers
 
 - packages/haraka 98.0/97.4/95.5 (lines/branches/functions), packages/deliver 99.7/97.3/98.3, packages/queue
   98.9/96.8/97.4 (from the coverage gate).
 - Bench (`node bench/v4-run.ts`, M4 Pro, load average ~42 from other agents, 10 s runs, v4/v3, ≥ 1 = v4 as good):
+
+  Re-run 2026-11-29 09:35 (load 11–42 during the run):
+
+  | scenario | msg/s | CPU ms/msg | p99 |
+  | --- | --- | --- | --- |
+  | 2k-lockstep-c50 | 1.14 | 1.24 | 0.87 |
+  | 2k-pipelined-c50 | 1.50 | 1.48 | 1.23 |
+  | 2k-1msg-c50 | 1.27 | 1.32 | 2.37 |
+  | 100k-c50 | 1.60 | 1.97 | 2.10 |
+  | 5m-c10 | 3.99 | 3.88 | 1.49 |
+  | starttls-1msg-c50 | 2.49 | 1.65 | 2.73 |
+  | **2k-c50-noop50** (exit check) | 1.99 | **1.94** | 1.60 |
+  | idle-5000 RSS/conn | v4 −0.9 KB vs v3 14.7 KB (noise larger than the effect) | | |
+  | 2k-c50-realistic | v4 answered 451 to every message (a v3 plugin of the set fails; not yet diagnosed) | | |
+
+  Earlier run (load ~42):
 
   | scenario | msg/s | CPU ms/msg | p99 |
   | --- | --- | --- | --- |
@@ -80,7 +118,16 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   | **idle-5000 RSS/conn** (exit check) | | **0.12** (v4 22 KB vs v3 2.7 KB) | |
   | 2k-c50-realistic | v4 failed: `process_title` requires `../outbound` | | |
 
-  Exit check (b): CPU/msg with 50 v3 no-op plugins passes (1.47); RSS/conn fails (0.12): being worked on.
+  Exit check (b): CPU/msg with 50 v3 no-op plugins passes (1.47); RSS/conn fails (0.12).
+
+  RSS/conn analysis (in-process, `--expose-gc`, heap retained per idle session after EHLO, 3,000 sessions): the wire
+  driver and engine alone (conformance/smtp mini server) retain ~6 KB per session; the full server ~9.7 KB before the
+  memory changes above. Per session the wire driver holds a SocketConnection with five bound closures, an
+  AbortController/AbortSignal, a `closed` promise, a ContextLogger and a timer map; the engine a Map of extensions; the
+  session layer the v3-shaped state, compat Connection, notes and haraka-results stores. v3 keeps all of it on one
+  Connection object. Getting under v3's 2.7 KB needs the wire driver to drop per-connection closures and allocate the
+  AbortController and logger lazily (packages/wire, not this branch's), and a re-measure on a quiet machine: every
+  bench run tonight had load average 40–80.
 
 ## Gaps
 

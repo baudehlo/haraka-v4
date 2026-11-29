@@ -1,4 +1,4 @@
-import { AbortError, type Logger, type Reply } from '@haraka/core'
+import { AbortError, type Logger, type Metrics, type Reply } from '@haraka/core'
 import type { AttemptEnd, Lease, QueueItem, QueueRecipient, QueueStore, TrafficClass } from '@haraka/queue'
 import { deliveryLogContext } from './hooks.ts'
 import type { DeliverService, RecipientOutcome } from './index.ts'
@@ -23,6 +23,8 @@ export interface LocalDeliveryOptions {
   readonly classes?: readonly TrafficClass[]
   /** Terminal events of each attempt (AttemptEnd), for bounces, counters and `delivered` hooks. */
   readonly onAttemptEnd?: (item: QueueItem, ends: readonly AttemptEnd[]) => void
+  /** Counts loop failures (`local_delivery_errors_total`). */
+  readonly metrics?: Metrics
   readonly now?: () => number
 }
 
@@ -60,6 +62,13 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
     timer.unref()
   }
 
+  const errors = opts.metrics?.counter('local_delivery_errors_total', 'Local delivery loop failures', ['step'])
+  /** A bug in the loop costs one attempt, never the process (00 §1.3). */
+  const crashed = (step: string, err: unknown) => {
+    errors?.inc({ step })
+    log.crit(`local delivery ${step} failed`, err instanceof Error ? err : new Error(String(err)))
+  }
+
   function kick(): void {
     if (stopping) return
     if (pumping) {
@@ -67,9 +76,11 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
       return
     }
     pumping = true
-    void pump().finally(() => {
-      pumping = false
-    })
+    pump()
+      .catch((err: unknown) => crashed('pump', err))
+      .finally(() => {
+        pumping = false
+      })
   }
 
   async function pump(): Promise<void> {
@@ -98,7 +109,7 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
 
   function track(p: Promise<void>): void {
     inflight.add(p)
-    void p.finally(() => {
+    p.catch((err: unknown) => crashed('attempt', err)).finally(() => {
       inflight.delete(p)
       kick()
     })

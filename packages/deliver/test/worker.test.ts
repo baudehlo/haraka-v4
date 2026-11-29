@@ -303,3 +303,47 @@ describe('startLocalDelivery', () => {
     }
   })
 })
+
+describe('startLocalDelivery contains its own failures (00 §1.3)', () => {
+  it('a throwing onAttemptEnd listener and a failing pump are logged at crit and counted, and delivery goes on', async () => {
+    const s = setup()
+    const counted: string[] = []
+    const metrics = {
+      counter: () => ({ inc: (labels?: Record<string, string>) => void counted.push(String(labels?.step)) }),
+      gauge: () => ({ set() {}, inc() {}, dec() {} }),
+      histogram: () => ({ observe() {} }),
+    }
+    let throws = 1
+    const h = startLocalDelivery({
+      queue: s.queue,
+      deliver: s.deliver,
+      log: s.log,
+      metrics,
+      onAttemptEnd: () => {
+        if (throws-- > 0) throw new Error('listener bug')
+      },
+    })
+    await enqueue(s.queue, ['alice@example.com'])
+    await waitFor(() => counted.includes('attempt'), [])
+    await enqueue(s.queue, ['alice@example.com'])
+    await waitFor(() => s.queue.log.filter((e) => e.op === 'complete').length === 2, [])
+    await h.close()
+    assert.ok(s.lines.some((l) => /local delivery attempt failed/.test(l)))
+    const broken = { ...s.queue, ready: () => Promise.reject(new Error('down')) }
+    let first = true
+    const log = new Proxy(s.log, {
+      get(target, prop) {
+        if (prop === 'error' && first) {
+          first = false
+          return () => {
+            throw new Error('logger bug')
+          }
+        }
+        return Reflect.get(target, prop)
+      },
+    })
+    const h2 = startLocalDelivery({ queue: broken, deliver: s.deliver, log, metrics })
+    await waitFor(() => counted.includes('pump'), [])
+    await h2.close()
+  })
+})

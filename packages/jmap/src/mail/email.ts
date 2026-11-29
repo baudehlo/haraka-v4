@@ -150,7 +150,7 @@ export function bodyOptions(args: Args): BodyOptions {
   return {
     bodyProperties,
     // without bodyProperties, bodyStructure still needs its tree: subParts is added there
-    structureProperties: args.bodyProperties === undefined ? [...bodyProperties, 'subParts'] : bodyProperties,
+    structureProperties: args.bodyProperties === undefined ? [...bodyProperties, MULTIPART_ONLY] : bodyProperties,
     fetchTextBodyValues: optBool(args, 'fetchTextBodyValues', false),
     fetchHTMLBodyValues: optBool(args, 'fetchHTMLBodyValues', false),
     fetchAllBodyValues: optBool(args, 'fetchAllBodyValues', false),
@@ -159,12 +159,17 @@ export function bodyOptions(args: Args): BodyOptions {
   }
 }
 
+/** `MULTIPART_ONLY` in `props`: `subParts` only on multipart parts (the default bodyStructure, J32). */
+export const MULTIPART_ONLY = 'subParts?'
+
 export function bodyPart(part: JmapBodyPart, props: readonly string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const p of props) {
     if (p.startsWith('header:')) out[p] = headerValue(part.headers, parseHeaderProperty(p))
     else if (p === 'subParts') out.subParts = part.subParts ? part.subParts.map((s) => bodyPart(s, props)) : null
-    else out[p] = part[p as keyof JmapBodyPart]
+    else if (p === MULTIPART_ONLY) {
+      if (part.subParts) out.subParts = part.subParts.map((s) => bodyPart(s, props))
+    } else out[p] = part[p as keyof JmapBodyPart]
   }
   return out
 }

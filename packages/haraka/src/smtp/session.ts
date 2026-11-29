@@ -561,7 +561,7 @@ export class SessionDriver implements CompatHost {
       this.#answer('max_data_exceeded', out.decision, out.decidedBy)
       return this.#finish('rejected')
     }
-    txn.finishBody()
+    await txn.finishBody()
     const headers = txn.headers
     if (headers.get('received').length > settings.maxReceived) {
       this.#submit(r(550, '5.4.6', 'Too many received headers - possible mail loop'))

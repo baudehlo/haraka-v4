@@ -1,5 +1,15 @@
 import diagnostics_channel from 'node:diagnostics_channel'
-import type { Clock, DnsResolver, EnhancedStatus, HookKernel, Logger, Reply, TlsaRecord } from '@haraka/core'
+import type {
+  Clock,
+  Counter,
+  DnsResolver,
+  EnhancedStatus,
+  HookKernel,
+  Logger,
+  Metrics,
+  Reply,
+  TlsaRecord,
+} from '@haraka/core'
 import type {
   DeferInfo,
   DeliveryAttempt,
@@ -74,6 +84,8 @@ export interface RunnerOptions {
   readonly signDsn?: (message: Uint8Array) => Promise<Uint8Array>
   /** True for a domain with mailboxes here: a DSN to it goes to the delivery step (class `local`), not to an MX. */
   readonly localDomain?: (domain: string) => Promise<boolean>
+  /** Counts scheduler failures (`outbound_errors_total`). */
+  readonly metrics?: Metrics
 }
 
 type Outcome = RecipientOutcome['outcome']
@@ -145,8 +157,11 @@ export class OutboundRunner {
   /** Attempts started since `start`, by final event, for health and tests. */
   readonly counts = { attempts: 0, delivered: 0, bounced: 0, deferred: 0, delayed: 0, crashed: 0 }
 
+  readonly #errors: Counter | undefined
+
   constructor(opts: RunnerOptions) {
     this.#o = opts
+    this.#errors = opts.metrics?.counter('outbound_errors_total', 'Outbound scheduler failures', ['step'])
   }
 
   get #now(): number {
@@ -194,11 +209,19 @@ export class OutboundRunner {
       return
     }
     this.#kicking.set(key, false)
-    void this.#fill(d, key).finally(() => {
-      const again = this.#kicking.get(key)
-      this.#kicking.delete(key)
-      if (again) this.kick(d)
-    })
+    this.#fill(d, key)
+      .catch((err: unknown) => this.#schedulerFailed('fill', err))
+      .finally(() => {
+        const again = this.#kicking.get(key)
+        this.#kicking.delete(key)
+        if (again) this.kick(d)
+      })
+  }
+
+  /** A bug in the scheduler costs one attempt, never the process (00 §1.3). */
+  #schedulerFailed(step: string, err: unknown): void {
+    this.#errors?.inc({ step })
+    this.#o.log.crit(`outbound ${step} failed`, err instanceof Error ? err : new Error(String(err)))
   }
 
   async #fill(d: Destination, key: string): Promise<void> {
@@ -229,11 +252,13 @@ export class OutboundRunner {
 
   #start(lease: Lease, key: string, d: Destination): void {
     this.#take(key, 1)
-    const p = this.#attempt(lease).finally(() => {
-      this.#inflight.delete(p)
-      this.#take(key, -1)
-      this.kick(d)
-    })
+    const p = this.#attempt(lease)
+      .catch((err: unknown) => this.#schedulerFailed('attempt', err))
+      .finally(() => {
+        this.#inflight.delete(p)
+        this.#take(key, -1)
+        this.kick(d)
+      })
     this.#inflight.add(p)
   }
 

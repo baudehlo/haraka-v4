@@ -59,7 +59,13 @@ export function startFts5Process(opts: Fts5ProcessOptions): Fts5Process {
     const c = child
     return new Promise<T>((resolve, reject) => {
       pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
-      c.send({ id, method, args })
+      // with a callback, a closed channel (the process just exited) rejects this call instead of throwing
+      // ERR_IPC_CHANNEL_CLOSED as an uncaught exception
+      c.send({ id, method, args }, (err) => {
+        if (!err) return
+        pending.delete(id)
+        reject(new StoreError('SEARCH_UNAVAILABLE', err.message))
+      })
     })
   }
 

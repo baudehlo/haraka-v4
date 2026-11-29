@@ -67,6 +67,8 @@ export interface QueueItem {
   readonly dsn: { readonly ret?: 'FULL' | 'HDRS'; readonly envid?: string }
   /** Higher first within a ready queue (RFC 6710 MT-PRIORITY maps here). */
   readonly priority: number
+  /** EnqueueRequest.holdUntil, kept so a client can tell a held send from one under way. */
+  readonly holdUntil?: number
   /** Set by the quarantine path after N delivery-time crashes (00 §4.5). */
   readonly quarantined?: { readonly reason: string; readonly at: number }
 }
@@ -86,5 +88,10 @@ export interface EnqueueRequest {
   readonly origin: QueueItem['origin']
   readonly dsn: QueueItem['dsn']
   readonly priority?: number
+  /**
+   * Epoch ms before which the item is not leased (JMAP delayed send, Undo Send); `remove(id)` before then cancels the
+   * send. Absent: ready at once.
+   */
+  readonly holdUntil?: number
   readonly body: ReadableStream<Uint8Array>
 }
