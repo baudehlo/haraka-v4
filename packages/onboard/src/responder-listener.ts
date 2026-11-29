@@ -21,8 +21,13 @@ export async function listenForChallenges(address: string, responder: HttpMount)
       res.writeHead(301, { location: `https://${url.hostname}${url.pathname}${url.search}` }).end()
       return
     }
-    const answer = await responder.handle(new Request(url, { method: req.method ?? 'GET' }), undefined)
-    res.writeHead(answer.status, Object.fromEntries(answer.headers)).end(Buffer.from(await answer.arrayBuffer()))
+    try {
+      const answer = await responder.handle(new Request(url, { method: req.method ?? 'GET' }), undefined)
+      res.writeHead(answer.status, Object.fromEntries(answer.headers)).end(Buffer.from(await answer.arrayBuffer()))
+    } catch {
+      // node:http does not await this handler, so a throw here would be an unhandled rejection
+      res.writeHead(500).end()
+    }
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
