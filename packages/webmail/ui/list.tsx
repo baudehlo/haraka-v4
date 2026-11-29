@@ -15,7 +15,7 @@ const OVERSCAN = 8
  * spacer as tall as the whole list, so 10k conversations scroll like 30.
  */
 export function MessageList(): JSX.Element {
-  const { model, navigate } = useApp()
+  const { model, navigate, editDraft } = useApp()
   const total = useStore(model.store, (s) => s.list.total)
   const loaded = useStore(model.store, (s) => s.list.loaded)
   const key = useStore(model.store, (s) => s.list.key)
@@ -78,6 +78,10 @@ export function MessageList(): JSX.Element {
     else {
       model.clearSelection()
       model.setCursor(id)
+      if (row.email.keywords.$draft === true && view.search === '' && model.mailbox('drafts')?.id === view.mailboxId) {
+        editDraft(id).catch(() => {})
+        return
+      }
       navigate(formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: id }))
     }
   }

@@ -33,7 +33,7 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 ## Numbers
 
 - node:test (130 tests), `packages/webmail` group: 99.85 % lines, 97.91 % branches, 96.75 % functions (gate 95).
-- Playwright (Chromium, `e2e/`): 22 tests: per-message actions and quota, second-factor sign-in, address suggestions, sign-in/out, keyboard, search operators, bulk + drag-to-move, folders,
+- Playwright (Chromium, `e2e/`): 23 tests: session expiry back to sign-in, drafts open in compose, per-message actions and quota, second-factor sign-in, address suggestions, sign-in/out, keyboard, search operators, bulk + drag-to-move, folders,
   push, deep links, compose/undo send/Sent/recipient delivery, reply/forward/autosave, attachments (picker + drop),
   hostile HTML, CSP headers, CSRF refusal, identity + vacation settings, dark mode, mobile, 10k performance.
 - 10,000 messages (6926 conversations after threading): first rows 297 ms after sign-in,

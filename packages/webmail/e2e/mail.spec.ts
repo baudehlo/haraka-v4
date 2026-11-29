@@ -174,6 +174,13 @@ test('per-message actions: download the original, reply to that message; storage
   await expect(page.getByRole('region', { name: 'Compose' }).locator('input[name=subject]')).toHaveValue(/^Re: /)
 })
 
+test('an expired session returns to the sign-in form', async ({ page, request }) => {
+  await login(page)
+  await reset(request)
+  await page.locator('[data-role=archive] .folder-link').click()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+})
+
 test('a thread link survives a reload', async ({ page }) => {
   await login(page)
   await rows(page).nth(2).click()

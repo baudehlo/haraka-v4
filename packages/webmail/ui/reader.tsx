@@ -1,6 +1,6 @@
 import type { JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { draftFromEmail, emptyDraft, forwardDraft, parseAddresses, replyDraft } from '../src/compose.ts'
+import { emptyDraft, forwardDraft, parseAddresses, replyDraft } from '../src/compose.ts'
 import { addressList, displayName, formatSize, fullDate, hue, initials, linkify, quoteBlocks } from '../src/format.ts'
 import type { Email, EmailBodyPart } from '../src/jmap/types.ts'
 import { FRAME_SANDBOX } from '../src/sanitise.ts'
@@ -117,7 +117,7 @@ function MessageView({
   expanded: boolean
   onToggle: () => void
 }): JSX.Element {
-  const { model, compose } = useApp()
+  const { model, compose, editDraft } = useApp()
   const identities = useStore(model.store, (s) => s.identities)
   const from = email.from?.[0] ?? { name: null, email: '' }
   const isDraft = email.keywords.$draft === true
@@ -146,11 +146,7 @@ function MessageView({
         <>
           <div class="message-actions">
             {isDraft ? (
-              <button
-                type="button"
-                class="link"
-                onClick={() => compose({ ...draftFromEmail(email), identityId: identities[0]?.id ?? null }, email.id)}
-              >
+              <button type="button" class="link" onClick={() => editDraft(email.id)}>
                 Edit draft
               </button>
             ) : (

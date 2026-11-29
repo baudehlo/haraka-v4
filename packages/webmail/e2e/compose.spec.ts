@@ -68,6 +68,14 @@ test('reply quotes and threads; the draft autosaves; Escape closes and keeps it'
   await page.keyboard.press('Escape')
   await expect(compose).toHaveCount(0)
   await expect(page.locator('[data-role=drafts] .count')).toHaveText('1')
+  // A draft opens straight into compose, with what was typed.
+  await page.keyboard.press('g')
+  await page.keyboard.press('d')
+  await rows(page).first().click()
+  await expect(compose.getByLabel('Message')).toHaveValue(/^Thanks!/)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('g')
+  await page.keyboard.press('i')
   // Forward carries the original's attachments.
   await page.getByLabel('Search mail').fill('has:attachment')
   await expect(page).toHaveURL(/has%3Aattachment/)
