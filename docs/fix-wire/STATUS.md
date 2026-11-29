@@ -16,6 +16,8 @@
 - Wire tests run 200× while `npm run ci` ran in a loop alongside (load average ~30): 200 pass, 0 fail, 0 hangs, slowest run 4.0 s.
 - Overlapping CI runs failed three times, none of them in wire: a config fs.watch timing flake (fixed on main by t1-kernel), the postgres deadlock race (fixed here), and the s3mock name clash (fixed here). Some runs also failed within seconds because I was editing files while they ran.
 
+- `npm run ci` passed 3× in a row on bd27066 after merging main (46 s, 49 s, 54 s).
+
 ## Gaps / notes for others
 
 - I also changed the throughput checks in packages/store-sqlite/test/crash.test.ts (`append > ITERATIONS`, twice) and packages/blob-fs/test/crash.test.ts (`> 20 blobs`) to `> 0`. These files are outside my directories, but both checks failed `npm run ci` under load.
