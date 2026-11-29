@@ -17,7 +17,7 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 - **Models** (`src/state/`): folders tree with counts; the conversation list (collapseThreads, paged on demand);
   selection (toggle, shift-range, all), cursor, open thread; optimistic archive/delete/move/spam/flag/read with Undo;
   folder create/rename/move/delete; push applied with /changes and /queryChanges. Compose: autosaved drafts (one save
-  at a time), attachments, identity switch with signature swap, send with an undo window, `$answered`/`$forwarded`,
+  at a time), attachments, identity switch with signature swap, send with an undo window (held on the server via HOLDFOR when it offers `maxDelayedSend`, else in the client), `$answered`/`$forwarded`,
   Sent move via `onSuccessUpdateEmail`. Settings: identities (name, reply-to, signature) and VacationResponse.
 - **Search** (`src/search.ts`): free text, `from: to: cc: bcc: subject: body: in: has: is: before: after: larger:
   smaller:`, quotes, `-`, `OR`, parentheses; search as you type (200 ms pause); matches highlighted from SearchSnippet/get (rendered as text, never as server HTML).
@@ -41,7 +41,7 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
   (1098 frames, headless Chromium; 16.7 ms = 60 fps).
 - Bundle: 121 KB minified JS (Preact + DOMPurify + app), 11 KB CSS.
 
-- Real server (`npm run e2e:suite`: s-server + @haraka/auth + @haraka/jmap + @haraka/webmail): 7 tests pass: delivery to a second local user, sign-in
+- Real server (`npm run e2e:suite`: s-server + @haraka/auth + @haraka/jmap + @haraka/webmail): 8 tests pass: server-side undo send, delivery to a second local user, sign-in
   through `/auth` (cookie + CSRF), list, read with hostile HTML, flag/archive/undo surviving a reload, compose and
   send to Sent, reply quoting and threading, folders, drag-to-move, `from:` and `in:` search.
 
@@ -55,7 +55,6 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
   through an unhandled rejection in `AccountView.sync`; `packages/jmap/test/abort.test.ts` is the regression test.
 - Rich text has no inline images or tables (D9); address suggestions merge loaded mail with JMAP Contacts cards (every book, Autosaved included); no rich-text signatures.
 - Filters wait for JMAP Sieve (D18). 
-- Server-side delayed send is not used (D8).
 
 ## Temp dirs
 

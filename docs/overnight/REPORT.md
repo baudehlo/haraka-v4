@@ -1,6 +1,6 @@
 # Haraka v4: state after the overnight build (2026-11-29)
 
-`main` at the latest commit passes `npm run ci`: 3,424 tests and the full coverage gate (≥95% per package, 100% on the
+`main` at the latest commit passes `npm run ci`: 3,437 tests and the full coverage gate (≥95% per package, 100% on the
 pure packages). Key decisions and how to change them: `docs/decisions/README.md` (N1–N15, plus one decision file per
 area).
 
@@ -17,7 +17,7 @@ npm run dev:suite
 - A fresh install: `npm run quickstart -- <domain>`. It writes a config dir, creates the first operator, prints the DNS
   records and runs the DNS doctor.
 - Docker: `packages/bundle` (Dockerfile + compose). The image was built and smoke-tested: non-root, read-only root.
-- The end-to-end acceptance suite against a quickstart install: `node --test conformance/e2e/suite.test.ts`.
+- The end-to-end acceptance suite against a quickstart install: `node --test conformance/e2e/suite.test.ts` (13/13). It covers SMTP submission, SPF/DKIM/DMARC Authentication-Results, POP3, DKIM-signed outbound verified at a sink, DSN, ManageSieve fileinto + vacation, IMAP QRESYNC, JMAP submission + push, auto-ban and the queue API.
 
 Verified by hand this morning:
 - **In:** SMTP → delivery → IMAP and the webmail, with Authentication-Results present.
@@ -56,8 +56,12 @@ Verified by hand this morning:
   - JMAP Contacts sharing;
   - BURL on submission;
   - SRS reverse for bounces to SRS addresses.
-- **Partly done:** server-side Undo Send (holdUntil is in; JMAP wiring was in progress); webmail contact autocomplete
-  from the address book; extending the e2e suite.
+- **Done since the first draft of this report:**
+  - server-side Undo Send (JMAP FUTURERELEASE on queue holdUntil);
+  - webmail rich-text compose and address-book autocomplete;
+  - quickstart now enables the mail-authentication checks and POP3;
+  - Authentication-Results uses config/me;
+  - blob-pack retries SQLITE_BUSY at open after a crash.
 - **Q3 (repo layout)** is still open with Matt Simerson. The code is in one local repo with no remote.
 - **Process lesson:** 10 agents and their sub-agents overloaded the Mac and then hit the provider rate limit at 22:45.
   Run about 5 at a time (N12).

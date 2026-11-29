@@ -258,3 +258,102 @@ describe('ComposeController', () => {
     assert.equal(c.identity()?.email, 'alice@example.com')
   })
 })
+
+describe('server-side undo send (maxDelayedSend)', () => {
+  let f: Fixture
+  let m: MailModel
+  let timers: ManualTimers
+  beforeEach(async () => {
+    f = await fixture(5, { maxDelayedSend: 3600 })
+    m = new MailModel(f.client)
+    await m.start()
+    timers = new ManualTimers()
+  })
+  afterEach(() => f.close())
+
+  const boxOf = (id: string | null) => {
+    const e = f.fake.account().emails.get(id as string)
+    return Object.keys(e?.mailboxIds ?? {}).map((b) => f.fake.account().mailboxes.get(b)?.role)
+  }
+
+  test('the server holds the message for the window, then it is final', async () => {
+    const now = 1_000_000
+    const c = new ComposeController(
+      m,
+      { ...emptyDraft(), to: 'bob@example.net', subject: 'held' },
+      { timers, undoSendMs: 7000, now: () => now },
+    )
+    assert.equal(await c.send(), true)
+    assert.equal(c.state.status, 'scheduled')
+    assert.equal(f.fake.held.size, 1)
+    assert.equal(f.fake.outbox.length, 0)
+    const sub = [...f.fake.account().submissions.values()][0] as {
+      envelope: { mailFrom: { parameters: Record<string, string> } }
+    }
+    assert.deepEqual(sub.envelope.mailFrom.parameters, { HOLDFOR: '7' })
+    assert.deepEqual(boxOf(c.state.savedId), ['sent'])
+    // The window ends: the client's timer and the server's hold.
+    for (const [, t] of timers.pending) t.fn()
+    f.fake.releaseHeld()
+    await until(c, (st) => st.status === 'sent')
+    assert.equal(f.fake.outbox.length, 1)
+    assert.equal(m.state.toast?.message, 'Message sent')
+  })
+
+  test('undo cancels on the server and puts the draft back in Drafts', async () => {
+    const c = new ComposeController(
+      m,
+      { ...emptyDraft(), to: 'bob@example.net', subject: 'oops' },
+      { timers, undoSendMs: 10_000 },
+    )
+    await c.send()
+    await c.undoSend()
+    assert.equal(c.state.status, 'editing')
+    assert.equal(f.fake.held.size, 0)
+    assert.equal(f.fake.outbox.length, 0)
+    assert.deepEqual(boxOf(c.state.savedId), ['drafts'])
+    assert.equal(f.fake.account().emails.get(c.state.savedId as string)?.keywords.$draft, true)
+    await c.undoSend()
+    assert.equal(c.state.status, 'editing')
+  })
+
+  test('too late to undo: the send stands', async () => {
+    const c = new ComposeController(
+      m,
+      { ...emptyDraft(), to: 'bob@example.net', subject: 'gone' },
+      { timers, undoSendMs: 10_000 },
+    )
+    await c.send()
+    f.fake.releaseHeld()
+    await c.undoSend()
+    assert.equal(c.state.status, 'sent')
+    assert.equal(m.state.toast?.message, 'Too late to undo: the message was sent')
+    assert.equal(f.fake.outbox.length, 1)
+  })
+
+  test('an error while undoing is reported and the send stands', async () => {
+    const c = new ComposeController(m, { ...emptyDraft(), to: 'bob@example.net' }, { timers, undoSendMs: 10_000 })
+    await c.send()
+    f.fake.failNext = 1
+    await c.undoSend()
+    assert.equal(c.state.status, 'sent')
+    assert.equal(m.state.toast?.error, true)
+  })
+
+  test('the hold is capped by maxDelayedSend; a server answering final sends at once', async () => {
+    f.fake.account()
+    const g = await fixture(1, { maxDelayedSend: 2 })
+    try {
+      const n = new MailModel(g.client)
+      await n.start()
+      const c = new ComposeController(n, { ...emptyDraft(), to: 'x@example.org' }, { timers, undoSendMs: 10_000 })
+      await c.send()
+      const sub = [...g.fake.account().submissions.values()][0] as {
+        envelope: { mailFrom: { parameters: Record<string, string> } }
+      }
+      assert.deepEqual(sub.envelope.mailFrom.parameters, { HOLDFOR: '2' })
+    } finally {
+      await g.close()
+    }
+  })
+})

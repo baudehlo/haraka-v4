@@ -77,6 +77,22 @@ test('compose and send: the message lands in Sent', async ({ page }) => {
   await expect(rows(page).first().locator('.subject')).toHaveText('From the suite webmail')
 })
 
+test('undo send cancels the server-held message and returns it to Drafts', async ({ page }) => {
+  await login(page)
+  await page.keyboard.press('c')
+  const compose = page.getByRole('region', { name: 'Compose' })
+  await compose.locator('input[name=to]').fill('bob@suite.test')
+  await compose.locator('input[name=subject]').fill('Never mind')
+  await compose.getByLabel('Message').fill('Undo me.')
+  await compose.getByRole('button', { name: 'Send' }).click()
+  await page.getByRole('button', { name: 'Undo send' }).click()
+  await expect(compose.locator('input[name=subject]')).toHaveValue('Never mind')
+  await compose.getByRole('button', { name: 'Discard' }).click()
+  await page.keyboard.press('g')
+  await page.keyboard.press('s')
+  await expect(rows(page).filter({ hasText: 'Never mind' })).toHaveCount(0)
+})
+
 test('the message reaches bob through the queue and local delivery', async ({ browser }) => {
   const page = await (await browser.newContext()).newPage()
   await page.goto('/webmail/')
