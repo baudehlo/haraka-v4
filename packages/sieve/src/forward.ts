@@ -86,14 +86,14 @@ export function createQueueForward(
         traceId: req.item.traceId,
         tenant: req.item.tenant,
         mailFrom: toAddress(rewritten),
-        mailParams: {},
+        mailParams: req.item.mailParams,
         rcpts: req.to.map((to) => {
           const a = toAddress(to)
           return { address: a, params: {}, destination: route(a) }
         }),
-        notes: { forward: { reason: req.reason, from: req.item.id, account: req.account } },
+        notes: { ...req.item.notes, forward: { reason: req.reason, from: req.item.id, account: req.account } },
         origin: req.item.origin,
-        dsn: {},
+        dsn: req.item.dsn,
         body: mark ? prefixed(mark, req.body()) : req.body(),
       },
       signal,
