@@ -65,3 +65,55 @@ describe('inbound to the mailbox: smtp → queue (local) → deliver → store',
     lmtp.close()
   })
 })
+
+describe('a bounce to a local sender is delivered to its mailbox', () => {
+  it('relayed mail to a Null MX domain bounces; the DSN goes to the local class and into INBOX', async () => {
+    const { definePlugin } = await import('haraka')
+    const { dnsServiceRef } = await import('@haraka/core')
+    const { zoneResolver } = await import('../../../conformance/outbound/fake-dns.ts')
+    const queue = memoryQueue()
+    const directory = memoryDirectory({
+      principals: [{ name: 'alice', emails: ['alice@local.test'] }],
+      domains: [{ name: 'local.test' }],
+    })
+    const relay = definePlugin({ name: 'relay_all', hooks: { connect: (ctx) => void ctx.session.setRelaying(true) } })
+    const s = await start(
+      {
+        services: ['store', 'smtp', 'deliver', 'outbound'],
+        store: { main: { driver: 'memory', blob: 'memory' } },
+        outbound: { main: { poll: '50ms' } },
+        plugins: 'relay_all',
+      },
+      {
+        queue,
+        plugins: [relay],
+        services: [
+          { ref: directoryServiceRef, impl: directory },
+          { ref: dnsServiceRef, impl: zoneResolver({ 'nullmx.test': { MX: [{ exchange: '', priority: 0 }] } }) },
+        ],
+      },
+    )
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO c.test')
+    await c.send('MAIL FROM:<alice@local.test>')
+    await c.send('RCPT TO:<x@nullmx.test>')
+    await c.send('DATA')
+    c.write('Subject: to null mx\r\n\r\nb\r\n.\r\n')
+    assert.match(await c.read(), /^250 /)
+    c.close()
+    let count = 0
+    for (let i = 0; i < 150 && count === 0; i++) {
+      await new Promise((r) => setTimeout(r, 20))
+      const acc = await s.server.services
+        .get(storeServiceRef)
+        .open('alice' as AccountId)
+        .catch(() => null)
+      if (acc === null) continue
+      const inbox = (await acc.mailboxes()).find((m) => m.name === 'INBOX')
+      count = inbox ? (await acc.status(inbox.id)).messages : 0
+    }
+    assert.equal(count, 1)
+    await s.stop()
+  })
+})

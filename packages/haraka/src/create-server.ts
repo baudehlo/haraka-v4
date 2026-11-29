@@ -82,7 +82,15 @@ import { createSmtpHandler } from './smtp/handler.ts'
 import { storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
 import { dkimSignPlugin, outboundService } from '@haraka/outbound'
-import { arcCheck, authResultsPolicy, dkimCheck, dmarcCheck, junkClassify, junkPolicy, spfCheck } from '@haraka/mailauth'
+import {
+  arcCheck,
+  authResultsPolicy,
+  dkimCheck,
+  dmarcCheck,
+  junkClassify,
+  junkPolicy,
+  spfCheck,
+} from '@haraka/mailauth'
 import { rspamdCheck, rspamdLearn } from '@haraka/rspamd'
 import { clamavCheck } from '@haraka/clamav'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
@@ -495,7 +503,10 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         for (const mount of service.tcp ?? []) {
           const given = await listenerFor(service, mount)
           if (given.tls === 'implicit' && creds === null)
-            throw new HarakaError('CONFIG_INVALID', `listener ${mount.listener}: implicit TLS needs tls.ini key and cert`)
+            throw new HarakaError(
+              'CONFIG_INVALID',
+              `listener ${mount.listener}: implicit TLS needs tls.ini key and cert`,
+            )
           const spec: ListenSpec = given.tls === 'starttls' && creds === null ? { ...given, tls: 'none' } : given
           const listener = await wire.listen(
             {
