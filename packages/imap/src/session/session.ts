@@ -1,0 +1,1698 @@
+import type { AccountId, AuthIdentity, CommandId, Logger, MailboxId, Modseq, Uid } from '@haraka/core'
+import type { SaslContext, SaslExchange, SaslService } from '@haraka/auth'
+import {
+  type AccountStore,
+  type AppendInput,
+  type BlobWriter,
+  type BlobWriteResult,
+  type ChangeOrigin,
+  type Flag,
+  type MailboxInfo,
+  type MessageMeta,
+  type StoreService,
+  StoreError,
+  uidsOf,
+} from '@haraka/store'
+import type { DriverConnection } from '@haraka/wire'
+import type {
+  AppendMessage,
+  Command,
+  CommandName,
+  FetchItem,
+  ListReturnOption,
+  MailboxName,
+  SearchKey,
+  SearchReturnOption,
+  SequenceSet,
+  StatusItem,
+} from '../ast.ts'
+import { REV2_BASE } from '../parser/index.ts'
+import type { EsearchData, FetchResponseItem, ListResponseData, Response, ResponseCode } from '../responses.ts'
+import type { ImapEngineEvent, ImapEngineInput, ImapState } from '../session.ts'
+import { storeFailure } from './errors.ts'
+import { fetchFields, fetchResponse, setsSeen } from './fetch.ts'
+import { canonicalPattern, DELIMITER, listEntries, patternMatcher } from './list.ts'
+import { InvalidSet, resolveSet } from './resolve.ts'
+import { compileSearch, SEARCH_CHARSETS, UnsupportedKey, usesModseq } from './search.ts'
+import { formatSet, sortedUidSet, View } from './view.ts'
+
+/** Resolved `imap.ini` values a session needs (08 §7). */
+export interface ImapSettings {
+  readonly hostname: string
+  readonly greeting: string
+  readonly rev2: boolean
+  readonly loginRequiresTls: boolean
+  /** STARTTLS can be offered (a certificate exists and the listener is not implicit TLS). */
+  readonly starttls: boolean
+  readonly appendLimit: number
+  readonly literalPlus: boolean
+  readonly sessionsPerAccount: number
+  readonly sessionsPerIp: number
+  readonly compress: boolean
+  readonly condstore: boolean
+  readonly qresync: boolean
+  readonly sort: boolean
+  readonly thread: boolean
+  readonly acl: boolean
+  readonly metadata: boolean
+  readonly uidonly: boolean
+  readonly disabled: readonly string[]
+  /** RFC 9698 JMAPACCESS: the JMAP session URL, when JMAP is served. */
+  readonly jmapUrl: string | null
+  /** Pages of messages a FETCH or SEARCH result is sent in (08 §7 "one page" per turn). */
+  readonly pageSize: number
+}
+
+export const defaultSettings: ImapSettings = {
+  hostname: 'localhost',
+  greeting: 'Haraka IMAP ready',
+  rev2: true,
+  loginRequiresTls: true,
+  starttls: false,
+  appendLimit: 50 * 1024 * 1024,
+  literalPlus: true,
+  sessionsPerAccount: 50,
+  sessionsPerIp: 20,
+  compress: false,
+  condstore: true,
+  qresync: true,
+  sort: true,
+  thread: true,
+  acl: true,
+  metadata: true,
+  uidonly: false,
+  disabled: [],
+  jmapUrl: null,
+  pageSize: 500,
+}
+
+/** Process-wide state shared by the sessions of one listener set. */
+export class ImapShared {
+  /** Highest UID per mailbox some session was told about: rev1 `\Recent` (RFC 3501 §2.3.2), per process. */
+  readonly recent = new Map<string, Uid>()
+  readonly perAccount = new Map<AccountId, number>()
+  readonly perIp = new Map<string, number>()
+
+  claimRecent(account: AccountId, mailbox: MailboxId, uids: ArrayLike<Uid>): Uid[] {
+    const key = `${account}\0${mailbox}`
+    const from = this.recent.get(key) ?? 0
+    const out: Uid[] = []
+    for (let i = 0; i < uids.length; i++) if ((uids[i] as Uid) > from) out.push(uids[i] as Uid)
+    if (out.length) this.recent.set(key, out.at(-1) as Uid)
+    return out
+  }
+
+  static count(map: Map<string, number>, key: string, delta: number): number {
+    const n = (map.get(key) ?? 0) + delta
+    if (n > 0) map.set(key, n)
+    else map.delete(key)
+    return n
+  }
+}
+
+export interface SessionDeps {
+  readonly store: StoreService
+  readonly sasl: SaslService
+  readonly settings: ImapSettings
+  readonly shared: ImapShared
+  readonly now?: () => number
+}
+
+type Conn = DriverConnection<ImapEngineInput>
+/** One command shape; an intersection, since some AST nodes share a variant among several names. */
+type Cmd<N extends CommandName> = Command & { readonly name: N }
+type Tagged = Extract<Response, { type: 'tagged' }>
+/** Untagged responses, then the tagged one; `null` when the handler answered by itself (IDLE, AUTHENTICATE). */
+type Reply = { readonly responses: Response[]; readonly after?: ImapEngineInput } | null
+
+const SYSTEM_FLAGS = ['\\Answered', '\\Flagged', '\\Deleted', '\\Seen', '\\Draft']
+const SPECIAL_USE = new Set([
+  '\\All',
+  '\\Archive',
+  '\\Drafts',
+  '\\Flagged',
+  '\\Junk',
+  '\\Sent',
+  '\\Trash',
+  '\\Important',
+])
+const NO_EXPUNGE = new Set<CommandName>(['FETCH', 'STORE', 'SEARCH', 'SORT', 'THREAD'])
+
+const tagged = (tag: string, status: Tagged['status'], text: string, code?: ResponseCode): Tagged =>
+  code ? { type: 'tagged', tag, status, code, text } : { type: 'tagged', tag, status, text }
+
+const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
+
+class Failure extends Error {
+  readonly status: 'NO' | 'BAD'
+  readonly code: ResponseCode | undefined
+  constructor(status: 'NO' | 'BAD', text: string, code?: ResponseCode) {
+    super(text)
+    this.status = status
+    this.code = code
+  }
+}
+
+const no = (text: string, code?: ResponseCode['code']): never => {
+  throw new Failure('NO', text, code ? ({ code } as ResponseCode) : undefined)
+}
+const bad = (text: string, code?: ResponseCode['code']): never => {
+  throw new Failure('BAD', text, code ? ({ code } as ResponseCode) : undefined)
+}
+
+interface Streaming {
+  readonly writer: BlobWriter
+  readonly binary: boolean
+  nul: boolean
+  failed: unknown
+}
+
+/**
+ * One IMAP connection's session (08 §4.4): the RFC 9051 state machine, the selected-mailbox view and every command
+ * handler. Commands run strictly one at a time; a handler awaits its store call, then answers, so nothing is sent
+ * before the change is committed.
+ */
+export class ImapSession {
+  readonly #conn: Conn
+  readonly #deps: SessionDeps
+  readonly #s: ImapSettings
+  #log: Logger
+  #state: ImapState = 'not-authenticated'
+  #tls = false
+  #compressed = false
+  #auth: AuthIdentity | null = null
+  #account: AccountId | null = null
+  #store: AccountStore | null = null
+  #view: View | null = null
+  #unwatch: (() => void) | null = null
+  #dirty = false
+  #enabled = new Set<string>()
+  #saved: Uid[] | null = null
+  #sasl: { tag: string; exchange: SaslExchange } | null = null
+  #idle: { tag: string } | null = null
+  #idleWork: Promise<void> = Promise.resolve()
+  #streaming: Streaming | null = null
+  #streamed: Promise<BlobWriteResult | { nul: true } | { error: unknown }>[] = []
+  #counted = false
+  #closed = false
+  #authFailures = 0
+
+  constructor(conn: Conn, deps: SessionDeps) {
+    this.#conn = conn
+    this.#deps = deps
+    this.#s = deps.settings
+    this.#log = conn.log
+    this.#tls = conn.info.tls !== null
+  }
+
+  get state(): ImapState {
+    return this.#state
+  }
+
+  #send(responses: readonly Response[]): void {
+    this.#conn.submit({ type: 'responses', responses })
+  }
+
+  #origin(): ChangeOrigin {
+    return { protocol: 'imap', session: this.#conn.id }
+  }
+
+  #saslContext(): SaslContext {
+    return {
+      protocol: 'imap',
+      remoteIp: this.#conn.info.remote.ip,
+      tls: this.#conn.info.tls ?? this.#tlsInfo,
+      service: 'imap',
+      host: this.#s.hostname,
+    }
+  }
+
+  #tlsInfo: SaslContext['tls'] = null
+
+  get #loginDisabled(): boolean {
+    return this.#s.loginRequiresTls && !this.#tls
+  }
+
+  open(): void {
+    const ip = this.#conn.info.remote.ip
+    if (ImapShared.count(this.#deps.shared.perIp, ip, 1) > this.#s.sessionsPerIp) {
+      ImapShared.count(this.#deps.shared.perIp, ip, -1)
+      this.#log.notice(`too many connections from ${ip}`)
+      this.#send([{ type: 'status', status: 'BYE', code: { code: 'UNAVAILABLE' }, text: 'Too many connections' }])
+      this.#conn.submit({ type: 'logout' })
+      this.#closed = true
+      return
+    }
+    this.#send([
+      {
+        type: 'status',
+        status: 'OK',
+        code: { code: 'CAPABILITY', capabilities: this.capabilities() },
+        text: this.#s.greeting,
+      },
+    ])
+  }
+
+  /** CAPABILITY for the current state; before login only what a client needs to log in (RFC 9051 §6.1.1). */
+  capabilities(): string[] {
+    const caps = ['IMAP4rev1']
+    if (this.#s.rev2) caps.push('IMAP4rev2')
+    if (this.#state === 'not-authenticated') {
+      caps.push('SASL-IR', 'ID', 'ENABLE', 'IDLE', this.#s.literalPlus ? 'LITERAL+' : 'LITERAL-')
+      if (this.#s.starttls && !this.#tls) caps.push('STARTTLS')
+      for (const m of this.#deps.sasl.mechanisms(this.#saslContext())) caps.push(`AUTH=${m}`)
+      if (this.#loginDisabled) caps.push('LOGINDISABLED')
+      return caps
+    }
+    const s = this.#s
+    caps.push(...REV2_BASE.filter((c) => c !== 'IMAP4rev1' && c !== 'IMAP4rev2' && c !== 'LITERAL-'))
+    caps.push(s.literalPlus ? 'LITERAL+' : 'LITERAL-', 'ID', 'CHILDREN', 'CREATE-SPECIAL-USE', 'UTF8=ACCEPT')
+    caps.push(`APPENDLIMIT=${s.appendLimit}`)
+    if (s.condstore) caps.push('CONDSTORE')
+    if (s.qresync) caps.push('QRESYNC')
+    if (s.compress && !this.#compressed) caps.push('COMPRESS=DEFLATE')
+    caps.push('QUOTA', 'QUOTA=RES-STORAGE', 'QUOTA=RES-MESSAGE')
+    if (s.sort) caps.push('SORT', 'SORT=DISPLAY', 'ESORT')
+    if (s.thread) caps.push('THREAD=ORDEREDSUBJECT', 'THREAD=REFERENCES')
+    caps.push('PARTIAL', 'PREVIEW')
+    if (s.acl) caps.push('ACL', 'RIGHTS=texk')
+    if (s.metadata) caps.push('METADATA', 'METADATA-SERVER', 'LIST-METADATA')
+    caps.push('OBJECTID', 'MULTIAPPEND', 'WITHIN', 'SAVEDATE', 'REPLACE', 'UIDBATCHES')
+    if (s.uidonly) caps.push('UIDONLY')
+    if (s.jmapUrl) caps.push('JMAPACCESS')
+    return caps.filter((c) => !s.disabled.includes(c))
+  }
+
+  async onEvent(event: ImapEngineEvent): Promise<void> {
+    if (this.#closed && event.type !== 'closed') return
+    switch (event.type) {
+      case 'command':
+        if (this.#idle) return this.#idleGarbage()
+        return this.#command(event.command, event.id)
+      case 'parse-error':
+        if (this.#idle) return this.#idleGarbage()
+        this.#streamed = []
+        this.#send([
+          event.error.tag === null
+            ? { type: 'status', status: 'BAD', text: event.error.reason }
+            : tagged(event.error.tag, 'BAD', `Error in IMAP command: ${event.error.reason}`, event.error.code),
+        ])
+        return
+      case 'literal-announced':
+        return this.#literal(event)
+      case 'literal-chunk':
+        return this.#chunk(event.bytes, event.final)
+      case 'idle-done':
+        return this.#idleDone()
+      case 'auth-line':
+        return this.#authLine(event.response)
+      case 'limit': {
+        this.#streamed = []
+        const text = `Command refused: ${event.error}`
+        const code: ResponseCode | undefined =
+          event.error === 'literal-too-large' ? { code: 'TOOBIG' } : event.error === 'line-too-long' ? undefined : { code: 'LIMIT' }
+        this.#send([
+          event.tag === null
+            ? { type: 'status', status: 'BAD', text }
+            : tagged(event.tag, event.error === 'literal-too-large' ? 'NO' : 'BAD', text, code),
+        ])
+        return
+      }
+      case 'tls':
+        this.#tls = true
+        this.#tlsInfo = event.tls
+        return
+      case 'closed':
+        return this.close()
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed && !this.#counted && this.#store === null) return
+    this.#closed = true
+    this.#unwatch?.()
+    this.#unwatch = null
+    this.#sasl?.exchange.abort()
+    this.#sasl = null
+    await this.#streaming?.writer.abort().catch(() => undefined)
+    this.#streaming = null
+    const shared = this.#deps.shared
+    if (this.#counted) {
+      ImapShared.count(shared.perIp, this.#conn.info.remote.ip, -1)
+      if (this.#account) ImapShared.count(shared.perAccount, this.#account, -1)
+      this.#counted = false
+    }
+    const store = this.#store
+    this.#store = null
+    await store?.close()
+  }
+
+  // literals
+
+  #literal(e: Extract<ImapEngineEvent, { type: 'literal-announced' }>): void {
+    const message = e.command === 'APPEND' || e.command === 'REPLACE'
+    const refuse = (text: string, code?: ResponseCode['code']) =>
+      this.#conn.submit({
+        type: 'reject-literal',
+        response: e.tag
+          ? tagged(e.tag, 'NO', text, code ? ({ code } as ResponseCode) : undefined)
+          : { type: 'status', status: 'BAD', text },
+      })
+    if (message && e.size > this.#s.appendLimit) return refuse('Message too large', 'TOOBIG')
+    if (e.streamed) {
+      if (!message || !this.#store) return refuse('Literal too large', 'LIMIT')
+      this.#streaming = { writer: this.#store.blobWriter(this.#conn.signal), binary: e.binary, nul: false, failed: null }
+    }
+    this.#conn.submit({ type: 'accept-literal' })
+  }
+
+  async #chunk(bytes: Uint8Array, final: boolean): Promise<void> {
+    const s = this.#streaming
+    if (s) {
+      // RFC 9051 literal = *CHAR8: NUL needs literal8 (RFC 3516); the parser checks buffered literals
+      if (!s.binary && bytes.includes(0)) s.nul = true
+      if (!s.nul && !s.failed) await s.writer.write(bytes).catch((err: unknown) => (s.failed = err))
+      if (final) {
+        this.#streaming = null
+        this.#streamed.push(
+          s.nul || s.failed
+            ? s.writer.abort().then(() => (s.nul ? { nul: true as const } : { error: s.failed }))
+            : s.writer.commit(this.#conn.signal).catch((error: unknown) => ({ error })),
+        )
+      }
+    }
+    if (!final) this.#conn.submit({ type: 'literal-ack' })
+  }
+
+  // command dispatch
+
+  async #command(cmd: Command, id: CommandId): Promise<void> {
+    this.#conn.rebind({ cmd_id: id })
+    this.#log = this.#conn.log
+    const started = performance.now()
+    let reply: Reply
+    try {
+      reply = await this.#dispatch(cmd)
+    } catch (err) {
+      reply = { responses: [this.#failure(cmd.tag, err)] }
+    } finally {
+      this.#streamed = []
+    }
+    if (reply) {
+      const responses = reply.responses
+      const last = responses.at(-1)
+      if (last?.type === 'tagged' && this.#state === 'selected' && !this.#closed) {
+        try {
+          const updates = await this.#sync(!NO_EXPUNGE.has(cmd.name) || ('uid' in cmd && cmd.uid === true))
+          responses.splice(responses.length - 1, 0, ...updates)
+        } catch (err) {
+          this.#log.warn(`sync failed: ${(err as Error).message}`)
+        }
+      }
+      if (this.#view?.deleted) {
+        this.#send([{ type: 'status', status: 'BYE', text: 'Selected mailbox was deleted' }])
+        this.#conn.submit({ type: 'logout' })
+        this.#closed = true
+      } else {
+        this.#send(responses)
+        if (reply.after) this.#conn.submit(reply.after)
+      }
+      const status = last?.type === 'tagged' ? last.status : '-'
+      this.#log.info(`${cmd.name} tag=${cmd.tag} ${status} ms=${(performance.now() - started).toFixed(1)}`)
+    }
+  }
+
+  #failure(tag: string, err: unknown): Response {
+    if (err instanceof Failure) return tagged(tag, err.status, err.message, err.code)
+    if (err instanceof InvalidSet) return tagged(tag, 'BAD', 'Error in IMAP command: Invalid messageset')
+    if (err instanceof UnsupportedKey) return tagged(tag, 'NO', err.message, { code: 'CANNOT' })
+    const store = storeFailure(err)
+    if (store) {
+      if (!(err as StoreError).temporary && store.code?.code === 'SERVERBUG') this.#log.error('store invariant', err as Error)
+      return tagged(tag, 'NO', store.text, store.code)
+    }
+    this.#log.error('command failed', err instanceof Error ? err : new Error(String(err)))
+    return tagged(tag, 'NO', 'Internal error', { code: 'SERVERBUG' })
+  }
+
+  #dispatch(cmd: Command): Promise<Reply> | Reply {
+    switch (cmd.name) {
+      case 'CAPABILITY':
+        return { responses: [{ type: 'CAPABILITY', capabilities: this.capabilities() }, tagged(cmd.tag, 'OK', 'Capability completed')] }
+      case 'NOOP':
+      case 'CHECK':
+        return { responses: [tagged(cmd.tag, 'OK', `${cmd.name} completed`)] }
+      case 'LOGOUT':
+        this.#closed = true
+        return {
+          responses: [{ type: 'status', status: 'BYE', text: 'Logging out' }, tagged(cmd.tag, 'OK', 'Logout completed')],
+          after: { type: 'logout' },
+        }
+      case 'ID':
+        return {
+          responses: [
+            { type: 'ID', params: new Map([['name', 'Haraka'], ['vendor', 'Haraka']]) },
+            tagged(cmd.tag, 'OK', 'ID completed'),
+          ],
+        }
+      case 'STARTTLS':
+        if (this.#tls || !this.#s.starttls) return { responses: [tagged(cmd.tag, 'BAD', 'TLS is not available')] }
+        return { responses: [tagged(cmd.tag, 'OK', 'Begin TLS negotiation now')], after: { type: 'starttls' } }
+      case 'LOGIN':
+        return this.#login(cmd)
+      case 'AUTHENTICATE':
+        return this.#authenticate(cmd)
+      case 'ENABLE':
+        return this.#enable(cmd)
+      case 'COMPRESS':
+        if (this.#compressed) return { responses: [tagged(cmd.tag, 'NO', 'Compression is active', { code: 'COMPRESSIONACTIVE' })] }
+        if (!this.#s.compress) return { responses: [tagged(cmd.tag, 'BAD', 'COMPRESS is not available')] }
+        this.#compressed = true
+        return { responses: [tagged(cmd.tag, 'OK', 'DEFLATE active')], after: { type: 'compress' } }
+      case 'NAMESPACE':
+        return {
+          responses: [
+            { type: 'NAMESPACE', personal: [{ prefix: '', delimiter: DELIMITER }], other: null, shared: null },
+            tagged(cmd.tag, 'OK', 'Namespace completed'),
+          ],
+        }
+      case 'SELECT':
+      case 'EXAMINE':
+        return this.#select(cmd)
+      case 'CREATE':
+        return this.#create(cmd)
+      case 'DELETE':
+        return this.#delete(cmd as Cmd<'DELETE'>)
+      case 'RENAME':
+        return this.#rename(cmd)
+      case 'SUBSCRIBE':
+      case 'UNSUBSCRIBE':
+        return this.#subscribe(cmd as Cmd<'SUBSCRIBE' | 'UNSUBSCRIBE'>)
+      case 'LIST':
+        return this.#list(cmd)
+      case 'LSUB':
+        return this.#lsub(cmd)
+      case 'STATUS':
+        return this.#statusCmd(cmd)
+      case 'APPEND':
+        return this.#append(cmd)
+      case 'IDLE':
+        return this.#idleStart(cmd)
+      case 'CLOSE':
+      case 'UNSELECT':
+        return this.#close(cmd as Cmd<'CLOSE' | 'UNSELECT'>)
+      case 'EXPUNGE':
+        return this.#expunge(cmd)
+      case 'SEARCH':
+        return this.#search(cmd)
+      case 'FETCH':
+        return this.#fetch(cmd)
+      case 'STORE':
+        return this.#storeCmd(cmd)
+      case 'COPY':
+      case 'MOVE':
+        return this.#copy(cmd)
+      case 'SORT':
+        return this.#sort(cmd)
+      case 'THREAD':
+        return this.#thread(cmd)
+      case 'GETQUOTA':
+      case 'GETQUOTAROOT':
+      case 'SETQUOTA':
+        return this.#quota(cmd)
+      case 'GETACL':
+      case 'SETACL':
+      case 'DELETEACL':
+      case 'LISTRIGHTS':
+      case 'MYRIGHTS':
+        return this.#acl(cmd)
+      case 'GETMETADATA':
+      case 'SETMETADATA':
+        return this.#metadata(cmd)
+      case 'REPLACE':
+        return this.#replace(cmd)
+      case 'GETJMAPACCESS':
+        if (!this.#s.jmapUrl) return { responses: [tagged(cmd.tag, 'BAD', 'JMAP is not available')] }
+        return { responses: [{ type: 'JMAPACCESS', url: this.#s.jmapUrl }, tagged(cmd.tag, 'OK', 'JMAP access completed')] }
+      case 'UIDBATCHES':
+        return this.#uidBatches(cmd)
+      default:
+        return { responses: [tagged(cmd.tag, 'BAD', `Unknown command ${cmd.name === 'X-UNKNOWN' ? cmd.verb : cmd.name}`)] }
+    }
+  }
+
+  // authentication (RFC 9051 §6.2)
+
+  get #st(): AccountStore {
+    return this.#store as AccountStore
+  }
+
+  async #login(cmd: Cmd<'LOGIN'>): Promise<Reply> {
+    if (this.#loginDisabled) no('LOGIN is disabled before STARTTLS', 'PRIVACYREQUIRED')
+    const result = await this.#deps.sasl.verifyPassword(cmd.username, cmd.password, this.#saslContext(), this.#conn.signal)
+    if (!result.ok) return this.#authFailed(cmd.tag, cmd.username, result.reason)
+    return this.#loggedIn(cmd.tag, result.identity)
+  }
+
+  #authFailed(tag: string, username: string, reason: string): Reply {
+    this.#authFailures++
+    this.#log.notice(`auth failed user=${JSON.stringify(username)} reason=${reason}`)
+    const temporary = reason === 'temporary'
+    const response = tagged(
+      tag,
+      'NO',
+      temporary ? 'Temporary authentication failure' : 'Authentication failed',
+      { code: temporary ? 'UNAVAILABLE' : 'AUTHENTICATIONFAILED' },
+    )
+    if (this.#authFailures < 3) return { responses: [response] }
+    this.#closed = true
+    return { responses: [response, { type: 'status', status: 'BYE', text: 'Too many authentication failures' }], after: { type: 'logout' } }
+  }
+
+  async #authenticate(cmd: Cmd<'AUTHENTICATE'>): Promise<Reply> {
+    const mechanism = cmd.mechanism.toUpperCase()
+    const ctx = this.#saslContext()
+    if (!this.#deps.sasl.mechanisms(ctx).includes(mechanism)) no('Unsupported authentication mechanism', 'CANNOT')
+    const exchange = this.#deps.sasl.start(mechanism, ctx)
+    if (!exchange) return no('Unsupported authentication mechanism', 'CANNOT')
+    this.#sasl = { tag: cmd.tag, exchange }
+    const initial = cmd.initialResponse === null ? null : cmd.initialResponse === '=' ? new Uint8Array(0) : Buffer.from(cmd.initialResponse, 'base64')
+    return this.#saslStep(initial)
+  }
+
+  async #saslStep(response: Uint8Array | null): Promise<Reply> {
+    const sasl = this.#sasl as { tag: string; exchange: SaslExchange }
+    const step = await sasl.exchange.step(response, this.#conn.signal).catch((err: unknown) => {
+      this.#sasl = null
+      throw err
+    })
+    if (step.type === 'challenge') {
+      this.#conn.submit({ type: 'mode', mode: 'authenticate' })
+      this.#send([{ type: 'continue', text: b64(step.data) }])
+      return null
+    }
+    this.#sasl = null
+    this.#conn.submit({ type: 'mode', mode: 'command' })
+    if (step.type === 'failure') return this.#authFailed(sasl.tag, '', step.reason)
+    return this.#loggedIn(sasl.tag, step.identity)
+  }
+
+  async #authLine(line: string): Promise<void> {
+    const sasl = this.#sasl
+    if (!sasl) return
+    let reply: Reply
+    if (line === '*') {
+      sasl.exchange.abort()
+      this.#sasl = null
+      this.#conn.submit({ type: 'mode', mode: 'command' })
+      reply = { responses: [tagged(sasl.tag, 'BAD', 'Authentication aborted')] }
+    } else if (!/^[A-Za-z0-9+/]*={0,2}$/.test(line)) {
+      sasl.exchange.abort()
+      this.#sasl = null
+      this.#conn.submit({ type: 'mode', mode: 'command' })
+      reply = { responses: [tagged(sasl.tag, 'BAD', 'Invalid base64 data')] }
+    } else {
+      try {
+        reply = await this.#saslStep(Buffer.from(line, 'base64'))
+      } catch (err) {
+        this.#conn.submit({ type: 'mode', mode: 'command' })
+        reply = { responses: [this.#failure(sasl.tag, err)] }
+      }
+    }
+    if (reply) {
+      this.#send(reply.responses)
+      if (reply.after) this.#conn.submit(reply.after)
+    }
+  }
+
+  async #loggedIn(tag: string, identity: AuthIdentity): Promise<Reply> {
+    const account = identity.account
+    if (!account) return no('No mailbox for this user', 'AUTHORIZATIONFAILED')
+    const shared = this.#deps.shared
+    if (ImapShared.count(shared.perAccount, account, 1) > this.#s.sessionsPerAccount) {
+      ImapShared.count(shared.perAccount, account, -1)
+      return no('Too many sessions for this user', 'LIMIT')
+    }
+    this.#counted = true
+    this.#account = account
+    try {
+      this.#store = await this.#openAccount(account)
+    } catch (err) {
+      ImapShared.count(shared.perAccount, account, -1)
+      this.#account = null
+      throw err
+    }
+    this.#auth = identity
+    this.#state = 'authenticated'
+    this.#conn.rebind({ account })
+    this.#log = this.#conn.log
+    this.#conn.submit({ type: 'state', state: 'authenticated' })
+    this.#log.info(`login user=${JSON.stringify(identity.username)} mechanism=${identity.mechanism}`)
+    return { responses: [tagged(tag, 'OK', 'Logged in', { code: 'CAPABILITY', capabilities: this.capabilities() })] }
+  }
+
+  #enable(cmd: Cmd<'ENABLE'>): Reply {
+    const now: string[] = []
+    const out: Response[] = []
+    const add = (cap: string) => {
+      if (this.#enabled.has(cap)) return
+      this.#enabled.add(cap)
+      now.push(cap)
+    }
+    for (const raw of cmd.capabilities) {
+      const cap = raw.toUpperCase()
+      if (cap === 'CONDSTORE' && this.#s.condstore) add('CONDSTORE')
+      else if (cap === 'QRESYNC' && this.#s.qresync) {
+        add('QRESYNC')
+        this.#enabled.add('CONDSTORE')
+      } else if (cap === 'UTF8=ACCEPT') add('UTF8=ACCEPT')
+      else if (cap === 'IMAP4REV2' && this.#s.rev2) add('IMAP4rev2')
+      else if (cap === 'UIDONLY' && this.#s.uidonly) add('UIDONLY')
+    }
+    if (now.length) {
+      this.#conn.submit({
+        type: 'enable',
+        utf8Accept: now.includes('UTF8=ACCEPT') || now.includes('IMAP4rev2'),
+        uidOnly: now.includes('UIDONLY'),
+        rev2: now.includes('IMAP4rev2'),
+        enabled: now,
+      })
+    }
+    out.push({ type: 'ENABLED', capabilities: now })
+    if (this.#view && (now.includes('CONDSTORE') || now.includes('QRESYNC')))
+      out.push({ type: 'status', status: 'OK', code: { code: 'HIGHESTMODSEQ', modseq: this.#view.highestModseq }, text: 'Highest' })
+    out.push(tagged(cmd.tag, 'OK', 'Enabled'))
+    return { responses: out }
+  }
+
+  get #condstore(): boolean {
+    return this.#enabled.has('CONDSTORE')
+  }
+
+  get #qresync(): boolean {
+    return this.#enabled.has('QRESYNC')
+  }
+
+  get #rev2(): boolean {
+    return this.#enabled.has('IMAP4rev2')
+  }
+
+  /** An account the directory knows but the store has not seen yet is created on first login. */
+  async #openAccount(account: AccountId): Promise<AccountStore> {
+    const service = this.#deps.store
+    try {
+      return await service.open(account, this.#conn.signal)
+    } catch (err) {
+      if (!(err instanceof StoreError) || err.code !== 'STORE_NO_MAILBOX') throw err
+      await service.ensureAccount(account, this.#conn.signal)
+      return service.open(account, this.#conn.signal)
+    }
+  }
+
+  // mailboxes (RFC 9051 §6.3)
+
+  async #find(name: MailboxName | string, missing: ResponseCode['code'] = 'NONEXISTENT'): Promise<MailboxInfo> {
+    const wanted = normalName(typeof name === 'string' ? name : name.name)
+    const found = (await this.#st.mailboxes(this.#conn.signal)).find((m) => m.name === wanted)
+    if (!found) no('Mailbox does not exist', missing)
+    return found as MailboxInfo
+  }
+
+  #deselect(): void {
+    this.#unwatch?.()
+    this.#unwatch = null
+    this.#view = null
+    this.#dirty = false
+  }
+
+  async #select(cmd: Cmd<'SELECT' | 'EXAMINE'>): Promise<Reply> {
+    const out: Response[] = []
+    if (this.#view) {
+      this.#deselect()
+      this.#state = 'authenticated'
+      this.#conn.submit({ type: 'state', state: 'authenticated' })
+      if (this.#rev2 || this.#qresync) out.push({ type: 'status', status: 'OK', code: { code: 'CLOSED' }, text: 'Previous mailbox closed' })
+    }
+    const q = cmd.params.qresync
+    if (q && !this.#qresync) bad('QRESYNC is not enabled')
+    if (cmd.params.condstore && this.#s.condstore && !this.#condstore) this.#enabled.add('CONDSTORE')
+    const mb = await this.#find(cmd.mailbox)
+    if (!mb.selectable) no('Mailbox is not selectable', 'CANNOT')
+    const readOnly = cmd.name === 'EXAMINE'
+    const sel = await this.#st.select(mb.id, q ? { qresync: this.#qresyncParams(q) } : {}, this.#conn.signal)
+    const info = sel.info
+    const view = new View(mb, readOnly, sel.uids, info.uidNext, info.highestModseq)
+    if (!readOnly) for (const uid of this.#deps.shared.claimRecent(this.#account as AccountId, mb.id, sel.uids)) view.recent.add(uid)
+    const flags = [...SYSTEM_FLAGS, ...info.keywords]
+    out.push({ type: 'FLAGS', flags })
+    out.push({
+      type: 'status',
+      status: 'OK',
+      code: { code: 'PERMANENTFLAGS', flags: readOnly ? [] : [...flags, '\\*'] },
+      text: readOnly ? 'No permanent flags permitted' : 'Flags permitted',
+    })
+    out.push({ type: 'EXISTS', count: view.exists })
+    if (!this.#rev2) {
+      out.push({ type: 'RECENT', count: view.recent.size })
+      const unseen = await this.#firstUnseen(mb.id, view)
+      if (unseen) out.push({ type: 'status', status: 'OK', code: { code: 'UNSEEN', seq: unseen }, text: `First unseen` })
+    }
+    out.push({ type: 'status', status: 'OK', code: { code: 'UIDVALIDITY', uidValidity: info.uidValidity }, text: 'UIDs valid' })
+    out.push({ type: 'status', status: 'OK', code: { code: 'UIDNEXT', uid: info.uidNext }, text: 'Predicted next UID' })
+    if (this.#s.condstore)
+      out.push({ type: 'status', status: 'OK', code: { code: 'HIGHESTMODSEQ', modseq: info.highestModseq }, text: 'Highest' })
+    out.push({ type: 'status', status: 'OK', code: { code: 'MAILBOXID', id: mb.id }, text: 'Ok' })
+    if (q && sel.vanished && sel.vanished.ranges.length) {
+      const gone = [...uidsOf(sel.vanished)]
+      if (gone.length) out.push({ type: 'VANISHED', earlier: true, uids: formatSet(gone) })
+    }
+    if (q && sel.changed) {
+      for await (const page of sel.changed) {
+        for (const m of page) {
+          const seq = view.uidToSeq(m.uid)
+          if (seq === undefined) continue
+          out.push({ type: 'FETCH', seq, items: this.#flagItems(view, m, true) })
+        }
+      }
+    }
+    this.#view = view
+    this.#state = 'selected'
+    this.#conn.submit({ type: 'state', state: 'selected' })
+    this.#unwatch = this.#st.watch(
+      { type: 'selected', mailbox: mb.id },
+      () => this.#beacon(),
+      this.#conn.signal,
+    )
+    out.push(tagged(cmd.tag, 'OK', `${cmd.name} completed`, { code: readOnly ? 'READ-ONLY' : 'READ-WRITE' }))
+    return { responses: out }
+  }
+
+  #qresyncParams(q: NonNullable<Cmd<'SELECT'>['params']['qresync']>) {
+    const ranges = (set: SequenceSet | undefined): [number, number][] =>
+      set && set.type === 'set'
+        ? set.ranges.map(([a, b]) => {
+            const x = a === '*' ? 0xffff_ffff : a
+            const y = b === '*' ? 0xffff_ffff : b
+            return [Math.min(x, y), Math.max(x, y)] as [number, number]
+          })
+        : []
+    const known = q.knownUids ? { knownUids: unionRanges(ranges(q.knownUids)) } : {}
+    return { uidValidity: q.uidValidity, modseq: q.modseq, ...known }
+  }
+
+  async #firstUnseen(mailbox: MailboxId, view: View): Promise<number | null> {
+    if (!view.exists) return null
+    const unseen = await this.#st.search(mailbox, { key: 'flag', flag: '\\Seen', present: false }, this.#conn.signal)
+    const first = unseen.ranges[0]?.[0]
+    return first === undefined ? null : (view.uidToSeq(first) ?? null)
+  }
+
+  async #create(cmd: Cmd<'CREATE'>): Promise<Reply> {
+    const name = normalName(cmd.mailbox.name.replace(/\/+$/, ''))
+    if (name === 'INBOX') no('INBOX already exists', 'ALREADYEXISTS')
+    const use = cmd.use.map((u) => [...SPECIAL_USE].find((s) => s.toLowerCase() === u.toLowerCase()) ?? u)
+    if (use.some((u) => !SPECIAL_USE.has(u))) no('Unsupported special-use attribute', 'USEATTR')
+    await this.#st.createMailbox(name, use.length ? { specialUse: use as never } : {}, this.#origin(), this.#conn.signal)
+    return { responses: [tagged(cmd.tag, 'OK', 'Create completed')] }
+  }
+
+  async #delete(cmd: Cmd<'DELETE'>): Promise<Reply> {
+    const mb = await this.#find(cmd.mailbox)
+    if (mb.name === 'INBOX') no('INBOX cannot be deleted', 'CANNOT')
+    await this.#st.deleteMailbox(mb.id, this.#origin(), this.#conn.signal)
+    if (this.#view?.mailbox.id === mb.id) {
+      this.#deselect()
+      this.#state = 'authenticated'
+      this.#conn.submit({ type: 'state', state: 'authenticated' })
+    }
+    return { responses: [tagged(cmd.tag, 'OK', 'Delete completed')] }
+  }
+
+  async #rename(cmd: Cmd<'RENAME'>): Promise<Reply> {
+    const mb = await this.#find(cmd.from)
+    const to = normalName(cmd.to.name.replace(/\/+$/, ''))
+    if (to === 'INBOX') no('Target mailbox already exists', 'ALREADYEXISTS')
+    await this.#st.renameMailbox(mb.id, to, this.#origin(), this.#conn.signal)
+    return { responses: [tagged(cmd.tag, 'OK', 'Rename completed')] }
+  }
+
+  async #subscribe(cmd: Cmd<'SUBSCRIBE' | 'UNSUBSCRIBE'>): Promise<Reply> {
+    const name = normalName(cmd.mailbox.name)
+    if (cmd.name === 'SUBSCRIBE') await this.#find(name)
+    await this.#st.subscribe(name, cmd.name === 'SUBSCRIBE', this.#conn.signal)
+    return { responses: [tagged(cmd.tag, 'OK', `${cmd.name} completed`)] }
+  }
+
+  async #list(cmd: Cmd<'LIST'>): Promise<Reply> {
+    const out: Response[] = []
+    const ret = new Set(cmd.return.map((r) => r.option))
+    const statusItems = (cmd.return.find((r) => r.option === 'STATUS') as { items: StatusItem[] } | undefined)?.items
+    const extended = cmd.select.length > 0 || cmd.return.length > 0
+    const reference = cmd.reference.name
+    if (cmd.patterns.length === 1 && cmd.patterns[0]?.name === '' && !extended) {
+      out.push({ type: 'LIST', data: { attributes: ['\\Noselect'], delimiter: DELIMITER, mailbox: '' } })
+      out.push(tagged(cmd.tag, 'OK', 'List completed'))
+      return { responses: out }
+    }
+    const subscribedOnly = cmd.select.includes('SUBSCRIBED')
+    const recursive = cmd.select.includes('RECURSIVEMATCH')
+    const specialOnly = cmd.select.includes('SPECIAL-USE')
+    const showSubscribed = subscribedOnly || ret.has('SUBSCRIBED')
+    const matchers = cmd.patterns.map((p) => patternMatcher(canonicalPattern(reference, p.name)))
+    const [mailboxes, subscriptions] = await Promise.all([
+      this.#st.mailboxes(this.#conn.signal),
+      this.#st.subscriptions(this.#conn.signal),
+    ])
+    const entries = listEntries(mailboxes, subscriptions)
+    for (const e of entries) {
+      if (!matchers.some((m) => m(e.name))) continue
+      const attrs: string[] = []
+      const childInfo = recursive && subscribedOnly && e.childSubscribed && !e.subscribed
+      if (subscribedOnly && !e.subscribed && !childInfo) continue
+      if (!e.mailbox && !e.hasChildren && !subscribedOnly) continue
+      if (specialOnly && !e.mailbox?.specialUse.length) continue
+      if (!e.mailbox) attrs.push(extended ? '\\NonExistent' : '\\Noselect')
+      else if (!e.mailbox.selectable) attrs.push('\\Noselect')
+      if (e.mailbox || e.hasChildren) attrs.push(e.hasChildren ? '\\HasChildren' : '\\HasNoChildren')
+      if (showSubscribed && e.subscribed) attrs.push('\\Subscribed')
+      if (e.mailbox && (ret.has('SPECIAL-USE') || !extended || specialOnly)) attrs.push(...e.mailbox.specialUse)
+      const data: ListResponseData = {
+        attributes: attrs,
+        delimiter: DELIMITER,
+        mailbox: e.name,
+        ...(childInfo || (recursive && subscribedOnly && e.childSubscribed) ? { childInfo: ['SUBSCRIBED' as const] } : {}),
+      }
+      out.push({ type: 'LIST', data })
+      if (statusItems && e.mailbox?.selectable) {
+        try {
+          out.push(await this.#statusResponse(e.mailbox, statusItems))
+        } catch (err) {
+          if (!(err instanceof StoreError)) throw err
+        }
+      }
+      if (ret.has('MYRIGHTS') && e.mailbox)
+        out.push({ type: 'MYRIGHTS', mailbox: e.name, rights: await this.#st.myRights(e.mailbox.id, this.#conn.signal) })
+      const meta = cmd.return.find((r) => r.option === 'METADATA') as Extract<ListReturnOption, { option: 'METADATA' }> | undefined
+      if (meta && e.mailbox) {
+        const entries = await this.#st.getMetadata(e.mailbox.id, meta.entries, { depth: meta.depth ?? 0, ...(meta.maxSize === undefined ? {} : { maxSize: meta.maxSize }) }, this.#conn.signal)
+        out.push({ type: 'METADATA', mailbox: e.name, entries: entries.map((x) => ({ name: x.name, value: x.value })) })
+      }
+    }
+    out.push(tagged(cmd.tag, 'OK', 'List completed'))
+    return { responses: out }
+  }
+
+  async #lsub(cmd: Cmd<'LSUB'>): Promise<Reply> {
+    const out: Response[] = []
+    const match = patternMatcher(canonicalPattern(cmd.reference.name, cmd.pattern.name))
+    const [mailboxes, subscriptions] = await Promise.all([
+      this.#st.mailboxes(this.#conn.signal),
+      this.#st.subscriptions(this.#conn.signal),
+    ])
+    for (const e of listEntries(mailboxes, subscriptions)) {
+      if (!match(e.name)) continue
+      if (!e.subscribed && !e.childSubscribed) continue
+      if (!e.subscribed && !cmd.pattern.name.endsWith('%')) continue
+      const attrs = e.subscribed && e.mailbox?.selectable !== false ? [] : ['\\Noselect']
+      out.push({ type: 'LSUB', data: { attributes: attrs, delimiter: DELIMITER, mailbox: e.name } })
+    }
+    out.push(tagged(cmd.tag, 'OK', 'Lsub completed'))
+    return { responses: out }
+  }
+
+  async #statusResponse(mb: MailboxInfo, items: readonly StatusItem[]): Promise<Response> {
+    const st = await this.#st.status(mb.id, this.#conn.signal)
+    const values = new Map<StatusItem, number | bigint | string>()
+    for (const item of items) {
+      switch (item) {
+        case 'MESSAGES':
+          values.set(item, st.messages)
+          break
+        case 'UIDNEXT':
+          values.set(item, st.uidNext)
+          break
+        case 'UIDVALIDITY':
+          values.set(item, st.uidValidity)
+          break
+        case 'UNSEEN':
+          values.set(item, st.unseen)
+          break
+        case 'DELETED':
+          values.set(item, st.deleted)
+          break
+        case 'SIZE':
+          values.set(item, st.size)
+          break
+        case 'HIGHESTMODSEQ':
+          values.set(item, st.highestModseq)
+          break
+        case 'APPENDLIMIT':
+          values.set(item, st.appendLimit ?? this.#s.appendLimit)
+          break
+        case 'MAILBOXID':
+          values.set(item, mb.id)
+          break
+        case 'RECENT': {
+          const key = `${this.#account}\0${mb.id}`
+          const claimed = this.#deps.shared.recent.get(key) ?? 0
+          values.set(item, Math.max(0, st.uidNext - 1 > claimed ? await this.#countAbove(mb.id, claimed) : 0))
+          break
+        }
+        case 'DELETED-STORAGE':
+          values.set(item, await this.#deletedStorage(mb.id))
+          break
+      }
+    }
+    return { type: 'STATUS', mailbox: mb.name, items: values }
+  }
+
+  async #countAbove(mailbox: MailboxId, uid: Uid): Promise<number> {
+    const set = await this.#st.search(mailbox, { key: 'uid', set: { ranges: [[uid + 1, 0xffff_ffff]] } }, this.#conn.signal)
+    return set.ranges.reduce((n, [a, b]) => n + b - a + 1, 0)
+  }
+
+  async #deletedStorage(mailbox: MailboxId): Promise<number> {
+    const set = await this.#st.search(mailbox, { key: 'flag', flag: '\\Deleted', present: true }, this.#conn.signal)
+    let bytes = 0
+    for await (const page of this.#st.fetchMeta(mailbox, set, ['size'], {}, this.#conn.signal))
+      for (const m of page) bytes += m.size ?? 0
+    return Math.ceil(bytes / 1024)
+  }
+
+  async #statusCmd(cmd: Cmd<'STATUS'>): Promise<Reply> {
+    const mb = await this.#find(cmd.mailbox)
+    if (!mb.selectable) no('Mailbox is not selectable', 'CANNOT')
+    return { responses: [await this.#statusResponse(mb, cmd.items), tagged(cmd.tag, 'OK', 'Status completed')] }
+  }
+
+  // the view and untagged updates (RFC 9051 §7.5.1)
+
+  #beacon(): void {
+    this.#dirty = true
+    if (this.#idle) this.#idleWork = this.#idleWork.then(() => this.#idleUpdate())
+  }
+
+  /** Reads the change log into the view, then reports what may be reported now. */
+  async #sync(expunge: boolean): Promise<Response[]> {
+    const view = this.#view
+    if (!view) return []
+    if (this.#dirty) {
+      this.#dirty = false
+      await this.#pull(view)
+    }
+    return this.#flush(view, expunge)
+  }
+
+  async #pull(view: View): Promise<void> {
+    const id = view.mailbox.id
+    for (;;) {
+      const r = await this.#st.changesSince(view.cursor, 1000, this.#conn.signal)
+      if (r.status === 'expired') {
+        await this.#resync(view)
+        view.cursor = r.highest
+        return
+      }
+      for (const c of r.changes) {
+        if (c.mailbox !== id) continue
+        if (c.modseq > view.highestModseq) view.highestModseq = c.modseq
+        switch (c.type) {
+          case 'append':
+            if (c.uid > view.maxUid) view.arrived.push(c.uid)
+            break
+          case 'expunge':
+            for (const uid of uidsOf(c.uids)) {
+              const at = view.arrived.indexOf(uid)
+              if (at >= 0) view.arrived.splice(at, 1)
+              else if (view.has(uid)) view.expunged.add(uid)
+            }
+            break
+          case 'flags':
+            for (const [a, b] of c.uids.ranges) {
+              const [from, to] = view.span(a, b)
+              for (let i = from; i < to; i++) view.changed.add(view.uids[i] as Uid)
+            }
+            break
+          case 'mailbox-delete':
+            view.deleted = true
+            break
+          case 'mailbox-rename':
+            view.mailbox = { ...view.mailbox, name: c.to }
+            break
+        }
+      }
+      const last = r.changes.at(-1)
+      view.cursor = r.more && last ? last.modseq : r.highest
+      if (!r.more) return
+    }
+  }
+
+  /** The change log no longer reaches back to the view: compare the UID lists instead (RFC 7162 allows it). */
+  async #resync(view: View): Promise<void> {
+    const sel = await this.#st.select(view.mailbox.id, {}, this.#conn.signal)
+    const now = new Set(sel.uids)
+    for (const uid of view.uids) if (!now.has(uid)) view.expunged.add(uid)
+    const max = view.maxUid
+    for (const uid of sel.uids) if (uid > max) view.arrived.push(uid)
+    for (const uid of view.uids) if (now.has(uid)) view.changed.add(uid)
+    view.highestModseq = sel.info.highestModseq
+  }
+
+  async #flush(view: View, expunge: boolean): Promise<Response[]> {
+    const out: Response[] = []
+    if (expunge && view.expunged.size) out.push(...this.#expunged(view, view.expunged))
+    if (view.arrived.length) {
+      const arrived = view.arrived.splice(0)
+      view.append(arrived)
+      out.push({ type: 'EXISTS', count: view.exists })
+      if (!view.readOnly)
+        for (const uid of this.#deps.shared.claimRecent(this.#account as AccountId, view.mailbox.id, arrived)) view.recent.add(uid)
+      if (!this.#rev2) out.push({ type: 'RECENT', count: view.recent.size })
+    }
+    if (view.changed.size) {
+      const uids = [...view.changed].filter((u) => !view.expunged.has(u)).sort((a, b) => a - b)
+      view.changed.clear()
+      if (uids.length) {
+        for await (const page of this.#st.fetchMeta(view.mailbox.id, sortedUidSet(uids), ['flags', 'modseq'], {}, this.#conn.signal)) {
+          for (const m of page) {
+            const seen = view.reported.get(m.uid)
+            if (seen !== undefined && m.modseq !== undefined && seen >= m.modseq) continue
+            const seq = view.uidToSeq(m.uid)
+            if (seq !== undefined) out.push({ type: 'FETCH', seq, items: this.#flagItems(view, m, this.#qresync) })
+          }
+        }
+      }
+    }
+    view.reported.clear()
+    return out
+  }
+
+  /** EXPUNGE responses (each sequence number valid when sent), or one VANISHED under QRESYNC (RFC 7162 §3.2.10). */
+  #expunged(view: View, gone: Set<Uid>): Response[] {
+    const uids = [...gone].filter((u) => view.has(u)).sort((a, b) => a - b)
+    const seqs = view.remove(new Set(uids))
+    gone.clear()
+    if (!uids.length) return []
+    if (this.#qresync) return [{ type: 'VANISHED', earlier: false, uids: formatSet(uids) }]
+    return seqs.map((seq) => ({ type: 'EXPUNGE', seq }))
+  }
+
+  #flags(view: View, m: MessageMeta): string[] {
+    const flags = [...(m.flags ?? [])]
+    if (!this.#rev2 && view.recent.has(m.uid)) flags.push('\\Recent')
+    return flags
+  }
+
+  #flagItems(view: View, m: MessageMeta, uid: boolean): FetchResponseItem[] {
+    const items: FetchResponseItem[] = []
+    if (uid) items.push({ item: 'UID', uid: m.uid })
+    items.push({ item: 'FLAGS', flags: this.#flags(view, m) })
+    if (this.#condstore && m.modseq !== undefined) items.push({ item: 'MODSEQ', modseq: m.modseq })
+    if (m.modseq !== undefined) view.reported.set(m.uid, m.modseq)
+    return items
+  }
+
+  get #v(): View {
+    return this.#view as View
+  }
+
+  // IDLE (RFC 2177)
+
+  async #idleStart(cmd: Cmd<'IDLE'>): Promise<Reply> {
+    const updates = this.#view ? await this.#sync(true) : []
+    this.#idle = { tag: cmd.tag }
+    this.#conn.submit({ type: 'mode', mode: 'idle' })
+    this.#send([...updates, { type: 'continue', text: 'idling' }])
+    return null
+  }
+
+  async #idleUpdate(): Promise<void> {
+    if (!this.#idle || this.#closed) return
+    try {
+      const updates = await this.#sync(true)
+      if (updates.length && this.#idle) this.#send(updates)
+      if (this.#view?.deleted) {
+        this.#send([{ type: 'status', status: 'BYE', text: 'Selected mailbox was deleted' }])
+        this.#conn.submit({ type: 'logout' })
+        this.#closed = true
+      }
+    } catch (err) {
+      this.#log.warn(`idle update failed: ${(err as Error).message}`)
+    }
+  }
+
+  async #idleDone(): Promise<void> {
+    await this.#idleWork
+    const idle = this.#idle
+    if (!idle) return
+    this.#idle = null
+    const updates = this.#view ? await this.#sync(true).catch(() => []) : []
+    this.#send([...updates, tagged(idle.tag, 'OK', 'Idle completed')])
+  }
+
+  async #idleGarbage(): Promise<void> {
+    await this.#idleWork
+    const idle = this.#idle as { tag: string }
+    this.#idle = null
+    this.#conn.submit({ type: 'mode', mode: 'command' })
+    this.#send([tagged(idle.tag, 'BAD', 'Expected DONE')])
+  }
+
+  // selected state (RFC 9051 §6.4)
+
+  async #close(cmd: Cmd<'CLOSE' | 'UNSELECT'>): Promise<Reply> {
+    const view = this.#v
+    if (cmd.name === 'CLOSE' && !view.readOnly) await this.#st.expunge(view.mailbox.id, null, this.#origin(), this.#conn.signal)
+    this.#deselect()
+    this.#state = 'authenticated'
+    this.#conn.submit({ type: 'state', state: 'authenticated' })
+    return { responses: [tagged(cmd.tag, 'OK', `${cmd.name} completed`)] }
+  }
+
+  #writable(): View {
+    const view = this.#v
+    if (view.readOnly) no('Mailbox is read-only', 'READ-ONLY' as ResponseCode['code'])
+    return view
+  }
+
+  async #expunge(cmd: Cmd<'EXPUNGE'>): Promise<Reply> {
+    const view = this.#writable()
+    const set = cmd.uids ? sortedUidSet(resolveSet(cmd.uids, true, view, this.#saved, false)) : null
+    if (set && !set.ranges.length) return { responses: [tagged(cmd.tag, 'OK', 'Expunge completed')] }
+    const r = await this.#st.expunge(view.mailbox.id, set, this.#origin(), this.#conn.signal)
+    for (const uid of uidsOf(r.expunged)) if (view.has(uid)) view.expunged.add(uid)
+    this.#dirty = true
+    const out = this.#expunged(view, view.expunged)
+    if (r.modseq !== null && r.modseq > view.highestModseq) view.highestModseq = r.modseq
+    const code: ResponseCode | undefined =
+      this.#qresync && r.modseq !== null ? { code: 'HIGHESTMODSEQ', modseq: r.modseq } : undefined
+    out.push(tagged(cmd.tag, 'OK', 'Expunge completed', code))
+    return { responses: out }
+  }
+
+  #checkCharset(charset: string | null): void {
+    if (charset !== null && !SEARCH_CHARSETS.includes(charset.toUpperCase() as never))
+      throw new Failure('NO', 'Unsupported charset', { code: 'BADCHARSET', charsets: [...SEARCH_CHARSETS] })
+  }
+
+  /** The matching UIDs the client knows, ascending. */
+  async #matches(keys: SearchKey): Promise<Uid[]> {
+    const view = this.#v
+    const query = compileSearch(keys, { view, saved: this.#saved })
+    const set = await this.#st.search(view.mailbox.id, query, this.#conn.signal)
+    const out: Uid[] = []
+    for (const [a, b] of set.ranges) {
+      const [from, to] = view.span(a, b)
+      for (let i = from; i < to; i++) out.push(view.uids[i] as Uid)
+    }
+    return out
+  }
+
+  async #maxModseq(uids: readonly Uid[]): Promise<Modseq | undefined> {
+    if (!uids.length) return undefined
+    let max = 0n
+    for await (const page of this.#st.fetchMeta(this.#v.mailbox.id, sortedUidSet(uids), ['modseq'], {}, this.#conn.signal))
+      for (const m of page) if (m.modseq !== undefined && m.modseq > max) max = m.modseq
+    return max
+  }
+
+  async #search(cmd: Cmd<'SEARCH'>): Promise<Reply> {
+    this.#checkCharset(cmd.charset)
+    const options = cmd.return
+    let uids: Uid[]
+    try {
+      uids = await this.#matches(cmd.keys)
+    } catch (err) {
+      if (options?.some((o) => o.option === 'SAVE')) this.#saved = []
+      throw err
+    }
+    const modseq = usesModseq(cmd.keys) ? await this.#maxModseq(uids) : undefined
+    const numbers = cmd.uid ? uids : uids.map((u) => this.#v.uidToSeq(u) as number)
+    const out: Response[] = []
+    if (options === null && !this.#rev2) {
+      out.push({ type: 'SEARCH', numbers, ...(modseq !== undefined && numbers.length ? { modseq } : {}) })
+    } else {
+      const data = this.#esearch(cmd.tag, cmd.uid, numbers, options ?? [], modseq, uids)
+      if (data) out.push({ type: 'ESEARCH', data })
+    }
+    out.push(tagged(cmd.tag, 'OK', 'Search completed'))
+    return { responses: out }
+  }
+
+  /** RFC 4731 ESEARCH (and RFC 5182 SAVE, RFC 9394 PARTIAL); null when SAVE is the only option. */
+  #esearch(
+    tag: string,
+    uid: boolean,
+    numbers: readonly number[],
+    options: readonly SearchReturnOption[],
+    modseq: Modseq | undefined,
+    uids: readonly Uid[],
+  ): EsearchData | null {
+    const names = new Set(options.map((o) => o.option))
+    if (names.has('SAVE')) this.#saved = [...uids]
+    if (names.size === 1 && names.has('SAVE')) return null
+    const all = names.size === 0 || (names.size === 1 && names.has('SAVE')) || names.has('ALL')
+    const data: { -readonly [K in keyof EsearchData]: EsearchData[K] } = { tag, uid }
+    const sorted = [...numbers].sort((a, b) => a - b)
+    if (names.has('MIN') && sorted.length) data.min = sorted[0] as number
+    if (names.has('MAX') && sorted.length) data.max = sorted.at(-1) as number
+    if (names.has('COUNT')) data.count = numbers.length
+    if (all && numbers.length) data.all = formatSet(sorted)
+    const partial = options.find((o) => o.option === 'PARTIAL') as { range: readonly [number, number] } | undefined
+    if (partial) {
+      const [x, y] = partial.range
+      const n = numbers.length
+      const lo = x < 0 ? n + x + 1 : x
+      const hi = y < 0 ? n + y + 1 : y
+      const picked = numbers.slice(Math.max(0, Math.min(lo, hi) - 1), Math.max(0, Math.max(lo, hi)))
+      data.partial = { range: partial.range, set: formatSet([...picked].sort((a, b) => a - b)) }
+    }
+    if (modseq !== undefined && numbers.length) data.modseq = modseq
+    return data
+  }
+
+  async #fetch(cmd: Cmd<'FETCH'>): Promise<Reply> {
+    const view = this.#v
+    const mailbox = view.mailbox.id
+    let uids = resolveSet(cmd.set, cmd.uid, view, this.#saved, !cmd.uid)
+    const changedSince = cmd.modifiers.changedSince
+    if (changedSince !== undefined && !this.#condstore) this.#enabled.add('CONDSTORE')
+    if (cmd.modifiers.vanished && (!cmd.uid || !this.#qresync || changedSince === undefined))
+      bad('VANISHED needs UID FETCH with CHANGEDSINCE and QRESYNC enabled')
+    const out: Response[] = []
+    if (cmd.modifiers.vanished && changedSince !== undefined) {
+      const gone = await this.#vanishedSince(mailbox, changedSince, cmd.set)
+      if (gone.length) out.push({ type: 'VANISHED', earlier: true, uids: formatSet(gone) })
+    }
+    if (cmd.modifiers.partial) uids = partialOf(uids, cmd.modifiers.partial)
+    const items = cmd.items
+    const modseq = this.#condstore && (changedSince !== undefined || items.some((i) => i.item === 'MODSEQ'))
+    const opts = { uid: cmd.uid, modseq }
+    const seen = setsSeen(items) && !view.readOnly
+    const fields = fetchFields(items, opts)
+    if (seen && !fields.includes('flags')) fields.push('flags')
+    if (!fields.includes('modseq')) fields.push('modseq')
+    let marked = new Set<Uid>()
+    if (seen && uids.length) {
+      const r = await this.#st.store(mailbox, sortedUidSet(uids), { op: 'add', flags: ['\\Seen'] }, null, this.#origin(), this.#conn.signal)
+      marked = new Set(uidsOf(r.modified))
+      if (marked.size) this.#dirty = true
+    }
+    const wanted = new Set(uids)
+    let found = 0
+    const page = this.#s.pageSize
+    const pending: Response[] = out
+    const metas = this.#st.fetchMeta(mailbox, sortedUidSet(uids), fields, changedSince === undefined ? {} : { changedSince }, this.#conn.signal)
+    for await (const batch of metas) {
+      for (const m of batch) {
+        if (!wanted.has(m.uid)) continue
+        found++
+        const seq = view.uidToSeq(m.uid)
+        if (seq === undefined) continue
+        const data = await fetchResponse(
+          this.#st,
+          m,
+          items,
+          { ...opts, addFlags: marked.has(m.uid), flags: (x) => this.#flags(view, x) },
+          this.#conn.signal,
+        )
+        if (m.modseq !== undefined && (marked.has(m.uid) || items.some((i) => i.item === 'FLAGS'))) view.reported.set(m.uid, m.modseq)
+        pending.push({ type: 'FETCH', seq, items: data })
+      }
+      if (pending.length >= page) this.#send(pending.splice(0))
+    }
+    const missing = changedSince === undefined && found < uids.length
+    out.push(
+      missing
+        ? tagged(cmd.tag, 'NO', 'Some messages were expunged', { code: 'EXPUNGEISSUED' })
+        : tagged(cmd.tag, 'OK', 'Fetch completed'),
+    )
+    return { responses: out }
+  }
+
+  /** UIDs expunged after `since` within `set` (RFC 7162 §3.2.6), from the change log. */
+  async #vanishedSince(mailbox: MailboxId, since: Modseq, set: SequenceSet): Promise<Uid[]> {
+    const ranges = set.type === 'set' ? set.ranges : []
+    const inSet = (uid: Uid) =>
+      ranges.some(([a, b]) => {
+        const x = a === '*' ? 0xffff_ffff : a
+        const y = b === '*' ? 0xffff_ffff : b
+        return uid >= Math.min(x, y) && uid <= Math.max(x, y)
+      })
+    const out = new Set<Uid>()
+    let cursor = since
+    for (;;) {
+      const r = await this.#st.changesSince(cursor, 1000, this.#conn.signal)
+      if (r.status === 'expired') return []
+      for (const c of r.changes)
+        if (c.type === 'expunge' && c.mailbox === mailbox) for (const uid of uidsOf(c.uids)) if (inSet(uid)) out.add(uid)
+      const last = r.changes.at(-1)
+      if (!r.more || !last) break
+      cursor = last.modseq
+    }
+    return [...out].filter((u) => !this.#v.has(u) || this.#v.expunged.has(u)).sort((a, b) => a - b)
+  }
+
+  async #storeCmd(cmd: Cmd<'STORE'>): Promise<Reply> {
+    const view = this.#writable()
+    const uids = resolveSet(cmd.set, cmd.uid, view, this.#saved, !cmd.uid)
+    if (cmd.unchangedSince !== undefined && !this.#condstore) this.#enabled.add('CONDSTORE')
+    const out: Response[] = []
+    if (!uids.length) return { responses: [tagged(cmd.tag, 'OK', 'Store completed')] }
+    const op = cmd.op === '+' ? 'add' : cmd.op === '-' ? 'remove' : 'replace'
+    const set = sortedUidSet(uids)
+    const r = await this.#st.store(
+      view.mailbox.id,
+      set,
+      { op, flags: cmd.flags as Flag[] },
+      cmd.unchangedSince ?? null,
+      this.#origin(),
+      this.#conn.signal,
+    )
+    this.#dirty = true
+    const failed = new Set(uidsOf(r.failed))
+    const modified = new Set(uidsOf(r.modified))
+    const report = !cmd.silent || (this.#condstore && modified.size > 0)
+    if (report) {
+      for await (const page of this.#st.fetchMeta(view.mailbox.id, set, ['flags', 'modseq'], {}, this.#conn.signal)) {
+        for (const m of page) {
+          if (failed.has(m.uid)) continue
+          const seq = view.uidToSeq(m.uid)
+          if (seq === undefined) continue
+          if (m.modseq !== undefined) view.reported.set(m.uid, m.modseq)
+          if (cmd.silent && !modified.has(m.uid)) continue
+          const items: FetchResponseItem[] = []
+          if (cmd.uid || this.#qresync) items.push({ item: 'UID', uid: m.uid })
+          if (!cmd.silent) items.push({ item: 'FLAGS', flags: this.#flags(view, m) })
+          if (this.#condstore && m.modseq !== undefined) items.push({ item: 'MODSEQ', modseq: m.modseq })
+          out.push({ type: 'FETCH', seq, items })
+        }
+      }
+    }
+    if (failed.size) {
+      const nums = [...failed].map((u) => (cmd.uid ? u : (view.uidToSeq(u) as number))).sort((a, b) => a - b)
+      out.push(tagged(cmd.tag, 'OK', 'Conditional store failed', { code: 'MODIFIED', set: formatSet(nums) }))
+    } else out.push(tagged(cmd.tag, 'OK', 'Store completed'))
+    return { responses: out }
+  }
+
+  async #copy(cmd: Cmd<'COPY' | 'MOVE'>): Promise<Reply> {
+    const view = cmd.name === 'MOVE' ? this.#writable() : this.#v
+    const uids = resolveSet(cmd.set, cmd.uid, view, this.#saved, !cmd.uid)
+    const to = await this.#find(cmd.mailbox, 'TRYCREATE')
+    if (!uids.length) return { responses: [tagged(cmd.tag, 'OK', `${cmd.name} completed`)] }
+    const move = cmd.name === 'MOVE'
+    const r = await this.#st.copy(view.mailbox.id, sortedUidSet(uids), to.id, move, this.#origin(), this.#conn.signal)
+    this.#dirty = true
+    const out: Response[] = []
+    const from = r.mapping.map(([a]) => a)
+    const dest = r.mapping.map(([, b]) => b)
+    const code: ResponseCode | undefined = r.mapping.length
+      ? { code: 'COPYUID', uidValidity: r.uidValidity, from: formatList(from), to: formatList(dest) }
+      : undefined
+    if (move) {
+      if (code) out.push({ type: 'status', status: 'OK', code, text: 'Moved UIDs' })
+      for (const uid of from) if (view.has(uid)) view.expunged.add(uid)
+      out.push(...this.#expunged(view, view.expunged))
+      out.push(tagged(cmd.tag, 'OK', 'Move completed'))
+    } else out.push(tagged(cmd.tag, 'OK', 'Copy completed', code))
+    return { responses: out }
+  }
+
+  /** One APPEND message's bytes as a committed blob; streamed literals were written while they arrived. */
+  async #blob(m: AppendMessage, streamed: () => Promise<BlobWriteResult | { nul: true } | { error: unknown }> | undefined) {
+    if (m.data.type !== 'literal') return no('CATENATE is not supported', 'CANNOT')
+    const literal = m.data.literal
+    if (literal.kind === 'streamed') {
+      const r = await streamed()
+      if (!r) return no('Message literal missing', 'SERVERBUG')
+      if ('nul' in r) return bad('NUL in a non-binary literal; use literal8')
+      if ('error' in r) throw r.error
+      return r
+    }
+    if (!literal.bytes.length) no('Cannot save an empty message')
+    const w = this.#st.blobWriter(this.#conn.signal)
+    try {
+      await w.write(literal.bytes)
+      return await w.commit(this.#conn.signal)
+    } catch (err) {
+      await w.abort().catch(() => undefined)
+      throw err
+    }
+  }
+
+  #appendInput(m: AppendMessage, blob: BlobWriteResult): AppendInput {
+    if (blob.size > this.#s.appendLimit) no('Message too large', 'TOOBIG')
+    const date = m.internalDate === null ? this.#now() : Date.parse(m.internalDate)
+    return { blob, flags: m.flags as Flag[], internalDate: date }
+  }
+
+  #now(): number {
+    return (this.#deps.now ?? Date.now)()
+  }
+
+  async #append(cmd: Cmd<'APPEND'>): Promise<Reply> {
+    const streamed = this.#streamed
+    let next = 0
+    const take = () => streamed[next++]
+    const inputs: AppendInput[] = []
+    for (const m of cmd.messages) inputs.push(this.#appendInput(m, await this.#blob(m, take)))
+    const mb = await this.#find(cmd.mailbox, 'TRYCREATE')
+    const r = await this.#st.append(mb.id, inputs, this.#origin(), this.#conn.signal)
+    if (this.#view?.mailbox.id === mb.id) this.#dirty = true
+    return {
+      responses: [
+        tagged(cmd.tag, 'OK', 'Append completed', { code: 'APPENDUID', uidValidity: r.uidValidity, uids: formatList(r.uids) }),
+      ],
+    }
+  }
+
+  async #replace(cmd: Cmd<'REPLACE'>): Promise<Reply> {
+    const view = this.#writable()
+    const target = cmd.target
+    const old = cmd.uid
+      ? target === '*'
+        ? view.uids[view.exists - 1]
+        : view.has(target)
+          ? target
+          : undefined
+      : view.seqToUid(target === '*' ? view.exists : target)
+    if (old === undefined) bad('Invalid messageset')
+    const input = this.#appendInput(cmd.message, await this.#blob(cmd.message, () => this.#streamed[0]))
+    const mb = await this.#find(cmd.mailbox, 'TRYCREATE')
+    const out: Response[] = []
+    let code: ResponseCode
+    if (mb.id === view.mailbox.id) {
+      const r = await this.#st.replace(mb.id, old as Uid, input, this.#origin(), this.#conn.signal)
+      code = { code: 'APPENDUID', uidValidity: mb.uidValidity, uids: String(r.uid) }
+    } else {
+      const r = await this.#st.append(mb.id, [input], this.#origin(), this.#conn.signal)
+      await this.#st.store(view.mailbox.id, sortedUidSet([old as Uid]), { op: 'add', flags: ['\\Deleted'] }, null, this.#origin(), this.#conn.signal)
+      await this.#st.expunge(view.mailbox.id, sortedUidSet([old as Uid]), this.#origin(), this.#conn.signal)
+      code = { code: 'APPENDUID', uidValidity: r.uidValidity, uids: formatList(r.uids) }
+    }
+    this.#dirty = true
+    out.push({ type: 'status', status: 'OK', code, text: 'Replacement message saved' })
+    view.expunged.add(old as Uid)
+    out.push(...this.#expunged(view, view.expunged))
+    out.push(tagged(cmd.tag, 'OK', 'Replace completed'))
+    return { responses: out }
+  }
+
+  async #sort(cmd: Cmd<'SORT'>): Promise<Reply> {
+    this.#checkCharset(cmd.charset)
+    const view = this.#v
+    const query = compileSearch(cmd.keys, { view, saved: this.#saved })
+    const keys = cmd.criteria.map((c) => ({ key: SORT_KEYS[c.key], reverse: c.reverse }))
+    const sorted = await this.#st.sort(view.mailbox.id, keys, query, this.#conn.signal)
+    const uids = [...sorted].filter((u) => view.has(u))
+    const numbers = cmd.uid ? uids : uids.map((u) => view.uidToSeq(u) as number)
+    const out: Response[] = []
+    const modseq = usesModseq(cmd.keys) ? await this.#maxModseq(uids) : undefined
+    if (cmd.return === null) out.push({ type: 'SORT', numbers, ...(modseq !== undefined && numbers.length ? { modseq } : {}) })
+    else {
+      const data = this.#esearch(cmd.tag, cmd.uid, numbers, cmd.return, modseq, uids)
+      if (data) {
+        const names = new Set(cmd.return.map((o) => o.option))
+        const all = names.size === 0 || names.has('ALL')
+        const ordered: { -readonly [K in keyof EsearchData]: EsearchData[K] } = { ...data }
+        if (names.has('MIN') && numbers.length) ordered.min = numbers[0] as number
+        if (names.has('MAX') && numbers.length) ordered.max = numbers.at(-1) as number
+        if (all && numbers.length) ordered.all = formatList(numbers)
+        if (data.partial) {
+          const [x, y] = data.partial.range
+          const n = numbers.length
+          const lo = x < 0 ? n + x + 1 : x
+          const hi = y < 0 ? n + y + 1 : y
+          ordered.partial = { range: data.partial.range, set: formatList(numbers.slice(Math.max(0, Math.min(lo, hi) - 1), Math.max(lo, hi))) }
+        }
+        out.push({ type: 'ESEARCH', data: ordered })
+      }
+    }
+    out.push(tagged(cmd.tag, 'OK', 'Sort completed'))
+    return { responses: out }
+  }
+
+  async #thread(cmd: Cmd<'THREAD'>): Promise<Reply> {
+    this.#checkCharset(cmd.charset)
+    const algorithm = cmd.algorithm.toUpperCase()
+    if (algorithm !== 'ORDEREDSUBJECT' && algorithm !== 'REFERENCES') bad('Unknown thread algorithm')
+    const view = this.#v
+    const query = compileSearch(cmd.keys, { view, saved: this.#saved })
+    const tree = await this.#st.thread(view.mailbox.id, algorithm as 'ORDEREDSUBJECT' | 'REFERENCES', query, this.#conn.signal)
+    type Node = { readonly uid: number | null; readonly children: readonly Node[] }
+    const map = (n: Node): Node => ({
+      uid: n.uid === null ? null : cmd.uid ? n.uid : (view.uidToSeq(n.uid) ?? null),
+      children: n.children.map(map),
+    })
+    return { responses: [{ type: 'THREAD', threads: tree.map(map) }, tagged(cmd.tag, 'OK', 'Thread completed')] }
+  }
+
+  async #quota(cmd: Cmd<'GETQUOTA' | 'GETQUOTAROOT' | 'SETQUOTA'>): Promise<Reply> {
+    if (cmd.name === 'SETQUOTA') no('Quota is set by the administrator', 'NOPERM')
+    const roots = await this.#st.quota(this.#conn.signal)
+    const out: Response[] = []
+    const quota = (root: (typeof roots)[number]): Response => ({
+      type: 'QUOTA',
+      root: root.name,
+      resources: [...root.resources]
+        .filter(([, r]) => r.limit !== null)
+        .map(([name, r]) => ({
+          name,
+          usage: name === 'STORAGE' ? Math.ceil(r.usage / 1024) : r.usage,
+          limit: name === 'STORAGE' ? Math.floor((r.limit as number) / 1024) : (r.limit as number),
+        })),
+    })
+    if (cmd.name === 'GETQUOTAROOT') {
+      const mb = await this.#find(cmd.mailbox)
+      out.push({ type: 'QUOTAROOT', mailbox: mb.name, roots: roots.map((r) => r.name) })
+      for (const root of roots) out.push(quota(root))
+    } else {
+      const root = roots.find((r) => r.name === cmd.root)
+      if (!root) no('No such quota root', 'NONEXISTENT')
+      out.push(quota(root as (typeof roots)[number]))
+    }
+    out.push(tagged(cmd.tag, 'OK', `${cmd.name} completed`))
+    return { responses: out }
+  }
+
+  async #acl(cmd: Cmd<'GETACL' | 'SETACL' | 'DELETEACL' | 'LISTRIGHTS' | 'MYRIGHTS'>): Promise<Reply> {
+    const mb = await this.#find(cmd.mailbox)
+    const out: Response[] = []
+    switch (cmd.name) {
+      case 'GETACL':
+        out.push({ type: 'ACL', mailbox: mb.name, entries: await this.#st.getAcl(mb.id, this.#conn.signal) })
+        break
+      case 'MYRIGHTS':
+        out.push({ type: 'MYRIGHTS', mailbox: mb.name, rights: await this.#st.myRights(mb.id, this.#conn.signal) })
+        break
+      case 'LISTRIGHTS':
+        out.push({
+          type: 'LISTRIGHTS',
+          mailbox: mb.name,
+          identifier: cmd.identifier,
+          required: '',
+          optional: ['l', 'r', 's', 'w', 'i', 'p', 'k', 'x', 't', 'e', 'a'],
+        })
+        break
+      case 'SETACL': {
+        const mod = cmd.rights[0]
+        const letters = mod === '+' || mod === '-' ? cmd.rights.slice(1) : cmd.rights
+        if (!/^[lrswipkxteacd0-9]*$/.test(letters)) bad('Invalid rights')
+        let rights = letters
+        if (mod === '+' || mod === '-') {
+          const current = (await this.#st.getAcl(mb.id, this.#conn.signal)).find((e) => e.identifier === cmd.identifier)?.rights ?? ''
+          rights = mod === '+' ? current + letters : [...current].filter((c) => !letters.includes(c)).join('')
+        }
+        await this.#st.setAcl(mb.id, { identifier: cmd.identifier, rights }, this.#conn.signal)
+        break
+      }
+      case 'DELETEACL':
+        await this.#st.setAcl(mb.id, { identifier: cmd.identifier, rights: null }, this.#conn.signal)
+        break
+    }
+    out.push(tagged(cmd.tag, 'OK', `${cmd.name} completed`))
+    return { responses: out }
+  }
+
+  async #metadata(cmd: Cmd<'GETMETADATA' | 'SETMETADATA'>): Promise<Reply> {
+    const mb = cmd.mailbox && cmd.mailbox.name !== '' ? await this.#find(cmd.mailbox) : null
+    if (cmd.name === 'SETMETADATA') {
+      await this.#st.setMetadata(mb?.id ?? null, cmd.entries, this.#conn.signal)
+      return { responses: [tagged(cmd.tag, 'OK', 'Setmetadata completed')] }
+    }
+    const opts = { depth: cmd.options.depth ?? 0, ...(cmd.options.maxSize === undefined ? {} : { maxSize: cmd.options.maxSize }) }
+    const all = await this.#st.getMetadata(mb?.id ?? null, cmd.entries, { depth: opts.depth }, this.#conn.signal)
+    const fits = all.filter((e) => opts.maxSize === undefined || (e.value?.length ?? 0) <= opts.maxSize)
+    const out: Response[] = []
+    if (fits.length) out.push({ type: 'METADATA', mailbox: mb?.name ?? '', entries: fits.map((e) => ({ name: e.name, value: e.value })) })
+    const longest = Math.max(0, ...all.filter((e) => !fits.includes(e)).map((e) => e.value?.length ?? 0))
+    out.push(
+      tagged(cmd.tag, 'OK', 'Getmetadata completed', longest ? { code: 'METADATA', problem: 'LONGENTRIES', value: longest } : undefined),
+    )
+    return { responses: out }
+  }
+
+  #uidBatches(cmd: Cmd<'UIDBATCHES'>): Reply {
+    const view = this.#v
+    const batches: [Uid, Uid][] = []
+    const [from, to] = cmd.range ? [cmd.range[0] - 1, cmd.range[1]] : [0, Math.ceil(view.exists / cmd.size)]
+    for (let b = Math.max(0, from); b < to; b++) {
+      const hiIdx = view.exists - 1 - b * cmd.size
+      if (hiIdx < 0) break
+      const loIdx = Math.max(0, hiIdx - cmd.size + 1)
+      batches.push([view.uids[hiIdx] as Uid, view.uids[loIdx] as Uid])
+    }
+    return { responses: [{ type: 'UIDBATCHES', tag: cmd.tag, batches }, tagged(cmd.tag, 'OK', 'UIDBATCHES completed')] }
+  }
+}
+
+const SORT_KEYS = {
+  ARRIVAL: 'arrival',
+  CC: 'cc',
+  DATE: 'date',
+  FROM: 'from',
+  SIZE: 'size',
+  SUBJECT: 'subject',
+  TO: 'to',
+  DISPLAYFROM: 'displayFrom',
+  DISPLAYTO: 'displayTo',
+} as const
+
+/** INBOX is case-insensitive (RFC 9051 §5.1). */
+export function normalName(name: string): string {
+  return /^inbox(\/|$)/i.test(name) ? `INBOX${name.slice(5)}` : name
+}
+
+/** A UID list in its own order, ranges where consecutive (COPYUID / APPENDUID keep source and destination aligned). */
+function formatList(list: readonly number[]): string {
+  const parts: string[] = []
+  let i = 0
+  while (i < list.length) {
+    let j = i
+    while (j + 1 < list.length && (list[j + 1] as number) === (list[j] as number) + 1) j++
+    parts.push(j === i ? `${list[i]}` : `${list[i]}:${list[j]}`)
+    i = j + 1
+  }
+  return parts.join(',')
+}
+
+/** RFC 9394 PARTIAL on FETCH: a 1-based range of the matched messages, negative from the end. */
+function partialOf(uids: Uid[], [x, y]: readonly [number, number]): Uid[] {
+  const n = uids.length
+  const lo = x < 0 ? n + x + 1 : x
+  const hi = y < 0 ? n + y + 1 : y
+  return uids.slice(Math.max(0, Math.min(lo, hi) - 1), Math.max(0, Math.max(lo, hi)))
+}
+
+function unionRanges(ranges: [number, number][]): { ranges: [number, number][] } {
+  const sorted = ranges.toSorted((a, b) => a[0] - b[0])
+  const out: [number, number][] = []
+  for (const [a, b] of sorted) {
+    const last = out.at(-1)
+    if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return { ranges: out }
+}
+
+export type { FetchItem }

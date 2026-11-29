@@ -12,6 +12,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@haraka/auth": "*",
     "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/message-index": "*",
