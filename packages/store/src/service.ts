@@ -1,5 +1,6 @@
-import type { AccountId, BlobId, Cancellable, MailboxId, MessageId, Modseq, Uid } from '@haraka/core'
-import type { IndexBuilder, MessageIndex, MessageIndexer } from '@haraka/message-index'
+import { createHash } from 'node:crypto'
+import type { AccountId, BlobId, Cancellable, MailboxId, MessageId, Modseq, ThreadId, Uid } from '@haraka/core'
+import type { IndexBuilder, MessageIndex, MessageIndexer, ThreadKeys } from '@haraka/message-index'
 import type {
   AccountEvent,
   AccountStore,
@@ -102,6 +103,46 @@ export function sectionRange(index: MessageIndex, section: string): { start: num
   return { ...part.body, encoding: part.transferEncoding }
 }
 
+/**
+ * THREADID (RFC 8474) and JMAP threadId without a lookup: messages that name the same conversation root share a
+ * thread. The root is the first References id, else In-Reply-To, else the message's own Message-ID; the account is
+ * hashed in so ids do not correlate across accounts. Null (a new thread) for a message without any id. Known limit
+ * (decision N5): a reply whose References omit the root, or a parent stored after a child that names a different
+ * root, starts a separate thread; a Message-ID index in the drivers is the later fix.
+ */
+export function threadIdFor(account: AccountId, thread: ThreadKeys): ThreadId | null {
+  const root = thread.references[0] ?? thread.inReplyTo ?? thread.messageId
+  if (root === null) return null
+  return `T${createHash('sha256').update(`${account}\u0000${root}`).digest('base64url').slice(0, 16)}` as ThreadId
+}
+
+/**
+ * Joins replies whose References omit the root (Outlook's In-Reply-To-only replies, trimmed list References) to the
+ * thread of a parent this process stored recently: the newest referenced id found wins, else `threadIdFor`. Bounded,
+ * oldest out; empty after a restart, when only the root rule applies.
+ */
+export class ThreadAssigner {
+  readonly #seen = new Map<string, ThreadId>()
+  readonly #limit: number
+
+  constructor(limit = 50_000) {
+    this.#limit = limit
+  }
+
+  assign(account: AccountId, thread: ThreadKeys): ThreadId | null {
+    const refs = [thread.inReplyTo, ...thread.references.toReversed()].filter((r): r is string => r !== null)
+    const known = refs.map((r) => this.#seen.get(`${account}\u0000${r}`)).find((t) => t !== undefined)
+    const id = known ?? threadIdFor(account, thread)
+    if (id !== null && thread.messageId !== null) {
+      const k = `${account}\u0000${thread.messageId}`
+      this.#seen.delete(k)
+      this.#seen.set(k, id)
+      if (this.#seen.size > this.#limit) this.#seen.delete(this.#seen.keys().next().value as string)
+    }
+    return id
+  }
+}
+
 interface Pending {
   readonly builder: IndexBuilder
   readonly at: number
@@ -115,6 +156,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
   const pageSize = opts.pageSize ?? 500
   const now = opts.now ?? Date.now
   const pending = new Map<BlobId, Pending>()
+  const threads = new ThreadAssigner()
 
   async function indexFor(input: AppendInput, signal?: Cancellable): Promise<MessageIndex> {
     const meta = { blob: input.blob.id, internalDate: input.internalDate }
@@ -129,16 +171,18 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
     return builder.end(meta)
   }
 
-  async function newMessage(input: AppendInput, signal?: Cancellable): Promise<NewMessage> {
+  async function newMessage(account: AccountId, input: AppendInput, signal?: Cancellable): Promise<NewMessage> {
     if (opts.maxMessageSize !== undefined && input.blob.size > opts.maxMessageSize)
       throw new StoreError('STORE_TOO_BIG', `message of ${input.blob.size} bytes is over the limit`)
     if (!(await blobs.has(input.blob.id, signal)))
       throw new StoreError('BLOB_NOT_FOUND', `blob ${input.blob.id} is not stored`)
+    const index = await indexFor(input, signal)
     return {
       blob: input.blob.id,
-      index: await indexFor(input, signal),
+      index,
       flags: input.flags,
       internalDate: input.internalDate,
+      threadId: threads.assign(account, index.thread),
     }
   }
 
@@ -254,7 +298,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
       },
       async append(mailbox, messages, origin, signal) {
         const prepared: NewMessage[] = []
-        for (const m of messages) prepared.push(await newMessage(m, signal))
+        for (const m of messages) prepared.push(await newMessage(account, m, signal))
         const result = await d.append(mailbox, prepared, signal)
         await publish(mailbox, result.modseq, ['append'])
         if (opts.onEvent)
@@ -266,7 +310,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         return result
       },
       async replace(mailbox, old, message, origin, signal) {
-        const result = await d.replace(mailbox, old, await newMessage(message, signal), signal)
+        const result = await d.replace(mailbox, old, await newMessage(account, message, signal), signal)
         await publish(mailbox, result.modseq, ['append', 'expunge'])
         if (opts.onEvent) {
           const mb = await info(mailbox, signal)
@@ -334,6 +378,12 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         await d.deleteMailbox(mailbox, signal)
         await mailboxChanged({ ...mb, modseq: await d.highestModseq(signal) }, 'deleted', 'mailbox-delete', origin)
       },
+      async updateMailbox(mailbox, patch, origin, signal) {
+        const before = await info(mailbox, signal)
+        const mb = await d.updateMailbox(mailbox, patch, signal)
+        if (mb.modseq !== before.modseq) await mailboxChanged(mb, 'updated', 'mailbox-update', origin)
+        return mb
+      },
       async subscribe(name, subscribed, signal) {
         await d.setSubscribed(name, subscribed, signal)
         await publish(null, await d.highestModseq(signal), ['mailbox-update'])
@@ -349,7 +399,9 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
       },
       getMetadata: (mailbox, names, o, signal) => d.getMetadata(mailbox, names, o, signal),
       async setMetadata(mailbox, entries, signal) {
-        await publish(mailbox, await d.setMetadata(mailbox, entries, signal), ['metadata'])
+        const modseq = await d.setMetadata(mailbox, entries, signal)
+        await publish(mailbox, modseq, ['metadata'])
+        return modseq
       },
       quota: (signal) => d.quota(signal),
       changesSince: (modseq, limit, signal) => d.changesSince(modseq, limit, signal),
@@ -365,7 +417,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
 
     async function mailboxChanged(
       mb: MailboxInfo,
-      change: 'created' | 'renamed' | 'deleted',
+      change: 'created' | 'renamed' | 'deleted' | 'updated',
       type: ChangeType,
       origin: ChangeOrigin,
     ) {

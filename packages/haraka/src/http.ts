@@ -1,7 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 import type { AddressInfo } from 'node:net'
-import { Readable } from 'node:stream'
+import { type Duplex, Readable } from 'node:stream'
 import type { Logger } from '@haraka/core'
 import type { HttpMount } from './service.ts'
 
@@ -100,6 +100,11 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
   const server = opts.tls
     ? https.createServer({ key: pem(opts.tls.key), cert: pem(opts.tls.cert) }, handler)
     : http.createServer(handler)
+  server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+    const mount = matchMount(opts.mounts(), new URL(req.url as string, 'http://x').pathname)
+    if (mount?.upgrade) mount.upgrade(req, socket, head)
+    else socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
+  })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(opts.port, opts.host, () => {

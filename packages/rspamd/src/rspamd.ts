@@ -1,0 +1,204 @@
+import { type BlobId, type Cancellable, defineCheckFor, definePluginFor, type MessageBody } from '@haraka/core'
+import { type Infer, schema } from '@haraka/config'
+import type { SmtpHooks, SmtpNeeds } from '@haraka/smtp'
+import { type StoreHooks, storeServiceRef, uidSet } from '@haraka/store'
+
+export const rspamdConfigShape = {
+  main: {
+    /** The normal worker (`/checkv2`). */
+    url: 'url=http://127.0.0.1:11333',
+    /** The controller worker (`/learnspam`, `/learnham`). */
+    controller_url: 'url=http://127.0.0.1:11334',
+    /** The controller password, sent as the `Password` header. */
+    password: 'secret?',
+    timeout: 'duration=30s',
+    /** Messages above this are not scanned (finding `action=skipped`). */
+    max_size: 'bytes=20MB',
+    /** Apply the `milter.add_headers` / `remove_headers` Rspamd returns (X-Spam, X-Rspamd-*). */
+    headers: 'bool=true',
+    /** Train from Junk moves (the store's `message_moved` hook). */
+    learn: 'bool=true',
+  },
+} as const
+
+export type RspamdConfig = Infer<typeof rspamdConfigShape>
+
+/** Rspamd's actions with spaces as underscores: `no_action`, `greylist`, `add_header`, `rewrite_subject`, `soft_reject`, `reject`. */
+export type RspamdAction =
+  | 'no_action'
+  | 'greylist'
+  | 'add_header'
+  | 'rewrite_subject'
+  | 'soft_reject'
+  | 'reject'
+  | 'skipped'
+  | 'error'
+
+interface CheckReply {
+  readonly action?: string
+  readonly score?: number
+  readonly required_score?: number
+  readonly symbols?: Readonly<Record<string, { readonly score?: number }>>
+  readonly milter?: {
+    readonly add_headers?: Readonly<
+      Record<string, string | { readonly value: string } | readonly { readonly value: string }[]>
+    >
+    readonly remove_headers?: Readonly<Record<string, number>>
+  }
+}
+
+/** The SMTP facts Rspamd uses, as `/checkv2` request headers (Rspamd protocol docs). */
+export interface ScanEnvelope {
+  readonly ip: string
+  readonly helo: string | null
+  readonly from: string
+  readonly rcpts: readonly string[]
+  readonly queueId: string
+  readonly user: string | null
+}
+
+/** One `/checkv2` call. Exported for the learn path and tests; the check is the usual entry. */
+export async function scan(
+  cfg: RspamdConfig['main'],
+  env: ScanEnvelope,
+  body: ReadableStream<Uint8Array>,
+  signal?: Cancellable,
+): Promise<CheckReply> {
+  const headers = new Headers({ IP: env.ip, From: env.from, 'Queue-Id': env.queueId })
+  if (env.helo) headers.set('Helo', env.helo)
+  if (env.user) headers.set('User', env.user)
+  for (const r of env.rcpts) headers.append('Rcpt', r)
+  const res = await fetch(new URL('/checkv2', cfg.url), {
+    method: 'POST',
+    headers,
+    body,
+    duplex: 'half',
+    signal: AbortSignal.any([AbortSignal.timeout(cfg.timeout), ...(signal ? [signal as AbortSignal] : [])]),
+  } as RequestInit)
+  if (!res.ok) throw new Error(`rspamd HTTP ${res.status}`)
+  return (await res.json()) as CheckReply
+}
+
+const defineCheck = defineCheckFor<SmtpHooks<MessageBody>, SmtpNeeds<MessageBody>>()
+
+const values = (v: string | { readonly value: string } | readonly { readonly value: string }[]): string[] =>
+  typeof v === 'string' ? [v] : Array.isArray(v) ? v.map((x) => x.value) : [(v as { value: string }).value]
+
+/**
+ * Rspamd over its HTTP API (`/checkv2`), as a check: findings `action` (Rspamd's action, spaces as underscores), `score`, `required`, `symbols`
+ * (names, highest score first). Defaults: `action=reject` → 550 5.7.1, `action=soft_reject` and `action=greylist`
+ * → 451 4.7.1; `add_header`/`rewrite_subject` go to Junk through the `junk` policy. An unreachable Rspamd gives
+ * `action=error` and no verdict, so mail keeps flowing (`action=error = tempfail` makes it strict).
+ */
+export const rspamdCheck = defineCheck<
+  { action: RspamdAction; score: number; required: number; symbols: string[] },
+  'body',
+  RspamdConfig,
+  'data_post'
+>({
+  name: 'rspamd',
+  phase: 'data_post',
+  needs: ['body'],
+  config: { file: 'rspamd.ini', schema: schema(rspamdConfigShape) },
+  defaults: {
+    'action=reject': 'reject 550 5.7.1 Message rejected as spam',
+    'action=soft_reject': 'tempfail 451 4.7.1 Try again later',
+    'action=greylist': 'tempfail 451 4.7.1 Greylisted, try again later',
+  },
+  async run(ctx, { body }) {
+    const cfg = ctx.config.main
+    const none = { score: 0, required: 0, symbols: [] as string[] }
+    if (body.size > cfg.max_size) return { action: 'skipped', ...none }
+    let reply: CheckReply
+    try {
+      reply = await scan(
+        cfg,
+        {
+          ip: ctx.remote.ip,
+          helo: ctx.session.hello?.host ?? null,
+          from: ctx.txn.mailFrom?.address ?? '',
+          rcpts: ctx.txn.rcpts.map((r) => r.address.address),
+          queueId: ctx.txn.id,
+          user: ctx.session.auth?.username ?? null,
+        },
+        body.stream({ edited: false }),
+        ctx.signal,
+      )
+    } catch (err) {
+      ctx.log.warn(`rspamd unavailable: ${(err as Error).message}`)
+      return { action: 'error', ...none }
+    }
+    if (cfg.headers) {
+      for (const name of Object.keys(reply.milter?.remove_headers ?? {})) ctx.headers.remove(name)
+      for (const [name, v] of Object.entries(reply.milter?.add_headers ?? {})) {
+        for (const value of values(v)) ctx.headers.add(name, value)
+      }
+    }
+    const symbols = Object.entries(reply.symbols ?? {})
+      .sort(([, a], [, b]) => (b.score ?? 0) - (a.score ?? 0))
+      .map(([name]) => name)
+    return {
+      action: (reply.action ?? 'no action').replaceAll(' ', '_') as RspamdAction,
+      score: reply.score ?? 0,
+      required: reply.required_score ?? 0,
+      symbols,
+    }
+  },
+})
+
+const isJunk = (m: { readonly specialUse: readonly string[] }) => m.specialUse.includes('\\Junk')
+const isTrash = (m: { readonly specialUse: readonly string[] }) => m.specialUse.includes('\\Trash')
+
+/** POSTs one message to `/learnspam` or `/learnham`; resolves to Rspamd's answer, or rejects. */
+export async function learn(
+  cfg: RspamdConfig['main'],
+  kind: 'spam' | 'ham',
+  body: ReadableStream<Uint8Array>,
+  signal?: Cancellable,
+): Promise<{ readonly success?: boolean; readonly error?: string }> {
+  const headers = new Headers(cfg.password ? { Password: cfg.password } : {})
+  const res = await fetch(new URL(`/learn${kind}`, cfg.controller_url), {
+    method: 'POST',
+    headers,
+    body,
+    duplex: 'half',
+    signal: AbortSignal.any([AbortSignal.timeout(cfg.timeout), ...(signal ? [signal as AbortSignal] : [])]),
+  } as RequestInit)
+  const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string }
+  // Rspamd answers 208 for a message it already learned
+  if (!res.ok && res.status !== 208) throw new Error(`rspamd learn${kind} HTTP ${res.status}: ${json.error ?? ''}`)
+  return json
+}
+
+/**
+ * Spam training from the user's own sorting (07 §5): a move into `\Junk` learns spam, a move out of `\Junk` (not to
+ * `\Trash`) learns ham. It reads the moved messages from the store after the commit, as the observe hook fires.
+ */
+export const rspamdLearn = definePluginFor<StoreHooks>()<RspamdConfig>({
+  name: 'rspamd_learn',
+  config: { file: 'rspamd.ini', schema: schema(rspamdConfigShape) },
+  hooks: {
+    async message_moved(ctx, from, to, mapping) {
+      if (!ctx.config.main.learn) return
+      const kind = isJunk(to) && !isJunk(from) ? 'spam' : isJunk(from) && !isJunk(to) && !isTrash(to) ? 'ham' : null
+      if (!kind) return
+      const store = await ctx.services.get(storeServiceRef).open(ctx.event.account, ctx.signal)
+      try {
+        const uids = mapping.map(([, uid]) => uid)
+        for await (const page of store.fetchMeta(to.id, uidSet(uids), ['blob', 'size'], {}, ctx.signal)) {
+          for (const m of page) {
+            const body = await store.openPart({ blob: m.blob as BlobId, start: 0, end: m.size as number }, ctx.signal)
+            try {
+              await learn(ctx.config.main, kind, body, ctx.signal)
+              ctx.log.info(`rspamd learned uid ${m.uid} as ${kind}`)
+            } catch (err) {
+              ctx.log.warn(`rspamd learn${kind} failed for uid ${m.uid}: ${(err as Error).message}`)
+            }
+          }
+        }
+      } finally {
+        await store.close()
+      }
+    },
+  },
+})

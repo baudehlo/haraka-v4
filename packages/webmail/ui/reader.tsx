@@ -1,0 +1,308 @@
+import type { JSX } from 'preact'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { draftFromEmail, emptyDraft, forwardDraft, parseAddresses, replyDraft } from '../src/compose.ts'
+import { addressList, displayName, formatSize, fullDate, hue, initials, linkify, quoteBlocks } from '../src/format.ts'
+import type { Email, EmailBodyPart } from '../src/jmap/types.ts'
+import { FRAME_SANDBOX } from '../src/sanitise.ts'
+import { saveBlob, useApp, useStore } from './hooks.ts'
+import { Icon } from './icons.tsx'
+
+export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
+  const { model } = useApp()
+  const role = useStore(model.store, (s) => s.mailboxes.find((m) => m.id === s.view.mailboxId)?.role ?? null)
+  const count = useStore(model.store, (s) => s.selected.size)
+  const act = (fn: () => Promise<void>) => () => {
+    fn().catch(() => {})
+  }
+  return (
+    <div class="toolbar" role="toolbar" aria-label="Actions">
+      {count > 0 ? <span class="sel-count">{count} selected</span> : null}
+      <button type="button" class="icon-btn" title="Archive (e)" onClick={act(() => model.archive())}>
+        <Icon name="archive" label="Archive" />
+      </button>
+      <button type="button" class="icon-btn" title="Delete (#)" onClick={act(() => model.remove())}>
+        <Icon name="trash" label="Delete" />
+      </button>
+      {role !== 'junk' ? (
+        <button type="button" class="icon-btn" title="Spam (!)" onClick={act(() => model.markSpam())}>
+          <Icon name="spam" label="Spam" />
+        </button>
+      ) : null}
+      <button type="button" class="icon-btn" title="Move (m)" onClick={onMove}>
+        <Icon name="move" label="Move" />
+      </button>
+      <button type="button" class="icon-btn" title="Flag (s)" onClick={act(() => model.toggleFlag())}>
+        <Icon name="flag" label="Flag" />
+      </button>
+      <button type="button" class="icon-btn" title="Read / unread" onClick={act(() => model.toggleRead())}>
+        <Icon name="unread" label="Toggle read" />
+      </button>
+      {count > 0 ? (
+        <button type="button" class="link" onClick={() => model.clearSelection()}>
+          Clear
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+export function Reader({ onBack }: { onBack: () => void }): JSX.Element | null {
+  const { model, compose } = useApp()
+  const open = useStore(model.store, (s) => s.open)
+  useStore(model.store, (s) => s.version)
+  const identities = useStore(model.store, (s) => s.identities)
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const threadId = open?.threadId
+  const loaded = open !== null && !open.loading
+  // Unread messages open expanded; captured once per thread, so marking them read does not fold them away.
+  useEffect(() => {
+    if (!loaded || open === null) return
+    setExpanded(new Set(open.emailIds.filter((id) => !model.emails.get(id)?.keywords.$seen)))
+  }, [threadId, loaded])
+  if (open === null) return <div class="reader empty-reader">Select a conversation to read it</div>
+  const emails = open.emailIds.flatMap((id) => model.emails.get(id) ?? [])
+  const subject = emails[0]?.subject || '(no subject)'
+  const last = emails.at(-1)
+  const opts = { identities }
+  return (
+    <article class="reader" aria-label="Conversation">
+      <header class="reader-head">
+        <button type="button" class="icon-btn back" title="Back (u)" onClick={onBack}>
+          <Icon name="back" label="Back" />
+        </button>
+        <h1 class="thread-subject">{subject}</h1>
+      </header>
+      {open.loading && emails.every((e) => e.bodyValues === undefined) ? <div class="loading">Loading…</div> : null}
+      {emails.map((e) => {
+        const isOpen = e === last || expanded.has(e.id) || e.bodyValues === undefined
+        return (
+          <MessageView
+            key={e.id}
+            email={e}
+            expanded={isOpen}
+            onToggle={() =>
+              setExpanded((s) => {
+                const n = new Set(s)
+                if (n.has(e.id)) n.delete(e.id)
+                else n.add(e.id)
+                return n
+              })
+            }
+          />
+        )
+      })}
+      {last !== undefined ? (
+        <div class="reply-bar">
+          <button type="button" onClick={() => compose(replyDraft(last, false, opts))}>
+            <Icon name="reply" /> Reply
+          </button>
+          <button type="button" onClick={() => compose(replyDraft(last, true, opts))}>
+            <Icon name="replyAll" /> Reply all
+          </button>
+          <button type="button" onClick={() => compose(forwardDraft(last, opts))}>
+            <Icon name="forward" /> Forward
+          </button>
+        </div>
+      ) : null}
+    </article>
+  )
+}
+
+function MessageView({
+  email,
+  expanded,
+  onToggle,
+}: {
+  email: Email
+  expanded: boolean
+  onToggle: () => void
+}): JSX.Element {
+  const { model, compose } = useApp()
+  const identities = useStore(model.store, (s) => s.identities)
+  const from = email.from?.[0] ?? { name: null, email: '' }
+  const isDraft = email.keywords.$draft === true
+  return (
+    <section class={`message${expanded ? ' expanded' : ''}`} data-email={email.id}>
+      <button type="button" class="message-head" aria-expanded={expanded} onClick={onToggle}>
+        <span class="avatar" style={{ '--h': hue(from.email) }}>
+          {initials(from)}
+        </span>
+        <span class="message-meta">
+          <span class="line">
+            <strong class="sender">{displayName(from)}</strong> <span class="addr">&lt;{from.email}&gt;</span>
+          </span>
+          {expanded ? (
+            <span class="line recipients">
+              to {addressList(email.to)}
+              {email.cc?.length ? `, cc ${addressList(email.cc)}` : ''}
+            </span>
+          ) : (
+            <span class="line preview">{email.preview}</span>
+          )}
+        </span>
+        <time dateTime={email.receivedAt}>{fullDate(email.sentAt ?? email.receivedAt)}</time>
+      </button>
+      {expanded && email.bodyValues !== undefined ? (
+        <>
+          {isDraft ? (
+            <button
+              type="button"
+              class="link"
+              onClick={() => compose({ ...draftFromEmail(email), identityId: identities[0]?.id ?? null }, email.id)}
+            >
+              Edit draft
+            </button>
+          ) : null}
+          <Body email={email} />
+          <Attachments email={email} />
+        </>
+      ) : null}
+    </section>
+  )
+}
+
+function partText(email: Email, parts: readonly EmailBodyPart[] | undefined, type: string): string | null {
+  const list = (parts ?? []).filter((p) => p.type === type && p.partId !== null)
+  if (list.length === 0) return null
+  return list.map((p) => email.bodyValues?.[p.partId as string]?.value ?? '').join('\n')
+}
+
+function Body({ email }: { email: Email }): JSX.Element {
+  const html = partText(email, email.htmlBody, 'text/html')
+  if (html !== null) return <HtmlBody email={email} html={html} />
+  const text = partText(email, email.textBody, 'text/plain') ?? ''
+  return <PlainBody text={text} />
+}
+
+export function PlainBody({ text }: { text: string }): JSX.Element {
+  const blocks = useMemo(() => quoteBlocks(text), [text])
+  return (
+    <div class="plain-body">
+      {blocks.map((b, i) => {
+        const content = linkify(b.text).map((s, j) =>
+          'url' in s ? (
+            <a key={j} href={s.url} target="_blank" rel="noopener noreferrer">
+              {s.text}
+            </a>
+          ) : (
+            s.text
+          ),
+        )
+        if (b.level === 0) return <div key={i}>{content}</div>
+        return (
+          <details key={i} class="quote" style={{ '--level': b.level }}>
+            <summary>Quoted text</summary>
+            <blockquote>{content}</blockquote>
+          </details>
+        )
+      })}
+    </div>
+  )
+}
+
+function HtmlBody({ email, html }: { email: Email; html: string }): JSX.Element {
+  const { model, sanitise, compose } = useApp()
+  const identities = useStore(model.store, (s) => s.identities)
+  const [allowRemote, setAllowRemote] = useState(false)
+  const [cids, setCids] = useState<ReadonlyMap<string, string>>(new Map())
+  const ref = useRef<HTMLIFrameElement>(null)
+
+  useEffect(() => {
+    const parts = [...(email.attachments ?? []), ...(email.htmlBody ?? [])].filter((p) => p.cid && p.blobId)
+    if (parts.length === 0) return
+    let alive = true
+    const urls: string[] = []
+    Promise.all(
+      parts.map(async (p) => {
+        const blob = await model.client.download(p.blobId as string, p.name ?? 'inline', p.type)
+        const url = URL.createObjectURL(blob)
+        urls.push(url)
+        return [(p.cid as string).replace(/^<|>$/g, ''), url] as const
+      }),
+    )
+      .then((pairs) => alive && setCids(new Map(pairs)))
+      .catch(() => {})
+    return () => {
+      alive = false
+      for (const u of urls) URL.revokeObjectURL(u)
+    }
+  }, [email, model])
+
+  const result = useMemo(
+    () => sanitise(html, { allowRemote, cid: (id) => cids.get(id) }),
+    [html, allowRemote, cids, sanitise],
+  )
+
+  const onLoad = (): void => {
+    const frame = ref.current
+    const doc = frame?.contentDocument
+    if (frame === null || doc === null || doc === undefined) return
+    const fit = (): void => {
+      frame.style.height = `${doc.documentElement.scrollHeight + 2}px`
+    }
+    fit()
+    new ResizeObserver(fit).observe(doc.documentElement)
+    for (const img of Array.from(doc.images)) img.addEventListener('load', fit)
+    doc.addEventListener('click', (e) => {
+      const a = (e.target as Element | null)?.closest?.('a')
+      const href = a?.getAttribute('href') ?? ''
+      if (!href.toLowerCase().startsWith('mailto:')) return
+      e.preventDefault()
+      const to = decodeURIComponent(href.slice(7).split('?')[0] ?? '')
+      compose({
+        ...emptyDraft(identities[0]),
+        to: parseAddresses(to)
+          .map((x) => x.email)
+          .join(', '),
+      })
+    })
+  }
+
+  return (
+    <div class="html-body">
+      {result.remoteBlocked > 0 ? (
+        <div class="remote-bar">
+          <Icon name="image" /> Remote images are blocked to protect your privacy.
+          <button type="button" class="link" onClick={() => setAllowRemote(true)}>
+            Load images
+          </button>
+        </div>
+      ) : null}
+      <iframe
+        ref={ref}
+        title="Message body"
+        sandbox={FRAME_SANDBOX}
+        srcDoc={result.document}
+        onLoad={onLoad}
+        referrerpolicy="no-referrer"
+      />
+    </div>
+  )
+}
+
+function Attachments({ email }: { email: Email }): JSX.Element | null {
+  const { model } = useApp()
+  const list = (email.attachments ?? []).filter((a) => a.disposition !== 'inline' || !a.cid)
+  if (list.length === 0) return null
+  return (
+    <ul class="attachments" aria-label="Attachments">
+      {list.map((a) => (
+        <li key={a.partId ?? a.blobId}>
+          <button
+            type="button"
+            class="attachment"
+            onClick={() => {
+              if (a.blobId)
+                saveBlob(model, a.blobId, a.name ?? 'attachment', a.type).catch((err) =>
+                  model.notify(String(err), true),
+                )
+            }}
+          >
+            <Icon name="attach" /> <span class="att-name">{a.name ?? 'attachment'}</span>{' '}
+            <span class="muted">{formatSize(a.size)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}

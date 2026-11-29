@@ -1,0 +1,128 @@
+import fs from 'node:fs'
+import type net from 'node:net'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import type { AccountId } from '@haraka/core'
+import { createFsBlobStore } from '@haraka/blob-fs'
+import { createImapHandler } from '@haraka/imap'
+import { messageIndexer } from '@haraka/message-index'
+import {
+  type BlobStore,
+  createInProcessNotifier,
+  createMemoryBlobStore,
+  createMemoryDriver,
+  createStoreService,
+  type MailStoreDriver,
+} from '@haraka/store'
+import { createSqliteDriver } from '@haraka/store-sqlite'
+import { createWireDriver } from '@haraka/wire'
+import { fixtureSasl, driverOptions } from '../../packages/imap/test/support/fixtures.ts'
+import { textLogger } from '../smtp/log.ts'
+import { startLmtp } from './lmtp.ts'
+import type { Writer } from '../../tools/lib/process.ts'
+
+/**
+ * Retries a listen while the port is taken: test runs on the shared machine borrow ports from every range for a
+ * moment, and one EADDRINUSE would end a 300-iteration crash loop.
+ */
+export async function whileBusy<T>(listen: () => Promise<T>, tries = 50, delayMs = 100): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await listen()
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE' || attempt >= tries) throw err
+      await new Promise((r) => setTimeout(r, delayMs))
+    }
+  }
+}
+
+/**
+ * The IMAP server under test for imaptest, the Dovecot replay, the crash loop and the model test: the real session
+ * and handler over store-sqlite + blob-fs (or the in-memory drivers), with a fixture SASL and a minimal LMTP.
+ * Prints `{"ready":true,"imapPort":…,"lmtpPort":…}`.
+ *
+ * usage: node conformance/imap/server.ts --port 23143 --lmtp-port 23024 --store sqlite --data dir
+ *   --users imaptest:pass,alice:a [--log file] [--level debug|info|warn]
+ * Port 0 picks a free port; the ready line has the bound ones.
+ */
+export async function main(argv: string[], out: Writer = process.stdout): Promise<() => Promise<void>> {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      port: { type: 'string', default: '23143' },
+      'lmtp-port': { type: 'string', default: '23024' },
+      store: { type: 'string', default: 'sqlite' },
+      data: { type: 'string' },
+      users: { type: 'string', default: 'imaptest:pass,alice:a,diffa:pass,diffb:pass' },
+      log: { type: 'string' },
+      level: { type: 'string', default: 'info' },
+    },
+  })
+  const users = Object.fromEntries(
+    values.users.split(',').map((u) => {
+      const [name = '', pass = ''] = u.split(':')
+      return [name, pass]
+    }),
+  )
+  const logFile = values.log ? fs.createWriteStream(values.log, { flags: 'a' }) : null
+  const log = textLogger((line) => logFile?.write(line), { scope: 'boot', origin: 'imap' }, values.level as 'info')
+  let driver: MailStoreDriver
+  let blobs: BlobStore
+  if (values.store === 'memory') {
+    driver = createMemoryDriver()
+    blobs = createMemoryBlobStore()
+  } else {
+    const dir = values.data ?? fs.mkdtempSync('/tmp/haraka-imap-')
+    driver = createSqliteDriver({ dir: path.join(dir, 'meta') })
+    blobs = await createFsBlobStore({ dir: path.join(dir, 'blobs') })
+  }
+  const store = createStoreService({ driver, blobs, notifier: createInProcessNotifier(), indexer: messageIndexer })
+  for (const name of Object.keys(users)) await store.ensureAccount(name as AccountId)
+  const handler = createImapHandler({
+    store,
+    sasl: fixtureSasl(users, { plaintext: true }),
+    settings: { loginRequiresTls: false },
+  })
+  const listener = await whileBusy(() =>
+    createWireDriver().listen(
+      {
+        options: driverOptions(Number(values.port), {
+          listener: {
+            name: 'imap' as never,
+            protocol: 'imap',
+            host: '0.0.0.0',
+            port: Number(values.port),
+            implicitTls: false,
+          },
+        }),
+        handler,
+        reusePort: false,
+        backlog: 511,
+      },
+      log,
+    ),
+  )
+  const lmtp = await whileBusy(() =>
+    startLmtp(
+      Number(values['lmtp-port']),
+      store,
+      (rcpt) => {
+        const local = rcpt.split('@')[0] ?? ''
+        return Object.hasOwn(users, local) ? (local as AccountId) : null
+      },
+      log,
+    ),
+  )
+  const ready = { ready: true, imapPort: listener.info.port, lmtpPort: (lmtp.address() as net.AddressInfo).port }
+  if (process.send) process.send(ready)
+  out.write(`${JSON.stringify(ready)}\n`)
+  return async () => {
+    await listener.drain(100)
+    await new Promise((r) => lmtp.close(r))
+    await store.close()
+    await driver.close()
+    logFile?.end()
+  }
+}
+
+if (import.meta.main) await main(process.argv.slice(2))

@@ -1,0 +1,26 @@
+{
+  "name": "@haraka/mailauth",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "Native SPF, DKIM, ARC and DMARC (RFC 9989) checks, Authentication-Results and Junk filing",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/config": "*",
+    "@haraka/core": "*",
+    "@haraka/deliver": "*",
+    "@haraka/queue": "*",
+    "@haraka/smtp": "*",
+    "mailauth": "8.1.0"
+  },
+  "devDependencies": {
+    "@haraka/outbound": "*",
+    "@haraka/testing": "*"
+  }
+}

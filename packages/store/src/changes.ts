@@ -21,8 +21,17 @@ export type Change =
       readonly uids: UidSet
       readonly flags?: readonly Flag[]
     }
-  /** The tombstone that QRESYNC `VANISHED (EARLIER)` reads. */
-  | { readonly type: 'expunge'; readonly modseq: Modseq; readonly mailbox: MailboxId; readonly uids: UidSet }
+  /**
+   * The tombstone that QRESYNC `VANISHED (EARLIER)` reads. `emailIds` (one per UID, ascending UID order) lets JMAP name
+   * the destroyed emails; entries written before it existed lack it.
+   */
+  | {
+      readonly type: 'expunge'
+      readonly modseq: Modseq
+      readonly mailbox: MailboxId
+      readonly uids: UidSet
+      readonly emailIds?: readonly MessageId[]
+    }
   | { readonly type: 'mailbox-create'; readonly modseq: Modseq; readonly mailbox: MailboxId; readonly name: string }
   | {
       readonly type: 'mailbox-rename'
@@ -31,13 +40,21 @@ export type Change =
       readonly from: string
       readonly to: string
     }
-  | { readonly type: 'mailbox-delete'; readonly modseq: Modseq; readonly mailbox: MailboxId }
+  /** `uids`/`emailIds`: the messages deleted with the mailbox, as in `expunge`. */
+  | {
+      readonly type: 'mailbox-delete'
+      readonly modseq: Modseq
+      readonly mailbox: MailboxId
+      readonly uids?: UidSet
+      readonly emailIds?: readonly MessageId[]
+    }
   | {
       readonly type: 'mailbox-update'
       readonly modseq: Modseq
       readonly mailbox: MailboxId
       readonly subscribed?: boolean
       readonly specialUse?: readonly SpecialUse[]
+      readonly sortOrder?: number
     }
   | {
       readonly type: 'acl'

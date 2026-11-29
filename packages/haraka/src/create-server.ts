@@ -33,7 +33,7 @@ import {
   type TransactionId,
 } from '@haraka/core'
 import { logger as legacyLogger, registry as legacyRegistry } from '@haraka/legacy'
-import { queueStoreRef } from '@haraka/queue'
+import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
   auth as authExtension,
   chunking,
@@ -50,7 +50,16 @@ import { createStoreService, storeServiceRef } from '@haraka/store'
 import { messageIndexer } from '@haraka/message-index'
 import { createWireDriver, type RunningListener } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
-import { httpSchema, logSchema, readListeners, readMe, readServices, smtpSchema, tlsSchema } from './config.ts'
+import {
+  httpSchema,
+  logSchema,
+  queueSchema,
+  readListeners,
+  readMe,
+  readServices,
+  smtpSchema,
+  tlsSchema,
+} from './config.ts'
 import { systemResolver } from './dns.ts'
 import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
@@ -71,6 +80,8 @@ import {
 import type { HarakaService, HttpMount, ListenSpec, ServiceContext, ServiceFactory, TcpMount } from './service.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
 import { storeService } from './store-service.ts'
+import { deliverService } from './deliver-service.ts'
+import { dkimSignPlugin, outboundService } from '@haraka/outbound'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
@@ -157,7 +168,17 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   if (!injected.has(dnsServiceRef.id)) registry.provide(dnsServiceRef, systemResolver())
   if (!injected.has(clockServiceRef.id))
     registry.provide(clockServiceRef, { now: Date.now, monotonic: () => performance.now() })
-  if (options.queue && !injected.has(queueStoreRef.id)) registry.provide(queueStoreRef, options.queue)
+  if (!injected.has(queueStoreRef.id)) {
+    const queueCfg = (await loader.load('queue.ini', queueSchema)).current().value.main
+    // daemon mode keeps v3's <root>/queue; library mode queues only when given a store or a queue.ini dir
+    const dir = queueCfg.dir ?? (root === null ? null : 'queue')
+    const queue =
+      options.queue ??
+      (dir === null
+        ? undefined
+        : createFsQueueStore({ dir: path.resolve(root ?? process.cwd(), dir), log, fsync: queueCfg.fsync }))
+    if (queue) registry.provide(queueStoreRef, queue)
+  }
   if (options.store && !injected.has(storeServiceRef.id)) {
     registry.provide(
       storeServiceRef,
@@ -184,11 +205,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     worker,
   }
   const legacyServer = legacyRegistry.server as Record<string, any>
-  legacyServer.cluster = {
-    isPrimary: worker === 0,
-    isMaster: worker === 0,
-    worker: worker === 0 ? undefined : { id: worker },
-  }
+  // v3 sets server.cluster only in cluster mode; v4 plugin processes are always workers, never the primary
+  legacyServer.cluster = worker === 0 ? undefined : { isPrimary: false, isMaster: false, worker: { id: worker } }
   legacyLogger.add_log_methods(legacyServer, 'server')
   bindLegacy(server, { connection: legacyServer as never })
   const sessionOf = new WeakMap<object, SmtpSession>()
@@ -199,7 +217,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const loaded = await loadPlugins({
     file,
     root: root ?? process.cwd(),
-    byValue: options.plugins ?? [],
+    // built-in native plugins load only when config/plugins names them
+    byValue: [...(options.plugins ?? []), dkimSignPlugin()],
     config: (def, binding) => configOf(def, binding),
     legacy: async (source, binding) => {
       const plugin = loadLegacyPlugin(path.basename(source.path, '.js'))
@@ -271,7 +290,12 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const services: HarakaService[] = []
   const ctx: ServiceContext = { config: loader, me, root, log, services: registry, kernel, signal: drain.signal }
   let smtpDrivers = 0
-  const builtin: Record<string, ServiceFactory> = { smtp: smtpService, store: storeService }
+  const builtin: Record<string, ServiceFactory> = {
+    smtp: smtpService,
+    store: storeService,
+    deliver: deliverService,
+    outbound: outboundService(),
+  }
   for (const name of serviceNames) {
     const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
     for (const p of service.provides ?? []) registry.provide(p.ref, p.impl)
@@ -405,8 +429,15 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       port: 'int',
       tls: 'enum:none|starttls|implicit=none',
       proxy_trusted: 'list=',
+      protocol: 'string?',
     })['~standard'].validate(section)) as {
-      value?: { host: string; port: number; tls: 'none' | 'starttls' | 'implicit'; proxy_trusted: string[] }
+      value?: {
+        host: string
+        port: number
+        tls: 'none' | 'starttls' | 'implicit'
+        proxy_trusted: string[]
+        protocol: string | null
+      }
       issues?: unknown
     }
     if (v.value === undefined)
@@ -414,7 +445,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     return {
       host: v.value.host,
       port: v.value.port,
-      protocol: service.name as ListenSpec['protocol'],
+      protocol: (v.value.protocol ?? service.name) as ListenSpec['protocol'],
       tls: v.value.tls,
       proxyTrusted: v.value.proxy_trusted.filter(Boolean),
     }
@@ -501,6 +532,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     get http() {
       return http
     },
+    services: registry,
     inject(listenerName: string, remote = { ip: '127.0.0.1', port: 40000 }): InjectedConnection {
       for (const service of services) {
         const mount = service.tcp?.find((m) => m.listener === listenerName)

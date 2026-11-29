@@ -1,0 +1,365 @@
+import type { BlobId, MailboxId, MessageId } from '@haraka/core'
+import { type MimePart, messageIndexer } from '@haraka/message-index'
+import type { BlobWriteResult, Flag, FlagChange } from '@haraka/store'
+import { uidSet } from '@haraka/store'
+import { type Args, isObject, optStrList, str } from '../args.ts'
+import type { JmapAccount } from '../account.ts'
+import { blobBytes, resolveBlob } from '../blob.ts'
+import type { MethodContext } from '../dispatch.ts'
+import { invalidProperties, MethodError, SetError } from '../errors.ts'
+import {
+  type AccountResolver,
+  applyPatch,
+  changesArgs,
+  checkState,
+  patchedProperties,
+  SetResult,
+  setArgs,
+} from '../standard.ts'
+import type { Copy, EmailRec } from '../view.ts'
+import { decodeTransfer, mimePart } from './body.ts'
+import { composeEmail } from './compose.ts'
+import {
+  bodyOptions,
+  DEFAULT_EMAIL_PROPERTIES,
+  EMAIL_PROPERTIES,
+  flagOf,
+  isKeyword,
+  keywordsObject,
+  mailboxIdsObject,
+  parsedProperties,
+} from './email.ts'
+
+export interface EmailSetOptions {
+  readonly hostname: string
+  readonly now: () => number
+}
+
+function mailboxIdsArg(account: JmapAccount, ctx: MethodContext, v: unknown, property = 'mailboxIds'): MailboxId[] {
+  if (!isObject(v) || !Object.values(v).every((x) => x === true))
+    throw invalidProperties([property], 'must map ids to true')
+  const ids = Object.keys(v).map((id) => (ctx.resolveId(id) ?? id) as MailboxId)
+  if (!ids.length) throw invalidProperties([property], 'an email must be in at least one mailbox')
+  for (const id of ids) if (!account.view.mailboxes.has(id)) throw invalidProperties([property], `no mailbox ${id}`)
+  return ids
+}
+
+function keywordsArg(v: unknown): Flag[] {
+  if (v === undefined || v === null) return []
+  if (!isObject(v) || !Object.entries(v).every(([k, x]) => x === true && isKeyword(k)))
+    throw invalidProperties(['keywords'], 'must map valid keywords to true')
+  return Object.keys(v).map(flagOf)
+}
+
+function receivedAtArg(v: unknown, now: number): number {
+  if (v === undefined || v === null) return now
+  const ms = typeof v === 'string' && v.endsWith('Z') ? Date.parse(v) : Number.NaN
+  if (Number.isNaN(ms)) throw invalidProperties(['receivedAt'], 'must be a UTCDate')
+  return ms
+}
+
+async function writeBlob(account: JmapAccount, bytes: Uint8Array, ctx: MethodContext): Promise<BlobWriteResult> {
+  const writer = account.store.blobWriter(ctx.signal)
+  await writer.write(bytes)
+  return writer.commit(ctx.signal)
+}
+
+/** Appends to the first mailbox and copies to the rest; returns the new email after syncing the view. */
+async function place(
+  account: JmapAccount,
+  blob: BlobWriteResult,
+  mailboxes: readonly MailboxId[],
+  flags: readonly Flag[],
+  internalDate: number,
+  ctx: MethodContext,
+): Promise<EmailRec> {
+  const origin = account.origin(null)
+  const [first, ...rest] = mailboxes as [MailboxId, ...MailboxId[]]
+  const appended = await account.store.append(first, [{ blob, flags, internalDate }], origin, ctx.signal)
+  const uid = appended.uids[0] as number
+  for (const to of rest) await account.store.copy(first, uidSet([uid]), to, false, origin, ctx.signal)
+  await account.view.sync(ctx.signal)
+  const id = account.view.byCopy.get(`${first}\u0000${uid}`)
+  // the view indexes every message appended without \Deleted, as this one was
+  return account.view.emails.get(id as MessageId) as EmailRec
+}
+
+/** Removes copies: `\Deleted` then UID EXPUNGE of exactly those UIDs, per mailbox. */
+async function removeCopies(account: JmapAccount, copies: readonly Copy[], ctx: MethodContext) {
+  const origin = account.origin(null)
+  const byMailbox = new Map<MailboxId, number[]>()
+  for (const c of copies) byMailbox.set(c.mailbox, [...(byMailbox.get(c.mailbox) ?? []), c.uid])
+  for (const [mailbox, uids] of byMailbox) {
+    const set = uidSet(uids)
+    await account.store.store(mailbox, set, { op: 'add', flags: ['\\Deleted'] }, null, origin, ctx.signal)
+    await account.store.expunge(mailbox, set, origin, ctx.signal)
+  }
+}
+
+const createdView = (rec: EmailRec) => ({ id: rec.id, blobId: rec.blobId, threadId: rec.threadId, size: rec.size })
+
+export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions) {
+  const synced: AccountResolver = async (ctx, id) => {
+    const account = await resolve(ctx, id)
+    await account.view.sync(ctx.signal)
+    return account
+  }
+
+  async function changes(args: Args, ctx: MethodContext) {
+    const { account, since, maxChanges } = await changesArgs(args, ctx, synced)
+    return { accountId: account.id, ...(await account.view.changes('Email', since, maxChanges, ctx.signal)) }
+  }
+
+  /** Applies keyword and mailbox patches to many emails, batching store calls per mailbox and change. */
+  async function update(
+    account: JmapAccount,
+    updates: readonly { rawId: string; rec: EmailRec; patch: Record<string, unknown> }[],
+    result: SetResult,
+    ctx: MethodContext,
+  ) {
+    const origin = account.origin(null)
+    const flagOps = new Map<string, { mailbox: MailboxId; change: FlagChange; uids: number[]; ids: string[] }>()
+    const moves: { rawId: string; rec: EmailRec; add: MailboxId[]; remove: Copy[] }[] = []
+    for (const { rawId, rec, patch } of updates) {
+      await result.each('update', rawId, ctx, async () => {
+        const props = patchedProperties(patch)
+        const bad = props.filter((p) => p !== 'keywords' && p !== 'mailboxIds')
+        if (bad.length) throw invalidProperties(bad, 'only keywords and mailboxIds can change')
+        const current = { keywords: keywordsObject(account, rec), mailboxIds: mailboxIdsObject(rec) }
+        const next = applyPatch(current, patch)
+        const changeFlags = (mailbox: MailboxId, uid: number, change: FlagChange) => {
+          const k = `${mailbox}\u0000${change.op}\u0000${change.flags.join(' ')}`
+          const op = flagOps.get(k) ?? { mailbox, change, uids: [], ids: [] }
+          op.uids.push(uid)
+          op.ids.push(rawId)
+          flagOps.set(k, op)
+        }
+        if (props.includes('keywords')) {
+          const wanted = keywordsArg(next.keywords)
+          if (!('keywords' in patch)) {
+            for (const path of Object.keys(patch).filter((p) => p.startsWith('keywords/'))) {
+              const kw = path.slice('keywords/'.length).replaceAll('~1', '/').replaceAll('~0', '~')
+              // a value other than true is refused by keywordsArg above; removing an invalid keyword is not
+              if (!isKeyword(kw)) throw invalidProperties(['keywords'], `bad keyword patch ${path}`)
+              const change: FlagChange = { op: patch[path] === null ? 'remove' : 'add', flags: [flagOf(kw)] }
+              for (const c of rec.copies) changeFlags(c.mailbox, c.uid, change)
+            }
+          } else
+            for (const c of rec.copies) {
+              const keep = c.flags.some((f) => f.toLowerCase() === '\\deleted') ? ['\\Deleted'] : []
+              changeFlags(c.mailbox, c.uid, { op: 'replace', flags: [...wanted, ...keep].toSorted() })
+            }
+        }
+        if (props.includes('mailboxIds')) {
+          const wanted = mailboxIdsArg(account, ctx, next.mailboxIds)
+          const add = wanted.filter((m) => !rec.copies.some((c) => c.mailbox === m))
+          const remove = rec.copies.filter((c) => !wanted.includes(c.mailbox))
+          if (add.length || remove.length) moves.push({ rawId, rec, add, remove })
+        }
+        result.updated[rawId] = null
+      })
+    }
+    const fail = (ids: readonly string[], err: unknown) => {
+      for (const id of ids) {
+        delete result.updated[id]
+        result.notUpdated[id] = new SetError('notFound', (err as Error).message).toJSON()
+      }
+    }
+    for (const op of flagOps.values())
+      await account.store
+        .store(op.mailbox, uidSet(op.uids), op.change, null, origin, ctx.signal)
+        .catch((err) => fail(op.ids, err))
+    for (const m of moves) {
+      try {
+        // one add and one remove is an IMAP MOVE: one commit, and spam training sees it (07 §5)
+        const pairs = Math.min(m.add.length, m.remove.length)
+        // plain copies first, while every current copy still exists to copy from
+        const source = m.rec.copies[0] as Copy
+        for (const to of m.add.slice(pairs))
+          await account.store.copy(source.mailbox, uidSet([source.uid]), to, false, origin, ctx.signal)
+        for (const [i, to] of m.add.slice(0, pairs).entries()) {
+          const from = m.remove[i] as Copy
+          await account.store.copy(from.mailbox, uidSet([from.uid]), to, true, origin, ctx.signal)
+        }
+        if (m.remove.length > pairs) await removeCopies(account, m.remove.slice(pairs), ctx)
+      } catch (err) {
+        fail([m.rawId], err)
+      }
+    }
+  }
+
+  async function set(args: Args, ctx: MethodContext) {
+    const { account, ifInState, create, update: updates, destroy } = await setArgs(args, ctx, synced)
+    const view = account.view
+    const oldState = String(view.states.Email)
+    checkState(ifInState, oldState)
+    const result = new SetResult()
+    for (const [cid, obj] of Object.entries(create))
+      await result.each('create', cid, ctx, async () => {
+        const mailboxes = mailboxIdsArg(account, ctx, obj.mailboxIds)
+        const flags = keywordsArg(obj.keywords)
+        const receivedAt = receivedAtArg(obj.receivedAt, opts.now())
+        const { mailboxIds: _m, keywords: _k, receivedAt: _r, ...message } = obj
+        for (const p of Object.keys(message))
+          if (!EMAIL_PROPERTIES.includes(p) && !p.startsWith('header:'))
+            throw invalidProperties([p], 'unknown property')
+        const bytes = await composeEmail(
+          message,
+          (blobId) => blobBytes(account, ctx.resolveId(blobId) ?? blobId, ctx),
+          opts,
+        )
+        const rec = await place(account, await writeBlob(account, bytes, ctx), mailboxes, flags, receivedAt, ctx)
+        ctx.createdIds.set(cid, rec.id)
+        result.created[cid] = createdView(rec)
+      })
+    const pending: { rawId: string; rec: EmailRec; patch: Record<string, unknown> }[] = []
+    for (const [rawId, patch] of Object.entries(updates)) {
+      const rec = view.emails.get((ctx.resolveId(rawId) ?? rawId) as MessageId)
+      if (!rec) result.notUpdated[rawId] = new SetError('notFound').toJSON()
+      else pending.push({ rawId, rec, patch })
+    }
+    await update(account, pending, result, ctx)
+    const doomed: Copy[] = []
+    for (const rawId of destroy) {
+      const rec = view.emails.get((ctx.resolveId(rawId) ?? rawId) as MessageId)
+      if (!rec) result.notDestroyed[rawId] = new SetError('notFound').toJSON()
+      else {
+        doomed.push(...rec.copies)
+        result.destroyed.push(rawId)
+      }
+    }
+    if (doomed.length) await removeCopies(account, doomed, ctx)
+    await view.sync(ctx.signal)
+    return result.toJSON(account.id, oldState, String(view.states.Email))
+  }
+
+  async function importEmails(args: Args, ctx: MethodContext) {
+    const account = await synced(ctx, str(args, 'accountId'))
+    const oldState = String(account.view.states.Email)
+    checkState(typeof args.ifInState === 'string' ? args.ifInState : null, oldState)
+    if (!isObject(args.emails) || !Object.values(args.emails).every(isObject))
+      throw new MethodError('invalidArguments', 'emails must map creation ids to EmailImport objects')
+    const emails = args.emails as Record<string, Record<string, unknown>>
+    if (Object.keys(emails).length > ctx.limits.maxObjectsInSet) throw new MethodError('requestTooLarge')
+    const result = new SetResult()
+    for (const [cid, obj] of Object.entries(emails))
+      await result.each('create', cid, ctx, async () => {
+        const blobId = typeof obj.blobId === 'string' ? (ctx.resolveId(obj.blobId) ?? obj.blobId) : null
+        if (blobId === null) throw invalidProperties(['blobId'])
+        const mailboxes = mailboxIdsArg(account, ctx, obj.mailboxIds)
+        const flags = keywordsArg(obj.keywords)
+        const receivedAt = receivedAtArg(obj.receivedAt, opts.now())
+        const blob = await resolveBlob(account, blobId, ctx)
+        // RFC 8621 §4.8: an unknown blobId is invalidProperties here, not blobNotFound
+        if (!blob) throw invalidProperties(['blobId'], `blob ${blobId} not found`)
+        const written = blobId.includes(':')
+          ? await writeBlob(account, (await blobBytes(account, blobId, ctx)) as Uint8Array, ctx)
+          : { id: blobId as BlobId, size: blob.size, created: false }
+        const rec = await place(account, written, mailboxes, flags, receivedAt, ctx)
+        ctx.createdIds.set(cid, rec.id)
+        result.created[cid] = createdView(rec)
+      })
+    const out = result.toJSON(account.id, oldState, String(account.view.states.Email))
+    return { accountId: account.id, oldState, newState: out.newState, created: out.created, notCreated: out.notCreated }
+  }
+
+  async function copy(args: Args, ctx: MethodContext) {
+    const accountId = str(args, 'accountId')
+    const fromId = str(args, 'fromAccountId')
+    if (fromId === accountId) throw new MethodError('invalidArguments', 'fromAccountId must differ from accountId')
+    const from = await synced(ctx, fromId).catch((err) => {
+      if (err instanceof MethodError && err.type === 'accountNotFound') throw new MethodError('fromAccountNotFound')
+      throw err
+    })
+    const account = await synced(ctx, accountId)
+    const oldState = String(account.view.states.Email)
+    checkState(typeof args.ifInState === 'string' ? args.ifInState : null, oldState)
+    if (!isObject(args.create)) throw new MethodError('invalidArguments', 'create must be an object')
+    const result = new SetResult()
+    const destroyFrom: string[] = []
+    for (const [cid, obj] of Object.entries(args.create as Record<string, Record<string, unknown>>))
+      await result.each('create', cid, ctx, async () => {
+        const source = from.view.emails.get(String(obj.id) as MessageId)
+        if (!source) throw new SetError('notFound', `no email ${String(obj.id)}`)
+        const mailboxes = mailboxIdsArg(account, ctx, obj.mailboxIds)
+        const flags = 'keywords' in obj ? keywordsArg(obj.keywords) : [...from.view.keywordsOf(source)]
+        const receivedAt = receivedAtArg(obj.receivedAt, source.receivedAt)
+        const rec = await place(
+          account,
+          { id: source.blobId, size: source.size, created: false },
+          mailboxes,
+          flags,
+          receivedAt,
+          ctx,
+        )
+        ctx.createdIds.set(cid, rec.id)
+        result.created[cid] = createdView(rec)
+        destroyFrom.push(source.id)
+      })
+    const out = result.toJSON(account.id, oldState, String(account.view.states.Email))
+    if (args.onSuccessDestroyOriginal === true && destroyFrom.length)
+      await ctx.invoke('Email/set', {
+        accountId: fromId,
+        destroy: destroyFrom,
+        ...(typeof args.destroyFromIfInState === 'string' ? { ifInState: args.destroyFromIfInState } : {}),
+      })
+    return {
+      fromAccountId: fromId,
+      accountId: account.id,
+      oldState,
+      newState: out.newState,
+      created: out.created,
+      notCreated: out.notCreated,
+    }
+  }
+
+  async function parse(args: Args, ctx: MethodContext) {
+    const account = await synced(ctx, str(args, 'accountId'))
+    const blobIds = optStrList(args, 'blobIds') ?? []
+    if (blobIds.length > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
+    const props = new Set(
+      optStrList(args, 'properties') ??
+        DEFAULT_EMAIL_PROPERTIES.filter((p) => !['id', 'mailboxIds', 'keywords', 'receivedAt', 'threadId'].includes(p)),
+    )
+    for (const p of props)
+      if (!EMAIL_PROPERTIES.includes(p) && !p.startsWith('header:'))
+        throw new MethodError('invalidArguments', `unknown property ${p}`)
+    const body = bodyOptions(args)
+    const parsed: Record<string, unknown> = {}
+    const notParsable: string[] = []
+    const notFound: string[] = []
+    for (const raw of blobIds) {
+      const id = ctx.resolveId(raw) ?? raw
+      const bytes = await blobBytes(account, id, ctx)
+      if (!bytes) {
+        notFound.push(raw)
+        continue
+      }
+      const builder = messageIndexer.builder()
+      builder.push(bytes)
+      const index = builder.end({ blob: id as BlobId, internalDate: opts.now() })
+      if (index.damaged && !index.jmap.bodyStructure.headers.length) {
+        notParsable.push(raw)
+        continue
+      }
+      const read = async (partId: string) => {
+        // partIds come from this index
+        const part = mimePart(index.root, partId) as MimePart
+        return decodeTransfer(bytes.subarray(part.body.start, part.body.end), part.transferEncoding)
+      }
+      const o = await parsedProperties(index, props, body, read)
+      for (const p of ['id', 'mailboxIds', 'keywords', 'receivedAt', 'threadId']) if (props.has(p)) o[p] = null
+      if (props.has('blobId')) o.blobId = id
+      if (props.has('size')) o.size = bytes.length
+      parsed[raw] = o
+    }
+    return {
+      accountId: account.id,
+      parsed: Object.keys(parsed).length ? parsed : null,
+      notParsable: notParsable.length ? notParsable : null,
+      notFound: notFound.length ? notFound : null,
+    }
+  }
+
+  return { changes, set, importEmails, copy, parse }
+}

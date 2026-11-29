@@ -63,6 +63,8 @@ export const outboundConfigShape = {
     user: 'string?',
     pass: 'secret?',
     lmtp: 'bool=false',
+    /** TLS from the first byte (RFC 8314 submissions port 465) instead of STARTTLS. */
+    implicit_tls: 'bool=false',
   },
 } as const
 
@@ -105,6 +107,7 @@ export function toSettings(c: OutboundConfig, hostname: string = os.hostname()):
           host: c.relay.host,
           port: c.relay.port,
           lmtp: c.relay.lmtp,
+          implicitTls: c.relay.implicit_tls,
           ...(c.relay.user && c.relay.pass && { auth: { user: c.relay.user, pass: c.relay.pass } }),
         }
       : null,

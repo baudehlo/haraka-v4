@@ -55,7 +55,7 @@ export async function differential(
  *   [--tests work/imaptest-src/src/tests] [--mbox file]... [--report conformance/work/diff-report.json]
  *   [--expected documented.json]
  * Each run needs an unused user name: Dovecot keeps mail per user. `--expected` lists the commands whose difference
- * is a documented choice; any other difference fails the run.
+ * is a documented choice, as strings or `{ command, reason }`; any other difference fails the run.
  */
 export async function main(argv: string[], out: Writer = process.stdout, bin = 'docker'): Promise<number> {
   const { values } = parseArgs({
@@ -89,7 +89,10 @@ export async function main(argv: string[], out: Writer = process.stdout, bin = '
     fs.mkdirSync(path.dirname(values.report), { recursive: true })
     writeReport(values.report, result.report, result.ours, result.reference, SCRIPT)
     const r = result.report
-    const documented = values.expected ? (JSON.parse(fs.readFileSync(values.expected, 'utf8')) as string[]) : []
+    const entries = values.expected
+      ? (JSON.parse(fs.readFileSync(values.expected, 'utf8')) as (string | { command: string; reason: string })[])
+      : []
+    const documented = entries.map((e) => (typeof e === 'string' ? e : e.command))
     const unexplained = r.canonicalDiffs.filter((d) => !documented.includes(d.command))
     out.write(
       `${r.messages} messages, ${r.commands} commands, ${r.differing} differ after normalising, ${r.canonicalDiffering} after canonical ordering, ${unexplained.length} unexplained; report in ${values.report}\n`,

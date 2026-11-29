@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  addressList,
+  displayName,
+  formatSize,
+  fullDate,
+  htmlToText,
+  hue,
+  initials,
+  linkify,
+  listDate,
+  quoteBlocks,
+} from '../src/format.ts'
+
+const now = new Date('2026-11-29T15:00:00Z')
+const o = { now, locale: 'en-GB', timeZone: 'UTC' }
+
+test('listDate: time today, day this year, full date before', () => {
+  assert.equal(listDate('2026-11-29T09:05:00Z', o), '9:05')
+  assert.equal(listDate('2026-03-02T09:05:00Z', o), '2 Mar')
+  assert.equal(listDate('2025-03-02T09:05:00Z', o), '2 Mar 2025')
+  assert.equal(typeof listDate('2025-03-02T09:05:00Z'), 'string')
+  assert.match(fullDate('2026-11-29T09:05:00Z', o), /29 November 2026/)
+  assert.equal(typeof fullDate('2026-11-29T09:05:00Z'), 'string')
+})
+
+test('formatSize', () => {
+  assert.equal(formatSize(512), '512 B')
+  assert.equal(formatSize(1536), '1.5 KB')
+  assert.equal(formatSize(200 * 1024), '200 KB')
+  assert.equal(formatSize(5 * 1024 ** 3), '5.0 GB')
+  assert.equal(formatSize(5000 * 1024 ** 3), '5000 GB')
+})
+
+test('names, initials, hue', () => {
+  assert.equal(displayName({ name: '  ', email: 'a@b' }), 'a@b')
+  assert.equal(
+    addressList([
+      { name: 'A B', email: 'a@b' },
+      { name: null, email: 'c@d' },
+    ]),
+    'A B, c@d',
+  )
+  assert.equal(addressList(null), '')
+  assert.equal(initials({ name: 'Ada Lovelace (work)', email: 'a@b' }), 'AW')
+  assert.equal(initials({ name: 'Ada', email: 'a@b' }), 'A')
+  assert.equal(initials({ name: '—', email: '' }), '?')
+  assert.equal(hue('A@b.c'), hue('a@B.C'))
+  assert.ok(hue('x@y') >= 0 && hue('x@y') < 360)
+})
+
+test('linkify', () => {
+  assert.deepEqual(linkify('see https://ex.com/a?b=1. and www.ex.org, mail me@ex.com!'), [
+    { text: 'see ' },
+    { url: 'https://ex.com/a?b=1', text: 'https://ex.com/a?b=1' },
+    { text: '. and ' },
+    { url: 'https://www.ex.org', text: 'www.ex.org' },
+    { text: ', mail ' },
+    { url: 'mailto:me@ex.com', text: 'me@ex.com' },
+    { text: '!' },
+  ])
+  assert.deepEqual(linkify('(https://en.wikipedia.org/wiki/X_(y))'), [
+    { text: '(' },
+    { url: 'https://en.wikipedia.org/wiki/X_(y))', text: 'https://en.wikipedia.org/wiki/X_(y))' },
+  ])
+  assert.deepEqual(linkify(''), [])
+})
+
+test('quoteBlocks', () => {
+  assert.deepEqual(quoteBlocks('hi\r\n> a\n>> b\n> c\nbye'), [
+    { level: 0, text: 'hi' },
+    { level: 1, text: 'a' },
+    { level: 2, text: 'b' },
+    { level: 1, text: 'c' },
+    { level: 0, text: 'bye' },
+  ])
+})
+
+test('htmlToText', () => {
+  assert.equal(
+    htmlToText(
+      '<head><title>x</title></head><style>p{}</style><p>One&nbsp;&amp; two</p><ul><li>a</li></ul>x<br>y &#65;&#x42; &bogus; &#99999999;',
+    ),
+    'One & two\n\n• a\nx\ny AB &bogus; &#99999999;',
+  )
+  assert.equal(htmlToText('a<div>b</div>\n\n\n\nc'), 'a\nb\n\nc')
+})

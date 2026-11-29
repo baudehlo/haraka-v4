@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict'
+import { after, before, describe, it } from 'node:test'
+import { generateVapidKeys } from '../src/push/vapid.ts'
+import { toBase64url } from '../src/push/base64url.ts'
+import { PushService } from './push/push-service.ts'
+import { ALICE, type Harness, harness, type Json, message, only, USING } from './support.ts'
+
+const A = ALICE.accountId
+
+async function until<T>(f: () => T | undefined, ms = 3000): Promise<T> {
+  const end = Date.now() + ms
+  for (;;) {
+    const v = f()
+    if (v !== undefined) return v
+    if (Date.now() > end) throw new Error('timed out')
+    await new Promise((r) => setTimeout(r, 10))
+  }
+}
+
+/** Reads server-sent events from a fetch body. */
+function events(res: Response) {
+  const got: { event: string; data: Json }[] = []
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+  let buf = ''
+  const done = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return
+      buf += new TextDecoder().decode(value)
+      for (let at = buf.indexOf('\n\n'); at >= 0; at = buf.indexOf('\n\n')) {
+        const block = buf.slice(0, at)
+        buf = buf.slice(at + 2)
+        const event = /^event: (.*)$/m.exec(block)?.[1]
+        const data = /^data: (.*)$/m.exec(block)?.[1]
+        if (event && data) got.push({ event, data: JSON.parse(data) })
+      }
+    }
+  })()
+  return { got, done, cancel: () => reader.cancel() }
+}
+
+describe('JMAP push', () => {
+  let h: Harness
+  let push: PushService
+  const vapid = { ...generateVapidKeys(), subject: 'mailto:ops@example.com' }
+  before(async () => {
+    push = await PushService.start()
+    h = await harness({ server: { vapid, allowHttpPush: true, maxPingSeconds: 1 } })
+  })
+  after(async () => {
+    await h.close()
+    await push.close()
+  })
+
+  it('advertises the VAPID key (RFC 9749)', async () => {
+    const s = (await (await h.fetch('/.well-known/jmap')).json()) as Json
+    assert.equal(
+      s.capabilities['urn:ietf:params:jmap:webpush-vapid'].applicationServerKey,
+      toBase64url(vapid.publicKey),
+    )
+  })
+
+  it('pushes StateChange over EventSource and closes after state when asked', async () => {
+    const res = await h.fetch('/jmap/eventsource?types=Email,Mailbox&closeafter=no&ping=1')
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('content-type') ?? '', /text\/event-stream/)
+    const ev = events(res)
+    await new Promise((r) => setTimeout(r, 50))
+    await h.deliver(message({ subject: 'pushed' }))
+    const change = await until(() => ev.got.find((e) => e.event === 'state'))
+    assert.equal(change.data['@type'], 'StateChange')
+    assert.deepEqual(Object.keys(change.data.changed[A]).sort(), ['Email', 'Mailbox'])
+    await until(() => ev.got.find((e) => e.event === 'ping'), 2500)
+    await ev.cancel()
+
+    const once = events(await h.fetch('/jmap/eventsource?types=*&closeafter=state&ping=0'))
+    await new Promise((r) => setTimeout(r, 50))
+    await h.deliver(message({ subject: 'again' }))
+    await once.done
+    const states = once.got.filter((e) => e.event === 'state')
+    assert.equal(states.length, 1)
+    assert.ok(states[0]?.data.changed[A].EmailDelivery)
+  })
+
+  it('runs requests and pushes over a WebSocket (RFC 8887)', async () => {
+    const ws = new WebSocket(`${h.url.replace('http', 'ws')}/jmap/ws`, {
+      protocols: ['jmap'],
+      headers: { authorization: 'Bearer alice-token' },
+    } as unknown as string[])
+    const got: Json[] = []
+    ws.onmessage = (e) => got.push(JSON.parse(String(e.data)))
+    await new Promise((r, j) => {
+      ws.onopen = r
+      ws.onerror = j
+    })
+    assert.equal(ws.protocol, 'jmap')
+    ws.send(JSON.stringify({ '@type': 'Request', id: 'r1', using: USING, methodCalls: [['Core/echo', { x: 1 }, 'c']] }))
+    const resp = await until(() => got.find((m) => m.requestId === 'r1'))
+    assert.equal(resp['@type'], 'Response')
+    assert.deepEqual(resp.methodResponses, [['Core/echo', { x: 1 }, 'c']])
+    ws.send('not json')
+    await until(() => got.find((m) => m['@type'] === 'RequestError' && /notJSON/.test(m.type)))
+    ws.send(JSON.stringify({ '@type': 'Request', id: 'r2', using: ['urn:x'], methodCalls: [] }))
+    const err = await until(() => got.find((m) => m.requestId === 'r2'))
+    assert.match(err.type, /unknownCapability/)
+    ws.send(JSON.stringify({ '@type': 'Nope', id: 'r3' }))
+    await until(() => got.find((m) => m.requestId === 'r3'))
+    ws.send(JSON.stringify({ '@type': 'WebSocketPushEnable', dataTypes: ['Email'] }))
+    await new Promise((r) => setTimeout(r, 50))
+    await h.deliver(message({ subject: 'ws push' }))
+    const change = await until(() => got.find((m) => m['@type'] === 'StateChange'))
+    assert.deepEqual(Object.keys(change.changed[A]), ['Email'])
+    assert.equal(typeof change.pushState, 'string')
+    // reconnecting with the last pushState only reports what changed after it
+    ws.send(JSON.stringify({ '@type': 'WebSocketPushDisable' }))
+    await new Promise((r) => setTimeout(r, 30))
+    await h.deliver(message({ subject: 'while disabled' }))
+    await new Promise((r) => setTimeout(r, 60))
+    const before = got.filter((m) => m['@type'] === 'StateChange').length
+    assert.equal(before, 1)
+    ws.send(JSON.stringify({ '@type': 'WebSocketPushEnable', dataTypes: null, pushState: change.pushState }))
+    await until(() => (got.filter((m) => m['@type'] === 'StateChange').length > 1 ? true : undefined))
+    ws.close()
+    await new Promise((r) => {
+      ws.onclose = r
+    })
+  })
+
+  it('refuses a WebSocket without credentials or without the jmap protocol', async () => {
+    const bad = new WebSocket(`${h.url.replace('http', 'ws')}/jmap/ws`, ['jmap'])
+    await new Promise((r) => {
+      bad.onerror = r
+    })
+    const res = await h.fetch('/jmap/ws')
+    assert.equal(res.status, 426)
+  })
+
+  it('verifies a PushSubscription and delivers encrypted, VAPID-signed StateChanges', async () => {
+    const sub = push.subscribe('/sub/alice', { applicationServerKey: vapid.publicKey })
+    const created = only(
+      await h.call([
+        [
+          'PushSubscription/set',
+          { create: { p: { deviceClientId: 'phone-1', url: sub.url, keys: sub.keys, types: ['Email'] } } },
+          'p',
+        ],
+      ]),
+    )
+    const id = created.created.p.id
+    assert.ok(created.created.p.expires)
+    const verification = JSON.parse(
+      (await until(() => push.received.find((r) => r.path === '/sub/alice'))).payload,
+    ) as Json
+    assert.equal(verification['@type'], 'PushVerification')
+    assert.equal(verification.pushSubscriptionId, id)
+    const got = only(await h.call([['PushSubscription/get', { ids: null }, 'g']]))
+    assert.equal(got.list[0].deviceClientId, 'phone-1')
+    assert.equal(got.list[0].url, undefined)
+    assert.equal(got.list[0].keys, undefined)
+    const wrong = only(
+      await h.call([['PushSubscription/set', { update: { [id]: { verificationCode: 'nope' } } }, 'u']]),
+    )
+    assert.equal(wrong.notUpdated[id].type, 'invalidProperties')
+    const ok = only(
+      await h.call([
+        ['PushSubscription/set', { update: { [id]: { verificationCode: verification.verificationCode } } }, 'u'],
+      ]),
+    )
+    assert.ok(id in ok.updated)
+    await new Promise((r) => setTimeout(r, 50))
+    const n = push.received.length
+    await h.deliver(message({ subject: 'web push' }))
+    const change = await until(() => (push.received.length > n ? push.received.at(-1) : undefined))
+    const payload = JSON.parse(change.payload) as Json
+    assert.equal(payload['@type'], 'StateChange')
+    assert.deepEqual(Object.keys(payload.changed[A]), ['Email'])
+    assert.equal(change.headers['content-encoding'], 'aes128gcm')
+    assert.equal(change.vapid?.sub, 'mailto:ops@example.com')
+    const d = only(await h.call([['PushSubscription/set', { destroy: [id] }, 'd']]))
+    assert.deepEqual(d.destroyed, [id])
+  })
+
+  it('validates PushSubscription input and drops gone endpoints', async () => {
+    const r = only(
+      await h.call([
+        [
+          'PushSubscription/set',
+          {
+            create: {
+              a: { deviceClientId: 'x', url: 'not a url' },
+              b: { deviceClientId: '', url: 'https://push.example/' },
+              c: { deviceClientId: 'x', url: 'https://push.example/', keys: { p256dh: 'AA', auth: 'AA' } },
+              d: { deviceClientId: 'x', url: 'https://push.example/', verificationCode: 'x' },
+              e: { deviceClientId: 'x', url: 'ftp://push.example/' },
+            },
+            update: { nope: { types: null } },
+            destroy: ['nope'],
+          },
+          'p',
+        ],
+      ]),
+    )
+    assert.deepEqual(Object.keys(r.notCreated).sort(), ['a', 'b', 'c', 'd', 'e'])
+    assert.equal(r.notUpdated.nope.type, 'notFound')
+    assert.equal(r.notDestroyed.nope.type, 'notFound')
+    const [err] = await h.call([['PushSubscription/get', { accountId: A }, 'g']])
+    assert.equal(err[0], 'error')
+
+    const gone = push.subscribe('/gone/x', { encrypted: false })
+    const made = only(
+      await h.call([['PushSubscription/set', { create: { g: { deviceClientId: 'g', url: gone.url } } }, 'p']]),
+    ).created.g
+    const all = only(
+      await h.call([['PushSubscription/get', { ids: [made.id], properties: ['verificationCode'] }, 'g']]),
+    )
+    assert.deepEqual(all.list, [{ id: made.id, verificationCode: null }])
+  })
+})

@@ -40,6 +40,12 @@ export const service = (ctx) => ({
     { prefix: '/echo/health', auth: 'none', handle: async () => { healthy = !healthy; return new Response(String(healthy)) } },
     { prefix: '/user', auth: 'user', handle: async (req) => new Response(await req.text()) },
     { prefix: '/cookie', auth: 'none', handle: async () => new Response('c', { headers: [['set-cookie', 'a=1'], ['set-cookie', 'b=2'], ['x-other', 'y']] }) },
+    {
+      prefix: '/ws',
+      auth: 'user',
+      handle: async () => new Response('upgrade required', { status: 426 }),
+      upgrade: (_req, socket) => socket.end('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: test\\r\\nConnection: Upgrade\\r\\n\\r\\nhello'),
+    },
     { prefix: '/empty', auth: 'none', handle: async () => new Response(null, { status: 204 }) },
     { prefix: '/big', auth: 'none', handle: async () => new Response(new Uint8Array(8 << 20)) },
     {
@@ -165,6 +171,19 @@ describe('service composition from config/services, daemon config dir', () => {
       s.on('end', () => resolve(got))
     })
     assert.match(raw, /echo \/echo\/old/)
+    const upgrade = (p: string) =>
+      new Promise<string>((resolve) => {
+        const s = tls.connect({ port: http, host: '127.0.0.1', rejectUnauthorized: false }, () =>
+          s.write(`GET ${p} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n`),
+        )
+        let got = ''
+        s.on('data', (d) => {
+          got += d
+        })
+        s.on('end', () => resolve(got))
+      })
+    assert.match(await upgrade('/ws'), /^HTTP\/1\.1 101 [\s\S]*hello$/)
+    assert.match(await upgrade('/nothing'), /^HTTP\/1\.1 404 /)
   })
 })
 

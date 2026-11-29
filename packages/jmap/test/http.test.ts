@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, it } from 'node:test'
+import type { DirectoryBackend, Principal } from '@haraka/auth'
+import { directoryServiceRef } from '@haraka/auth'
+import { createConfigLoader } from '@haraka/config'
+import type { AccountId, PrincipalId } from '@haraka/core'
+import { createLogger, ServiceRegistry, textSink } from '@haraka/core'
+import { messageIndexer } from '@haraka/message-index'
+import { queueStoreRef } from '@haraka/queue'
+import {
+  createInProcessNotifier,
+  createMemoryBlobStore,
+  createMemoryDriver,
+  createStoreService,
+  storeServiceRef,
+} from '@haraka/store'
+import {
+  anyOf,
+  directoryAuthenticator,
+  jmapServiceFactory,
+  principalFromDirectory,
+  webAuthRef,
+  serveJmap,
+  tokenAuthenticator,
+} from '../src/index.ts'
+import { ALICE, type Harness, harness, type Json, memoryQueue, USING } from './support.ts'
+
+const carol: Principal = {
+  id: 'p-carol' as PrincipalId,
+  kind: 'individual',
+  name: 'carol',
+  tenant: null,
+  account: 'acc-carol' as AccountId,
+  emails: ['carol@example.com'],
+  displayName: 'Carol C',
+  disabled: false,
+  quota: { storage: null, messages: 1000, mailboxes: null },
+}
+
+const directory: DirectoryBackend = {
+  name: 'fixture',
+  capabilities: { write: false, scram: false, appPasswords: false, groups: false },
+  principal: async (id) => (id === carol.id ? carol : null),
+  lookup: async (login) => (login === 'carol' ? carol : null),
+  resolveAddress: async () => ({ type: 'unknown' }),
+  domain: async () => null,
+  verifyPassword: async (_id, password) => ({ ok: password === 'secret' }),
+  verifyToken: async (token) => (token === 'oauth-carol' ? carol.id : null),
+}
+
+const basic = (u: string, p: string) => `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}`
+
+describe('authentication', () => {
+  const req = (authorization?: string) => new Request('http://x/', authorization ? { headers: { authorization } } : {})
+
+  it('maps directory principals', async () => {
+    const auth = directoryAuthenticator(directory)
+    assert.equal((await auth(req(basic('carol', 'secret'))))?.accountId, 'acc-carol')
+    assert.equal(await auth(req(basic('carol', 'wrong'))), null)
+    assert.equal(await auth(req(basic('nobody', 'secret'))), null)
+    assert.equal(await auth(req('Basic bm9jb2xvbg==')), null)
+    assert.equal((await auth(req('Bearer oauth-carol')))?.username, 'carol')
+    assert.equal(await auth(req('Bearer nope')), null)
+    assert.equal(await auth(req('Digest x')), null)
+    assert.equal(await auth(req('garbage')), null)
+    assert.equal(await auth(req()), null)
+    const noTokens = directoryAuthenticator({ ...directory, verifyToken: undefined } as DirectoryBackend)
+    assert.equal(await noTokens(req('Bearer oauth-carol')), null)
+    assert.equal(principalFromDirectory({ ...carol, disabled: true }), null)
+    assert.equal(principalFromDirectory({ ...carol, account: null }), null)
+    const plain = principalFromDirectory({ ...carol, displayName: undefined, quota: undefined } as Principal)
+    assert.equal(plain?.name, 'carol')
+    assert.equal(plain?.quota, undefined)
+  })
+
+  it('tries authenticators in order', async () => {
+    const auth = anyOf(tokenAuthenticator(new Map([['t', ALICE]])), directoryAuthenticator(directory))
+    assert.equal((await auth(req('Bearer t')))?.username, ALICE.username)
+    assert.equal((await auth(req(basic('carol', 'secret'))))?.username, 'carol')
+    assert.equal(await auth(req('Bearer x')), null)
+    assert.equal(await tokenAuthenticator(new Map([['t', ALICE]]))(req(basic('a', 'b'))), null)
+  })
+})
+
+describe('HTTP request handling', () => {
+  let h: Harness
+  before(async () => {
+    h = await harness({ server: { limits: { maxCallsInRequest: 3, maxSizeRequest: 2000, maxConcurrentRequests: 1 } } })
+  })
+  after(() => h.close())
+
+  const post = (body: string, type = 'application/json') =>
+    h.fetch('/jmap/api', { method: 'POST', headers: { 'content-type': type }, body })
+
+  it('answers request-level errors as problem details (RFC 8620 §3.6.1)', async () => {
+    const cases: [Response, number, string][] = [
+      [await post('{', 'application/json'), 400, 'notJSON'],
+      [await post('{}', 'text/plain'), 400, 'notRequest'],
+      [await post('{"using":[]}'), 400, 'notRequest'],
+      [await post('{"using":[1],"methodCalls":[]}'), 400, 'notRequest'],
+      [await post('{"using":[],"methodCalls":[["a",{}]]}'), 400, 'notRequest'],
+      [await post('{"using":[],"methodCalls":[],"createdIds":1}'), 400, 'notRequest'],
+      [await post('{"using":["urn:nope"],"methodCalls":[]}'), 400, 'unknownCapability'],
+      [await post(JSON.stringify({ using: USING, methodCalls: Array(4).fill(['Core/echo', {}, 'c']) })), 400, 'limit'],
+      [
+        await post(JSON.stringify({ using: USING, methodCalls: [['Core/echo', { pad: 'x'.repeat(3000) }, 'c']] })),
+        400,
+        'limit',
+      ],
+    ]
+    for (const [res, status, type] of cases) {
+      assert.equal(res.status, status)
+      assert.equal(res.headers.get('content-type'), 'application/problem+json')
+      const body = (await res.json()) as Json
+      assert.ok(body.type.endsWith(type), `${body.type} should be ${type}`)
+    }
+  })
+
+  it('limits concurrent requests per user', async () => {
+    const body = JSON.stringify({ using: USING, methodCalls: [['Core/echo', {}, 'c']] })
+    let release = () => {}
+    const slow = h.fetch('/jmap/api', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(body))
+          release = () => c.close()
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit)
+    await new Promise((r) => setTimeout(r, 50))
+    const second = await post(body)
+    assert.equal(second.status, 400)
+    assert.equal(((await second.json()) as Json).limit, 'maxConcurrentRequests')
+    release()
+    assert.equal((await slow).status, 200)
+  })
+
+  it('echoes createdIds and serves routes', async () => {
+    const res = await post(
+      JSON.stringify({ using: USING, methodCalls: [['Core/echo', { a: 1 }, 'c']], createdIds: { x: 'y' } }),
+    )
+    const body = (await res.json()) as Json
+    assert.deepEqual(body.createdIds, { x: 'y' })
+    assert.equal(typeof body.sessionState, 'string')
+    assert.equal((await h.fetch('/jmap/api')).status, 405)
+    assert.equal((await h.fetch('/.well-known/jmap', { method: 'POST' })).status, 405)
+    assert.equal((await h.fetch('/jmap/nowhere')).status, 404)
+    assert.equal((await h.fetch('/jmap/upload/acc-alice/')).status, 405)
+    assert.equal((await h.fetch('/jmap/upload/acc-bob/', { method: 'POST', body: 'x' })).status, 404)
+    assert.equal((await h.fetch('/jmap/download/acc-bob/x/y')).status, 404)
+    const pre = await fetch(`${h.url}/jmap/api`, { method: 'OPTIONS' })
+    assert.equal(pre.status, 204)
+    assert.equal(pre.headers.get('access-control-allow-origin'), '*')
+  })
+})
+
+describe('jmap service factory', () => {
+  it('builds mounts from jmap.ini and serves through the directory', async () => {
+    const log = createLogger({ sinks: [textSink(() => {})] }, { scope: 'boot' })
+    const services = new ServiceRegistry()
+    const store = createStoreService({
+      driver: createMemoryDriver(),
+      blobs: createMemoryBlobStore(),
+      notifier: createInProcessNotifier(),
+      indexer: messageIndexer,
+    })
+    services.provide(storeServiceRef, store)
+    services.provide(directoryServiceRef, directory)
+    services.provide(queueStoreRef, memoryQueue())
+    const config = createConfigLoader(
+      { kind: 'objects', objects: { jmap: { main: { public_url: 'https://mail.example.com/' } } }, env: false },
+      log,
+    )
+    const ac = new AbortController()
+    const service = await jmapServiceFactory({ authenticators: [tokenAuthenticator(new Map([['t', ALICE]]))] })({
+      config,
+      log,
+      services,
+      kernel: {} as never,
+      signal: ac.signal,
+      me: 'mail.example.com',
+      root: null,
+    })
+    assert.equal(service.name, 'jmap')
+    assert.deepEqual(
+      service.http?.map((m) => m.prefix),
+      [
+        '/.well-known/jmap',
+        '/jmap/session',
+        '/jmap/api',
+        '/jmap/upload',
+        '/jmap/download',
+        '/jmap/eventsource',
+        '/jmap/ws',
+      ],
+    )
+    const mount = service.http?.[0]
+    const res = await mount?.handle(
+      new Request('http://internal/.well-known/jmap', { headers: { authorization: basic('carol', 'secret') } }),
+      undefined,
+    )
+    const session = (await res?.json()) as Json
+    assert.equal(session.apiUrl, 'https://mail.example.com/jmap/api')
+    assert.equal(session.capabilities['urn:ietf:params:jmap:websocket'].url, 'wss://mail.example.com/jmap/ws')
+    assert.equal(service.health?.()[0]?.ok, true)
+    const jmap = (service as unknown as { jmap: Parameters<typeof serveJmap>[0] }).jmap
+    const http = serveJmap(jmap)
+    await new Promise<void>((r) => http.listen(0, '127.0.0.1', r))
+    const r2 = await fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/jmap/session`, {
+      headers: { authorization: 'Bearer t' },
+    })
+    assert.equal(((await r2.json()) as Json).username, ALICE.username)
+    await new Promise((r) => http.close(r))
+    await service.drain?.(1000)
+    ac.abort()
+    await store.close()
+  })
+
+  it('authenticates through the web session verifier when s-auth provides one', async () => {
+    const log = createLogger({ sinks: [textSink(() => {})] }, { scope: 'boot' })
+    const services = new ServiceRegistry()
+    const store = createStoreService({
+      driver: createMemoryDriver(),
+      blobs: createMemoryBlobStore(),
+      notifier: createInProcessNotifier(),
+      indexer: messageIndexer,
+    })
+    services.provide(storeServiceRef, store)
+    services.provide(directoryServiceRef, directory)
+    services.provide(webAuthRef, {
+      verifyRequest: async (request: Request) =>
+        request.headers.get('cookie') === 'sid=good' ? { ok: true as const, principal: carol } : { ok: false as const },
+    })
+    const config = createConfigLoader({ kind: 'objects', objects: {}, env: false }, log)
+    const service = await jmapServiceFactory()({
+      config,
+      log,
+      services,
+      kernel: {} as never,
+      signal: undefined,
+      me: 'm',
+      root: null,
+    })
+    const handle = (headers: Record<string, string>) =>
+      service.http?.[1]?.handle(new Request('http://internal/jmap/session', { headers }), undefined)
+    assert.equal((await handle({ cookie: 'sid=good' }))?.status, 200)
+    assert.equal((await handle({ cookie: 'sid=bad' }))?.status, 401)
+    // with a web verifier the directory's Basic path is not used directly
+    assert.equal((await handle({ authorization: basic('carol', 'secret') }))?.status, 401)
+    await service.drain?.(0)
+    await store.close()
+  })
+})
