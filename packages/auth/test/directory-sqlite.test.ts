@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { DirectoryError, migrate, openSqliteDb, SCHEMA_VERSION } from '@haraka/auth'
+import { DirectoryError, migrate, openSqliteDb, SCHEMA_V1, SCHEMA_VERSION } from '@haraka/auth'
 import { directoryKit } from '../../../conformance/auth/directory-kit.ts'
 
 directoryKit('sqlite', {
@@ -83,4 +83,16 @@ test('sqlite: a locked database is DIRECTORY_UNAVAILABLE and temporary', async (
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('sqlite: a v1 directory upgrades in place', async () => {
+  const db = openSqliteDb(':memory:')
+  await db.run('CREATE TABLE schema_version (version INTEGER NOT NULL)')
+  for (const s of SCHEMA_V1) await db.run(s)
+  await db.run('INSERT INTO schema_version (version) VALUES (1)')
+  await db.run("INSERT INTO tenants (id, name, created_at) VALUES ('kept', 'Kept', 1)")
+  assert.deepEqual(await migrate(db), { from: 1, to: SCHEMA_VERSION })
+  assert.equal((await db.all('SELECT name FROM tenants'))[0]?.name, 'Kept')
+  assert.deepEqual(await db.all('SELECT * FROM webauthn_credentials'), [])
+  await db.close()
 })
