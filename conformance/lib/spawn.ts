@@ -19,11 +19,12 @@ export interface Spawned<E> {
  */
 /**
  * Servers under test are often SIGKILLed. A killed child that inherited NODE_V8_COVERAGE can leave an empty coverage
- * file, which makes node:test drop the whole report (seen 2026-11-28), so they run without coverage.
+ * file, which makes node:test drop the whole report (seen 2026-11-28), so they run without coverage. Deleting the
+ * variable is not enough: Node copies NODE_V8_COVERAGE from the parent into any `env` that lacks it
+ * (child_process `copyProcessEnvToEnv`); an empty value is kept and turns coverage off.
  */
 export function withoutCoverage(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { NODE_V8_COVERAGE: _, ...rest } = env
-  return rest
+  return { ...env, NODE_V8_COVERAGE: '' }
 }
 
 export function spawnServer<E>(cmd: ServerCommand, timeoutMs = 20_000): Promise<Spawned<E>> {

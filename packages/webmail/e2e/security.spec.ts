@@ -13,6 +13,8 @@ test('hostile HTML: sandboxed, no script, remote images blocked until asked, lin
   )
   await login(page)
   await page.getByLabel('Search mail').fill('"with a link"')
+  await expect(page).toHaveURL(/with%20a%20link/)
+  await expect(rows(page).first().locator('.preview')).toContainText('with a link')
   await rows(page).first().click()
   const frame = page.locator('.html-body iframe').first()
   await expect(frame).toBeVisible()

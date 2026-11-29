@@ -32,15 +32,19 @@ export interface BlobCrashResult {
 async function start(module: string, dir: string, role: string, onReport: (m: ChildReport) => void) {
   // A killed child leaves an empty coverage file, which drops the whole coverage report.
   const child = fork(CHILD, [module, dir, role], {
-    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    stdio: ['ignore', 'inherit', 'pipe', 'ipc'],
     env: withoutCoverage(process.env),
+  })
+  let stderr = ''
+  child.stderr?.on('data', (d: Buffer) => {
+    stderr += d
   })
   await new Promise<void>((resolve, reject) => {
     child.on('message', (m: ChildReport | { ready: true }) => {
       if ('ready' in m) resolve()
       else onReport(m)
     })
-    child.once('exit', (code) => reject(new Error(`${role} exited ${code} before ready`)))
+    child.once('exit', (code) => reject(new Error(`${role} exited ${code} before ready: ${stderr.slice(-2000)}`)))
   })
   return child
 }

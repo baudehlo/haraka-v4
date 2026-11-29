@@ -37,6 +37,11 @@ Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peer
   cert, no redirects, 64 KiB, cache in KV or memory, cached policy survives TXT/fetch failure), enforce filters MX,
   testing reports only; REQUIRETLS needs MTA-STS enforce for DNS routes and a hop offering REQUIRETLS (5.7.30);
   TLS-RPT collector with RFC 8460 JSON reports.
+- **DANE** (RFC 7672): `stubResolver` (DNS wire format, UDP/TCP, AD bit) against a configured validating resolver;
+  TLSA DANE-EE/DANE-TA matching (`matchTlsa`) on `TlsInfo.peerChain`; per-host policy, bogus hosts skipped; TLS-RPT
+  `tlsa` policies. Test DNS server with AD/SERVFAIL/TC: `conformance/outbound/dns-server.ts`.
+- **TLS-RPT sending** (RFC 8460 §5): daily, https POST and mailto, gzip (`sendTlsReports`, `[tls_rpt]`).
+- **TLS-Required: No** (RFC 8689 §5) waives MTA-STS/DANE.
 - **Smarthost**: `[relay]` host/port/AUTH/LMTP/implicit TLS (RFC 8314, port 465) for all remote mail; `route` per
   destination.
 - **DSN signing**: with a `dkimKeyStoreRef` service, DSNs are DKIM-signed with the keys of `main.me`.
@@ -90,9 +95,6 @@ v4 sink (`test/scenario.test.ts`).
 
 ## Gaps
 
-- DANE (RFC 7672): needs a DNSSEC-validating resolver (no AD bit in Node); `planTls` fails `dane` policies.
-- TLS-RPT reports are collected and built, not sent (needs a reporter with a schedule and `rua` delivery).
-- `TLS-Required: No` (RFC 8689 §5) is not read.
 - The crash count for quarantine is in memory; a restart resets it.
 - After a mid-DATA failure the next MX is tried on the next attempt, not the same one (one body stream per attempt).
 - An expired lease from a crashed process is turned into a deferral by the store; outbound does not fire `deferred`

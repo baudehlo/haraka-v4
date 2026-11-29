@@ -2,7 +2,8 @@
 
 Branch `s-sieve`. Owns `packages/sieve` (`@haraka/sieve`), `packages/managesieve` (`@haraka/managesieve`, sub-agent
 branch `s-sieve-managesieve`), `conformance/sieve/**`. Decisions: [DECISIONS.md](DECISIONS.md). Requests to other
-owners: [requests.md](requests.md).
+owners: [requests.md](requests.md). With the parent's go-ahead this branch also edits `packages/deliver`,
+`packages/haraka/src/deliver-service.ts` and `examples/suite` (R1, R2, R4).
 
 ## Done
 
@@ -45,12 +46,20 @@ owners: [requests.md](requests.md).
   managesieve.ini, default 127.0.0.1:4190 starttls), provides `sieveScriptStoreRef`. Details:
   [managesieve.md](managesieve.md).
 
+- **Wiring (R1, R2, R4, done with the parent's go-ahead)**: `@haraka/deliver` passes `account` and its per-copy
+  logger to the runner and applies an `edit` action (editheader) to stored copies and redirects (WP0 row in
+  docs/wp0/changes.md); the built-in `deliver` service uses `sieveDeliverySeams` (SRS secret: `deliver.ini [srs]
+  secret`); examples/suite runs `@haraka/managesieve` (`managesieve.ini`, port 21190) before `deliver`. Responses
+  and redirects to our own domains go to the `local` class, others to `remote`.
+- **Suite end to end** (`packages/managesieve/test/suite.test.ts`): examples/suite's config as shipped (temp copy,
+  ports 0, outbound left out so queued mail can be inspected, fake DNS): a script uploaded over ManageSieve with
+  SASL PLAIN files list mail into a created folder, answers a sender once with `<>` and NOTIFY=NEVER, and redirects
+  with an SRS0 sender that `srsReverse` maps back, keeping a copy.
+
 ## Gaps
 
-- editheader changes do not reach the stored or redirected copy until deliver accepts an `edit` action (R1b).
-- Runner log lines use the process logger until deliver passes its per-copy logger (R1a).
-- Server wiring (R2), JMAP mounting (R3) and the suite (R4) are other owners'; until R2 lands the server delivers
-  with `keep` only. The end-to-end through examples/suite waits for R2.
+- JMAP mounting (R3) is s-jmap's.
+- Bounces to an SRS address are not mapped back yet: inbound RCPT needs a `srsReverse` step (smtp, s-server).
 - Not implemented: mime/foreverypart/extracttext, metadata/servermetadata, imapsieve, `redirect :list`,
   `:notify`/`:ret` DSN tags on redirect, enotify methods other than mailto, extlists back ends (only the seam).
 - Pigeonhole's `.svtest` suite is LGPL and was not used (clean-room); the golden set is our own from RFC examples.

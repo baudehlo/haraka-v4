@@ -12,7 +12,7 @@ export interface QueueSendOptions {
   /** Read on each send, so a queue that starts later is picked up. */
   readonly queue: () => QueueStore | undefined
   /** Where a recipient goes; default `remote` by its domain. */
-  readonly route?: (rcpt: Address) => Destination
+  readonly route?: (rcpt: Address) => Destination | Promise<Destination>
   /** Rewrites the sender of forwarded mail; without it the original sender is kept. */
   readonly srs?: SrsOptions & {
     /** Senders in these domains are ours and are not rewritten. */
@@ -87,10 +87,12 @@ export function createQueueForward(
         tenant: req.item.tenant,
         mailFrom: toAddress(rewritten),
         mailParams: req.item.mailParams,
-        rcpts: req.to.map((to) => {
-          const a = toAddress(to)
-          return { address: a, params: {}, destination: route(a) }
-        }),
+        rcpts: await Promise.all(
+          req.to.map(async (to) => {
+            const a = toAddress(to)
+            return { address: a, params: {}, destination: await route(a) }
+          }),
+        ),
         notes: { ...req.item.notes, forward: { reason: req.reason, from: req.item.id, account: req.account } },
         origin: req.item.origin,
         dsn: req.item.dsn,
@@ -114,12 +116,14 @@ export function createQueueSender(
         tenant: null,
         mailFrom: toAddress(m.from),
         mailParams: {},
-        rcpts: m.to.map((to) => {
-          const a = toAddress(to)
-          // RFC 5230 §5.1: NOTIFY=NEVER, so a response that fails does not bounce
-          const params: Record<string, string> = m.kind === 'vacation' ? { NOTIFY: 'NEVER' } : {}
-          return { address: a, params, destination: route(a) }
-        }),
+        rcpts: await Promise.all(
+          m.to.map(async (to) => {
+            const a = toAddress(to)
+            // RFC 5230 §5.1: NOTIFY=NEVER, so a response that fails does not bounce
+            const params: Record<string, string> = m.kind === 'vacation' ? { NOTIFY: 'NEVER' } : {}
+            return { address: a, params, destination: await route(a) }
+          }),
+        ),
         notes: { sieve: { kind: m.kind, account } },
         origin: {
           session: null,

@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import type { Resolver } from 'node:dns/promises'
+import { promisify } from 'node:util'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, test } from 'node:test'
+import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
+import { generatedPassword, ini, portsOf, QUICKSTART_USAGE, runQuickstartCli, systemDns } from '../src/index.ts'
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-quickstart-cli-'))
+after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+const io = () => {
+  const o = { out: '', err: '' }
+  return {
+    o,
+    io: {
+      out: (t: string) => {
+        o.out += t
+      },
+      err: (t: string) => {
+        o.err += t
+      },
+    },
+  }
+}
+
+test('usage and argument errors', async () => {
+  const a = io()
+  assert.equal(await runQuickstartCli(['--help'], a.io), 0)
+  assert.equal(a.o.out, `${QUICKSTART_USAGE}\n`)
+  const b = io()
+  assert.equal(await runQuickstartCli([], b.io), 2)
+  assert.match(b.o.err, /usage: haraka quickstart/)
+  const c = io()
+  assert.equal(await runQuickstartCli(['--bogus'], c.io), 2)
+  assert.match(c.o.err, /Unknown option/)
+  const d = io()
+  assert.equal(await runQuickstartCli(['example.test', '--port-offset', 'x'], d.io), 2)
+  assert.match(d.o.err, /--port-offset must be a number/)
+  const e = io()
+  assert.equal(await runQuickstartCli(['bad domain', '--no-doctor', '--dir', path.join(tmp, 'x')], e.io), 1)
+  assert.match(e.o.err, /not a domain name/)
+})
+
+test('a dev install with offset ports, then the doctor over the given DNS', async () => {
+  const dir = path.join(tmp, 'dev')
+  const a = io()
+  const code = await runQuickstartCli(
+    [
+      'example.test',
+      '--dir',
+      dir,
+      '--port-offset',
+      '10000',
+      '--host',
+      'mx.example.test',
+      '--admin',
+      'boss@example.test',
+      '--ip',
+      '192.0.2.1',
+      '--ip',
+      '2001:db8::1',
+      '--listen',
+      '::1',
+    ],
+    { ...a.io, dns: zoneResolver({}) },
+  )
+  assert.equal(code, 0, a.o.err)
+  assert.match(a.o.out, /password: {2}[a-z2-9]{20} {3}\(generated/)
+  assert.match(a.o.out, /https:\/\/mx\.example\.test:10443\/admin\//)
+  assert.match(a.o.out, /DNS check/)
+  const smtp = fs.readFileSync(path.join(dir, 'config', 'smtp.ini'), 'utf8')
+  assert.match(smtp, /\[listener:mx\]\nhost=::1\nport=10025/)
+  assert.match(fs.readFileSync(path.join(dir, 'config', 'imap.ini'), 'utf8'), /imaps=\[::1\]:10993/)
+  assert.match(fs.readFileSync(path.join(dir, 'config', 'onboard.ini'), 'utf8'), /ipv4=192\.0\.2\.1\nipv6=2001:db8::1/)
+  assert.match(
+    fs.readFileSync(path.join(dir, 'config', 'jmap.ini'), 'utf8'),
+    /public_url=https:\/\/mx\.example\.test:10443/,
+  )
+  const again = io()
+  assert.equal(
+    await runQuickstartCli(
+      ['example.test', '--dir', dir, '--no-doctor', '--password', 'p-a-s-s-w-o-r-d', '--force'],
+      again.io,
+    ),
+    0,
+  )
+  assert.doesNotMatch(again.o.out, /generated/)
+  assert.doesNotMatch(again.o.out, /DNS check/)
+})
+
+test('helpers', () => {
+  assert.equal(ini({ a: { x: 1, y: true } }), '[a]\nx=1\ny=true\n')
+  assert.deepEqual(portsOf('ephemeral'), {
+    mx: 0,
+    submission: 0,
+    submissions: 0,
+    imap: 0,
+    imaps: 0,
+    managesieve: 0,
+    http: 0,
+  })
+  assert.equal(portsOf('standard').submissions, 465)
+  assert.notEqual(generatedPassword(), generatedPassword())
+})
+
+test('the system resolver adapter maps answers and errors onto the DNS seam', async () => {
+  const fail = (code: string) => async () => {
+    throw Object.assign(new Error(code), { code })
+  }
+  const fake = {
+    resolve4: async () => ['192.0.2.1'],
+    resolve6: async () => ['2001:db8::1'],
+    resolveMx: async () => [{ exchange: 'mx.example.test', priority: 10 }],
+    resolveTxt: async () => [['v=spf1 ', '-all']],
+    resolveCname: fail('ENODATA'),
+    resolveSrv: fail('ENOTFOUND'),
+    resolvePtr: fail('ESERVFAIL'),
+  } as unknown as Resolver
+  const dns = systemDns(fake)
+  assert.deepEqual((await dns.resolve('x', 'A')).records, ['192.0.2.1'])
+  assert.deepEqual((await dns.resolve('x', 'AAAA')).records, ['2001:db8::1'])
+  assert.equal((await dns.resolve('x', 'MX')).records[0]?.exchange, 'mx.example.test')
+  assert.deepEqual((await dns.resolve('x', 'TXT')).records, ['v=spf1 -all'])
+  assert.deepEqual(await dns.resolve('x', 'CNAME'), { records: [], authenticated: false, ttl: 0, nxdomain: false })
+  assert.equal((await dns.resolve('x', 'SRV')).nxdomain, true)
+  await assert.rejects(
+    dns.resolve('x', 'PTR'),
+    (e: Error & { code: string; temporary: boolean }) => e.code === 'DNS_ESERVFAIL' && e.temporary,
+  )
+  await assert.rejects(dns.resolve('x', 'TLSA'), (e: Error & { code: string }) => e.code === 'DNS_UNSUPPORTED')
+  await assert.rejects(
+    systemDns({ resolve4: async () => Promise.reject(new Error('odd')) } as unknown as Resolver).resolve('x', 'A'),
+    (e: Error & { code: string }) => e.code === 'DNS_FAILED',
+  )
+  assert.ok(systemDns())
+})
+
+test('the CLI entry point (as `haraka quickstart` and bare)', async () => {
+  const cli = new URL('../src/cli.ts', import.meta.url).pathname
+  const run = promisify(execFile)
+  const ok = await run(process.execPath, [cli, 'quickstart', '--help'])
+  assert.match(ok.stdout, /usage: haraka quickstart/)
+  const made = await run(process.execPath, [
+    cli,
+    'example.test',
+    '--dir',
+    path.join(tmp, 'cli'),
+    '--no-doctor',
+    '--port-offset',
+    '20000',
+  ])
+  assert.match(made.stdout, /Haraka is set up/)
+  await assert.rejects(
+    run(process.execPath, [cli, 'quickstart']),
+    (e: { code: number; stderr: string }) => e.code === 2 && /usage/.test(e.stderr),
+  )
+})

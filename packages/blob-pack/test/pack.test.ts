@@ -17,7 +17,7 @@ after(async () => {
 })
 
 async function tmpDir(): Promise<string> {
-  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-pack-'))
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-blobpack-'))
   dirs.push(d)
   return d
 }

@@ -2,7 +2,7 @@ import DOMPurify from 'dompurify'
 import type { JSX } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { AuthClient } from '../src/auth.ts'
-import { type Draft, emptyDraft, forwardDraft, replyDraft } from '../src/compose.ts'
+import { type Draft, draftFromEmail, emptyDraft, forwardDraft, replyDraft } from '../src/compose.ts'
 import type { RuntimeConfig } from '../src/runtime-config.ts'
 import { KeyMap } from '../src/keys.ts'
 import { formatRoute, parseRoute, type Route } from '../src/routes.ts'
@@ -61,9 +61,22 @@ export function App({
     [compose, model, config],
   )
 
+  const editDraft = useCallback(
+    async (emailId: string) => {
+      await model.openThread(emailId)
+      await model.threadReady()
+      const email = model.emails.get(emailId)
+      if (email?.keywords.$draft !== true || email.bodyValues === undefined) return
+      const from = email.from?.[0]?.email.toLowerCase()
+      const identity = model.state.identities.find((i) => i.email.toLowerCase() === from) ?? model.state.identities[0]
+      openCompose({ ...draftFromEmail(email), identityId: identity?.id ?? null }, email.id)
+    },
+    [model, openCompose],
+  )
+
   const ctx: AppContext = useMemo(
-    () => ({ model, auth, config, sanitise, compose: openCompose, navigate }),
-    [model, auth, config, openCompose, navigate],
+    () => ({ model, auth, config, sanitise, compose: openCompose, editDraft, navigate }),
+    [model, auth, config, openCompose, editDraft, navigate],
   )
 
   useEffect(() => {

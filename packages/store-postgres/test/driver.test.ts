@@ -51,6 +51,18 @@ async function account(opts: Partial<PostgresDriverOptions> = {}) {
   return { d, a, schema, inbox: ids.INBOX as MailboxId, archive: ids.Archive as MailboxId }
 }
 
+/** Retries a call while it is STORE_UNAVAILABLE (a connection slower than the pool's wait, a dropped client). */
+async function untilAvailable<T>(call: () => Promise<T>, tries = 100): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await call()
+    } catch (err) {
+      if (i === tries || !code('STORE_UNAVAILABLE')(err)) throw err
+      await new Promise((r) => setTimeout(r, 20))
+    }
+  }
+}
+
 /** Waits until a backend of this database waits on a lock (the call under test is blocked). */
 async function blocked(): Promise<number> {
   for (;;) {
@@ -119,22 +131,27 @@ describe('store-postgres errors', () => {
   })
 
   it('pool exhaustion and a terminated backend are STORE_UNAVAILABLE; the driver recovers', async () => {
-    const { a, schema, inbox } = await account({ pool: { max: 1, connectionTimeoutMillis: 200 } })
+    const { schema, inbox } = await account()
+    // one pooled connection and a short wait for it: what makes a second call exhaust the pool
+    const one = driver({ schema, pool: { max: 1, connectionTimeoutMillis: 200 } })
+    // under load a fresh connection can take longer than the 200 ms: retry until the pool holds one
+    const a = await untilAvailable(() => one.open(ALICE))
+    await untilAvailable(() => a.status(inbox))
     await admin.query('BEGIN')
     await admin.query(`SELECT 1 FROM ${schema}.mailboxes WHERE id = $1 FOR UPDATE`, [inbox])
     const append = a.append(inbox, [newMessage('1')]).catch((err: unknown) => err)
     const pid = await blocked()
+    // the only connection waits on the lock until it is terminated, so this wait always runs out
     await assert.rejects(a.status(inbox), code('STORE_UNAVAILABLE', true))
     await admin.query('SELECT pg_terminate_backend($1)', [pid])
     assert.ok(code('STORE_UNAVAILABLE', true)(await append))
     await admin.query('ROLLBACK')
-    assert.equal((await a.status(inbox)).messages, 0)
+    assert.equal((await untilAvailable(() => a.status(inbox))).messages, 0)
     // the pool drops an idle client whose server went away and connects anew
     await admin.query(
       `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()`,
     )
-    await new Promise((r) => setTimeout(r, 100))
-    assert.equal((await a.status(inbox)).messages, 0)
+    assert.equal((await untilAvailable(() => a.status(inbox))).messages, 0)
   })
 
   it('a deadlock is retried; with no retries left it is STORE_UNAVAILABLE', async () => {

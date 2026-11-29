@@ -382,7 +382,9 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
    * too, and the rows still point at the originals.
    */
   async function adopt(id: number, withMoves: boolean): Promise<void> {
-    const handle = await fsp.open(segPath(id), 'r')
+    // Another process may have retired and removed it since the listing.
+    const handle = await openIfExists(segPath(id), 'r')
+    if (!handle) return
     try {
       const found: { id: Buffer; offset: number; length: number }[] = []
       let end = 0

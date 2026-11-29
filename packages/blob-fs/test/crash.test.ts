@@ -7,14 +7,17 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
-import { killHard } from '../../../conformance/lib/spawn.ts'
+import { killHard, withoutCoverage } from '../../../conformance/lib/spawn.ts'
 import { listAll, readAll } from '../../../conformance/store/blob-kit.ts'
 import { createFsBlobStore, type FsBlobStore } from '../src/index.ts'
 
 const writer = path.join(import.meta.dirname, 'fixtures', 'crash-writer.ts')
 
 async function runAndKill(dir: string, acknowledged: Map<BlobId, number>): Promise<void> {
-  const child = spawn(process.execPath, [writer, dir], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+  const child = spawn(process.execPath, [writer, dir], {
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    env: withoutCoverage(process.env),
+  })
   const ready = new Promise((resolve) => child.once('message', resolve))
   child.on('message', (m: { id?: BlobId; size: number }) => {
     if (m.id) acknowledged.set(m.id, m.size)

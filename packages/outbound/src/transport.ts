@@ -1,4 +1,4 @@
-import type { Cancellable, DnsResolver, EsmtpParams, Logger, Reply } from '@haraka/core'
+import type { Cancellable, DnsResolver, EsmtpParams, Logger, Reply, TlsaRecord } from '@haraka/core'
 import type {
   DeliveryReport,
   MxHost,
@@ -13,6 +13,7 @@ import type {
 import { mailParams, planTls, rcptParams, recipientDsn, type TlsStep, type Unsendable } from '@haraka/smtp'
 import type { TlsOptions } from '@haraka/wire'
 import { isUtf8 } from './address.ts'
+import { daneLookup, matchTlsa, usable } from './dane.ts'
 import { type ClientTimeouts, localReply, SmtpClient, SmtpFailure } from './client.ts'
 import { type Dialer, socketDialer } from './dial.ts'
 import { type AddressPreference, isLocalAddress, resolveHost } from './mx.ts'
@@ -32,6 +33,11 @@ export interface SmtpTransportOptions {
   /** Extra trusted CAs for certificate checks; the system roots are used when unset. */
   readonly ca?: readonly (string | Uint8Array)[]
   readonly now?: () => number
+  /**
+   * A DNS service whose `authenticated` is a validating resolver's AD bit (`stubResolver`): turns on DANE (RFC 7672)
+   * for MX hosts with secure TLSA records.
+   */
+  readonly dane?: DnsResolver
   /** Hosts spoken to with implicit TLS (RFC 8314, a relay on 465) instead of STARTTLS. */
   readonly implicitTls?: (host: MxHost) => boolean
 }
@@ -47,11 +53,16 @@ export interface SmtpDeliveryResult {
   readonly tlsAttempts: readonly TlsAttempt[]
   /** The host that took the message offered DSN, so it reports success itself (RFC 3461 §5.2.2). */
   readonly peerDsn: boolean
+  /** The TLSA records DANE applied, by MX host, for TLS-RPT `tlsa` policies. */
+  readonly tlsa?: ReadonlyMap<string, readonly TlsaRecord[]>
 }
 
 const NO_TLS: TlsPolicy = { mode: 'none', requireTls: false, source: 'none', fallbackToCleartext: true }
 const NO_CERTS = { name: 'none', lookup: () => Promise.resolve(null) }
 const ok = (r: Reply) => r.code >= 200 && r.code < 300
+
+/** `planTls`'s steps, with the DANE failure types (RFC 8460) next to its own. */
+type Step = TlsStep | { readonly step: 'fail'; readonly report: TlsFailureType }
 
 const tlsFailureReply = (report: TlsFailureType, policy: TlsPolicy): Reply =>
   policy.requireTls && report === 'validation-failure'
@@ -84,6 +95,16 @@ export class SmtpTransport implements OutboundTransport {
   ): Promise<SmtpDeliveryResult> {
     const policy = tls ?? NO_TLS
     const attempts: TlsAttempt[] = []
+    const tlsa = new Map<string, readonly TlsaRecord[]>()
+    const dane = this.#o.dane && policy.source !== 'tls-required:no' ? this.#o.dane : null
+    // RFC 7672 §2.2.1: DANE needs a validated MX RRset (for an implicit MX, a validated NODATA)
+    const mxSecure =
+      dane !== null && mx.some((h) => h.fromDns)
+        ? await dane.resolve(item.destination.domain, 'MX', signal).then(
+            (a) => a.authenticated,
+            () => false,
+          )
+        : false
     const pending = item.rcpts.filter((r) => r.status === 'pending' || r.status === 'deferred')
     let last: Reply = localReply(451, '4.4.4', 'no MX host could be tried')
     let permanent = true
@@ -102,15 +123,43 @@ export class SmtpTransport implements OutboundTransport {
         log.info(`skip MX ${host.exchange}: ${last.lines[0]}`)
         continue
       }
+      let hostPolicy = policy
+      if (dane && host.fromDns) {
+        const state = await daneLookup(host.exchange, host.port, dane, mxSecure, signal)
+        if (state.state === 'bogus') {
+          attempts.push({
+            at: (this.#o.now ?? Date.now)(),
+            mx: host.exchange,
+            ip: '',
+            policy: 'dane',
+            result: 'failure',
+            failure: 'dnssec-invalid',
+          })
+          last = localReply(451, '4.7.5', `DANE: TLSA lookup for ${host.exchange} failed: ${state.error}`)
+          permanent = false
+          log.info(`skip MX ${host.exchange}: ${last.lines[0]}`)
+          continue
+        }
+        if (state.state === 'secure') {
+          hostPolicy = {
+            ...policy,
+            mode: 'dane',
+            source: 'dane',
+            dane: { tlsa: state.tlsa },
+            fallbackToCleartext: false,
+          }
+          tlsa.set(host.exchange, state.tlsa)
+        }
+      }
       for (const ip of ips) {
         if ((signal as AbortSignal | undefined)?.aborted) break
         let client: SmtpClient | null = null
         try {
-          const session = await this.#session(item, ip, host, policy, attempts, log, signal)
+          const session = await this.#session(item, ip, host, hostPolicy, attempts, log, signal)
           client = session.client
-          const result = await this.#send(client, item, pending, host, ip, policy, body, session.attempt)
+          const result = await this.#send(client, item, pending, host, ip, hostPolicy, body, session.attempt)
           this.#o.pool.give(session.key, client)
-          return { ...result, tlsAttempts: attempts }
+          return { ...result, tlsAttempts: attempts, tlsa }
         } catch (err) {
           if (!(err instanceof SmtpFailure)) throw err
           client?.close('transaction failed')
@@ -119,11 +168,11 @@ export class SmtpTransport implements OutboundTransport {
           permanent &&= err.reply.code >= 500 && err.stage !== 'auth'
           log.info(`${host.exchange}[${ip}]:${host.port}: ${err.message}`)
           // a body stream cannot be read twice: the next host gets it on the next attempt
-          if (client?.bodyUsed) return this.#unsent(pending, last, false, attempts)
+          if (client?.bodyUsed) return { ...this.#unsent(pending, last, false, attempts), tlsa }
         }
       }
     }
-    return this.#unsent(pending, last, permanent, attempts)
+    return { ...this.#unsent(pending, last, permanent, attempts), tlsa }
   }
 
   #unsent(rcpts: readonly QueueRecipient[], reply: Reply, permanent: boolean, attempts: TlsAttempt[]) {
@@ -164,6 +213,24 @@ export class SmtpTransport implements OutboundTransport {
     )
   }
 
+  /**
+   * The TLS step for this connection: `planTls` (t1-smtp), or for a DANE host RFC 7672 §2.2: STARTTLS is mandatory and
+   * the certificate chain must match a TLSA record (no cleartext, no WebPKI).
+   */
+  #step(policy: TlsPolicy, client: SmtpClient, host: MxHost): Step {
+    if (policy.mode !== 'dane') return planTls(policy, client.capabilities, client.tls)
+    if (!client.tls)
+      return client.capabilities.has('STARTTLS') ? { step: 'starttls' } : { step: 'fail', report: 'dane-required' }
+    const tlsa = policy.dane?.tlsa ?? []
+    // RFC 7672 §3.1.3: a secure RRset with no usable record still makes TLS mandatory, unauthenticated
+    if (tlsa.some(usable) && !matchTlsa(tlsa, client.tls.peerChain ?? [], host.exchange).ok) {
+      return { step: 'fail', report: 'tlsa-invalid' }
+    }
+    if (policy.requireTls && !client.capabilities.has('REQUIRETLS'))
+      return { step: 'fail', report: 'validation-failure' }
+    return { step: 'proceed', report: 'success' }
+  }
+
   /** A pooled connection that satisfies this message's policy, or a new one with STARTTLS as the policy says. */
   async #session(
     item: QueueItem,
@@ -177,7 +244,7 @@ export class SmtpTransport implements OutboundTransport {
     const key = [ip, host.port, host.exchange, host.bindIp ?? '', this.#o.mode, host.auth?.user ?? ''].join('|')
     const pooled = await this.#o.pool.take(key)
     if (pooled) {
-      if (planTls(policy, pooled.capabilities, pooled.tls).step === 'proceed') {
+      if (this.#step(policy, pooled, host).step === 'proceed') {
         pooled.bind(log)
         pooled.log.info(`reusing connection for ${item.id} (message ${pooled.messages + 1})`)
         return { client: pooled, key, attempt: null }
@@ -199,11 +266,11 @@ export class SmtpTransport implements OutboundTransport {
       return a
     }
     let client = await this.#connect(ip, host, policy, log, signal)
-    let step: TlsStep = planTls(policy, client.capabilities, client.tls)
+    let step: Step = this.#step(policy, client, host)
     if (step.step === 'starttls') {
       try {
         await client.starttls()
-        step = planTls(policy, client.capabilities, client.tls)
+        step = this.#step(policy, client, host)
       } catch (err) {
         if (!(err instanceof SmtpFailure)) throw err
         client.close('STARTTLS failed')
@@ -220,7 +287,7 @@ export class SmtpTransport implements OutboundTransport {
       client.close('TLS policy not met')
       throw new SmtpFailure('starttls', tlsFailureReply(step.report, policy), false)
     }
-    const report = (step as Extract<TlsStep, { step: 'proceed' }>).report
+    const report = (step as Extract<Step, { step: 'proceed' }>).report
     const attempt = !client.tls
       ? record('cleartext', client)
       : report === 'success'

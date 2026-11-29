@@ -164,6 +164,8 @@ export class Plugin {
     const fromPlugin = createRequire(this.plugin_path as string)
     return (module: string) => {
       if (module === './config') return this.config
+      // v3 bundled plugins reach core modules by relative path; v4 has the outbound shim in their place
+      if (module === '../outbound' || module === './outbound') return outbound
       if (!module.startsWith('.')) return fromPlugin(module)
       for (const candidate of [`${module}.js`, module]) {
         if (exists(path.join(root, candidate))) return fromRoot(module)

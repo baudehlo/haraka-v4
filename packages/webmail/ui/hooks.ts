@@ -31,6 +31,8 @@ export interface AppContext {
   readonly config: RuntimeConfig
   readonly sanitise: Sanitiser
   compose(draft: Draft, savedId?: string | null): void
+  /** Opens a saved draft in compose (Fastmail opens drafts for editing, not reading). */
+  editDraft(emailId: string): Promise<void>
   navigate(hash: string): void
 }
 

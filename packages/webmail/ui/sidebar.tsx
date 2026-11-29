@@ -2,6 +2,7 @@ import type { JSX } from 'preact'
 import { useState } from 'preact/hooks'
 import { isDescendant } from '../src/state/mailboxes.ts'
 import { emptyDraft } from '../src/compose.ts'
+import { formatSize } from '../src/format.ts'
 import { Icon, roleIcon } from './icons.tsx'
 import { useApp, useStore } from './hooks.ts'
 
@@ -14,6 +15,7 @@ export function Sidebar({ onPick }: { onPick: () => void }): JSX.Element {
   const mailboxes = useStore(model.store, (s) => s.mailboxes)
   const current = useStore(model.store, (s) => (s.view.search === '' ? s.view.mailboxId : null))
   const identities = useStore(model.store, (s) => s.identities)
+  const quota = useStore(model.store, (s) => s.quota)
   const [over, setOver] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
 
@@ -114,6 +116,14 @@ export function Sidebar({ onPick }: { onPick: () => void }): JSX.Element {
       <button type="button" class="link new-folder" onClick={newFolder}>
         <Icon name="plus" /> New folder
       </button>
+      {quota !== null ? (
+        <div class="quota" title={`${formatSize(quota.used)} of ${formatSize(quota.limit)}`}>
+          <meter min={0} max={quota.limit} value={quota.used} high={quota.limit * 0.9} />
+          <span class="muted">
+            {formatSize(quota.used)} of {formatSize(quota.limit)} used
+          </span>
+        </div>
+      ) : null}
     </nav>
   )
 }

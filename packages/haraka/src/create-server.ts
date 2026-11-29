@@ -32,7 +32,7 @@ import {
   type TlsCredentials,
   type TransactionId,
 } from '@haraka/core'
-import { logger as legacyLogger, registry as legacyRegistry } from '@haraka/legacy'
+import { logger as legacyLogger, outbound as legacyOutbound, registry as legacyRegistry } from '@haraka/legacy'
 import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
   auth as authExtension,
@@ -65,6 +65,7 @@ import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
 import { type RunningHttp, startHttp } from './http.ts'
 import { injectConnection } from './inject.ts'
+import { queueSender } from './legacy/outbound.ts'
 import { bindLegacy, legacyPluginDefinition, loadLegacyPlugin } from './legacy/plugins.ts'
 import { Registry, subscribeMetrics } from './metrics.ts'
 import { defaultEnqueue } from './queue-default.ts'
@@ -291,6 +292,15 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     },
   }
 
+  // v3 plugins calling outbound.send_email reach the v4 queue
+  const queueStore = registry.find(queueStoreRef)
+  if (queueStore) legacyOutbound.useSender(queueSender(queueStore, rules))
+
+  // --- SRS (deliver.ini [srs]): the secret the delivery step rewrites forwarded senders with
+  const deliverIni = ((await loader.raw('deliver.ini', 'ini')) ?? {}) as { srs?: { secret?: unknown } }
+  const srsSecret = deliverIni.srs?.secret
+  const srs = typeof srsSecret === 'string' && srsSecret !== '' ? { secret: srsSecret, domain: me.toLowerCase() } : null
+
   // --- explain
   const explained = new Map<string, ExplainRecord>()
   const recordExplain = (id: string, record: ExplainRecord) => {
@@ -385,6 +395,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         legacyServer,
         sessionOf,
         explained: recordExplain,
+        srs,
       }
       const handler = createSmtpHandler(
         rt,
@@ -591,6 +602,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       state = 'closed'
       await http?.close()
       for (const step of shutdownSteps.reverse()) await step()
+      legacyOutbound.useSender(null)
       await registry.find(queueStoreRef)?.close()
       await loader.close()
       unsubscribeMetrics()

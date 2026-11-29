@@ -19,7 +19,7 @@ const BODY = 'x'.repeat(10 * 1024)
  */
 for (const accounts of [1, 8]) {
   it(`fullfsync APPEND through the RPC batches across requests: ${accounts} account(s)`, async (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'h4tp-'))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'h4-blobpack-tp-'))
     const driver = createSqliteDriver({ dir: root, fullfsync: true })
     const socket = path.join(root, 's.sock')
     const server = await serveDriver(driver, socket)
