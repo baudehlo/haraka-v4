@@ -31,12 +31,12 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 
 ## Numbers
 
-- node:test, `packages/webmail` group: 99.56 % lines, 95.01 % branches, 96.71 % functions (gate 95).
+- node:test (127 tests), `packages/webmail` group: 99.85 % lines, 97.91 % branches, 96.75 % functions (gate 95).
 - Playwright (Chromium, `e2e/`): 19 tests: sign-in/out, keyboard, search operators, bulk + drag-to-move, folders,
   push, deep links, compose/undo send/Sent/recipient delivery, reply/forward/autosave, attachments (picker + drop),
   hostile HTML, CSP headers, CSRF refusal, identity + vacation settings, dark mode, mobile, 10k performance.
-- 10,000 messages (6926 conversations after threading): first rows 493 ms after sign-in,
-  at most 30 rows in the DOM, scroll frame p50 8.3 ms, p95 11.7 ms
+- 10,000 messages (6926 conversations after threading): first rows 297 ms after sign-in,
+  at most 30 rows in the DOM, scroll frame p50 8.3 ms, p95 10.7 ms
   (1098 frames, headless Chromium; 16.7 ms = 60 fps).
 - Bundle: 121 KB minified JS (Preact + DOMPurify + app), 11 KB CSS.
 
@@ -53,6 +53,6 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 ```sh
 npm test -- packages/webmail/test/*.test.ts            # node tests
 node tools/coverage/run.ts --lcov /tmp/w.lcov packages/webmail/test/*.test.ts
-npm run e2e -w @haraka/webmail                          # builds the app, starts the dev server on :26090, runs Playwright
+npm run e2e -w @haraka/webmail                          # builds the app, starts the dev server on port 0, runs Playwright
 npm run dev -w @haraka/webmail                          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password
 ```

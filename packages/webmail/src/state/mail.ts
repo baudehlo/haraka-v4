@@ -224,7 +224,7 @@ export class MailModel {
     await Promise.all(loads)
   }
 
-  async #loadPage(page: number, key: number): Promise<void> {
+  async #loadPage(page: number, key: number, fresh = false): Promise<void> {
     const list = this.state.list
     const b = this.client.batch()
     const q = b.call<QueryResponse>('Email/query', {
@@ -248,7 +248,9 @@ export class MailModel {
       this.#cache(er, tr.list)
       this.store.set((s) => {
         const total = qr.total ?? s.list.total
-        const ids = Array.from({ length: Math.max(total, qr.position + qr.ids.length) }, (_, i) => s.list.ids[i])
+        const ids = Array.from({ length: Math.max(total, qr.position + qr.ids.length) }, (_, i) =>
+          fresh ? undefined : s.list.ids[i],
+        )
         qr.ids.forEach((id, i) => {
           ids[qr.position + i] = id
         })
@@ -826,12 +828,14 @@ export class MailModel {
     this.#cache(await e.result, (await t.result).list)
   }
 
-  /** Reloads the list from the top, keeping the cursor and the open thread. */
+  /**
+   * Reloads the list from the top, keeping the cursor and the open thread. The old rows stay until the first page
+   * arrives, so the list does not flash and keys pressed meanwhile still find their rows.
+   */
   async #reload(): Promise<void> {
-    const key = this.state.list.key
     this.#pages.clear()
-    this.store.set((s) => ({ list: { ...s.list, ids: [], queryState: null } }))
-    await this.#loadPage(0, key)
+    this.#pages.add(0)
+    await this.#loadPage(0, this.state.list.key, true)
   }
 
   // Toasts

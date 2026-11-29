@@ -205,7 +205,7 @@ export function App({
 
   return (
     <Ctx.Provider value={ctx}>
-      <div class={`app${open || compose ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}`}>
+      <div class={`app${open || compose ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}`} data-status={status}>
         <header class="topbar">
           <button type="button" class="icon-btn menu" title="Folders" onClick={() => setNavOpen((v) => !v)}>
             <Icon name="menu" label="Folders" />

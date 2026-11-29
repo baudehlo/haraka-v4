@@ -32,6 +32,7 @@ export async function login(page: Page, username = 'alice@example.com', password
   await page.getByLabel('Email address').fill(username)
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.locator('.app[data-status=ready]')).toBeAttached()
   await expect(page.locator('.row:not(.placeholder)').first()).toBeVisible()
 }
 
