@@ -1,6 +1,6 @@
 # Haraka v4: state after the overnight build (2026-11-29)
 
-`main` at the latest commit passes `npm run ci`: 3,442 tests and the full coverage gate (≥95% per package, 100% on the
+`main` at the latest commit passes `npm run ci`: 3,454 tests and the full coverage gate (≥95% per package, 100% on the
 pure packages). Key decisions and how to change them: `docs/decisions/README.md` (N1–N15, plus one decision file per
 area).
 
@@ -64,6 +64,8 @@ Verified by hand this morning:
   - quickstart now enables the mail-authentication checks and POP3;
   - Authentication-Results uses config/me;
   - blob-pack retries SQLITE_BUSY at open after a crash;
+  - webmail: send later with a Scheduled view, an installable app with new-mail notifications (Web Push), inline
+    attachment previews;
   - graceful drain sends 421/BYE to open sessions and closes services in reverse start order (e2e 14/14).
 - **Q3 (repo layout)** is still open with Matt Simerson. The code is in one local repo with no remote.
 - **Process lesson:** 10 agents and their sub-agents overloaded the Mac and then hit the provider rate limit at 22:45.
