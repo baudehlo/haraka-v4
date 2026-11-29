@@ -56,9 +56,18 @@ Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peer
 - Real peers: every transport, TLS, pool, runner and service test runs against the v4 engine sink over TCP on
   127.0.0.1 (and ::1), ports 22000–22999; raw TCP peers for broken servers; a real HTTPS server for MTA-STS.
 
+## Black-box Postfix
+
+`node conformance/outbound/postfix.ts [--port 22525]` starts Postfix (Alpine 3.20 package, container
+`s-outbound-postfix-…`, 127.0.0.1 only, removed afterwards) for `example.test` with the test certificate, then runs
+`conformance/outbound/scenario.ts`: one 8-bit message to bob, carol and an unknown user under `tls.mode=verify`, a
+second message, and the bounce back to the sender. Result 2026-11-29: verified STARTTLS (TLSv1.3,
+TLS_AES_256_GCM_SHA384), pipelined envelope, Postfix's 550 5.1.1 for the unknown user, the DSN accepted by Postfix and
+found in bob's mailbox, the second message on the reused connection, 0 problems. CI runs the same scenario against the
+v4 sink (`test/scenario.test.ts`).
+
 ## Gaps
 
-- No black-box Postfix/Exim run yet (the v4 sink covers the protocol paths; a container run is next).
 - DANE (RFC 7672): needs a DNSSEC-validating resolver (no AD bit in Node); `planTls` fails `dane` policies.
 - Implicit-TLS relays (port 465) are not supported; 587/25 with STARTTLS are.
 - TLS-RPT reports are collected and built, not sent (needs a reporter with a schedule and `rua` delivery).
