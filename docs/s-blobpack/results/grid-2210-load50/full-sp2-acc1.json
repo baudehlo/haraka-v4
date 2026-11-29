@@ -1,0 +1,98 @@
+[
+  {
+    "mode": "blob",
+    "driver": "pack",
+    "concurrency": 32,
+    "msgPerSec": 394,
+    "p50Ms": 44.026208999999994,
+    "p99Ms": 271.27016700000013
+  },
+  {
+    "mode": "blob",
+    "driver": "pack",
+    "concurrency": 128,
+    "msgPerSec": 1841,
+    "p50Ms": 49.73704100000032,
+    "p99Ms": 281.79254200000014
+  },
+  {
+    "mode": "blob",
+    "driver": "fs",
+    "concurrency": 32,
+    "msgPerSec": 70,
+    "p50Ms": 468.6602920000005,
+    "p99Ms": 555.1483750000007
+  },
+  {
+    "mode": "blob",
+    "driver": "fs",
+    "concurrency": 128,
+    "msgPerSec": 97,
+    "p50Ms": 1207.1291249999995,
+    "p99Ms": 1587.551707999999
+  },
+  {
+    "mode": "blob",
+    "driver": "memory",
+    "concurrency": 32,
+    "msgPerSec": 18474,
+    "p50Ms": 0.44070799999826704,
+    "p99Ms": 26.644374999999854
+  },
+  {
+    "mode": "blob",
+    "driver": "memory",
+    "concurrency": 128,
+    "msgPerSec": 13092,
+    "p50Ms": 3.314249999999447,
+    "p99Ms": 84.61041599999953
+  },
+  {
+    "mode": "blob+append",
+    "driver": "pack",
+    "concurrency": 32,
+    "msgPerSec": 96,
+    "p50Ms": 230.9014160000006,
+    "p99Ms": 828.2820829999982
+  },
+  {
+    "mode": "blob+append",
+    "driver": "pack",
+    "concurrency": 128,
+    "msgPerSec": 232,
+    "p50Ms": 493.48545800000284,
+    "p99Ms": 1001.4250830000019
+  },
+  {
+    "mode": "blob+append",
+    "driver": "fs",
+    "concurrency": 32,
+    "msgPerSec": 53,
+    "p50Ms": 560.1990420000002,
+    "p99Ms": 797.6944170000024
+  },
+  {
+    "mode": "blob+append",
+    "driver": "fs",
+    "concurrency": 128,
+    "msgPerSec": 110,
+    "p50Ms": 1258.2203330000048,
+    "p99Ms": 1703.7122910000035
+  },
+  {
+    "mode": "blob+append",
+    "driver": "memory",
+    "concurrency": 32,
+    "msgPerSec": 252,
+    "p50Ms": 47.52345900000364,
+    "p99Ms": 612.8220419999998
+  },
+  {
+    "mode": "blob+append",
+    "driver": "memory",
+    "concurrency": 128,
+    "msgPerSec": 502,
+    "p50Ms": 213.1913330000025,
+    "p99Ms": 631.6915000000008
+  }
+]
