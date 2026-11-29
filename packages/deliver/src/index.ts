@@ -131,3 +131,21 @@ export interface DeliverHooks {
   deliver_encrypt: TransformSpec<LocalDeliveryContext, ReadableStream<Uint8Array>, [principal: PrincipalId]>
   delivered_local: ObserveSpec<LocalDeliveryContext, [outcome: RecipientOutcome]>
 }
+
+export { toAddress, splitDetail } from './address.ts'
+export { junkReason } from './classify.ts'
+export { deliverHookTable, deliveryLogContext, localDeliveryContext } from './hooks.ts'
+export {
+  createDeliverService,
+  type DeliverChannels,
+  type DeliverServiceOptions,
+  type ForwardRequest,
+} from './service.ts'
+export {
+  LOCAL_RETRY_SCHEDULE,
+  type LocalDeliveryHandle,
+  type LocalDeliveryOptions,
+  startLocalDelivery,
+} from './worker.ts'
+export { createLmtpHandler, type LmtpHandlerOptions } from './lmtp.ts'
+export { createLmtpStoreTransport, type LmtpStoreTransportOptions } from './lmtp-out.ts'

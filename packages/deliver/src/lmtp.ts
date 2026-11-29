@@ -1,0 +1,191 @@
+import type { Address, EsmtpParams, QueueId, Reply, Session, TraceId, TransactionId } from '@haraka/core'
+import type { QueueItem } from '@haraka/queue'
+import {
+  advertise,
+  chunking,
+  createExtensionRegistry,
+  createServerEngine,
+  eightBitMime,
+  enhancedStatusCodes,
+  pipelining,
+  size,
+  smtpUtf8,
+  type SmtpServerEvent,
+  type SmtpServerInput,
+} from '@haraka/smtp'
+import type { DriverConnection, ProtocolHandler } from '@haraka/wire'
+import { toAddress } from './address.ts'
+import type { DeliverService, RecipientOutcome } from './index.ts'
+import { reply } from './replies.ts'
+
+export interface LmtpHandlerOptions {
+  readonly deliver: DeliverService
+  /** This server's name, for the banner and LHLO. */
+  readonly me: string
+  /** Default 50 MiB. */
+  readonly maxMessageBytes?: number
+  /** RCPT-time check (RFC 2033 §4.2 lets the server refuse a recipient early); null accepts. Default: accept all. */
+  readonly checkRcpt?: (rcpt: Address, signal: AbortSignal) => Promise<Reply | null>
+  readonly now?: () => number
+}
+
+interface Txn {
+  readonly id: TransactionId
+  readonly from: Address
+  readonly params: EsmtpParams
+  readonly rcpts: { readonly address: Address; readonly params: EsmtpParams }[]
+  readonly chunks: Uint8Array[]
+  tooLarge: boolean
+}
+
+interface State {
+  count: number
+  txn: Txn | null
+}
+
+type Conn = DriverConnection<SmtpServerInput>
+
+const lmtpReply = (rcpt: Address, o: RecipientOutcome | undefined): Reply => {
+  if (o === undefined) return reply(451, '4.3.0', `<${rcpt.address}> no outcome, try again later`)
+  if (o.outcome === 'rejected' || o.outcome === 'deferred') return o.reply
+  return reply(250, '2.0.0', `<${rcpt.address}> delivered`)
+}
+
+/**
+ * LMTP-in (RFC 2033): the SMTP engine in `lmtp` mode, delivering each message straight through the DeliverService
+ * and answering one reply per accepted recipient after the data. Nothing is queued: a deferred recipient gets its
+ * 4xx and the LMTP client retries.
+ */
+export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<SmtpServerInput, SmtpServerEvent> {
+  const maxBytes = opts.maxMessageBytes ?? 50 * 1024 * 1024
+  const now = opts.now ?? Date.now
+  const extensions = createExtensionRegistry([
+    pipelining,
+    eightBitMime,
+    smtpUtf8,
+    size(maxBytes),
+    enhancedStatusCodes,
+    chunking,
+  ])
+  const states = new WeakMap<Conn, State>()
+  const send = (conn: Conn, r: Reply) => conn.submit({ type: 'reply', reply: r })
+
+  async function finish(conn: Conn, txn: Txn): Promise<void> {
+    if (txn.tooLarge) {
+      conn.submit({ type: 'lmtp-replies', replies: txn.rcpts.map(() => reply(552, '5.3.4', 'Message too big')) })
+      return
+    }
+    const item: QueueItem = {
+      id: txn.id as string as QueueId,
+      traceId: txn.id as string as TraceId,
+      tenant: null,
+      destination: { class: 'local', domain: 'lmtp', transport: 'lmtp-in', relay: null },
+      mailFrom: txn.from,
+      mailParams: txn.params,
+      rcpts: txn.rcpts.map((r) => ({ address: r.address, params: r.params, status: 'pending', attempts: 0 })),
+      notes: {},
+      origin: { session: conn.id, txn: txn.id, remoteIp: conn.info.remote.ip, auth: null },
+      size: txn.chunks.reduce((n, c) => n + c.byteLength, 0),
+      queuedAt: now(),
+      nextAttemptAt: now(),
+      attempts: 0,
+      tlsPolicy: null,
+      tlsAttempts: [],
+      dsn: {},
+      priority: 0,
+    }
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (const chunk of txn.chunks) c.enqueue(chunk)
+        c.close()
+      },
+    })
+    let outcomes: ReadonlyMap<string, RecipientOutcome> = new Map()
+    try {
+      outcomes = await opts.deliver.deliver(item, body, conn.signal)
+    } catch (err) {
+      if (conn.signal.aborted) return
+      conn.log.error('delivery failed', err as Error)
+    }
+    conn.submit({
+      type: 'lmtp-replies',
+      replies: txn.rcpts.map((r) => lmtpReply(r.address, outcomes.get(r.address.address))),
+    })
+  }
+
+  return {
+    createEngine: () =>
+      createServerEngine({
+        mode: 'lmtp',
+        extensions,
+        maxCommandLine: 512,
+        maxDataLine: 992,
+        maxMessageBytes: maxBytes,
+        maxErrors: 10,
+        limits: {},
+        bareLineEndings: 'reject',
+        earlyTalkerDelayMs: 0,
+      }),
+    onOpen(conn) {
+      states.set(conn, { count: 0, txn: null })
+      conn.submit({ type: 'banner', reply: reply(220, '2.0.0', `${opts.me} LMTP ready`) })
+    },
+    async onEvent(ev, conn) {
+      const s = states.get(conn) as State
+      switch (ev.type) {
+        case 'protocol-error':
+          if (ev.error === 'message-too-large' && s.txn) s.txn.tooLarge = true
+          conn.log.info(`protocol error ${ev.error}`)
+          return
+        case 'closed':
+        case 'auth-response':
+          return
+        case 'data': {
+          const txn = s.txn as Txn
+          if (!txn.tooLarge) txn.chunks.push(ev.bytes)
+          if (!ev.last) return
+          s.txn = null
+          return finish(conn, txn)
+        }
+      }
+      const c = ev.command
+      switch (c.verb) {
+        case 'LHLO':
+          s.txn = null
+          return send(
+            conn,
+            reply(250, '2.0.0', [opts.me, ...advertise(extensions, { tls: conn.info.tls } as unknown as Session)]),
+          )
+        case 'MAIL': {
+          const id = `${conn.id}.${++s.count}` as TransactionId
+          conn.rebind({ txn_id: id })
+          s.txn = { id, from: toAddress(c.from.raw), params: c.params, rcpts: [], chunks: [], tooLarge: false }
+          return send(conn, reply(250, '2.1.0', `<${c.from.raw}> sender ok`))
+        }
+        case 'RCPT': {
+          const address = toAddress(c.to.raw)
+          const refused = opts.checkRcpt ? await opts.checkRcpt(address, conn.signal) : null
+          if (refused) return send(conn, refused)
+          s.txn?.rcpts.push({ address, params: c.params })
+          return send(conn, reply(250, '2.1.5', `<${address.address}> recipient ok`))
+        }
+        case 'DATA':
+          return send(conn, reply(354, '2.0.0', 'End data with <CR><LF>.<CR><LF>'))
+        case 'BDAT':
+          if (!c.last) return send(conn, reply(250, '2.0.0', `${c.size} octets received`))
+          return
+        case 'RSET':
+          s.txn = null
+          return send(conn, reply(250, '2.0.0', 'OK'))
+        case 'NOOP':
+          return send(conn, reply(250, '2.0.0', 'OK'))
+        case 'QUIT':
+          return send(conn, reply(221, '2.0.0', `${opts.me} closing connection`))
+        case 'VRFY':
+          return send(conn, reply(252, '2.5.2', 'Cannot VRFY user, but will accept message'))
+        default:
+          return send(conn, reply(502, '5.5.1', 'Command not implemented'))
+      }
+    },
+  }
+}
