@@ -17,6 +17,7 @@
     "@haraka/core": "*",
     "@haraka/message-index": "*",
     "@haraka/queue": "*",
+    "@haraka/sieve": "*",
     "@haraka/store": "*"
   },
   "devDependencies": {
