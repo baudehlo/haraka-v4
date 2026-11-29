@@ -1,11 +1,23 @@
 import type { AccountId } from '@haraka/core'
 import type { EngineOptions } from '../core/engine.ts'
 import { StoreEngine } from '../core/engine.ts'
-import { engineDriver } from '../core/driver.ts'
+import { type EngineRunner, engineDriver } from '../core/driver.ts'
 import type { MailStoreDriver } from '../driver.ts'
 import { StoreError } from '../errors.ts'
 import { normalizeMailboxName } from '../names.ts'
 import { MemoryTables } from './tables.ts'
+
+/** Each step runs on its own loop turn, so a long read yields to other work between pages, as other drivers do. */
+const nextTurn: EngineRunner = (fn) =>
+  new Promise((resolve, reject) =>
+    setImmediate(() => {
+      try {
+        resolve(fn())
+      } catch (err) {
+        reject(err)
+      }
+    }),
+  )
 
 export interface MemoryDriverOptions extends EngineOptions {
   readonly pageSize?: number
@@ -30,7 +42,7 @@ export function createMemoryDriver(opts: MemoryDriverOptions = {}): MailStoreDri
     async open(account) {
       const engine = accounts.get(account)
       if (!engine) throw new StoreError('STORE_NO_MAILBOX', `account ${account} does not exist`)
-      return engineDriver(engine, { run: async (fn) => fn(), pageSize })
+      return engineDriver(engine, { run: nextTurn, pageSize })
     },
     async createAccount(account, init) {
       if (accounts.has(account)) throw new StoreError('STORE_EXISTS', `account ${account} exists`)

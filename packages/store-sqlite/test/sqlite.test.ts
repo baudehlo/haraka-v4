@@ -16,6 +16,7 @@ import {
   GroupCommit,
   parseStoreProcessArgs,
   runStoreProcess,
+  SCHEMA_VERSION,
   SQLITE_CAPABILITIES,
   serveDriver,
   shardOf,
@@ -46,7 +47,7 @@ describe('store-sqlite driver', () => {
     await d.createAccount(ALICE, INIT)
     await d.createAccount('bob' as AccountId, INIT)
     await d.open(ALICE)
-    assert.deepEqual(await d.migrate(), { from: 1, to: 1 })
+    assert.deepEqual(await d.migrate(), { from: SCHEMA_VERSION, to: SCHEMA_VERSION })
     assert.equal(d.stats().calls, 0)
     await d.close()
     const newer = new DatabaseSync(accountFile(dir, 'bob' as AccountId))
