@@ -1,3 +1,4 @@
+import type { JsonWebKey } from 'node:crypto'
 import type { AccountId, Cancellable, DomainName, PrincipalId, TenantId } from '@haraka/core'
 
 export type PrincipalKind = 'individual' | 'group' | 'list' | 'shared' | 'resource' | 'domain' | 'tenant'
@@ -47,7 +48,7 @@ export type AddressResolution =
   | { readonly type: 'unknown' }
 
 export interface StoredCredential {
-  readonly kind: 'password-hash' | 'scram-sha-256' | 'cram-md5' | 'app-password' | 'totp'
+  readonly kind: 'password-hash' | 'scram-sha-256' | 'cram-md5' | 'app-password' | 'totp' | 'webauthn'
   readonly id: string
   /** App passwords: which protocols may use it. */
   readonly scopes?: readonly string[]
@@ -85,8 +86,30 @@ export interface DirectoryBackend {
     secret(principal: PrincipalId, signal?: Cancellable): Promise<string | null>
     consume(principal: PrincipalId, step: number, signal?: Cancellable): Promise<boolean>
   }
+  /** WebAuthn passkeys (W3C Web Authentication Level 2). */
+  webauthn?: WebAuthnStore
   /** Admin API CRUD; present when `capabilities.write`. */
   admin?: DirectoryAdmin
+}
+
+export interface WebAuthnCredential {
+  /** The credential id, base64url. */
+  readonly id: string
+  readonly principal: PrincipalId
+  /** The public key as a JWK (EC P-256, RSA or Ed25519). */
+  readonly publicKey: JsonWebKey
+  readonly signCount: number
+  readonly label?: string
+  readonly createdAt: number
+}
+
+export interface WebAuthnStore {
+  find(credentialId: string, signal?: Cancellable): Promise<WebAuthnCredential | null>
+  list(principal: PrincipalId, signal?: Cancellable): Promise<readonly WebAuthnCredential[]>
+  /** `DIRECTORY_CONFLICT` when the credential id is registered already. */
+  add(credential: WebAuthnCredential, signal?: Cancellable): Promise<void>
+  /** Stores the new counter; false when it is not above the stored one (a cloned authenticator), unless both are 0. */
+  used(credentialId: string, signCount: number, at: number, signal?: Cancellable): Promise<boolean>
 }
 
 export interface TenantInfo {

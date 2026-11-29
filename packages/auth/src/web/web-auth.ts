@@ -50,6 +50,10 @@ export type VerifiedRequest =
   /** `response` is the 401/403/429/503 to send. */
   | { readonly ok: false; readonly response: Response }
 
+/** Browsers send Fetch Metadata on every request; native JMAP/DAV clients do not. */
+const fromBrowser = (request: Request) =>
+  request.headers.has('sec-fetch-mode') || request.headers.has('cookie') || request.headers.has('x-csrf-token')
+
 const BASIC_CACHE_MS = 60_000
 const BASIC_CACHE_MAX = 1000
 const TOTP_PENDING_SECONDS = 600
@@ -137,6 +141,18 @@ export class WebAuth {
    * session cookie. Cookie requests with an unsafe method need `X-CSRF-Token` and a same-origin Origin.
    */
   async verifyRequest(request: Request, info?: ClientInfo, signal?: Cancellable): Promise<VerifiedRequest> {
+    const verified = await this.#verify(request, info, signal)
+    // A Basic challenge on a page's fetch() makes browsers open their own password dialog over the app's sign-in.
+    if (!verified.ok && verified.response.status === 401 && this.#basic && fromBrowser(request)) {
+      return {
+        ok: false,
+        response: problem(401, 'unauthenticated', undefined, { 'www-authenticate': 'Bearer realm="haraka"' }),
+      }
+    }
+    return verified
+  }
+
+  async #verify(request: Request, info?: ClientInfo, signal?: Cancellable): Promise<VerifiedRequest> {
     try {
       const authorization = request.headers.get('authorization')
       if (authorization) return await this.#authorization(request, authorization, info, signal)
