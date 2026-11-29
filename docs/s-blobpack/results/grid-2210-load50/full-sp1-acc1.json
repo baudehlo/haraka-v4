@@ -1,0 +1,98 @@
+[
+  {
+    "mode": "blob",
+    "driver": "pack",
+    "concurrency": 32,
+    "msgPerSec": 493,
+    "p50Ms": 52.95366700000022,
+    "p99Ms": 165.396709
+  },
+  {
+    "mode": "blob",
+    "driver": "pack",
+    "concurrency": 128,
+    "msgPerSec": 2035,
+    "p50Ms": 42.07454200000029,
+    "p99Ms": 239.3626250000002
+  },
+  {
+    "mode": "blob",
+    "driver": "fs",
+    "concurrency": 32,
+    "msgPerSec": 81,
+    "p50Ms": 370.963416999999,
+    "p99Ms": 580.0309579999994
+  },
+  {
+    "mode": "blob",
+    "driver": "fs",
+    "concurrency": 128,
+    "msgPerSec": 121,
+    "p50Ms": 923.1213750000006,
+    "p99Ms": 1391.569375000001
+  },
+  {
+    "mode": "blob",
+    "driver": "memory",
+    "concurrency": 32,
+    "msgPerSec": 18350,
+    "p50Ms": 0.43237500000032014,
+    "p99Ms": 33.01966699999866
+  },
+  {
+    "mode": "blob",
+    "driver": "memory",
+    "concurrency": 128,
+    "msgPerSec": 14683,
+    "p50Ms": 1.8769590000010794,
+    "p99Ms": 121.6939999999995
+  },
+  {
+    "mode": "blob+append",
+    "driver": "pack",
+    "concurrency": 32,
+    "msgPerSec": 274,
+    "p50Ms": 100.27833299999838,
+    "p99Ms": 284.69158400000015
+  },
+  {
+    "mode": "blob+append",
+    "driver": "pack",
+    "concurrency": 128,
+    "msgPerSec": 347,
+    "p50Ms": 258.30895899999814,
+    "p99Ms": 1072.8007499999985
+  },
+  {
+    "mode": "blob+append",
+    "driver": "fs",
+    "concurrency": 32,
+    "msgPerSec": 46,
+    "p50Ms": 720.9327090000006,
+    "p99Ms": 1028.2893330000006
+  },
+  {
+    "mode": "blob+append",
+    "driver": "fs",
+    "concurrency": 128,
+    "msgPerSec": 73,
+    "p50Ms": 1543.8252079999984,
+    "p99Ms": 2407.4604580000014
+  },
+  {
+    "mode": "blob+append",
+    "driver": "memory",
+    "concurrency": 32,
+    "msgPerSec": 348,
+    "p50Ms": 52.54704099999799,
+    "p99Ms": 423.9344579999961
+  },
+  {
+    "mode": "blob+append",
+    "driver": "memory",
+    "concurrency": 128,
+    "msgPerSec": 250,
+    "p50Ms": 430.6237919999985,
+    "p99Ms": 1092.4550830000007
+  }
+]

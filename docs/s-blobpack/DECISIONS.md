@@ -74,27 +74,29 @@ Numbers (STATUS.md): pack takes 3,300 new 10 KB blobs/s at 32 writers and 8,000�
   files.
 - **Change:** `storeConfigShape.main.blob` default in `packages/store/src/config.ts` (s-server/t2-store own it).
 
-## S1. store-sqlite `fullfsync`: one shared drive-cache flush per round, off the loop
+## S1. store-sqlite `fullfsync`: commits in shared rounds, each WAL fsynced off the loop
 
-With `fullfsync`, an account file commits with SQLite's plain fsync (`synchronous=FULL`, `fullfsync=OFF`; ~0.1 ms on
-macOS), then `GroupCommit` waits for one F_FULLFSYNC of a barrier file (`<dir>/.fullfsync`), shared by every account
-file of the driver and run on libuv's thread pool, before any call of the group resolves. While the flush runs, the
-next group stays open and keeps taking calls; it commits when the flush ends. A failed flush poisons that account's
-GroupCommit (every later call fails until reopened). Checkpoints keep `checkpoint_fullfsync=ON`.
+With `fullfsync`, an account file runs `synchronous=NORMAL` (COMMIT writes the WAL, no sync) and its WAL is fsynced
+by libuv (F_FULLFSYNC on macOS) on the thread pool before any call of the group resolves. Commits run in rounds
+shared by every account file of the driver (`CommitRounds`): a round commits every group that is ready, then syncs
+those WALs together; groups that become ready meanwhile keep taking calls and go in the next round. No COMMIT runs
+while a sync is in flight. A failed fsync poisons that account's GroupCommit (later calls fail until reopened).
+Checkpoints keep F_FULLFSYNC (`fullfsync`, `checkpoint_fullfsync` on the connection).
 
-- **Why:** measured through a store process, APPEND of 10 KB messages ran at ~170 msg/s with F_FULLFSYNC. Two
-  causes: (1) SQLite's F_FULLFSYNC inside COMMIT blocked the store process's loop for ~5 ms, so the socket (8 KiB
-  buffer on macOS) delivered less than one 13 KB request per commit and groups held 1.0 calls; (2) with several
-  account files, concurrent F_FULLFSYNCs serialize on the device (~100–250 per second for the whole disk) and
-  stall commits. The drive-cache flush is device-wide, so one flush after every file's plain fsync covers them all.
-  Result: 1 account 2,400–3,700 msg/s, 8 accounts ~1,900 (STATUS.md).
-- **Assumption:** F_FULLFSYNC flushes the whole drive cache (Apple's fcntl(2): "asks the drive to flush all buffered
-  data"), so it covers data another file already fsynced to the drive. The account files and `.fullfsync` must be on
-  the same device. Power loss is not testable on this Mac (08 M5 tests it on Linux).
-- **Alternative:** `synchronous=NORMAL` plus an async fsync of each WAL (tried: fixes (1), not (2)); or one SQLite file
-  for all accounts (one flush per group, but changes the 08 §11.2 layout).
-- **Change:** `createSqliteDriver` (`createBarrier`, `openDb`) and `GroupCommit` in `packages/store-sqlite/src`.
-  `fullfsync: false` keeps the old path (plain fsync; on macOS it stops at the drive cache).
+- **Why:** through a store process, APPEND of 10 KB messages ran at ~160 msg/s with F_FULLFSYNC, groups of 1.0 call.
+  SQLite's F_FULLFSYNC inside COMMIT blocked the store process's loop ~5 ms per commit, and the macOS unix socket
+  buffers 8 KiB, so less than one 13 KB request arrived per commit. With several account files a second effect
+  showed: on APFS a write during any F_FULLFSYNC stalls for milliseconds (measured: COMMIT p50 0.2 ms alone, 4–6 ms
+  with 7 other files syncing), so commits must not overlap syncs. Measured after: groups of 8–30 calls (the
+  regression test asserts ≥4); rates in STATUS.md.
+- **Durability:** the same as SQLite's own `synchronous=FULL` + `fullfsync`, which F_FULLFSYNCs the WAL at commit;
+  here the fsync runs on another thread and the reply waits for it. NORMAL still syncs around checkpoints.
+- **Tried and dropped:** one F_FULLFSYNC of a barrier file after each file's plain fsync (relies on the drive flush
+  covering other files; plain fsync blocks the loop): slower under the same load.
+- **Alternative:** one SQLite file for all accounts of a store process (one fsync per round, changes the 08 §11.2
+  layout).
+- **Change:** `CommitRounds`/`GroupCommit` (`group-commit.ts`) and `walSyncer` in `driver.ts`. `fullfsync: false`
+  keeps the old path (FULL with SQLite's plain fsync on the loop; on macOS it stops at the drive cache).
 
 ## S2. The RPC keeps sending the whole message index
 
