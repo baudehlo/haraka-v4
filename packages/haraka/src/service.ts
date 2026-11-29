@@ -1,0 +1,59 @@
+import type { Cancellable, HookKernel, Logger, MaybePromise, Services } from '@haraka/core'
+import type { ConfigLoader } from '@haraka/config'
+import type { ProtocolHandler } from '@haraka/wire'
+import type { HarakaHooks } from './hooks.ts'
+import type { ServiceProvision } from './server.ts'
+
+/**
+ * How a protocol or feature package plugs into a server (docs/decisions N3). Each package exports a
+ * `ServiceFactory`; only the `haraka` package composes them, so assembly has one owner.
+ */
+export interface ServiceContext {
+  readonly config: ConfigLoader
+  readonly log: Logger
+  /** Shared services by ref: the store (`storeServiceRef`), SASL and directory, the queue store, DNS, clock. */
+  readonly services: Services
+  readonly kernel: HookKernel<HarakaHooks>
+  /** Aborted when the server shuts down. */
+  readonly signal: Cancellable
+}
+
+/** A TCP listener the service serves, named as in that service's config (`[listener:imap]`, `[listener:submission]`). */
+export interface TcpMount {
+  readonly listener: string
+  // biome-ignore-start lint/suspicious/noExplicitAny: engines have unrelated input and event types; handler
+  // parameters are contravariant, so `unknown` would reject every concrete handler.
+  readonly handler: ProtocolHandler<any, any>
+  // biome-ignore-end lint/suspicious/noExplicitAny: see above
+}
+
+/**
+ * Routes on the shared HTTP(S) listener. `auth` says which credentials the server checks before calling `handle`:
+ * `none` (autoconfig, static webmail assets), `user` (JMAP, webmail API), `operator` (admin API).
+ */
+export interface HttpMount {
+  /** Path prefix, e.g. `/jmap`, `/.well-known/jmap`, `/webmail`, `/api/v1`. Longest prefix wins. */
+  readonly prefix: string
+  readonly auth: 'none' | 'user' | 'operator'
+  handle(request: Request, signal: Cancellable): Promise<Response>
+}
+
+export interface ServiceHealth {
+  readonly name: string
+  readonly ok: boolean
+  readonly detail?: string
+}
+
+export interface HarakaService {
+  readonly name: string
+  readonly tcp?: readonly TcpMount[]
+  readonly http?: readonly HttpMount[]
+  /** Services this one provides to the others (e.g. the directory provides `directoryServiceRef`). */
+  readonly provides?: readonly ServiceProvision[]
+  start?(): Promise<void>
+  /** Stop new work; finish in-flight work up to the deadline. */
+  drain?(deadlineMs: number): Promise<void>
+  health?(): readonly ServiceHealth[]
+}
+
+export type ServiceFactory = (ctx: ServiceContext) => MaybePromise<HarakaService>

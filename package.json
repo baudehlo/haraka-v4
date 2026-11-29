@@ -31,13 +31,17 @@
     "conformance:smtp-diff": "node conformance/smtp/diff.ts",
     "bench:kernel": "node bench/kernel/kernel.bench.ts",
     "conformance:store-crash": "CRASH_ITERATIONS=300 node --test packages/store-sqlite/test/crash.test.ts",
-    "bench:store": "node conformance/store/sqlite-bench.ts"
+    "bench:store": "node conformance/store/sqlite-bench.ts",
+    "conformance:imap-fuzz": "node conformance/imap/fuzz.ts",
+    "conformance:imap-accept": "node conformance/imap/dovecot-accept.ts",
+    "imap:corpus": "node tools/imap-corpus/harvest.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@types/node": "^24.19.4",
     "fast-check": "^4.11.0",
     "mitata": "^1.0.34",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "imap-handler": "1.4.0"
   }
 }
