@@ -179,6 +179,14 @@ describe('reply', () => {
     assert.equal(d.cc, '')
   })
 
+  test('references fall back to In-Reply-To', () => {
+    const d = replyDraft(email({ references: null }), false, opts)
+    assert.deepEqual(d.references, ['m0@x', 'm1@x'])
+    const f2 = forwardDraft(email({ references: null }), opts)
+    assert.deepEqual(f2.references, ['m1@x'])
+    assert.equal(bodyText(email({ textBody: undefined, htmlBody: undefined })), '')
+  })
+
   test('no sender, no message-id', () => {
     const d = replyDraft(
       email({ from: null, messageId: null, references: null, inReplyTo: null, sentAt: null, cc: undefined }),
@@ -244,6 +252,9 @@ test('draftEmail builds an Email/set create object; draftFromEmail reverses it',
     attachments: [{ blobId: 'A', type: 't/x', name: 'n', disposition: 'attachment', cid: 'c1' }],
   })
   assert.deepEqual(draftEmail(emptyDraft(), undefined, 'D').from, [])
+  assert.deepEqual(draftEmail(emptyDraft(), { ...me, name: '' }, 'D').from, [
+    { name: null, email: 'alice@example.com' },
+  ])
   const back = draftFromEmail(
     email({ to: [{ name: 'Bob', email: 'bob@x.net' }], cc: null, bcc: [{ name: null, email: 'z@x' }] }),
   )

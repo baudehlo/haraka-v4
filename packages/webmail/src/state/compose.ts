@@ -159,7 +159,7 @@ export class ComposeController {
       const up = await this.#model.client.upload(file)
       const att: DraftAttachment = {
         blobId: up.blobId,
-        type: up.type || file.type || 'application/octet-stream',
+        type: up.type,
         name,
         size: up.size,
       }

@@ -62,6 +62,8 @@ describe('parseSearch', () => {
     assert.deepEqual(p('a )').filter, { text: 'a' })
     assert.deepEqual(p(') a').filter, { text: 'a' })
     assert.equal(p('a OR').filter !== null, true)
+    assert.deepEqual(p('a -)').filter, { text: 'a' })
+    assert.deepEqual(p('(-) b').filter, { text: 'b' })
   })
 
   test('is: and has: keywords', () => {

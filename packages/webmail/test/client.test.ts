@@ -226,6 +226,49 @@ describe('JmapClient errors', () => {
   })
 })
 
+test('concurrent connects share one load; upload connects first; an empty event stream reconnects', async () => {
+  let sessions = 0
+  let streams = 0
+  const ac = new AbortController()
+  const client = new JmapClient({
+    sessionUrl: 'http://x/s',
+    fetch: async (url) => {
+      if (url === 'http://x/s') {
+        sessions += 1
+        return Response.json({
+          capabilities: { 'urn:ietf:params:jmap:core': { maxCallsInRequest: 4 } },
+          accounts: {},
+          primaryAccounts: { 'urn:ietf:params:jmap:mail': 'A' },
+          apiUrl: '/api',
+          downloadUrl: '/d',
+          uploadUrl: '/u/{accountId}',
+          eventSourceUrl: '/e',
+          state: '1',
+          username: 'u',
+        })
+      }
+      if (url.startsWith('http://x/u/')) return Response.json({ accountId: 'A', blobId: 'B', type: 'x/y', size: 1 })
+      streams += 1
+      if (streams === 2) ac.abort()
+      return new Response(null)
+    },
+  })
+  const up = client.upload(new Blob(['x']))
+  await Promise.all([client.connect(), client.connect()])
+  assert.equal((await up).blobId, 'B')
+  assert.equal(sessions, 1)
+  await client.push(() => {}, ac.signal, { backoffMs: 1 })
+  assert.equal(streams, 2)
+})
+
+test('problem details: title, bare status, empty body', async () => {
+  const answer = (body: string) =>
+    new JmapClient({ sessionUrl: 'http://x/s', fetch: async () => new Response(body, { status: 400 }) }).connect()
+  await assert.rejects(answer('{"type":"urn:x","title":"Bad thing"}'), /Bad thing/)
+  await assert.rejects(answer('{"type":"urn:x"}'), /HTTP 400/)
+  await assert.rejects(answer(''), (e: unknown) => e instanceof JmapError && e.message === 'HTTP 400')
+})
+
 test('capabilitiesFor and expandTemplate', () => {
   assert.deepEqual(capabilitiesFor('Email/get'), ['urn:ietf:params:jmap:mail'])
   assert.deepEqual(capabilitiesFor('Frob/get'), [])

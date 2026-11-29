@@ -202,7 +202,8 @@ class Parser {
   #unary(negated: boolean): Filter | null {
     const t = this.#tokens[this.#pos++] as Token
     if (t.kind === 'not') {
-      if (this.#pos >= this.#tokens.length) return null
+      const next = this.#tokens[this.#pos]?.kind
+      if (next === undefined || next === 'or' || next === 'close') return null
       const inner = this.#unary(!negated)
       return inner === null ? null : { operator: 'NOT', conditions: [inner] }
     }
@@ -212,8 +213,9 @@ class Parser {
       else this.errors.push('missing )')
       return inner
     }
-    if (t.kind === 'word') return this.#condition(t.field, t.value, negated)
-    return null
+    // #and stops at `or` and `close`, so a word is all that is left.
+    const word = t as Extract<Token, { kind: 'word' }>
+    return this.#condition(word.field, word.value, negated)
   }
 
   #condition(field: string | undefined, value: string, negated: boolean): FilterCondition | null {

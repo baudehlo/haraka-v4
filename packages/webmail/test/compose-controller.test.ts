@@ -208,12 +208,20 @@ describe('ComposeController', () => {
     const never = new ComposeController(m, emptyDraft(), { timers })
     await never.discard()
     assert.equal(never.state.status, 'closed')
+    const racing = new ComposeController(m, emptyDraft(), { timers })
+    racing.update({ body: 'mid-save' })
+    const saving = racing.save()
+    await racing.discard()
+    await saving
+    assert.equal(drafts().length, 1)
+    m.store.set({ identities: [] })
+    assert.equal(new ComposeController(m, emptyDraft(), { timers }).state.draft.identityId, null)
   })
 
   test('save fails without a Drafts folder, and on a refused create', async () => {
     const c = new ComposeController(
       m,
-      { ...emptyDraft(), attachments: [{ blobId: 'missing', type: 'x/y', name: 'n', size: 1 }] },
+      { ...emptyDraft(), to: 'x@example.org', attachments: [{ blobId: 'missing', type: 'x/y', name: 'n', size: 1 }] },
       { timers },
     )
     await assert.rejects(c.save(), /blobNotFound|not saved/)

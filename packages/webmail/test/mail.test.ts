@@ -362,6 +362,65 @@ describe('MailModel', () => {
     assert.equal(m.state.toast?.error, true)
   })
 
+  test('races and edge paths: a newer view or thread wins; empty lists; ids outside the list', async () => {
+    const first = m.setView({ mailboxId: box('archive'), search: '' })
+    await m.setView({ mailboxId: box('inbox'), search: '' })
+    await first
+    assert.equal(m.state.view.mailboxId, box('inbox'))
+    assert.ok(m.state.list.ids.every((id) => id === undefined || box('inbox') in (m.emails.get(id)?.mailboxIds ?? {})))
+    const [a, b] = m.state.list.ids as string[]
+    const slow = m.openThread(a as string)
+    await m.openThread(b as string)
+    await slow
+    assert.equal(m.state.open?.threadId, m.emails.get(b as string)?.threadId)
+    assert.deepEqual(m.targets(), [b])
+    // A thread opened from elsewhere (not in this list): j moves from the cursor.
+    const elsewhere = f.fake.deliver('alice@example.com', { ...incoming('Elsewhere'), mailbox: 'archive' })
+    m.setCursor(a as string)
+    await m.openThread(elsewhere.id)
+    m.setCursor(a as string)
+    await m.moveCursor(1)
+    assert.equal(m.state.cursor, b)
+    m.store.set({ anchor: null })
+    m.selectRange(a as string)
+    assert.deepEqual([...m.state.selected], [a])
+    await m.toggleFlag(['not-in-list'])
+    await m.setView({ mailboxId: box('trash'), search: '' })
+    await m.moveCursor(1)
+    assert.equal(m.state.cursor, null)
+    m.closeThread()
+    const wait = m.threadReady()
+    assert.equal(await wait, null)
+  })
+
+  test('resync paths: no list yet, a server without queryChanges, an open thread closed meanwhile', async () => {
+    m.store.set((s) => ({ list: { ...s.list, queryState: null } }))
+    await m.resync()
+    assert.ok(m.state.list.queryState !== null)
+    const realCall = f.client.call.bind(f.client)
+    f.client.call = (async (method: string, args?: Record<string, unknown>) => {
+      if (method === 'Email/queryChanges') throw new JmapError('unknownMethod', 'no')
+      return realCall(method, args)
+    }) as typeof f.client.call
+    f.fake.deliver('alice@example.com', incoming('Without queryChanges'))
+    await m.resync()
+    assert.equal(m.row(0)?.email.subject, 'Without queryChanges')
+    f.client.call = (async (method: string, args?: Record<string, unknown>) => {
+      if (method === 'Email/queryChanges') throw new JmapError('serverFail', 'boom')
+      return realCall(method, args)
+    }) as typeof f.client.call
+    await assert.rejects(m.resync(), /boom/)
+    f.client.call = realCall as typeof f.client.call
+  })
+
+  test('a search on a server without Trash or Junk has no default exclusions', async () => {
+    const acct = f.fake.account()
+    acct.role('trash').role = null
+    acct.role('junk').role = null
+    await m.loadMailboxes()
+    assert.deepEqual(m.filterFor({ mailboxId: null, search: 'x' }).filter, { text: 'x' })
+  })
+
   test('toasts dismiss by id', () => {
     m.notify('one')
     const id = m.state.toast?.id as number

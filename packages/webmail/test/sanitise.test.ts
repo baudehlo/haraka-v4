@@ -76,6 +76,15 @@ test('the frame document puts the CSP first; the sandbox never allows scripts', 
   assert.match(sanitise('plain', { allowRemote: false }).document, /<body>plain<\/body>/)
 })
 
+test('the hooks stay out of other uses of the same DOMPurify instance', () => {
+  const purify = DOMPurify(window as unknown as Parameters<typeof DOMPurify>[0])
+  createSanitiser(purify)
+  assert.equal(
+    purify.sanitize('<style>p{}</style><img src="https://x/y">', { FORCE_BODY: true }),
+    '<style>p{}</style><img src="https://x/y">',
+  )
+})
+
 test('a hook error does not leave the sanitiser in a pass', () => {
   const broken = createSanitiser(DOMPurify(window as unknown as Parameters<typeof DOMPurify>[0]))
   assert.throws(

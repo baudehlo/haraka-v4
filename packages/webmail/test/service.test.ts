@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -133,8 +136,25 @@ describe('webmail service', () => {
     assert.ok(logs.some((l) => l.level === 'error'))
   })
 
-  test('the default assets directory is the package ui-dist', () => {
+  test('the default assets directory is the package ui-dist', async () => {
     assert.match(DEFAULT_ASSETS, /packages[/\\]webmail[/\\]ui-dist[/\\]?$/)
+    const { svc } = await service('', { build: false })
+    await svc.start?.()
+    assert.equal(svc.health?.()[0]?.name, 'webmail')
+  })
+
+  test('the build CLI writes into the given directory', async () => {
+    const out = await mkdtemp(path.join(tmpdir(), 'webmail-cli-'))
+    try {
+      const { stdout } = await promisify(execFile)(process.execPath, [
+        fileURLToPath(new URL('../src/build.ts', import.meta.url)),
+        out,
+      ])
+      assert.match(stdout, /^built assets\/app-/)
+      assert.ok((await readFile(path.join(out, 'index.html'), 'utf8')).includes('./assets/app-'))
+    } finally {
+      await rm(out, { recursive: true, force: true })
+    }
   })
 })
 

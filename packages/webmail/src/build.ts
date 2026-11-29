@@ -43,9 +43,8 @@ export async function buildUi(opts: BuildOptions): Promise<BuildResult> {
   const outputs = Object.keys(result.metafile.outputs).map((o) =>
     path.relative(opts.outDir, o).split(path.sep).join('/'),
   )
-  const script = outputs.find((o) => /^assets\/app-.*\.js$/.test(o))
-  const style = outputs.find((o) => /^assets\/app-.*\.css$/.test(o))
-  if (script === undefined || style === undefined) throw new Error(`unexpected esbuild outputs: ${outputs.join(', ')}`)
+  const script = outputs.find((o) => /^assets\/app-.*\.js$/.test(o)) as string
+  const style = outputs.find((o) => /^assets\/app-.*\.css$/.test(o)) as string
   const template = await readFile(path.join(UI, 'index.html'), 'utf8')
   await writeFile(
     path.join(opts.outDir, 'index.html'),

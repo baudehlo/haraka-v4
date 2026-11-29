@@ -139,6 +139,7 @@ test('routes', () => {
   })
   assert.deepEqual(parseRoute('#/search'), { kind: 'mail', mailboxId: null, search: '', thread: null })
   assert.deepEqual(parseRoute('#/settings/vacation'), { kind: 'settings', tab: 'vacation' })
+  assert.deepEqual(parseRoute('#/mailbox/m/thread'), { kind: 'mail', mailboxId: 'm', search: '', thread: null })
   assert.deepEqual(parseRoute('#/settings'), { kind: 'settings', tab: '' })
   assert.deepEqual(parseRoute('#/mailbox/%E0%A4%A'), { kind: 'mail', mailboxId: '%E0%A4%A', search: '', thread: null })
   assert.equal(formatRoute({ kind: 'settings', tab: '' }), '#/settings')

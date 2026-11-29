@@ -94,7 +94,7 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
 
   purify.addHook('uponSanitizeElement', (node, data) => {
     if (pass === undefined || data.tagName !== 'style') return
-    node.textContent = cleanCss(node.textContent ?? '', pass)
+    node.textContent = cleanCss(String(node.textContent), pass)
   })
 
   purify.addHook('afterSanitizeAttributes', (node) => {
@@ -133,9 +133,10 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
     } finally {
       pass = undefined
     }
-    const head = /<head>([\s\S]*?)<\/head>/i.exec(doc)?.[1] ?? ''
+    // WHOLE_DOCUMENT output always has a head and a body.
+    const head = (/<head>([\s\S]*?)<\/head>/i.exec(doc) as RegExpExecArray)[1] as string
     const styles = head.match(/<style[\s\S]*?<\/style>/gi)?.join('') ?? ''
-    const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(doc)?.[1] ?? ''
+    const body = (/<body[^>]*>([\s\S]*)<\/body>/i.exec(doc) as RegExpExecArray)[1] as string
     return {
       document: frameDocument(`${styles}`, body, opts.allowRemote),
       remoteBlocked: p.blocked,

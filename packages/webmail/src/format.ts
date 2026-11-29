@@ -55,14 +55,14 @@ export function initials(a: EmailAddress): string {
     .split(/\s+/)
     .filter(Boolean)
   const first = words[0]?.[0] ?? '?'
-  const last = words.length > 1 ? (words.at(-1)?.[0] ?? '') : ''
+  const last = words.length > 1 ? (words.at(-1) as string)[0] : ''
   return (first + last).toUpperCase()
 }
 
 /** A stable hue (0–359) per address, for avatars. */
 export function hue(email: string): number {
   let h = 0
-  for (const c of email.toLowerCase()) h = (h * 31 + (c.codePointAt(0) ?? 0)) % 360
+  for (const c of email.toLowerCase()) h = (h * 31 + (c.codePointAt(0) as number)) % 360
   return h
 }
 
@@ -101,7 +101,7 @@ export function quoteBlocks(text: string): QuoteBlock[] {
     const m = /^((?:>\s?)*)(.*)$/.exec(line) as RegExpExecArray
     const level = ((m[1] as string).match(/>/g) ?? []).length
     const last = blocks.at(-1)
-    if (last !== undefined && last.level === level) last.lines.push(m[2] as string)
+    if (last?.level === level) last.lines.push(m[2] as string)
     else blocks.push({ level, lines: [m[2] as string] })
   }
   return blocks.map((b) => ({ level: b.level, text: b.lines.join('\n') }))
