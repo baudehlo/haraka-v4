@@ -18,6 +18,9 @@ import { StoreError } from './errors.ts'
 import type { MailboxInfo, MessageMeta, SearchQuery, SpecialUse, UidSet } from './model.ts'
 import type { Notifier } from './notifier.ts'
 import { matchesQuery, queryKeys, sortRows } from './query.ts'
+import type { SearchIndex } from './search.ts'
+import { createSearchIndexer } from './search-indexer.ts'
+import { searchWithIndex } from './search-planner.ts'
 import { orderedSubject, references } from './thread.ts'
 import { intersectSorted, pages, uidSet, uidsOf } from './uidset.ts'
 import type { MessageRow } from './core/tables.ts'
@@ -36,6 +39,15 @@ export interface StoreServiceOptions {
   readonly indexer: Pick<MessageIndexer, 'builder'>
   /** Fired after commit; the kernel maps these to the store observe hooks. */
   readonly onEvent?: (event: StoreEvent) => void
+  /**
+   * Text search (08 §6.3): candidates from the index, verified, plus the messages above its watermark. The service
+   * indexes after each commit, in the background. Without it, text keys are evaluated over every message.
+   */
+  readonly search?: SearchIndex
+  /** False: the service does not index; another process runs `createSearchIndexer` over the same drivers. */
+  readonly indexInBackground?: boolean
+  /** A background indexing failure; the next commit retries from the watermark. */
+  readonly onSearchError?: (account: AccountId, err: unknown) => void
   readonly pageSize?: number
   readonly maxMessageSize?: number
   readonly defaultMailboxes?: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[]
@@ -129,6 +141,15 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
   const pageSize = opts.pageSize ?? 500
   const now = opts.now ?? Date.now
   const pending = new Map<BlobId, Pending>()
+  const searchIndex = opts.search
+  const searchIndexer =
+    searchIndex && opts.indexInBackground !== false
+      ? createSearchIndexer({
+          driver,
+          index: searchIndex,
+          ...(opts.onSearchError ? { onError: opts.onSearchError } : {}),
+        })
+      : undefined
 
   async function indexFor(input: AppendInput, signal?: Cancellable): Promise<MessageIndex> {
     const meta = { blob: input.blob.id, internalDate: input.internalDate }
@@ -161,6 +182,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
   function accountStore(account: AccountId, d: AccountDriver): AccountStore {
     const publish = async (mailbox: MailboxId | null, modseq: Modseq, types: readonly ChangeType[]) => {
       await notifier.publish({ account, mailbox, modseq, types })
+      searchIndexer?.kick(account)
     }
     const emit = (e: StoreEvent) => opts.onEvent?.(e)
     const event = (origin: ChangeOrigin, modseq: Modseq): AccountEvent => ({ account, origin, modseq })
@@ -176,7 +198,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
     }
     const all = async (mailbox: MailboxId, signal?: Cancellable) => uidSet(await d.uids(mailbox, signal))
 
-    const search = async (mailbox: MailboxId, query: SearchQuery, signal?: Cancellable): Promise<UidSet> => {
+    const scan = async (mailbox: MailboxId, query: SearchQuery, signal?: Cancellable): Promise<UidSet> => {
       const keys = queryKeys(query)
       if ([...keys].every((k) => driver.capabilities.queryKeys.includes(k)))
         return (await d.query(mailbox, query, signal)) as UidSet
@@ -186,6 +208,11 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
           .filter((r) => matchesQuery(query, r, t))
           .map((r) => r.uid),
       )
+    }
+
+    const search = async (mailbox: MailboxId, query: SearchQuery, signal?: Cancellable): Promise<UidSet> => {
+      const found = searchIndex && (await searchWithIndex(searchIndex, d, [mailbox], mailbox, query, now(), signal))
+      return found ? (found.get(mailbox) as UidSet) : scan(mailbox, query, signal)
     }
 
     const store: AccountStore = {
@@ -234,8 +261,11 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
       search,
       async searchAccount(mailboxes, query, signal) {
         const ids = mailboxes ?? (await d.mailboxes(signal)).map((m) => m.id)
+        const scope = ids.length === 1 ? (ids[0] as MailboxId) : null
+        const found = searchIndex && (await searchWithIndex(searchIndex, d, ids, scope, query, now(), signal))
         const out: { mailbox: MailboxId; uids: UidSet }[] = []
-        for (const mailbox of ids) out.push({ mailbox, uids: await search(mailbox, query, signal) })
+        for (const mailbox of ids)
+          out.push({ mailbox, uids: found ? (found.get(mailbox) as UidSet) : await scan(mailbox, query, signal) })
         return out
       },
       async sort(mailbox, keys, query, signal) {
@@ -393,7 +423,10 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
 
   return {
     async open(account, signal) {
-      return accountStore(account, await driver.open(account, signal))
+      const store = accountStore(account, await driver.open(account, signal))
+      // after a restart the index may be behind commits nobody kicked it for
+      searchIndexer?.kick(account)
+      return store
     },
     async ensureAccount(account, signal) {
       await driver
@@ -402,7 +435,10 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
           if (!(err instanceof StoreError && err.code === 'STORE_EXISTS')) throw err
         })
     },
-    deleteAccount: (account, signal) => driver.deleteAccount(account, signal),
+    async deleteAccount(account, signal) {
+      await driver.deleteAccount(account, signal)
+      await searchIndex?.reset(account, signal)
+    },
     async verify(account, signal) {
       const problems: VerifyReport['problems'][number][] = []
       const ids: AccountId[] = []
@@ -438,6 +474,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
     },
     async close() {
       pending.clear()
+      await searchIndexer?.close()
     },
   }
 }
