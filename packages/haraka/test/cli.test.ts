@@ -95,7 +95,10 @@ describe('the haraka CLI', () => {
 describe('the supervisor (00 §3.2.6)', () => {
   let script: string
   let flag: string
+  // Workers are killed mid-run; one writing its V8 coverage file as it dies leaves an empty file that voids the report.
+  const coverage = process.env.NODE_V8_COVERAGE
   before(() => {
+    delete process.env.NODE_V8_COVERAGE
     fs.mkdirSync(work, { recursive: true })
     script = path.join(work, `worker-${process.pid}.mjs`)
     flag = path.join(work, `crashed-${process.pid}`)
@@ -112,6 +115,7 @@ if (process.send) process.send('up')
     )
   })
   after(() => {
+    if (coverage !== undefined) process.env.NODE_V8_COVERAGE = coverage
     for (const f of [script, flag, `${flag}.hup`]) fs.rmSync(f, { force: true })
   })
 
