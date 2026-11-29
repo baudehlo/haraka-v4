@@ -20,3 +20,19 @@
 - **Decision.** `servername` sets SNI (host names only, RFC 6066 §3) and the certificate name check (`tls.connect` `host`). `localAddress` binds the source IP. Without `servername`, the check uses `host`.
 - **Why.** Requested by s-outbound: dial the MX address, verify the MX name, bind a per-sender IP. Before, a client dialling an IP was checked against `localhost` (Node's fallback when neither `host` nor `servername` is set).
 - **Change it.** `ConnectTarget` in packages/wire/src/driver.ts and `upgrade()` in socket-driver.ts.
+
+## D4. Deadlock test: retry the round instead of trusting timing
+
+- **Decision.** The driver's backend uses `deadlock_timeout=1000` and the admin uses 3 s. If the admin gets 40P01, the test rolls back and repeats the round with a fresh schema, up to 5 times.
+- **Why.** Postgres runs the deadlock check once per lock wait, `deadlock_timeout` after the wait starts. Which backend becomes the victim depends on whether the admin queued before the driver's check. No timeout makes that certain under load.
+- **Alternative.** A larger gap between the timeouts with no retry. It is still a race, and each miss costs the admin's full timeout.
+
+## D5. Unique, self-cleaning test containers in `runDetached`
+
+- **Decision.** Uniqueness and cleanup live in conformance/lib/docker.ts `runDetached`. Callers pass a base name and read `container.name`.
+- **Name.** `<base>-<worktree basename>-<pid>-<6 hex>`.
+- **Label.** `haraka-v4.test-pid=<pid>`.
+- **Cleanup.** Synchronous `docker rm -f` at `exit`. On SIGINT/SIGTERM, the same cleanup, then the signal is re-raised. Before each run, containers whose labelled pid is dead are removed. That covers SIGKILL. Live containers of other agents are never touched.
+- **Ports.** s3mock uses `127.0.0.1::9090` and reads the port back with `docker port`. Valkey needs a stable port for `docker restart`, so it keeps a free port and retries on "port is already allocated".
+- **Alternative.** Fix each caller's name. Rejected: the next new caller would repeat the bug.
+- **Change it.** `containerName` and `runDetached` in conformance/lib/docker.ts.
