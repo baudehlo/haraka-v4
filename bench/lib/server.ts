@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { waitForGreeting } from '../../tools/lib/net.ts'
+import { withoutCoverage } from '../../conformance/lib/spawn.ts'
 
 export interface ServerCommand {
   command: string
@@ -22,7 +23,8 @@ export const waitForBanner = (port: number, timeoutMs: number, host = '127.0.0.1
 export function startServer(cmd: ServerCommand): RunningServer {
   const child = spawn(cmd.command, cmd.args, {
     cwd: cmd.cwd,
-    env: { ...process.env, ...cmd.env },
+    // the whole process group is SIGKILLed at stop (see withoutCoverage)
+    env: withoutCoverage({ ...process.env, ...cmd.env }),
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })

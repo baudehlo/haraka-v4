@@ -1,0 +1,77 @@
+import { directoryServiceRef } from '@haraka/auth'
+import { schema } from '@haraka/config'
+import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
+import { queueStoreRef } from '@haraka/queue'
+import { storeServiceRef } from '@haraka/store'
+import { anyOf, type Authenticator, directoryAuthenticator } from './auth.ts'
+import { jmapConfigShape } from './config.ts'
+import type { SubmissionRoute } from './mail/submission.ts'
+import { createJmapServer, PATHS } from './server.ts'
+
+export interface JmapServiceOptions {
+  /** Extra authenticators tried before the directory (s-auth's request verifier, test tokens). */
+  readonly authenticators?: readonly Authenticator[]
+  readonly route?: SubmissionRoute
+}
+
+/**
+ * The JMAP service (N3): HTTP mounts for the session, API, upload, download and EventSource on the shared
+ * listener. RFC 8887 WebSocket needs the listener's `upgrade` event; the server is returned as `jmap` for that.
+ */
+export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFactory {
+  return async (ctx) => {
+    const cfg = (await ctx.config.load('jmap.ini', schema(jmapConfigShape))).current().value
+    const log = ctx.log.child({ origin: 'jmap' })
+    const directory = ctx.services.find(directoryServiceRef)
+    const authenticate = anyOf(
+      ...(options.authenticators ?? []),
+      ...(directory ? [directoryAuthenticator(directory)] : []),
+    )
+    const server = createJmapServer({
+      store: ctx.services.get(storeServiceRef),
+      authenticate,
+      log,
+      queue: () => ctx.services.find(queueStoreRef),
+      ...(options.route ? { route: options.route } : {}),
+      ...(cfg.main.public_url ? { publicUrl: cfg.main.public_url } : {}),
+      hostname: cfg.main.hostname,
+      maxPingSeconds: cfg.push.max_ping,
+      accountIdleMs: cfg.limits.account_idle,
+      limits: {
+        maxSizeUpload: cfg.limits.max_size_upload,
+        maxConcurrentUpload: cfg.limits.max_concurrent_upload,
+        maxSizeRequest: cfg.limits.max_size_request,
+        maxConcurrentRequests: cfg.limits.max_concurrent_requests,
+        maxCallsInRequest: cfg.limits.max_calls_in_request,
+        maxObjectsInGet: cfg.limits.max_objects_in_get,
+        maxObjectsInSet: cfg.limits.max_objects_in_set,
+      },
+    })
+    const mount = (prefix: string, auth: HttpMount['auth']): HttpMount => ({
+      prefix,
+      auth,
+      handle: (request, signal) => server.handle(request, signal),
+    })
+    ctx.signal?.addEventListener('abort', () => void server.close(), { once: true })
+    const service: HarakaService & { readonly jmap: typeof server } = {
+      name: 'jmap',
+      http: [
+        mount(PATHS.wellKnown, 'user'),
+        mount(PATHS.session, 'user'),
+        mount(PATHS.api, 'user'),
+        mount(PATHS.upload, 'user'),
+        mount(PATHS.download, 'user'),
+        mount(PATHS.eventSource, 'user'),
+        mount(PATHS.ws, 'user'),
+      ],
+      async drain() {
+        await server.close()
+      },
+      health: () => [{ name: 'jmap', ok: true, detail: JSON.stringify(server.stats()) }],
+      jmap: server,
+    }
+    return service
+  }
+}
+
+export const jmapService: ServiceFactory = jmapServiceFactory()
