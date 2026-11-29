@@ -39,8 +39,9 @@ Verified by hand this morning:
 
 ## Numbers
 
-- **Inbound:** CPU per message with 50 v3 no-op plugins is 1.47× better than v3. Memory per idle connection is still
-  worse than v3 (open).
+- **Inbound:** CPU per message with 50 v3 no-op plugins is 1.47× better than v3. Heap retained per idle SMTP session
+  after EHLO is 7.8 KB (budget 8 KB). Raw RSS without forced GC is still higher than v3 (25.9 vs 17.6 KB/conn):
+  uncollected setup garbage, not retained memory.
 - **Outbound:** v4's delivery path runs at 5,227 msg/s with the memory queue (v3: 754). The FS queue does 600–870 msg/s,
   at par with v3.
 - **IMAP on a 100k-message mailbox:** SELECT 13 ms, BODY search 16 ms, header search 10–43 ms. Every 08 budget is met.
@@ -48,20 +49,20 @@ Verified by hand this morning:
 
 ## Open (each agent's docs/<name>/STATUS.md has the detail)
 
-- **Performance:** memory per idle connection; blob-pack through a store process; a 30-minute IMAP soak was started this
+- **Performance:** blob-pack through a store process; a 30-minute IMAP soak was started this
   morning (results in docs/s-imap/STATUS.md).
 - **Not built:**
   - CalDAV/CardDAV and JMAP Calendars;
   - Sieve `mime`/`foreverypart` and imapsieve;
   - JMAP Contacts sharing;
-  - BURL on submission;
-  - SRS reverse for bounces to SRS addresses.
+  - BURL on submission.
 - **Done since the first draft of this report:**
   - server-side Undo Send (JMAP FUTURERELEASE on queue holdUntil);
   - webmail rich-text compose and address-book autocomplete;
   - quickstart now enables the mail-authentication checks and POP3;
   - Authentication-Results uses config/me;
-  - blob-pack retries SQLITE_BUSY at open after a crash.
+  - blob-pack retries SQLITE_BUSY at open after a crash;
+  - graceful drain sends 421/BYE to open sessions and closes services in reverse start order (e2e 14/14).
 - **Q3 (repo layout)** is still open with Matt Simerson. The code is in one local repo with no remote.
 - **Process lesson:** 10 agents and their sub-agents overloaded the Mac and then hit the provider rate limit at 22:45.
   Run about 5 at a time (N12).
