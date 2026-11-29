@@ -1,0 +1,358 @@
+import { randomBytes } from 'node:crypto'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { after, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import type { BlobId } from '@haraka/core'
+import { StoreError } from '@haraka/store'
+import { listAll, putChunks, readAll, sha256 } from '../../../conformance/store/blob-kit.ts'
+import { createPackBlobStore, type PackBlobStoreOptions } from '../src/index.ts'
+import { HEADER_BYTES } from '../src/record.ts'
+
+const dirs: string[] = []
+after(async () => {
+  for (const d of dirs) await fs.rm(d, { recursive: true, force: true })
+})
+
+async function tmpDir(): Promise<string> {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-pack-'))
+  dirs.push(d)
+  return d
+}
+
+const open = (dir: string, o: Partial<PackBlobStoreOptions> = {}) => createPackBlobStore({ dir, ...o })
+const put = (store: { writer: () => import('@haraka/store').BlobWriter }, bytes: Uint8Array) =>
+  putChunks(store as never, [bytes])
+const bytesOf = (label: string, size = 200) => Buffer.concat([Buffer.from(`${label}\n`), randomBytes(size)])
+const DEAD = '1:0:dead'
+
+function db(dir: string): DatabaseSync {
+  return new DatabaseSync(path.join(dir, 'index.sqlite'))
+}
+
+async function segmentFiles(dir: string): Promise<string[]> {
+  return (await fs.readdir(path.join(dir, 'segments'))).sort()
+}
+
+const segFile = (dir: string, id: number) => path.join(dir, 'segments', `${String(id).padStart(10, '0')}.seg`)
+
+async function intact(store: Awaited<ReturnType<typeof open>>, id: BlobId, bytes: Uint8Array): Promise<void> {
+  const got = await readAll(await store.get(id))
+  assert.ok(got.equals(bytes), `${id} reads back`)
+}
+
+const rowOf = (d: DatabaseSync, id: BlobId) =>
+  d.prepare('SELECT segment, "offset", length FROM blobs WHERE id = ?').get(Buffer.from(id, 'hex')) as {
+    segment: number
+    offset: number
+    length: number
+  }
+
+describe('blob-pack', () => {
+  it('rotates segments and reads every blob and range back', async () => {
+    const dir = await tmpDir()
+    const store = await open(dir, { segmentBytes: 2048 })
+    const written = new Map<BlobId, Buffer>()
+    for (let i = 0; i < 40; i++) {
+      const bytes = bytesOf(`rotate ${i}`, 300)
+      written.set((await put(store, bytes)).id, bytes)
+    }
+    assert.ok((await segmentFiles(dir)).length > 3)
+    for (const [id, bytes] of written) {
+      await intact(store, id, bytes)
+      assert.ok((await readAll(await store.get(id, { start: 5, end: 50 }))).equals(bytes.subarray(5, 50)))
+    }
+    const report = await store.verify()
+    assert.deepEqual(report.problems, [])
+    assert.equal(report.blobs, 40)
+    await store.close()
+    await store.close()
+  })
+
+  it('dedups concurrent commits of the same bytes: one created, the rest not', async () => {
+    const store = await open(await tmpDir())
+    const bytes = bytesOf('same')
+    const results = await Promise.all(Array.from({ length: 5 }, () => put(store, bytes)))
+    assert.equal(results.filter((r) => r.created).length, 1)
+    assert.equal(new Set(results.map((r) => r.id)).size, 1)
+    assert.deepEqual(await listAll(store), [results[0]?.id])
+    await store.close()
+  })
+
+  it('spools a large blob to tmp and removes the spool after commit', async () => {
+    const dir = await tmpDir()
+    const store = await open(dir, { spoolBytes: 1000 })
+    const bytes = randomBytes(10_000)
+    const w = store.writer()
+    for (let i = 0; i < bytes.length; i += 700) await w.write(bytes.subarray(i, i + 700))
+    assert.equal((await fs.readdir(path.join(dir, 'tmp'))).length, 1)
+    const { id } = await w.commit()
+    assert.deepEqual(await fs.readdir(path.join(dir, 'tmp')), [])
+    await intact(store, id, bytes)
+    await store.close()
+  })
+
+  it('refuses commits after close', async () => {
+    const store = await open(await tmpDir())
+    const w = store.writer()
+    await w.write(bytesOf('late'))
+    await store.close()
+    await assert.rejects(w.commit(), (e) => e instanceof StoreError && e.code === 'BLOB_IO')
+  })
+
+  it('rejects a batch it cannot write with BLOB_IO and recovers on the next commit', async () => {
+    const dir = await tmpDir()
+    const store = await open(dir)
+    await fs.chmod(path.join(dir, 'segments'), 0o500)
+    try {
+      await assert.rejects(put(store, bytesOf('denied')), (e) => e instanceof StoreError && e.code === 'BLOB_IO')
+    } finally {
+      await fs.chmod(path.join(dir, 'segments'), 0o700)
+    }
+    const bytes = bytesOf('allowed')
+    await intact(store, (await put(store, bytes)).id, bytes)
+    await store.close()
+  })
+
+  it('indexes the fsynced tail of a dead writer, drops a torn record and seals the segment', async () => {
+    const dir = await tmpDir()
+    let store = await open(dir)
+    const kept = bytesOf('kept')
+    const lost = bytesOf('index row lost')
+    const a = await put(store, kept)
+    const b = await put(store, lost)
+    await store.close()
+    const d = db(dir)
+    const row = rowOf(d, b.id)
+    // The index lost b's commit: the segment is still active at a's end and its owner is gone.
+    d.prepare('DELETE FROM blobs WHERE id = ?').run(Buffer.from(b.id, 'hex'))
+    d.prepare('UPDATE segments SET state = ?, owner = ?, "end" = ? WHERE id = ?').run('active', DEAD, row.offset, row.segment)
+    d.close()
+    await fs.appendFile(segFile(dir, row.segment), Buffer.from('HBP1 torn record'))
+    store = await open(dir)
+    await intact(store, a.id, kept)
+    await intact(store, b.id, lost)
+    const seg = db(dir)
+    assert.deepEqual(
+      { ...seg.prepare('SELECT state, "end" FROM segments WHERE id = ?').get(row.segment) },
+      { state: 'sealed', end: row.offset + HEADER_BYTES + lost.length },
+    )
+    seg.close()
+    const c = bytesOf('after recovery')
+    const { id } = await put(store, c)
+    await intact(store, id, c)
+    assert.deepEqual((await store.verify()).problems, [])
+    await store.close()
+  })
+
+  it('adopts a segment file whose index row was lost, and forgets a dead row without a file', async () => {
+    const dir = await tmpDir()
+    let store = await open(dir)
+    const bytes = bytesOf('adopt me')
+    const { id } = await put(store, bytes)
+    await store.close()
+    const d = db(dir)
+    const { segment } = rowOf(d, id)
+    d.prepare('DELETE FROM blobs').run()
+    d.prepare('DELETE FROM segments').run()
+    d.prepare("INSERT INTO segments (id, owner, state) VALUES (900, ?, 'active')").run(DEAD)
+    d.close()
+    store = await open(dir)
+    await intact(store, id, bytes)
+    const e = db(dir)
+    assert.deepEqual(
+      e.prepare('SELECT id, owner, state FROM segments ORDER BY id').all().map((r) => ({ ...r })),
+      [{ id: segment, owner: 'adopted', state: 'sealed' }],
+    )
+    e.close()
+    await store.close()
+  })
+
+  it('finishes a retirement a crash interrupted: a dead row loses its file', async () => {
+    const dir = await tmpDir()
+    let store = await open(dir)
+    const { id } = await put(store, bytesOf('doomed'))
+    await store.close()
+    const d = db(dir)
+    const { segment } = rowOf(d, id)
+    d.prepare('DELETE FROM blobs').run()
+    d.prepare("UPDATE segments SET state = 'dead'").run()
+    d.close()
+    store = await open(dir)
+    assert.deepEqual(await segmentFiles(dir), [])
+    assert.equal(await store.has(id), false)
+    assert.equal(segment > 0, true)
+    await store.close()
+  })
+
+  it('skips a segment id whose file already exists', async () => {
+    const dir = await tmpDir()
+    const store = await open(dir)
+    await fs.writeFile(segFile(dir, 1), '')
+    const bytes = bytesOf('next id')
+    const { id } = await put(store, bytes)
+    await intact(store, id, bytes)
+    const d = db(dir)
+    assert.equal(rowOf(d, id).segment, 2)
+    d.close()
+    // The stray file is adopted by the next sweep and, holding nothing, retired.
+    await store.sweep(() => true, { graceMs: 0 })
+    assert.deepEqual(await segmentFiles(dir), ['0000000002.seg'])
+    await store.close()
+  })
+
+  it('writes a batch again when a recovery sealed the segment under a live writer', async () => {
+    const dir = await tmpDir()
+    const a = await open(dir)
+    const first = await put(a, bytesOf('first'))
+    const d = db(dir)
+    d.prepare('UPDATE segments SET owner = ?').run(DEAD)
+    d.close()
+    const b = await open(dir)
+    const bytes = bytesOf('second')
+    const second = await put(a, bytes)
+    assert.equal(second.created, true)
+    await intact(b, second.id, bytes)
+    const e = db(dir)
+    assert.notEqual(rowOf(e, second.id).segment, rowOf(e, first.id).segment)
+    e.close()
+    await a.close()
+    await b.close()
+  })
+
+  it('compacts sparse segments, retires empty ones, and keeps a stream opened before compaction readable', async () => {
+    const dir = await tmpDir()
+    const store = await open(dir, { segmentBytes: 4096 })
+    const blobs: { id: BlobId; bytes: Buffer }[] = []
+    for (let i = 0; i < 60; i++) {
+      const bytes = bytesOf(`compact ${i}`, 400)
+      blobs.push({ id: (await put(store, bytes)).id, bytes })
+    }
+    const keep = new Set(blobs.filter((_, i) => i % 5 === 0).map((b) => b.id))
+    const before = (await segmentFiles(dir)).length
+    const reading = blobs.find((b) => keep.has(b.id)) as { id: BlobId; bytes: Buffer }
+    const stream = await store.get(reading.id)
+    await new Promise((r) => setTimeout(r, 5))
+    const swept = await store.sweep((id) => keep.has(id), { graceMs: 0 })
+    assert.equal(swept.removed, 48)
+    assert.ok((await segmentFiles(dir)).length < before / 2, `${before} → ${(await segmentFiles(dir)).length}`)
+    assert.ok((await readAll(stream)).equals(reading.bytes))
+    for (const b of blobs) {
+      if (keep.has(b.id)) await intact(store, b.id, b.bytes)
+      else assert.equal(await store.has(b.id), false)
+    }
+    const report = await store.verify()
+    assert.deepEqual(report.problems, [])
+    assert.equal(report.blobs, 12)
+    // Moves fill and seal new segments; another pass may tidy those, and leaves everything readable.
+    await store.compact()
+    for (const id of keep) assert.equal(await store.has(id), true)
+    assert.deepEqual((await store.verify()).problems, [])
+    await store.close()
+  })
+
+  it('verify reports damage; repair repoints to an intact copy and drops what has none', async () => {
+    const dir = await tmpDir()
+    let store = await open(dir)
+    const dup = bytesOf('has a copy')
+    const solo = bytesOf('only copy')
+    const a = await put(store, dup)
+    const b = await put(store, solo)
+    await store.close()
+    const d = db(dir)
+    const seg = rowOf(d, a.id).segment
+    const rowB = rowOf(d, b.id)
+    d.close()
+    await fs.copyFile(segFile(dir, seg), segFile(dir, 77))
+    store = await open(dir)
+    assert.deepEqual((await store.verify()).problems, [])
+    const fh = await fs.open(segFile(dir, seg), 'r+')
+    const rowA = rowOf(db(dir), a.id)
+    await fh.write(Buffer.from('X'), 0, 1, rowA.offset + HEADER_BYTES + 3)
+    await fh.write(Buffer.from('X'), 0, 1, rowB.offset + 4)
+    await fh.close()
+    const damaged = await store.verify()
+    assert.deepEqual(
+      damaged.problems.map((p) => p.code),
+      ['blob-corrupt', 'blob-unreadable'],
+    )
+    await assert.rejects(store.get(b.id), (e) => e instanceof StoreError && e.code === 'BLOB_IO')
+    const repaired = await store.repair()
+    assert.equal(repaired.repointed, 2)
+    assert.deepEqual(repaired.dropped, [])
+    assert.deepEqual(repaired.after.problems, [])
+    await intact(store, a.id, dup)
+    await intact(store, b.id, solo)
+    const moved = rowOf(db(dir), b.id)
+    assert.equal(moved.segment, 77)
+    const fh2 = await fs.open(segFile(dir, 77), 'r+')
+    await fh2.write(Buffer.from('Y'), 0, 1, moved.offset + HEADER_BYTES + 1)
+    await fh2.close()
+    const lost = await store.repair()
+    assert.deepEqual(lost.dropped, [b.id])
+    assert.deepEqual(
+      lost.after.problems.map((p) => p.code),
+      ['blob-lost'],
+    )
+    assert.equal(await store.has(b.id), false)
+    await store.close()
+  })
+
+  it('verify reports a missing, a short and an unindexed segment file', async () => {
+    const dir = await tmpDir()
+    let store = await open(dir, { segmentBytes: 1 })
+    const x = await put(store, bytesOf('x'))
+    const y = await put(store, bytesOf('y'))
+    await store.close()
+    const d = db(dir)
+    const sx = rowOf(d, x.id).segment
+    const sy = rowOf(d, y.id).segment
+    d.close()
+    await fs.rm(segFile(dir, sx))
+    await fs.truncate(segFile(dir, sy), 10)
+    store = await open(dir)
+    await fs.writeFile(segFile(dir, 500), '')
+    await assert.rejects(store.get(x.id), (e) => e instanceof StoreError && e.code === 'BLOB_IO')
+    const report = await store.verify()
+    assert.deepEqual(report.problems.map((p) => p.code).sort(), [
+      'blob-unreadable',
+      'segment-missing',
+      'segment-short',
+      'segment-unindexed',
+    ])
+    const repaired = await store.repair()
+    assert.deepEqual(new Set(repaired.dropped), new Set([x.id, y.id]))
+    assert.deepEqual(
+      repaired.after.problems.map((p) => p.code).sort(),
+      ['blob-lost', 'blob-lost', 'segment-short'],
+    )
+    await store.close()
+  })
+
+  it('verifies, repairs and rebuilds from the command line', async () => {
+    const { packCli } = await import('../src/cli.ts')
+    const dir = await tmpDir()
+    const store = await open(dir)
+    const bytes = bytesOf('cli')
+    const { id } = await put(store, bytes)
+    await store.delete((await put(store, bytesOf('deleted'))).id)
+    await store.close()
+    assert.equal((await packCli([])).code, 2)
+    assert.equal((await packCli(['nope', dir])).code, 2)
+    const verified = await packCli(['verify', dir])
+    assert.equal(verified.code, 0)
+    assert.match(verified.output, /^blobs 1, /)
+    assert.equal((await packCli(['repair', dir])).code, 0)
+    assert.match((await packCli(['rebuild', dir])).output, /index rebuilt/)
+    const after = await open(dir)
+    await intact(after, id, bytes)
+    assert.equal((await listAll(after)).length, 2, 'a deleted, uncompacted blob comes back')
+    await after.close()
+    await fs.truncate(segFile(dir, 1), 60)
+    const broken = await packCli(['verify', dir])
+    assert.equal(broken.code, 1)
+    assert.match(broken.output, /segment-short/)
+  })
+})
