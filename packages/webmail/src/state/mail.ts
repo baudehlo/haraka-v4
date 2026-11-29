@@ -212,6 +212,7 @@ export class MailModel {
   /** Loads the pages covering `[start, end)` that are not loaded or loading. */
   async ensureRange(start: number, end: number): Promise<void> {
     const list = this.state.list
+    if (list.errors.length > 0) return
     const first = Math.floor(Math.max(0, start) / PAGE)
     const last = list.queryState !== null ? Math.floor((Math.min(end, list.total) - 1) / PAGE) : first
     const loads: Promise<void>[] = []
@@ -410,6 +411,19 @@ export class MailModel {
       if (this.state.open?.threadId === threadId) this.store.set({ open: null })
       this.notify(errorText(err), true)
     }
+  }
+
+  /** The open thread once its bodies are loaded (a reply right after opening must wait for them). */
+  threadReady(): Promise<OpenThread | null> {
+    const ready = (): boolean => this.state.open === null || !this.state.open.loading
+    if (ready()) return Promise.resolve(this.state.open)
+    return new Promise((resolve) => {
+      const off = this.store.subscribe(() => {
+        if (!ready()) return
+        off()
+        resolve(this.state.open)
+      })
+    })
   }
 
   closeThread(): void {

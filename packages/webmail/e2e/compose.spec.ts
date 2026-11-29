@@ -57,6 +57,7 @@ test('reply quotes and threads; the draft autosaves; Escape closes and keeps it'
   await expect(page).toHaveURL(/has%3Aattachment/)
   for (const icons of await rows(page).locator('.row-icons').all()) await expect(icons.locator('svg')).toBeVisible()
   await rows(page).first().click()
+  await expect(page.locator('.thread-subject')).toBeVisible()
   await page.keyboard.press('f')
   await expect(compose.locator('input[name=subject]')).toHaveValue(/^Fwd: /)
   await expect(compose.locator('.att-name')).toHaveText(/report-\d+\.txt/)

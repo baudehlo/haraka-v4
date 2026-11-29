@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify'
 import type { JSX } from 'preact'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { AuthClient } from '../src/auth.ts'
 import { type Draft, emptyDraft, forwardDraft, replyDraft } from '../src/compose.ts'
 import type { RuntimeConfig } from '../src/runtime-config.ts'
@@ -107,7 +107,7 @@ export function App({
     async (mode: 'reply' | 'all' | 'forward') => {
       const s = model.state
       if (s.open === null && s.cursor !== null) await model.openThread(s.cursor)
-      const open = model.state.open
+      const open = await model.threadReady()
       const ids = open?.emailIds ?? []
       const last = ids
         .map((id) => model.emails.get(id))
@@ -120,7 +120,8 @@ export function App({
     [model, openCompose],
   )
 
-  useEffect(() => {
+  // A layout effect, so the shortcuts work from the first paint.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (dialog !== null) {
         if (e.key === 'Escape') setDialog(null)

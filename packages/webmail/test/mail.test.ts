@@ -83,7 +83,12 @@ describe('MailModel', () => {
     await m.ensureRange(0, m.state.list.total)
     const i = m.state.list.ids.findIndex((_, n) => m.row(n)?.unread)
     const rep = m.state.list.ids[i] as string
-    await m.openThread(rep)
+    const opening = m.openThread(rep)
+    assert.equal(m.state.open?.loading, true)
+    const ready = await m.threadReady()
+    await opening
+    assert.equal(ready?.loading, false)
+    assert.equal(await m.threadReady(), m.state.open)
     const open = m.state.open
     assert.ok(open !== null && !open.loading)
     const last = m.emails.get(open.emailIds.at(-1) as string) as Email
@@ -265,6 +270,9 @@ describe('MailModel', () => {
     assert.deepEqual(scoped.filter, { inMailbox: box('archive') })
     await m.setView({ mailboxId: box('inbox'), search: 'in:archive' })
     assert.ok(m.state.list.total > 0)
+    await m.setView({ mailboxId: box('inbox'), search: 'in:nowhere' })
+    await m.ensureRange(0, PAGE)
+    assert.deepEqual([m.state.list.total, m.state.list.loaded, m.state.list.errors], [0, true, ['no folder "nowhere"']])
   })
 
   test('a push applies new mail, flag changes and folder counts', async () => {
