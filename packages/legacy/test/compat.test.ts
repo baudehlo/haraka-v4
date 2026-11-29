@@ -396,6 +396,32 @@ describe('outbound shim', () => {
     assert.deepEqual(codes, [constants.ok])
     assert.equal(outbound.queued.length, 2)
   })
+
+  it('hands send_email to the server queue once one is installed', async () => {
+    const got: string[] = []
+    outbound.useSender(async (m) => {
+      if (m.to === 'fail@x') throw new Error('disk full')
+      return `Q-${m.from}`
+    })
+    try {
+      await new Promise<void>((resolve) =>
+        outbound.send_email('a@b', 'c@d', 'body', (code, msg) => {
+          got.push(`${code} ${msg}`)
+          resolve()
+        }),
+      )
+      await new Promise<void>((resolve) =>
+        outbound.send_email('a@b', 'fail@x', 'body', (code, msg) => {
+          got.push(`${code} ${msg}`)
+          resolve()
+        }),
+      )
+      outbound.send_email('a@b', 'c@d', 'no callback')
+    } finally {
+      outbound.useSender(null)
+    }
+    assert.deepEqual(got, [`${constants.ok} queued as Q-a@b`, `${constants.denysoft} queue failed: disk full`])
+  })
 })
 
 describe('package entry', () => {
