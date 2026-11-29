@@ -1,0 +1,63 @@
+# Haraka v4: state after the overnight build (2026-11-29)
+
+`main` at the latest commit passes `npm run ci`: 3,424 tests and the full coverage gate (≥95% per package, 100% on the
+pure packages). Key decisions and how to change them: `docs/decisions/README.md` (N1–N15, plus one decision file per
+area).
+
+## Try it
+
+```sh
+cd /Users/matt/Dev/haraka-v4
+npm run dev:suite
+```
+
+- Open <http://127.0.0.1:21080/webmail/> and sign in as `alice@suite.test` / `alice-dev-password`.
+- SMTP: MX on 21025, submission on 21587. IMAP: 21143. POP3: 21110. ManageSieve: 21190.
+- Admin UI: `/admin`.
+- A fresh install: `npm run quickstart -- <domain>`. It writes a config dir, creates the first operator, prints the DNS
+  records and runs the DNS doctor.
+- Docker: `packages/bundle` (Dockerfile + compose). The image was built and smoke-tested: non-root, read-only root.
+- The end-to-end acceptance suite against a quickstart install: `node --test conformance/e2e/suite.test.ts`.
+
+Verified by hand this morning:
+- **In:** SMTP → delivery → IMAP and the webmail, with Authentication-Results present.
+- **Out:** a reply sent from the webmail → JMAP submission → outbound → a DSN back to the inbox.
+- **DMARC:** example.org's real `p=reject` policy was enforced.
+
+## What is built
+
+| Area | Packages | Highlights |
+|---|---|---|
+| SMTP | smtp, wire, haraka | Sans-IO engine (server and client), PIPELINING, CHUNKING, SMTPUTF8, DSN, PROXY v1/v2, XCLIENT, the v3 reply table, smuggling invariants, v3 differential |
+| Plugins | core, config, legacy, testing | Typed hook kernel with 6 kinds, findings → policy, scopes, hot-reload config; v3 plugins run unchanged (40/40 org suites); every plugin crash → 4xx |
+| Queue, outbound | queue, outbound | FS queue that reads v3 queues, holdUntil, pools + PIPELINING, MTA-STS, DANE, REQUIRETLS, TLS-RPT, DKIM signing (RSA + Ed25519), DSNs |
+| Mail auth, filtering | mailauth, rspamd, clamav, sieve, managesieve | SPF, DKIM, ARC verify, DMARC RFC 9989; Rspamd + ClamAV; Sieve with 30+ extensions, vacation, SRS redirect |
+| Store | store, store-sqlite, store-postgres, blob-fs, blob-pack, blob-s3, notify, search-fts5, search-postgres | Pluggable drivers with a conformance kit, kill -9 durability, FTS5/Postgres search |
+| Access | imap, pop3, jmap | IMAP4rev2 Must + Should + Later tiers (imaptest 0/460 base); JMAP core, mail, WebSocket, push, Contacts, Sieve, MDN (JMAP-TestSuite 159/173) |
+| Accounts | auth, ban | SASL (PLAIN, SCRAM-PLUS, OAUTHBEARER, EXTERNAL), directory on SQLite/Postgres/LDAP, passkeys, TOTP, app passwords, auto-ban |
+| UI and ops | webmail, admin-ui, onboard, autoconfig, bundle | Fastmail-style JMAP webmail (threads, search, filters, rich text); admin UI; DNS records + doctor; ACME; quickstart; Docker |
+
+## Numbers
+
+- **Inbound:** CPU per message with 50 v3 no-op plugins is 1.47× better than v3. Memory per idle connection is still
+  worse than v3 (open).
+- **Outbound:** v4's delivery path runs at 5,227 msg/s with the memory queue (v3: 754). The FS queue does 600–870 msg/s,
+  at par with v3.
+- **IMAP on a 100k-message mailbox:** SELECT 13 ms, BODY search 16 ms, header search 10–43 ms. Every 08 budget is met.
+- **New-blob writes with blob-pack:** 1.4k–2.5k msg/s in-process; 590–810 msg/s through a store process (target 1k).
+
+## Open (each agent's docs/<name>/STATUS.md has the detail)
+
+- **Performance:** memory per idle connection; blob-pack through a store process; a 30-minute IMAP soak was started this
+  morning (results in docs/s-imap/STATUS.md).
+- **Not built:**
+  - CalDAV/CardDAV and JMAP Calendars;
+  - Sieve `mime`/`foreverypart` and imapsieve;
+  - JMAP Contacts sharing;
+  - BURL on submission;
+  - SRS reverse for bounces to SRS addresses.
+- **Partly done:** server-side Undo Send (holdUntil is in; JMAP wiring was in progress); webmail contact autocomplete
+  from the address book; extending the e2e suite.
+- **Q3 (repo layout)** is still open with Matt Simerson. The code is in one local repo with no remote.
+- **Process lesson:** 10 agents and their sub-agents overloaded the Mac and then hit the provider rate limit at 22:45.
+  Run about 5 at a time (N12).

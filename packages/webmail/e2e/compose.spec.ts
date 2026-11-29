@@ -34,6 +34,10 @@ test('address suggestions from known correspondents', async ({ page }) => {
   await expect(page.locator('#to-suggestions').getByRole('option', { name: /Carol Danvers/ })).toBeVisible()
   await to.press('Enter')
   await expect(to).toHaveValue('Carol Danvers <carol@example.org>, ')
+  await to.pressSequentially('zo')
+  await expect(page.locator('#to-suggestions').getByRole('option', { name: /Zoe Card/ })).toBeVisible()
+  await to.press('Enter')
+  await expect(to).toHaveValue('Carol Danvers <carol@example.org>, Zoe Card <zoe@cards.example>, ')
   await to.pressSequentially('nore')
   await expect(page.locator('#to-suggestions')).toBeVisible()
   // Escape closes the suggestions, not the compose window.

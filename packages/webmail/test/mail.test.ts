@@ -452,6 +452,15 @@ describe('MailModel', () => {
     assert.deepEqual(m.filterFor({ mailboxId: null, search: 'x' }).filter, { text: 'x' })
   })
 
+  test('contact cards come from JMAP Contacts; none without the capability', async () => {
+    const cards = await m.contactCards()
+    assert.equal(cards[0]?.emails?.e1?.address, 'zoe@cards.example')
+    const real = f.client.hasCapability.bind(f.client)
+    f.client.hasCapability = (uri: string) => uri !== 'urn:ietf:params:jmap:contacts' && real(uri)
+    assert.deepEqual(await m.contactCards(), [])
+    f.client.hasCapability = real
+  })
+
   test('toasts dismiss by id', () => {
     m.notify('one')
     const id = m.state.toast?.id as number

@@ -87,6 +87,8 @@ export class FakeAccount {
   readonly querySnapshots = new Map<string, string[]>()
   readonly threadSizes = new Map<string, number>()
   totp: string | undefined
+  /** JSContact cards (JMAP Contacts) for address suggestions. */
+  readonly cards: Obj[] = [{ id: 'c1', name: { full: 'Zoe Card' }, emails: { e1: { address: 'zoe@cards.example' } } }]
   #seq = 0
 
   constructor(username: string, password: string, name: string) {
@@ -332,6 +334,7 @@ export class JmapFake {
       'urn:ietf:params:jmap:submission': {},
       ...(this.#options.vacation === false ? {} : { 'urn:ietf:params:jmap:vacationresponse': {} }),
       ...(this.#options.quota === false ? {} : { 'urn:ietf:params:jmap:quota': {} }),
+      'urn:ietf:params:jmap:contacts': {},
     }
     return {
       capabilities: caps,
@@ -572,6 +575,8 @@ export class JmapFake {
         }
         return [[name, { accountId: a.id, state: '0', list: [quota, count], notFound: [] }]]
       }
+      case 'ContactCard/get':
+        return [[name, get(a, 'Mailbox', args, a.cards)]]
       case 'EmailSubmission/get':
         return [[name, get(a, 'EmailSubmission', args, [...a.submissions.values()])]]
       default:

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { collectContacts, complete, currentToken, suggest } from '../src/contacts.ts'
+import { collectContacts, complete, currentToken, mergeCards, suggest } from '../src/contacts.ts'
 import type { Email } from '../src/jmap/types.ts'
 
 const mail = (from: string, to: string[], cc: string[] = []): Email =>
@@ -65,4 +65,30 @@ test('currentToken and complete respect quotes and brackets', () => {
   assert.deepEqual(currentToken('x <a,b'), { start: 0, text: 'x <a,b' })
   assert.equal(complete('a@b.c, bo', 'Bob <bob@x>'), 'a@b.c, Bob <bob@x>, ')
   assert.equal(complete('bo', 'bob@x'), 'bob@x, ')
+})
+
+test('mergeCards adds address-book entries and the card name wins', () => {
+  const merged = mergeCards(
+    [{ name: 'Ann (header)', email: 'Ann@ex.org', score: 1 }],
+    [
+      { name: { full: 'Ann Lee' }, emails: { a: { address: 'ann@ex.org' } } },
+      {
+        name: {
+          components: [
+            { kind: 'given', value: 'Bo' },
+            { kind: 'surname', value: 'Ng' },
+            { kind: 'title', value: 'Dr' },
+          ],
+        },
+        emails: { a: { address: 'bo@ex.org' }, b: {} },
+      },
+      { emails: { a: { address: 'nameless@ex.org' } } },
+      {},
+    ],
+  )
+  assert.deepEqual(merged, [
+    { name: 'Ann Lee', email: 'Ann@ex.org', score: 3 },
+    { name: 'Bo Ng', email: 'bo@ex.org', score: 2 },
+    { name: null, email: 'nameless@ex.org', score: 2 },
+  ])
 })

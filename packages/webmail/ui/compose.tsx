@@ -1,6 +1,6 @@
 import type { JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { collectContacts } from '../src/contacts.ts'
+import { type ContactCard, collectContacts, mergeCards } from '../src/contacts.ts'
 import { formatSize } from '../src/format.ts'
 import type { ComposeController } from '../src/state/compose.ts'
 import { useApp, useStore } from './hooks.ts'
@@ -41,9 +41,14 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
 
   const rich = s.draft.html !== undefined && s.draft.html !== null
 
+  const [cards, setCards] = useState<readonly ContactCard[]>([])
+  useEffect(() => {
+    model.contactCards().then(setCards, () => {})
+  }, [model])
   const contacts = useMemo(
-    () => collectContacts(model.emails.values(), new Set(identities.map((i) => i.email.toLowerCase()))),
-    [model, identities],
+    () =>
+      mergeCards(collectContacts(model.emails.values(), new Set(identities.map((i) => i.email.toLowerCase()))), cards),
+    [model, identities, cards],
   )
 
   const field = (name: 'subject') => ({
