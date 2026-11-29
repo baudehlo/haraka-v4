@@ -95,7 +95,8 @@ export function bodyValue(bytes: Uint8Array, charset: string | null, max: number
     problem = true
   }
   const strict = strictDecode(label, bytes)
-  const value = strict ?? new TextDecoder(label).decode(bytes)
+  // RFC 8621 §4.1.4: CRLF becomes LF in a body value
+  const value = (strict ?? new TextDecoder(label).decode(bytes)).replace(/\r\n/g, '\n')
   const cut = max ? truncateUtf8(value, max) : { text: value, truncated: false }
   return { value: cut.text, isEncodingProblem: problem || strict === null, isTruncated: cut.truncated }
 }

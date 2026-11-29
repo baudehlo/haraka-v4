@@ -6,13 +6,14 @@ import type { QueueStore } from '@haraka/queue'
 import type { StoreService } from '@haraka/store'
 import { JmapAccount } from './account.ts'
 import type { Authenticator } from './auth.ts'
-import { blobMethods, resolveBlob, storeUpload, UploadTooLarge } from './blob.ts'
+import { blobBytes, blobMethods, resolveBlob, storeUpload, UploadTooLarge } from './blob.ts'
 import { dispatch, type MethodContext, type MethodSpec, parseRequest } from './dispatch.ts'
-import { MethodError, type RequestError } from './errors.ts'
+import { MethodError, type MethodErrorType, type RequestError } from './errors.ts'
 import { emailMethods } from './mail/email.ts'
 import { emailSetMethods } from './mail/email-set.ts'
 import { identityMethods } from './mail/identity.ts'
 import { mailboxMethods } from './mail/mailbox.ts'
+import { mdnMethods } from './mail/mdn.ts'
 import { COLLATIONS, queryMethods } from './mail/query.ts'
 import { defaultRoute, type SubmissionRoute, submissionMethods } from './mail/submission.ts'
 import { snippetMethods, threadMethods } from './mail/thread.ts'
@@ -25,6 +26,14 @@ import type { VapidKeys } from './push/vapid.ts'
 import { CloseCode, upgradeWebSocket } from './push/websocket.ts'
 import { contactMethods } from './contacts.ts'
 import { quotaMethods } from './quota.ts'
+import {
+  JMAP_SIEVE_CAPABILITY,
+  metadataScriptStore,
+  type ScriptStore,
+  type SieveMethodContext,
+  sieveCapabilities,
+  sieveMethods,
+} from '@haraka/sieve'
 import type { AccountResolver } from './standard.ts'
 
 export interface JmapServerOptions {
@@ -49,6 +58,8 @@ export interface JmapServerOptions {
   readonly allowHttpPush?: boolean
   /** Seam for Web Push HTTP calls. */
   readonly pushFetch?: typeof fetch
+  /** Sieve scripts for RFC 9661 (s-sieve's store); default: scripts in account metadata, as s-sieve's delivery reads them. */
+  readonly sieveScripts?: ScriptStore
   readonly now?: () => number
 }
 
@@ -190,6 +201,9 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     return openAccount(ctx.principal)
   }
 
+  const sieveScripts = opts.sieveScripts ?? metadataScriptStore(opts.store)
+  const sieveCaps = sieveCapabilities({ scripts: sieveScripts })
+  const submission = { queue: opts.queue ?? (() => undefined), route: opts.route ?? defaultRoute, now }
   const email = emailMethods(resolve)
   const query = queryMethods(resolve)
   const sets = emailSetMethods(resolve, { hostname: opts.hostname ?? 'localhost', now })
@@ -207,14 +221,30 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     ...threadMethods(resolve),
     ...snippetMethods(resolve),
     ...identityMethods(resolve),
-    ...submissionMethods(resolve, { queue: opts.queue ?? (() => undefined), route: opts.route ?? defaultRoute, now }),
+    ...submissionMethods(resolve, submission),
+    ...mdnMethods(resolve, submission),
     ...vacationMethods(resolve),
     ...blobMethods(resolve, limits),
     ...quotaMethods(resolve),
     ...contactMethods(resolve),
+    ...sieveMethods({
+      scripts: sieveScripts,
+      methodError: (type, description) => new MethodError(type as MethodErrorType, description),
+      async upload(ctx: SieveMethodContext, bytes: Uint8Array) {
+        const account = await openAccount((ctx as MethodContext).principal)
+        return (await storeUpload(account, [bytes], 'application/sieve', limits.maxSizeUpload, ctx.signal)).id
+      },
+      async download(ctx: SieveMethodContext, blobId: string) {
+        const account = await openAccount((ctx as MethodContext).principal)
+        return blobBytes(account, blobId, ctx)
+      },
+    }),
     ...webPush.methods((ctx) => openAccount(ctx.principal)),
   ])
-  const capabilities = new Set<string>(Object.values(CAP).filter((c) => c !== CAP.vapid || opts.vapid))
+  const capabilities = new Set<string>([
+    ...Object.values(CAP).filter((c) => c !== CAP.vapid || opts.vapid),
+    JMAP_SIEVE_CAPABILITY,
+  ])
 
   function sessionObject(principal: JmapPrincipal, base: string) {
     const id = principal.accountId
@@ -247,6 +277,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       },
       [CAP.quota]: {},
       [CAP.contacts]: { maxAddressBooksPerCard: null, mayCreateAddressBook: true },
+      [CAP.mdn]: {},
+      [JMAP_SIEVE_CAPABILITY]: sieveCaps.account,
     }
     const wsBase = base.replace(/^http/, 'ws')
     const body = {
@@ -259,6 +291,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         [CAP.blob]: {},
         [CAP.quota]: {},
         [CAP.contacts]: {},
+        [CAP.mdn]: {},
+        [JMAP_SIEVE_CAPABILITY]: sieveCaps.session,
         ...(opts.vapid ? { [CAP.vapid]: { applicationServerKey: toBase64url(opts.vapid.publicKey) } } : {}),
       },
       accounts: {
@@ -270,7 +304,9 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         },
       },
       primaryAccounts: Object.fromEntries(
-        [CAP.mail, CAP.submission, CAP.vacation, CAP.blob, CAP.quota, CAP.contacts].map((c) => [c, id]),
+        [CAP.mail, CAP.submission, CAP.vacation, CAP.blob, CAP.quota, CAP.contacts, CAP.mdn, JMAP_SIEVE_CAPABILITY].map(
+          (c) => [c, id],
+        ),
       ),
       username: principal.username,
       apiUrl: `${base}${PATHS.api}`,
@@ -449,7 +485,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       if (path === PATHS.ws) return problem(426, 'about:blank', 'WebSocket upgrade required', {})
       return problem(404, 'about:blank', 'not found')
     } catch (err) {
-      log.error(`${request.method} ${url.pathname} failed`, err as Error)
+      if (signal?.aborted) log.debug(`${request.method} ${url.pathname} aborted`)
+      else log.error(`${request.method} ${url.pathname} failed`, err as Error)
       return problem(500, 'about:blank', 'internal error')
     }
   }
@@ -482,8 +519,10 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     const pushState = (states: Readonly<Record<string, TypeState>>) =>
       createHash('sha256').update(JSON.stringify(states)).digest('hex').slice(0, 16)
     const known = new Map<string, Readonly<Record<string, TypeState>>>()
+    // messages run one at a time, so a request after WebSocketPushEnable sees the subscription in place
+    let queue: Promise<void> = Promise.resolve()
     ws.on('message', (text: string) => {
-      void (async () => {
+      const handle = async () => {
         let msg: Record<string, unknown>
         try {
           msg = JSON.parse(text)
@@ -538,7 +577,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
             detail: 'unknown message type',
             ...(requestId ? { requestId } : {}),
           })
-      })().catch((err) => log.error('websocket message failed', err as Error))
+      }
+      queue = queue.then(handle).catch((err) => log.error('websocket message failed', err as Error))
     })
     ws.on('close', () => {
       unsubscribe?.()

@@ -62,6 +62,23 @@ export function gate(config: CoverageConfig, lcovText: string, cwd = process.cwd
   return { ok, text }
 }
 
+const GUARD = new URL('./kill-guard.ts', import.meta.url).pathname
+
+/** Runs `fn` with every Node descendant loading the kill guard, which writes to `report`. */
+export async function withKillGuard<T>(report: string, fn: () => Promise<T>): Promise<T> {
+  const saved = { NODE_OPTIONS: process.env.NODE_OPTIONS, HARAKA_KILL_GUARD: process.env.HARAKA_KILL_GUARD }
+  process.env.NODE_OPTIONS = `${saved.NODE_OPTIONS ?? ''} --import=${GUARD}`.trim()
+  process.env.HARAKA_KILL_GUARD = report
+  try {
+    return await fn()
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+}
+
 export async function main(argv: string[], run: Runner = runInherit, out: Writer = process.stdout): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -75,7 +92,18 @@ export async function main(argv: string[], run: Runner = runInherit, out: Writer
   fs.mkdirSync(path.dirname(values.lcov), { recursive: true })
   fs.rmSync(values.lcov, { force: true })
   const tests = positionals.length ? positionals : config.tests
-  const testExit = await run(process.execPath, nodeTestArgs(config, values.lcov, tests))
+  const guardReport = `${values.lcov}.sigkill`
+  fs.rmSync(guardReport, { force: true })
+  const testExit = await withKillGuard(guardReport, () =>
+    run(process.execPath, nodeTestArgs(config, values.lcov, tests)),
+  )
+  const killed = fs.existsSync(guardReport) ? fs.readFileSync(guardReport, 'utf8') : ''
+  if (killed) {
+    out.write(
+      `\ncoverage gate: FAILED: a test SIGKILLed a child that inherited NODE_V8_COVERAGE (strip it, decision N7):\n${killed}`,
+    )
+    return 1
+  }
   if (!fs.existsSync(values.lcov)) {
     out.write(`coverage gate: no lcov report at ${values.lcov}\n`)
     return testExit || 1

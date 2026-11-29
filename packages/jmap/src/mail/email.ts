@@ -131,6 +131,7 @@ export async function indexes(
 
 export interface BodyOptions {
   readonly bodyProperties: readonly string[]
+  readonly structureProperties: readonly string[]
   readonly fetchTextBodyValues: boolean
   readonly fetchHTMLBodyValues: boolean
   readonly fetchAllBodyValues: boolean
@@ -143,9 +144,13 @@ export function bodyOptions(args: Args): BodyOptions {
     if (!BODY_PROPERTIES.includes(p) && !p.startsWith('header:'))
       throw new MethodError('invalidArguments', `unknown body property ${p}`)
     else if (p.startsWith('header:')) parseHeaderProperty(p)
+  if (args.maxBodyValueBytes === null)
+    throw new MethodError('invalidArguments', 'maxBodyValueBytes must be an UnsignedInt')
   const max = optUint(args, 'maxBodyValueBytes')
   return {
     bodyProperties,
+    // without bodyProperties, bodyStructure still needs its tree: subParts is added there
+    structureProperties: args.bodyProperties === undefined ? [...bodyProperties, 'subParts'] : bodyProperties,
     fetchTextBodyValues: optBool(args, 'fetchTextBodyValues', false),
     fetchHTMLBodyValues: optBool(args, 'fetchHTMLBodyValues', false),
     fetchAllBodyValues: optBool(args, 'fetchAllBodyValues', false),
@@ -229,7 +234,7 @@ export async function parsedProperties(
           out.preview = index.preview ?? ''
           break
         case 'bodyStructure':
-          out.bodyStructure = bodyPart(root, body.bodyProperties)
+          out.bodyStructure = bodyPart(root, body.structureProperties)
           break
       }
   }
@@ -304,7 +309,7 @@ export function emailMethods(resolve: AccountResolver) {
             o.size = rec.size
             break
           case 'receivedAt':
-            o.receivedAt = utcDate(rec.receivedAt)
+            o.receivedAt = utcDate(Math.floor(rec.receivedAt / 1000) * 1000)
             break
         }
       const index = idx.get(rec.id)

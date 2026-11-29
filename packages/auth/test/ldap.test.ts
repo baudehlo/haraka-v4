@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -311,8 +311,12 @@ describe('transport', () => {
 
 describe('startOpenLdap', () => {
   // Fake `docker` binaries: each answers one way, so the helper's failure paths run without Docker.
+  const dirs: string[] = []
+  after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true }))))
   const fakeDocker = async (name: string, script: string) => {
-    const bin = path.join(await mkdtemp(path.join(tmpdir(), 'ldap-docker-')), name)
+    const dir = await mkdtemp(path.join(tmpdir(), 'ldap-docker-'))
+    dirs.push(dir)
+    const bin = path.join(dir, name)
     await writeFile(bin, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
     return bin
   }

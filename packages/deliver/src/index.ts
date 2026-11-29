@@ -6,6 +6,7 @@ import type {
   ContextKind,
   DecideSpec,
   DsnFields,
+  Logger,
   ObserveSpec,
   PrincipalId,
   ProvideSpec,
@@ -59,6 +60,8 @@ export type SieveAction =
       readonly mime: boolean
     }
   | { readonly action: 'notify'; readonly method: string; readonly message?: string; readonly importance?: 1 | 2 | 3 }
+  /** RFC 5293 editheader: this account's stored copies and redirects carry these bytes instead of the original. */
+  | { readonly action: 'edit'; readonly message: Uint8Array }
 
 export interface SieveRunner {
   /** The account's active script, or null. */
@@ -71,6 +74,10 @@ export interface SieveRunner {
 }
 
 export interface SieveInput {
+  /** The account whose script runs. */
+  readonly account: AccountId
+  /** Bound to this copy's queue, transaction and account ids. */
+  readonly log: Logger
   readonly envelope: { readonly from: Address; readonly to: Address }
   readonly index: MessageIndex
   readonly body: (signal?: Cancellable) => ReadableStream<Uint8Array>

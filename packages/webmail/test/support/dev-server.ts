@@ -42,6 +42,7 @@ export async function devServer(opts: DevServerOptions = {}): Promise<DevServer>
       users: [
         { username: 'alice@example.com', password: 'alice-password', name: 'Alice Example' },
         { username: 'bob@example.net', password: 'bob-password', name: 'Bob Builder' },
+        { username: 'carol@example.org', password: 'carol-password', name: 'Carol Danvers', totp: '123456' },
       ],
     })
     seed(f, 'alice@example.com', count, Date.parse('2026-11-28T12:00:00Z'))

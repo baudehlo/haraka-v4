@@ -144,11 +144,11 @@ describe('doctor', () => {
     const at = (txt: string[]) => ({
       'example.test': { TXT: txt, MX: [{ priority: 10, exchange: 'mail.example.test' }] },
     })
-    assert.equal((await run(at(['v=spf1 +all'])))['spf'], 'wrong')
-    assert.equal((await run(at(['v=spf1 all'])))['spf'], 'wrong')
-    assert.equal((await run(at(['v=spf1 include:_spf.host.test -all'])))['spf'], 'warn')
-    assert.equal((await run(at(['v=spf1 ip4:192.0.2.1 ip6:2001:db8::1 a -all'])))['spf'], 'ok')
-    assert.equal((await run(at(['v=spf1 mx -all', 'v=spf1 a -all', 'google-site-verification=x'])))['spf'], 'wrong')
+    assert.equal((await run(at(['v=spf1 +all']))).spf, 'wrong')
+    assert.equal((await run(at(['v=spf1 all']))).spf, 'wrong')
+    assert.equal((await run(at(['v=spf1 include:_spf.host.test -all']))).spf, 'warn')
+    assert.equal((await run(at(['v=spf1 ip4:192.0.2.1 ip6:2001:db8::1 a -all']))).spf, 'ok')
+    assert.equal((await run(at(['v=spf1 mx -all', 'v=spf1 a -all', 'google-site-verification=x']))).spf, 'wrong')
     const other = await run(
       {
         'r1._domainkey.example.test': { TXT: [`v=DKIM1; k=ed25519; p=${dkim.publicKey}`] },

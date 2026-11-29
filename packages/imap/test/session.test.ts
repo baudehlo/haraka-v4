@@ -232,6 +232,15 @@ describe('imap session: mailboxes', () => {
     assert.ok(lm.includes('* METADATA INBOX (/private/comment "hello")'), lm.join('\n'))
     assert.match(last(await c.run('GETJMAPACCESS')), /BAD/)
   })
+
+  it('answers GETJMAPACCESS when JMAP is configured (RFC 9698)', async () => {
+    const s = await startImap({ settings: { jmapUrl: 'https://mail.example/.well-known/jmap' } })
+    const d = await login(s)
+    assert.match((await d.run('CAPABILITY'))[0] as string, / JMAPACCESS/)
+    assert.equal((await d.run('GETJMAPACCESS'))[0], '* JMAPACCESS "https://mail.example/.well-known/jmap"')
+    d.close()
+    await s.close()
+  })
 })
 
 describe('imap session: selected state', () => {

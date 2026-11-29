@@ -39,7 +39,12 @@ const acme: AcmeManagerLike = {
       name === 'mx2.example.test' ? { key: '', cert: selfPem, names: [name], notAfter: 0 } : null,
   },
   order: async (names) => {
-    const o: AcmeOrder = { id: `o${orders.length + 1}`, names, status: 'pending', createdAt: new Date(0).toISOString() }
+    const o: AcmeOrder = {
+      id: `o${orders.length + 1}`,
+      names: [...names],
+      status: 'pending',
+      createdAt: new Date(0).toISOString(),
+    }
     orders.push(o)
     return o
   },

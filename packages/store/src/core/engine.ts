@@ -20,11 +20,12 @@ import type {
   UidSet,
 } from '../model.ts'
 import { ancestorNames, DELIMITER, isWithin, normalizeMailboxName, parentName } from '../names.ts'
-import { matchesQuery, needsIndex, sortRows } from '../query.ts'
+import { matchesQuery, sortRows } from '../query.ts'
 import { EMPTY_UID_SET, hasUid, intersectSorted, uidSet } from '../uidset.ts'
 import type { MailboxRow, MessageRow, Tables } from './tables.ts'
 
 const MAX_UID = 0xffff_ffff
+const INDEX_FIELDS: readonly MetaField[] = ['envelope', 'bodyStructure', 'preview', 'sort', 'thread', 'index']
 /** RFC 7162: mod-sequences are 63-bit. */
 const MAX_MODSEQ = 2n ** 63n - 1n
 
@@ -127,6 +128,7 @@ export class StoreEngine {
       highestModseq: row.highestModseq,
       messages: c.messages,
       unseen: c.unseen,
+      firstUnseen: c.firstUnseen,
       size: c.size,
       deleted: c.deleted,
       appendLimit: null,
@@ -144,13 +146,50 @@ export class StoreEngine {
     return intersectSorted(set, this.uids(id))
   }
 
-  meta(id: MailboxId, uids: readonly Uid[], fields: readonly MetaField[]): MessageMeta[] {
+  /**
+   * Up to `limit` messages of `set` with uid > `after`, ascending; `last` is null once the set is exhausted. Small
+   * ranges are read by UID and large ones by range scan, so a page never touches more than `limit` UIDs or rows.
+   */
+  metaPage(
+    id: MailboxId,
+    set: UidSet,
+    after: Uid,
+    limit: number,
+    fields: readonly MetaField[],
+  ): { readonly items: MessageMeta[]; readonly last: Uid | null } {
     this.#mailbox(id)
     const want = new Set(fields)
-    const withIndex = ['envelope', 'bodyStructure', 'preview', 'sort', 'thread', 'index'].some((f) =>
-      want.has(f as MetaField),
-    )
-    return this.tables.messages(id, uids, withIndex).map((r) => metaOf(r, want))
+    const withIndex = INDEX_FIELDS.some((f) => want.has(f))
+    const rows: MessageRow[] = []
+    let byUid: Uid[] = []
+    const flush = () => {
+      if (byUid.length) rows.push(...this.tables.messages(id, byUid, withIndex))
+      byUid = []
+    }
+    const page = (last: Uid | null) => ({ items: rows.map((r) => metaOf(r, want)), last })
+    let budget = limit
+    for (const [first, end] of set.ranges) {
+      if (end <= after) continue
+      if (budget === 0) {
+        flush()
+        return page(after)
+      }
+      const from = Math.max(first, after + 1)
+      if (end - from < budget) {
+        for (let uid = from; uid <= end; uid++) byUid.push(uid)
+        budget -= end - from + 1
+      } else {
+        flush()
+        const got = this.tables.scan(id, from - 1, budget, withIndex, end)
+        rows.push(...got)
+        if (got.length === budget) return page((got.at(-1) as MessageRow).uid)
+        // an empty scan still spends budget, so a page of sparse ranges stays bounded
+        budget -= Math.max(1, got.length)
+      }
+      after = end
+    }
+    flush()
+    return page(null)
   }
 
   changedUids(id: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {
@@ -319,30 +358,27 @@ export class StoreEngine {
     })
   }
 
-  /** One page of a query: matching UIDs among up to `limit` messages after `after`, and the last UID scanned. */
+  /** One step of a query: the matching UIDs, and the last UID the step covered (null at the end of the mailbox). */
   queryPage(
     id: MailboxId,
     q: SearchQuery,
     after: Uid,
     limit: number,
   ): { readonly uids: Uid[]; readonly last: Uid | null } {
-    this.#mailbox(id)
-    const rows = this.tables.scan(id, after, limit, needsIndex(q))
-    const now = this.#now()
-    return {
-      uids: rows.filter((r) => matchesQuery(q, r, now)).map((r) => r.uid),
-      last: rows.length < limit ? null : (rows.at(-1) as MessageRow).uid,
-    }
+    const { rows, last } = this.#search(id, q, after, limit)
+    return { uids: rows.map((r) => r.uid), last }
   }
 
   emailIdsPage(id: MailboxId, q: SearchQuery, after: Uid, limit: number) {
+    const { rows, last } = this.#search(id, q, after, limit)
+    return { ids: rows.map((r) => r.emailId), last }
+  }
+
+  #search(id: MailboxId, q: SearchQuery, after: Uid, limit: number) {
     this.#mailbox(id)
-    const rows = this.tables.scan(id, after, limit, needsIndex(q))
+    const page = this.tables.search(id, q, after, limit)
     const now = this.#now()
-    return {
-      ids: rows.filter((r) => matchesQuery(q, r, now)).map((r) => r.emailId),
-      last: rows.length < limit ? null : (rows.at(-1) as MessageRow).uid,
-    }
+    return { rows: page.rows.filter((r) => matchesQuery(q, r, now)), last: page.last }
   }
 
   sortRows(id: MailboxId, keys: readonly SortKey[], uids: readonly Uid[]): Uid[] {

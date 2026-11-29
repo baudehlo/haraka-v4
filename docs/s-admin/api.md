@@ -33,6 +33,7 @@ interface DoctorCheck {
   expected?: DnsRecord
   found: string[]       // values seen in DNS (presentation form)
   message: string       // what is wrong and what to do; '' when ok
+  required: boolean     // a failing required check fails the report (required records and reverse DNS)
 }
 interface DoctorReport { domain: string; checkedAt: string; ok: boolean; checks: DoctorCheck[] }  // ok = no required check failed
 interface DkimKeyInfo {
