@@ -271,15 +271,6 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     const type = request.headers.get('content-type') ?? ''
     if (!/^application\/json\b/i.test(type))
       return problem(400, 'urn:ietf:params:jmap:error:notJSON', 'Content-Type must be application/json')
-    const bytes = await readBody(request, limits.maxSizeRequest)
-    if (!bytes)
-      return problem(400, 'urn:ietf:params:jmap:error:limit', 'request too large', { limit: 'maxSizeRequest' })
-    let body: unknown
-    try {
-      body = JSON.parse(Buffer.from(bytes).toString('utf8'))
-    } catch {
-      return problem(400, 'urn:ietf:params:jmap:error:notJSON', 'the body is not valid JSON')
-    }
     const key = principal.username
     if ((inFlight.get(key) ?? 0) >= limits.maxConcurrentRequests)
       return problem(400, 'urn:ietf:params:jmap:error:limit', 'too many concurrent requests', {
@@ -287,6 +278,15 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       })
     inFlight.set(key, (inFlight.get(key) ?? 0) + 1)
     try {
+      const bytes = await readBody(request, limits.maxSizeRequest)
+      if (!bytes)
+        return problem(400, 'urn:ietf:params:jmap:error:limit', 'request too large', { limit: 'maxSizeRequest' })
+      let body: unknown
+      try {
+        body = JSON.parse(Buffer.from(bytes).toString('utf8'))
+      } catch {
+        return problem(400, 'urn:ietf:params:jmap:error:notJSON', 'the body is not valid JSON')
+      }
       const req = parseRequest(body, limits, capabilities)
       const session = sessionObject(principal, baseOf(request))
       const response = await dispatch(req, {
@@ -301,12 +301,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       return json(response)
     } catch (err) {
       if (err instanceof RequestError)
-        return problem(
-          err.status,
-          `urn:ietf:params:jmap:error:${err.type}`,
-          err.message,
-          err.extra as Record<string, unknown>,
-        )
+        return problem(err.status, `urn:ietf:params:jmap:error:${err.type}`, err.message, { ...err.extra })
       throw err
     } finally {
       const n = (inFlight.get(key) ?? 1) - 1
