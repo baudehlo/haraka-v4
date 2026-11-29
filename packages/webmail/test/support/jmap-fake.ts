@@ -592,6 +592,25 @@ export class JmapFake {
       }
       case 'ContactCard/get':
         return [[name, get(a, 'Mailbox', args, a.cards)]]
+      case 'EmailSubmission/query': {
+        const status = (args.filter as Obj | undefined)?.undoStatus
+        const ids = [...a.submissions.values()]
+          .filter((x) => status === undefined || x.undoStatus === status)
+          .sort((x, y) => String(x.sendAt).localeCompare(String(y.sendAt)))
+          .map((x) => String(x.id))
+        return [
+          [
+            name,
+            {
+              accountId: a.id,
+              queryState: String(a.state.EmailSubmission),
+              canCalculateChanges: false,
+              position: 0,
+              ids,
+            },
+          ],
+        ]
+      }
       case 'EmailSubmission/get':
         return [[name, get(a, 'EmailSubmission', args, [...a.submissions.values()])]]
       default:
@@ -712,9 +731,10 @@ export class JmapFake {
       a.bump('EmailSubmission', id, 'created')
       done.set(cid, id)
       created.set(cid, id)
-      const hold = Number(
-        (envelope?.mailFrom as { parameters?: Record<string, string> | null } | undefined)?.parameters?.HOLDFOR ?? 0,
-      )
+      const holdParams = (envelope?.mailFrom as { parameters?: Record<string, string> | null } | undefined)?.parameters
+      const hold = holdParams?.HOLDUNTIL
+        ? (Date.parse(holdParams.HOLDUNTIL) - Date.now()) / 1000
+        : Number(holdParams?.HOLDFOR ?? 0)
       const release = (): void => {
         this.outbox.push({ from: String(identity.email), rcpt, subject: email.subject, emailId })
         for (const r of rcpt) {

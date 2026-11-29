@@ -8,8 +8,9 @@ import {
   signatureBlock,
 } from '../compose.ts'
 import { JmapError } from '../jmap/client.ts'
-import { CAPABILITY, type Email, type Id, type Identity, type SetResponse } from '../jmap/types.ts'
-import { errorText, type MailModel } from './mail.ts'
+import type { Email, Id, Identity, SetResponse } from '../jmap/types.ts'
+import { holdUntil, scheduleProblem } from '../schedule.ts'
+import { errorText, type MailModel, maxDelayedSend } from './mail.ts'
 import { Store } from './store.ts'
 
 export interface Timers {
@@ -203,7 +204,7 @@ export class ComposeController {
     }
     if (this.#undoSendMs === 0) return this.#submit()
     const holdSeconds = this.#serverHold()
-    if (holdSeconds > 0) return this.#submit(holdSeconds)
+    if (holdSeconds > 0) return this.#submit({ HOLDFOR: String(holdSeconds) })
     this.store.set({ status: 'scheduled', sendAt: this.#now() + this.#undoSendMs })
     this.#sendTimer = this.#timers.set(() => {
       this.#submit().catch(() => {})
@@ -216,12 +217,26 @@ export class ComposeController {
    * server cannot hold mail and the undo window stays in the client (DECISIONS.md D8).
    */
   #serverHold(): number {
-    const client = this.#model.client
-    const caps = client.session.accounts[client.accountId]?.accountCapabilities[CAPABILITY.submission] as
-      | { maxDelayedSend?: number }
-      | undefined
-    const max = caps?.maxDelayedSend ?? 0
+    const max = maxDelayedSend(this.#model)
     return max > 0 ? Math.min(max, Math.ceil(this.#undoSendMs / 1000)) : 0
+  }
+
+  /**
+   * Send later: saves, then submits with `HOLDUNTIL` (RFC 4865 FUTURERELEASE). The server holds it; the Scheduled
+   * view lists and cancels held submissions. Returns false with `error` set when it cannot be scheduled.
+   */
+  async sendLater(at: number): Promise<boolean> {
+    const problem = this.problem() ?? scheduleProblem(at, this.#now(), maxDelayedSend(this.#model))
+    if (problem !== null) {
+      this.store.set({ error: problem })
+      return false
+    }
+    try {
+      await this.save()
+    } catch {
+      return false
+    }
+    return this.#submit({ HOLDUNTIL: holdUntil(at) }, at)
   }
 
   /** Cancels a scheduled send: in the client, or on the server while it still holds the message. */
@@ -270,7 +285,8 @@ export class ComposeController {
     this.#model.notify('Message sent')
   }
 
-  async #submit(holdSeconds = 0): Promise<boolean> {
+  /** `hold`: FUTURERELEASE parameters; `later`: a scheduled send, final for this window once accepted. */
+  async #submit(hold: Readonly<Record<string, string>> | null = null, later?: number): Promise<boolean> {
     const { draft, savedId } = this.state
     const identity = this.identity() as Identity
     const drafts = this.#model.mailbox('drafts')?.id
@@ -292,7 +308,7 @@ export class ComposeController {
               envelope: {
                 mailFrom: {
                   email: identity.email,
-                  parameters: holdSeconds > 0 ? { HOLDFOR: String(holdSeconds) } : null,
+                  parameters: hold,
                 },
                 rcptTo: recipients(draft).map((email) => ({ email, parameters: null })),
               },
@@ -304,8 +320,13 @@ export class ComposeController {
       const err = res.notCreated?.send
       if (err !== undefined) throw new JmapError(err.type, err.description ?? `Not sent: ${err.type}`)
       const created = res.created?.send
-      if (holdSeconds > 0 && created?.undoStatus === 'pending') {
-        const sendAt = created.sendAt === undefined ? this.#now() + holdSeconds * 1000 : Date.parse(created.sendAt)
+      if (later !== undefined) {
+        this.store.set({ status: 'sent', sendAt: null })
+        this.#model.notify(`Scheduled for ${new Date(later).toLocaleString()}`)
+        return true
+      }
+      if (hold !== null && created?.undoStatus === 'pending') {
+        const sendAt = created.sendAt === undefined ? this.#now() + this.#undoSendMs : Date.parse(created.sendAt)
         this.#held = created.id
         this.store.set({ status: 'scheduled', sendAt })
         this.#sendTimer = this.#timers.set(

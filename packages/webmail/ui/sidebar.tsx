@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks'
 import { isDescendant } from '../src/state/mailboxes.ts'
 import { emptyDraft } from '../src/compose.ts'
 import { formatSize } from '../src/format.ts'
+import { maxDelayedSend } from '../src/state/mail.ts'
 import { Icon, roleIcon } from './icons.tsx'
 import { useApp, useStore } from './hooks.ts'
 
@@ -113,6 +114,18 @@ export function Sidebar({ onPick }: { onPick: () => void }): JSX.Element {
           </li>
         ))}
       </ul>
+      {maxDelayedSend(model) > 0 ? (
+        <button
+          type="button"
+          class="link new-folder"
+          onClick={() => {
+            navigate('#/scheduled')
+            onPick()
+          }}
+        >
+          <Icon name="sent" /> Scheduled
+        </button>
+      ) : null}
       <button type="button" class="link new-folder" onClick={newFolder}>
         <Icon name="plus" /> New folder
       </button>
