@@ -113,6 +113,8 @@ describe('fts5 search process', () => {
     assert.equal(index.pid(), null)
     assert.equal(await index.apply(A, batch(0n, 1n, 'before the crash')), 1n)
     const pid = index.pid() as number
+    // stopped, the process cannot answer: the call is in flight when it dies
+    process.kill(pid, 'SIGSTOP')
     const inFlight = index.watermark(A)
     process.kill(pid, 'SIGKILL')
     await assert.rejects(inFlight, (e: StoreError) => e.code === 'SEARCH_UNAVAILABLE')
