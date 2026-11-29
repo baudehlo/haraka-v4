@@ -22,6 +22,7 @@ with HTTP mounts `/.well-known/jmap`, `/jmap/session`, `/jmap/api`, `/jmap/uploa
 - RFC 9404 Blob/upload, Blob/get, Blob/lookup; upload and download endpoints with per-account access checks.
 - RFC 9425 Quota get/changes/query.
 - RFC 9661 JMAP Sieve (SieveScript get/set/query/validate) from `@haraka/sieve`, for the webmail's Filters page.
+- Delayed send and Undo Send (RFC 8621 §7 with RFC 4865 `HOLDFOR`/`HOLDUNTIL` on the queue's `holdUntil`, `maxDelayedSend` 30 days). A pending submission reads as `final` once its time passes; its state string does not change at that moment.
 - RFC 9007 MDN/send and MDN/parse (read receipts).
 - RFC 9610 Contacts: AddressBook get/changes/set (default book, onSuccessSetIsDefault, onDestroyRemoveContents), ContactCard get/changes/query (every filter, RFC 9610 §3.3.1 phrase/token matching)/queryChanges/set; JSContact Card checks (RFC 9553).
 - Store (now owned by s-jmap): tombstones carry EMAILIDs, `updateMailbox`, `setMetadata` MODSEQ, threading N5 plus `ThreadAssigner`.
@@ -41,7 +42,6 @@ with HTTP mounts `/.well-known/jmap`, `/jmap/session`, `/jmap/api`, `/jmap/uploa
 
 ## Gaps
 
-- Delayed send / Undo Send waits on a queue `holdUntil` (requests.md R7).
 - JMAP-TestSuite: 159/173 files pass (re-run 2026-11-29; first run 140). The one remaining (a) file is fixed since;
   re-run with `node conformance/jmap/run.ts` (conformance/jmap/README.md).
 - After a restart, Thread/changes gives `cannotCalculateChanges` when an email removed before the restart had a thread
