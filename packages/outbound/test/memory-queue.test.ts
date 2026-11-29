@@ -43,7 +43,7 @@ describe('memoryQueue (the QueueStore contract, in memory)', () => {
     const kept = (await q.get((a as QueueItem).id)) as QueueItem
     assert.equal(kept.rcpts[0]?.status, 'delivered')
     const [l2] = await q.lease(dest, 1, 1000)
-    await q.defer(l2 as never, Date.now() + 10, kept.rcpts)
+    await q.defer(l2 as never, Date.now() + 60_000, kept.rcpts)
     assert.deepEqual(await q.lease(dest, 1, 1000), [])
     assert.equal((await q.list({ state: 'deferred' }, { limit: 5 })).items.length, 1)
     assert.equal(await q.retryNow({ domain: 'a.test' }), 1)
