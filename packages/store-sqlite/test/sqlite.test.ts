@@ -29,6 +29,17 @@ const code = (c: string) => (err: unknown) => err instanceof StoreError && err.c
 const tmp = (p = 'h4t-') => fs.mkdtempSync(path.join(os.tmpdir(), p))
 const INIT = { mailboxes: [{ name: 'INBOX', specialUse: [] }] }
 
+/** These tests SIGKILL store processes; a killed child with NODE_V8_COVERAGE can leave an empty coverage file. */
+async function withoutChildCoverage(fn: () => Promise<void>): Promise<void> {
+  const saved = process.env.NODE_V8_COVERAGE
+  delete process.env.NODE_V8_COVERAGE
+  try {
+    await fn()
+  } finally {
+    if (saved !== undefined) process.env.NODE_V8_COVERAGE = saved
+  }
+}
+
 describe('store-sqlite driver', () => {
   it('migrates files, refuses newer ones and reports a failed migration', async () => {
     const dir = tmp()
@@ -285,53 +296,55 @@ describe('store processes', () => {
     fs.rmSync(dir, { recursive: true })
   })
 
-  it('a killed store process is restarted; calls in flight fail, the next ones reconnect', async () => {
-    const root = tmp()
-    const procs = await startStoreProcesses({
-      dir: path.join(root, 'm'),
-      socketDir: path.join(root, 's'),
-      count: 2,
-      groupCommitMs: 1,
-    })
-    const client = procs.client()
-    const svc = service({ driver: client, blobs: createMemoryBlobStore() })
-    await svc.ensureAccount(ALICE)
-    const store = await svc.open(ALICE)
-    const inbox = await boxId(store, 'INBOX')
-    await store.append(inbox, [await input(store, message(1))], ORIGIN)
-    const victim = procs.children()[shardOf(ALICE, 2)]
-    victim?.kill('SIGKILL')
-    await new Promise((r) => victim?.once('exit', r))
-    await procs.ready()
-    assert.equal((await store.status(inbox)).messages, 1)
-    assert.notEqual(procs.children()[shardOf(ALICE, 2)], victim)
-    await client.close()
-    await procs.close()
-    await procs.close()
-    fs.rmSync(root, { recursive: true })
-  })
+  it('a killed store process is restarted; calls in flight fail, the next ones reconnect', () =>
+    withoutChildCoverage(async () => {
+      const root = tmp()
+      const procs = await startStoreProcesses({
+        dir: path.join(root, 'm'),
+        socketDir: path.join(root, 's'),
+        count: 2,
+        groupCommitMs: 1,
+      })
+      const client = procs.client()
+      const svc = service({ driver: client, blobs: createMemoryBlobStore() })
+      await svc.ensureAccount(ALICE)
+      const store = await svc.open(ALICE)
+      const inbox = await boxId(store, 'INBOX')
+      await store.append(inbox, [await input(store, message(1))], ORIGIN)
+      const victim = procs.children()[shardOf(ALICE, 2)]
+      victim?.kill('SIGKILL')
+      await new Promise((r) => victim?.once('exit', r))
+      await procs.ready()
+      assert.equal((await store.status(inbox)).messages, 1)
+      assert.notEqual(procs.children()[shardOf(ALICE, 2)], victim)
+      await client.close()
+      await procs.close()
+      await procs.close()
+      fs.rmSync(root, { recursive: true })
+    }))
 
-  it('fails when a store process cannot start; without restart a dead one stays dead', async () => {
-    const root = tmp()
-    await assert.rejects(
-      startStoreProcesses({ dir: path.join(root, 'm'), socketDir: path.join(root, 'x'.repeat(120)), count: 1 }),
-      /exited \(1\) before ready/,
-    )
-    fs.writeFileSync(path.join(root, 'file'), '')
-    await assert.rejects(
-      startStoreProcesses({ dir: path.join(root, 'm'), socketDir: path.join(root, 'file', 'x'), count: 1 }),
-    )
-    const procs = await startStoreProcesses({
-      dir: path.join(root, 'm'),
-      socketDir: path.join(root, 's2'),
-      count: 1,
-      restart: false,
-    })
-    const only = procs.children()[0]
-    only?.kill('SIGKILL')
-    await new Promise((r) => only?.once('exit', r))
-    assert.equal(procs.children()[0], only)
-    await procs.close()
-    fs.rmSync(root, { recursive: true })
-  })
+  it('fails when a store process cannot start; without restart a dead one stays dead', () =>
+    withoutChildCoverage(async () => {
+      const root = tmp()
+      await assert.rejects(
+        startStoreProcesses({ dir: path.join(root, 'm'), socketDir: path.join(root, 'x'.repeat(120)), count: 1 }),
+        /exited \(1\) before ready/,
+      )
+      fs.writeFileSync(path.join(root, 'file'), '')
+      await assert.rejects(
+        startStoreProcesses({ dir: path.join(root, 'm'), socketDir: path.join(root, 'file', 'x'), count: 1 }),
+      )
+      const procs = await startStoreProcesses({
+        dir: path.join(root, 'm'),
+        socketDir: path.join(root, 's2'),
+        count: 1,
+        restart: false,
+      })
+      const only = procs.children()[0]
+      only?.kill('SIGKILL')
+      await new Promise((r) => only?.once('exit', r))
+      assert.equal(procs.children()[0], only)
+      await procs.close()
+      fs.rmSync(root, { recursive: true })
+    }))
 })
