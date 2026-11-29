@@ -47,7 +47,8 @@ Branch `s-imap`. Packages: `packages/imap` (engine, session, handler, service; t
 
 - 100k with FTS5: every M4 budget passes, BODY/TEXT 16 ms ([perf.md](perf.md)). SORT and STORE 1:* still load all
   UIDs.
-- The 30-minute imaptest stress on sqlite was not run (machine load); 120 s was clean.
+- The 30-minute imaptest stress on sqlite + FTS5 (10 clients) started 09:55 on 2026-11-29: 0 errors and no server
+  errors after the first 6 minutes; the run was still going at handoff (results: `/tmp/s-imap-soak-imaptest.out`).
 - XAPPLEPUSHSERVICE (blocked on an Apple certificate), URLAUTH=BINARY, UIDONLY's UIDFETCH: not done. NOTIFY has no
   per-group FETCH attributes for MessageNew (it sends EXISTS/STATUS only) and no AnnotationChange.
 - Hooks run through the kernel (`imap_connect`, `imap_auth`, `imap_command` incl. `reply` for X-UNKNOWN, `imap_append`,
