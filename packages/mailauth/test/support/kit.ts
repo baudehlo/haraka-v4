@@ -1,0 +1,109 @@
+import type {
+  AnyPluginDefinition,
+  BodyStreamOptions,
+  HeaderEditor,
+  HeaderField,
+  HookTable,
+  MessageBody,
+  Transaction,
+} from '@haraka/core'
+import { transactionContext } from '@haraka/core'
+import type { SmtpHooks } from '@haraka/smtp'
+import { createTestKernel, type TestKernel } from '@haraka/testing'
+import { envelopeAddress, parseHeaderBlock } from '@haraka/outbound'
+import { zoneResolver, type Zone } from '../../../../conformance/outbound/fake-dns.ts'
+import { dnsServiceRef } from '@haraka/core'
+
+type H = SmtpHooks<MessageBody>
+
+/** A received message in the core header/body shapes, with a working `remove` and `prepend`. */
+export function messageBody(raw: string | Uint8Array): MessageBody & { serialize(): Buffer } {
+  const bytes = Buffer.from(raw)
+  const { fields: parsed, bodyStart } = parseHeaderBlock(bytes)
+  let fields: HeaderField[] = parsed.map((f) => ({ name: f.name, raw: f.raw }))
+  const body = bytes.subarray(bodyStart)
+  const named = (name: string) => fields.filter((f) => f.name.toLowerCase() === name.toLowerCase())
+  const headers: HeaderEditor = {
+    get: (name) => named(name).map((f) => f.raw.replace(/\r\n[ \t]/g, ' ').trim()),
+    first: (name) => headers.get(name)[0],
+    decoded: (name) => headers.get(name),
+    has: (name) => named(name).length > 0,
+    fields: () => fields,
+    size: bodyStart,
+    add: (name, value) => void fields.push({ name, raw: ` ${value}` }),
+    prepend: (name, value) => void fields.unshift({ name, raw: ` ${value}` }),
+    remove(name, match) {
+      const before = fields.length
+      fields = fields.filter(
+        (f) =>
+          f.name.toLowerCase() !== name.toLowerCase() ||
+          (match !== undefined && !(typeof match === 'string' ? f.raw.includes(match) : match.test(f.raw))),
+      )
+      return before - fields.length
+    },
+  }
+  const headerBytes = () => Buffer.from(`${fields.map((f) => `${f.name}:${f.raw}\r\n`).join('')}\r\n`)
+  const stream = (opts: BodyStreamOptions = {}) => {
+    const src = opts.skipHeaders ? body : opts.edited === false ? bytes : Buffer.concat([headerBytes(), body])
+    return new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(src)
+        c.close()
+      },
+    })
+  }
+  return {
+    size: bytes.length,
+    complete: true,
+    spooled: false,
+    headers,
+    stream,
+    bytes: async () => Buffer.concat([headerBytes(), body]),
+    serialize: () => Buffer.concat([headerBytes(), body]),
+  }
+}
+
+export interface Plugged {
+  readonly definition: AnyPluginDefinition
+  readonly config?: unknown
+  readonly rules?: Readonly<Record<string, string>>
+}
+
+const authDefaults = { main: { strict: false, min_bits: 1024, me: 'mx.test' } }
+
+/** The real kernel with `mail` and `data_post` and the given checks, DNS from a zone. */
+export function kit(zone: Zone, plugins: readonly Plugged[]) {
+  const k: TestKernel<H> = createTestKernel<H>({
+    hooks: {
+      mail: { kind: 'decide', context: transactionContext((t) => k.sessionOf(t)) },
+      data_post: { kind: 'decide', context: transactionContext((t) => k.sessionOf(t)) },
+    } as unknown as HookTable<H>,
+    plugins: plugins.map((p) => ({
+      definition: p.definition,
+      config: p.config ?? authDefaults,
+      ...(p.rules && { rules: p.rules }),
+    })),
+    services: [{ ref: dnsServiceRef as never, impl: zoneResolver(zone) }],
+  })
+  return k
+}
+
+/** One SMTP transaction through `mail` and `data_post`. */
+export async function deliver(
+  k: ReturnType<typeof kit>,
+  msg: { ip: string; helo?: string; from: string; raw: string | Uint8Array },
+): Promise<{
+  txn: Transaction
+  body: ReturnType<typeof messageBody>
+  mail: unknown
+  dataPost: Awaited<ReturnType<TestKernel<H>['kernel']['decide']>>
+}> {
+  const session = k.session({ ip: msg.ip, helo: msg.helo ?? 'client.test' })
+  const txn = k.transaction(session)
+  const body = messageBody(msg.raw)
+  const from = envelopeAddress(msg.from)
+  Object.assign(txn, { mailFrom: from, body, headers: body.headers })
+  const mail = await k.kernel.decide('mail', txn, from, {})
+  const dataPost = await k.kernel.decide('data_post', txn)
+  return { txn, body, mail, dataPost }
+}
