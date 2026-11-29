@@ -73,8 +73,9 @@ describe('JMAP-TestSuite server', () => {
         ['Identity/get', { accountId }, 'i'],
       ])
     ).map((r) => r[1])
-    const drafts = (boxes?.list as { id: string; role: string }[]).find((b) => b.role === 'drafts')?.id as string
-    const identityId = (identities?.list as { id: string }[])[0]?.id
+    const drafts = ((boxes?.list ?? []) as { id: string; role: string }[]).find((b) => b.role === 'drafts')
+      ?.id as string
+    const identityId = ((identities?.list ?? []) as { id: string }[])[0]?.id
     const responses = await call([
       [
         'Email/set',
