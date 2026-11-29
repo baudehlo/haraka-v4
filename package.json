@@ -34,7 +34,11 @@
     "bench:store": "node conformance/store/sqlite-bench.ts",
     "conformance:imap-fuzz": "node conformance/imap/fuzz.ts",
     "conformance:imap-accept": "node conformance/imap/dovecot-accept.ts",
-    "imap:corpus": "node tools/imap-corpus/harvest.ts"
+    "imap:corpus": "node tools/imap-corpus/harvest.ts",
+    "dev:suite": "node packages/haraka/src/cli.ts -c examples/suite",
+    "conformance:server-crash": "node conformance/server/crash.ts",
+    "bench:v4": "node bench/v4-setup.ts && node bench/v4-run.ts",
+    "e2e:webmail": "npm run e2e -w @haraka/webmail"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
