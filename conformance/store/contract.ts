@@ -712,6 +712,96 @@ export function contractTests(h: StoreHarness): void {
     })
   })
 
+  describe(`${h.name}: JMAP support`, () => {
+    let c: Ctx
+    const events: string[] = []
+    before(async () => {
+      const inst = await h.open({})
+      const svc = service(inst, {
+        onEvent: (e) => events.push(`${e.hook}:${e.hook === 'mailbox_changed' ? e.args[1] : ''}`),
+      })
+      await svc.ensureAccount(ALICE)
+      const store = await svc.open(ALICE)
+      c = { inst, svc, store, inbox: await boxId(store, 'INBOX'), archive: await boxId(store, 'Archive') }
+    })
+    after(() => done(c))
+
+    const changesAfter = async (m: Modseq) => {
+      const r = await c.store.changesSince(m, 1000)
+      assert.equal(r.status, 'ok')
+      return r.status === 'ok' ? r.changes : []
+    }
+    const ids = async (mailbox: MailboxId) => [...(await c.store.emailIds(mailbox, uidRange(1, 0xffff_ffff))).entries()]
+
+    it('expunge, MOVE, REPLACE and DELETE tombstones name the removed EMAILIDs, in UID order', async () => {
+      await c.store.append(
+        c.inbox,
+        await Promise.all([1, 2, 3, 4].map((n) => input(c.store, message(`j${n}`)))),
+        ORIGIN,
+      )
+      const before = await ids(c.inbox)
+      const m0 = (await c.store.status(c.inbox)).highestModseq
+      await c.store.store(c.inbox, uidSet([1, 3]), { op: 'add', flags: ['\\Deleted'] }, null, ORIGIN)
+      await c.store.expunge(c.inbox, null, ORIGIN)
+      const expunge = (await changesAfter(m0)).find((x) => x.type === 'expunge')
+      assert.deepEqual(expunge?.type === 'expunge' && [expunge.uids, expunge.emailIds], [
+        uidSet([1, 3]),
+        [before[0]?.[1], before[2]?.[1]],
+      ])
+      const m1 = (await c.store.status(c.inbox)).highestModseq
+      await c.store.copy(c.inbox, uidSet([4, 2]), c.archive, true, ORIGIN)
+      const moved = (await changesAfter(m1)).find((x) => x.type === 'expunge')
+      assert.deepEqual(moved?.type === 'expunge' && moved.emailIds, [before[1]?.[1], before[3]?.[1]])
+      const [uid, id] = (await ids(c.archive))[0] as [number, string]
+      const m2 = (await c.store.status(c.archive)).highestModseq
+      await c.store.replace(c.archive, uid, await input(c.store, message('j5')), ORIGIN)
+      const replaced = (await changesAfter(m2)).find((x) => x.type === 'expunge')
+      assert.deepEqual(replaced?.type === 'expunge' && replaced.emailIds, [id])
+      const box = await c.store.createMailbox('Doomed', {}, ORIGIN)
+      await c.store.append(box.id, [await input(c.store, message('j6')), await input(c.store, message('j7'))], ORIGIN)
+      const doomed = await ids(box.id)
+      const m3 = (await c.store.status(box.id)).highestModseq
+      await c.store.deleteMailbox(box.id, ORIGIN)
+      const del = (await changesAfter(m3)).find((x) => x.type === 'mailbox-delete')
+      assert.deepEqual(del?.type === 'mailbox-delete' && [del.uids, del.emailIds], [
+        uidSet(doomed.map(([u]) => u)),
+        doomed.map(([, e]) => e),
+      ])
+    })
+
+    it('updateMailbox sets special-use and sort order in one logged commit; a no-op writes nothing', async () => {
+      const box = await c.store.createMailbox('Receipts', {}, ORIGIN)
+      events.length = 0
+      const updated = await c.store.updateMailbox(
+        box.id,
+        { specialUse: ['\\Archive', '\\Archive'], sortOrder: 7 },
+        ORIGIN,
+      )
+      assert.deepEqual([updated.specialUse, updated.sortOrder], [['\\Archive'], 7])
+      assert.ok(updated.modseq > box.modseq)
+      const log = await changesAfter(box.modseq)
+      assert.deepEqual(
+        log.map((x) => x.type === 'mailbox-update' && [x.specialUse, x.sortOrder]),
+        [[['\\Archive'], 7]],
+      )
+      assert.deepEqual(events, ['mailbox_changed:updated'])
+      const same = await c.store.updateMailbox(box.id, { specialUse: ['\\Archive'], sortOrder: 7 }, ORIGIN)
+      assert.equal(same.modseq, updated.modseq)
+      const order = await c.store.updateMailbox(box.id, { sortOrder: 3 }, ORIGIN)
+      assert.deepEqual([order.specialUse, order.sortOrder], [['\\Archive'], 3])
+      const listed = (await c.store.mailboxes()).find((m) => m.id === box.id)
+      assert.deepEqual([listed?.specialUse, listed?.sortOrder], [['\\Archive'], 3])
+      await assert.rejects(c.store.updateMailbox(box.id, { sortOrder: -1 }, ORIGIN), code('STORE_CANNOT'))
+      await assert.rejects(c.store.updateMailbox('nope' as MailboxId, {}, ORIGIN), code('STORE_NO_MAILBOX'))
+    })
+
+    it('setMetadata resolves with the commit MODSEQ', async () => {
+      const m = await c.store.setMetadata(null, [{ name: '/private/vendor/jmap/x', value: Buffer.from('1') }])
+      const r = await c.store.changesSince(m - 1n, 10)
+      assert.ok(r.status === 'ok' && r.highest === m && r.changes.every((x) => x.modseq === m))
+    })
+  })
+
   describe(`${h.name}: maintenance`, () => {
     it('verify passes on a used store; gc keeps referenced and young blobs', async () => {
       const c = await fresh(h)

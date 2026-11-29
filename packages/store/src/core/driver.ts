@@ -87,6 +87,7 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
     createMailbox: (name, o, signal) => step(() => engine.createMailbox(name, o), signal),
     renameMailbox: (mailbox, name, signal) => step(() => engine.renameMailbox(mailbox, name), signal),
     deleteMailbox: (mailbox, signal) => step(() => engine.deleteMailbox(mailbox), signal),
+    updateMailbox: (mailbox, patch, signal) => step(() => engine.updateMailbox(mailbox, patch), signal),
     setSubscribed: (name, subscribed, signal) => step(() => engine.setSubscribed(name, subscribed), signal),
     subscriptions: (signal) => step(() => engine.subscriptions(), signal),
     getAcl: (mailbox, signal) => step(() => engine.getAcl(mailbox), signal),

@@ -350,6 +350,12 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         await d.deleteMailbox(mailbox, signal)
         await mailboxChanged({ ...mb, modseq: await d.highestModseq(signal) }, 'deleted', 'mailbox-delete', origin)
       },
+      async updateMailbox(mailbox, patch, origin, signal) {
+        const before = await info(mailbox, signal)
+        const mb = await d.updateMailbox(mailbox, patch, signal)
+        if (mb.modseq !== before.modseq) await mailboxChanged(mb, 'updated', 'mailbox-update', origin)
+        return mb
+      },
       async subscribe(name, subscribed, signal) {
         await d.setSubscribed(name, subscribed, signal)
         await publish(null, await d.highestModseq(signal), ['mailbox-update'])
@@ -365,7 +371,9 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
       },
       getMetadata: (mailbox, names, o, signal) => d.getMetadata(mailbox, names, o, signal),
       async setMetadata(mailbox, entries, signal) {
-        await publish(mailbox, await d.setMetadata(mailbox, entries, signal), ['metadata'])
+        const modseq = await d.setMetadata(mailbox, entries, signal)
+        await publish(mailbox, modseq, ['metadata'])
+        return modseq
       },
       quota: (signal) => d.quota(signal),
       changesSince: (modseq, limit, signal) => d.changesSince(modseq, limit, signal),
@@ -381,7 +389,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
 
     async function mailboxChanged(
       mb: MailboxInfo,
-      change: 'created' | 'renamed' | 'deleted',
+      change: 'created' | 'renamed' | 'deleted' | 'updated',
       type: ChangeType,
       origin: ChangeOrigin,
     ) {

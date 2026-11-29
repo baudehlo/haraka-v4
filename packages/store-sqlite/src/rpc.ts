@@ -23,6 +23,7 @@ const CALLS = [
   'createMailbox',
   'renameMailbox',
   'deleteMailbox',
+  'updateMailbox',
   'setSubscribed',
   'subscriptions',
   'getAcl',
