@@ -66,8 +66,6 @@ export class AccountView {
   readonly byCopy = new Map<string, MessageId>()
   mailboxes = new Map<MailboxId, MailboxInfo>()
   readonly states: Record<ViewType, Modseq> = { Mailbox: 0n, Email: 0n, Thread: 0n, EmailDelivery: 0n }
-  /** Metadata-backed object types (Identity, VacationResponse, ...) by entry-name prefix → last change. */
-  readonly metadataStates = new Map<string, Modseq>()
   readonly #graveyard = new Map<string, Tomb>()
   #syncing: Promise<void> | null = null
   #built = false
@@ -238,8 +236,7 @@ export class AccountView {
           mark(['Mailbox', 'Email', 'Thread'], c.modseq)
           break
         case 'metadata':
-          if (c.mailbox === null) this.metadataStates.set(c.name, c.modseq)
-          else mark(['Mailbox'], c.modseq)
+          if (c.mailbox !== null) mark(['Mailbox'], c.modseq)
           break
         default:
           mailboxesChanged = true
@@ -253,21 +250,15 @@ export class AccountView {
     }
   }
 
-  /** The state of a metadata-backed type: the newest change to any entry under `prefix`. */
-  metadataState(prefix: string): Modseq {
-    let best = 0n
-    for (const [name, modseq] of this.metadataStates) if (name.startsWith(prefix) && modseq > best) best = modseq
-    return best
-  }
-
   keywordsOf(rec: EmailRec): Set<string> {
     const out = new Set<string>()
     for (const copy of rec.copies) for (const f of copy.flags) out.add(f)
     return out
   }
 
+  /** RFC 8621 §2: neither `$seen` nor `$draft`. */
   isUnread(rec: EmailRec): boolean {
-    return !rec.copies.some((c) => hasFlag(c.flags, '\\Seen'))
+    return !rec.copies.some((c) => hasFlag(c.flags, '\\Seen') || hasFlag(c.flags, '\\Draft'))
   }
 
   /** Emails of a thread, oldest first (RFC 8621 §3). */
@@ -412,7 +403,10 @@ export class AccountView {
       else if (c.type === 'flags') for (const k of keysOf(c)) touch(k)
       else for (const k of removed(c)) touch(k).live.delete(k)
     }
-    return { cut, hasMore: end < window.length, touched }
+    // emails first touched after the cut are as they were at `since`: thread membership at the cut needs them
+    const early = new Set(touched.keys())
+    for (const c of window.slice(end)) for (const k of keysOf(c)) touch(k)
+    return { cut, hasMore: end < window.length, touched, early }
   }
 
   /** RFC 8620 §5.2 for Email and Thread. */
@@ -421,24 +415,28 @@ export class AccountView {
     const empty = { created: [] as string[], updated: [] as string[], destroyed: [] as string[] }
     if (since >= this.states[type])
       return { oldState: String(since), newState: String(since), hasMoreChanges: false, ...empty }
-    const { cut, hasMore, touched } = await this.#emailWindow(since, max, signal)
+    const { cut, hasMore, touched, early } = await this.#emailWindow(since, max, signal)
     const classify = (id: string, existed: boolean, exists: boolean) => {
       if (existed && exists) empty.updated.push(id)
       else if (exists) empty.created.push(id)
       else if (existed) empty.destroyed.push(id)
     }
-    if (type === 'Email') for (const [id, e] of touched) classify(id, e.existed, e.live.size > 0)
+    if (type === 'Email')
+      for (const id of early) classify(id, touched.get(id)?.existed === true, !!touched.get(id)?.live.size)
     else {
-      const threads = new Map<ThreadId, { existed: boolean; exists: boolean }>()
-      for (const e of touched.values()) {
+      // a thread changes when it gains or loses an email; untouched members existed throughout
+      const threads = new Map<ThreadId, { existed: boolean; exists: boolean; changed: boolean }>()
+      for (const [id, e] of touched) {
         if (e.thread === null) continue
-        const t = threads.get(e.thread) ?? { existed: false, exists: false }
+        const exists = early.has(id) ? e.live.size > 0 : e.existed
         const others = [...(this.threads.get(e.thread) ?? [])].some((m) => !touched.has(m))
-        t.existed ||= e.existed || others
-        t.exists ||= e.live.size > 0 || others
+        const t = threads.get(e.thread) ?? { existed: others, exists: others, changed: false }
+        t.existed ||= e.existed
+        t.exists ||= exists
+        t.changed ||= e.existed !== exists
         threads.set(e.thread, t)
       }
-      for (const [id, t] of threads) classify(id, t.existed, t.exists)
+      for (const [id, t] of threads) if (t.changed) classify(id, t.existed, t.exists)
     }
     return {
       oldState: String(since),
@@ -446,6 +444,22 @@ export class AccountView {
       hasMoreChanges: hasMore,
       ...empty,
     } satisfies Changes
+  }
+
+  /**
+   * The other mailboxes whose counts a copy change moves: an email is unread only while no copy is seen, so a flag,
+   * append or expunge on one copy changes the unread counts of every mailbox holding another copy.
+   */
+  #countsMoved(c: Change): MailboxId[] {
+    if (c.type !== 'append' && c.type !== 'flags' && c.type !== 'expunge') return []
+    const out = new Set<MailboxId>()
+    for (const uid of c.type === 'append' ? [c.uid] : uidsOf(c.uids)) {
+      const k = key(c.mailbox, uid)
+      const id = this.byCopy.get(k) ?? this.#graveyard.get(k)?.email
+      for (const copy of (id && this.emails.get(id)?.copies) || [])
+        if (copy.mailbox !== c.mailbox) out.add(copy.mailbox)
+    }
+    return [...out]
   }
 
   /** RFC 8621 §2.2 Mailbox/changes; whole commits, at most `max` mailboxes. */
@@ -465,26 +479,32 @@ export class AccountView {
     const created = new Set<MailboxId>()
     const deleted = new Set<MailboxId>()
     const touched = new Map<MailboxId, boolean>()
+    // a mailbox that holds a copy now may have been created after the change being replayed
+    const born = new Map<MailboxId, Modseq>()
+    for (const c of window) if (c.type === 'mailbox-create') born.set(c.mailbox, c.modseq)
     let hasMore = false
     let cut = this.states.Mailbox
     for (let i = 0; i < window.length; ) {
       const modseq = (window[i] as Change).modseq
       let j = i
       while (j < window.length && (window[j] as Change).modseq === modseq) j++
-      const group = window.slice(i, j)
-      const ids = new Set([...touched.keys(), ...group.map((c) => c.mailbox as MailboxId)])
+      const group = window
+        .slice(i, j)
+        .map((c) => ({ c, counts: this.#countsMoved(c).filter((m) => (born.get(m) ?? 0n) <= c.modseq) }))
+      const ids = new Set([...touched.keys(), ...group.flatMap(({ c, counts }) => [c.mailbox as MailboxId, ...counts])])
       if (max !== null && ids.size > max) {
         if (i === 0) throw new MethodError('cannotCalculateChanges', 'one commit changes more than maxChanges')
         hasMore = true
         cut = (window[i - 1] as Change).modseq
         break
       }
-      for (const c of group) {
+      for (const { c, counts } of group) {
         const mailbox = c.mailbox as MailboxId
         if (c.type === 'mailbox-create') created.add(mailbox)
         if (c.type === 'mailbox-delete') deleted.add(mailbox)
         const countsOnly = c.type === 'append' || c.type === 'flags' || c.type === 'expunge'
         touched.set(mailbox, (touched.get(mailbox) ?? true) && countsOnly)
+        for (const m of counts) if (!touched.has(m)) touched.set(m, true)
       }
       i = j
     }
