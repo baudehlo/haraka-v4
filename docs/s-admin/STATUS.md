@@ -20,15 +20,28 @@ Sources read: RFC 1035, 3596, 5321, 6186, 6376, 7208, 7489 and RFC 9989 (DMARCbi
 | ACME HTTP-01 client (sub-agent) + standalone port-80 challenge listener; `selfSignedCertificate` | src/acme/, src/responder-listener.ts | see acme/STATUS.md |
 | `haraka quickstart <domain>`: install dir (SQLite + blob-pack, or `--blob fs`), first operator + postmaster alias, DKIM key, self-signed cert, records, doctor | packages/bundle | `test/quickstart.test.ts` boots the real server from the written dir and uses SMTP submission (implicit TLS, AUTH) → local delivery → IMAPS SEARCH, HTTPS webmail, JMAP session, autoconfig, onboard API |
 | Admin UI at `/admin` (sub-agent): dashboard, domains + onboarding wizard with live DNS checks, DKIM rotation, certificates/ACME, accounts/groups/aliases/tenants/quotas, queue, bans, self-service password/app passwords/TOTP/passkeys | packages/admin-ui | see [admin-ui/STATUS.md](admin-ui/STATUS.md) (46 node tests, 23 Playwright flows); the quickstart test fetches `/admin/` from the written install |
-| Dockerfile (node:26-slim, non-root, read-only root fs), entrypoint, Compose example (+ Rspamd/Valkey profile) | packages/bundle/docker | not built on this machine (load; see Gaps) |
+| Dockerfile (node:26-slim, non-root, read-only root fs), entrypoint, Compose example (+ Rspamd/Valkey profile) | packages/bundle/docker | `conformance/admin/docker/smoke.ts` (below) |
 
 ## Server pieces (built here at the orchestrator's request)
 
 - Operator routes accept s-auth operator sessions; TLS listeners use cert stores (ACME) before tls.ini with live swap; `dkim_sign` keys relative to the config dir; `systemResolver` exported; `haraka quickstart`; examples/suite serves `/admin`, the onboard API and autoconfig. Tests: packages/haraka/test/certs-operator.test.ts, packages/admin-ui/test/suite.test.ts.
 
+## Docker smoke test (2026-11-29)
+
+`docker build -f packages/bundle/docker/Dockerfile -t s-admin-haraka:4 .` then
+`node conformance/admin/docker/smoke.ts s-admin-haraka:4` (container `s-admin-smoke-…` on 127.0.0.1 with a read-only
+root, all capabilities dropped and a named volume; the container and volume are removed afterwards):
+
+```
+ok   quickstart on first start, server listening: Haraka is set up; listening
+ok   SMTP submission 465: AUTH PLAIN, message to postmaster: accepted
+ok   IMAPS 993: LOGIN, the message is in INBOX: found
+ok   HTTPS 443: /admin/ and /webmail/: 200 200
+ok   runs as node with a read-only root: node; touch: cannot touch '/app/x': Read-only file system
+```
+
 ## Gaps
 
-- The Docker image has not been built here (the shared machine was at load 60); the Dockerfile follows the repo layout and was checked by reading only.
 - DNS provider APIs (publishing records automatically, 07 §7.3) are not built; the doctor checks what the operator published.
 
 ## Re-run
@@ -37,5 +50,5 @@ Sources read: RFC 1035, 3596, 5321, 6186, 6376, 7208, 7489 and RFC 9989 (DMARCbi
 npm ci
 node --test --test-concurrency=2 packages/autoconfig/test/*.test.ts packages/onboard/test/*.test.ts packages/bundle/test/*.test.ts
 node packages/bundle/src/cli.ts quickstart example.com --dir /tmp/hq --port-offset 30000   # then: node packages/haraka/src/cli.ts -c /tmp/hq
-docker build -f packages/bundle/docker/Dockerfile -t haraka:4 .
+docker build -f packages/bundle/docker/Dockerfile -t haraka:4 . && node conformance/admin/docker/smoke.ts haraka:4
 ```
