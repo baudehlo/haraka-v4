@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { after, before, test } from 'node:test'
-import { DirectoryError, mapPgError, migrate, openPostgresDb, type SqlDb, SqlDirectory } from '@haraka/auth'
+import {
+  DirectoryError,
+  mapPgError,
+  migrate,
+  openPostgresDb,
+  SCHEMA_VERSION,
+  type SqlDb,
+  SqlDirectory,
+} from '@haraka/auth'
 import pg from 'pg'
 import { directoryKit } from '../../../conformance/auth/directory-kit.ts'
 import { type PostgresContainer, startPostgres } from '../../../conformance/auth/postgres.ts'
@@ -48,7 +56,7 @@ test('postgres: concurrent migrations agree; a newer schema is refused', async (
   const schema = `m_${randomBytes(5).toString('hex')}`
   const [a, b] = [await fresh(schema), await fresh(schema)]
   const results = await Promise.all([migrate(a), migrate(b)])
-  assert.deepEqual(results.map((r) => r.from).sort(), [0, 1])
+  assert.deepEqual(results.map((r) => r.from).sort(), [0, SCHEMA_VERSION])
   await a.run('UPDATE schema_version SET version = 99')
   await assert.rejects(migrate(b), (e: unknown) => e instanceof DirectoryError && e.code === 'DIRECTORY_SCHEMA')
 })

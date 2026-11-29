@@ -28,6 +28,10 @@ CSRF token or Origin check failed. `429 too-many-attempts` (`Retry-After`): auto
 | `POST /auth/totp/setup` | — | `200 { secret, uri }` (`otpauth://` for a QR code); `409 totp-enrolled` |
 | `POST /auth/totp/confirm` | `{ code }` | `204`; `401` wrong code; `409 totp-not-pending` |
 | `POST /auth/totp/disable` | `{ code }` | `204`; `409 totp-not-enrolled` |
+| `POST /auth/webauthn/register/options` | — (signed in) | `PublicKeyCredentialCreationOptions` as JSON (base64url challenge and ids): pass to `navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(o) })` |
+| `POST /auth/webauthn/register` | `{ credential: credential.toJSON(), label? }` | `201 { id, kind: "webauthn", label, createdAt }`; `400 webauthn-invalid`; `409 webauthn-not-pending` |
+| `POST /auth/webauthn/login/options` | `{ username? }` (same origin) | `PublicKeyCredentialRequestOptions` JSON; without a username the browser offers its discoverable passkeys |
+| `POST /auth/webauthn/login` | `{ credential: credential.toJSON() }` (same origin) | as `/auth/login`: `200` + `Set-Cookie`; `401 invalid-credentials` |
 
 ## `/api/v1/me` (any signed-in user)
 
@@ -36,7 +40,7 @@ CSRF token or Origin check failed. `429 too-many-attempts` (`Retry-After`): auto
 | `GET /api/v1/me` | — | the caller's `Principal` |
 | `GET /api/v1/me/credentials` | — | `{ items: StoredCredential[] }` (no secrets) |
 | `POST /api/v1/me/app-passwords` | `{ label?, scopes?: string[] }` | `201 { id, kind, label, scopes, createdAt, secret }`: the secret is shown once |
-| `DELETE /api/v1/me/credentials/:id` | — | `204`; only app passwords |
+| `DELETE /api/v1/me/credentials/:id` | — | `204`; app passwords and passkeys |
 
 Scopes are protocol names: `smtp`, `imap`, `pop3`, `sieve`, `http`. Empty = all.
 
@@ -81,5 +85,5 @@ Errors: `400 invalid-request`, `404 not-found`, `409 conflict` / `in-use`, `405 
 
 `Principal`: `{ id, kind: individual|group|list|shared|resource, name, tenant, account, emails, displayName?, disabled,
 quota?, members?, memberOf, roles? }`. `DomainInfo`: `{ name, tenant, kind, aliasOf?, catchAll? }`.
-`StoredCredential`: `{ id, kind: password-hash|scram-sha-256|cram-md5|app-password|totp, label?, scopes?, createdAt,
+`StoredCredential`: `{ id, kind: password-hash|scram-sha-256|cram-md5|app-password|totp|webauthn, label?, scopes?, createdAt,
 lastUsedAt? }`. Definitions: `packages/auth/src/directory.ts`.

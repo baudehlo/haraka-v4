@@ -13,6 +13,7 @@
 - feat(auth): SASL EXTERNAL with client certificates
 - feat(auth): audit log of admin API changes
 - feat(auth): directory CLI (users, domains, aliases)
+- feat(auth): passkey (WebAuthn) sign-in
 
 ## s-server (`packages/haraka`)
 
@@ -54,6 +55,9 @@
   cannot cover IMAP.
 
 ## s-jmap, s-webmail, s-admin
+
+- Passkeys: `/auth/webauthn/*` (docs/s-auth/api.md) for a "Sign in with a passkey" button and a passkey list under
+  settings (credentials of kind `webauthn` in `/api/v1/me/credentials`).
 
 - `services.get(webAuthServiceRef).verifyRequest(request, info, signal)` → `{ ok: true, identity, principal, via,
   session }` or `{ ok: false, response }` (return the response as is).
