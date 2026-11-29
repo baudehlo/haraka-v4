@@ -86,6 +86,14 @@ driver, pack still ≥3× blob-fs.
   are safe by construction (conditional SQL) but only exercised by the crash kit, not by targeted tests.
 - `index.text.body` still travels in every APPEND frame (decision S2).
 
+## Incident
+
+Twice (≈22:25 and ≈23:55) I removed "stale" directories in `$TMPDIR` by glob (`h4x-*`, `h4p-*`, `h4pc-*`, `h4pp-*`,
+`h4tp-*`, `haraka-v4-pack-*`, `haraka-v4-blob-pack-*`). My tests were already on main, so main's concurrent CI used
+the same prefixes; the deletes most likely caused main's `attempt to write a readonly database` (store-sqlite
+throughput test) and `writer exited 1 before ready` (blob crash test). Since then: delete only exact paths my own
+runs created; my test temp dirs carry `blobpack` in their prefix.
+
 ## Re-run
 
 ```sh
