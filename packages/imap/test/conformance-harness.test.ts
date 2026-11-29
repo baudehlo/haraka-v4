@@ -123,12 +123,16 @@ describe('conformance/imap/server.ts', () => {
     await assert.rejects(verifyMain([]), /--data/)
   })
 
-  test('sqlite without --data uses a fresh temporary directory', async () => {
-    const before = new Set(fs.readdirSync('/tmp').filter((f) => f.startsWith('haraka-imap-')))
+  test('sqlite without --data uses a fresh temporary directory and removes it on close', async () => {
+    const mine = () => new Set(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('haraka-imap-')))
+    const before = mine()
     const srv = await start(['--store', 'sqlite'])
+    assert.equal([...mine()].filter((f) => !before.has(f)).length, 1)
     await srv.close()
-    for (const f of fs.readdirSync('/tmp'))
-      if (f.startsWith('haraka-imap-') && !before.has(f)) fs.rmSync(path.join('/tmp', f), { recursive: true })
+    assert.deepEqual(
+      [...mine()].filter((f) => !before.has(f)),
+      [],
+    )
   })
 
   test('LMTP: LHLO, RSET, unknown verbs, DATA without recipients, QUIT', async () => {

@@ -49,13 +49,8 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
     mailboxes: (signal) => step(() => engine.mailboxes(), signal),
     status: (mailbox, signal) => step(() => engine.status(mailbox), signal),
     uids: (mailbox, signal) => step(() => engine.uids(mailbox), signal),
-    async *meta(mailbox, uids, fields, signal) {
-      const members = await step(() => engine.members(mailbox, uids), signal)
-      for (let i = 0; i < members.length; i += pageSize) {
-        const page = members.slice(i, i + pageSize)
-        yield await step(() => engine.meta(mailbox, page, fields), signal)
-      }
-    },
+    meta: (mailbox, uids, fields, signal) =>
+      pagesOf((after) => engine.metaPage(mailbox, uids, after, pageSize, fields), signal),
     changedUids: (mailbox, since, signal) =>
       pagesOf((after) => {
         const items = engine.changedUids(mailbox, since, after, pageSize)

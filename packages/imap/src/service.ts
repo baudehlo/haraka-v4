@@ -14,6 +14,7 @@ export function settingsFromConfig(c: ImapConfig, starttls: boolean, hostname: s
   return {
     hostname,
     greeting: c.main.greeting,
+    jmapUrl: c.main.jmap_url ?? null,
     rev2: c.main.rev2,
     loginRequiresTls: c.main.login_requires_tls,
     starttls,
