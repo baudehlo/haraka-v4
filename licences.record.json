@@ -74,6 +74,12 @@
   "ipaddr.js": [
     "MIT"
   ],
+  "jose": [
+    "MIT"
+  ],
+  "ldapts": [
+    "MIT"
+  ],
   "libbase64": [
     "MIT"
   ],
@@ -132,6 +138,9 @@
     "MIT"
   ],
   "split2": [
+    "ISC"
+  ],
+  "strict-event-emitter-types": [
     "ISC"
   ],
   "typescript": [
