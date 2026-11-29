@@ -169,7 +169,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     for (const [id, account] of accounts)
       if (account.lastUsed < before && !hub.watching(id)) {
         accounts.delete(id)
-        void account.store.close()
+        account.store.close().catch((err) => opts.log.warn(`closing idle account ${id} failed`, err as Error))
       }
   }
 
