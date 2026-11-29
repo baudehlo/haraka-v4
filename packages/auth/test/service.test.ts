@@ -249,3 +249,31 @@ test('ldap backend: auth.ini [ldap] maps to the LDAP options; an unreachable ser
   assert.equal(svc.health()[0]?.ok, false)
   await svc.close()
 })
+
+test('bootstrap accounts file: domains, accounts with aliases, roles; ctx.root resolves the path', async () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'root-'))
+  fs.mkdirSync(path.join(root, 'config'))
+  fs.writeFileSync(
+    path.join(root, 'config', 'accounts.json'),
+    JSON.stringify({
+      domains: ['suite.test', 'other.test'],
+      accounts: [
+        { login: 'alice@suite.test', password: 'alice-dev-password', aliases: ['postmaster@suite.test'] },
+        { login: 'bob', password: 'bob-dev-password', aliases: ['bob@extra.test'], roles: ['tenant-admin'] },
+      ],
+    }),
+  )
+  const { ctx } = context({ auth: { main: fast, bootstrap: { accounts: 'config/accounts.json' } } })
+  const svc = await createAuthService({ ...ctx, root })
+  await svc.start()
+  const alice = await svc.directory.lookup('alice@suite.test')
+  assert.deepEqual(alice?.emails, ['alice@suite.test', 'postmaster@suite.test'])
+  assert.equal((await svc.directory.resolveAddress('postmaster@suite.test')).type, 'principal')
+  assert.ok(await svc.directory.domain('other.test'))
+  assert.ok(await svc.directory.domain('extra.test'))
+  assert.deepEqual((await svc.directory.lookup('bob'))?.roles, ['tenant-admin'])
+  assert.equal((await svc.sasl.verifyPassword('alice@suite.test', 'alice-dev-password', saslCtx())).ok, true)
+  await svc.close()
+  const { service } = await import('@haraka/auth')
+  assert.equal(service, authServiceFactory)
+})

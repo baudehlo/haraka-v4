@@ -22,7 +22,7 @@ import {
   type BanService,
 } from '@haraka/ban'
 import { type AuthConfig, authConfigSchema } from './config.ts'
-import type { DirectoryBackend, TokenVerifier } from './directory.ts'
+import type { DirectoryBackend, PrincipalRole, TokenVerifier } from './directory.ts'
 import { DirectoryError } from './directory/errors.ts'
 import { createLdapDirectory, type LdapDirectoryOptions } from './directory/ldap.ts'
 import { openPostgresDb } from './directory/postgres.ts'
@@ -53,6 +53,8 @@ export const webAuthServiceRef = createServiceRef<WebAuth>('auth.web')
 
 /** The part of haraka's `ServiceContext` this service reads. */
 export interface AuthServiceContext {
+  /** The install root: relative paths in auth.ini resolve against it (library mode: the working directory). */
+  readonly root?: string | null
   readonly config: ConfigLoader
   readonly log: Logger
   readonly services: Services
@@ -82,7 +84,7 @@ export interface AuthService {
 }
 
 export interface AuthServiceSeams {
-  /** Resolves relative paths in auth.ini. Default `process.cwd()`. */
+  /** Resolves relative paths in auth.ini. Default `ctx.root`, else `process.cwd()`. */
   readonly cwd?: string
   readonly now?: () => number
   /** A directory backend for `backend = ldap` (or any other), built from auth.ini. */
@@ -230,25 +232,51 @@ function mechanisms(
   return out
 }
 
-/** First start with an empty directory and `[bootstrap]` set: creates the operator and its domain. */
-async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, log: Logger): Promise<void> {
-  const { operator, password } = cfg.bootstrap
+interface SeedFile {
+  readonly domains?: readonly string[]
+  readonly accounts?: readonly {
+    readonly login: string
+    readonly password: string
+    readonly aliases?: readonly string[]
+    readonly roles?: readonly PrincipalRole[]
+  }[]
+}
+
+/**
+ * First start with an empty directory: creates `[bootstrap] operator` and imports `[bootstrap] accounts` (domains,
+ * then accounts with their aliases as extra addresses). A login with an `@` is also the primary address.
+ */
+async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, root: string, log: Logger): Promise<void> {
   const admin = directory.admin
-  if (!operator || !password || !admin) return
+  const { operator, password, accounts } = cfg.bootstrap
+  if (!admin || (!accounts && !(operator && password))) return
   if ((await admin.listPrincipals({ limit: 1 })).items.length > 0) return
-  const domain = operator.slice(operator.lastIndexOf('@') + 1).toLowerCase() as DomainName
-  if (!(await directory.domain(domain))) await admin.upsertDomain({ name: domain, tenant: null, kind: 'local' })
-  const p = await admin.upsertPrincipal({
-    kind: 'individual',
-    name: operator,
-    tenant: null as TenantId | null,
-    account: null,
-    emails: [operator],
-    disabled: false,
-    roles: ['operator'],
-  })
-  await admin.setPassword(p.id, password)
-  log.notice(`created the bootstrap operator ${operator}`)
+  const seed: SeedFile = accounts ? JSON.parse(await fs.readFile(path.resolve(root, accounts), 'utf8')) : {}
+  const users = [
+    ...(operator && password ? [{ login: operator, password, roles: ['operator'] as PrincipalRole[] }] : []),
+    ...(seed.accounts ?? []),
+  ]
+  const domains = new Set(seed.domains?.map((d) => d.toLowerCase()))
+  for (const u of users)
+    for (const a of [u.login, ...(u.aliases ?? [])])
+      if (a.includes('@')) domains.add(a.slice(a.lastIndexOf('@') + 1).toLowerCase())
+  for (const name of domains) {
+    if (!(await directory.domain(name)))
+      await admin.upsertDomain({ name: name as DomainName, tenant: null, kind: 'local' })
+  }
+  for (const u of users) {
+    const p = await admin.upsertPrincipal({
+      kind: 'individual',
+      name: u.login,
+      tenant: null as TenantId | null,
+      account: null,
+      emails: [...(u.login.includes('@') ? [u.login] : []), ...(u.aliases ?? [])],
+      disabled: false,
+      roles: u.roles ?? [],
+    })
+    await admin.setPassword(p.id, u.password)
+  }
+  log.notice(`bootstrap: created ${users.length} principals in an empty directory`)
 }
 
 /**
@@ -260,7 +288,8 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
   const log = ctx.log.child({ origin: 'auth' })
   const cfg = (await ctx.config.load('auth.ini', authConfigSchema)).current().value as AuthConfig
   const banCfg = (await ctx.config.load('ban.ini', banConfigSchema)).current().value
-  const opened = await openDirectory(cfg, seams.cwd ?? process.cwd(), log, seams)
+  const root = seams.cwd ?? ctx.root ?? process.cwd()
+  const opened = await openDirectory(cfg, root, log, seams)
   const store = openKv(cfg, ctx.services, opened.db, log, seams.now)
   const kv = store.kv
   const ban = banCfg.main.enabled
@@ -390,7 +419,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
         : []),
     ],
     async start() {
-      await bootstrap(cfg, directory, log)
+      await bootstrap(cfg, directory, root, log)
       await ping()
       timer = setInterval(() => void ping(), HEALTH_INTERVAL_MS)
       timer.unref()
@@ -404,3 +433,6 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
 }
 
 export const authServiceFactory = (ctx: AuthServiceContext): Promise<AuthService> => createAuthService(ctx)
+
+/** `config/services` loads a package's `service` export (docs/s-server/DECISIONS.md S1). */
+export const service = authServiceFactory

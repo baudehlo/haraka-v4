@@ -76,6 +76,8 @@ export const authConfigShape = {
   bootstrap: {
     operator: 'email?',
     password: 'secret?',
+    /** JSON `{ domains: [...], accounts: [{ login, password, aliases?, roles? }] }`, imported into an empty directory. */
+    accounts: 'path?',
   },
 } as const satisfies Shape
 
