@@ -1,0 +1,25 @@
+{
+  "name": "@haraka/jmap",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "JMAP server: core, mail, submission, push, blobs, quotas (RFC 8620, 8621, 8887, 9404, 9425)",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/auth": "*",
+    "@haraka/config": "*",
+    "@haraka/core": "*",
+    "@haraka/message-index": "*",
+    "@haraka/queue": "*",
+    "@haraka/store": "*"
+  },
+  "devDependencies": {
+    "haraka": "*"
+  }
+}
