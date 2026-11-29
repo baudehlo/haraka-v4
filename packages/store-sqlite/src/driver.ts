@@ -38,6 +38,11 @@ export interface SqliteDriverOptions extends EngineOptions {
 export interface SqliteDriver extends MailStoreDriver {
   /** Group-commit counters per open account, for measurements. */
   stats(): GroupCommitStats
+  /**
+   * fsyncs another file (a blob segment) in this driver's next commit round, so every fsync of a store process
+   * runs together and none overlaps a COMMIT. Resolves once the file is durable.
+   */
+  syncFile(file: string): Promise<void>
 }
 
 export const SQLITE_CAPABILITIES: DriverCapabilities = {
@@ -122,6 +127,15 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   const open = new Map<AccountId, Open>()
   const rounds = opts.fullfsync ? new CommitRounds() : null
   const owns = opts.owns ?? (() => true)
+  // one open per blob batch: microseconds next to the F_FULLFSYNC, and no handle outlives its segment
+  const fsyncFile = async (file: string) => {
+    const handle = await fs.promises.open(file, 'r')
+    try {
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+  }
 
   const check = (account: AccountId) => {
     if (!owns(account)) throw new StoreError('STORE_UNAVAILABLE', `account ${account} belongs to another store process`)
@@ -271,6 +285,13 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
       }
       return total
     },
+    syncFile: (file) =>
+      rounds
+        ? rounds.join(
+            () => true,
+            () => fsyncFile(file),
+          )
+        : fsyncFile(file),
     async close() {
       for (const account of [...open.keys()]) await close(account)
     },

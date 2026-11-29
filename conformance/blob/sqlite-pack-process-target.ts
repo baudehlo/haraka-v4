@@ -10,9 +10,9 @@ const PROCESS = path.join(import.meta.dirname, '..', '..', 'packages', 'store-sq
 
 /**
  * The production shape for new mail: a store process with fullfsync (what gets kill -9'd) under this protocol
- * process, which writes blobs to blob-pack.
+ * process, which writes blobs to blob-pack. `syncViaStore`: blob-pack's segment fsyncs run in the store process.
  */
-export function packStoreProcessTarget(root: string): CrashTarget {
+export function packStoreProcessTarget(root: string, { syncViaStore = false } = {}): CrashTarget {
   const meta = path.join(root, 'meta')
   const blobDir = path.join(root, 'blobs')
   const socket = path.join(root, 'store.sock')
@@ -28,7 +28,10 @@ export function packStoreProcessTarget(root: string): CrashTarget {
         child.once('exit', (code) => reject(new Error(`store process exited ${code}`)))
       })
       const driver = createStoreClient({ sockets: [socket], capabilities: SQLITE_CAPABILITIES, connectTimeoutMs: 100 })
-      const blobs = await createPackBlobStore({ dir: blobDir })
+      const blobs = await createPackBlobStore({
+        dir: blobDir,
+        ...(syncViaStore ? { sync: (file: string) => driver.syncFile(file) } : {}),
+      })
       const svc = service({ driver, blobs })
       await svc.ensureAccount(ALICE)
       const store = await svc.open(ALICE)

@@ -26,6 +26,12 @@ export interface PackBlobStoreOptions {
   readonly compactBelow?: number
   /** ids per `list` page */
   readonly pageSize?: number
+  /**
+   * Makes a batch's written bytes durable before it is indexed. Default: fsync of the segment (F_FULLFSYNC on macOS).
+   * A store-sqlite client's `syncFile` runs it in the store process's commit round instead, so a node has one
+   * fsync stream and no COMMIT waits on another process's F_FULLFSYNC.
+   */
+  readonly sync?: (file: string) => Promise<void>
 }
 
 export interface PackProblem {
@@ -243,7 +249,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
       try {
         seg = active ??= await openActive()
         const { offsets, end } = await writeRecords(seg, batch)
-        await seg.handle.sync()
+        await (options.sync ? options.sync(segPath(seg.id)) : seg.handle.sync())
         const entries: BatchEntry[] = batch.map((q, i) =>
           q.entry.kind === 'new'
             ? { kind: 'new', id: q.id, offset: offsets[i] as number, length: q.length }

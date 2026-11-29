@@ -22,6 +22,22 @@ it(`kill -9 of a process running store-sqlite (fullfsync) and blob-pack in-proce
   }
 })
 
+it(`kill -9 of a store process that also fsyncs the protocol process's blob segments: ${ITERATIONS} iterations`, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4-blobpack-ps-'))
+  try {
+    const result = await storeCrashTest(packStoreProcessTarget(dir, { syncViaStore: true }), {
+      iterations: ITERATIONS,
+      killAfterMs: [100, 400],
+    })
+    assert.deepEqual(result.failures, [])
+    assert.equal(result.iterations, ITERATIONS)
+    assert.ok(result.counts.append >= ITERATIONS, JSON.stringify(result.counts))
+    t.diagnostic(JSON.stringify(result))
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it(`kill -9 of a fullfsync store process under a protocol process on blob-pack: ${ITERATIONS} iterations`, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4-blobpack-pp-'))
   try {
