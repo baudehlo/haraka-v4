@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { createLogger, textSink } from '@haraka/core'
+import { checkConfig, configDir, main, runDaemon } from '../src/cli.ts'
+import { supervise } from '../src/supervisor.ts'
+import { Client } from './support.ts'
+
+const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
+const lines: string[] = []
+const log = createLogger({ sinks: [textSink((l) => void lines.push(l))], level: 'debug' }, { scope: 'boot' })
+
+const io = () => {
+  const out: string[] = []
+  const err: string[] = []
+  return {
+    out,
+    err,
+    io: {
+      out: (t: string) => void out.push(t),
+      err: (t: string) => void err.push(t),
+      fetch: (async (url: string) =>
+        String(url).endsWith('/known')
+          ? new Response('{"id":"known"}')
+          : String(url).endsWith('/broken')
+            ? new Response('x', { status: 500 })
+            : new Response('', { status: 404 })) as typeof fetch,
+    },
+  }
+}
+
+describe('the haraka CLI', () => {
+  let root: string
+  before(() => {
+    fs.mkdirSync(work, { recursive: true })
+    root = fs.mkdtempSync(path.join(work, 'cli-'))
+    fs.mkdirSync(path.join(root, 'config'))
+    fs.mkdirSync(path.join(root, 'plugins'))
+    fs.writeFileSync(path.join(root, 'plugins', 'present.js'), 'exports.hook_rcpt = (next) => next()\n')
+    fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n')
+    fs.writeFileSync(path.join(root, 'config', 'http.ini'), '[main]\nenabled=false\n[admin]\ntoken=t\n')
+    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')
+  })
+  after(() => fs.rmSync(root, { recursive: true, force: true }))
+
+  it('--version, --help, unknown commands', async () => {
+    const a = io()
+    assert.equal(await main(['--version'], a.io), 0)
+    assert.match(a.out.join(''), /^haraka 4/)
+    assert.equal(await main(['--help'], a.io), 0)
+    assert.match(a.out.join(''), /haraka config check/)
+    assert.equal(await main(['frobnicate'], a.io), 2)
+    assert.match(a.err.join(''), /unknown command frobnicate/)
+  })
+
+  it('config check passes a good config and names every problem in a bad one', async () => {
+    const a = io()
+    assert.equal(await main(['config', 'check', '-c', root], a.io), 0)
+    assert.match(a.out.join(''), /config OK/)
+    assert.equal(configDir(root), path.join(root, 'config'))
+    assert.equal(configDir(path.join(root, 'config')), path.join(root, 'config'))
+    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\nmissing_plugin\n[bogus:x]\n')
+    const b = io()
+    assert.equal(await main(['config', 'check', '-c', root], b.io), 1)
+    assert.match(b.err.join(''), /plugins: config\/plugins line 3/)
+    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\nmissing_plugin\n')
+    assert.match((await checkConfig(path.join(root, 'config'))).join('\n'), /plugin missing_plugin: .*not found/)
+    fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[main]\nnodes=many\n[listener:mx]\nport=x\n')
+    const problems = await checkConfig(path.join(root, 'config'))
+    assert.match(problems.join('\n'), /nodes must be/)
+    assert.match(problems.join('\n'), /listener:mx/)
+    fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n')
+    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\n')
+  })
+
+  it('explain asks the admin API with the operator token', async () => {
+    const a = io()
+    assert.equal(await main(['explain', 'known', '-c', root], a.io), 0)
+    assert.equal(a.out.join(''), '{"id":"known"}')
+    assert.equal(await main(['explain', 'unknown', '-c', root], a.io), 1)
+    assert.match(a.err.join(''), /no record of unknown/)
+    assert.equal(await main(['explain', 'broken', '-c', root], a.io), 1)
+    assert.match(a.err.join(''), /answered 500/)
+  })
+
+  it('runs the daemon in one process (nodes=0) and drains on stop', async () => {
+    const before = new Set(process.listeners('SIGHUP'))
+    const daemon = await runDaemon(path.join(root, 'config'), log, 'unused')
+    await daemon.stop()
+    for (const l of process.listeners('SIGHUP')) if (!before.has(l)) process.off('SIGHUP', l)
+  })
+})
+
+describe('the supervisor (00 §3.2.6)', () => {
+  let script: string
+  let flag: string
+  // Workers are killed mid-run; one writing its V8 coverage file as it dies leaves an empty file that voids the report.
+  const coverage = process.env.NODE_V8_COVERAGE
+  before(() => {
+    delete process.env.NODE_V8_COVERAGE
+    fs.mkdirSync(work, { recursive: true })
+    script = path.join(work, `worker-${process.pid}.mjs`)
+    flag = path.join(work, `crashed-${process.pid}`)
+    fs.writeFileSync(
+      script,
+      `import fs from 'node:fs'
+const flag = process.argv[2]
+if (process.env.HARAKA_WORKER === '1' && (!fs.existsSync(flag) || fs.readFileSync(flag, 'utf8').length < 2)) { fs.appendFileSync(flag, 'x'); process.exit(3) }
+process.on('SIGHUP', () => fs.appendFileSync(flag + '.hup', process.env.HARAKA_WORKER + (process.env.HARAKA_REUSEPORT ?? '')))
+process.on('SIGTERM', () => process.exit(0))
+setInterval(() => {}, 1000)
+if (process.send) process.send('up')
+`,
+    )
+  })
+  after(() => {
+    if (coverage !== undefined) process.env.NODE_V8_COVERAGE = coverage
+    for (const f of [script, flag, `${flag}.hup`]) fs.rmSync(f, { force: true })
+  })
+
+  for (const mode of ['reuseport', 'cluster'] as const) {
+    it(`${mode}: starts N workers, restarts a crashed one, reloads and stops them`, async () => {
+      fs.rmSync(flag, { force: true })
+      fs.rmSync(`${flag}.hup`, { force: true })
+      const sup = supervise({
+        workers: 2,
+        exec: script,
+        args: [flag],
+        drainMs: 100,
+        log,
+        restartDelayMs: 20,
+        ...(mode === 'reuseport' ? { platform: 'linux' } : { mode }),
+      })
+      for (
+        let i = 0;
+        i < 200 && !(fs.existsSync(flag) && fs.readFileSync(flag, 'utf8').length >= 2 && sup.pids().length === 2);
+        i++
+      )
+        await new Promise((r) => setTimeout(r, 20))
+      await new Promise((r) => setTimeout(r, 300))
+      assert.equal(sup.pids().length, 2)
+      sup.reload()
+      for (let i = 0; i < 100 && fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length < 2; i++)
+        await new Promise((r) => setTimeout(r, 20))
+      const hup = fs.readFileSync(`${flag}.hup`, 'utf8')
+      assert.match(hup, /1/)
+      assert.match(hup, /2/)
+      if (mode === 'reuseport') assert.match(hup, /11|21/)
+      await sup.stop()
+      assert.equal(sup.pids().length, 0)
+      assert.ok(lines.some((l) => /\[supervisor\].*worker 1 exited code=3/.test(l)))
+    })
+  }
+
+  it('runDaemon supervises workers when nodes > 0', async () => {
+    const dir = fs.mkdtempSync(path.join(work, 'nodes-'))
+    fs.writeFileSync(path.join(dir, 'smtp.ini'), '[main]\nnodes=1\ndrain_timeout=100ms\n')
+    const daemon = await runDaemon(dir, log, script)
+    await new Promise((r) => setTimeout(r, 200))
+    await daemon.stop()
+    for (const l of process.listeners('SIGHUP')) process.off('SIGHUP', l)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('a single-process server answers SMTP through runDaemon', async () => {
+    const dir = fs.mkdtempSync(path.join(work, 'daemon-'))
+    fs.writeFileSync(path.join(dir, 'smtp.ini'), '[listener:mx]\nhost=127.0.0.1\nport=21031\ntls=none\n')
+    fs.writeFileSync(path.join(dir, 'http.ini'), '[main]\nenabled=false\n')
+    fs.writeFileSync(path.join(dir, 'log.ini'), '[main]\nlevel=emerg\n')
+    const daemon = await runDaemon(dir, log, 'unused')
+    const c = await Client.connect(21031)
+    assert.match(await c.read(), /^220 /)
+    c.close()
+    await daemon.stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+})

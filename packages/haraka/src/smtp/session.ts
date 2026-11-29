@@ -1,0 +1,725 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: the compat Connection is v3-shaped and untyped
+import diagnostics_channel from 'node:diagnostics_channel'
+import type { BlockList } from 'node:net'
+import {
+  type Address,
+  type AuthIdentity,
+  type DecidedBy,
+  type Decision,
+  type DomainName,
+  type Logger,
+  type ListenerInfo,
+  type Tempfail,
+  type Reply,
+  resolveScope,
+  type Services,
+  type TlsInfo,
+  type TraceId,
+} from '@haraka/core'
+import type { Kernel } from '@haraka/core'
+import type { SaslExchange, SaslService } from '@haraka/auth'
+import { Address as EmailAddress } from '@haraka/email-address'
+import {
+  advertise,
+  type ExtensionRegistry,
+  parseXclient,
+  type QueueReceipt,
+  type RespondHook,
+  type SmtpCommand,
+  type SmtpServerEvent,
+  type SmtpServerInput,
+} from '@haraka/smtp'
+import type { DriverConnection } from '@haraka/wire'
+import constants from 'haraka-constants'
+import type { HarakaHooks } from '../hooks.ts'
+import { bindLegacy } from '../legacy/plugins.ts'
+import { mapReply } from './replies.ts'
+import type { MessageBody } from './body.ts'
+import { type RecipientMeta, SmtpSession, type SmtpTransaction } from './state.ts'
+
+const states = constants.connection.state as Record<string, number>
+
+/** Engine events plus the TLS upgrade, which the driver reports only to the engine (see `withTlsEvents`). */
+export type SessionEvent = SmtpServerEvent | { readonly type: 'tls'; readonly tls: TlsInfo }
+
+export interface SmtpSettings {
+  readonly me: string
+  /** `required`: submission (RFC 6409 §4.3) — MAIL needs AUTH first; `none` hides AUTH. */
+  readonly auth: 'none' | 'optional' | 'required'
+  /** Peers allowed to send XCLIENT (Postfix XCLIENT_README). */
+  readonly xclient: BlockList | null
+  readonly maxMessageBytes: number
+  readonly maxReceived: number
+  readonly addReceived: boolean
+  readonly cleanAuthResults: boolean
+  readonly banner: string
+}
+
+/** Where accepted mail goes when no `queue` plugin took it, and which recipients are ours. */
+export interface DeliveryRules {
+  /** `local`: mailboxes here, `relay`: accepted and forwarded; null: not ours. */
+  domain(domain: string, signal: AbortSignal): Promise<'local' | 'relay' | null>
+  /** True when a local address resolves to a mailbox, alias, list or catch-all. */
+  exists(address: string, signal: AbortSignal): Promise<boolean>
+  /** The core default queue (null: no queue store, v3's 451 "Queuing declined"). */
+  enqueue: ((session: SmtpSession, txn: SmtpTransaction, signal: AbortSignal) => Promise<QueueReceipt>) | null
+}
+
+export interface ExplainRecord {
+  readonly decisions: SmtpTransaction['decisions']
+  readonly changes: SmtpTransaction['changes']['entries']
+}
+
+/** What every session of one listener shares. */
+export interface SmtpRuntime {
+  readonly listener: ListenerInfo
+  readonly kernel: Kernel<HarakaHooks>
+  readonly services: Services
+  readonly settings: SmtpSettings
+  readonly extensions: ExtensionRegistry
+  readonly rules: DeliveryRules
+  readonly sasl: SaslService | null
+  /** The v3 `server` object legacy plugins get (`server.notes`). */
+  readonly legacyServer: Record<string, any>
+  readonly sessionOf: WeakMap<object, SmtpSession>
+  readonly explained: (id: string, record: ExplainRecord) => void
+}
+
+const channels = {
+  sessionStart: diagnostics_channel.channel('haraka:session:start'),
+  sessionEnd: diagnostics_channel.channel('haraka:session:end'),
+  txnStart: diagnostics_channel.channel('haraka:transaction:start'),
+  txnEnd: diagnostics_channel.channel('haraka:transaction:end'),
+  decision: diagnostics_channel.channel('haraka:decision'),
+}
+
+const r = (code: number, enhanced: Reply['enhanced'] | undefined, ...lines: string[]): Reply =>
+  enhanced === undefined ? { code, lines } : { code, enhanced, lines }
+
+const toAddress = (raw: string): Address => new EmailAddress(`<${raw}>`) as unknown as Address
+
+const b64 = (data: Uint8Array) => Buffer.from(data).toString('base64')
+
+/**
+ * One SMTP session: engine events in, kernel phases, replies out (00 §3.2; v3 connection.js as the behaviour
+ * reference). Legacy plugins see the compat Connection, a view over this session's state.
+ */
+export class SessionDriver {
+  readonly #rt: SmtpRuntime
+  readonly #conn: DriverConnection<SmtpServerInput>
+  readonly session: SmtpSession
+  /** v3 LOOP: after a connect-time refusal every command but QUIT gets the same reply. */
+  #loop: Reply | null = null
+  #sasl: SaslExchange | null = null
+  #authMechanism = ''
+  #closed = false
+  /** The command waiting for its reply; a v3 plugin answering through `connection.respond` fills it. */
+  #pending = false
+  #legacyReplied = false
+
+  constructor(rt: SmtpRuntime, conn: DriverConnection<SmtpServerInput>) {
+    this.#rt = rt
+    this.#conn = conn
+    const info = conn.info
+    this.session = new SmtpSession(conn.id, {
+      protocol: 'smtp',
+      listener: rt.listener,
+      remote: info.remote,
+      local: { ip: info.local.ip, port: info.local.port, host: rt.settings.me },
+      proxy: info.proxy,
+      tls: info.tls,
+      traceId: conn.id.replace(/-/g, '').padEnd(32, '0').slice(0, 32) as TraceId,
+      scope: resolveScope({ listener: rt.listener.name }),
+      host: {
+        respond: (reply) => this.#legacyRespond(reply),
+        disconnect: () => this.#close('plugin disconnect'),
+      },
+      server: rt.legacyServer,
+    })
+    bindLegacy(this.session, { connection: this.session.connection as never })
+  }
+
+  /** The connection's logger as last rebound (MAIL and RSET move the transaction id). */
+  get #log(): Logger {
+    return this.#conn.log.child({ origin: 'smtp' })
+  }
+
+  // --- output
+
+  #submit(reply: Reply, after?: 'starttls' | 'close' | 'command' | 'data' | 'auth-continue'): void {
+    if (this.#closed) return
+    this.#pending = false
+    this.session.state.lastResponse = `${reply.code} ${reply.lines.join(' ')}`
+    this.#conn.submit(after === undefined ? { type: 'reply', reply } : { type: 'reply', reply, after })
+  }
+
+  /** v3 plugins that answer a command themselves (`unrecognized_command` + `connection.respond`). */
+  #legacyRespond(reply: Reply): void {
+    if (!this.#pending || this.#closed) return
+    this.#legacyReplied = true
+    this.#submit(reply)
+  }
+
+  #close(reason: string): void {
+    if (this.#closed) return
+    this.session.state.phase = states.DISCONNECTING
+    this.#conn.close(reason)
+  }
+
+  #record(hook: string, decision: Decision | undefined, decidedBy: DecidedBy | null, reply: Reply | null): void {
+    if (decision === undefined || decidedBy === null) return
+    const rec = reply === null ? { decision, decidedBy } : { decision, decidedBy, reply }
+    ;(this.session.transaction?.decisions ?? this.session.decisions).push(rec)
+    channels.decision.publish(reply === null ? { decidedBy } : { decidedBy, reply })
+    if (decision.action === 'reject' || decision.action === 'tempfail') {
+      this.#log.info(`${hook} ${decision.action} by ${decidedBy.plugin}: ${reply?.code ?? ''}`)
+    }
+  }
+
+  #vars(rcpt?: Address): Record<string, string> {
+    const from = this.session.transaction?.mailFrom
+    return { sender: from ? from.format() : '<>', ...(rcpt ? { rcpt: rcpt.format() } : {}) }
+  }
+
+  // --- lifecycle
+
+  /** connect_init → lookup_rdns → connect → banner (connection.js start). */
+  async open(): Promise<void> {
+    const { kernel } = this.#rt
+    const s = this.session
+    channels.sessionStart.publish({ session: s.id })
+    this.#log.notice(
+      `connect ip=${s.remote.ip} port=${s.remote.port} local_ip=${s.local.ip} local_port=${s.local.port}`,
+    )
+    const init = await kernel.lifecycle('connect_init', s)
+    if (init.decision) return this.#banner(init.decision, true)
+    const rdns = await kernel.provide('lookup_rdns', s)
+    if (rdns.decision) {
+      const m = mapReply('lookup_rdns', rdns.decision)
+      this.#record('lookup_rdns', rdns.decision, rdns.decidedBy, m.reply)
+      return this.#bannerReply(m.reply as Reply, m.close)
+    }
+    s.remote.host = typeof rdns.value === 'string' ? rdns.value : await this.#reverse()
+    s.remote.info ??= s.remote.host
+    const out = await kernel.decide('connect', s)
+    const m = mapReply('connect', out.decision)
+    this.#record('connect', out.decision, out.decidedBy, m.reply)
+    const reply = m.reply as Reply
+    if (reply.code === 220) {
+      const lines =
+        reply.lines.length && reply.lines[0] !== '' ? reply.lines : [`${s.local.host} ${this.#rt.settings.banner}`]
+      return this.#conn.submit({ type: 'banner', reply: { code: 220, lines } })
+    }
+    return this.#bannerReply(reply, m.close)
+  }
+
+  #banner(decision: Decision, close: boolean): void {
+    const d = decision as Tempfail
+    this.#bannerReply(r(d.code, d.enhanced, ...(typeof d.text === 'string' ? [d.text] : d.text)), close)
+  }
+
+  /** A refusing greeting: 421 closes (RFC 5321 §3.1), 554 stays to answer QUIT (v3 LOOP). */
+  #bannerReply(reply: Reply, close: boolean): void {
+    if (reply.code !== 421 && !close) this.#loop = reply
+    this.#conn.submit({ type: 'banner', reply })
+    if (close) this.#close('refused at connect')
+  }
+
+  async #reverse(): Promise<string> {
+    const ip = this.session.remote.ip
+    try {
+      const { promises } = await import('node:dns')
+      const names = await promises.reverse(ip)
+      return names[0] ?? 'Unknown'
+    } catch (err) {
+      const code = (err as { code?: string }).code
+      return code === 'ENOTFOUND' || code === 'ENODATA' ? 'NXDOMAIN' : 'DNSERROR'
+    }
+  }
+
+  async closed(): Promise<void> {
+    if (this.#closed) return
+    this.#closed = true
+    const s = this.session
+    s.state.phase = states.DISCONNECTED
+    s.remote.closed = true
+    this.#rt.kernel.abort(s)
+    this.#sasl?.abort()
+    if (s.transaction) this.#endTransaction('aborted')
+    this.#rt.kernel.observe('disconnect', s)
+    this.#log.notice(
+      `disconnect ip=${s.remote.ip} rdns=${s.remote.host ?? ''} helo=${s.state.hello.host ?? ''} relay=${s.relaying ? 'Y' : 'N'} early=${s.state.earlyTalker ? 'Y' : 'N'} txns=${s.transactionCount} rcpts=${s.state.rcptCount.accept}/${s.state.rcptCount.tempfail}/${s.state.rcptCount.reject} msgs=${s.state.msgCount.accept}/${s.state.msgCount.tempfail}/${s.state.msgCount.reject} errors=${s.errors} time=${((Date.now() - s.startedAt) / 1000).toFixed(3)}`,
+    )
+    if (channels.sessionEnd.hasSubscribers)
+      channels.sessionEnd.publish({ session: s.id, durationMs: Date.now() - s.startedAt })
+  }
+
+  // --- events
+
+  onEvent(ev: SessionEvent): void | Promise<void> {
+    switch (ev.type) {
+      case 'command':
+        this.#pending = true
+        this.#legacyReplied = false
+        this.session.state.currentLine = ev.raw
+        if (this.#loop !== null && ev.command.verb !== 'QUIT') return this.#submit(this.#loop)
+        return this.#command(ev.command)
+      case 'data':
+        return this.#data(ev.bytes, ev.last)
+      case 'auth-response':
+        this.#pending = true
+        return this.#authStep(ev.response)
+      case 'tls':
+        return this.#tlsUp(ev.tls)
+      case 'protocol-error':
+        if (ev.error === 'message-too-large' && this.session.transaction) this.session.transaction.tooLarge = true
+        if (ev.error === 'early-talker') this.session.state.earlyTalker = true
+        this.session.state.errors++
+        this.#log.info(`protocol error ${ev.error}${ev.raw === undefined ? '' : `: ${ev.raw}`}`)
+        return
+      case 'closed':
+        return this.closed()
+    }
+  }
+
+  #command(c: SmtpCommand): void | Promise<void> {
+    switch (c.verb) {
+      case 'EHLO':
+      case 'HELO':
+      case 'LHLO':
+        return this.#hello(c.verb, c.host)
+      case 'MAIL':
+        return this.#mail(c.from.raw, c.params)
+      case 'RCPT':
+        return this.#rcpt(c.to.raw, c.params)
+      case 'DATA':
+        return this.#dataCommand()
+      case 'BDAT':
+        return this.#bdat(c.size, c.last)
+      case 'RSET':
+        return this.#rset()
+      case 'NOOP':
+        return this.#simple('noop', [])
+      case 'QUIT':
+        return this.#quit()
+      case 'VRFY':
+        return this.#simple('vrfy', [c.argument])
+      case 'STARTTLS':
+        return this.#submit(r(220, '2.0.0', 'Go ahead.'), 'starttls')
+      case 'AUTH':
+        return this.#auth(c.mechanism, c.initialResponse)
+      case 'UNKNOWN':
+        if (c.name.toUpperCase() === 'XCLIENT') return this.#xclient(c.rest)
+        return this.#unrecognized(c.name, c.rest)
+      case 'EXPN':
+      case 'HELP':
+        return this.#unrecognized(c.verb, c.argument)
+    }
+  }
+
+  async #simple(hook: 'noop' | 'vrfy', args: readonly unknown[]): Promise<void> {
+    const out =
+      hook === 'noop'
+        ? await this.#rt.kernel.decide('noop', this.session)
+        : await this.#rt.kernel.decide('vrfy', this.session, args[0] as string)
+    this.#answer(hook, out.decision, out.decidedBy)
+  }
+
+  /** Sends the mapped reply and applies the effects the caller does not handle itself. */
+  #answer(hook: RespondHook, decision: Decision | undefined, decidedBy: DecidedBy | null, rcpt?: Address) {
+    const m = mapReply(hook, decision, this.#vars(rcpt))
+    this.#record(hook, decision, decidedBy, m.reply)
+    if (m.effects.includes('errors++')) this.session.state.errors++
+    if (m.reply !== null) this.#submit(m.reply, m.close ? 'close' : undefined)
+    return m
+  }
+
+  async #unrecognized(verb: string, rest: string): Promise<void> {
+    const out = await this.#rt.kernel.decide('unrecognized_command', this.session, verb, rest)
+    if (this.#legacyReplied || !this.#pending) return
+    if (out.decision?.action === 'reply' && out.decision.reply.code !== 0) {
+      this.#record('unrecognized_command', out.decision, out.decidedBy, out.decision.reply)
+      return this.#submit(out.decision.reply, out.decision.disconnect ? 'close' : undefined)
+    }
+    const m = this.#answer('unrecognized_command', out.decision, out.decidedBy)
+    if (m.reply === null && this.#pending) this.#submit(r(500, '5.5.1', 'Unrecognized command'))
+  }
+
+  async #hello(verb: 'EHLO' | 'HELO' | 'LHLO', host: string): Promise<void> {
+    const s = this.session
+    await this.#resetTransaction()
+    s.state.hello = { verb, host }
+    s.state.esmtp = verb !== 'HELO'
+    const out =
+      verb === 'HELO' ? await this.#rt.kernel.decide('helo', s, host) : await this.#rt.kernel.decide('ehlo', s, host)
+    const hook = verb === 'HELO' ? 'helo' : 'ehlo'
+    if (out.decision && out.decision.action !== 'accept') {
+      s.state.hello = { verb: null, host: null }
+      s.state.esmtp = false
+      this.#answer(hook, out.decision, out.decidedBy)
+      return
+    }
+    this.#record(hook, out.decision, out.decidedBy, null)
+    const greeting = `${s.local.host} Hello ${s.remote.host ?? 'Unknown'} [${s.remote.ip}], Haraka is at your service.`
+    if (verb === 'HELO') return this.#submit(r(250, undefined, greeting))
+    const caps = await this.#rt.kernel.transform('capabilities', s, advertise(this.#rt.extensions, s))
+    s.state.capabilities = [...caps.value]
+    s.state.pipelining = caps.value.includes('PIPELINING')
+    this.#submit(r(250, undefined, greeting, ...caps.value))
+  }
+
+  async #resetTransaction(): Promise<void> {
+    if (this.session.transaction === null) return
+    this.#endTransaction('reset')
+    await this.#rt.kernel.lifecycle('reset_transaction', this.session)
+  }
+
+  #endTransaction(outcome: 'queued' | 'rejected' | 'tempfailed' | 'reset' | 'aborted'): void {
+    const txn = this.session.transaction as SmtpTransaction
+    this.#rt.explained(txn.id, { decisions: txn.decisions, changes: txn.changes.entries })
+    channels.txnEnd.publish({ txn: txn.id, outcome })
+    this.session.end()
+    this.#conn.rebind({ txn_id: undefined })
+  }
+
+  async #mail(raw: string, params: Readonly<Record<string, string | true>>): Promise<void> {
+    const s = this.session
+    if (this.#rt.settings.auth === 'required' && s.auth === null) {
+      return this.#submit(r(530, '5.7.0', 'Authentication required'))
+    }
+    let from: Address
+    try {
+      from = toAddress(raw)
+    } catch (err) {
+      return this.#submit(r(501, '5.1.7', `Invalid MAIL FROM address <${raw}>: ${(err as Error).message}`))
+    }
+    const txn = s.begin()
+    this.#rt.sessionOf.set(txn, s)
+    txn.mailFrom = from
+    txn.mailParams = params
+    this.#conn.rebind({ txn_id: txn.id })
+    channels.txnStart.publish({ session: s.id, txn: txn.id })
+    const out = await this.#rt.kernel.decide('mail', txn, from, params)
+    const m = this.#answer('mail', out.decision, out.decidedBy)
+    if (m.reply === null || m.reply.code >= 300) {
+      if (m.reply === null) this.#submit(r(250, '2.1.0', `${from.format()} OK`))
+      else await this.#resetTransaction()
+    }
+  }
+
+  async #rcpt(raw: string, params: Readonly<Record<string, string | true>>): Promise<void> {
+    const s = this.session
+    const txn = s.transaction as SmtpTransaction
+    let rcpt: Address
+    try {
+      rcpt = toAddress(raw)
+    } catch (err) {
+      return this.#submit(r(501, '5.1.3', `Invalid RCPT TO address <${raw}>: ${(err as Error).message}`))
+    }
+    const list = txn.legacy.rcpt_to as Address[]
+    txn.meta.set(rcpt, { params, status: 'pending', scopeDomain: null })
+    list.push(rcpt)
+    const recipient = txn.rcpts[txn.rcpts.length - 1] as Parameters<Kernel<HarakaHooks>['decide']>[2]
+    const out = await this.#rt.kernel.decide('rcpt', txn, recipient as never)
+    let decision: Decision | undefined = out.decision
+    let decidedBy = out.decidedBy
+    if (decision === undefined) {
+      ;({ decision, decidedBy } = await this.#defaultRcpt(txn, rcpt))
+    }
+    if (decision?.action === 'accept' && (decidedBy?.plugin !== 'core' || !(decision as { text?: unknown }).text)) {
+      this.#record('rcpt', decision, decidedBy, null)
+      const ok = await this.#rt.kernel.decide('rcpt_ok', txn, recipient as never)
+      const m = this.#answer('rcpt_ok', ok.decision, ok.decidedBy, rcpt)
+      return this.#rcptDone(txn, rcpt, m.reply as Reply)
+    }
+    const m = this.#answer('rcpt', decision, decidedBy, rcpt)
+    this.#rcptDone(txn, rcpt, m.reply as Reply)
+  }
+
+  /** Built-in relay rules (07 §4.1): relaying sessions may send anywhere; others only to our domains and users. */
+  async #defaultRcpt(
+    txn: SmtpTransaction,
+    rcpt: Address,
+  ): Promise<{ decision: Decision | undefined; decidedBy: DecidedBy | null }> {
+    const s = this.session
+    const by = (reason: DecidedBy['reason']): DecidedBy => ({
+      plugin: 'core',
+      hook: 'rcpt',
+      kind: 'decide',
+      scope: { kind: 'server', name: '*' },
+      reason,
+      at: Date.now(),
+    })
+    if (s.relaying) return { decision: { action: 'accept' }, decidedBy: by('default') }
+    const signal = this.#conn.signal
+    const host = String(rcpt.host).toLowerCase()
+    const kind = await this.#rt.rules.domain(host, signal)
+    if (kind === null) return { decision: undefined, decidedBy: null }
+    if (kind === 'local' && !(await this.#rt.rules.exists(rcpt.address, signal))) {
+      return {
+        decision: { action: 'reject', code: 550, enhanced: '5.1.1', text: `${rcpt.format()} No such user here` },
+        decidedBy: by('default'),
+      }
+    }
+    ;(txn.meta.get(rcpt) as RecipientMeta).scopeDomain = host as DomainName
+    return { decision: { action: 'accept' }, decidedBy: by('default') }
+  }
+
+  #rcptDone(txn: SmtpTransaction, rcpt: Address, reply: Reply): void {
+    const s = this.session
+    const ok = reply.code < 300
+    const action = ok ? 'accept' : reply.code < 500 ? 'tempfail' : 'reject'
+    s.state.rcptCount[action]++
+    txn.legacy.rcpt_count[action]++
+    const m = txn.meta.get(rcpt) as RecipientMeta
+    m.status = ok ? 'accepted' : action === 'tempfail' ? 'tempfailed' : 'rejected'
+    if (!ok) {
+      const list = txn.legacy.rcpt_to as Address[]
+      const i = list.lastIndexOf(rcpt)
+      if (i >= 0) list.splice(i, 1)
+    }
+  }
+
+  async #dataCommand(): Promise<void> {
+    const txn = this.session.transaction as SmtpTransaction
+    const out = await this.#rt.kernel.decide('data', txn)
+    const m = this.#answer('data', out.decision, out.decidedBy)
+    if (m.reply !== null && m.reply.code === 354) txn.startBody()
+    else if (m.reply === null) {
+      txn.startBody()
+      this.#submit(r(354, undefined, 'go ahead, make my day'))
+    } else await this.#resetTransaction()
+  }
+
+  #bdat(size: number, last: boolean): void | Promise<void> {
+    const txn = this.session.transaction as SmtpTransaction
+    if (txn.body === null) txn.startBody()
+    // RFC 3030 §2: the reply to a non-final chunk is written once the chunk is read; the final one follows DATA's
+    if (!last) return this.#submit(r(250, '2.0.0', `${size} octets received`))
+  }
+
+  async #data(bytes: Uint8Array, last: boolean): Promise<void> {
+    const txn = this.session.transaction as SmtpTransaction
+    if (!last) {
+      if (!txn.tooLarge) (txn.body as MessageBody).push(bytes)
+      return
+    }
+    this.#pending = true
+    await this.#endOfData(txn)
+  }
+
+  async #endOfData(txn: SmtpTransaction): Promise<void> {
+    const s = this.session
+    const { kernel, settings } = this.#rt
+    txn.legacy.data_bytes = (txn.body as MessageBody).size
+    if (txn.tooLarge) {
+      this.#log.notice(`Incoming message exceeded max size of ${settings.maxMessageBytes}`)
+      const out = await kernel.decide('max_data_exceeded', txn)
+      this.#answer('max_data_exceeded', out.decision, out.decidedBy)
+      return this.#finish('rejected')
+    }
+    txn.finishBody()
+    const headers = txn.headers
+    if (headers.get('received').length > settings.maxReceived) {
+      this.#submit(r(550, '5.4.6', 'Too many received headers - possible mail loop'))
+      return this.#finish('rejected')
+    }
+    if (settings.cleanAuthResults) {
+      for (const v of headers.get('Authentication-Results')) headers.add('Original-Authentication-Results', v)
+      headers.remove('Authentication-Results')
+    }
+    const ar = s.connection.auth_results()
+    if (ar !== '') headers.add('Authentication-Results', ar)
+    if (settings.addReceived) headers.prepend('Received', this.#received(txn))
+    const post = await kernel.decide('data_post', txn)
+    if (post.decision?.action === 'discard' || post.decision?.action === 'quarantine') {
+      this.#record('data_post', post.decision, post.decidedBy, null)
+      this.#log.info(`message ${post.decision.action}ed by ${post.decidedBy?.plugin}`)
+      this.#submit(r(250, '2.0.0', `Message Queued (${txn.id})`))
+      return this.#finish('queued')
+    }
+    const m = mapReply('data_post', post.decision)
+    if (m.reply !== null) {
+      this.#record('data_post', post.decision, post.decidedBy, m.reply)
+      this.#submit(m.reply, m.close ? 'close' : undefined)
+      return this.#finish(m.reply.code < 500 ? 'tempfailed' : 'rejected')
+    }
+    this.#record('data_post', post.decision, post.decidedBy, null)
+    await this.#queue(txn)
+  }
+
+  async #queue(txn: SmtpTransaction): Promise<void> {
+    const { kernel } = this.#rt
+    const hook = txn.relaying ? 'queue_outbound' : 'queue'
+    const out = hook === 'queue' ? await kernel.provide('queue', txn) : await kernel.provide('queue_outbound', txn)
+    let receipt: QueueReceipt | undefined = out.value
+    if (out.decision !== undefined && receipt === undefined) {
+      if (out.decision.action === 'discard' || out.decision.action === 'quarantine') {
+        this.#record(hook, out.decision, out.decidedBy, null)
+        this.#submit(r(250, '2.0.0', `Message Queued (${txn.id})`))
+        return this.#finish('queued')
+      }
+      const m = this.#answer(hook, out.decision, out.decidedBy)
+      return this.#finish(m.reply !== null && m.reply.code < 500 ? 'tempfailed' : 'rejected')
+    }
+    if (receipt === undefined) {
+      const enqueue = this.#rt.rules.enqueue
+      if (enqueue === null) {
+        this.#answer('queue', undefined, null)
+        return this.#finish('tempfailed')
+      }
+      try {
+        receipt = await enqueue(this.session, txn, this.#conn.signal)
+      } catch (err) {
+        this.#log.error(`queue failed: ${(err as Error).message}`, err as Error)
+        this.#submit(r(451, '4.3.0', 'Queuing failed, try later'))
+        return this.#finish('tempfailed')
+      }
+    }
+    this.#submit(r(250, '2.0.0', receipt.text ?? `Message Queued (${receipt.id})`))
+    kernel.observe('queue_ok', txn, receipt)
+    this.#finish('queued')
+  }
+
+  #finish(outcome: 'queued' | 'rejected' | 'tempfailed'): Promise<void> {
+    const s = this.session
+    const key = outcome === 'queued' ? 'accept' : outcome === 'tempfailed' ? 'tempfail' : 'reject'
+    s.state.msgCount[key]++
+    const txn = s.transaction
+    if (txn) {
+      this.#log.notice(
+        `message mid=${txn.headers.first('Message-ID') ?? ''} size=${(txn.body as MessageBody).size} rcpts=${txn.legacy.rcpt_count.accept}/${txn.legacy.rcpt_count.tempfail}/${txn.legacy.rcpt_count.reject} from=${(txn.mailFrom as Address).format()} ${outcome}`,
+      )
+    }
+    this.#endTransaction(outcome)
+    return Promise.resolve(this.#rt.kernel.lifecycle('reset_transaction', s)).then(() => undefined)
+  }
+
+  /** RFC 5321 §4.4 trace field, v3's wording (connection.js received_line) and RFC 3848 protocol names. */
+  #received(txn: SmtpTransaction): string {
+    const s = this.session
+    let proto = s.state.hello.verb === 'HELO' ? 'SMTP' : 'ESMTP'
+    if (s.tls) proto += 'S'
+    if (s.auth) proto += 'A'
+    const tls = s.tls ? `\r\n\ttls ${s.tls.cipher}` : ''
+    const remote = `${s.remote.host ?? 'Unknown'} [${s.remote.ip}]`
+    return `from ${s.state.hello.host} (${remote})\r\n\tby ${s.local.host} (Haraka) with ${proto} id ${txn.id}\r\n\tenvelope-from ${(txn.mailFrom as Address).format()}${tls};\r\n\t${new Date().toUTCString().replace('GMT', '+0000')}`
+  }
+
+  async #rset(): Promise<void> {
+    await this.#rt.kernel.lifecycle('rset', this.session)
+    await this.#resetTransaction()
+    this.#submit(r(250, '2.0.0', 'OK'))
+  }
+
+  async #quit(): Promise<void> {
+    await this.#rt.kernel.lifecycle('quit', this.session)
+    this.#submit(r(221, '2.0.0', `${this.session.local.host} closing connection. Have a jolly good day.`), 'close')
+  }
+
+  // --- STARTTLS, AUTH, XCLIENT
+
+  #tlsUp(tls: TlsInfo): Promise<void> {
+    const s = this.session
+    s.tls = tls
+    s.state.tls = {
+      enabled: true,
+      advertised: true,
+      verified: tls.verified,
+      cipher: { name: tls.cipher, version: tls.version, standardName: tls.cipher },
+    }
+    s.state.hello = { verb: null, host: null }
+    s.auth = null
+    return this.#resetTransaction()
+  }
+
+  #saslContext() {
+    const s = this.session
+    return { protocol: 'smtp' as const, remoteIp: s.remote.ip, tls: s.tls, service: 'smtp', host: s.local.host }
+  }
+
+  async #auth(mechanism: string, initial: string | null): Promise<void> {
+    const sasl = this.#rt.sasl
+    const exchange = sasl?.start(mechanism.toUpperCase(), this.#saslContext()) ?? null
+    if (exchange === null) return this.#submit(r(504, '5.5.4', 'Unrecognized authentication type'))
+    this.#sasl = exchange
+    this.#authMechanism = mechanism.toUpperCase()
+    const data = initial === null ? null : initial === '=' ? new Uint8Array(0) : Buffer.from(initial, 'base64')
+    await this.#saslStep(data)
+  }
+
+  async #authStep(response: string): Promise<void> {
+    const sasl = this.#sasl as SaslExchange
+    if (response === '*') {
+      sasl.abort()
+      this.#sasl = null
+      return this.#submit(r(501, '5.0.0', 'Authentication aborted'))
+    }
+    await this.#saslStep(Buffer.from(response, 'base64'))
+  }
+
+  async #saslStep(data: Uint8Array | null): Promise<void> {
+    const exchange = this.#sasl as SaslExchange
+    let step: Awaited<ReturnType<SaslExchange['step']>>
+    try {
+      step = await exchange.step(data, this.#conn.signal)
+    } catch (err) {
+      this.#sasl = null
+      this.#log.error(`AUTH ${this.#authMechanism} failed: ${(err as Error).message}`)
+      return this.#submit(r(454, '4.7.0', 'Temporary authentication failure'))
+    }
+    if (step.type === 'challenge') return this.#submit(r(334, undefined, b64(step.data)))
+    this.#sasl = null
+    if (step.type === 'failure') {
+      this.#log.notice(`AUTH ${this.#authMechanism} failed: ${step.reason}`)
+      if (step.reason === 'temporary') return this.#submit(r(454, '4.7.0', 'Temporary authentication failure'))
+      return this.#submit(r(535, '5.7.8', 'Authentication failed'))
+    }
+    await this.#authenticated(step.identity)
+  }
+
+  async #authenticated(identity: AuthIdentity): Promise<void> {
+    const s = this.session
+    const out = await this.#rt.kernel.decide('auth', s, identity)
+    if (out.decision && out.decision.action !== 'accept') {
+      const m = mapReply('helo', out.decision)
+      this.#record('auth', out.decision, out.decidedBy, m.reply)
+      return this.#submit(m.reply as Reply, m.close ? 'close' : undefined)
+    }
+    s.auth = identity
+    s.setRelaying(true)
+    s.notes.legacy.auth_user = identity.username
+    s.notes.legacy.auth_method = identity.mechanism
+    this.#log.notice(`AUTH ${identity.mechanism} user=${identity.username} succeeded`)
+    this.#submit(r(235, '2.7.0', 'Authentication successful'))
+  }
+
+  /** Postfix XCLIENT (XCLIENT_README): a trusted proxy replaces what we know about the client, then a new greeting. */
+  async #xclient(rest: string): Promise<void> {
+    const s = this.session
+    const allowed = this.#rt.settings.xclient
+    if (allowed === null || !allowed.check(s.remote.ip, s.remote.ip.includes(':') ? 'ipv6' : 'ipv4')) {
+      return this.#unrecognized('XCLIENT', rest)
+    }
+    const parsed = parseXclient(rest)
+    if ('error' in parsed) return this.#submit(r(501, '5.5.4', `XCLIENT ${parsed.error}`))
+    const a = parsed.attributes
+    await this.#resetTransaction()
+    if (a.addr !== undefined) {
+      s.state.proxy = { allowed: true, ip: s.remote.ip, type: 'xclient', timer: null }
+      s.remote.ip = a.addr
+      s.remote.host = null
+      s.remote.info = null
+    }
+    if (a.port !== undefined) s.remote.port = a.port
+    if (a.name !== undefined) s.remote.host = a.name
+    if (a.helo !== undefined) s.state.hello = { verb: a.proto === 'SMTP' ? 'HELO' : 'EHLO', host: a.helo }
+    if (a.login !== undefined) s.notes.legacy.auth_user = a.login
+    this.#log.info(
+      `XCLIENT applied: ${Object.entries(a)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(' ')}`,
+    )
+    this.#submit(r(220, undefined, `${s.local.host} ${this.#rt.settings.banner}`))
+  }
+}
