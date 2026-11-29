@@ -91,7 +91,7 @@ test('datetime-local conversions', () => {
 test('AuthClient: session, login, CSRF header, logout', async () => {
   const f = await fixture(1)
   try {
-    const auth = new AuthClient(`${f.url}/auth/`, cookieFetch())
+    const auth = new AuthClient(`${f.url}/auth/`, { fetch: cookieFetch() })
     assert.equal(await auth.session(), null)
     assert.deepEqual(auth.headers(), {})
     await assert.rejects(
@@ -113,14 +113,40 @@ test('AuthClient: session, login, CSRF header, logout', async () => {
 })
 
 test('AuthClient error statuses', async () => {
-  const at = (status: number) => new AuthClient('/auth', async () => new Response('{}', { status }))
+  const at = (status: number) => new AuthClient('/auth', { fetch: async () => new Response('{}', { status }) })
   await assert.rejects(at(429).login('a', 'b'), /Too many attempts/)
   await assert.rejects(at(500).login('a', 'b'), /Sign-in failed \(500\)/)
   await assert.rejects(at(403).login('a', 'b'), /Wrong username/)
   await assert.rejects(at(502).session(), /answered 502/)
-  await new AuthClient('/auth', async () => Promise.reject(new Error('down'))).logout()
+  await new AuthClient('/auth', { fetch: async () => Promise.reject(new Error('down')) }).logout()
   const real = new AuthClient('http://127.0.0.1:1/auth')
   await assert.rejects(real.session())
+})
+
+test('AuthClient basic mode checks the JMAP session and sends Basic on every request', async () => {
+  const seen: string[] = []
+  const auth = new AuthClient('/auth', {
+    mode: 'basic',
+    sessionUrl: 'http://x/.well-known/jmap',
+    fetch: async (url, init) => {
+      const h = new Headers(init?.headers).get('authorization')
+      seen.push(`${url} ${h}`)
+      if (h === `Basic ${btoa('ann@x.org:pw✓'.replace('✓', '\u00e2\u009c\u0093'))}`) return Response.json({})
+      return new Response('', { status: h?.includes('c2VydmVy') ? 500 : 401 })
+    },
+  })
+  assert.equal(await auth.session(), null)
+  await assert.rejects(auth.login('ann@x.org', 'wrong'), /Wrong username/)
+  await assert.rejects(auth.login('server', 'x'), /Sign-in failed \(500\)/)
+  const s = await auth.login('ann@x.org', 'pw✓')
+  assert.equal(s.username, 'ann@x.org')
+  assert.deepEqual(auth.headers(), { authorization: `Basic ${btoa('ann@x.org:pw\u00e2\u009c\u0093')}` })
+  assert.equal(await auth.session(), s)
+  await auth.logout()
+  assert.deepEqual(auth.headers(), {})
+  assert.equal(await auth.session(), null)
+  assert.ok(seen.every((x) => x.startsWith('http://x/.well-known/jmap ')))
+  assert.equal(new AuthClient('/auth', { mode: 'basic' }).current, null)
 })
 
 test('routes', () => {

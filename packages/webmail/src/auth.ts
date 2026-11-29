@@ -20,14 +20,31 @@ export class AuthError extends Error {
   }
 }
 
+export interface AuthOptions {
+  readonly fetch?: FetchLike
+  /**
+   * `cookie` (default): the `/auth` endpoints above. `basic`: HTTP Basic on every JMAP request, checked at sign-in
+   * against the JMAP session resource; for a server without those endpoints (DECISIONS.md D19). The credentials stay
+   * in this object's memory only, so a reload asks to sign in again.
+   */
+  readonly mode?: 'cookie' | 'basic'
+  /** The JMAP session URL, which `basic` sign-in checks. */
+  readonly sessionUrl?: string
+}
+
 export class AuthClient {
   readonly #base: string
   readonly #fetch: FetchLike
+  readonly #mode: 'cookie' | 'basic'
+  readonly #sessionUrl: string
   #session: AuthSession | null = null
+  #basic: string | null = null
 
-  constructor(authUrl: string, fetchImpl?: FetchLike) {
+  constructor(authUrl: string, opts: AuthOptions = {}) {
     this.#base = authUrl.replace(/\/+$/, '')
-    this.#fetch = fetchImpl ?? ((input, init) => fetch(input, init))
+    this.#fetch = opts.fetch ?? ((input, init) => fetch(input, init))
+    this.#mode = opts.mode ?? 'cookie'
+    this.#sessionUrl = opts.sessionUrl ?? '/.well-known/jmap'
   }
 
   get current(): AuthSession | null {
@@ -35,10 +52,14 @@ export class AuthClient {
   }
 
   /** Headers for JMAP requests. */
-  headers = (): Record<string, string> => (this.#session === null ? {} : { 'x-csrf-token': this.#session.csrfToken })
+  headers = (): Record<string, string> => {
+    if (this.#basic !== null) return { authorization: this.#basic }
+    return this.#session === null ? {} : { 'x-csrf-token': this.#session.csrfToken }
+  }
 
   /** The live session, or null when signed out. */
   async session(): Promise<AuthSession | null> {
+    if (this.#mode === 'basic') return this.#session
     const res = await this.#fetch(`${this.#base}/session`, {
       method: 'GET',
       credentials: 'same-origin',
@@ -54,6 +75,7 @@ export class AuthClient {
   }
 
   async login(username: string, password: string): Promise<AuthSession> {
+    if (this.#mode === 'basic') return this.#loginBasic(username, password)
     const res = await this.#fetch(`${this.#base}/login`, {
       method: 'POST',
       credentials: 'same-origin',
@@ -67,7 +89,27 @@ export class AuthClient {
     return this.#session
   }
 
+  async #loginBasic(username: string, password: string): Promise<AuthSession> {
+    const bytes = new TextEncoder().encode(`${username}:${password}`)
+    const basic = `Basic ${btoa(String.fromCharCode(...bytes))}`
+    const res = await this.#fetch(this.#sessionUrl, {
+      method: 'GET',
+      credentials: 'omit',
+      headers: { authorization: basic },
+    })
+    if (res.status === 401 || res.status === 403) throw new AuthError('Wrong username or password', res.status)
+    if (!res.ok) throw new AuthError(`Sign-in failed (${res.status})`, res.status)
+    this.#basic = basic
+    this.#session = { username, csrfToken: '' }
+    return this.#session
+  }
+
   async logout(): Promise<void> {
+    if (this.#mode === 'basic') {
+      this.#basic = null
+      this.#session = null
+      return
+    }
     const headers = { 'content-type': 'application/json', ...this.headers() }
     this.#session = null
     await this.#fetch(`${this.#base}/logout`, {
