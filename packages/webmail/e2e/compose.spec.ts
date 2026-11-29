@@ -26,6 +26,20 @@ test('compose, send, undo send, send again; it arrives in Sent and at the recipi
   await expect(rows(page).first().locator('.subject')).toHaveText('Lunch plans')
 })
 
+test('address suggestions from known correspondents', async ({ page }) => {
+  await login(page)
+  await page.keyboard.press('c')
+  const to = page.getByRole('combobox', { name: 'To' })
+  await to.pressSequentially('car')
+  await expect(page.getByRole('option', { name: /Carol Danvers/ })).toBeVisible()
+  await to.press('Enter')
+  await expect(to).toHaveValue('Carol Danvers <carol@example.org>, ')
+  await to.pressSequentially('nob')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await to.press('Escape')
+  await expect(page.getByRole('region', { name: 'Compose' })).toBeVisible()
+})
+
 test('invalid recipients are refused with a reason', async ({ page }) => {
   await login(page)
   await page.keyboard.press('c')

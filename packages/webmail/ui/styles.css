@@ -672,14 +672,16 @@ button:focus-visible {
   color: var(--muted);
 }
 
-.compose-fields label {
+.compose-fields label,
+.compose-fields .field {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   border-bottom: 1px solid var(--line);
 }
 
-.compose-fields label > span {
+.compose-fields label > span,
+.compose-fields .field > span {
   width: 4.5rem;
   color: var(--muted);
 }
@@ -975,4 +977,33 @@ kbd {
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
+}
+
+.address-input {
+  position: relative;
+  flex: 1;
+}
+
+.suggestions {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem 0;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.suggestions [role="option"] {
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+}
+
+.suggestions .active {
+  background: var(--accent-soft);
 }

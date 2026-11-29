@@ -1,8 +1,10 @@
 import type { JSX } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { collectContacts } from '../src/contacts.ts'
 import { formatSize } from '../src/format.ts'
 import type { ComposeController } from '../src/state/compose.ts'
 import { useApp, useStore } from './hooks.ts'
+import { AddressInput } from './address-input.tsx'
 import { Icon } from './icons.tsx'
 
 export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () => void }): JSX.Element {
@@ -34,7 +36,12 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
     return () => clearInterval(t)
   }, [s.status])
 
-  const field = (name: 'to' | 'cc' | 'bcc' | 'subject') => ({
+  const contacts = useMemo(
+    () => collectContacts(model.emails.values(), new Set(identities.map((i) => i.email.toLowerCase()))),
+    [model, identities],
+  )
+
+  const field = (name: 'subject') => ({
     value: s.draft[name],
     onInput: (e: Event) => c.update({ [name]: (e.currentTarget as HTMLInputElement).value }),
   })
@@ -97,25 +104,46 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
             </select>
           </label>
         ) : null}
-        <label>
+        <div class="field">
           <span>To</span>
-          <input ref={first} type="text" name="to" autocomplete="off" {...field('to')} />
+          <AddressInput
+            name="to"
+            label="To"
+            value={s.draft.to}
+            contacts={contacts}
+            onChange={(to) => c.update({ to })}
+            inputRef={(el) => {
+              first.current = el
+            }}
+          />
           {!showCc ? (
             <button type="button" class="link" onClick={() => setShowCc(true)}>
               Cc/Bcc
             </button>
           ) : null}
-        </label>
+        </div>
         {showCc ? (
           <>
-            <label>
+            <div class="field">
               <span>Cc</span>
-              <input type="text" name="cc" autocomplete="off" {...field('cc')} />
-            </label>
-            <label>
+              <AddressInput
+                name="cc"
+                label="Cc"
+                value={s.draft.cc}
+                contacts={contacts}
+                onChange={(cc) => c.update({ cc })}
+              />
+            </div>
+            <div class="field">
               <span>Bcc</span>
-              <input type="text" name="bcc" autocomplete="off" {...field('bcc')} />
-            </label>
+              <AddressInput
+                name="bcc"
+                label="Bcc"
+                value={s.draft.bcc}
+                contacts={contacts}
+                onChange={(bcc) => c.update({ bcc })}
+              />
+            </div>
           </>
         ) : null}
         <label>
