@@ -8,7 +8,7 @@ import { JmapAccount } from './account.ts'
 import type { Authenticator } from './auth.ts'
 import { blobMethods, resolveBlob, storeUpload, UploadTooLarge } from './blob.ts'
 import { dispatch, type MethodContext, type MethodSpec, parseRequest } from './dispatch.ts'
-import { MethodError, RequestError } from './errors.ts'
+import { MethodError, type RequestError } from './errors.ts'
 import { emailMethods } from './mail/email.ts'
 import { emailSetMethods } from './mail/email-set.ts'
 import { identityMethods } from './mail/identity.ts'
@@ -97,6 +97,18 @@ async function readBody(request: Request, limit: number): Promise<Uint8Array | n
     chunks.push(chunk)
   }
   return new Uint8Array(Buffer.concat(chunks))
+}
+
+/** Takes one of `limit` slots for `key`; null when all are taken. */
+function acquire(counts: Map<string, number>, key: string, limit: number): (() => void) | null {
+  const n = counts.get(key) ?? 0
+  if (n >= limit) return null
+  counts.set(key, n + 1)
+  return () => {
+    const left = (counts.get(key) as number) - 1
+    if (left) counts.set(key, left)
+    else counts.delete(key)
+  }
 }
 
 /** RFC 6266 filename for Content-Disposition. */
@@ -266,12 +278,11 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     const type = request.headers.get('content-type') ?? ''
     if (!/^application\/json\b/i.test(type))
       return problem(400, 'urn:ietf:params:jmap:error:notJSON', 'Content-Type must be application/json')
-    const key = principal.username
-    if ((inFlight.get(key) ?? 0) >= limits.maxConcurrentRequests)
+    const release = acquire(inFlight, principal.username, limits.maxConcurrentRequests)
+    if (!release)
       return problem(400, 'urn:ietf:params:jmap:error:limit', 'too many concurrent requests', {
         limit: 'maxConcurrentRequests',
       })
-    inFlight.set(key, (inFlight.get(key) ?? 0) + 1)
     try {
       const bytes = await readBody(request, limits.maxSizeRequest)
       if (!bytes)
@@ -301,21 +312,18 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       })
       return json(response)
     } finally {
-      const n = (inFlight.get(key) ?? 1) - 1
-      if (n) inFlight.set(key, n)
-      else inFlight.delete(key)
+      release()
     }
   }
 
   async function upload(request: Request, principal: JmapPrincipal, accountId: string, signal: Cancellable) {
     if (request.method !== 'POST') return problem(405, 'about:blank', 'POST only')
     if (accountId !== principal.accountId) return problem(404, 'about:blank', 'no such account')
-    const key = principal.username
-    if ((uploadsInFlight.get(key) ?? 0) >= limits.maxConcurrentUpload)
+    const release = acquire(uploadsInFlight, principal.username, limits.maxConcurrentUpload)
+    if (!release)
       return problem(400, 'urn:ietf:params:jmap:error:limit', 'too many concurrent uploads', {
         limit: 'maxConcurrentUpload',
       })
-    uploadsInFlight.set(key, (uploadsInFlight.get(key) ?? 0) + 1)
     try {
       const account = await openAccount(principal)
       const type = request.headers.get('content-type') ?? 'application/octet-stream'
@@ -327,9 +335,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         return problem(413, 'urn:ietf:params:jmap:error:limit', err.message, { limit: 'maxSizeUpload' })
       throw err
     } finally {
-      const n = (uploadsInFlight.get(key) ?? 1) - 1
-      if (n) uploadsInFlight.set(key, n)
-      else uploadsInFlight.delete(key)
+      release()
     }
   }
 
@@ -355,41 +361,35 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   /** RFC 8620 §7.3 EventSource. */
   async function eventSource(request: Request, principal: JmapPrincipal, signal: Cancellable) {
     const params = new URL(request.url).searchParams
-    const types = (params.get('types') ?? '*').split(',').filter(Boolean)
+    const types = (params.get('types') || '*').split(',')
     const closeAfter = params.get('closeafter') === 'state'
     const ping = Math.min(Number(params.get('ping') ?? 0) || 0, opts.maxPingSeconds ?? 300)
     await openAccount(principal)
     const encoder = new TextEncoder()
+    let open = true
     let stop = () => {}
-    let timer: NodeJS.Timeout | null = null
     const stream = new ReadableStream<Uint8Array>({
       start: async (controller) => {
-        const write = (event: string, data: unknown, id?: string) => {
-          try {
-            controller.enqueue(
-              encoder.encode(`event: ${event}\n${id ? `id: ${id}\n` : ''}data: ${JSON.stringify(data)}\n\n`),
-            )
-          } catch {
-            stop()
-          }
+        const write = (event: string, data: unknown) => {
+          if (open) controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
         }
         const end = () => {
+          if (!open) return
           stop()
-          try {
-            controller.close()
-          } catch {}
+          controller.close()
         }
         const unsubscribe = await hub.subscribe([principal.accountId], types, (changed: Changed) => {
           write('state', { '@type': 'StateChange', changed })
           if (closeAfter) end()
         })
+        const timer = ping > 0 ? setInterval(() => write('ping', { interval: ping }), ping * 1000) : undefined
         stop = () => {
+          open = false
           unsubscribe()
-          if (timer) clearInterval(timer)
+          clearInterval(timer)
           channels.delete(end)
         }
         channels.add(end)
-        if (ping > 0) timer = setInterval(() => write('ping', { interval: ping }), ping * 1000)
         signal?.addEventListener('abort', end, { once: true })
         controller.enqueue(encoder.encode(': jmap push\n\n'))
       },
@@ -493,7 +493,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
             })
             send({ '@type': 'Response', ...(requestId ? { requestId } : {}), ...response })
           } catch (err) {
-            const e = err instanceof RequestError ? err : new RequestError('notRequest', 'bad request')
+            // parseRequest throws only RequestError; dispatch reports method failures inside the response
+            const e = err as RequestError
             send({ '@type': 'RequestError', ...(requestId ? { requestId } : {}), ...e.toJSON() })
           }
         } else if (msg['@type'] === 'WebSocketPushEnable') {
