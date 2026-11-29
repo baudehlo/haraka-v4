@@ -2,7 +2,7 @@
 
 Branch `s-auth`. The SASL service, the directory (SQLite, Postgres, LDAP), web session auth, the directory admin API
 and auto-ban (`@haraka/ban`), exported as `authServiceFactory`. Decisions: [DECISIONS.md](DECISIONS.md); ban:
-[ban.md](ban.md); LDAP: [ldap.md](ldap.md); requests to other owners: [requests.md](requests.md).
+[ban.md](ban.md); LDAP: [ldap.md](ldap.md); requests to other owners: [requests.md](requests.md); the HTTP API: [api.md](api.md).
 
 Sources read: RFC 4422, 4616, 4954, 5802, 5929, 7613/8265, 7628, 7677, 9266, 5233, 4226, 6238, 6265bis, 9457, 4515,
 draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GPL/AGPL source was opened.
