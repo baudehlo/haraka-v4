@@ -35,7 +35,7 @@ const withAttachment = (headers: Record<string, string>) =>
     'multipart/mixed; boundary="b1"',
   )
 
-/** The fixture. The store gives each its own thread. */
+/** The fixture: m2 replies to m1, so they share a thread; the rest stand alone. */
 const CORPUS: { key: string; mailbox?: string; flags: string[]; date: number; raw: string }[] = [
   {
     key: 'm1',
@@ -60,10 +60,11 @@ const CORPUS: { key: string; mailbox?: string; flags: string[]; date: number; ra
       {
         From: 'bob@example.net',
         To: 'Alice <alice@example.com>',
-        Subject: 'Re: Apple crumble',
+        Subject: 'Re: Apple pie',
         Date: 'Sun, 1 Nov 2026 15:00:00 +0000',
         'Message-ID': '<m2@example.org>',
-        'In-Reply-To': '<elsewhere@example.org>',
+        'In-Reply-To': '<m1@example.org>',
+        References: '<m1@example.org>',
       },
       'Needs more cinnamon and nutmeg.',
     ),
@@ -189,9 +190,9 @@ describe('Email/query', () => {
     })
 
     it('filters on thread keywords', async () => {
-      assert.deepEqual(await ids({ filter: { someInThreadHaveKeyword: '$flagged' } }), ['m2'])
-      assert.deepEqual(await ids({ filter: { noneInThreadHaveKeyword: '$flagged' } }), ['m4', 'm3', 'm1'])
-      assert.deepEqual(await ids({ filter: { allInThreadHaveKeyword: '$seen' } }), ['m4', 'm2'])
+      assert.deepEqual(await ids({ filter: { someInThreadHaveKeyword: '$flagged' } }), ['m2', 'm1'])
+      assert.deepEqual(await ids({ filter: { noneInThreadHaveKeyword: '$flagged' } }), ['m4', 'm3'])
+      assert.deepEqual(await ids({ filter: { allInThreadHaveKeyword: '$seen' } }), ['m4'])
       assert.deepEqual(await ids({ filter: { allInThreadHaveKeyword: '$custom' } }), ['m3'])
     })
 
@@ -295,17 +296,16 @@ describe('Email/query', () => {
       assert.deepEqual(to, ['m1', 'm2', 'm3', 'm4'])
     })
 
-    it('sorts by base subject', async () => {
+    it('sorts by base subject, then by the next comparator', async () => {
       assert.deepEqual(
         await ids({ sort: [{ property: 'subject', collation: 'i;ascii-casemap' }] }),
         await by('subject'),
       )
-      assert.deepEqual(await ids({ sort: [{ property: 'subject', collation: 'i;unicode-casemap' }] }), [
-        'm2',
-        'm1',
-        'm3',
-        'm4',
-      ])
+      const subjectThenNewest = [
+        { property: 'subject', collation: 'i;unicode-casemap' },
+        { property: 'receivedAt', isAscending: false },
+      ]
+      assert.deepEqual(await ids({ sort: subjectThenNewest }), ['m2', 'm1', 'm3', 'm4'])
     })
 
     it('sorts by keywords and thread keywords', async () => {
@@ -319,11 +319,11 @@ describe('Email/query', () => {
           { property: 'receivedAt' },
         ],
       })
-      assert.deepEqual(flagged, ['m2', 'm1', 'm3', 'm4'])
+      assert.deepEqual(flagged, ['m1', 'm2', 'm3', 'm4'])
       const allSeen = await ids({
         sort: [{ property: 'allInThreadHaveKeyword', keyword: '$seen' }, { property: 'receivedAt' }],
       })
-      assert.deepEqual(allSeen, ['m1', 'm3', 'm2', 'm4'])
+      assert.deepEqual(allSeen, ['m1', 'm2', 'm3', 'm4'])
     })
 
     it('rejects sorts it cannot do', async () => {
@@ -382,9 +382,10 @@ describe('Email/query', () => {
     })
 
     it('collapses threads to their first email in the sort', async () => {
-      assert.deepEqual(await ids({ collapseThreads: true }), ['m4', 'm3', 'm2', 'm1'])
+      assert.deepEqual(await ids({ collapseThreads: true }), ['m4', 'm3', 'm2'])
+      assert.deepEqual(await ids({ collapseThreads: true, sort: [{ property: 'receivedAt' }] }), ['m1', 'm3', 'm4'])
       const [, r] = await query({ collapseThreads: true, calculateTotal: true })
-      assert.equal(r.total, 4)
+      assert.equal(r.total, 3)
     })
   })
 })
@@ -427,10 +428,17 @@ describe('Email/queryChanges', () => {
   let h: Harness
   let box: Record<string, string>
   let n = 0
-  const deliver = (o: { flags?: string[]; mailbox?: string; subject?: string } = {}) =>
+  const deliver = (o: { flags?: string[]; mailbox?: string; replyTo?: number } = {}) =>
     h.deliver(
       raw(
-        { From: 'x@example.org', Subject: o.subject ?? `note ${++n}`, 'Message-ID': `<qc${n}@example.org>` },
+        {
+          From: 'x@example.org',
+          Subject: o.replyTo ? `Re: note ${o.replyTo}` : `note ${++n}`,
+          'Message-ID': `<qc${o.replyTo ? `${++n}r` : n}@example.org>`,
+          ...(o.replyTo
+            ? { 'In-Reply-To': `<qc${o.replyTo}@example.org>`, References: `<qc${o.replyTo}@example.org>` }
+            : {}),
+        },
         `body ${n}`,
       ),
       { flags: o.flags ?? [], date: T0 + n * HOUR, ...(o.mailbox ? { mailbox: o.mailbox } : {}) },
@@ -441,6 +449,9 @@ describe('Email/queryChanges', () => {
     { filter: { hasKeyword: '$seen' } },
     { filter: { notKeyword: '$seen' }, collapseThreads: true },
     { filter: { someInThreadHaveKeyword: '$flagged' } },
+    { filter: { allInThreadHaveKeyword: '$seen' } },
+    { collapseThreads: true, sort: [{ property: 'receivedAt' }] },
+    { sort: [{ property: 'someInThreadHaveKeyword', keyword: '$seen' }, { property: 'receivedAt' }] },
     { sort: [{ property: 'hasKeyword', keyword: '$flagged', isAscending: false }, { property: 'receivedAt' }] },
     { filter: { subject: 'note' }, sort: [{ property: 'subject' }] },
   ]
@@ -474,6 +485,14 @@ describe('Email/queryChanges', () => {
 
   const steps: [string, () => Promise<unknown>][] = [
     ['delivery', () => deliver({ flags: ['\\Flagged'] })],
+    ['reply joining a thread', () => deliver({ replyTo: 1, flags: ['\\Flagged', '\\Seen'] })],
+    [
+      'keyword change on a thread member',
+      async () => {
+        const reply = only(await h.call([['Email/query', { accountId: A, filter: { header: ['In-Reply-To'] } }, 'q']]))
+        await h.call([['Email/set', { accountId: A, update: { [reply.ids[0]]: { 'keywords/$flagged': null } } }, 's']])
+      },
+    ],
     [
       'keyword change',
       async () => {
