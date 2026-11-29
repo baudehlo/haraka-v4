@@ -175,6 +175,12 @@ test('configuration errors', async () => {
   }
   await bad({ auth: { directory: { backend: 'postgres' } } })
   await bad({ auth: { directory: { backend: 'ldap' } } })
+  await bad({
+    auth: {
+      directory: { backend: 'ldap' },
+      ldap: { url: 'ldap://127.0.0.1:1', bind_dn: 'cn=x', bind_password: 'p', base_dn: 'dc=x' },
+    },
+  })
   await bad({ auth: { kv: { backend: 'redis' } } })
   await bad(
     { auth: { kv: { backend: 'sql' } } },
@@ -188,5 +194,58 @@ test('redis KV backend and an unhealthy directory', async () => {
   })
   const svc = await createAuthService(ctx, { cwd: fs.mkdtempSync(path.join(tmp, 'redis-')) })
   assert.ok(svc.ban)
+  await svc.close()
+})
+
+test('ldap backend: auth.ini [ldap] maps to the LDAP options; an unreachable server is unhealthy', async () => {
+  const caFile = path.join(tmp, 'ca.pem')
+  fs.writeFileSync(caFile, 'PEM')
+  const ldap = {
+    url: 'ldap://127.0.0.1:1',
+    start_tls: true,
+    ca: caFile,
+    bind_dn: 'cn=svc,dc=example,dc=com',
+    bind_password: 'secret',
+    base_dn: 'dc=example,dc=com',
+    domains: ['example.com', 'example.net:postmaster'],
+    user_filter: '(uid={login})',
+    address_filter: '(mail={address})',
+    group_filter: '(member={dn})',
+    principal_filter: '(objectClass=*)',
+    disabled_filter: 'none',
+    email_attributes: ['mail'],
+    timeout: '200ms',
+  }
+  const { ctx } = context({ auth: { directory: { backend: 'ldap' }, ldap, kv: { backend: 'memory' } } })
+  const { authConfigSchema, ldapOptions } = await import('@haraka/auth')
+  const cfg = (await ctx.config.load('auth.ini', authConfigSchema)).current().value
+  const opts = await ldapOptions(cfg as never, tmp)
+  assert.deepEqual(opts.domains, ['example.com', { name: 'example.net', catchAll: 'postmaster' }])
+  assert.equal(opts.disabledFilter, null)
+  assert.deepEqual(opts.attributes, { emails: ['mail'] })
+  assert.deepEqual(opts.tlsOptions, { ca: ['PEM'] })
+  const plain = await ldapOptions(
+    {
+      ...cfg,
+      ldap: {
+        ...cfg.ldap,
+        ca: null,
+        disabled_filter: '(x=1)',
+        email_attributes: [],
+        user_filter: null,
+        address_filter: null,
+        group_filter: null,
+        principal_filter: null,
+      },
+    } as never,
+    tmp,
+  )
+  assert.equal(plain.disabledFilter, '(x=1)')
+  assert.equal(plain.tlsOptions, undefined)
+  assert.equal(plain.userFilter, undefined)
+  const svc = await createAuthService(ctx, { cwd: tmp })
+  assert.equal(svc.directory.capabilities.write, false)
+  await svc.start()
+  assert.equal(svc.health()[0]?.ok, false)
   await svc.close()
 })

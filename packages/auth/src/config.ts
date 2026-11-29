@@ -25,6 +25,27 @@ export const authConfigShape = {
     url: 'secret?',
     schema: 'string=haraka_directory',
   },
+  /** `backend = ldap`: read-only, users and groups from LDAP; mail domains listed here. */
+  ldap: {
+    url: 'url?',
+    start_tls: 'bool=false',
+    /** PEM CA bundle for ldaps/StartTLS; unset = the system CAs. */
+    ca: 'path?',
+    bind_dn: 'string?',
+    bind_password: 'secret?',
+    base_dn: 'string?',
+    /** `example.com`, or `example.com:postmaster` for a catch-all. */
+    domains: 'list=',
+    user_filter: 'string?',
+    address_filter: 'string?',
+    group_filter: 'string?',
+    principal_filter: 'string?',
+    /** `none` turns the disabled check off. */
+    disabled_filter: 'string?',
+    email_attributes: 'list=',
+    timeout: 'duration=5s',
+    cache_ttl: 'duration=60s',
+  },
   /** Sessions, TOTP enrolments and ban counters. `auto`: the server's KV service, else the SQL directory's table. */
   kv: {
     backend: 'enum:auto|sql|memory|redis=auto',

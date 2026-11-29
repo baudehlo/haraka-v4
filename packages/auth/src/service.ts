@@ -24,6 +24,7 @@ import {
 import { type AuthConfig, authConfigSchema } from './config.ts'
 import type { DirectoryBackend, TokenVerifier } from './directory.ts'
 import { DirectoryError } from './directory/errors.ts'
+import { createLdapDirectory, type LdapDirectoryOptions } from './directory/ldap.ts'
 import { openPostgresDb } from './directory/postgres.ts'
 import type { SqlDb } from './directory/sql-db.ts'
 import { SqlKeyValueStore } from './directory/sql-kv.ts'
@@ -89,6 +90,40 @@ export interface AuthServiceSeams {
 
 const HEALTH_INTERVAL_MS = 30_000
 
+/** auth.ini `[ldap]` → `createLdapDirectory` options. */
+export async function ldapOptions(cfg: AuthConfig, cwd: string): Promise<LdapDirectoryOptions> {
+  const l = cfg.ldap
+  if (!l.url || !l.bind_dn || !l.bind_password || !l.base_dn || l.domains.length === 0) {
+    throw new ConfigError(
+      'CONFIG_INVALID',
+      'auth.ini [ldap] needs url, bind_dn, bind_password, base_dn and domains',
+      [],
+    )
+  }
+  const domains = l.domains.map((d) => {
+    const [name, catchAll] = d.split(':') as [string, string | undefined]
+    return catchAll ? { name, catchAll } : name
+  })
+  return {
+    url: l.url,
+    startTls: l.start_tls,
+    ...(l.ca ? { tlsOptions: { ca: [await fs.readFile(path.resolve(cwd, l.ca), 'utf8')] } } : {}),
+    bindDn: l.bind_dn,
+    bindPassword: l.bind_password,
+    baseDn: l.base_dn,
+    domains,
+    separators: cfg.main.separators,
+    timeoutMs: l.timeout,
+    cacheTtlMs: l.cache_ttl,
+    ...(l.user_filter ? { userFilter: l.user_filter } : {}),
+    ...(l.address_filter ? { addressFilter: l.address_filter } : {}),
+    ...(l.group_filter ? { groupFilter: l.group_filter } : {}),
+    ...(l.principal_filter ? { principalFilter: l.principal_filter } : {}),
+    ...(l.disabled_filter ? { disabledFilter: l.disabled_filter === 'none' ? null : l.disabled_filter } : {}),
+    ...(l.email_attributes.length ? { attributes: { emails: l.email_attributes } } : {}),
+  }
+}
+
 async function openDirectory(
   cfg: AuthConfig,
   cwd: string,
@@ -116,7 +151,8 @@ async function openDirectory(
     return sql(await openPostgresDb({ connectionString: cfg.directory.url, schema: cfg.directory.schema }))
   }
   if (cfg.directory.backend === 'ldap') {
-    throw new ConfigError('CONFIG_INVALID', 'auth.ini [directory] backend = ldap needs the ldap section', [])
+    const directory = createLdapDirectory(await ldapOptions(cfg, cwd))
+    return { directory, db: null, close: () => directory.close() }
   }
   const file = path.resolve(cwd, cfg.directory.path)
   await fs.mkdir(path.dirname(file), { recursive: true })
@@ -308,7 +344,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
   let healthy: { ok: boolean; detail: string } = { ok: true, detail: directory.name }
   const ping = async () => {
     try {
-      await directory.domain('health.invalid')
+      await directory.lookup('health-check@health.invalid')
       healthy = { ok: true, detail: directory.name }
     } catch (err) {
       healthy = { ok: false, detail: err instanceof DirectoryError ? err.code : String(err) }
@@ -352,6 +388,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
     ],
     async start() {
       await bootstrap(cfg, directory, log)
+      await ping()
       timer = setInterval(() => void ping(), HEALTH_INTERVAL_MS)
       timer.unref()
     },
