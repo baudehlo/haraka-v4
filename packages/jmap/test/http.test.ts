@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import type { DirectoryBackend, Principal } from '@haraka/auth'
@@ -206,6 +207,26 @@ describe('jmap service factory', () => {
     const session = (await res?.json()) as Json
     assert.equal(session.apiUrl, 'https://mail.example.com/jmap/api')
     assert.equal(session.capabilities['urn:ietf:params:jmap:websocket'].url, 'wss://mail.example.com/jmap/ws')
+    const wsMount = service.http?.find((m) => m.prefix === '/jmap/ws')
+    assert.equal(typeof wsMount?.upgrade, 'function')
+    const upgradeServer = createServer()
+    upgradeServer.on('upgrade', (req, socket, head) => wsMount?.upgrade?.(req, socket, head))
+    await new Promise<void>((r) => upgradeServer.listen(0, '127.0.0.1', r))
+    const sock = new WebSocket(`ws://127.0.0.1:${(upgradeServer.address() as AddressInfo).port}/jmap/ws`, {
+      protocols: ['jmap'],
+      headers: { authorization: 'Bearer t' },
+    } as unknown as string[])
+    await new Promise((r, j) => {
+      sock.onopen = r
+      sock.onerror = j
+    })
+    assert.equal(sock.protocol, 'jmap')
+    sock.close()
+    await new Promise((r) => {
+      sock.onclose = r
+    })
+    upgradeServer.closeAllConnections()
+    await new Promise((r) => upgradeServer.close(r))
     assert.equal(service.health?.()[0]?.ok, true)
     const jmap = (service as unknown as { jmap: Parameters<typeof serveJmap>[0] }).jmap
     const http = serveJmap(jmap)
