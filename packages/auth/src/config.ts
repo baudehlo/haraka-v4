@@ -3,7 +3,10 @@ import { type Infer, type Shape, schema } from '@haraka/config'
 /** `auth.ini`. Durations are milliseconds once validated. */
 export const authConfigShape = {
   main: {
-    /** Advertisement order. CRAM-MD5 also needs `cram_md5` (06 M16: off by default). */
+    /**
+     * Advertisement order. CRAM-MD5 also needs `cram_md5` (06 M16: off by default); EXTERNAL (verified TLS client
+     * certificates) is offered only on connections that have one.
+     */
     mechanisms: 'list=SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN LOGIN OAUTHBEARER XOAUTH2',
     /** Keep CRAM-MD5 contexts (password-equivalent for CRAM-MD5) when passwords are set. */
     cram_md5: 'bool=false',

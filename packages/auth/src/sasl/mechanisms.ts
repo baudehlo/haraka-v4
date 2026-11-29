@@ -213,3 +213,19 @@ export function cramMd5Mechanism(auth: Authenticator, now: () => number = Date.n
       }),
   }
 }
+
+/** RFC 4422 Appendix A EXTERNAL: the TLS client certificate authenticates; the response is an optional authzid. */
+export function externalMechanism(auth: Authenticator): SaslMechanism {
+  return {
+    name: 'EXTERNAL',
+    requiresTls: true,
+    channelBinding: false,
+    verifies: ['certificate'],
+    start: (ctx) =>
+      conversation(async function* (initial, signal) {
+        const authzid = text(initial ?? (yield EMPTY))
+        if (authzid === null) return fromResult(auth.fail(ctx, '', 'EXTERNAL', 'malformed'))
+        return fromResult(await auth.certificate(ctx, authzid || null, signal()))
+      }),
+  }
+}

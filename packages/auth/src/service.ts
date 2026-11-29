@@ -34,6 +34,7 @@ import { createOidcVerifier } from './oidc.ts'
 import { Authenticator } from './sasl/authenticator.ts'
 import {
   cramMd5Mechanism,
+  externalMechanism,
   loginMechanism,
   oauthBearerMechanism,
   plainMechanism,
@@ -220,6 +221,7 @@ function mechanisms(
     OAUTHBEARER: () => oauthBearerMechanism(auth, oauth),
     XOAUTH2: () => xoauth2Mechanism(auth, oauth),
     'CRAM-MD5': () => cramMd5Mechanism(auth),
+    EXTERNAL: () => externalMechanism(auth),
   }
   const out: SaslMechanism[] = []
   for (const name of cfg.main.mechanisms) {

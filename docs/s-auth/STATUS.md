@@ -12,7 +12,7 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 | Part | Where | Tests |
 | --- | --- | --- |
 | scrypt PHC hashes, OpaqueString normalisation, rehash on new parameters | `src/password.ts` | `test/password-totp.test.ts` |
-| PLAIN, LOGIN, SCRAM-SHA-256, SCRAM-SHA-256-PLUS (tls-exporter, tls-server-end-point), OAUTHBEARER, XOAUTH2, CRAM-MD5 (off by default) | `src/sasl/*` | `test/sasl.test.ts` (RFC 7677 vector; a client written from RFC 5802 in `test/support.ts`) |
+| PLAIN, LOGIN, SCRAM-SHA-256, SCRAM-SHA-256-PLUS (tls-exporter, tls-server-end-point), OAUTHBEARER, XOAUTH2, CRAM-MD5 (off by default), EXTERNAL (client certificates, opt-in) | `src/sasl/*` | `test/sasl.test.ts` (RFC 7677 vector; a client written from RFC 5802 in `test/support.ts`) |
 | One `Authenticator` for every protocol: throttle, disabled, app-password scopes, TOTP rule, authzid, failure sinks | `src/sasl/authenticator.ts` | `test/sasl.test.ts` |
 | OIDC JWT verifier (discovery, JWKS, iss/aud/exp, scope) | `src/oidc.ts` | `test/oidc.test.ts` (local issuer on 127.0.0.1:245xx) |
 | Directory: principals (individual, group, list, shared, resource), domains (local, relay, alias, catch-all), aliases, tenants, quotas, roles, app passwords, TOTP, SCRAM keys | `src/directory/sql.ts`, `resolve.ts` | `conformance/auth/directory-kit.ts` on SQLite and on Postgres 17 (container) |
@@ -21,7 +21,8 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 | Admin API: `/api/v1/directory/*`, `/api/v1/me/*`, `/api/v1/bans/*` with operator/tenant/user scopes | `src/web/admin.ts` | `test/admin.test.ts` |
 | Read-only LDAP directory (ldapts), `[ldap]` in auth.ini | `src/directory/ldap.ts` | `test/ldap*.test.ts` (osixia/openldap container) |
 | Auto-ban, memory and Redis KV | `packages/ban` | `packages/ban/test` (Valkey container) |
-| Service factory (`auth.ini`, `ban.ini`), bootstrap operator, health | `src/service.ts`, `src/config.ts` | `test/service.test.ts` (also checks it fits haraka's `ServiceFactory`) |
+| Composed by the real server (`createServer`, library mode): SMTP AUTH SCRAM, `/auth/token`, admin API | — | `test/server.test.ts` |
+| Service factory (`auth.ini`, `ban.ini`), bootstrap operator and accounts file, health | `src/service.ts`, `src/config.ts` | `test/service.test.ts` (also checks it fits haraka's `ServiceFactory`) |
 
 ## Numbers
 
@@ -30,12 +31,10 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 
 ## Gaps
 
-- EXTERNAL (client certificates) not built. CRAM-MD5 is built, off by default (D15).
 - TOTP secrets are stored unencrypted in the directory (protect the database); WebAuthn not built.
-- No impersonation (D18); no audit log of admin changes.
+- No impersonation (D18); the admin audit trail is log lines only (D34).
 - auth.ini changes need a restart (D31).
 - Web login over plain HTTP is not refused (only Basic is, when the listener says so).
-- Account locks cannot be lifted early through the API (ban.md).
 
 ## Re-run
 

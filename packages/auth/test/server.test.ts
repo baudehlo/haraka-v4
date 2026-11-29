@@ -93,7 +93,9 @@ test('HTTP: /auth/token, then the admin API as the bootstrap operator', async ()
   })
   assert.equal(res.status, 200)
   const { access_token } = (await res.json()) as { access_token: string }
-  const list = await fetch(`${base}/api/v1/directory/principals`, { headers: { authorization: `Bearer ${access_token}` } })
+  const list = await fetch(`${base}/api/v1/directory/principals`, {
+    headers: { authorization: `Bearer ${access_token}` },
+  })
   const names = ((await list.json()) as { items: { name: string }[] }).items.map((p) => p.name)
   assert.deepEqual(names, ['alice@suite.test', 'root@suite.test'])
   const anonymous = await fetch(`${base}/api/v1/me`)

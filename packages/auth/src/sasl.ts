@@ -55,7 +55,7 @@ export interface SaslMechanism {
   /** -PLUS mechanisms need a channel binding from TlsInfo. */
   readonly channelBinding: boolean
   /** Credential kinds the mechanism can verify, for matching against directory capabilities. */
-  readonly verifies: readonly ('password' | 'scram' | 'token')[]
+  readonly verifies: readonly ('password' | 'scram' | 'token' | 'certificate')[]
   start(ctx: SaslContext): SaslExchange
 }
 

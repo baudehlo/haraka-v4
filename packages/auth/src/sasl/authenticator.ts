@@ -51,6 +51,16 @@ const domainOf = (p: Principal): DomainName | null => {
   return at > 0 ? ((email as string).slice(at + 1).toLowerCase() as DomainName) : null
 }
 
+/** `emailAddress`, else `CN`, from a subject as Node prints it (`C=NL\nCN=alice\nemailAddress=a@b`). */
+export function certificateLogin(subject: string): string | null {
+  const fields = new Map<string, string>()
+  for (const part of subject.split(/\n|,(?=\s*[A-Za-z]+=)/)) {
+    const eq = part.indexOf('=')
+    if (eq > 0) fields.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim())
+  }
+  return fields.get('emailAddress') || fields.get('CN') || null
+}
+
 export function identityOf(
   principal: Principal,
   username: string,
@@ -208,6 +218,29 @@ export class Authenticator {
       return this.succeed(ctx, principal, username, 'CRAM-MD5', 'password')
     } catch (err) {
       return this.#error(ctx, username, 'CRAM-MD5', err)
+    }
+  }
+
+  /**
+   * RFC 4422 Appendix A EXTERNAL over a verified TLS client certificate: the login is the certificate's
+   * `emailAddress` (else its CN); an authzid must name the same principal.
+   */
+  async certificate(ctx: SaslContext, authzid: string | null, signal?: Cancellable): Promise<AuthResult> {
+    const peer = ctx.tls?.verified ? ctx.tls.peer : null
+    const login = peer ? certificateLogin(peer.subject) : null
+    const label = login ?? ''
+    if (!login) return this.fail(ctx, label, 'EXTERNAL', 'bad-credentials')
+    try {
+      const refused = await this.throttled(ctx, login, signal)
+      if (refused) return refused
+      const principal = await this.#principal(login, signal)
+      if (typeof principal === 'string') return this.fail(ctx, login, 'EXTERNAL', principal)
+      if (!(await this.authorize(principal.id, authzid, signal)))
+        return this.fail(ctx, login, 'EXTERNAL', 'bad-credentials')
+      const ok = this.succeed(ctx, principal, login, 'EXTERNAL', 'certificate')
+      return ok.ok && authzid ? { ok: true, identity: { ...ok.identity, authzid } } : ok
+    } catch (err) {
+      return this.#error(ctx, login, 'EXTERNAL', err)
     }
   }
 

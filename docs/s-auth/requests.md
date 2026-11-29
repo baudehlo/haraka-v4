@@ -10,6 +10,8 @@
 - feat(auth): web sessions, CSRF, TOTP, app passwords
 - feat(auth): directory admin API under /api/v1
 - feat(ban): auto-ban per IP (/64) and account
+- feat(auth): SASL EXTERNAL with client certificates
+- feat(auth): audit log of admin API changes
 
 ## s-server (`packages/haraka`)
 

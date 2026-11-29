@@ -28,6 +28,7 @@ export function createSaslService(options: SaslServiceOptions): SaslServiceImpl 
     if (m.channelBinding && !(ctx.tls && (ctx.tls.version === 'TLSv1.3' || ctx.tlsServerEndPoint))) return false
     if (m.verifies.includes('scram') && !auth.directory.capabilities.scram) return false
     if (m.verifies.includes('token') && auth.tokens.length === 0) return false
+    if (m.verifies.includes('certificate') && !(ctx.tls?.verified && ctx.tls.peer)) return false
     return true
   }
 
