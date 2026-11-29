@@ -8,6 +8,8 @@ export const imapConfigShape = {
     /** LOGINDISABLED until TLS (06 M16). */
     login_requires_tls: 'bool=true',
     greeting: 'string=Haraka IMAP ready',
+    /** RFC 9698 JMAPACCESS: the JMAP session URL (`https://mail.example.com/.well-known/jmap`); unset hides it. */
+    jmap_url: 'string?',
   },
   listener: {
     imap: 'string=[::]:143',
