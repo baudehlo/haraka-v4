@@ -10,18 +10,15 @@ import { reply } from '../src/replies.ts'
 import { memoryDirectory } from './support/directory.ts'
 import { counts, logger, MESSAGE, memoryStore, stored } from './support/harness.ts'
 
-let nextPort = 21900
-
 async function serve(
   handler: ProtocolHandler<unknown, unknown>,
   log: Logger,
   newId?: () => SessionId,
 ): Promise<RunningListener & { port: number }> {
-  const port = nextPort++
   const listener = await createWireDriver(newId ? { newId } : {}).listen(
     {
       options: {
-        listener: { name: 'lmtp' as ListenerName, protocol: 'lmtp', host: '127.0.0.1', port, implicitTls: false },
+        listener: { name: 'lmtp' as ListenerName, protocol: 'lmtp', host: '127.0.0.1', port: 0, implicitTls: false },
         tls: { mode: 'none', certStore: { name: 'none', lookup: async () => null } },
         proxy: { enabled: false, versions: [1, 2], trusted: [], headerTimeoutMs: 30_000 },
         timeouts: { idleMs: 30_000, writeStallMs: 30_000 },
@@ -34,7 +31,7 @@ async function serve(
     },
     log,
   )
-  return Object.assign(listener, { port })
+  return Object.assign(listener, { port: listener.info.port })
 }
 
 function setup(extra: Partial<LmtpHandlerOptions> = {}, onLine?: (l: string) => void) {

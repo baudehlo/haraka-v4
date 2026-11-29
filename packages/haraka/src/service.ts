@@ -1,4 +1,6 @@
 import type { Cancellable, HookKernel, Logger, MaybePromise, Protocol, Services } from '@haraka/core'
+import type { IncomingMessage } from 'node:http'
+import type { Duplex } from 'node:stream'
 import type { ConfigLoader } from '@haraka/config'
 import type { ProtocolHandler } from '@haraka/wire'
 import type { HarakaHooks } from './hooks.ts'
@@ -48,14 +50,20 @@ export interface TcpMount {
 }
 
 /**
- * Routes on the shared HTTP(S) listener. `auth` says which credentials the server checks before calling `handle`:
- * `none` (autoconfig, static webmail assets), `user` (JMAP, webmail API), `operator` (admin API).
+ * Routes on the shared HTTP(S) listener. `auth` says who may call `handle`: `none` (autoconfig, static webmail
+ * assets), `user` (JMAP, webmail API: the mount authenticates the user itself, through the directory or s-auth's
+ * verifier), `operator` (admin API: the server checks the http.ini admin token before calling `handle`).
  */
 export interface HttpMount {
   /** Path prefix, e.g. `/jmap`, `/.well-known/jmap`, `/webmail`, `/api/v1`. Longest prefix wins. */
   readonly prefix: string
   readonly auth: 'none' | 'user' | 'operator'
   handle(request: Request, signal: Cancellable): Promise<Response>
+  /**
+   * An HTTP upgrade (RFC 8887 JMAP over WebSocket) on this prefix: the raw node:http request and socket, which a WHATWG
+   * Request cannot carry. The mount checks credentials itself; without `upgrade` the server refuses the upgrade.
+   */
+  upgrade?(request: IncomingMessage, socket: Duplex, head: Buffer): void
 }
 
 export interface ServiceHealth {

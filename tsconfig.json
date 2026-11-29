@@ -23,7 +23,8 @@
     "test/**/*.ts",
     "tools/**/*.ts",
     "bench/**/*.ts",
-    "conformance/**/*.ts"
+    "conformance/**/*.ts",
+    "examples/**/*.ts"
   ],
   "exclude": ["**/node_modules/**", "bench/v3/**"]
 }

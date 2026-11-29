@@ -142,6 +142,8 @@ Design: `/Users/matt/Dev/research/haraka-v4-2026/` (00-RECOMMENDATION.md, 07, 08
 - Published packages ship `.js` + `.d.ts` from `npm run build` (Node does not strip types under `node_modules`).
 - No `any` in public types without a WHY comment. No `console.*` in `packages/*/src` (lint).
 - No `worker_threads` (08 §11.3, lint): synchronous drivers run in separate store processes.
+- Tests bind port 0 and read the chosen port back; never a fixed port (N8). Docker test containers get unique names
+  (`conformance/lib/docker.ts`), and SIGKILLed children run without NODE_V8_COVERAGE (`withoutCoverage`, N7).
 - A CLI runs its main only under `if (import.meta.main)`, so the import-all test can load every file.
 - Lint and format with Biome, not ESLint or Prettier: `npm run lint`, `npm run format:check`, `npm run format` (fixes
   both). There is no `prettier` script in this repo; this overrides the family script names above.

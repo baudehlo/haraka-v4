@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
-import { createMemoryBlobStore, createMemoryDriver, threadIdFor, uidSet } from '@haraka/store'
+import { createMemoryBlobStore, createMemoryDriver, ThreadAssigner, threadIdFor, uidSet } from '@haraka/store'
 import { ALICE, boxId, collect, input, message, ORIGIN, service } from '../../../conformance/store/kit.ts'
 
 describe('thread assignment at append (decision N5)', () => {
@@ -43,6 +43,28 @@ describe('thread assignment at append (decision N5)', () => {
     const alice = await (await setup())(ALICE)
     const root = await alice.add(message('root'))
     assert.equal(await alice.add(message('r', { 'In-Reply-To': '<mroot@example.com>' })), root)
+  })
+
+  it('joins an In-Reply-To-only reply to a recently stored parent, and evicts the oldest ids', async () => {
+    const alice = await (await setup())(ALICE)
+    const root = await alice.add(message('root'))
+    const child = await alice.add(message('c', { 'In-Reply-To': '<mroot@example.com>' }))
+    const grandchild = await alice.add(message('g', { 'In-Reply-To': '<mc@example.com>' }))
+    assert.equal(child, root)
+    assert.equal(grandchild, root)
+    const small = new ThreadAssigner(1)
+    const keys = (id: string, parent: string | null = null) => ({
+      messageId: id,
+      inReplyTo: parent,
+      references: [],
+      baseSubject: '',
+      isReply: false,
+      date: 0,
+    })
+    const z = small.assign(ALICE, keys('<z@x>'))
+    assert.equal(small.assign(ALICE, keys('<a@x>', '<z@x>')), z)
+    small.assign(ALICE, keys('<b@x>'))
+    assert.notEqual(small.assign(ALICE, keys('<c@x>', '<a@x>')), z)
   })
 
   it('keeps accounts apart and gives id-less messages their own thread', async () => {

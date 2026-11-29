@@ -112,17 +112,8 @@ async function rawPeer(onLine: (line: string, n: number) => string | null, greet
     socket.on('error', () => undefined)
   })
   servers.push(server)
-  for (let port = 22800 + Math.floor(Math.random() * 90); ; port++) {
-    try {
-      await new Promise<void>((resolve, reject) => {
-        server.once('error', reject)
-        server.listen(port, '127.0.0.1', () => resolve())
-      })
-      return port
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw err
-    }
-  }
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  return (server.address() as net.AddressInfo).port
 }
 
 describe('SmtpTransport against a v4-engine peer', () => {

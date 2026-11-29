@@ -1,0 +1,357 @@
+import { SseParser } from './sse.ts'
+import {
+  CAPABILITY,
+  type CoreCapability,
+  type Id,
+  type Invocation,
+  type ResultReference,
+  type Session,
+  type StateChange,
+  type UploadResponse,
+} from './types.ts'
+
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
+
+export interface JmapClientOptions {
+  /** The session resource (`/.well-known/jmap` or its redirect target). */
+  readonly sessionUrl: string
+  readonly fetch?: FetchLike
+  /** Headers added to every request: the CSRF token for cookie sessions, or `Authorization`. */
+  readonly headers?: () => Readonly<Record<string, string>>
+  /** Called once per request answered 401, before the request fails. */
+  readonly onUnauthenticated?: () => void
+}
+
+/**
+ * A request-level problem (RFC 8620 §3.6.1, `type` = the problem URN or `http`), a method-level error
+ * (§3.6.2, `method` set) or `unauthenticated` / `network`.
+ */
+export class JmapError extends Error {
+  readonly type: string
+  readonly status: number | undefined
+  readonly method: string | undefined
+  constructor(type: string, message: string, opts: { status?: number; method?: string } = {}) {
+    super(message)
+    this.name = 'JmapError'
+    this.type = type
+    this.status = opts.status
+    this.method = opts.method
+  }
+}
+
+const USING: Readonly<Record<string, readonly string[]>> = {
+  Core: [],
+  Mailbox: [CAPABILITY.mail],
+  Email: [CAPABILITY.mail],
+  Thread: [CAPABILITY.mail],
+  SearchSnippet: [CAPABILITY.mail],
+  Identity: [CAPABILITY.mail, CAPABILITY.submission],
+  EmailSubmission: [CAPABILITY.mail, CAPABILITY.submission],
+  VacationResponse: [CAPABILITY.mail, CAPABILITY.vacation],
+  Quota: [CAPABILITY.quota],
+  SieveScript: [CAPABILITY.sieve],
+}
+
+/** The capabilities a method needs in `using`; unknown types get only core. */
+export function capabilitiesFor(method: string): readonly string[] {
+  return USING[method.slice(0, method.indexOf('/'))] ?? []
+}
+
+/** RFC 6570 level 1 expansion, as RFC 8620 §2 requires for downloadUrl, uploadUrl and eventSourceUrl. */
+export function expandTemplate(template: string, vars: Readonly<Record<string, string>>): string {
+  return template.replace(/\{([^}]+)\}/g, (_, name: string) =>
+    encodeURIComponent(vars[name] ?? '').replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`),
+  )
+}
+
+interface PendingCall {
+  readonly method: string
+  readonly args: Record<string, unknown>
+  readonly id: string
+  resolve(value: unknown): void
+  reject(err: unknown): void
+}
+
+/** A handle on one call of a batch: `ref` builds a back-reference (RFC 8620 §3.7) to its result. */
+export interface CallHandle<T> {
+  readonly id: string
+  readonly result: Promise<T>
+  ref(path: string): ResultReference
+}
+
+export class Batch {
+  readonly #client: JmapClient
+  readonly #calls: PendingCall[] = []
+  constructor(client: JmapClient) {
+    this.#client = client
+  }
+
+  call<T = Record<string, unknown>>(method: string, args: Record<string, unknown>): CallHandle<T> {
+    const id = this.#client.nextCallId()
+    let resolve!: (v: unknown) => void
+    let reject!: (e: unknown) => void
+    const result = new Promise<T>((res, rej) => {
+      resolve = res as (v: unknown) => void
+      reject = rej
+    })
+    // A caller that awaits only the last call of a batch must not see an unhandled rejection from an earlier one.
+    result.catch(() => {})
+    this.#calls.push({ method, args, id, resolve, reject })
+    return { id, result, ref: (path) => ({ resultOf: id, name: method, path }) }
+  }
+
+  send(signal?: AbortSignal): Promise<void> {
+    return this.#client.send(this.#calls.splice(0), signal)
+  }
+}
+
+interface SessionWaiter {
+  readonly promise: Promise<Session>
+}
+
+/**
+ * JMAP over HTTP (RFC 8620): the session, method calls batched per microtask, uploads, downloads and push over
+ * an event stream. One account: the primary mail account.
+ */
+export class JmapClient {
+  readonly #options: JmapClientOptions
+  readonly #fetch: FetchLike
+  #session: Session | undefined
+  #sessionLoad: SessionWaiter | undefined
+  #queue: PendingCall[] = []
+  #flushScheduled = false
+  #callSeq = 0
+
+  constructor(options: JmapClientOptions) {
+    this.#options = options
+    this.#fetch = options.fetch ?? ((input, init) => fetch(input, init))
+  }
+
+  get session(): Session {
+    if (this.#session === undefined) throw new JmapError('notConnected', 'connect() first')
+    return this.#session
+  }
+
+  get accountId(): Id {
+    const id = this.session.primaryAccounts[CAPABILITY.mail]
+    if (id === undefined) throw new JmapError('noMailAccount', 'the session has no primary mail account')
+    return id
+  }
+
+  get core(): CoreCapability {
+    return this.session.capabilities[CAPABILITY.core] as CoreCapability
+  }
+
+  hasCapability(uri: string): boolean {
+    return this.#session !== undefined && uri in this.#session.capabilities
+  }
+
+  nextCallId(): string {
+    this.#callSeq += 1
+    return `c${this.#callSeq}`
+  }
+
+  /** Fetches the session resource; later calls share one load until it settles. */
+  connect(signal?: AbortSignal): Promise<Session> {
+    if (this.#sessionLoad !== undefined) return this.#sessionLoad.promise
+    const promise = this.#loadSession(signal).finally(() => {
+      this.#sessionLoad = undefined
+    })
+    this.#sessionLoad = { promise }
+    return promise
+  }
+
+  async #loadSession(signal?: AbortSignal): Promise<Session> {
+    const res = await this.#http(this.#options.sessionUrl, { method: 'GET', signal })
+    const raw = (await res.json()) as Session
+    const base = res.url || this.#options.sessionUrl
+    // new URL() percent-encodes the braces of a relative template; put them back.
+    const resolve = (u: string): string => new URL(u, base).href.replace(/%7B/gi, '{').replace(/%7D/gi, '}')
+    this.#session = {
+      ...raw,
+      apiUrl: resolve(raw.apiUrl),
+      downloadUrl: resolve(raw.downloadUrl),
+      uploadUrl: resolve(raw.uploadUrl),
+      eventSourceUrl: resolve(raw.eventSourceUrl),
+    }
+    return this.#session
+  }
+
+  async #http(url: string, init: RequestInit): Promise<Response> {
+    let res: Response
+    try {
+      res = await this.#fetch(url, {
+        ...init,
+        credentials: 'same-origin',
+        headers: { ...init.headers, ...this.#options.headers?.() },
+      })
+    } catch (err) {
+      if (init.signal?.aborted) throw err
+      throw new JmapError('network', (err as Error).message)
+    }
+    if (res.status === 401) {
+      this.#options.onUnauthenticated?.()
+      throw new JmapError('unauthenticated', 'the session has expired', { status: 401 })
+    }
+    if (!res.ok) throw await problem(res)
+    return res
+  }
+
+  /** One method call, sent with every other call made in the same microtask. */
+  call<T = Record<string, unknown>>(method: string, args: Record<string, unknown> = {}): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.#queue.push({ method, args, id: this.nextCallId(), resolve: resolve as (v: unknown) => void, reject })
+      if (this.#flushScheduled) return
+      this.#flushScheduled = true
+      queueMicrotask(() => {
+        this.#flushScheduled = false
+        this.send(this.#queue.splice(0)).catch(() => {})
+      })
+    })
+  }
+
+  batch(): Batch {
+    return new Batch(this)
+  }
+
+  /** Sends calls in as few requests as `maxCallsInRequest` allows; settles every call's promise. */
+  async send(calls: readonly PendingCall[], signal?: AbortSignal): Promise<void> {
+    if (calls.length === 0) return
+    try {
+      if (this.#session === undefined) await this.connect(signal)
+      const max = Math.max(1, this.core.maxCallsInRequest)
+      for (let i = 0; i < calls.length; i += max) await this.#request(calls.slice(i, i + max), signal)
+    } catch (err) {
+      for (const c of calls) c.reject(err)
+      throw err
+    }
+  }
+
+  async #request(calls: readonly PendingCall[], signal?: AbortSignal): Promise<void> {
+    const accountId = this.accountId
+    const using = new Set<string>([CAPABILITY.core])
+    const methodCalls: Invocation[] = calls.map((c) => {
+      for (const u of capabilitiesFor(c.method)) using.add(u)
+      const args = c.method.startsWith('Core/') || 'accountId' in c.args ? c.args : { accountId, ...c.args }
+      return [c.method, args, c.id]
+    })
+    const res = await this.#http(this.session.apiUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ using: [...using], methodCalls }),
+      signal,
+    })
+    const body = (await res.json()) as { methodResponses: Invocation[]; sessionState?: string }
+    const byId = new Map<string, PendingCall>(calls.map((c) => [c.id, c]))
+    for (const [name, args, id] of body.methodResponses) {
+      const call = byId.get(id)
+      if (call === undefined) continue
+      // A method may answer with several responses (RFC 8620 §3.4, e.g. /copy with onSuccessDestroyOriginal);
+      // the first one is the call's own.
+      byId.delete(id)
+      if (name === 'error') {
+        const type = String(args.type ?? 'serverFail')
+        call.reject(new JmapError(type, String(args.description ?? type), { method: call.method }))
+      } else call.resolve(args)
+    }
+    for (const call of byId.values()) call.reject(new JmapError('serverFail', 'no response', { method: call.method }))
+    if (body.sessionState !== undefined && body.sessionState !== this.#session?.state) this.connect().catch(() => {})
+  }
+
+  async upload(blob: Blob, signal?: AbortSignal): Promise<UploadResponse> {
+    if (this.#session === undefined) await this.connect(signal)
+    const url = expandTemplate(this.session.uploadUrl, { accountId: this.accountId })
+    const res = await this.#http(url, {
+      method: 'POST',
+      headers: { 'content-type': blob.type || 'application/octet-stream' },
+      body: blob,
+      signal,
+    })
+    return (await res.json()) as UploadResponse
+  }
+
+  downloadUrl(blobId: Id, name: string, type: string): string {
+    return expandTemplate(this.session.downloadUrl, { accountId: this.accountId, blobId, name, type })
+  }
+
+  async download(blobId: Id, name: string, type: string, signal?: AbortSignal): Promise<Blob> {
+    const res = await this.#http(this.downloadUrl(blobId, name, type), { method: 'GET', signal })
+    return res.blob()
+  }
+
+  /**
+   * Push over the event source (RFC 8620 §7.3) until `signal` aborts. Reconnects after a dropped stream with
+   * backoff; `onOpen` runs on every (re)connect so the caller can resync whatever changed while disconnected.
+   */
+  async push(
+    onChange: (change: StateChange) => void,
+    signal: AbortSignal,
+    opts: { readonly types?: readonly string[]; readonly onOpen?: () => void; readonly backoffMs?: number } = {},
+  ): Promise<void> {
+    const base = opts.backoffMs ?? 1000
+    let delay = base
+    while (!signal.aborted) {
+      try {
+        if (this.#session === undefined) await this.connect(signal)
+        const url = expandTemplate(this.session.eventSourceUrl, {
+          types: opts.types?.join(',') ?? '*',
+          closeafter: 'no',
+          ping: '30',
+        })
+        const res = await this.#http(url, { method: 'GET', headers: { accept: 'text/event-stream' }, signal })
+        opts.onOpen?.()
+        delay = base
+        await readEvents(res, signal, (data) => onChange(JSON.parse(data) as StateChange))
+      } catch (err) {
+        if (signal.aborted || (err instanceof JmapError && err.type === 'unauthenticated')) return
+      }
+      await sleep(delay, signal)
+      delay = Math.min(delay * 2, 30 * base)
+    }
+  }
+}
+
+async function readEvents(res: Response, signal: AbortSignal, onState: (data: string) => void): Promise<void> {
+  if (res.body === null) return
+  const parser = new SseParser()
+  const decoder = new TextDecoder()
+  const reader = res.body.getReader()
+  const cancel = (): void => {
+    reader.cancel().catch(() => {})
+  }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return
+      for (const ev of parser.push(decoder.decode(value, { stream: true }))) {
+        if (ev.event === 'state') onState(ev.data)
+      }
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
+  })
+}
+
+async function problem(res: Response): Promise<JmapError> {
+  const text = await res.text()
+  try {
+    const p = JSON.parse(text) as { type?: string; detail?: string; title?: string }
+    if (typeof p.type === 'string')
+      return new JmapError(p.type, p.detail ?? p.title ?? `HTTP ${res.status}`, { status: res.status })
+  } catch {
+    // not a problem-details body (RFC 7807); fall through to the status line
+  }
+  return new JmapError('http', `HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`, { status: res.status })
+}

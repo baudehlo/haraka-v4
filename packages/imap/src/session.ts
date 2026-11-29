@@ -102,21 +102,46 @@ export type ImapEngineEvent =
       readonly size: number
       readonly sync: boolean
       readonly binary: boolean
+      /** Above the streaming threshold: the bytes arrive as `literal-chunk` events, not inside the command. */
+      readonly streamed: boolean
     }
+  /**
+   * A piece of an accepted streamed literal (APPEND above the threshold), in order, before its `command` event. The
+   * engine reads no further until `literal-ack`, so a slow blob writer holds the socket (backpressure).
+   */
+  | { readonly type: 'literal-chunk'; readonly bytes: Uint8Array; readonly final: boolean }
   | { readonly type: 'idle-done' }
   | { readonly type: 'auth-line'; readonly response: string }
   | { readonly type: 'limit'; readonly error: FramerError; readonly tag: string | null }
+  /** STARTTLS completed. */
+  | { readonly type: 'tls'; readonly tls: TlsInfo }
   | { readonly type: 'closed'; readonly error?: Error }
 
+/**
+ * The engine parses the next command only after the current one is answered: a batch of `responses` holding a
+ * tagged response, a continuation or an untagged BAD/BYE. After a tagged OK to STARTTLS, COMPRESS or LOGOUT it reads
+ * nothing until the matching `starttls`, `compress` or `logout` input. `state`, `mode` and `enable` take effect for
+ * the next command, so the session submits them before the responses that finish the current one.
+ */
 export type ImapEngineInput =
   | { readonly type: 'responses'; readonly responses: readonly Response[] }
   | { readonly type: 'accept-literal' }
   | { readonly type: 'reject-literal'; readonly response: Response }
+  /** The session consumed a `literal-chunk`; the engine may read the next. */
+  | { readonly type: 'literal-ack' }
   | { readonly type: 'mode'; readonly mode: 'command' | 'idle' | 'authenticate' }
+  /** The state the next command is parsed in (RFC 9051 §3). */
+  | { readonly type: 'state'; readonly state: ImapState }
   /** After the tagged OK to STARTTLS / COMPRESS. */
   | { readonly type: 'starttls' }
   | { readonly type: 'compress' }
-  | { readonly type: 'enable'; readonly utf8Accept?: boolean; readonly uidOnly?: boolean }
+  | {
+      readonly type: 'enable'
+      readonly utf8Accept?: boolean
+      readonly uidOnly?: boolean
+      readonly rev2?: boolean
+      readonly enabled?: readonly string[]
+    }
   | { readonly type: 'logout' }
 
 export type ImapEngine = Engine<ImapEngineInput, ImapEngineEvent>

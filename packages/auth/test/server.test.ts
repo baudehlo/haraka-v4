@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { after, before, test } from 'node:test'
+import { createServer, type LogRecord, type Server } from 'haraka'
+import { scramClient } from './support.ts'
+
+// The auth service composed by the real server (library mode): SMTP AUTH over the shared SASL service, and the
+// HTTP mounts on the shared listener.
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-server-'))
+const records: LogRecord[] = []
+let server: Server
+
+before(async () => {
+  const accounts = path.join(tmp, 'accounts.json')
+  fs.writeFileSync(accounts, JSON.stringify({ accounts: [{ login: 'alice@suite.test', password: 'alice-password' }] }))
+  server = await createServer({
+    config: {
+      services: ['@haraka/auth', 'smtp'],
+      me: 'mail.suite.test',
+      smtp: { 'listener:submission': { host: '127.0.0.1', port: 0, tls: 'none', auth: 'optional' } },
+      http: { main: { host: '127.0.0.1', port: 0 } },
+      auth: {
+        main: { scrypt_cost: 10, scram_iterations: 4096 },
+        directory: { path: path.join(tmp, 'directory.sqlite') },
+        bootstrap: { accounts, operator: 'root@suite.test', password: 'root-password' },
+      },
+    },
+    log: { sinks: [{ format: 'json', write: (r) => records.push(r) }] },
+  })
+  await server.listen()
+})
+after(async () => {
+  await server?.close()
+  fs.rmSync(tmp, { recursive: true, force: true })
+})
+
+function smtp(port: number) {
+  const s = net.connect(port, '127.0.0.1')
+  let buf = ''
+  const reply = () =>
+    new Promise<string>((resolve) => {
+      const scan = () => {
+        const lines = buf.split('\r\n')
+        const done = lines.findIndex((l) => /^\d{3} /.test(l))
+        if (done >= 0) {
+          const out = lines.slice(0, done + 1).join('\n')
+          buf = lines.slice(done + 1).join('\r\n')
+          return resolve(out)
+        }
+        s.once('data', (d) => {
+          buf += d
+          scan()
+        })
+      }
+      scan()
+    })
+  return { send: (line: string) => s.write(`${line}\r\n`), reply, close: () => s.destroy() }
+}
+
+test('SMTP AUTH SCRAM-SHA-256 through the shared SASL service; PLAIN is not offered without TLS', async () => {
+  const port = server.listeners.find((l) => l.name === 'submission')?.port as number
+  const c = smtp(port)
+  await c.reply()
+  c.send('EHLO client.test')
+  const ehlo = await c.reply()
+  assert.match(ehlo, /AUTH SCRAM-SHA-256$/m)
+  const client = scramClient('alice@suite.test', 'alice-password')
+  c.send(`AUTH SCRAM-SHA-256 ${Buffer.from(client.first).toString('base64')}`)
+  const first = await c.reply()
+  assert.match(first, /^334 /)
+  const { message } = client.final(Buffer.from(first.slice(4), 'base64').toString())
+  c.send(Buffer.from(message).toString('base64'))
+  let done = await c.reply()
+  if (done.startsWith('334')) {
+    c.send('')
+    done = await c.reply()
+  }
+  assert.match(done, /^235 /)
+  c.send('QUIT')
+  await c.reply()
+  c.close()
+})
+
+test('HTTP: /auth/token, then the admin API as the bootstrap operator', async () => {
+  const base = `http://127.0.0.1:${server.http?.port}`
+  const res = await fetch(`${base}/auth/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'root@suite.test', password: 'root-password' }),
+  })
+  assert.equal(res.status, 200)
+  const { access_token } = (await res.json()) as { access_token: string }
+  const list = await fetch(`${base}/api/v1/directory/principals`, {
+    headers: { authorization: `Bearer ${access_token}` },
+  })
+  const names = ((await list.json()) as { items: { name: string }[] }).items.map((p) => p.name)
+  assert.deepEqual(names, ['alice@suite.test', 'root@suite.test'])
+  const anonymous = await fetch(`${base}/api/v1/me`)
+  assert.equal(anonymous.status, 401)
+})
