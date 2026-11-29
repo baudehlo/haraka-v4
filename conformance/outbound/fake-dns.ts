@@ -1,16 +1,13 @@
-import {
-  type DnsAnswer,
-  type DnsRecordMap,
-  type DnsRecordType,
-  type DnsResolver,
-  HarakaError,
-} from '@haraka/core'
+import { type DnsAnswer, type DnsRecordMap, type DnsRecordType, type DnsResolver, HarakaError } from '@haraka/core'
 
 export type ZoneRecords = { readonly [K in DnsRecordType]?: readonly DnsRecordMap[K][] }
 
 /** A name's records, or a failure the resolver reports for it (for one type or every type). */
 export interface ZoneEntry extends ZoneRecords {
-  readonly fail?: { readonly code: 'DNS_SERVFAIL' | 'DNS_TIMEOUT' | 'DNS_REFUSED'; readonly types?: readonly DnsRecordType[] }
+  readonly fail?: {
+    readonly code: 'DNS_SERVFAIL' | 'DNS_TIMEOUT' | 'DNS_REFUSED'
+    readonly types?: readonly DnsRecordType[]
+  }
 }
 
 /** Names absent from the zone are NXDOMAIN; a present name without the asked type is an empty NOERROR answer. */

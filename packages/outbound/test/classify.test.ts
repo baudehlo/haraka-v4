@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  classify,
-  parseDuration,
-  parseSchedule,
-  permanentStatus,
-  planRetry,
-} from '../src/index.ts'
+import { classify, parseDuration, parseSchedule, permanentStatus, planRetry } from '../src/index.ts'
 
 const reply = (code: number, enhanced: string | undefined, text: string) =>
   ({ code, ...(enhanced && { enhanced }), lines: [text] }) as never

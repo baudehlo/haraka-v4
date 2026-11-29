@@ -107,13 +107,14 @@ export class SmtpTransport implements OutboundTransport {
           const session = await this.#session(item, ip, host, policy, attempts, log, signal)
           client = session.client
           const result = await this.#send(client, item, pending, host, ip, policy, body, session.attempt)
-          void this.#o.pool.give(session.key, client)
+          this.#o.pool.give(session.key, client)
           return { ...result, tlsAttempts: attempts }
         } catch (err) {
           if (!(err instanceof SmtpFailure)) throw err
           client?.close('transaction failed')
           last = err.reply
-          permanent &&= err.reply.code >= 500
+          // a refused AUTH is the operator's credentials, not the message: retry
+          permanent &&= err.reply.code >= 500 && err.stage !== 'auth'
           log.info(`${host.exchange}[${ip}]:${host.port}: ${err.message}`)
           // a body stream cannot be read twice: the next host gets it on the next attempt
           if (client?.bodyUsed) return this.#unsent(pending, last, false, attempts)
@@ -173,7 +174,7 @@ export class SmtpTransport implements OutboundTransport {
     signal?: Cancellable,
   ): Promise<{ client: SmtpClient; key: string; attempt: TlsAttempt | null }> {
     const key = [ip, host.port, host.exchange, host.bindIp ?? '', this.#o.mode, host.auth?.user ?? ''].join('|')
-    const pooled = this.#o.pool.take(key)
+    const pooled = await this.#o.pool.take(key)
     if (pooled) {
       if (planTls(policy, pooled.capabilities, pooled.tls).step === 'proceed') {
         pooled.log.info(`reusing connection for ${item.id} (message ${pooled.messages + 1})`)

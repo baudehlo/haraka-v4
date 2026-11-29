@@ -14,7 +14,12 @@ describe('resolveMx', () => {
     },
     'null.test': { MX: [{ exchange: '', priority: 0 }] },
     'dotnull.test': { MX: [{ exchange: '.', priority: 0 }] },
-    'mixed.test': { MX: [{ exchange: '.', priority: 0 }, { exchange: 'mx.mixed.test', priority: 5 }] },
+    'mixed.test': {
+      MX: [
+        { exchange: '.', priority: 0 },
+        { exchange: 'mx.mixed.test', priority: 5 },
+      ],
+    },
     'implicit.test': { A: ['192.0.2.1'] },
     'servfail.test': { fail: { code: 'DNS_SERVFAIL' } },
   })

@@ -53,6 +53,8 @@ export interface SinkOptions {
   readonly me?: string
   readonly mode?: 'smtp' | 'lmtp'
   readonly tls?: { readonly key: string; readonly cert: string } | null
+  /** Offer STARTTLS without a certificate, so every handshake fails. */
+  readonly brokenTls?: boolean
   readonly pipelining?: boolean
   readonly dsn?: boolean
   readonly requireTls?: boolean
@@ -114,7 +116,7 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
     size(opts.maxSize ?? 0),
     enhancedStatusCodes,
     ...(opts.dsn === false ? [] : [dsn]),
-    ...(opts.tls ? [starttls] : []),
+    ...(opts.tls || opts.brokenTls ? [starttls] : []),
     ...(opts.requireTls ? [requireTls] : []),
     ...(opts.auth ? [auth(() => ['PLAIN', 'LOGIN'])] : []),
   ]
@@ -169,7 +171,7 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
       return send(conn, opts.onData?.(msg) ?? r(250, `queued as ${randomUUID()}`, '2.0.0'))
     }
     if (ev.type !== 'command') return
-    commands.push(`${s.n}: ${ev.raw}`)
+    commands.push(`${s.n}: ${ev.raw}${ev.pipelined ? ' [pipelined]' : ''}`)
     const c = ev.command
     switch (c.verb) {
       case 'EHLO':
@@ -211,7 +213,9 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
           s.authStep = 'user'
           return send(conn, { code: 334, lines: [Buffer.from('Username:').toString('base64')] })
         }
-        const [, user = '', pass = ''] = Buffer.from(c.initialResponse ?? '', 'base64').toString().split('\0')
+        const [, user = '', pass = ''] = Buffer.from(c.initialResponse ?? '', 'base64')
+          .toString()
+          .split('\0')
         const good = user === opts.auth?.user && pass === opts.auth?.pass
         if (good) s.user = user
         return send(conn, good ? r(235, 'ok', '2.7.0') : r(535, 'bad credentials', '5.7.8'))
@@ -241,7 +245,7 @@ export async function startSink(opts: SinkOptions = {}): Promise<Sink> {
               port,
               implicitTls: false,
             },
-            tls: { mode: creds ? 'starttls' : 'none', certStore, handshakeTimeoutMs: 5000 },
+            tls: { mode: creds || opts.brokenTls ? 'starttls' : 'none', certStore, handshakeTimeoutMs: 5000 },
             proxy: { enabled: false, versions: [1, 2], trusted: [], headerTimeoutMs: 30_000 },
             timeouts: { idleMs: 60_000, writeStallMs: 30_000 },
             backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },

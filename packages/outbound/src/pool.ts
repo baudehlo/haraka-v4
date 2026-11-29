@@ -15,9 +15,9 @@ interface Parked {
 }
 
 /**
- * Idle connections by key (address, port, server name, source address, TLS state), so a later message to the same
- * host reuses one after RSET. A connection is checked out by one attempt at a time; the scheduler's per-destination
- * limit bounds how many exist.
+ * Idle connections by key (address, port, server name, source address, mode, AUTH user), so a later message to the
+ * same host reuses one. A connection is checked out by one attempt at a time and checked with RSET before reuse; the
+ * scheduler's per-destination limit bounds how many exist.
  */
 export class ConnectionPool {
   readonly #opts: PoolOptions
@@ -29,30 +29,33 @@ export class ConnectionPool {
     this.#opts = opts
   }
 
-  /** An idle, live connection for `key`, or null. */
-  take(key: string): SmtpClient | null {
+  #pop(key: string): SmtpClient | null {
     const list = this.#idle.get(key)
-    while (list?.length) {
-      const { client, timer } = list.pop() as Parked
-      clearTimeout(timer)
-      if (list.length === 0) this.#idle.delete(key)
-      if (client.closed) continue
-      this.reused++
-      return client
+    const parked = list?.pop()
+    if (!parked) return null
+    clearTimeout(parked.timer)
+    if (list?.length === 0) this.#idle.delete(key)
+    return parked.client
+  }
+
+  /** A parked connection for `key` that answered RSET, or null. */
+  async take(key: string): Promise<SmtpClient | null> {
+    for (let client = this.#pop(key); client; client = this.#pop(key)) {
+      if (await client.reset()) {
+        this.reused++
+        return client
+      }
+      client.close('RSET failed')
     }
     return null
   }
 
-  /** Parks a connection after a transaction: RSET first; closed when spent, broken or over the idle limit. */
-  async give(key: string, client: SmtpClient): Promise<void> {
+  /** Parks a connection after a transaction; closes it when spent or over the idle limit. */
+  give(key: string, client: SmtpClient): void {
     if (client.closed) return
     const list = this.#idle.get(key) ?? []
     if (this.#closed || client.messages >= this.#opts.maxMessages || list.length >= this.#opts.maxIdlePerKey) {
-      await client.quit()
-      return
-    }
-    if (!(await client.reset())) {
-      client.close('RSET failed')
+      void client.quit()
       return
     }
     const timer = setTimeout(() => this.#expire(key, client), this.#opts.idleMs)
@@ -62,12 +65,12 @@ export class ConnectionPool {
   }
 
   #expire(key: string, client: SmtpClient): void {
-    const list = this.#idle.get(key)
-    const i = list?.findIndex((p) => p.client === client) ?? -1
-    if (list && i >= 0) {
-      list.splice(i, 1)
-      if (list.length === 0) this.#idle.delete(key)
-    }
+    const list = this.#idle.get(key) as Parked[]
+    list.splice(
+      list.findIndex((p) => p.client === client),
+      1,
+    )
+    if (list.length === 0) this.#idle.delete(key)
     void client.quit()
   }
 
