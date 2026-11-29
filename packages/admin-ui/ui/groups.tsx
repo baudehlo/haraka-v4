@@ -1,0 +1,177 @@
+import type { JSX } from 'preact'
+import { useState } from 'preact/hooks'
+import type { Principal, PrincipalKind } from '../src/directory.ts'
+import { formatRoute } from '../src/routes.ts'
+import { emailAddress } from '../src/validate.ts'
+import { PrincipalTable } from './accounts.tsx'
+import { formValues, useAction, useApp, useLoad } from './hooks.ts'
+import { Card, ConfirmButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+
+export function Groups(): JSX.Element {
+  const { session, navigate, notify } = useApp()
+  const list = useLoad(async () => {
+    const [groups, lists] = await Promise.all([
+      session.directory.principals({ kind: 'group', limit: 500 }),
+      session.directory.principals({ kind: 'list', limit: 500 }),
+    ])
+    return [...groups.items, ...lists.items].sort((a, b) => a.name.localeCompare(b.name))
+  }, [])
+  const create = useAction()
+  const [problem, setProblem] = useState<string | null>(null)
+  const submit = (e: Event) => {
+    const f = formValues(e)
+    const name = emailAddress(f.name ?? '')
+    setProblem(name === null ? 'The address is not a valid email address.' : null)
+    if (name === null) return
+    void create.run(async () => {
+      const p = await session.directory.createPrincipal({
+        kind: (f.kind ?? 'group') as PrincipalKind,
+        name,
+        emails: [name],
+        ...(f.displayName ? { displayName: f.displayName } : {}),
+      })
+      notify(`Created ${p.name}`)
+      navigate(formatRoute({ view: 'groups', id: p.id }))
+    })
+  }
+  return (
+    <Page title="Groups & lists">
+      <p class="muted">
+        A group shares its members' permissions and delivers to all of them; a list is a mailing list that expands to
+        its members.
+      </p>
+      <ErrorText error={list.error} />
+      {list.data === undefined ? <Loading what="groups" /> : <PrincipalTable items={list.data} view="groups" />}
+      <Card title="New group or list">
+        <form class="form" onSubmit={submit}>
+          <label>
+            Kind
+            <select name="kind">
+              <option value="group">Group</option>
+              <option value="list">Mailing list</option>
+            </select>
+          </label>
+          <label>
+            Address
+            <input name="name" type="email" required autocomplete="off" />
+          </label>
+          <label>
+            Display name
+            <input name="displayName" autocomplete="off" />
+          </label>
+          <ErrorText error={problem ?? create.error} />
+          <button class="primary" type="submit" disabled={create.busy}>
+            Create
+          </button>
+        </form>
+      </Card>
+    </Page>
+  )
+}
+
+export function GroupDetail({ id }: { id: string }): JSX.Element {
+  const { session, navigate, notify } = useApp()
+  const group = useLoad(async () => {
+    const g = await session.directory.principal(id)
+    const members = await Promise.all(
+      (g.members ?? []).map((m) => session.directory.principal(m).catch(() => ({ id: m, name: m }) as Principal)),
+    )
+    return { g, members }
+  }, [id])
+  const action = useAction()
+  const [problem, setProblem] = useState<string | null>(null)
+  if (group.data === undefined)
+    return <Page title="Group">{group.error ? <ErrorText error={group.error} /> : <Loading what="group" />}</Page>
+  const { g, members } = group.data
+  const setMembers = (ids: readonly string[], message: string) =>
+    action.run(async () => {
+      await session.directory.updatePrincipal(g.id, { members: ids })
+      notify(message)
+      group.reload()
+    })
+  const add = (e: Event) => {
+    const form = e.currentTarget as HTMLFormElement
+    const address = emailAddress(formValues(e).member ?? '')
+    if (address === null) return setProblem('Enter the member’s email address.')
+    setProblem(null)
+    void action.run(async () => {
+      const found = (await session.directory.principals({ search: address, limit: 50 })).items.find(
+        (p) => p.name.toLowerCase() === address.toLowerCase() || p.emails.some((m) => m.toLowerCase() === address.toLowerCase()),
+      )
+      if (found === undefined) throw new Error(`No account has the address ${address}.`)
+      if (g.members?.includes(found.id)) throw new Error(`${address} is already a member.`)
+      await session.directory.updatePrincipal(g.id, { members: [...(g.members ?? []), found.id] })
+      form.reset()
+      notify(`Added ${found.name}`)
+      group.reload()
+    })
+  }
+  return (
+    <Page title={g.displayName ? `${g.displayName} <${g.name}>` : g.name}>
+      <p>
+        <a href={formatRoute({ view: 'groups' })}>← All groups and lists</a> <span class="muted">{g.kind}</span>
+      </p>
+      <Card title="Members">
+        <ErrorText error={problem ?? action.error} />
+        {members.length === 0 ? (
+          <p>No members yet.</p>
+        ) : (
+          <Table label="Members">
+            <thead>
+              <tr>
+                <th scope="col">Member</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((m) => (
+                <tr key={m.id}>
+                  <th scope="row">{m.name}</th>
+                  <td>{m.kind ?? ''}</td>
+                  <td>
+                    <button
+                      type="button"
+                      class="small"
+                      aria-label={`Remove ${m.name}`}
+                      onClick={() =>
+                        setMembers(
+                          (g.members ?? []).filter((x) => x !== m.id),
+                          `Removed ${m.name}`,
+                        )
+                      }
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+        <form class="inline" onSubmit={add}>
+          <label>
+            Add member by address
+            <input name="member" type="email" required autocomplete="off" />
+          </label>
+          <button type="submit" disabled={action.busy}>
+            Add member
+          </button>
+        </form>
+      </Card>
+      <Card title="Delete">
+        <ConfirmButton
+          label={`Delete ${g.kind}`}
+          confirm={`Delete ${g.name}?`}
+          onConfirm={() =>
+            action.run(async () => {
+              await session.directory.deletePrincipal(g.id)
+              notify(`Deleted ${g.name}`)
+              navigate(formatRoute({ view: 'groups' }))
+            })
+          }
+        />
+      </Card>
+    </Page>
+  )
+}

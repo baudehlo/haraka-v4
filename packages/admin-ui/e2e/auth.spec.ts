@@ -1,0 +1,82 @@
+import { expect, test } from '@playwright/test'
+import { AuthClient } from '../src/auth.ts'
+import { cookieFetch } from '../test/support/http.ts'
+import { totpNow } from '../test/support/totp.ts'
+import { newUser, OPERATOR, signIn, url, watchErrors } from './support.ts'
+
+test('sign in, reload keeps the session, sign out', async ({ page }) => {
+  const errors = watchErrors(page)
+  await page.goto('/admin/')
+  await page.getByLabel('Username or email').fill(OPERATOR.username)
+  await page.getByLabel('Password').fill('not-the-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toContainText('Wrong username')
+  await page.getByLabel('Password').fill(OPERATOR.password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible()
+  // the CSRF token lives in memory only
+  expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('an account with TOTP is asked for the code; a wrong code stays on the step', async ({ page }) => {
+  const user = await newUser('totp-login')
+  const f = cookieFetch(url())
+  const auth = new AuthClient(`${url()}/auth`, f)
+  await auth.login({ username: user.name, password: user.password })
+  const { secret } = await auth.totpSetup()
+  await auth.totpConfirm(totpNow(secret, -1))
+
+  await page.goto('/admin/')
+  await page.getByLabel('Username or email').fill(user.name)
+  await page.getByLabel('Password').fill(user.password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  const code = page.getByLabel('Authentication code')
+  await expect(code).toBeFocused()
+  await code.fill('000000')
+  await page.getByRole('button', { name: 'Verify' }).click()
+  await expect(page.getByRole('alert')).toContainText('Wrong')
+  await code.fill('12')
+  await page.getByRole('button', { name: 'Verify' }).click()
+  await expect(page.getByRole('alert')).toContainText('six digits')
+  await code.fill(totpNow(secret))
+  await code.press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: 'My account' })).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await signIn(page, OPERATOR.username, OPERATOR.password)
+})
+
+test('Back on the TOTP step returns to the sign-in form', async ({ page }) => {
+  const user = await newUser('totp-back')
+  const auth = new AuthClient(`${url()}/auth`, cookieFetch(url()))
+  await auth.login({ username: user.name, password: user.password })
+  await auth.totpConfirm(totpNow((await auth.totpSetup()).secret, -1))
+  await page.goto('/admin/')
+  await page.getByLabel('Username or email').fill(user.name)
+  await page.getByLabel('Password').fill(user.password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByLabel('Username or email')).toBeVisible()
+})
+
+test('keyboard only: sign in with Tab and Enter', async ({ page }) => {
+  await page.goto('/admin/')
+  await expect(page.getByLabel('Username or email')).toBeFocused()
+  await page.keyboard.type(OPERATOR.username)
+  await page.keyboard.press('Tab')
+  await page.keyboard.type(OPERATOR.password)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible()
+  // the skip link is the first stop, then the menu and sign-out, then the navigation
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
+  await page.getByRole('link', { name: 'Domains' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: 'Domains' })).toBeFocused()
+})

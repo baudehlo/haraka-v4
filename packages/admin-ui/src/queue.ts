@@ -1,4 +1,4 @@
-import type { QueueFilter, QueueItem, QueueState } from './server-api.ts'
+import type { Explanation, QueueFilter, QueueItem, QueueState, Reply } from './server-api.ts'
 
 /** An `@haraka/email-address` Address as JSON (`{ user, host, original }`), or a string. `<>` is the null sender. */
 export function addressText(a: unknown): string {
@@ -18,12 +18,33 @@ export function itemState(item: QueueItem, now: number): Exclude<QueueState, 'le
 
 /** The latest server reply recorded against a recipient, e.g. `451 4.4.3 DNS MX lookup ... failed`. */
 export function lastError(item: QueueItem): string {
-  for (const r of item.rcpts) {
-    if (r.lastReply === undefined) continue
-    return [String(r.lastReply.code), r.lastReply.enhanced, r.lastReply.lines.join(' ')].filter(Boolean).join(' ')
-  }
+  for (const r of item.rcpts) if (r.lastReply !== undefined) return replyText(r.lastReply)
   return item.quarantined?.reason ?? ''
 }
+
+export const replyText = (r: Reply | undefined): string =>
+  r === undefined ? '' : [String(r.code), r.enhanced, r.lines.join(' ')].filter(Boolean).join(' ')
+
+export interface ExplainRow {
+  readonly hook: string
+  readonly plugin: string
+  readonly action: string
+  readonly reason: string
+  readonly reply: string
+}
+
+/** The explanation's decisions as table rows, in the order they were made. */
+export const explainRows = (e: Explanation): ExplainRow[] =>
+  e.decisions.map((d) => ({
+    hook: d.decidedBy.hook,
+    plugin: d.decidedBy.plugin,
+    action: d.decision.action,
+    reason: d.decidedBy.reason,
+    reply: replyText(d.reply),
+  }))
+
+/** A change's value for display; absent values are `—`. */
+export const changeValue = (v: unknown): string => (v === undefined ? '—' : typeof v === 'string' ? v : JSON.stringify(v))
 
 export const pendingRecipients = (item: QueueItem): string[] =>
   item.rcpts.filter((r) => r.status === 'pending' || r.status === 'deferred').map((r) => addressText(r.address))

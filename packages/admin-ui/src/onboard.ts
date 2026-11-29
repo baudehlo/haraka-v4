@@ -23,6 +23,8 @@ export interface DoctorCheck {
   readonly expected?: DnsRecord
   readonly found: readonly string[]
   readonly message: string
+  /** A failing required check (or reverse DNS) fails the report; others are advice. */
+  readonly required: boolean
 }
 
 export interface DoctorReport {
@@ -117,6 +119,8 @@ export function recordLabel(id: string): string {
   const [kind = id, arg] = id.split(':')
   const names: Record<string, string> = {
     mx: 'MX',
+    a: 'A',
+    aaaa: 'AAAA',
     spf: 'SPF',
     dkim: 'DKIM',
     dmarc: 'DMARC',

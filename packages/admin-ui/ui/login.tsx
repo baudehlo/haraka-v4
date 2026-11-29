@@ -1,0 +1,73 @@
+import type { JSX } from 'preact'
+import type { AdminSession } from '../src/session.ts'
+import { totpCode } from '../src/validate.ts'
+import { formValues, useStore } from './hooks.ts'
+import { ErrorText } from './widgets.tsx'
+
+export function Login({ session, title }: { session: AdminSession; title: string }): JSX.Element {
+  const busy = useStore(session.store, (s) => s.busy)
+  const error = useStore(session.store, (s) => s.error)
+  const submit = (e: Event): void => {
+    const f = formValues(e)
+    void session.signIn((f.username ?? '').trim(), f.password ?? '')
+  }
+  return (
+    <main class="login">
+      <form class="login-card" onSubmit={submit}>
+        <h1>{title}</h1>
+        <label>
+          Username or email
+          <input name="username" type="text" autocomplete="username" required autofocus />
+        </label>
+        <label>
+          Password
+          <input name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <ErrorText error={error} />
+        <button class="primary" type="submit" disabled={busy}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+    </main>
+  )
+}
+
+export function TotpStep({ session, title }: { session: AdminSession; title: string }): JSX.Element {
+  const busy = useStore(session.store, (s) => s.busy)
+  const error = useStore(session.store, (s) => s.error)
+  const submit = (e: Event): void => {
+    const code = totpCode(formValues(e).code ?? '')
+    if (code === null) {
+      session.store.set({ error: 'Enter the six digits your authenticator app shows.' })
+      return
+    }
+    void session.submitTotp(code)
+  }
+  return (
+    <main class="login">
+      <form class="login-card" onSubmit={submit}>
+        <h1>{title}</h1>
+        <p>This account uses two-step sign-in. Enter the code from your authenticator app.</p>
+        <label>
+          Authentication code
+          <input
+            name="code"
+            inputMode="numeric"
+            autocomplete="one-time-code"
+            pattern="[0-9 ]*"
+            maxLength={7}
+            required
+            autofocus
+          />
+        </label>
+        <ErrorText error={error} />
+        <button class="primary" type="submit" disabled={busy}>
+          {busy ? 'Checking…' : 'Verify'}
+        </button>
+        <button type="button" class="link" onClick={() => session.cancelTotp()}>
+          Back
+        </button>
+      </form>
+    </main>
+  )
+}

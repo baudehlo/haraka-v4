@@ -251,6 +251,7 @@ test('zone file lines and record labels', () => {
   )
   assert.equal(recordLabel('dkim:s1'), 'DKIM (s1)')
   assert.equal(recordLabel('mx'), 'MX')
+  assert.equal(recordLabel('a:mail.example.com'), 'A (mail.example.com)')
   assert.equal(recordLabel('custom'), 'custom')
   const key = (selector: string, state: DkimKey['state'], createdAt: string): DkimKey => ({
     selector,

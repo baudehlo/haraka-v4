@@ -1,0 +1,455 @@
+import type { JSX } from 'preact'
+import { useState } from 'preact/hooks'
+import type { Credential, CreatedAppPassword, Principal, PrincipalInput, PrincipalKind, Quota, Role } from '../src/directory.ts'
+import { formatTime } from '../src/format.ts'
+import { formatRoute } from '../src/routes.ts'
+import { addressList, emailAddress, formatBytes, passwordProblem, quotaFrom } from '../src/validate.ts'
+import { formValues, useAction, useApp, useLoad } from './hooks.ts'
+import { Badge, Card, ConfirmButton, CopyButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+
+const ACCOUNT_KINDS: readonly { kind: PrincipalKind; label: string }[] = [
+  { kind: 'individual', label: 'Person' },
+  { kind: 'shared', label: 'Shared mailbox' },
+  { kind: 'resource', label: 'Resource (room, equipment)' },
+]
+
+export const SCOPES = ['imap', 'pop3', 'smtp', 'http'] as const
+
+export function Accounts(): JSX.Element {
+  const { session, access, navigate, notify } = useApp()
+  const [kind, setKind] = useState<PrincipalKind>('individual')
+  const [search, setSearch] = useState('')
+  const list = useLoad(() => session.directory.principals({ kind, search, limit: 200 }), [kind, search])
+  const tenants = useLoad(() => (access.operator ? session.directory.tenants() : Promise.resolve([])), [])
+  const create = useAction()
+  const [formError, setFormError] = useState<string | null>(null)
+  const submit = (e: Event) => {
+    const form = e.currentTarget as HTMLFormElement
+    const f = formValues(e)
+    const name = emailAddress(f.name ?? '')
+    if (name === null) return setFormError('The address is not a valid email address.')
+    const problem = f.password ? passwordProblem(f.password, f.confirm ?? '') : null
+    if (problem) return setFormError(problem)
+    const quota = quotaFrom(f)
+    if (typeof quota === 'string') return setFormError(quota)
+    setFormError(null)
+    const input: PrincipalInput = {
+      kind: (f.kind ?? 'individual') as PrincipalKind,
+      name,
+      emails: [name],
+      ...(f.displayName ? { displayName: f.displayName } : {}),
+      ...(f.password ? { password: f.password } : {}),
+      ...(access.operator ? { tenant: f.tenant || null } : {}),
+      ...(quota.storage !== null || quota.messages !== null || quota.mailboxes !== null ? { quota } : {}),
+    }
+    void create.run(async () => {
+      const p = await session.directory.createPrincipal(input)
+      form.reset()
+      notify(`Created ${p.name}`)
+      navigate(formatRoute({ view: 'accounts', id: p.id }))
+    })
+  }
+  return (
+    <Page title="Accounts">
+      <div class="toolbar" role="search">
+        <label>
+          Kind
+          <select value={kind} onChange={(e) => setKind((e.currentTarget as HTMLSelectElement).value as PrincipalKind)}>
+            {ACCOUNT_KINDS.map((k) => (
+              <option key={k.kind} value={k.kind}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Search
+          <input
+            type="search"
+            value={search}
+            placeholder="name or address"
+            onInput={(e) => setSearch((e.currentTarget as HTMLInputElement).value)}
+          />
+        </label>
+      </div>
+      <ErrorText error={list.error} />
+      {list.data === undefined ? (
+        <Loading what="accounts" />
+      ) : (
+        <PrincipalTable items={list.data.items} view="accounts" />
+      )}
+      <Card title="New account">
+        <form class="form" onSubmit={submit}>
+          <label>
+            Kind
+            <select name="kind">
+              {ACCOUNT_KINDS.map((k) => (
+                <option key={k.kind} value={k.kind}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Email address
+            <input name="name" type="email" required autocomplete="off" />
+          </label>
+          <label>
+            Display name
+            <input name="displayName" autocomplete="off" />
+          </label>
+          {access.operator ? (
+            <label>
+              Tenant
+              <select name="tenant">
+                <option value="">None</option>
+                {(tenants.data ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.id})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <label>
+            Password
+            <input name="password" type="password" autocomplete="new-password" />
+          </label>
+          <label>
+            Repeat password
+            <input name="confirm" type="password" autocomplete="new-password" />
+          </label>
+          <QuotaFields />
+          <ErrorText error={formError ?? create.error} />
+          <button class="primary" type="submit" disabled={create.busy}>
+            Create account
+          </button>
+        </form>
+      </Card>
+    </Page>
+  )
+}
+
+export function PrincipalTable({ items, view }: { items: readonly Principal[]; view: 'accounts' | 'groups' }): JSX.Element {
+  if (items.length === 0) return <p>None found.</p>
+  return (
+    <Table label={view === 'accounts' ? 'Accounts' : 'Groups and lists'}>
+      <thead>
+        <tr>
+          <th scope="col">Name</th>
+          <th scope="col">Display name</th>
+          <th scope="col">Tenant</th>
+          <th scope="col">{view === 'accounts' ? 'Status' : 'Members'}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((p) => (
+          <tr key={p.id}>
+            <th scope="row">
+              <a href={formatRoute({ view, id: p.id })}>{p.name}</a>
+            </th>
+            <td>{p.displayName ?? ''}</td>
+            <td>{p.tenant ?? '—'}</td>
+            <td>
+              {view === 'groups' ? (
+                `${p.kind}, ${p.members?.length ?? 0} members`
+              ) : (
+                <>
+                  {p.disabled ? <Badge kind="error">disabled</Badge> : <Badge kind="ok">active</Badge>}{' '}
+                  {(p.roles ?? []).map((r) => (
+                    <Badge key={r} kind="muted">
+                      {r}
+                    </Badge>
+                  ))}
+                </>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  )
+}
+
+function QuotaFields({ quota }: { quota?: Quota | undefined }): JSX.Element {
+  return (
+    <fieldset>
+      <legend>Quota (empty = unlimited)</legend>
+      <label>
+        Storage
+        <input
+          name="storage"
+          placeholder="e.g. 2 GB"
+          defaultValue={quota?.storage === null || quota?.storage === undefined ? '' : formatBytes(quota.storage)}
+        />
+      </label>
+      <label>
+        Messages
+        <input name="messages" inputMode="numeric" defaultValue={String(quota?.messages ?? '')} />
+      </label>
+      <label>
+        Mailboxes
+        <input name="mailboxes" inputMode="numeric" defaultValue={String(quota?.mailboxes ?? '')} />
+      </label>
+    </fieldset>
+  )
+}
+
+export function AccountDetail({ id }: { id: string }): JSX.Element {
+  const { session, access, navigate, notify } = useApp()
+  const p = useLoad(() => session.directory.principal(id), [id])
+  const tenants = useLoad(() => (access.operator ? session.directory.tenants() : Promise.resolve([])), [])
+  const save = useAction()
+  const del = useAction()
+  const [formError, setFormError] = useState<string | null>(null)
+  if (p.data === undefined) return <Page title="Account">{p.error ? <ErrorText error={p.error} /> : <Loading what="account" />}</Page>
+  const principal = p.data
+  const update = (input: PrincipalInput, message: string) =>
+    save.run(async () => {
+      await session.directory.updatePrincipal(principal.id, input)
+      notify(message)
+      p.reload()
+    })
+  const submit = (e: Event) => {
+    const form = e.currentTarget as HTMLFormElement
+    const f = formValues(e)
+    const emails = addressList(f.emails ?? '')
+    if (emails.bad.length) return setFormError(`Not valid addresses: ${emails.bad.join(', ')}`)
+    const quota = quotaFrom(f)
+    if (typeof quota === 'string') return setFormError(quota)
+    const roles = [...form.querySelectorAll<HTMLInputElement>('input[name=role]:checked')].map((i) => i.value as Role)
+    setFormError(null)
+    void update(
+      {
+        displayName: f.displayName || null,
+        emails: emails.ok,
+        quota,
+        roles,
+        ...(access.operator ? { tenant: f.tenant || null } : {}),
+      },
+      `Saved ${principal.name}`,
+    )
+  }
+  const roleChoices: Role[] = access.operator ? ['operator', 'tenant-admin'] : ['tenant-admin']
+  return (
+    <Page
+      title={principal.displayName ? `${principal.displayName} <${principal.name}>` : principal.name}
+      actions={
+        <button
+          type="button"
+          class={principal.disabled ? 'primary' : 'danger'}
+          disabled={save.busy}
+          onClick={() =>
+            update({ disabled: !principal.disabled }, `${principal.disabled ? 'Enabled' : 'Disabled'} ${principal.name}`)
+          }
+        >
+          {principal.disabled ? 'Enable account' : 'Disable account'}
+        </button>
+      }
+    >
+      <p>
+        <a href={formatRoute({ view: 'accounts' })}>← All accounts</a>{' '}
+        {principal.disabled ? <Badge kind="error">disabled</Badge> : <Badge kind="ok">active</Badge>}{' '}
+        <span class="muted">{principal.kind}</span>
+      </p>
+      <Card title="Profile">
+        <form class="form" key={JSON.stringify(principal)} onSubmit={submit}>
+          <label>
+            Display name
+            <input name="displayName" defaultValue={principal.displayName ?? ''} />
+          </label>
+          <label>
+            Addresses (one per line)
+            <textarea name="emails" rows={3} defaultValue={principal.emails.join('\n')} />
+          </label>
+          {access.operator ? (
+            <label>
+              Tenant
+              <select name="tenant" defaultValue={principal.tenant ?? ''}>
+                <option value="">None</option>
+                {(tenants.data ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.id})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <QuotaFields quota={principal.quota} />
+          <fieldset>
+            <legend>Roles</legend>
+            {roleChoices.map((r) => (
+              <label key={r} class="check">
+                <input type="checkbox" name="role" value={r} defaultChecked={principal.roles?.includes(r) ?? false} />
+                {r === 'operator' ? 'Operator (everything)' : 'Tenant admin (this tenant)'}
+              </label>
+            ))}
+          </fieldset>
+          <ErrorText error={formError ?? save.error} />
+          <button class="primary" type="submit" disabled={save.busy}>
+            Save
+          </button>
+        </form>
+      </Card>
+      <SetPassword principal={principal} />
+      <AppPasswords
+        list={() => session.directory.credentials(principal.id)}
+        create={(label, scopes) => session.directory.createAppPassword(principal.id, { label, scopes })}
+        revoke={(c) => session.directory.revokeCredential(principal.id, c)}
+      />
+      <Card title="Delete">
+        <ErrorText error={del.error} />
+        <ConfirmButton
+          label="Delete account"
+          confirm={`Delete ${principal.name} and its credentials?`}
+          onConfirm={() =>
+            del.run(async () => {
+              await session.directory.deletePrincipal(principal.id)
+              notify(`Deleted ${principal.name}`)
+              navigate(formatRoute({ view: 'accounts' }))
+            })
+          }
+        />
+      </Card>
+    </Page>
+  )
+}
+
+function SetPassword({ principal }: { principal: Principal }): JSX.Element {
+  const { session, notify } = useApp()
+  const action = useAction()
+  const [problem, setProblem] = useState<string | null>(null)
+  const submit = (e: Event) => {
+    const form = e.currentTarget as HTMLFormElement
+    const f = formValues(e)
+    const p = passwordProblem(f.password ?? '', f.confirm ?? '')
+    setProblem(p)
+    if (p) return
+    void action.run(async () => {
+      await session.directory.setPassword(principal.id, f.password ?? '')
+      form.reset()
+      notify(`Password set for ${principal.name}; its sessions were signed out`)
+    })
+  }
+  return (
+    <Card title="Set password">
+      <form class="form" onSubmit={submit}>
+        <label>
+          New password
+          <input name="password" type="password" autocomplete="new-password" required />
+        </label>
+        <label>
+          Repeat new password
+          <input name="confirm" type="password" autocomplete="new-password" required />
+        </label>
+        <ErrorText error={problem ?? action.error} />
+        <button type="submit" disabled={action.busy}>
+          Set password
+        </button>
+      </form>
+    </Card>
+  )
+}
+
+/** App passwords for mail clients that cannot do the web sign-in; the secret is shown once. */
+export function AppPasswords({
+  list,
+  create,
+  revoke,
+}: {
+  list: () => Promise<readonly Credential[]>
+  create: (label: string, scopes: string[]) => Promise<CreatedAppPassword>
+  revoke: (id: string) => Promise<void>
+}): JSX.Element {
+  const { notify } = useApp()
+  const creds = useLoad(list, [])
+  const action = useAction()
+  const [created, setCreated] = useState<CreatedAppPassword | null>(null)
+  const submit = (e: Event) => {
+    const form = e.currentTarget as HTMLFormElement
+    const f = formValues(e)
+    const scopes = [...form.querySelectorAll<HTMLInputElement>('input[name=scope]:checked')].map((i) => i.value)
+    void action.run(async () => {
+      setCreated(await create(f.label?.trim() || 'app password', scopes))
+      form.reset()
+      creds.reload()
+    })
+  }
+  const apps = (creds.data ?? []).filter((c) => c.kind === 'app-password')
+  return (
+    <Card title="App passwords">
+      <ErrorText error={creds.error ?? action.error} />
+      {created ? (
+        <div class="secret" role="status">
+          <p>
+            New app password <strong>{created.label}</strong>. Copy it now: it is not shown again.
+          </p>
+          <p>
+            <code class="mono" data-secret>
+              {created.secret}
+            </code>{' '}
+            <CopyButton text={created.secret} label="app password" />{' '}
+            <button type="button" class="small" onClick={() => setCreated(null)}>
+              Done
+            </button>
+          </p>
+        </div>
+      ) : null}
+      {apps.length === 0 ? (
+        <p>No app passwords.</p>
+      ) : (
+        <Table label="App passwords">
+          <thead>
+            <tr>
+              <th scope="col">Label</th>
+              <th scope="col">Protocols</th>
+              <th scope="col">Created</th>
+              <th scope="col">Last used</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {apps.map((c) => (
+              <tr key={c.id} data-credential={c.id}>
+                <th scope="row">{c.label ?? c.id}</th>
+                <td>{c.scopes?.length ? c.scopes.join(', ') : 'all'}</td>
+                <td>{formatTime(c.createdAt)}</td>
+                <td>{c.lastUsedAt ? formatTime(c.lastUsedAt) : 'never'}</td>
+                <td>
+                  <ConfirmButton
+                    label="Revoke"
+                    confirm={`Revoke ${c.label ?? 'this app password'}?`}
+                    onConfirm={() =>
+                      action.run(async () => {
+                        await revoke(c.id)
+                        notify(`Revoked ${c.label ?? c.id}`)
+                        creds.reload()
+                      })
+                    }
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      <form class="form" onSubmit={submit}>
+        <label>
+          Label
+          <input name="label" placeholder="e.g. Phone" required />
+        </label>
+        <fieldset>
+          <legend>Protocols (none = all)</legend>
+          {SCOPES.map((s) => (
+            <label key={s} class="check">
+              <input type="checkbox" name="scope" value={s} /> {s.toUpperCase()}
+            </label>
+          ))}
+        </fieldset>
+        <button type="submit" disabled={action.busy}>
+          Create app password
+        </button>
+      </form>
+    </Card>
+  )
+}

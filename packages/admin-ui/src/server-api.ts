@@ -23,7 +23,7 @@ export interface QueueRecipient {
   readonly address: unknown
   readonly status: 'pending' | 'delivered' | 'deferred' | 'bounced'
   readonly attempts: number
-  readonly lastReply?: { readonly code: number; readonly enhanced?: string; readonly lines: readonly string[] }
+  readonly lastReply?: Reply
 }
 
 export interface QueueItem {
@@ -54,16 +54,30 @@ export interface QueueStats {
   readonly oldest: number | null
 }
 
+export interface Reply {
+  readonly code: number
+  readonly enhanced?: string
+  readonly lines: readonly string[]
+}
+
+/** `haraka explain` (00 §6): every decision and change for one transaction or queue item. */
 export interface Explanation {
   readonly id: string
   readonly decisions: readonly {
-    readonly hook?: string
-    readonly plugin?: string
-    readonly decision?: unknown
-    readonly decidedBy?: unknown
-    readonly [k: string]: unknown
+    readonly decision: { readonly action: string; readonly [k: string]: unknown }
+    readonly decidedBy: { readonly plugin: string; readonly hook: string; readonly reason: string }
+    readonly reply?: Reply
   }[]
-  readonly changes: readonly Record<string, unknown>[]
+  readonly changes: readonly {
+    readonly seq: number
+    readonly plugin: string
+    readonly hook: string
+    readonly op: 'add' | 'remove' | 'replace'
+    readonly path: string
+    readonly before?: unknown
+    readonly after?: unknown
+    readonly at: number
+  }[]
 }
 
 /**

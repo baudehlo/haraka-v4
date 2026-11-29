@@ -1,3 +1,5 @@
+import type { Quota } from './directory.ts'
+
 /** Form input checks and parsers; each returns a value or null (or a message for the problem). */
 
 /** RFC 1035 §2.3.1 LDH labels (plus RFC 5890 A-labels), at least two labels, an alphabetic or `xn--` TLD. */
@@ -117,3 +119,14 @@ export function totpCode(input: string): string | null {
   const s = input.replace(/\s+/g, '')
   return /^\d{6}$/.test(s) ? s : null
 }
+
+/** The quota fields of a form → a Quota, or a message for the field that is wrong. */
+export function quotaFrom(f: Readonly<Record<string, string>>): Quota | string {
+  const storage = parseSize(f.storage ?? '')
+  const messages = parseCount(f.messages ?? '')
+  const mailboxes = parseCount(f.mailboxes ?? '')
+  if (Number.isNaN(storage)) return 'Storage quota: use a size like 2 GB, 500 MB, or leave it empty for unlimited.'
+  if (Number.isNaN(messages) || Number.isNaN(mailboxes)) return 'Message and mailbox quotas are whole numbers.'
+  return { storage, messages, mailboxes }
+}
+

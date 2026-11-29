@@ -1,0 +1,90 @@
+import { expect, test } from '@playwright/test'
+import { nav, OPERATOR, signIn, TENANT, TENANT_ADMIN, USER } from './support.ts'
+
+const links = async (page: import('@playwright/test').Page) => nav(page).getByRole('link').allTextContents()
+
+test('operator sees every section', async ({ page }) => {
+  await signIn(page, OPERATOR.username, OPERATOR.password)
+  expect(await links(page)).toEqual([
+    'Dashboard',
+    'Domains',
+    'Accounts',
+    'Groups & lists',
+    'Aliases',
+    'Tenants',
+    'Queue',
+    'Bans',
+    'Certificates',
+    'My account',
+  ])
+  await expect(nav(page).getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page')
+})
+
+test('tenant admin sees its tenant: no dashboard, queue, bans; read-only domains', async ({ page }) => {
+  await signIn(page, TENANT_ADMIN.username, TENANT_ADMIN.password)
+  expect(await links(page)).toEqual(['Domains', 'Accounts', 'Groups & lists', 'Aliases', 'My account'])
+  await expect(page.getByRole('heading', { level: 1, name: 'Domains' })).toBeVisible()
+  const domains = page.getByRole('table', { name: 'Domains' })
+  await expect(domains.getByRole('row')).toHaveCount(2)
+  await expect(domains).toContainText(TENANT.domain)
+  await expect(page.getByRole('link', { name: 'Add domain' })).toHaveCount(0)
+  await domains.getByRole('link', { name: TENANT.domain }).click()
+  await expect(page.getByRole('heading', { level: 1, name: TENANT.domain })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'DNS records to publish' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Generate/ })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Accounts', exact: true }).click()
+  const accounts = page.getByRole('table', { name: 'Accounts' })
+  await expect(accounts).toContainText(USER.username)
+  await expect(accounts).not.toContainText(OPERATOR.username)
+  await expect(page.getByLabel('Tenant')).toHaveCount(0)
+  await page.goto('/admin/#/queue')
+  await expect(page.getByRole('heading', { level: 1, name: 'Not available' })).toBeVisible()
+})
+
+test('a plain user gets self-service only', async ({ page }) => {
+  await signIn(page, USER.username, USER.password)
+  expect(await links(page)).toEqual(['My account'])
+  await expect(page.getByRole('heading', { level: 1, name: 'My account' })).toBeVisible()
+  for (const view of ['dashboard', 'accounts', 'domains', 'bans']) {
+    await page.goto(`/admin/#/${view}`)
+    await expect(page.getByRole('heading', { level: 1, name: 'Not available' })).toBeVisible()
+  }
+})
+
+test('mobile width: the menu button opens the navigation and nothing overflows', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 })
+  await signIn(page, OPERATOR.username, OPERATOR.password)
+  const menu = page.getByRole('button', { name: 'Menu' })
+  await expect(menu).toBeVisible()
+  await expect(nav(page)).toBeHidden()
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await menu.click()
+  await expect(menu).toHaveAttribute('aria-expanded', 'true')
+  await nav(page).getByRole('link', { name: 'Accounts' }).click()
+  await expect(nav(page)).toBeHidden()
+  await expect(page.getByRole('heading', { level: 1, name: 'Accounts' })).toBeVisible()
+  for (const view of ['accounts', 'queue', 'domains', 'me', 'dashboard']) {
+    await page.goto(`/admin/#/${view}`)
+    await expect(page.locator('#page-title')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+  }
+})
+
+test('every form control has an accessible name', async ({ page }) => {
+  await signIn(page, OPERATOR.username, OPERATOR.password)
+  for (const view of ['domains/new', 'accounts', 'groups', 'aliases', 'tenants', 'queue', 'bans', 'certificates', 'me']) {
+    await page.goto(`/admin/#/${view}`)
+    await expect(page.locator('#page-title')).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    const unnamed = await page.evaluate(() =>
+      [...document.querySelectorAll('input, select, textarea, button')]
+        .filter((el) => {
+          const e = el as HTMLInputElement
+          const label = e.labels?.length ? [...e.labels].map((l) => l.textContent).join('') : ''
+          return !(label.trim() || e.getAttribute('aria-label') || (e.tagName === 'BUTTON' && e.textContent?.trim()))
+        })
+        .map((el) => el.outerHTML.slice(0, 80)),
+    )
+    expect(unnamed, view).toEqual([])
+  }
+})
