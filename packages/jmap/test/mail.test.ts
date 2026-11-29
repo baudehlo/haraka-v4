@@ -74,8 +74,8 @@ describe('JMAP mail over HTTP', () => {
         'g',
       ],
     ])
-    assert.equal(q?.[1].total, 2)
-    const emails = g?.[1].list as Json[]
+    assert.equal(q[1].total, 2)
+    const emails = g[1].list as Json[]
     assert.equal(emails.length, 2)
     const first = emails[0]
     assert.equal(first.subject, 'Lunch?')
@@ -101,8 +101,8 @@ describe('JMAP mail over HTTP', () => {
         's',
       ],
     ])
-    assert.equal((q?.[1].ids as string[]).length, 1)
-    assert.match((s?.[1].list as Json[])[0].preview, /<mark>Friday<\/mark>/)
+    assert.equal((q[1].ids as string[]).length, 1)
+    assert.match((s[1].list as Json[])[0].preview, /<mark>Friday<\/mark>/)
     const none = only(await h.call([['Email/query', { accountId: A, filter: { subject: 'nothing-like-this' } }, 'q']]))
     assert.deepEqual(none.ids, [])
   })
@@ -192,9 +192,9 @@ describe('JMAP mail over HTTP', () => {
       res.map((r) => r[0]),
       ['Email/set', 'EmailSubmission/set', 'Email/set'],
     )
-    const created = (res[0]?.[1].created as Json).draft
+    const created = (res[0][1].created as Json).draft
     assert.ok(created.id && created.blobId && created.threadId && created.size > 0)
-    const sub = (res[1]?.[1].created as Json).send
+    const sub = (res[1][1].created as Json).send
     assert.equal(sub.undoStatus, 'final')
     assert.deepEqual(sub.envelope.rcptTo.map((r: Json) => r.email).sort(), [
       'dave@remote.example',
@@ -246,7 +246,7 @@ describe('JMAP mail over HTTP', () => {
       ],
       ['EmailSubmission/set', { accountId: A, create: { s: { identityId: ident.id, emailId: '#x' } } }, 's'],
     ])
-    assert.equal((s?.[1].notCreated as Json).s.type, 'forbiddenFrom')
+    assert.equal((s[1].notCreated as Json).s.type, 'forbiddenFrom')
   })
 
   it('reports errors per call and goes on', async () => {

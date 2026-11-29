@@ -147,7 +147,7 @@ export async function harness(opts: { now?: () => number } = {}): Promise<Harnes
         ...(o.token ? { token: o.token } : {}),
       })
       if (res.status !== 200) throw new Error(`HTTP ${res.status}: ${await res.text()}`)
-      return ((await res.json()) as { methodResponses: [string, Record<string, unknown>, string][] }).methodResponses
+      return ((await res.json()) as { methodResponses: Json[] }).methodResponses
     },
     fetch: fetchJ,
     async deliver(raw, o = {}) {
@@ -192,7 +192,7 @@ export function message(
 }
 
 /** The single response of a one-call request, failing loudly on an `error` response. */
-export function only(responses: [string, Record<string, unknown>, string][], name?: string) {
+export function only(responses: Json[], name?: string): Json {
   const r = responses.find((x) => !name || x[0] === name) ?? responses[0]
   if (!r || r[0] === 'error') throw new Error(`method failed: ${JSON.stringify(r)}`)
   return r[1] as Json
