@@ -296,6 +296,11 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const queueStore = registry.find(queueStoreRef)
   if (queueStore) legacyOutbound.useSender(queueSender(queueStore, rules))
 
+  // --- SRS (deliver.ini [srs]): the secret the delivery step rewrites forwarded senders with
+  const deliverIni = ((await loader.raw('deliver.ini', 'ini')) ?? {}) as { srs?: { secret?: unknown } }
+  const srsSecret = deliverIni.srs?.secret
+  const srs = typeof srsSecret === 'string' && srsSecret !== '' ? { secret: srsSecret, domain: me.toLowerCase() } : null
+
   // --- explain
   const explained = new Map<string, ExplainRecord>()
   const recordExplain = (id: string, record: ExplainRecord) => {
@@ -390,6 +395,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         legacyServer,
         sessionOf,
         explained: recordExplain,
+        srs,
       }
       const handler = createSmtpHandler(
         rt,

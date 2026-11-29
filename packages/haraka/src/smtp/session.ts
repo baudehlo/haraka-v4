@@ -36,6 +36,7 @@ import constants from 'haraka-constants'
 import type { HarakaHooks } from '../hooks.ts'
 import type { CompatHost } from '../legacy/compat.ts'
 import { bindLegacy } from '../legacy/plugins.ts'
+import { srsReverse } from '@haraka/sieve'
 import { mapReply } from './replies.ts'
 import type { MessageBody } from './body.ts'
 import { type RecipientMeta, SmtpSession, type SmtpTransaction } from './state.ts'
@@ -86,6 +87,8 @@ export interface SmtpRuntime {
   readonly legacyServer: Record<string, any>
   readonly sessionOf: WeakMap<object, SmtpSession>
   readonly explained: (id: string, record: ExplainRecord) => void
+  /** deliver.ini `[srs]`: bounces to rewritten senders in this domain are sent back to the original sender. */
+  readonly srs: { readonly secret: string; readonly domain: string } | null
 }
 
 const channels = {
@@ -470,6 +473,27 @@ export class SessionDriver implements CompatHost {
       at: Date.now(),
     })
     if (s.relaying) return { decision: { action: 'accept' }, decidedBy: by('default') }
+    const srs = this.#rt.srs
+    if (srs !== null && /^SRS[01][=+-]/i.test(String(rcpt.user)) && String(rcpt.host).toLowerCase() === srs.domain) {
+      // a bounce to a sender we rewrote when forwarding: it goes back to the original sender
+      const original = srsReverse(rcpt.address, srs)
+      if (original === null) {
+        return {
+          decision: {
+            action: 'reject',
+            code: 550,
+            enhanced: '5.1.1',
+            text: `${rcpt.format()} Invalid or expired SRS address`,
+          },
+          decidedBy: by('default'),
+        }
+      }
+      const list = txn.legacy.rcpt_to as Address[]
+      const to = toAddress(original)
+      txn.envelope.replaceRecipient(list.lastIndexOf(rcpt), to)
+      ;(txn.meta.get(to) as RecipientMeta).status = 'accepted'
+      return { decision: { action: 'accept' }, decidedBy: by('default') }
+    }
     const signal = this.#conn.signal
     const host = String(rcpt.host).toLowerCase()
     const kind = await this.#rt.rules.domain(host, signal)
