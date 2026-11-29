@@ -55,6 +55,13 @@ test('sieveDeliverySeams wires the runner and forward from services', async () =
   assert.ok(senders.includes('carol@example.com'), 'a local sender is not rewritten')
   assert.equal(senders.filter((a) => a.startsWith('SRS0=')).length, 2, 'remote and relay senders are rewritten')
   assert.ok(senders.every((a) => !a.startsWith('SRS0=') || a.endsWith('@mx.example.com')))
+  const toCarol = items.find((i) => i.rcpts[0]?.address.address === 'carol@example.com')
+  assert.equal(toCarol?.destination.class, 'local', 'a reply to a local sender goes to the delivery step')
+  assert.ok(
+    items
+      .filter((i) => i.rcpts[0]?.address.address === 'x@other.example')
+      .every((i) => i.destination.class === 'remote'),
+  )
 })
 
 test('sieveDeliverySeams works without a directory or SRS', async () => {
