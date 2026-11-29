@@ -13,20 +13,15 @@
 - feat(auth): SASL EXTERNAL with client certificates
 - feat(auth): audit log of admin API changes
 - feat(auth): directory CLI (users, domains, aliases)
+- feat(auth): passkey (WebAuthn) sign-in
 
 ## s-server (`packages/haraka`)
 
 - Compose `authServiceFactory` from `@haraka/auth`. It provides `saslServiceRef`, `directoryServiceRef`,
   `webAuthServiceRef`, `authFailureSinkRef` and `banServiceRef` (from `@haraka/ban`), and mounts `/auth`,
   `/api/v1/directory`, `/api/v1/me`, `/api/v1/bans` (all `auth: 'none'`; each verifies the request itself).
-- `HttpMount.handle(request, signal)` has no client address. Please pass a third argument
-  `{ ip, secure, sessionId }` (`ClientInfo` in `@haraka/auth`): auth uses `ip` for auto-ban and `secure` to refuse
-  HTTP Basic over plain HTTP. Without it, HTTP auth failures count per account only.
-- Listeners (SMTP, HTTP) call `services.get(banServiceRef).isBanned(remoteIp, signal)` at connect and refuse a
-  banned client (SMTP `421 4.7.0`).
-- SMTP AUTH drops `SaslStep` success `data`: SCRAM's server-final (`v=…`) never reaches the client
-  (`packages/haraka/src/smtp/session.ts` sends 235 at once). RFC 4954 §4: send the data as a `334` challenge, wait
-  for the client's empty line, then `235`. Strict SCRAM clients refuse a 235 without `v=`.
+- Done by s-server (2026-11-29): `HttpMount.handle` gets `{ ip, secure }`; the SMTP listener refuses banned
+  addresses at connect; SMTP AUTH sends SASL success data as a `334` before `235`.
 - `examples/suite`: replace `./dev-directory.ts` in `config/services` with `@haraka/auth` (first line) and add
   `config/auth.ini`:
   ```ini
@@ -49,9 +44,12 @@
   tlsServerEndPoint(serverCert)` (an `X509Certificate`); TLS 1.3 uses `TlsInfo.exportChannelBinding()`.
 - `SaslStep` `success` may carry `data` (SCRAM's `v=`): IMAP sends it in the tagged OK's continuation per RFC 9051
   §6.2.2 (or as a `+` continuation the client answers with an empty line).
-- Call `isBanned` at connect (`* BYE`).
+- Call `isBanned` at connect (`* BYE`), as the SMTP listener does.
 
 ## s-jmap, s-webmail, s-admin
+
+- Passkeys: `/auth/webauthn/*` (docs/s-auth/api.md) for a "Sign in with a passkey" button and a passkey list under
+  settings (credentials of kind `webauthn` in `/api/v1/me/credentials`).
 
 - `services.get(webAuthServiceRef).verifyRequest(request, info, signal)` → `{ ok: true, identity, principal, via,
   session }` or `{ ok: false, response }` (return the response as is).

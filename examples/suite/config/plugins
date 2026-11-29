@@ -1,1 +1,14 @@
-# config/plugins: none needed; relay rules and local delivery are built in.
+# config/plugins: relay rules and local delivery are built in.
+# Native mail authentication (@haraka/mailauth): SPF at MAIL, DKIM/ARC/DMARC after DATA, the Authentication-Results
+# field and the Junk policy (no network beyond DNS).
+spf
+dkim
+arc
+dmarc
+auth_results
+junk
+junk_classify
+# Optional external scanners (need a running daemon; see rspamd.ini / clamav.ini):
+# rspamd
+# rspamd_learn
+# clamav

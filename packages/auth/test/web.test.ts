@@ -255,6 +255,13 @@ describe('bearer tokens and Basic', () => {
     assert.equal(odd.ok, false)
     const none = await web.verifyRequest(req('GET', '/'))
     assert.equal(none.ok, false)
+    for (const h of [{ 'sec-fetch-mode': 'cors' }, { cookie: 'other=1' }, { 'x-csrf-token': 'x' }] as Record<
+      string,
+      string
+    >[]) {
+      const page = await web.verifyRequest(req('POST', '/jmap/api', { headers: h }))
+      assert.equal(!page.ok && page.response.headers.get('www-authenticate'), 'Bearer realm="haraka"')
+    }
   })
 
   test('Basic: password or app password, cached for a minute, refused over plain HTTP and when disabled', async () => {

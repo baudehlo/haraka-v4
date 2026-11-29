@@ -549,7 +549,9 @@ describe('Email/queryChanges', () => {
 
   for (const [name, step] of steps)
     it(`brings every cached query up to date after a ${name}`, async () => {
-      const old = await Promise.all(queries.map(run))
+      // one at a time: the server allows maxConcurrentRequests (4) per user, and a store that yields overlaps them
+      const old: Json[] = []
+      for (const q of queries) old.push(await run(q))
       await step()
       for (const [i, q] of queries.entries()) {
         const before = old[i] as Json

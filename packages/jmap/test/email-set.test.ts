@@ -554,7 +554,7 @@ describe('body values', () => {
 
   it('decodes charsets, defaulting to UTF-8 and flagging unknown ones', async () => {
     assert.deepEqual(await values(MSG('text/plain', '7bit', 'no charset ü'.normalize())), {
-      value: 'no charset ü\r\n',
+      value: 'no charset ü\n',
       isEncodingProblem: false,
       isTruncated: false,
     })
@@ -562,15 +562,15 @@ describe('body values', () => {
       Buffer.from(MSG('text/plain; charset=ISO-8859-1', '8bit', '').trimEnd()),
       Buffer.from([0x0d, 0x0a, 0x0d, 0x0a, 0x47, 0x72, 0xfc, 0xdf, 0x65, 0x0d, 0x0a]),
     ])
-    assert.equal((await values(latin1)).value, 'Grüße\r\n')
-    assert.equal((await values(MSG('text/plain; charset=us-ascii', '7bit', 'plain'))).value, 'plain\r\n')
+    assert.equal((await values(latin1)).value, 'Grüße\n')
+    assert.equal((await values(MSG('text/plain; charset=us-ascii', '7bit', 'plain'))).value, 'plain\n')
     const cp1252 = Buffer.concat([
       Buffer.from(MSG('text/plain', '8bit', '').trimEnd()),
       Buffer.from([0x0d, 0x0a, 0x0d, 0x0a, 0x80, 0x0d, 0x0a]),
     ])
-    assert.deepEqual(await values(cp1252), { value: '€\r\n', isEncodingProblem: true, isTruncated: false })
+    assert.deepEqual(await values(cp1252), { value: '€\n', isEncodingProblem: true, isTruncated: false })
     const unknown = await values(MSG('text/plain; charset=x-klingon', '7bit', 'qapla'))
-    assert.deepEqual([unknown.value, unknown.isEncodingProblem], ['qapla\r\n', true])
+    assert.deepEqual([unknown.value, unknown.isEncodingProblem], ['qapla\n', true])
     const broken = await values(
       MSG('text/plain; charset=utf-8', 'base64', Buffer.from([0x61, 0xff, 0x62]).toString('base64')),
     )
@@ -589,7 +589,7 @@ describe('body values', () => {
     const v = await values(
       MSG('text/plain; charset=utf-8', 'quoted-printable', 'a=3Db=  \r\nc =\r\nd  \r\n=E2=82=AC=ZZ'),
     )
-    assert.equal(v.value, 'a=bc d\r\n€=ZZ\r\n')
+    assert.equal(v.value, 'a=bc d\n€=ZZ\n')
   })
 
   it('truncates at maxBodyValueBytes without splitting a character', async () => {
@@ -605,7 +605,7 @@ describe('body values', () => {
       isTruncated: true,
     })
     assert.deepEqual(await values(raw, { maxBodyValueBytes: 100 }), {
-      value: 'ab€cd\r\n',
+      value: 'ab€cd\n',
       isEncodingProblem: false,
       isTruncated: false,
     })

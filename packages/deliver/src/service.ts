@@ -270,6 +270,8 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
               actions = await sieve.run(
                 script,
                 {
+                  account,
+                  log: alog,
                   envelope: { from: item.mailFrom, to: delivery.rcpt.address },
                   index,
                   body: () => streamOf(chunks),
@@ -318,6 +320,7 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
         const copies: { place: Place; flags: readonly Flag[] }[] = []
         const redirects: string[] = []
         let discarded = false
+        let bytes: readonly Uint8Array[] = chunks
         for (const a of actions) {
           switch (a.action) {
             case 'keep':
@@ -340,6 +343,9 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
             case 'discard':
               discarded = true
               break
+            case 'edit':
+              bytes = [a.message]
+              break
             case 'reject':
             case 'ereject': {
               const r = reply(550, '5.7.1', a.reason || 'Rejected by the recipient')
@@ -355,13 +361,13 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
         if (redirects.length) {
           results.push(
             await forward(
-              { item, to: redirects, reason: 'redirect', account: delivery.rcpt.account, body: () => streamOf(chunks) },
+              { item, to: redirects, reason: 'redirect', account: delivery.rcpt.account, body: () => streamOf(bytes) },
               alog,
               signal,
             ),
           )
         }
-        if (copies.length) results.unshift(...(await storeCopies(delivery, copies, alog)))
+        if (copies.length) results.unshift(...(await storeCopies(delivery, copies, bytes, alog)))
         if (results.length) return aggregate(results, delivery.rcpt.address.address)
         return { outcome: 'discarded', reason: discarded ? 'sieve discard' : 'no action' }
       }
@@ -369,6 +375,7 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
       async function storeCopies(
         delivery: LocalDelivery,
         copies: readonly { place: Place; flags: readonly Flag[] }[],
+        bytes: readonly Uint8Array[],
         alog: Logger,
       ): Promise<RecipientOutcome[]> {
         const principal = delivery.rcpt.principal as NonNullable<LocalRecipient['principal']>
@@ -376,7 +383,7 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
         const s = await openAccount(account, signal)
         try {
           await checkQuota(s, principal.quota)
-          const blob = await writeBlob(s, delivery, principal.id)
+          const blob = await writeBlob(s, delivery, principal.id, bytes)
           const done = new Set<string>()
           const out: RecipientOutcome[] = []
           for (const { place, flags } of copies) {
@@ -409,8 +416,9 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
         s: AccountStore,
         delivery: LocalDelivery,
         principal: PrincipalId,
+        message: readonly Uint8Array[],
       ): Promise<BlobWriteResult> {
-        let bytes = streamOf(chunks)
+        let bytes = streamOf(message)
         if (kernel) {
           const t = await kernel.transform('deliver_encrypt', delivery, bytes, principal)
           crashed(t.decision)

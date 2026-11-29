@@ -86,7 +86,7 @@ test('usage errors exit 2', async () => {
 })
 
 test('a read-only directory refuses writes', async () => {
-  const ro = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-cli-ldap-'))
+  const ro = fs.mkdtempSync(path.join(root, 'ldap-'))
   fs.writeFileSync(
     path.join(ro, 'auth.ini'),
     '[directory]\nbackend=ldap\n[ldap]\nurl=ldap://127.0.0.1:1\nbind_dn=cn=x\nbind_password=x\nbase_dn=dc=x\ndomains=example.com\n',
@@ -101,7 +101,6 @@ test('a read-only directory refuses writes', async () => {
   })
   assert.equal(code, 1)
   assert.match(err, /read-only/)
-  fs.rmSync(ro, { recursive: true, force: true })
 })
 
 test('the default io writes to stdout and stderr', async () => {

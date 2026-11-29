@@ -3,6 +3,7 @@ import { createServiceRef } from '@haraka/core'
 import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
 import { queueStoreRef } from '@haraka/queue'
+import { sieveScriptStoreRef } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
 import { anyOf, type Authenticator, directoryAuthenticator, principalFromDirectory } from './auth.ts'
 import { jmapConfigShape } from './config.ts'
@@ -52,6 +53,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       authenticate,
       log,
       queue: () => ctx.services.find(queueStoreRef),
+      ...(ctx.services.find(sieveScriptStoreRef) ? { sieveScripts: ctx.services.get(sieveScriptStoreRef) } : {}),
       ...(options.route ? { route: options.route } : {}),
       ...(cfg.main.public_url ? { publicUrl: cfg.main.public_url } : {}),
       hostname: cfg.main.hostname,

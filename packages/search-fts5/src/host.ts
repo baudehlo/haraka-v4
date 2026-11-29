@@ -1,0 +1,36 @@
+import type { Located } from '@haraka/store'
+import { createFts5SearchIndex } from './index.ts'
+
+type Call = { readonly id: number; readonly method: string; readonly args: readonly unknown[] }
+
+/** The IPC side of `process` the host uses. */
+export interface HostPort {
+  on(event: 'message', listener: (call: Call) => void): unknown
+  send?(message: unknown): unknown
+}
+
+/** The search process: serves one FTS5 index directory over the IPC channel its parent forked it with. */
+export function runFts5Host(dir: string, port: HostPort): void {
+  const index = createFts5SearchIndex({ dir })
+  const handlers: Record<string, (...args: never[]) => Promise<unknown>> = {
+    apply: index.apply,
+    watermark: index.watermark,
+    reset: index.reset,
+    close: index.close,
+    async candidates(...args: Parameters<typeof index.candidates>) {
+      const pages: Located[][] = []
+      for await (const page of index.candidates(...args)) pages.push([...page])
+      return pages
+    },
+  }
+  port.on('message', async ({ id, method, args }: Call) => {
+    try {
+      const value = await (handlers[method] as (...a: unknown[]) => Promise<unknown>)(...args)
+      port.send?.({ id, value })
+    } catch (err) {
+      port.send?.({ id, error: (err as Error).message })
+    }
+  })
+}
+
+if (import.meta.main) runFts5Host(process.argv[2] as string, process)

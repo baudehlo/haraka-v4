@@ -203,6 +203,25 @@ describe('run', () => {
     assert.match(out.text, /coverage gate: ok/)
   })
 
+  it('fails when a test SIGKILLed a child that inherited NODE_V8_COVERAGE', async () => {
+    const dir = tmpDir('main')
+    const cfgFile = path.join(dir, 'coverage.config.json')
+    fs.writeFileSync(cfgFile, JSON.stringify({ ...config, include: ['tools/coverage/lcov.ts'], full: [] }))
+    const lcov = path.join(dir, 'lcov.info')
+    const out = new Sink()
+    const exit = await main(
+      ['--config', cfgFile, '--lcov', lcov, 'test/one.test.ts'],
+      async () => {
+        fs.writeFileSync(lcov, record(path.resolve('tools/coverage/lcov.ts'), [1, 1], [0, 0], [1, 1]))
+        fs.writeFileSync(process.env.HARAKA_KILL_GUARD as string, 'SIGKILL to spawn(node)\n')
+        return 0
+      },
+      out,
+    )
+    assert.equal(exit, 1)
+    assert.match(out.text, /a test SIGKILLed a child that inherited NODE_V8_COVERAGE[\s\S]*spawn\(node\)/)
+  })
+
   it('fails when the test run leaves no lcov report', async () => {
     const dir = tmpDir('main')
     const cfgFile = path.join(dir, 'coverage.config.json')

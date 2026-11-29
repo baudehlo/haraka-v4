@@ -282,9 +282,14 @@ describe('MailModel', () => {
     const open = new Promise<void>((r) => {
       opened = r
     })
+    let gotTwo!: () => void
+    const two = new Promise<void>((r) => {
+      gotTwo = r
+    })
     const pushing = f.client.push(
       (c) => {
         changes.push(c)
+        if (changes.length === 2) gotTwo()
       },
       ac.signal,
       { onOpen: () => opened() },
@@ -298,7 +303,7 @@ describe('MailModel', () => {
     fe.keywords = { ...fe.keywords, $flagged: true }
     f.fake.account().bump('Email', first, 'updated')
     f.fake.notify(f.fake.account(), { ...f.fake.account().state, Email: 0 })
-    await new Promise((r) => setTimeout(r, 50))
+    await two
     ac.abort()
     await pushing
     for (const c of changes) await m.applyChange(c)
