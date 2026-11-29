@@ -144,15 +144,52 @@ function MessageView({
       </button>
       {expanded && email.bodyValues !== undefined ? (
         <>
-          {isDraft ? (
+          <div class="message-actions">
+            {isDraft ? (
+              <button
+                type="button"
+                class="link"
+                onClick={() => compose({ ...draftFromEmail(email), identityId: identities[0]?.id ?? null }, email.id)}
+              >
+                Edit draft
+              </button>
+            ) : (
+              <>
+                <button type="button" class="link" onClick={() => compose(replyDraft(email, false, { identities }))}>
+                  Reply
+                </button>
+                <button type="button" class="link" onClick={() => compose(replyDraft(email, true, { identities }))}>
+                  Reply all
+                </button>
+                <button type="button" class="link" onClick={() => compose(forwardDraft(email, { identities }))}>
+                  Forward
+                </button>
+              </>
+            )}
             <button
               type="button"
               class="link"
-              onClick={() => compose({ ...draftFromEmail(email), identityId: identities[0]?.id ?? null }, email.id)}
+              title="Mark this message unread"
+              onClick={() => model.setKeyword([email.id], '$seen', false, { thread: false })}
             >
-              Edit draft
+              Mark unread
             </button>
-          ) : null}
+            <button
+              type="button"
+              class="link"
+              title="Download the original message (.eml)"
+              onClick={() =>
+                saveBlob(
+                  model,
+                  email.blobId,
+                  `${(email.subject || 'message').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80)}.eml`,
+                  'message/rfc822',
+                ).catch((err) => model.notify(String(err), true))
+              }
+            >
+              Download
+            </button>
+          </div>
           <Body email={email} />
           <Attachments email={email} />
         </>

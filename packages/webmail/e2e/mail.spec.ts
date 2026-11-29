@@ -161,6 +161,18 @@ test('a pushed message appears without a reload', async ({ page, request }) => {
   await expect(rows(page).first()).toHaveClass(/unread/)
 })
 
+test('per-message actions: download the original, reply to that message; storage use shown', async ({ page }) => {
+  await login(page)
+  await expect(page.locator('.quota')).toContainText(/of 1\.0 GB used/)
+  await rows(page).first().click()
+  const message = page.locator('.message.expanded').last()
+  const download = page.waitForEvent('download')
+  await message.getByRole('button', { name: 'Download' }).click()
+  expect((await download).suggestedFilename()).toMatch(/\.eml$/)
+  await message.getByRole('button', { name: 'Reply', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Compose' }).locator('input[name=subject]')).toHaveValue(/^Re: /)
+})
+
 test('a thread link survives a reload', async ({ page }) => {
   await login(page)
   await rows(page).nth(2).click()

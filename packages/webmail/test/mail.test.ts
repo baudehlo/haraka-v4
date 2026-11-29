@@ -50,6 +50,22 @@ describe('MailModel', () => {
     assert.equal(m.row(PAGE + 1), undefined)
   })
 
+  test('quota: storage used and limit, refreshed on a Quota push; none without the capability', async () => {
+    assert.equal(m.state.quota?.limit, 2 ** 30)
+    const before = m.state.quota?.used ?? 0
+    f.fake.deliver('alice@example.com', incoming('Bigger mailbox'))
+    await m.applyChange({ '@type': 'StateChange', changed: { [f.client.accountId]: { Quota: '1' } } })
+    assert.ok((m.state.quota?.used ?? 0) > before)
+    const g = await fixture(1, { quota: false })
+    try {
+      const n = new MailModel(g.client)
+      await n.start()
+      assert.equal(n.state.quota, null)
+    } finally {
+      await g.close()
+    }
+  })
+
   test('ensureRange loads later pages once, and nothing past the end', async () => {
     const total = m.state.list.total
     await Promise.all([m.ensureRange(PAGE, total + 10), m.ensureRange(PAGE, PAGE + 1)])
