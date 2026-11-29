@@ -164,7 +164,7 @@ export async function main(argv: readonly string[]): Promise<PackBenchRow[]> {
       root: { type: 'string' },
     },
   })
-  const root = fs.mkdtempSync(path.join(values.root ?? os.tmpdir(), 'h4p-'))
+  const root = fs.mkdtempSync(path.join(values.root ?? os.tmpdir(), 'h4-blobpack-b-'))
   try {
     return await runPackBench({
       drivers: values.drivers.split(',') as BlobDriverName[],
