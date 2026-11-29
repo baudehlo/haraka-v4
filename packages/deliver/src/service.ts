@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import diagnostics_channel from 'node:diagnostics_channel'
 import type { AccountId, BlobId, Cancellable, Decision, HookKernel, Logger, PrincipalId, QueueId } from '@haraka/core'
 import type { DirectoryBackend } from '@haraka/auth'
-import { type MessageIndex, messageIndexer } from '@haraka/message-index'
+import { messageIndexer } from '@haraka/message-index'
 import type { QueueItem } from '@haraka/queue'
 import {
   type AccountStore,

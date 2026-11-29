@@ -1,4 +1,4 @@
-import type { Address, EsmtpParams, Logger, QueueId, Reply, Session, TraceId, TransactionId } from '@haraka/core'
+import type { Address, EsmtpParams, QueueId, Reply, Session, TraceId, TransactionId } from '@haraka/core'
 import type { QueueItem } from '@haraka/queue'
 import {
   advertise,

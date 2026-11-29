@@ -28,9 +28,13 @@ export function memoryStore(extra: Partial<StoreServiceOptions> = {}): StoreServ
 /** Default mailboxes without Junk, so delivery has to create it. */
 export const NO_JUNK = DEFAULT_MAILBOXES.filter((m) => m.name !== 'Junk')
 
-export function logger(): { log: Logger; lines: string[] } {
+export function logger(onLine?: (line: string) => void): { log: Logger; lines: string[] } {
   const lines: string[] = []
-  const log = createLogger({ sinks: [jsonSink((l) => lines.push(l))], level: 'debug' }, { scope: 'worker:0' })
+  const write = (l: string) => {
+    lines.push(l)
+    onLine?.(`${l}\n`)
+  }
+  const log = createLogger({ sinks: [jsonSink(write)], level: 'debug' }, { scope: 'worker:0' })
   return { log, lines }
 }
 

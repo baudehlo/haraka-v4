@@ -134,6 +134,7 @@ describe('createDeliverService: resolve', () => {
     assert.equal(seen[0]?.envelope.to.address, 'alice+news@example.com')
     assert.equal(seen[0]?.envelope.from.address, 'sender@example.net')
     assert.equal(seen[0]?.index.envelope.subject, 'hello')
+    assert.equal(await new Response(seen[0]?.body()).text(), MESSAGE)
   })
 
   it('rejects unknown, disabled and looping recipients with DSN fields', async () => {
