@@ -5,6 +5,21 @@ export const queued: { from: unknown; to: unknown; contents: unknown; options: u
 
 const log = logger.log_if_level('INFO', 'LOGINFO', 'outbound')
 
+/** Where a running server sends v3 `outbound.send_email` calls (its queue); without one they are only recorded. */
+export type OutboundSender = (message: {
+  readonly from: unknown
+  readonly to: unknown
+  readonly contents: unknown
+  readonly options: unknown
+}) => Promise<string>
+
+let sender: OutboundSender | null = null
+
+/** The server installs its queue here at boot; null restores the recording-only shim (the test kit). */
+export function useSender(next: OutboundSender | null): void {
+  sender = next
+}
+
 export function send_email(
   from: unknown,
   to: unknown,
@@ -13,8 +28,15 @@ export function send_email(
   options?: unknown,
 ) {
   queued.push({ from, to, contents, options })
-  log(`queued message from ${from}`)
-  next?.(906, 'queued')
+  if (sender === null) {
+    log(`queued message from ${from}`)
+    next?.(906, 'queued')
+    return
+  }
+  sender({ from, to, contents, options }).then(
+    (id) => next?.(906, `queued as ${id}`),
+    (err: Error) => next?.(903, `queue failed: ${err.message}`),
+  )
 }
 
 export function send_trans_email(
@@ -22,4 +44,9 @@ export function send_trans_email(
   next?: (code: number, msg: string) => void,
 ) {
   send_email(transaction.mail_from, transaction.rcpt_to, transaction.message_stream, next)
+}
+
+/** v3 `outbound.get_stats()` (process_title): `<queued>/<deliveries in flight>/<pending retries>`. */
+export function get_stats(): string {
+  return `${queued.length}/0/0`
 }

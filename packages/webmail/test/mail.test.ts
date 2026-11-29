@@ -50,6 +50,22 @@ describe('MailModel', () => {
     assert.equal(m.row(PAGE + 1), undefined)
   })
 
+  test('quota: storage used and limit, refreshed on a Quota push; none without the capability', async () => {
+    assert.equal(m.state.quota?.limit, 2 ** 30)
+    const before = m.state.quota?.used ?? 0
+    f.fake.deliver('alice@example.com', incoming('Bigger mailbox'))
+    await m.applyChange({ '@type': 'StateChange', changed: { [f.client.accountId]: { Quota: '1' } } })
+    assert.ok((m.state.quota?.used ?? 0) > before)
+    const g = await fixture(1, { quota: false })
+    try {
+      const n = new MailModel(g.client)
+      await n.start()
+      assert.equal(n.state.quota, null)
+    } finally {
+      await g.close()
+    }
+  })
+
   test('ensureRange loads later pages once, and nothing past the end', async () => {
     const total = m.state.list.total
     await Promise.all([m.ensureRange(PAGE, total + 10), m.ensureRange(PAGE, PAGE + 1)])
@@ -260,6 +276,16 @@ describe('MailModel', () => {
   })
 
   test('search views: free text, in:, and errors', async () => {
+    await m.setView({ mailboxId: box('inbox'), search: 'report' })
+    await new Promise<void>((resolve) => {
+      if (m.row(0)?.snippet) return resolve()
+      const off = m.store.subscribe(() => {
+        if (m.row(0)?.snippet === undefined) return
+        off()
+        resolve()
+      })
+    })
+    assert.match(`${m.row(0)?.snippet?.subject ?? ''} ${m.row(0)?.snippet?.preview ?? ''}`, /<mark>report<\/mark>/i)
     await m.setView({ mailboxId: box('inbox'), search: 'from:carol' })
     assert.ok(m.state.list.total > 0)
     for (let i = 0; i < Math.min(5, m.state.list.total); i++)
@@ -282,9 +308,14 @@ describe('MailModel', () => {
     const open = new Promise<void>((r) => {
       opened = r
     })
+    let gotTwo!: () => void
+    const two = new Promise<void>((r) => {
+      gotTwo = r
+    })
     const pushing = f.client.push(
       (c) => {
         changes.push(c)
+        if (changes.length === 2) gotTwo()
       },
       ac.signal,
       { onOpen: () => opened() },
@@ -298,7 +329,7 @@ describe('MailModel', () => {
     fe.keywords = { ...fe.keywords, $flagged: true }
     f.fake.account().bump('Email', first, 'updated')
     f.fake.notify(f.fake.account(), { ...f.fake.account().state, Email: 0 })
-    await new Promise((r) => setTimeout(r, 50))
+    await two
     ac.abort()
     await pushing
     for (const c of changes) await m.applyChange(c)

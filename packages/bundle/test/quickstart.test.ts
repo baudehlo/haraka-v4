@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import https from 'node:https'
+import os from 'node:os'
+import path from 'node:path'
+import tls from 'node:tls'
+import { after, before, describe, test } from 'node:test'
+import { createServer, type Server } from 'haraka'
+import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
+import { selfSignedCertificate } from '@haraka/onboard'
+import { quickstart, type QuickstartResult } from '../src/index.ts'
+
+// The quickstart end to end: write an install into a temp dir, boot the real server from it, then use every
+// protocol as a client would.
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-quickstart-'))
+const root = path.join(tmp, 'install')
+let out = ''
+let result: QuickstartResult
+let server: Server
+let ca: string
+
+before(async () => {
+  result = await quickstart(
+    { domain: 'Example.Test', dir: root, ports: 'ephemeral', ipv4: ['192.0.2.10'], password: 'admin-password-1' },
+    {
+      certificate: (names) => selfSignedCertificate(names),
+      dns: zoneResolver({}),
+      out: (t) => {
+        out += t
+      },
+      now: () => Date.UTC(2026, 10, 29),
+    },
+  )
+  ca = fs.readFileSync(path.join(root, 'config', 'tls_cert.pem'), 'utf8')
+  const ui = (await import('@haraka/admin-ui')) as Record<string, unknown>
+  if (!('service' in ui)) {
+    const file = path.join(root, 'config', 'services')
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('@haraka/admin-ui\n', ''))
+  }
+  server = await createServer({
+    config: { dir: path.join(root, 'config') },
+    log: { sinks: [{ format: 'json', write: () => {} }] },
+  })
+  await server.listen()
+})
+after(async () => {
+  await server?.close()
+  fs.rmSync(tmp, { recursive: true, force: true })
+})
+
+const port = (name: string) => {
+  const l = server.listeners.find((x) => x.name === name)
+  assert.ok(l, `listener ${name}`)
+  return l.port
+}
+
+/** A line-oriented TLS client: `until` reads until a line matches. */
+async function tlsClient(p: number) {
+  const socket = tls.connect({ host: '127.0.0.1', port: p, ca, servername: 'mail.example.test' })
+  await new Promise<void>((resolve, reject) => {
+    socket.once('secureConnect', resolve)
+    socket.once('error', reject)
+  })
+  let buf = ''
+  socket.setEncoding('utf8')
+  socket.on('data', (d: string) => {
+    buf += d
+  })
+  const until = async (re: RegExp) => {
+    for (let i = 0; i < 500; i++) {
+      const m = re.exec(buf)
+      if (m) {
+        const text = buf.slice(0, m.index + m[0].length)
+        buf = buf.slice(m.index + m[0].length)
+        return text
+      }
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    throw new Error(`timed out waiting for ${re}; got ${buf}`)
+  }
+  return { send: (s: string) => socket.write(`${s}\r\n`), until, close: () => socket.destroy() }
+}
+
+function httpsGet(
+  p: string,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: string; headers: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        host: '127.0.0.1',
+        port: server.http?.port,
+        path: p,
+        ca,
+        servername: 'mail.example.test',
+        headers: { host: 'mail.example.test', ...headers },
+      },
+      (res) => {
+        let body = ''
+        res.setEncoding('utf8')
+        res.on('data', (c) => {
+          body += c
+        })
+        res.on('end', () => resolve({ status: res.statusCode as number, body, headers: res.headers }))
+      },
+    )
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+describe('haraka quickstart', () => {
+  test('writes the install, prints the records and the doctor', () => {
+    for (const f of [
+      'me',
+      'services',
+      'plugins',
+      'smtp.ini',
+      'auth.ini',
+      'imap.ini',
+      'jmap.ini',
+      'onboard.ini',
+      'tls_key.pem',
+    ])
+      assert.ok(fs.existsSync(path.join(root, 'config', f)), f)
+    assert.equal(fs.statSync(path.join(root, 'config', 'auth.ini')).mode & 0o777, 0o600)
+    assert.equal(fs.readFileSync(path.join(root, 'config', 'me'), 'utf8'), 'mail.example.test\n')
+    const configText = fs
+      .readdirSync(path.join(root, 'config'), { withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => fs.readFileSync(path.join(root, 'config', e.name), 'utf8'))
+      .join('\n')
+    assert.doesNotMatch(configText, /admin-password-1/)
+    assert.equal(result.admin, 'admin@example.test')
+    assert.match(out, /admin@example\.test/)
+    assert.match(out, /example\.test\. 3600 IN MX 10 mail\.example\.test\./)
+    assert.match(out, /r20261129\._domainkey\.example\.test\. 3600 IN TXT "v=DKIM1; k=rsa; p=/)
+    assert.match(out, /v=spf1 ip4:192\.0\.2\.10 -all/)
+    assert.match(out, /missing mx: Publish MX/)
+    assert.equal(result.doctor?.ok, false)
+    assert.ok(fs.readdirSync(path.join(root, 'config', 'dkim', 'example.test')).includes('r20261129.pem'))
+  })
+
+  test('SMTP submission over TLS with the admin login delivers to the local mailbox; IMAP reads it', async () => {
+    assert.ok(port('managesieve') > 0)
+    const smtp = await tlsClient(port('submissions'))
+    await smtp.until(/^220 .*\r\n/m)
+    smtp.send('EHLO client.test')
+    await smtp.until(/^250 .*\r\n/m)
+    smtp.send(`AUTH PLAIN ${Buffer.from('\0admin@example.test\0admin-password-1').toString('base64')}`)
+    assert.match(await smtp.until(/^\d{3} .*\r\n/m), /^235 /m)
+    smtp.send('MAIL FROM:<admin@example.test>')
+    await smtp.until(/^250 .*\r\n/m)
+    smtp.send('RCPT TO:<postmaster@example.test>')
+    assert.match(await smtp.until(/^\d{3} .*\r\n/m), /^250 /m)
+    smtp.send('DATA')
+    await smtp.until(/^354 .*\r\n/m)
+    smtp.send('From: admin@example.test\r\nTo: postmaster@example.test\r\nSubject: quickstart works\r\n\r\nhello\r\n.')
+    assert.match(await smtp.until(/^\d{3} .*\r\n/m), /^250 /m)
+    smtp.send('QUIT')
+    smtp.close()
+
+    const imap = await tlsClient(port('imaps'))
+    await imap.until(/^\* OK.*\r\n/m)
+    imap.send('a LOGIN admin@example.test admin-password-1')
+    assert.match(await imap.until(/^a (OK|NO|BAD).*\r\n/m), /^a OK/m)
+    imap.send('x SELECT INBOX')
+    await imap.until(/^x (OK|NO|BAD).*\r\n/m)
+    let found = false
+    for (let i = 0; i < 100 && !found; i++) {
+      imap.send(`s${i} SEARCH SUBJECT "quickstart works"`)
+      const r = await imap.until(new RegExp(`^s${i} (OK|NO|BAD).*\\r\\n`, 'm'))
+      found = /^\* SEARCH \d/m.test(r)
+      if (!found) await new Promise((res) => setTimeout(res, 100))
+    }
+    assert.ok(found, 'the message reached INBOX')
+    imap.send('z LOGOUT')
+    imap.close()
+  })
+
+  test('HTTPS: webmail, JMAP session, autoconfig, onboard records for the admin', async () => {
+    const webmail = await httpsGet('/webmail/')
+    assert.equal(webmail.status, 200)
+    assert.match(webmail.body, /<html/i)
+    const basic = `Basic ${Buffer.from('admin@example.test:admin-password-1').toString('base64')}`
+    const session = await httpsGet('/.well-known/jmap', { authorization: basic })
+    assert.equal(session.status, 200, session.body)
+    assert.match(session.body, /urn:ietf:params:jmap:mail/)
+    const auto = await httpsGet('/mail/config-v1.1.xml?emailaddress=admin%40example.test')
+    assert.equal(auto.status, 200)
+    assert.match(auto.body, /<hostname>mail\.example\.test<\/hostname>/)
+    const records = await httpsGet('/api/v1/onboard/domains/example.test/records', { authorization: basic })
+    assert.equal(records.status, 200, records.body)
+    assert.ok((JSON.parse(records.body).records as { id: string }[]).some((r) => r.id === 'dkim:r20261129'))
+  })
+
+  test('a second run refuses to overwrite; --force keeps the admin and the DKIM key', async () => {
+    const seams = { certificate: (names: readonly string[]) => selfSignedCertificate(names), dns: null, out: () => {} }
+    await assert.rejects(quickstart({ domain: 'example.test', dir: root }, seams), /already has an install/)
+    const again = await quickstart(
+      { domain: 'example.test', dir: root, force: true, password: 'admin-password-2' },
+      seams,
+    )
+    assert.equal(again.doctor, null)
+    assert.deepEqual(
+      fs.readdirSync(path.join(root, 'config', 'dkim', 'example.test')).filter((f) => f.endsWith('.pem')),
+      ['r20261129.pem'],
+    )
+  })
+
+  test('bad input', async () => {
+    const seams = { certificate: () => ({ key: '', cert: '' }), dns: null, out: () => {} }
+    await assert.rejects(quickstart({ domain: 'not a domain', dir: tmp }, seams), /not a domain name/)
+    await assert.rejects(quickstart({ domain: 'example.test', host: 'bad host', dir: tmp }, seams), /not a host name/)
+    await assert.rejects(
+      quickstart({ domain: 'example.test', admin: 'x@other.test', dir: tmp }, seams),
+      /must be in example\.test/,
+    )
+  })
+})

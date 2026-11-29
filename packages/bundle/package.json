@@ -1,0 +1,26 @@
+{
+  "name": "@haraka/bundle",
+  "version": "4.0.0-dev.0",
+  "private": true,
+  "description": "haraka quickstart, the Dockerfile and the Compose example",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@haraka/auth": "*",
+    "@haraka/autoconfig": "*",
+    "@haraka/config": "*",
+    "@haraka/core": "*",
+    "@haraka/onboard": "*",
+    "haraka": "*"
+  },
+  "files": [
+    "src",
+    "dist"
+  ]
+}

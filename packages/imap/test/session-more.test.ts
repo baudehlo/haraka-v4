@@ -70,7 +70,7 @@ describe('imap session: more', () => {
   let server: TestServer
   let c: RawImap
   before(async () => {
-    server = await startImap({ directory, framer: { streamThreshold: 64 } })
+    server = await startImap({ directory, framer: { streamThreshold: 64 }, settings: { pageSize: 2 } })
     c = new RawImap(server.port)
     await c.greeting
     await c.run('LOGIN alice pw')
@@ -79,6 +79,13 @@ describe('imap session: more', () => {
   after(async () => {
     c.close()
     await server.close()
+  })
+
+  it('sends a large FETCH in pages', async () => {
+    await c.run('SELECT INBOX')
+    const f = await c.run('FETCH 1:* (UID FLAGS)')
+    assert.equal(f.filter((l) => / FETCH /.test(l)).length, 3)
+    assert.match(last(f), /OK Fetch completed/)
   })
 
   it('reports quota limits from the directory', async () => {

@@ -1,0 +1,90 @@
+import type { Infer, Shape } from '@haraka/config'
+
+/** `autoconfig.ini`: what mail clients are told. Empty host names fall back to `[main] host`, then config/me. */
+export const autoconfigConfigShape = {
+  main: {
+    /** The public host name clients connect to. */
+    host: 'string=',
+    /** Provider name shown by clients; empty = the mail domain. */
+    name: 'string=',
+  },
+  imap: { enabled: 'bool=true', host: 'string=', port: 'int=993', tls: 'enum:implicit|starttls=implicit' },
+  pop3: { enabled: 'bool=false', host: 'string=', port: 'int=995', tls: 'enum:implicit|starttls=implicit' },
+  submission: { enabled: 'bool=true', host: 'string=', port: 'int=465', tls: 'enum:implicit|starttls=implicit' },
+  /** STARTTLS submission (RFC 6409) beside implicit TLS (RFC 8314), for clients that only speak 587. */
+  submission_starttls: { enabled: 'bool=true', port: 'int=587' },
+  jmap: {
+    enabled: 'bool=true',
+    /** The JMAP session resource; empty = `https://<host>/.well-known/jmap`. */
+    url: 'string=',
+  },
+  mta_sts: {
+    mode: 'enum:none|testing|enforce=testing',
+    /** Seconds (RFC 8461 §3.2: at most 31557600). */
+    max_age: { type: 'int', default: 604_800, min: 86_400, max: 31_557_600 },
+    /** MX patterns; empty = the submission/IMAP host. */
+    mx: 'list=',
+  },
+} as const satisfies Shape
+
+export type AutoconfigConfig = Infer<typeof autoconfigConfigShape>
+
+export type TlsMode = 'implicit' | 'starttls'
+
+export interface Endpoint {
+  readonly host: string
+  readonly port: number
+  readonly tls: TlsMode
+}
+
+export interface MtaStsSettings {
+  readonly mode: 'none' | 'testing' | 'enforce'
+  readonly maxAge: number
+  readonly mx: readonly string[]
+}
+
+/** Everything a client needs, resolved from autoconfig.ini (one source for every format and for onboard's DNS). */
+export interface ClientSettings {
+  readonly host: string
+  readonly name: string
+  readonly imap: Endpoint | null
+  readonly pop3: Endpoint | null
+  /** Implicit TLS first (RFC 8314 §3.3 prefers it). */
+  readonly submission: readonly Endpoint[]
+  readonly jmap: string | null
+  readonly mtaSts: MtaStsSettings
+}
+
+export function clientSettings(cfg: AutoconfigConfig, me: string): ClientSettings {
+  const host = (cfg.main.host || me).toLowerCase()
+  const at = (s: { enabled: boolean; host: string; port: number; tls: TlsMode }): Endpoint | null =>
+    s.enabled ? { host: (s.host || host).toLowerCase(), port: s.port, tls: s.tls } : null
+  const sub = at(cfg.submission)
+  const submission: Endpoint[] = []
+  if (sub) submission.push(sub)
+  if (cfg.submission_starttls.enabled && cfg.submission_starttls.port !== sub?.port)
+    submission.push({ host: sub?.host ?? host, port: cfg.submission_starttls.port, tls: 'starttls' })
+  return {
+    host,
+    name: cfg.main.name,
+    imap: at(cfg.imap),
+    pop3: at(cfg.pop3),
+    submission,
+    jmap: cfg.jmap.enabled ? cfg.jmap.url || `https://${host}/.well-known/jmap` : null,
+    mtaSts: {
+      mode: cfg.mta_sts.mode,
+      maxAge: cfg.mta_sts.max_age,
+      mx: cfg.mta_sts.mx.length ? cfg.mta_sts.mx.map((m) => m.toLowerCase()) : [host],
+    },
+  }
+}
+
+/** A mailbox address with a plain domain; anything else is refused before it reaches XML or a plist. */
+export function parseAddress(value: string | null | undefined): { local: string; domain: string } | null {
+  if (!value || value.length > 254) return null
+  const m =
+    /^([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64})@((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63})$/.exec(
+      value.trim(),
+    )
+  return m ? { local: m[1] as string, domain: (m[2] as string).toLowerCase() } : null
+}

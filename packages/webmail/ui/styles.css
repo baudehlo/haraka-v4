@@ -1007,3 +1007,30 @@ kbd {
 .suggestions .active {
   background: var(--accent-soft);
 }
+
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0 0.6rem;
+  font-size: 13px;
+}
+
+.quota {
+  margin-top: 1.5rem;
+  padding: 0 0.6rem;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.quota meter {
+  width: 100%;
+}
+
+.row mark {
+  background: #ffe58a;
+  color: inherit;
+  border-radius: 2px;
+}

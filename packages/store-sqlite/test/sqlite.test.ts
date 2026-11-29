@@ -13,9 +13,11 @@ import {
   decode,
   encode,
   fromWire,
+  CommitRounds,
   GroupCommit,
   parseStoreProcessArgs,
   runStoreProcess,
+  SCHEMA_VERSION,
   SQLITE_CAPABILITIES,
   serveDriver,
   shardOf,
@@ -46,7 +48,7 @@ describe('store-sqlite driver', () => {
     await d.createAccount(ALICE, INIT)
     await d.createAccount('bob' as AccountId, INIT)
     await d.open(ALICE)
-    assert.deepEqual(await d.migrate(), { from: 1, to: 1 })
+    assert.deepEqual(await d.migrate(), { from: SCHEMA_VERSION, to: SCHEMA_VERSION })
     assert.equal(d.stats().calls, 0)
     await d.close()
     const newer = new DatabaseSync(accountFile(dir, 'bob' as AccountId))
@@ -142,6 +144,64 @@ describe('group commit', () => {
     const gone = gc.run(() => d.exec('COMMIT'))
     await assert.rejects(gone, code('STORE_UNAVAILABLE'))
   })
+  it('with rounds, resolves a group only after its sync and fills the next group meanwhile', async () => {
+    const d = db()
+    const syncs: (() => void)[] = []
+    const rounds = new CommitRounds()
+    const gc = new GroupCommit(d, 0, { rounds, sync: () => new Promise<void>((resolve) => syncs.push(resolve)) })
+    const insert = (n: number) => gc.run(() => d.prepare('INSERT INTO p VALUES (?)').run(n).changes)
+    const resolved: number[] = []
+    const first = insert(1).then(() => resolved.push(1))
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    const rest = [2, 3, 4].map((n) => insert(n).then(() => resolved.push(n)))
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+    assert.deepEqual(resolved, [], 'nothing resolves before its sync')
+    assert.equal(syncs.length, 1, 'the second group waits for the round in flight')
+    syncs.shift()?.()
+    await first
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    assert.deepEqual(resolved, [1])
+    syncs.shift()?.()
+    await Promise.all(rest)
+    assert.deepEqual(gc.stats, { commits: 2, calls: 4 })
+    const late = insert(5)
+    const drained = gc.drain()
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    syncs.shift()?.()
+    await drained
+    assert.equal(await late, 1)
+    assert.equal(d.isTransaction, false)
+  })
+  it('a round commits the groups of every file that closed together and syncs them together', async () => {
+    const rounds = new CommitRounds()
+    let syncing = 0
+    let most = 0
+    const sync = async () => {
+      most = Math.max(most, ++syncing)
+      await new Promise((r) => setTimeout(r, 5))
+      syncing--
+    }
+    const files = [db(), db(), db()]
+    const gcs = files.map((d) => new GroupCommit(d, 0, { rounds, sync }))
+    await Promise.all(gcs.map((gc, i) => gc.run(() => (files[i] as DatabaseSync).exec('INSERT INTO p VALUES (1)'))))
+    assert.equal(most, 3)
+    const bad = files[0] as DatabaseSync
+    const failing = (gcs[0] as GroupCommit).run(() => bad.exec('INSERT INTO c VALUES (42)'))
+    await assert.rejects(failing, code('STORE_UNAVAILABLE'))
+  })
+  it('a failed sync rejects its group and every later call', async () => {
+    const d = db()
+    const gc = new GroupCommit(d, 0, { rounds: new CommitRounds(), sync: () => Promise.reject(new Error('EIO')) })
+    await assert.rejects(
+      gc.run(() => 1),
+      code('STORE_UNAVAILABLE'),
+    )
+    await assert.rejects(
+      gc.run(() => 2),
+      /fsync failed/,
+    )
+    await gc.drain()
+  })
 })
 
 describe('RPC', () => {
@@ -226,6 +286,25 @@ describe('store processes', () => {
       },
     )
     assert.throws(() => parseStoreProcessArgs(['--dir', 'd']), /usage/)
+  })
+
+  it('exits when the process that forked it goes away', async () => {
+    const { fork } = await import('node:child_process')
+    const dir = tmp()
+    const child = fork(
+      path.join(import.meta.dirname, '..', 'src', 'process.ts'),
+      ['--dir', dir, '--socket', path.join(dir, 's.sock')],
+      { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
+    )
+    try {
+      await new Promise((r) => child.once('message', r))
+      const exited = new Promise((r) => child.once('exit', r))
+      child.disconnect()
+      assert.equal(await exited, 0)
+    } finally {
+      child.kill('SIGKILL')
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('runs in process with a group-commit window', async () => {

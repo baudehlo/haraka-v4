@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createServiceRef } from '@haraka/core'
 import type { TlsAttempt, TlsFailureType, TlsPolicy } from '@haraka/queue'
+import { tlsaStrings } from './dane.ts'
 
 /** One TLS session result for one recipient domain, as RFC 8460 §4.3 counts them. */
 export interface TlsRptEvent {
@@ -39,7 +40,7 @@ export interface TlsRptReport {
 }
 
 interface Bucket {
-  readonly type: 'sts' | 'no-policy-found'
+  readonly type: 'sts' | 'tlsa' | 'no-policy-found'
   readonly policyText?: readonly string[]
   readonly mx?: readonly string[]
   ok: number
@@ -63,8 +64,9 @@ export class TlsReportCollector {
     const { attempt } = event
     if (attempt.result === 'cleartext' && !attempt.failure) return
     const sts = event.policy?.mtaSts
-    const type = sts ? 'sts' : 'no-policy-found'
-    const key = sts ? `sts:${sts.id}` : type
+    const dane = event.policy?.mode === 'dane' ? event.policy.dane : undefined
+    const type = dane ? 'tlsa' : sts ? 'sts' : 'no-policy-found'
+    const key = dane ? `tlsa:${attempt.mx}` : sts ? `sts:${sts.id}` : type
     let byPolicy = this.#domains.get(event.domain)
     if (!byPolicy) {
       byPolicy = new Map()
@@ -72,10 +74,11 @@ export class TlsReportCollector {
     }
     let bucket = byPolicy.get(key)
     if (!bucket) {
+      const policyText = dane ? tlsaStrings(dane.tlsa) : event.policyText
       bucket = {
         type,
-        ...(event.policyText && { policyText: event.policyText }),
-        ...(sts && { mx: sts.mx }),
+        ...(policyText && { policyText }),
+        ...(dane ? { mx: [attempt.mx] } : sts && { mx: sts.mx }),
         ok: 0,
         failed: 0,
         failures: new Map(),

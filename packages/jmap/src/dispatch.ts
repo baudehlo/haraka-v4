@@ -173,7 +173,11 @@ export async function dispatch(request: JmapRequest, opts: DispatchOptions): Pro
       responses.push([name, result, callId], ...pendingExtra)
     } catch (err) {
       const e = failure(err)
-      if (e.type === 'serverFail') opts.log.error(`${name} failed`, err as Error)
+      // a client that went away (navigation, push reconnect) aborts its request: not a server fault
+      if (e.type === 'serverFail') {
+        if (opts.signal?.aborted) opts.log.debug(`${name} aborted`)
+        else opts.log.error(`${name} failed`, err as Error)
+      }
       responses.push(['error', e.toJSON(), callId], ...pendingExtra)
     }
   }

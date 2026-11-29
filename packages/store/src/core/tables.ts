@@ -1,7 +1,8 @@
 import type { BlobId, MailboxId, MessageId, Modseq, ThreadId, Uid, UidValidity } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Change } from '../changes.ts'
-import type { AclEntry, Flag, SpecialUse } from '../model.ts'
+import type { AclEntry, Flag, SearchQuery, SpecialUse } from '../model.ts'
+import type { QueryRow } from '../query.ts'
 
 export interface AccountRow {
   /** The account MODSEQ counter: the last value handed out. */
@@ -46,6 +47,7 @@ export interface MessageRow {
 export interface MailboxCounts {
   readonly messages: number
   readonly unseen: number
+  readonly firstUnseen: Uid | null
   readonly deleted: number
   readonly size: number
   readonly keywords: readonly string[]
@@ -69,8 +71,19 @@ export interface Tables {
   uids(mailbox: MailboxId): Uint32Array
   /** Ascending UIDs; only those that exist. */
   messages(mailbox: MailboxId, uids: readonly Uid[], withIndex: boolean): MessageRow[]
-  /** Up to `limit` messages with uid > `after`, ascending. */
-  scan(mailbox: MailboxId, after: Uid, limit: number, withIndex: boolean): MessageRow[]
+  /** Up to `limit` messages with `after` < uid <= `until` (default: no bound), ascending. */
+  scan(mailbox: MailboxId, after: Uid, limit: number, withIndex: boolean, until?: Uid): MessageRow[]
+  /**
+   * One step of a query: messages with uid > `after` that may match `q`, ascending, at most `limit`, each with what
+   * `q` reads. A superset is allowed: the engine checks every row with `matchesQuery`. `last` is the highest UID the
+   * step covered, null when it reached the end of the mailbox.
+   */
+  search(
+    mailbox: MailboxId,
+    q: SearchQuery,
+    after: Uid,
+    limit: number,
+  ): { readonly rows: QueryRow[]; readonly last: Uid | null }
   /** Up to `limit` UIDs with uid > `after` and modseq > `since`, ascending. */
   changedUids(mailbox: MailboxId, since: Modseq, after: Uid, limit: number): Uid[]
   counts(mailbox: MailboxId): MailboxCounts

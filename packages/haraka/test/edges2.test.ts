@@ -127,3 +127,33 @@ describe('more session edges', () => {
     assert.ok(!s.log.records.some((r) => r.level === 'error' && /TypeError/.test(r.msg)))
   })
 })
+
+describe('SRS bounces', () => {
+  it('a bounce to a rewritten sender goes back to the original sender; a forged one is refused', async () => {
+    const { srsForward } = await import('@haraka/sieve')
+    const { memoryQueue } = await import('./support.ts')
+    const queue = memoryQueue()
+    const s = await start({ deliver: { srs: { secret: 'srs-test-secret' } } }, { queue })
+    try {
+      const srs = srsForward('orig@far.test', { secret: 'srs-test-secret', domain: 'mx.test' })
+      const c = await Client.connect(s.port)
+      await c.read()
+      await c.send('EHLO bounce.test')
+      await c.send('MAIL FROM:<>')
+      assert.equal(await c.send(`RCPT TO:<${srs}>`), `250 2.1.5 <${srs}> OK`)
+      assert.equal(
+        await c.send('RCPT TO:<SRS0=AAAA=AA=far.test=x@mx.test>'),
+        '550 5.1.1 <SRS0=AAAA=AA=far.test=x@mx.test> Invalid or expired SRS address',
+      )
+      await c.send('DATA')
+      c.write('Subject: bounce\r\n\r\nb\r\n.\r\n')
+      assert.match(await c.read(), /^250 /)
+      c.close()
+      const [item] = [...queue.items.values()]
+      assert.equal(item?.item.destination.class, 'remote')
+      assert.equal(item?.item.rcpts[0]?.address.address, 'orig@far.test')
+    } finally {
+      await s.stop()
+    }
+  })
+})

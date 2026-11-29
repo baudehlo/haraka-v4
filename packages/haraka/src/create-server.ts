@@ -32,7 +32,7 @@ import {
   type TlsCredentials,
   type TransactionId,
 } from '@haraka/core'
-import { logger as legacyLogger, registry as legacyRegistry } from '@haraka/legacy'
+import { logger as legacyLogger, outbound as legacyOutbound, registry as legacyRegistry } from '@haraka/legacy'
 import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
   auth as authExtension,
@@ -65,6 +65,7 @@ import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
 import { type RunningHttp, startHttp } from './http.ts'
 import { injectConnection } from './inject.ts'
+import { queueSender } from './legacy/outbound.ts'
 import { bindLegacy, legacyPluginDefinition, loadLegacyPlugin } from './legacy/plugins.ts'
 import { Registry, subscribeMetrics } from './metrics.ts'
 import { defaultEnqueue } from './queue-default.ts'
@@ -82,6 +83,17 @@ import { createSmtpHandler } from './smtp/handler.ts'
 import { storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
 import { dkimSignPlugin, outboundService } from '@haraka/outbound'
+import {
+  arcCheck,
+  authResultsPolicy,
+  dkimCheck,
+  dmarcCheck,
+  junkClassify,
+  junkPolicy,
+  spfCheck,
+} from '@haraka/mailauth'
+import { rspamdCheck, rspamdLearn } from '@haraka/rspamd'
+import { clamavCheck } from '@haraka/clamav'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
@@ -187,6 +199,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         blobs: options.store.blobs,
         notifier: options.store.notifier,
         indexer: messageIndexer,
+        ...(options.store.search ? { search: options.store.search } : {}),
       }),
     )
   }
@@ -218,7 +231,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     file,
     root: root ?? process.cwd(),
     // built-in native plugins load only when config/plugins names them
-    byValue: [...(options.plugins ?? []), dkimSignPlugin()],
+    byValue: [...(options.plugins ?? []), ...builtinPlugins()],
     config: (def, binding) => configOf(def, binding),
     legacy: async (source, binding) => {
       const plugin = loadLegacyPlugin(path.basename(source.path, '.js'))
@@ -279,6 +292,15 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     },
   }
 
+  // v3 plugins calling outbound.send_email reach the v4 queue
+  const queueStore = registry.find(queueStoreRef)
+  if (queueStore) legacyOutbound.useSender(queueSender(queueStore, rules))
+
+  // --- SRS (deliver.ini [srs]): the secret the delivery step rewrites forwarded senders with
+  const deliverIni = ((await loader.raw('deliver.ini', 'ini')) ?? {}) as { srs?: { secret?: unknown } }
+  const srsSecret = deliverIni.srs?.secret
+  const srs = typeof srsSecret === 'string' && srsSecret !== '' ? { secret: srsSecret, domain: me.toLowerCase() } : null
+
   // --- explain
   const explained = new Map<string, ExplainRecord>()
   const recordExplain = (id: string, record: ExplainRecord) => {
@@ -288,7 +310,16 @@ export async function createServer(options: CreateServerOptions): Promise<Server
 
   // --- service composition (config/services order)
   const services: HarakaService[] = []
-  const ctx: ServiceContext = { config: loader, me, root, log, services: registry, kernel, signal: drain.signal }
+  const ctx: ServiceContext = {
+    config: loader,
+    me,
+    root,
+    certificate: creds !== null,
+    log,
+    services: registry,
+    kernel,
+    signal: drain.signal,
+  }
   let smtpDrivers = 0
   const builtin: Record<string, ServiceFactory> = {
     smtp: smtpService,
@@ -364,6 +395,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         legacyServer,
         sessionOf,
         explained: recordExplain,
+        srs,
       }
       const handler = createSmtpHandler(
         rt,
@@ -481,7 +513,13 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       for (const service of services) await service.start?.()
       for (const service of services) {
         for (const mount of service.tcp ?? []) {
-          const spec = await listenerFor(service, mount)
+          const given = await listenerFor(service, mount)
+          if (given.tls === 'implicit' && creds === null)
+            throw new HarakaError(
+              'CONFIG_INVALID',
+              `listener ${mount.listener}: implicit TLS needs tls.ini key and cert`,
+            )
+          const spec: ListenSpec = given.tls === 'starttls' && creds === null ? { ...given, tls: 'none' } : given
           const listener = await wire.listen(
             {
               options: {
@@ -564,6 +602,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       state = 'closed'
       await http?.close()
       for (const step of shutdownSteps.reverse()) await step()
+      legacyOutbound.useSender(null)
       await registry.find(queueStoreRef)?.close()
       await loader.close()
       unsubscribeMetrics()
@@ -571,6 +610,21 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   }
   return result
 }
+
+/** Native plugins that ship with the server; each loads only when config/plugins names it. */
+const builtinPlugins = (): AnyPluginDefinition[] => [
+  dkimSignPlugin(),
+  spfCheck,
+  dkimCheck,
+  arcCheck,
+  dmarcCheck,
+  authResultsPolicy,
+  junkPolicy,
+  junkClassify,
+  rspamdCheck,
+  rspamdLearn,
+  clamavCheck,
+]
 
 /** `config/services` lines name packages: their `service` export (or default export) is the factory. */
 async function resolveFactory(name: string, root: string | null): Promise<ServiceFactory> {

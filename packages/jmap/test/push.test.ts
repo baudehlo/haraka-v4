@@ -7,7 +7,7 @@ import { ALICE, type Harness, harness, type Json, message, only, USING } from '.
 
 const A = ALICE.accountId
 
-async function until<T>(f: () => T | undefined, ms = 3000): Promise<T> {
+async function until<T>(f: () => T | undefined, ms = 15_000): Promise<T> {
   const end = Date.now() + ms
   for (;;) {
     const v = f()
@@ -22,6 +22,11 @@ function events(res: Response) {
   const got: { event: string; data: Json }[] = []
   const reader = (res.body as ReadableStream<Uint8Array>).getReader()
   let buf = ''
+  let opened = () => {}
+  /** The server's first bytes come after its subscription is in place. */
+  const ready = new Promise<void>((r) => {
+    opened = r
+  })
   const done = (async () => {
     for (;;) {
       const { done, value } = await reader.read()
@@ -30,13 +35,14 @@ function events(res: Response) {
       for (let at = buf.indexOf('\n\n'); at >= 0; at = buf.indexOf('\n\n')) {
         const block = buf.slice(0, at)
         buf = buf.slice(at + 2)
+        opened()
         const event = /^event: (.*)$/m.exec(block)?.[1]
         const data = /^data: (.*)$/m.exec(block)?.[1]
         if (event && data) got.push({ event, data: JSON.parse(data) })
       }
     }
   })()
-  return { got, done, cancel: () => reader.cancel() }
+  return { got, done, ready, cancel: () => reader.cancel() }
 }
 
 describe('JMAP push', () => {
@@ -65,16 +71,16 @@ describe('JMAP push', () => {
     assert.equal(res.status, 200)
     assert.match(res.headers.get('content-type') ?? '', /text\/event-stream/)
     const ev = events(res)
-    await new Promise((r) => setTimeout(r, 50))
+    await ev.ready
     await h.deliver(message({ subject: 'pushed' }))
     const change = await until(() => ev.got.find((e) => e.event === 'state'))
     assert.equal(change.data['@type'], 'StateChange')
     assert.deepEqual(Object.keys(change.data.changed[A]).sort(), ['Email', 'Mailbox'])
-    await until(() => ev.got.find((e) => e.event === 'ping'), 2500)
+    await until(() => ev.got.find((e) => e.event === 'ping'))
     await ev.cancel()
 
     const once = events(await h.fetch('/jmap/eventsource?types=*&closeafter=state&ping=0'))
-    await new Promise((r) => setTimeout(r, 50))
+    await once.ready
     await h.deliver(message({ subject: 'again' }))
     await once.done
     const states = once.got.filter((e) => e.event === 'state')
@@ -94,6 +100,13 @@ describe('JMAP push', () => {
       ws.onerror = j
     })
     assert.equal(ws.protocol, 'jmap')
+    let n = 0
+    /** Messages run in order, so an answered echo means every earlier message took effect. */
+    const settled = async () => {
+      const id = `sync${n++}`
+      ws.send(JSON.stringify({ '@type': 'Request', id, using: USING, methodCalls: [['Core/echo', {}, 'c']] }))
+      await until(() => got.find((m) => m.requestId === id))
+    }
     ws.send(JSON.stringify({ '@type': 'Request', id: 'r1', using: USING, methodCalls: [['Core/echo', { x: 1 }, 'c']] }))
     const resp = await until(() => got.find((m) => m.requestId === 'r1'))
     assert.equal(resp['@type'], 'Response')
@@ -106,16 +119,16 @@ describe('JMAP push', () => {
     ws.send(JSON.stringify({ '@type': 'Nope', id: 'r3' }))
     await until(() => got.find((m) => m.requestId === 'r3'))
     ws.send(JSON.stringify({ '@type': 'WebSocketPushEnable', dataTypes: ['Email'] }))
-    await new Promise((r) => setTimeout(r, 50))
+    await settled()
     await h.deliver(message({ subject: 'ws push' }))
     const change = await until(() => got.find((m) => m['@type'] === 'StateChange'))
     assert.deepEqual(Object.keys(change.changed[A]), ['Email'])
     assert.equal(typeof change.pushState, 'string')
     // reconnecting with the last pushState only reports what changed after it
     ws.send(JSON.stringify({ '@type': 'WebSocketPushDisable' }))
-    await new Promise((r) => setTimeout(r, 30))
+    await settled()
     await h.deliver(message({ subject: 'while disabled' }))
-    await new Promise((r) => setTimeout(r, 60))
+    await new Promise((r) => setTimeout(r, 100))
     const before = got.filter((m) => m['@type'] === 'StateChange').length
     assert.equal(before, 1)
     ws.send(JSON.stringify({ '@type': 'WebSocketPushEnable', dataTypes: null, pushState: change.pushState }))

@@ -118,7 +118,8 @@ export function quotaMethods(resolve: AccountResolver): [string, MethodSpec][] {
     }
   }
 
-  async function queryChanges(): Promise<Record<string, unknown>> {
+  async function queryChanges(args: Args, ctx: MethodContext): Promise<Record<string, unknown>> {
+    await resolve(ctx, str(args, 'accountId'))
     throw new MethodError('cannotCalculateChanges', 'Quota/queryChanges is not supported; query again')
   }
 

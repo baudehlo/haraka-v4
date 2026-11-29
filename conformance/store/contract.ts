@@ -106,6 +106,7 @@ export function contractTests(h: StoreHarness): void {
       assert.equal(s.uidNext, 4)
       assert.equal(s.messages, 3)
       assert.equal(s.unseen, 2)
+      assert.equal(s.firstUnseen, 2)
       assert.equal(s.deleted, 1)
       assert.equal(s.highestModseq, multi.modseq)
       assert.deepEqual(s.keywords, ['Work'])

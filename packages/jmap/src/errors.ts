@@ -63,6 +63,8 @@ export type SetErrorType =
   | 'forbiddenFrom'
   | 'forbiddenToSend'
   | 'cannotUnsend'
+  /** RFC 9007 §2.1 */
+  | 'mdnAlreadySent'
   /** RFC 9610 §2.3 */
   | 'addressBookHasContents'
 

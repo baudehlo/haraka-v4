@@ -1,17 +1,19 @@
 import { type JmapClient, JmapError } from '../jmap/client.ts'
-import type {
-  ChangesResponse,
-  Email,
-  Filter,
-  GetResponse,
-  Id,
-  Identity,
-  Mailbox,
-  QueryChangesResponse,
-  QueryResponse,
-  SetResponse,
-  StateChange,
-  Thread,
+import {
+  CAPABILITY,
+  type ChangesResponse,
+  type Email,
+  type Filter,
+  type GetResponse,
+  type Id,
+  type Identity,
+  type Mailbox,
+  type QueryChangesResponse,
+  type QueryResponse,
+  type SetResponse,
+  type StateChange,
+  type Quota,
+  type Thread,
 } from '../jmap/types.ts'
 import { parseSearch, searchFilter } from '../search.ts'
 import { byRole, findMailbox, type MailboxNode, mailboxTree } from './mailboxes.ts'
@@ -72,6 +74,13 @@ export interface Row {
   readonly count: number
   readonly unread: boolean
   readonly flagged: boolean
+  /** Search matches (RFC 8621 SearchSnippet), HTML-escaped with `<mark>`; only in a search. */
+  readonly snippet?: Snippet
+}
+
+export interface Snippet {
+  readonly subject: string | null
+  readonly preview: string | null
 }
 
 export interface OpenThread {
@@ -101,6 +110,8 @@ export interface MailState {
   readonly cursor: Id | null
   readonly open: OpenThread | null
   readonly toast: Toast | null
+  /** Storage use (RFC 9425 `octets`), when the server offers quotas and one limits this account. */
+  readonly quota: { readonly used: number; readonly limit: number } | null
 }
 
 type Patch = Record<string, unknown>
@@ -125,6 +136,7 @@ export class MailModel {
   readonly client: JmapClient
   readonly emails = new Map<Id, Email>()
   readonly threads = new Map<Id, readonly Id[]>()
+  readonly snippets = new Map<Id, Snippet>()
   #emailState: string | null = null
   #key = 0
   #toastSeq = 0
@@ -148,6 +160,7 @@ export class MailModel {
       cursor: null,
       open: null,
       toast: null,
+      quota: null,
     })
   }
 
@@ -165,6 +178,7 @@ export class MailModel {
       const identities = this.client.call<GetResponse<Identity>>('Identity/get', {}).catch(() => ({ list: [] }))
       await this.loadMailboxes()
       this.store.set({ identities: (await identities).list })
+      await this.loadQuota().catch(() => {})
       const inbox = this.mailbox('inbox') ?? this.state.mailboxes[0]
       await this.setView({ mailboxId: inbox?.id ?? null, search: '' })
       this.store.set({ status: 'ready' })
@@ -177,6 +191,17 @@ export class MailModel {
   async loadMailboxes(): Promise<void> {
     const res = await this.client.call<GetResponse<Mailbox>>('Mailbox/get', { ids: null })
     this.store.set({ mailboxes: res.list, tree: mailboxTree(res.list) })
+  }
+
+  async loadQuota(): Promise<void> {
+    if (!this.client.hasCapability(CAPABILITY.quota)) return
+    const res = await this.client.call<GetResponse<Quota>>('Quota/get', { ids: null })
+    const octets = res.list.filter((q) => q.resourceType === 'octets' && q.types.includes('Mail'))
+    const q = octets.reduce<Quota | undefined>(
+      (a, b) => (a === undefined || b.hardLimit - b.used < a.hardLimit - a.used ? b : a),
+      undefined,
+    )
+    this.store.set({ quota: q === undefined ? null : { used: q.used, limit: q.hardLimit } })
   }
 
   async loadIdentities(): Promise<void> {
@@ -196,6 +221,7 @@ export class MailModel {
   async setView(view: View): Promise<void> {
     this.#key += 1
     this.#pages.clear()
+    this.snippets.clear()
     const { filter, errors } = this.filterFor(view)
     this.store.set({
       view,
@@ -259,12 +285,23 @@ export class MailModel {
           version: s.version + 1,
         }
       })
+      if (this.state.view.search !== '' && qr.ids.length) this.#loadSnippets(qr.ids, key).catch(() => {})
     } catch (err) {
       this.#pages.delete(page)
       if (key !== this.state.list.key) return
       this.store.set((s) => ({ list: { ...s.list, loaded: true } }))
       this.notify(errorText(err), true)
     }
+  }
+
+  async #loadSnippets(ids: readonly Id[], key: number): Promise<void> {
+    const res = await this.client.call<{ list: readonly (Snippet & { emailId: Id })[] }>('SearchSnippet/get', {
+      filter: this.state.list.filter,
+      emailIds: ids,
+    })
+    if (key !== this.state.list.key) return
+    for (const s of res.list) this.snippets.set(s.emailId, { subject: s.subject, preview: s.preview })
+    this.store.set((s) => ({ version: s.version + 1 }))
   }
 
   #cache(emails: GetResponse<Email>, threads?: readonly Thread[]): void {
@@ -279,11 +316,13 @@ export class MailModel {
     const email = id === undefined ? undefined : this.emails.get(id)
     if (email === undefined) return undefined
     const members = (this.threads.get(email.threadId) ?? [email.id]).flatMap((m) => this.emails.get(m) ?? [])
+    const snippet = this.snippets.get(email.id)
     return {
       email,
       count: members.length,
       unread: members.some((m) => !m.keywords.$seen),
       flagged: members.some((m) => m.keywords.$flagged === true),
+      ...(snippet === undefined ? {} : { snippet }),
     }
   }
 
@@ -719,6 +758,7 @@ export class MailModel {
     const tasks: Promise<void>[] = []
     if ('Mailbox' in types) tasks.push(this.loadMailboxes())
     if ('Identity' in types) tasks.push(this.loadIdentities())
+    if ('Quota' in types) tasks.push(this.loadQuota())
     if ('Email' in types || 'Thread' in types) tasks.push(this.resync())
     try {
       await Promise.all(tasks)

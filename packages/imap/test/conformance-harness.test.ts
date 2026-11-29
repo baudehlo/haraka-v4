@@ -110,6 +110,26 @@ describe('conformance/imap/server.ts', () => {
     assert.match(out, /"ok":true/)
   })
 
+  test('serves BODY search through the FTS5 index (--search)', async () => {
+    for (const [store, search] of [
+      ['memory', 'fts5-inline'],
+      ['sqlite', 'fts5'],
+    ] as const) {
+      const srv = await start(['--store', store, '--search', search])
+      try {
+        await lmtpSend(srv.lmtpPort, ['alice@example.org'], 'Subject: one\r\n\r\nzebracorn tracks\r\n')
+        await lmtpSend(srv.lmtpPort, ['alice@example.org'], 'Subject: two\r\n\r\nnothing here\r\n')
+        const s = await imap(srv.imapPort, 'alice', 'a')
+        await s.run('SELECT INBOX')
+        assert.equal((await s.run('SEARCH BODY zebracorn'))[0], '* SEARCH 1')
+        assert.equal((await s.run('SEARCH TEXT HERE'))[0], '* SEARCH 2')
+        s.close()
+      } finally {
+        await srv.close()
+      }
+    }
+  })
+
   test('verify fails on a damaged store and needs --data', async () => {
     const data = path.join(tmp, 'damaged')
     const srv = await start(['--store', 'sqlite', '--data', data])
@@ -123,12 +143,16 @@ describe('conformance/imap/server.ts', () => {
     await assert.rejects(verifyMain([]), /--data/)
   })
 
-  test('sqlite without --data uses a fresh temporary directory', async () => {
-    const before = new Set(fs.readdirSync('/tmp').filter((f) => f.startsWith('haraka-imap-')))
+  test('sqlite without --data uses a fresh temporary directory and removes it on close', async () => {
+    const mine = () => new Set(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('haraka-imap-')))
+    const before = mine()
     const srv = await start(['--store', 'sqlite'])
+    assert.equal([...mine()].filter((f) => !before.has(f)).length, 1)
     await srv.close()
-    for (const f of fs.readdirSync('/tmp'))
-      if (f.startsWith('haraka-imap-') && !before.has(f)) fs.rmSync(path.join('/tmp', f), { recursive: true })
+    assert.deepEqual(
+      [...mine()].filter((f) => !before.has(f)),
+      [],
+    )
   })
 
   test('LMTP: LHLO, RSET, unknown verbs, DATA without recipients, QUIT', async () => {

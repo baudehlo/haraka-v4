@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { logger, registry } from '@haraka/legacy'
+import { queueStoreRef } from '@haraka/queue'
 import { createServer } from '../src/create-server.ts'
 import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
@@ -88,6 +89,21 @@ exports.hook_queue = function (next, connection) {
   next()
 }
 `,
+  'old_send.js': `
+const outbound = require('./outbound')
+exports.hook_data_post = function (next, connection) {
+  const txn = connection.transaction
+  if (!/send three/.test(txn.header.get('Subject'))) return next()
+  const done = []
+  const cb = (code, msg) => {
+    done.push(code + ' ' + msg)
+    if (done.length === 3) { server.notes.sent = done; next() }
+  }
+  outbound.send_email('a@b.test', 'local@example.com', 'Subject: s1\\n\\nstring body', cb)
+  outbound.send_email({ address: 'a@b.test' }, ['far@remote.test'], Buffer.from('Subject: s2\\r\\n\\r\\nbuffer body'), cb)
+  outbound.send_email('a@b.test', '<far2@remote.test>', txn.message_stream, cb)
+}
+`,
   'old_connect.js': `
 exports.hook_connect = function (next, connection) {
   if (connection.remote.ip === '127.0.0.2') return next(DENY, 'no thanks')
@@ -113,10 +129,13 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
       fs.mkdirSync(path.dirname(at), { recursive: true })
       fs.writeFileSync(at, src)
     }
-    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'old_connect\nold_extras\npkgtest\nold_policy\n')
+    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'old_connect\nold_extras\npkgtest\nold_policy\nold_send\n')
     fs.writeFileSync(path.join(root, 'config', 'me'), 'legacy.test\n')
     fs.writeFileSync(path.join(root, 'config', 'http.ini'), '[main]\nenabled=false\n')
-    fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n')
+    fs.writeFileSync(
+      path.join(root, 'config', 'smtp.ini'),
+      '[main]\nhost_list=example.com\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
+    )
     process.env.HARAKA = root
     process.env.HARAKA_TEST_ROOT = root
     logger.sink = (line) => log.write({ time: Date.now(), level: 'info', msg: line })
@@ -125,7 +144,7 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     port = listeners[0]?.info.port ?? 0
   })
   after(async () => {
-    await server.close()
+    await server?.close()
     logger.sink = sink
     delete process.env.HARAKA
     delete process.env.HARAKA_TEST_ROOT
@@ -174,6 +193,20 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     await c.send('DATA')
     c.write('Subject: quiet\r\n\r\nb\r\n.\r\n')
     assert.match(await c.read(), /^250 2\.0\.0 Message Queued \(/)
+    await c.send('MAIL FROM:<a@b.test>')
+    await c.send('RCPT TO:<x@example.com>')
+    await c.send('DATA')
+    c.write('Subject: send three\r\n\r\nb\r\n.\r\n')
+    assert.match(await c.read(), /^250 /)
+    const sent = (registry.server.notes as Record<string, unknown>).sent as string[]
+    assert.equal(sent.length, 3)
+    for (const line of sent) assert.match(line, /^906 queued as /)
+    const q = server.services.get(queueStoreRef)
+    const classes = (await q.list({}, { limit: 50 })).items.map(
+      (i) => `${i.destination.class}:${i.rcpts[0]?.address.address}`,
+    )
+    for (const want of ['local:local@example.com', 'remote:far@remote.test', 'remote:far2@remote.test'])
+      assert.ok(classes.includes(want), classes.join(' '))
     assert.equal(await c.send('MAIL FROM:<throws@b.test>'), '451 4.3.0 Temporary failure, try again later')
     assert.equal(await c.send('MAIL FROM:<a@b.test>'), '250 2.1.0 <a@b.test> OK')
     assert.equal(await c.send('RCPT TO:<drop@example.com>'), '550 5.7.1 dropping you')

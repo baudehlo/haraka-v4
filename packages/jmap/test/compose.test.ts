@@ -241,7 +241,7 @@ describe('Email/set create (RFC 8621 §4.6)', () => {
       got.bodyStructure.subParts.map((p: Json) => p.type),
       ['text/plain', 'text/html'],
     )
-    assert.equal(got.bodyValues[got.textBody[0].partId].value, 'plain\r\nsecond line')
+    assert.equal(got.bodyValues[got.textBody[0].partId].value, 'plain\nsecond line')
     assert.equal(got.bodyValues[got.htmlBody[0].partId].value, '<p>html</p>')
     assert.deepEqual(got.attachments, [])
   })
@@ -470,7 +470,7 @@ describe('Email/set create (RFC 8621 §4.6)', () => {
       )
       for (const line of body.split('\r\n')) assert.ok(line.length <= 76 || name === 'plain', `${name}: ${line}`)
       const got = await get(created.id, ['bodyValues', 'textBody'], { fetchTextBodyValues: true })
-      assert.equal(got.bodyValues[got.textBody[0].partId].value, value.replace(/\r?\n/g, '\r\n'), name)
+      assert.equal(got.bodyValues[got.textBody[0].partId].value, value.replace(/\r\n/g, '\n'), name)
     }
   })
 

@@ -56,6 +56,8 @@ export interface MailboxStatus {
   readonly highestModseq: Modseq
   readonly messages: number
   readonly unseen: number
+  /** The lowest UID without `\Seen`; RFC 3501 SELECT reports its sequence number as `[UNSEEN n]`. */
+  readonly firstUnseen: Uid | null
   /** STATUS=SIZE (RFC 8438). */
   readonly size: number
   /** STATUS DELETED (RFC 9051). */

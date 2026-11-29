@@ -20,11 +20,12 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
   at a time), attachments, identity switch with signature swap, send with an undo window, `$answered`/`$forwarded`,
   Sent move via `onSuccessUpdateEmail`. Settings: identities (name, reply-to, signature) and VacationResponse.
 - **Search** (`src/search.ts`): free text, `from: to: cc: bcc: subject: body: in: has: is: before: after: larger:
-  smaller:`, quotes, `-`, `OR`, parentheses; search as you type (200 ms pause).
+  smaller:`, quotes, `-`, `OR`, parentheses; search as you type (200 ms pause); matches highlighted from SearchSnippet/get (rendered as text, never as server HTML).
 - **Security** (`src/sanitise.ts`, `src/auth.ts`): DOMPurify + sandboxed `srcdoc` frame with its own CSP, remote
   images blocked with "Load images", `cid:` images, noopener links, `mailto:` → compose; cookie sign-in with an
   in-memory CSRF token; nothing secret in storage.
-- **UI** (`ui/`): three-pane split view, conversation view with folded quotes, virtual list, keyboard shortcuts (j/k,
+- **UI** (`ui/`): three-pane split view, per-message reply/forward/mark-unread/download (.eml), storage quota meter
+  (RFC 9425), conversation view with folded quotes, virtual list, keyboard shortcuts (j/k,
   o/Enter, u/Esc, r/a/f, e, #, s, Shift+I/U, !, x, \* a, m, z, /, c, Ctrl+Enter, g i/d/s/a/t, ?), drag rows to
   folders, drag files into compose, multi-select bulk actions, toasts with Undo, dark mode (system or forced), mobile
   layout (drawer, one pane), settings (identities, vacation, appearance, filters placeholder, shortcuts).
@@ -32,7 +33,7 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 ## Numbers
 
 - node:test (130 tests), `packages/webmail` group: 99.85 % lines, 97.91 % branches, 96.75 % functions (gate 95).
-- Playwright (Chromium, `e2e/`): 20 tests: address suggestions, sign-in/out, keyboard, search operators, bulk + drag-to-move, folders,
+- Playwright (Chromium, `e2e/`): 23 tests: session expiry back to sign-in, drafts open in compose, per-message actions and quota, second-factor sign-in, address suggestions, sign-in/out, keyboard, search operators, bulk + drag-to-move, folders,
   push, deep links, compose/undo send/Sent/recipient delivery, reply/forward/autosave, attachments (picker + drop),
   hostile HTML, CSP headers, CSRF refusal, identity + vacation settings, dark mode, mobile, 10k performance.
 - 10,000 messages (6926 conversations after threading): first rows 297 ms after sign-in,
@@ -40,19 +41,29 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
   (1098 frames, headless Chromium; 16.7 ms = 60 fps).
 - Bundle: 121 KB minified JS (Preact + DOMPurify + app), 11 KB CSS.
 
+- Real server (`npm run e2e:suite`: s-server + @haraka/auth + @haraka/jmap + @haraka/webmail): 6 tests pass: sign-in
+  through `/auth` (cookie + CSRF), list, read with hostile HTML, flag/archive/undo surviving a reload, compose and
+  send to Sent, reply quoting and threading, folders, drag-to-move, `from:` and `in:` search.
+
 ## Gaps
 
-- Runs against `test/support/jmap-fake.ts` (RFC 8620/8621 subset + the assumed `/auth` contract) until s-jmap and
-  s-auth merge; then point the Playwright `webServer` at the suite (requests.md R1–R3).
+- examples/suite does not list `@haraka/webmail` or `@haraka/auth` yet (requests.md R1); the suite test builds its own
+  copy. It has no queue service, so the test passes an in-memory queue to `createServer`.
 - Plain-text compose only (D9); address suggestions come from loaded mail only (no JMAP Contacts yet); no rich-text signatures.
-- Filters wait for JMAP Sieve (D18). No quota display yet.
+- Filters wait for JMAP Sieve (D18). 
 - Server-side delayed send is not used (D8).
+
+## Temp dirs
+
+Tests create and remove `$TMPDIR/webmail-*` (service tests) and `$TMPDIR/webmail-suite-*` (suite e2e). Once, on
+2026-11-29, I removed leftover `$TMPDIR/webmail-*` directories by that glob; no other prefix was touched.
 
 ## Re-run
 
 ```sh
 npm test -- packages/webmail/test/*.test.ts            # node tests
 node tools/coverage/run.ts --lcov /tmp/w.lcov packages/webmail/test/*.test.ts
-npm run e2e -w @haraka/webmail                          # builds the app, starts the dev server on port 0, runs Playwright
+npm run e2e -w @haraka/webmail                          # builds the app, fake server on port 0, Playwright
+npm run e2e:suite -w @haraka/webmail                    # the same app against the real server
 npm run dev -w @haraka/webmail                          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password
 ```

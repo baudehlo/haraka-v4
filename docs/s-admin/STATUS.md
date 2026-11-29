@@ -1,0 +1,39 @@
+# s-admin STATUS
+
+Branch `s-admin`. Owns packages/onboard, packages/autoconfig, packages/admin-ui, packages/bundle, conformance/admin.
+Decisions: [DECISIONS.md](DECISIONS.md). Requests to other owners: [requests.md](requests.md). The onboard API:
+[api.md](api.md). Sub-agents: [admin-ui/STATUS.md](admin-ui/STATUS.md), [acme/STATUS.md](acme/STATUS.md).
+
+Sources read: RFC 1035, 3596, 5321, 6186, 6376, 7208, 7489 and RFC 9989 (DMARCbis), 7671, 7672, 8314, 8461, 8460,
+8463, 8555, 8620 §2.2, 7638; Mozilla's autoconfig wiki page (config-v1.1.xml format), Microsoft's [MS-OXDSCLI]
+(POX Autodiscover), Apple's Configuration Profile Reference (com.apple.mail.managed). No GPL/AGPL/LGPL source opened.
+
+## Done
+
+| Part | Where | Tests |
+| --- | --- | --- |
+| Mozilla autoconfig (`/mail/config-v1.1.xml`, `/.well-known/autoconfig/…`), Autodiscover POX + JSON, unsigned `.mobileconfig`, MTA-STS policy file; all `auth: none`, directory domains only | packages/autoconfig | `test/service.test.ts` over the real server and HTTP, `test/formats.test.ts` |
+| DNS records: MX, A/AAAA, SPF, DKIM, DMARC, MTA-STS TXT + host, TLS-RPT, RFC 6186/8314 SRV, JMAP SRV, autoconfig/autodiscover, DANE TLSA; zone-file output | packages/onboard/src/records.ts | `test/records.test.ts` |
+| Doctor: resolves every record through the core DNS seam, PTR + FCrDNS, the HTTPS MTA-STS policy; says what to publish or change | src/doctor.ts | `test/doctor.test.ts` |
+| DKIM keys in s-outbound's signer layout with pending/retired rotation, verified by signing with s-outbound's `fileKeyStore` and verifying with mailauth | src/dkim.ts | `test/dkim.test.ts` |
+| `/api/v1/onboard` behind s-auth sessions (CSRF, roles, tenant scoping) | src/routes.ts, src/service.ts | `test/service.test.ts` (real server, s-auth), `test/service-acme.test.ts` |
+| ACME HTTP-01 client (sub-agent) + standalone port-80 challenge listener; `selfSignedCertificate` | src/acme/, src/responder-listener.ts | see acme/STATUS.md |
+| `haraka quickstart <domain>`: install dir, first operator + postmaster alias, DKIM key, self-signed cert, records, doctor | packages/bundle | `test/quickstart.test.ts` boots the real server from the written dir and uses SMTP submission (implicit TLS, AUTH) → local delivery → IMAPS SEARCH, HTTPS webmail, JMAP session, autoconfig, onboard API |
+| Dockerfile (node:26-slim, non-root, read-only root fs), entrypoint, Compose example (+ Rspamd/Valkey profile) | packages/bundle/docker | not built on this machine (load; see Gaps) |
+
+## Gaps
+
+- ACME certificates do not reach the SMTP/IMAP/HTTPS listeners until s-server consumes `certStoresExtensionPoint` (requests.md R2).
+- The admin UI's queue and dashboard need s-server to accept s-auth operator sessions on `/api/v1` core routes (R1); from loopback they work today.
+- The Docker image has not been built here (the shared machine was at load 60); the Dockerfile follows the repo layout and was checked by reading only.
+- Blob-pack is not merged; quickstart uses blob-fs.
+- DNS provider APIs (publishing records automatically, 07 §7.3) are not built; the doctor checks what the operator published.
+
+## Re-run
+
+```sh
+npm ci
+node --test --test-concurrency=2 packages/autoconfig/test/*.test.ts packages/onboard/test/*.test.ts packages/bundle/test/*.test.ts
+node packages/bundle/src/cli.ts quickstart example.com --dir /tmp/hq --port-offset 30000   # then: node packages/haraka/src/cli.ts -c /tmp/hq
+docker build -f packages/bundle/docker/Dockerfile -t haraka:4 .
+```

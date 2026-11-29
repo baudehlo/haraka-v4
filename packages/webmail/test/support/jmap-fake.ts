@@ -86,6 +86,7 @@ export class FakeAccount {
   }
   readonly querySnapshots = new Map<string, string[]>()
   readonly threadSizes = new Map<string, number>()
+  totp: string | undefined
   #seq = 0
 
   constructor(username: string, password: string, name: string) {
@@ -188,6 +189,8 @@ export interface FakeUser {
   readonly username: string
   readonly password: string
   readonly name: string
+  /** A fixed second-factor code (s-auth answers `totp-required` without one). */
+  readonly totp?: string
 }
 
 export interface FakeOptions {
@@ -195,6 +198,8 @@ export interface FakeOptions {
   readonly maxCallsInRequest?: number
   /** Advertise VacationResponse; true by default. */
   readonly vacation?: boolean
+  /** The mail storage limit in octets (RFC 9425); `false` leaves quotas out. Default 1 GiB. */
+  readonly quota?: number | false
 }
 
 interface EventStream {
@@ -242,7 +247,7 @@ export class JmapFake {
     for (const u of options.users ?? [
       { username: 'alice@example.com', password: 'alice-password', name: 'Alice Example' },
     ])
-      this.accounts.set(u.username, new FakeAccount(u.username, u.password, u.name))
+      this.accounts.set(u.username, Object.assign(new FakeAccount(u.username, u.password, u.name), { totp: u.totp }))
   }
 
   account(username = 'alice@example.com'): FakeAccount {
@@ -290,10 +295,13 @@ export class JmapFake {
   async #login(req: Request): Promise<Response> {
     if (!(req.headers.get('content-type') ?? '').startsWith('application/json'))
       return problem('badRequest', 415, 'JSON only')
-    const body = (await req.json()) as { username?: string; password?: string }
+    const body = (await req.json()) as { username?: string; password?: string; totp?: string }
     const account = this.accounts.get(String(body.username ?? '').toLowerCase())
     if (account === undefined || account.password !== body.password)
       return problem('invalidCredentials', 401, 'wrong username or password')
+    if (account.totp !== undefined && body.totp === undefined) return problem('totp-required', 401, 'second factor')
+    if (account.totp !== undefined && body.totp !== account.totp)
+      return problem('invalidCredentials', 401, 'wrong code')
     const token = randomBytes(24).toString('base64url')
     const csrf = randomBytes(24).toString('base64url')
     this.sessions.set(token, { username: account.username, csrf })
@@ -323,6 +331,7 @@ export class JmapFake {
       'urn:ietf:params:jmap:mail': {},
       'urn:ietf:params:jmap:submission': {},
       ...(this.#options.vacation === false ? {} : { 'urn:ietf:params:jmap:vacationresponse': {} }),
+      ...(this.#options.quota === false ? {} : { 'urn:ietf:params:jmap:quota': {} }),
     }
     return {
       capabilities: caps,
@@ -539,6 +548,30 @@ export class JmapFake {
         return [[name, vacationSet(a, args)]]
       case 'EmailSubmission/set':
         return this.#submissionSet(a, args, created)
+      case 'Quota/get': {
+        const used = [...a.emails.values()].reduce((n, e) => n + e.size, 0)
+        const quota = {
+          id: 'q1',
+          resourceType: 'octets',
+          used,
+          hardLimit: this.#options.quota || 2 ** 30,
+          scope: 'account',
+          name: 'Mail storage',
+          types: ['Mail'],
+          warnLimit: null,
+          softLimit: null,
+          description: null,
+        }
+        const count = {
+          ...quota,
+          id: 'q2',
+          resourceType: 'count',
+          used: a.emails.size,
+          hardLimit: 100_000,
+          name: 'Messages',
+        }
+        return [[name, { accountId: a.id, state: '0', list: [quota, count], notFound: [] }]]
+      }
       case 'EmailSubmission/get':
         return [[name, get(a, 'EmailSubmission', args, [...a.submissions.values()])]]
       default:

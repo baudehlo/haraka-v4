@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
+import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
 import { schema } from '@haraka/config'
 import { HarakaError } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
@@ -9,18 +10,39 @@ import {
   createMemoryDriver,
   createStoreService,
   type MailStoreDriver,
+  type SearchIndex,
   type StoreEvent,
   storeConfigShape,
   storeServiceRef,
 } from '@haraka/store'
 import { createSqliteDriver, startStoreProcesses } from '@haraka/store-sqlite'
+import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
 import type { HarakaService, ServiceContext } from './service.ts'
 
 const storeSchema = schema({
   ...storeConfigShape,
   sqlite: { dir: 'string=store/accounts', fullfsync: 'bool=false' },
   fs: { dir: 'string=store/blobs' },
+  pack: packConfigShape,
+  search: { dir: 'string=store/search' },
 })
+
+/**
+ * store.ini `[main] search`: `fts5` (default) runs the FTS5 index in its own process (08 §6.2), `fts5-inline` in
+ * this process (tests, tiny installs), `none` scans stored indexes on every text search.
+ */
+function searchIndex(kind: string, dir: string): (SearchIndex & { close(): Promise<void> }) | null {
+  switch (kind) {
+    case 'fts5':
+      return startFts5Process({ dir })
+    case 'fts5-inline':
+      return createFts5SearchIndex({ dir })
+    case 'none':
+      return null
+    default:
+      throw new HarakaError('CONFIG_INVALID', `store.ini search ${kind} is not built in`)
+  }
+}
 
 /**
  * The built-in `store` service (08 §3): store.ini picks the mail store (`sqlite`, `memory`) and the blob store (`fs`,
@@ -57,19 +79,30 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
     default:
       throw new HarakaError('CONFIG_INVALID', `store.ini driver ${cfg.main.driver} is not built in`)
   }
-  const blobs = cfg.main.blob === 'memory' ? createMemoryBlobStore() : await createFsBlobStore({ dir: dir(cfg.fs.dir) })
+  const blobs =
+    cfg.main.blob === 'memory'
+      ? createMemoryBlobStore()
+      : cfg.main.blob === 'pack'
+        ? await createPackBlobStore(packOptions(cfg.pack, base))
+        : await createFsBlobStore({ dir: dir(cfg.fs.dir) })
+  const search = searchIndex(cfg.main.search, dir(cfg.search.dir))
   const service = createStoreService({
     driver,
     blobs,
     notifier: createInProcessNotifier(),
     indexer: messageIndexer,
     maxMessageSize: cfg.main.max_message_size,
+    ...(search === null ? {} : { search }),
     onEvent: (e: StoreEvent) => ctx.kernel.observe(e.hook, e.event as never, ...(e.args as [never, never, never])),
   })
   return {
     name: 'store',
     provides: [{ ref: storeServiceRef, impl: service }],
-    drain: () => stop(),
+    async drain() {
+      await stop()
+      await search?.close()
+      await (blobs as { close?: () => Promise<void> }).close?.()
+    },
     health: () => [{ name: 'store', ok: true, detail: `${cfg.main.driver}+${cfg.main.blob}` }],
   }
 }

@@ -235,6 +235,41 @@ describe('createServer failures and library-mode stores', () => {
     }
   })
 
+  it('store.ini picks the search index: fts5 in its own process, an unknown one refuses to boot', async () => {
+    const log = { sinks: [recordSink()] }
+    const base = { services: ['store'], http: { main: { enabled: false } } }
+    await assert.rejects(
+      createServer({
+        config: { ...base, store: { main: { driver: 'memory', blob: 'memory', search: 'bogus' } } },
+        log,
+      }),
+      /search bogus is not built in/,
+    )
+    await assert.rejects(
+      createServer({ config: { ...base, store: { main: { driver: 'bogus', search: 'none' } } }, log }),
+      /driver bogus is not built in/,
+    )
+    const dir = `.work/search-${process.pid}`
+    const s = await createServer({
+      config: {
+        ...base,
+        store: {
+          main: { driver: 'memory', blob: 'pack', search: 'fts5' },
+          search: { dir },
+          pack: { dir: `${dir}/pack` },
+        },
+      },
+      log,
+    })
+    try {
+      await s.listen()
+      assert.ok(s.health().checks.some((c) => c.name === 'store'))
+    } finally {
+      await s.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('builds the store service from injected drivers; drain stops accepting', async () => {
     const custom = createServiceRef<string>('test.custom')
     const s = await createServer({

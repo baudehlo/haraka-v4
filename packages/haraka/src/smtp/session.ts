@@ -10,6 +10,7 @@ import {
   type Logger,
   type ListenerInfo,
   type Tempfail,
+  type TransactionId,
   type Reply,
   resolveScope,
   type Services,
@@ -18,6 +19,7 @@ import {
 } from '@haraka/core'
 import type { Kernel } from '@haraka/core'
 import type { SaslExchange, SaslService } from '@haraka/auth'
+import { banServiceRef } from '@haraka/ban'
 import { Address as EmailAddress } from '@haraka/email-address'
 import {
   advertise,
@@ -32,7 +34,9 @@ import {
 import type { DriverConnection } from '@haraka/wire'
 import constants from 'haraka-constants'
 import type { HarakaHooks } from '../hooks.ts'
+import type { CompatHost } from '../legacy/compat.ts'
 import { bindLegacy } from '../legacy/plugins.ts'
+import { srsReverse } from '@haraka/sieve'
 import { mapReply } from './replies.ts'
 import type { MessageBody } from './body.ts'
 import { type RecipientMeta, SmtpSession, type SmtpTransaction } from './state.ts'
@@ -83,6 +87,8 @@ export interface SmtpRuntime {
   readonly legacyServer: Record<string, any>
   readonly sessionOf: WeakMap<object, SmtpSession>
   readonly explained: (id: string, record: ExplainRecord) => void
+  /** deliver.ini `[srs]`: bounces to rewritten senders in this domain are sent back to the original sender. */
+  readonly srs: { readonly secret: string; readonly domain: string } | null
 }
 
 const channels = {
@@ -104,13 +110,15 @@ const b64 = (data: Uint8Array) => Buffer.from(data).toString('base64')
  * One SMTP session: engine events in, kernel phases, replies out (00 §3.2; v3 connection.js as the behaviour
  * reference). Legacy plugins see the compat Connection, a view over this session's state.
  */
-export class SessionDriver {
+export class SessionDriver implements CompatHost {
   readonly #rt: SmtpRuntime
   readonly #conn: DriverConnection<SmtpServerInput>
   readonly session: SmtpSession
   /** v3 LOOP: after a connect-time refusal every command but QUIT gets the same reply. */
   #loop: Reply | null = null
   #sasl: SaslExchange | null = null
+  /** Success with server-final data (SCRAM `v=`) sent as a 334, waiting for the client's empty line. */
+  #saslDone: AuthIdentity | null = null
   #authMechanism = ''
   #closed = false
   /** The command waiting for its reply; a v3 plugin answering through `connection.respond` fills it. */
@@ -120,6 +128,7 @@ export class SessionDriver {
   constructor(rt: SmtpRuntime, conn: DriverConnection<SmtpServerInput>) {
     this.#rt = rt
     this.#conn = conn
+    this.#log = conn.log.child({ origin: 'smtp' })
     const info = conn.info
     this.session = new SmtpSession(conn.id, {
       protocol: 'smtp',
@@ -130,18 +139,18 @@ export class SessionDriver {
       tls: info.tls,
       traceId: conn.id.replace(/-/g, '').padEnd(32, '0').slice(0, 32) as TraceId,
       scope: resolveScope({ listener: rt.listener.name }),
-      host: {
-        respond: (reply) => this.#legacyRespond(reply),
-        disconnect: () => this.#close('plugin disconnect'),
-      },
+      host: this,
       server: rt.legacyServer,
     })
     bindLegacy(this.session, { connection: this.session.connection as never })
   }
 
-  /** The connection's logger as last rebound (MAIL and RSET move the transaction id). */
-  get #log(): Logger {
-    return this.#conn.log.child({ origin: 'smtp' })
+  /** The connection's logger, re-derived whenever this session rebinds the transaction id. */
+  #log: Logger
+
+  #rebind(txn: TransactionId | undefined): void {
+    this.#conn.rebind({ txn_id: txn })
+    this.#log = this.#conn.log.child({ origin: 'smtp' })
   }
 
   // --- output
@@ -149,12 +158,18 @@ export class SessionDriver {
   #submit(reply: Reply, after?: 'starttls' | 'close' | 'command' | 'data' | 'auth-continue'): void {
     if (this.#closed) return
     this.#pending = false
-    this.session.state.lastResponse = `${reply.code} ${reply.lines.join(' ')}`
+    // v3 plugins read last_response after refusals; keeping every 250 would cost each idle session its EHLO text
+    if (reply.code >= 400) this.session.state.lastResponse = `${reply.code} ${reply.lines.join(' ')}`
     this.#conn.submit(after === undefined ? { type: 'reply', reply } : { type: 'reply', reply, after })
   }
 
+  /** The compat Connection's `disconnect()`. */
+  disconnect(): void {
+    this.#close('plugin disconnect')
+  }
+
   /** v3 plugins that answer a command themselves (`unrecognized_command` + `connection.respond`). */
-  #legacyRespond(reply: Reply): void {
+  respond(reply: Reply): void {
     if (!this.#pending || this.#closed) return
     this.#legacyReplied = true
     this.#submit(reply)
@@ -188,9 +203,15 @@ export class SessionDriver {
     const { kernel } = this.#rt
     const s = this.session
     channels.sessionStart.publish({ session: s.id })
-    this.#log.notice(
-      `connect ip=${s.remote.ip} port=${s.remote.port} local_ip=${s.local.ip} local_port=${s.local.port}`,
-    )
+    if (this.#log.isLevelEnabled('notice'))
+      this.#log.notice(
+        `connect ip=${s.remote.ip} port=${s.remote.port} local_ip=${s.local.ip} local_port=${s.local.port}`,
+      )
+    const ban = await this.#rt.services.find(banServiceRef)?.isBanned(s.remote.ip, this.#conn.signal)
+    if (ban?.banned) {
+      this.#log.notice(`refused banned ${s.remote.ip}${ban.reason ? `: ${ban.reason}` : ''}`)
+      return this.#bannerReply(r(421, '4.7.0', `${s.local.host} Too many failures; try again later`), true)
+    }
     const init = await kernel.lifecycle('connect_init', s)
     if (init.decision) return this.#banner(init.decision, true)
     const rdns = await kernel.provide('lookup_rdns', s)
@@ -247,9 +268,10 @@ export class SessionDriver {
     this.#sasl?.abort()
     if (s.transaction) this.#endTransaction('aborted')
     this.#rt.kernel.observe('disconnect', s)
-    this.#log.notice(
-      `disconnect ip=${s.remote.ip} rdns=${s.remote.host ?? ''} helo=${s.state.hello.host ?? ''} relay=${s.relaying ? 'Y' : 'N'} early=${s.state.earlyTalker ? 'Y' : 'N'} txns=${s.transactionCount} rcpts=${s.state.rcptCount.accept}/${s.state.rcptCount.tempfail}/${s.state.rcptCount.reject} msgs=${s.state.msgCount.accept}/${s.state.msgCount.tempfail}/${s.state.msgCount.reject} errors=${s.errors} time=${((Date.now() - s.startedAt) / 1000).toFixed(3)}`,
-    )
+    if (this.#log.isLevelEnabled('notice'))
+      this.#log.notice(
+        `disconnect ip=${s.remote.ip} rdns=${s.remote.host ?? ''} helo=${s.state.hello.host ?? ''} relay=${s.relaying ? 'Y' : 'N'} early=${s.state.earlyTalker ? 'Y' : 'N'} txns=${s.transactionCount} rcpts=${s.state.rcptCount.accept}/${s.state.rcptCount.tempfail}/${s.state.rcptCount.reject} msgs=${s.state.msgCount.accept}/${s.state.msgCount.tempfail}/${s.state.msgCount.reject} errors=${s.errors} time=${((Date.now() - s.startedAt) / 1000).toFixed(3)}`,
+      )
     if (channels.sessionEnd.hasSubscribers)
       channels.sessionEnd.publish({ session: s.id, durationMs: Date.now() - s.startedAt })
   }
@@ -363,7 +385,7 @@ export class SessionDriver {
     const greeting = `${s.local.host} Hello ${s.remote.host ?? 'Unknown'} [${s.remote.ip}], Haraka is at your service.`
     if (verb === 'HELO') return this.#submit(r(250, undefined, greeting))
     const caps = await this.#rt.kernel.transform('capabilities', s, advertise(this.#rt.extensions, s))
-    s.state.capabilities = [...caps.value]
+    s.state.capabilities = caps.value
     s.state.pipelining = caps.value.includes('PIPELINING')
     this.#submit(r(250, undefined, greeting, ...caps.value))
   }
@@ -379,7 +401,7 @@ export class SessionDriver {
     this.#rt.explained(txn.id, { decisions: txn.decisions, changes: txn.changes.entries })
     channels.txnEnd.publish({ txn: txn.id, outcome })
     this.session.end()
-    this.#conn.rebind({ txn_id: undefined })
+    this.#rebind(undefined)
   }
 
   async #mail(raw: string, params: Readonly<Record<string, string | true>>): Promise<void> {
@@ -397,7 +419,7 @@ export class SessionDriver {
     this.#rt.sessionOf.set(txn, s)
     txn.mailFrom = from
     txn.mailParams = params
-    this.#conn.rebind({ txn_id: txn.id })
+    this.#rebind(txn.id)
     channels.txnStart.publish({ session: s.id, txn: txn.id })
     const out = await this.#rt.kernel.decide('mail', txn, from, params)
     const m = this.#answer('mail', out.decision, out.decidedBy)
@@ -451,6 +473,27 @@ export class SessionDriver {
       at: Date.now(),
     })
     if (s.relaying) return { decision: { action: 'accept' }, decidedBy: by('default') }
+    const srs = this.#rt.srs
+    if (srs !== null && /^SRS[01][=+-]/i.test(String(rcpt.user)) && String(rcpt.host).toLowerCase() === srs.domain) {
+      // a bounce to a sender we rewrote when forwarding: it goes back to the original sender
+      const original = srsReverse(rcpt.address, srs)
+      if (original === null) {
+        return {
+          decision: {
+            action: 'reject',
+            code: 550,
+            enhanced: '5.1.1',
+            text: `${rcpt.format()} Invalid or expired SRS address`,
+          },
+          decidedBy: by('default'),
+        }
+      }
+      const list = txn.legacy.rcpt_to as Address[]
+      const to = toAddress(original)
+      txn.envelope.replaceRecipient(list.lastIndexOf(rcpt), to)
+      ;(txn.meta.get(to) as RecipientMeta).status = 'accepted'
+      return { decision: { action: 'accept' }, decidedBy: by('default') }
+    }
     const signal = this.#conn.signal
     const host = String(rcpt.host).toLowerCase()
     const kind = await this.#rt.rules.domain(host, signal)
@@ -586,7 +629,7 @@ export class SessionDriver {
     const key = outcome === 'queued' ? 'accept' : outcome === 'tempfailed' ? 'tempfail' : 'reject'
     s.state.msgCount[key]++
     const txn = s.transaction
-    if (txn) {
+    if (txn && this.#log.isLevelEnabled('notice')) {
       this.#log.notice(
         `message mid=${txn.headers.first('Message-ID') ?? ''} size=${(txn.body as MessageBody).size} rcpts=${txn.legacy.rcpt_count.accept}/${txn.legacy.rcpt_count.tempfail}/${txn.legacy.rcpt_count.reject} from=${(txn.mailFrom as Address).format()} ${outcome}`,
       )
@@ -649,6 +692,12 @@ export class SessionDriver {
   }
 
   async #authStep(response: string): Promise<void> {
+    const done = this.#saslDone
+    if (done !== null) {
+      this.#saslDone = null
+      if (response === '') return this.#authenticated(done)
+      return this.#submit(r(501, '5.0.0', 'Authentication aborted'))
+    }
     const sasl = this.#sasl as SaslExchange
     if (response === '*') {
       sasl.abort()
@@ -674,6 +723,11 @@ export class SessionDriver {
       this.#log.notice(`AUTH ${this.#authMechanism} failed: ${step.reason}`)
       if (step.reason === 'temporary') return this.#submit(r(454, '4.7.0', 'Temporary authentication failure'))
       return this.#submit(r(535, '5.7.8', 'Authentication failed'))
+    }
+    if (step.data !== undefined && step.data.length > 0) {
+      // RFC 4954 §4: additional data with success goes in a 334; the client answers with an empty line
+      this.#saslDone = step.identity
+      return this.#submit(r(334, undefined, b64(step.data)))
     }
     await this.#authenticated(step.identity)
   }

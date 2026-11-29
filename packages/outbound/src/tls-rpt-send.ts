@@ -1,0 +1,162 @@
+import { randomBytes } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
+import type { Cancellable, DnsResolver, TraceId } from '@haraka/core'
+import type { QueueStore } from '@haraka/queue'
+import { domainOf, envelopeAddress } from './address.ts'
+import { rfc5322Date } from './dsn.ts'
+import type { TlsReportCollector, TlsRptReport } from './tls-rpt.ts'
+
+/** RFC 8460 §3: the `rua` URIs of the one `v=TLSRPTv1` TXT record, or null. */
+export function parseTlsRptRecord(records: readonly string[]): string[] | null {
+  const rpt = records.filter((r) => /^v=TLSRPTv1\s*(;|$)/.test(r))
+  if (rpt.length !== 1) return null
+  for (const field of (rpt[0] as string).split(';')) {
+    const eq = field.indexOf('=')
+    if (field.slice(0, eq).trim() === 'rua') {
+      const uris = field
+        .slice(eq + 1)
+        .split(',')
+        .map((u) => u.trim())
+        .filter((u) => /^(mailto|https):/i.test(u))
+      return uris.length ? uris : null
+    }
+  }
+  return null
+}
+
+export interface TlsRptSenderOptions {
+  readonly dns: DnsResolver
+  readonly store: QueueStore
+  /** RFC 8460 §4.4 organization-name and contact-info. */
+  readonly org: { readonly name: string; readonly contact: string }
+  /** The report mail's From address. */
+  readonly from: string
+  /** This host: TLS-Report-Submitter and Message-ID domain. */
+  readonly me: string
+  readonly fetch?: typeof fetch
+  /** DKIM-signs a report mail (RFC 8460 §5.3 asks for it). */
+  readonly sign?: (message: Uint8Array) => Promise<Uint8Array>
+}
+
+export interface SendResult {
+  readonly domain: string
+  readonly uri: string
+  readonly ok: boolean
+  readonly detail: string
+}
+
+const b64lines = (b: Buffer) => b.toString('base64').replace(/(.{76})(?=.)/g, '$1\r\n')
+
+/** RFC 8460 §5.3 mail: a multipart/report of type `tlsrpt` with the gzipped JSON attached. */
+export function reportMessage(
+  report: TlsRptReport,
+  domain: string,
+  gz: Buffer,
+  o: { readonly from: string; readonly to: string; readonly me: string; readonly now: number },
+): Buffer {
+  const start = Math.floor(Date.parse(report['date-range']['start-datetime']) / 1000)
+  const end = Math.floor(Date.parse(report['date-range']['end-datetime']) / 1000)
+  const boundary = `tlsrpt-${randomBytes(12).toString('hex')}`
+  const filename = `${o.me}!${domain}!${start}!${end}.json.gz`
+  return Buffer.from(
+    [
+      `From: <${o.from}>`,
+      `To: <${o.to}>`,
+      `Date: ${rfc5322Date(o.now)}`,
+      `Message-ID: <${randomBytes(16).toString('hex')}@${o.me}>`,
+      `Subject: Report Domain: ${domain} Submitter: ${o.me} Report-ID: <${report['report-id']}>`,
+      `TLS-Report-Domain: ${domain}`,
+      `TLS-Report-Submitter: ${o.me}`,
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/report; report-type="tlsrpt"; boundary="${boundary}"`,
+      '',
+      `--${boundary}`,
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      `This is an aggregate TLS report (RFC 8460) from ${o.me} for ${domain}.`,
+      '',
+      `--${boundary}`,
+      'Content-Type: application/tlsrpt+gzip',
+      'Content-Transfer-Encoding: base64',
+      `Content-Disposition: attachment; filename="${filename}"`,
+      '',
+      b64lines(gz),
+      `--${boundary}--`,
+      '',
+    ].join('\r\n'),
+  )
+}
+
+/**
+ * Sends the collected TLS-RPT reports (RFC 8460 §5): one per policy domain that publishes `_smtp._tls`, gzipped JSON
+ * POSTed to each `https:` URI or mailed to each `mailto:` address through the queue (class `report`). Domains without
+ * a record are skipped. The collector starts a new period afterwards.
+ */
+export async function sendTlsReports(
+  collector: TlsReportCollector,
+  o: TlsRptSenderOptions,
+  now = Date.now(),
+  signal?: Cancellable,
+): Promise<SendResult[]> {
+  const results: SendResult[] = []
+  const doFetch = o.fetch ?? fetch
+  for (const domain of collector.domains()) {
+    let uris: string[] | null = null
+    try {
+      uris = parseTlsRptRecord((await o.dns.resolve(`_smtp._tls.${domain}`, 'TXT', signal)).records)
+    } catch (err) {
+      results.push({ domain, uri: '', ok: false, detail: `TLSRPT lookup failed: ${(err as Error).message}` })
+      continue
+    }
+    if (!uris) continue
+    const report = collector.report(domain, o.org, now)
+    const gz = gzipSync(JSON.stringify(report))
+    for (const uri of uris) {
+      try {
+        if (/^https:/i.test(uri)) {
+          const res = await doFetch(uri, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/tlsrpt+gzip' },
+            body: gz,
+            ...(signal && { signal: signal as AbortSignal }),
+          })
+          results.push({ domain, uri, ok: res.ok, detail: `HTTP ${res.status}` })
+          continue
+        }
+        for (const to of decodeURIComponent(uri.slice('mailto:'.length).split('?')[0] as string).split(',')) {
+          const message = reportMessage(report, domain, gz, { from: o.from, to, me: o.me, now })
+          const body = o.sign ? await o.sign(message) : message
+          const rcpt = envelopeAddress(to)
+          const [item] = await o.store.enqueue(
+            {
+              traceId: `tlsrpt-${report['report-id']}` as TraceId,
+              tenant: null,
+              mailFrom: envelopeAddress(o.from),
+              mailParams: {},
+              rcpts: [
+                {
+                  address: rcpt,
+                  params: {},
+                  destination: { class: 'report', domain: domainOf(rcpt), transport: 'smtp', relay: null },
+                },
+              ],
+              notes: {},
+              origin: { session: null, txn: null, remoteIp: null, auth: null },
+              dsn: {},
+              body: new Blob([body]).stream(),
+            },
+            signal,
+          )
+          results.push({ domain, uri: `mailto:${to}`, ok: true, detail: `queued as ${item?.id}` })
+        }
+      } catch (err) {
+        results.push({ domain, uri, ok: false, detail: (err as Error).message })
+      }
+    }
+  }
+  collector.reset(now)
+  return results
+}
+
+/** Milliseconds until the next UTC midnight: reports cover one UTC day (RFC 8460 §4.1). */
+export const untilUtcMidnight = (now: number): number => 86_400_000 - (now % 86_400_000)

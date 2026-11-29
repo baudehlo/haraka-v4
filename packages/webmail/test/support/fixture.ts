@@ -13,12 +13,13 @@ export interface Fixture {
 /** A fake JMAP server on an ephemeral port, signed in as alice, with `count` seeded messages. */
 export async function fixture(
   count = 30,
-  opts: { maxCallsInRequest?: number; vacation?: boolean } = {},
+  opts: { maxCallsInRequest?: number; vacation?: boolean; quota?: number | false } = {},
 ): Promise<Fixture> {
   const fake = new JmapFake({
     users: [
       { username: 'alice@example.com', password: 'alice-password', name: 'Alice Example' },
       { username: 'bob@example.net', password: 'bob-password', name: 'Bob Builder' },
+      { username: 'carol@example.org', password: 'carol-password', name: 'Carol', totp: '123456' },
     ],
     ...opts,
   })

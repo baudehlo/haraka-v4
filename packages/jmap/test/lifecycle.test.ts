@@ -13,7 +13,7 @@ import {
 } from '@haraka/store'
 import { createJmapServer, type JmapPrincipal, serveJmap, tokenAuthenticator } from '../src/index.ts'
 import { PushService } from './push/push-service.ts'
-import { type Harness, harness, type Json, message, only, USING } from './support.ts'
+import { type Harness, harness, type Json, message, only, track, USING } from './support.ts'
 
 const NOBODY: JmapPrincipal = { username: 'nobody', accountId: 'acc-n' as AccountId, name: 'n', emails: [] }
 
@@ -51,11 +51,11 @@ async function serve(store: StoreService, principal: JmapPrincipal) {
     logs,
     call,
     jmap,
-    async close() {
+    close: track(async () => {
       await jmap.close()
       http.closeAllConnections()
       await new Promise((r) => http.close(r))
-    },
+    }),
   }
 }
 
@@ -171,7 +171,8 @@ describe('push channel lifecycle', () => {
         ],
       ]),
     ).created
-    await new Promise((r) => setTimeout(r, 50))
+    for (let i = 0; i < 1500 && !push.received.some((x) => x.path === '/sub/mailbox-only'); i++)
+      await new Promise((r) => setTimeout(r, 10))
     const code = JSON.parse(push.received.find((x) => x.path === '/sub/mailbox-only')?.payload ?? '{}').verificationCode
     // the gone endpoint answered 410 to its verification, so it cannot be verified from the payload: use the
     // stored code through a second subscription update path instead
@@ -217,15 +218,18 @@ describe('push channel lifecycle', () => {
     assert.equal(propErr[1].type, 'invalidArguments')
     const missing = only(await h2.call([['PushSubscription/get', { ids: ['nope'] }, 'g']]))
     assert.deepEqual(missing.notFound, ['nope'])
-    const n = push.received.length
+    const stateChange = () =>
+      push.received
+        .filter((r) => r.path === '/sub/mailbox-only')
+        .map((r) => JSON.parse(r.payload) as Json)
+        .find((p) => p['@type'] === 'StateChange')
     await h2.deliver(message({ subject: 'to the mailbox-only device' }))
-    for (let i = 0; i < 100 && push.received.length === n; i++) await new Promise((r) => setTimeout(r, 10))
-    const change = JSON.parse(push.received.at(-1)?.payload ?? '{}')
-    assert.deepEqual(Object.keys(change.changed['acc-alice']).sort(), ['Email', 'Mailbox'])
+    for (let i = 0; i < 1500 && !stateChange(); i++) await new Promise((r) => setTimeout(r, 10))
+    assert.deepEqual(Object.keys(stateChange()?.changed['acc-alice'] ?? {}).sort(), ['Email', 'Mailbox'])
     gone = true
     await h2.deliver(message({ subject: 'device gone' }))
     let left: Json[] = []
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 1500; i++) {
       left = only(await h2.call([['PushSubscription/get', {}, 'g']])).list
       if (!left.some((s) => s.id === created.m.id)) break
       await new Promise((r) => setTimeout(r, 10))

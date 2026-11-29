@@ -125,6 +125,9 @@
   "fast-xml-parser": [
     "MIT"
   ],
+  "fsevents": [
+    "MIT"
+  ],
   "haraka-config": [
     "MIT"
   ],
@@ -282,6 +285,9 @@
     "MIT"
   ],
   "pvutils": [
+    "MIT"
+  ],
+  "re2js": [
     "MIT"
   ],
   "redis": [

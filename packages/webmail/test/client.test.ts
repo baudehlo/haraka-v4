@@ -220,7 +220,8 @@ describe('JmapClient errors', () => {
       client.call('Email/get', {}),
       (e: unknown) => e instanceof JmapError && e.type === 'serverFail',
     )
-    await new Promise((r) => setTimeout(r, 10))
+    // The refetch started before the call failed; connect() joins it.
+    await client.connect()
     assert.equal(sessions, 2)
     await client.send([])
   })
