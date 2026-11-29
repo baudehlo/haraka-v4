@@ -7,7 +7,7 @@ import { sieveScriptStoreRef } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
 import { anyOf, type Authenticator, directoryAuthenticator, principalFromDirectory } from './auth.ts'
 import { jmapConfigShape } from './config.ts'
-import type { SubmissionRoute } from './mail/submission.ts'
+import { directoryRoute, type SubmissionRoute } from './mail/submission.ts'
 import { createJmapServer, PATHS } from './server.ts'
 
 /**
@@ -54,7 +54,13 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       log,
       queue: () => ctx.services.find(queueStoreRef),
       ...(ctx.services.find(sieveScriptStoreRef) ? { sieveScripts: ctx.services.get(sieveScriptStoreRef) } : {}),
-      ...(options.route ? { route: options.route } : {}),
+      // The directory may be provided by a service listed after this one, so it is looked up per recipient.
+      route:
+        options.route ??
+        directoryRoute(async (domain, signal) => {
+          const dir = ctx.services.find(directoryServiceRef)
+          return dir === undefined ? null : dir.domain(domain, signal)
+        }),
       ...(cfg.main.public_url ? { publicUrl: cfg.main.public_url } : {}),
       hostname: cfg.main.hostname,
       maxPingSeconds: cfg.push.max_ping,

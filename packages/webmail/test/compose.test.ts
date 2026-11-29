@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   bodyText,
+  textToHtml,
   draftEmail,
   draftFromEmail,
   emptyDraft,
@@ -280,4 +281,27 @@ test('isDraftEmpty ignores an untouched signature', () => {
   assert.equal(isDraftEmpty(emptyDraft(me), signatureBlock(me)), true)
   assert.equal(isDraftEmpty({ ...emptyDraft(), body: 'x' }), false)
   assert.equal(isDraftEmpty({ ...emptyDraft(), to: 'a' }), false)
+})
+
+test('rich drafts: text/html beside the text form; a saved HTML draft comes back as HTML', () => {
+  const d = { ...emptyDraft(me), to: 'b@x.org', body: 'Hi', html: '<p>Hi</p>' }
+  const e = draftEmail(d, me, 'D')
+  assert.deepEqual(e.bodyValues, { body: { value: 'Hi' }, html: { value: '<p>Hi</p>' } })
+  assert.deepEqual(e.htmlBody, [{ partId: 'html', type: 'text/html' }])
+  assert.equal('htmlBody' in draftEmail({ ...d, html: null }, me, 'D'), false)
+  assert.equal(draftFromEmail(email()).html, '<p>html</p>')
+  assert.equal(
+    draftFromEmail(email({ htmlBody: [{ partId: '1', blobId: null, size: 0, name: null, type: 'text/plain' }] })).html,
+    null,
+  )
+  assert.equal(draftFromEmail(email({ bodyValues: {} })).html, null)
+})
+
+test('textToHtml escapes and turns > quotes into cite blockquotes', () => {
+  assert.equal(textToHtml('a <b> & c\nnext'), 'a &lt;b&gt; &amp; c<br>next')
+  assert.equal(
+    textToHtml('On x wrote:\r\n> one\n> two\n>> deep\nend'),
+    'On x wrote:<blockquote type="cite">one<br>two<blockquote type="cite">deep</blockquote></blockquote>end',
+  )
+  assert.equal(textToHtml('> "q"'), '<blockquote type="cite">&quot;q&quot;</blockquote>')
 })
