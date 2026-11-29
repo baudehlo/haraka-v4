@@ -56,7 +56,10 @@ export function sessionSteps(sessions: number, maxSteps: number): fc.Arbitrary<S
   )
   const action: fc.Arbitrary<Action> = fc.oneof(
     { weight: 6, arbitrary: change },
-    { weight: 2, arbitrary: fc.record({ t: fc.constant('fetch' as const), pick, uid: fc.boolean(), all: fc.boolean() }) },
+    {
+      weight: 2,
+      arbitrary: fc.record({ t: fc.constant('fetch' as const), pick, uid: fc.boolean(), all: fc.boolean() }),
+    },
     { weight: 1, arbitrary: fc.record({ t: fc.constant('search' as const), uid: fc.boolean() }) },
     { weight: 1, arbitrary: fc.record({ t: fc.constant('noop' as const) }) },
     { weight: 1, arbitrary: fc.record({ t: fc.constant('reselect' as const) }) },
@@ -69,9 +72,9 @@ export function sessionSteps(sessions: number, maxSteps: number): fc.Arbitrary<S
 }
 
 /** what a session's current command lets the server send (RFC 9051 section 7.5.1) */
-type Context = 'none' | 'seq' | 'uid' | 'other' | 'idle'
+export type Context = 'none' | 'seq' | 'uid' | 'other' | 'idle'
 
-interface View {
+export interface View {
   kind: Kind
   conn: RawImap
   /** UID per sequence number; null until a FETCH names it */
@@ -151,9 +154,9 @@ export class SessionModel {
   /** runs one command in a session; lines that came before it were sent with no command in progress */
   async #command(v: View, command: string, ctx: Context): Promise<string[]> {
     await new Promise((r) => setImmediate(r))
-    this.#observe(v, v.conn.drain(), 'none')
+    this.observe(v, v.conn.drain(), 'none')
     const lines = await this.#run(v.conn, command)
-    this.#observe(v, lines.slice(0, -1), ctx)
+    this.observe(v, lines.slice(0, -1), ctx)
     return lines
   }
 
@@ -182,7 +185,7 @@ export class SessionModel {
   }
 
   /** `own` collects the flags of FETCH lines answering this FETCH or STORE; `fetching` exempts a FETCH's answers */
-  #observe(v: View, lines: string[], ctx: Context, own?: Map<number, string>, fetching = false): void {
+  observe(v: View, lines: string[], ctx: Context, own?: Map<number, string>, fetching = false): void {
     for (const line of lines) {
       let m = line.match(/^\* (\d+) EXISTS$/)
       if (m) {
@@ -195,7 +198,11 @@ export class SessionModel {
       if (m) {
         const n = Number(m[1])
         if (v.kind === 'qresync') this.fail(v, `EXPUNGE after ENABLE QRESYNC: ${line}`)
-        if (ctx === 'none' || ctx === 'seq') this.fail(v, `EXPUNGE ${ctx === 'none' ? 'with no command in progress' : 'answering FETCH/STORE/SEARCH'}: ${line}`)
+        if (ctx === 'none' || ctx === 'seq')
+          this.fail(
+            v,
+            `EXPUNGE ${ctx === 'none' ? 'with no command in progress' : 'answering FETCH/STORE/SEARCH'}: ${line}`,
+          )
         if (n < 1 || n > v.slots.length) {
           this.fail(v, `EXPUNGE ${n} outside 1:${v.slots.length}`)
           continue
@@ -213,7 +220,8 @@ export class SessionModel {
           continue
         }
         if (v.kind !== 'qresync') this.fail(v, `VANISHED without QRESYNC: ${line}`)
-        if (ctx === 'none' || ctx === 'seq') this.fail(v, `VANISHED ${ctx === 'none' ? 'with no command in progress' : 'answering FETCH/STORE/SEARCH'}`)
+        if (ctx === 'none' || ctx === 'seq')
+          this.fail(v, `VANISHED ${ctx === 'none' ? 'with no command in progress' : 'answering FETCH/STORE/SEARCH'}`)
         for (const u of uids) this.#remove(v, u, 'VANISHED')
         continue
       }
@@ -230,8 +238,10 @@ export class SessionModel {
     const uidM = items.match(/(?:^| )UID (\d+)/)
     const modM = items.match(/MODSEQ \((\d+)\)/)
     const flagsM = items.match(/FLAGS \(([^)]*)\)/)
-    if (!fetching && v.kind !== 'plain' && !modM) this.fail(v, `FETCH not answering a FETCH without MODSEQ: ${seq} ${items}`)
-    if (!fetching && v.kind === 'qresync' && !uidM) this.fail(v, `FETCH not answering a FETCH without UID under QRESYNC: ${seq} ${items}`)
+    if (!fetching && v.kind !== 'plain' && !modM)
+      this.fail(v, `FETCH not answering a FETCH without MODSEQ: ${seq} ${items}`)
+    if (!fetching && v.kind === 'qresync' && !uidM)
+      this.fail(v, `FETCH not answering a FETCH without UID under QRESYNC: ${seq} ${items}`)
     let uid = v.slots[seq - 1] ?? null
     if (uidM) {
       const u = Number(uidM[1])
@@ -262,7 +272,8 @@ export class SessionModel {
   /** the model's view of the mailbox must be the session's after NOOP and a full FETCH */
   async #sync(v: View, why: string): Promise<void> {
     await this.#command(v, 'NOOP', 'other')
-    if (v.slots.length) await this.#fetch(v, `FETCH 1:* (UID FLAGS${v.kind === 'plain' ? '' : ' MODSEQ'})`, 'seq', 'all', true)
+    if (v.slots.length)
+      await this.#fetch(v, `FETCH 1:* (UID FLAGS${v.kind === 'plain' ? '' : ' MODSEQ'})`, 'seq', 'all', true)
     const want = [...this.live.keys()].sort((a, b) => a - b)
     if (JSON.stringify(v.slots) !== JSON.stringify(want))
       this.fail(v, `after ${why} the view is ${JSON.stringify(v.slots)}, the mailbox ${JSON.stringify(want)}`)
@@ -272,9 +283,9 @@ export class SessionModel {
   async #fetch(v: View, command: string, ctx: Context, addressed: number[] | 'all', fetching: boolean): Promise<void> {
     const own = new Map<number, string>()
     await new Promise((r) => setImmediate(r))
-    this.#observe(v, v.conn.drain(), 'none')
+    this.observe(v, v.conn.drain(), 'none')
     const lines = await this.#run(v.conn, command)
-    this.#observe(v, lines.slice(0, -1), ctx, own, fetching)
+    this.observe(v, lines.slice(0, -1), ctx, own, fetching)
     for (const [uid, flags] of own) {
       const want = this.live.get(uid)
       if (want && (addressed === 'all' || addressed.includes(uid)) && flagKey(want) !== flags)
@@ -284,12 +295,15 @@ export class SessionModel {
 
   async #select(v: View, resync: boolean): Promise<void> {
     const before = this.#known(v)
-    const param = resync && v.kind === 'qresync' && v.uidvalidity ? ` (QRESYNC (${v.uidvalidity} ${v.highestModseq}${before.length ? ` ${before.join(',')}` : ''}))` : ''
+    const param =
+      resync && v.kind === 'qresync' && v.uidvalidity
+        ? ` (QRESYNC (${v.uidvalidity} ${v.highestModseq}${before.length ? ` ${before.join(',')}` : ''}))`
+        : ''
     await new Promise((r) => setImmediate(r))
-    this.#observe(v, v.conn.drain(), 'none')
+    this.observe(v, v.conn.drain(), 'none')
     const lines = await this.#run(v.conn, `SELECT "${this.mailbox}"${param}`)
     const closed = lines.findIndex((l) => /^\* OK \[CLOSED\]/.test(l))
-    if (closed >= 0) this.#observe(v, lines.slice(0, closed), 'other')
+    if (closed >= 0) this.observe(v, lines.slice(0, closed), 'other')
     v.slots = []
     const rest = lines.slice(closed + 1, -1)
     v.uidvalidity = Number(rest.join('\n').match(/UIDVALIDITY (\d+)/)?.[1] ?? 0)
@@ -297,9 +311,10 @@ export class SessionModel {
     if (param) {
       const vanished = new Set(rest.flatMap((l) => expand(l.match(/^\* VANISHED \(EARLIER\) ([\d:,]+)$/)?.[1] ?? '')))
       for (const uid of before)
-        if (!this.live.has(uid) && !vanished.has(uid)) this.fail(v, `QRESYNC re-SELECT did not report expunged UID ${uid}`)
+        if (!this.live.has(uid) && !vanished.has(uid))
+          this.fail(v, `QRESYNC re-SELECT did not report expunged UID ${uid}`)
     }
-    this.#observe(v, rest, 'other')
+    this.observe(v, rest, 'other')
     if (resync) await this.#sync(v, param ? 'QRESYNC re-SELECT' : 're-SELECT')
   }
 
@@ -319,7 +334,7 @@ export class SessionModel {
       const flags = a.flags.map((i) => MODEL_FLAGS[i] as string)
       const body = `Subject: model\r\nX-Seq: ${this.ever.size}\r\n\r\nbody\r\n`
       await new Promise((r) => setImmediate(r))
-      this.#observe(v, v.conn.drain(), 'none')
+      this.observe(v, v.conn.drain(), 'none')
       // LITERAL+: a command is not in progress until its literal is received (RFC 9051 section 7.5.1)
       const lines = await v.conn.pipeline([{ command: `APPEND "${this.mailbox}" (${flags.join(' ')})`, literal: body }])
       this.log.push(`C: APPEND (${flags.join(' ')})`, ...lines.map((l) => `S: ${l}`))
@@ -327,7 +342,7 @@ export class SessionModel {
       if (!uid) throw new Error(`APPEND failed: ${lines.at(-1)}`)
       this.live.set(uid, new Set(flags))
       this.ever.add(uid)
-      this.#observe(v, lines.slice(0, -1), 'other')
+      this.observe(v, lines.slice(0, -1), 'other')
       return
     }
     if (a.t === 'noop') return this.#sync(v, 'NOOP')
@@ -336,11 +351,14 @@ export class SessionModel {
       const lines = await this.#command(v, a.uid ? 'UID SEARCH ALL' : 'SEARCH ALL', a.uid ? 'uid' : 'seq')
       const found = (lines.find((l) => l.startsWith('* SEARCH')) ?? '').split(' ').slice(2).map(Number)
       if (a.uid) {
-        for (const u of this.#known(v)) if (this.live.has(u) && !found.includes(u)) this.fail(v, `UID SEARCH ALL misses live UID ${u}`)
+        for (const u of this.#known(v))
+          if (this.live.has(u) && !found.includes(u)) this.fail(v, `UID SEARCH ALL misses live UID ${u}`)
       } else {
-        for (const n of found) if (n < 1 || n > v.slots.length) this.fail(v, `SEARCH ALL returned ${n} outside 1:${v.slots.length}`)
+        for (const n of found)
+          if (n < 1 || n > v.slots.length) this.fail(v, `SEARCH ALL returned ${n} outside 1:${v.slots.length}`)
         v.slots.forEach((u, i) => {
-          if (u !== null && this.live.has(u) && !found.includes(i + 1)) this.fail(v, `SEARCH ALL misses ${i + 1} (live UID ${u})`)
+          if (u !== null && this.live.has(u) && !found.includes(i + 1))
+            this.fail(v, `SEARCH ALL misses ${i + 1} (live UID ${u})`)
         })
       }
       return
@@ -349,11 +367,19 @@ export class SessionModel {
       const t = this.#target(v, a.pick)
       const set = a.all || !t ? '1:*' : String(a.uid ? t.uid : t.seq)
       if (!v.slots.length) return
-      return this.#fetch(v, `${a.uid ? 'UID ' : ''}FETCH ${set} (UID FLAGS${ms})`, a.uid ? 'uid' : 'seq', a.all || !t ? 'all' : [t.uid], true)
+      return this.#fetch(
+        v,
+        `${a.uid ? 'UID ' : ''}FETCH ${set} (UID FLAGS${ms})`,
+        a.uid ? 'uid' : 'seq',
+        a.all || !t ? 'all' : [t.uid],
+        true,
+      )
     }
     const t = this.#target(v, a.pick)
     if (!t) return
-    const id = a.uid ? `UID ${a.t === 'store' ? 'STORE' : a.t.toUpperCase()} ${t.uid}` : `${a.t === 'store' ? 'STORE' : a.t.toUpperCase()} ${t.seq}`
+    const id = a.uid
+      ? `UID ${a.t === 'store' ? 'STORE' : a.t.toUpperCase()} ${t.uid}`
+      : `${a.t === 'store' ? 'STORE' : a.t.toUpperCase()} ${t.seq}`
     const ctx: Context = a.uid ? 'uid' : 'seq'
     const msg = this.live.get(t.uid)
     if (a.t === 'store') {
@@ -383,16 +409,22 @@ export class SessionModel {
     }
     // a seq-based STORE before EXPUNGE: the STORE must not expunge, the EXPUNGE then may
     msg?.add('\\Deleted')
-    await this.#fetch(v, `${a.uid ? `UID STORE ${t.uid}` : `STORE ${t.seq}`} +FLAGS.SILENT (\\Deleted)`, ctx, [t.uid], false)
+    await this.#fetch(
+      v,
+      `${a.uid ? `UID STORE ${t.uid}` : `STORE ${t.seq}`} +FLAGS.SILENT (\\Deleted)`,
+      ctx,
+      [t.uid],
+      false,
+    )
     this.live.delete(t.uid)
     await this.#command(v, a.uid ? `UID EXPUNGE ${t.uid}` : 'EXPUNGE', 'other')
   }
 
   async #idleStep(s: number, inner: { s: number; a: Action }): Promise<void> {
     const v = this.views[s] as View
-    const other = inner.s === s ? ((s + 1) % this.views.length) : inner.s
+    const other = inner.s === s ? (s + 1) % this.views.length : inner.s
     await new Promise((r) => setImmediate(r))
-    this.#observe(v, v.conn.drain(), 'none')
+    this.observe(v, v.conn.drain(), 'none')
     const tag = `I${++this.#idle}`
     v.conn.socket.write(`${tag} IDLE\r\n`)
     const pushed: string[] = []
@@ -416,7 +448,7 @@ export class SessionModel {
     this.log.push(`C: ${tag} IDLE (session ${s}) around session ${other}`, ...pushed.map((l) => `S: ${l}`))
     if (this.idlePushMs && this.ever.size > before && !pushed.some((l) => /^\* \d+ EXISTS$/.test(l)))
       this.fail(v, 'IDLE did not push EXISTS for a new message')
-    this.#observe(v, pushed, 'idle')
+    this.observe(v, pushed, 'idle')
   }
 
   async finish(): Promise<void> {

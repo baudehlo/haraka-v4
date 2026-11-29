@@ -11,7 +11,21 @@ const server = path.join(import.meta.dirname, 'server.ts')
 export function serverModelSpec(store: 'sqlite' | 'memory', maxSteps: number) {
   const start = commandSystem((dir) => ({
     command: process.execPath,
-    args: [server, '--port', '0', '--lmtp-port', '0', '--store', store, '--data', dir, '--users', 'alice:a', '--level', 'warn'],
+    args: [
+      server,
+      '--port',
+      '0',
+      '--lmtp-port',
+      '0',
+      '--store',
+      store,
+      '--data',
+      dir,
+      '--users',
+      'alice:a',
+      '--level',
+      'warn',
+    ],
   }))
   return imapModelSpec(start, { user: 'alice', pass: 'a', rcpt: 'alice@example.org' }, maxSteps)
 }
