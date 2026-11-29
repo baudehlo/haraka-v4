@@ -34,6 +34,11 @@ export interface PostgresSearchIndex extends SearchIndex {
    * (`pg_total_relation_size`) and each index (`pg_relation_size`).
    */
   sizes(): Promise<{ readonly total: number; readonly relations: Readonly<Record<string, number>> }>
+  /**
+   * Refreshes the planner statistics now. Autovacuum does it later; until then a bulk load (a rebuild, a benchmark)
+   * is planned as an empty table, and BM25 ranking falls back to scoring every row.
+   */
+  analyze(): Promise<void>
 }
 
 /** The image `docker/Dockerfile` builds: postgres:17 with pg_textsearch, for `ranking: 'bm25'`. */
@@ -178,28 +183,48 @@ export async function createPostgresSearchIndex(opts: PostgresSearchOptions = {}
     )
   }
 
+  /**
+   * One query read through a cursor in pages: a single plan and snapshot for the whole result. Keyset paging would
+   * re-run the trigram match for every page, and with a LIMIT the planner prefers walking places in order.
+   */
   async function* candidates(
     account: AccountId,
     mailbox: MailboxId | null,
     q: TextQuery,
     signal?: Cancellable,
   ): AsyncIterable<readonly Located[]> {
-    const values: unknown[] = [account, '', 0]
+    signal?.throwIfAborted()
+    const values: unknown[] = [account]
     const param = (v: unknown) => `$${values.push(v)}`
     const box = mailbox === null ? '' : `AND p.mailbox = ${param(mailbox)}`
-    const sql = `SELECT p.mailbox, p.uid FROM ${S}.places p JOIN ${S}.docs d ON d.account = p.account AND d.id = p.id
-      WHERE p.account = $1 ${box} AND (p.mailbox, p.uid) > ($2, $3) AND (${where(q, substring, param)})
-      ORDER BY p.mailbox, p.uid LIMIT ${PAGE}`
-    for (;;) {
-      signal?.throwIfAborted()
-      const { rows } = await pool.query<{ mailbox: MailboxId; uid: string }>(sql, values)
-      if (!rows.length) return
-      const page = rows.map((r) => ({ mailbox: r.mailbox, uid: Number(r.uid) }))
-      yield page
-      if (page.length < PAGE) return
-      const last = page.at(-1) as Located
-      values[1] = last.mailbox
-      values[2] = last.uid
+    const db = await pool.connect()
+    let open = true
+    try {
+      await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      // plan for the whole result, not the first rows
+      await db.query('SET LOCAL cursor_tuple_fraction = 1')
+      await db.query(
+        `DECLARE matches NO SCROLL CURSOR FOR
+         SELECT p.mailbox, p.uid FROM ${S}.places p JOIN ${S}.docs d ON d.account = p.account AND d.id = p.id
+         WHERE p.account = $1 ${box} AND (${where(q, substring, param)}) ORDER BY p.mailbox, p.uid`,
+        values,
+      )
+      for (;;) {
+        signal?.throwIfAborted()
+        const { rows } = await db.query<{ mailbox: MailboxId; uid: string }>(`FETCH ${PAGE} FROM matches`)
+        if (rows.length) yield rows.map((r) => ({ mailbox: r.mailbox, uid: Number(r.uid) }))
+        if (rows.length < PAGE) break
+      }
+      await db.query('COMMIT')
+      open = false
+    } finally {
+      // a failure, or the consumer stopped early: ROLLBACK closes the cursor; a client that cannot is discarded
+      if (open)
+        await db.query('ROLLBACK').then(
+          () => db.release(),
+          (err: Error) => db.release(err),
+        )
+      else db.release()
     }
   }
 
@@ -232,13 +257,18 @@ export async function createPostgresSearchIndex(opts: PostgresSearchOptions = {}
         : `AND EXISTS (SELECT 1 FROM ${S}.places p WHERE p.account = $1 AND p.id = d.id AND p.mailbox = ${param(mailbox)})`
     const filter = where(q, tokens, param)
     let score = '0'
-    if (rankQuery && ext.bm25)
-      score = `-(${rankText('d.')} OPERATOR(${ext.bm25}.<@>) ${ext.bm25}.to_bm25query(${param(rankQuery)}, '${S}.docs_bm25'))`
-    else if (rankQuery)
+    let order = 'd.id'
+    if (rankQuery && ext.bm25) {
+      // ascending on the operator itself, so the planner can take the ordered BM25 index scan
+      order = `${rankText('d.')} OPERATOR(${ext.bm25}.<@>) ${ext.bm25}.to_bm25query(${param(rankQuery)}, '${S}.docs_bm25')`
+      score = `-(${order})`
+    } else if (rankQuery) {
       score = `ts_rank(d.tsv, websearch_to_tsquery('simple'::regconfig, ${param(rankQuery.split(' ').join(' or '))}))`
+      order = 'score DESC, d.id'
+    }
     const { rows } = await pool.query<{ id: MessageId; score: number }>(
       `SELECT d.id, ${score}::float8 AS score FROM ${S}.docs d
-       WHERE d.account = $1 ${box} AND (${filter}) ORDER BY score DESC, d.id LIMIT $2`,
+       WHERE d.account = $1 ${box} AND (${filter}) ORDER BY ${order} LIMIT $2`,
       values,
     )
     return rows.map((r) => ({ id: r.id, score: r.score }))
@@ -293,6 +323,9 @@ export async function createPostgresSearchIndex(opts: PostgresSearchOptions = {}
       )
       const total = rows.reduce((n, r) => n + (r.kind === 'r' ? Number(r.bytes) : 0), 0)
       return { total, relations: Object.fromEntries(rows.map((r) => [r.name, Number(r.bytes)])) }
+    },
+    async analyze() {
+      await pool.query(`ANALYZE ${S}.docs, ${S}.places`)
     },
     async close() {
       if (owned) await pool.end()

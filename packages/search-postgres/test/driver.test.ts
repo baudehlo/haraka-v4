@@ -119,6 +119,25 @@ describe('search-postgres', () => {
     assert.equal((await located(index, a, { op: 'or', terms: [] }, null)).length, 0)
   })
 
+  it('releases its connection when the reader stops early', async () => {
+    const pool = new pg.Pool({ connectionString: url, max: 1 })
+    try {
+      const index = await createPostgresSearchIndex({ pool, schema: freshSchema() })
+      const a = await seed(
+        index,
+        Array.from({ length: 1200 }, (_, i) => `word ${i}`),
+      )
+      for (let i = 0; i < 3; i++)
+        for await (const page of index.candidates(a, MB, { op: 'and', terms: [{ field: 'body', value: 'word' }] })) {
+          assert.equal(page.length, 500)
+          break
+        }
+      assert.equal((await located(index, a, { op: 'and', terms: [{ field: 'body', value: 'word 7' }] })).length, 111)
+    } finally {
+      await pool.end()
+    }
+  })
+
   it('applies a step once when two pools race on one account', async () => {
     const schema = freshSchema()
     const [x, y] = [await open(schema), await open(schema)] as [PostgresSearchIndex, PostgresSearchIndex]
@@ -256,6 +275,7 @@ describe('search-postgres', () => {
   it('reports the size of each table and index', async () => {
     const index = await open()
     await seed(index, ['some text'])
+    await index.analyze()
     const { total, relations: sizes } = await index.sizes()
     for (const name of ['docs', 'places', 'watermark', 'docs_body_trgm', 'docs_tsv', 'places_id'])
       assert.ok((sizes[name] ?? 0) > 0, name)

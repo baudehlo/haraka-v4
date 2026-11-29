@@ -266,7 +266,14 @@ export async function openDriver(
         await index.close()
         await server.stop()
       }
-      return { index: { ...index, close }, size: async () => (await index.sizes()).total }
+      // the first query follows the bulk load: plan it with statistics, as autovacuum would have
+      let analyzed: Promise<void> | undefined
+      async function* candidates(...args: Parameters<SearchIndex['candidates']>) {
+        analyzed ??= index.analyze()
+        await analyzed
+        yield* index.candidates(...args)
+      }
+      return { index: { ...index, candidates, close }, size: async () => (await index.sizes()).total }
     }
     default:
       throw new Error(`unknown driver ${name}`)
