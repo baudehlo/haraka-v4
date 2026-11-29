@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+import fs from 'node:fs'
+import path from 'node:path'
+import { parseArgs } from 'node:util'
+import { createConfigLoader, type ConfigLoader } from '@haraka/config'
+import { createLogger, type Logger, parsePluginsFile, resolvePlugin, textSink } from '@haraka/core'
+import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
+import { createServer } from './create-server.ts'
+import { supervise } from './supervisor.ts'
+
+const USAGE = `usage:
+  haraka -c <dir>                 run the server (config in <dir>/config)
+  haraka config check [-c <dir>]  validate the configuration
+  haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
+  haraka --version`
+
+export interface CliIo {
+  readonly out: (text: string) => void
+  readonly err: (text: string) => void
+  readonly fetch: typeof fetch
+}
+
+const defaultIo: CliIo = {
+  out: (t) => void process.stdout.write(t),
+  err: (t) => void process.stderr.write(t),
+  fetch: (...a) => fetch(...a),
+}
+
+/** `haraka -c <dir>`: `<dir>/config` when it exists (v3 layout), else `<dir>` itself. */
+export function configDir(dir: string): string {
+  const nested = path.join(dir, 'config')
+  return fs.existsSync(nested) ? nested : dir
+}
+
+const quietLog = (): Logger => createLogger({ sinks: [textSink(() => undefined)], level: 'emerg' }, { scope: 'config' })
+
+/** Loads everything boot validates, without listening or loading plugins' code; returns the problems found. */
+export async function checkConfig(dir: string): Promise<string[]> {
+  const problems: string[] = []
+  const loader: ConfigLoader = createConfigLoader({ kind: 'directory', dir, watch: false }, quietLog())
+  const step = async (what: string, fn: () => Promise<unknown>) => {
+    try {
+      await fn()
+    } catch (err) {
+      problems.push(`${what}: ${(err as Error).message}`)
+    }
+  }
+  await step('smtp.ini', async () => workerCount((await loader.load('smtp.ini', smtpSchema)).current().value.main.nodes))
+  await step('http.ini', () => loader.load('http.ini', httpSchema))
+  await step('smtp.ini listeners', () => readListeners(loader))
+  await step('services', () => readServices(loader))
+  await step('plugins', async () => {
+    const raw = (await loader.raw('plugins', 'binary')) as Buffer | null | undefined
+    const file = parsePluginsFile(raw ? raw.toString('utf8') : '')
+    const root = path.basename(dir) === 'config' ? path.dirname(dir) : dir
+    for (const binding of file.bindings) await step(`plugin ${binding.plugin}`, () => resolvePlugin(binding, { root }))
+  })
+  await loader.close()
+  return problems
+}
+
+/** Asks the running server's admin API (http.ini) for one id. */
+export async function explainId(dir: string, id: string, io: CliIo): Promise<number> {
+  const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quietLog())
+  const http = (await loader.load('http.ini', httpSchema)).current().value
+  await loader.close()
+  const host = http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host
+  const headers: Record<string, string> = http.admin.token ? { authorization: `Bearer ${http.admin.token}` } : {}
+  const res = await io.fetch(`http://${host}:${http.main.port}/api/v1/explain/${encodeURIComponent(id)}`, { headers })
+  if (res.status === 404) {
+    io.err(`no record of ${id}\n`)
+    return 1
+  }
+  if (!res.ok) {
+    io.err(`admin API answered ${res.status}\n`)
+    return 1
+  }
+  io.out(await res.text())
+  return 0
+}
+
+/** The daemon: a single process (`nodes=0`), or a supervisor with N workers (00 §3.2.6). */
+export async function runDaemon(dir: string, log: Logger, script: string): Promise<{ stop(): Promise<void> }> {
+  const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
+  const main = (await loader.load('smtp.ini', smtpSchema)).current().value.main
+  await loader.close()
+  const workers = workerCount(main.nodes)
+  if (workers > 0 && process.env.HARAKA_WORKER === undefined) {
+    const sup = supervise({ workers, exec: script, args: ['-c', dir], drainMs: main.drain_timeout, log })
+    process.on('SIGHUP', () => sup.reload())
+    return sup
+  }
+  const server = await createServer({ config: { dir, watch: true } })
+  await server.listen()
+  process.on('SIGHUP', () => void server.reload())
+  return {
+    async stop() {
+      await server.drain(main.drain_timeout)
+      await server.close()
+    },
+  }
+}
+
+export async function main(argv: readonly string[], io: CliIo = defaultIo): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...argv],
+    allowPositionals: true,
+    options: {
+      config: { type: 'string', short: 'c', default: '.' },
+      version: { type: 'boolean', short: 'v' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  })
+  const dir = configDir(path.resolve(values.config))
+  if (values.version) {
+    io.out('haraka 4.0.0-dev.0\n')
+    return 0
+  }
+  if (values.help) {
+    io.out(`${USAGE}\n`)
+    return 0
+  }
+  const [cmd, sub, arg] = positionals
+  if (cmd === 'config' && sub === 'check') {
+    const problems = await checkConfig(dir)
+    for (const p of problems) io.err(`${p}\n`)
+    if (problems.length === 0) io.out(`config OK (${dir})\n`)
+    return problems.length ? 1 : 0
+  }
+  if (cmd === 'explain' && sub !== undefined) return explainId(dir, sub, io)
+  if (cmd !== undefined) {
+    io.err(`unknown command ${[cmd, sub, arg].filter(Boolean).join(' ')}\n${USAGE}\n`)
+    return 2
+  }
+  const log = createLogger({ sinks: [textSink((l) => process.stdout.write(`${l}\n`))], level: 'info' }, { scope: 'supervisor' })
+  const daemon = await runDaemon(dir, log, process.argv[1] ?? import.meta.filename)
+  const stop = () => {
+    daemon.stop().then(
+      () => process.exit(0),
+      (err: unknown) => {
+        log.error(`shutdown failed: ${(err as Error).message}`)
+        process.exit(1)
+      },
+    )
+  }
+  process.once('SIGTERM', stop)
+  process.once('SIGINT', stop)
+  return -1
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      if (code >= 0) process.exit(code)
+    },
+    (err: unknown) => {
+      process.stderr.write(`[boot] ${(err as Error).stack ?? err}\n`)
+      process.exit(1)
+    },
+  )
+}
