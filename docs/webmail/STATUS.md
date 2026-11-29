@@ -47,8 +47,11 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 
 ## Gaps
 
-- examples/suite does not list `@haraka/webmail` or `@haraka/auth` yet (requests.md R1); the suite test builds its own
-  copy. It has no queue service, so the test passes an in-memory queue to `createServer`.
+- The suite test runs the full examples/suite. Mail that alice sends to bob over JMAP does not reach bob: s-jmap's
+  default submission route sends every recipient `remote` by MX (decision J11), so a local domain never gets the
+  `local` class that SMTP submissions get (s-server S11). Reported; the test for it is not in the suite until fixed.
+- Fixed in packages/jmap (parent's request): an aborted request (browser reload mid-sync) crashed the whole server
+  through an unhandled rejection in `AccountView.sync`; `packages/jmap/test/abort.test.ts` is the regression test.
 - Plain-text compose only (D9); address suggestions come from loaded mail only (no JMAP Contacts yet); no rich-text signatures.
 - Filters wait for JMAP Sieve (D18). 
 - Server-side delayed send is not used (D8).

@@ -112,6 +112,14 @@ export function App({
   }, [route, status, model])
 
   const view = useStore(model.store, (s) => s.view)
+  const openRep = useStore(model.store, (s) => (s.open === null ? null : s.cursor))
+  // The model moves the reading pane by itself (j/k, after an archive); keep the address in step without a new
+  // history entry, so a reload shows the same thread.
+  useEffect(() => {
+    if (status !== 'ready' || parseRoute(location.hash).kind !== 'mail') return
+    const hash = formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: openRep })
+    if (location.hash !== hash && (location.hash !== '' || openRep !== null)) history.replaceState(null, '', hash)
+  }, [openRep, view, status])
   const backToList = useCallback(() => {
     navigate(formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: null }))
   }, [navigate, view])

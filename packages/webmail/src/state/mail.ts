@@ -393,11 +393,14 @@ export class MailModel {
     this.store.set({ selected: new Set() })
   }
 
-  /** What an action applies to: the selection, else the open thread, else the cursor row. */
+  /**
+   * What an action applies to: the selection, else the cursor row, else the open thread. The cursor moves first on a
+   * click, before the thread it opens has loaded, so it is the user's latest choice.
+   */
   targets(): Id[] {
     const s = this.state
     if (s.selected.size > 0) return [...s.selected]
-    const rep = s.open !== null ? this.#openRep() : s.cursor
+    const rep = s.cursor ?? (s.open !== null ? this.#openRep() : null)
     return rep === null ? [] : [rep]
   }
 

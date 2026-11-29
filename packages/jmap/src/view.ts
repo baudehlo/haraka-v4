@@ -160,9 +160,17 @@ export class AccountView {
       await this.#catchUp(signal)
     }
     const next = (this.#syncing ?? Promise.resolve()).then(run, run)
-    this.#syncing = next.finally(() => {
-      if (this.#syncing === next) this.#syncing = null
-    })
+    // The caller gets `next` and its error; the stored tail must never reject, or an aborted request becomes an
+    // unhandled rejection that ends the process.
+    const tail: Promise<void> = next.then(
+      () => {
+        if (this.#syncing === tail) this.#syncing = null
+      },
+      () => {
+        if (this.#syncing === tail) this.#syncing = null
+      },
+    )
+    this.#syncing = tail
     return next
   }
 
