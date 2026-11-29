@@ -329,7 +329,10 @@ export class MailModel {
     const s = this.state
     const from = s.anchor === null ? -1 : this.indexOf(s.anchor)
     const to = this.indexOf(id)
-    if (from === -1 || to === -1) return this.toggleSelect(id)
+    if (from === -1 || to === -1) {
+      this.toggleSelect(id)
+      return
+    }
     const selected = new Set(s.selected)
     for (let i = Math.min(from, to); i <= Math.max(from, to); i++) {
       const x = s.list.ids[i]

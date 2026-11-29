@@ -39,17 +39,15 @@ export function Sidebar({ onPick }: { onPick: () => void }): JSX.Element {
       <button type="button" class="primary compose-btn" onClick={() => compose(emptyDraft(identities[0]))}>
         <Icon name="compose" /> Compose
       </button>
-      <ul class="folders" role="tree">
+      <ul class="folders">
         {tree.map(({ mailbox: m, depth }) => (
           <li
             key={m.id}
-            role="treeitem"
-            aria-selected={current === m.id}
             class={`folder${current === m.id ? ' current' : ''}${over === m.id ? ' drop' : ''}`}
-            style={{ paddingLeft: `${0.75 + depth * 1}rem` }}
+            style={{ paddingLeft: `${0.25 + depth * 1}rem` }}
             data-role={m.role ?? undefined}
             data-mailbox={m.name}
-            draggable={m.role === null}
+            draggable={m.role === null && editing !== m.id}
             onDragStart={(e) => e.dataTransfer?.setData(FOLDER_DRAG, m.id)}
             onDragOver={(e) => {
               const types = e.dataTransfer?.types ?? []
@@ -60,20 +58,13 @@ export function Sidebar({ onPick }: { onPick: () => void }): JSX.Element {
             }}
             onDragLeave={() => setOver((o) => (o === m.id ? null : o))}
             onDrop={drop(m.id)}
-            onClick={() => {
-              navigate(`#/mailbox/${m.id}`)
-              onPick()
-            }}
-            onDblClick={() => m.role === null && setEditing(m.id)}
           >
-            <Icon name={roleIcon(m.role)} />
             {editing === m.id ? (
               <input
                 class="rename"
                 aria-label="Folder name"
                 value={m.name}
                 ref={(el) => el?.focus()}
-                onClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {
                   const el = e.currentTarget
                   if (e.key === 'Enter') {
@@ -84,26 +75,37 @@ export function Sidebar({ onPick }: { onPick: () => void }): JSX.Element {
                 onBlur={() => setEditing(null)}
               />
             ) : (
-              <span class="name">{m.name}</span>
+              <button
+                type="button"
+                class="folder-link"
+                aria-current={current === m.id ? 'page' : undefined}
+                onClick={() => {
+                  navigate(`#/mailbox/${m.id}`)
+                  onPick()
+                }}
+                onDblClick={() => m.role === null && setEditing(m.id)}
+              >
+                <Icon name={roleIcon(m.role)} />
+                <span class="name">{m.name}</span>
+                {m.unreadThreads > 0 && m.role !== 'sent' && m.role !== 'drafts' ? (
+                  <span class="count" title={`${m.unreadThreads} unread`}>
+                    {m.unreadThreads}
+                  </span>
+                ) : m.role === 'drafts' && m.totalEmails > 0 ? (
+                  <span class="count muted">{m.totalEmails}</span>
+                ) : null}
+              </button>
             )}
-            {m.unreadThreads > 0 && m.role !== 'sent' && m.role !== 'drafts' ? (
-              <span class="count" aria-label={`${m.unreadThreads} unread`}>
-                {m.unreadThreads}
-              </span>
-            ) : m.role === 'drafts' && m.totalEmails > 0 ? (
-              <span class="count muted">{m.totalEmails}</span>
-            ) : null}
             {m.role === null && editing !== m.id ? (
               <button
                 type="button"
                 class="icon-btn folder-delete"
                 title={`Delete ${m.name}`}
-                onClick={(e) => {
-                  e.stopPropagation()
+                onClick={() => {
                   if (window.confirm(`Delete the folder "${m.name}"?`)) model.destroyMailbox(m.id)
                 }}
               >
-                <Icon name="close" />
+                <Icon name="close" label={`Delete ${m.name}`} />
               </button>
             ) : null}
           </li>

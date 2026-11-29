@@ -101,7 +101,14 @@ export function MessageList(): JSX.Element {
         data-id={id}
         class={`row${row.unread ? ' unread' : ''}${isSel ? ' selected' : ''}${cursor === id ? ' cursor' : ''}${openThread === row.email.threadId ? ' open' : ''}`}
         style={style}
+        tabIndex={-1}
         draggable
+        onKeyDown={(e) => {
+          if (e.key === ' ') {
+            e.preventDefault()
+            model.toggleSelect(id)
+          }
+        }}
         onDragStart={(e) => {
           const ids = isSel ? [...selected] : [id]
           e.dataTransfer?.setData(DRAG_TYPE, JSON.stringify(ids))

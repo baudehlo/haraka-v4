@@ -83,7 +83,7 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
         'cache-control': a.immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
       }
       const inm = request.headers.get('if-none-match')
-      if (inm !== null && inm.split(',').some((t) => t.trim().replace(/^W\//, '') === a.etag))
+      if (inm?.split(',').some((t) => t.trim().replace(/^W\//, '') === a.etag))
         return new Response(null, { status: 304, headers: headers(common) })
       const encoding = pickEncoding(request.headers.get('accept-encoding'), a)
       const body = encoding === undefined ? a.body : (a[encoding] as Uint8Array)

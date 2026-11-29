@@ -29,15 +29,17 @@ const paths: Record<string, string> = {
 }
 
 export function Icon({ name, label }: { name: string; label?: string }): JSX.Element {
+  const d = paths[name] ?? paths.folder
+  if (label === undefined)
+    return (
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d={d} />
+      </svg>
+    )
   return (
-    <svg
-      class="icon"
-      viewBox="0 0 24 24"
-      aria-hidden={label === undefined ? 'true' : undefined}
-      role={label ? 'img' : undefined}
-    >
-      {label ? <title>{label}</title> : null}
-      <path d={paths[name] ?? paths.folder} />
+    <svg class="icon" viewBox="0 0 24 24" role="img">
+      <title>{label}</title>
+      <path d={d} />
     </svg>
   )
 }

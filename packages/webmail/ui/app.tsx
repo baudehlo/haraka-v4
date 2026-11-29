@@ -210,7 +210,7 @@ export function App({
             <Icon name="menu" label="Folders" />
           </button>
           <span class="brand">{config.title}</span>
-          <form class="search" role="search" onSubmit={(e) => e.preventDefault()}>
+          <form class="search" onSubmit={(e) => e.preventDefault()}>
             <Icon name="search" />
             <input
               ref={search}
@@ -235,7 +235,7 @@ export function App({
           </button>
         </header>
         <Sidebar onPick={() => setNavOpen(false)} />
-        <div class="scrim" onClick={() => setNavOpen(false)} />
+        <button type="button" class="scrim" aria-label="Close folders" onClick={() => setNavOpen(false)} />
         {settings ? (
           <Settings tab={route.tab} />
         ) : (

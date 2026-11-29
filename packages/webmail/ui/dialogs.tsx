@@ -12,13 +12,26 @@ function Dialog({
   onClose: () => void
   children: JSX.Element | JSX.Element[]
 }): JSX.Element {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = ref.current
+    if (d !== null && !d.open) d.showModal()
+  }, [])
   return (
-    <div class="backdrop" onClick={onClose}>
-      <div class="dialog" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
-        <h2>{title}</h2>
-        {children}
-      </div>
-    </div>
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the backdrop click's keyboard equivalent is Escape, which a modal dialog handles natively
+    <dialog
+      ref={ref}
+      class="dialog"
+      aria-label={title}
+      onClose={onClose}
+      onClick={(e) => {
+        // A click on the dialog element itself is a click on its backdrop.
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <h2>{title}</h2>
+      {children}
+    </dialog>
   )
 }
 

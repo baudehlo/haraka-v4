@@ -118,25 +118,25 @@ function MessageView({
   const isDraft = email.keywords.$draft === true
   return (
     <section class={`message${expanded ? ' expanded' : ''}`} data-email={email.id}>
-      <header class="message-head" onClick={onToggle}>
+      <button type="button" class="message-head" aria-expanded={expanded} onClick={onToggle}>
         <span class="avatar" style={{ '--h': hue(from.email) }}>
           {initials(from)}
         </span>
-        <div class="message-meta">
-          <div>
+        <span class="message-meta">
+          <span class="line">
             <strong class="sender">{displayName(from)}</strong> <span class="addr">&lt;{from.email}&gt;</span>
-          </div>
+          </span>
           {expanded ? (
-            <div class="recipients">
+            <span class="line recipients">
               to {addressList(email.to)}
               {email.cc?.length ? `, cc ${addressList(email.cc)}` : ''}
-            </div>
+            </span>
           ) : (
-            <div class="preview">{email.preview}</div>
+            <span class="line preview">{email.preview}</span>
           )}
-        </div>
+        </span>
         <time dateTime={email.receivedAt}>{fullDate(email.sentAt ?? email.receivedAt)}</time>
-      </header>
+      </button>
       {expanded && email.bodyValues !== undefined ? (
         <>
           {isDraft ? (
