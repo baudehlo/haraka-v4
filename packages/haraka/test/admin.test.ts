@@ -1,14 +1,22 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
-import { definePlugin } from 'haraka'
+import { clockServiceRef, createServiceRef, definePlugin } from 'haraka'
 import { adminRoutesExtensionPoint } from '../src/server.ts'
 import { Client, memoryQueue, type Started, start } from './support.ts'
 
 const queue = memoryQueue()
+const shutdown: Record<string, unknown> = {}
 const routes = definePlugin({
   name: 'routes',
   extends: ['haraka'],
   setup(env) {
+    const ref = createServiceRef<string>('test.routes')
+    env.provideService(ref, 'here')
+    env.onShutdown(() => {
+      shutdown.done = env.services.get(ref)
+    })
+    env.onReload(() => undefined)
+    shutdown.clock = env.services.get(clockServiceRef).monotonic() > 0
     env.extensionPoint(adminRoutesExtensionPoint).add({
       method: 'GET',
       path: '/hello/:name',
@@ -28,6 +36,7 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
   after(async () => {
     await s.stop()
     await tokened.stop()
+    assert.deepEqual(shutdown, { clock: true, done: 'here' })
   })
   const get = (path: string, init?: RequestInit, port = s.http) => fetch(`http://127.0.0.1:${port}${path}`, init)
 

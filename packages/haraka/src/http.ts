@@ -26,24 +26,25 @@ export interface RunningHttp {
 /** Longest prefix wins; a prefix matches at a path-segment boundary (`/jmap` serves `/jmap/x`, not `/jmapx`). */
 export function matchMount(mounts: readonly HttpMount[], path: string): HttpMount | undefined {
   let best: HttpMount | undefined
+  let bestLength = -1
   for (const m of mounts) {
-    const p = m.prefix.endsWith('/') && m.prefix !== '/' ? m.prefix.slice(0, -1) : m.prefix
-    const hit = p === '/' || path === p || path.startsWith(`${p}/`) || (p.endsWith('/') && path.startsWith(p))
-    if (hit && (best === undefined || p.length > best.prefix.length)) best = m
+    const p = m.prefix.replace(/\/+$/, '')
+    const hit = path === p || path.startsWith(`${p}/`)
+    if (hit && p.length > bestLength) {
+      best = m
+      bestLength = p.length
+    }
   }
   return best
 }
 
 /** node:http request → WHATWG Request (the mount contract, PLAN §Contracts). */
 export function toRequest(req: http.IncomingMessage, secure: boolean, signal: AbortSignal): Request {
-  const host = req.headers.host ?? 'localhost'
-  const url = new URL(req.url ?? '/', `${secure ? 'https' : 'http'}://${host}`)
+  const url = new URL(req.url as string, `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`)
   const headers = new Headers()
-  for (const [name, value] of Object.entries(req.headers)) {
-    if (value === undefined) continue
-    for (const v of Array.isArray(value) ? value : [value]) headers.append(name, v)
-  }
-  const method = req.method ?? 'GET'
+  for (const [name, values] of Object.entries(req.headersDistinct))
+    for (const v of values as string[]) headers.append(name, v)
+  const method = req.method as string
   const body = method === 'GET' || method === 'HEAD' ? null : (Readable.toWeb(req) as ReadableStream<Uint8Array>)
   return new Request(url, { method, headers, body, signal, ...(body && { duplex: 'half' }) } as RequestInit)
 }
@@ -83,7 +84,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
       const path = new URL(request.url).pathname
       const mount = matchMount(opts.mounts(), path)
       if (mount === undefined) return sendResponse(res, text(404, 'not found\n'))
-      const refused = await opts.authorize(mount, request, req.socket.remoteAddress ?? '')
+      const refused = await opts.authorize(mount, request, req.socket.remoteAddress as string)
       if (refused !== null) return sendResponse(res, refused)
       return sendResponse(res, await mount.handle(request, controller.signal))
     }

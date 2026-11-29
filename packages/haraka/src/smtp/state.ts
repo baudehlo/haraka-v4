@@ -95,6 +95,9 @@ export interface RecipientMeta {
   scopeDomain: DomainName | null
 }
 
+/** A recipient a plugin put straight into the v3 `rcpt_to` list. */
+const ADDED: RecipientMeta = { params: {}, status: 'accepted', scopeDomain: null }
+
 /** The SMTP session (core `Session`) backed by the same state object the compat Connection reads (02 §5.3). */
 export class SmtpSession implements Session {
   readonly state: Record<string, any>
@@ -175,7 +178,7 @@ export class SmtpSession implements Session {
   }
   get hello(): Session['hello'] {
     const h = this.state.hello
-    return h.host === null || h.host === undefined ? null : h
+    return h.host == null ? null : h
   }
   get relaying(): boolean {
     return this.connection.relaying
@@ -273,7 +276,7 @@ export class SmtpTransaction implements Transaction<MimeBody> {
   }
 
   get mailFrom(): Address | null {
-    return this.legacy.mail_from ?? null
+    return this.legacy.mail_from
   }
 
   set mailFrom(address: Address | null) {
@@ -282,13 +285,13 @@ export class SmtpTransaction implements Transaction<MimeBody> {
 
   get rcpts(): readonly Recipient[] {
     return (this.legacy.rcpt_to as Address[]).map((address) => {
-      const m = this.meta.get(address)
+      const m = this.meta.get(address) ?? ADDED
       return {
         address,
-        params: m?.params ?? {},
-        status: m?.status ?? 'accepted',
-        scopeDomain: m?.scopeDomain ?? null,
-        ...(m?.original ? { original: m.original } : {}),
+        params: m.params,
+        status: m.status,
+        scopeDomain: m.scopeDomain,
+        ...(m.original ? { original: m.original } : {}),
       }
     })
   }
@@ -322,7 +325,7 @@ export class SmtpTransaction implements Transaction<MimeBody> {
       const old = list[index]
       if (old === undefined) throw new RangeError(`no recipient ${index}`)
       const m = this.meta.get(old)
-      this.meta.set(address, { ...(m ?? { params: {}, status: 'accepted', scopeDomain: null }), original: old })
+      this.meta.set(address, { ...(m ?? ADDED), original: old })
       list[index] = address
       this.changes.record('replace', `/envelope/to/${index}`, old.address, address.address)
     },

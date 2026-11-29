@@ -117,7 +117,7 @@ export async function start(
     ...options,
   })
   const listeners = await server.listen()
-  const http = (server as unknown as { http: { port: number } | null }).http
+  const http = server.http
   return {
     server,
     port: listeners[0]?.info.port ?? 0,

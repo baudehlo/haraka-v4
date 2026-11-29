@@ -73,9 +73,6 @@ import { createSmtpHandler } from './smtp/handler.ts'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
-/** Recent transactions kept for `explain` (00 §6) once their session has moved on. */
-const EXPLAIN_KEEP = 10_000
-
 /** Built-in services by their `config/services` name. */
 const BUILTIN = new Set(['smtp'])
 
@@ -90,11 +87,9 @@ function sinkFor(format: 'text' | 'json' | 'logfmt', write: (line: string) => vo
 
 /** Reads `<file>`'s text in daemon or library mode: a library object may be the text, a list of lines, or absent. */
 async function rawText(loader: ConfigLoader, file: string): Promise<string> {
-  const raw = (await loader.raw(file, 'binary')) as unknown
-  if (raw === undefined || raw === null) return ''
-  if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) return Buffer.from(raw).toString('utf8')
+  const raw = ((await loader.raw(file, 'binary')) as unknown) ?? ''
   if (Array.isArray(raw)) return raw.join('\n')
-  return String(raw)
+  return Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw)
 }
 
 function blockList(cidrs: readonly string[]): BlockList | null {
@@ -109,7 +104,7 @@ function blockList(cidrs: readonly string[]): BlockList | null {
   return list
 }
 
-const isLoopback = (ip: string) => ip === '::1' || ip.startsWith('127.') || ip.startsWith('::ffff:127.')
+const isLoopback = (ip: string) => /^(::ffff:)?127\.|^::1$/.test(ip)
 
 /**
  * Library mode and the daemon's core (00 §3.2.11): the same server the `haraka` CLI runs. Boot order: config, log,
@@ -141,11 +136,11 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   // v3 plugins log through the v3 logger; route its lines to the same place at the same level
   legacyLogger.set_loglevel(level.toUpperCase())
   legacyLogger.set_format(logCfg.format === 'text' ? 'DEFAULT' : logCfg.format.toUpperCase())
-  if (options.log?.sinks) {
-    const write = (line: string) => {
-      for (const s of options.log?.sinks ?? []) s.write({ time: Date.now(), level: 'info', msg: line, scope: 'boot' })
+  const embedded = options.log?.sinks
+  if (embedded) {
+    legacyLogger.sink = (line) => {
+      for (const s of embedded) s.write({ time: Date.now(), level: 'info', msg: line, scope: 'boot' })
     }
-    legacyLogger.sink = write
   }
 
   const smtpCfg = (await loader.load('smtp.ini', smtpSchema)).current().value
@@ -209,7 +204,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     byValue: options.plugins ?? [],
     config: (def, binding) => configOf(def, binding),
     legacy: async (source, binding) => {
-      const plugin = loadLegacyPlugin(source.form === 'plain' ? path.basename(source.path, '.js') : binding.plugin)
+      const plugin = loadLegacyPlugin(path.basename(source.path, '.js'))
       return legacyPluginDefinition(plugin as never, table, binding) as AnyPluginDefinition
     },
   })
@@ -271,7 +266,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const explained = new Map<string, ExplainRecord>()
   const recordExplain = (id: string, record: ExplainRecord) => {
     explained.set(id, record)
-    if (explained.size > EXPLAIN_KEEP) explained.delete(explained.keys().next().value as string)
+    if (explained.size > smtpCfg.main.explain_keep) explained.delete(explained.keys().next().value as string)
   }
 
   // --- service composition (config/services order)
@@ -542,7 +537,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       await loader.close()
       unsubscribeMetrics()
     },
-  } as Server & { readonly http: RunningHttp | null }
+  }
   return result
 }
 

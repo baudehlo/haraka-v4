@@ -90,6 +90,13 @@ describe('message body', () => {
     empty.push(new Uint8Array(0))
     empty.end()
     assert.equal(empty.size, 0)
+    const bare = bodyOf('\r\na\nb')
+    assert.equal(await text(bare.stream({ skipHeaders: true, lineEndings: 'lf' })), 'a\nb')
+    const ac = new AbortController()
+    ac.abort()
+    await assert.rejects(bare.bytes({}, ac.signal))
+    const headOnly = bodyOf('X: 1\r\n\r\n')
+    assert.equal(await text(headOnly.stream({ skipHeaders: true, dotStuffed: true })), '')
     const lf = bodyOf('\r\nx\r\n')
     assert.equal(await text(lf.stream({ skipHeaders: true, lineEndings: 'lf', endingDot: true })), 'x\n.\n')
   })
@@ -201,6 +208,7 @@ describe('metrics, dns, notes, routes, config helpers', () => {
     const m = new Registry()
     m.counter('a_total', 'A', ['k']).inc({ k: 'x"y' })
     m.counter('a_total', 'A', ['k']).inc({ k: 'x"y' }, 2)
+    m.counter('b_total', 'B', ['k']).inc()
     const g = m.gauge('g', 'G')
     g.set(5)
     g.dec(undefined, 2)
@@ -247,6 +255,16 @@ describe('metrics, dns, notes, routes, config helpers', () => {
     const ac = new AbortController()
     ac.abort()
     await assert.rejects(dns.resolve('x', 'A', ac.signal))
+    const slow = systemResolver(
+      Object.assign({}, seam, {
+        resolve4: () =>
+          new Promise((_r, rej) => setTimeout(() => rej(Object.assign(new Error('c'), { code: 'ECANCELLED' })), 20)),
+      }) as never,
+    )
+    const mid = new AbortController()
+    const pending = slow.resolve('x', 'A', mid.signal)
+    mid.abort()
+    await assert.rejects(pending, (e: { temporary: boolean }) => e.temporary)
     const live = new AbortController()
     assert.equal((await dns.resolve('x', 'A', live.signal)).authenticated, false)
     const plain = systemResolver(
@@ -328,6 +346,33 @@ describe('metrics, dns, notes, routes, config helpers', () => {
       assert.equal((await call(p as string, m)).status, 503, `${m} ${p}`)
     }
     assert.equal((await call('/explain/x')).status, 404)
+    const seen: unknown[] = []
+    const withQueue = adminCoreRoutes({
+      health: () => ({ live: true, ready: true, checks: [] }),
+      metrics: () => '',
+      explain: async () => null,
+      queue: () =>
+        ({
+          list: async (f: unknown, page: unknown) => {
+            seen.push(f, page)
+            return { items: [], cursor: null }
+          },
+        }) as never,
+    })
+    const m2 = adminMount(() => withQueue)
+    await m2.handle(
+      new Request(
+        'http://x/api/v1/queue?class=remote&domain=d&from=f&rcpt=r&state=deferred&older_than=5&cursor=c1&limit=2000',
+      ),
+      new AbortController().signal,
+    )
+    await m2.handle(new Request('http://x/api/v1/queue?state=bogus'), new AbortController().signal)
+    assert.deepEqual(seen, [
+      { class: 'remote', domain: 'd', from: 'f', rcpt: 'r', state: 'deferred', olderThan: 5 },
+      { limit: 1000, cursor: 'c1' },
+      {},
+      { limit: 100 },
+    ])
     assert.equal((await mount.handle(new Request('http://x/api/v1'), new AbortController().signal)).status, 404)
   })
 })

@@ -11,7 +11,7 @@ export interface AdminCore {
 }
 
 const json = (body: unknown, status = 200) =>
-  new Response(`${JSON.stringify(body, (_k, v) => (typeof v === 'bigint' ? String(v) : v), 2)}\n`, {
+  new Response(`${JSON.stringify(body, null, 2)}\n`, {
     status,
     headers: { 'content-type': 'application/json' },
   })
@@ -99,7 +99,7 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
       handle: (req) =>
         withQueue(async (q) => {
           const url = new URL(req.url)
-          const limit = Math.min(Number(url.searchParams.get('limit') ?? 100) || 100, 1000)
+          const limit = Math.min(Number(url.searchParams.get('limit')) || 100, 1000)
           const cursor = url.searchParams.get('cursor')
           return json(await q.list(queueFilter(url), cursor === null ? { limit } : { limit, cursor }))
         })(),

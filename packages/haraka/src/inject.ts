@@ -20,12 +20,8 @@ export function injectConnection<In, Ev>(
   let closed = false
   let opened: Promise<void> = Promise.resolve()
   let log = baseLog.child({ conn_id: id })
-  let readers: (() => void)[] = []
-  const wake = () => {
-    const r = readers
-    readers = []
-    for (const fn of r) fn()
-  }
+  const timers = new Map<string, NodeJS.Timeout>()
+  let fired: () => void = () => undefined
   const perform = (actions: readonly EngineAction<Ev>[]): void => {
     for (const a of actions) {
       switch (a.type) {
@@ -42,18 +38,34 @@ export function injectConnection<In, Ev>(
         case 'close':
           end()
           break
+        case 'set-timer':
+          clearTimeout(timers.get(a.name))
+          timers.set(
+            a.name,
+            setTimeout(() => {
+              timers.delete(a.name)
+              perform(engine.transport({ type: 'timer', name: a.name }))
+              fired()
+            }, a.ms),
+          )
+          break
+        case 'clear-timer':
+          clearTimeout(timers.get(a.name))
+          timers.delete(a.name)
+          break
+        // STARTTLS, COMPRESS, streams and read pausing need a socket: an injected pipe has none
         default:
           break
       }
     }
-    queue = queue.then(wake)
   }
   const end = () => {
     if (closed) return
     closed = true
+    for (const t of timers.values()) clearTimeout(t)
     abort.abort(new AbortError('ABORT_DISCONNECT', 'connection closed'))
     perform(engine.transport({ type: 'eof' }))
-    queue = queue.then(() => handler.onClose?.(conn)).then(wake)
+    queue = queue.then(() => handler.onClose?.(conn))
   }
   const conn: DriverConnection<In> = {
     id,
@@ -68,7 +80,7 @@ export function injectConnection<In, Ev>(
     },
     close: () => end(),
   }
-  opened = Promise.resolve(handler.onOpen?.(conn)).then(wake)
+  opened = Promise.resolve(handler.onOpen?.(conn))
   const settle = async () => {
     await opened
     let before: Promise<void>
@@ -77,6 +89,13 @@ export function injectConnection<In, Ev>(
       await before
       await new Promise((resolve) => setImmediate(resolve))
     } while (before !== queue)
+    // an engine timer (the early-talker banner delay) is pending output: wait for it, then settle again
+    if (out.length === 0 && timers.size > 0) {
+      await new Promise<void>((resolve) => {
+        fired = resolve
+      })
+      await settle()
+    }
   }
   return {
     write(bytes) {

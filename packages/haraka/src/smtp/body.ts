@@ -14,8 +14,9 @@ export class MessageBody implements MimeBody {
   readonly #chunks: Buffer[] = []
   #size = 0
   #complete = false
-  /** Offset of the first body byte (after the blank line); null until found. */
-  #bodyStart: number | null = null
+  /** Offset of the first body byte, after the blank line; 0 until the header block is parsed. */
+  #bodyStart = 0
+  #parsed = false
   #headers: Headers | null = null
   #tree: Promise<MimeTree> | null = null
   readonly #onChange: ((change: HeaderChange) => void) | undefined
@@ -44,21 +45,21 @@ export class MessageBody implements MimeBody {
 
   /** True once the header block has been parsed. */
   get headersParsed(): boolean {
-    return this.#bodyStart !== null
+    return this.#parsed
   }
 
   push(chunk: Uint8Array): void {
     if (chunk.length === 0) return
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+    const buf = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
     const before = this.#size
     this.#chunks.push(buf)
     this.#size += buf.length
-    if (this.#bodyStart === null && before < MAX_HEADER_BYTES) this.#findSeparator(before)
+    if (!this.#parsed && before < MAX_HEADER_BYTES) this.#findSeparator(before)
   }
 
   end(): void {
     this.#complete = true
-    if (this.#bodyStart === null) this.#parseHeaders(this.#size, this.#size)
+    if (!this.#parsed) this.#parseHeaders(this.#size, this.#size)
   }
 
   #findSeparator(from: number): void {
@@ -74,6 +75,7 @@ export class MessageBody implements MimeBody {
 
   #parseHeaders(end: number, bodyStart: number): void {
     this.#bodyStart = bodyStart
+    this.#parsed = true
     this.#headers = Headers.parse(this.#slice(0, end).toString('utf8'), this.#onChange)
   }
 
@@ -97,7 +99,7 @@ export class MessageBody implements MimeBody {
   }
 
   *#parts(opts: BodyStreamOptions): Generator<Buffer> {
-    const bodyStart = this.#bodyStart ?? 0
+    const bodyStart = this.#bodyStart
     if (opts.edited === false) {
       yield* this.#range(opts.skipHeaders ? bodyStart : 0, this.#size)
       return

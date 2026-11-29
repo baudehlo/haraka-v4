@@ -9,6 +9,7 @@ import {
   type DomainName,
   type Logger,
   type ListenerInfo,
+  type Tempfail,
   type Reply,
   resolveScope,
   type Services,
@@ -33,7 +34,8 @@ import constants from 'haraka-constants'
 import type { HarakaHooks } from '../hooks.ts'
 import { bindLegacy } from '../legacy/plugins.ts'
 import { mapReply } from './replies.ts'
-import { SmtpSession, type SmtpTransaction } from './state.ts'
+import type { MessageBody } from './body.ts'
+import { type RecipientMeta, SmtpSession, type SmtpTransaction } from './state.ts'
 
 const states = constants.connection.state as Record<string, number>
 
@@ -168,8 +170,7 @@ export class SessionDriver {
     if (decision === undefined || decidedBy === null) return
     const rec = reply === null ? { decision, decidedBy } : { decision, decidedBy, reply }
     ;(this.session.transaction?.decisions ?? this.session.decisions).push(rec)
-    if (channels.decision.hasSubscribers)
-      channels.decision.publish(reply === null ? { decidedBy } : { decidedBy, reply })
+    channels.decision.publish(reply === null ? { decidedBy } : { decidedBy, reply })
     if (decision.action === 'reject' || decision.action === 'tempfail') {
       this.#log.info(`${hook} ${decision.action} by ${decidedBy.plugin}: ${reply?.code ?? ''}`)
     }
@@ -186,7 +187,7 @@ export class SessionDriver {
   async open(): Promise<void> {
     const { kernel } = this.#rt
     const s = this.session
-    if (channels.sessionStart.hasSubscribers) channels.sessionStart.publish({ session: s.id })
+    channels.sessionStart.publish({ session: s.id })
     this.#log.notice(
       `connect ip=${s.remote.ip} port=${s.remote.port} local_ip=${s.local.ip} local_port=${s.local.port}`,
     )
@@ -213,18 +214,15 @@ export class SessionDriver {
   }
 
   #banner(decision: Decision, close: boolean): void {
-    const d = decision as { code?: number; enhanced?: Reply['enhanced']; text?: string | readonly string[] }
-    this.#bannerReply(
-      r(d.code ?? 421, d.enhanced, ...(typeof d.text === 'string' ? [d.text] : (d.text ?? ['']))),
-      close,
-    )
+    const d = decision as Tempfail
+    this.#bannerReply(r(d.code, d.enhanced, ...(typeof d.text === 'string' ? [d.text] : d.text)), close)
   }
 
   /** A refusing greeting: 421 closes (RFC 5321 §3.1), 554 stays to answer QUIT (v3 LOOP). */
   #bannerReply(reply: Reply, close: boolean): void {
     if (reply.code !== 421 && !close) this.#loop = reply
     this.#conn.submit({ type: 'banner', reply })
-    if (close && reply.code !== 421) this.#close('refused at connect')
+    if (close) this.#close('refused at connect')
   }
 
   async #reverse(): Promise<string> {
@@ -362,7 +360,7 @@ export class SessionDriver {
       return
     }
     this.#record(hook, out.decision, out.decidedBy, null)
-    const greeting = `${s.local.host} Hello ${s.remote.host && s.remote.host !== 'DNSERROR' && s.remote.host !== 'NXDOMAIN' ? `${s.remote.host} ` : ''}[${s.remote.ip}], Haraka is at your service.`
+    const greeting = `${s.local.host} Hello ${s.remote.host ?? 'Unknown'} [${s.remote.ip}], Haraka is at your service.`
     if (verb === 'HELO') return this.#submit(r(250, undefined, greeting))
     const caps = await this.#rt.kernel.transform('capabilities', s, advertise(this.#rt.extensions, s))
     s.state.capabilities = [...caps.value]
@@ -377,10 +375,9 @@ export class SessionDriver {
   }
 
   #endTransaction(outcome: 'queued' | 'rejected' | 'tempfailed' | 'reset' | 'aborted'): void {
-    const txn = this.session.transaction
-    if (txn === null) return
+    const txn = this.session.transaction as SmtpTransaction
     this.#rt.explained(txn.id, { decisions: txn.decisions, changes: txn.changes.entries })
-    if (channels.txnEnd.hasSubscribers) channels.txnEnd.publish({ txn: txn.id, outcome })
+    channels.txnEnd.publish({ txn: txn.id, outcome })
     this.session.end()
     this.#conn.rebind({ txn_id: undefined })
   }
@@ -401,7 +398,7 @@ export class SessionDriver {
     txn.mailFrom = from
     txn.mailParams = params
     this.#conn.rebind({ txn_id: txn.id })
-    if (channels.txnStart.hasSubscribers) channels.txnStart.publish({ session: s.id, txn: txn.id })
+    channels.txnStart.publish({ session: s.id, txn: txn.id })
     const out = await this.#rt.kernel.decide('mail', txn, from, params)
     const m = this.#answer('mail', out.decision, out.decidedBy)
     if (m.reply === null || m.reply.code >= 300) {
@@ -427,20 +424,23 @@ export class SessionDriver {
     let decision: Decision | undefined = out.decision
     let decidedBy = out.decidedBy
     if (decision === undefined) {
-      ;({ decision, decidedBy } = await this.#defaultRcpt(rcpt))
+      ;({ decision, decidedBy } = await this.#defaultRcpt(txn, rcpt))
     }
     if (decision?.action === 'accept' && (decidedBy?.plugin !== 'core' || !(decision as { text?: unknown }).text)) {
       this.#record('rcpt', decision, decidedBy, null)
       const ok = await this.#rt.kernel.decide('rcpt_ok', txn, recipient as never)
       const m = this.#answer('rcpt_ok', ok.decision, ok.decidedBy, rcpt)
-      return this.#rcptDone(rcpt, m.reply)
+      return this.#rcptDone(txn, rcpt, m.reply as Reply)
     }
     const m = this.#answer('rcpt', decision, decidedBy, rcpt)
-    this.#rcptDone(rcpt, m.reply)
+    this.#rcptDone(txn, rcpt, m.reply as Reply)
   }
 
   /** Built-in relay rules (07 §4.1): relaying sessions may send anywhere; others only to our domains and users. */
-  async #defaultRcpt(rcpt: Address): Promise<{ decision: Decision | undefined; decidedBy: DecidedBy | null }> {
+  async #defaultRcpt(
+    txn: SmtpTransaction,
+    rcpt: Address,
+  ): Promise<{ decision: Decision | undefined; decidedBy: DecidedBy | null }> {
     const s = this.session
     const by = (reason: DecidedBy['reason']): DecidedBy => ({
       plugin: 'core',
@@ -452,8 +452,8 @@ export class SessionDriver {
     })
     if (s.relaying) return { decision: { action: 'accept' }, decidedBy: by('default') }
     const signal = this.#conn.signal
-    const host = (rcpt.host ?? '').toLowerCase()
-    const kind = host === '' ? null : await this.#rt.rules.domain(host, signal)
+    const host = String(rcpt.host).toLowerCase()
+    const kind = await this.#rt.rules.domain(host, signal)
     if (kind === null) return { decision: undefined, decidedBy: null }
     if (kind === 'local' && !(await this.#rt.rules.exists(rcpt.address, signal))) {
       return {
@@ -461,28 +461,23 @@ export class SessionDriver {
         decidedBy: by('default'),
       }
     }
-    const txn = s.transaction as SmtpTransaction
-    const m = txn.meta.get(rcpt)
-    if (m) m.scopeDomain = host as DomainName
+    ;(txn.meta.get(rcpt) as RecipientMeta).scopeDomain = host as DomainName
     return { decision: { action: 'accept' }, decidedBy: by('default') }
   }
 
-  #rcptDone(rcpt: Address, reply: Reply | null): void {
+  #rcptDone(txn: SmtpTransaction, rcpt: Address, reply: Reply): void {
     const s = this.session
-    const txn = s.transaction
-    if (txn === null) return
-    const ok = reply !== null && reply.code < 300
-    const action = ok ? 'accept' : reply !== null && reply.code < 500 ? 'tempfail' : 'reject'
+    const ok = reply.code < 300
+    const action = ok ? 'accept' : reply.code < 500 ? 'tempfail' : 'reject'
     s.state.rcptCount[action]++
     txn.legacy.rcpt_count[action]++
-    const m = txn.meta.get(rcpt)
-    if (m) m.status = ok ? 'accepted' : action === 'tempfail' ? 'tempfailed' : 'rejected'
+    const m = txn.meta.get(rcpt) as RecipientMeta
+    m.status = ok ? 'accepted' : action === 'tempfail' ? 'tempfailed' : 'rejected'
     if (!ok) {
       const list = txn.legacy.rcpt_to as Address[]
       const i = list.lastIndexOf(rcpt)
       if (i >= 0) list.splice(i, 1)
     }
-    if (reply === null) this.#submit(r(250, '2.1.5', `${rcpt.format()} OK`))
   }
 
   async #dataCommand(): Promise<void> {
@@ -504,10 +499,9 @@ export class SessionDriver {
   }
 
   async #data(bytes: Uint8Array, last: boolean): Promise<void> {
-    const txn = this.session.transaction
-    if (txn === null || txn.body === null) return
+    const txn = this.session.transaction as SmtpTransaction
     if (!last) {
-      if (!txn.tooLarge) txn.body.push(bytes)
+      if (!txn.tooLarge) (txn.body as MessageBody).push(bytes)
       return
     }
     this.#pending = true
@@ -517,7 +511,7 @@ export class SessionDriver {
   async #endOfData(txn: SmtpTransaction): Promise<void> {
     const s = this.session
     const { kernel, settings } = this.#rt
-    txn.legacy.data_bytes = txn.body?.size ?? 0
+    txn.legacy.data_bytes = (txn.body as MessageBody).size
     if (txn.tooLarge) {
       this.#log.notice(`Incoming message exceeded max size of ${settings.maxMessageBytes}`)
       const out = await kernel.decide('max_data_exceeded', txn)
@@ -534,8 +528,8 @@ export class SessionDriver {
       for (const v of headers.get('Authentication-Results')) headers.add('Original-Authentication-Results', v)
       headers.remove('Authentication-Results')
     }
-    const ar = s.connection.auth_results?.()
-    if (typeof ar === 'string' && ar !== '') headers.add('Authentication-Results', ar)
+    const ar = s.connection.auth_results()
+    if (ar !== '') headers.add('Authentication-Results', ar)
     if (settings.addReceived) headers.prepend('Received', this.#received(txn))
     const post = await kernel.decide('data_post', txn)
     if (post.decision?.action === 'discard' || post.decision?.action === 'quarantine') {
@@ -594,7 +588,7 @@ export class SessionDriver {
     const txn = s.transaction
     if (txn) {
       this.#log.notice(
-        `message mid=${txn.headers.first('Message-ID') ?? ''} size=${txn.body?.size ?? 0} rcpts=${txn.legacy.rcpt_count.accept}/${txn.legacy.rcpt_count.tempfail}/${txn.legacy.rcpt_count.reject} from=${txn.mailFrom?.format() ?? '<>'} ${outcome}`,
+        `message mid=${txn.headers.first('Message-ID') ?? ''} size=${(txn.body as MessageBody).size} rcpts=${txn.legacy.rcpt_count.accept}/${txn.legacy.rcpt_count.tempfail}/${txn.legacy.rcpt_count.reject} from=${(txn.mailFrom as Address).format()} ${outcome}`,
       )
     }
     this.#endTransaction(outcome)
@@ -608,8 +602,8 @@ export class SessionDriver {
     if (s.tls) proto += 'S'
     if (s.auth) proto += 'A'
     const tls = s.tls ? `\r\n\ttls ${s.tls.cipher}` : ''
-    const remote = `${s.remote.host ?? s.remote.ip} [${s.remote.ip}]`
-    return `from ${s.state.hello.host} (${remote})\r\n\tby ${s.local.host} (Haraka) with ${proto} id ${txn.id}\r\n\tenvelope-from ${txn.mailFrom?.format() ?? '<>'}${tls};\r\n\t${new Date().toUTCString().replace('GMT', '+0000')}`
+    const remote = `${s.remote.host ?? 'Unknown'} [${s.remote.ip}]`
+    return `from ${s.state.hello.host} (${remote})\r\n\tby ${s.local.host} (Haraka) with ${proto} id ${txn.id}\r\n\tenvelope-from ${(txn.mailFrom as Address).format()}${tls};\r\n\t${new Date().toUTCString().replace('GMT', '+0000')}`
   }
 
   async #rset(): Promise<void> {
@@ -655,9 +649,9 @@ export class SessionDriver {
   }
 
   async #authStep(response: string): Promise<void> {
-    if (this.#sasl === null) return this.#submit(r(503, '5.5.1', 'No authentication in progress'))
+    const sasl = this.#sasl as SaslExchange
     if (response === '*') {
-      this.#sasl.abort()
+      sasl.abort()
       this.#sasl = null
       return this.#submit(r(501, '5.0.0', 'Authentication aborted'))
     }
@@ -690,7 +684,7 @@ export class SessionDriver {
     if (out.decision && out.decision.action !== 'accept') {
       const m = mapReply('helo', out.decision)
       this.#record('auth', out.decision, out.decidedBy, m.reply)
-      return this.#submit(m.reply ?? r(535, '5.7.8', 'Authentication failed'), m.close ? 'close' : undefined)
+      return this.#submit(m.reply as Reply, m.close ? 'close' : undefined)
     }
     s.auth = identity
     s.setRelaying(true)

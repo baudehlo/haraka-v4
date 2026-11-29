@@ -21,6 +21,8 @@ export const smtpShape = {
     max_errors: 'int=10',
     early_talker_delay: 'duration=0ms',
     idle_timeout: 'duration=5m',
+    /** Recent transactions `haraka explain` can still show after their session ended (00 §6). */
+    explain_keep: 'int=10000',
   },
   headers: {
     add_received: 'bool=true',

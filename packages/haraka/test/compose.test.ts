@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import net from 'node:net'
+import tls from 'node:tls'
 import path from 'node:path'
+import https from 'node:https'
+import { pathToFileURL } from 'node:url'
 import { after, before, describe, it } from 'node:test'
 import { createServiceRef } from '@haraka/core'
 import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, storeServiceRef } from '@haraka/store'
@@ -36,6 +39,22 @@ export const service = (ctx) => ({
     { prefix: '/echo/boom', auth: 'none', handle: async () => { throw new Error('mount failed') } },
     { prefix: '/echo/health', auth: 'none', handle: async () => { healthy = !healthy; return new Response(String(healthy)) } },
     { prefix: '/user', auth: 'user', handle: async (req) => new Response(await req.text()) },
+    { prefix: '/cookie', auth: 'none', handle: async () => new Response('c', { headers: [['set-cookie', 'a=1'], ['set-cookie', 'b=2'], ['x-other', 'y']] }) },
+    { prefix: '/empty', auth: 'none', handle: async () => new Response(null, { status: 204 }) },
+    { prefix: '/big', auth: 'none', handle: async () => new Response(new Uint8Array(8 << 20)) },
+    {
+      prefix: '/broken',
+      auth: 'none',
+      handle: async () =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(new TextEncoder().encode('partial'))
+              c.error(new Error('stream broke'))
+            },
+          }),
+        ),
+    },
   ],
   provides: [{ ref: echoRef, impl: { hello: () => 'hi' } }],
   start: async () => undefined,
@@ -55,21 +74,52 @@ describe('service composition from config/services, daemon config dir', () => {
     fs.mkdirSync(path.join(root, 'config'))
     fs.writeFileSync(path.join(root, 'echo.ts'), ECHO)
     fs.writeFileSync(path.join(root, 'package.json'), '{"name":"compose-test","type":"module"}')
-    fs.writeFileSync(path.join(root, 'config', 'services'), `smtp\n${path.join(root, 'echo.ts')}\n`)
+    fs.writeFileSync(path.join(root, 'quiet.ts'), "export default () => ({ name: 'quiet' })\n")
+    fs.writeFileSync(
+      path.join(root, 'config', 'services'),
+      `smtp\n${path.join(root, 'echo.ts')}\n${pathToFileURL(path.join(root, 'quiet.ts')).href}\n`,
+    )
+    fs.copyFileSync(
+      path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls', 'key.pem'),
+      path.join(root, 'config', 'tls_key.pem'),
+    )
+    fs.copyFileSync(
+      path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls', 'cert.pem'),
+      path.join(root, 'config', 'tls_cert.pem'),
+    )
     fs.writeFileSync(path.join(root, 'config', 'me'), 'compose.test\n')
     fs.writeFileSync(path.join(root, 'config', 'echo.ini'), '[listener:echo]\nhost=127.0.0.1\nport=0\n')
-    fs.writeFileSync(path.join(root, 'config', 'http.ini'), '[main]\nport=0\n')
+    fs.writeFileSync(path.join(root, 'config', 'http.ini'), '[main]\nport=0\ntls=true\n')
     fs.writeFileSync(path.join(root, 'config', 'log.ini'), '[main]\nlevel=warn\nformat=json\n')
-    fs.writeFileSync(path.join(root, 'config', 'tls.ini'), '[main]\nkey=missing.pem\ncert=missing.pem\n')
-    fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[listener:mx]\nhost=127.0.0.1\nport=0\ntls=starttls\n')
+    fs.writeFileSync(
+      path.join(root, 'config', 'smtp.ini'),
+      '[main]\nexplain_keep=1\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=starttls\n',
+    )
     server = await createServer({ config: { dir: path.join(root, 'config') }, log: { sinks: [sink] } })
     await server.listen()
-    http = (server as unknown as { http: { port: number } }).http.port
+    http = server.http?.port as number
   })
   after(async () => {
     await server.close()
     fs.rmSync(root, { recursive: true, force: true })
   })
+
+  const get = (p: string, opts: https.RequestOptions = {}, body?: string) =>
+    new Promise<{ status: number; headers: Record<string, unknown>; text: string }>((resolve, reject) => {
+      const req = https.request(
+        { host: '127.0.0.1', port: http, path: p, rejectUnauthorized: false, ...opts },
+        (res) => {
+          const chunks: Buffer[] = []
+          res.on('data', (c: Buffer) => chunks.push(c))
+          res.on('end', () =>
+            resolve({ status: res.statusCode as number, headers: res.headers, text: Buffer.concat(chunks).toString() }),
+          )
+          res.on('error', reject)
+        },
+      )
+      req.on('error', reject)
+      req.end(body)
+    })
 
   it('mounts TCP and HTTP from the service, longest prefix first, with health in readyz', async () => {
     const echo = server.listeners.find((l) => l.name === 'echo')
@@ -81,23 +131,40 @@ describe('service composition from config/services, daemon config dir', () => {
     })
     sock.destroy()
     assert.equal(got, 'ping', sink.text())
-    assert.equal(await (await fetch(`http://127.0.0.1:${http}/echo/x`)).text(), 'echo /echo/x compose.test')
-    assert.equal((await fetch(`http://127.0.0.1:${http}/echo/boom`)).status, 500)
-    assert.equal(
-      await (await fetch(`http://127.0.0.1:${http}/user`, { method: 'POST', body: 'payload' })).text(),
-      'payload',
-    )
-    assert.equal((await fetch(`http://127.0.0.1:${http}/api/v1/readyz`)).status, 200)
-    await fetch(`http://127.0.0.1:${http}/echo/health`)
-    const down = await fetch(`http://127.0.0.1:${http}/api/v1/readyz`)
-    assert.equal(down.status, 503)
-    await fetch(`http://127.0.0.1:${http}/echo/health`)
+    assert.equal((await get('/echo/x')).text, 'echo /echo/x compose.test')
+    assert.equal((await get('/echo/boom')).status, 500)
+    const cookie = await get('/cookie')
+    assert.deepEqual(cookie.headers['set-cookie'], ['a=1', 'b=2'])
+    assert.equal((await get('/empty')).status, 204)
+    assert.equal((await get('/big')).text.length, 8 << 20)
+    await assert.rejects(get('/broken'))
+    assert.equal((await get('/user', { method: 'POST' }, 'payload')).text, 'payload')
+    assert.equal((await get('/api/v1/readyz')).status, 200)
+    await get('/echo/health')
+    assert.equal((await get('/api/v1/readyz')).status, 503)
+    await get('/echo/health')
     assert.equal(server.health().ready, true)
     assert.ok((await server.reload()).length >= 0)
     const c = await Client.connect(server.listeners.find((l) => l.name === 'mx')?.port as number)
     await c.read()
-    assert.doesNotMatch(await c.send('EHLO x'), /STARTTLS/)
+    assert.match(await c.send('EHLO x'), /STARTTLS/)
+    for (const n of [1, 2]) {
+      await c.send('MAIL FROM:<a@b.test>')
+      await c.send('RSET')
+      void n
+    }
     c.close()
+    const raw = await new Promise<string>((resolve) => {
+      const s = tls.connect({ port: http, host: '127.0.0.1', rejectUnauthorized: false }, () =>
+        s.write('GET /echo/old HTTP/1.0\r\n\r\n'),
+      )
+      let got = ''
+      s.on('data', (d) => {
+        got += d
+      })
+      s.on('end', () => resolve(got))
+    })
+    assert.match(raw, /echo \/echo\/old/)
   })
 })
 
@@ -122,6 +189,31 @@ describe('createServer failures and library-mode stores', () => {
     )
     fs.rmSync(bad)
     fs.rmSync(nolisten)
+  })
+
+  it('an init_master crash stops boot; workers run init_child', async () => {
+    const { definePlugin } = await import('haraka')
+    const ran: string[] = []
+    const boom = definePlugin({
+      name: 'boom',
+      hooks: {
+        init_master: () => {
+          throw new Error('init fail')
+        },
+        init_child: () => void ran.push('child'),
+      },
+    })
+    const log = { sinks: [recordSink()] }
+    const cfg = { plugins: 'boom', http: { main: { enabled: false } }, smtp: { 'listener:a': { port: 0 } } }
+    await assert.rejects(createServer({ config: cfg, plugins: [boom], log }), /boom/)
+    process.env.HARAKA_WORKER = '2'
+    try {
+      const s = await createServer({ config: cfg, plugins: [boom], log })
+      assert.deepEqual(ran, ['child'])
+      await s.close()
+    } finally {
+      delete process.env.HARAKA_WORKER
+    }
   })
 
   it('builds the store service from injected drivers; drain stops accepting', async () => {

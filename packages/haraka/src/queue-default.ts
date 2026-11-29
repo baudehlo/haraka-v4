@@ -1,5 +1,5 @@
 import type { JsonValue, TraceId } from '@haraka/core'
-import type { Destination, EnqueueRequest, QueueStore } from '@haraka/queue'
+import type { Destination, EnqueueRequest, QueueItem, QueueStore } from '@haraka/queue'
 import type { QueueReceipt } from '@haraka/smtp'
 import type { DeliveryRules } from './smtp/session.ts'
 import type { SmtpSession, SmtpTransaction } from './smtp/state.ts'
@@ -15,7 +15,7 @@ export function jsonNotes(notes: Record<string, unknown>): Record<string, JsonVa
     }
     return v
   })
-  return text === undefined ? {} : (JSON.parse(text) as Record<string, JsonValue>)
+  return JSON.parse(text) as Record<string, JsonValue>
 }
 
 const param = (v: string | true | undefined) => (typeof v === 'string' ? v : undefined)
@@ -28,8 +28,7 @@ export function defaultEnqueue(queue: QueueStore, rules: Pick<DeliveryRules, 'do
   return async (session: SmtpSession, txn: SmtpTransaction, signal: AbortSignal): Promise<QueueReceipt> => {
     const rcpts: EnqueueRequest['rcpts'][number][] = []
     for (const rcpt of txn.rcpts) {
-      if (rcpt.status !== 'accepted') continue
-      const domain = (rcpt.address.host ?? '').toLowerCase()
+      const domain = String(rcpt.address.host).toLowerCase()
       const local = (await rules.domain(domain, signal)) === 'local'
       const destination: Destination = local
         ? { class: 'local', domain, transport: 'store', relay: null }
@@ -38,14 +37,12 @@ export function defaultEnqueue(queue: QueueStore, rules: Pick<DeliveryRules, 'do
     }
     const ret = param(txn.mailParams.RET)
     const envid = param(txn.mailParams.ENVID)
-    const priority = param(txn.mailParams['MT-PRIORITY'])
-    const body = txn.body
-    if (body === null || txn.mailFrom === null) throw new Error('enqueue before end of data')
+    const body = txn.body as NonNullable<SmtpTransaction['body']>
     const items = await queue.enqueue(
       {
         traceId: txn.traceId as TraceId,
         tenant: txn.tenant,
-        mailFrom: txn.mailFrom,
+        mailFrom: txn.mailFrom as NonNullable<SmtpTransaction['mailFrom']>,
         mailParams: txn.mailParams,
         rcpts,
         notes: jsonNotes(txn.notes.legacy),
@@ -54,11 +51,10 @@ export function defaultEnqueue(queue: QueueStore, rules: Pick<DeliveryRules, 'do
           ...(ret === 'FULL' || ret === 'HDRS' ? { ret } : {}),
           ...(envid === undefined ? {} : { envid }),
         },
-        ...(priority === undefined ? {} : { priority: Number(priority) }),
         body: body.stream(),
       },
       signal,
     )
-    return { id: items[0]?.id ?? txn.id, text: `Message Queued (${txn.id})` }
+    return { id: (items[0] as QueueItem).id, text: `Message Queued (${txn.id})` }
   }
 }

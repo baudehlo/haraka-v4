@@ -27,7 +27,7 @@ export function withTlsEvents(engine: Engine<SmtpServerInput, SmtpServerEvent>):
 export function createSmtpHandler(
   rt: SmtpRuntime,
   engine: SmtpServerOptions,
-  track?: { open(driver: SessionDriver): void; close(driver: SessionDriver): void },
+  track: { open(driver: SessionDriver): void; close(driver: SessionDriver): void },
 ): ProtocolHandler<SmtpServerInput, SessionEvent> {
   const drivers = new WeakMap<DriverConnection<SmtpServerInput>, SessionDriver>()
   return {
@@ -35,17 +35,16 @@ export function createSmtpHandler(
     onOpen(conn) {
       const driver = new SessionDriver(rt, conn)
       drivers.set(conn, driver)
-      track?.open(driver)
+      track.open(driver)
       return driver.open()
     },
     onEvent(event, conn) {
-      return drivers.get(conn)?.onEvent(event)
+      return (drivers.get(conn) as SessionDriver).onEvent(event)
     },
     async onClose(conn) {
       const driver = drivers.get(conn)
-      if (driver === undefined) return
-      await driver.closed()
-      track?.close(driver)
+      await (driver as SessionDriver).closed()
+      track.close(driver as SessionDriver)
     },
   }
 }

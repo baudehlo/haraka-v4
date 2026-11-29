@@ -77,6 +77,8 @@ export interface Server {
   /** Opens every configured listener. */
   listen(): Promise<readonly RunningListener[]>
   readonly listeners: readonly ListenerInfo[]
+  /** The shared HTTP listener once `listen()` opened it; null when http.ini disables it. */
+  readonly http: { readonly host: string; readonly port: number } | null
   inject(listener: string, remote?: { readonly ip: string; readonly port: number }): InjectedConnection
   reload(): Promise<readonly ReloadResult<unknown>[]>
   health(): HealthReport

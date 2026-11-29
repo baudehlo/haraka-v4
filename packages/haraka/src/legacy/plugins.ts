@@ -77,14 +77,13 @@ function paramsFor(hook: string, args: readonly unknown[], conn: Record<string, 
   const txn = conn.transaction
   switch (hook) {
     case 'mail':
-      return [shaped(txn?.mail_from), v3Params((args[1] ?? {}) as Record<string, string | true>)]
+      return [shaped(txn.mail_from), v3Params(args[1] as Record<string, string | true>)]
     case 'rcpt': {
-      const rcpt = txn?.rcpt_to[txn.rcpt_to.length - 1]
-      const params = (args[0] as { params?: Record<string, string | true> } | undefined)?.params ?? {}
-      return [shaped(rcpt), v3Params(params)]
+      const rcpt = txn.rcpt_to[txn.rcpt_to.length - 1]
+      return [shaped(rcpt), v3Params((args[0] as { params: Record<string, string | true> }).params)]
     }
     case 'rcpt_ok':
-      return shaped(txn?.rcpt_to[txn.rcpt_to.length - 1])
+      return shaped(txn.rcpt_to[txn.rcpt_to.length - 1])
     case 'unrecognized_command':
       return [args[0], args[1]]
     case 'queue_ok':
@@ -93,13 +92,13 @@ function paramsFor(hook: string, args: readonly unknown[], conn: Record<string, 
     case 'init_child':
       return conn
     default:
-      return args.length > 1 ? args : args[0]
+      return args[0]
   }
 }
 
 /** A receipt for v3 `queue`/`queue_outbound` OK: the plugin's msg becomes the 250 text (connection.js queue_msg). */
 const receipt = (conn: Record<string, any>, msg: unknown) => ({
-  id: String(conn.transaction?.uuid ?? conn.uuid),
+  id: String(conn.transaction.uuid),
   ...(typeof msg === 'string' && msg !== '' ? { text: msg } : {}),
 })
 
@@ -128,7 +127,7 @@ export function legacyPluginDefinition(
       if (r === null || r.retval === cont) return undefined
       if (info.kind === 'provide' && r.retval === ok) {
         if (hook === 'queue' || hook === 'queue_outbound') return receipt(conn, r.msg)
-        if (hook === 'lookup_rdns') return typeof r.msg === 'string' && r.msg !== '' ? r.msg : 'Unknown'
+        if (hook === 'lookup_rdns') return r.msg
       }
       if (info.kind !== 'decide' && info.kind !== 'provide') return undefined
       const decision: Decision | undefined =
@@ -142,8 +141,7 @@ export function legacyPluginDefinition(
       return decision
     }
     hooks[hook] = (ctx, ...args) => {
-      const conn = compat.get((ctx.session ?? ctx.server) as object)?.connection
-      if (conn === undefined) throw new Error(`${plugin.name}: no compat connection bound to this session`)
+      const conn = (compat.get((ctx.session ?? ctx.server) as object) as CompatBinding).connection
       // Observe hooks run after the reply, possibly beside the next phase: a child view keeps their chain state apart.
       const on = info.kind === 'observe' ? Object.create(conn) : conn
       if (info.kind === 'transform') conn.capabilities = [...(args[0] as string[])]

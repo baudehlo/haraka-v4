@@ -9,7 +9,7 @@ const key = (labels: MetricLabels | undefined, names: readonly string[]) =>
 const escapeLabel = (v: string) => v.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/"/g, '\\"')
 
 const labelText = (names: readonly string[], values: readonly string[], extra = '') => {
-  const parts = names.map((n, i) => `${n}="${escapeLabel(values[i] ?? '')}"`)
+  const parts = names.map((n, i) => `${n}="${escapeLabel(values[i] as string)}"`)
   if (extra) parts.push(extra)
   return parts.length ? `{${parts.join(',')}}` : ''
 }

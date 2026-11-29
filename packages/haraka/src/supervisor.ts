@@ -11,8 +11,9 @@ export interface SupervisorOptions {
   readonly log: Logger
   /** `reuseport`: independent processes, the kernel balances accepts (Linux); `cluster`: round-robin via the primary. */
   readonly mode?: 'reuseport' | 'cluster'
-  /** Restart a worker that exits on its own, after this delay (doubling per crash in a row, capped at 30 s). */
+  /** Restart a worker that exits on its own after this delay, doubling with each crash of that worker (max 30 s). */
   readonly restartDelayMs?: number
+  readonly platform?: NodeJS.Platform
 }
 
 export interface Supervisor {
@@ -46,7 +47,8 @@ const wrap = (c: ChildProcess | { process: ChildProcess; kill(sig?: string): voi
  * robin. Lines it logs carry the `[supervisor]` scope.
  */
 export function supervise(opts: SupervisorOptions): Supervisor {
-  const mode = opts.mode ?? (process.platform === 'linux' ? 'reuseport' : 'cluster')
+  const mode = opts.mode ?? ((opts.platform ?? process.platform) === 'linux' ? 'reuseport' : 'cluster')
+  const baseDelay = opts.restartDelayMs ?? 1000
   const log = opts.log.child({ scope: 'supervisor', origin: 'supervisor' })
   const children = new Map<number, Child>()
   const crashes = new Map<number, number>()
@@ -63,14 +65,12 @@ export function supervise(opts: SupervisorOptions): Supervisor {
         : wrap(fork(opts.exec, [...opts.args], { env, stdio: 'inherit' }))
     children.set(n, child)
     log.info(`worker ${n} started pid=${child.pid}`)
-    const startedAt = Date.now()
     child.onExit((code, signal) => {
       children.delete(n)
       if (stopping) return
-      const quick = Date.now() - startedAt < 10_000
-      const streak = quick ? (crashes.get(n) ?? 0) + 1 : 1
-      crashes.set(n, streak)
-      const delay = Math.min(30_000, (opts.restartDelayMs ?? 1000) * 2 ** (streak - 1))
+      const crashed = (crashes.get(n) ?? 0) + 1
+      crashes.set(n, crashed)
+      const delay = Math.min(30_000, baseDelay * 2 ** (crashed - 1))
       log.error(`worker ${n} exited code=${code} signal=${signal}; restarting in ${delay} ms`)
       setTimeout(() => {
         if (!stopping) start(n)
@@ -79,7 +79,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
   }
   for (let n = 1; n <= opts.workers; n++) start(n)
   return {
-    pids: () => [...children.values()].map((c) => c.pid ?? 0),
+    pids: () => [...children.values()].map((c) => c.pid as number),
     reload() {
       for (const c of children.values()) c.kill('SIGHUP')
     },

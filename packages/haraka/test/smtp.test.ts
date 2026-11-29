@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { reject, tempfail, definePlugin, disconnect, reply as replyDecision } from 'haraka'
-import { Client, memoryQueue, type Started, start } from './support.ts'
+import { Client, type Started, start } from './support.ts'
 
 const seen: { from: string; to: string[]; body: string }[] = []
 const capture = definePlugin({
