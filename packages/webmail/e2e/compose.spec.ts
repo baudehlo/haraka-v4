@@ -42,6 +42,34 @@ test('address suggestions from known correspondents', async ({ page }) => {
   await expect(page.getByRole('region', { name: 'Compose' })).toBeVisible()
 })
 
+test('rich text: formatting goes out as text/html beside the text form; the choice is remembered', async ({
+  page,
+  request,
+}) => {
+  await login(page)
+  await page.keyboard.press('c')
+  const compose = page.getByRole('region', { name: 'Compose' })
+  await compose.locator('input[name=to]').fill('bob@example.net')
+  await compose.locator('input[name=subject]').fill('Formatted')
+  await compose.getByRole('button', { name: 'Rich text' }).click()
+  const editor = compose.getByRole('textbox', { name: 'Message' })
+  await editor.click()
+  await page.keyboard.type('plain ')
+  await compose.getByRole('button', { name: 'Bold (Ctrl+B)' }).click()
+  await page.keyboard.type('strong')
+  await expect(editor.locator('b')).toHaveText('strong')
+  await compose.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByRole('status')).toContainText('Message sent', { timeout: 20_000 })
+  const sent = (await serverState(request)).emails.find((e) => e.subject === 'Formatted')
+  expect(sent?.html).toMatch(/plain(\s|&nbsp;)*<b>strong<\/b>/)
+  expect(sent?.text).toMatch(/plain\s+strong/)
+  await page.keyboard.press('c')
+  const next = page.getByRole('region', { name: 'Compose' })
+  await expect(next.getByRole('button', { name: 'Plain text' })).toBeVisible()
+  await next.getByRole('button', { name: 'Plain text' }).click()
+  await expect(next.getByLabel('Message')).toHaveValue('')
+})
+
 test('invalid recipients are refused with a reason', async ({ page }) => {
   await login(page)
   await page.keyboard.press('c')

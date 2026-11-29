@@ -153,3 +153,18 @@ export function frameDocument(headHtml: string, bodyHtml: string, allowRemote: b
     `<base target="_blank"><style>${FRAME_STYLE}</style>${headHtml}</head><body>${bodyHtml}</body></html>`
   )
 }
+
+const COMPOSE_CONFIG: Config = {
+  USE_PROFILES: { html: true },
+  FORBID_TAGS: [...FORBID_TAGS, 'style', 'script'],
+  FORBID_ATTR: ['srcset', 'ping', 'formaction', 'action', 'id', 'class'],
+  ALLOWED_URI_REGEXP: CONFIG.ALLOWED_URI_REGEXP,
+}
+
+/**
+ * The rich-text editor's HTML before it is saved or sent: what the user typed or pasted, without active content,
+ * forms, embedded frames or page styling.
+ */
+export function cleanComposeHtml(purify: DOMPurify, html: string): string {
+  return purify.sanitize(html, COMPOSE_CONFIG) as string
+}
