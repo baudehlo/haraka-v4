@@ -3,7 +3,6 @@ import http from 'node:http'
 import { after, before, test } from 'node:test'
 import { createOidcVerifier, DirectoryError } from '@haraka/auth'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { freePort } from '../../../conformance/auth/postgres.ts'
 
 let server: http.Server
 let issuer: string
@@ -16,8 +15,6 @@ before(async () => {
   const { publicKey, privateKey } = await generateKeyPair('ES256')
   const stranger = await generateKeyPair('ES256')
   const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'ES256', use: 'sig' }
-  const port = await freePort(24500, 24599)
-  issuer = `http://127.0.0.1:${port}/realm`
   server = http.createServer((req, res) => {
     if (req.url === '/realm/.well-known/openid-configuration' && discovery) {
       res.setHeader('content-type', 'application/json')
@@ -33,7 +30,8 @@ before(async () => {
       res.end()
     }
   })
-  await new Promise<void>((r) => server.listen(port, '127.0.0.1', r))
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  issuer = `http://127.0.0.1:${(server.address() as { port: number }).port}/realm`
   const signer =
     (key: Parameters<SignJWT['sign']>[0]) =>
     (claims: Record<string, unknown>, opts: { exp?: string; iss?: string; aud?: string } = {}) =>

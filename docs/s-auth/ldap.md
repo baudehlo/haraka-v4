@@ -60,8 +60,7 @@ attributes `uid`/`cn` (name), `mail` + `mailAlternateAddress` (emails), `display
 ## Tests
 
 `packages/auth/test/ldap.test.ts` runs against `osixia/openldap:1.5.0` (OpenLDAP 2.4.57) as a black-box container
-(`conformance/auth/ldap.ts`): named `haraka-v4-s-auth-ldap-<random>`, bound to 127.0.0.1 on a port pair in
-24100–24199, seeded with the image's `ldapadd` from `conformance/auth/ldap/schema.ldif` (a test-only schema adding
+(`conformance/auth/ldap.ts`): named `haraka-v4-s-auth-ldap-<random>`, bound to 127.0.0.1 on Docker-chosen ports, seeded with the image's `ldapadd` from `conformance/auth/ldap/schema.ldif` (a test-only schema adding
 `mailAlternateAddress`, `nsAccountLock` and the auxiliary class `harakaMailUser`, OIDs under the RFC 5612 documentation
 arc) and `seed.ldif` (four users, one disabled, one with an invalid address, a `groupOfNames` nesting a
 `groupOfUniqueNames` with a dangling member). The container is removed in `after()`. StartTLS and ldaps use the

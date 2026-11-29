@@ -1,36 +1,17 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
 import net from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { unusedPort } from '../../../conformance/auth/ports.ts'
 import { docker, runDetached } from '../../../conformance/lib/docker.ts'
 import { createRedisKv, type RedisKv, type RedisKvOptions, redisEndpoint } from '../src/redis-kv.ts'
 import { createBanService } from '../src/service.ts'
 import { capturedLog } from './support.ts'
 
 const PASSWORD = 'haraka-ban-test'
-const name = `haraka-v4-s-auth-valkey-${randomBytes(4).toString('hex')}`
+let name = ''
 let port = 0
 let stop: (() => Promise<void>) | undefined
-
-/** binds `server` to a free port in 24300–24399 (the range this worktree may use) */
-async function listenInRange(server: net.Server): Promise<number> {
-  for (let p = 24300 + Math.floor(Math.random() * 100), i = 0; i < 100; i++, p = 24300 + ((p - 24300 + 1) % 100)) {
-    const ok = await new Promise<boolean>((resolve) => {
-      server.once('error', () => resolve(false))
-      server.listen(p, '127.0.0.1', () => resolve(true))
-    })
-    if (ok) return p
-  }
-  throw new Error('no free port in 24300–24399')
-}
-
-async function freePort(): Promise<number> {
-  const server = net.createServer()
-  const p = await listenInRange(server)
-  await new Promise((resolve) => server.close(resolve))
-  return p
-}
 
 async function valkeyCli(...args: string[]): Promise<string> {
   return (await docker(['exec', name, 'valkey-cli', '-a', PASSWORD, '--no-auth-warning', ...args])).trim()
@@ -46,10 +27,13 @@ async function ready(): Promise<void> {
 
 before(async () => {
   for (let attempt = 0; stop === undefined; attempt++) {
-    port = await freePort()
+    // An OS-chosen port, published explicitly so it survives the restart test's `docker stop`/`start` (N8).
+    port = await unusedPort()
     const args = ['-p', `127.0.0.1:${port}:6379`, 'valkey/valkey:latest', 'valkey-server', '--requirepass', PASSWORD]
     try {
-      stop = (await runDetached(name, [...args, '--save', '', '--appendonly', 'no'])).stop
+      const container = await runDetached('haraka-v4-s-auth-valkey', [...args, '--save', '', '--appendonly', 'no'])
+      name = container.name
+      stop = container.stop
     } catch (err) {
       if (attempt === 5) throw err
     }
@@ -202,7 +186,7 @@ describe('redis kv against Valkey', () => {
 
 describe('redis kv against other servers', () => {
   test('nothing listening: KV_UNAVAILABLE, retries back off, close stops them', async () => {
-    const dead = await freePort()
+    const dead = await unusedPort()
     const { kv, capture } = connect({ port: dead, password: undefined })
     await assert.rejects(kv.get('a'), { code: 'KV_UNAVAILABLE', temporary: true })
     await assert.rejects(kv.get('a'), { code: 'KV_UNAVAILABLE', message: /unreachable/ })
@@ -223,9 +207,9 @@ describe('redis kv against other servers', () => {
         if (out !== undefined) s.write(out)
       })
     })
-    const p = await listenInRange(server)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     return {
-      port: p,
+      port: (server.address() as net.AddressInfo).port,
       close: () => {
         for (const s of sockets) s.destroy()
         return new Promise((resolve) => server.close(resolve))

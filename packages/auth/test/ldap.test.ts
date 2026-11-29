@@ -317,9 +317,9 @@ describe('startOpenLdap', () => {
     return bin
   }
 
-  it('retries a busy port, then gives up', async () => {
-    const bin = await fakeDocker('busy', '[ "$1" = run ] && echo "port is already allocated" >&2; exit 1')
-    await assert.rejects(startOpenLdap(bin), /port is already allocated/)
+  it('fails when Docker reports no published port, and removes the container', async () => {
+    const bin = await fakeDocker('noport', 'exit 0')
+    await assert.rejects(startOpenLdap(bin), /no host port for 389/)
   })
 
   it('fails at once on any other docker error', async () => {
@@ -328,7 +328,10 @@ describe('startOpenLdap', () => {
   })
 
   it('times out when the server never answers a bind, and removes the container', async () => {
-    const bin = await fakeDocker('silent', '[ "$1" = logs ] && echo "Running /container/run/process/slapd/run"; exit 0')
+    const bin = await fakeDocker(
+      'silent',
+      '[ "$1" = port ] && echo 127.0.0.1:1; [ "$1" = logs ] && echo "Running /container/run/process/slapd/run"; exit 0',
+    )
     await assert.rejects(startOpenLdap(bin, 300), /timed out waiting for an admin bind/)
   })
 })

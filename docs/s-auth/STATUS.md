@@ -45,5 +45,5 @@ node --test --experimental-test-coverage --test-coverage-include='packages/auth/
   'packages/auth/test/*.test.ts' 'packages/ban/test/*.test.ts'
 ```
 
-Postgres, Valkey and OpenLDAP tests start their own containers (`haraka-v4-s-auth-*`, 127.0.0.1, ports 24000–24999)
+Postgres, Valkey and OpenLDAP tests start their own containers (`haraka-v4-s-auth-*`, 127.0.0.1, OS- or Docker-chosen ports, N8)
 and remove them afterwards.
