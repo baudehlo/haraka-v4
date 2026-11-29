@@ -70,11 +70,10 @@ import {
 } from './server.ts'
 import type { HarakaService, HttpMount, ListenSpec, ServiceContext, ServiceFactory, TcpMount } from './service.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
+import { storeService } from './store-service.ts'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
-/** Built-in services by their `config/services` name. */
-const BUILTIN = new Set(['smtp'])
 
 interface Running {
   readonly mount: TcpMount
@@ -273,8 +272,9 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const services: HarakaService[] = []
   const ctx: ServiceContext = { config: loader, me, root, log, services: registry, kernel, signal: drain.signal }
   let smtpDrivers = 0
+  const builtin: Record<string, ServiceFactory> = { smtp: smtpService, store: storeService }
   for (const name of serviceNames) {
-    const service = BUILTIN.has(name) ? smtpService() : await (await resolveFactory(name, root))(ctx)
+    const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
     for (const p of service.provides ?? []) registry.provide(p.ref, p.impl)
     services.push(service)
   }
