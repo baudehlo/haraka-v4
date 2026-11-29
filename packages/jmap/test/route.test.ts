@@ -56,9 +56,7 @@ test("EmailSubmission enqueues each recipient with the route's destination", asy
     ],
     ['EmailSubmission/set', { accountId: A, create: { s: { identityId: me.id, emailId: '#d' } } }, 's'],
   ])
-  const rcpts = h.queue.items
-    .at(-1)
-    ?.req.rcpts.map((r) => [r.address.address, r.destination.class])
+  const rcpts = h.queue.items.at(-1)?.req.rcpts.map((r) => [r.address.address, r.destination.class])
   assert.deepEqual(rcpts?.sort(), [
     ['bob@example.com', 'local'],
     ['dave@remote.example', 'remote'],
