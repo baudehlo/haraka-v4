@@ -4,6 +4,7 @@ import tls from 'node:tls'
 import { AbortError } from '@haraka/core'
 import type { CertStore, ListenerInfo, LogContext, Logger, ProxyInfo, SessionId, TlsInfo } from '@haraka/core'
 import type {
+  ConnectTarget,
   DriverConnection,
   DriverOptions,
   ListenerSpec,
@@ -404,14 +405,28 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.#streaming = true
     const run = async () => {
       for await (const chunk of source) {
-        if (this.#closed) return
-        if (!this.#socket.write(chunk)) await new Promise((resolve) => this.#socket.once('drain', resolve))
+        if (this.#socket.destroyed) return
+        if (!this.#socket.write(chunk)) await this.#drainedOrClosed()
       }
       this.#streaming = false
       for (const bytes of this.#queued.splice(0)) this.#write(bytes)
       this.#flushed()
     }
     run().catch((err: unknown) => this.#crash(err))
+  }
+
+  /** A socket destroyed mid-stream never emits 'drain'; returning from the loop cancels the source. */
+  #drainedOrClosed(): Promise<void> {
+    const socket = this.#socket
+    return new Promise((resolve) => {
+      const done = () => {
+        socket.off('drain', done)
+        socket.off('close', done)
+        resolve()
+      }
+      socket.once('drain', done)
+      socket.once('close', done)
+    })
   }
 
   #end(): void {
@@ -474,6 +489,8 @@ export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 
   } else {
     secure = tls.connect({
       socket: raw,
+      // `host` names the certificate check (RFC 6125, an IP too); SNI carries host names only (RFC 6066 §3)
+      ...(side.servername && { host: side.servername }),
       ...(side.servername && !net.isIP(side.servername) && { servername: side.servername }),
       rejectUnauthorized: false,
       ...(opts.ca && { ca: opts.ca as (string | Buffer)[] }),
@@ -662,16 +679,20 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
     },
 
     async connect<In, Ev>(
-      target: { readonly host: string; readonly port: number; readonly tls?: TlsOptions },
+      target: ConnectTarget,
       handler: ProtocolHandler<In, Ev>,
       log: Logger,
       signal?: AbortSignal,
     ): Promise<DriverConnection<In>> {
       signal?.throwIfAborted()
       const tlsOpts: TlsOptions = target.tls ?? NO_TLS
-      const side: Side = { server: false, tls: tlsOpts, contexts: null, servername: target.host }
+      const side: Side = { server: false, tls: tlsOpts, contexts: null, servername: target.servername ?? target.host }
       const raw = await new Promise<net.Socket>((resolve, reject) => {
-        const socket = net.connect({ host: target.host, port: target.port })
+        const socket = net.connect({
+          host: target.host,
+          port: target.port,
+          ...(target.localAddress && { localAddress: target.localAddress }),
+        })
         const onAbort = () => socket.destroy(signal?.reason as Error)
         signal?.addEventListener('abort', onAbort, { once: true })
         socket.once('connect', () => {
