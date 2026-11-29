@@ -247,7 +247,10 @@ describe('createServer failures and library-mode stores', () => {
     )
     const dir = `.work/search-${process.pid}`
     const s = await createServer({
-      config: { ...base, store: { main: { driver: 'memory', blob: 'memory', search: 'fts5' }, search: { dir } } },
+      config: {
+        ...base,
+        store: { main: { driver: 'memory', blob: 'pack', search: 'fts5' }, search: { dir }, pack: { dir: `${dir}/pack` } },
+      },
       log,
     })
     try {
