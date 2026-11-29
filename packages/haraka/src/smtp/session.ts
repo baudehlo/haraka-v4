@@ -1,21 +1,21 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: the compat Connection is v3-shaped and untyped
 import diagnostics_channel from 'node:diagnostics_channel'
 import type { BlockList } from 'node:net'
-import {
-  type Address,
-  type AuthIdentity,
-  type DecidedBy,
-  type Decision,
-  type DomainName,
-  type Logger,
-  type ListenerInfo,
-  type Tempfail,
-  type TransactionId,
-  type Reply,
-  resolveScope,
-  type Services,
-  type TlsInfo,
-  type TraceId,
+import type {
+  Address,
+  AuthIdentity,
+  DecidedBy,
+  Decision,
+  DomainName,
+  Logger,
+  ListenerInfo,
+  Tempfail,
+  TransactionId,
+  Reply,
+  ResolvedScope,
+  Services,
+  TlsInfo,
+  TraceId,
 } from '@haraka/core'
 import type { Kernel } from '@haraka/core'
 import type { SaslExchange, SaslService } from '@haraka/auth'
@@ -77,6 +77,8 @@ export interface ExplainRecord {
 /** What every session of one listener shares. */
 export interface SmtpRuntime {
   readonly listener: ListenerInfo
+  /** The listener's scope (00 §4.3), resolved once: every session starts in it. */
+  readonly scope: ResolvedScope
   readonly kernel: Kernel<HarakaHooks>
   readonly services: Services
   readonly settings: SmtpSettings
@@ -136,8 +138,7 @@ export class SessionDriver implements CompatHost {
       local: { ip: info.local.ip, port: info.local.port, host: rt.settings.me },
       proxy: info.proxy,
       tls: info.tls,
-      traceId: conn.id.replace(/-/g, '').padEnd(32, '0').slice(0, 32) as TraceId,
-      scope: resolveScope({ listener: rt.listener.name }),
+      scope: rt.scope,
       host: this,
       server: rt.legacyServer,
     })
@@ -207,7 +208,7 @@ export class SessionDriver implements CompatHost {
     const { kernel } = this.#rt
     const s = this.session
     channels.sessionStart.publish({ session: s.id })
-    if (this.#log.isLevelEnabled('notice'))
+    if (this.#conn.log.isLevelEnabled('notice'))
       this.#log.notice(
         `connect ip=${s.remote.ip} port=${s.remote.port} local_ip=${s.local.ip} local_port=${s.local.port}`,
       )
@@ -272,7 +273,7 @@ export class SessionDriver implements CompatHost {
     this.#sasl?.abort()
     if (s.transaction) this.#endTransaction('aborted')
     this.#rt.kernel.observe('disconnect', s)
-    if (this.#log.isLevelEnabled('notice'))
+    if (this.#conn.log.isLevelEnabled('notice'))
       this.#log.notice(
         `disconnect ip=${s.remote.ip} rdns=${s.remote.host ?? ''} helo=${s.state.hello.host ?? ''} relay=${s.relaying ? 'Y' : 'N'} early=${s.state.earlyTalker ? 'Y' : 'N'} txns=${s.transactionCount} rcpts=${s.state.rcptCount.accept}/${s.state.rcptCount.tempfail}/${s.state.rcptCount.reject} msgs=${s.state.msgCount.accept}/${s.state.msgCount.tempfail}/${s.state.msgCount.reject} errors=${s.errors} time=${((Date.now() - s.startedAt) / 1000).toFixed(3)}`,
       )
@@ -633,7 +634,7 @@ export class SessionDriver implements CompatHost {
     const key = outcome === 'queued' ? 'accept' : outcome === 'tempfailed' ? 'tempfail' : 'reject'
     s.state.msgCount[key]++
     const txn = s.transaction
-    if (txn && this.#log.isLevelEnabled('notice')) {
+    if (txn && this.#conn.log.isLevelEnabled('notice')) {
       this.#log.notice(
         `message mid=${txn.headers.first('Message-ID') ?? ''} size=${(txn.body as MessageBody).size} rcpts=${txn.legacy.rcpt_count.accept}/${txn.legacy.rcpt_count.tempfail}/${txn.legacy.rcpt_count.reject} from=${(txn.mailFrom as Address).format()} ${outcome}`,
       )

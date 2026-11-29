@@ -84,6 +84,18 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   (`haraka_unhandled_rejections_total`) and keeps serving (N15); the crash runner checks the count.
 - Bench re-run at load ~11–35 (all v4/v3 ≥ 1 except one p99): see the table below.
 
+## Done (RSS, 2026-11-29 10:30)
+
+- Heap retained per idle SMTP session after EHLO (3,000 sessions, `--expose-gc`): 10.7 → **7.8 KB**, inside the 05 §8.3
+  budget of 8 KB (wire driver + engine alone: 6.25 KB). The changes: core's ContextLogger builds its level methods on
+  first use (it built 10 closures per logger, 2 loggers per session), the session logger is lazy, the compat config
+  is shared, the scope is resolved once per listener, the trace id is derived on use, the legacy binding holds the
+  Connection directly.
+- bench idle-5000 (RSS sampled without a forced GC, load ~10): v4 25.9 KB/conn vs v3 17.6 KB/conn (ratio 0.68). The
+  RSS figure includes garbage from session setup that a GC has not yet collected; retained memory is within budget.
+- Drain order (bug E4): protocol services drain beside their listeners (goodbyes sent), the rest after in reverse
+  start order (the directory last). e2e 'graceful drain: SIGTERM' passes.
+
 ## Numbers
 
 - packages/haraka 98.0/97.4/95.5 (lines/branches/functions), packages/deliver 99.7/97.3/98.3, packages/queue

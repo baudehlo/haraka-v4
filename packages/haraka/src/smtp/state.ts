@@ -104,7 +104,6 @@ export class SmtpSession implements Session {
   readonly connection: Connection
   readonly protocol: 'smtp' | 'lmtp'
   readonly listener: ListenerInfo
-  readonly traceId: TraceId
   readonly notes: Notes
   readonly decisions: RecordedDecision[] = []
   readonly startedAt = Date.now()
@@ -124,7 +123,6 @@ export class SmtpSession implements Session {
       readonly local: { ip: string; port: number; host: string }
       readonly proxy: ProxyInfo | null
       readonly tls: TlsInfo | null
-      readonly traceId: TraceId
       readonly scope: ResolvedScope
       readonly host: CompatHost
       readonly server: Record<string, any>
@@ -160,7 +158,6 @@ export class SmtpSession implements Session {
     this.listener = opts.listener
     this.proxy = opts.proxy
     this.tls = opts.tls
-    this.traceId = opts.traceId
     this.scope = opts.scope
     this.notes = createNotes('session', notes)
     this.connection = new Connection(this.state, opts.host, opts.server)
@@ -169,6 +166,10 @@ export class SmtpSession implements Session {
 
   get id(): SessionId {
     return this.state.uuid
+  }
+  /** W3C trace-context id (32 lower-case hex) from the session uuid, derived on use rather than kept per session. */
+  get traceId(): TraceId {
+    return this.state.uuid.replace(/-/g, '').toLowerCase() as TraceId
   }
   get remote(): RemoteState {
     return this.state.remote
