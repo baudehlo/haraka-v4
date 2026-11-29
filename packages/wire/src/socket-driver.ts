@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import net from 'node:net'
+import type { Writable } from 'node:stream'
 import tls from 'node:tls'
+import zlib from 'node:zlib'
 import { AbortError } from '@haraka/core'
 import type { CertStore, ListenerInfo, LogContext, Logger, ProxyInfo, SessionId, TlsInfo } from '@haraka/core'
 import type {
@@ -16,6 +18,9 @@ import type { ConnectionInfo, Engine, EngineAction, TimerName, TransportEvent } 
 import { parseProxy } from './proxy.ts'
 
 const EMPTY = Buffer.alloc(0)
+
+/** Output waiting behind a stream or a barrier (a function run once earlier writes are flushed). */
+type Queued = Uint8Array | ReadableStream<Uint8Array> | (() => void)
 
 /** `::ffff:192.0.2.1` → `192.0.2.1`. */
 export const normaliseIp = (ip: string | undefined): string => (ip ?? '').replace(/^::ffff:(?=\d+\.)/, '')
@@ -128,8 +133,11 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   #timers = new Map<TimerName, NodeJS.Timeout>()
   #stall: NodeJS.Timeout | null = null
   #corked = false
-  #streaming = false
-  #queued: Uint8Array[] = []
+  #busy = false
+  #queued: Queued[] = []
+  #inflate: zlib.InflateRaw | null = null
+  #deflate: zlib.DeflateRaw | null = null
+  #flushQueued = false
   #inflight = 0
   #afterFlush: (() => void) | null = null
   #closing = false
@@ -180,8 +188,18 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   }
 
   readonly #onData = (chunk: Buffer) => {
-    this.#perform(this.#engine.push(chunk))
-    this.#readPressure()
+    const inflate = this.#inflate
+    if (!inflate) {
+      this.#perform(this.#engine.push(chunk))
+      this.#readPressure()
+    } else if (!inflate.write(chunk)) {
+      this.#pauses.add('inflate')
+      this.#updateReading()
+      inflate.once('drain', () => {
+        this.#pauses.delete('inflate')
+        this.#updateReading()
+      })
+    }
   }
 
   readonly #onDrain = () => {
@@ -201,6 +219,8 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     for (const t of this.#timers.values()) clearTimeout(t)
     this.#timers.clear()
     if (this.#stall) clearTimeout(this.#stall)
+    this.#inflate?.destroy()
+    this.#deflate?.destroy()
     this.#abort.abort(new AbortError('ABORT_DISCONNECT', 'connection closed'))
     this.#perform(this.#engine.transport(this.#error ? { type: 'eof', error: this.#error } : { type: 'eof' }))
     this.log.debug('closed')
@@ -253,11 +273,12 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
           this.#writeStream(a.source)
           break
         case 'starttls':
-          this.#whenFlushed(() => this.#starttls())
-          break
         case 'compress':
-          this.log.warn('COMPRESS is not supported by this driver; closing')
-          this.#socket.destroy()
+          if (this.#inflate) {
+            this.log.warn(`${a.type} on a compressed connection; closing`)
+            this.#socket.destroy()
+          } else if (a.type === 'compress') this.#compress()
+          else this.#whenFlushed(() => this.#starttls())
           break
         case 'pause-reading':
           this.#pauses.add('engine')
@@ -336,9 +357,13 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.#socket.destroy()
   }
 
+  /** The inflater keeps running while only its own input is backed up, or it would never drain. */
   #updateReading(): void {
     if (this.#pauses.size) this.#socket.pause()
     else this.#socket.resume()
+    if (!this.#inflate) return
+    if (this.#pauses.size > (this.#pauses.has('inflate') ? 1 : 0)) this.#inflate.pause()
+    else this.#inflate.resume()
   }
 
   #readPressure(): void {
@@ -349,16 +374,18 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.#updateReading()
   }
 
+  /** Writes, streams and barriers run in engine order; a running stream or barrier queues what follows it. */
   #write(bytes: Uint8Array): void {
     if (this.#closed || this.#closing) return
-    if (this.#streaming) {
-      this.#queued.push(bytes)
-      return
-    }
+    if (this.#busy) this.#queued.push(bytes)
+    else this.#send(bytes)
+  }
+
+  #send(bytes: Uint8Array): void {
     if (this.#opts.logProtocol && this.log.isLevelEnabled('protocol')) {
       for (const line of Buffer.from(bytes).toString('utf8').split('\r\n').slice(0, -1)) this.log.protocol(`S: ${line}`)
     }
-    if (this.#opts.backpressure.corkPerTurn && !this.#corked) {
+    if (this.#opts.backpressure.corkPerTurn && !this.#corked && !this.#deflate) {
       this.#corked = true
       this.#socket.cork()
       process.nextTick(() => {
@@ -367,8 +394,8 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
       })
     }
     this.#inflight++
-    this.#socket.write(bytes, this.#written)
-    if (this.#socket.writableLength > this.#opts.backpressure.writeHighWaterMark) {
+    this.#out(bytes, this.#written)
+    if (this.#writable.writableLength > this.#opts.backpressure.writeHighWaterMark) {
       this.#pauses.add('write')
       this.#updateReading()
       this.#stall ??= setTimeout(() => {
@@ -378,20 +405,46 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     }
   }
 
+  /** The socket, or the compressor in front of it. */
+  get #writable(): Writable {
+    return this.#deflate ?? this.#socket
+  }
+
+  /** RFC 4978 §4: a sync flush ends each turn's output so every response reaches the client without waiting. */
+  #out(bytes: Uint8Array, cb?: () => void): boolean {
+    const deflate = this.#deflate
+    if (!deflate) return this.#socket.write(bytes, cb)
+    if (!this.#flushQueued) {
+      this.#flushQueued = true
+      process.nextTick(() => {
+        this.#flushQueued = false
+        deflate.flush(zlib.constants.Z_SYNC_FLUSH)
+      })
+    }
+    return deflate.write(bytes, cb)
+  }
+
   readonly #written = () => {
     this.#inflight--
     this.#flushed()
   }
 
   #flushed(): void {
-    if (this.#inflight > 0 || this.#streaming || !this.#afterFlush) return
+    if (this.#inflight > 0 || !this.#afterFlush) return
     const fn = this.#afterFlush
     this.#afterFlush = null
+    this.#busy = false
     fn()
+    this.#release()
   }
 
-  /** Runs `fn` once every queued write has reached the socket (STARTTLS reply first, then the handshake). */
+  /** Runs `fn` once every earlier write has reached the socket (STARTTLS reply first, then the handshake). */
   #whenFlushed(fn: () => void): void {
+    if (this.#busy) {
+      this.#queued.push(fn)
+      return
+    }
+    this.#busy = true
     if (this.#corked) {
       this.#corked = false
       this.#socket.uncork()
@@ -400,16 +453,29 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.#flushed()
   }
 
+  #release(): void {
+    while (!this.#busy && this.#queued.length) {
+      const next = this.#queued.shift() as Queued
+      if (next instanceof Uint8Array) this.#send(next)
+      else if (typeof next === 'function') this.#whenFlushed(next)
+      else this.#stream(next)
+    }
+  }
+
   #writeStream(source: ReadableStream<Uint8Array>): void {
-    this.#streaming = true
+    if (this.#busy) this.#queued.push(source)
+    else this.#stream(source)
+  }
+
+  #stream(source: ReadableStream<Uint8Array>): void {
+    this.#busy = true
     const run = async () => {
       for await (const chunk of source) {
         if (this.#closed) return
-        if (!this.#socket.write(chunk)) await new Promise((resolve) => this.#socket.once('drain', resolve))
+        if (!this.#out(chunk)) await new Promise((resolve) => this.#writable.once('drain', resolve))
       }
-      this.#streaming = false
-      for (const bytes of this.#queued.splice(0)) this.#write(bytes)
-      this.#flushed()
+      this.#busy = false
+      this.#release()
     }
     run().catch((err: unknown) => this.#crash(err))
   }
@@ -417,8 +483,31 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   #end(): void {
     this.#closing = true
     this.#whenFlushed(() => {
-      this.#socket.end()
+      this.#writable.end()
       setTimeout(() => this.#socket.destroy(), this.#opts.timeouts.writeStallMs).unref()
+    })
+  }
+
+  /** Inflate starts now: the client sends compressed bytes only after it reads the OK that precedes this action. */
+  #compress(): void {
+    const inflate = zlib.createInflateRaw()
+    this.#inflate = inflate
+    inflate.on('data', (chunk: Buffer) => {
+      this.#perform(this.#engine.push(chunk))
+      this.#readPressure()
+    })
+    inflate.on('error', (err: Error) => {
+      this.log.info(`inflate failed: ${err.message}`)
+      this.#socket.destroy()
+    })
+    this.#whenFlushed(() => {
+      const deflate = zlib.createDeflateRaw()
+      this.#socket.off('drain', this.#onDrain)
+      deflate.on('drain', this.#onDrain)
+      deflate.pipe(this.#socket)
+      this.#deflate = deflate
+      this.log.debug('COMPRESS=DEFLATE active')
+      this.#transport({ type: 'compressed' })
     })
   }
 

@@ -107,7 +107,8 @@ export class LineEngine implements Engine<string, LineEvent> {
       case 'CLOSE':
         return [w('BYE'), { type: 'close' }]
       case 'COMPRESS':
-        return [{ type: 'compress', algorithm: 'deflate' }]
+        if (arg === undefined) return [{ type: 'compress', algorithm: 'deflate' }, { type: 'close' }]
+        return [w('DEFLATE'), { type: 'compress', algorithm: 'deflate' }]
       default:
         return [{ type: 'event', event: { line } }]
     }
