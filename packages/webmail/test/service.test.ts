@@ -15,10 +15,17 @@ import { appCsp, runtimeConfig, webmailConfigShape } from '../src/config.ts'
 import { DEFAULT_ASSETS, webmailService } from '../src/index.ts'
 import { asset, assetName, pickEncoding } from '../src/static.ts'
 
+/** Config directories made by `service()`, removed after the suite (N11). */
+const confDirs: string[] = []
+after(async () => {
+  for (const d of confDirs) await rm(d, { recursive: true, force: true })
+})
+
 async function service(dir: string, opts: Parameters<typeof webmailService>[0] = {}, ini = '') {
   const logs: LogRecord[] = []
   const log = createLogger({ sinks: [{ format: 'json', write: (r) => void logs.push(r) }] }, { scope: 'boot' })
   const confDir = await mkdtemp(path.join(tmpdir(), 'webmail-conf-'))
+  confDirs.push(confDir)
   await writeFile(path.join(confDir, 'webmail.ini'), `[main]\nassets=${dir}\n${ini}`)
   const config = createConfigLoader({ kind: 'directory', dir: confDir, watch: false }, log)
   const ctx = { config, log, services: undefined, kernel: undefined, signal: undefined } as unknown as ServiceContext

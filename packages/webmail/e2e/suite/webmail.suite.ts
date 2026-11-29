@@ -13,7 +13,7 @@ async function login(page: import('@playwright/test').Page): Promise<void> {
   await expect(page.locator('.app[data-status=ready]')).toBeAttached()
 }
 
-test('sign in over Basic and list the seeded inbox', async ({ page }) => {
+test('sign in through /auth and list the seeded inbox', async ({ page }) => {
   await page.goto('/webmail/')
   await page.getByLabel('Email address').fill(ALICE.username)
   await page.getByLabel('Password').fill('wrong')
@@ -48,8 +48,15 @@ test('flag, archive with undo, and the change survives a reload', async ({ page 
   await page.keyboard.press('e')
   await expect(page.getByRole('status')).toContainText('Archived')
   await expect(rows(page).filter({ hasText: 'Suite message 28' })).toHaveCount(0)
+  await page.keyboard.press('z')
+  await expect(page.getByRole('status')).toContainText('Undone')
+  await expect(rows(page).filter({ hasText: 'Suite message 28' })).toHaveCount(1)
+  await rows(page).filter({ hasText: 'Suite message 28' }).click()
+  await page.keyboard.press('e')
+  await expect(rows(page).filter({ hasText: 'Suite message 28' })).toHaveCount(0)
+  // The session cookie survives the reload: no sign-in form.
   await page.reload()
-  await login(page)
+  await expect(page.locator('.app[data-status=ready]')).toBeAttached()
   await expect(rows(page).filter({ hasText: 'Suite message 28' })).toHaveCount(0)
   await page.locator('[data-role=archive] .folder-link').click()
   await expect(rows(page).filter({ hasText: 'Suite message 28' }).locator('.flag')).toBeVisible()
@@ -70,6 +77,29 @@ test('compose and send: the message lands in Sent', async ({ page }) => {
   await expect(rows(page).first().locator('.subject')).toHaveText('From the suite webmail')
 })
 
+test('reply quotes the original and threads with it', async ({ page }) => {
+  await login(page)
+  await rows(page).filter({ hasText: 'Suite message 26' }).click()
+  await expect(page.locator('.plain-body')).toContainText('Body of suite message 26')
+  await page.keyboard.press('r')
+  const compose = page.getByRole('region', { name: 'Compose' })
+  await expect(compose.locator('input[name=subject]')).toHaveValue('Re: Suite message 26')
+  await expect(compose.locator('input[name=to]')).toHaveValue(
+    /<(bob@suite\.test|carol@example\.org|dave@example\.net)>/,
+  )
+  await expect(compose.getByLabel('Message')).toHaveValue(/wrote:\n> Body of suite message 26/)
+  await compose.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByRole('status')).toContainText('Message sent', { timeout: 20_000 })
+  await page.keyboard.press('g')
+  await page.keyboard.press('s')
+  await expect(rows(page).first().locator('.subject')).toHaveText('Re: Suite message 26')
+  // The reply joined the original's thread (RFC 8621 threadId via References).
+  await page.getByLabel('Search mail').fill('in:all subject:"Suite message 26"')
+  await expect(page).toHaveURL(/Suite%20message%2026/)
+  await expect(rows(page)).toHaveCount(1)
+  await expect(rows(page).first().locator('.thread-count')).toHaveText('2')
+})
+
 test('folders and search operators against the real query engine', async ({ page }) => {
   await login(page)
   page.once('dialog', (d) => d.accept('Projects'))
@@ -78,7 +108,8 @@ test('folders and search operators against the real query engine', async ({ page
   await rows(page).filter({ hasText: 'Suite message 27' }).dragTo(page.locator('[data-mailbox=Projects]'))
   await expect(page.getByRole('status')).toContainText('to Projects')
   await page.getByLabel('Search mail').fill('from:carol')
-  await expect(rows(page).first()).toBeVisible()
+  await expect(page).toHaveURL(/from%3Acarol/)
+  await expect(rows(page).first().locator('.from')).toHaveText('Carol Danvers')
   for (const f of await rows(page).locator('.from').allTextContents()) expect(f).toBe('Carol Danvers')
   await page.getByLabel('Search mail').fill('in:projects')
   await expect(rows(page)).toHaveCount(1)

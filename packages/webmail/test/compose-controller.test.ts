@@ -26,7 +26,17 @@ class ManualTimers implements Timers {
   }
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 20))
+/** Resolves when the controller's state satisfies `ok`: no wall-clock waits. */
+function until(c: ComposeController, ok: (s: ComposeController['state']) => boolean): Promise<void> {
+  if (ok(c.state)) return Promise.resolve()
+  return new Promise((resolve) => {
+    const off = c.store.subscribe(() => {
+      if (!ok(c.state)) return
+      off()
+      resolve()
+    })
+  })
+}
 
 describe('ComposeController', () => {
   let f: Fixture
@@ -49,7 +59,7 @@ describe('ComposeController', () => {
     c.update({ to: 'bob@example.net', subject: 'Hello' })
     assert.equal(c.state.dirty, true)
     timers.fire(2000)
-    await settle()
+    await until(c, (st) => st.savedId !== null && !st.saving)
     const first = c.state.savedId
     assert.ok(first !== null)
     assert.equal(drafts().length, 1)
@@ -102,7 +112,7 @@ describe('ComposeController', () => {
     now = 2000
     assert.equal(await c.send(), true)
     timers.fire(5000)
-    await settle()
+    await until(c, (st) => st.status === 'sent' || (st.status === 'editing' && st.error !== null))
     assert.equal(c.state.status, 'sent')
     assert.equal(f.fake.outbox.length, 1)
     assert.deepEqual(f.fake.outbox[0]?.rcpt, ['bob@example.net'])
@@ -244,8 +254,7 @@ describe('ComposeController', () => {
   test('real timers are the default', async () => {
     const c = new ComposeController(m, emptyDraft(), { autosaveMs: 5 })
     c.update({ subject: 'auto' })
-    await new Promise((r) => setTimeout(r, 60))
-    assert.ok(c.state.savedId !== null)
+    await until(c, (st) => st.savedId !== null)
     assert.equal(c.identity()?.email, 'alice@example.com')
   })
 })

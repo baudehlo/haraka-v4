@@ -107,6 +107,12 @@ test('AuthClient: session, login, CSRF header, logout', async () => {
     assert.equal(auth.current, null)
     assert.equal(await auth.session(), null)
     assert.equal(f.fake.sessions.size, 1)
+    await assert.rejects(
+      auth.login('carol@example.org', 'carol-password'),
+      (e: unknown) => e instanceof AuthError && e.code === 'totp-required',
+    )
+    await assert.rejects(auth.login('carol@example.org', 'carol-password', '000000'), /Wrong password or code/)
+    assert.equal((await auth.login('carol@example.org', 'carol-password', '123456')).username, 'carol@example.org')
   } finally {
     await f.close()
   }
@@ -117,6 +123,10 @@ test('AuthClient error statuses', async () => {
   await assert.rejects(at(429).login('a', 'b'), /Too many attempts/)
   await assert.rejects(at(500).login('a', 'b'), /Sign-in failed \(500\)/)
   await assert.rejects(at(403).login('a', 'b'), /Wrong username/)
+  await assert.rejects(
+    new AuthClient('/auth', { fetch: async () => new Response('not json', { status: 401 }) }).login('a', 'b'),
+    /Wrong username/,
+  )
   await assert.rejects(at(502).session(), /answered 502/)
   await new AuthClient('/auth', { fetch: async () => Promise.reject(new Error('down')) }).logout()
   const real = new AuthClient('http://127.0.0.1:1/auth')

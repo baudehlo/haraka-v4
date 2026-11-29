@@ -25,22 +25,37 @@ export async function jmap(base: string, calls: unknown[]): Promise<[string, Rec
 }
 
 /**
- * The real suite: s-server's createServer with the store, the dev directory, @haraka/jmap and @haraka/webmail on an
- * OS-chosen port (N8), from a copy of examples/suite. Sign-in is HTTP Basic (webmail.ini auth=basic) until s-auth
- * provides the `/auth` endpoints.
+ * The real suite: s-server's createServer with the store, @haraka/auth (directory, web sessions), @haraka/jmap and
+ * @haraka/webmail on an OS-chosen port (N8), from a copy of examples/suite. The browser signs in through `/auth`
+ * (cookie + CSRF token); the seeding below uses HTTP Basic, which s-auth also accepts.
  */
 export default async function globalSetup(): Promise<() => Promise<void>> {
   const root = await mkdtemp(path.join(tmpdir(), 'webmail-suite-'))
+  try {
+    return await start(root)
+  } catch (err) {
+    await rm(root, { recursive: true, force: true })
+    throw err
+  }
+}
+
+async function start(root: string): Promise<() => Promise<void>> {
   await cp(path.join(repo, 'examples/suite'), root, { recursive: true })
   await symlink(path.join(repo, 'node_modules'), path.join(root, 'node_modules'))
   const conf = (f: string, text: string) => writeFile(path.join(root, 'config', f), text)
-  await conf('services', 'store\n./dev-directory.ts\n@haraka/jmap\n@haraka/webmail\n')
+  // The example pins JMAP's public URL to its fixed port; without it the session URLs follow the request's origin.
+  await rm(path.join(root, 'config', 'jmap.ini'), { force: true })
+  await conf('services', 'store\n@haraka/auth\n@haraka/jmap\n@haraka/webmail\n')
+  await conf(
+    'auth.ini',
+    `[main]\nscrypt_cost=10\n\n[directory]\npath=${root}/data/directory.sqlite\n\n[bootstrap]\naccounts=${root}/config/accounts.json\n`,
+  )
   await conf('http.ini', '[main]\nhost=127.0.0.1\nport=0\n')
   await conf(
     'store.ini',
     `[main]\ndriver=sqlite\nblob=fs\n\n[processes]\ncount=0\n\n[sqlite]\ndir=${root}/data/accounts\n\n[fs]\ndir=${root}/data/blobs\n`,
   )
-  await conf('webmail.ini', '[main]\nauth=basic\ntitle=Suite Mail\n')
+  await conf('webmail.ini', '[main]\ntitle=Suite Mail\n')
   await conf('log.ini', '[main]\nlevel=warn\n')
   // The suite has no queue service yet; submissions go to an in-memory queue (nothing is delivered onward).
   const server: Server = await createServer({ config: { dir: path.join(root, 'config') }, queue: memoryQueue() })

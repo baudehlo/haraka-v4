@@ -13,10 +13,13 @@ export interface AuthSession {
 
 export class AuthError extends Error {
   readonly status: number
-  constructor(message: string, status: number) {
+  /** `totp-required`: the account has a second factor; sign in again with `totp`. */
+  readonly code: string | undefined
+  constructor(message: string, status: number, code?: string) {
     super(message)
     this.name = 'AuthError'
     this.status = status
+    this.code = code
   }
 }
 
@@ -74,15 +77,19 @@ export class AuthClient {
     return this.#session
   }
 
-  async login(username: string, password: string): Promise<AuthSession> {
+  async login(username: string, password: string, totp?: string): Promise<AuthSession> {
     if (this.#mode === 'basic') return this.#loginBasic(username, password)
     const res = await this.#fetch(`${this.#base}/login`, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, ...(totp ? { totp } : {}) }),
     })
-    if (res.status === 401 || res.status === 403) throw new AuthError('Wrong username or password', res.status)
+    if (res.status === 401 || res.status === 403) {
+      const type = ((await res.json().catch(() => ({}))) as { type?: string }).type
+      if (type === 'totp-required') throw new AuthError('Enter the code from your authenticator app', res.status, type)
+      throw new AuthError(totp ? 'Wrong password or code' : 'Wrong username or password', res.status)
+    }
     if (res.status === 429) throw new AuthError('Too many attempts; try again later', res.status)
     if (!res.ok) throw new AuthError(`Sign-in failed (${res.status})`, res.status)
     this.#session = (await res.json()) as AuthSession
