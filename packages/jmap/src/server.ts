@@ -15,7 +15,7 @@ import { identityMethods } from './mail/identity.ts'
 import { mailboxMethods } from './mail/mailbox.ts'
 import { mdnMethods } from './mail/mdn.ts'
 import { COLLATIONS, queryMethods } from './mail/query.ts'
-import { defaultRoute, type SubmissionRoute, submissionMethods } from './mail/submission.ts'
+import { defaultRoute, MAX_DELAYED_SEND, type SubmissionRoute, submissionMethods } from './mail/submission.ts'
 import { snippetMethods, threadMethods } from './mail/thread.ts'
 import { vacationMethods } from './mail/vacation.ts'
 import { CAP, type CoreLimits, DEFAULT_LIMITS, type JmapPrincipal } from './protocol.ts'
@@ -267,7 +267,10 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         ],
         mayCreateTopLevelMailbox: true,
       },
-      [CAP.submission]: { maxDelayedSend: 0, submissionExtensions: {} },
+      [CAP.submission]: {
+        maxDelayedSend: MAX_DELAYED_SEND,
+        submissionExtensions: { FUTURERELEASE: [String(MAX_DELAYED_SEND)] },
+      },
       [CAP.vacation]: {},
       [CAP.blob]: {
         maxSizeBlobSet: limits.maxSizeUpload,

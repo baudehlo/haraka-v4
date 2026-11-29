@@ -1,4 +1,3 @@
-import os from 'node:os'
 import { definePolicyFor, type MessageBody } from '@haraka/core'
 import { type Infer, schema } from '@haraka/config'
 import type { SmtpHooks } from '@haraka/smtp'
@@ -28,7 +27,7 @@ export const authResultsPolicy = definePolicyFor<SmtpHooks<MessageBody>>()<AuthR
   phases: ['data_post'],
   config: { file: 'auth_results.ini', schema: schema(authResultsConfigShape) },
   async decide(ctx) {
-    const id = ctx.config.main.authserv_id ?? os.hostname()
+    const id = ctx.config.main.authserv_id ?? ctx.session.local.host
     const v = verificationsOf(ctx.txn)
     const parts: string[] = []
     const [spf, dkim, arc, dmarc] = await Promise.all([v.spf, v.dkim, v.arc, v.dmarc])

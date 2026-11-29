@@ -1,4 +1,3 @@
-import os from 'node:os'
 import { defineCheckFor, type MessageBody, type TransactionCtx } from '@haraka/core'
 import { type Infer, schema } from '@haraka/config'
 import type { SmtpHooks, SmtpNeeds } from '@haraka/smtp'
@@ -36,7 +35,7 @@ const spfInput = (ctx: TransactionCtx<AuthConfig>): SpfInput => ({
   ip: ctx.remote.ip,
   helo: ctx.session.hello?.host ?? null,
   sender: ctx.txn.mailFrom?.address ?? '',
-  me: ctx.config.main.me ?? os.hostname(),
+  me: ctx.config.main.me ?? ctx.session.local.host,
 })
 
 type Result = 'pass' | 'fail' | 'softfail' | 'neutral' | 'none' | 'temperror' | 'permerror' | 'policy'

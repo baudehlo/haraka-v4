@@ -6,4 +6,5 @@
 | E2 (fixed) | s-admin (packages/bundle) | Quickstart's `config/services` lacks `@haraka/pop3` (and writes no pop3.ini), so the install offers no POP3 | `POP3 is offered` |
 
 E1 and E2 fixed on main by the parent (2026-11-29): quickstart enables the mailauth plugins and the POP3 service; the e2e suite passes 7/7.
+E3 fixed on main by the parent (2026-11-29): the authserv-id and SPF `me` default to the session's local host (config/me).
 | E3 | s-mailauth (packages/mailauth) | Authentication-Results authserv-id and the SPF `me` default to `os.hostname()` (`auth-results.ts:31`, `checks.ts:39`) instead of `config/me`, so a quickstart install stamps `Matts-MacBook-Pro.local` on inbound mail. RFC 8601 §2.5: the authserv-id names the ADMD's server; downstream filters trusting `mail.<domain>` ignore the header | `inbound MX: SPF, DKIM and DMARC pass …` |
