@@ -1,0 +1,47 @@
+export {
+  type Argument,
+  type CommandNode,
+  DEFAULT_PARSE_LIMITS,
+  type ParseLimits,
+  parseScript,
+  type TestNode,
+} from './ast.ts'
+export { type Position, SieveSyntaxError, type Token, tokenize } from './lexer.ts'
+export {
+  type Command,
+  type CompiledScript,
+  type CompileError,
+  type CompileLimits,
+  type CompileOptions,
+  type CompileResult,
+  compile,
+  DEFAULT_COMPILE_LIMITS,
+  EXTENSIONS,
+  type Extension,
+  type Test,
+  validScriptName,
+} from './compile.ts'
+export { type ComparatorName, compare, type MatchType, matchOne, type Relation } from './match.ts'
+export { type HeaderField, SieveMessage } from './message.ts'
+export {
+  DEFAULT_RUN_LIMITS,
+  type DuplicateMark,
+  run,
+  type RunLimits,
+  type SieveEnvelope,
+  type SieveEnvironment,
+  type SieveResult,
+  type SieveResultAction,
+  SieveRuntimeError,
+} from './interpreter.ts'
+export {
+  checkName,
+  DEFAULT_SCRIPT_LIMITS,
+  metadataScriptStore,
+  ScriptError,
+  type ScriptErrorCode,
+  type ScriptLimits,
+  type ScriptStore,
+  SIEVE_METADATA_ROOT,
+  type StoredScript,
+} from './storage.ts'
