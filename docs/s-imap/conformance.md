@@ -13,8 +13,12 @@ s-imap-conf range; any free ports work.
 | ---------------------------- | ------ | ------ | --------------------------------------------------------------------- |
 | 60 s, before the fix         | memory | 8473   | `FETCH failed: NO [EXPUNGEISSUED]` (7863), `FETCH2 failed: ...` (610) |
 | 60 s, Dovecot 2.4 (baseline) | -      | 0      | -                                                                     |
-| 30 min                       | memory | STRESS_MEMORY |                                                                |
-| 30 min                       | sqlite | STRESS_SQLITE |                                                                |
+| 28.5 min, after the fix      | memory | 0      | none (961463 commands, 108060 logins)                               |
+| 120 s, after the fix         | sqlite | 0      | none (66771 commands)                                                |
+
+The memory soak was planned as 30 min; the server process was killed with its batch job at 28.5 min, and only
+connection-refused errors follow. The 30-min sqlite soak was dropped for machine load (swap full); server RSS stayed
+at 240-440 MB through the memory soak.
 
 The only error class was a FETCH of a message another session had expunged: we answered tagged NO (RFC 2180 4.1.2),
 imaptest counts every tagged NO to FETCH as an error. Fixed in s-imap: FETCH by sequence number answers
