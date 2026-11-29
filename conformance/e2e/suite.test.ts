@@ -486,4 +486,80 @@ describe('the quickstart install, end to end', () => {
     assert.match(dsn, /Action: failed/i)
     assert.match(dsn, /Status: 5\.\d\.\d/)
   })
+  test('ManageSieve: upload and activate a script; fileinto files, vacation answers once per sender', async () => {
+    const script = [
+      'require ["fileinto", "mailbox", "vacation"];',
+      'if header :contains "subject" "e2e-sieve" { fileinto :create "Filed"; }',
+      'vacation :days 1 :subject "Away" :addresses ["admin@example.test"] "I am away.";',
+      '',
+    ].join('\r\n')
+    const ms = await LineClient.connect(port('managesieve'))
+    const done = /^(OK|NO|BYE)[^\r]*\r\n/m
+    try {
+      assert.match(await ms.until(done), /"STARTTLS"/)
+      ms.send('STARTTLS')
+      assert.match(await ms.until(done), /^OK/m)
+      await ms.starttls()
+      assert.match(await ms.until(done), /"SASL" "[^"]*PLAIN/)
+      ms.send(`AUTHENTICATE "PLAIN" "${Buffer.from(`\0${ADMIN.user}\0${ADMIN.pass}`).toString('base64')}"`)
+      assert.match(await ms.until(done), /^OK/m)
+      ms.send(`PUTSCRIPT "e2e" {${Buffer.byteLength(script)}+}\r\n${script}`)
+      assert.match(await ms.until(done), /^OK/m)
+      ms.send('SETACTIVE "e2e"')
+      assert.match(await ms.until(done), /^OK/m)
+      ms.send('LISTSCRIPTS')
+      assert.match(await ms.until(done), /^"e2e" ACTIVE\r\n/m)
+
+      for (const n of [1, 2]) {
+        const mail = { from: `friend2@${SENDER}`, to: [ADMIN.user], subject: `e2e-sieve ${n}` }
+        assert.match(await smtpSend('mx', mail), /^250 /m)
+      }
+      const filed = await eventually('both messages in Filed', async () => {
+        const uids = await imapFind(ADMIN, 'Filed', 'SUBJECT "e2e-sieve"')
+        return uids.length === 2 ? uids : null
+      })
+      assert.equal(filed.length, 2)
+      const [reply] = await sinkMessages((m) => m.to.includes(`friend2@${SENDER}`))
+      assert.match(String(reply?.body), /^Subject: Away/m)
+      assert.match(String(reply?.body), /^Auto-Submitted: auto-replied/m)
+      assert.equal(reply?.from, '')
+      await new Promise((r) => setTimeout(r, 1500))
+      assert.equal(sink.messages.filter((m) => m.to.includes(`friend2@${SENDER}`)).length, 1, 'one vacation reply')
+
+      ms.send('SETACTIVE ""')
+      assert.match(await ms.until(done), /^OK/m)
+      ms.send('LOGOUT')
+    } finally {
+      ms.close()
+    }
+  })
+
+  test('IMAP CONDSTORE and QRESYNC: a flag change and an expunge resync with VANISHED (EARLIER)', async () => {
+    const a = await imapLogin()
+    const b = await imapLogin()
+    try {
+      const sel = await a.imap('s', 'SELECT INBOX (CONDSTORE)')
+      const validity = Number(/UIDVALIDITY (\d+)/.exec(sel)?.[1])
+      const modseq = /HIGHESTMODSEQ (\d+)/.exec(sel)?.[1]
+      assert.ok(validity && modseq, sel)
+      const uids = await imapFind(ADMIN, 'INBOX', 'ALL')
+      assert.ok(uids.length >= 2)
+      const [first, second] = uids as [number, number]
+      const stored = await a.imap('t', `UID STORE ${first} +FLAGS.SILENT (\\Flagged)`)
+      assert.match(stored, /^t OK/m)
+      assert.match(await a.imap('x', `UID STORE ${second} +FLAGS.SILENT (\\Deleted)`), /^x OK/m)
+      assert.match(await a.imap('e', `UID EXPUNGE ${second}`), /^e OK/m)
+
+      assert.match(await b.imap('n', 'ENABLE QRESYNC'), /ENABLED QRESYNC/)
+      const resync = await b.imap('q', `SELECT INBOX (QRESYNC (${validity} ${modseq}))`)
+      assert.match(resync, /^q OK/m)
+      assert.match(resync, new RegExp(`^\\* VANISHED \\(EARLIER\\) [^\\r]*\\b${second}\\b`, 'm'))
+      assert.match(resync, new RegExp(`^\\* \\d+ FETCH \\([^\\r]*UID ${first}[^\\r]*\\\\Flagged`, 'm'))
+      const changed = await b.imap('c', `UID FETCH 1:* (FLAGS) (CHANGEDSINCE ${modseq})`)
+      assert.match(changed, /MODSEQ \(\d+\)/)
+    } finally {
+      a.close()
+      b.close()
+    }
+  })
 })
