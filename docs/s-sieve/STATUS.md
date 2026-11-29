@@ -40,9 +40,10 @@ owners: [requests.md](requests.md).
   `createDeliverService` with the in-memory store and queue (fileinto :create, discard, reject, runtime error, redirect
   with SRS and the loop guard, vacation once per period, refusals, JMAP vacation, duplicate, include, notify).
 
-## In progress
-
-- ManageSieve (RFC 5804) server and `ServiceFactory` in `packages/managesieve` (sub-agent `s-sieve-ms`).
+- **ManageSieve** (`packages/managesieve`, RFC 5804): sans-IO engine, session with every command plus
+  UNAUTHENTICATE, SASL through `saslServiceRef`, STARTTLS, `managesieveService` (`[listener:managesieve]` in
+  managesieve.ini, default 127.0.0.1:4190 starttls), provides `sieveScriptStoreRef`. Details:
+  [managesieve.md](managesieve.md).
 
 ## Gaps
 
@@ -56,14 +57,15 @@ owners: [requests.md](requests.md).
 
 ## Numbers (2026-11-29)
 
-- `packages/sieve`: 239 tests, about 2 s. Coverage of `packages/sieve/src`: lines 99.9%, branches 98.1%,
-  functions 99.4%; `conformance/sieve`: 100%.
+- `packages/sieve` + `packages/managesieve`: 264 tests, about 6 s at concurrency 2. Coverage of both `src` trees:
+  lines 99.9%, branches 98.2%, functions 99.5%; `conformance/sieve`: 100%.
 
 ## Re-run
 
 ```sh
-node --test packages/sieve/test/*.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/sieve/src/**' packages/sieve/test/*.test.ts
+node --test --test-concurrency=2 packages/sieve/test/*.test.ts packages/managesieve/test/*.test.ts
+node --test --test-concurrency=2 --experimental-test-coverage --test-coverage-include='packages/sieve/src/**' \
+  --test-coverage-include='packages/managesieve/src/**' packages/sieve/test/*.test.ts packages/managesieve/test/*.test.ts
 ```
 
 ## Sources
