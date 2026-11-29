@@ -46,9 +46,10 @@ leakedGlobal = 1
     `const helper = require('./helper')
 const local = require('./local_dep')
 const cfg = require('./config')
+const outbound = require('../outbound')
 const util = require('node:util')
 exports.hook_connect = function (next) { next(DENYSOFT, helper + ' ' + local) }
-exports.info = { helper, local, cfgType: typeof cfg.get, util: typeof util.format, hasURL: typeof URL, isArray: [] instanceof Array, server: typeof server, ok: OK }
+exports.info = { helper, local, stats: outbound.get_stats(), cfgType: typeof cfg.get, util: typeof util.format, hasURL: typeof URL, isArray: [] instanceof Array, server: typeof server, ok: OK }
 exports.self = this
 console.log('plain says hi')
 `,
@@ -156,6 +157,7 @@ describe('plain-file plugins (same-realm function wrapper)', () => {
     assert.deepEqual(plugin.info, {
       helper: 'root helper',
       local: 'plugin-dir dep',
+      stats: `${outbound.queued.length}/0/0`,
       cfgType: 'function',
       util: 'function',
       hasURL: 'function',

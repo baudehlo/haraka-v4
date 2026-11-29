@@ -23,3 +23,8 @@ export function send_trans_email(
 ) {
   send_email(transaction.mail_from, transaction.rcpt_to, transaction.message_stream, next)
 }
+
+/** v3 `outbound.get_stats()` (process_title): `<queued>/<deliveries in flight>/<pending retries>`. */
+export function get_stats(): string {
+  return `${queued.length}/0/0`
+}
