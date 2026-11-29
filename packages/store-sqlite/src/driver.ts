@@ -38,6 +38,11 @@ export interface SqliteDriverOptions extends EngineOptions {
 export interface SqliteDriver extends MailStoreDriver {
   /** Group-commit counters per open account, for measurements. */
   stats(): GroupCommitStats
+  /**
+   * fsyncs another file (a blob segment) in this driver's next commit round, so every fsync of a store process
+   * runs together and none overlaps a COMMIT. Resolves once the file is durable.
+   */
+  syncFile(file: string): Promise<void>
 }
 
 export const SQLITE_CAPABILITIES: DriverCapabilities = {
@@ -122,6 +127,22 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   const open = new Map<AccountId, Open>()
   const rounds = opts.fullfsync ? new CommitRounds() : null
   const owns = opts.owns ?? (() => true)
+  const syncHandles = new Map<string, Promise<fs.promises.FileHandle>>()
+  const syncHandle = (file: string) => {
+    let h = syncHandles.get(file)
+    if (h) return h
+    // segments are few and long-lived; keep the most recent handles open
+    if (syncHandles.size >= 8) {
+      const [oldest, old] = syncHandles.entries().next().value as [string, Promise<fs.promises.FileHandle>]
+      syncHandles.delete(oldest)
+      void old.then((o) => o.close()).catch(() => undefined)
+    }
+    h = fs.promises.open(file, 'r')
+    syncHandles.set(file, h)
+    h.catch(() => syncHandles.delete(file))
+    return h
+  }
+  const fsyncFile = async (file: string) => (await syncHandle(file)).sync()
 
   const check = (account: AccountId) => {
     if (!owns(account)) throw new StoreError('STORE_UNAVAILABLE', `account ${account} belongs to another store process`)
@@ -271,8 +292,17 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
       }
       return total
     },
+    syncFile: (file) =>
+      rounds
+        ? rounds.join(
+            () => true,
+            () => fsyncFile(file),
+          )
+        : fsyncFile(file),
     async close() {
       for (const account of [...open.keys()]) await close(account)
+      for (const h of syncHandles.values()) await h.then((o) => o.close()).catch(() => undefined)
+      syncHandles.clear()
     },
   }
 }

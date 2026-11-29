@@ -618,3 +618,28 @@ describe('blob-pack', () => {
     assert.match(run.stdout.toString(), /segment-short/)
   })
 })
+
+describe('blob-pack sync seam', () => {
+  it('a commit resolves only after `sync` made its segment durable, and fails when the sync fails', async () => {
+    const dir = await tmpDir()
+    const synced: string[] = []
+    let fail = false
+    const store = await open(dir, {
+      sync: async (file) => {
+        if (fail) throw new Error('sync failed')
+        synced.push(file)
+      },
+    })
+    const bytes = bytesOf('seam')
+    const { id } = await put(store, bytes)
+    await intact(store, id, bytes)
+    assert.deepEqual(synced, [segFile(dir, 1)])
+    fail = true
+    const lost = bytesOf('seam lost')
+    await assert.rejects(put(store, lost), (err: unknown) => err instanceof StoreError && err.code === 'BLOB_IO')
+    fail = false
+    const again = await put(store, lost)
+    await intact(store, again.id, lost)
+    await store.close()
+  })
+})

@@ -29,6 +29,8 @@ export interface PackBenchOptions {
   /** Store processes and accounts for the full path; 0 processes runs store-sqlite in this process. */
   readonly storeProcesses: number
   readonly accounts: number
+  /** Pack's segment fsyncs run in store-sqlite's commit round (`syncFile`). */
+  readonly syncViaStore: boolean
   readonly root: string
 }
 
@@ -57,9 +59,13 @@ function messageOfSize(n: number, size: number): Buffer {
   ])
 }
 
-async function openBlobs(driver: BlobDriverName, dir: string): Promise<BlobStore> {
+async function openBlobs(
+  driver: BlobDriverName,
+  dir: string,
+  sync?: (file: string) => Promise<void>,
+): Promise<BlobStore> {
   if (driver === 'memory') return createMemoryBlobStore()
-  return driver === 'pack' ? createPackBlobStore({ dir }) : createFsBlobStore({ dir })
+  return driver === 'pack' ? createPackBlobStore({ dir, ...(sync ? { sync } : {}) }) : createFsBlobStore({ dir })
 }
 
 const quantile = (sorted: readonly number[], q: number) =>
@@ -125,7 +131,8 @@ export async function runPackBench(o: PackBenchOptions): Promise<PackBenchRow[]>
           const d = await client.open(account)
           targets.push({ d, inbox: ((await d.mailboxes()).find((m) => m.name === 'INBOX') as { id: MailboxId }).id })
         }
-        const blobs = await openBlobs(driver, path.join(o.root, `blobs-${run++}`))
+        const sync = o.syncViaStore ? (file: string) => client.syncFile(file) : undefined
+        const blobs = await openBlobs(driver, path.join(o.root, `blobs-${run++}`), sync)
         try {
           const r = await rate(concurrency, o.seconds, async (n) => {
             const bytes = messageOfSize(n, o.size)
@@ -161,6 +168,7 @@ export async function main(argv: readonly string[]): Promise<PackBenchRow[]> {
       'group-commit-ms': { type: 'string', default: '2' },
       'store-processes': { type: 'string', default: '1' },
       accounts: { type: 'string', default: '1' },
+      'sync-via-store': { type: 'boolean', default: false },
       root: { type: 'string' },
     },
   })
@@ -176,6 +184,7 @@ export async function main(argv: readonly string[]): Promise<PackBenchRow[]> {
       groupCommitMs: Number(values['group-commit-ms']),
       storeProcesses: Number(values['store-processes']),
       accounts: Number(values.accounts),
+      syncViaStore: values['sync-via-store'],
       root,
     })
   } finally {

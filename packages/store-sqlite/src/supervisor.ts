@@ -1,9 +1,8 @@
 import { type ChildProcess, fork } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { MailStoreDriver } from '@haraka/store'
 import { SQLITE_CAPABILITIES } from './driver.ts'
-import { createStoreClient } from './rpc.ts'
+import { createStoreClient, type StoreClient } from './rpc.ts'
 
 const PROCESS = path.join(import.meta.dirname, 'process.ts')
 
@@ -25,7 +24,7 @@ export interface StoreProcesses {
   /** The live child for each shard. */
   children(): readonly ChildProcess[]
   /** A client driver for this process; protocol processes make their own with `createStoreClient`. */
-  client(): MailStoreDriver
+  client(): StoreClient
   /** Resolves when every shard has a ready process again (after a crash). */
   ready(): Promise<void>
   close(): Promise<void>

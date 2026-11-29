@@ -254,11 +254,16 @@ export interface StoreClientOptions {
   readonly connectTimeoutMs?: number
 }
 
+export interface StoreClient extends MailStoreDriver {
+  /** `SqliteDriver.syncFile` in a store process (chosen by the file's hash): a blob-pack `sync`. */
+  syncFile(file: string): Promise<void>
+}
+
 /**
  * The protocol-process side: a MailStoreDriver whose every call goes to the store process owning the account. A
  * store process crash fails the calls in flight with STORE_UNAVAILABLE (temporary); the next call reconnects.
  */
-export function createStoreClient(opts: StoreClientOptions): MailStoreDriver {
+export function createStoreClient(opts: StoreClientOptions): StoreClient {
   const conns = opts.sockets.map((p) => new Connection(p, opts.connectTimeoutMs ?? 5000))
   const connFor = (account: AccountId) => conns[shardOf(account, conns.length)] as Connection
   const call = async (
@@ -306,6 +311,7 @@ export function createStoreClient(opts: StoreClientOptions): MailStoreDriver {
       }
       return { from, to }
     },
+    syncFile: (file) => call(conns[shardOf(file as AccountId, conns.length)] as Connection, null, 'syncFile', [file]),
     async close() {
       for (const c of conns) c.close()
     },
