@@ -1,9 +1,11 @@
 import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
+import type { HookKernel } from '@haraka/core'
 import { schema } from '@haraka/config'
 import { storeServiceRef } from '@haraka/store'
 import type { HarakaService, ListenSpec, ServiceFactory } from 'haraka'
 import { type ImapConfig, imapConfigShape } from './config.ts'
 import { createImapHandler } from './handler.ts'
+import type { ImapHooks } from './session.ts'
 import { type ImapSettings, ImapShared } from './session/session.ts'
 
 /** `imap.ini` values as session settings; `starttls` is the listener's (143 offers it, 993 is already TLS). */
@@ -50,6 +52,8 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
     store: ctx.services.get(storeServiceRef),
     sasl: ctx.services.get(saslServiceRef),
     shared,
+    // HarakaHooks includes ImapHooks; the kernel is generic over the whole map
+    kernel: ctx.kernel as unknown as HookKernel<ImapHooks>,
     ...(directory ? { directory } : {}),
   }
   const settings = (starttls: boolean) => () => settingsFromConfig(handle.current().value, starttls, ctx.me)

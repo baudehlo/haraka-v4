@@ -1,4 +1,14 @@
-import type { AccountId, AuthIdentity, CommandId, Logger, MailboxId, Modseq, Uid } from '@haraka/core'
+import type {
+  AccountId,
+  AuthIdentity,
+  CommandId,
+  Decision,
+  HookKernel,
+  Logger,
+  MailboxId,
+  Modseq,
+  Uid,
+} from '@haraka/core'
 import type { DirectoryBackend, SaslContext, SaslExchange, SaslService } from '@haraka/auth'
 import {
   type AccountStore,
@@ -30,7 +40,14 @@ import type {
 } from '../ast.ts'
 import { REV2_BASE } from '../parser/index.ts'
 import type { EsearchData, FetchResponseItem, ListResponseData, Response, ResponseCode } from '../responses.ts'
-import type { ImapEngineEvent, ImapEngineInput, ImapState } from '../session.ts'
+import type {
+  ImapCapability,
+  ImapEngineEvent,
+  ImapEngineInput,
+  ImapHooks,
+  ImapSessionState,
+  ImapState,
+} from '../session.ts'
 import { storeFailure } from './errors.ts'
 import { fetchFields, fetchResponse, resolveSection, setsSeen, UnknownCte } from './fetch.ts'
 import { canonicalPattern, DELIMITER, listEntries, patternMatcher } from './list.ts'
@@ -120,6 +137,8 @@ export interface SessionDeps {
   readonly shared: ImapShared
   /** Quota limits come from the directory (07 §4.3); without one, QUOTA reports usage only. */
   readonly directory?: DirectoryBackend
+  /** The IMAP hooks (08 §3); without a kernel the session runs with no plugins. */
+  readonly kernel?: HookKernel<ImapHooks>
   readonly now?: () => number
 }
 
@@ -202,6 +221,7 @@ export class ImapSession {
   #ipCounted = false
   #closed = false
   #authFailures = 0
+  #cmdId: CommandId | null = null
   /** RFC 5267 CONTEXT=SEARCH: searches whose results this session keeps current, by tag. */
   #updates = new Map<string, { readonly uid: boolean; readonly keys: SearchKey; results: Set<Uid> }>()
   #contextDirty = false
@@ -213,6 +233,37 @@ export class ImapSession {
     this.#log = conn.log
     this.#tls = conn.info.tls !== null
   }
+
+  /** What the IMAP hooks see; `conn_id`/`cmd_id`/`account` give their log lines the session's ids. */
+  #target(): ImapSessionState & Record<string, unknown> {
+    const conn = this.#conn
+    return {
+      id: conn.id,
+      conn_id: conn.id,
+      ...(this.#cmdId ? { cmd_id: this.#cmdId } : {}),
+      ...(this.#account ? { account: this.#account } : {}),
+      listener: {
+        name: 'imap',
+        protocol: 'imap',
+        host: conn.info.local.ip,
+        port: conn.info.local.port,
+        implicitTls: false,
+      },
+      remote: conn.info.remote,
+      tls: this.#tlsInfo ?? conn.info.tls,
+      state: this.#state,
+      auth: this.#identity,
+      account: this.#account,
+      enabled: this.#enabled,
+      selected: this.#view,
+      clientId: null,
+      compressed: this.#compressed,
+      traceId: conn.id,
+      scope: null,
+    } as unknown as ImapSessionState & Record<string, unknown>
+  }
+
+  #identity: AuthIdentity | null = null
 
   get state(): ImapState {
     return this.#state
@@ -279,7 +330,7 @@ export class ImapSession {
     return this.#s.loginRequiresTls && !this.#tls
   }
 
-  open(): void {
+  open(): Promise<void> | void {
     const ip = this.#conn.info.remote.ip
     if (ImapShared.count(this.#deps.shared.perIp, ip, 1) > this.#s.sessionsPerIp) {
       ImapShared.count(this.#deps.shared.perIp, ip, -1)
@@ -290,12 +341,30 @@ export class ImapSession {
       return
     }
     this.#ipCounted = true
+    const kernel = this.#deps.kernel
+    if (kernel) return this.#connectHook(kernel)
+    this.#greet()
+  }
+
+  async #connectHook(kernel: HookKernel<ImapHooks>): Promise<void> {
+    const out = await kernel.decide('imap_connect', this.#target())
+    const d = out.decision
+    if (d && d.action !== 'accept') {
+      this.#send([{ type: 'status', status: 'BYE', text: decisionText(d, 'Service not available') }])
+      this.#conn.submit({ type: 'logout' })
+      this.#closed = true
+      return
+    }
+    this.#greet(d?.text === undefined ? undefined : decisionText(d, ''))
+  }
+
+  #greet(text = this.#s.greeting): void {
     this.#send([
       {
         type: 'status',
         status: 'OK',
         code: { code: 'CAPABILITY', capabilities: this.capabilities() },
-        text: this.#s.greeting,
+        text,
       },
     ])
   }
@@ -382,6 +451,7 @@ export class ImapSession {
   }
 
   async close(): Promise<void> {
+    if (!this.#closed || this.#ipCounted) this.#deps.kernel?.observe('imap_disconnect', this.#target())
     this.#closed = true
     this.#unwatch?.()
     this.#unwatch = null
@@ -401,7 +471,7 @@ export class ImapSession {
 
   // literals
 
-  #literal(e: Extract<ImapEngineEvent, { type: 'literal-announced' }>): void {
+  async #literal(e: Extract<ImapEngineEvent, { type: 'literal-announced' }>): Promise<void> {
     const message = e.command === 'APPEND' || e.command === 'REPLACE'
     const refuse = (text: string, code?: ResponseCode['code']) =>
       this.#conn.submit({
@@ -413,6 +483,16 @@ export class ImapSession {
     if (message && e.size > this.#s.appendLimit) {
       refuse('Message too large', 'TOOBIG')
       return
+    }
+    const kernel = this.#deps.kernel
+    if (message && kernel && this.#state !== 'not-authenticated') {
+      // before any literal byte is read (08 §3): quota, size, policy
+      const append = { mailbox: null, mailboxName: '', size: e.size, flags: [] }
+      const d = (await kernel.decide('imap_append', this.#target(), append)).decision
+      if (d && (d.action === 'reject' || d.action === 'tempfail')) {
+        refuse(decisionText(d, 'Message refused'), d.action === 'tempfail' ? 'UNAVAILABLE' : undefined)
+        return
+      }
     }
     if (e.streamed) {
       if (!message || !this.#store) {
@@ -453,9 +533,10 @@ export class ImapSession {
     this.#conn.rebind({ cmd_id: id })
     this.#log = this.#conn.log
     const started = performance.now()
+    this.#cmdId = id
     let reply: Reply
     try {
-      reply = await this.#dispatch(cmd)
+      reply = (await this.#commandHook(cmd)) ?? (await this.#dispatch(cmd))
     } catch (err) {
       reply = { responses: [this.#failure(cmd.tag, err)] }
     } finally {
@@ -486,6 +567,44 @@ export class ImapSession {
     }
   }
 
+  /** `imap_capabilities` (transform) may add or remove capabilities, e.g. for one tenant. */
+  async #capabilityCommand(tag: string): Promise<Reply> {
+    let caps: readonly string[] = this.capabilities()
+    const kernel = this.#deps.kernel
+    if (kernel) caps = (await kernel.transform('imap_capabilities', this.#target(), caps as ImapCapability[])).value
+    return { responses: [{ type: 'CAPABILITY', capabilities: [...caps] }, tagged(tag, 'OK', 'Capability completed')] }
+  }
+
+  /** `imap_command` (08 §3): per-command policy, and plugins answering `X-UNKNOWN` commands with `reply`. */
+  async #commandHook(cmd: Command): Promise<Reply | undefined> {
+    const kernel = this.#deps.kernel
+    if (!kernel) return undefined
+    const d = (await kernel.decide('imap_command', this.#target(), cmd)).decision
+    if (!d) return undefined
+    if (d.action === 'reply') {
+      const code = d.reply.code
+      const text = d.reply.lines.join(' ')
+      const status = code < 400 ? 'OK' : 'NO'
+      return {
+        responses: [tagged(cmd.tag, status, text, code >= 400 && code < 500 ? { code: 'UNAVAILABLE' } : undefined)],
+      }
+    }
+    return this.#refusal(cmd.tag, d, 'Command refused')
+  }
+
+  /** A refusing decision as IMAP: reject = NO, tempfail = NO [UNAVAILABLE] (00 §9.1), disconnect = BYE. */
+  #refusal(tag: string, d: Decision, fallback: string): Reply {
+    const text = decisionText(d, fallback)
+    if (d.action === 'disconnect' || ('disconnect' in d && d.disconnect === true)) {
+      this.#closed = true
+      return {
+        responses: [{ type: 'status', status: 'BYE', text }, tagged(tag, 'NO', text)],
+        after: { type: 'logout' },
+      }
+    }
+    return { responses: [tagged(tag, 'NO', text, d.action === 'tempfail' ? { code: 'UNAVAILABLE' } : undefined)] }
+  }
+
   #failure(tag: string, err: unknown): Response {
     if (err instanceof Failure) return tagged(tag, err.status, err.message, err.code)
     if (err instanceof InvalidSet) return tagged(tag, 'BAD', 'Error in IMAP command: Invalid messageset')
@@ -504,12 +623,7 @@ export class ImapSession {
   #dispatch(cmd: Command): Promise<Reply> | Reply {
     switch (cmd.name) {
       case 'CAPABILITY':
-        return {
-          responses: [
-            { type: 'CAPABILITY', capabilities: this.capabilities() },
-            tagged(cmd.tag, 'OK', 'Capability completed'),
-          ],
-        }
+        return this.#capabilityCommand(cmd.tag)
       case 'NOOP':
       case 'CHECK':
         return { responses: [tagged(cmd.tag, 'OK', `${cmd.name} completed`)] }
@@ -726,6 +840,14 @@ export class ImapSession {
   async #loggedIn(tag: string, identity: AuthIdentity): Promise<Reply> {
     const account = identity.account
     if (!account) return no('No mailbox for this user', 'AUTHORIZATIONFAILED')
+    const verdict = (await this.#deps.kernel?.decide('imap_auth', this.#target(), identity))?.decision
+    if (verdict && verdict.action !== 'accept') {
+      const refused = this.#refusal(tag, verdict, 'Not allowed to log in')
+      const last = refused?.responses.at(-1)
+      if (verdict.action === 'reject' && last?.type === 'tagged' && !last.code)
+        refused?.responses.splice(-1, 1, { ...last, code: { code: 'AUTHORIZATIONFAILED' } })
+      return refused
+    }
     const shared = this.#deps.shared
     if (ImapShared.count(shared.perAccount, account, 1) > this.#s.sessionsPerAccount) {
       ImapShared.count(shared.perAccount, account, -1)
@@ -741,6 +863,7 @@ export class ImapSession {
       throw err
     }
     this.#principal = identity.principal
+    this.#identity = identity
     this.#state = 'authenticated'
     this.#conn.rebind({ account })
     this.#log = this.#conn.log
@@ -2039,6 +2162,13 @@ function parseSection(spec: string): Section | null {
   const text = m[2]?.toUpperCase() as Section['text']
   if (text === 'MIME' && !part.length) return null
   return text ? { part, text } : { part }
+}
+
+/** A decision's text on one line (IMAP resp-text). */
+function decisionText(d: Decision, fallback: string): string {
+  const text = 'text' in d ? d.text : undefined
+  if (text === undefined) return fallback
+  return typeof text === 'string' ? text : text.join(' ')
 }
 
 /** A PARTIAL range as reported: low first (RFC 9394 §3). */
