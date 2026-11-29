@@ -89,13 +89,7 @@ describe('admin UI service', () => {
     assert.equal(r.headers.get('location'), '/admin/?x=1')
     assert.equal((await get('/admin/../etc/passwd')).status, 404)
     assert.equal((await get('/adminx')).status, 404)
-    for (const p of [
-      '/admin/%2e%2e%2fsecret',
-      '/admin/a%00b',
-      '/admin/a%5Cb',
-      '/admin/.env',
-      '/admin/%E0%A4%A',
-    ]) {
+    for (const p of ['/admin/%2e%2e%2fsecret', '/admin/a%00b', '/admin/a%5Cb', '/admin/.env', '/admin/%E0%A4%A']) {
       assert.equal((await get(p)).status, 400, p)
     }
     assert.equal((await get('/admin/nope.js')).status, 404)

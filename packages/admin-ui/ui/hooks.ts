@@ -55,7 +55,6 @@ export function useLoad<T>(load: () => Promise<T>, deps: readonly unknown[]): Lo
     loading: true,
   })
   const [tick, setTick] = useState(0)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `deps` are the caller's; `load` is a fresh closure each render
   useEffect(() => {
     let live = true
     setState((s) => ({ ...s, loading: true }))

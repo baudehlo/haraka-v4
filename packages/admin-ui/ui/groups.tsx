@@ -96,7 +96,9 @@ export function GroupDetail({ id }: { id: string }): JSX.Element {
     setProblem(null)
     void action.run(async () => {
       const found = (await session.directory.principals({ search: address, limit: 50 })).items.find(
-        (p) => p.name.toLowerCase() === address.toLowerCase() || p.emails.some((m) => m.toLowerCase() === address.toLowerCase()),
+        (p) =>
+          p.name.toLowerCase() === address.toLowerCase() ||
+          p.emails.some((m) => m.toLowerCase() === address.toLowerCase()),
       )
       if (found === undefined) throw new Error(`No account has the address ${address}.`)
       if (g.members?.includes(found.id)) throw new Error(`${address} is already a member.`)

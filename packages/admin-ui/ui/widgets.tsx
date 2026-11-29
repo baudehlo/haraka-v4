@@ -56,8 +56,8 @@ export function ConfirmButton({
       </button>
     )
   return (
-    <span class="confirm" role="group" aria-label={confirm}>
-      <span>{confirm}</span>
+    <fieldset class="confirm">
+      <legend>{confirm}</legend>
       <button
         type="button"
         class="danger small"
@@ -71,7 +71,7 @@ export function ConfirmButton({
       <button type="button" class="small" onClick={() => setAsking(false)}>
         Cancel
       </button>
-    </span>
+    </fieldset>
   )
 }
 

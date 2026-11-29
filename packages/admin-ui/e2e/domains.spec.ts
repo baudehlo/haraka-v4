@@ -81,9 +81,9 @@ test('DKIM rotation: generate pending, activation refused until published, activ
   const record = await page.evaluate(
     async ([d, s]) => {
       const r = await fetch(`/api/v1/onboard/domains/${d}/dkim`)
-      return ((await r.json()) as { keys: { selector: string; record: { name: string; type: string; value: string } }[] }).keys.find(
-        (k) => k.selector === s,
-      )?.record
+      return (
+        (await r.json()) as { keys: { selector: string; record: { name: string; type: string; value: string } }[] }
+      ).keys.find((k) => k.selector === s)?.record
     },
     [domain, second],
   )

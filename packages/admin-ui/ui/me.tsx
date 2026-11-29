@@ -157,7 +157,11 @@ function TwoStep(): JSX.Element {
           </div>
         </div>
       ) : (
-        <button type="button" disabled={action.busy} onClick={() => action.run(async () => setEnrolment(await session.auth.totpSetup()))}>
+        <button
+          type="button"
+          disabled={action.busy}
+          onClick={() => action.run(async () => setEnrolment(await session.auth.totpSetup()))}
+        >
           Set up two-step sign-in
         </button>
       )}

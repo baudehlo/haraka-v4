@@ -15,7 +15,7 @@ export interface MetricFamily {
 const SAMPLE = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+(\S+)(?:\s+\S+)?$/
 const LABEL = /([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"\s*,?\s*/g
 
-function unescape(v: string): string {
+function unescapeLabel(v: string): string {
   return v.replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c))
 }
 
@@ -42,7 +42,7 @@ export function parsePrometheus(text: string): MetricFamily[] {
     const meta = /^#\s+(HELP|TYPE)\s+(\S+)\s*(.*)$/.exec(line)
     if (meta) {
       const f = family(meta[2] as string)
-      if (meta[1] === 'HELP') f.help = unescape(meta[3] as string)
+      if (meta[1] === 'HELP') f.help = unescapeLabel(meta[3] as string)
       else f.type = meta[3] as string
       continue
     }
@@ -51,9 +51,14 @@ export function parsePrometheus(text: string): MetricFamily[] {
     if (!m) continue
     const name = m[1] as string
     const labels: Record<string, string> = {}
-    for (const l of (m[2] ?? '').matchAll(LABEL)) labels[l[1] as string] = unescape(l[2] as string)
-    const base = /_(bucket|sum|count)$/.test(name) && families.get(name.replace(/_(bucket|sum|count)$/, ''))?.type === 'histogram'
-    family(base ? name.replace(/_(bucket|sum|count)$/, '') : name).samples.push({ name, labels, value: number(m[3] as string) })
+    for (const l of (m[2] ?? '').matchAll(LABEL)) labels[l[1] as string] = unescapeLabel(l[2] as string)
+    const base =
+      /_(bucket|sum|count)$/.test(name) && families.get(name.replace(/_(bucket|sum|count)$/, ''))?.type === 'histogram'
+    family(base ? name.replace(/_(bucket|sum|count)$/, '') : name).samples.push({
+      name,
+      labels,
+      value: number(m[3] as string),
+    })
   }
   return [...families.values()]
 }

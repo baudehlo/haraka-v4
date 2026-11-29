@@ -482,10 +482,20 @@ pre {
 }
 
 .confirm {
-  display: inline-flex;
-  gap: 0.4em;
-  align-items: center;
-  flex-wrap: wrap;
+  display: inline-block;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.confirm legend {
+  float: left;
+  padding: 0;
+  margin-right: 0.4em;
+}
+
+.confirm button {
+  margin-right: 0.3em;
 }
 
 .secret {
@@ -609,12 +619,12 @@ td.value {
     grid-row: 2;
   }
 
-  .shell[data-menu="open"] .main {
-    grid-row: 3;
-  }
-
   .main {
     padding: 1em 0.8em 3em;
+  }
+
+  .shell[data-menu="open"] .main {
+    grid-row: 3;
   }
 
   .who {

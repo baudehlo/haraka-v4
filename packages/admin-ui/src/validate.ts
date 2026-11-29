@@ -129,4 +129,3 @@ export function quotaFrom(f: Readonly<Record<string, string>>): Quota | string {
   if (Number.isNaN(messages) || Number.isNaN(mailboxes)) return 'Message and mailbox quotas are whole numbers.'
   return { storage, messages, mailboxes }
 }
-

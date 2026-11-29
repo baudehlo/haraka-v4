@@ -58,45 +58,47 @@ export function Queue(): JSX.Element {
         </>
       }
     >
-      <form class="toolbar" role="search" aria-label="Queue filter" onSubmit={apply}>
-        <label>
-          State
-          <select name="state">
-            <option value="">Any</option>
-            <option value="ready">Ready</option>
-            <option value="deferred">Deferred</option>
-            <option value="leased">Being delivered</option>
-            <option value="quarantined">Quarantined</option>
-          </select>
-        </label>
-        <label>
-          Class
-          <select name="class">
-            <option value="">Any</option>
-            <option value="remote">remote</option>
-            <option value="local">local</option>
-            <option value="dsn">dsn</option>
-            <option value="report">report</option>
-          </select>
-        </label>
-        <label>
-          Recipient domain
-          <input name="domain" autocomplete="off" />
-        </label>
-        <label>
-          Sender
-          <input name="from" autocomplete="off" />
-        </label>
-        <label>
-          Recipient
-          <input name="rcpt" autocomplete="off" />
-        </label>
-        <label>
-          Older than (minutes)
-          <input name="olderThanMinutes" inputMode="numeric" size={5} />
-        </label>
-        <button type="submit">Filter</button>
-      </form>
+      <search aria-label="Queue filter">
+        <form class="toolbar" onSubmit={apply}>
+          <label>
+            State
+            <select name="state">
+              <option value="">Any</option>
+              <option value="ready">Ready</option>
+              <option value="deferred">Deferred</option>
+              <option value="leased">Being delivered</option>
+              <option value="quarantined">Quarantined</option>
+            </select>
+          </label>
+          <label>
+            Class
+            <select name="class">
+              <option value="">Any</option>
+              <option value="remote">remote</option>
+              <option value="local">local</option>
+              <option value="dsn">dsn</option>
+              <option value="report">report</option>
+            </select>
+          </label>
+          <label>
+            Recipient domain
+            <input name="domain" autocomplete="off" />
+          </label>
+          <label>
+            Sender
+            <input name="from" autocomplete="off" />
+          </label>
+          <label>
+            Recipient
+            <input name="rcpt" autocomplete="off" />
+          </label>
+          <label>
+            Older than (minutes)
+            <input name="olderThanMinutes" inputMode="numeric" size={5} />
+          </label>
+          <button type="submit">Filter</button>
+        </form>
+      </search>
       <ErrorText error={list.error ?? action.error} />
       {list.data === undefined ? (
         list.error ? null : (
@@ -238,9 +240,7 @@ export function QueueDetail({ id, explain }: { id: string; explain: boolean }): 
                     <th scope="row">{addressText(r.address)}</th>
                     <td>{r.status}</td>
                     <td class="num">{r.attempts}</td>
-                    <td class="break">
-                      {replyText(r.lastReply) || '—'}
-                    </td>
+                    <td class="break">{replyText(r.lastReply) || '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -294,7 +294,6 @@ export function QueueDetail({ id, explain }: { id: string; explain: boolean }): 
                 </thead>
                 <tbody>
                   {explainRows(why.data).map((d, i) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: decisions are an ordered log without ids
                     <tr key={i}>
                       <td>{d.hook}</td>
                       <td>{d.plugin}</td>

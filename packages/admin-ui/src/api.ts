@@ -24,7 +24,8 @@ export class ApiError extends Error {
     if (type === 'application/problem+json' || type === 'application/json') {
       try {
         const body = JSON.parse(text) as { type?: unknown; detail?: unknown; error?: unknown }
-        const detail = typeof body.detail === 'string' ? body.detail : typeof body.error === 'string' ? body.error : undefined
+        const detail =
+          typeof body.detail === 'string' ? body.detail : typeof body.error === 'string' ? body.error : undefined
         return new ApiError(res.status, typeof body.type === 'string' ? body.type : `http-${res.status}`, detail)
       } catch {
         // not JSON after all: fall through to the text form

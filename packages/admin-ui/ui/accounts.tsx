@@ -1,6 +1,14 @@
 import type { JSX } from 'preact'
 import { useState } from 'preact/hooks'
-import type { Credential, CreatedAppPassword, Principal, PrincipalInput, PrincipalKind, Quota, Role } from '../src/directory.ts'
+import type {
+  Credential,
+  CreatedAppPassword,
+  Principal,
+  PrincipalInput,
+  PrincipalKind,
+  Quota,
+  Role,
+} from '../src/directory.ts'
 import { formatTime } from '../src/format.ts'
 import { formatRoute } from '../src/routes.ts'
 import { addressList, emailAddress, formatBytes, passwordProblem, quotaFrom } from '../src/validate.ts'
@@ -51,7 +59,7 @@ export function Accounts(): JSX.Element {
   }
   return (
     <Page title="Accounts">
-      <div class="toolbar" role="search">
+      <search class="toolbar" aria-label="Find accounts">
         <label>
           Kind
           <select value={kind} onChange={(e) => setKind((e.currentTarget as HTMLSelectElement).value as PrincipalKind)}>
@@ -71,7 +79,7 @@ export function Accounts(): JSX.Element {
             onInput={(e) => setSearch((e.currentTarget as HTMLInputElement).value)}
           />
         </label>
-      </div>
+      </search>
       <ErrorText error={list.error} />
       {list.data === undefined ? (
         <Loading what="accounts" />
@@ -130,7 +138,13 @@ export function Accounts(): JSX.Element {
   )
 }
 
-export function PrincipalTable({ items, view }: { items: readonly Principal[]; view: 'accounts' | 'groups' }): JSX.Element {
+export function PrincipalTable({
+  items,
+  view,
+}: {
+  items: readonly Principal[]
+  view: 'accounts' | 'groups'
+}): JSX.Element {
   if (items.length === 0) return <p>None found.</p>
   return (
     <Table label={view === 'accounts' ? 'Accounts' : 'Groups and lists'}>
@@ -202,7 +216,8 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
   const save = useAction()
   const del = useAction()
   const [formError, setFormError] = useState<string | null>(null)
-  if (p.data === undefined) return <Page title="Account">{p.error ? <ErrorText error={p.error} /> : <Loading what="account" />}</Page>
+  if (p.data === undefined)
+    return <Page title="Account">{p.error ? <ErrorText error={p.error} /> : <Loading what="account" />}</Page>
   const principal = p.data
   const update = (input: PrincipalInput, message: string) =>
     save.run(async () => {
@@ -240,7 +255,10 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
           class={principal.disabled ? 'primary' : 'danger'}
           disabled={save.busy}
           onClick={() =>
-            update({ disabled: !principal.disabled }, `${principal.disabled ? 'Enabled' : 'Disabled'} ${principal.name}`)
+            update(
+              { disabled: !principal.disabled },
+              `${principal.disabled ? 'Enabled' : 'Disabled'} ${principal.name}`,
+            )
           }
         >
           {principal.disabled ? 'Enable account' : 'Disable account'}
@@ -265,10 +283,11 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
           {access.operator ? (
             <label>
               Tenant
-              <select name="tenant" defaultValue={principal.tenant ?? ''}>
+              <select name="tenant">
                 <option value="">None</option>
                 {(tenants.data ?? []).map((t) => (
-                  <option key={t.id} value={t.id}>
+                  // `selected` on the option: Preact sets a select's defaultValue before its options exist
+                  <option key={t.id} value={t.id} selected={t.id === principal.tenant}>
                     {t.name} ({t.id})
                   </option>
                 ))}

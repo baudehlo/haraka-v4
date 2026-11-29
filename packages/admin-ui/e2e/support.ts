@@ -27,7 +27,7 @@ export async function signIn(page: Page, username: string, password: string): Pr
   await page.goto('/admin/')
   await page.getByLabel('Username or email').fill(username)
   await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
 }
 

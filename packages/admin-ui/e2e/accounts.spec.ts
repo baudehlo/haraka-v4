@@ -8,7 +8,7 @@ test('create an account with a quota, then alias, group, disable, password and a
   const name = `${unique('acct')}@admin.test`
   await page.getByRole('link', { name: 'Accounts', exact: true }).click()
   const form = page.getByRole('region', { name: 'New account' })
-  await form.getByLabel('Email address').fill('nope')
+  await form.getByLabel('Email address').fill('nope@localhost')
   await form.getByRole('button', { name: 'Create account' }).click()
   await expect(form.getByRole('alert')).toContainText('not a valid email')
   await form.getByLabel('Email address').fill(name)
@@ -76,7 +76,9 @@ test('create an account with a quota, then alias, group, disable, password and a
   await expect(aliasForm.getByRole('alert')).toContainText('bogus')
   await aliasForm.getByLabel(/^Targets/).fill(name)
   await aliasForm.getByRole('button', { name: 'Save alias' }).click()
-  await expect(page.getByRole('table', { name: 'Aliases' }).getByRole('row').filter({ hasText: alias })).toContainText(name)
+  await expect(page.getByRole('table', { name: 'Aliases' }).getByRole('row').filter({ hasText: alias })).toContainText(
+    name,
+  )
 
   // group with the account as a member
   await page.getByRole('link', { name: 'Groups & lists' }).click()
@@ -116,7 +118,7 @@ test('tenants and the tenant-admin role', async ({ page }) => {
   const tenant = unique('t')
   await page.getByRole('link', { name: 'Tenants' }).click()
   await page.getByLabel('Tenant id').fill(tenant)
-  await page.getByLabel('Name').fill('Globex')
+  await page.getByLabel('Name', { exact: true }).fill('Globex')
   await page.getByRole('button', { name: 'Save tenant' }).click()
   await expect(page.getByRole('table', { name: 'Tenants' })).toContainText('Globex')
   await page.getByRole('link', { name: 'Accounts', exact: true }).click()

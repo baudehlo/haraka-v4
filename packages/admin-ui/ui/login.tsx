@@ -1,4 +1,5 @@
 import type { JSX } from 'preact'
+import { useEffect, useRef } from 'preact/hooks'
 import type { AdminSession } from '../src/session.ts'
 import { totpCode } from '../src/validate.ts'
 import { formValues, useStore } from './hooks.ts'
@@ -47,6 +48,9 @@ export function Login({ session, title }: { session: AdminSession; title: string
 }
 
 export function TotpStep({ session, title }: { session: AdminSession; title: string }): JSX.Element {
+  const input = useRef<HTMLInputElement>(null)
+  // `autofocus` acts only on page load; this step replaces the sign-in form without one
+  useEffect(() => input.current?.focus(), [])
   const busy = useStore(session.store, (s) => s.busy)
   const error = useStore(session.store, (s) => s.error)
   const submit = (e: Event): void => {
@@ -71,7 +75,7 @@ export function TotpStep({ session, title }: { session: AdminSession; title: str
             pattern="[0-9 ]*"
             maxLength={7}
             required
-            autofocus
+            ref={input}
           />
         </label>
         <ErrorText error={error} />

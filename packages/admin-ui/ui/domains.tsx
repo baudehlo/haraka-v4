@@ -217,7 +217,12 @@ export function DkimCard({
                 {manage ? (
                   <td class="actions">
                     {k.state === 'pending' ? (
-                      <button type="button" class="small" disabled={action.busy} onClick={() => activate(k.selector, false)}>
+                      <button
+                        type="button"
+                        class="small"
+                        disabled={action.busy}
+                        onClick={() => activate(k.selector, false)}
+                      >
                         Activate
                       </button>
                     ) : null}
@@ -288,7 +293,11 @@ export function DomainWizard({ domain }: { domain: string | null }): JSX.Element
     <Page title={state.domain ? `Set up ${state.domain}` : 'Add a domain'}>
       <ol class="steps" aria-label="Setup steps">
         {STEPS.map((s, i) => (
-          <li key={s} class={i < current ? 'done' : i === current ? 'current' : ''} aria-current={i === current ? 'step' : undefined}>
+          <li
+            key={s}
+            class={i < current ? 'done' : i === current ? 'current' : ''}
+            aria-current={i === current ? 'step' : undefined}
+          >
             {STEP_LABEL[s]}
           </li>
         ))}
@@ -375,8 +384,8 @@ export function DomainWizard({ domain }: { domain: string | null }): JSX.Element
       {state.step === 'done' && state.domain ? (
         <div role="status">
           <p>
-            <strong>{state.domain}</strong> is set up. Add accounts and aliases for it, and re-run the DNS check from the
-            domain page after any DNS change.
+            <strong>{state.domain}</strong> is set up. Add accounts and aliases for it, and re-run the DNS check from
+            the domain page after any DNS change.
           </p>
           <p class="buttons">
             <a class="button primary" href={formatRoute({ view: 'accounts' })}>

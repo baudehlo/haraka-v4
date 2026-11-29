@@ -30,7 +30,9 @@ test('the app runs under its CSP without violations', async ({ page }) => {
   await page.exposeFunction('cspViolation', (v: string) => violations.push(v))
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (e) =>
-      (window as unknown as { cspViolation: (v: string) => void }).cspViolation(`${e.violatedDirective} ${e.blockedURI}`),
+      (window as unknown as { cspViolation: (v: string) => void }).cspViolation(
+        `${e.violatedDirective} ${e.blockedURI}`,
+      ),
     )
   })
   await signIn(page, OPERATOR.username, OPERATOR.password)
@@ -59,7 +61,12 @@ test('writes without the CSRF token are refused, even with the session cookie', 
     })
     const logout = await fetch('/auth/logout', { method: 'POST' })
     const tenants = await (await fetch('/api/v1/directory/tenants')).json()
-    return [put.status, dkim.status, logout.status, (tenants as { items: { id: string }[] }).items.some((t) => t.id === 'csrf-probe')]
+    return [
+      put.status,
+      dkim.status,
+      logout.status,
+      (tenants as { items: { id: string }[] }).items.some((t) => t.id === 'csrf-probe'),
+    ]
   })
   expect(statuses).toEqual([403, 403, 403, false])
   // still signed in
@@ -71,6 +78,6 @@ test('a session that ends server-side sends the app back to sign-in', async ({ p
   await signIn(page, OPERATOR.username, OPERATOR.password)
   await context.clearCookies()
   await page.getByRole('link', { name: 'Accounts', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
   await expect(page.getByRole('alert')).toContainText('session has ended')
 })

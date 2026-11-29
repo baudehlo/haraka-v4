@@ -95,10 +95,7 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
           <ul>
             {nav.map((s) => (
               <li key={s.view}>
-                <a
-                  href={formatRoute({ view: s.view })}
-                  aria-current={effective.view === s.view ? 'page' : undefined}
-                >
+                <a href={formatRoute({ view: s.view })} aria-current={effective.view === s.view ? 'page' : undefined}>
                   {s.label}
                 </a>
               </li>

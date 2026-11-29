@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { reverseName } from '@haraka/onboard'
-import { ApiClient, ApiError } from '../src/api.ts'
+import { ApiClient, type ApiError } from '../src/api.ts'
 import { describeError } from '../src/format.ts'
 import { sortKeys } from '../src/onboard.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
@@ -90,7 +90,10 @@ describe('session', () => {
     })
     const wrong = new ApiClient({ base: `${suite.url}/api/v1`, csrf: () => 'not-the-token', fetch: f })
     await assert.rejects(wrong.delete('/directory/tenants/csrf-test'), /csrf/)
-    assert.equal((await s.directory.tenants()).some((t) => t.id === 'csrf-test'), false)
+    assert.equal(
+      (await s.directory.tenants()).some((t) => t.id === 'csrf-test'),
+      false,
+    )
   })
 
   test('TOTP: enrol, sign in with the code step, wrong code stays on it, disable', async () => {
@@ -186,14 +189,32 @@ describe('directory', () => {
       roles: ['tenant-admin'],
       password: 'tenant-password',
     })
-    const group = await d.createPrincipal({ kind: 'group', name: `team@${domain}`, emails: [`team@${domain}`], tenant, members: [alice.id] })
+    const group = await d.createPrincipal({
+      kind: 'group',
+      name: `team@${domain}`,
+      emails: [`team@${domain}`],
+      tenant,
+      members: [alice.id],
+    })
     assert.deepEqual(group.members, [alice.id])
     const page = await d.principals({ kind: 'group', tenant })
-    assert.deepEqual(page.items.map((p) => p.name), [`team@${domain}`])
-    assert.equal((await d.principals({ search: 'alice@', limit: 5 })).items.some((p) => p.id === alice.id), true)
+    assert.deepEqual(
+      page.items.map((p) => p.name),
+      [`team@${domain}`],
+    )
+    assert.equal(
+      (await d.principals({ search: 'alice@', limit: 5 })).items.some((p) => p.id === alice.id),
+      true,
+    )
     await d.putAlias(`sales@${domain}`, [`alice@${domain}`])
-    assert.deepEqual((await d.aliases(domain)).map((a) => a.address), [`sales@${domain}`])
-    const updated = await d.updatePrincipal(alice.id, { disabled: true, quota: { storage: 2048, messages: 10, mailboxes: null } })
+    assert.deepEqual(
+      (await d.aliases(domain)).map((a) => a.address),
+      [`sales@${domain}`],
+    )
+    const updated = await d.updatePrincipal(alice.id, {
+      disabled: true,
+      quota: { storage: 2048, messages: 10, mailboxes: null },
+    })
     assert.equal(updated.disabled, true)
     assert.equal(updated.quota?.messages, 10)
     await d.setPassword(admin.id, 'tenant-password-2')
@@ -202,18 +223,31 @@ describe('directory', () => {
     assert.ok(app.secret.length > 10)
     assert.ok((await d.credentials(alice.id)).some((c) => c.id === app.id && c.label === 'phone'))
     await d.revokeCredential(alice.id, app.id)
-    assert.equal((await d.credentials(alice.id)).some((c) => c.id === app.id), false)
+    assert.equal(
+      (await d.credentials(alice.id)).some((c) => c.id === app.id),
+      false,
+    )
 
     // the tenant admin sees its tenant only, cannot create domains, and cannot reach operator routes
     const ta = await signedIn(`admin@${domain}`, 'tenant-password-2')
     assert.equal(ta.state.access?.tenantAdmin, true)
-    assert.deepEqual((await ta.directory.domains()).map((x) => x.name), [domain])
+    assert.deepEqual(
+      (await ta.directory.domains()).map((x) => x.name),
+      [domain],
+    )
     assert.ok((await ta.directory.principals()).items.every((p) => p.tenant === tenant))
-    await assert.rejects(ta.directory.putDomain({ name: `${unique('x')}.test`, tenant, kind: 'local' }), (e: ApiError) => e.status === 403)
+    await assert.rejects(
+      ta.directory.putDomain({ name: `${unique('x')}.test`, tenant, kind: 'local' }),
+      (e: ApiError) => e.status === 403,
+    )
     await assert.rejects(ta.bans.list(), (e: ApiError) => e.status === 403)
     await assert.rejects(ta.directory.principal(s.state.principal?.id as string), (e: ApiError) => e.status === 404)
     assert.match(describeError(await ta.bans.list().catch((e) => e)), /permission/)
-    const bob = await ta.directory.createPrincipal({ name: `bob@${domain}`, emails: [`bob@${domain}`], password: 'bob-password-1' })
+    const bob = await ta.directory.createPrincipal({
+      name: `bob@${domain}`,
+      emails: [`bob@${domain}`],
+      password: 'bob-password-1',
+    })
     assert.equal(bob.tenant, tenant)
 
     // clean-up order matters: aliases and principals before the domain and tenant
@@ -235,7 +269,10 @@ describe('directory', () => {
     const password = (await u.me.credentials()).find((c) => c.kind !== 'app-password')
     if (password) await assert.rejects(u.me.revoke(password.id), (e: ApiError) => e.status === 404)
     await u.me.revoke(created.id)
-    assert.equal((await u.me.credentials()).some((c) => c.id === created.id), false)
+    assert.equal(
+      (await u.me.credentials()).some((c) => c.id === created.id),
+      false,
+    )
     await assert.rejects(u.directory.principals(), (e: ApiError) => e.status === 403)
   })
 })
@@ -356,7 +393,12 @@ describe('server core', () => {
     const health = await s.server.readyz()
     assert.equal(health.ready, true)
     for (const to of ['one@a.defer.test', 'two@b.defer.test'])
-      await sendMail({ port: suite.smtp.submission, from: name, to: [to], auth: { username: name, password: 'queue-password' } })
+      await sendMail({
+        port: suite.smtp.submission,
+        from: name,
+        to: [to],
+        auth: { username: name, password: 'queue-password' },
+      })
     let items: Awaited<ReturnType<typeof s.server.queue>>['items'] = []
     for (let i = 0; i < 50; i++) {
       items = (await s.server.queue({ from: name })).items

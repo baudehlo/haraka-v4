@@ -11,13 +11,17 @@ import {
 export const passkeysSupported = (): boolean => typeof window.PublicKeyCredential === 'function'
 
 export async function getPasskey(o: LoginOptionsJson): Promise<CredentialJson> {
-  const c = await navigator.credentials.get({ publicKey: requestOptions(o) as unknown as PublicKeyCredentialRequestOptions })
+  const c = await navigator.credentials.get({
+    publicKey: requestOptions(o) as unknown as PublicKeyCredentialRequestOptions,
+  })
   if (c === null) throw new Error('No passkey was chosen.')
   return credentialJson(c as unknown as BrowserCredential)
 }
 
 export async function createPasskey(o: RegisterOptionsJson): Promise<CredentialJson> {
-  const c = await navigator.credentials.create({ publicKey: creationOptions(o) as unknown as PublicKeyCredentialCreationOptions })
+  const c = await navigator.credentials.create({
+    publicKey: creationOptions(o) as unknown as PublicKeyCredentialCreationOptions,
+  })
   if (c === null) throw new Error('No passkey was created.')
   return credentialJson(c as unknown as BrowserCredential)
 }

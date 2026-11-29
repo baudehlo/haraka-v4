@@ -72,7 +72,17 @@ test('mobile width: the menu button opens the navigation and nothing overflows',
 
 test('every form control has an accessible name', async ({ page }) => {
   await signIn(page, OPERATOR.username, OPERATOR.password)
-  for (const view of ['domains/new', 'accounts', 'groups', 'aliases', 'tenants', 'queue', 'bans', 'certificates', 'me']) {
+  for (const view of [
+    'domains/new',
+    'accounts',
+    'groups',
+    'aliases',
+    'tenants',
+    'queue',
+    'bans',
+    'certificates',
+    'me',
+  ]) {
     await page.goto(`/admin/#/${view}`)
     await expect(page.locator('#page-title')).toBeVisible()
     await page.waitForLoadState('networkidle')

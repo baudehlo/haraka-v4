@@ -45,7 +45,16 @@ test('domain names', () => {
 
 test('addresses and address lists', () => {
   assert.equal(emailAddress(' Alice@Example.COM '), 'Alice@example.com')
-  for (const bad of ['alice', '@example.com', 'a b@example.com', '.a@example.com', 'a.@example.com', 'a..b@example.com', 'a@b', `${'a'.repeat(65)}@example.com`])
+  for (const bad of [
+    'alice',
+    '@example.com',
+    'a b@example.com',
+    '.a@example.com',
+    'a.@example.com',
+    'a..b@example.com',
+    'a@b',
+    `${'a'.repeat(65)}@example.com`,
+  ])
     assert.equal(emailAddress(bad), null, bad)
   assert.deepEqual(addressList('a@example.com, b@example.com;\nnope a@example.com'), {
     ok: ['a@example.com', 'b@example.com'],
@@ -83,9 +92,29 @@ test('sizes, counts, durations', () => {
 })
 
 test('ban targets', () => {
-  for (const ok of ['192.0.2.1', '192.0.2.0/24', '2001:db8::1', '2001:DB8::/32', '::1', '::ffff:192.0.2.1', '1:2:3:4:5:6:7:8'])
+  for (const ok of [
+    '192.0.2.1',
+    '192.0.2.0/24',
+    '2001:db8::1',
+    '2001:DB8::/32',
+    '::1',
+    '::ffff:192.0.2.1',
+    '1:2:3:4:5:6:7:8',
+  ])
     assert.equal(banTarget(ok), ok.toLowerCase(), ok)
-  for (const bad of ['', '256.1.1.1', '192.0.2.0/33', '2001:db8::/129', 'a/b/c', '1::2::3', 'host.example', '1:2:3:4:5:6:7', '::ffff:999.1.1.1', '12345::', '192.0.2.0/x'])
+  for (const bad of [
+    '',
+    '256.1.1.1',
+    '192.0.2.0/33',
+    '2001:db8::/129',
+    'a/b/c',
+    '1::2::3',
+    'host.example',
+    '1:2:3:4:5:6:7',
+    '::ffff:999.1.1.1',
+    '12345::',
+    '192.0.2.0/x',
+  ])
     assert.equal(banTarget(bad), null, bad)
 })
 
@@ -114,12 +143,18 @@ test('times', () => {
 test('describeError', () => {
   assert.equal(describeError(new Error('boom')), 'boom')
   assert.equal(describeError('plain'), 'plain')
-  assert.match(describeError(new ApiError(409, 'conflict', 'domain exists')), /^That already exists\. \(domain exists\)$/)
+  assert.match(
+    describeError(new ApiError(409, 'conflict', 'domain exists')),
+    /^That already exists\. \(domain exists\)$/,
+  )
   assert.match(describeError(new ApiError(403, 'csrf', 'missing token')), /cross-site request\. Reload/)
   assert.match(describeError(new ApiError(401, OPERATOR_REQUIRED, 'operator credentials required')), /admin token/)
   assert.equal(describeError(new ApiError(418, 'teapot', 'short and stout')), 'short and stout (418)')
   assert.equal(describeError(new ApiError(500, 'http-500')), 'The server answered 500.')
-  assert.equal(describeError(new ApiError(404, 'not-found')), 'Not found. It may have been deleted, or it belongs to another tenant.')
+  assert.equal(
+    describeError(new ApiError(404, 'not-found')),
+    'Not found. It may have been deleted, or it belongs to another tenant.',
+  )
 })
 
 test('ApiError.from reads problem details, core JSON and text', async () => {
@@ -129,12 +164,17 @@ test('ApiError.from reads problem details, core JSON and text', async () => {
       headers: { 'content-type': 'application/problem+json' },
     }),
   )
-  assert.deepEqual([problem.status, problem.type, problem.detail, problem.message], [409, 'conflict', 'x', 'conflict: x'])
+  assert.deepEqual(
+    [problem.status, problem.type, problem.detail, problem.message],
+    [409, 'conflict', 'x', 'conflict: x'],
+  )
   const core = await ApiError.from(
     new Response('{"error":"not found"}', { status: 404, headers: { 'content-type': 'application/json' } }),
   )
   assert.deepEqual([core.type, core.detail], ['http-404', 'not found'])
-  const bad = await ApiError.from(new Response('{oops', { status: 400, headers: { 'content-type': 'application/json' } }))
+  const bad = await ApiError.from(
+    new Response('{oops', { status: 400, headers: { 'content-type': 'application/json' } }),
+  )
   assert.deepEqual([bad.type, bad.detail], ['http-400', '{oops'])
   const text = await ApiError.from(new Response('nope\n', { status: 401 }))
   assert.deepEqual([text.type, text.detail, text.message], ['http-401', 'nope', 'http-401: nope'])
@@ -196,7 +236,10 @@ test('parsePrometheus and summarize', () => {
     pluginErrors: null,
   })
   assert.equal(summarize([]).messagesIn, null)
-  assert.equal(summarize(parsePrometheus('haraka_plugin_errors_total{plugin="a"} 2\nharaka_decisions_total 1')).pluginErrors, 2)
+  assert.equal(
+    summarize(parsePrometheus('haraka_plugin_errors_total{plugin="a"} 2\nharaka_decisions_total 1')).pluginErrors,
+    2,
+  )
 })
 
 test('routes', () => {
@@ -272,9 +315,12 @@ test('zone file lines and record labels', () => {
     record: rec({}),
   })
   assert.deepEqual(
-    sortKeys([key('r', 'retired', '1'), key('p1', 'pending', '1'), key('a', 'active', '0'), key('p2', 'pending', '2')]).map(
-      (k) => k.selector,
-    ),
+    sortKeys([
+      key('r', 'retired', '1'),
+      key('p1', 'pending', '1'),
+      key('a', 'active', '0'),
+      key('p2', 'pending', '2'),
+    ]).map((k) => k.selector),
     ['a', 'p2', 'p1', 'r'],
   )
 })
@@ -315,24 +361,38 @@ test('queue helpers', () => {
         attempts: 1,
         lastReply: { code: 451, enhanced: '4.4.3', lines: ['DNS', 'failed'] },
       },
-      { address: { user: 'f', host: 'x.net' }, status: 'pending', attempts: 0, lastReply: { code: 421, lines: ['later'] } },
+      {
+        address: { user: 'f', host: 'x.net' },
+        status: 'pending',
+        attempts: 0,
+        lastReply: { code: 421, lines: ['later'] },
+      },
     ],
   })
   assert.equal(lastError(deferred), '451 4.4.3 DNS failed')
   assert.deepEqual(pendingRecipients(deferred), ['e@x.net', 'f@x.net'])
   assert.equal(lastError(item({ quarantined: { reason: 'crashed 5 times', at: 1 } })), 'crashed 5 times')
   assert.equal(lastError(item({})), '')
-  assert.deepEqual(filterFromForm({ class: ' remote ', domain: 'X.NET', from: '', rcpt: 'b@x.net', state: 'deferred', olderThanMinutes: '10' }, 1_000_000), {
-    class: 'remote',
-    domain: 'x.net',
-    rcpt: 'b@x.net',
-    state: 'deferred',
-    olderThan: 400_000,
-  })
+  assert.deepEqual(
+    filterFromForm(
+      { class: ' remote ', domain: 'X.NET', from: '', rcpt: 'b@x.net', state: 'deferred', olderThanMinutes: '10' },
+      1_000_000,
+    ),
+    {
+      class: 'remote',
+      domain: 'x.net',
+      rcpt: 'b@x.net',
+      state: 'deferred',
+      olderThan: 400_000,
+    },
+  )
   assert.deepEqual(filterFromForm({ state: 'bogus', olderThanMinutes: 'x' }, 0), {})
   assert.deepEqual(filterFromForm({ from: 'a@b.c', state: 'leased' }, 0), { from: 'a@b.c', state: 'leased' })
   assert.equal(queueQuery({}), '')
-  assert.equal(queueQuery({ domain: 'x.net', olderThan: 5, state: 'ready' }, { limit: '10' }, 'c1'), '?domain=x.net&state=ready&older_than=5&limit=10&cursor=c1')
+  assert.equal(
+    queueQuery({ domain: 'x.net', olderThan: 5, state: 'ready' }, { limit: '10' }, 'c1'),
+    '?domain=x.net&state=ready&older_than=5&limit=10&cursor=c1',
+  )
 })
 
 test('QR code path', () => {
@@ -410,7 +470,13 @@ test('WebAuthn JSON ⇄ browser buffers', () => {
   assert.deepEqual([...created.challenge], [0, 1])
   assert.deepEqual([...created.user.id], [112, 49])
   assert.deepEqual([...(created.excludeCredentials[0]?.id ?? [])], [1, 2])
-  const req = requestOptions({ challenge: 'AQ', rpId: 'localhost', timeout: 1, userVerification: 'required', allowCredentials: [] })
+  const req = requestOptions({
+    challenge: 'AQ',
+    rpId: 'localhost',
+    timeout: 1,
+    userVerification: 'required',
+    allowCredentials: [],
+  })
   assert.deepEqual([...req.challenge], [1])
   const json = credentialJson({
     id: 'id1',

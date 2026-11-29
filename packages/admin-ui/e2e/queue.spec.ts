@@ -8,10 +8,15 @@ test('queue: real deferred items listed, filtered, explained, retried and delete
   const port = Number(process.env.ADMIN_E2E_SUBMISSION)
   const domains = [`${unique('a')}.defer.test`, `${unique('b')}.defer.test`]
   for (const d of domains)
-    await sendMail({ port, from: sender.name, to: [`rcpt@${d}`], auth: { username: sender.name, password: sender.password } })
+    await sendMail({
+      port,
+      from: sender.name,
+      to: [`rcpt@${d}`],
+      auth: { username: sender.name, password: sender.password },
+    })
 
   await signIn(page, OPERATOR.username, OPERATOR.password)
-  await page.getByRole('link', { name: 'Queue' }).click()
+  await page.getByRole('link', { name: 'Queue', exact: true }).click()
   const filter = page.getByRole('search', { name: 'Queue filter' })
   await filter.getByLabel('Sender').fill(sender.name)
   await filter.getByLabel('State').selectOption('deferred')
@@ -28,6 +33,9 @@ test('queue: real deferred items listed, filtered, explained, retried and delete
 
   await page.getByRole('button', { name: 'Retry matching now' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Retrying 1 item now' })).toBeVisible()
+  // retried items leave the deferred state until outbound defers them again
+  await filter.getByLabel('State').selectOption('')
+  await filter.getByRole('button', { name: 'Filter' }).click()
 
   await table.getByRole('link', { name: sender.name }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Queue item' })).toBeVisible()

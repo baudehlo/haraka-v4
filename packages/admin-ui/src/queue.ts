@@ -44,7 +44,8 @@ export const explainRows = (e: Explanation): ExplainRow[] =>
   }))
 
 /** A change's value for display; absent values are `—`. */
-export const changeValue = (v: unknown): string => (v === undefined ? '—' : typeof v === 'string' ? v : JSON.stringify(v))
+export const changeValue = (v: unknown): string =>
+  v === undefined ? '—' : typeof v === 'string' ? v : JSON.stringify(v)
 
 export const pendingRecipients = (item: QueueItem): string[] =>
   item.rcpts.filter((r) => r.status === 'pending' || r.status === 'deferred').map((r) => addressText(r.address))

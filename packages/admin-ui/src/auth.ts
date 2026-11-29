@@ -121,7 +121,9 @@ export class AuthClient {
 
   /** Without a username the authenticator offers its discoverable passkeys for this site. */
   async passkeyLoginOptions(username?: string): Promise<LoginOptionsJson> {
-    return (await (await this.#call('/webauthn/login/options', 'POST', username ? { username } : {})).json()) as LoginOptionsJson
+    return (await (
+      await this.#call('/webauthn/login/options', 'POST', username ? { username } : {})
+    ).json()) as LoginOptionsJson
   }
 
   async passkeyLogin(credential: CredentialJson): Promise<AuthSession> {

@@ -57,7 +57,9 @@ export function DoctorTable({ report }: { report: DoctorReport }): JSX.Element {
   return (
     <>
       <p role="status" class="doctor-summary">
-        <Badge kind={report.ok ? 'ok' : 'error'}>{report.ok ? 'All required records are right' : 'Needs attention'}</Badge>{' '}
+        <Badge kind={report.ok ? 'ok' : 'error'}>
+          {report.ok ? 'All required records are right' : 'Needs attention'}
+        </Badge>{' '}
         {Object.entries(counts)
           .map(([k, v]) => `${v} ${(STATUS[k] ?? k).toLowerCase()}`)
           .join(', ')}{' '}

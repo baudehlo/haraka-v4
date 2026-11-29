@@ -108,7 +108,11 @@ export class ServerApi {
         return await this.#api.get<HealthReport>('/readyz')
       } catch (err) {
         if (err instanceof ApiError && err.status === 503 && err.type === 'http-503') {
-          return { live: true, ready: false, checks: [{ name: 'server', ok: false, detail: err.detail ?? 'not ready' }] }
+          return {
+            live: true,
+            ready: false,
+            checks: [{ name: 'server', ok: false, detail: err.detail ?? 'not ready' }],
+          }
         }
         throw err
       }
