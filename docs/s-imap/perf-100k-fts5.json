@@ -236,10 +236,7 @@
     {
       "name": "status",
       "command": "STATUS INBOX (MESSAGES UNSEEN UIDNEXT)",
-      "head": [
-        "* STATUS INBOX (MESSAGES 100000 UNSEEN 19890 UIDNEXT 100001)",
-        "T16 OK Status completed"
-      ],
+      "head": ["* STATUS INBOX (MESSAGES 100000 UNSEEN 19890 UIDNEXT 100001)", "T16 OK Status completed"],
       "runs": [
         {
           "ms": 8.634374999999977,
@@ -484,10 +481,7 @@
     {
       "name": "search-message-id",
       "command": "UID SEARCH HEADER Message-ID <50000.perf@example.test>",
-      "head": [
-        "* SEARCH 50000",
-        "T29 OK Search completed"
-      ],
+      "head": ["* SEARCH 50000", "T29 OK Search completed"],
       "runs": [
         {
           "ms": 42.40995900000007,
@@ -606,10 +600,7 @@
     {
       "name": "search-body-rare",
       "command": "UID SEARCH BODY TK50000X",
-      "head": [
-        "* SEARCH 50000",
-        "T35 OK Search completed"
-      ],
+      "head": ["* SEARCH 50000", "T35 OK Search completed"],
       "runs": [
         {
           "ms": 17.48433299999988,
@@ -667,10 +658,7 @@
     {
       "name": "search-text-rare",
       "command": "UID SEARCH TEXT TK50000X",
-      "head": [
-        "* SEARCH 50000",
-        "T38 OK Search completed"
-      ],
+      "head": ["* SEARCH 50000", "T38 OK Search completed"],
       "runs": [
         {
           "ms": 16.26279199999999,

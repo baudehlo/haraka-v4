@@ -30,7 +30,11 @@ export function settingsFromConfig(c: ImapConfig, starttls: boolean, hostname: s
     acl: x.acl,
     metadata: x.metadata,
     uidonly: x.uidonly,
-    disabled: x.disabled,
+    notify: x.notify,
+    urlauth: x.urlauth,
+    multisearch: x.multisearch,
+    // CATENATE and UIDBATCHES have no session switch of their own: off means not advertised
+    disabled: [...x.disabled, ...(x.catenate ? [] : ['CATENATE']), ...(x.uidbatches ? [] : ['UIDBATCHES'])],
   }
 }
 
