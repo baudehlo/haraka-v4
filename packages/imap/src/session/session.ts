@@ -10,6 +10,7 @@ import type {
   Uid,
 } from '@haraka/core'
 import type { DirectoryBackend, SaslContext, SaslExchange, SaslService } from '@haraka/auth'
+import type { BanService } from '@haraka/ban'
 import {
   type AccountStore,
   type AppendInput,
@@ -148,6 +149,8 @@ export interface SessionDeps {
   readonly shared: ImapShared
   /** Quota limits come from the directory (07 §4.3); without one, QUOTA reports usage only. */
   readonly directory?: DirectoryBackend
+  /** Auto-ban (07 §4.3): a banned IP gets BYE at connect; failures are recorded by the SASL service. */
+  readonly ban?: BanService
   /** The IMAP hooks (08 §3); without a kernel the session runs with no plugins. */
   readonly kernel?: HookKernel<ImapHooks>
   readonly now?: () => number
@@ -332,6 +335,7 @@ export class ImapSession {
       tls: this.#conn.info.tls ?? this.#tlsInfo,
       service: 'imap',
       host: this.#s.hostname,
+      sessionId: this.#conn.id,
     }
   }
 
@@ -352,6 +356,21 @@ export class ImapSession {
       return
     }
     this.#ipCounted = true
+    if (this.#deps.ban || this.#deps.kernel) return this.#admit()
+    this.#greet()
+  }
+
+  async #admit(): Promise<void> {
+    const verdict = await this.#deps.ban?.isBanned(this.#conn.info.remote.ip, this.#conn.signal)
+    if (verdict?.banned) {
+      this.#log.notice(`refused banned ${this.#conn.info.remote.ip}${verdict.reason ? `: ${verdict.reason}` : ''}`)
+      this.#send([
+        { type: 'status', status: 'BYE', code: { code: 'UNAVAILABLE' }, text: 'Too many failures; try again later' },
+      ])
+      this.#conn.submit({ type: 'logout' })
+      this.#closed = true
+      return
+    }
     const kernel = this.#deps.kernel
     if (kernel) return this.#connectHook(kernel)
     this.#greet()
@@ -775,10 +794,13 @@ export class ImapSession {
   #authFailed(tag: string, username: string, reason: string): Reply {
     this.#authFailures++
     this.#log.notice(`auth failed user=${JSON.stringify(username)} reason=${reason}`)
-    const temporary = reason === 'temporary'
-    const response = tagged(tag, 'NO', temporary ? 'Temporary authentication failure' : 'Authentication failed', {
-      code: temporary ? 'UNAVAILABLE' : 'AUTHENTICATIONFAILED',
-    })
+    const temporary = reason === 'temporary' || reason === 'too-many-attempts'
+    const response =
+      reason === 'mechanism-unavailable'
+        ? tagged(tag, 'NO', 'Authentication needs TLS', { code: 'PRIVACYREQUIRED' })
+        : tagged(tag, 'NO', temporary ? 'Temporary authentication failure' : 'Authentication failed', {
+            code: temporary ? 'UNAVAILABLE' : 'AUTHENTICATIONFAILED',
+          })
     if (this.#authFailures < 3) return { responses: [response] }
     this.#closed = true
     return {

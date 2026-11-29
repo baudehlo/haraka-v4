@@ -1,4 +1,5 @@
 import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
+import { banServiceRef } from '@haraka/ban'
 import type { HookKernel } from '@haraka/core'
 import { schema } from '@haraka/config'
 import { storeServiceRef } from '@haraka/store'
@@ -49,6 +50,7 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
   const handle = await ctx.config.load('imap.ini', schema(imapConfigShape))
   const shared = new ImapShared()
   const directory = ctx.services.find(directoryServiceRef)
+  const ban = ctx.services.find(banServiceRef)
   const common = {
     store: ctx.services.get(storeServiceRef),
     sasl: ctx.services.get(saslServiceRef),
@@ -56,6 +58,7 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
     // HarakaHooks includes ImapHooks; the kernel is generic over the whole map
     kernel: ctx.kernel as unknown as HookKernel<ImapHooks>,
     ...(directory ? { directory } : {}),
+    ...(ban ? { ban } : {}),
   }
   const settings = (starttls: boolean) => () => settingsFromConfig(handle.current().value, starttls, ctx.me)
   const cfg = handle.current().value

@@ -1,3 +1,4 @@
+import type { BanService } from '@haraka/ban'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -133,6 +134,7 @@ export interface ServerOptions {
   /** Defaults to a fresh in-memory store with an account per user. */
   readonly store?: StoreService
   readonly idleMs?: number
+  readonly ban?: BanService
 }
 
 export interface TestServer {
@@ -204,6 +206,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<TestServer>
     config: () => config,
     starttls: mode === 'starttls',
     ...(opts.shared && { shared: opts.shared }),
+    ...(opts.ban && { ban: opts.ban }),
   })
   const listener: RunningListener = await driver.listen({ options, handler, reusePort: false, backlog: 16 }, log)
   const inbox = async (account: string) => {
