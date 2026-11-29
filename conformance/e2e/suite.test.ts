@@ -21,7 +21,7 @@ import { type Sink, startSink } from '../outbound/sink.ts'
 const DOMAIN = 'example.test'
 const HOST = `mail.${DOMAIN}`
 const ADMIN = { user: `admin@${DOMAIN}`, pass: 'admin-password-1' }
-const _BOB = { user: `bob@${DOMAIN}`, pass: 'bob-password-e2e-1' }
+const BOB = { user: `bob@${DOMAIN}`, pass: 'bob-password-e2e-1' }
 /** The remote sender domain: SPF, DKIM and DMARC records for mail it sends to the MX from 127.0.0.1. */
 const SENDER = 'sender.test'
 
@@ -308,6 +308,36 @@ async function imapFetch(user: { user: string; pass: string }, mailbox: string, 
   }
 }
 
+/** An open JMAP EventSource stream (RFC 8620 §7.3); `text()` is everything received so far. */
+async function eventSource(user: { user: string; pass: string }) {
+  const s = await jmapSession(user)
+  const url = new URL(
+    s.eventSourceUrl.replace('{types}', '*').replace('{closeafter}', 'no').replace('{ping}', '0'),
+    `https://${HOST}`,
+  )
+  let text = ''
+  const req = https.request({
+    host: '127.0.0.1',
+    port: server.http?.port,
+    path: `${url.pathname}${url.search}`,
+    ca,
+    servername: HOST,
+    headers: { host: HOST, authorization: basicOf(user), accept: 'text/event-stream' },
+  })
+  const status = await new Promise<number>((resolve, reject) => {
+    req.on('response', (res) => {
+      res.setEncoding('utf8')
+      res.on('data', (c: string) => {
+        text += c
+      })
+      resolve(res.statusCode ?? 0)
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  return { status, text: () => text, close: () => req.destroy() }
+}
+
 const sinkMessages = (match: (m: Sink['messages'][number]) => boolean, n = 1) =>
   eventually(`${n} sink message(s)`, async () => {
     const found = sink.messages.filter(match)
@@ -339,7 +369,7 @@ async function jmapSession(user: { user: string; pass: string }): Promise<JmapSe
 
 type Invocation = [string, Record<string, unknown>, string]
 
-async function _jmap(user: { user: string; pass: string }, calls: Invocation[]): Promise<Invocation[]> {
+async function jmap(user: { user: string; pass: string }, calls: Invocation[]): Promise<Invocation[]> {
   const s = await jmapSession(user)
   const r = await request(
     'POST',
@@ -562,5 +592,94 @@ describe('the quickstart install, end to end', () => {
       a.close()
       b.close()
     }
+  })
+  test('admin API adds a user; JMAP EmailSubmission sends to them; their EventSource push sees the change', async () => {
+    const created = await request(
+      'POST',
+      '/api/v1/directory/principals',
+      { authorization: basicOf(ADMIN), 'content-type': 'application/json' },
+      JSON.stringify({ name: BOB.user, emails: [BOB.user], password: BOB.pass }),
+    )
+    assert.equal(created.status, 201, created.body)
+    const push = await eventSource(BOB)
+    try {
+      assert.equal(push.status, 200)
+      const [identities, mailboxes] = await jmap(ADMIN, [
+        ['Identity/get', {}, 'i'],
+        ['Mailbox/get', {}, 'm'],
+      ])
+      const identityId = ((identities?.[1].list ?? []) as { id: string }[])[0]?.id
+      const drafts = ((mailboxes?.[1].list ?? []) as { id: string; role: string | null }[]).find(
+        (m) => m.role === 'drafts',
+      )
+      assert.ok(identityId && drafts)
+      const [emailSet, submission] = await jmap(ADMIN, [
+        [
+          'Email/set',
+          {
+            create: {
+              d: {
+                mailboxIds: { [drafts.id]: true },
+                keywords: { $draft: true, $seen: true },
+                from: [{ email: ADMIN.user }],
+                to: [{ email: BOB.user }],
+                subject: 'e2e jmap submission',
+                bodyValues: { b: { value: 'Sent with EmailSubmission/set.' } },
+                textBody: [{ partId: 'b', type: 'text/plain' }],
+              },
+            },
+          },
+          'e',
+        ],
+        ['EmailSubmission/set', { create: { s: { identityId, emailId: '#d' } } }, 's'],
+      ])
+      assert.ok((emailSet?.[1].created as Record<string, unknown>)?.d, JSON.stringify(emailSet))
+      assert.ok((submission?.[1].created as Record<string, unknown>)?.s, JSON.stringify(submission))
+      const ids = await eventually('bob receives it', async () => {
+        const [q] = await jmap(BOB, [['Email/query', { filter: { subject: 'e2e jmap submission' } }, 'q']])
+        const found = q?.[1].ids as string[]
+        return found.length ? found : null
+      })
+      assert.equal(ids.length, 1)
+      await eventually('a StateChange push for bob', async () =>
+        /"@type":\s*"StateChange"[\s\S]*Email/.test(push.text()),
+      )
+    } finally {
+      push.close()
+    }
+  })
+
+  test('auto-ban: repeated failed logins ban the IP; the operator lifts the ban over /api/v1/bans', async () => {
+    const tokenReply = await request(
+      'POST',
+      '/auth/token',
+      { 'content-type': 'application/json' },
+      JSON.stringify({ username: ADMIN.user, password: ADMIN.pass }),
+    )
+    assert.equal(tokenReply.status, 200, tokenReply.body)
+    const bearer = `Bearer ${(JSON.parse(tokenReply.body) as { access_token: string }).access_token}`
+    for (let i = 0; i < 3; i++) {
+      const c = await LineClient.connect(port('imaps'), true)
+      await c.until(/^\* (OK|BYE).*\r\n/m)
+      await c.imap('l', `LOGIN ${BOB.user} wrong-password-${i}`).catch(() => '')
+      c.close()
+    }
+    const banned = await eventually('the IP is banned', async () => {
+      const c = await LineClient.connect(port('imaps'), true)
+      const greeting = await c.until(/^\* (OK|BYE).*\r\n/m).catch((err: Error) => err.message)
+      c.close()
+      return /BYE/.test(greeting) ? greeting : null
+    })
+    assert.match(banned, /BYE/)
+    const smtp = await LineClient.connect(port('submission'))
+    assert.match(await smtp.smtp(null).catch((err: Error) => err.message), /^4\d\d /m)
+    smtp.close()
+    const list = await request('GET', '/api/v1/bans', { authorization: bearer })
+    assert.equal(list.status, 200, list.body)
+    assert.match(list.body, /127\.0\.0\.1/)
+    const lifted = await request('DELETE', '/api/v1/bans/127.0.0.1', { authorization: bearer })
+    assert.equal(lifted.status, 204, lifted.body)
+    const again = await imapLogin()
+    again.close()
   })
 })
