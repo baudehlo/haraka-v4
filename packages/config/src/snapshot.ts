@@ -68,7 +68,17 @@ export interface LoadOptions {
 
 /** Where a loader reads from. The daemon uses `directory`; library mode passes `objects` (00 §9.5). */
 export type ConfigSourceSpec =
-  | { readonly kind: 'directory'; readonly dir: string; readonly watch: boolean; readonly debounceMs?: number }
+  | {
+      readonly kind: 'directory'
+      readonly dir: string
+      readonly watch: boolean
+      readonly debounceMs?: number
+      /**
+       * With `watch`: how often the held files are stat()ed as a safety net for events the OS dropped (macOS
+       * FSEvents loses some right after a watch starts). Default 10 s; 0 turns it off.
+       */
+      readonly pollMs?: number
+    }
   | { readonly kind: 'objects'; readonly objects: LibraryConfig; readonly env: boolean }
 
 /**
