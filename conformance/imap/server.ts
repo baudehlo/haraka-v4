@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import type net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import type { AccountId } from '@haraka/core'
@@ -68,11 +69,13 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
   const log = textLogger((line) => logFile?.write(line), { scope: 'boot', origin: 'imap' }, values.level as 'info')
   let driver: MailStoreDriver
   let blobs: BlobStore
+  let scratch: string | null = null
   if (values.store === 'memory') {
     driver = createMemoryDriver()
     blobs = createMemoryBlobStore()
   } else {
-    const dir = values.data ?? fs.mkdtempSync('/tmp/haraka-imap-')
+    // a data dir made here is removed by close (AGENTS.md N11)
+    const dir = values.data ?? (scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-imap-')))
     driver = createSqliteDriver({ dir: path.join(dir, 'meta') })
     blobs = await createFsBlobStore({ dir: path.join(dir, 'blobs') })
   }
@@ -122,6 +125,7 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
     await store.close()
     await driver.close()
     logFile?.end()
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true })
   }
 }
 
