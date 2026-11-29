@@ -256,8 +256,9 @@ describe('search-postgres', () => {
   it('reports the size of each table and index', async () => {
     const index = await open()
     await seed(index, ['some text'])
-    const sizes = await index.sizes()
+    const { total, relations: sizes } = await index.sizes()
     for (const name of ['docs', 'places', 'watermark', 'docs_body_trgm', 'docs_tsv', 'places_id'])
       assert.ok((sizes[name] ?? 0) > 0, name)
+    assert.ok(total > (sizes.docs as number))
   })
 })

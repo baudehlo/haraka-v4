@@ -61,8 +61,8 @@ describe('search-postgres bm25', () => {
       assert.equal((await ranked([{ field: 'body', value: 'apple' }], 'and', 2)).length, 2)
       assert.deepEqual(await ranked([{ field: 'body', value: 'apple' }], 'and', 10, 'Other' as MailboxId), [])
       assert.deepEqual(await ranked([{ field: 'from', value: 'USER4@' }]), [{ id: 'E4', score: 0 }])
-      const sizes = await index.sizes()
-      assert.ok((sizes.docs_bm25 ?? 0) > 0)
+      const { total, relations: sizes } = await index.sizes()
+      assert.ok((sizes.docs_bm25 ?? 0) > 0 && total > 0)
       assert.equal(sizes.docs_tsv, undefined, 'no tsvector column or index under bm25')
     } finally {
       await index.close()

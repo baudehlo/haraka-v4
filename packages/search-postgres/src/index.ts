@@ -29,9 +29,15 @@ export interface PostgresSearchOptions {
 }
 
 export interface PostgresSearchIndex extends SearchIndex {
-  /** Bytes on disk per table and index (`pg_total_relation_size` for tables, `pg_relation_size` for indexes). */
-  sizes(): Promise<Record<string, number>>
+  /**
+   * Bytes on disk: `total` sums the tables with their indexes and TOAST; `relations` has each table
+   * (`pg_total_relation_size`) and each index (`pg_relation_size`).
+   */
+  sizes(): Promise<{ readonly total: number; readonly relations: Readonly<Record<string, number>> }>
 }
+
+/** The image `docker/Dockerfile` builds: postgres:17 with pg_textsearch, for `ranking: 'bm25'`. */
+export const BM25_IMAGE = 'haraka-v4-s-search-pgts:local'
 
 const PAGE = 500
 
@@ -278,14 +284,15 @@ export async function createPostgresSearchIndex(opts: PostgresSearchOptions = {}
       })
     },
     async sizes() {
-      const { rows } = await pool.query<{ name: string; bytes: string }>(
-        `SELECT c.relname AS name,
+      const { rows } = await pool.query<{ name: string; kind: string; bytes: string }>(
+        `SELECT c.relname AS name, c.relkind AS kind,
            CASE WHEN c.relkind = 'r' THEN pg_total_relation_size(c.oid) ELSE pg_relation_size(c.oid) END AS bytes
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = $1 AND c.relkind IN ('r', 'i') ORDER BY c.relname`,
         [S],
       )
-      return Object.fromEntries(rows.map((r) => [r.name, Number(r.bytes)]))
+      const total = rows.reduce((n, r) => n + (r.kind === 'r' ? Number(r.bytes) : 0), 0)
+      return { total, relations: Object.fromEntries(rows.map((r) => [r.name, Number(r.bytes)])) }
     },
     async close() {
       if (owned) await pool.end()
