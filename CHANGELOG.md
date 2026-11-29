@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(blob-pack): segment-file blob store
+- feat(sieve): Sieve interpreter and delivery runner
+- feat(managesieve): ManageSieve service
+- feat(search-fts5): FTS5 search index driver
 - feat(auth): SASL service, directory and web sessions
 - feat(ban): auto-ban per IP and account
 - feat(imap): IMAP4rev2 server with Should tier
