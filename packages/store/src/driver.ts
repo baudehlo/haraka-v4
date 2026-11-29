@@ -143,6 +143,8 @@ export interface AccountDriver {
   ): Promise<MailboxInfo>
   renameMailbox(mailbox: MailboxId, name: string, signal?: Cancellable): Promise<MailboxInfo>
   deleteMailbox(mailbox: MailboxId, signal?: Cancellable): Promise<void>
+  /** Special-use attributes and JMAP sort order; one commit, one `mailbox-update` change (none for a no-op). */
+  updateMailbox(mailbox: MailboxId, patch: MailboxPatch, signal?: Cancellable): Promise<MailboxInfo>
   setSubscribed(name: string, subscribed: boolean, signal?: Cancellable): Promise<void>
   /** Names subscribed but possibly nonexistent (LSUB / LIST (SUBSCRIBED) semantics). */
   subscriptions(signal?: Cancellable): Promise<readonly string[]>
@@ -167,6 +169,11 @@ export interface AccountDriver {
   blobs(signal?: Cancellable): AsyncIterable<readonly BlobId[]>
   verify(signal?: Cancellable): Promise<VerifyReport>
   close(): Promise<void>
+}
+
+export interface MailboxPatch {
+  readonly specialUse?: readonly SpecialUse[]
+  readonly sortOrder?: number
 }
 
 export interface CopyResult {
