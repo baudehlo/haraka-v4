@@ -38,7 +38,9 @@ Interface changes: [docs/wp0/changes.md](../wp0/changes.md). Requests for shared
   directory watches (the config dir and each `${file:}` target's dir) through an injectable `WatchDir` seam: any
   event re-reads every file held from that directory after one debounce per directory, so missing or wrong event
   names (macOS FSEvents, editor temp files and rename-replace, k8s `..data` swaps) cannot hide a change; a
-  `${file:}` target is re-checked once when its watch is armed (a change between read and arm is not lost); reloads
+  `${file:}` target is re-checked once when its watch is armed (a change between read and arm is not lost); every
+  new watch is re-checked 1 s later, and a stat poll (`pollMs`, default 10 s) catches anything else: measured on this
+  machine under load, FSEvents dropped 1 of 10 rename-replaces made right after `fs.watch` returned; reloads
   of one file are serialized; a failed watch is logged and closed instead of an unhandled `error`; library-mode objects (env only when enabled); `pluginConfig`
   and `followConfig` for the plugin loader. Reads are property accesses.
 - **Plugin loader** (`packages/core/src/loader/`): `parsePluginsFile` (v3 lines, `[listener:]`, `[tenant:]`,

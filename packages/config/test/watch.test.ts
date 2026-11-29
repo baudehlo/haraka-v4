@@ -1,5 +1,6 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: config refs are literal ${…} strings
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, describe, it, mock } from 'node:test'
 
@@ -30,14 +31,23 @@ function fakeWatch(onArm?: (dir: string) => void) {
 /** A reload is promise-chained over sync reads; one macrotask turn settles it. */
 const settle = () => new Promise((r) => setImmediate(r))
 
-function setup(files: Record<string, string>, opts: { debounceMs?: number; onArm?: (dir: string) => void } = {}) {
+function setup(
+  files: Record<string, string>,
+  opts: { debounceMs?: number; pollMs?: number; onArm?: (dir: string) => void } = {},
+) {
   const dir = tmpDir('watch')
   writeTree(dir, files)
   const records: LogRecord[] = []
   const log = createLogger({ sinks: [{ format: 'json', write: (r) => records.push(r) }] }, { scope: 'boot' })
   const w = fakeWatch(opts.onArm)
   const loader = createConfigLoader(
-    { kind: 'directory', dir, watch: true, ...(opts.debounceMs === undefined ? {} : { debounceMs: opts.debounceMs }) },
+    {
+      kind: 'directory',
+      dir,
+      watch: true,
+      ...(opts.debounceMs === undefined ? {} : { debounceMs: opts.debounceMs }),
+      ...(opts.pollMs === undefined ? {} : { pollMs: opts.pollMs }),
+    },
     log,
     { env: {}, watch: w.watch },
   )
@@ -177,5 +187,50 @@ describe('config watch (fake watcher)', () => {
     await Promise.all([first, second])
     assert.equal((h.current().value as { n: number }).n, 3)
     assert.deepEqual((await first)[0]?.status, 'swapped')
+  })
+
+  it('an event lost right after the watch started is caught by the re-check a second later', async () => {
+    const { dir, loader } = setup({ 'smtp.ini': '[main]\nport=25\n' }, { debounceMs: 5, pollMs: 0 })
+    const h = await loader.load('smtp.ini', smtp)
+    writeTree(dir, { 'smtp.ini': '[main]\nport=26\n' })
+    mock.timers.tick(1000)
+    mock.timers.tick(5)
+    await settle()
+    assert.equal(h.current().value.main.port, 26)
+    await loader.close()
+  })
+
+  it('the poll re-reads a directory only when a held file changed by stat; pollMs 0 turns it off', async () => {
+    const { dir, loader } = setup({ 'smtp.ini': '[main]\nport=25\n' }, { debounceMs: 5 })
+    const h = await loader.load('smtp.ini', smtp)
+    let swaps = 0
+    h.subscribe(() => swaps++)
+    mock.timers.tick(10_000)
+    mock.timers.tick(5)
+    await settle()
+    assert.equal(h.current().version, 1)
+    writeTree(dir, { 'smtp.ini': '[main]\nport=27\n' })
+    mock.timers.tick(10_000)
+    mock.timers.tick(5)
+    await settle()
+    assert.deepEqual([swaps, h.current().value.main.port], [1, 27])
+    fs.rmSync(path.join(dir, 'smtp.ini'))
+    mock.timers.tick(10_000)
+    mock.timers.tick(5)
+    await settle()
+    assert.equal(h.current().value.main.port, 25)
+    await loader.close()
+    mock.timers.tick(20_000)
+
+    const off = setup({ 'smtp.ini': '[main]\nport=25\n' }, { debounceMs: 5, pollMs: 0 })
+    const h2 = await off.loader.load('smtp.ini', smtp)
+    mock.timers.tick(1000)
+    mock.timers.tick(5)
+    await settle()
+    writeTree(off.dir, { 'smtp.ini': '[main]\nport=28\n' })
+    mock.timers.tick(60_000)
+    await settle()
+    assert.equal(h2.current().value.main.port, 25)
+    await off.loader.close()
   })
 })
