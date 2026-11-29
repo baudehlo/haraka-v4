@@ -804,6 +804,8 @@ export class FsQueueStore implements QueueStore {
       return []
     }
     const now = this.#clock.now()
+    // a held item (JMAP delayed send) is not leased before `holdUntil`; remove() before then cancels it
+    const next = Math.max(now, req.holdUntil ?? now)
     const batch = randomUUID().toUpperCase()
     const stored: StoredItem[] = [...groups.values()].map((g, i) => ({
       id: this.#newId(req, i + 1, batch),
@@ -821,6 +823,7 @@ export class FsQueueStore implements QueueStore {
       tlsAttempts: [],
       dsn: req.dsn,
       priority: req.priority ?? 0,
+      ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
     }))
     const files = stored.map((item) => ({ item, tmp: this.#tmpName(), header: encodeHeader(encodeNative(item)) }))
     const handles: FileHandle[] = []
@@ -867,7 +870,7 @@ export class FsQueueStore implements QueueStore {
           id: f.item.id,
           rev: 1,
           state: 'R',
-          nextAttempt: now,
+          nextAttempt: next,
           attempts: 0,
           expires: 0,
           token: '-',
@@ -892,7 +895,7 @@ export class FsQueueStore implements QueueStore {
         fmt: 4,
         rev: 1,
         state: 'R',
-        next: now,
+        next,
         attempts: 0,
         expires: 0,
         token: '-',
@@ -910,6 +913,7 @@ export class FsQueueStore implements QueueStore {
       })
     }
     this.#announce(items.map((i) => this.#entries.get(i.id) as Entry))
+    if (next > now) this.#armAt(next)
     return items
   }
 
@@ -928,13 +932,14 @@ export class FsQueueStore implements QueueStore {
       .sort(
         (a, b) => b.item.priority - a.item.priority || a.item.queuedAt - b.item.queuedAt || cmp(a.item.id, b.item.id),
       )
-    const leases: Lease[] = []
+    const slots: (Lease | undefined)[] = []
     const claims: Promise<void>[] = []
     for (const e of candidates) {
       if (claims.length >= limit) break
       if (this.#locks.has(e.item.id)) continue
       signal?.throwIfAborted()
       // the renames of one lease call run in parallel: each is its own claim
+      const slot = claims.length
       const claim = this.#withId(e.item.id, async () => {
         if (this.#entries.get(e.item.id) !== e || e.state !== 'R' || e.next > now) return
         const expiresAt = this.#clock.now() + leaseMs
@@ -945,13 +950,15 @@ export class FsQueueStore implements QueueStore {
           this.#apply(e, e.file, patch)
           this.#expiryAt = Math.min(this.#expiryAt, expiresAt)
         } else if (!(await this.#rename(e, patch))) return
-        leases.push({ item: this.#itemOf(e), token: t, expiresAt })
+        slots[slot] = { item: this.#itemOf(e), token: t, expiresAt }
         this.#armAt(expiresAt)
         this.#itemLog(e).debug(`leased for attempt ${e.attempts + 1}`, { expiresAt })
       })
       claims.push(claim)
     }
     const settled = await Promise.allSettled(claims)
+    // in candidate order (priority, then age), whatever order the renames finished in
+    const leases = slots.filter((l): l is Lease => l !== undefined)
     const failed = settled.find((s) => s.status === 'rejected')
     // an I/O failure with nothing leased is the caller's; leases that did succeed are handed out (they would expire)
     if (failed && leases.length === 0) throw failed.reason

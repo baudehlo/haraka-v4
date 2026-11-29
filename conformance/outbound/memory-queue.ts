@@ -125,17 +125,18 @@ export function memoryQueue(opts: { readonly now?: () => number } = {}): MemoryQ
           origin: req.origin,
           size: body.byteLength,
           queuedAt: at,
-          nextAttemptAt: at,
+          nextAttemptAt: Math.max(at, req.holdUntil ?? at),
           attempts: 0,
           tlsPolicy: null,
           tlsAttempts: [],
           dsn: req.dsn,
           priority: req.priority ?? 0,
+          ...(req.holdUntil === undefined ? {} : { holdUntil: req.holdUntil }),
         }
         items.set(item.id, { item, body, lease: null })
         out.push(item)
       }
-      for (const item of out) queueMicrotask(() => notify(item.destination))
+      for (const item of out) if (item.nextAttemptAt <= at) queueMicrotask(() => notify(item.destination))
       return out
     },
     async lease(destination, limit, leaseMs) {
