@@ -492,7 +492,8 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
   }
 
   onFindings(entry: Entry, v: unknown): Step<ReturnType<DecidePhase['outcome']>> {
-    if (typeof v !== 'object' || v === null || Array.isArray(v) || isDecision(v)) return this.invalid(entry, v)
+    // a check returns findings, never a decision, whatever its keys are called
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) return this.invalid(entry, v)
     const findings = v as Findings
     this.view.results?.add(entry.name, findings)
     this.findings().map.set(entry.name, findings)

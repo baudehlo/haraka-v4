@@ -14,7 +14,7 @@ import type {
 } from '@haraka/core'
 import type { BlobWriter, BlobWriteResult } from './blob.ts'
 import type { ChangesResult } from './changes.ts'
-import type { CopyResult, VerifyReport } from './driver.ts'
+import type { CopyResult, MailboxPatch, VerifyReport } from './driver.ts'
 import type {
   AclEntry,
   BlobRange,
@@ -136,6 +136,13 @@ export interface AccountStore {
   ): Promise<MailboxInfo>
   renameMailbox(mailbox: MailboxId, name: string, origin: ChangeOrigin, signal?: Cancellable): Promise<MailboxInfo>
   deleteMailbox(mailbox: MailboxId, origin: ChangeOrigin, signal?: Cancellable): Promise<void>
+  /** JMAP Mailbox/set `role` and `sortOrder`; fires `mailbox_changed` with `updated` when something changed. */
+  updateMailbox(
+    mailbox: MailboxId,
+    patch: MailboxPatch,
+    origin: ChangeOrigin,
+    signal?: Cancellable,
+  ): Promise<MailboxInfo>
   subscribe(name: string, subscribed: boolean, signal?: Cancellable): Promise<void>
   subscriptions(signal?: Cancellable): Promise<readonly string[]>
   getAcl(mailbox: MailboxId, signal?: Cancellable): Promise<readonly AclEntry[]>
@@ -152,7 +159,8 @@ export interface AccountStore {
     opts: { readonly depth: 0 | 1 | 'infinity'; readonly maxSize?: number },
     signal?: Cancellable,
   ): Promise<readonly MetadataEntry[]>
-  setMetadata(mailbox: MailboxId | null, entries: readonly MetadataEntry[], signal?: Cancellable): Promise<void>
+  /** Resolves with the commit's MODSEQ. */
+  setMetadata(mailbox: MailboxId | null, entries: readonly MetadataEntry[], signal?: Cancellable): Promise<Modseq>
   quota(signal?: Cancellable): Promise<readonly QuotaRoot[]>
   changesSince(modseq: Modseq, limit: number, signal?: Cancellable): Promise<ChangesResult>
   /** Beacons for this account; see Notifier. */

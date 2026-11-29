@@ -16,7 +16,11 @@ export interface Principal {
   /** Group/list members. */
   readonly members?: readonly PrincipalId[]
   readonly memberOf?: readonly PrincipalId[]
+  /** Admin API scopes beyond the user's own: `operator` (everything), `tenant-admin` (its tenant). */
+  readonly roles?: readonly PrincipalRole[]
 }
+
+export type PrincipalRole = 'operator' | 'tenant-admin'
 
 export interface Quota {
   /** RFC 9208 STORAGE in bytes; null = unlimited. */
@@ -43,7 +47,7 @@ export type AddressResolution =
   | { readonly type: 'unknown' }
 
 export interface StoredCredential {
-  readonly kind: 'password-hash' | 'scram-sha-256' | 'app-password' | 'totp'
+  readonly kind: 'password-hash' | 'scram-sha-256' | 'cram-md5' | 'app-password' | 'totp'
   readonly id: string
   /** App passwords: which protocols may use it. */
   readonly scopes?: readonly string[]
@@ -69,17 +73,51 @@ export interface DirectoryBackend {
   lookup(login: string, signal?: Cancellable): Promise<Principal | null>
   resolveAddress(address: string, signal?: Cancellable): Promise<AddressResolution>
   domain(name: string, signal?: Cancellable): Promise<DomainInfo | null>
-  verifyPassword(
-    principal: PrincipalId,
-    password: string,
-    signal?: Cancellable,
-  ): Promise<{ readonly ok: boolean; readonly credential?: 'password' | 'app-password' }>
+  verifyPassword(principal: PrincipalId, password: string, signal?: Cancellable): Promise<PasswordCheck>
   /** SCRAM stored key material (RFC 5802 StoredKey/ServerKey/salt/iterations). */
   scramSecrets?(principal: PrincipalId, mechanism: 'SCRAM-SHA-256', signal?: Cancellable): Promise<ScramSecrets | null>
+  /** CRAM-MD5 (RFC 2195): the HMAC-MD5 inner and outer states (`cramMd5Contexts`), when the backend keeps them. */
+  cramMd5?(principal: PrincipalId, signal?: Cancellable): Promise<string | null>
   verifyToken?(token: string, kind: 'oauthbearer' | 'xoauth2', signal?: Cancellable): Promise<PrincipalId | null>
   credentials?(principal: PrincipalId, signal?: Cancellable): Promise<readonly StoredCredential[]>
+  /** TOTP second factor for web logins (RFC 6238); `consume` refuses a time step at or below the last one used. */
+  totp?: {
+    secret(principal: PrincipalId, signal?: Cancellable): Promise<string | null>
+    consume(principal: PrincipalId, step: number, signal?: Cancellable): Promise<boolean>
+  }
   /** Admin API CRUD; present when `capabilities.write`. */
   admin?: DirectoryAdmin
+}
+
+export interface TenantInfo {
+  readonly id: TenantId
+  readonly name: string
+}
+
+/** An address that forwards to other addresses, local or remote (no mailbox of its own). */
+export interface AliasInfo {
+  readonly address: string
+  readonly targets: readonly string[]
+  readonly tenant: TenantId | null
+}
+
+export interface PrincipalQuery {
+  /** Only this tenant's; null = principals without a tenant. Absent = all. */
+  readonly tenant?: TenantId | null
+  readonly kind?: PrincipalKind
+  /** Substring of the name, display name or an address. */
+  readonly search?: string
+  readonly limit?: number
+  /** The `next` cursor of the previous page. */
+  readonly after?: string
+}
+
+export interface PasswordCheck {
+  readonly ok: boolean
+  readonly credential?: 'password' | 'app-password'
+  /** The matched app password: its id, and the protocols it may be used for (empty = all). */
+  readonly credentialId?: string
+  readonly scopes?: readonly string[]
 }
 
 export interface ScramSecrets {
@@ -102,15 +140,55 @@ export interface DirectoryAdmin {
   revokeCredential(id: PrincipalId, credentialId: string, signal?: Cancellable): Promise<void>
   upsertDomain(d: DomainInfo, signal?: Cancellable): Promise<void>
   deleteDomain(name: DomainName, signal?: Cancellable): Promise<void>
+  listPrincipals(
+    query: PrincipalQuery,
+    signal?: Cancellable,
+  ): Promise<{ readonly items: readonly Principal[]; readonly next: string | null }>
+  listDomains(query: { readonly tenant?: TenantId | null }, signal?: Cancellable): Promise<readonly DomainInfo[]>
+  upsertTenant(t: TenantInfo, signal?: Cancellable): Promise<void>
+  /** Refused (`DIRECTORY_IN_USE`) while a principal, domain or alias still belongs to it. */
+  deleteTenant(id: TenantId, signal?: Cancellable): Promise<void>
+  listTenants(signal?: Cancellable): Promise<readonly TenantInfo[]>
+  upsertAlias(a: AliasInfo, signal?: Cancellable): Promise<void>
+  deleteAlias(address: string, signal?: Cancellable): Promise<void>
+  listAliases(
+    query: { readonly tenant?: TenantId | null; readonly domain?: string },
+    signal?: Cancellable,
+  ): Promise<readonly AliasInfo[]>
+  /** Enrols (or with null removes) the TOTP secret, base32. */
+  setTotp(id: PrincipalId, secret: string | null, signal?: Cancellable): Promise<void>
+}
+
+export interface AuthEvent {
+  readonly ip: string
+  readonly username: string
+  readonly protocol: string
+  readonly at: number
 }
 
 /** Auth failures feed `ban/` (07 §4.3) per IP and per account. */
 export interface AuthFailureSink {
-  record(event: {
-    readonly ip: string
-    readonly username: string
-    readonly protocol: string
-    readonly reason: string
-    readonly at: number
-  }): void
+  record(event: AuthEvent & { readonly reason: string }): void
+}
+
+/** What `ban/` offers the SASL service: refuse before verifying, and clear an account's counter after a success. */
+export interface AuthThrottle extends AuthFailureSink {
+  check(
+    ip: string,
+    username: string,
+    signal?: Cancellable,
+  ): Promise<{ readonly blocked: boolean; readonly retryAfterMs?: number }>
+  success(event: AuthEvent): void
+}
+
+/**
+ * Bearer tokens SASL OAUTHBEARER/XOAUTH2 and HTTP `Authorization: Bearer` accept: OIDC JWTs, web session tokens, a
+ * backend's own. A verifier answers null for a token it does not recognise, so the next one can try.
+ */
+export interface TokenVerifier {
+  readonly name: string
+  verify(
+    token: string,
+    signal?: Cancellable,
+  ): Promise<{ readonly principal: PrincipalId } | { readonly login: string } | null>
 }

@@ -21,6 +21,7 @@
     "@haraka/imap": "*",
     "@haraka/legacy": "*",
     "@haraka/message-index": "*",
+    "@haraka/outbound": "*",
     "@haraka/queue": "*",
     "@haraka/smtp": "*",
     "@haraka/store": "*",
