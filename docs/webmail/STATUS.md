@@ -41,11 +41,13 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
   (1098 frames, headless Chromium; 16.7 ms = 60 fps).
 - Bundle: 121 KB minified JS (Preact + DOMPurify + app), 11 KB CSS.
 
-- Real server (`npm run e2e:suite`: s-server + @haraka/auth + @haraka/jmap + @haraka/webmail): 9 tests pass: send later + Scheduled cancel, server-side undo send, delivery to a second local user, sign-in
+- Real server (`npm run e2e:suite`: s-server + @haraka/auth + @haraka/jmap + @haraka/webmail): 10 tests pass: installable app (manifest, service worker, offline start, notification opt-in), send later + Scheduled cancel, server-side undo send, delivery to a second local user, sign-in
   through `/auth` (cookie + CSRF), list, read with hostile HTML, flag/archive/undo surviving a reload, compose and
   send to Sent, reply quoting and threading, folders, drag-to-move, `from:` and `in:` search.
 
 ## Gaps
+
+- Web Push delivery itself is not tested end to end: headless Chromium has no push service. The pieces are tested: push payload handling (node), PushSubscription register/verify (node), and service worker, manifest and opt-in (Playwright). packages/jmap's service now passes its VAPID keys to the server (it never did, so RFC 9749 was not advertised).
 
 - Fixed in packages/jmap (parent's request): EmailSubmission recipients in a local or alias domain of the directory
   now go to the `local` class (the delivery step), like SMTP (s-server S11); before, every recipient went `remote`

@@ -8,6 +8,8 @@ import { storeServiceRef } from '@haraka/store'
 import { anyOf, type Authenticator, directoryAuthenticator, principalFromDirectory } from './auth.ts'
 import { jmapConfigShape } from './config.ts'
 import { directoryRoute, type SubmissionRoute } from './mail/submission.ts'
+import { fromBase64url } from './push/base64url.ts'
+import { generateVapidKeys } from './push/vapid.ts'
 import { createJmapServer, PATHS } from './server.ts'
 
 /**
@@ -64,6 +66,17 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       ...(cfg.main.public_url ? { publicUrl: cfg.main.public_url } : {}),
       hostname: cfg.main.hostname,
       maxPingSeconds: cfg.push.max_ping,
+      // RFC 9749: without a configured pair, a new one per start (subscriptions made before a restart stop verifying).
+      vapid: {
+        ...(cfg.push.vapid_public_key && cfg.push.vapid_private_key
+          ? {
+              publicKey: fromBase64url(cfg.push.vapid_public_key),
+              privateKey: fromBase64url(cfg.push.vapid_private_key),
+            }
+          : generateVapidKeys()),
+        subject: cfg.push.vapid_subject,
+      },
+      allowHttpPush: cfg.push.allow_http_push,
       accountIdleMs: cfg.limits.account_idle,
       limits: {
         maxSizeUpload: cfg.limits.max_size_upload,

@@ -14,12 +14,14 @@ import {
 import { SHORTCUTS } from '../src/keys.ts'
 import { Filters } from './filters.tsx'
 import { useApp, useStore } from './hooks.ts'
+import { Notifications } from './notifications.tsx'
 import { getTheme, setTheme, type Theme } from './theme.ts'
 
 const TABS = [
   ['identities', 'Identities & signatures'],
   ['vacation', 'Vacation response'],
   ['appearance', 'Appearance'],
+  ['notifications', 'Notifications'],
   ['filters', 'Filters'],
   ['shortcuts', 'Keyboard shortcuts'],
 ] as const
@@ -48,6 +50,7 @@ export function Settings({ tab }: { tab: string }): JSX.Element {
         {current === 'identities' ? <Identities /> : null}
         {current === 'vacation' ? <Vacation /> : null}
         {current === 'appearance' ? <Appearance /> : null}
+        {current === 'notifications' ? <Notifications /> : null}
         {current === 'filters' ? <Filters /> : null}
         {current === 'shortcuts' ? (
           <table class="shortcuts">

@@ -148,6 +148,29 @@ test('reply quotes the original and threads with it', async ({ page }) => {
   await expect(rows(page).first().locator('.thread-count')).toHaveText('2')
 })
 
+test('installable app: manifest, service worker, offline start, notification opt-in', async ({ page, context }) => {
+  await login(page)
+  const manifest = await page.evaluate(async () => {
+    const href = (document.querySelector('link[rel=manifest]') as HTMLLinkElement).href
+    return (await (await fetch(href)).json()) as { name: string; display: string; icons: unknown[] }
+  })
+  expect(manifest.name).toBe('Haraka Webmail')
+  expect(manifest.display).toBe('standalone')
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await expect(page.locator('.app[data-status=ready]')).toBeAttached()
+  expect(await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toMatch(/\/webmail\/sw\.js$/)
+  // Offline, the shell still starts from the cache (JMAP calls fail, so the app shows its error state).
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.locator('#app')).not.toBeEmpty()
+  await expect(page.locator('#app')).toContainText('could not start')
+  await context.setOffline(false)
+  await page.goto('/webmail/#/settings/notifications')
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Turn on notifications' })).toBeVisible()
+})
+
 test('folders and search operators against the real query engine', async ({ page }) => {
   await login(page)
   page.once('dialog', (d) => d.accept('Projects'))
