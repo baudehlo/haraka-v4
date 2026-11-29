@@ -54,10 +54,10 @@ export interface CompatBinding {
   readonly connection: LegacyHookTarget & Record<string, any>
 }
 
-const compat = new WeakMap<object, CompatBinding>()
+const compat = new WeakMap<object, CompatBinding['connection']>()
 
 export function bindLegacy(target: Session | object, binding: CompatBinding): void {
-  compat.set(target, binding)
+  compat.set(target, binding.connection)
 }
 
 const v3Params = (params: Readonly<Record<string, string | true>>) => {
@@ -141,7 +141,7 @@ export function legacyPluginDefinition(
       return decision
     }
     hooks[hook] = (ctx, ...args) => {
-      const conn = (compat.get((ctx.session ?? ctx.server) as object) as CompatBinding).connection
+      const conn = compat.get((ctx.session ?? ctx.server) as object) as CompatBinding['connection']
       // Observe hooks run after the reply, possibly beside the next phase: a child view keeps their chain state apart.
       const on = info.kind === 'observe' ? Object.create(conn) : conn
       if (info.kind === 'transform') conn.capabilities = [...(args[0] as string[])]

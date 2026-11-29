@@ -159,12 +159,15 @@ export interface CompatState {
  * v4 session's state object, so legacy and native plugins see one set of values. Only the protocol entry points
  * (`respond`, `disconnect`, transactions) are rerouted to the v4 session.
  */
+/** v3 connection.ini values the compat class reads at construction (`headers.show_version`); one shared copy. */
+const COMPAT_CFG = { headers: {}, main: {} }
+
 // Named Connection: plugins.js and logger.js identify a connection by constructor name (01 §10 C2).
 export class Connection extends LegacyConnection {
   readonly #host: CompatHost
 
   constructor(state: CompatState, host: CompatHost, server: Record<string, any>) {
-    super({}, server, { headers: {}, main: {} })
+    super({}, server, COMPAT_CFG)
     // assigned, not defined: redefining an own property would turn every compat Connection into a dictionary object
     ;(this as { session: CompatState }).session = state
     this.#host = host

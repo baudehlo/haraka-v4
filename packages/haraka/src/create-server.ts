@@ -27,6 +27,7 @@ import {
   metricsServiceRef,
   parsePluginsFile,
   type QueueId,
+  resolveScope,
   ServiceRegistry,
   type ServerInfo,
   createNotes,
@@ -389,6 +390,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       }
       const rt: SmtpRuntime = {
         listener: info,
+        scope: resolveScope({ listener: info.name }),
         kernel,
         services: registry,
         settings: {
