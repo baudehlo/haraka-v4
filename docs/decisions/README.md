@@ -27,6 +27,7 @@ Sources: the design set in `/Users/matt/Dev/research/haraka-v4-2026/` (00 §9, 0
 | N14 | Search defaults: single node `search = fts5` (FTS5 trigram in a search process); cluster `search = postgres` (pg_trgm + tsvector); BM25 ranking via pg_textsearch is opt-in | Measured by s-search: both exact, FTS5 1–105 ms per query at 100k–1M, APPEND cost 6.5% with a search process (docs/s-search/DECISIONS.md S11) | `store.ini [main] search` |
 | N15 | The server process logs an unhandled promise rejection at crit, counts it in haraka_unhandled_rejections_total and keeps running; uncaught exceptions still exit | 00 §1.3 crash containment; an aborted JMAP request's dropped promise killed the whole server | The handler in packages/haraka |
 
+| N16 | No BURL (RFC 4468) on submission, and IMAP URLAUTH (RFC 4467) off by default | Matt S.: security. BURL makes the submission server fetch message bodies by authorised URL, and URLAUTH hands out reusable access tokens; almost no clients use either | `imap.ini [extensions] urlauth=true`; BURL would need a new design review |
 ## Decisions by area (one file per agent; each row has why, the alternative and how to change it)
 
 - [`docs/fix-wire/DECISIONS.md`](../fix-wire/DECISIONS.md) (0 decisions): 

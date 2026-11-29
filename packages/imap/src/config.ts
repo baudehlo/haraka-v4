@@ -45,7 +45,8 @@ export const imapConfigShape = {
     metadata: 'bool=true',
     notify: 'bool=true',
     catenate: 'bool=true',
-    urlauth: 'bool=true',
+    /** Off by default (decision N16): URLAUTH only serves BURL, which Haraka does not implement; less to attack. */
+    urlauth: 'bool=false',
     multisearch: 'bool=true',
     uidonly: 'bool=false',
     uidbatches: 'bool=true',
