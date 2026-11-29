@@ -488,8 +488,10 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     const pushState = (states: Readonly<Record<string, TypeState>>) =>
       createHash('sha256').update(JSON.stringify(states)).digest('hex').slice(0, 16)
     const known = new Map<string, Readonly<Record<string, TypeState>>>()
+    // messages run one at a time, so a request after WebSocketPushEnable sees the subscription in place
+    let queue: Promise<void> = Promise.resolve()
     ws.on('message', (text: string) => {
-      void (async () => {
+      const handle = async () => {
         let msg: Record<string, unknown>
         try {
           msg = JSON.parse(text)
@@ -544,7 +546,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
             detail: 'unknown message type',
             ...(requestId ? { requestId } : {}),
           })
-      })().catch((err) => log.error('websocket message failed', err as Error))
+      }
+      queue = queue.then(handle).catch((err) => log.error('websocket message failed', err as Error))
     })
     ws.on('close', () => {
       unsubscribe?.()
