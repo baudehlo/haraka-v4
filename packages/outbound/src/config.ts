@@ -56,6 +56,16 @@ export const outboundConfigShape = {
     /** Extra CA bundle (PEM) trusted next to the system roots. */
     ca: 'path?',
   },
+  /** RFC 8460 reports to the domains that publish `_smtp._tls`, sent after each UTC day. */
+  tls_rpt: {
+    enabled: 'bool=false',
+    /** organization-name; `main.me` when unset. */
+    org: 'string?',
+    /** contact-info; `postmaster@<me>` when unset. */
+    contact: 'string?',
+    /** From address of report mail; `noreply-tlsrpt@<me>` when unset. */
+    from: 'string?',
+  },
   /** Smarthost for all remote mail. */
   relay: {
     host: 'host?',
@@ -77,6 +87,7 @@ export interface ServiceSettings extends RunnerSettings {
   readonly pool: { readonly maxMessages: number; readonly idleMs: number }
   readonly timeouts: { connectMs: number; greetingMs: number; commandMs: number; dataEndMs: number }
   readonly caFile: string | null
+  readonly tlsRpt: { readonly enabled: boolean; readonly org: string; readonly contact: string; readonly from: string }
 }
 
 export function toSettings(c: OutboundConfig, hostname: string = os.hostname()): ServiceSettings {
@@ -121,5 +132,11 @@ export function toSettings(c: OutboundConfig, hostname: string = os.hostname()):
       dataEndMs: c.timeouts.data_end,
     },
     caFile: c.tls.ca,
+    tlsRpt: {
+      enabled: c.tls_rpt.enabled,
+      org: c.tls_rpt.org ?? me,
+      contact: c.tls_rpt.contact ?? `postmaster@${me}`,
+      from: c.tls_rpt.from ?? `noreply-tlsrpt@${me}`,
+    },
   }
 }
