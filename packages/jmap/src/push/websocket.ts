@@ -35,6 +35,8 @@ export interface UpgradeOptions {
   maxMessageBytes?: number
   /** Sends a ping this often; a connection that has not answered the previous ping by then is dropped. */
   pingIntervalMs?: number
+  /** Seam for the ping clock: calls `tick` every `ms` until the returned stop function runs. Default `setInterval`. */
+  pingTimer?: (tick: () => void, ms: number) => () => void
   /** Refuse the handshake when no offered subprotocol is supported (RFC 8887 §4.2 needs "jmap"). */
   requireProtocol?: boolean
   /** How long to wait for the peer to finish the closing handshake before destroying the socket. Default 5 s. */
@@ -137,9 +139,16 @@ function sendableCode(code: number): boolean {
  * `close` fires once, when the TCP connection is gone. Its code is the one from the peer's Close frame, else the one
  * this side sent, else 1006.
  */
+const intervalTimer = (tick: () => void, ms: number) => {
+  const timer = setInterval(tick, ms)
+  timer.unref()
+  return () => clearInterval(timer)
+}
+
 export class WebSocketConnection extends EventEmitter<{
   message: [text: string]
   close: [code: number, reason: string]
+  pong: []
 }> {
   readonly protocol: string
   readonly #socket: Duplex
@@ -157,7 +166,7 @@ export class WebSocketConnection extends EventEmitter<{
   #reason = ''
   #ended = false
   #awaitingPong = false
-  #pingTimer: NodeJS.Timeout | undefined
+  #stopPing: () => void = () => {}
   #closeTimer: NodeJS.Timeout | undefined
 
   constructor(socket: Duplex, protocol: string, head: Buffer, opts: Omit<UpgradeOptions, 'protocols'> = {}) {
@@ -179,8 +188,7 @@ export class WebSocketConnection extends EventEmitter<{
       setImmediate(() => this.#drain())
     }
     if (opts.pingIntervalMs) {
-      this.#pingTimer = setInterval(() => this.#heartbeat(), opts.pingIntervalMs)
-      this.#pingTimer.unref()
+      this.#stopPing = (opts.pingTimer ?? intervalTimer)(() => this.#heartbeat(), opts.pingIntervalMs)
     }
   }
 
@@ -248,7 +256,7 @@ export class WebSocketConnection extends EventEmitter<{
 
   #finish(): void {
     this.#ended = true
-    clearInterval(this.#pingTimer)
+    this.#stopPing()
     clearTimeout(this.#closeTimer)
     this.emit('close', this.#code, this.#reason)
   }
@@ -338,6 +346,7 @@ export class WebSocketConnection extends EventEmitter<{
     }
     if (opcode === OP_PONG) {
       this.#awaitingPong = false
+      this.emit('pong')
       return
     }
     if (opcode === OP_CLOSE) {
