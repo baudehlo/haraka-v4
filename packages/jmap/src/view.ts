@@ -489,13 +489,18 @@ export class AccountView {
     const created = new Set<MailboxId>()
     const deleted = new Set<MailboxId>()
     const touched = new Map<MailboxId, boolean>()
+    // a mailbox that holds a copy now may have been created after the change being replayed
+    const born = new Map<MailboxId, Modseq>()
+    for (const c of window) if (c.type === 'mailbox-create') born.set(c.mailbox, c.modseq)
     let hasMore = false
     let cut = this.states.Mailbox
     for (let i = 0; i < window.length; ) {
       const modseq = (window[i] as Change).modseq
       let j = i
       while (j < window.length && (window[j] as Change).modseq === modseq) j++
-      const group = window.slice(i, j).map((c) => ({ c, counts: this.#countsMoved(c) }))
+      const group = window
+        .slice(i, j)
+        .map((c) => ({ c, counts: this.#countsMoved(c).filter((m) => (born.get(m) ?? 0n) <= c.modseq) }))
       const ids = new Set([...touched.keys(), ...group.flatMap(({ c, counts }) => [c.mailbox as MailboxId, ...counts])])
       if (max !== null && ids.size > max) {
         if (i === 0) throw new MethodError('cannotCalculateChanges', 'one commit changes more than maxChanges')

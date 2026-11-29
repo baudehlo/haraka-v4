@@ -48,11 +48,19 @@ const mailboxNamed = async (s: AccountStore, name: string) =>
 const stateOf = async (call: Call, type: string) =>
   only(await call([[`${type}/get`, { accountId: A, ids: [] }, 'g']])).state as string
 
-/** Every page of `type/changes` from `since`, checking the RFC 8620 §5.2 paging contract on the way. */
+/**
+ * Every page of `type/changes` from `since`, checking the RFC 8620 §5.2 paging contract on the way. A commit larger
+ * than `maxChanges` cannot be split, so the page size grows to fit it.
+ */
 async function pages(call: Call, type: string, since: string, maxChanges?: number) {
   const out: Json[] = []
   for (let at = since; ; ) {
-    const r = only(await call([[`${type}/changes`, { accountId: A, sinceState: at, maxChanges }, 'c']]))
+    const [[name, r]] = await call([[`${type}/changes`, { accountId: A, sinceState: at, maxChanges }, 'c']])
+    if (name === 'error' && maxChanges && r.description === 'one commit changes more than maxChanges') {
+      maxChanges *= 2
+      continue
+    }
+    assert.equal(name, `${type}/changes`, JSON.stringify(r))
     assert.equal(r.oldState, at)
     if (maxChanges) assert.ok(new Set([...r.created, ...r.updated, ...r.destroyed]).size <= maxChanges)
     out.push(r)
@@ -394,6 +402,182 @@ describe('changes across a trimmed log and a restarted server', () => {
       assert.deepEqual([r[0], r[1].type], ['error', 'cannotCalculateChanges'])
       const ok = only(await first([['Email/changes', { accountId: A, sinceState: e0 }, 'c']]))
       assert.deepEqual([ok.created.length, ok.destroyed.length], [1, 1])
+    } finally {
+      await st.close()
+    }
+  })
+})
+
+describe('change replay against snapshots (property)', () => {
+  /** Deterministic PRNG (mulberry32), so a failure replays. */
+  const rng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+
+  interface Snapshot {
+    readonly states: Record<string, string>
+    readonly emails: Map<string, string>
+    readonly threads: Map<string, string>
+    readonly mailboxes: Map<string, string>
+  }
+
+  const snapshot = async (call: Call): Promise<Snapshot> => {
+    const [q, e, m] = await call([
+      ['Email/query', { accountId: A }, 'q'],
+      [
+        'Email/get',
+        {
+          accountId: A,
+          '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+          properties: ['mailboxIds', 'keywords', 'threadId'],
+        },
+        'e',
+      ],
+      ['Mailbox/get', { accountId: A, ids: null }, 'm'],
+    ])
+    const emails = new Map<string, string>()
+    const threadIds = new Set<string>()
+    for (const x of e[1].list) {
+      emails.set(x.id, JSON.stringify([Object.keys(x.mailboxIds).sort(), Object.keys(x.keywords).sort()]))
+      threadIds.add(x.threadId)
+    }
+    const t = only(await call([['Thread/get', { accountId: A, ids: [...threadIds] }, 't']]))
+    const threads = new Map<string, string>(t.list.map((x: Json) => [x.id, JSON.stringify(x.emailIds.toSorted())]))
+    const mailboxes = new Map<string, string>(m[1].list.map((x: Json) => [x.id, JSON.stringify(x)]))
+    assert.ok(q[1].ids.length < 1000)
+    return { states: { Email: e[1].state, Thread: t.state, Mailbox: m[1].state }, emails, threads, mailboxes }
+  }
+
+  const truth = (from: ReadonlyMap<string, string>, to: ReadonlyMap<string, string>) => ({
+    created: sorted([...to.keys()].filter((id) => !from.has(id))),
+    destroyed: sorted([...from.keys()].filter((id) => !to.has(id))),
+    updated: sorted([...to.keys()].filter((id) => from.has(id) && from.get(id) !== to.get(id))),
+  })
+
+  it('reports exactly the created and destroyed objects, and every update, from every past state', async () => {
+    const st = await stack()
+    try {
+      const call = st.server()
+      const random = rng(8621)
+      const pick = <T>(xs: readonly T[]) => xs[Math.floor(random() * xs.length)] as T
+      const user: MailboxId[] = []
+      const roots: string[] = []
+      const copies = async () => {
+        const out: [MailboxId, number][] = []
+        for (const mb of await st.s.mailboxes())
+          for (const uid of (await st.s.emailIds(mb.id, ALL)).keys()) out.push([mb.id, uid])
+        return out
+      }
+      const boxes = async () => (await st.s.mailboxes()).map((m) => m.id)
+      const ops: (() => Promise<unknown>)[] = [
+        async () => {
+          const id = `p${++serial}`
+          const reply = roots.length && random() < 0.5 ? pick(roots) : undefined
+          roots.push(id)
+          return append(
+            st.s,
+            pick(await boxes()),
+            [raw({ id, ...(reply ? { replyTo: reply } : {}) })],
+            random() < 0.3 ? ['\\Seen'] : [],
+          )
+        },
+        async () => {
+          const all = await copies()
+          if (!all.length) return
+          const [mb, uid] = pick(all)
+          const op = pick(['add', 'remove'] as const)
+          return st.s.store(
+            mb,
+            { ranges: [[uid, uid]] },
+            { op, flags: [pick(['\\Seen', '\\Flagged', '$label'])] },
+            null,
+            IMAP,
+          )
+        },
+        async () => {
+          const all = await copies()
+          if (!all.length) return
+          const [mb, uid] = pick(all)
+          const to = pick((await boxes()).filter((b) => b !== mb))
+          return st.s.copy(mb, { ranges: [[uid, uid]] }, to, random() < 0.5, IMAP)
+        },
+        async () => {
+          const all = await copies()
+          if (!all.length) return
+          const [mb, uid] = pick(all)
+          await st.s.store(mb, { ranges: [[uid, uid]] }, { op: 'add', flags: ['\\Deleted'] }, null, IMAP)
+          return st.s.expunge(mb, { ranges: [[uid, uid]] }, IMAP)
+        },
+        async () => user.push((await st.s.createMailbox(`Box${++serial}`, {}, IMAP)).id),
+        async () => {
+          if (user.length) await st.s.renameMailbox(pick(user), `Renamed${++serial}`, IMAP)
+        },
+        async () => {
+          if (!user.length) return
+          const mb = user.splice(Math.floor(random() * user.length), 1)[0] as MailboxId
+          await st.s.deleteMailbox(mb, IMAP)
+        },
+        async () => {
+          const ids = only(await call([['Email/query', { accountId: A }, 'q']])).ids as string[]
+          if (!ids.length) return
+          const id = pick(ids)
+          const patch =
+            random() < 0.8 ? { update: { [id]: { 'keywords/$seen': random() < 0.5 || null } } } : { destroy: [id] }
+          return call([['Email/set', { accountId: A, ...patch }, 's']])
+        },
+      ]
+      const weights = [5, 4, 3, 2, 1, 1, 1, 2]
+      const weighted = ops.flatMap((op, i) => Array.from({ length: weights[i] as number }, () => op))
+      const snaps = [await snapshot(call)]
+      for (let i = 0; i < 60; i++) {
+        await pick(weighted)()
+        snaps.push(await snapshot(call))
+      }
+      const end = snaps.at(-1) as Snapshot
+      const kinds = [
+        ['Email', 'emails'],
+        ['Thread', 'threads'],
+        ['Mailbox', 'mailboxes'],
+      ] as const
+      for (const [i, snap] of snaps.entries())
+        for (const [type, field] of kinds) {
+          const want = truth(snap[field], end[field])
+          const label = `${type} from snapshot ${i}`
+          const [whole] = await pages(call, type, snap.states[type] as string)
+          assert.equal(whole.newState, end.states[type], label)
+          assert.deepEqual(sorted(whole.created), want.created, label)
+          assert.deepEqual(sorted(whole.destroyed), want.destroyed, label)
+          for (const id of want.updated) assert.ok(whole.updated.includes(id), `${label}: ${id} updated`)
+          for (const id of whole.updated) assert.ok(snap[field].has(id) && end[field].has(id), `${label}: ${id}`)
+          if (whole.updatedProperties) {
+            const fixed = (json: string) => {
+              const { totalEmails, unreadEmails, totalThreads, unreadThreads, ...rest } = JSON.parse(json)
+              return rest
+            }
+            for (const id of whole.updated)
+              assert.deepEqual(fixed(snap[field].get(id) as string), fixed(end[field].get(id) as string), label)
+          }
+          // a client following the pages ends with the same objects
+          const known = new Set(snap[field].keys())
+          const seen = new Set<string>()
+          for (const page of await pages(call, type, snap.states[type] as string, 3)) {
+            for (const id of page.created) {
+              assert.ok(!known.has(id), `${label}: ${id} created twice`)
+              known.add(id)
+              seen.add(id)
+            }
+            for (const id of page.updated) {
+              assert.ok(known.has(id), `${label}: unknown ${id} updated`)
+              seen.add(id)
+            }
+            for (const id of page.destroyed) known.delete(id)
+          }
+          assert.deepEqual(sorted(known), sorted(end[field].keys()), label)
+          for (const id of [...want.created, ...want.updated]) assert.ok(seen.has(id), `${label}: ${id} paged`)
+        }
     } finally {
       await st.close()
     }
