@@ -1,4 +1,5 @@
 import type { Modseq, UidValidity } from '@haraka/core'
+import type { ResponseCode } from './responses.ts'
 
 /**
  * The full command AST, every tier (08 §2): Must, Should and Later. Later-tier commands are typed now so adding them
@@ -71,6 +72,8 @@ export interface FetchModifiers {
   readonly changedSince?: Modseq
   /** RFC 7162 QRESYNC, with UID FETCH only. */
   readonly vanished?: boolean
+  /** RFC 9394; negative ranges count from the end. */
+  readonly partial?: readonly [number, number]
 }
 
 export type SearchDateKey =
@@ -176,6 +179,8 @@ export type StatusItem =
   | 'APPENDLIMIT'
   | 'MAILBOXID'
   | 'RECENT'
+  /** RFC 9208, with QUOTA=RES-STORAGE. */
+  | 'DELETED-STORAGE'
 
 export interface CatenatePart {
   readonly kind: 'URL' | 'TEXT'
@@ -338,6 +343,10 @@ export type Command = Tagged<
       readonly mailbox: MailboxName
       readonly message: AppendMessage
     }
+  /** RFC 9698 JMAPACCESS. */
+  | { readonly name: 'GETJMAPACCESS' }
+  /** RFC 5267 CONTEXT=SEARCH: stop the UPDATE of the searches with these tags. */
+  | { readonly name: 'CANCELUPDATE'; readonly tags: readonly string[] }
   /** RFC 10022 UIDBATCHES. */
   | { readonly name: 'UIDBATCHES'; readonly size: number; readonly range?: readonly [number, number] }
   /** Registered by an extension module or a plugin; reaches the `imap_command` hook. */
@@ -352,6 +361,8 @@ export interface ParseError {
   readonly reason: string
   /** The session must also drain this many literal bytes. */
   readonly pendingLiteral?: number
+  /** Sent with the BAD, e.g. `UIDREQUIRED` (RFC 9586). */
+  readonly code?: ResponseCode
 }
 
 /** UIDONLY (RFC 9586) changes what the session may emit; the parser rejects sequence-number forms after ENABLE UIDONLY. */

@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(imap): framer, parser and encoder
+- test(imap): RFC corpus, fuzz and Dovecot oracles
+- feat(message-index): MIME tree and message index
 - feat(store): AccountStore over pluggable drivers
 - feat(store): in-memory driver and conformance kit
 - feat(store-sqlite): store processes, group commit

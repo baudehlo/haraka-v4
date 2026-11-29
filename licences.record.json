@@ -65,6 +65,12 @@
   "iconv-lite": [
     "MIT"
   ],
+  "imap-handler": [
+    "MIT"
+  ],
+  "imapkit": [
+    "MIT"
+  ],
   "ipaddr.js": [
     "MIT"
   ],

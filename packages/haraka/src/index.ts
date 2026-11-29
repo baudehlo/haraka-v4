@@ -12,4 +12,5 @@ export {
   type NoConfig,
 } from './define.ts'
 export type * from './server.ts'
+export type * from './service.ts'
 export { adminRoutesExtensionPoint } from './server.ts'
