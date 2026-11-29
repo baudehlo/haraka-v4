@@ -41,6 +41,9 @@ const MESSAGES: Readonly<Record<string, string>> = {
   'totp-enrolled': 'Two-step sign-in is already on. Turn it off first.',
   'totp-not-pending': 'The enrolment expired. Start again.',
   'totp-not-enrolled': 'Two-step sign-in is not on.',
+  'acme-disabled': 'ACME is not enabled on this server: set [acme] enabled=true in onboard.ini.',
+  'dkim-active': 'This is the active key. Activate another key first.',
+  'key-active': 'This is the active key. Activate another key first.',
   'dkim-not-published': 'The DKIM record is not visible in DNS yet. Publish it, wait for the TTL, and try again.',
   [OPERATOR_REQUIRED]:
     'The server refused this operator route. The queue, explain and metrics routes accept only the http.ini admin token, or a loopback client when no token is set; they do not take your sign-in session yet.',

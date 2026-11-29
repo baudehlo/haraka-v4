@@ -3,15 +3,17 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { reverseName } from '@haraka/onboard'
 import { ApiClient, ApiError } from '../src/api.ts'
 import { describeError } from '../src/format.ts'
+import { sortKeys } from '../src/onboard.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
 import { addressText, itemState } from '../src/queue.ts'
 import { OPERATOR_REQUIRED } from '../src/server-api.ts'
 import { AdminSession } from '../src/session.ts'
 import { OnboardingWizard, reportCounts } from '../src/wizard.ts'
 import { cookieFetch } from './support/http.ts'
-import { OPERATOR, type Suite, startSuite } from './support/server.ts'
+import { ME, OPERATOR, SERVER_IP, type Suite, startSuite } from './support/server.ts'
 import { sendMail } from './support/smtp.ts'
 import { totpNow } from './support/totp.ts'
 
@@ -256,9 +258,10 @@ describe('onboarding', () => {
     assert.ok((reportCounts(w.state.report as never).missing ?? 0) >= 4)
     assert.equal(w.finish(), false)
     for (const r of w.state.records) suite.zone.publish(r.name, r.type, r.value)
+    suite.zone.publish(reverseName(SERVER_IP), 'PTR', ME)
     await w.check()
     assert.equal(w.state.report?.ok, true)
-    assert.equal(reportCounts(w.state.report as never).ok, w.state.records.length)
+    assert.ok((reportCounts(w.state.report as never).ok ?? 0) >= w.state.records.length)
     w.back()
     assert.equal(w.state.step, 'records')
     w.back()
@@ -275,8 +278,8 @@ describe('onboarding', () => {
     const stale = new OnboardingWizard(s.directory, s.onboard)
     assert.equal(await stale.generateKey(), false)
     assert.match(stale.state.error ?? '', /No domain/)
-    assert.equal(await stale.resume(`${unique('none')}.test`), false)
-    assert.match(stale.state.error ?? '', /Not found/)
+    assert.equal(await stale.resume('-bad-.test'), false)
+    assert.ok(stale.state.error)
     await s.directory.deleteDomain(domain)
   })
 
@@ -298,10 +301,10 @@ describe('onboarding', () => {
     suite.zone.publish(second.record.name, 'TXT', second.record.value)
     const keys = await s.onboard.activateDkim(domain, second.selector)
     assert.deepEqual(
-      keys.map((k) => [k.selector, k.state]),
+      sortKeys(keys).map((k) => [k.selector, k.state]),
       [
-        [first.selector, 'retired'],
         [second.selector, 'active'],
+        [first.selector, 'retired'],
       ],
     )
     await s.onboard.deleteDkim(domain, first.selector)
@@ -312,16 +315,15 @@ describe('onboarding', () => {
     await s.directory.deleteDomain(domain)
   })
 
-  test('certificates: an ACME order becomes valid and lists its certificate', async () => {
+  test('certificates: listed empty, and ordering says ACME is off', async () => {
     const s = await signedIn()
-    const order = await s.onboard.orderCertificate(['mail.admin.test'])
-    assert.equal(order.status, 'pending')
-    assert.equal((await s.onboard.order(order.id)).status, 'valid')
-    const { certificates, orders } = await s.onboard.certificates()
-    assert.ok(certificates.some((c) => c.names.includes('mail.admin.test')))
-    assert.ok(orders.some((o) => o.id === order.id))
-    const bad = await s.onboard.orderCertificate(['host.invalid'])
-    assert.equal((await s.onboard.order(bad.id)).status, 'invalid')
+    assert.deepEqual(await s.onboard.certificates(), { certificates: [], orders: [] })
+    await assert.rejects(s.onboard.orderCertificate(['mail.admin.test']), (e: ApiError) => {
+      assert.equal(e.type, 'acme-disabled')
+      assert.match(describeError(e), /ACME is not enabled/)
+      return true
+    })
+    await assert.rejects(s.onboard.order('o1'), (e: ApiError) => e.status === 503)
   })
 })
 

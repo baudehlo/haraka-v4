@@ -9,6 +9,8 @@ const here = (f: string) => fileURLToPath(new URL(f, import.meta.url))
 
 export const OPERATOR = { username: 'root@admin.test', password: 'root-password' }
 export const ME = 'mail.admin.test'
+/** The public address onboard.ini declares: SPF `ip4:`, the A record and the PTR check. */
+export const SERVER_IP = '192.0.2.10'
 
 export interface Suite {
   readonly server: Server
@@ -33,7 +35,7 @@ export interface SuiteOptions {
 
 /**
  * The real server composed as an install would be: store, s-auth (SQLite directory, bootstrap operator), SMTP,
- * local delivery, outbound, the onboard API (the fixture until @haraka/onboard lands) and the admin UI, on one HTTP
+ * local delivery, outbound, autoconfig, the onboard API and the admin UI, on one HTTP
  * listener. DNS is the test zone; no http.ini admin token, so the core's operator routes answer loopback clients.
  */
 export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
@@ -47,10 +49,11 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
         services: [
           'store',
           '@haraka/auth',
+          '@haraka/autoconfig',
+          '@haraka/onboard',
           'smtp',
           'deliver',
           'outbound',
-          here('./onboard-fixture.ts'),
           ...(opts.testHooks ? [here('./test-hooks.ts')] : []),
           '@haraka/admin-ui',
         ],
@@ -73,6 +76,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
           directory: { path: path.join(tmp, 'directory.sqlite') },
           bootstrap: { operator: OPERATOR.username, password: OPERATOR.password },
         },
+        onboard: { main: { ipv4: [SERVER_IP] }, dkim: { dir: path.join(tmp, 'dkim') } },
         admin: { main: { title: 'Haraka Admin', ...(opts.assets ? { assets: opts.assets } : {}) } },
       },
       services: [{ ref: dnsServiceRef, impl: zone }],
