@@ -67,6 +67,7 @@ const SERVICES = [
   'deliver',
   'outbound',
   '@haraka/imap',
+  '@haraka/pop3',
   '@haraka/jmap',
   '@haraka/webmail',
   '@haraka/autoconfig',
@@ -91,7 +92,17 @@ export function generatedPassword(): string {
 }
 
 export function portsOf(plan: PortPlan) {
-  const std = { mx: 25, submission: 587, submissions: 465, imap: 143, imaps: 993, managesieve: 4190, http: 443 }
+  const std = {
+    mx: 25,
+    submission: 587,
+    submissions: 465,
+    imap: 143,
+    imaps: 993,
+    pop3: 110,
+    pop3s: 995,
+    managesieve: 4190,
+    http: 443,
+  }
   if (plan === 'standard') return std
   const add = plan === 'ephemeral' ? null : plan.offset
   return Object.fromEntries(Object.entries(std).map(([k, v]) => [k, add === null ? 0 : v + add])) as typeof std
@@ -109,8 +120,19 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
   const files: Record<string, string> = {
     'config/me': `${o.host}\n`,
     'config/services': `# Services in start order (docs/s-server/DECISIONS.md S1). Written by haraka quickstart.\n${SERVICES.join('\n')}\n`,
-    'config/plugins':
-      '# Native DKIM signing of outgoing mail with the keys in config/dkim (onboard manages them).\ndkim_sign\n',
+    'config/plugins': [
+      '# Mail authentication (@haraka/mailauth): SPF at MAIL, DKIM/ARC/DMARC after DATA, Authentication-Results, Junk.',
+      'spf',
+      'dkim',
+      'arc',
+      'dmarc',
+      'auth_results',
+      'junk',
+      'junk_classify',
+      '# Native DKIM signing of outgoing mail with the keys in config/dkim (onboard manages them).',
+      'dkim_sign',
+      '',
+    ].join('\n'),
     'config/log.ini': ini({ main: { level: 'info', format: 'text' } }),
     'config/smtp.ini': ini({
       main: { nodes: 0, drain_timeout: '10s' },
@@ -140,6 +162,7 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
       web: { origins: url },
     }),
     'config/imap.ini': ini({ listener: { imap: `${ip6}:${ports.imap}`, imaps: `${ip6}:${ports.imaps}` } }),
+    'config/pop3.ini': ini({ listener: { pop3: `${ip6}:${ports.pop3}`, pop3s: `${ip6}:${ports.pop3s}` } }),
     'config/jmap.ini': ini({ main: { hostname: o.host, public_url: url } }),
     'config/webmail.ini': ini({ main: { title: `${o.domain} mail` } }),
     'config/autoconfig.ini': ini({ main: { host: o.host, name: o.domain }, mta_sts: { mode: 'testing' } }),

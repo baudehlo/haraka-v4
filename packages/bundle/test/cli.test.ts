@@ -103,10 +103,13 @@ test('helpers', () => {
     submissions: 0,
     imap: 0,
     imaps: 0,
+    pop3: 0,
+    pop3s: 0,
     managesieve: 0,
     http: 0,
   })
   assert.equal(portsOf('standard').submissions, 465)
+  assert.equal(portsOf('standard').pop3s, 995)
   assert.notEqual(generatedPassword(), generatedPassword())
 })
 
