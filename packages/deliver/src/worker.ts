@@ -1,0 +1,221 @@
+import { AbortError, type Logger, type Reply } from '@haraka/core'
+import type { AttemptEnd, Lease, QueueItem, QueueRecipient, QueueStore, TrafficClass } from '@haraka/queue'
+import { deliveryLogContext } from './hooks.ts'
+import type { DeliverService, RecipientOutcome } from './index.ts'
+import { failedDsn, reply } from './replies.ts'
+
+/** Seconds between attempts; past the end a still-deferred recipient bounces with 5.4.7. About four days in all. */
+export const LOCAL_RETRY_SCHEDULE: readonly number[] = [
+  60, 300, 900, 1800, 3600, 7200, 14_400, 28_800, 57_600, 86_400, 86_400, 86_400,
+]
+
+export interface LocalDeliveryOptions {
+  readonly queue: QueueStore
+  readonly deliver: DeliverService
+  /** Process-scoped (`worker:<n>`); attempt lines are bound to queue_id and txn_id. */
+  readonly log: Logger
+  /** Attempts in flight at once. Default 4. */
+  readonly concurrency?: number
+  /** Default 5 minutes. A lease that expires is turned into a deferral by the queue store. */
+  readonly leaseMs?: number
+  readonly retrySchedule?: readonly number[]
+  /** Traffic classes this worker takes. Default `['local']`. */
+  readonly classes?: readonly TrafficClass[]
+  /** Terminal events of each attempt (AttemptEnd), for bounces, counters and `delivered` hooks. */
+  readonly onAttemptEnd?: (item: QueueItem, ends: readonly AttemptEnd[]) => void
+  readonly now?: () => number
+}
+
+export interface LocalDeliveryHandle {
+  readonly active: number
+  /** Stops leasing, waits for attempts in flight up to the deadline, then aborts the rest (they defer). */
+  drain(deadlineMs: number): Promise<void>
+  close(): Promise<void>
+}
+
+const DELIVERED = reply(250, '2.0.0', 'Delivered to the mail store')
+/** Wait before asking the queue again after it failed. */
+const QUEUE_RETRY_MS = 5000
+
+/** Leases `local` destinations as they become ready and delivers them through the DeliverService (07 §4.2). */
+export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHandle {
+  const { queue, deliver, log } = opts
+  const now = opts.now ?? Date.now
+  const concurrency = opts.concurrency ?? 4
+  const leaseMs = opts.leaseMs ?? 300_000
+  const schedule = opts.retrySchedule ?? LOCAL_RETRY_SCHEDULE
+  const classes = new Set(opts.classes ?? ['local'])
+  const controller = new AbortController()
+  const inflight = new Set<Promise<void>>()
+  let stopping = false
+  let pumping = false
+  let again = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const arm = (at: number) => {
+    clearTimeout(timer)
+    timer = undefined
+    if (stopping || at === Number.POSITIVE_INFINITY) return
+    timer = setTimeout(kick, Math.max(0, at - now()))
+    timer.unref()
+  }
+
+  function kick(): void {
+    if (stopping) return
+    if (pumping) {
+      again = true
+      return
+    }
+    pumping = true
+    void pump().finally(() => {
+      pumping = false
+    })
+  }
+
+  async function pump(): Promise<void> {
+    do {
+      again = false
+      let next = Number.POSITIVE_INFINITY
+      try {
+        for (const r of await queue.ready(controller.signal)) {
+          if (!classes.has(r.destination.class)) continue
+          if (r.nextAt > now()) {
+            next = Math.min(next, r.nextAt)
+            continue
+          }
+          const room = concurrency - inflight.size
+          if (room <= 0 || stopping) break
+          for (const lease of await queue.lease(r.destination, room, leaseMs, controller.signal)) track(attempt(lease))
+        }
+      } catch (err) {
+        if (stopping) return
+        log.error('local delivery: queue unavailable', err as Error)
+        next = now() + QUEUE_RETRY_MS
+      }
+      arm(next)
+    } while (again && !stopping)
+  }
+
+  function track(p: Promise<void>): void {
+    inflight.add(p)
+    void p.finally(() => {
+      inflight.delete(p)
+      kick()
+    })
+  }
+
+  async function attempt(lease: Lease): Promise<void> {
+    const item = lease.item
+    const alog = log.child({ ...deliveryLogContext(item), origin: 'deliver' })
+    const signal = controller.signal
+    let outcomes: ReadonlyMap<string, RecipientOutcome> | null = null
+    let failure: Reply | null = null
+    try {
+      outcomes = await deliver.deliver(item, await queue.body(item.id, signal), signal)
+    } catch (err) {
+      if (signal.aborted) {
+        alog.info('attempt interrupted by shutdown')
+        failure = reply(451, '4.3.2', 'Delivery interrupted, will retry')
+      } else {
+        alog.error('attempt failed', err as Error)
+        failure = reply(451, '4.3.0', 'Local delivery failed, will retry')
+      }
+    }
+    const expired = failure?.enhanced !== '4.3.2' && item.attempts >= schedule.length
+    const updated = item.rcpts.map((r): QueueRecipient => {
+      if (r.status === 'delivered' || r.status === 'bounced') return r
+      const o = outcomes?.get(r.address.address)
+      const attempts = r.attempts + 1
+      if (o === undefined || o.outcome === 'deferred') {
+        const why = o?.outcome === 'deferred' ? o.reply : (failure ?? reply(451, '4.3.0', 'No outcome for recipient'))
+        if (!expired) return { ...r, attempts, status: 'deferred', lastReply: why }
+        const bounce = reply(550, '5.4.7', `Delivery time expired: ${why.lines.join(' ')}`)
+        return { ...r, attempts, status: 'bounced', lastReply: bounce, dsn: failedDsn(bounce) }
+      }
+      if (o.outcome === 'rejected') return { ...r, attempts, status: 'bounced', lastReply: o.reply, dsn: o.dsn }
+      return { ...r, attempts, status: 'delivered', lastReply: DELIVERED }
+    })
+    const attempted = updated.filter((r, i) => r !== item.rcpts[i])
+    const pick = (s: QueueRecipient['status']) => attempted.filter((r) => r.status === s)
+    const later = pick('deferred')
+    const delayMs = failure?.enhanced === '4.3.2' ? 0 : (schedule[item.attempts] ?? 0) * 1000
+    try {
+      if (later.length) await queue.defer(lease, now() + delayMs, updated)
+      else await queue.complete(lease, updated)
+    } catch (err) {
+      // the lease is gone; the queue turns the lost attempt into a deferral (QueueStore contract 3)
+      alog.error('could not record the attempt', err as Error)
+      return
+    }
+    alog.info(
+      `attempt ${item.attempts + 1}: ${pick('delivered').length} delivered, ${pick('bounced').length} bounced, ${later.length} deferred`,
+    )
+    opts.onAttemptEnd?.(item, ends(item, pick('delivered'), pick('bounced'), later, delayMs))
+  }
+
+  const unsubscribe = queue.onReady((d) => {
+    if (classes.has(d.class)) kick()
+  })
+  kick()
+
+  async function drain(deadlineMs: number): Promise<void> {
+    stopping = true
+    unsubscribe()
+    clearTimeout(timer)
+    const all = () => Promise.all([...inflight])
+    let t: ReturnType<typeof setTimeout> | undefined
+    const late = await Promise.race([
+      all().then(() => false),
+      new Promise<boolean>((resolve) => {
+        t = setTimeout(() => resolve(true), deadlineMs)
+      }),
+    ])
+    clearTimeout(t)
+    if (late) controller.abort(new AbortError('ABORT_DRAIN', 'local delivery is draining'))
+    await all()
+  }
+
+  return {
+    get active() {
+      return inflight.size
+    },
+    drain,
+    close: () => drain(0),
+  }
+
+  function ends(
+    item: QueueItem,
+    delivered: readonly QueueRecipient[],
+    bounced: readonly QueueRecipient[],
+    later: readonly QueueRecipient[],
+    delayMs: number,
+  ): AttemptEnd[] {
+    const attemptNo = item.attempts + 1
+    const out: AttemptEnd[] = []
+    if (delivered.length) {
+      out.push({
+        event: 'delivered',
+        attempt: attemptNo,
+        report: {
+          host: 'localhost',
+          ip: '',
+          response: DELIVERED,
+          delayMs: now() - item.queuedAt,
+          port: 0,
+          mode: 'STORE',
+          delivered,
+          secured: false,
+          authenticated: false,
+          tls: null,
+        },
+      })
+    }
+    if (bounced.length)
+      out.push({ event: 'bounce', attempt: attemptNo, error: bounced[0]?.lastReply as Reply, rcpts: bounced })
+    if (later.length) {
+      const error = later[0]?.lastReply as Reply
+      out.push({ event: 'deferred', attempt: attemptNo, info: { delayMs, error: error.lines.join(' '), rcpts: later } })
+    }
+    return out
+  }
+}
