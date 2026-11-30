@@ -824,7 +824,7 @@ describe('calendar edges', () => {
 describe('recurrences with the expander (d2-recur)', () => {
   const weekly = vevent('weekly', [
     'DTSTART;TZID=Europe/Berlin:20260302T090000',
-    'DTEND;TZID=Europe/Berlin:20260302T100000',
+    'DURATION:PT1H',
     'RRULE:FREQ=WEEKLY;COUNT=10',
     'SUMMARY:Weekly',
   ])
@@ -869,6 +869,13 @@ describe('recurrences with the expander (d2-recur)', () => {
 
   it('matches the instances, in the index window and beyond it', async () => {
     const f = await cal()
+    // an override answers for its own instance only, the master for the rest
+    const changed = (s: string, e: string) =>
+      inEvent(
+        `<c:time-range start="${s}" end="${e}"/><c:prop-filter name="SUMMARY"><c:text-match>moved</c:text-match></c:prop-filter>`,
+      )
+    assert.deepEqual(await hits(f as never, changed('20260303T120000Z', '20260303T130000Z')), [])
+    assert.deepEqual(await hits(f as never, changed('20260304T150000Z', '20260304T160000Z')), ['moved.ics'])
     assert.deepEqual(await hits(f as never, range('20260316T080000Z', '20260316T081000Z')), ['weekly.ics'])
     assert.deepEqual(await hits(f as never, range('20260317T080000Z', '20260317T081000Z')), [])
     assert.deepEqual(await hits(f as never, range('20260304T120000Z', '20260304T130000Z')), [])
@@ -890,8 +897,10 @@ describe('recurrences with the expander (d2-recur)', () => {
       )
     const w = await data('weekly.ics', expandData('20260309T000000Z', '20260317T000000Z'))
     assert.equal(w.match(/BEGIN:VEVENT/g)?.length, 2)
-    assert.match(w, /DTSTART:20260309T080000Z\r\nDTEND:20260309T090000Z\r\nRECURRENCE-ID:20260309T080000Z/)
+    assert.match(w, /DTSTART:20260309T080000Z\r\nDURATION:PT1H\r\nRECURRENCE-ID:20260309T080000Z/)
     assert.doesNotMatch(w, /RRULE|VTIMEZONE|TZID/)
+    const firstWeek = await data('weekly.ics', expandData('20260302T000000Z', '20260303T000000Z'))
+    assert.doesNotMatch(firstWeek, /RECURRENCE-ID/)
     const m = await data('moved.ics', expandData('20260304T000000Z', '20260305T000000Z'))
     assert.match(m, /DTSTART:20260304T150000Z/)
     assert.match(m, /RECURRENCE-ID:20260304T120000Z/)
@@ -990,6 +999,37 @@ describe('recurrences with the expander (d2-recur)', () => {
     )
     assert.match(d, /FREEBUSY:20260305T090000Z\/20260305T100000Z\r\n/)
     assert.doesNotMatch(d, /20260302T09|BUSY-TENTATIVE/)
+    const busy = await (
+      await f.request('REPORT', `${CALS}/fb/`, {
+        body: `<c:free-busy-query ${NS}><c:time-range start="20260301T000000Z" end="20260310T000000Z"/></c:free-busy-query>`,
+      })
+    ).text()
+    assert.match(
+      busy.replace(/\r\n /g, ''),
+      /FREEBUSY;FBTYPE=BUSY:20260302T090000Z\/20260302T100000Z,20260305T090000Z\/20260305T100000Z/,
+    )
+    assert.match(busy, /FREEBUSY;FBTYPE=BUSY-TENTATIVE:20260308T090000Z\/20260308T100000Z/)
+    const unavailable = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VFREEBUSY',
+      'UID:fb2',
+      'DTSTAMP:20260101T000000Z',
+      'FREEBUSY;FBTYPE=BUSY-UNAVAILABLE:20260303T090000Z/PT1H30M',
+      'FREEBUSY;FBTYPE=FREE:20260303T120000Z/PT1H',
+      'END:VFREEBUSY',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n')
+    assert.equal((await f.request('PUT', `${CALS}/fb/fb2.ics`, { body: unavailable })).status, 201)
+    const more = await (
+      await f.request('REPORT', `${CALS}/fb/`, {
+        body: `<c:free-busy-query ${NS}><c:time-range start="20260303T000000Z" end="20260304T000000Z"/></c:free-busy-query>`,
+      })
+    ).text()
+    assert.match(more, /FREEBUSY;FBTYPE=BUSY-UNAVAILABLE:20260303T090000Z\/20260303T103000Z/)
+    assert.doesNotMatch(more, /20260303T120000Z/)
     const todo = vtodo('t', ['DTSTART:20260301T090000Z', 'RRULE:FREQ=DAILY;COUNT=3'])
     await f.request('PUT', `${CALS}/default/t.ics`, { body: todo })
     const e = text(

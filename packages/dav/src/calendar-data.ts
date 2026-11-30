@@ -158,6 +158,10 @@ export function checkCalendarData(el: XmlElement): void {
 
 /** RFC 4791 §9.6.1 CALDAV:comp: the properties and subcomponents a client asked for. */
 function selectComponent(comp: JCalComponent, sel: XmlElement): JCalComponent {
+  // an empty CALDAV:comp asks for the whole component, as RFC 4791 §7.8.3's examples read it
+  if (elements(sel).length === 0) return comp
+  // an empty CALDAV:comp asks for the whole component, as RFC 4791 §7.8.3's examples read it
+  if (elements(sel).length === 0) return comp
   const allprop = child(sel, CAL('allprop')) !== undefined
   const wanted = new Map(
     elements(sel, CAL('prop')).map((p) => [(p.attrs.name ?? '').toLowerCase(), p.attrs.novalue === 'yes']),
@@ -202,7 +206,7 @@ const dateOf = (t: number) => new Date(t).toISOString().slice(0, 10)
 const RULES = new Set(['rrule', 'rdate', 'exdate', 'exrule', 'recurrence-id', 'dtstart', 'dtend', 'duration'])
 
 /** A RECURRENCE-ID or JSCalendar recurrence id as `YYYY-MM-DDThh:mm:ss`. */
-const ridKey = (value: string) => (value.length === 10 ? `${value}T00:00:00` : value.slice(0, 19))
+export const ridKey = (value: string) => (value.length === 10 ? `${value}T00:00:00` : value.slice(0, 19))
 
 /**
  * RFC 4791 §9.6.5 CALDAV:expand: each instance in the range as its own component, in UTC, with a RECURRENCE-ID when the
@@ -231,6 +235,7 @@ function expandCalendar(
   try {
     for (const i of instancesOf(parsed, range, zone, req.expander, req.config.limits.max_instances)) {
       const source = (i.recurrenceId && overrides.get(ridKey(i.recurrenceId))) || master
+      const duration = source[1].find((p) => p[0] === 'duration')
       const props: JCalProperty[] = allDay
         ? [
             ['dtstart', {}, 'date', i.event.start.slice(0, 10)],
@@ -243,9 +248,11 @@ function expandCalendar(
           ]
         : [
             ['dtstart', {}, 'date-time', stampUtc(i.utcStart)],
-            ['dtend', {}, 'date-time', stampUtc(i.utcEnd)],
+            duration ?? ['dtend', {}, 'date-time', stampUtc(i.utcEnd)],
           ]
-      if (recurring && i.recurrenceId) {
+      // RFC 4791 §7.8.3's example: the instance at the master's own DTSTART carries no RECURRENCE-ID
+      const first = source === master && i.recurrenceId === ridKey(String(start?.[3]))
+      if (recurring && i.recurrenceId && !first) {
         const original =
           start &&
           propertyTime(

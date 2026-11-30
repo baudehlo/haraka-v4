@@ -16,6 +16,7 @@ import {
   instancesOf,
   limitError,
   propertyTime,
+  ridKey,
   timeRange,
   zoneOfVtimezone,
   zoneOffset,
@@ -90,7 +91,17 @@ function propFilter(el: XmlElement): (comp: JCalComponent, ctx: FilterCtx) => bo
 function componentInRange(comp: JCalComponent, range: Range, ctx: FilterCtx, depth: number): boolean {
   const index = ctx.parsed.index
   if (depth === 1) {
-    const hit = indexOverlaps(index, range.start, range.end, ctx.zone, ctx.expander !== undefined)
+    // a master component answers for the instances no override replaces, an override for its own (RFC 4791 §9.9)
+    const rid = comp[1].find((p) => p[0] === 'recurrence-id')
+    const mine = (r: string | null, overridden: boolean) =>
+      index.recurrence === null || (rid ? r === ridKey(String(rid[3])) : !overridden)
+    const hit = indexOverlaps(
+      { ...index, instances: index.instances.filter((i) => mine(i.recurrenceId, i.overridden)) },
+      range.start,
+      range.end,
+      ctx.zone,
+      ctx.expander !== undefined,
+    )
     if (hit !== 'unknown') return hit
     return expandedOverlaps(ctx.parsed, range, ctx.zone, ctx.expander as RecurrenceExpander, ctx.limit)
   }
@@ -251,6 +262,30 @@ const widened = (range: Range) => ({
 
 type FbType = 'BUSY' | 'BUSY-TENTATIVE' | 'BUSY-UNAVAILABLE'
 
+/** RFC 5545 §3.3.6 durations (`PT1H30M`, `P1D`, `P2W`) in ms; 0 for anything else. */
+function durationMs(value: string): number {
+  const m = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(value)
+  if (!m) return 0
+  const [, sign, w = 0, d = 0, h = 0, min = 0, s = 0] = m
+  return (sign === '-' ? -1 : 1) * ((((+w * 7 + +d) * 24 + +h) * 60 + +min) * 60 + +s) * 1000
+}
+
+/** The FREEBUSY periods of a stored VFREEBUSY (RFC 5545 §3.8.2.6), FBTYPE BUSY by default; FREE ones are left out. */
+function* freeBusyPeriods(ical: JCalComponent): Generator<[FbType, number, number]> {
+  for (const c of ical[2])
+    for (const p of c[0] === 'vfreebusy' ? c[1] : [])
+      if (p[0] === 'freebusy') {
+        const type = String(p[1].fbtype ?? 'BUSY').toUpperCase()
+        if (type === 'FREE') continue
+        for (const v of p.slice(3)) {
+          const [start, end] = v as [string, string]
+          const s = Date.parse(start)
+          const e = end.startsWith('P') || end.startsWith('-') ? s + durationMs(end) : Date.parse(end)
+          yield [type as FbType, s, e]
+        }
+      }
+}
+
 /** RFC 5545 §3.2.9 FBTYPE of an expanded instance: cancelled and transparent ones are free. */
 function fbTypeOf(event: JSCalendarEvent): FbType | null {
   if (event.status === 'cancelled' || event.freeBusyStatus === 'free') return null
@@ -290,8 +325,12 @@ export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlEleme
           const e = Math.min(end, range.end)
           if (e > s) busy.set(type, [...(busy.get(type) ?? []), [s, e]])
         }
+        if (index.component === 'VFREEBUSY') {
+          for (const [type, s, e] of freeBusyPeriods(parsed.ical)) add(type, s, e)
+          continue
+        }
         const inWindow = range.start >= index.window.start && range.end <= index.window.end
-        if (inWindow || req.expander === undefined || index.component === 'VFREEBUSY') {
+        if (inWindow || req.expander === undefined) {
           for (const i of index.instances) {
             const shift = index.floating ? zoneOffset(collection.timeZone, i.start) : 0
             if (i.freeBusy !== 'FREE') add(i.freeBusy, i.start - shift, i.end - shift)
