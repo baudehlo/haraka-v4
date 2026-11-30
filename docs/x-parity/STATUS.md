@@ -28,11 +28,12 @@ packages/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md]
 - Batch 3: v3 smtp.ini `listen`/`port`/`listen_host`/`smtps_port`; CLI `-l`, `-o`, `--qlist`, `--qstat`,
   `--qunstick` (admin API); SIGUSR2 rolling worker restart; docs/guide/upgrading-from-v3.md.
 
+- Batch 4: v3 renamed plugin names (dnsbl → dns-list, …); native `auth/auth_proxy`, `auth/auth_bridge`.
+
 ## Gaps (next)
 
 - CLI `-t` (test one plugin) and `-p` (scaffold).
-- Documented, not planned unless trivial: `auth/auth_proxy`, `auth/auth_bridge`, `auth/auth_vpopmaild`,
-  `queue/smtp_bridge`, legacy `server.http.app` (express), INTERNALCMD, smtp_forward's per-domain `get_mx`.
+- Documented, not planned: `auth/auth_vpopmaild`, `queue/smtp_bridge`, legacy `server.http.app` (express), INTERNALCMD, smtp_forward's per-domain `get_mx`.
 
 ## Numbers
 
