@@ -15,6 +15,9 @@ const window = { start: Date.UTC(2024, 0, 1), end: Date.UTC(2026, 0, 1) }
 const opts = { window }
 const utc = (s: string) => Date.parse(s)
 const index = (b: Uint8Array) => icalendarCodec.index(icalendarCodec.parse(b), opts)
+const bare = createICalendarCodec({ expander: null })
+/** The index without D2's expander (C34). */
+const bareIndex = (b: Uint8Array) => bare.index(bare.parse(b), opts)
 
 const rejects = (f: () => unknown, code: string, reason?: string) =>
   assert.throws(
@@ -202,7 +205,7 @@ describe('calendar index (09 §4, D12)', () => {
       'END:VALARM',
       'END:VEVENT',
     )
-    const ix = index(b)
+    const ix = bareIndex(b)
     assert.deepEqual(ix.recurrence, {
       rules: ['FREQ=DAILY;UNTIL=20240610T100000Z'],
       rdates: 3,
@@ -221,14 +224,14 @@ describe('calendar index (09 §4, D12)', () => {
     )
     assert.equal(ix.alarms[0]?.recurrenceId, '2024-06-03T10:00:00')
     assert.ok((ix.end as number) >= utc('2024-06-22T11:00:00Z'))
-    const unbounded = index(vevent('DTSTART:20240601T100000Z', 'RRULE:FREQ=WEEKLY'))
+    const unbounded = bareIndex(vevent('DTSTART:20240601T100000Z', 'RRULE:FREQ=WEEKLY'))
     assert.equal(unbounded.end, null)
     assert.equal(unbounded.recurrence?.until, null)
-    const counted = index(vevent('DTSTART:20240601T100000Z', 'RRULE:FREQ=DAILY;COUNT=3'))
+    const counted = bareIndex(vevent('DTSTART:20240601T100000Z', 'RRULE:FREQ=DAILY;COUNT=3'))
     assert.equal(counted.end, null)
-    const allDay = index(vevent('DTSTART;VALUE=DATE:20240601', 'RRULE:FREQ=DAILY;UNTIL=20240605'))
+    const allDay = bareIndex(vevent('DTSTART;VALUE=DATE:20240601', 'RRULE:FREQ=DAILY;UNTIL=20240605'))
     assert.ok((allDay.end as number) >= utc('2024-06-06T00:00:00Z'))
-    const lone = index(
+    const lone = bareIndex(
       ical('BEGIN:VEVENT', 'UID:o', 'RECURRENCE-ID:20240603T100000Z', 'DTSTART:20240603T150000Z', 'END:VEVENT'),
     )
     assert.deepEqual(
@@ -452,12 +455,12 @@ describe('GroupwareParser (RFC 4791 §4.1, RFC 6352 §5.1)', () => {
 
 describe('calendar index edge cases', () => {
   it('indexes an empty calendar, odd alarms, RDATE periods with zones, VTODO rules, floating UNTIL', () => {
-    const empty = index(ical())
+    const empty = bareIndex(ical())
     assert.deepEqual(
       [empty.uid, empty.component, empty.start, empty.end, empty.organizer, empty.sequence, empty.status],
       ['', 'VEVENT', null, null, null, 0, null],
     )
-    const ev = index(
+    const ev = bareIndex(
       vevent(
         'DTSTART;TZID=Europe/Berlin:20240601T100000',
         'DURATION:PT1H',
@@ -481,12 +484,12 @@ describe('calendar index edge cases', () => {
     )
     const rdate = ev.instances.find((i) => i.recurrenceId === '2024-06-10T10:00:00')
     assert.equal(rdate ? rdate.end - rdate.start : null, 3 * 3600_000)
-    const todo = index(
+    const todo = bareIndex(
       ical('BEGIN:VTODO', 'UID:t', 'DTSTART:20240601T100000Z', 'RRULE:FREQ=WEEKLY;COUNT=2', 'END:VTODO'),
     )
     assert.equal(todo.component, 'VTODO')
     assert.equal(todo.instances.length, 1)
-    const plain = index(
+    const plain = bareIndex(
       ical(
         'BEGIN:VEVENT',
         'UID:p',
@@ -510,7 +513,7 @@ describe('calendar index edge cases', () => {
         ['2024-06-02T10:00:00', true],
       ],
     )
-    const notimes = index(
+    const notimes = bareIndex(
       ical(
         'BEGIN:VEVENT',
         'UID:q',
@@ -569,7 +572,7 @@ describe('codec odds and ends', () => {
       'bad/PT1H',
     ])
     assert.deepEqual(vcardCodec.parse(vcard('4.0', 'X-T;VALUE=time:1022')).card[1][1], ['x-t', {}, 'time', '10:22'])
-    const todo = index(ical('BEGIN:VTODO', 'UID:t', 'DUE:20240601T100000Z', 'RRULE:FREQ=DAILY;COUNT=2', 'END:VTODO'))
+    const todo = bareIndex(ical('BEGIN:VTODO', 'UID:t', 'DUE:20240601T100000Z', 'RRULE:FREQ=DAILY;COUNT=2', 'END:VTODO'))
     assert.equal(todo.instances[0]?.recurrenceId, null)
     assert.equal(index(ical('BEGIN:VEVENT', 'DTSTART:20240601T100000Z', 'END:VEVENT')).uid, '')
     assert.equal(vcardCodec.index(vcardCodec.parse(vcard('4.0', 'N:Doe;Jane')), 'x').fullName, 'Jane Doe')

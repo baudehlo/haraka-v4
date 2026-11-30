@@ -12,13 +12,24 @@ import { fromJSCalendar } from './jscal-out.ts'
 import { fromJSContact } from './jscontact-out.ts'
 import { toJSContact } from './jscontact-in.ts'
 import { invalid } from './lines.ts'
-import { ianaZoneFor, localMs } from './timezones.ts'
+import { recurrenceExpander } from '../expand/expander.ts'
+import { withVTimezones } from '../expand/zones.ts'
+import { ianaZoneFor, intlTimeZones, localMs } from './timezones.ts'
 import { parseVCard, serializeVCard } from './vcard.ts'
 
 export interface CodecOptions {
-  /** D2's expander: recurring events then index every instance in the window, and RDATEs are told from rule instances. */
-  readonly expander?: RecurrenceExpander
+  /**
+   * Recurring events index every instance in the window, and RDATEs are told from rule instances. Default: D2's
+   * `recurrenceExpander`; null indexes the first instance, RDATEs and overrides only (C34).
+   */
+  readonly expander?: RecurrenceExpander | null
 }
+
+/** The object's own VTIMEZONEs resolve the TZIDs no IANA zone names (RFC 7809 §3). */
+const zonesOf = (ical: JCal, opts: IndexOptions): IndexOptions => ({
+  ...opts,
+  timeZones: withVTimezones(ical, opts.timeZones ?? intlTimeZones),
+})
 
 const ITIP_METHODS: ReadonlySet<string> = new Set([
   'PUBLISH',
@@ -32,7 +43,7 @@ const ITIP_METHODS: ReadonlySet<string> = new Set([
 ])
 
 export function createICalendarCodec(options: CodecOptions = {}): ICalendarCodec {
-  const { expander } = options
+  const expander = options.expander === undefined ? recurrenceExpander : options.expander
   const isRuleInstance = expander
     ? (event: JSCalendarEvent, rid: string) => {
         const t = localMs(rid)
@@ -49,14 +60,13 @@ export function createICalendarCodec(options: CodecOptions = {}): ICalendarCodec
   return {
     parse: parseICalendar,
     serialize: serializeICalendar,
-    toJSCalendar: (ical) => toJSCalendar(ical),
+    toJSCalendar: (ical) => toJSCalendar(ical, withVTimezones(ical, intlTimeZones)),
     fromJSCalendar: (events, opts = {}) =>
       fromJSCalendar(events, { ...opts, ...(isRuleInstance ? { isRuleInstance } : {}) }),
-    index: (ical, opts) =>
-      calendarIndex(ical, opts, {
-        ...(expander ? { expander } : {}),
-        events: toJSCalendar(ical, opts.timeZones).events,
-      }),
+    index: (ical, opts) => {
+      const o = zonesOf(ical, opts)
+      return calendarIndex(ical, o, { ...(expander ? { expander } : {}), events: toJSCalendar(ical, o.timeZones).events })
+    },
   }
 }
 
@@ -127,7 +137,7 @@ export function createGroupwareParser(options: CodecOptions = {}): GroupwarePars
     const ical = parseICalendar(bytes)
     if (ical[1].some((p) => p[0] === 'method')) throw invalid('method', 'a stored calendar object has no METHOD')
     validateCalendar(ical, false)
-    const events = toJSCalendar(ical, opts.timeZones).events
+    const events = toJSCalendar(ical, zonesOf(ical, opts).timeZones).events
     return { kind, index: codec.index(ical, opts), ical, events }
   }
   return {
@@ -139,7 +149,7 @@ export function createGroupwareParser(options: CodecOptions = {}): GroupwarePars
       if (!ITIP_METHODS.has(method))
         throw new GroupwareError('GW_UNSUPPORTED', `iTIP method ${method} is not supported`)
       validateCalendar(ical, true)
-      const events = toJSCalendar(ical, opts.timeZones).events
+      const events = toJSCalendar(ical, zonesOf(ical, opts).timeZones).events
       return { method: method as ItipMethodName, ical, events, index: codec.index(ical, opts) }
     },
   }
