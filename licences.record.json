@@ -329,6 +329,9 @@
   "redis": [
     "MIT"
   ],
+  "rrule": [
+    "BSD-3-Clause"
+  ],
   "rrule-temporal": [
     "MIT"
   ],
