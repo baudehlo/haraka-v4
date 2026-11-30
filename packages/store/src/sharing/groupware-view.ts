@@ -69,7 +69,7 @@ export function collectionTarget(
   return {
     kind: c.kind,
     object: c.id,
-    name: c.name,
+    name: c.displayName || c.name,
     acl,
     async write(entry) {
       await publish(await sd.setCollectionAcl(c.id, entry))

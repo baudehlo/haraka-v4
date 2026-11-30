@@ -291,6 +291,12 @@ export function sharingTests(h: SharingHarness): void {
         (await w.sharing.shareEvents(frank)).map((e) => [e.object, e.newRights]),
         [[box.id, 'lr']],
       )
+      // a collection's ShareEvent names it as people see it (DAV:displayname, JMAP name), not by its URL segment
+      const gw = await w.sharing.openGroupware(c.alice, ALICE)
+      const cal = await gw.createCollection({ kind: 'calendar', name: 'frank-cal', displayName: 'Frank time' }, GW)
+      await gw.setAcl(cal.id, { identifier: CAST.frank.id, rights: 'lr' }, GW)
+      assert.equal((await w.sharing.shareEvents(frank)).find((e) => e.object === cal.id)?.name, 'Frank time')
+      await gw.setAcl(cal.id, { identifier: CAST.frank.id, rights: null }, GW)
       await w.sharing.setAccountShare(c.alice, ALICE, { grantee: CAST.frank.id, rights: { calendar: 'lr' }, send: null })
       await w.sharing.setAccountShare(c.alice, ALICE, { grantee: CAST.frank.id, remove: true })
       await owner.setAcl(box.id, { identifier: CAST.frank.id, rights: null })

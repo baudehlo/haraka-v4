@@ -203,6 +203,20 @@ export function App({
     return () => ac.abort()
   }, [model, calendar, contacts, sharing, scoped])
 
+  // Subscribing to a shared account brings it into the session, and with a send right its addresses (SH12, SH24).
+  useEffect(() => {
+    let listed = ''
+    return sharing.store.subscribe(() => {
+      const now = sharing.state.accounts
+        .filter((a) => a.inSession)
+        .map((a) => a.accountId)
+        .join()
+      if (now === listed) return
+      listed = now
+      model.loadIdentities().catch(() => {})
+    })
+  }, [sharing, model])
+
   // The route drives the view.
   useEffect(() => {
     if (status !== 'ready' || route.kind !== 'mail' || route.account !== undefined) return
