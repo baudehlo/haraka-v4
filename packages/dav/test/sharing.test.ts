@@ -249,7 +249,7 @@ describe('sharing a collection (SH30, SH31)', () => {
     assert.ok(find(invite, '{DAV:}invite-accepted'))
     assert.ok(find(find(invite, '{DAV:}share-access') as never, '{DAV:}read-write'))
     const cs = p.get('{http://calendarserver.org/ns/}invite')?.el as ReturnType<typeof parseXml>
-    assert.equal(text(find(cs, '{http://calendarserver.org/ns/}organizer') as never, '{DAV:}href'), `${P}/alice/`)
+    assert.equal(text(find(cs, '{http://calendarserver.org/ns/}user') as never, '{DAV:}href'), `mailto:${email('bob')}`)
     assert.equal(
       text(find(cs, '{http://calendarserver.org/ns/}user') as never, '{http://calendarserver.org/ns/}common-name'),
       'Bob',

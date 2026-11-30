@@ -110,27 +110,22 @@ export async function inviteProperty(r: Resource, req: DavRequest): Promise<XmlE
     )
 }
 
-/** Apple's CS:invite (caldav-sharing): the organizer, then each sharee with its access. */
+/** Apple's CS:invite (caldav-sharing): each sharee, in CalendarServer's element order. */
 export async function csInviteProperty(r: Resource, req: DavRequest): Promise<XmlElement[] | 'forbidden'> {
   const acl = aclOf(r)
   if (acl === null) return 'forbidden'
-  const owner = davHref({ type: 'principal', account: r.account as never })
-  const ownerName = (await req.principalOf(r.account as never))?.displayName
-  return [
-    x(CS('organizer'), {}, x(D('href'), {}, owner), ownerName && x(CS('common-name'), {}, ownerName)),
-    ...(await entries(req, acl))
-      .filter((e) => accessOf(e.rights) !== 'no-access')
-      .map((e) =>
-        x(
-          CS('user'),
-          {},
-          x(D('href'), {}, e.address),
-          x(CS('common-name'), {}, e.name),
-          x(CS('invite-accepted')),
-          x(CS('access'), {}, x(CS(accessOf(e.rights)))),
-        ),
+  return (await entries(req, acl))
+    .filter((e) => accessOf(e.rights) !== 'no-access')
+    .map((e) =>
+      x(
+        CS('user'),
+        {},
+        x(D('href'), {}, e.address),
+        x(CS('common-name'), {}, e.name),
+        x(CS('access'), {}, x(CS(accessOf(e.rights)))),
+        x(CS('invite-accepted')),
       ),
-  ]
+    )
 }
 
 /** draft-pot §5.3.1 DAV:share-access: the owner's `shared-owner` or `not-shared`, a sharee's own access. */

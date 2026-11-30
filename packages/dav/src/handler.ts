@@ -1015,7 +1015,8 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     if (body === null) throw new DavError(400)
     const r = found(await resolve(req, path))
     // RFC 4791 §7.10: free-busy-query needs CALDAV:read-free-busy, which DAV:read aggregates
-    requirePrivilege(r, body.name === CAL('free-busy-query') ? CALDAV_PRIVILEGE('read-free-busy') : READ)
+    if (body.name !== CAL('free-busy-query') || !r.privileges.has(CALDAV_PRIVILEGE('read-free-busy')))
+      requirePrivilege(r, READ)
     if (!(SUPPORTED_REPORTS[r.type] ?? []).includes(body.name)) throw new DavError(403, D('supported-report'))
     switch (body.name) {
       case D('sync-collection'):
@@ -1035,6 +1036,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       case D('principal-match'):
         return principalMatch(req, body, () => proxyGroups(req))
       case D('principal-search-property-set'):
+        if ((req.request.headers.get('depth') ?? '0') !== '0') throw new DavError(400)
         return principalSearchPropertySet()
       case CS('calendarserver-principal-search'):
         return calendarserverPrincipalSearch(req, search, body)

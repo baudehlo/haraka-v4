@@ -323,7 +323,10 @@ export async function main(argv: string[], out: Writer = process.stdout, bin = '
     if (values.output) fs.writeFileSync(values.output, text)
     const results = parseResults(text)
     const expected = JSON.parse(fs.readFileSync(values.expected, 'utf8')) as Record<string, string>
-    const { unexpected, fixed } = compare(results, expected)
+    const { unexpected, fixed: passing } = compare(results, expected)
+    // the main and sharing suites share expected.json: only the files this run ran can be fixed
+    const ran = new Set(files.map((f) => f.replace('/', '.').replace(/\.xml$/, '')))
+    const fixed = passing.filter((k) => ran.has(k.split('/')[0] as string))
     out.write(`${JSON.stringify({ ...results, failures: undefined, unexpected, fixed }, null, 1)}\n`)
     return results.ran === 0 || unexpected.length > 0 ? 1 : 0
   } finally {
