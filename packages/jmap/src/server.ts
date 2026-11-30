@@ -32,7 +32,14 @@ import { COLLATIONS, queryMethods } from './mail/query.ts'
 import { defaultRoute, MAX_DELAYED_SEND, type SubmissionRoute, submissionMethods } from './mail/submission.ts'
 import { snippetMethods, threadMethods } from './mail/thread.ts'
 import { vacationMethods } from './mail/vacation.ts'
-import { CAP, type CoreLimits, DEFAULT_LIMITS, type JmapPrincipal, type JmapResponse } from './protocol.ts'
+import {
+  CAP,
+  type CoreLimits,
+  DEFAULT_LIMITS,
+  type JmapPrincipal,
+  type JmapResponse,
+  type SessionObject,
+} from './protocol.ts'
 import { type Changed, PushHub, type TypeState, viewKey } from './push/hub.ts'
 import { toBase64url } from './push/base64url.ts'
 import { WebPush } from './push/subscription.ts'
@@ -206,6 +213,8 @@ export interface JmapServer {
    * state and push (the MCP tools use it). Throws the RequestError of a malformed request or a full slot.
    */
   call(principal: JmapPrincipal, request: unknown, signal?: Cancellable): Promise<JmapResponse>
+  /** The RFC 8620 session object for `principal`, as GET /jmap/session answers it (URLs from `publicUrl`). */
+  session(principal: JmapPrincipal, signal?: Cancellable): Promise<SessionObject>
   /** RFC 8887: the `upgrade` event of a node:http server for `/jmap/ws`. */
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>
   /** Open accounts and live push channels. */
@@ -538,7 +547,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     }
   }
 
-  async function sessionObject(principal: JmapPrincipal, base: string, signal?: Cancellable) {
+  async function sessionObject(principal: JmapPrincipal, base: string, signal?: Cancellable): Promise<SessionObject> {
     const id = principal.accountId
     const listed = (await accessible(principal, signal)).filter((a) => a.namespace === 'personal' || a.subscribed)
     const wsBase = base.replace(/^http/, 'ws')
@@ -946,6 +955,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     capabilities,
     handle,
     call,
+    session: (principal, signal) => sessionObject(principal, opts.publicUrl?.replace(/\/$/, '') ?? '', signal),
     upgrade,
     stats: () => ({ accounts: accounts.size, channels: channels.size }),
     calendarNotification: async (principal, n) => recordCalendarEventNotification(await openAccount(principal), n),

@@ -78,7 +78,7 @@ describe('mcp service factory', () => {
       }
       assert.deepEqual(
         list.result.tools.map((t) => t.name),
-        ['mail_get_email', 'mail_get_thread', 'mail_list_mailboxes', 'mail_search'],
+        ['account_list', 'mail_get_email', 'mail_get_thread', 'mail_list_mailboxes', 'mail_search'],
       )
       const call = {
         jsonrpc: '2.0',

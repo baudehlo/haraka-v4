@@ -112,8 +112,15 @@ describe('mail tools over JMAP', () => {
     const drafts = await call(s, writer, 'mail_search', { mailbox: 'drafts' })
     assert.equal(drafts.structuredContent.total, 1)
     assert.equal(w.queue.items.length, 0)
-    const wrongFrom = await call(s, writer, 'mail_save_draft', { to: ['a@b.c'], from: 'mallory@evil.example' })
-    assert.match(wrongFrom.content[0]?.text ?? '', /not one of your identities/)
+    // any From may be drafted; sending checks it (SH12: the caller may hold a send right for another account)
+    const otherFrom = await call(s, writer, 'mail_save_draft', {
+      draftId: d2.structuredContent.draftId,
+      to: ['a@b.c'],
+      from: 'mallory@evil.example',
+    })
+    assert.equal(otherFrom.isError, false, otherFrom.content[0]?.text)
+    const drafted = await call(s, writer, 'mail_get_email', { emailId: otherFrom.structuredContent.draftId })
+    assert.deepEqual(drafted.structuredContent.email.from, ['mallory@evil.example'])
     assert.match(
       (await call(s, writer, 'mail_save_draft', { to: ['not an address'] })).content[0]?.text ?? '',
       /not an email/,
