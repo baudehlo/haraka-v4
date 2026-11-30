@@ -16,10 +16,20 @@ import {
 } from '@haraka/groupware'
 import { anyOf, type Authenticator, directoryAuthenticator, principalFromDirectory } from './auth.ts'
 import { jmapConfigShape } from './config.ts'
+import type { JmapPrincipal } from './protocol.ts'
 import { directoryRoute, type SubmissionRoute } from './mail/submission.ts'
 import { fromBase64url } from './push/base64url.ts'
 import { generateVapidKeys } from './push/vapid.ts'
 import { createJmapServer, type JmapServer, PATHS } from './server.ts'
+
+/** A JMAP user as the scheduler names it. */
+const davPrincipal = (p: JmapPrincipal) => ({
+  id: p.principalId ?? (p.username as never),
+  account: p.accountId,
+  name: p.username,
+  displayName: p.name,
+  emails: p.emails,
+})
 
 const stampOf = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
@@ -86,7 +96,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       ...(ctx.services.find(sieveScriptStoreRef) ? { sieveScripts: ctx.services.get(sieveScriptStoreRef) } : {}),
       ...(ctx.services.find(groupwareServiceRef) ? { groupware: ctx.services.get(groupwareServiceRef) } : {}),
       // D6: the scheduling service (`@haraka/dav`) may be composed after JMAP, so it is looked up per change
-      schedule: async (principal, before, after, signal) => {
+      schedule: async (principal, before, after, signal, sentBy) => {
         const scheduler = ctx.services.find(imipServiceRef) as Scheduler | undefined
         if (!scheduler?.message) return
         const plan = planChange(
@@ -101,14 +111,9 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
           {
             scheduler,
             parser: groupwareParser,
-            principal: {
-              id: principal.principalId ?? (principal.username as never),
-              account: principal.accountId,
-              name: principal.username,
-              displayName: principal.name,
-              emails: principal.emails,
-            },
-            origin: { via: 'jmap', session: null, principal: principal.principalId ?? null },
+            principal: davPrincipal(principal),
+            sentBy: sentBy ? davPrincipal(sentBy) : null,
+            origin: { via: 'jmap', session: null, principal: (sentBy ?? principal).principalId ?? null },
             window: { start: now - 2 * 365 * 86_400_000, end: now + 2 * 365 * 86_400_000 },
             ...(signal && { signal }),
           },

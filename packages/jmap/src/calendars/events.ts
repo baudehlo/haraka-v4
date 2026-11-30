@@ -426,18 +426,34 @@ export function eventMethods(
     const oldState = gwState(await store.token(ctx.signal))
     checkState(ifInState, oldState)
     const schedule = optBool(args, 'sendSchedulingMessages', false)
-    const addresses = myAddresses(ctx.principal)
-    const mine = new Set(addresses)
+    const mine = new Set(myAddresses(ctx.principal))
+    const owners = new Set(myAddresses(account.owner))
     const now = account.now()
     const stamp = toUtcDate(now)
     const result = new SetResult()
+    /**
+     * Who a change schedules as (SH33): the user in its own account and for events it organizes; in another's
+     * calendar the owner, with the user as SENT-BY.
+     */
+    const asOf = (e: EventJson) =>
+      account.isOwn || isOrigin(e, mine)
+        ? { principal: ctx.principal, mine, sentBy: null }
+        : { principal: account.owner, mine: owners, sentBy: ctx.principal }
     // iTIP goes out through the scheduling service (D6); without one, invitations cannot be sent (draft-35 §5.9)
-    const scheduling = (e: EventJson) => {
-      if (!schedule || !others(e, mine)) return false
+    const scheduling = async (e: EventJson) => {
+      const as = asOf(e)
+      if (!schedule || !others(e, as.mine)) return false
       if (!gw.schedule) throw new SetError('noSupportedScheduleMethods', 'no scheduling service on this server')
+      // a delegate invites as the organizer with the owner's template `iw`, replies with `1` (DESIGN §1)
+      const letters = isOrigin(e, as.mine) ? 'iw' : '1'
+      if (as.sentBy && !hasRights(await (store as GroupwareView).accountRights('calendar', ctx.signal), letters))
+        throw new SetError('forbidden', `scheduling for the owner needs ${letters} in its calendar template`)
       return true
     }
-    const send = (before: JCal | null, after: JCal | null) => gw.schedule?.(ctx.principal, before, after, ctx.signal)
+    const send = (e: EventJson, before: JCal | null, after: JCal | null) => {
+      const as = asOf(e)
+      return gw.schedule?.(as.principal, before, after, ctx.signal, as.sentBy)
+    }
 
     for (const [cid, obj] of Object.entries(create))
       await result.each('create', cid, ctx, async () => {
@@ -456,9 +472,11 @@ export function eventMethods(
         fill('version', '2.0')
         fill('uid', randomUUID())
         fill('created', stamp)
-        if (isObject(e.participants) && Object.keys(e.participants).length && addresses[0])
-          fill('organizerCalendarAddress', addresses[0])
-        const origin = isOrigin(e, mine)
+        // in another's calendar the owner organizes what its delegate creates (SH33)
+        const organizer = myAddresses(account.isOwn ? ctx.principal : account.owner)[0]
+        if (isObject(e.participants) && Object.keys(e.participants).length && organizer)
+          fill('organizerCalendarAddress', organizer)
+        const origin = isOrigin(e, asOf(e).mine)
         if (origin) {
           e.updated = stamp
           serverSet.updated = stamp
@@ -467,11 +485,11 @@ export function eventMethods(
         if (obj.utcStart !== undefined && obj.timeZone === undefined) serverSet.timeZone = e.timeZone
         if (obj.utcStart !== undefined) serverSet.start = e.start
         if (obj.utcEnd !== undefined) serverSet.duration = e.duration
-        const schedules = scheduling(e)
+        const schedules = await scheduling(e)
         const r = await gwTry(() =>
           write(store, { collection: calendar.id, name: `${randomUUID()}.ics` }, [e], { type: 'absent' }, ctx, now),
         )
-        if (schedules) await send(null, r.ical)
+        if (schedules) await send(e, null, r.ical)
         ctx.createdIds.set(cid, r.id)
         result.created[cid] = {
           id: r.id,
@@ -563,7 +581,7 @@ export function eventMethods(
           (rights.includes('1') && changed.every((k) => k === 'participants'))
         if (!allowed) throw new SetError('forbidden', 'this change needs mayWriteAll')
         if (perUser) await writePerUser()
-        if (isOrigin(e, mine)) {
+        if (isOrigin(e, asOf(e).mine)) {
           const significant = [...new Set([...Object.keys(e), ...Object.keys(before)])].some(
             (k) => !NOT_SCHEDULING.includes(k) && JSON.stringify(e[k]) !== JSON.stringify(before[k]),
           )
@@ -572,7 +590,7 @@ export function eventMethods(
             e.sequence = serverSet.sequence = seq + 1
           e.updated = serverSet.updated = stamp
         }
-        const schedules = scheduling(e)
+        const schedules = await scheduling(e)
         const events = resourceEvents(stored.object).map((x, i) => (i === stored.index ? e : x))
         let etag = stored.object.etag
         if (calendar.id !== stored.object.collection)
@@ -598,7 +616,7 @@ export function eventMethods(
             now,
           ),
         )
-        if (schedules) await send((stored.object.parsed as ParsedCalendar).ical, written.ical)
+        if (schedules) await send(e, (stored.object.parsed as ParsedCalendar).ical, written.ical)
         await refresh(stored.object.id)
         result.updated[rawId] = Object.keys(serverSet).length ? serverSet : null
       })
@@ -613,13 +631,13 @@ export function eventMethods(
         if (!hasRights(rights, 'iwte') && !(rights.includes('2') && isOrigin(r.stored.event, mine)))
           throw new SetError('forbidden', 'destroying needs mayWriteAll')
         const events = resourceEvents(o)
-        const schedules = scheduling(r.stored.event)
+        const schedules = await scheduling(r.stored.event)
         const before = (o.parsed as ParsedCalendar).ical
         if (r.rid === null && events.length === 1) {
           await gwTry(() =>
             store.delete(o.collection, o.name, { type: 'match', etag: o.etag }, gw.origin(ctx), ctx.signal),
           )
-          if (schedules) await send(before, null)
+          if (schedules) await send(r.stored.event, before, null)
         } else {
           let rest = events.filter((_, i) => i !== r.stored.index)
           if (r.rid !== null) {
@@ -638,7 +656,7 @@ export function eventMethods(
           const written = await gwTry(() =>
             write(store, { collection: o.collection, name: o.name }, rest, { type: 'match', etag: o.etag }, ctx, now),
           )
-          if (schedules) await send(before, written.ical)
+          if (schedules) await send(r.stored.event, before, written.ical)
         }
         await refresh(o.id)
         result.destroyed.push(rawId)
