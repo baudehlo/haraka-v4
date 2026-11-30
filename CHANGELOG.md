@@ -87,6 +87,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(auth): shared accounts never authenticate
 - feat(imap): sharing: namespaces, ACL, shared mailboxes
 - feat(imap): NOTIFY and MULTISEARCH across accounts
+- feat(dav): sharing through SharingService views
+- feat(dav): share-resource, CS:share, mounts
+- feat(dav): calendar-proxy delegation, SENT-BY
+- feat(dav): per-user alarms, directory book
+- feat(haraka): store verify repairs the share index
+- feat(auth): LDAP principal search
 - feat(sieve): sendingCommands, includedScripts
 - feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server
