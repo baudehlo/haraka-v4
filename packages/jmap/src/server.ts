@@ -12,9 +12,15 @@ import {
   StoreError,
   type StoreService,
 } from '@haraka/store'
-import { createGroupwareParser, type GroupwareService, type RecurrenceExpander } from '@haraka/groupware'
+import {
+  createGroupwareParser,
+  type GroupwareService,
+  type GroupwareStore,
+  type RecurrenceExpander,
+} from '@haraka/groupware'
 import { JmapAccount } from './account.ts'
 import { DELEGATION_CAPABILITY, delegationMethods } from './delegation.ts'
+import { type DirectoryBookSource, directoryBook } from './directory-book.ts'
 import { AVAILABILITY_CAPABILITY, MAX_AVAILABILITY_DAYS, principalMethods } from './principals.ts'
 import { shareNotificationMethods, shareNotificationStates } from './share-notification.ts'
 import { JMAP_SHARING_CAPABILITIES, jmapPrincipalId } from './sharing.ts'
@@ -109,6 +115,8 @@ export interface JmapServerOptions {
   readonly sharing?: SharingService
   /** The directory for Principal/get and /query (RFC 9670); required with `sharing`. */
   readonly principals?: PrincipalResolver
+  /** The company directory as a read-only address book in each user's own account (SH34). */
+  readonly directoryBook?: DirectoryBookSource
   /** `store.ini [sharing] users_may_share_with_anyone`: the `anyone` principal's `mayShareWith`. */
   readonly shareWithAnyone?: boolean
   readonly now?: () => number
@@ -256,7 +264,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     ...(opts.pushFetch ? { fetch: opts.pushFetch } : {}),
   })
 
-  const groupware = opts.groupware
+  const groupware: Groupware | null = opts.groupware
     ? new Groupware({
         service: opts.groupware,
         parser: createGroupwareParser(opts.expander ? { expander: opts.expander } : {}),
@@ -267,6 +275,16 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         onOpen: async (account, store, signal) => {
           await migrateMetadataContacts(account, store, groupware as Groupware, signal)
         },
+        ...(opts.directoryBook && {
+          overlay: (account: JmapAccount, store: GroupwareStore): GroupwareStore =>
+            directoryBook(
+              store,
+              account.access?.actor.tenant ?? null,
+              opts.directoryBook as DirectoryBookSource,
+              (groupware as Groupware).parser,
+              now,
+            ),
+        }),
       })
     : null
   const calendarsOn = groupware?.calendars === true

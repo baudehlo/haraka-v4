@@ -753,4 +753,113 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.ok(q.total >= 1)
     assert.equal(q.ids.length, q.total)
   })
+
+  it('offers the company directory as a read-only address book in the own account (SH34)', async () => {
+    const books = one(await w.call(bob, [['AddressBook/get', { accountId: bob.account }, 'b']]))
+    const dir = books.list.find((b: Json) => b.id === 'directory')
+    assert.deepEqual(
+      [dir.name, dir.myRights],
+      ['Directory', { mayRead: true, mayWrite: false, mayShare: false, mayDelete: false }],
+    )
+    const res = await w.call(bob, [
+      ['ContactCard/query', { accountId: bob.account, filter: { inAddressBook: 'directory' } }, 'q'],
+      [
+        'ContactCard/get',
+        { accountId: bob.account, '#ids': { resultOf: 'q', name: 'ContactCard/query', path: '/ids' } },
+        'g',
+      ],
+    ])
+    const cards = res[1][1].list as Json[]
+    const names = cards.map((c) => c.name?.full)
+    assert.ok(names.includes('Carol') && names.includes('Bob'), JSON.stringify(names))
+    assert.ok(!names.includes('Dave'), 'another tenant stays out')
+    const team = cards.find((c) => c.name?.full === 'team')
+    assert.equal(team.kind, 'group')
+    const carol = cards.find((c) => c.name?.full === 'Carol')
+    const write = one(
+      await w.call(bob, [
+        [
+          'ContactCard/set',
+          {
+            accountId: bob.account,
+            create: { n: { addressBookIds: { directory: true }, name: { full: 'Nope' } } },
+            update: { [carol.id]: { name: { full: 'Changed' } } },
+            destroy: [carol.id],
+          },
+          's',
+        ],
+      ]),
+    )
+    assert.equal(write.notCreated.n.type, 'forbidden')
+    assert.equal(write.notUpdated[carol.id].type, 'forbidden')
+    assert.equal(write.notDestroyed[carol.id].type, 'forbidden')
+    const book = one(
+      await w.call(bob, [
+        [
+          'AddressBook/set',
+          { accountId: bob.account, update: { directory: { name: 'Mine' } }, destroy: ['directory'] },
+          's',
+        ],
+      ]),
+    )
+    assert.equal(book.notUpdated.directory.type, 'forbidden')
+    assert.equal(book.notDestroyed.directory.type, 'forbidden')
+    // a card moved into it is refused as well
+    const own = one(
+      await w.call(bob, [
+        [
+          'ContactCard/set',
+          {
+            accountId: bob.account,
+            create: { m: { addressBookIds: { [books.list[0].id]: true }, name: { full: 'Mine' } } },
+          },
+          's',
+        ],
+      ]),
+    ).created.m.id
+    const moved = one(
+      await w.call(bob, [
+        [
+          'ContactCard/set',
+          { accountId: bob.account, update: { [own]: { addressBookIds: { directory: true } } } },
+          's',
+        ],
+      ]),
+    )
+    assert.equal(moved.notUpdated[own].type, 'forbidden')
+  })
+
+  it('does not autosave colleagues the directory already has (SH34 with s-jmap J30)', async () => {
+    const drafts = one(await w.call(bob, [['Mailbox/get', { accountId: bob.account }, 'm']])).list.find(
+      (m: Json) => m.role === 'drafts',
+    ).id
+    const ident = one(await w.call(bob, [['Identity/get', { accountId: bob.account }, 'i']])).list[0].id
+    const sent = await w.call(bob, [
+      [
+        'Email/set',
+        {
+          accountId: bob.account,
+          create: {
+            e: {
+              mailboxIds: { [drafts]: true },
+              from: [{ email: bob.emails[0] }],
+              to: [{ email: CAST.carol.emails[0] }, { email: 'stranger@elsewhere.example' }],
+              subject: 'hello',
+              bodyStructure: { type: 'text/plain', partId: 'b' },
+              bodyValues: { b: { value: 'hi' } },
+            },
+          },
+        },
+        'e',
+      ],
+      ['EmailSubmission/set', { accountId: bob.account, create: { s: { identityId: ident, emailId: '#e' } } }, 's'],
+    ])
+    assert.ok(sent[1][1].created.s, JSON.stringify(sent[1][1]))
+    const saved = await w.call(bob, [
+      ['ContactCard/query', { accountId: bob.account, filter: { email: 'stranger@elsewhere.example' } }, 'q'],
+      ['ContactCard/query', { accountId: bob.account, filter: { email: CAST.carol.emails[0] } }, 'c'],
+    ])
+    assert.equal(saved[0][1].ids.length, 1)
+    assert.equal(saved[1][1].ids.length, 1, 'only the directory card')
+  })
 })
