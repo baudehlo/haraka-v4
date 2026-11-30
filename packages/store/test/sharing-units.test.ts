@@ -396,6 +396,11 @@ describe('sharing service details', () => {
     await gw.setAcl(cal.id, { identifier: BOB, rights: '1' }, GW)
     const v = await w.sharing.openGroupware(bob, ALICE)
     const yes = invitation('inv1', 'ACCEPTED')
+    assert.equal((await v.collection(cal.id)).myRights, '1')
+    assert.equal((await v.collectionByName('calendar', 'rsvp'))?.id, cal.id)
+    assert.ok(!(await v.collections('calendar')).some((x) => x.id === cal.id))
+    assert.deepEqual(await v.getById([(await collect(gw.get(cal.id, null, {})))[0]?.id as never], {}), [])
+    await assert.rejects(collect(v.get(cal.id, null, {})), code('GW_NO_COLLECTION'))
     await v.put(cal.id, 'inv1.ics', yes.bytes, yes.parsed, PUT())
     const renamed = invitation('inv1', 'DECLINED', 'Renamed')
     await assert.rejects(v.put(cal.id, 'inv1.ics', renamed.bytes, renamed.parsed, PUT()), code('GW_NO_PERMISSION'))
@@ -417,6 +422,8 @@ describe('sharing service details', () => {
     await assert.rejects(v.put(cal.id, 'new.ics', yes.bytes, yes.parsed, PUT()), code('GW_NO_PERMISSION'))
     await gw.setAcl(cal.id, { identifier: BOB, rights: null }, GW)
     await assert.rejects(v.put(cal.id, 'inv1.ics', yes.bytes, yes.parsed, PUT()), code('GW_NO_COLLECTION'))
+    await assert.rejects(v.collection(cal.id), code('GW_NO_COLLECTION'))
+    assert.equal(await v.collectionByName('calendar', 'rsvp'), null)
     const series = (partstat: string, alarm: string) =>
       new TextEncoder().encode(
         [

@@ -1,4 +1,5 @@
 import type { Cancellable, DomainName, Logger, PrincipalId, TenantId } from '@haraka/core'
+import type { SharingService } from '@haraka/store'
 import type {
   AliasInfo,
   DirectoryAdmin,
@@ -14,6 +15,7 @@ import type { ClientInfo } from './http.ts'
 import { HttpError, json, noContent, problem, readBody } from './http.ts'
 import type { SessionStore } from './sessions.ts'
 import type { VerifiedRequest, WebAuth } from './web-auth.ts'
+import { sharingRoutes } from './sharing-admin.ts'
 
 /** What the admin API needs from `@haraka/ban`, structurally. */
 export interface BanAdmin {
@@ -56,6 +58,8 @@ export interface AdminApiOptions {
   readonly minPasswordLength?: number
   /** Every change made through the API is logged here (an audit trail): who, what, the result. */
   readonly log?: Logger
+  /** The store's sharing service, looked up per request: the account share routes (`sharingRoutes`). */
+  readonly sharing?: () => SharingService | undefined
 }
 
 const DIRECTORY_STATUS: Record<string, [number, string]> = {
@@ -137,9 +141,11 @@ export class AdminApi {
   readonly #bans: BanAdmin | undefined
   readonly #minPassword: number
   readonly #log: Logger | undefined
+  readonly #sharing: (() => SharingService | undefined) | undefined
 
   constructor(options: AdminApiOptions) {
     this.#log = options.log
+    this.#sharing = options.sharing
     this.#dir = options.directory
     this.#web = options.webAuth
     this.#sessions = options.sessions
@@ -214,6 +220,7 @@ export class AdminApi {
     ): DirectoryRoute => ({ method, path, scope, run })
     const body = (ctx: RouteContext) => readBody(ctx.request)
     return [
+      ...(this.#sharing ? sharingRoutes(this.#sharing) : []),
       route('GET', 'directory/tenants', 'operator', async ({ signal }) =>
         json({ items: await this.#admin.listTenants(signal) }),
       ),

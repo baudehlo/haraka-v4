@@ -18,7 +18,8 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
   `secret_key` is set), SCRAM keys. SQLite and Postgres share one SQL schema and implementation.
 - Sharing (docs/s0-share/DESIGN.md §2): `directoryPrincipals(directory)` is the `PrincipalResolver` the store's
   `SharingService` reads (ids, accounts, logins, addresses and aliases, `$group`, transitive groups 8 deep, a
-  tenant's principals); shared principals (support@) never authenticate, with any mechanism (SH9).
+  tenant's principals); shared principals (support@) never authenticate, with any mechanism (SH9). Admin API
+  `/api/v1/accounts/:account/shares[/:grantee]` and `/sharing-settings` manage account shares (owners, admins).
 - Read-only LDAP directory (users, groups, addresses), routable beside the internal directory by domain
   (`routedDirectory`).
 - OIDC: verifies JWTs from one issuer (discovery, JWKS, `iss`/`aud`/`exp`, scope) for OAUTHBEARER, XOAUTH2 and
