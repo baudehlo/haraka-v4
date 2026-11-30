@@ -74,13 +74,13 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `config/plugins` | plugin list with scopes (see `@haraka/core`) |
 | `config/me` | server name; default the host name |
 | `smtp.ini [main]` | `nodes` (`0`; N or `cpus`), `drain_timeout` (30s), `max_message_bytes` (25MB), `max_received` (100), `banner`, `host_list`, `plugin_timeout` (30s), `bare_lf` (`reject`; `normalise`), `max_errors` (10), `early_talker_delay` (0ms), `idle_timeout` (5m), `explain_keep` (10000); v3's `listen`, `port`, `listen_host`, `smtps_port` when no listener section exists |
-| `smtp.ini [listener:<name>]` | `host` (`0.0.0.0`), `port`, `tls` (`starttls`; `none`, `implicit`), `auth` (`optional`; `none`, `required`), `sender_check` (unset: on when `auth = required`), `proxy` (false), `proxy_trusted`; default one `smtp` listener on 25 |
+| `smtp.ini [listener:<name>]` | `host` (`0.0.0.0`; a comma-separated list binds each address on one port), `port`, `tls` (`starttls`; `none`, `implicit`), `auth` (`optional`; `none`, `required`), `sender_check` (unset: on when `auth = required`), `proxy` (false), `proxy_trusted`; default one `smtp` listener on 25 |
 | `smtp.ini [headers]` | `add_received` (true), `clean_auth_results` (true) |
 | `smtp.ini [xclient]` | `hosts` (CIDRs); also v3's `config/xclient.hosts` |
 | `tls.ini [main]` | `key` (`tls_key.pem`), `cert` (`tls_cert.pem`), `min_version` (`TLSv1.2`) |
-| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`), `port` (8080), `tls` (false); `[admin] token` (empty: operator routes on loopback only) |
+| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id); `[admin] token` (empty: operator routes on loopback only) |
 | `queue.ini [main]` | `dir` (`queue`), `fsync` (true) |
-| `log.ini [main]` | `level` (`info`), `format` (`text`; `json`, `logfmt`), `timestamps` (false) |
+| `log.ini [main]` | `level` (`info`), `format` (`text`; `json`, `logfmt`), `timestamps` (false; text lines start with the ISO time) |
 | `store.ini [main]` | see `@haraka/store`. `driver`: `sqlite`, `postgres`, `memory`; `blob`: `fs`, `pack`, `s3`, `memory`; `search`: `fts5`, `fts5-inline`, `postgres`, `none`; `notifier`: `in-process`, `postgres`; any other name: a driver a plugin registered through `storeDriversExtensionPoint`, given its own `[<name>]` section |
 | `store.ini` driver sections | `[sqlite] dir` (`store/accounts`), `fullfsync`; `[fs] dir` (`store/blobs`); `[pack]`; `[search] dir` (`store/search`), `url` (default `[postgres] url`), `schema` (`haraka_search`), `ranking` (`tsvector`; `bm25`); `[postgres] url`, `schema` (`haraka_store`), `pool_max` (10), `channel` (`haraka_store`); `[s3] endpoint`, `bucket`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix`, `force_path_style` (false), `spool_dir` |
 | `deliver.ini` | `[main] concurrency` (4), `[srs] secret`, optional `[listener:lmtp]` |

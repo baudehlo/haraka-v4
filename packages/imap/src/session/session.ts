@@ -317,7 +317,7 @@ export class ImapSession {
   #enabled = new Set<string>()
   #saved: Uid[] | null = null
   #sasl: { tag: string; exchange: SaslExchange } | null = null
-  #idle: { tag: string } | null = null
+  #idle: { tag: string; started: number } | null = null
   #idleWork: Promise<void> = Promise.resolve()
   #streaming: Streaming | null = null
   #streamed: Promise<BlobWriteResult | { nul: true } | { error: unknown }>[] = []
@@ -1902,7 +1902,7 @@ export class ImapSession {
 
   async #idleStart(cmd: Cmd<'IDLE'>): Promise<Reply> {
     const updates = this.#view ? await this.#sync(true) : []
-    this.#idle = { tag: cmd.tag }
+    this.#idle = { tag: cmd.tag, started: performance.now() }
     this.#conn.submit({ type: 'mode', mode: 'idle' })
     this.#send([...updates, { type: 'continue', text: 'idling' }])
     return null
@@ -1930,14 +1930,21 @@ export class ImapSession {
     this.#idle = null
     const updates = this.#view ? await this.#sync(true).catch(() => []) : []
     this.#send([...updates, tagged(idle.tag, 'OK', 'Idle completed')])
+    this.#logIdle(idle, 'OK')
+  }
+
+  /** IDLE answers on DONE, outside #command: its one line per command is written here. */
+  #logIdle(idle: { tag: string; started: number }, status: string): void {
+    this.#log.info(`IDLE tag=${idle.tag} ${status} ms=${(performance.now() - idle.started).toFixed(1)}`)
   }
 
   async #idleGarbage(): Promise<void> {
     await this.#idleWork
-    const idle = this.#idle as { tag: string }
+    const idle = this.#idle as { tag: string; started: number }
     this.#idle = null
     this.#conn.submit({ type: 'mode', mode: 'command' })
     this.#send([tagged(idle.tag, 'BAD', 'Expected DONE')])
+    this.#logIdle(idle, 'BAD')
   }
 
   // selected state (RFC 9051 §6.4)

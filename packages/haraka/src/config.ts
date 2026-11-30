@@ -74,6 +74,8 @@ export const httpShape = {
     host: 'string=127.0.0.1',
     port: 'int=8080',
     tls: 'bool=false',
+    /** One info line per request (method, path, status, time, Basic user, peer) under the connection id. */
+    access_log: 'bool=false',
   },
   admin: {
     /** Bearer token for `operator` routes (/api/v1). Empty: operator routes answer only on loopback. */

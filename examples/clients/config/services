@@ -1,0 +1,16 @@
+# Services in start order (docs/s-server/DECISIONS.md S1): the directory and SASL first, then the store.
+@haraka/auth
+store
+smtp
+@haraka/managesieve
+deliver
+outbound
+@haraka/imap
+@haraka/pop3
+@haraka/jmap
+@haraka/mcp
+@haraka/dav
+@haraka/webmail
+@haraka/autoconfig
+@haraka/onboard
+@haraka/admin-ui

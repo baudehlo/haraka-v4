@@ -82,6 +82,8 @@ describe('imap sessions: changes from other sessions', () => {
     a.socket.write('NOOP\r\n')
     assert.match((await a.waitLine(2000)) as string, /^I2 BAD Expected DONE/)
     await b.run('NOOP')
+    assert.ok(server.lines.some((l) => /\] IDLE tag=I1 OK ms=[\d.]+\s*$/.test(l)))
+    assert.ok(server.lines.some((l) => /\] IDLE tag=I2 BAD ms=[\d.]+\s*$/.test(l)))
   })
 
   it('keeps CONTEXT=SEARCH UPDATE results current, also across expunges', async () => {

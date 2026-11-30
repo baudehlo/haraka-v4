@@ -58,7 +58,7 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 | Section | Keys (defaults) |
 | --- | --- |
 | `[main]` | `rev2` (true), `login_requires_tls` (true), `greeting` (`Haraka IMAP ready`), `jmap_url` (unset hides JMAPACCESS) |
-| `[listener]` | `imap` (`[::]:143`), `imaps` (`[::]:993`) |
+| `[listener]` | `imap` (`[::]:143`), `imaps` (`[::]:993`); `[100.64.0.1,fd7a::1]:993` binds each address |
 | `[namespace]` | `other` (`Other Users`), `shared` (`Shared Folders`): RFC 2342 prefixes of other users' and shared accounts |
 | `[limits]` | `max_line` (64KB), `max_non_sync_literal` (4096), `append_limit` (50MB), `max_literals` (64), `max_nesting` (32), `max_sequence_ranges` (10000), `max_search_keys` (1000), `sessions_per_account` (50), `sessions_per_ip` (20), `step_budget` (5ms), `stream_threshold` (256KB) |
 | `[timeouts]` | `pre_auth` (60s), `auth_idle` (30m, never below 30 minutes), `idle` (30m) |

@@ -714,7 +714,14 @@ export class SessionDriver implements CompatHost {
 
   #saslContext() {
     const s = this.session
-    return { protocol: 'smtp' as const, remoteIp: s.remote.ip, tls: s.tls, service: 'smtp', host: s.local.host }
+    return {
+      protocol: 'smtp' as const,
+      remoteIp: s.remote.ip,
+      tls: s.tls,
+      service: 'smtp',
+      host: s.local.host,
+      sessionId: s.id,
+    }
   }
 
   async #auth(mechanism: string, initial: string | null): Promise<void> {
