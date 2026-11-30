@@ -238,6 +238,45 @@ describe('per-user state, rights in selected state', () => {
     assert.equal(wire(await c.run('CLOSE')), 'allowed')
   })
 
+  it("QRESYNC on a shared mailbox reports the actor's own flag changes, never the owner's \\Seen (SH19)", async () => {
+    const mb = await box(`qr-${n}`)
+    await appendVia(alice, mb, MESSAGE(`qr-${n}`))
+    await grant(mb, 'bob', 'lrsw')
+    const name = `"Other Users/alice/qr-${n}"`
+    const one = await connect('bob')
+    await one.run('ENABLE QRESYNC')
+    const sel = await text(one, `SELECT ${name}`)
+    const validity = /UIDVALIDITY (\d+)/.exec(sel)?.[1]
+    const modseq = /HIGHESTMODSEQ (\d+)/.exec(sel)?.[1]
+    await one.run('LOGOUT')
+    await alice.store(mb, { ranges: [[1, 1]] }, { op: 'add', flags: ['\\Seen'] }, null, ORIGIN)
+    const two = await connect('bob')
+    await two.run(`SELECT ${name}`)
+    assert.match(await text(two, 'UID STORE 1 +FLAGS.SILENT ($Mine)'), /OK/)
+    await two.run('LOGOUT')
+    const three = await connect('bob')
+    await three.run('ENABLE QRESYNC')
+    const resync = await text(three, `SELECT ${name} (QRESYNC (${validity} ${modseq}))`)
+    const fetch = /\* 1 FETCH \(UID 1 FLAGS \(([^)]*)\)/.exec(resync)?.[1] ?? ''
+    assert.ok(fetch.includes('$Mine'), resync)
+    assert.ok(!fetch.includes('\\Seen'), resync)
+  })
+
+  it("IDLE on a shared mailbox: the owner's \\Seen stays the owner's", async () => {
+    const mb = await box(`idle-${n}`)
+    await appendVia(alice, mb, MESSAGE(`idle-${n}`))
+    await grant(mb, 'bob', 'lrs')
+    const c = await connect('bob')
+    await c.run(`SELECT "Other Users/alice/idle-${n}"`)
+    c.socket.write('I IDLE\r\n')
+    assert.match((await c.waitLine(2000)) ?? '', /^\+ /)
+    await alice.store(mb, { ranges: [[1, 1]] }, { op: 'add', flags: ['\\Seen'] }, null, ORIGIN)
+    const seen: string[] = []
+    for (let line = await c.waitLine(500); line !== null; line = await c.waitLine(300)) seen.push(line)
+    assert.ok(!seen.some((l) => l.includes('\\Seen')), seen.join('\n'))
+    c.socket.write('DONE\r\n')
+  })
+
   it('/private metadata is per user; /shared needs w', async () => {
     const mb = await box(`meta-${n}`)
     await grant(mb, 'bob', 'lr')
