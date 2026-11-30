@@ -1,16 +1,19 @@
 import type { HookKernel } from '@haraka/core'
 import type { DirectoryBackend, SaslService } from '@haraka/auth'
 import type { BanService } from '@haraka/ban'
-import type { StoreService } from '@haraka/store'
+import type { SharingService, StoreService } from '@haraka/store'
 import type { ConnectionInfo, DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { createImapEngine, type BindableImapEngine, type ImapEngineOptions } from './engine.ts'
 import { defaultFramerLimits, type FramerLimits } from './framer.ts'
 import type { ParserLimits } from './parser/reader.ts'
 import type { ImapEngineEvent, ImapEngineInput, ImapHooks } from './session.ts'
+import { soloSharing } from './solo-sharing.ts'
 import { defaultSettings, ImapSession, type ImapSettings, ImapShared } from './session/session.ts'
 
 export interface ImapHandlerOptions {
   readonly store: StoreService
+  /** Without one (no directory), each principal is the account of its id and nothing is shared (`soloSharing`). */
+  readonly sharing?: SharingService
   readonly sasl: SaslService
   readonly directory?: DirectoryBackend
   readonly ban?: BanService
@@ -35,6 +38,7 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
     ...(typeof opts.settings === 'function' ? opts.settings() : opts.settings),
   })
   const shared = opts.shared ?? new ImapShared()
+  const sharing = opts.sharing ?? soloSharing(opts.store)
   const engines = new WeakMap<ConnectionInfo, { engine: BindableImapEngine; settings: ImapSettings }>()
   const sessions = new Map<DriverConnection<ImapEngineInput>, ImapSession>()
   const live = new Set<ImapSession>()
@@ -63,6 +67,7 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
       const settings = bound?.settings ?? current()
       const session = new ImapSession(conn, {
         store: opts.store,
+        sharing,
         sasl: opts.sasl,
         settings,
         shared,
