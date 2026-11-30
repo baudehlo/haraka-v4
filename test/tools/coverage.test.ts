@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
@@ -156,7 +158,19 @@ describe('run', () => {
     assert.equal(args.at(-1), 'test/**/*.test.ts')
     assert.ok(!args.some((a) => a.startsWith('--test-timeout')))
     assert.ok(args.includes('--test-force-exit'))
+    assert.ok(args.some((a) => /^--import=.*blocking-stdio\.ts$/.test(a)))
     assert.ok(nodeTestArgs({ ...config, testTimeoutMs: 1000 }, 'cov/lcov.info').includes('--test-timeout=1000'))
+  })
+
+  it('a test process that exits at once still delivers everything it wrote to a pipe', async () => {
+    const preload = path.join(import.meta.dirname, '../../tools/coverage/blocking-stdio.ts')
+    const size = 4 * 1024 * 1024
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [`--import=${preload}`, '-e', `process.stdout.write('x'.repeat(${size})); process.exit(0)`],
+      { maxBuffer: 2 * size },
+    )
+    assert.equal(stdout.length, size)
   })
 
   it('gates on the lcov report and the ignore scan', () => {
