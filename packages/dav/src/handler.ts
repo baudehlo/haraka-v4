@@ -72,6 +72,7 @@ import {
   principalSearchPropertySet,
 } from './principal-search.ts'
 import { mountsOf } from './mounts.ts'
+import { notificationPath, notificationRequest } from './notifications.ts'
 import { proxyGroups, setProxyMembers } from './proxy.ts'
 import { shareResource } from './sharing.ts'
 import { hasPerUserData, original, ownerPart, perUserOnly, perUserOverlay, perUserRow } from './per-user.ts'
@@ -504,7 +505,15 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
           ? new DavError(403, CAL('calendar-collection-location-ok'))
           : new DavError(request.method === 'MKCOL' ? 403 : 404)
       if (method === undefined) throw new DavError(405, null, { allow: ALLOW })
-      response = await method(req, path)
+      const notice = notificationPath(req, path)
+      response = notice
+        ? await notificationRequest(
+            req,
+            path as Extract<DavPath, { type: 'collection' | 'object' }>,
+            notice.name,
+            request.method === 'PROPFIND' || request.method === 'REPORT' ? await xmlBody(req) : null,
+          )
+        : await method(req, path)
     } catch (err) {
       response = await failure(req, path, err)
     }

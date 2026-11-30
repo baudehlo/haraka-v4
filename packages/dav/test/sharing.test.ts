@@ -639,3 +639,64 @@ describe('finding people (RFC 3744 §9.4, calendarserver-principal-search)', () 
     )
   })
 })
+
+describe('sharing notifications (caldav-sharing notification collection)', () => {
+  it('lists a share and a revocation as invite notifications, syncs them and dismisses one by DELETE', async () => {
+    const url = await prop(
+      'carol',
+      `${P}/carol/`,
+      '{http://calendarserver.org/ns/}notification-URL',
+      '<cs:notification-URL/>',
+    )
+    assert.equal(text(url?.el as never, '{DAV:}href'), `${CAL}/carol/notification/`)
+    assert.equal(
+      (await prop('bob', `${P}/carol/`, '{http://calendarserver.org/ns/}notification-URL', '<cs:notification-URL/>'))
+        ?.status,
+      404,
+    )
+    for (const old of [...(await x.sharing.shareEvents(await x.actor('carol')))].map((e) => e.id))
+      await x.sharing.dismissShareEvents(await x.actor('carol'), [old])
+    assert.equal((await x.dav('alice', 'MKCALENDAR', `${CAL}/alice/notes/`)).status, 201)
+    await x.dav('alice', 'POST', `${CAL}/alice/notes/`, shareBody(`mailto:${email('carol')}`, 'read-write'), SHARING)
+    await x.dav('alice', 'POST', `${CAL}/alice/notes/`, shareBody(`mailto:${email('carol')}`, 'no-access'), SHARING)
+    const ms = await x.multistatus(
+      'carol',
+      'PROPFIND',
+      `${CAL}/carol/notification/`,
+      propfind('<d:resourcetype/>', '<cs:notificationtype/>', '<d:getetag/>', '<d:sync-token/>'),
+      { depth: '1' },
+    )
+    const hrefs = [...props(ms).keys()]
+    assert.equal(hrefs.length, 3)
+    assert.ok(find(ms, '{http://calendarserver.org/ns/}notification'))
+    const bodies = await Promise.all(hrefs.slice(1).map(async (h) => (await x.dav('carol', 'GET', h)).text()))
+    assert.ok(
+      bodies.some(
+        (b) => /invite-accepted/.test(b) && /read-write/.test(b) && /\/dav\/calendars\/alice\/notes\//.test(b),
+      ),
+    )
+    assert.ok(bodies.some((b) => /invite-deleted/.test(b)))
+    const sync = (token: string) =>
+      x.dav(
+        'carol',
+        'REPORT',
+        `${CAL}/carol/notification/`,
+        `<d:sync-collection xmlns:d="DAV:"><d:sync-token>${token}</d:sync-token><d:prop><d:getetag/></d:prop></d:sync-collection>`,
+      )
+    const first = parseXml(await (await sync('')).text())
+    assert.equal(props(first).size, 2)
+    const token = text(first, '{DAV:}sync-token')
+    assert.equal(props(parseXml(await (await sync(token)).text())).size, 0)
+    assert.equal((await x.dav('carol', 'DELETE', hrefs[1] as string)).status, 204)
+    assert.equal((await sync(token)).status, 403)
+    assert.equal((await x.dav('carol', 'GET', hrefs[1] as string)).status, 404)
+    assert.equal((await x.dav('carol', 'PUT', `${CAL}/carol/notification/x.xml`, '<x/>')).status, 403)
+    assert.equal(
+      (await x.dav('bob', 'PROPFIND', `${CAL}/carol/notification/`, propfind('<d:resourcetype/>'), { depth: '0' }))
+        .status,
+      404,
+    )
+    const all = await x.dav('carol', 'PROPFIND', `${CAL}/carol/notification/`, undefined, { depth: '0' })
+    assert.match(await all.text(), /Notifications/)
+  })
+})

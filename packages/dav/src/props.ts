@@ -12,6 +12,7 @@ import { davHref, SCHEDULE_INBOX, SCHEDULE_OUTBOX, syncTokenUri } from './paths.
 import { type DavResourceType, NS, type PrivilegeNode, supportedPrivileges } from './privileges.ts'
 import type { DavRequest, Resource } from './resource.ts'
 import { calendarDataProperty, JCAL_TYPE, zoneOfVtimezone } from './calendar-data.ts'
+import { NOTIFICATIONS } from './notifications.ts'
 import { groupMembership, proxyForProperty, proxyMembers, proxyTypes } from './proxy.ts'
 import {
   aclProperty,
@@ -378,6 +379,15 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     name: CARD('supported-collation-set'),
     applies: is('addressbook'),
     value: () => ['i;ascii-casemap', 'i;octet', 'i;unicode-casemap'].map((c) => x(CARD('supported-collation'), {}, c)),
+  },
+  {
+    // CalendarServer caldav-sharing: where the user's sharing notifications are (its own principal only)
+    name: CS('notification-URL'),
+    applies: is('principal'),
+    value: (r) =>
+      r.rights === null
+        ? [href(davHref({ type: 'collection', kind: 'calendar', account: r.account as never, name: NOTIFICATIONS }))]
+        : null,
   },
   {
     // CalendarServer: the addresses Apple Calendar shows and searches
