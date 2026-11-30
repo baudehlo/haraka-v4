@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
+import { PRESETS } from '@haraka/core/rights'
 import { JmapClient } from '../src/jmap/client.ts'
 import type { Email, GetResponse, Mailbox, SetResponse } from '../src/jmap/types.ts'
 import {
@@ -7,6 +8,7 @@ import {
   levelOfJmap,
   levelOfLetters,
   notificationText,
+  principalLabel,
   SHARE_LEVELS,
   shareEntries,
 } from '../src/sharing.ts'
@@ -97,6 +99,20 @@ describe('sharing levels', () => {
       notificationText({ ...n, changedBy: { name: '', email: null }, oldRights: n.newRights, newRights: null }),
       'Someone stopped sharing the calendar Work with you',
     )
+    assert.equal(
+      notificationText({
+        ...n,
+        objectType: 'AddressBook',
+        changedBy: { name: 'Ann', email: 'a@x' },
+        newRights: jmapRightsOf('addressbook', 'lr'),
+      }),
+      'Ann shared the address book Work with you (Can view)',
+    )
+    assert.equal(principalLabel({ id: 'p', type: 'individual', name: 'a@x', email: 'a@x' }, 'p'), 'a@x')
+    assert.equal(principalLabel({ id: 'p', type: 'group', name: 'Team', email: null }, 'p'), 'Team')
+    assert.equal(principalLabel({ id: 'p', type: 'group', name: '', email: null }, 'p'), 'p')
+    assert.equal(principalLabel(undefined, 'Pzz'), 'Pzz')
+    assert.equal(levelOfJmap('calendar', jmapRightsOf('calendar', PRESETS.calendar.manage)).id, 'manage')
   })
 })
 
@@ -131,6 +147,9 @@ describe('sharing against the suite server', () => {
 
     const b = new SharingModel(client(BOB))
     await b.load()
+    assert.deepEqual(await b.principals([]), [])
+    assert.ok((await b.findPrincipals('')).some((p) => p.email === ALICE.username))
+    await assert.rejects(a.shareWith('mailbox', a.client.ownAccountId, 'no-such-mailbox'), /no longer exists/)
     const shared = b.state.accounts.find((x) => x.name === ALICE.username)
     assert.ok(shared, JSON.stringify(b.state.accounts.map((x) => x.name)))
     assert.equal(shared.inSession, true, 'a direct grant subscribes (SH25)')
@@ -171,6 +190,10 @@ describe('sharing against the suite server', () => {
     await b.setSubscribed('mailbox', shared.accountId, projects, true)
     assert.equal(b.account(shared.accountId)?.inSession, true)
 
+    // a change in an account bob cannot see changes nothing
+    const before = b.state
+    await b.applyChange({ '@type': 'StateChange', changed: { elsewhere: { Mailbox: 'x' } } })
+    assert.equal(b.state, before)
     // alice removes the folder share
     await a.share('mailbox', a.client.ownAccountId, projects, bob?.id as string, null)
     assert.equal(

@@ -1902,7 +1902,7 @@ kbd {
   margin-bottom: 0.35rem;
 }
 
-.share-add input {
+.share-add > [type="search"] {
   flex: 1;
 }
 

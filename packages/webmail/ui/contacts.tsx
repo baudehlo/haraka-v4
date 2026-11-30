@@ -138,7 +138,11 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
       <div class="reader-col contact-pane">
         {editing === 'new' ? (
           <CardEditor
-            initial={emptyCardForm(contacts.state.bookId ?? contacts.defaultBook()?.id ?? '')}
+            initial={emptyCardForm(
+              contacts.state.books.find((b) => b.id === contacts.state.bookId && b.myRights?.mayWrite !== false)?.id ??
+                contacts.defaultBook()?.id ??
+                '',
+            )}
             onCancel={() => setEditing(null)}
             onSave={async (f) => {
               const id = await contacts.create(f)
@@ -286,7 +290,8 @@ function CardEditor({
   onCancel: () => void
 }): JSX.Element {
   const { contacts } = useApp()
-  const books = useStore(contacts.store, (s) => s.books)
+  // read-only books (a shared one, the company directory) take no cards
+  const books = useStore(contacts.store, (s) => s.books).filter((b) => b.myRights?.mayWrite !== false)
   const [f, setF] = useState(initial)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -531,29 +536,33 @@ export function AddressBookList(): JSX.Element {
                 target={{ kind: 'addressbook', accountId: contacts.client.accountId, id: b.id, name: b.name }}
               />
             ) : null}
-            <button
-              type="button"
-              class="icon-btn folder-delete"
-              title={`Rename ${b.name}`}
-              onClick={() => {
-                const name = window.prompt('Address book name', b.name)?.trim()
-                if (name && name !== b.name) report(contacts.renameBook(b.id, name))
-              }}
-            >
-              <Icon name="drafts" label={`Rename ${b.name}`} />
-            </button>
-            {b.isDefault ? null : (
-              <button
-                type="button"
-                class="icon-btn folder-delete"
-                title={`Delete ${b.name}`}
-                onClick={() => {
-                  if (window.confirm(`Delete the address book "${b.name}" and its contacts?`))
-                    report(contacts.destroyBook(b.id))
-                }}
-              >
-                <Icon name="close" label={`Delete ${b.name}`} />
-              </button>
+            {b.myRights?.mayDelete === false ? null : (
+              <>
+                <button
+                  type="button"
+                  class="icon-btn folder-delete"
+                  title={`Rename ${b.name}`}
+                  onClick={() => {
+                    const name = window.prompt('Address book name', b.name)?.trim()
+                    if (name && name !== b.name) report(contacts.renameBook(b.id, name))
+                  }}
+                >
+                  <Icon name="drafts" label={`Rename ${b.name}`} />
+                </button>
+                {b.isDefault ? null : (
+                  <button
+                    type="button"
+                    class="icon-btn folder-delete"
+                    title={`Delete ${b.name}`}
+                    onClick={() => {
+                      if (window.confirm(`Delete the address book "${b.name}" and its contacts?`))
+                        report(contacts.destroyBook(b.id))
+                    }}
+                  >
+                    <Icon name="close" label={`Delete ${b.name}`} />
+                  </button>
+                )}
+              </>
             )}
           </li>
         ))}

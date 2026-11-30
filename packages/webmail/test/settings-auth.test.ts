@@ -201,4 +201,25 @@ test('routes', () => {
     { kind: 'mail', mailboxId: null, search: 'q', thread: null },
   ] as const)
     assert.deepEqual(parseRoute(formatRoute(r)), r)
+  // another account's mail, calendar and contacts (RFC 9670 §1.4)
+  const shared = { kind: 'mail', mailboxId: 'm1', search: '', thread: 'e1', account: 'A1' } as const
+  assert.equal(formatRoute(shared), '#/account/A1/mailbox/m1/thread/e1')
+  assert.deepEqual(parseRoute(formatRoute(shared)), shared)
+  assert.equal(formatRoute({ kind: 'mail', mailboxId: null, search: '', thread: null, account: 'A1' }), '#/account/A1')
+  assert.deepEqual(parseRoute('#/account/A1'), {
+    kind: 'mail',
+    mailboxId: null,
+    search: '',
+    thread: null,
+    account: 'A1',
+  })
+  assert.deepEqual(parseRoute('#/account/A1/calendar/month'), {
+    kind: 'calendar',
+    view: 'month',
+    date: '',
+    account: 'A1',
+  })
+  assert.equal(formatRoute({ kind: 'contacts', card: null, account: 'A 1' }), '#/account/A%201/contacts')
+  assert.deepEqual(parseRoute('#/account/A1/settings/delegation'), { kind: 'settings', tab: 'delegation' })
+  assert.deepEqual(parseRoute('#/account/'), { kind: 'mail', mailboxId: null, search: '', thread: null })
 })
