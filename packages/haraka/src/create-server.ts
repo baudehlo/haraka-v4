@@ -105,6 +105,7 @@ import {
 } from '@haraka/mailauth'
 import { rspamdCheck, rspamdLearn } from '@haraka/rspamd'
 import { clamavCheck } from '@haraka/clamav'
+import { externalPlugins } from '@haraka/external'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
@@ -672,6 +673,7 @@ const builtinPlugins = (configDir: string | null): AnyPluginDefinition[] => [
   rspamdCheck,
   rspamdLearn,
   clamavCheck,
+  ...externalPlugins,
   ...bundledPlugins(),
 ]
 

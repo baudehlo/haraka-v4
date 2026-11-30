@@ -3,9 +3,10 @@ import type { Recipient, SessionCtx, Transaction } from '@haraka/core'
 type Ctx = SessionCtx<unknown>
 type Source = (ctx: Ctx, txn: Transaction | null, rcpt: Recipient | undefined) => string | number | null | undefined
 
-/** The verified PTR name. The SMTP session reports a failed lookup as `Unknown`, as v3 did. */
+/** The verified PTR name. The SMTP session reports a failed lookup in v3's words. */
+const NO_PTR = new Set(['Unknown', 'NXDOMAIN', 'DNSERROR'])
 export const ptrName = (remote: { readonly host: string | null }): string | null =>
-  remote.host === null || remote.host === 'Unknown' ? null : remote.host
+  remote.host === null || NO_PTR.has(remote.host) ? null : remote.host
 
 const domain = (address: string | undefined): string | undefined => address?.slice(address.lastIndexOf('@') + 1)
 

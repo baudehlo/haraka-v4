@@ -164,7 +164,7 @@ describe('external.ini', () => {
     assert.deepEqual(v.policies, [
       { name: 'grey', socket: 'inet:h:2', stage: 'rcpt', timeout_ms: 10_000, on_error: 'tempfail' },
     ])
-    assert.deepEqual(await validate(undefined), { value: { milters: [], policies: [] } })
+    assert.deepEqual(await validate(undefined), { value: { milters: [], policies: [], mtahooks: [] } })
   })
 
   it('reports unknown sections, stages and bad values', async () => {
@@ -219,34 +219,27 @@ const all: Negotiated = { version: 6, actions: ALL_ACTIONS, protocol: 0, macros:
 const packet = (b: Buffer) => new PacketReader().push(b)[0] as { code: string; data: Buffer }
 
 describe('end-of-message modifications', () => {
-  it('changes, deletes and adds headers by index', async () => {
+  it('changes, deletes, adds and inserts headers in place', async () => {
     const t = txnCtx('A: 1\r\nX: same\r\nB: 2\r\nX: same\r\nX: other')
     await applyModifications(
       t.ctx,
       [
-        packet(indexed(Response.changeHeader, 3, 'x', '')),
+        packet(indexed(Response.changeHeader, 3, 'x', 'third')),
         packet(indexed(Response.changeHeader, 1, 'X', '')),
+        packet(indexed(Response.changeHeader, 0, 'X', 'first')),
         packet(indexed(Response.changeHeader, 5, 'Y', 'new')),
         packet(indexed(Response.changeHeader, 9, 'Z', '')),
         packet(indexed(Response.insertHeader, 99, 'End', 'e')),
         packet(indexed(Response.insertHeader, 1, 'Mid', 'm')),
+        packet(indexed(Response.insertHeader, 0, 'Top', 't')),
       ],
       all,
       t.logger,
     )
     assert.deepEqual(
       t.headers.fields().map((f) => `${f.name}:${f.raw}`),
-      ['A: 1', 'B: 2', 'X: same', 'Y: new', 'End: e', 'Mid: m'],
+      ['Top: t', 'A: 1', 'Mid: m', 'B: 2', 'X: first', 'X: third', 'Y: new', 'End: e'],
     )
-    assert.deepEqual(t.log, ['milter insheader at 1: appended'])
-  })
-
-  it('inserts in the middle when the header block can', async () => {
-    const t = txnCtx('A: 1\r\nB: 2')
-    const inserted: string[] = []
-    Object.assign(t.headers, { insert: (i: number, n: string, v: string) => inserted.push(`${i} ${n} ${v}`) })
-    await applyModifications(t.ctx, [packet(indexed(Response.insertHeader, 1, 'Mid', 'm'))], all, t.logger)
-    assert.deepEqual(inserted, ['1 Mid m'])
   })
 
   it('edits the envelope and quarantines', async () => {
@@ -276,7 +269,7 @@ describe('end-of-message modifications', () => {
     assert.match(t.log.join(), /<nobody@example.com>: not a recipient/)
   })
 
-  it('replaces the body when the server can, and refuses malformed or unnegotiated edits', async () => {
+  it('replaces the body, and refuses malformed or unnegotiated edits', async () => {
     const got: string[] = []
     const t = txnCtx('A: 1', { replaceBody: (b) => got.push(Buffer.from(b).toString()) })
     await applyModifications(
