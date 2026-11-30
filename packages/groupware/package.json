@@ -17,5 +17,9 @@
   "files": [
     "src",
     "dist"
-  ]
+  ],
+  "devDependencies": {
+    "ical-generator": "^11.1.4",
+    "node-ical": "^0.27.7"
+  }
 }
