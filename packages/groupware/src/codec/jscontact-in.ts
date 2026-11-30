@@ -1,5 +1,6 @@
 import type { JCalParameters, JCalValue, JCardProperty, VCardDocument } from '../content-line.ts'
 import type { Card } from '../jscontact.ts'
+import { vcardDateTime } from './vcard.ts'
 
 type Obj = Record<string, unknown>
 type Params = Record<string, string | readonly string[]>
@@ -421,7 +422,7 @@ export function toJSContact(doc: VCardDocument): Card {
         break
       case 'note': {
         const note: Obj = { '@type': 'Note', note: text }
-        if (typeof params.created === 'string') note.created = params.created
+        if (typeof params.created === 'string') note.created = vcardDateTime(params.created) ?? params.created
         if (params.author !== undefined || params['author-name'] !== undefined) {
           const author: Obj = { '@type': 'Author' }
           if (typeof params['author-name'] === 'string') author.name = params['author-name']

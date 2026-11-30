@@ -1,5 +1,6 @@
 import type { JCalValue, JCard, JCardProperty, VCardDocument, VCardVersion } from '../content-line.ts'
 import type { Card } from '../jscontact.ts'
+import { basicDateTime } from './vcard.ts'
 
 type Obj = Record<string, unknown>
 type Params = Record<string, string | readonly string[]>
@@ -76,6 +77,8 @@ const KNOWN = new Set([
   ...Object.keys(PREFIX),
 ])
 
+/** RFC 6901 pointer segments: `~` and `/` escaped. */
+const pointer = (...segs: string[]) => segs.map((x) => x.replaceAll('~', '~0').replaceAll('/', '~1')).join('/')
 const keysOf = (o: unknown): string[] => (o && typeof o === 'object' ? Object.keys(o) : [])
 const list = (v: string | readonly string[] | undefined): string[] =>
   v === undefined ? [] : Array.isArray(v) ? [...v] : [v as string]
@@ -132,13 +135,14 @@ class Out {
 
 function nValue(name: Obj): { value: JCalValue[]; params: Params } {
   const comps = (name.components ?? []) as Obj[]
-  const by = (k: string) => comps.filter((c) => c.kind === k).map((c) => String(c.value))
+  // Family and suffix take their RFC 9554 counterparts too, in component order (RFC 9555 Table 1).
+  const by = (...k: string[]) => comps.filter((c) => k.includes(String(c.kind))).map((c) => String(c.value))
   const parts: string[][] = [
-    [...by('surname'), ...by('surname2')],
+    by('surname', 'surname2'),
     by('given'),
     by('given2'),
     by('title'),
-    [...by('credential'), ...by('generation')],
+    by('credential', 'generation'),
     by('surname2'),
     by('generation'),
   ]
@@ -147,7 +151,7 @@ function nValue(name: Obj): { value: JCalValue[]; params: Params } {
   const value = used.map((v) => (v.length === 1 ? (v[0] as string) : v.length === 0 ? '' : v))
   const params: Params = {}
   if (name.isOrdered === true)
-    params.jscomps = jscompsOf(comps, N_KINDS, (name.defaultSeparator as string | undefined) ?? null)
+    params.jscomps = jscompsOf(comps, N_KINDS, parts, (name.defaultSeparator as string | undefined) ?? null)
   const sortAs = name.sortAs as Record<string, string> | undefined
   if (sortAs) {
     const s = N_KINDS.slice(0, extended ? 7 : 5).map((k) => sortAs[k] ?? '')
@@ -157,9 +161,17 @@ function nValue(name: Obj): { value: JCalValue[]; params: Params } {
   return { value, params }
 }
 
-/** The JSCOMPS value (RFC 9555 §3.3.1) of ordered components; `kinds[i]` names structured component `i`. */
-function jscompsOf(comps: readonly Obj[], kinds: readonly string[], sep: string | null): string {
-  const seen = new Map<string, number>()
+/**
+ * The JSCOMPS value (RFC 9555 §3.3.1) of ordered components: `kinds[i]` names structured component `i`, `parts[i]`
+ * holds its values; each component points at the first unused position of its value.
+ */
+function jscompsOf(
+  comps: readonly Obj[],
+  kinds: readonly string[],
+  parts: readonly string[][],
+  sep: string | null,
+): string {
+  const used = new Set<string>()
   const entries = [sep === null ? '' : `s,${compEscape(sep)}`]
   for (const c of comps) {
     const kind = String(c.kind)
@@ -167,9 +179,12 @@ function jscompsOf(comps: readonly Obj[], kinds: readonly string[], sep: string 
       entries.push(`s,${compEscape(String(c.value))}`)
       continue
     }
-    const n = seen.get(kind) ?? 0
-    seen.set(kind, n + 1)
-    entries.push(n === 0 ? String(kinds.indexOf(kind)) : `${kinds.indexOf(kind)},${n}`)
+    const i = kinds.lastIndexOf(kind)
+    const values = parts[i] ?? []
+    let n = values.indexOf(String(c.value))
+    while (used.has(`${i},${n}`)) n = values.indexOf(String(c.value), n + 1)
+    used.add(`${i},${n}`)
+    entries.push(n === 0 ? String(i) : `${i},${n}`)
   }
   return entries.join(';')
 }
@@ -205,9 +220,11 @@ function adrValue(adr: Obj): { value: JCalValue[]; params: Params } {
   if (typeof adr.countryCode === 'string') params.cc = adr.countryCode
   if (adr.isOrdered === true) {
     const kinds = extended ? ['postOfficeBox', '', '', ...ADR_KINDS.slice(3)] : ADR_KINDS.slice(0, 7)
+    const parts = kinds.map((k) => (k === '' ? [] : by(k)))
     params.jscomps = jscompsOf(
       (adr.components ?? []) as Obj[],
       kinds,
+      parts,
       (adr.defaultSeparator as string | undefined) ?? null,
     )
   }
@@ -229,6 +246,26 @@ function anniversaryValue(date: Obj): { type: string; value: string; params: Par
     value,
     params: typeof date.calendarScale === 'string' ? { calscale: date.calendarScale } : {},
   }
+}
+
+const NAME_ORDER = ['title', 'given', 'given2', 'surname', 'surname2', 'generation', 'credential']
+
+/** RFC 9555 §3.1: FN from the name components; ordered ones as written, with their separators. */
+function derivedFullName(name: Obj | undefined): string {
+  const comps = (name?.components ?? []) as Obj[]
+  if (name?.isOrdered !== true) {
+    const sorted = [...comps]
+      .filter((c) => c.kind !== 'separator')
+      .sort((a, b) => NAME_ORDER.indexOf(String(a.kind)) - NAME_ORDER.indexOf(String(b.kind)))
+    return sorted.map((c) => String(c.value)).join(' ')
+  }
+  const sep = typeof name.defaultSeparator === 'string' ? name.defaultSeparator : ' '
+  let out = ''
+  comps.forEach((c, i) => {
+    if (c.kind === 'separator') out += String(c.value)
+    else out += `${i > 0 && comps[i - 1]?.kind !== 'separator' ? sep : ''}${String(c.value)}`
+  })
+  return out
 }
 
 /** Shadow copies kept in vCardProps (FN/UID with parameters): reused while their value still matches the card. */
@@ -274,15 +311,9 @@ export function fromJSContact(card: Card, version: VCardVersion): VCardDocument 
   const fnShadow = takeShadow(rest, 'fn', full)
   if (fnShadow) out.props.push(fnShadow)
   else if (full !== undefined) out.push('fn', {}, 'text', full)
-  else {
-    const comps = ((name?.components ?? []) as Obj[]).filter((x) => x.kind !== 'separator').map((x) => String(x.value))
-    const derived =
-      name?.isOrdered === true
-        ? ((name.components ?? []) as Obj[]).map((x) => String(x.value)).join('')
-        : comps.join(' ')
-    if (rest.some((p) => p[0] === 'fn')) {
-      // A card that never had a usable FN keeps the one it came with.
-    } else out.push('fn', derived ? { derived: 'TRUE' } : {}, 'text', derived)
+  else if (!rest.some((p) => p[0] === 'fn')) {
+    const derived = derivedFullName(name)
+    out.push('fn', derived ? { derived: 'TRUE' } : {}, 'text', derived)
   }
   if (name?.components !== undefined || name?.sortAs !== undefined) {
     const n = nValue(name)
@@ -359,7 +390,7 @@ export function fromJSContact(card: Card, version: VCardVersion): VCardDocument 
   })
   each('notes', (id, o, n) => {
     const p: Params = {}
-    if (typeof o.created === 'string') p.created = o.created
+    if (typeof o.created === 'string') p.created = basicDateTime(o.created)
     const author = o.author as Obj | undefined
     if (typeof author?.name === 'string') p['author-name'] = author.name
     if (typeof author?.uri === 'string') p.author = author.uri
@@ -386,7 +417,12 @@ export function fromJSContact(card: Card, version: VCardVersion): VCardDocument 
   if (c.prodId !== undefined) out.push('prodid', {}, 'text', String(c.prodId))
   if (c.created !== undefined) out.push('created', {}, 'timestamp', String(c.created))
   if (c.updated !== undefined) out.push('rev', {}, 'timestamp', String(c.updated))
-  for (const [k, v] of Object.entries(c)) if (!KNOWN.has(k)) out.push('jsprop', { jsptr: k }, 'text', JSON.stringify(v))
+  for (const [k, v] of Object.entries(c))
+    if (!KNOWN.has(k)) out.push('jsprop', { jsptr: pointer(k) }, 'text', JSON.stringify(v))
+  for (const collection of Object.keys(PREFIX))
+    for (const [id, obj] of Object.entries((c[collection] ?? {}) as Record<string, Obj>))
+      for (const [k, v] of Object.entries(obj))
+        if (k.includes(':')) out.push('jsprop', { jsptr: pointer(collection, id, k) }, 'text', JSON.stringify(v))
   const jcard: JCard = ['vcard', [['version', {}, 'text', '4.0'], ...out.props, ...rest]]
   return { version, card: jcard }
 }

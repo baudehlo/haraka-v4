@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import type { JSCalendarEvent } from '@haraka/groupware'
 import { fromJSCalendar, parseICalendar, serializeICalendar, toJSCalendar } from '@haraka/groupware'
-import { crlf, enc } from './support/codec.ts'
+import { contains, crlf, enc, exampleJSON, type Obj } from './support/codec.ts'
 
 /**
  * The conversion examples of draft-ietf-calext-jscalendar-icalendar-31 (§1.3 notation), extracted from the draft text
@@ -15,10 +15,8 @@ const corpus = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtur
   'jscalendar-icalendar-31': { figure: number; icalendar: string; jscalendar: string }[]
 }
 
-type Obj = Record<string, unknown>
-
 /** §1.3.1: implicit VCALENDAR/VEVENT, "..." for omitted content, mandatory properties filled in. */
-export function exampleICalendar(text: string): Uint8Array {
+function exampleICalendar(text: string): Uint8Array {
   const lines = text.split('\n').filter((l) => l.trim() !== '...')
   const top = lines.find((l) => l.startsWith('BEGIN:'))
   let body = lines
@@ -58,75 +56,6 @@ export function exampleICalendar(text: string): Uint8Array {
     out.push(`END:${open}`)
   }
   return enc(crlf(out.join('\n')))
-}
-
-/** §1.3.2: implicit braces, `"...": ""` members and trailing commas. */
-export function exampleJSON(text: string): Obj {
-  const cleaned = text
-    .split('\n')
-    .filter((l) => !/^\s*\.\.\.\s*,?$/.test(l))
-    .join('\n')
-    .replace(/,(\s*[}\]])/g, '$1')
-  try {
-    return JSON.parse(cleaned) as Obj
-  } catch {
-    return JSON.parse(`{${cleaned}}`) as Obj
-  }
-}
-
-const DEFAULTS: Readonly<Record<string, unknown>> = {
-  showWithoutTime: false,
-  duration: 'PT0S',
-  sequence: 0,
-  priority: 0,
-  freeBusyStatus: 'busy',
-  privacy: 'public',
-  status: 'confirmed',
-  relativeTo: 'start',
-  isOwner: false,
-  expectReply: false,
-  interval: 1,
-  rscale: 'gregorian',
-  skip: 'omit',
-  firstDayOfWeek: 'mo',
-}
-/** §1.3.3: keys of these maps are illustrative unless JSID sets them. */
-const ID_MAPS = new Set(['participants', 'alerts', 'locations', 'links', 'virtualLocations'])
-
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-/** Every member `expected` shows is in `actual`; a default may be missing. Returns the first difference. */
-export function contains(expected: unknown, actual: unknown, where = ''): string | null {
-  if (Array.isArray(expected)) {
-    if (!Array.isArray(actual) || actual.length !== expected.length)
-      return `${where}: ${JSON.stringify(actual)} for ${JSON.stringify(expected)}`
-    const left = [...actual]
-    for (const e of expected) {
-      const i = left.findIndex((a) => contains(e, a) === null)
-      if (i < 0) return `${where}: no match for ${JSON.stringify(e)} in ${JSON.stringify(actual)}`
-      left.splice(i, 1)
-    }
-    return null
-  }
-  if (!isObj(expected))
-    return expected === actual ? null : `${where}: ${JSON.stringify(actual)} for ${JSON.stringify(expected)}`
-  if (!isObj(actual)) return `${where}: ${JSON.stringify(actual)} for an object`
-  const idMap = ID_MAPS.has(where.split('/').at(-1) ?? '')
-  for (const [k, v] of Object.entries(expected)) {
-    if (k === '...') continue
-    if (idMap && !(k in actual)) {
-      const match = Object.values(actual).some((a) => contains(v, a, `${where}/*`) === null)
-      if (!match) return `${where}/${k}: none of ${JSON.stringify(actual)} matches ${JSON.stringify(v)}`
-      continue
-    }
-    if (!(k in actual)) {
-      if (k === '@type' || DEFAULTS[k] === v) continue
-      return `${where}/${k}: missing (${JSON.stringify(v)})`
-    }
-    const d = contains(v, actual[k], `${where}/${k}`)
-    if (d) return d
-  }
-  return null
 }
 
 const entriesOf = (expected: Obj): Obj[] => (expected['@type'] === 'Group' ? (expected.entries as Obj[]) : [expected])

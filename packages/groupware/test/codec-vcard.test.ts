@@ -13,7 +13,6 @@ const corpus = JSON.parse(
 ) as Record<string, string[]>
 
 const props = (doc: VCardDocument) => doc.card[1].slice(1)
-const prop = (doc: VCardDocument, name: string) => doc.card[1].find((p) => p[0] === name)
 const unfold = (b: Uint8Array) => dec(b).replaceAll('\r\n ', '')
 const invalid = (f: () => unknown, reason: string) =>
   assert.throws(f, (e: unknown) => e instanceof GroupwareError && e.code === 'GW_INVALID_DATA' && e.reason === reason)
