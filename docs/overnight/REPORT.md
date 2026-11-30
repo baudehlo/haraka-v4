@@ -1,7 +1,7 @@
-# Haraka v4: state after the overnight build (2026-11-29)
+# Haraka v4: state (updated 2026-11-30)
 
-`main` at the latest commit passes `npm run ci`: 3,454 tests and the full coverage gate (≥95% per package, 100% on the
-pure packages). Key decisions and how to change them: `docs/decisions/README.md` (N1–N15, plus one decision file per
+`main` at the latest commit passes `npm run ci`: 4,810 tests and the full coverage gate (≥95% per package, 100% on the
+pure packages). Key decisions and how to change them: `docs/decisions/README.md` (N1–N17, plus one decision file per
 area).
 
 ## Try it
@@ -35,7 +35,11 @@ Verified by hand this morning:
 | Store | store, store-sqlite, store-postgres, blob-fs, blob-pack, blob-s3, notify, search-fts5, search-postgres | Pluggable drivers with a conformance kit, kill -9 durability, FTS5/Postgres search |
 | Access | imap, pop3, jmap | IMAP4rev2 Must + Should + Later tiers (imaptest 0/460 base); JMAP core, mail, WebSocket, push, Contacts, Sieve, MDN (JMAP-TestSuite 159/173) |
 | Accounts | auth, ban | SASL (PLAIN, SCRAM-PLUS, OAUTHBEARER, EXTERNAL), directory on SQLite/Postgres/LDAP, passkeys, TOTP, app passwords, auto-ban |
-| UI and ops | webmail, admin-ui, onboard, autoconfig, bundle | Fastmail-style JMAP webmail (threads, search, filters, rich text); admin UI; DNS records + doctor; ACME; quickstart; Docker |
+| Calendars, contacts | groupware, dav | One store for CalDAV (RFC 4791), CardDAV (RFC 6352), scheduling + iMIP (RFC 6638/6047) and JMAP Calendars (draft-35) + Contacts; own iCalendar/vCard codec and RRULE engine; CalDAVTester 0 unexpected, Radicale black-box diff |
+| External plugins | external | Milter (protocol v6), Postfix policy delegation, MTA Hooks (HTTP, NDJSON socket, spawned under `--permission`) |
+| v3 parity | legacy, plugin-bundled | v3 bundled plugins ship unmodified; native smtp_forward, smtp_proxy, lmtp, auth_* ports; v3 CLI flags; `docs/x-parity/parity.md`, `docs/guide/upgrading-from-v3.md` |
+| AI assistants | mcp | MCP server at `/mcp` + `haraka mcp` stdio; OAuth 2.1 server; scoped tools, sending opt-in (N17, `docs/x-mcp/THREATS.md`) |
+| UI and ops | webmail, admin-ui, onboard, autoconfig, bundle | Fastmail-style JMAP webmail (threads, search, filters, rich text, send later, notifications, calendar, contacts, invitations, connected apps); admin UI; DNS records + doctor; ACME; quickstart; Docker |
 
 ## Numbers
 
