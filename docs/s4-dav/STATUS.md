@@ -21,6 +21,14 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
   expand-property REPORT. A delegate's writes schedule as the owner with SENT-BY (template `iw` / `1`), iMIP From the
   owner with Sender the delegate.
 - **Free/busy (SH13)** of other users through `GroupwareView.freeBusy` (`0`), `3.8;No authority` without access.
+- **Notifications.** CalendarServer's notification collection from ShareEvents (`invite-notification`), and
+  `CS:invite-reply` (accept subscribes, decline unsubscribes); principal-match REPORT.
+- **CalDAVTester** sharing, proxy and ACL-report suites (`--suite sharing`: calendaruserproxy, aclreports,
+  sharing-calendars, -peruser-data, -unshare, -errors): 178 tests, 88 ok, the rest listed with reasons in
+  `conformance/dav/expected.json` (CalendarServer's invitation flow and directory fixtures, SH5 404s, per-proxy dead
+  properties). The main suites keep their expectations.
+- **Finding people.** principal-property-search, principal-search-property-set and calendarserver-principal-search
+  over the directory (the user's tenant).
 - **Directory book (SH34).** Read-only virtual `directory` address book of the tenant (`store.ini [sharing]
   directory_book`).
 - **Matrix suite (the deliverable).** `packages/dav/test/sharing-matrix.test.ts`: every DAV row of
@@ -33,18 +41,18 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
 
 ## Gaps
 
-- CalDAVTester's sharing, proxy and ACL suites are not run yet (their accounts need proxies and shares preset in
-  `conformance/dav/server.ts`); tsdav has no sharing API, so the tsdav flows cover only the user's own home.
-- No `principal-property-search` / `principal-search-property-set` REPORT: Apple's delegate picker cannot search the
-  directory; adding a delegate by address works.
-- No notification collection (`CS:notification-URL`): sharing is instant, sharees are told by ShareEvents (JMAP).
+- CalDAVTester's other sharing suites (sharing-groups, -invites, -proxies, -sync, -notification-sync, …) are not in
+  the run; most test the invitation flow. tsdav has no sharing API, so the tsdav flows cover only the user's own home.
+- No per-user dead properties for sharees and proxies (CalendarServer's per-proxy properties).
 - Mount URL names are fixed (displayname is per-user and renameable).
 - Home-wide REPORTs (calendar-query/multiget on the home) read only the user's own collections, not mounts.
 - A sharee's own per-user change does not move a sync token its other devices see unless the store moves it.
 
 ## Changes outside packages/dav
 
-- `conformance/dav/server.ts`: builds a `SharingService` (the handler's new `sharing` option).
+- `conformance/dav/server.ts`: builds a `SharingService` (the handler's new `sharing` option) and a principal search.
+- `conformance/dav/caldavtester.ts`: `--suite sharing`; `fixed` lists only files the run ran.
+- `conformance/dav/expected.json`: the sharing suites' differences; six CardDAV aclreports entries now pass.
 - `packages/haraka/test/jmap-groupware.test.ts`: its fixture directory gains `principalByAccount` (the sharing service
   finds an account's owner there, as SQL and LDAP directories do).
 
@@ -54,5 +62,6 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
 node --test packages/dav/test/sharing-matrix.test.ts          # the DAV matrix, end to end
 node --test 'packages/dav/test/**/*.test.ts' packages/haraka/test/dav.test.ts packages/haraka/test/scheduling.test.ts
 node --test --experimental-test-coverage '--test-coverage-include=packages/dav/src/**' 'packages/dav/test/**/*.test.ts'
+node conformance/dav/caldavtester.ts --suite sharing   # CalDAVTester sharing/proxy/ACL suites (Docker)
 npm run ci
 ```

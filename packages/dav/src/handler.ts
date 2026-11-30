@@ -35,6 +35,7 @@ import type { DavConfig } from './config.ts'
 import {
   CAL,
   CARD,
+  CS,
   D,
   DavError,
   errorResponse,
@@ -63,9 +64,17 @@ import {
 } from './props.ts'
 import { type DirectoryEntry, directoryOverlay } from './directory-book.ts'
 import { expandProperty } from './expand.ts'
+import {
+  calendarserverPrincipalSearch,
+  type PrincipalSearch,
+  principalMatch,
+  principalPropertySearch,
+  principalSearchPropertySet,
+} from './principal-search.ts'
 import { mountsOf } from './mounts.ts'
-import { setProxyMembers } from './proxy.ts'
-import { shareResource } from './sharing.ts'
+import { notificationPath, notificationRequest } from './notifications.ts'
+import { proxyGroups, setProxyMembers } from './proxy.ts'
+import { inviteReply, shareResource } from './sharing.ts'
 import { hasPerUserData, original, ownerPart, perUserOnly, perUserOverlay, perUserRow } from './per-user.ts'
 import {
   type DavPrincipal,
@@ -120,6 +129,8 @@ export interface DavHandlerOptions {
     /** The principals of a tenant. */
     list(tenant: TenantId | null, signal: Cancellable): Promise<readonly DirectoryEntry[]>
   }
+  /** Finds principals of a tenant by name or address (principal-property-search); without it nothing is found. */
+  readonly principalSearch?: PrincipalSearch
   /** A directory principal by id: grantees in DAV:acl and DAV:invite. */
   readonly directoryPrincipal?: (id: PrincipalId, signal: Cancellable) => Promise<SharingPrincipal | null>
   /** Another account's principal (the directory's `principalByAccount`); without it other principals are 404. */
@@ -385,6 +396,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
   const now = opts.now ?? Date.now
   const maxOpen = opts.maxOpenAccounts ?? 1000
   const open = new Map<string, Promise<GroupwareView>>()
+  const search: PrincipalSearch = opts.principalSearch ?? (async () => [])
 
   /** The user's view of an account, kept for reuse: a view checks the user's rights on every call (SH16). */
   function viewOf(principal: PrincipalId, actor: () => Promise<Actor>, account: AccountId, signal: Cancellable) {
@@ -422,7 +434,9 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       // a collection's POST is a sharing request (SH31); the outbox's a free-busy request (RFC 6638 §5)
       path.type === 'collection' && !(path.kind === 'calendar' && path.name === SCHEDULE_OUTBOX) && isXml(req.request)
         ? shareResource(req, path, await readBody(req.request, MAX_XML_BODY))
-        : outboxPost(req, path, req.signal),
+        : path.type === 'home' && path.account === req.principal.account && isXml(req.request)
+          ? inviteReply(req, await readBody(req.request, MAX_XML_BODY))
+          : outboxPost(req, path, req.signal),
   }
 
   async function handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response> {
@@ -493,7 +507,15 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
           ? new DavError(403, CAL('calendar-collection-location-ok'))
           : new DavError(request.method === 'MKCOL' ? 403 : 404)
       if (method === undefined) throw new DavError(405, null, { allow: ALLOW })
-      response = await method(req, path)
+      const notice = notificationPath(req, path)
+      response = notice
+        ? await notificationRequest(
+            req,
+            path as Extract<DavPath, { type: 'collection' | 'object' }>,
+            notice.name,
+            request.method === 'PROPFIND' || request.method === 'REPORT' ? await xmlBody(req) : null,
+          )
+        : await method(req, path)
     } catch (err) {
       response = await failure(req, path, err)
     }
@@ -611,7 +633,10 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
           grouped(changes.map(([el, value]) => (members.some(([m]) => m === el) && value ? [el, 424] : [el, 403]))),
         ),
       ])
-    for (const [, value] of members) await setProxyMembers(r, req, value as XmlElement)
+    // RFC 4918 §9.2: an unknown or unshareable member fails the property (403), not the request
+    for (const [, value] of members)
+      if (!(await setProxyMembers(r, req, value as XmlElement)))
+        return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 403] as const)))])
     return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
   }
 
@@ -990,7 +1015,8 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     if (body === null) throw new DavError(400)
     const r = found(await resolve(req, path))
     // RFC 4791 §7.10: free-busy-query needs CALDAV:read-free-busy, which DAV:read aggregates
-    requirePrivilege(r, body.name === CAL('free-busy-query') ? CALDAV_PRIVILEGE('read-free-busy') : READ)
+    if (body.name !== CAL('free-busy-query') || !r.privileges.has(CALDAV_PRIVILEGE('read-free-busy')))
+      requirePrivilege(r, READ)
     if (!(SUPPORTED_REPORTS[r.type] ?? []).includes(body.name)) throw new DavError(403, D('supported-report'))
     switch (body.name) {
       case D('sync-collection'):
@@ -1003,6 +1029,17 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
         return freeBusyQuery(req, r, body)
       case D('expand-property'):
         return expandProperty(req, r, body)
+      case D('principal-property-search'):
+        // RFC 3744 §9.4: Depth 0 only
+        if ((req.request.headers.get('depth') ?? '0') !== '0') throw new DavError(400)
+        return principalPropertySearch(req, search, body)
+      case D('principal-match'):
+        return principalMatch(req, body, () => proxyGroups(req))
+      case D('principal-search-property-set'):
+        if ((req.request.headers.get('depth') ?? '0') !== '0') throw new DavError(400)
+        return principalSearchPropertySet()
+      case CS('calendarserver-principal-search'):
+        return calendarserverPrincipalSearch(req, search, body)
       default:
         return multiget(req, r, body)
     }
