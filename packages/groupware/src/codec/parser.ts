@@ -83,6 +83,8 @@ function validateCalendar(ical: JCal, itip: boolean): JCalComponent[] {
     throw new GroupwareError('GW_UNSUPPORTED', `component ${kind.toUpperCase()} is not supported`)
   const uids = new Set(comps.map((c) => prop(c, 'uid')?.[3]))
   if (uids.has(undefined)) throw invalid('required', `${kind.toUpperCase()} without UID`)
+  if (comps.some((c) => c[1].filter((p) => p[0] === 'uid').length > 1))
+    throw invalid('uid', `${kind.toUpperCase()} with more than one UID`)
   if (uids.size > 1) throw invalid('uid', 'more than one UID in one resource')
   const rids = comps.map((c) => {
     const r = prop(c, 'recurrence-id')
@@ -122,6 +124,7 @@ export function createGroupwareParser(options: CodecOptions = {}): GroupwarePars
   ): ParsedCalendar | ParsedCard {
     if (kind === 'addressbook') {
       const vcard = parseVCard(bytes)
+      if (vcard.card[1].filter((p) => p[0] === 'uid').length > 1) throw invalid('uid', 'vCard with more than one UID')
       return { kind, index: cardIndex(vcard, name), vcard, card: toJSContact(vcard) }
     }
     const ical = parseICalendar(bytes)

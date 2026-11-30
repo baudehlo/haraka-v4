@@ -400,6 +400,19 @@ describe('GroupwareParser (RFC 4791 §4.1, RFC 6352 §5.1)', () => {
     assert.ok(parse(vevent('DTSTART;TZID=W. Europe Standard Time:20240101T000000')))
   })
 
+  it('refuses a second UID in one component or card (RFC 5545 §3.6.1, RFC 6350 §6.7.6 cardinality *1)', () => {
+    rejects(
+      () => groupwareParser.parseObject('calendar', vevent('UID:u1', 'DTSTART:20240101T000000Z'), 'x.ics', opts),
+      'GW_INVALID_DATA',
+      'uid',
+    )
+    rejects(
+      () => groupwareParser.parseObject('addressbook', vcard('4.0', 'UID:a', 'UID:a', 'FN:x'), 'x.vcf', opts),
+      'GW_INVALID_DATA',
+      'uid',
+    )
+  })
+
   it('parses iTIP messages, which need METHOD and may omit DTSTART (RFC 5546)', () => {
     const reply = enc(
       'BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:a\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:b@x\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n',

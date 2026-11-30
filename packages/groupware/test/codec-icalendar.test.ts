@@ -64,8 +64,15 @@ describe('content lines', () => {
     ['A;P="x:y', 'unterminated quote'],
     ['A;P=x"y":z', 'quote inside a value'],
     ['A', 'no colon'],
+    ['NOTE:a\x07b', 'a control character in a value (RFC 5545 §3.1, RFC 6350 §3.3)'],
+    ['NOTE;X-P=a\x00b:c', 'a control character in a parameter value'],
+    ['NOTE:a\x7fb', 'DEL in a value'],
   ] as const)
     it(`refuses ${why}`, () => invalid(() => parseContentLine(raw, 1), 'syntax'))
+
+  it('accepts HTAB and C1 code points, which the grammars allow', () => {
+    assert.equal(parseContentLine('NOTE:a\tb\u0085c', 1).value, 'a\tb\u0085c')
+  })
 
   it('folds at 75 octets without splitting a UTF-8 sequence', () => {
     const line = `SUMMARY:${'é'.repeat(80)}`
