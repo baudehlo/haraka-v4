@@ -59,11 +59,11 @@ The differential run found three third-party plugins that crash with their defau
 `prevent_credential_leaks` asks the session instead. A v3 plugin that reads `notes.auth_passwd` sees nothing.
 
 **Signals.** SIGHUP reloads the config (v3 flushed the temp-fail queue: use `POST /api/v1/queue/retry`). SIGTERM and
-SIGINT drain gracefully; v3 drained on SIGTERM only as pid 1. SIGUSR2 (v3: restart the workers one by one) is not
-handled yet.
+SIGINT drain gracefully; v3 drained on SIGTERM only as pid 1. SIGUSR2 restarts the workers one by one, as in v3.
 
-**Removed:** INTERNALCMD (it ran any master method named over SMTP); the haraka CLI flags `-l`, `-p`, `-o`, `-t`,
-`--qlist`, `--qstat`, `--qunstick` (the queue operations are on the admin API, below).
+**Removed:** INTERNALCMD (it ran any master method named over SMTP) and the CLI flags `-p` (plugin scaffold) and
+`-t` (test one plugin). `-l`, `-o`, `--qlist`, `--qstat` and `--qunstick` remain; the queue flags call the admin API of
+the running server, so `http.ini` must enable it.
 
 **Plugin timeouts.** Legacy plugins keep v3's `<name>.timeout`, then `plugin_timeout`, then 30 s. The phase deadline
 for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a config/plugins line sets one plugin's.
@@ -87,9 +87,9 @@ for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a 
 
 ## Queue operations
 
-| v3 | v4 admin API (`http.ini`, bearer token `[admin] token`) |
+| v3 | v4 (the flags call the admin API: `http.ini`, bearer token `[admin] token`) |
 |---|---|
-| `haraka --qlist` | `GET /api/v1/queue` |
-| `haraka --qstat` | `GET /api/v1/queue/stats` |
-| `haraka --qunstick [domain]` | `POST /api/v1/queue/retry?domain=<domain>` |
+| `haraka --qlist` | same, or `GET /api/v1/queue` |
+| `haraka --qstat` | same (JSON), or `GET /api/v1/queue/stats` |
+| `haraka --qunstick [domain]` | same, or `POST /api/v1/queue/retry?domain=<domain>` |
 | `STATUS QUEUE …` over SMTP | the native `status` plugin, for clients on the same host |

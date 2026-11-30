@@ -13,4 +13,7 @@
 - feat(plugin-bundled): native queue/lmtp and auth/flat_file
 - feat(plugin-bundled): native prevent_credential_leaks
 - feat(outbound): SmtpClient.command and data
+- feat(haraka): read v3 smtp.ini listen settings
+- feat(haraka): v3 CLI -l, -o, --qlist, --qstat, --qunstick
+- feat(haraka): SIGUSR2 restarts workers one by one
 

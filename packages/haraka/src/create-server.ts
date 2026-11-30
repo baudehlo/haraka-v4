@@ -660,7 +660,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
 }
 
 /** Native plugins that ship with the server; each loads only when config/plugins names it. */
-const builtinPlugins = (configDir: string | null): AnyPluginDefinition[] => [
+export const builtinPlugins = (configDir: string | null): AnyPluginDefinition[] => [
   // dkim_sign.ini keys_dir is relative to the config directory (library mode: ./config)
   dkimSignPlugin(configDir === null ? {} : { configDir }),
   spfCheck,
