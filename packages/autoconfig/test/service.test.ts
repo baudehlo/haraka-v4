@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { createServer, type Server } from 'haraka'
+import plist from 'plist'
 import { autoconfigMounts, clientSettings, mtaStsId } from '../src/index.ts'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-autoconfig-'))
@@ -81,6 +82,10 @@ describe('Mozilla autoconfig', () => {
     assert.match(byAddress.body, /<outgoingServer type="smtp">[\s\S]*<port>587<\/port>[\s\S]*<socketType>STARTTLS/)
     assert.match(byAddress.body, /<username>%EMAILADDRESS%<\/username>/)
     assert.match(byAddress.body, /<displayName>Example Mail<\/displayName>/)
+    assert.match(
+      byAddress.body,
+      /<\/emailProvider>\s*<addressBook type="carddav">[\s\S]*<serverURL>https:\/\/mail\.example\.test\/dav\/<\/serverURL>\s*<\/addressBook>\s*<calendar type="caldav">/,
+    )
     const byHost = await request('/.well-known/autoconfig/mail/config-v1.1.xml', { host: 'autoconfig.example.test' })
     assert.equal(byHost.status, 200)
     assert.match(byHost.body, /<domain>example\.test<\/domain>/)
@@ -174,6 +179,15 @@ describe('MTA-STS policy and Apple profile', () => {
     assert.match(r.body, /<key>PayloadType<\/key>\s*<string>com\.apple\.mail\.managed<\/string>/)
     assert.match(r.body, /<key>IncomingMailServerPortNumber<\/key>\s*<integer>993<\/integer>/)
     assert.match(r.body, /<key>OutgoingMailServerUseSSL<\/key>\s*<true\/>/)
+    const profile = plist.parse(r.body) as { PayloadContent: Record<string, unknown>[] }
+    assert.deepEqual(
+      profile.PayloadContent.map((p) => [p.PayloadType, p.CalDAVPrincipalURL ?? p.CardDAVPrincipalURL ?? null]),
+      [
+        ['com.apple.mail.managed', null],
+        ['com.apple.caldav.account', 'https://mail.example.test/dav/'],
+        ['com.apple.carddav.account', 'https://mail.example.test/dav/'],
+      ],
+    )
     const again = await request('/mobileconfig?email=alice@example.test')
     assert.equal(again.body, r.body)
     assert.equal((await request('/mobileconfig?email=nope')).status, 404)
@@ -190,6 +204,7 @@ describe('without a directory', () => {
       submission: { enabled: false, host: '', port: 465, tls: 'implicit' },
       submission_starttls: { enabled: true, port: 587 },
       jmap: { enabled: true, url: '' },
+      dav: { enabled: false, url: '' },
       mta_sts: { mode: 'none', max_age: 86_400, mx: ['*.Example.net'] },
     },
     'MX.example.org',
