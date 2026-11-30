@@ -221,17 +221,20 @@ function* expandEvent(
     push(instance(rid, Number.isNaN(s) ? rid : s, patch, true))
   }
 
+  // Later rule instances start no earlier than `lowest`: exact in a fixed-offset zone; elsewhere wall time and UTC
+  // differ by less than a day and a gap only moves a time forward.
+  const fixed = zone.fixed && futures.every((f) => !('timeZone' in f.patch))
   const shifts = futures.map((f) => f.shift)
   const minShift = Math.min(0, ...shifts)
   const maxShift = Math.max(0, ...shifts)
   const longest = Math.max(durationBound(master.duration), ...futures.map((f) => durationBound(f.patch.duration)))
   // Wall time and UTC differ by less than a day; a gap moves a time by at most a day.
-  const from = range.start - maxShift - longest - 3 * DAY_MS
+  const from = (fixed ? zone.toLocal(range.start) : range.start - 3 * DAY_MS) - maxShift - longest
   const rules = rulesOf(master, zone)
   const ids = rules.length > 0 ? merge(rules.map((r) => occurrences(start, r, budget, from))) : [start].values()
   for (const rid of ids) {
     if (excluded.has(rid) || patches.has(rid)) continue
-    const lowest = rid + minShift - 2 * DAY_MS
+    const lowest = (fixed ? zone.toUtc(rid) : rid - DAY_MS) + minShift
     while (pending.length > 0 && (pending[0] as Pending).utcStart < lowest) yield out(pending.shift() as Pending)
     if (lowest >= range.end) break
     const f = futureOf(rid)

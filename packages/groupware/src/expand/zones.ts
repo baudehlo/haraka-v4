@@ -2,7 +2,7 @@ import type { TimeZoneSource } from '../codec.ts'
 import { ianaZoneFor } from '../codec/timezones.ts'
 import type { JCal, JCalComponent, JCalProperty, JCalValue } from '../content-line.ts'
 import type { TimeZoneId } from '../jscalendar.ts'
-import { DAY_MS, formatLocal, parseLocal } from './calendar.ts'
+import { DAY_MS, parseLocal } from './calendar.ts'
 import { occurrences, workBudget } from './rrule.ts'
 import { engineRule, recurRule } from './rules.ts'
 
@@ -11,6 +11,8 @@ export interface Zone {
   /** RFC 5545 §3.3.5: a time in a gap moves forward by the gap; in an overlap it is the first occurrence. */
   toUtc(local: number): number
   toLocal(utc: number): number
+  /** The offset never changes. */
+  readonly fixed: boolean
 }
 
 const HOURS_26 = 26 * 3600_000
@@ -26,15 +28,35 @@ function toUtcBy(offset: (utc: number) => number, wall: number): number {
   return fits.length > 0 ? Math.min(...fits) : wall - before
 }
 
-export const UTC: Zone = { toUtc: (l) => l, toLocal: (u) => u }
+export const UTC: Zone = { toUtc: (l) => l, toLocal: (u) => u, fixed: true }
 
-/** A zone of `source`; null when the source does not know the name. */
+const FIXED = /^(?:Etc\/)?(?:UTC|UCT|GMT|Zulu|Universal|Greenwich)(?:[+-]\d{1,2})?$/
+
+const HOUR = 3600_000
+
+/**
+ * A zone of `source`; null when the source does not know the name. Offsets are asked once per hour boundary: equal
+ * offsets at both ends of an hour hold for the whole hour (zones change at most once an hour).
+ */
 export function sourceZone(source: TimeZoneSource, name: TimeZoneId): Zone | null {
-  if (source.offset(name, 0) === null) return null
-  return {
-    toUtc: (local) => source.toUtc(name, formatLocal(local)) as number,
-    toLocal: (utc) => utc + (source.offset(name, utc) as number),
+  const at0 = source.offset(name, 0)
+  if (at0 === null) return null
+  if (FIXED.test(name)) return { toUtc: (l) => l - at0, toLocal: (u) => u + at0, fixed: true }
+  const hours = new Map<number, number>()
+  const atHour = (h: number): number => {
+    let o = hours.get(h)
+    if (o === undefined) {
+      o = source.offset(name, h * HOUR) as number
+      hours.set(h, o)
+    }
+    return o
   }
+  const offset = (utc: number): number => {
+    const h = Math.floor(utc / HOUR)
+    const o = atHour(h)
+    return o === atHour(h + 1) ? o : (source.offset(name, utc) as number)
+  }
+  return { toUtc: (local) => toUtcBy(offset, local), toLocal: (utc) => utc + offset(utc), fixed: false }
 }
 
 const prop = (c: JCalComponent, name: string): JCalProperty | undefined => c[1].find((p) => p[0] === name)
@@ -114,7 +136,7 @@ export function vtimezoneZone(vtz: JCalComponent): Zone | null {
     }
     return lo === 0 ? (onsets[0] as Onset).from : (onsets[lo - 1] as Onset).to
   }
-  return { toUtc: (local) => toUtcBy(offset, local), toLocal: (utc) => utc + offset(utc) }
+  return { toUtc: (local) => toUtcBy(offset, local), toLocal: (utc) => utc + offset(utc), fixed: false }
 }
 
 /** The VTIMEZONEs of an object or an `iCalendar.components` list whose TZID is not an IANA zone, by TZID. */
