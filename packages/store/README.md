@@ -56,15 +56,15 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 | `[main] blob` | `fs` |
 | `[main] search` | `fts5` |
 | `[main] notifier` | `in-process` |
-| `[main] tombstone_ttl` | `90d` |
 | `[main] max_message_size` | `50MB` |
 | `[processes] count` | `2` (store-sqlite store processes) |
-| `[processes] sharding` | `account-hash` |
 | `[processes] socket_dir` | unset |
-| `[limits] page_size` | `500` |
-| `[limits] step_budget` | `5ms` |
-| `[limits] group_commit_window` | `2ms` |
-| `[defaults] mailboxes` | `INBOX,Sent,Drafts,Trash,Junk,Archive` |
+| `[limits] page_size` | `500` (driver statements and STORE pages) |
+| `[limits] group_commit_window` | `2ms` (store-sqlite) |
+| `[defaults] mailboxes` | `INBOX,Sent,Drafts,Trash,Junk,Archive` (special use by name) |
+
+The server's `store` service selects drivers by these names (built-in ones and those registered through
+`storeDriversExtensionPoint`); see `haraka`.
 
 ## Standards
 
@@ -94,10 +94,7 @@ runs against every driver.
 - `quota()` reports usage with `limit: null`; limits are the directory's (`@haraka/auth`).
 - `myRights` returns the owner's rights; ACLs are stored but not checked.
 - QRESYNC `seqMatch` is ignored.
-- The server's `store` service applies `driver`, `blob`, `search`, `max_message_size`, `[processes] count` and
-  `socket_dir`. `notifier`, `tombstone_ttl`, `sharding`, `[limits]` and `[defaults]` are declared but not applied.
-- `storeDriversExtensionPoint` has no consumer yet: the server's `store` service builds only the drivers it knows
-  (see `haraka`).
+- Mail tombstones are never trimmed: nothing calls `trimTombstones` on a schedule yet.
 - Groupware: no automatic tombstone trimming; deleting a very large collection is one commit past the step budget.
 
 Details: [docs/t2-store/STATUS.md](../../docs/t2-store/STATUS.md), [docs/d3-gwstore/STATUS.md](../../docs/d3-gwstore/STATUS.md),

@@ -11,7 +11,7 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
   v3 plain and npm plugins through `@haraka/legacy`), native `setup()`, the kernel over `HarakaHooks`,
   `init_master`/`init_child`, then the services listed in `config/services`, in order.
 - Built-in services: `smtp` (the SMTP listeners), `store` (`store.ini`: mail store, blob store, search index,
-  groupware store), `deliver` (the local delivery step, optional LMTP-in) and `outbound` (`@haraka/outbound`). Any other
+  change notifier, groupware store; Postgres + S3 for a cluster), `deliver` (the local delivery step, optional LMTP-in) and `outbound` (`@haraka/outbound`). Any other
   `config/services` line names a package whose `service` (or default) export is a `ServiceFactory`.
 - SMTP session over `@haraka/smtp`, `@haraka/wire` and the kernel: connect_init → lookup_rdns → connect → banner,
   HELO/EHLO and `capabilities`, MAIL, RCPT, rcpt_ok, DATA/BDAT, data_post, `queue`/`queue_outbound` (default: enqueue
@@ -45,7 +45,8 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
   bare shape or any Standard Schema), `schema`, and everything from `@haraka/core` re-exported.
 - Service contract (`service.ts`): `ServiceFactory`, `ServiceContext`, `HarakaService`, `TcpMount`, `ListenSpec`,
   `HttpMount`, `HttpClient`, `ServiceHealth`.
-- `adminRoutesExtensionPoint`, `AdminRoute`, `systemResolver`, and the types `CreateServerOptions`, `Server`,
+- `adminRoutesExtensionPoint`, `AdminRoute`; the server publishes `storeDriversExtensionPoint` (`@haraka/store`) for
+  plugins (`extends: ['haraka']`) adding store drivers; `systemResolver`, and the types `CreateServerOptions`, `Server`,
   `HealthReport`, `Explanation`, `InjectedConnection`, `HarakaHooks`, `HarakaNeeds`.
 - CLI (`src/cli.ts`, bin `haraka`):
 
@@ -74,7 +75,8 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`), `port` (8080), `tls` (false); `[admin] token` (empty: operator routes on loopback only) |
 | `queue.ini [main]` | `dir` (`queue`), `fsync` (true) |
 | `log.ini [main]` | `level` (`info`), `format` (`text`; `json`, `logfmt`), `timestamps` (false) |
-| `store.ini` | see `@haraka/store`; adds `[sqlite] dir` (`store/accounts`), `fullfsync`, `[fs] dir` (`store/blobs`), `[pack]`, `[search] dir` (`store/search`); `driver` `sqlite` or `memory`, `blob` `fs`, `pack` or `memory`, `search` `fts5`, `fts5-inline` or `none` |
+| `store.ini [main]` | see `@haraka/store`. `driver`: `sqlite`, `postgres`, `memory`; `blob`: `fs`, `pack`, `s3`, `memory`; `search`: `fts5`, `fts5-inline`, `postgres`, `none`; `notifier`: `in-process`, `postgres`; any other name: a driver a plugin registered through `storeDriversExtensionPoint`, given its own `[<name>]` section |
+| `store.ini` driver sections | `[sqlite] dir` (`store/accounts`), `fullfsync`; `[fs] dir` (`store/blobs`); `[pack]`; `[search] dir` (`store/search`), `url` (default `[postgres] url`), `schema` (`haraka_search`), `ranking` (`tsvector`; `bm25`); `[postgres] url`, `schema` (`haraka_store`), `pool_max` (10), `channel` (`haraka_store`); `[s3] endpoint`, `bucket`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix`, `force_path_style` (false), `spool_dir` |
 | `deliver.ini` | `[main] concurrency` (4), `[srs] secret`, optional `[listener:lmtp]` |
 | `dav.ini` | groupware limits and default collection names (see `@haraka/dav`) |
 
@@ -89,8 +91,8 @@ HTTP listener.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `config`, `wire`, `smtp`, `queue`, `store`, `store-sqlite`, `blob-fs`, `blob-pack`,
-  `search-fts5`, `message-index`, `groupware`, `dav`, `deliver`, `outbound`, `auth`, `ban`, `sieve`, `legacy`,
+- Depends on: `@haraka/core`, `config`, `wire`, `smtp`, `queue`, `store`, `store-sqlite`, `store-postgres`, `blob-fs`,
+  `blob-pack`, `blob-s3`, `search-fts5`, `search-postgres`, `message-index`, `groupware`, `dav`, `deliver`, `outbound`, `auth`, `ban`, `sieve`, `legacy`,
   `mailauth`, `rspamd`, `clamav`, `external`, `plugin-bundled`, `imap` (hook types), `bundle` (quickstart); v3's
   `haraka-config`, `haraka-constants`, `haraka-notes`, `haraka-results`.
 - Used by: every service package imports its service types (`imap`, `pop3`, `managesieve`, `jmap`, `dav`, `webmail`,
