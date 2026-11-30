@@ -22,6 +22,9 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Compat `Connection`/`Transaction` as a view over the v4 session for v3 plugins (shared notes and results, the v3
   header API and `message_stream`), and `outbound.send_email` for v3 plugins into the v4 queue.
 - Relay rules from the directory (`directoryServiceRef`) or `smtp.ini [main] host_list`; authenticated sessions relay.
+- Submission sender check (SH35, `@haraka/store` `checkSubmission`, the rule JMAP uses): on listeners with
+  `sender_check`, an authenticated session's MAIL FROM, From and Sender must be its own addresses or those of accounts
+  it holds a send right for (550 5.7.1); sending on behalf adds `Sender:` naming the user when absent.
 - Adds Received and Authentication-Results headers; every session line carries `[conn]`/`[conn.n]`.
 - The shared HTTP(S) listener: WHATWG Request/Response, longest-prefix mounts, WebSocket upgrades, the operator token
   for `operator` mounts.
@@ -71,7 +74,7 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `config/plugins` | plugin list with scopes (see `@haraka/core`) |
 | `config/me` | server name; default the host name |
 | `smtp.ini [main]` | `nodes` (`0`; N or `cpus`), `drain_timeout` (30s), `max_message_bytes` (25MB), `max_received` (100), `banner`, `host_list`, `plugin_timeout` (30s), `bare_lf` (`reject`; `normalise`), `max_errors` (10), `early_talker_delay` (0ms), `idle_timeout` (5m), `explain_keep` (10000); v3's `listen`, `port`, `listen_host`, `smtps_port` when no listener section exists |
-| `smtp.ini [listener:<name>]` | `host` (`0.0.0.0`), `port`, `tls` (`starttls`; `none`, `implicit`), `auth` (`optional`; `none`, `required`), `proxy` (false), `proxy_trusted`; default one `smtp` listener on 25 |
+| `smtp.ini [listener:<name>]` | `host` (`0.0.0.0`), `port`, `tls` (`starttls`; `none`, `implicit`), `auth` (`optional`; `none`, `required`), `sender_check` (unset: on when `auth = required`), `proxy` (false), `proxy_trusted`; default one `smtp` listener on 25 |
 | `smtp.ini [headers]` | `add_received` (true), `clean_auth_results` (true) |
 | `smtp.ini [xclient]` | `hosts` (CIDRs); also v3's `config/xclient.hosts` |
 | `tls.ini [main]` | `key` (`tls_key.pem`), `cert` (`tls_cert.pem`), `min_version` (`TLSv1.2`) |

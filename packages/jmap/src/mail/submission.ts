@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { Address, Cancellable, DomainName, MessageId, PrincipalId, QueueId, TraceId } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Destination, QueueStore } from '@haraka/queue'
+import { checkSubmission } from '@haraka/store'
 import { type Args, isObject, optObject, optStrList, str } from '../args.ts'
 import { JmapAccount, newObjectId, type StoredObject } from '../account.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
@@ -14,7 +15,7 @@ import { indexes } from './email.ts'
 import { asAddresses, utcDate } from './headers.ts'
 import { autosaveRecipients } from '../contacts.ts'
 import type { SharingContext } from '../share.ts'
-import { identitiesOf, maySendAs, sendRight } from './identity.ts'
+import { identitiesOf, maySendAs, usableIn } from './identity.ts'
 
 export const SUBMISSION_PROPERTIES = [
   'id',
@@ -254,11 +255,17 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
     const header = (name: string) =>
       index.jmap.bodyStructure.headers.filter((h) => h.name.toLowerCase() === name).flatMap((h) => asAddresses(h.value))
     const from = header('from')
-    const rights = await Promise.all(from.map((a) => sendRight(account, a.email, opts.shared, ctx)))
-    if (!from.length || rights.includes(null))
+    // SH12: one rule with SMTP submission; Sender is always rewritten here, so none is passed in
+    const verdict = await checkSubmission(
+      opts.shared.sharing,
+      await opts.shared.actor(ctx),
+      ctx.principal.emails,
+      { mailFrom: null, from: from.map((a) => a.email), sender: null },
+      ctx.signal,
+    )
+    if (!verdict.ok || !verdict.rights.every((r) => usableIn(account, r)))
       throw new SetError('forbiddenFrom', 'From is not an address you may send as')
-    // SH12: sending on behalf names the user as Sender
-    const sender = rights.includes('on-behalf') ? (ctx.principal.emails.find((e) => !e.startsWith('*@')) ?? null) : null
+    const sender = verdict.addSender
     let envelope = envelopeArg(obj.envelope)
     if (!envelope) {
       const returnPath = sender ?? header('sender')[0]?.email ?? (from[0] as { email: string }).email

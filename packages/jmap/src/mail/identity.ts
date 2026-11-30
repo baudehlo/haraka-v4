@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { ownsAddress, type SubmissionRight, submissionRight } from '@haraka/store'
 import { JmapAccount, newObjectId } from '../account.ts'
 import type { Args } from '../args.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
@@ -30,11 +31,7 @@ export const IDENTITY_PROPERTIES = [
 
 /** May the account's owner send as `email`? Exact address, or `*@domain` granted in the directory. */
 export function maySendAs(account: Pick<JmapAccount, 'owner'>, email: string): boolean {
-  const lower = email.toLowerCase()
-  return account.owner.emails.some((e) => {
-    const allowed = e.toLowerCase()
-    return allowed === lower || (allowed.startsWith('*@') && lower.endsWith(allowed.slice(1)))
-  })
+  return ownsAddress(account.owner.emails, email)
 }
 
 const addresses = (v: unknown, property: string) => {
@@ -70,20 +67,11 @@ function seed(account: JmapAccount) {
 }
 
 /**
- * How the user may send with `email` as From in `account` (SH12): `own` for its own addresses in its own account,
- * else the send right of the address's account (`SharingService.sendAs`); in another's account only that account's
- * addresses. Null: not at all.
+ * A From address may be used in `account` (SH12) when the shared rule allows it (`submissionRight`); in another's
+ * account only that account's addresses.
  */
-export async function sendRight(
-  account: JmapAccount,
-  email: string,
-  shared: SharingContext,
-  ctx: MethodContext,
-): Promise<'own' | 'as' | 'on-behalf' | null> {
-  if (account.isOwn && maySendAs(account, email)) return 'own'
-  const r = await shared.sharing.sendAs(await shared.actor(ctx), email, ctx.signal)
-  if (!r.allowed || r.mode === 'own') return null
-  return account.isOwn || r.account === account.id ? r.mode : null
+export function usableIn(account: JmapAccount, right: SubmissionRight | null): boolean {
+  return right !== null && (account.isOwn || (right.account === account.id && right.mode !== 'own'))
 }
 
 /**
@@ -181,8 +169,14 @@ export function identityMethods(resolve: AccountResolver, shared: SharingContext
             for (const p of Object.keys(obj))
               if (!IDENTITY_PROPERTIES.includes(p) || p === 'id' || p === 'mayDelete') throw invalidProperties([p])
             const value = identity(obj)
-            if (!(await sendRight(account, value.email as string, shared, ctx)))
-              throw new SetError('forbiddenFrom', 'not an address you may send as')
+            const right = await submissionRight(
+              shared.sharing,
+              await shared.actor(ctx),
+              ctx.principal.emails,
+              value.email as string,
+              ctx.signal,
+            )
+            if (!usableIn(account, right)) throw new SetError('forbiddenFrom', 'not an address you may send as')
             const id = newObjectId('i')
             out.set(id, value)
             created.set(cid, id)

@@ -46,6 +46,11 @@ export const listenerShape = {
   tls: 'enum:none|starttls|implicit=starttls',
   /** `required`: submission (RFC 6409); `none` hides AUTH. */
   auth: 'enum:none|optional|required=optional',
+  /**
+   * SH35: authenticated sessions may use as MAIL FROM, From and Sender only their own addresses and those of accounts
+   * they hold a send right for (550 5.7.1). Unset: on when `auth = required` (submission).
+   */
+  sender_check: 'bool?',
   proxy: 'bool=false',
   proxy_trusted: 'list=',
 } as const

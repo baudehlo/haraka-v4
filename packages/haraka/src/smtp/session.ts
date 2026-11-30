@@ -39,6 +39,7 @@ import { srsReverse } from '@haraka/sieve'
 import { mapReply } from './replies.ts'
 import type { MessageBody } from './body.ts'
 import { credentialProbe } from './credentials.ts'
+import { checkHeaders, checkMailFrom, type Submitter, submitter } from './sender-check.ts'
 import { type RecipientMeta, remoteState, SmtpSession, type SmtpTransaction } from './state.ts'
 
 const states = constants.connection.state as Record<string, number>
@@ -57,6 +58,8 @@ export interface SmtpSettings {
   readonly addReceived: boolean
   readonly cleanAuthResults: boolean
   readonly banner: string
+  /** SH35: authenticated sessions send only as their own addresses and those they hold a send right for. */
+  readonly senderCheck: boolean
 }
 
 /** Where accepted mail goes when no `queue` plugin took it, and which recipients are ours. */
@@ -128,6 +131,8 @@ export class SessionDriver implements CompatHost {
   /** The command waiting for its reply; a v3 plugin answering through `connection.respond` fills it. */
   #pending = false
   #legacyReplied = false
+  /** The authenticated principal's send rules, read once per AUTH. */
+  #submitter: Promise<Submitter> | null = null
 
   constructor(rt: SmtpRuntime, conn: DriverConnection<SmtpServerInput>) {
     this.#rt = rt
@@ -422,6 +427,8 @@ export class SessionDriver implements CompatHost {
     } catch (err) {
       return this.#submit(r(501, '5.1.7', `Invalid MAIL FROM address <${raw}>: ${(err as Error).message}`))
     }
+    const refused = await this.#checkSender((sub, signal) => checkMailFrom(sub, raw, signal))
+    if (refused !== null) return this.#submit(refused)
     const txn = s.begin()
     this.#rt.sessionOf.set(txn, s)
     txn.mailFrom = from
@@ -574,6 +581,11 @@ export class SessionDriver implements CompatHost {
       this.#submit(r(550, '5.4.6', 'Too many received headers - possible mail loop'))
       return this.#finish('rejected')
     }
+    const refused = await this.#checkSender((sub, signal) => checkHeaders(sub, headers, signal))
+    if (refused !== null) {
+      this.#submit(refused)
+      return this.#finish(refused.code < 500 ? 'tempfailed' : 'rejected')
+    }
     if (settings.cleanAuthResults) {
       for (const v of headers.get('Authentication-Results')) headers.add('Original-Authentication-Results', v)
       headers.remove('Authentication-Results')
@@ -654,6 +666,23 @@ export class SessionDriver implements CompatHost {
     const tls = s.tls ? `\r\n\ttls ${s.tls.cipher}` : ''
     const remote = `${s.remote.host ?? 'Unknown'} [${s.remote.ip}]`
     return `from ${s.state.hello.host} (${remote})\r\n\tby ${s.local.host} (Haraka) with ${proto} id ${txn.id}\r\n\tenvelope-from ${(txn.mailFrom as Address).format()}${tls};\r\n\t${new Date().toUTCString().replace('GMT', '+0000')}`
+  }
+
+  /** SH35 on listeners with `sender_check`, for authenticated sessions; null: go on. */
+  async #checkSender(check: (s: Submitter, signal: AbortSignal) => Promise<Reply | null>): Promise<Reply | null> {
+    const auth = this.session.auth
+    if (!this.#rt.settings.senderCheck || auth === null) return null
+    const signal = this.#conn.signal
+    try {
+      this.#submitter ??= submitter(this.#rt.services, auth, signal)
+      const refused = await check(await this.#submitter, signal)
+      if (refused !== null) this.#log.notice(`sender check user=${auth.username}: ${refused.lines.join(' ')}`)
+      return refused
+    } catch (err) {
+      this.#submitter = null
+      this.#log.error(`sender check failed: ${(err as Error).message}`, err as Error)
+      return r(451, '4.7.1', 'Sender check unavailable, try again later')
+    }
   }
 
   async #rset(): Promise<void> {
@@ -750,6 +779,7 @@ export class SessionDriver implements CompatHost {
       return this.#submit(m.reply as Reply, m.close ? 'close' : undefined)
     }
     s.auth = identity
+    this.#submitter = null
     s.credentials = credentialProbe(identity.username, this.#authMechanism, this.#authResponses)
     this.#authResponses = []
     s.setRelaying(true)

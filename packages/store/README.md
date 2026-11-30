@@ -54,6 +54,8 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
   it; `groupwareSharingDriver({ groupware, index, defaults })` keeps the sharing rows in any groupware driver;
   `createMemoryShareIndex`. Per-user state: `StoreService.open(account, signal, { perUser, seen })`. The enforcement
   matrix: `ENFORCEMENT_MATRIX`, `expandMatrix`, `matrixMarkdown`.
+- Submission (SH12, SH35): `checkSubmission(sharing, actor, emails, { mailFrom, from, sender })` (SMTP submission and
+  JMAP EmailSubmission), `submissionRight`, `ownsAddress`, `primaryAddress`.
 
 ## Configuration
 

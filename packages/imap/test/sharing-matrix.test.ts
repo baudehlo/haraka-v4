@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId, PrincipalId } from '@haraka/core'
 import { type AccountStore, expandMatrix, type MailView, type MatrixCase } from '@haraka/store'
 import type { RawImap } from '../../../conformance/clients/imap-raw.ts'
+import { dropSchema, freshSchema, lazyPostgres } from '../../../conformance/store/postgres.ts'
 import {
   acceptable,
   appendVia,
@@ -293,28 +294,49 @@ async function runCase(s: SharingServer, c: MatrixCase, op: Op): Promise<string>
   }
 }
 
-const STORES: readonly { readonly name: string; readonly store: (dir: string) => Record<string, unknown> }[] = [
-  { name: 'memory', store: () => ({}) },
+const pg = lazyPostgres()
+after(() => pg.stop())
+
+const STORES: readonly {
+  readonly name: string
+  readonly store: (dir: string) => Promise<Record<string, unknown>>
+  readonly drop?: (config: Record<string, unknown>) => Promise<void>
+}[] = [
+  { name: 'memory', store: async () => ({}) },
   {
     name: 'sqlite',
-    store: (dir) => ({
+    store: async (dir) => ({
       main: { driver: 'sqlite', blob: 'memory', search: 'none' },
       sqlite: { dir: path.join(dir, 'accounts') },
       processes: { count: 0 },
     }),
   },
+  {
+    name: 'postgres',
+    store: async () => ({
+      main: { driver: 'postgres', blob: 'memory', search: 'none' },
+      postgres: { url: await pg.url(), schema: freshSchema() },
+    }),
+    drop: async (config) => {
+      const { url, schema } = config.postgres as { url: string; schema: string }
+      await dropSchema(url, schema)
+    },
+  },
 ]
 
-for (const { name, store } of STORES)
+for (const { name, store, drop } of STORES)
   describe(`IMAP rows of the sharing enforcement matrix, end to end (${name} store)`, () => {
     let s: SharingServer
     let dir: string
+    let config: Record<string, unknown>
     before(async () => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-s2-imap-matrix-'))
-      s = await startSharingServer(store(dir))
+      config = await store(dir)
+      s = await startSharingServer(config)
     })
     after(async () => {
       await s?.close()
+      await drop?.(config)
       fs.rmSync(dir, { recursive: true, force: true })
     })
     const cases = expandMatrix()

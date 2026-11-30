@@ -13,7 +13,10 @@ the server process and, when configured, an LMTP listener for an external MTA.
 - One copy per account per item.
 - Sieve: the account's active script through the `SieveRunner` seam (no script = keep; a runner error = implicit
   keep), then the `deliver_sieve` transform. Actions keep, fileinto (`:create`, `:specialuse`, flags), discard,
-  redirect (through the `forward` seam), reject/ereject (550 5.7.1), and editheader edits.
+  redirect (through the `forward` seam), reject/ereject (550 5.7.1), and editheader edits. With the `shared` option,
+  fileinto `Other Users/<owner>/<folder>` or `Shared Folders/<account>/<folder>` (the IMAP namespaces) posts into that
+  account through the script owner's `MailView` and needs `p` there (SH36); without it, or when the target is full or
+  missing, the message is kept. Such names never create a mailbox.
 - Classify: the `deliver_classify` hook decides (Inbox, Junk or another mailbox, reject, tempfail, discard); without a
   decision a spam verdict in the notes (`spam`, SpamAssassin, Rspamd) files the copy in Junk (`\Junk`, else `Junk`,
   created if missing).
@@ -32,7 +35,9 @@ the server process and, when configured, an LMTP listener for an external MTA.
 ## Public API
 
 - `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`); options include `directory`,
-  `store`, `log`, `kernel`, `sieve`, `forward`, `junk`.
+  `store`, `log`, `kernel`, `sieve`, `forward`, `junk`, `shared`.
+- `sharedFolders({ sharing, directory, namespaces? })` → `SharedFolders` (`target(principal, name)`: a `PostTarget`,
+  `personal`, or null).
 - `startLocalDelivery({ queue, deliver, log, concurrency?, leaseMs?, retrySchedule?, classes?, report?, onAttemptEnd? })`,
   `LOCAL_RETRY_SCHEDULE`.
 - `createLmtpHandler({ deliver, me, maxMessageBytes?, checkRcpt? })`, `createLmtpStoreTransport({ target, me, name? })`.
@@ -59,7 +64,7 @@ fields), 6154 (`\Junk`).
 ## Depends on / used by
 
 - Depends on: `@haraka/core`, `@haraka/auth`, `@haraka/store`, `@haraka/queue`, `@haraka/smtp`, `@haraka/wire`,
-  `@haraka/message-index`.
+  `@haraka/message-index`, `@haraka/imap/namespace` (mailbox names of other accounts).
 - Used by: `haraka` (the `deliver` service and `DeliverHooks`), `sieve` (implements its seams), `mailauth` (Junk
   classification).
 
