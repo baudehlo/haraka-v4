@@ -1886,14 +1886,23 @@ kbd {
   gap: 0.35rem;
 }
 
-.share-list li {
+.share-dialog .share-list li {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 0.5rem;
 }
 
-.share-list .name {
+.share-dialog .share-list .name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-dialog .share-list select,
+.share-dialog .share-add select {
+  width: auto;
 }
 
 .share-add {
@@ -1902,8 +1911,10 @@ kbd {
   margin-bottom: 0.35rem;
 }
 
-.share-add > [type="search"] {
+.share-dialog .share-add input[type="search"] {
   flex: 1;
+  min-width: 0;
+  width: auto;
 }
 
 .share-bell {

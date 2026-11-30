@@ -202,14 +202,21 @@ export class SharingModel {
       sort: [{ property: 'name' }],
       limit,
     })
-    const got = b.call<GetResponse<Principal>>('Principal/get', {
-      accountId,
-      '#ids': q.ref('/ids'),
-      properties: ['type', 'name', 'email'],
-    })
+    const got = b.call<GetResponse<Principal & { capabilities?: Record<string, { mayShareWith?: boolean }> }>>(
+      'Principal/get',
+      { accountId, '#ids': q.ref('/ids'), properties: ['type', 'name', 'email', 'capabilities'] },
+    )
     await b.send()
     const me = this.currentUserPrincipalId
-    return (await got.result).list.filter((p) => p.id !== me && (p.type === 'individual' || p.type === 'group'))
+    // `mayShareWith` false: not a target for this user (everyone, unless store.ini allows it; SH6)
+    return (await got.result).list
+      .filter(
+        (p) =>
+          p.id !== me &&
+          (p.type === 'individual' || p.type === 'group') &&
+          p.capabilities?.[CAPABILITY.mailShare]?.mayShareWith !== false,
+      )
+      .map(({ capabilities: _, ...p }) => p)
   }
 
   async principals(ids: readonly Id[]): Promise<readonly Principal[]> {

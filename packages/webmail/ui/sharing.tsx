@@ -117,12 +117,13 @@ export function ShareDialog({ target, onClose }: { target: ShareTarget; onClose:
                 <button
                   type="button"
                   class="link"
+                  aria-label={`Remove ${e.label}`}
                   disabled={busy}
                   onClick={() =>
                     run(() => sharing.share(target.kind, target.accountId, target.id, e.principalId, null))
                   }
                 >
-                  Remove {e.label}
+                  Remove
                 </button>
               </li>
             ))}
@@ -228,9 +229,10 @@ function SharedGroups<T extends Item>({
                 type="button"
                 class="link small"
                 aria-expanded={managing === a.accountId}
+                aria-label={managing === a.accountId ? 'Done' : `Manage ${label}`}
                 onClick={() => setManaging(managing === a.accountId ? null : a.accountId)}
               >
-                {managing === a.accountId ? 'Done' : `Manage ${label}`}
+                {managing === a.accountId ? 'Done' : 'Manage'}
               </button>
             </div>
             <ul class="folders">
@@ -368,6 +370,11 @@ export function ShareNotifications(): JSX.Element | null {
             })}
           </ul>
           {notifications.length ? null : <p class="muted">No notifications.</p>}
+          <div class="form-foot">
+            <button type="button" class="primary" onClick={() => setOpen(false)}>
+              Close
+            </button>
+          </div>
         </Dialog>
       ) : null}
     </>
