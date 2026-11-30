@@ -80,6 +80,13 @@ export class Headers implements HeaderEditor {
     this.#onChange?.({ op: 'add', index: 0, field })
   }
 
+  insert(index: number, name: string, value: string): void {
+    const field = { name, raw: ` ${value}` }
+    const at = Math.max(0, Math.min(index, this.#fields.length))
+    this.#fields.splice(at, 0, field)
+    this.#onChange?.({ op: 'add', index: at, field })
+  }
+
   remove(name: string, match?: string | RegExp): number {
     const lower = name.toLowerCase()
     let removed = 0

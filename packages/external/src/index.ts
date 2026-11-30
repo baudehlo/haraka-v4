@@ -5,3 +5,9 @@ export { milterPlugin } from './milter/plugin.ts'
 export * as milterProtocol from './milter/protocol.ts'
 export { PolicyClient } from './policy/client.ts'
 export { closePolicyClients, policyPlugin } from './policy/plugin.ts'
+
+import { milterPlugin } from './milter/plugin.ts'
+import { policyPlugin } from './policy/plugin.ts'
+
+/** The native plugins of this package, for the server's built-in list; each loads only when config/plugins names it. */
+export const externalPlugins = [milterPlugin, policyPlugin]

@@ -53,6 +53,16 @@ describe('headers', () => {
     assert.equal(unfold(' a\r\n b '), 'a b')
     assert.equal(new Headers().first('x'), undefined)
   })
+
+  it('inserts at a position, clamped to the block', () => {
+    const changes: string[] = []
+    const h = Headers.parse('A: 1\r\nB: 2', (c) => changes.push(`${c.op}:${c.field.name}:${c.index}`))
+    h.insert(1, 'Mid', 'm')
+    h.insert(99, 'End', 'e')
+    h.insert(-1, 'Top', 't')
+    assert.equal(h.render(), 'Top: t\r\nA: 1\r\nMid: m\r\nB: 2\r\nEnd: e\r\n\r\n')
+    assert.deepEqual(changes, ['add:Mid:1', 'add:End:3', 'add:Top:0'])
+  })
 })
 
 describe('message body', () => {
@@ -76,6 +86,11 @@ describe('message body', () => {
     const tree = await b.mime()
     assert.equal(tree, await b.mime())
     assert.ok(tree.root)
+    b.replaceBody(Buffer.from('new body\r\n'))
+    assert.equal(await text(b.stream()), 'Subject: a\r\nX-New: y\r\n\r\nnew body\r\n')
+    assert.equal(await text(b.stream({ edited: false })), 'Subject: a\r\n\r\nnew body\r\n')
+    assert.equal(b.size, 'Subject: a\r\n\r\nnew body\r\n'.length)
+    assert.notEqual(await b.mime(), tree)
   })
 
   it('handles a message with no body, no headers, a bare CR and an ending newline', async () => {

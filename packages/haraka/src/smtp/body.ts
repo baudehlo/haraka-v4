@@ -124,6 +124,14 @@ export class MessageBody implements MimeBody {
     return Buffer.concat([...transform(this.#parts(opts), opts)])
   }
 
+  replaceBody(bytes: Uint8Array): void {
+    const head = this.#slice(0, this.#bodyStart)
+    this.#chunks.length = 0
+    this.#chunks.push(Buffer.concat([head, Buffer.from(bytes)]))
+    this.#size = (this.#chunks[0] as Buffer).length
+    this.#tree = null
+  }
+
   mime(signal?: Cancellable): Promise<MimeTree> {
     this.#tree ??= messageIndexer.tree(
       (range) => {
