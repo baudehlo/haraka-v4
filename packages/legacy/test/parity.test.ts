@@ -23,6 +23,7 @@ exports.hook_ehlo = function (next, connection, host) {
   if (host === 'discard.test') connection.notes.discard = true
   if (host === 'quarantine.test') { connection.notes.quarantine = 'held'; connection.notes.quarantine_action = [OK, 'held for review'] }
   if (host === 'denied.test') return next(DENY, 'helo refused by parity_session')
+  if (host === 'reset.test') return connection.reset_transaction(() => connection.init_transaction(() => next()))
   next()
 }
 exports.hook_rcpt = function (next, connection, params) {
@@ -357,6 +358,15 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
     } finally {
       await s.stop()
       fs.rmSync(dir, { recursive: true })
+    }
+  })
+
+  it('reset_transaction and init_transaction call back, as plugins chain them', async () => {
+    const s = await serve(['parity_session', 'rcpt_to.in_host_list', 'parity_capture'])
+    try {
+      assert.equal(last(await session(s.port, { ehlo: 'reset.test' })), '250 2.0.0 captured')
+    } finally {
+      await s.stop()
     }
   })
 })

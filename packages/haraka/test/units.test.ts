@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { PassThrough } from 'node:stream'
+import { PassThrough, Writable } from 'node:stream'
 import { describe, it } from 'node:test'
 import { createConfigLoader } from '@haraka/config'
 import { accept, createLogger, disconnect, reject, reply, tempfail, textSink } from '@haraka/core'
@@ -207,6 +207,24 @@ describe('legacy header and message_stream views', () => {
     const all = Buffer.concat(cl)
     assert.equal(all.subarray(0, 10).toString(), 'zINSTREAM\0')
     assert.deepEqual([...all.subarray(-4)], [0, 0, 0, 0])
+    const failing = new Writable({ write: (_c, _e, cb) => cb(new Error('disk full')) })
+    const failed = new Promise((resolve) => failing.on('error', resolve))
+    ms.pipe(failing)
+    assert.match(String(await failed), /disk full/)
+    // a destination that pushes back: the pipe waits for 'drain' between chunks
+    const big = bodyOf(`S: 1\r\n\r\n${'x'.repeat(200_000)}\r\n`)
+    let seen = 0
+    const slow = new Writable({
+      highWaterMark: 16,
+      write: (c: Buffer, _e, cb) => {
+        seen += c.length
+        setImmediate(cb)
+      },
+    })
+    const finished = new Promise((resolve) => slow.on('finish', resolve))
+    new LegacyMessageStream(() => big).pipe(slow)
+    await finished
+    assert.ok(seen > 200_000)
     const stopped = new PassThrough()
     ms.pipe(stopped)
     ms.unpipe(stopped).unpipe()

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createConfigLoader } from '@haraka/config'
-import { createLogger, parsePluginsFile, resolvePlugin, textSink } from '@haraka/core'
+import { createLogger, parsePluginsFile, resolvePlugin } from '@haraka/core'
 import { bundledPluginsDir, renameV3Plugins } from '@haraka/legacy'
 import { httpSchema } from './config.ts'
 import { builtinPlugins } from './create-server.ts'
@@ -14,7 +14,7 @@ export interface V3Io {
   readonly fetch: typeof fetch
 }
 
-const quiet = () => createLogger({ sinks: [textSink(() => undefined)], level: 'emerg' }, { scope: 'config' })
+const quiet = () => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 const rootOf = (dir: string) => (path.basename(dir) === 'config' ? path.dirname(dir) : dir)
 
 /** One admin API call against the running server (http.ini host, port, `[admin] token`). */

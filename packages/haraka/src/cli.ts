@@ -61,7 +61,7 @@ export function configDir(dir: string): string {
   return fs.existsSync(nested) ? nested : dir
 }
 
-const quietLog = (): Logger => createLogger({ sinks: [textSink(() => undefined)], level: 'emerg' }, { scope: 'config' })
+const quietLog = (): Logger => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 
 /** Loads everything boot validates, without listening or loading plugins' code; returns the problems found. */
 export async function checkConfig(dir: string): Promise<string[]> {

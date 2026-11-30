@@ -67,6 +67,9 @@ describe('the haraka CLI', () => {
     assert.match(a.out.join(''), /haraka config check/)
     assert.equal(await main(['frobnicate'], a.io), 2)
     assert.match(a.err.join(''), /unknown command frobnicate/)
+    // the default io writes to the process's own stdout and stderr
+    assert.equal(await main(['--version']), 0)
+    assert.equal(await main(['frobnicate']), 2)
   })
 
   it('config check passes a good config and names every problem in a bad one', async () => {
@@ -79,8 +82,11 @@ describe('the haraka CLI', () => {
     const b = io()
     assert.equal(await main(['config', 'check', '-c', root], b.io), 1)
     assert.match(b.err.join(''), /plugins: config\/plugins line 3/)
-    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\nmissing_plugin\n')
-    assert.match((await checkConfig(path.join(root, 'config'))).join('\n'), /plugin missing_plugin: .*not found/)
+    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'present\nmissing_plugin\nmax_unrecognized_commands\n')
+    const missing = (await checkConfig(path.join(root, 'config'))).join('\n')
+    assert.match(missing, /plugin missing_plugin: .*not found/)
+    // v3's renamed names are checked under the new name
+    assert.match(missing, /plugin limit: .*not found/)
     fs.writeFileSync(path.join(root, 'config', 'smtp.ini'), '[main]\nnodes=many\n[listener:mx]\nport=x\n')
     const problems = await checkConfig(path.join(root, 'config'))
     assert.match(problems.join('\n'), /nodes must be/)
@@ -114,8 +120,9 @@ describe('the haraka CLI', () => {
   it('runs the daemon in one process (nodes=0) and drains on stop', async () => {
     const before = new Set([...process.listeners('SIGHUP'), ...process.listeners('SIGUSR2')])
     const daemon = await runDaemon(path.join(root, 'config'), log, 'unused')
-    // call the handler: a real SIGUSR2 also triggers node's diagnostic report (--report-signal)
-    for (const l of process.listeners('SIGUSR2')) if (!before.has(l)) (l as () => void)()
+    // call the handlers: a real SIGUSR2 also triggers node's diagnostic report (--report-signal)
+    for (const sig of ['SIGHUP', 'SIGUSR2'] as const)
+      for (const l of process.listeners(sig)) if (!before.has(l)) (l as () => void)()
     assert.ok(lines.some((l) => /SIGUSR2 ignored/.test(l)))
     await daemon.stop()
     for (const sig of ['SIGHUP', 'SIGUSR2'] as const)
@@ -193,11 +200,42 @@ if (process.send) process.send('up')
   it('runDaemon supervises workers when nodes > 0', async () => {
     const dir = fs.mkdtempSync(path.join(work, 'nodes-'))
     fs.writeFileSync(path.join(dir, 'smtp.ini'), '[main]\nnodes=1\ndrain_timeout=100ms\n')
-    const daemon = await runDaemon(dir, log, script)
+    // this worker gets the daemon's own arguments (-c <dir>), so it must not write files named after them
+    const quiet = path.join(work, `quiet-${process.pid}.mjs`)
+    fs.writeFileSync(
+      quiet,
+      "process.on('SIGTERM', () => process.exit(0))\nprocess.on('SIGHUP', () => {})\nsetInterval(() => {}, 1000)\n",
+    )
+    const before = new Set([...process.listeners('SIGHUP'), ...process.listeners('SIGUSR2')])
+    const daemon = await runDaemon(dir, log, quiet)
     await new Promise((r) => setTimeout(r, 200))
+    // the handlers, called directly: a real SIGUSR2 also triggers node's diagnostic report (--report-signal)
+    for (const sig of ['SIGHUP', 'SIGUSR2'] as const)
+      for (const l of process.listeners(sig)) if (!before.has(l)) (l as () => void)()
+    for (let i = 0; i < 100 && !lines.some((l) => /worker 1 restarting/.test(l)); i++)
+      await new Promise((r) => setTimeout(r, 20))
+    assert.ok(lines.some((l) => /worker 1 restarting/.test(l)))
     await daemon.stop()
-    for (const l of process.listeners('SIGHUP')) process.off('SIGHUP', l)
+    for (const sig of ['SIGHUP', 'SIGUSR2'] as const)
+      for (const l of process.listeners(sig)) if (!before.has(l)) process.off(sig, l)
     fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(quiet, { force: true })
+  })
+
+  it('stop kills a worker that does not drain in time', async () => {
+    const stubborn = path.join(work, `stubborn-${process.pid}.mjs`)
+    fs.writeFileSync(stubborn, "process.on('SIGTERM', () => {})\nsetInterval(() => {}, 1000)\n")
+    try {
+      const sup = supervise({ workers: 1, exec: stubborn, args: [], drainMs: 0, log, platform: 'linux' })
+      for (let i = 0; i < 100 && sup.pids().length < 1; i++) await new Promise((r) => setTimeout(r, 20))
+      await new Promise((r) => setTimeout(r, 200))
+      const started = Date.now()
+      await sup.stop()
+      assert.equal(sup.pids().length, 0)
+      assert.ok(Date.now() - started < 8000)
+    } finally {
+      fs.rmSync(stubborn, { force: true })
+    }
   })
 
   it('haraka -c <dir> returns the daemon; SIGTERM drains it and exits 0', async () => {

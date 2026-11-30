@@ -4,12 +4,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (6F376D)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (E51E6E)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (6F376D74-F57B-4D8D-90EF-F7F937B6A8F2.1)",
+        "250 captured (E51E6E25-017C-4DD5-BA96-BF08F846BE72.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -36,12 +36,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (7EC28A)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (28F052)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (7EC28A42-10AA-4DF4-B7DC-872140B4732E.1)",
+        "250 captured (28F0526C-3C50-4E05-B841-665607B409BE.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -68,12 +68,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (53A811)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (B72A1A)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (53A811AB-2F83-4946-AF25-F72078B8F580.1)",
+        "250 captured (B72A1A5E-FBB2-4686-8BB9-645D22C25D03.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -100,12 +100,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (515220)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (77C48D)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (51522018-9241-47F5-A846-268766D5425D.1)",
+        "250 captured (77C48D34-AD81-48BD-B2BF-61F22687051C.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -132,12 +132,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (5453AA)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (83D6B1)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (5453AAB6-8634-438F-BB1E-B58C35C2936F.1)",
+        "250 captured (83D6B199-7129-471A-AD63-F5CAB1872448.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -164,7 +164,7 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (CD1BD0)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (8EDEBC)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
@@ -196,23 +196,23 @@
     "same": false,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (480637)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (5485EB)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (48063774-CA10-43EB-9812-0303C92D7F83.1)",
+        "250 captured (5485EB92-A378-4628-A69B-C10EE9813C20.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [
-        "[48063774-CA10-43EB-9812-0303C92D7F83.1] [core] Plugin dcc failed: TypeError [ERR_MISSING_ARGS]: The \"options\" or \"port\" or \"path\" argument must be specified",
-        "[48063774-CA10-43EB-9812-0303C92D7F83.1] [core]     at Socket.connect (node:net:1611:11)",
-        "[48063774-CA10-43EB-9812-0303C92D7F83.1] [core]     at Object.connect (node:net:261:17)",
-        "[48063774-CA10-43EB-9812-0303C92D7F83.1] [core]     at exports.dcc_data_post (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-dcc/index.js:189:16)",
-        "[48063774-CA10-43EB-9812-0303C92D7F83.1] [core]     at plugins.run_next_hook (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:512:26)",
-        "[48063774-CA10-43EB-9812-0303C92D7F83.1] [core]     at plugins.run_hooks (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:424:13)",
-        "[48063774-CA10-43EB-9812-0303C92D7F83.1] [core]     at MessageStream.<anonymous> (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:1690:21)",
-        "[48063774-CA10-43EB-9812-0303C92D7F83.1] [core]     at #write (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/haraka-message-stream/index.js:155:28)"
+        "[5485EB92-A378-4628-A69B-C10EE9813C20.1] [core] Plugin dcc failed: TypeError [ERR_MISSING_ARGS]: The \"options\" or \"port\" or \"path\" argument must be specified",
+        "[5485EB92-A378-4628-A69B-C10EE9813C20.1] [core]     at Socket.connect (node:net:1611:11)",
+        "[5485EB92-A378-4628-A69B-C10EE9813C20.1] [core]     at Object.connect (node:net:261:17)",
+        "[5485EB92-A378-4628-A69B-C10EE9813C20.1] [core]     at exports.dcc_data_post (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-dcc/index.js:189:16)",
+        "[5485EB92-A378-4628-A69B-C10EE9813C20.1] [core]     at plugins.run_next_hook (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:512:26)",
+        "[5485EB92-A378-4628-A69B-C10EE9813C20.1] [core]     at plugins.run_hooks (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:424:13)",
+        "[5485EB92-A378-4628-A69B-C10EE9813C20.1] [core]     at MessageStream.<anonymous> (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:1690:21)",
+        "[5485EB92-A378-4628-A69B-C10EE9813C20.1] [core]     at #write (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/haraka-message-stream/index.js:155:28)"
       ],
       "started": true,
       "tail": []
@@ -246,12 +246,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (FDFABF)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (FAC9D4)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (FDFABFC5-4E5B-4B9A-9B30-B8EB38B81710.1)",
+        "250 captured (FAC9D46E-7F89-4241-9C8E-F74184F9FB9F.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -278,12 +278,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (010A9A)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (7B7293)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (010A9A85-AEDD-447E-9132-2A831DA3FFAA.1)",
+        "250 captured (7B729347-BFA7-4BFE-963C-3E9C7B1600B9.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -310,12 +310,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (F2ECD5)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (B6833C)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (F2ECD584-FC26-4BC2-B63A-556A6401C926.1)",
+        "250 captured (B6833CDF-D18A-4170-8C69-DFFAD768B5B9.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -342,12 +342,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (53C04A)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (E7204B)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (53C04A6D-6C72-4EBC-926A-F0F56E8517AF.1)",
+        "250 captured (E7204B84-6B24-4313-81B8-044D3BE075AE.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -374,12 +374,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (419716)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (7E63C8)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (41971681-0C2D-4475-B8C6-618BC255D443.1)",
+        "250 captured (7E63C81D-FAA0-4682-B798-C0FD2A420676.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -406,12 +406,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (C72CDB)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (57A15B)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (C72CDB9F-36F7-4724-855F-70919794B266.1)",
+        "250 captured (57A15B85-C7E5-44A6-B161-02963A0BBCF1.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -438,12 +438,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (AA6D90)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (9E3A4A)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (AA6D90EE-B6FE-4854-8CA4-AEE82B593F7C.1)",
+        "250 captured (9E3A4A5D-205F-4FD1-8200-AD504ED5A001.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -470,12 +470,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (27D6B6)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (4B6DA5)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (27D6B6A2-7385-440B-9C4C-4A1F3B206CE5.1)",
+        "250 captured (4B6DA5C4-6744-41CF-9225-F3CC1B49474B.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -502,12 +502,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (95FB4F)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (CBF29B)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (95FB4F3F-07FB-4E03-AF57-FC050F36642C.1)",
+        "250 captured (CBF29B79-59B7-4634-86BF-6662FA0A2867.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -534,12 +534,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (62D291)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (BAC91D)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (62D29112-E1ED-4BAF-AF9C-D0C247A24073.1)",
+        "250 captured (BAC91D21-77B6-4312-A707-10A72305771D.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -566,12 +566,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (52EE7B)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (2AD3D4)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (52EE7B2A-7A70-4973-8F2C-7A4041FE9D45.1)",
+        "250 captured (2AD3D4CE-9EB7-4A12-9AC3-9414874AFEB2.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -598,12 +598,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (269E67)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (84F5C4)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (269E67F0-6DB9-4761-BDAC-AA5E8EB4715F.1)",
+        "250 captured (84F5C4FE-D75A-4889-8060-BDB911A76139.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -630,7 +630,7 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (D12EF2)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (816DE7)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
@@ -680,15 +680,15 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (CD5C55)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (927624)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "450 error validating email address",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [
-        "[CD5C550B-7CBD-4EF9-B2D9-FCBD7E738857.1] [qmail-deliverable] error fetching qmd for sender@gmail.com: TypeError: fetch failed",
-        "[CD5C550B-7CBD-4EF9-B2D9-FCBD7E738857.1] [qmail-deliverable] error fetching qmd for user@test.com: TypeError: fetch failed"
+        "[927624FF-A340-49D3-8A65-F7FA7A3FC32F.1] [qmail-deliverable] error fetching qmd for sender@gmail.com: TypeError: fetch failed",
+        "[927624FF-A340-49D3-8A65-F7FA7A3FC32F.1] [qmail-deliverable] error fetching qmd for user@test.com: TypeError: fetch failed"
       ],
       "started": true,
       "tail": []
@@ -714,12 +714,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (0F4550)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (2070B3)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (0F45506C-D7DF-4669-9ADC-C24CF5EDA2E6.1)",
+        "250 captured (2070B37B-4FA1-47CE-89C5-149B2A7C3662.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -746,12 +746,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (B5FC9D)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (9FF8B0)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (B5FC9DBB-A1AB-4B64-8DD8-59970E1C63CB.1)",
+        "250 captured (9FF8B035-002E-448B-8C63-BC32ADB54879.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -778,12 +778,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (5B1D18)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (CAFC52)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (5B1D1865-8E9A-4002-AEB3-0430F9F73E71.1)",
+        "250 captured (CAFC5291-9B2F-474A-96F5-38CB48B55F33.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -810,12 +810,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (3A8806)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (802F15)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (3A880677-155E-4D37-91C7-191B4F94F28E.1)",
+        "250 captured (802F157D-E0C8-429E-9A99-BDED69202271.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -854,18 +854,18 @@
       ],
       "started": false,
       "tail": [
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]   requireStack: [",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/modern-syslog/index.js',",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-syslog/index.js',",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core]   ]",
-        "2026-11-30T13:37:44.039Z [CRIT] [-] [core] }",
-        "2026-11-30T13:37:44.049Z [NOTICE] [-] [core] Shutting down"
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]   requireStack: [",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/modern-syslog/index.js',",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-syslog/index.js',",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core]   ]",
+        "2026-11-30T15:01:34.426Z [CRIT] [-] [core] }",
+        "2026-11-30T15:01:34.436Z [NOTICE] [-] [core] Shutting down"
       ]
     },
     "v4": {
@@ -893,12 +893,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (095D85)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (C15C07)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (095D85B4-5608-4C54-A8EE-5508177C1910.1)",
+        "250 captured (C15C07E1-6DE3-4925-B29F-2CCC718F6577.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -937,18 +937,18 @@
       ],
       "started": false,
       "tail": [
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core] Caught exception: Error: Kafka producer brokers are required",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at exports.failConfiguration (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:632:9)",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at exports.validateKafka (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:596:14)",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at exports.load_duotail_ini (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:701:12)",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at exports.register (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:15:10)",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at plugins._register_plugin (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:383:12)",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at plugins.load_plugin (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:358:17)",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at plugins.load_plugins (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:297:21)",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at Server.createServer (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/server.js:400:20)",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at Object.<anonymous> (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js:81:8)",
-        "2026-11-30T13:37:46.546Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14)",
-        "2026-11-30T13:37:46.556Z [NOTICE] [-] [core] Shutting down"
+        "2026-11-30T15:01:36.928Z [CRIT] [-] [core] Caught exception: Error: Kafka producer brokers are required",
+        "2026-11-30T15:01:36.928Z [CRIT] [-] [core]     at exports.failConfiguration (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:632:9)",
+        "2026-11-30T15:01:36.929Z [CRIT] [-] [core]     at exports.validateKafka (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:596:14)",
+        "2026-11-30T15:01:36.929Z [CRIT] [-] [core]     at exports.load_duotail_ini (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:701:12)",
+        "2026-11-30T15:01:36.929Z [CRIT] [-] [core]     at exports.register (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:15:10)",
+        "2026-11-30T15:01:36.929Z [CRIT] [-] [core]     at plugins._register_plugin (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:383:12)",
+        "2026-11-30T15:01:36.929Z [CRIT] [-] [core]     at plugins.load_plugin (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:358:17)",
+        "2026-11-30T15:01:36.929Z [CRIT] [-] [core]     at plugins.load_plugins (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:297:21)",
+        "2026-11-30T15:01:36.929Z [CRIT] [-] [core]     at Server.createServer (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/server.js:400:20)",
+        "2026-11-30T15:01:36.929Z [CRIT] [-] [core]     at Object.<anonymous> (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js:81:8)",
+        "2026-11-30T15:01:36.929Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14)",
+        "2026-11-30T15:01:36.938Z [NOTICE] [-] [core] Shutting down"
       ]
     },
     "v4": {
@@ -964,10 +964,10 @@
         "    at exports.load_duotail_ini (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:701:12)",
         "    at exports.register (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:15:10)",
         "    at loadLegacyPlugin (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/legacy/plugins.ts:46:10)",
-        "    at Object.legacy (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:259:22)",
+        "    at Object.legacy (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:266:22)",
         "    at loadPlugins (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/loader/load.ts:42:34)",
-        "    at async createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:251:18)",
-        "    at async runDaemon (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/cli.ts:125:18)"
+        "    at async createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:258:18)",
+        "    at async runDaemon (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/cli.ts:132:18)"
       ]
     }
   },
@@ -976,12 +976,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (0F40EE)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (BE343B)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (0F40EE7D-C8B4-4CE6-A3D5-3828C18B3BF6.1)",
+        "250 captured (BE343BCD-755D-4E86-AF7D-59892C57EFE2.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1020,18 +1020,18 @@
       ],
       "started": false,
       "tail": [
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]   requireStack: [",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/iconv/index.js',",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-mongodb/index.js',",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core]   ]",
-        "2026-11-30T13:37:49.513Z [CRIT] [-] [core] }",
-        "2026-11-30T13:37:49.524Z [NOTICE] [-] [core] Shutting down"
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]   requireStack: [",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/iconv/index.js',",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-mongodb/index.js',",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core]   ]",
+        "2026-11-30T15:01:39.803Z [CRIT] [-] [core] }",
+        "2026-11-30T15:01:39.814Z [NOTICE] [-] [core] Shutting down"
       ]
     },
     "v4": {
@@ -1071,18 +1071,18 @@
       ],
       "started": false,
       "tail": [
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]     at Module.load (node:internal/modules/cjs/loader:1651:32)",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]     at Module._load (node:internal/modules/cjs/loader:1443:12)",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]     at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]     at Module.require (node:internal/modules/cjs/loader:1674:12)",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]     at require (node:internal/modules/helpers:157:16)",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]     at Object.<anonymous> (/private/tmp/haraka-x-parity-npm/node_modules/@ohos-ports/modern-syslog/index.js:9:12)",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14)",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]     at Object..js (node:internal/modules/cjs/loader:2060:10)",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]     at Module.load (node:internal/modules/cjs/loader:1651:32) {",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core]   code: 'ERR_DLOPEN_FAILED'",
-        "2026-11-30T13:37:50.623Z [CRIT] [-] [core] }",
-        "2026-11-30T13:37:50.632Z [NOTICE] [-] [core] Shutting down"
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]     at Module.load (node:internal/modules/cjs/loader:1651:32)",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]     at Module._load (node:internal/modules/cjs/loader:1443:12)",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]     at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]     at Module.require (node:internal/modules/cjs/loader:1674:12)",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]     at require (node:internal/modules/helpers:157:16)",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]     at Object.<anonymous> (/private/tmp/haraka-x-parity-npm/node_modules/@ohos-ports/modern-syslog/index.js:9:12)",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14)",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]     at Object..js (node:internal/modules/cjs/loader:2060:10)",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]     at Module.load (node:internal/modules/cjs/loader:1651:32) {",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core]   code: 'ERR_DLOPEN_FAILED'",
+        "2026-11-30T15:01:40.901Z [CRIT] [-] [core] }",
+        "2026-11-30T15:01:40.911Z [NOTICE] [-] [core] Shutting down"
       ]
     },
     "v4": {
@@ -1110,12 +1110,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (938532)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (DF9DD2)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (93853255-1392-4A7E-A5D5-02A1C9923D7C.1)",
+        "250 captured (DF9DD296-F621-401A-8C4D-85EE62504D86.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1142,16 +1142,16 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (DDF72B)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (F05FFC)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 Message Queued (DDF72BB7-9DC3-4EF7-B343-D78855894258.1)",
+        "250 Message Queued (F05FFC17-3FC1-4CCF-A0B8-6C44EC84EFED.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [
-        "[DDF72BB7-9DC3-4EF7-B343-D78855894258.1] [core] Error uploading mail attachment data.bin: TypeError: Failed to parse URL from undefined/upload-mail-attachment-binary"
+        "[F05FFC17-3FC1-4CCF-A0B8-6C44EC84EFED.1] [core] Error uploading mail attachment data.bin: TypeError: Failed to parse URL from undefined/upload-mail-attachment-binary"
       ],
       "started": true,
       "tail": []
@@ -1163,7 +1163,7 @@
         "250 2.1.0 <sender@gmail.com> OK",
         "250 2.1.5 <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 2.0.0 Message Queued (C3295FD9-E851-4FAC-A740-C4D7F86FA6C5.1)",
+        "250 2.0.0 Message Queued (61A44554-F18B-4842-8086-0D657F79B288.1)",
         "221 2.0.0 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [
@@ -1178,12 +1178,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (D4B70F)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (312D6B)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (D4B70FCE-50CB-4B58-A9B4-27F779C1CA2C.1)",
+        "250 captured (312D6B7A-D8B5-4411-AEC5-2185541E9546.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1210,12 +1210,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (0D8859)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (8E2763)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (0D8859CD-0A00-4B4C-9948-183B3A6D8C46.1)",
+        "250 captured (8E276369-38B2-4B18-8FA0-7987EE121B31.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1242,12 +1242,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (0B7DC9)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (6922EF)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (0B7DC9D4-051B-4711-AECB-6B6FB648A6A6.1)",
+        "250 captured (6922EF4D-4A5A-494E-9881-01F56F5F21ED.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1274,12 +1274,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (7E2F78)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (240E7C)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (7E2F78D3-CD95-41CE-A67D-C04AFFE0C8E0.1)",
+        "250 captured (240E7C96-36D7-4949-97ED-7D35CE58C580.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1306,12 +1306,12 @@
     "same": false,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (DE1387)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (2F1108)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (DE138766-10AD-4EFB-AB56-3FB53A7178B4.1)",
+        "250 captured (2F11088A-B80D-494E-AD91-1E09FC481330.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [
@@ -1341,7 +1341,7 @@
       ],
       "started": false,
       "tail": [
-        "[CRIT] [worker:0] [@mailprotector/haraka-plugin-secrets-manager]     at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:275:29)",
+        "[CRIT] [worker:0] [@mailprotector/haraka-plugin-secrets-manager]     at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:282:29)",
         "[boot] PluginError: plugin @mailprotector/haraka-plugin-secrets-manager throw in hook init_master",
         "    at LifecyclePhase.fail (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:617:16)",
         "    at LifecyclePhase.failedOutcome (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:612:17)",
@@ -1352,7 +1352,7 @@
         "    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:65:14)",
         "    at LifecyclePhase.start (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:134:47)",
         "    at Kernel.lifecycle (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/index.ts:334:95)",
-        "    at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:275:29)"
+        "    at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:282:29)"
       ]
     }
   },
@@ -1361,12 +1361,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (D10351)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (58F0DE)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (D1035156-08FB-4908-BA46-D24B2E7ECEED.1)",
+        "250 captured (58F0DEB3-89F9-47AB-B743-B91606E959D7.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1393,23 +1393,23 @@
     "same": false,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (3FB8D1)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (6E8BB4)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (3FB8D1B5-981B-44B1-BFF8-6CCF158F09C6.1)",
+        "250 captured (6E8BB4B1-E0EF-4C34-9714-0AE2AE24B6BD.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [
-        "[3FB8D1B5-981B-44B1-BFF8-6CCF158F09C6.1] [core] Plugin @mailprotector/haraka-plugin-queue-rails failed: TypeError: transaction.mail_from.address is not a function",
-        "[3FB8D1B5-981B-44B1-BFF8-6CCF158F09C6.1] [core]     at Plugin.queue_rails (/private/tmp/haraka-x-parity-npm/node_modules/@mailprotector/haraka-plugin-queue-rails/index.js:79:42)",
-        "[3FB8D1B5-981B-44B1-BFF8-6CCF158F09C6.1] [core]     at plugins.run_next_hook (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:512:26)",
-        "[3FB8D1B5-981B-44B1-BFF8-6CCF158F09C6.1] [core]     at plugins.run_hooks (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:424:13)",
-        "[3FB8D1B5-981B-44B1-BFF8-6CCF158F09C6.1] [core]     at Connection.data_post_respond (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:1743:29)",
-        "[3FB8D1B5-981B-44B1-BFF8-6CCF158F09C6.1] [core]     at callback (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:482:35)",
-        "[3FB8D1B5-981B-44B1-BFF8-6CCF158F09C6.1] [core]     at plugins.run_next_hook (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:486:45)",
-        "[3FB8D1B5-981B-44B1-BFF8-6CCF158F09C6.1] [core]     at MessageStream.<anonymous> (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:1690:21)"
+        "[6E8BB4B1-E0EF-4C34-9714-0AE2AE24B6BD.1] [core] Plugin @mailprotector/haraka-plugin-queue-rails failed: TypeError: transaction.mail_from.address is not a function",
+        "[6E8BB4B1-E0EF-4C34-9714-0AE2AE24B6BD.1] [core]     at Plugin.queue_rails (/private/tmp/haraka-x-parity-npm/node_modules/@mailprotector/haraka-plugin-queue-rails/index.js:79:42)",
+        "[6E8BB4B1-E0EF-4C34-9714-0AE2AE24B6BD.1] [core]     at plugins.run_next_hook (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:512:26)",
+        "[6E8BB4B1-E0EF-4C34-9714-0AE2AE24B6BD.1] [core]     at plugins.run_hooks (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:424:13)",
+        "[6E8BB4B1-E0EF-4C34-9714-0AE2AE24B6BD.1] [core]     at Connection.data_post_respond (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:1743:29)",
+        "[6E8BB4B1-E0EF-4C34-9714-0AE2AE24B6BD.1] [core]     at callback (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:482:35)",
+        "[6E8BB4B1-E0EF-4C34-9714-0AE2AE24B6BD.1] [core]     at plugins.run_next_hook (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:486:45)",
+        "[6E8BB4B1-E0EF-4C34-9714-0AE2AE24B6BD.1] [core]     at MessageStream.<anonymous> (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:1690:21)"
       ],
       "started": true,
       "tail": []
@@ -1455,18 +1455,18 @@
       ],
       "started": false,
       "tail": [
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]   requireStack: [",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/node-opendkim/index.js',",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-opendkim/index.js',",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core]   ]",
-        "2026-11-30T13:38:04.603Z [CRIT] [-] [core] }",
-        "2026-11-30T13:38:04.613Z [NOTICE] [-] [core] Shutting down"
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]   requireStack: [",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/node-opendkim/index.js',",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-opendkim/index.js',",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core]   ]",
+        "2026-11-30T15:01:54.185Z [CRIT] [-] [core] }",
+        "2026-11-30T15:01:54.196Z [NOTICE] [-] [core] Shutting down"
       ]
     },
     "v4": {
@@ -1494,12 +1494,12 @@
     "same": false,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (5968E8)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (154FF5)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (5968E819-EFBE-4708-9801-1961FF9882C4.1)",
+        "250 captured (154FF5E3-5336-4217-857D-27F3A9949F4A.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [
@@ -1527,7 +1527,7 @@
       ],
       "started": false,
       "tail": [
-        "[CRIT] [worker:0] [accounting-files]     at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:275:29)",
+        "[CRIT] [worker:0] [accounting-files]     at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:282:29)",
         "[boot] PluginError: plugin accounting-files throw in hook init_master",
         "    at LifecyclePhase.fail (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:617:16)",
         "    at LifecyclePhase.failedOutcome (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:612:17)",
@@ -1538,7 +1538,7 @@
         "    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:65:14)",
         "    at LifecyclePhase.start (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:134:47)",
         "    at Kernel.lifecycle (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/index.ts:334:95)",
-        "    at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:275:29)"
+        "    at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:282:29)"
       ]
     }
   },
@@ -1547,12 +1547,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (161C40)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (5040C4)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250-SIZE 26214400\n250 AUTH PLAIN LOGIN CRAM-MD5",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 Message Queued (161C4003-F8AC-43B8-888A-26868AA471AC.1)",
+        "250 Message Queued (5040C437-DAEF-430B-9271-8D53A9BD6907.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1566,7 +1566,7 @@
         "250 2.1.0 <sender@gmail.com> OK",
         "250 2.1.5 <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 2.0.0 Message Queued (DECB38DA-6D82-46F5-8FBB-FA9F850B7680.1)",
+        "250 2.0.0 Message Queued (138A956B-A937-41F2-B6A8-E32C7865FBE1.1)",
         "221 2.0.0 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1579,23 +1579,23 @@
     "same": false,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (F46BFB)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (8143AA)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (F46BFB82-3D6C-4B37-AFF0-9C3D1B74246B.1)",
+        "250 captured (8143AA2F-2036-4FF8-9451-15B63F216C6B.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [
-        "[F46BFB82-3D6C-4B37-AFF0-9C3D1B74246B.1] [core] Plugin access-auth failed: TypeError: mail_from.address is not a function",
-        "[F46BFB82-3D6C-4B37-AFF0-9C3D1B74246B.1] [core]     at exports.hook_mail (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-access-auth/index.js:15:109)",
-        "[F46BFB82-3D6C-4B37-AFF0-9C3D1B74246B.1] [core]     at plugins.run_next_hook (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:512:26)",
-        "[F46BFB82-3D6C-4B37-AFF0-9C3D1B74246B.1] [core]     at plugins.run_hooks (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:424:13)",
-        "[F46BFB82-3D6C-4B37-AFF0-9C3D1B74246B.1] [core]     at /Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:1416:21",
-        "[F46BFB82-3D6C-4B37-AFF0-9C3D1B74246B.1] [core]     at /Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:715:21",
-        "[F46BFB82-3D6C-4B37-AFF0-9C3D1B74246B.1] [core]     at Connection.reset_transaction (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:692:21)",
-        "[F46BFB82-3D6C-4B37-AFF0-9C3D1B74246B.1] [core]     at Connection.init_transaction (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:705:14)"
+        "[8143AA2F-2036-4FF8-9451-15B63F216C6B.1] [core] Plugin access-auth failed: TypeError: mail_from.address is not a function",
+        "[8143AA2F-2036-4FF8-9451-15B63F216C6B.1] [core]     at exports.hook_mail (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-access-auth/index.js:15:109)",
+        "[8143AA2F-2036-4FF8-9451-15B63F216C6B.1] [core]     at plugins.run_next_hook (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:512:26)",
+        "[8143AA2F-2036-4FF8-9451-15B63F216C6B.1] [core]     at plugins.run_hooks (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js:424:13)",
+        "[8143AA2F-2036-4FF8-9451-15B63F216C6B.1] [core]     at /Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:1416:21",
+        "[8143AA2F-2036-4FF8-9451-15B63F216C6B.1] [core]     at /Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:715:21",
+        "[8143AA2F-2036-4FF8-9451-15B63F216C6B.1] [core]     at Connection.reset_transaction (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:692:21)",
+        "[8143AA2F-2036-4FF8-9451-15B63F216C6B.1] [core]     at Connection.init_transaction (/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/connection.js:705:14)"
       ],
       "started": true,
       "tail": []
@@ -1617,12 +1617,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (A12848)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (D4007D)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (A128482E-2A84-4B0A-BFDB-E23682D65F43.1)",
+        "250 captured (D4007D07-6279-44E0-80D7-E5A467589942.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1661,18 +1661,18 @@
       ],
       "started": false,
       "tail": [
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]     at Object.<anonymous> (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-domain-aliases-etcd-config/index.js:4:17)",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]   requireStack: [",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-domain-aliases-etcd-config/index.js',",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core]   ]",
-        "2026-11-30T13:38:10.602Z [CRIT] [-] [core] }",
-        "2026-11-30T13:38:10.612Z [NOTICE] [-] [core] Shutting down"
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]     at Object.<anonymous> (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-domain-aliases-etcd-config/index.js:4:17)",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]   requireStack: [",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-domain-aliases-etcd-config/index.js',",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core]   ]",
+        "2026-11-30T15:02:00.079Z [CRIT] [-] [core] }",
+        "2026-11-30T15:02:00.089Z [NOTICE] [-] [core] Shutting down"
       ]
     },
     "v4": {
@@ -1700,12 +1700,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (C52D82)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (23F994)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (C52D82DE-8003-4412-B877-ED4F5ADCA1C7.1)",
+        "250 captured (23F99480-2BB9-4213-AB57-6342F1471713.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1732,12 +1732,12 @@
     "same": true,
     "v3": {
       "replies": [
-        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (E9C03A)",
+        "220 mx.parity.test ESMTP Haraka/3.4.2 ready (73E8CF)",
         "250-mx.parity.test Hello Unknown [127.0.0.1], Haraka is at your service.\n250-PIPELINING\n250-8BITMIME\n250-SMTPUTF8\n250 SIZE 26214400",
         "250 sender <sender@gmail.com> OK",
         "250 recipient <user@test.com> OK",
         "354 go ahead, make my day",
-        "250 captured (E9C03AE7-9346-4176-ADB3-CD93C56C2181.1)",
+        "250 captured (73E8CFB3-4370-4100-9A72-74F8A03510AD.1)",
         "221 mx.parity.test closing connection. Have a jolly good day."
       ],
       "problems": [],
@@ -1776,18 +1776,18 @@
       ],
       "started": false,
       "tail": [
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]     at Object.<anonymous> (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-host-list-check-etcd/index.js:11:19)",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]   requireStack: [",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-host-list-check-etcd/index.js',",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core]   ]",
-        "2026-11-30T13:38:14.154Z [CRIT] [-] [core] }",
-        "2026-11-30T13:38:14.164Z [NOTICE] [-] [core] Shutting down"
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]     at Object.<anonymous> (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-host-list-check-etcd/index.js:11:19)",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]     at Module._compile (node:internal/modules/cjs/loader:1929:14) {",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]   code: 'MODULE_NOT_FOUND',",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]   requireStack: [",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]     '/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-host-list-check-etcd/index.js',",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/plugins.js',",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/logger.js',",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/haraka.js',",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]     '/Users/matt/Dev/haraka-v4-x-parity/bench/v3/node_modules/Haraka/bin/haraka'",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core]   ]",
+        "2026-11-30T15:02:03.605Z [CRIT] [-] [core] }",
+        "2026-11-30T15:02:03.615Z [NOTICE] [-] [core] Shutting down"
       ]
     },
     "v4": {
