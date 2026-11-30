@@ -89,6 +89,29 @@ describe('addressbook-query (RFC 6352 §8.6)', () => {
     )
   })
 
+  it('reads vCard 3.0 TYPE=pref as a TYPE value, and runs on a single object', async () => {
+    const f = await seeded()
+    await f.request('PUT', `${BOOK}v3.vcf`, {
+      body: vcf('v3', ['FN:Three', 'N:;Three;;;', 'EMAIL;type=INTERNET;type=WORK;type=pref:three@x.test'], '3.0'),
+    })
+    const pref =
+      '<card:filter><card:prop-filter name="EMAIL"><card:param-filter name="TYPE"><card:text-match>pref</card:text-match></card:param-filter></card:prop-filter></card:filter>'
+    assert.deepEqual(await matching(f, pref), ['v3.vcf'])
+    const one = props(await f.multistatus('REPORT', `${BOOK}v3.vcf`, query(pref)))
+    assert.deepEqual([...one.keys()], [`${BOOK}v3.vcf`])
+    const none = props(await f.multistatus('REPORT', `${BOOK}ann.vcf`, query(pref)))
+    assert.equal(none.size, 0)
+  })
+
+  it('refuses an address-data it cannot write before reading any card', async () => {
+    const f = davFixture()
+    const res = await f.request('REPORT', BOOK, {
+      body: '<card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:prop><card:address-data content-type="text/vcards"/></d:prop></card:addressbook-query>',
+    })
+    assert.equal(res.status, 403)
+    assert.match(await res.text(), /supported-address-data/)
+  })
+
   it('truncates at CARDDAV:limit with a 507 for the collection (RFC 6352 §8.6.1)', async () => {
     const f = await seeded()
     const ms = await f.multistatus(
@@ -156,6 +179,16 @@ describe('addressbook-multiget (RFC 6352 §8.7) and address-data (§10.4)', () =
     assert.equal(st.get(`${BOOK}none.vcf`), 404)
     assert.equal(st.get('/dav/addressbooks/acct-alice/other/x.vcf'), 404)
     assert.equal((await f.request('REPORT', BOOK, { body: multiget(['http://[bad']) })).status, 400)
+    const all = props(
+      await f.multistatus(
+        'REPORT',
+        BOOK,
+        `<card:addressbook-multiget xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:allprop/><d:href>${BOOK}bob.vcf</d:href></card:addressbook-multiget>`,
+      ),
+    )
+    assert.ok(all.get(`${BOOK}bob.vcf`)?.has('{DAV:}getetag'))
+    const only = statuses(await f.multistatus('REPORT', `${BOOK}bob.vcf`, multiget([`${BOOK}ann.vcf`])))
+    assert.equal(only.get(`${BOOK}ann.vcf`), 404)
   })
 
   it('converts to vCard 3.0 and selects properties', async () => {
