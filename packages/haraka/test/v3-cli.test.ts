@@ -103,6 +103,11 @@ describe('v3 CLI flags', () => {
     assert.match(lines[8] as string, /^spf\s+native\s+built-in$/)
     assert.equal(lines[9]?.trim(), 'mail')
     assert.match(lines[10] as string, /^nat\s+native\s+.*plugins\/nat\.mjs$/)
+    fs.writeFileSync(path.join(cfg(), 'plugins'), 'dkim_verify\n')
+    const renamed = await run(['-o', '-c', root])
+    assert.equal(renamed.err, "dkim_verify has been replaced by 'dkim'. Please update config/plugins\n")
+    assert.match(renamed.out, /^dkim\s+native\s+built-in$/m)
+    fs.writeFileSync(path.join(cfg(), 'plugins'), 'tls\ndata.signatures\nmine\nnpmone\nspf\nnat\n')
     const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-x-parity-cli-bare-'))
     try {
       assert.deepEqual(await run(['-o', '-c', bare]), { code: 0, out: '', err: '' })

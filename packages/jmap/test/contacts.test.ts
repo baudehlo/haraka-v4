@@ -30,13 +30,13 @@ describe('JMAP Contacts (RFC 9610) with JSContact cards (RFC 9553)', () => {
   it('advertises the capability and seeds a default address book', async () => {
     const s = (await (await h.fetch('/jmap/session')).json()) as Json
     assert.deepEqual(s.accounts[A].accountCapabilities['urn:ietf:params:jmap:contacts'], {
-      maxAddressBooksPerCard: null,
+      maxAddressBooksPerCard: 1,
       mayCreateAddressBook: true,
     })
     assert.equal(s.primaryAccounts['urn:ietf:params:jmap:contacts'], A)
     const got = only(await call([['AddressBook/get', { accountId: A }, 'b']]))
     assert.equal(got.list.length, 1)
-    assert.equal(got.list[0].name, 'Personal')
+    assert.equal(got.list[0].name, 'Contacts')
     assert.equal(got.list[0].isDefault, true)
     assert.deepEqual(got.list[0].myRights, { mayRead: true, mayWrite: true, mayShare: false, mayDelete: true })
     personal = got.list[0].id
@@ -231,7 +231,7 @@ describe('JMAP Contacts (RFC 9610) with JSContact cards (RFC 9553)', () => {
     assert.equal(all.list.length, 3)
     const joe = all.list.find((c: Json) => c.name?.components?.[0]?.value === 'Joe')
     assert.equal(joe['@type'], 'Card')
-    assert.equal(joe.version, '1.0')
+    assert.equal(joe.version, '2.0')
     const picked = only(
       await call([['ContactCard/get', { accountId: A, ids: [joe.id, 'nope'], properties: ['uid'] }, 'g']]),
     )
@@ -286,7 +286,7 @@ describe('JMAP Contacts (RFC 9610) with JSContact cards (RFC 9553)', () => {
     )
     assert.equal(qc.total, 2)
     const [tooMany, badState] = await call([
-      ['ContactCard/queryChanges', { accountId: A, sinceQueryState: '0', maxChanges: 1 }, 'a'],
+      ['ContactCard/queryChanges', { accountId: A, sinceQueryState: q0, maxChanges: 1 }, 'a'],
       ['ContactCard/queryChanges', { accountId: A, sinceQueryState: 'x' }, 'b'],
     ])
     assert.equal(tooMany[1].type, 'tooManyChanges')
@@ -397,7 +397,7 @@ describe('JMAP Contacts (RFC 9610) with JSContact cards (RFC 9553)', () => {
       ]),
       'ContactCard/get',
     ).list as Json[]
-    assert.deepEqual(cards.map((c) => [c.emails.e1.address, c.name?.full ?? null]).toSorted(), [
+    assert.deepEqual(cards.map((c) => [c.emails.e1.address, c.name?.full || null]).toSorted(), [
       ['dora@remote.example', 'Dora Explorer'],
       ['plain@remote.example', null],
     ])

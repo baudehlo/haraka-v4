@@ -1,7 +1,19 @@
-import type { Cancellable } from '@haraka/core'
-import type { GroupwareParser, ImipService, RecurrenceExpander } from '@haraka/groupware'
-import type { HttpMount, ServiceFactory } from 'haraka'
+import { type DirectoryBackend, directoryServiceRef, type Principal, webAuthServiceRef } from '@haraka/auth'
+import { schema } from '@haraka/config'
+import type { AccountId, Cancellable } from '@haraka/core'
+import {
+  type GroupwareParser,
+  groupwareParser,
+  groupwareServiceRef,
+  type ImipService,
+  type RecurrenceExpander,
+  vcardCodec,
+} from '@haraka/groupware'
+import type { HttpClient, HttpMount, ServiceFactory } from 'haraka'
+import { davConfigShape } from './config.ts'
+import { createDavHandler, type DavAuthenticator } from './handler.ts'
 import { DAV_PREFIX, WELL_KNOWN_PATHS } from './paths.ts'
+import type { DavPrincipal } from './resource.ts'
 
 /**
  * The DAV header (RFC 4918 §10.1): no locking (class 2), so Finder-style WebDAV mounts are read-only; calendar and
@@ -34,3 +46,95 @@ export function wellKnownMounts(target = `${DAV_PREFIX}/`): readonly HttpMount[]
     new Response(null, { status: 301, headers: { location: target } })
   return WELL_KNOWN_PATHS.map((prefix) => ({ prefix, auth: 'none', handle }))
 }
+
+const unauthenticated = () =>
+  new Response(null, { status: 401, headers: { 'www-authenticate': 'Basic realm="haraka", charset="UTF-8"' } })
+
+/** A directory principal as a DAV user; principals without a mailbox account have no DAV homes (403). */
+export function davPrincipal(p: Principal): DavPrincipal | Response {
+  if (p.disabled || p.account === null) return new Response(null, { status: 403 })
+  return {
+    id: p.id,
+    account: p.account as AccountId,
+    name: p.name,
+    displayName: p.displayName ?? p.name,
+    emails: p.emails,
+  }
+}
+
+const fromPrincipal = (p: Principal | null) => {
+  if (p === null) return { ok: false as const, response: unauthenticated() }
+  const principal = davPrincipal(p)
+  return principal instanceof Response ? { ok: false as const, response: principal } : { ok: true as const, principal }
+}
+
+/** HTTP Basic (RFC 7617) against the directory, for servers without s-auth's web verifier. */
+export function directoryDavAuthenticator(directory: DirectoryBackend, allowInsecure: () => boolean): DavAuthenticator {
+  return async (request, client, signal) => {
+    const header = request.headers.get('authorization') ?? ''
+    if (!/^basic /i.test(header) || (client?.secure === false && !allowInsecure())) return fromPrincipal(null)
+    const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8')
+    const colon = decoded.indexOf(':')
+    const principal = colon < 1 ? null : await directory.lookup(decoded.slice(0, colon), signal)
+    if (principal === null) return fromPrincipal(null)
+    const { ok } = await directory.verifyPassword(principal.id, decoded.slice(colon + 1), signal)
+    return fromPrincipal(ok ? principal : null)
+  }
+}
+
+/**
+ * The DAV service: `/dav` and the RFC 6764 well-known redirects on the shared HTTP listener, over the groupware store
+ * (`groupwareServiceRef`). Requests authenticate through s-auth's web verifier (Basic with app passwords, Bearer, the
+ * webmail cookie), or the directory's passwords without it.
+ */
+export const davService: DavServiceFactory =
+  (options = {}) =>
+  async (ctx) => {
+    const config = await ctx.config.load('dav.ini', schema(davConfigShape))
+    const current = () => config.current().value
+    const authenticate: DavAuthenticator = async (request, client, signal) => {
+      const web = ctx.services.find(webAuthServiceRef)
+      if (web) {
+        const secure = client?.secure !== false || current().main.allow_insecure
+        const verified = await web.verifyRequest(request, { ...(client && { ip: client.ip }), secure }, signal)
+        return verified.ok ? fromPrincipal(verified.principal) : verified
+      }
+      const directory = ctx.services.find(directoryServiceRef)
+      if (directory)
+        return directoryDavAuthenticator(directory, () => current().main.allow_insecure)(request, client, signal)
+      return fromPrincipal(null)
+    }
+    const handler = createDavHandler({
+      groupware: () => ctx.services.get(groupwareServiceRef),
+      authenticate,
+      principalOf: async (account, signal) => {
+        const found = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal)
+        const principal = found ? davPrincipal(found) : null
+        return principal instanceof Response ? null : principal
+      },
+      config: current,
+      log: ctx.log.child({ origin: 'dav' }),
+      parser: options.parser ?? groupwareParser,
+      vcard: vcardCodec,
+      ...(options.now && { now: options.now }),
+    })
+    const dav: HttpMount = {
+      prefix: DAV_PREFIX,
+      auth: 'user',
+      handle: (request: Request, signal: Cancellable, client?: HttpClient) => handler(request, signal, client),
+    }
+    return {
+      name: 'dav',
+      http: [dav, ...wellKnownMounts()],
+      health: () => [
+        {
+          name: 'dav',
+          ok: ctx.services.find(groupwareServiceRef) !== undefined,
+          detail: ctx.services.find(groupwareServiceRef) ? 'groupware store' : 'no groupware store',
+        },
+      ],
+    }
+  }
+
+/** The `config/services` entry `@haraka/dav`. */
+export const service: ServiceFactory = davService()

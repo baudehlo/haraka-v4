@@ -16,4 +16,7 @@
 - feat(haraka): read v3 smtp.ini listen settings
 - feat(haraka): v3 CLI -l, -o, --qlist, --qstat, --qunstick
 - feat(haraka): SIGUSR2 restarts workers one by one
-
+- feat(legacy): load v3 renamed plugin names
+- feat(plugin-bundled): native auth_proxy and auth_bridge
+- feat(plugin-bundled): native auth_vpopmaild
+- feat(plugin-bundled): smtp_forward routes outbound mail

@@ -23,6 +23,7 @@ exports.hook_ehlo = function (next, connection, host) {
   if (host === 'discard.test') connection.notes.discard = true
   if (host === 'quarantine.test') { connection.notes.quarantine = 'held'; connection.notes.quarantine_action = [OK, 'held for review'] }
   if (host === 'denied.test') return next(DENY, 'helo refused by parity_session')
+  if (host === 'reset.test') return connection.reset_transaction(() => connection.init_transaction(() => next()))
   next()
 }
 exports.hook_rcpt = function (next, connection, params) {
@@ -337,6 +338,35 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
       assert.equal(new Plugin('data.signatures').timeout, 30)
     } finally {
       fs.rmSync(path.join(cfg(), 'tarpit.timeout'))
+    }
+  })
+
+  it('loads a v3 renamed plugin under its new name (max_unrecognized_commands → limit)', async () => {
+    const dir = path.join(root, 'node_modules', 'haraka-plugin-limit')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"haraka-plugin-limit","main":"index.js"}')
+    fs.writeFileSync(
+      path.join(dir, 'index.js'),
+      "exports.hook_unrecognized_command = function (next) { next(DENYDISCONNECT, 'limit stand-in') }\n",
+    )
+    const s = await serve(['max_unrecognized_commands'])
+    try {
+      const c = await Client.connect(s.port)
+      await c.read()
+      assert.equal(await c.send('XFROB'), '521 limit stand-in')
+      c.close()
+    } finally {
+      await s.stop()
+      fs.rmSync(dir, { recursive: true })
+    }
+  })
+
+  it('reset_transaction and init_transaction call back, as plugins chain them', async () => {
+    const s = await serve(['parity_session', 'rcpt_to.in_host_list', 'parity_capture'])
+    try {
+      assert.equal(last(await session(s.port, { ehlo: 'reset.test' })), '250 2.0.0 captured')
+    } finally {
+      await s.stop()
     }
   })
 })

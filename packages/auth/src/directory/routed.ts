@@ -1,4 +1,4 @@
-import type { Cancellable, PrincipalId } from '@haraka/core'
+import type { AccountId, Cancellable, PrincipalId } from '@haraka/core'
 import type { DirectoryBackend } from '../directory.ts'
 import { splitAddress } from './resolve.ts'
 
@@ -50,6 +50,17 @@ export function routedDirectory(routes: readonly DirectoryRouteSpec[], fallback:
       const b = login.includes('@') ? forAddress(login) : fallback
       return remember(b, await b.lookup(login, signal))
     },
+    ...(some((b) => b.principalByAccount !== undefined)
+      ? {
+          async principalByAccount(account: AccountId, signal?: Cancellable) {
+            for (const b of all) {
+              const p = await b.principalByAccount?.(account, signal)
+              if (p) return remember(b, p)
+            }
+            return null
+          },
+        }
+      : {}),
     resolveAddress: (address, signal) => forAddress(address).resolveAddress(address, signal),
     domain: (name, signal) => {
       const key = name.toLowerCase().replace(/\.$/, '')

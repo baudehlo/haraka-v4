@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
 import {
   Authenticator,
@@ -12,7 +13,7 @@ import {
   type SqlDb,
   SqlDirectory,
 } from '@haraka/auth'
-import { createLogger, type DomainName, type LogRecord, type TlsInfo } from '@haraka/core'
+import { type AccountId, createLogger, type DomainName, type LogRecord, type TlsInfo } from '@haraka/core'
 
 export function testLog() {
   const records: LogRecord[] = []
@@ -155,4 +156,14 @@ export function view<T extends object>(target: T, overrides: Record<string, unkn
       return typeof v === 'function' ? v.bind(t) : v
     },
   })
+}
+
+/** `principalByAccount` on a SQL directory: the owner of an account, and null for an unowned one. */
+export async function principalByAccountChecks(dir: SqlDirectory): Promise<void> {
+  const base = { tenant: null, account: null, emails: [], disabled: false } as const
+  const owner = await dir.admin.upsertPrincipal({ ...base, kind: 'individual', name: 'account-owner' })
+  await dir.admin.upsertPrincipal({ ...base, kind: 'group', name: 'account-less', members: [owner.id] })
+  assert.ok(owner.account)
+  assert.deepEqual(await dir.principalByAccount(owner.account), await dir.principal(owner.id))
+  assert.equal(await dir.principalByAccount('no-such-account' as AccountId), null)
 }

@@ -12,6 +12,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@haraka/auth": "*",
     "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/groupware": "*",
@@ -20,5 +21,8 @@
   "files": [
     "src",
     "dist"
-  ]
+  ],
+  "devDependencies": {
+    "tsdav": "^2.5.2"
+  }
 }

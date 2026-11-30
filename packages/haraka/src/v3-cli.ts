@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createConfigLoader } from '@haraka/config'
-import { createLogger, parsePluginsFile, resolvePlugin, textSink } from '@haraka/core'
-import { bundledPluginsDir } from '@haraka/legacy'
+import { createLogger, parsePluginsFile, resolvePlugin } from '@haraka/core'
+import { bundledPluginsDir, renameV3Plugins } from '@haraka/legacy'
 import { httpSchema } from './config.ts'
 import { builtinPlugins } from './create-server.ts'
 import { loadLegacyPlugin } from './legacy/plugins.ts'
@@ -14,7 +14,7 @@ export interface V3Io {
   readonly fetch: typeof fetch
 }
 
-const quiet = () => createLogger({ sinks: [textSink(() => undefined)], level: 'emerg' }, { scope: 'config' })
+const quiet = () => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 const rootOf = (dir: string) => (path.basename(dir) === 'config' ? path.dirname(dir) : dir)
 
 /** One admin API call against the running server (http.ini host, port, `[admin] token`). */
@@ -94,7 +94,8 @@ export async function order(dir: string, io: V3Io): Promise<number> {
   process.env.HARAKA ??= root
   const builtins = builtinPlugins(dir)
   const real = fs.realpathSync(root)
-  for (const binding of parsePluginsFile(raw ? raw.toString('utf8') : '').bindings) {
+  const file = renameV3Plugins(parsePluginsFile(raw ? raw.toString('utf8') : ''), (t) => io.err(`${t}\n`))
+  for (const binding of file.bindings) {
     const source = await resolvePlugin(binding, { root, byValue: builtins, fallbackDirs: [bundledPluginsDir] })
     const hooks =
       source.kind === 'native'

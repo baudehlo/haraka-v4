@@ -1,0 +1,763 @@
+import { randomUUID } from 'node:crypto'
+import type { Cancellable } from '@haraka/core'
+import type {
+  Collection,
+  CollectionId,
+  GroupwareStore,
+  JSCalendarEvent,
+  ObjectId,
+  ParsedCalendar,
+  StoredObject,
+} from '@haraka/groupware'
+import { type Args, isObject, optBool, optInt, optObject, optStr, optStrList, optUint, str } from '../args.ts'
+import type { JmapAccount } from '../account.ts'
+import { blobBytes } from '../blob.ts'
+import type { MethodContext, MethodSpec } from '../dispatch.ts'
+import { invalidProperties, MethodError, SetError } from '../errors.ts'
+import type { JmapPrincipal } from '../protocol.ts'
+import {
+  type AccountResolver,
+  applyPatch,
+  changesArgs,
+  checkState,
+  patchedProperties,
+  SetResult,
+  setArgs,
+} from '../standard.ts'
+import {
+  type EventJson,
+  eventsOf,
+  eventTexts,
+  eventView,
+  inRange,
+  instanceId,
+  isOrigin,
+  isRecurring,
+  matchesText,
+  normalAddress,
+  occurrence,
+  occurrences,
+  parseEventId,
+  type StoredEvent,
+  withoutICalendar,
+} from './event.ts'
+import { type Groupware, gwChanges, gwState, gwTry, parseGwState, visibleCollections } from './gw.ts'
+import {
+  durationMs,
+  formatDuration,
+  isZone,
+  LOCAL_DATE_TIME,
+  localMs,
+  parseDuration,
+  span,
+  toUtcDate,
+  UTC_DATE_TIME,
+  utcToZoned,
+  zonedToUtc,
+} from './time.ts'
+
+export const CALENDARS = 'urn:ietf:params:jmap:calendars'
+export const CALENDARS_PARSE = 'urn:ietf:params:jmap:calendars:parse'
+const CALENDAR_TYPE = 'text/calendar; charset=utf-8'
+
+/** draft-35 §1.5.1 account limits. */
+export interface CalendarLimits {
+  readonly minDateTime: string
+  readonly maxDateTime: string
+  readonly maxExpandedQueryDuration: string
+  readonly maxParticipantsPerEvent: number | null
+}
+
+export const DEFAULT_CALENDAR_LIMITS: CalendarLimits = {
+  minDateTime: '1900-01-01T00:00:00Z',
+  maxDateTime: '2199-12-31T23:59:59Z',
+  maxExpandedQueryDuration: 'P400D',
+  maxParticipantsPerEvent: 1000,
+}
+
+/** Never stored in the iCalendar: the store or the request supplies them. */
+const JMAP_ONLY = ['id', 'calendarIds', 'isOrigin', 'baseEventId', 'utcStart', 'utcEnd']
+/** draft-35 §5.9: not allowed in a `recurrenceOverrides` PatchObject. */
+const NOT_IN_OVERRIDES = [
+  'id',
+  'baseEventId',
+  'calendarIds',
+  'isOrigin',
+  'isDraft',
+  'utcStart',
+  'utcEnd',
+  'mayInviteSelf',
+  'mayInviteOthers',
+  'hideAttendees',
+  'method',
+]
+/** draft-35 §5.4: changes to these alone do not raise `sequence`. */
+const NOT_SCHEDULING = [
+  'keywords',
+  'color',
+  'freeBusyStatus',
+  'useDefaultAlerts',
+  'alerts',
+  'calendarIds',
+  'isDraft',
+  'updated',
+  'sequence',
+]
+const BOOLEANS = ['showWithoutTime', 'isDraft', 'useDefaultAlerts', 'mayInviteSelf', 'mayInviteOthers', 'hideAttendees']
+const MAPS = ['participants', 'locations', 'virtualLocations', 'links', 'alerts', 'keywords', 'categories', 'relatedTo']
+const CONDITIONS = [
+  'inCalendar',
+  'after',
+  'before',
+  'text',
+  'title',
+  'description',
+  'location',
+  'owner',
+  'participant',
+  'uid',
+]
+const TEXT_CONDITIONS = ['text', 'title', 'description', 'location', 'owner', 'participant']
+const SORTS = ['id', 'uid', 'start', 'created', 'updated']
+/** draft-35 §5.13: null in a parsed event when asked for. */
+const STORE_ONLY = ['id', 'baseEventId', 'calendarIds', 'isDraft', 'isOrigin']
+
+/** The user's calendar addresses (draft-35 §3): every address the directory gives, wildcards aside. */
+export const myAddresses = (p: JmapPrincipal) =>
+  p.emails.filter((e) => !e.includes('*')).map((e) => `mailto:${e.toLowerCase()}`)
+
+const resourceEvents = (o: StoredObject) => (o.parsed as ParsedCalendar).events as unknown as readonly EventJson[]
+
+const pointerHead = (p: string) => (p.split('/')[0] as string).replaceAll('~1', '/').replaceAll('~0', '~')
+
+interface Resolved {
+  readonly stored: StoredEvent
+  /** Set for an occurrence of a recurring event. */
+  readonly rid: string | null
+  readonly event: EventJson
+}
+
+/** An event id to its stored event, or to one occurrence of it (draft-35 §5.7 synthetic ids). */
+function resolveId(id: string, objects: ReadonlyMap<string, StoredObject>): Resolved | null {
+  const { base, rid } = parseEventId(id)
+  const o = objects.get(base)
+  if (!o) return null
+  const evs = eventsOf(o)
+  const direct = evs.find((e) => e.id === id)
+  if (direct) return { stored: direct, rid: null, event: direct.event }
+  const main = evs.find((e) => e.id === base)
+  if (rid === null || !main || !isRecurring(main.event)) return null
+  const inst = occurrence(main.event, rid)
+  return inst ? { stored: main, rid, event: inst } : null
+}
+
+export function eventMethods(
+  resolve: AccountResolver,
+  gw: Groupware,
+  limits: CalendarLimits = DEFAULT_CALENDAR_LIMITS,
+): [string, MethodSpec][] {
+  const minMs = Date.parse(limits.minDateTime)
+  const maxMs = Date.parse(limits.maxDateTime)
+  const maxExpand = durationMs(
+    parseDuration(limits.maxExpandedQueryDuration) as NonNullable<ReturnType<typeof parseDuration>>,
+  )
+
+  async function open(args: Args, ctx: MethodContext) {
+    const account = await resolve(ctx, str(args, 'accountId'))
+    const store = await gw.store(account, ctx.signal)
+    const calendars = new Map((await visibleCollections(store, 'calendar', ctx.signal)).map((c) => [c.id as string, c]))
+    return { account, store, calendars }
+  }
+
+  /** The objects behind `ids`, in visible calendars only. */
+  async function objectsFor(
+    store: GroupwareStore,
+    ids: readonly string[],
+    calendars: ReadonlyMap<string, Collection>,
+    signal?: Cancellable,
+  ): Promise<Map<string, StoredObject>> {
+    const bases = [...new Set(ids.map((id) => parseEventId(id).base))]
+    const found = await store.getById(bases as ObjectId[], { parsed: true }, signal)
+    return new Map(found.filter((o) => calendars.has(o.collection)).map((o) => [o.id as string, o]))
+  }
+
+  async function allEvents(
+    store: GroupwareStore,
+    calendars: Iterable<Collection>,
+    signal?: Cancellable,
+  ): Promise<StoredEvent[]> {
+    const out: StoredEvent[] = []
+    for (const c of calendars)
+      for await (const page of store.get(c.id, null, { parsed: true }, signal))
+        for (const o of page) out.push(...eventsOf(o))
+    return out
+  }
+
+  const zoneArg = (args: Args) => {
+    const tz = optStr(args, 'timeZone') ?? 'Etc/UTC'
+    if (!isZone(tz)) throw new MethodError('invalidArguments', `unknown time zone ${tz}`)
+    return tz
+  }
+
+  /** The view of a resolved event: an occurrence gets its instance id and `baseEventId`. */
+  function view(r: Resolved, id: string, mine: ReadonlySet<string>): EventJson {
+    const v = eventView({ ...r.stored, event: r.event }, mine)
+    return r.rid === null ? v : { ...v, id, baseEventId: r.stored.id }
+  }
+
+  async function get(args: Args, ctx: MethodContext) {
+    const { account, store, calendars } = await open(args, ctx)
+    const state = gwState(await store.token(ctx.signal))
+    const asked = optStrList(args, 'ids')?.map((id) => ctx.resolveId(id)) ?? null
+    if (asked && asked.length > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
+    const properties = optStrList(args, 'properties')
+    if (properties?.some((p) => p === 'utcStart' || p === 'utcEnd') && properties.includes('recurrenceOverrides'))
+      throw new MethodError('invalidArguments', 'utcStart/utcEnd cannot be asked for with recurrenceOverrides')
+    const tz = zoneArg(args)
+    const before = optStr(args, 'recurrenceOverridesBefore')
+    const after = optStr(args, 'recurrenceOverridesAfter')
+    const reduce = optBool(args, 'reduceParticipants', false)
+    const mine = new Set(myAddresses(ctx.principal))
+    const found = new Map<string, EventJson>()
+    if (asked === null) {
+      const all = await allEvents(store, calendars.values(), ctx.signal)
+      if (all.length > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
+      for (const e of all) found.set(e.id, eventView(e, mine))
+    } else {
+      const objects = await objectsFor(store, asked, calendars, ctx.signal)
+      for (const id of asked) {
+        const r = resolveId(id, objects)
+        if (r) found.set(id, view(r, id, mine))
+      }
+    }
+    const list: Record<string, unknown>[] = []
+    const notFound: string[] = []
+    for (const id of asked ?? found.keys()) {
+      const e = found.get(id)
+      if (!e) {
+        notFound.push(id)
+        continue
+      }
+      const zone = typeof e.timeZone === 'string' ? e.timeZone : tz
+      if ((before || after) && isObject(e.recurrenceOverrides))
+        e.recurrenceOverrides = Object.fromEntries(
+          Object.entries(e.recurrenceOverrides).filter(([rid]) => {
+            const t = zonedToUtc(rid, zone)
+            return (!before || t < Date.parse(before)) && (!after || t >= Date.parse(after))
+          }),
+        )
+      if (reduce && isObject(e.participants))
+        e.participants = Object.fromEntries(
+          Object.entries(e.participants).filter(
+            ([, p]) =>
+              isObject(p) &&
+              (p.isOwner === true ||
+                (typeof p.calendarAddress === 'string' && mine.has(normalAddress(p.calendarAddress)))),
+          ),
+        )
+      if (!properties) {
+        list.push(withoutICalendar(e) as Record<string, unknown>)
+        continue
+      }
+      const out: Record<string, unknown> = { id }
+      const s = properties.some((p) => p === 'utcStart' || p === 'utcEnd')
+        ? span(String(e.start), zone, e.duration)
+        : null
+      for (const p of properties)
+        if (p === 'utcStart') out.utcStart = toUtcDate((s as { start: number }).start)
+        else if (p === 'utcEnd') out.utcEnd = toUtcDate((s as { end: number }).end)
+        else if (p === 'iCalendar') {
+          if (e.iCalendar !== undefined) out.iCalendar = e.iCalendar
+        } else if (p in e) out[p] = withoutICalendar(e[p])
+      list.push(out)
+    }
+    return { accountId: account.id, state, list, notFound }
+  }
+
+  async function changes(args: Args, ctx: MethodContext) {
+    const { account, maxChanges } = await changesArgs(args, ctx, resolve)
+    const store = await gw.store(account, ctx.signal)
+    const r = await gwChanges(store, 'calendar', 'objects', str(args, 'sinceState'), maxChanges, ctx.signal)
+    return { accountId: account.id, ...r }
+  }
+
+  /**
+   * Checks a CalendarEvent and returns the JSCalendar Event to store (draft-35 §5.9): `utcStart`/`utcEnd` become
+   * `start`/`duration`, JMAP-only and null top-level properties go.
+   */
+  function toStored(o: Readonly<Record<string, unknown>>, calendar: Collection, explicitStart: boolean): EventJson {
+    const bad: string[] = []
+    const e: EventJson = {}
+    for (const [k, v] of Object.entries(o)) if (v !== null && !JMAP_ONLY.includes(k)) e[k] = v
+    if (e['@type'] !== undefined && e['@type'] !== 'Event') bad.push('@type')
+    if ('method' in o) bad.push('method')
+    if (e.timeZone !== undefined && !isZone(e.timeZone)) bad.push('timeZone')
+    if (o.utcStart !== undefined && o.utcStart !== null) {
+      if (explicitStart || typeof o.utcStart !== 'string' || !UTC_DATE_TIME.test(o.utcStart)) bad.push('utcStart')
+      else {
+        e.timeZone ??= calendar.timeZone ?? 'Etc/UTC'
+        e.start = utcToZoned(Date.parse(o.utcStart), String(e.timeZone))
+      }
+    }
+    if (typeof e.start !== 'string' || !LOCAL_DATE_TIME.test(e.start)) bad.push('start')
+    else if (localMs(e.start) < minMs || localMs(e.start) > maxMs) bad.push('start')
+    if (o.utcEnd !== undefined && o.utcEnd !== null) {
+      if ('duration' in o && o.duration !== undefined && o.utcStart === undefined && explicitStart) bad.push('utcEnd')
+      else if (typeof o.utcEnd !== 'string' || !UTC_DATE_TIME.test(o.utcEnd) || typeof e.start !== 'string')
+        bad.push('utcEnd')
+      else {
+        const from = zonedToUtc(e.start, typeof e.timeZone === 'string' ? e.timeZone : 'Etc/UTC')
+        const to = Date.parse(o.utcEnd)
+        if (to < from) bad.push('utcEnd')
+        else e.duration = formatDuration(to - from)
+      }
+    }
+    if (e.duration !== undefined && (parseDuration(e.duration)?.negative ?? true)) bad.push('duration')
+    for (const k of ['title', 'description', 'uid', 'organizerCalendarAddress'])
+      if (e[k] !== undefined && typeof e[k] !== 'string') bad.push(k)
+    for (const k of BOOLEANS) if (e[k] !== undefined && typeof e[k] !== 'boolean') bad.push(k)
+    for (const k of MAPS) if (e[k] !== undefined && !isObject(e[k])) bad.push(k)
+    if (e.recurrenceRule !== undefined && !isObject(e.recurrenceRule)) bad.push('recurrenceRule')
+    if (isObject(e.participants)) {
+      if (!Object.values(e.participants).every(isObject)) bad.push('participants')
+      if (
+        limits.maxParticipantsPerEvent !== null &&
+        Object.keys(e.participants).length > limits.maxParticipantsPerEvent
+      )
+        bad.push('participants')
+    }
+    if (e.recurrenceOverrides !== undefined) {
+      if (!isObject(e.recurrenceOverrides)) bad.push('recurrenceOverrides')
+      else
+        for (const [rid, ov] of Object.entries(e.recurrenceOverrides)) {
+          if (!LOCAL_DATE_TIME.test(rid) || !isObject(ov)) bad.push(`recurrenceOverrides/${rid}`)
+          else
+            for (const k of Object.keys(ov))
+              if (NOT_IN_OVERRIDES.includes(pointerHead(k))) bad.push(`recurrenceOverrides/${rid}/${k}`)
+        }
+    }
+    if (bad.length) throw invalidProperties([...new Set(bad)])
+    return e
+  }
+
+  /** draft-35 §5.10: one calendar per event (`maxCalendarsPerEvent` 1, d0-dav D16). */
+  const calendarArg = (v: unknown, calendars: ReadonlyMap<string, Collection>, ctx: MethodContext): Collection => {
+    if (!isObject(v) || !Object.values(v).every((x) => x === true)) throw invalidProperties(['calendarIds'])
+    const ids = Object.keys(v).map((id) => ctx.resolveId(id))
+    const c = calendars.get(ids[0] as string)
+    if (ids.length !== 1 || !c) throw invalidProperties(['calendarIds'], 'an event is in exactly one existing calendar')
+    return c
+  }
+
+  /** Writes a resource's events as iCalendar (what CalDAV clients read). */
+  async function write(
+    store: GroupwareStore,
+    target: { collection: CollectionId; name: string },
+    events: readonly EventJson[],
+    precondition: Parameters<GroupwareStore['put']>[4]['precondition'],
+    ctx: MethodContext,
+    now: number,
+  ) {
+    const bytes = gw.codec.serialize(gw.codec.fromJSCalendar(events as unknown as JSCalendarEvent[]))
+    const parsed = gw.parseCalendar(bytes, target.name, now)
+    return store.put(
+      target.collection,
+      target.name,
+      bytes,
+      parsed,
+      { precondition, contentType: CALENDAR_TYPE, origin: gw.origin(ctx) },
+      ctx.signal,
+    )
+  }
+
+  /** Participants other than the user: `sendSchedulingMessages` would have to reach them. */
+  const others = (e: EventJson, mine: ReadonlySet<string>) =>
+    isObject(e.participants) &&
+    Object.values(e.participants).some(
+      (p) => isObject(p) && typeof p.calendarAddress === 'string' && !mine.has(normalAddress(p.calendarAddress)),
+    )
+
+  async function set(args: Args, ctx: MethodContext) {
+    const { account, ifInState, create, update, destroy } = await setArgs(args, ctx, resolve)
+    const store = await gw.store(account, ctx.signal)
+    const calendars = new Map((await visibleCollections(store, 'calendar', ctx.signal)).map((c) => [c.id as string, c]))
+    const oldState = gwState(await store.token(ctx.signal))
+    checkState(ifInState, oldState)
+    const schedule = optBool(args, 'sendSchedulingMessages', false)
+    const addresses = myAddresses(ctx.principal)
+    const mine = new Set(addresses)
+    const now = account.now()
+    const stamp = toUtcDate(now)
+    const result = new SetResult()
+    // iTIP sending is the scheduling service's (D6); until it is wired, invitations cannot go out (draft-35 §5.9)
+    const refuseScheduling = (e: EventJson) => {
+      if (schedule && others(e, mine))
+        throw new SetError('noSupportedScheduleMethods', 'scheduling messages cannot be sent from JMAP yet')
+    }
+
+    for (const [cid, obj] of Object.entries(create))
+      await result.each('create', cid, ctx, async () => {
+        for (const p of ['id', 'baseEventId', 'isOrigin']) if (p in obj) throw invalidProperties([p], 'server-set')
+        const calendar = calendarArg(obj.calendarIds, calendars, ctx)
+        const e = toStored(obj, calendar, obj.start !== undefined && obj.start !== null)
+        const serverSet: Record<string, unknown> = {}
+        const fill = (k: string, v: unknown) => {
+          if (e[k] !== undefined) return
+          e[k] = v
+          serverSet[k] = v
+        }
+        fill('@type', 'Event')
+        fill('version', '2.0')
+        fill('uid', randomUUID())
+        fill('created', stamp)
+        if (isObject(e.participants) && Object.keys(e.participants).length && addresses[0])
+          fill('organizerCalendarAddress', addresses[0])
+        const origin = isOrigin(e, mine)
+        if (origin) {
+          e.updated = stamp
+          serverSet.updated = stamp
+          if (String(e.created) > stamp) e.created = serverSet.created = stamp
+        }
+        if (obj.utcStart !== undefined && obj.timeZone === undefined) serverSet.timeZone = e.timeZone
+        if (obj.utcStart !== undefined) serverSet.start = e.start
+        if (obj.utcEnd !== undefined) serverSet.duration = e.duration
+        refuseScheduling(e)
+        const r = await gwTry(() =>
+          write(store, { collection: calendar.id, name: `${randomUUID()}.ics` }, [e], { type: 'absent' }, ctx, now),
+        )
+        ctx.createdIds.set(cid, r.id)
+        result.created[cid] = {
+          id: r.id,
+          ...serverSet,
+          isOrigin: origin,
+          isDraft: e.isDraft ?? false,
+          useDefaultAlerts: e.useDefaultAlerts ?? false,
+        }
+      })
+
+    const objects = await objectsFor(
+      store,
+      [...Object.keys(update), ...destroy].map((id) => ctx.resolveId(id)),
+      calendars,
+      ctx.signal,
+    )
+
+    for (const [rawId, patch] of Object.entries(update))
+      await result.each('update', rawId, ctx, async () => {
+        const id = ctx.resolveId(rawId)
+        const r = resolveId(id, objects)
+        if (!r) throw new SetError('notFound')
+        const stored = r.stored
+        const current = eventView(stored, mine)
+        let basePatch = patch
+        if (r.rid !== null) {
+          // an occurrence: the change becomes its override on the base event (draft-35 §5.9)
+          const bad = patchedProperties(patch).filter(
+            (k) => NOT_IN_OVERRIDES.includes(k) || k === 'recurrenceRule' || k === 'recurrenceOverrides',
+          )
+          if (bad.length) throw invalidProperties(bad)
+          const overrides = isObject(current.recurrenceOverrides) ? current.recurrenceOverrides : null
+          const ov = { ...((overrides?.[r.rid] as Record<string, unknown> | undefined) ?? {}), ...patch }
+          basePatch = overrides ? { [`recurrenceOverrides/${r.rid}`]: ov } : { recurrenceOverrides: { [r.rid]: ov } }
+        }
+        const next = applyPatch(current, basePatch)
+        const changedServerSet = ['id', 'baseEventId', 'isOrigin'].filter(
+          (k) => k in basePatch && JSON.stringify(next[k]) !== JSON.stringify(current[k]),
+        )
+        if (changedServerSet.length) throw invalidProperties(changedServerSet, 'server-set')
+        if (patchedProperties(basePatch).includes('method')) throw invalidProperties(['method'])
+        if (next.uid !== current.uid) throw invalidProperties(['uid'], 'immutable')
+        if (next.isDraft === true && current.isDraft === false) throw invalidProperties(['isDraft'])
+        const calendar = calendarArg(next.calendarIds, calendars, ctx)
+        const touched = patchedProperties(basePatch)
+        const e = toStored(next, calendar, touched.includes('start'))
+        const before = toStored(current, calendar, false)
+        const serverSet: Record<string, unknown> = {}
+        if (isOrigin(e, mine)) {
+          const significant = [...new Set([...Object.keys(e), ...Object.keys(before)])].some(
+            (k) => !NOT_SCHEDULING.includes(k) && JSON.stringify(e[k]) !== JSON.stringify(before[k]),
+          )
+          const seq = Number(before.sequence ?? 0)
+          if (significant && !(typeof e.sequence === 'number' && e.sequence > seq))
+            e.sequence = serverSet.sequence = seq + 1
+          e.updated = serverSet.updated = stamp
+        }
+        refuseScheduling(e)
+        const events = resourceEvents(stored.object).map((x, i) => (i === stored.index ? e : x))
+        let etag = stored.object.etag
+        if (calendar.id !== stored.object.collection)
+          etag = (
+            await gwTry(() =>
+              store.move(
+                stored.object.collection,
+                stored.object.name,
+                calendar.id,
+                stored.object.name,
+                { precondition: { type: 'match', etag }, overwrite: false, origin: gw.origin(ctx) },
+                ctx.signal,
+              ),
+            )
+          ).etag
+        await gwTry(() =>
+          write(
+            store,
+            { collection: calendar.id, name: stored.object.name },
+            events,
+            { type: 'match', etag },
+            ctx,
+            now,
+          ),
+        )
+        result.updated[rawId] = Object.keys(serverSet).length ? serverSet : null
+      })
+
+    for (const rawId of destroy)
+      await result.each('destroy', rawId, ctx, async () => {
+        const id = ctx.resolveId(rawId)
+        const r = resolveId(id, objects)
+        if (!r) throw new SetError('notFound')
+        const o = r.stored.object
+        const events = resourceEvents(o)
+        refuseScheduling(r.stored.event)
+        if (r.rid === null && events.length === 1)
+          await gwTry(() =>
+            store.delete(o.collection, o.name, { type: 'match', etag: o.etag }, gw.origin(ctx), ctx.signal),
+          )
+        else {
+          let rest = events.filter((_, i) => i !== r.stored.index)
+          if (r.rid !== null) {
+            // one occurrence: an exclusion for a rule instance, or the added instance removed (draft-35 §5.9)
+            const base = r.stored.event
+            const overrides = { ...(base.recurrenceOverrides as Record<string, unknown> | undefined) }
+            if (isObject(base.recurrenceRule)) overrides[r.rid] = { excluded: true }
+            else delete overrides[r.rid]
+            const next: EventJson = { ...base, recurrenceOverrides: overrides }
+            if (isOrigin(base, mine)) {
+              next.sequence = Number(base.sequence ?? 0) + 1
+              next.updated = stamp
+            }
+            rest = events.map((x, i) => (i === r.stored.index ? next : x))
+          }
+          await gwTry(() =>
+            write(store, { collection: o.collection, name: o.name }, rest, { type: 'match', etag: o.etag }, ctx, now),
+          )
+        }
+        result.destroyed.push(rawId)
+      })
+    return result.toJSON(account.id, oldState, gwState(await store.token(ctx.signal)))
+  }
+
+  function validateFilter(f: Readonly<Record<string, unknown>>): void {
+    if ('operator' in f) {
+      if (!['AND', 'OR', 'NOT'].includes(f.operator as string))
+        throw new MethodError('unsupportedFilter', `operator ${String(f.operator)}`)
+      if (!Array.isArray(f.conditions) || !f.conditions.every(isObject))
+        throw new MethodError('invalidArguments', 'conditions must be a list of filters')
+      for (const c of f.conditions as Record<string, unknown>[]) validateFilter(c)
+      return
+    }
+    for (const [k, v] of Object.entries(f)) {
+      if (!CONDITIONS.includes(k)) throw new MethodError('unsupportedFilter', `unknown condition ${k}`)
+      if (typeof v !== 'string') throw new MethodError('invalidArguments', `${k} must be a string`)
+      if ((k === 'after' || k === 'before') && !LOCAL_DATE_TIME.test(v))
+        throw new MethodError('invalidArguments', `${k} must be a LocalDateTime`)
+    }
+  }
+
+  function matches(e: EventJson, f: Readonly<Record<string, unknown>>, tz: string, timeless: boolean): boolean {
+    if ('operator' in f) {
+      const conds = f.conditions as Record<string, unknown>[]
+      if (f.operator === 'AND') return conds.every((x) => matches(e, x, tz, timeless))
+      if (f.operator === 'OR') return conds.some((x) => matches(e, x, tz, timeless))
+      return !conds.some((x) => matches(e, x, tz, timeless))
+    }
+    const texts = TEXT_CONDITIONS.some((k) => k in f) ? eventTexts(e) : {}
+    if (f.inCalendar !== undefined && !(isObject(e.calendarIds) && e.calendarIds[f.inCalendar as string])) return false
+    if (f.uid !== undefined && e.uid !== f.uid) return false
+    for (const k of TEXT_CONDITIONS)
+      if (f[k] !== undefined && !matchesText(texts[k] as string[], f[k] as string)) return false
+    if (!timeless && (f.after !== undefined || f.before !== undefined)) {
+      const range = {
+        start: f.after === undefined ? minMs : zonedToUtc(f.after as string, tz),
+        end: f.before === undefined ? maxMs : zonedToUtc(f.before as string, tz),
+      }
+      if (!inRange(e, range, tz, gw.expander)) return false
+    }
+    return true
+  }
+
+  interface Hit {
+    readonly id: string
+    readonly event: EventJson
+    readonly start: number
+  }
+
+  async function results(args: Args, ctx: MethodContext) {
+    const { account, store, calendars } = await open(args, ctx)
+    const queryState = gwState(await store.token(ctx.signal))
+    const filter = optObject(args, 'filter') ?? {}
+    validateFilter(filter)
+    const tz = zoneArg(args)
+    const expand = optBool(args, 'expandRecurrences', false)
+    const sort = (args.sort ?? [{ property: 'start', isAscending: true }]) as unknown
+    if (!Array.isArray(sort)) throw new MethodError('invalidArguments', 'sort must be a list')
+    for (const s of sort as Record<string, unknown>[])
+      if (!isObject(s) || !SORTS.includes(s.property as string))
+        throw new MethodError('unsupportedSort', `cannot sort by ${String((s as Record<string, unknown>)?.property)}`)
+    const inCalendar = 'operator' in filter ? undefined : (filter.inCalendar as string | undefined)
+    const scope =
+      inCalendar === undefined ? [...calendars.values()] : [calendars.get(inCalendar)].filter((c) => c !== undefined)
+    const mine = new Set(myAddresses(ctx.principal))
+    const stored = await allEvents(store, scope, ctx.signal)
+    const startOf = (e: EventJson) =>
+      span(String(e.start), typeof e.timeZone === 'string' ? e.timeZone : tz, 'PT0S').start
+    let hits: Hit[] = []
+    if (!expand) {
+      for (const s of stored) {
+        const e = eventView(s, mine)
+        if (matches(e, filter, tz, false)) hits.push({ id: s.id, event: e, start: startOf(e) })
+      }
+    } else {
+      // draft-35 §5.11: one condition with both bounds, so the expansion is finite
+      if ('operator' in filter || filter.after === undefined || filter.before === undefined)
+        throw new MethodError('invalidArguments', 'expandRecurrences needs one condition with after and before')
+      const range = { start: zonedToUtc(filter.after as string, tz), end: zonedToUtc(filter.before as string, tz) }
+      if (range.end - range.start > maxExpand) throw new MethodError('expandDurationTooLarge')
+      for (const s of stored) {
+        const e = eventView(s, mine)
+        // the other conditions may match any occurrence; an event none can match is not expanded
+        if (!matches(e, filter, tz, true)) continue
+        for (const occ of occurrences(e, range, tz, gw.expander, 10_000)) {
+          const inst = { ...e, ...occ.event, calendarIds: e.calendarIds }
+          if (!matches(inst, filter, tz, true)) continue
+          const id = occ.rid !== null && isRecurring(s.event) ? instanceId(s.id, occ.rid) : s.id
+          hits.push({ id, event: inst, start: occ.start })
+        }
+      }
+    }
+    const value = (h: Hit, p: string): string | number =>
+      p === 'start' ? h.start : p === 'id' ? h.id : String(h.event[p] ?? '')
+    hits = hits.toSorted((a, b) => {
+      for (const s of sort as { property: string; isAscending?: boolean }[]) {
+        const x = value(a, s.property)
+        const y = value(b, s.property)
+        if (x !== y) return (x < y ? -1 : 1) * (s.isAscending === false ? -1 : 1)
+      }
+      return a.id < b.id ? -1 : 1
+    })
+    return { account, store, queryState, hits, expand }
+  }
+
+  async function query(args: Args, ctx: MethodContext) {
+    const { account, queryState, hits, expand } = await results(args, ctx)
+    let position = optInt(args, 'position') ?? 0
+    const anchor = optStr(args, 'anchor')
+    if (anchor !== null) {
+      const at = hits.findIndex((h) => h.id === anchor)
+      if (at < 0) throw new MethodError('anchorNotFound')
+      position = Math.max(0, at + (optInt(args, 'anchorOffset') ?? 0))
+    } else if (position < 0) position = Math.max(0, hits.length + position)
+    const limit = optUint(args, 'limit') ?? hits.length
+    return {
+      accountId: account.id,
+      queryState,
+      // synthetic ids are not in the change log (draft-35 §5.8)
+      canCalculateChanges: !expand,
+      position,
+      ids: hits.slice(position, position + limit).map((h) => h.id),
+      ...(optBool(args, 'calculateTotal', false) ? { total: hits.length } : {}),
+    }
+  }
+
+  /** As s-jmap J14: every event changed since the old state is removed, then added back where it now sits. */
+  async function queryChanges(args: Args, ctx: MethodContext) {
+    const since = str(args, 'sinceQueryState')
+    if (parseGwState(since) === null || optBool(args, 'expandRecurrences', false))
+      throw new MethodError('cannotCalculateChanges')
+    const { account, store, hits } = await results(args, ctx)
+    const ch = await gwChanges(store, 'calendar', 'objects', since, null, ctx.signal)
+    const changed = new Set([...ch.created, ...ch.updated, ...ch.destroyed])
+    const added = hits.flatMap((h, index) => (changed.has(parseEventId(h.id).base) ? [{ id: h.id, index }] : []))
+    const removed = [...ch.updated, ...ch.destroyed]
+    const max = optUint(args, 'maxChanges')
+    if (max !== null && removed.length + added.length > max) throw new MethodError('tooManyChanges')
+    return {
+      accountId: account.id,
+      oldQueryState: since,
+      newQueryState: ch.newState,
+      removed,
+      added,
+      ...(optBool(args, 'calculateTotal', false) ? { total: hits.length } : {}),
+    }
+  }
+
+  async function copy(args: Args, ctx: MethodContext): Promise<Record<string, unknown>> {
+    const accountId = str(args, 'accountId')
+    const fromId = str(args, 'fromAccountId')
+    if (fromId === accountId) throw new MethodError('invalidArguments', 'fromAccountId must differ from accountId')
+    await resolve(ctx, fromId).catch((err) => {
+      throw err instanceof MethodError && err.type === 'accountNotFound' ? new MethodError('fromAccountNotFound') : err
+    })
+    // with one account per user (s-jmap J1) a second account is never reachable here
+    throw new MethodError('accountNotFound')
+  }
+
+  /** draft-35 §5.13: iCalendar blobs to JSCalendar Events, `method` lower-cased as in its Figure 19. */
+  async function parse(args: Args, ctx: MethodContext) {
+    const account: JmapAccount = await resolve(ctx, str(args, 'accountId'))
+    const blobIds = optStrList(args, 'blobIds') ?? []
+    if (blobIds.length > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
+    const properties = optStrList(args, 'properties')
+    const parsed: Record<string, Record<string, unknown>[]> = {}
+    const notFound: string[] = []
+    const notParsable: string[] = []
+    for (const raw of blobIds) {
+      const id = ctx.resolveId(raw)
+      const bytes = await blobBytes(account, id, ctx)
+      if (!bytes) {
+        notFound.push(raw)
+        continue
+      }
+      let events: EventJson[]
+      try {
+        const r = gw.codec.toJSCalendar(gw.codec.parse(bytes))
+        events = (r.events as unknown as EventJson[]).map((e) => ({
+          ...e,
+          ...(r.method ? { method: r.method.toLowerCase() } : {}),
+        }))
+      } catch {
+        events = []
+      }
+      if (!events.length) {
+        notParsable.push(raw)
+        continue
+      }
+      parsed[raw] = events.map((e) => {
+        if (!properties) return withoutICalendar(e) as Record<string, unknown>
+        const out: Record<string, unknown> = {}
+        for (const p of properties)
+          if (STORE_ONLY.includes(p)) out[p] = null
+          else if (p === 'iCalendar') out[p] = e[p] ?? null
+          else if (p in e) out[p] = withoutICalendar(e[p])
+        return out
+      })
+    }
+    const orNull = <T>(x: T[] | Record<string, T>) => (Object.keys(x).length ? x : null)
+    return {
+      accountId: account.id,
+      parsed: orNull(parsed),
+      notFound: orNull(notFound),
+      notParsable: orNull(notParsable),
+    }
+  }
+
+  return [
+    ['CalendarEvent/get', { capability: CALENDARS, handler: get }],
+    ['CalendarEvent/changes', { capability: CALENDARS, handler: changes }],
+    ['CalendarEvent/set', { capability: CALENDARS, handler: set }],
+    ['CalendarEvent/copy', { capability: CALENDARS, handler: copy }],
+    ['CalendarEvent/query', { capability: CALENDARS, handler: query }],
+    ['CalendarEvent/queryChanges', { capability: CALENDARS, handler: queryChanges }],
+    ['CalendarEvent/parse', { capability: CALENDARS_PARSE, handler: parse }],
+  ]
+}

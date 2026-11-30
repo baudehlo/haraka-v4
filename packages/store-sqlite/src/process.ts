@@ -1,3 +1,4 @@
+import type net from 'node:net'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { createSqliteDriver } from './driver.ts'
@@ -26,8 +27,16 @@ export async function runStoreProcess(o: StoreProcessOptions): Promise<() => Pro
     ...(o.fullfsync ? { fullfsync: true } : {}),
   })
   const server = await serveDriver(driver, o.socket)
+  const clients = new Set<net.Socket>()
+  server.on('connection', (s: net.Socket) => {
+    clients.add(s)
+    s.once('close', () => clients.delete(s))
+  })
   return async () => {
-    await new Promise((r) => server.close(r))
+    // server.close() waits for every connection to end, and a protocol process keeps its connection open
+    const closed = new Promise((r) => server.close(r))
+    for (const s of clients) s.end(() => s.destroy())
+    await closed
     await driver.close()
   }
 }

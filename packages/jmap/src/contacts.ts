@@ -1,16 +1,38 @@
 import { randomUUID } from 'node:crypto'
+import type { Cancellable } from '@haraka/core'
+import {
+  type Collection,
+  type CollectionId,
+  type GroupwareOrigin,
+  type GroupwareStore,
+  type ObjectId,
+  type ParsedCard,
+  type StoredObject,
+  vcardCodec,
+} from '@haraka/groupware'
+import type { Card } from '@haraka/groupware'
 import { type Args, isObject, optBool, optInt, optObject, optStr, optStrList, optUint, str } from './args.ts'
-import { JmapAccount, newObjectId, type StoredObject } from './account.ts'
-import { resolveBlob } from './blob.ts'
+import { type JmapAccount, METADATA_ROOT } from './account.ts'
+import { blobBytes, resolveBlob } from './blob.ts'
+import {
+  type Groupware,
+  groupwareOf,
+  gwChanges,
+  gwState,
+  gwTry,
+  parseGwState,
+  visibleCollections,
+} from './calendars/gw.ts'
 import type { MethodContext, MethodSpec } from './dispatch.ts'
 import { invalidProperties, MethodError, SetError } from './errors.ts'
 import { utcDate } from './mail/headers.ts'
-import { objectChanges, objectGet, visible } from './objects.ts'
 import { CAP } from './protocol.ts'
 import {
   type AccountResolver,
   applyPatch,
+  changesArgs,
   checkState,
+  getArgs,
   patchedProperties,
   pick,
   SetResult,
@@ -29,13 +51,18 @@ export const ADDRESS_BOOK_PROPERTIES = [
 ]
 
 const OWNER_RIGHTS = { mayRead: true, mayWrite: true, mayShare: false, mayDelete: true }
+const VCARD_TYPE = 'text/vcard; charset=utf-8'
 
-/** RFC 9610 §2: one default AddressBook the first time the account is read. */
-function seedBooks(): Map<string, Record<string, unknown>> {
-  return new Map([[newObjectId('b'), book({ name: 'Personal' }, true)]])
-}
+/** A ContactCard as JMAP shows it: the stored vCard's JSContact view plus `id` and `addressBookIds`. */
+type CardJson = Record<string, unknown> & { readonly id: string }
 
-function book(o: Readonly<Record<string, unknown>>, isDefault: boolean): Record<string, unknown> {
+/** The validated AddressBook properties a client may set (RFC 9610 §2). */
+function book(o: Readonly<Record<string, unknown>>): {
+  name: string
+  description: string | null
+  sortOrder: number
+  isSubscribed: boolean
+} {
   const bad: string[] = []
   if (typeof o.name !== 'string' || !o.name || Buffer.byteLength(o.name) > 255) bad.push('name')
   if (o.description !== undefined && o.description !== null && typeof o.description !== 'string')
@@ -49,11 +76,21 @@ function book(o: Readonly<Record<string, unknown>>, isDefault: boolean): Record<
   for (const k of Object.keys(o)) if (!ADDRESS_BOOK_PROPERTIES.includes(k)) bad.push(k)
   if (bad.length) throw invalidProperties(bad)
   return {
-    name: o.name,
-    description: o.description ?? null,
-    sortOrder,
-    isDefault,
-    isSubscribed: o.isSubscribed ?? true,
+    name: o.name as string,
+    description: (o.description as string | null | undefined) ?? null,
+    sortOrder: sortOrder as number,
+    isSubscribed: (o.isSubscribed as boolean | undefined) ?? true,
+  }
+}
+
+function bookOf(c: Collection): Record<string, unknown> {
+  return {
+    id: c.id,
+    name: c.displayName,
+    description: c.description,
+    sortOrder: c.sortOrder,
+    isDefault: c.role === 'default',
+    isSubscribed: c.isSubscribed,
     shareWith: null,
     myRights: OWNER_RIGHTS,
   }
@@ -65,17 +102,18 @@ const CARD_KINDS = ['individual', 'group', 'org', 'location', 'device', 'applica
 const isStringMap = (v: unknown, value: (x: unknown) => boolean) => isObject(v) && Object.values(v).every(value)
 
 /**
- * A JSContact Card for storage (RFC 9553): `@type` Card, `version` 1.0, a `uid` (a `urn:uuid:` one when absent),
- * `created` kept, `updated` set to now. Structure is checked for the properties JMAP filters and sorts on.
+ * A JSContact Card for storage: `@type` Card, `version` 2.0 (RFC 9982; 1.0 is accepted, d0-dav D15), a `uid` (a
+ * `urn:uuid:` one when absent), `created` kept, `updated` set to now. Structure is checked for the properties JMAP
+ * filters and sorts on.
  */
 export function card(
   o: Readonly<Record<string, unknown>>,
   now: number,
-  previous?: StoredObject,
+  previous?: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   const bad: string[] = []
   if (o['@type'] !== undefined && o['@type'] !== 'Card') bad.push('@type')
-  if (o.version !== undefined && o.version !== '1.0') bad.push('version')
+  if (o.version !== undefined && o.version !== '1.0' && o.version !== '2.0') bad.push('version')
   if (o.uid !== undefined && (typeof o.uid !== 'string' || !o.uid)) bad.push('uid')
   if (o.kind !== undefined && !CARD_KINDS.includes(o.kind as string) && !/^[a-z0-9-]+:/.test(String(o.kind)))
     bad.push('kind')
@@ -96,7 +134,7 @@ export function card(
   return {
     ...o,
     '@type': 'Card',
-    version: '1.0',
+    version: '2.0',
     uid: o.uid ?? previous?.uid ?? `urn:uuid:${randomUUID()}`,
     created: previous?.created ?? o.created ?? stamp,
     updated: stamp,
@@ -166,7 +204,7 @@ const CONDITIONS = new Set([
   ...STRING_CONDITIONS,
 ])
 
-function matches(c: StoredObject, f: Readonly<Record<string, unknown>>): boolean {
+function matches(c: CardJson, f: Readonly<Record<string, unknown>>): boolean {
   if ('operator' in f) {
     const conds = f.conditions as Record<string, unknown>[]
     if (f.operator === 'AND') return conds.every((x) => matches(c, x))
@@ -221,249 +259,421 @@ function validate(f: Readonly<Record<string, unknown>>): void {
 
 const SORTS = ['created', 'updated', 'name/given', 'name/surname', 'name/surname2']
 
-function sortValue(c: StoredObject, property: string): string {
+function sortValue(c: CardJson, property: string): string {
   if (property === 'created' || property === 'updated') return String(c[property] ?? '')
   return text(components(c.name, property.slice(5))[0]?.value)
 }
 
-/**
- * Fastmail-style "Autosaved" address book: recipients the user sends to become cards there unless some card already
- * has the address, so compose autocomplete finds them. The book is created on first use and is not the default.
- */
-export async function autosaveRecipients(
-  account: JmapAccount,
-  recipients: readonly { readonly name: string | null; readonly email: string }[],
-  signal?: AbortSignal,
-): Promise<void> {
-  const known = new Set([...(await account.live('ContactCard', signal)).values()].flatMap((c) => fields(c).email))
-  const fresh = new Map<string, string | null>()
-  for (const r of recipients) {
-    const email = r.email.toLowerCase()
-    if (!known.has(email) && !fresh.has(email)) fresh.set(email, r.name)
-  }
-  if (!fresh.size) return
-  let book = [...(await account.live('AddressBook', signal)).values()].find((b) => b.name === 'Autosaved')
-  if (!book) {
-    const id = newObjectId('b')
-    const written = await account.updateObjects(
-      'AddressBook',
-      () => new Map([[id, { name: 'Autosaved', sortOrder: 1, ...bookDefaults }]]),
-      signal,
-    )
-    book = written.get(id) as StoredObject
-  }
-  const bookId = book.id
-  const now = account.now()
-  await account.updateObjects(
-    'ContactCard',
-    () =>
-      new Map(
-        [...fresh].map(([email, name]) => [
-          newObjectId('c'),
-          {
-            ...card({ ...(name ? { name: { full: name } } : {}), emails: { e1: { address: email } } }, now),
-            addressBookIds: { [bookId]: true },
-          },
-        ]),
-      ),
+/** The card a stored vCard shows over JMAP. */
+const cardJson = (o: StoredObject): CardJson => ({
+  ...((o.parsed as ParsedCard).card as unknown as Record<string, unknown>),
+  id: o.id,
+  addressBookIds: { [o.collection]: true },
+})
+
+const isCard = (o: StoredObject) => o.parsed?.kind === 'addressbook'
+
+async function allCards(store: GroupwareStore, signal?: Cancellable): Promise<CardJson[]> {
+  const out: CardJson[] = []
+  for (const c of await visibleCollections(store, 'addressbook', signal))
+    for await (const page of store.get(c.id, null, { parsed: true }, signal))
+      for (const o of page) out.push(cardJson(o))
+  return out
+}
+
+/** Writes a JSContact card as vCard 4.0 (CardDAV clients read the same bytes) under `name` in `book`. */
+async function putCard(
+  gw: Groupware,
+  store: GroupwareStore,
+  target: { book: CollectionId; name: string },
+  value: Readonly<Record<string, unknown>>,
+  opts: { precondition: Parameters<GroupwareStore['put']>[4]['precondition']; origin: GroupwareOrigin; now: number },
+  signal?: Cancellable,
+) {
+  const { id: _id, addressBookIds: _b, ...jscontact } = value
+  const bytes = vcardCodec.serialize(vcardCodec.fromJSContact(jscontact as unknown as Card, '4.0'))
+  const parsed = gw.parseCard(bytes, target.name, opts.now)
+  return store.put(
+    target.book,
+    target.name,
+    bytes,
+    parsed,
+    { precondition: opts.precondition, contentType: VCARD_TYPE, origin: opts.origin },
     signal,
   )
 }
 
-const bookDefaults = {
-  description: null,
-  isDefault: false,
-  isSubscribed: true,
-  shareWith: null,
-  myRights: OWNER_RIGHTS,
+/** Cards with this address (the index holds lower-cased e-mail addresses). */
+async function hasAddress(store: GroupwareStore, email: string, signal?: Cancellable): Promise<boolean> {
+  for await (const page of store.query({ kind: 'addressbook', collections: null, email }, {}, signal))
+    if (page.length) return true
+  return false
 }
 
-export function contactMethods(resolve: AccountResolver): [string, MethodSpec][] {
-  const books = async (account: JmapAccount, ctx: MethodContext) => {
-    let live = await account.live('AddressBook', ctx.signal)
-    if (!live.size) {
-      await account.updateObjects('AddressBook', (l) => (l.size ? new Map() : seedBooks()), ctx.signal)
-      live = await account.live('AddressBook', ctx.signal)
+async function byUid(store: GroupwareStore, uid: string, signal?: Cancellable): Promise<ObjectId | null> {
+  for await (const page of store.query({ kind: 'addressbook', collections: null, uid }, {}, signal))
+    if (page[0]) return page[0].id
+  return null
+}
+
+const AUTOSAVED = 'autosaved'
+
+/**
+ * Fastmail-style "Autosaved" address book (s-jmap J30): recipients the user sends to become cards there unless some
+ * card already has the address, so compose autocomplete finds them. The book is created on first use, not default.
+ */
+export async function autosaveRecipients(
+  account: JmapAccount,
+  recipients: readonly { readonly name: string | null; readonly email: string }[],
+  signal?: Cancellable,
+): Promise<void> {
+  const gw = groupwareOf(account)
+  if (!gw) return
+  const store = await gw.store(account, signal)
+  const fresh = new Map<string, string | null>()
+  for (const r of recipients) {
+    const email = r.email.toLowerCase()
+    if (!fresh.has(email) && !(await hasAddress(store, email, signal))) fresh.set(email, r.name)
+  }
+  if (!fresh.size) return
+  const origin: GroupwareOrigin = { via: 'jmap', session: null, principal: account.owner.principalId ?? null }
+  let target = await store.collectionByName('addressbook', AUTOSAVED, signal)
+  if (!target)
+    target = await store
+      .createCollection(
+        { kind: 'addressbook', name: AUTOSAVED, displayName: 'Autosaved', sortOrder: 1 },
+        origin,
+        signal,
+      )
+      .catch(async (err) => {
+        // another submission created it first
+        const again = await store.collectionByName('addressbook', AUTOSAVED, signal)
+        if (!again) throw err
+        return again
+      })
+  const now = account.now()
+  for (const [email, name] of fresh)
+    await putCard(
+      gw,
+      store,
+      { book: target.id, name: `${randomUUID()}.vcf` },
+      card({ ...(name ? { name: { full: name } } : {}), emails: { e1: { address: email } } }, now),
+      { precondition: { type: 'absent' }, origin, now },
+      signal,
+    )
+}
+
+/**
+ * d0-dav D29: the metadata-backed AddressBooks and ContactCards of s-jmap J28 move into the groupware store, origin
+ * `import`. The old default book's settings go to the store's default address book; other books become collections
+ * named `jmap-<old id>`, each card `<old id>.vcf` in its first book. Writes overwrite, and the metadata is removed
+ * last, so a run cut short repeats cleanly.
+ */
+export async function migrateMetadataContacts(
+  account: JmapAccount,
+  store: GroupwareStore,
+  gw: Groupware,
+  signal?: Cancellable,
+): Promise<number> {
+  const books = await account.objects('AddressBook', signal)
+  const cards = await account.objects('ContactCard', signal)
+  if (!books.size && !cards.size) return 0
+  const origin: GroupwareOrigin = { via: 'import', session: null, principal: account.owner.principalId ?? null }
+  const existing = await store.collections('addressbook', signal)
+  const fallback = existing.find((c) => c.role === 'default') ?? existing[0]
+  const target = new Map<string, CollectionId>()
+  for (const b of books.values()) {
+    if (b.destroyed) continue
+    const settings = {
+      displayName: String(b.name),
+      description: (b.description as string | null) ?? null,
+      sortOrder: Number(b.sortOrder ?? 0),
+      isSubscribed: b.isSubscribed !== false,
     }
-    return live
+    if (b.isDefault && fallback) {
+      await store.updateCollection(fallback.id, settings, origin, signal)
+      target.set(b.id, fallback.id)
+      continue
+    }
+    const name = `jmap-${b.id}`
+    const c =
+      (await store.collectionByName('addressbook', name, signal)) ??
+      (await store.createCollection({ kind: 'addressbook', name }, origin, signal))
+    await store.updateCollection(c.id, settings, origin, signal)
+    target.set(b.id, c.id)
+  }
+  let moved = 0
+  for (const c of cards.values()) {
+    if (c.destroyed) continue
+    const { id, createdAt: _c, updatedAt: _u, at: _a, addressBookIds, ...rest } = c
+    const ids = isObject(addressBookIds) ? Object.keys(addressBookIds) : []
+    const into = ids.map((b) => target.get(b)).find((x) => x !== undefined) ?? fallback?.id
+    if (!into) continue
+    try {
+      await putCard(
+        gw,
+        store,
+        { book: into, name: `${id}.vcf` },
+        { ...rest, version: '2.0' },
+        { precondition: { type: 'none' }, origin, now: account.now() },
+        signal,
+      )
+      moved++
+    } catch (err) {
+      gw.log.warn(`contacts migration: card ${id} of ${account.id} not moved`, err as Error)
+    }
+  }
+  const entries = [...books.keys()]
+    .map((id) => `${METADATA_ROOT}/addressbook/${id}`)
+    .concat([...cards.keys()].map((id) => `${METADATA_ROOT}/contactcard/${id}`))
+    .map((name) => ({ name, value: null }))
+  await account.store.setMetadata(null, entries, signal)
+  return moved
+}
+
+export function contactMethods(resolve: AccountResolver, gw: Groupware): [string, MethodSpec][] {
+  const open = async (args: Args, ctx: MethodContext) => {
+    const account = await resolve(ctx, str(args, 'accountId'))
+    return { account, store: await gw.store(account, ctx.signal) }
+  }
+
+  async function bookGet(args: Args, ctx: MethodContext) {
+    const { account, ids, properties } = await getArgs(args, ctx, resolve, {
+      allowAll: true,
+      properties: ADDRESS_BOOK_PROPERTIES,
+    })
+    const store = await gw.store(account, ctx.signal)
+    const state = gwState(await store.token(ctx.signal))
+    const all = new Map((await visibleCollections(store, 'addressbook', ctx.signal)).map((c) => [c.id as string, c]))
+    const list: Record<string, unknown>[] = []
+    const notFound: string[] = []
+    for (const id of ids ?? all.keys()) {
+      const c = all.get(id)
+      if (c) list.push(pick(bookOf(c), properties))
+      else notFound.push(id)
+    }
+    return { accountId: account.id, state, list, notFound }
+  }
+
+  const changes = (what: 'objects' | 'collections') => async (args: Args, ctx: MethodContext) => {
+    const { account, maxChanges } = await changesArgs(args, ctx, resolve)
+    const store = await gw.store(account, ctx.signal)
+    const r = await gwChanges(store, 'addressbook', what, str(args, 'sinceState'), maxChanges, ctx.signal)
+    return { accountId: account.id, ...r }
   }
 
   async function bookSet(args: Args, ctx: MethodContext) {
     const { account, ifInState, create, update, destroy } = await setArgs(args, ctx, resolve)
-    await books(account, ctx)
-    const oldState = JmapAccount.state(await account.objects('AddressBook', ctx.signal))
+    const store = await gw.store(account, ctx.signal)
+    const oldState = gwState(await store.token(ctx.signal))
     checkState(ifInState, oldState)
+    const origin = gw.origin(ctx)
     const result = new SetResult()
     const removeContents = optBool(args, 'onDestroyRemoveContents', false)
-    const cards = await account.live('ContactCard', ctx.signal)
-    const created = new Map<string, string>()
-    const emptied: string[] = []
-    await account.updateObjects(
-      'AddressBook',
-      async (live) => {
-        const out = new Map<string, Record<string, unknown> | null>()
-        for (const [cid, obj] of Object.entries(create))
-          await result.each('create', cid, ctx, async () => {
-            for (const p of ['id', 'isDefault', 'myRights']) if (p in obj) throw invalidProperties([p], 'server-set')
-            const id = newObjectId('b')
-            const value = book(obj, false)
-            out.set(id, value)
-            created.set(cid, id)
-            ctx.createdIds.set(cid, id)
-            result.created[cid] = {
-              id,
-              description: value.description,
-              sortOrder: value.sortOrder,
-              isDefault: false,
-              isSubscribed: value.isSubscribed,
-              shareWith: null,
-              myRights: OWNER_RIGHTS,
-            }
-          })
-        for (const [rawId, patch] of Object.entries(update))
-          await result.each('update', rawId, ctx, async () => {
-            const id = ctx.resolveId(rawId)
-            const current = live.get(id)
-            if (!current) throw new SetError('notFound')
-            const ro = patchedProperties(patch).filter((p) => ['id', 'isDefault', 'myRights'].includes(p))
-            if (ro.length) throw invalidProperties(ro, 'server-set')
-            const { id: _id, ...rest } = applyPatch(visible(current), patch)
-            out.set(id, book(rest, current.isDefault === true))
-            result.updated[rawId] = null
-          })
-        for (const rawId of destroy)
-          await result.each('destroy', rawId, ctx, async () => {
-            const id = ctx.resolveId(rawId)
-            const current = live.get(id)
-            if (!current) throw new SetError('notFound')
-            if (current.isDefault) throw new SetError('forbidden', 'the default address book cannot be destroyed')
-            const inside = [...cards.values()].some((c) => isObject(c.addressBookIds) && c.addressBookIds[id])
-            if (inside && !removeContents) throw new SetError('addressBookHasContents')
-            out.set(id, null)
-            emptied.push(id)
-            result.destroyed.push(rawId)
-          })
-        const makeDefault = optStr(args, 'onSuccessSetIsDefault')
-        const failed =
-          Object.keys(result.notCreated).length +
-          Object.keys(result.notUpdated).length +
-          Object.keys(result.notDestroyed).length
-        const target = makeDefault === null ? null : ctx.resolveId(makeDefault)
-        const next = target === null ? undefined : (out.get(target) ?? live.get(target))
-        if (!failed && next && target !== null && next.isDefault !== true) {
-          for (const [id, b] of live)
-            if (b.isDefault && out.get(id) !== null) {
-              const { id: _i, ...rest } = visible((out.get(id) as StoredObject | undefined) ?? b)
-              out.set(id, { ...rest, isDefault: false })
-              if (!Object.hasOwn(result.created, id))
-                result.updated[id] = { ...(result.updated[id] ?? {}), isDefault: false }
-            }
-          const { id: _i, ...rest } = next as Record<string, unknown>
-          out.set(target, { ...rest, isDefault: true })
-          const cid = [...created].find(([, v]) => v === target)?.[0]
-          if (cid) (result.created[cid] as Record<string, unknown>).isDefault = true
-          else result.updated[target] = { ...(result.updated[target] ?? {}), isDefault: true }
-        }
-        return out
-      },
-      ctx.signal,
-    )
-    if (emptied.length) {
-      await account.updateObjects(
-        'ContactCard',
-        (live) => {
-          const out = new Map<string, Record<string, unknown> | null>()
-          for (const c of live.values()) {
-            const ids = { ...(c.addressBookIds as Record<string, true>) }
-            if (!emptied.some((b) => ids[b])) continue
-            for (const b of emptied) delete ids[b]
-            const { id: _i, ...rest } = visible(c)
-            out.set(c.id, Object.keys(ids).length ? { ...rest, addressBookIds: ids } : null)
-          }
-          return out
-        },
-        ctx.signal,
-      )
-    }
-    return result.toJSON(account.id, oldState, JmapAccount.state(await account.objects('AddressBook', ctx.signal)))
+    const books = new Map((await visibleCollections(store, 'addressbook', ctx.signal)).map((c) => [c.id as string, c]))
+    for (const [cid, obj] of Object.entries(create))
+      await result.each('create', cid, ctx, async () => {
+        for (const p of ['id', 'isDefault', 'myRights']) if (p in obj) throw invalidProperties([p], 'server-set')
+        const v = book(obj)
+        const c = await gwTry(() =>
+          store.createCollection(
+            {
+              kind: 'addressbook',
+              name: randomUUID(),
+              displayName: v.name,
+              description: v.description,
+              sortOrder: v.sortOrder,
+            },
+            origin,
+            ctx.signal,
+          ),
+        )
+        const made = v.isSubscribed
+          ? c
+          : await store.updateCollection(c.id, { isSubscribed: false }, origin, ctx.signal)
+        books.set(made.id, made)
+        ctx.createdIds.set(cid, made.id)
+        const { name: _n, ...serverSet } = bookOf(made)
+        result.created[cid] = serverSet
+      })
+    for (const [rawId, patch] of Object.entries(update))
+      await result.each('update', rawId, ctx, async () => {
+        const id = ctx.resolveId(rawId)
+        const current = books.get(id)
+        if (!current) throw new SetError('notFound')
+        const ro = patchedProperties(patch).filter((p) => ['id', 'isDefault', 'myRights'].includes(p))
+        if (ro.length) throw invalidProperties(ro, 'server-set')
+        const { id: _id, isDefault: _d, myRights: _r, ...rest } = applyPatch(bookOf(current), patch)
+        const v = book(rest)
+        const next = await gwTry(() =>
+          store.updateCollection(
+            id as CollectionId,
+            { displayName: v.name, description: v.description, sortOrder: v.sortOrder, isSubscribed: v.isSubscribed },
+            origin,
+            ctx.signal,
+          ),
+        )
+        books.set(id, next)
+        result.updated[rawId] = null
+      })
+    for (const rawId of destroy)
+      await result.each('destroy', rawId, ctx, async () => {
+        const id = ctx.resolveId(rawId)
+        const current = books.get(id)
+        if (!current) throw new SetError('notFound')
+        if (current.role === 'default') throw new SetError('forbidden', 'the default address book cannot be destroyed')
+        if (!removeContents)
+          for await (const page of store.get(current.id, null, {}, ctx.signal))
+            if (page.length) throw new SetError('addressBookHasContents')
+        await gwTry(() => store.deleteCollection(current.id, origin, ctx.signal))
+        books.delete(id)
+        result.destroyed.push(rawId)
+      })
+    await setDefault(store, books, result, optStr(args, 'onSuccessSetIsDefault'), ctx, origin)
+    return result.toJSON(account.id, oldState, gwState(await store.token(ctx.signal)))
   }
 
-  const bookIdsArg = (v: unknown, live: ReadonlyMap<string, StoredObject>, ctx: MethodContext) => {
-    if (!isObject(v) || !Object.values(v).every((x) => x === true)) throw invalidProperties(['addressBookIds'])
-    const ids = Object.keys(v).map((id) => ctx.resolveId(id))
-    if (!ids.length || ids.some((id) => !live.has(id)))
-      throw invalidProperties(['addressBookIds'], 'a card belongs to at least one existing address book')
-    return Object.fromEntries(ids.map((id) => [id, true]))
+  async function cardGet(args: Args, ctx: MethodContext) {
+    const { account, store } = await open(args, ctx)
+    const state = gwState(await store.token(ctx.signal))
+    const asked = optStrList(args, 'ids')?.map((id) => ctx.resolveId(id)) ?? null
+    if (asked && asked.length > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
+    const properties = optStrList(args, 'properties')
+    const found = new Map<string, CardJson>()
+    if (asked === null) for (const c of await allCards(store, ctx.signal)) found.set(c.id, c)
+    else
+      for (const o of await store.getById(asked as ObjectId[], { parsed: true }, ctx.signal))
+        if (isCard(o)) found.set(o.id, cardJson(o))
+    if (asked === null && found.size > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
+    const list: Record<string, unknown>[] = []
+    const notFound: string[] = []
+    for (const id of asked ?? found.keys()) {
+      const c = found.get(id)
+      if (c) list.push(pick(c, properties))
+      else notFound.push(id)
+    }
+    return { accountId: account.id, state, list, notFound }
   }
 
   async function checkMedia(account: JmapAccount, c: Readonly<Record<string, unknown>>, ctx: MethodContext) {
-    for (const m of values(c.media)) {
+    const media = isObject(c.media) ? { ...(c.media as Record<string, Record<string, unknown>>) } : null
+    if (!media) return c
+    for (const [key, m] of Object.entries(media)) {
       if (typeof m.blobId !== 'string') continue
       const blob = await resolveBlob(account, ctx.resolveId(m.blobId), ctx)
       if (!blob) throw new SetError('blobNotFound', `blob ${m.blobId} not found`, { notFound: [m.blobId] })
       if (m.kind === 'photo' && !blob.type.startsWith('image/'))
         throw invalidProperties(['media'], 'a photo must be an image')
+      if (m.uri !== undefined) continue
+      // CardDAV clients cannot fetch JMAP blobs: the vCard carries the bytes (RFC 9610 §3)
+      const bytes = (await blobBytes(account, blob.id, ctx)) as Uint8Array
+      const type = typeof m.mediaType === 'string' ? m.mediaType : blob.type
+      media[key] = {
+        ...m,
+        blobId: blob.id,
+        mediaType: type,
+        uri: `data:${type};base64,${Buffer.from(bytes).toString('base64')}`,
+      }
     }
+    return { ...c, media }
+  }
+
+  const bookIdArg = (v: unknown, books: ReadonlyMap<string, Collection>, ctx: MethodContext): CollectionId => {
+    if (!isObject(v) || !Object.values(v).every((x) => x === true)) throw invalidProperties(['addressBookIds'])
+    const ids = Object.keys(v).map((id) => ctx.resolveId(id))
+    if (ids.length !== 1 || !books.has(ids[0] as string))
+      throw invalidProperties(['addressBookIds'], 'a card belongs to exactly one existing address book')
+    return ids[0] as CollectionId
   }
 
   async function cardSet(args: Args, ctx: MethodContext) {
     const { account, ifInState, create, update, destroy } = await setArgs(args, ctx, resolve)
-    await account.view.sync(ctx.signal)
-    const bookList = await books(account, ctx)
-    const oldState = JmapAccount.state(await account.objects('ContactCard', ctx.signal))
+    const store = await gw.store(account, ctx.signal)
+    const oldState = gwState(await store.token(ctx.signal))
     checkState(ifInState, oldState)
+    const books = new Map((await visibleCollections(store, 'addressbook', ctx.signal)).map((c) => [c.id as string, c]))
+    const origin = gw.origin(ctx)
     const result = new SetResult()
     const now = account.now()
-    await account.updateObjects(
-      'ContactCard',
-      async (live) => {
-        const out = new Map<string, Record<string, unknown> | null>()
-        const uids = new Map([...live.values()].map((c) => [c.uid as string, c.id]))
-        for (const [cid, obj] of Object.entries(create))
-          await result.each('create', cid, ctx, async () => {
-            if ('id' in obj) throw invalidProperties(['id'], 'server-set')
-            const addressBookIds = bookIdsArg(obj.addressBookIds, bookList, ctx)
-            await checkMedia(account, obj, ctx)
-            const value: Record<string, unknown> = { ...card(obj, now), addressBookIds }
-            if (uids.has(value.uid as string))
-              throw new SetError('alreadyExists', 'a card with this uid exists', {
-                existingId: uids.get(value.uid as string),
-              })
-            const id = newObjectId('c')
-            uids.set(value.uid as string, id)
-            out.set(id, value)
-            ctx.createdIds.set(cid, id)
-            result.created[cid] = { id, uid: value.uid, created: value.created, updated: value.updated }
-          })
-        for (const [rawId, patch] of Object.entries(update))
-          await result.each('update', rawId, ctx, async () => {
-            const id = ctx.resolveId(rawId)
-            const current = live.get(id)
-            if (!current) throw new SetError('notFound')
-            if ('id' in patch) throw invalidProperties(['id'], 'immutable')
-            const { id: _id, ...next } = applyPatch(visible(current), patch)
-            if (next.uid !== current.uid) throw invalidProperties(['uid'], 'immutable')
-            const addressBookIds = bookIdsArg(next.addressBookIds, bookList, ctx)
-            await checkMedia(account, next, ctx)
-            const value: Record<string, unknown> = { ...card(next, now, current), addressBookIds }
-            out.set(id, value)
-            result.updated[rawId] = { updated: value.updated }
-          })
-        for (const rawId of destroy)
-          await result.each('destroy', rawId, ctx, async () => {
-            const id = ctx.resolveId(rawId)
-            if (!live.has(id)) throw new SetError('notFound')
-            out.set(id, null)
-            result.destroyed.push(rawId)
-          })
-        return out
-      },
-      ctx.signal,
-    )
-    return result.toJSON(account.id, oldState, JmapAccount.state(await account.objects('ContactCard', ctx.signal)))
+    for (const [cid, obj] of Object.entries(create))
+      await result.each('create', cid, ctx, async () => {
+        if ('id' in obj) throw invalidProperties(['id'], 'server-set')
+        const into = bookIdArg(obj.addressBookIds, books, ctx)
+        const value = card(await checkMedia(account, obj, ctx), now)
+        // RFC 9610 §3: one card per uid in the account (the store checks only per address book)
+        const existingId = await byUid(store, value.uid as string, ctx.signal)
+        if (existingId) throw new SetError('alreadyExists', 'a card with this uid exists', { existingId })
+        const r = await gwTry(() =>
+          putCard(
+            gw,
+            store,
+            { book: into, name: `${randomUUID()}.vcf` },
+            value,
+            { precondition: { type: 'absent' }, origin, now },
+            ctx.signal,
+          ),
+        )
+        ctx.createdIds.set(cid, r.id)
+        result.created[cid] = {
+          id: r.id,
+          '@type': 'Card',
+          version: '2.0',
+          uid: value.uid,
+          created: value.created,
+          updated: value.updated,
+        }
+      })
+    for (const [rawId, patch] of Object.entries(update))
+      await result.each('update', rawId, ctx, async () => {
+        const id = ctx.resolveId(rawId) as ObjectId
+        const [current] = (await store.getById([id], { parsed: true }, ctx.signal)).filter(isCard)
+        if (!current) throw new SetError('notFound')
+        if ('id' in patch) throw invalidProperties(['id'], 'immutable')
+        const before = cardJson(current)
+        const { id: _id, ...next } = applyPatch(before, patch)
+        if (next.uid !== before.uid) throw invalidProperties(['uid'], 'immutable')
+        const into = bookIdArg(next.addressBookIds, books, ctx)
+        const value = card(await checkMedia(account, next, ctx), now, before)
+        let etag = current.etag
+        if (into !== current.collection)
+          etag = (
+            await gwTry(() =>
+              store.move(
+                current.collection,
+                current.name,
+                into,
+                current.name,
+                { precondition: { type: 'match', etag }, overwrite: false, origin },
+                ctx.signal,
+              ),
+            )
+          ).etag
+        await gwTry(() =>
+          putCard(
+            gw,
+            store,
+            { book: into, name: current.name },
+            value,
+            { precondition: { type: 'match', etag }, origin, now },
+            ctx.signal,
+          ),
+        )
+        result.updated[rawId] = { updated: value.updated }
+      })
+    for (const rawId of destroy)
+      await result.each('destroy', rawId, ctx, async () => {
+        const id = ctx.resolveId(rawId) as ObjectId
+        const [current] = (await store.getById([id], { parsed: true }, ctx.signal)).filter(isCard)
+        if (!current) throw new SetError('notFound')
+        await gwTry(() =>
+          store.delete(current.collection, current.name, { type: 'match', etag: current.etag }, origin, ctx.signal),
+        )
+        result.destroyed.push(rawId)
+      })
+    return result.toJSON(account.id, oldState, gwState(await store.token(ctx.signal)))
   }
 
-  async function results(account: JmapAccount, args: Args, ctx: MethodContext) {
+  async function results(store: GroupwareStore, args: Args, ctx: MethodContext) {
     const filter = optObject(args, 'filter')
     if (filter) validate(filter)
     const sort = (args.sort ?? [{ property: 'updated', isAscending: false }]) as unknown
@@ -471,7 +681,7 @@ export function contactMethods(resolve: AccountResolver): [string, MethodSpec][]
     for (const s of sort as Record<string, unknown>[])
       if (!isObject(s) || !SORTS.includes(s.property as string))
         throw new MethodError('unsupportedSort', `cannot sort by ${String((s as Record<string, unknown>)?.property)}`)
-    return [...(await account.live('ContactCard', ctx.signal)).values()]
+    return (await allCards(store, ctx.signal))
       .filter((c) => !filter || matches(c, filter))
       .toSorted((a, b) => {
         for (const s of sort as { property: string; isAscending?: boolean }[]) {
@@ -484,8 +694,9 @@ export function contactMethods(resolve: AccountResolver): [string, MethodSpec][]
   }
 
   async function query(args: Args, ctx: MethodContext) {
-    const account = await resolve(ctx, str(args, 'accountId'))
-    const all = await results(account, args, ctx)
+    const { account, store } = await open(args, ctx)
+    const queryState = gwState(await store.token(ctx.signal))
+    const all = await results(store, args, ctx)
     let position = optInt(args, 'position') ?? 0
     const anchor = optStr(args, 'anchor')
     if (anchor !== null) {
@@ -496,7 +707,7 @@ export function contactMethods(resolve: AccountResolver): [string, MethodSpec][]
     const limit = optUint(args, 'limit') ?? all.length
     return {
       accountId: account.id,
-      queryState: JmapAccount.state(await account.objects('ContactCard', ctx.signal)),
+      queryState,
       canCalculateChanges: true,
       position,
       ids: all.slice(position, position + limit).map((c) => c.id),
@@ -504,20 +715,21 @@ export function contactMethods(resolve: AccountResolver): [string, MethodSpec][]
     }
   }
 
+  /** As s-jmap J14: everything changed since the old state is removed, then added back where it now sits. */
   async function queryChanges(args: Args, ctx: MethodContext) {
-    const account = await resolve(ctx, str(args, 'accountId'))
-    const since = Number(str(args, 'sinceQueryState'))
-    if (!Number.isSafeInteger(since) || since < 0) throw new MethodError('cannotCalculateChanges')
-    const ch = await account.objectChanges('ContactCard', since, null, ctx.signal)
+    const { account, store } = await open(args, ctx)
+    const since = str(args, 'sinceQueryState')
+    if (parseGwState(since) === null) throw new MethodError('cannotCalculateChanges')
+    const ch = await gwChanges(store, 'addressbook', 'objects', since, null, ctx.signal)
     const max = optUint(args, 'maxChanges')
     const changed = new Set([...ch.created, ...ch.updated, ...ch.destroyed])
-    const all = await results(account, args, ctx)
+    const all = await results(store, args, ctx)
     const added = all.flatMap((c, index) => (changed.has(c.id) ? [{ id: c.id, index }] : []))
     const removed = [...ch.updated, ...ch.destroyed]
     if (max !== null && removed.length + added.length > max) throw new MethodError('tooManyChanges')
     return {
       accountId: account.id,
-      oldQueryState: String(since),
+      oldQueryState: since,
       newQueryState: ch.newState,
       removed,
       added,
@@ -532,38 +744,50 @@ export function contactMethods(resolve: AccountResolver): [string, MethodSpec][]
     await resolve(ctx, fromId).catch((err) => {
       throw err instanceof MethodError && err.type === 'accountNotFound' ? new MethodError('fromAccountNotFound') : err
     })
-    // with one account per user (J1) a second account is never reachable here
+    // with one account per user (s-jmap J1) a second account is never reachable here
     throw new MethodError('accountNotFound')
   }
 
-  /** JSContact properties are open-ended, so `properties` picks any name; `ids: null` is allowed up to the get limit. */
-  async function cardGet(args: Args, ctx: MethodContext) {
-    const account = await resolve(ctx, str(args, 'accountId'))
-    const all = await account.objects('ContactCard', ctx.signal)
-    const live = [...all.values()].filter((o) => !o.destroyed)
-    const ids = optStrList(args, 'ids')?.map((id) => ctx.resolveId(id)) ?? live.map((o) => o.id)
-    if (ids.length > ctx.limits.maxObjectsInGet) throw new MethodError('requestTooLarge')
-    const properties = optStrList(args, 'properties')
-    const list: Record<string, unknown>[] = []
-    const notFound: string[] = []
-    for (const id of ids) {
-      const o = all.get(id)
-      if (!o || o.destroyed) notFound.push(id)
-      else list.push(pick(visible(o), properties))
-    }
-    return { accountId: account.id, state: JmapAccount.state(all), list, notFound }
-  }
-
-  const getBooks = objectGet('AddressBook', resolve, ADDRESS_BOOK_PROPERTIES, () => seedBooks())
   return [
-    ['AddressBook/get', { capability: CAP.contacts, handler: getBooks }],
-    ['AddressBook/changes', { capability: CAP.contacts, handler: objectChanges('AddressBook', resolve) }],
+    ['AddressBook/get', { capability: CAP.contacts, handler: bookGet }],
+    ['AddressBook/changes', { capability: CAP.contacts, handler: changes('collections') }],
     ['AddressBook/set', { capability: CAP.contacts, handler: bookSet }],
     ['ContactCard/get', { capability: CAP.contacts, handler: cardGet }],
-    ['ContactCard/changes', { capability: CAP.contacts, handler: objectChanges('ContactCard', resolve) }],
+    ['ContactCard/changes', { capability: CAP.contacts, handler: changes('objects') }],
     ['ContactCard/query', { capability: CAP.contacts, handler: query }],
     ['ContactCard/queryChanges', { capability: CAP.contacts, handler: queryChanges }],
     ['ContactCard/set', { capability: CAP.contacts, handler: cardSet }],
     ['ContactCard/copy', { capability: CAP.contacts, handler: copy }],
   ]
+}
+
+/**
+ * `onSuccessSetIsDefault` (RFC 9610 §2.3, draft-ietf-jmap-calendars §4.3): after a /set with no failures, the target
+ * collection becomes the default; both changed collections are reported with their new `isDefault`.
+ */
+export async function setDefault(
+  store: GroupwareStore,
+  collections: Map<string, Collection>,
+  result: SetResult,
+  requested: string | null,
+  ctx: MethodContext,
+  origin: GroupwareOrigin,
+): Promise<void> {
+  if (requested === null) return
+  const failed =
+    Object.keys(result.notCreated).length +
+    Object.keys(result.notUpdated).length +
+    Object.keys(result.notDestroyed).length
+  const target = collections.get(ctx.resolveId(requested))
+  if (failed || !target || target.role === 'default') return
+  const previous = [...collections.values()].find((c) => c.role === 'default')
+  const next = await store.updateCollection(target.id, { role: 'default' }, origin, ctx.signal)
+  collections.set(next.id, next)
+  const mark = (id: string, isDefault: boolean) => {
+    const cid = [...ctx.createdIds].find(([, v]) => v === id)?.[0]
+    if (cid && result.created[cid]) (result.created[cid] as Record<string, unknown>).isDefault = isDefault
+    else result.updated[id] = { ...(result.updated[id] ?? {}), isDefault }
+  }
+  mark(next.id, true)
+  if (previous) mark(previous.id, false)
 }

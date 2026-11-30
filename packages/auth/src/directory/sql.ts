@@ -225,6 +225,11 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
     return this.#readPrincipal(db, rows[0], signal)
   }
 
+  async principalByAccount(account: AccountId, signal?: Cancellable): Promise<Principal | null> {
+    const rows = await this.db.all('SELECT * FROM principals WHERE account = $1', [account], signal)
+    return this.#readPrincipal(this.db, rows[0], signal)
+  }
+
   async byEmail(address: string, signal?: Cancellable): Promise<Principal | null> {
     const rows = await this.db.all(
       'SELECT p.* FROM principals p JOIN emails e ON e.principal = p.id WHERE e.address = $1',
