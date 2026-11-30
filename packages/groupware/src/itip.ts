@@ -5,10 +5,12 @@ import type {
   Cancellable,
   ContextKind,
   DecideSpec,
+  MailboxId,
   ObserveSpec,
   PrincipalId,
   QueueId,
   TransformSpec,
+  Uid,
 } from '@haraka/core'
 import type { CollectionId, ObjectId } from './ids.ts'
 import type { ItipMethodName, LocalDateTime } from './jscalendar.ts'
@@ -87,7 +89,7 @@ export interface ImipInbound {
   }
   readonly message: ItipMessage
   /** Where the mail itself was stored, for clients that act on it. */
-  readonly stored: { readonly mailboxId: string; readonly uid: number } | null
+  readonly stored: { readonly mailbox: MailboxId; readonly uid: Uid } | null
 }
 
 export type ImipInboundResult =
