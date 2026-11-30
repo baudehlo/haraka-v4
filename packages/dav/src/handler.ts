@@ -334,11 +334,11 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     let response: Response
     try {
       const method = methods[request.method]
-      // a calendar nested in a calendar names no resource of the layout: RFC 4791 §5.3.1.2's location precondition
+      // a collection nested in a collection names no resource of the layout: RFC 4791 §5.3.1.2's location precondition
       if (path === null)
         throw request.method === 'MKCALENDAR'
           ? new DavError(403, CAL('calendar-collection-location-ok'))
-          : new DavError(404)
+          : new DavError(request.method === 'MKCOL' ? 403 : 404)
       if (method === undefined) throw new DavError(405, null, { allow: ALLOW })
       response = await method(req, path)
     } catch (err) {
