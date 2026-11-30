@@ -1513,25 +1513,16 @@ export class ImapSession {
         no('MessageNew and MessageExpunge go together', 'BADEVENT')
       if (g.events.includes('AnnotationChange')) no('AnnotationChange is not supported', 'BADEVENT')
     }
-    const signal = this.#conn.signal
     const accounts: NotifyAccount[] = []
-    // SH17: another account's changes arrive through its view, which drops what the actor may not see
-    for (const { view, prefix, account } of await this.#acc.all()) {
-      const [all, head] = await Promise.all([view.mailboxes(signal), view.changesSince(2n ** 62n, 0, signal)])
-      const subscriptions = account
-        ? all.filter((m) => m.subscribed).map((m) => m.name)
-        : await view.subscriptions(signal)
-      accounts.push({
-        view,
-        prefix,
-        cursor: head.highest,
-        names: new Map(all.map((m) => [m.id, m.name])),
-        subscribed: new Set(subscriptions),
-        unwatch: view.watch({ type: 'account' }, () => this.#notifyBeacon(), signal),
-        selectable: all.filter((m) => m.selectable).map((m) => m.id),
-      })
+    for (const { view, prefix } of await this.#acc.all()) accounts.push(await this.#notifyAccount(view, prefix, true))
+    this.#notify = { spec, accounts, pending: [] }
+    this.#acc.onAccess = () => {
+      this.#notifyWork = this.#notifyWork
+        .then(() => this.#notifyAccess())
+        .catch((err: unknown) => {
+          this.#log.warn(`notify failed: ${(err as Error).message}`)
+        })
     }
-    this.#notify = { spec, accounts }
     const out: Response[] = []
     if (spec.status) {
       for (const a of accounts)
@@ -1550,6 +1541,50 @@ export class ImapSession {
   #notifyOff(): void {
     for (const a of this.#notify?.accounts ?? []) a.unwatch()
     this.#notify = null
+    if (this.#accounts) this.#accounts.onAccess = null
+  }
+
+  /**
+   * One account NOTIFY follows. SH17: its changes arrive through its view, which drops what the actor may not see.
+   * `known`: the client knows its mailboxes (from LIST); else they are announced as new (a share granted later).
+   */
+  async #notifyAccount(view: MailView, prefix: string, known: boolean): Promise<NotifyAccount> {
+    const signal = this.#conn.signal
+    const [all, head] = await Promise.all([view.mailboxes(signal), view.changesSince(2n ** 62n, 0, signal)])
+    const own = view === this.#st
+    const subscriptions = own ? await view.subscriptions(signal) : all.filter((m) => m.subscribed).map((m) => m.name)
+    return {
+      view,
+      prefix,
+      cursor: head.highest,
+      names: new Map(known ? all.map((m) => [m.id, m.name]) : []),
+      subscribed: new Set(subscriptions),
+      unwatch: view.watch({ type: 'account' }, () => this.#notifyBeacon(), signal),
+      selectable: all.filter((m) => m.selectable).map((m) => m.id),
+    }
+  }
+
+  /** A grant changed: follow accounts that became visible; their mailboxes appear as new ones (MailboxName). */
+  async #notifyAccess(): Promise<void> {
+    const n = this.#notify
+    if (!n || this.#closed) return
+    const followed = new Set(n.accounts.map((a) => a.view))
+    const added: NotifyAccount[] = []
+    for (const { view, prefix } of await this.#acc.all())
+      if (!followed.has(view)) added.push(await this.#notifyAccount(view, prefix, false))
+    if (!added.length || this.#notify !== n) return
+    n.accounts.push(...added)
+    const out: Response[] = []
+    for (const a of added)
+      for (const mb of await a.view.mailboxes(this.#conn.signal)) {
+        a.names.set(mb.id, mb.name)
+        const g = this.#groupOf(a, mb.id)
+        if (g && g.events !== 'NONE' && g.events.includes('MailboxName'))
+          out.push({ type: 'LIST', data: { attributes: [], delimiter: DELIMITER, mailbox: a.prefix + mb.name } })
+      }
+    if (!out.length) return
+    n.pending.push(...out)
+    this.#notifyBeacon()
   }
 
   async #notifyStatus(a: NotifyAccount, mailbox: MailboxId, g: NotifyGroup): Promise<Response> {
@@ -1585,7 +1620,7 @@ export class ImapSession {
     const n = this.#notify
     if (!n || !this.#notifyDirty) return []
     this.#notifyDirty = false
-    const out: Response[] = []
+    const out = n.pending.splice(0)
     for (const a of n.accounts) out.push(...(await this.#accountNotifications(n, a)))
     return out
   }
@@ -2791,7 +2826,9 @@ interface NotifyAccount {
 
 interface NotifyState {
   readonly spec: NotifySpec
-  readonly accounts: readonly NotifyAccount[]
+  readonly accounts: NotifyAccount[]
+  /** Responses waiting for the next notification point (a command may be running). */
+  readonly pending: Response[]
 }
 
 const MESSAGE_EVENTS = new Set<NotifyEvent>(['MessageNew', 'MessageExpunge', 'FlagChange', 'AnnotationChange'])

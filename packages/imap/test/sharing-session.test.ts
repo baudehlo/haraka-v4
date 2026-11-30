@@ -252,6 +252,23 @@ describe('per-user state, rights in selected state', () => {
 })
 
 describe('across accounts', () => {
+  it('NOTIFY follows an account shared after NOTIFY SET: its mailboxes arrive as new names', async () => {
+    const c = await connect('carol')
+    assert.equal(
+      wire(await c.run('NOTIFY SET (subtree "Other Users" (MessageNew MessageExpunge MailboxName))')),
+      'allowed',
+    )
+    c.drain()
+    const erin = await s.sharing.openMail(await s.actor('erin'), 'erin' as AccountId)
+    const mb = (await erin.createMailbox(`late-${n}`, {}, ORIGIN)).id
+    await erin.setAcl(mb, { identifier: 'carol' as PrincipalId, rights: 'lr' })
+    assert.equal(await c.waitLine(2000), `* LIST () "/" "Other Users/erin/late-${n}"`)
+    await appendVia(erin, mb, MESSAGE(`late-${n}`))
+    assert.match((await c.waitLine(2000)) ?? '', new RegExp(`^\\* STATUS "Other Users/erin/late-${n}" \\(MESSAGES 1`))
+    await erin.setAcl(mb, { identifier: 'carol' as PrincipalId, rights: null })
+    await erin.close()
+  })
+
   it('COPY and MOVE between accounts keep the blob (SH18, invariant 10); APPEND counts against the owner', async () => {
     const mb = await box(`copy-${n}`)
     await appendVia(alice, mb, MESSAGE(`copy-${n}`))

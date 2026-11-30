@@ -25,7 +25,7 @@ Branch `s2-imap`. WP-S2 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7:
 - Matrix: `packages/imap/test/sharing-matrix.test.ts` runs all 35 IMAP rows of `ENFORCEMENT_MATRIX`, 300 cases of
   `expandMatrix()`, over IMAP against a createServer (store + IMAP + directory), on the memory store and on store-sqlite
   in process: all pass.
-- `packages/imap/test/sharing-session.test.ts`: 17 tests (invariants 2, 3, 4, 7, 10 and the IMAP surfaces);
+- `packages/imap/test/sharing-session.test.ts`: 18 tests (invariants 2, 3, 4, 7, 10 and the IMAP surfaces);
   `packages/pop3/test/sharing.test.ts`: invariant 5.
 - imaptest has no ACL or NAMESPACE scripts (none in its src/tests). Its compliance run after the change (memory store,
   solo sharing): base protocol 0/460 failed, extensions 7/357, all `uidbatches`, as before.
@@ -37,7 +37,6 @@ Branch `s2-imap`. WP-S2 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7:
 
 - The matrix suite runs on memory and SQLite, not on Postgres (add an entry to `STORES` in
   `sharing-matrix.test.ts` with `conformance/store/postgres.ts`'s `lazyPostgres`).
-- NOTIFY follows the accounts visible at NOTIFY SET (DECISIONS I16).
 - Sieve `fileinto` into another's mailbox and the SMTP sender check (DESIGN §5.4) are not in this branch's ownership.
 
 ## Re-run
