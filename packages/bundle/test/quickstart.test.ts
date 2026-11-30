@@ -8,7 +8,7 @@ import { after, before, describe, test } from 'node:test'
 import { createServer, type Server } from 'haraka'
 import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
 import { selfSignedCertificate } from '@haraka/onboard'
-import { quickstart, type QuickstartResult } from '../src/index.ts'
+import { autoconfigSections, quickstart, type QuickstartResult } from '../src/index.ts'
 
 // The quickstart end to end: write an install into a temp dir, boot the real server from it, then use every
 // protocol as a client would.
@@ -132,6 +132,11 @@ describe('haraka quickstart', () => {
     assert.match(out, /r20261129\._domainkey\.example\.test\. 3600 IN TXT "v=DKIM1; k=rsa; p=/)
     assert.match(out, /v=spf1 ip4:192\.0\.2\.10 -all/)
     assert.match(out, /missing mx: Publish MX/)
+    assert.match(out, /CalDAV: {4}https:\/\/mail\.example\.test\/dav\/ {2}\(calendars\)/)
+    assert.match(out, /CardDAV: {3}https:\/\/mail\.example\.test\/dav\//)
+    assert.match(out, /mobileconfig\?email=admin@example\.test/)
+    assert.match(out, /_caldavs\._tcp\.example\.test\. 3600 IN SRV 0 1 443 mail\.example\.test\./)
+    assert.match(out, /_carddavs\._tcp\.example\.test\. 3600 IN TXT "path=\/dav\/"/)
     assert.equal(result.doctor?.ok, false)
     assert.ok(fs.readdirSync(path.join(root, 'config', 'dkim', 'example.test')).includes('r20261129.pem'))
   })
@@ -192,6 +197,60 @@ describe('haraka quickstart', () => {
     assert.ok((JSON.parse(records.body).records as { id: string }[]).some((r) => r.id === 'dkim:r20261129'))
   })
 
+  test('calendars and contacts: well-known redirect, a default calendar and address book, one Apple profile', async () => {
+    const wellKnown = await httpsGet('/.well-known/caldav')
+    assert.equal(wellKnown.status, 301)
+    assert.equal(wellKnown.headers.location, '/dav/')
+    const basic = `Basic ${Buffer.from('admin@example.test:admin-password-1').toString('base64')}`
+    const propfind = (p: string, body: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = https.request(
+          {
+            host: '127.0.0.1',
+            port: server.http?.port,
+            path: p,
+            method: 'PROPFIND',
+            ca,
+            servername: 'mail.example.test',
+            headers: { host: 'mail.example.test', authorization: basic, depth: '1', 'content-type': 'application/xml' },
+          },
+          (res) => {
+            let text = ''
+            res.setEncoding('utf8')
+            res.on('data', (c) => {
+              text += c
+            })
+            res.on('end', () => resolve({ status: res.statusCode as number, body: text }))
+          },
+        )
+        req.on('error', reject)
+        req.end(body)
+      })
+    const root = await propfind('/dav/', '<propfind xmlns="DAV:"><prop><current-user-principal/></prop></propfind>')
+    assert.equal(root.status, 207, root.body)
+    const principal = /<[^>]*current-user-principal>\s*<[^>]*href>([^<]+)</.exec(root.body)?.[1] as string
+    const homes = await propfind(
+      principal,
+      '<propfind xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><prop><C:calendar-home-set/></prop></propfind>',
+    )
+    const home = /<[^>]*calendar-home-set>\s*<[^>]*href>([^<]+)</.exec(homes.body)?.[1]
+    assert.ok(home, homes.body)
+    const calendars = await propfind(
+      home,
+      '<propfind xmlns="DAV:"><prop><resourcetype/><displayname/></prop></propfind>',
+    )
+    assert.match(calendars.body, /<[^>]*displayname>Calendar</)
+    const books = await propfind(
+      home.replace('/calendars/', '/addressbooks/'),
+      '<propfind xmlns="DAV:"><prop><displayname/></prop></propfind>',
+    )
+    assert.match(books.body, /<[^>]*displayname>Contacts</)
+    const profile = await httpsGet('/mobileconfig?email=admin@example.test')
+    assert.equal(profile.status, 200)
+    for (const type of ['com.apple.mail.managed', 'com.apple.caldav.account', 'com.apple.carddav.account'])
+      assert.ok(profile.body.includes(`<string>${type}</string>`), type)
+  })
+
   test('a second run refuses to overwrite; --force keeps the admin and the DKIM key', async () => {
     const seams = { certificate: (names: readonly string[]) => selfSignedCertificate(names), dns: null, out: () => {} }
     await assert.rejects(quickstart({ domain: 'example.test', dir: root }, seams), /already has an install/)
@@ -204,6 +263,13 @@ describe('haraka quickstart', () => {
       fs.readdirSync(path.join(root, 'config', 'dkim', 'example.test')).filter((f) => f.endsWith('.pem')),
       ['r20261129.pem'],
     )
+  })
+
+  test('a non-standard HTTPS port goes into the DAV URL', () => {
+    assert.deepEqual(autoconfigSections('example.test', 'mail.example.test', { offset: 8000 }).dav, {
+      url: 'https://mail.example.test:8443/dav/',
+    })
+    assert.equal(autoconfigSections('example.test', 'mail.example.test').dav, undefined)
   })
 
   test('bad input', async () => {
