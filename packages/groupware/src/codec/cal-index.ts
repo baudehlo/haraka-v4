@@ -10,6 +10,8 @@ import type {
   InstanceSpan,
   RecurrenceSummary,
 } from '../parsed.ts'
+import { GroupwareError } from '../errors.ts'
+import { todoSeries } from '../expand/todo.ts'
 import { icalValueText } from './icalendar.ts'
 import { alarmKey, dateValue, inZone, utcOf } from './jscal-in.ts'
 import { durationParts, durationSeconds } from './time.ts'
@@ -207,7 +209,12 @@ export function calendarIndex(ical: JCal, opts: IndexOptions, seams: IndexSeams 
     }
   } else if (master && span) {
     const length = span.end - span.start
-    const event = kind === 'VEVENT' ? seams.events?.find((e) => e.recurrenceId === undefined) : undefined
+    const event =
+      kind === 'VEVENT'
+        ? seams.events?.find((e) => e.recurrenceId === undefined)
+        : kind === 'VTODO' && seams.expander
+          ? todoSeries(ical, zones)
+          : undefined
     const excluded = new Set(
       exdates.map(({ v, p }) => utcOf(dateValue(v, p[2], p[1]).local, dateValue(v, p[2], p[1]).tz, zones)),
     )
@@ -338,12 +345,18 @@ function lastEnd(
       )
     } else if (r.count !== undefined && seams.expander && event) {
       const all = { start: span.start, end: 8.64e15 }
-      for (const inst of seams.expander.expand(event, all, {
-        floatingTimeZone: 'Etc/UTC',
-        limit: COUNT_LIMIT,
-        timeZones: zones,
-      }))
-        end = Math.max(end, inst.utcEnd)
+      try {
+        for (const inst of seams.expander.expand(event, all, {
+          floatingTimeZone: 'Etc/UTC',
+          limit: COUNT_LIMIT,
+          timeZones: zones,
+        }))
+          end = Math.max(end, inst.utcEnd)
+      } catch (err) {
+        // A COUNT too large to walk has no known end: unbounded is the safe upper bound.
+        if (err instanceof GroupwareError && err.code === 'GW_LIMIT') return null
+        throw err
+      }
     } else return null
   }
   for (const r of rdates) end = Math.max(end, r.utc + r.len)

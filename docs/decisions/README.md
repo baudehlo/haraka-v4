@@ -36,6 +36,7 @@ Sources: the design set in `/Users/matt/Dev/research/haraka-v4-2026/` (00 §9, 0
 - [`docs/s-blobpack/DECISIONS.md`](../s-blobpack/DECISIONS.md) (0 decisions): 
 - [`docs/d0-dav/DECISIONS.md`](../d0-dav/DECISIONS.md) (29 decisions): calendars and contacts contracts (groupware store, DAV URLs and privileges, iMIP, JMAP Calendars draft-35); open choices in `docs/d0-dav/decisions-needed.md`
 - [`docs/d1-codec/DECISIONS.md`](../d1-codec/DECISIONS.md) (39 decisions): iCalendar/vCard codec tolerances, JSCalendar/JSContact mapping, index without expansion
+- [`docs/d2-recur/DECISIONS.md`](../d2-recur/DECISIONS.md) (26 decisions): own RRULE engine, RFC readings where dateutil differs, THISANDFUTURE, VTIMEZONE evaluation, codec defaults to the expander
 - [`docs/d3-gwstore/DECISIONS.md`](../d3-gwstore/DECISIONS.md) (20 decisions): groupware store engine, tokens, tombstones, quota, drivers
 - [`docs/d7-jmapcal/DECISIONS.md`](../d7-jmapcal/DECISIONS.md): JMAP Contacts and Calendars over the groupware store
 - [`docs/s-e2e/DECISIONS.md`](../s-e2e/DECISIONS.md) (4 decisions): The suite is one file, `conformance/e2e/suite.test.ts`, with its helpers inline;; The server boots in-process (`createServer` over the quickstart `config/` dir) w; A missing quickstart feature fails its test; the suite does not patch the instal; The suite makes three operator edits after quickstart: `outbound.ini [relay]` po
