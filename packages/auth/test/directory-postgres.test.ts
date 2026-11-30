@@ -13,6 +13,7 @@ import {
 import pg from 'pg'
 import { directoryKit } from '../../../conformance/auth/directory-kit.ts'
 import { type PostgresContainer, startPostgres } from '../../../conformance/auth/postgres.ts'
+import { principalByAccountChecks } from './support.ts'
 
 const ready = async (url: string) => {
   const c = new pg.Client({ connectionString: url })
@@ -50,6 +51,12 @@ directoryKit('postgres', {
     await migrate(db)
     return db
   },
+})
+
+test('postgres: principalByAccount', async () => {
+  const db = await fresh()
+  await migrate(db)
+  await principalByAccountChecks(new SqlDirectory({ db, scrypt: { ln: 4, r: 8, p: 1 } }))
 })
 
 test('postgres: concurrent migrations agree; a newer schema is refused', async () => {
