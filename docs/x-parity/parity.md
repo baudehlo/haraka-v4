@@ -6,11 +6,12 @@ What a v3.4.2 operator gets in v4, feature by feature. Each row says one of:
 - **native**: v4 has its own implementation (named), under the v3 name where config/plugins lists one.
 - **missing**: not in v4 yet.
 
-v4 ships the v3.4.2 bundled plugins unmodified (`packages/legacy/plugins`), so an unchanged config/plugins finds them,
-and native ports under the same names take precedence (decisions P1–P3). Upgrade notes: [the guide](../guide/upgrading-from-v3.md).
+v4 ships the v3.4.2 bundled plugins unmodified (`packages/legacy/plugins`), so an unchanged config/plugins finds them.
+Native ports under the same names take precedence over the shipped files; a file in the install's own `plugins/` takes
+precedence over both (decisions P1–P3). Upgrade notes: [the guide](../guide/upgrading-from-v3.md).
 
 Tests: `packages/legacy/test/parity.test.ts` (bundled plugins, TCP sessions against `createServer` with an install root
-in the OS temp dir), `packages/plugin-bundled/test/bundled.test.ts` (native ports), `docs/x-parity/harness/run.ts`
+in the OS temp dir), `packages/plugin-bundled/test/*.test.ts` (native ports, also through `createServer`), `docs/x-parity/harness/run.ts`
 (npm plugins, v3 against v4).
 
 ## Plugins bundled in Haraka v3 (`plugins/**`)
@@ -20,7 +21,7 @@ in the OS temp dir), `packages/plugin-bundled/test/bundled.test.ts` (native port
 | `block_me` | runs unchanged | parity.test.ts: appends to `mail_from.blocklist`, refuses unlisted senders |
 | `data.signatures` | runs unchanged | parity.test.ts: 550 on a signature |
 | `delay_deny` | runs unchanged | parity.test.ts: an EHLO refusal is held until `rcpt_ok`. Needed the `deny` hook params fix (P10) |
-| `prevent_credential_leaks` | runs unchanged; **inactive after real AUTH** | Works when `notes.auth_passwd` is set (parity.test.ts). v4 AUTH (`@haraka/auth`) never keeps the plaintext password in session notes, so after a real login the plugin has nothing to match. Gap |
+| `prevent_credential_leaks` | native `prevent_credential_leaks` | flat-file.test.ts: after AUTH PLAIN or LOGIN, a text part (any transfer encoding, charset, inside an attached message) holding the login and password gets 550. The password stays inside the session (`Session.credentials`, P15); the v3 file, when an install keeps its own copy, still reads `notes.auth_passwd`, which v4 leaves unset |
 | `process_title` | runs unchanged | parity.test.ts: `Haraka cn=… msgs=…`. `out=` shows the legacy shim's counter, not the v4 queue |
 | `profile` | native: notice | Obsolete (`v8-profiler`); use `node --cpu-prof` |
 | `rcpt_to.host_list_base` | runs unchanged | Base of `in_host_list`; `inherits()` finds it in the bundled dir |
@@ -33,17 +34,17 @@ in the OS temp dir), `packages/plugin-bundled/test/bundled.test.ts` (native port
 | `toobusy` | native `toobusy` | bundled.test.ts: 421 while the event loop lags past `toobusy.maxlag`. v3's toobusy-js is WTFPL (P3) |
 | `xclient` | native: built in | bundled.test.ts: XCLIENT from hosts in `config/xclient.hosts` or smtp.ini `[xclient] hosts` (P6) |
 | `auth/auth_base` | native: `@haraka/auth` | v4 handles AUTH in the session through the SASL service; v3 auth plugins load but are never asked |
-| `auth/flat_file` | **missing** | Users in `auth_flat_file.ini` must move to the directory (`haraka auth user add`) |
+| `auth/flat_file` | native `auth/flat_file` | flat-file.test.ts: `[users]` log in with the `[core] methods` (PLAIN, LOGIN after TLS; CRAM-MD5), `constrain_sender`. Provides the SASL service, so it replaces `@haraka/auth` logins on that server (P14) |
 | `auth/auth_proxy`, `auth/auth_bridge` | **missing** | Need v3 core `tls_socket`/`smtp_client` |
 | `auth/auth_vpopmaild` | **missing** | |
 | `queue/deliver` | runs unchanged | parity.test.ts: through the outbound shim into the v4 queue. Redundant: v4 queues relayed mail itself |
 | `queue/discard` | runs unchanged | parity.test.ts |
-| `queue/lmtp` | runs unchanged, **routing lost** | Queues through the shim, but `lmtp.ini` hosts are not used (v4 outbound has no `get_mx` for legacy plugins). Native: the `deliver` service (LMTP-out) |
+| `queue/lmtp` | native `queue/lmtp` | lmtp.test.ts: each recipient queued for LMTP to its `lmtp.ini` section (or `[main]`, default 127.0.0.1:24), delivered by the outbound service with its retries (P17). Unix socket `path` is not supported |
 | `queue/qmail-queue` | runs unchanged | parity.test.ts with a stand-in `qmail-queue`: message on fd 0, envelope on fd 1 |
 | `queue/quarantine` | runs unchanged | parity.test.ts: `quarantine_path`, sub-directory, `quarantine_action` |
 | `queue/smtp_bridge` | **missing** | Loads; its `get_mx` hook is not run for legacy plugins |
-| `queue/smtp_forward` | **missing** | Needs v3 core `smtp_client`. Nearest native: outbound.ini `[relay]` (asynchronous, through the queue) |
-| `queue/smtp_proxy` | **missing** | Needs v3 core `smtp_client` |
+| `queue/smtp_forward` | native `queue/smtp_forward` | smtp-forward.test.ts: forward at queue time, downstream reply passed back (5xx reject, 4xx tempfail, unreachable 451); per-domain and per-address routes, `domain_selector`, `check_sender`, `check_recipient` with split-route deferral, `auth_user`/`auth_pass`, `enable_tls`, `[tls]` rejectUnauthorized/no_tls_hosts/force_tls_hosts/minVersion, `one_message_per_rcpt`, `enable_outbound`, `queue.wants`. One connection per transaction (no pool, P16); per-domain `get_mx` routing of relayed mail is not ported |
+| `queue/smtp_proxy` | native `queue/smtp_proxy` | smtp-proxy.test.ts: downstream opened at MAIL, verdicts on MAIL, RCPT (rcpt_ok), DATA and after the message; RSET/QUIT/disconnect close it; `enable_outbound` |
 | `queue/test` | runs unchanged | parity.test.ts |
 
 ## Plugins installed with v3 (`optionalDependencies` of Haraka 3.4.2)

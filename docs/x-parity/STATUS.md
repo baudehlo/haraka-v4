@@ -21,16 +21,20 @@ packages/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md]
   proxy's, so a remote client behind a local proxy looked local).
 - Differential harness v3.4.2 vs v4 CLI (`docs/x-parity/harness`).
 
+- Batch 2, native and tested through createServer: `queue/smtp_forward`, `queue/smtp_proxy`, `queue/lmtp`,
+  `auth/flat_file`, `prevent_credential_leaks` (session credential probe). An install's own plugin file wins over a
+  built-in.
+
 ## Gaps (next)
 
-- Native `queue/smtp_forward` (per-domain), `queue/smtp_proxy`, `auth/flat_file`, `auth/auth_proxy`.
 - CLI: `-o`, `-l`, `--qlist`, `--qstat`, `--qunstick`, `-t`; SIGUSR2.
-- `prevent_credential_leaks` after real AUTH; legacy `server.http.app`; `queue/lmtp` routing; `queue/smtp_bridge`.
 - docs/guide/upgrading-from-v3.md.
+- Documented, not planned unless trivial: `auth/auth_proxy`, `auth/auth_bridge`, `auth/auth_vpopmaild`,
+  `queue/smtp_bridge`, legacy `server.http.app` (express), INTERNALCMD, smtp_forward's per-domain `get_mx`.
 
 ## Numbers
 
-- packages/legacy tests: 102 pass (parity.test.ts 16). packages/plugin-bundled: 100% lines/branches/functions.
+- packages/legacy tests pass (parity.test.ts 15). packages/plugin-bundled: 32 tests, 100% lines/branches/functions.
 - Harness: org plugins 26/27 same as v3 (dcc differs by crash policy); third-party 12 same, 6 fail in both, 1 better,
   3 differ by crash policy.
 
