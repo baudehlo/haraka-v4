@@ -190,6 +190,11 @@ export interface PerUserCollection {
   readonly includeInAvailability?: Collection['includeInAvailability']
   readonly defaultAlertsWithTime?: Collection['defaultAlertsWithTime']
   readonly defaultAlertsWithoutTime?: Collection['defaultAlertsWithoutTime']
+  /**
+   * WebDAV dead properties the sharee set (its client's own state, e.g. Apple's): over the owner's, by name. A patch
+   * names only the properties it changes; null removes the sharee's value.
+   */
+  readonly deadProperties?: Collection['deadProperties']
 }
 
 /** jmap-calendars §5.4: per-user event properties, for the event and per recurrence id. */
@@ -433,4 +438,5 @@ export const PER_USER_COLLECTION_FIELDS = [
   'includeInAvailability',
   'defaultAlertsWithTime',
   'defaultAlertsWithoutTime',
+  'deadProperties',
 ] as const satisfies readonly (keyof CollectionPatch & keyof PerUserCollection)[]

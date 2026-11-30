@@ -20,7 +20,14 @@ import {
   UidConflictError,
   type VCardCodec,
 } from '@haraka/groupware'
-import type { Actor, GroupwareView, PerUserEvent, SharingPrincipal, SharingService } from '@haraka/store'
+import {
+  type Actor,
+  type GroupwareView,
+  PER_USER_COLLECTION_FIELDS,
+  type PerUserEvent,
+  type SharingPrincipal,
+  type SharingService,
+} from '@haraka/store'
 import type { HttpClient } from 'haraka'
 import { calendarQuery, freeBusyQuery } from './caldav.ts'
 import { addressbookQuery } from './carddav.ts'
@@ -229,6 +236,14 @@ async function mayScheduleAs(req: DavRequest, r: Resource, as: SchedulingAs, pla
 }
 
 const CALDAV_PRIVILEGE = (local: string) => `{urn:ietf:params:xml:ns:caldav}${local}` as DavPrivilege
+
+const PER_USER_FIELDS = new Set<string>(PER_USER_COLLECTION_FIELDS)
+
+/** A property change a sharee makes on its own copy: a dead property, or a live one patching per-user fields only. */
+function perUser(el: XmlElement, value: XmlElement | null, r: Resource): boolean {
+  const live = liveProperty(el.name)
+  return live?.patch === undefined || Object.keys(live.patch(value, r)).every((k) => PER_USER_FIELDS.has(k))
+}
 
 /** A view's refusal of a known resource as RFC 3744 §7.1.1 need-privileges. */
 const denied =
@@ -612,11 +627,29 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const result = collectionChanges(r, changes, false)
     if (!result.ok) return multistatus([propstatResponse(r.href, grouped(result.results))])
     const store = await req.store(r.account as AccountId)
-    // a sharee's own copy takes the per-user properties; the others need `x` (DESIGN §1), which the view checks
-    await store
+    // a sharee's own copy takes the per-user properties, dead ones included; the others need `x` (DESIGN §1), which the
+    // view checks. PROPPATCH is atomic (RFC 4918 §9.2): the refused properties are 403, the rest 424.
+    const refused = await store
       .updateCollection((r.collection as NonNullable<Resource['collection']>).id, result.patch, req.origin, req.signal)
-      .catch(denied(r.href, '{DAV:}write-properties'))
-    return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
+      .then(
+        () => false,
+        (err: unknown) => {
+          if (err instanceof GroupwareError && err.code === 'GW_NO_PERMISSION') return true
+          throw err
+        },
+      )
+    if (!refused) return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
+    const need = needPrivileges(r.href, '{DAV:}write-properties').condition as XmlElement
+    return multistatus([
+      propstatResponse(
+        r.href,
+        grouped(
+          changes.map(([el, value]): [XmlElement, number, XmlElement?] =>
+            perUser(el, value, r) ? [el, 424] : [el, 403, need],
+          ),
+        ),
+      ),
+    ])
   }
 
   /** SH32: the owner sets a proxy group's members; nothing else of it is writable. */

@@ -15,7 +15,9 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
   the sharer's rights; `DAV:invite`, `CS:invite`, `DAV:acl` (read-only), `DAV:share-access`, `CS:allowed-sharing-modes`;
   owner privileges gain `read-acl`, `write-acl`, `share`.
 - **Per-user data (SH21).** Sharees read the owner's events with their own VALARMs and TRANSP (derived ETag);
-  alarm/TRANSP-only PUTs go to `setPerUser` (`s`); content changes keep the owner's alarms.
+  alarm/TRANSP-only PUTs go to `setPerUser` (`s`); content changes keep the owner's alarms. A sharee's calendar
+  properties (displayname, colour, order, zone, transp and dead properties, as Apple Calendar sets them) are its own
+  (`PerUserCollection.deadProperties`, docs/wp0/changes.md); refused owner-level properties answer 207 per property.
 - **Delegation (SH32, SH33).** `/dav/principals/<account>/calendar-proxy-read|write/` as views of the calendar
   templates; PROPPATCH `group-member-set` by the owner; `CS:calendar-proxy-read-for|write-for`, `DAV:group-membership`;
   expand-property REPORT. A delegate's writes schedule as the owner with SENT-BY (template `iw` / `1`), iMIP From the
@@ -44,9 +46,6 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
 - CalDAVTester's other sharing suites (sharing-groups, -invites, -proxies, -sync, -notification-sync, …) are not in
   the run; most test the invitation flow. tsdav has no sharing API; `tsdav.test.ts` covers a shared calendar found as a mount by `fetchCalendars` and written through it.
 - **Client-facing gaps (Apple Calendar):**
-  - No per-user dead properties for sharees and delegates (CalendarServer's per-proxy properties): a sharee's
-    PROPPATCH that includes a dead property fails as a whole (403 need-privileges, the rest 424); the live per-user
-    properties (displayname, calendar-color, calendar-order, timezone, transp) work.
   - CS:invite / DAV:invite are shown only to holders of `a` (SH42), so a sharee's client cannot list the other sharees.
   - Notifications are written already accepted (`invite-accepted`, SH31): clients show no accept/decline prompt.
 - The other CalDAVTester differences in `conformance/dav/expected.json` are deliberate (404 for unknown, SH5) or
@@ -61,6 +60,8 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
 - `conformance/dav/server.ts`: builds a `SharingService` (the handler's new `sharing` option) and a principal search.
 - `conformance/dav/caldavtester.ts`: `--suite sharing`; `fixed` lists only files the run ran.
 - `conformance/dav/expected.json`: the sharing suites' differences; six CardDAV aclreports entries now pass.
+- `packages/store/src/sharing/{contract,groupware-view}.ts` and `packages/store/test/sharing-units.test.ts`: per-user
+  dead properties (S4-28, docs/wp0/changes.md).
 - `packages/haraka/test/jmap-groupware.test.ts`: its fixture directory gains `principalByAccount` (the sharing service
   finds an account's owner there, as SQL and LDAP directories do).
 

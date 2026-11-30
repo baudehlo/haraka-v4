@@ -187,7 +187,9 @@ export function groupwareView(
         }))
       : null
     if (isOwner) return { ...c, myRights: rights, acl }
-    return { ...c, ...SHAREE_DEFAULTS, ...mine.get(c.id), myRights: rights, acl } as VisibleCollection
+    const own = mine.get(c.id)
+    const deadProperties = { ...c.deadProperties, ...own?.deadProperties }
+    return { ...c, ...SHAREE_DEFAULTS, ...own, deadProperties, myRights: rights, acl } as VisibleCollection
   }
 
   const mine = async (signal?: Cancellable) =>
@@ -266,6 +268,13 @@ export function groupwareView(
       for (const [k, v] of Object.entries(patch)) (PER_USER.has(k) ? own : rest)[k] = v
       const { collection } = await need(id, Object.keys(rest).length ? 'x' : 'l', signal)
       if (Object.keys(rest).length) await inner.updateCollection(id, rest as CollectionPatch, origin, signal)
+      if (own.deadProperties) {
+        const dead: Record<string, string> = { ...(await mine(signal)).get(id)?.deadProperties }
+        for (const [k, v] of Object.entries(own.deadProperties as CollectionPatch['deadProperties'] & object))
+          if (v === null) delete dead[k]
+          else dead[k] = v
+        own.deadProperties = dead
+      }
       if (Object.keys(own).length) {
         await publish(await sd.setPerUserCollection(principal, id, own as PerUserCollection, signal), collection.kind)
         if ('isSubscribed' in own) await core.hooks.recount(principal, ctx.account, signal)

@@ -23,7 +23,7 @@ store it reads.
   unknown objects are 404. Shared collections the user subscribed are mounted in its own home as
   `shared-<owner login>-<name>`. POST `DAV:share-resource` (draft-pot-webdav-resource-sharing-04) or Apple `CS:share`
   shares a calendar or address book instantly; `DAV:invite`, `CS:invite`, `DAV:acl` (read-only) and
-  `DAV:share-access` show it. Sharees keep their own VALARMs and TRANSP. Delegation through Apple's
+  `DAV:share-access` show it. Sharees keep their own VALARMs and TRANSP, and their own calendar properties (dead ones included). Delegation through Apple's
   `calendar-proxy-read`/`-write` group principals (PROPPATCH `group-member-set`), `calendar-proxy-*-for`, and the
   expand-property and principal-property-search REPORTs; a delegate schedules for the owner with SENT-BY. Free/busy of other users needs their `0`
   right. A read-only `directory` address book lists the user's tenant. A notification collection shows sharing changes
@@ -95,7 +95,7 @@ differences are listed in `conformance/dav/expected.json`, Radicale differences 
 - No CalDAV REPORTs (`calendar-query`, `calendar-multiget`, `free-busy-query`) and no MKCALENDAR; no implicit
   scheduling (no iMIP service is provided).
 - expand-property only on principals and proxy groups.
-- Sharing: mount URL names are fixed; home-wide REPORTs skip mounts; no per-user dead properties for sharees.
+- Sharing: mount URL names are fixed; home-wide REPORTs skip mounts.
 - The codec accepts control characters and repeated UIDs that CalDAVTester expects refused.
 
 Details: [docs/s4-dav/STATUS.md](../../docs/s4-dav/STATUS.md), [docs/s4-dav/DECISIONS.md](../../docs/s4-dav/DECISIONS.md),
