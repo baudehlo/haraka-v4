@@ -1,0 +1,98 @@
+# @haraka/outbound
+
+Outbound mail delivery: MX routing, connection pools, retries, DSNs, TLS policy (MTA-STS, DANE, REQUIRETLS, TLS-RPT)
+and DKIM signing. The built-in `outbound` service (`config/services` line `outbound`) runs in the server process and
+delivers the queue's `remote`, `dsn` and `report` items over the SMTP client engine.
+
+## What it does
+
+- MX: preference order with random ties, implicit MX, Null MX (556 5.1.10), NXDOMAIN bounces, every other DNS error
+  defers; address literals; IPv4/IPv6 order (`address_preference`); local-address MX filtered unless `local_mx_ok`.
+- SMTP client over `@haraka/smtp` and `@haraka/wire`: EHLO with HELO fallback, LHLO, pipelined MAIL/RCPT/DATA,
+  STARTTLS and re-EHLO, AUTH PLAIN/LOGIN, SIZE/8BITMIME/SMTPUTF8/DSN/REQUIRETLS only where offered, RFC 5321
+  §4.5.3.2 timeouts.
+- Transport: tries every MX and address; connection failures move on, transaction replies are final; per-recipient
+  outcomes.
+- Pools: RSET on checkout, `max_messages` per connection, idle QUIT; reuse only when the TLS policy is still met.
+- Scheduler: per-destination leases, `max_connections`, `max_per_destination`, per-class limits (`dsn`, `report`);
+  a throttle reply halves a destination's limit; wakes on `onReady` plus a poll; crash → defer → quarantine after N.
+- Retries: replies classified (greylist, throttle, dns, connection, timeout, tls, protocol, transient, permanent);
+  schedule with `*n` repeats, jitter and class minimums; past `max_age` it bounces 5.4.7 with the last error.
+- DSNs: RFC 3464 multipart/report, RET FULL/HDRS, ENVID, ORCPT, NOTIFY; one delay DSN per recipient after
+  `delay_notice`; `relayed` DSNs; null-sender mail never bounced; DSNs queued as class `dsn` and DKIM-signed when a
+  key store is present.
+- TLS policy, strictest wins: opportunistic (with cleartext fallback), verify, MTA-STS (discovery, HTTPS fetch,
+  cache in KV or memory, enforce filters MX, testing only reports), DANE (TLSA DANE-EE/DANE-TA against a validating
+  resolver), REQUIRETLS (5.7.30), `TLS-Required: No` waiver.
+- TLS-RPT: collects RFC 8460 results and, when enabled, sends daily reports by HTTPS POST or mail (gzip).
+- Smarthost (`[relay]`): host, port, AUTH, LMTP, implicit TLS.
+- Hooks: `send_email`, `route`, `get_mx`, `tls_policy`, `deferred`, `bounce`, `delivered`, `delayed`, with one
+  terminal event per recipient per attempt.
+- DKIM signing: the native `dkim_sign` plugin on `queue_outbound` signs for the From domain (else the envelope
+  sender's) with every key of that domain: RSA-SHA256 and Ed25519-SHA256, simple/relaxed, oversigning, `x=`; keys from
+  `dkimKeyStoreRef` or `config/dkim/<domain>/<selector>.pem`.
+- Log lines of a delivery carry `queue_id`, `trace_id`, the original `txn_id` and `tenant`;
+  `haraka:delivery:start`/`end` diagnostics channels.
+
+## Public API
+
+- Service: `outboundService(options?)` → `ServiceFactory` (options `transports`, `dialer`, `stsFetch`, `ca`,
+  `hostname`). Needs `queueStoreRef` and `dnsServiceRef`; uses `kvServiceRef`, `clockServiceRef`,
+  `metricsServiceRef`, `directoryServiceRef` and `dkimKeyStoreRef` when present. Provides `tlsReportsServiceRef`.
+- `dkimSignPlugin(options?)`, `dkimKeyStoreRef`, `dkimSignConfigShape`, `fileKeyStore`, `memoryKeyStore`,
+  `signMessage`, `signHeaders`, `BodyHasher`.
+- Building blocks: `OutboundRunner`, `SmtpTransport`, `ConnectionPool`, `StsResolver`, `httpsStsFetch`,
+  `TlsReportCollector`, `sendTlsReports`, `stubResolver`, `matchTlsa`, the MX resolver, the DSN builder, the reply
+  classifier, `outboundHookTable`, `deliveryContext`.
+- `outboundConfigShape`, `toSettings`, `hostPort`.
+
+## Configuration
+
+`outbound.ini` (every key has a default; scheduling, retry, DSN and TLS settings follow reloads, pool and timeouts
+apply at start):
+
+| Section | Keys (defaults) |
+| --- | --- |
+| `[main]` | `enabled` (true), `me` (host name), `max_connections` (100), `max_per_destination` (10), `address_preference` (`prefer-ipv4`; `prefer-ipv6`, `ipv4`, `ipv6`), `local_mx_ok` (false), `lease` (10m), `poll` (5s) |
+| `[classes]` | `dsn` (2), `report` (2) |
+| `[pool]` | `max_messages` (100), `idle` (30s) |
+| `[timeouts]` | `connect` (30s), `greeting` (5m), `command` (5m), `data_end` (10m) |
+| `[retry]` | `schedule` (`1m,5m,10m,20m,40m,1h*2,2h*2,4h*4,8h*12`), `max_age` (5d), `delay_notice` (4h), `quarantine_after_crashes` (5) |
+| `[dsn]` | `ret` (`HDRS`), `max_full` (10MB) |
+| `[tls]` | `mode` (`opportunistic`; `none`, `verify`), `verify_domains`, `no_tls_domains`, `mta_sts` (true), `dane` (false), `dane_resolver`, `min_version` (`TLSv1.2`), `ca` |
+| `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
+| `[relay]` | `host`, `port` (25), `user`, `pass`, `lmtp` (false), `implicit_tls` (false) |
+
+`dkim_sign.ini [main]`: `canonicalization` (`relaxed/relaxed`), `headers`, `oversign`, `expire` (0 = no `x=`),
+`keys_dir` (`dkim`, relative to the config directory). Add `dkim_sign` to `config/plugins` to sign.
+
+## Standards
+
+RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6152, 6376 (DKIM), 6522, 6531, 6533,
+7505 (Null MX), 7672 (DANE for SMTP), 8301, 8314, 8460 (TLS-RPT), 8461 (MTA-STS), 8463 (Ed25519 DKIM), 8689
+(REQUIRETLS).
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/queue`, `@haraka/smtp`, `@haraka/wire`, `@haraka/auth`,
+  `haraka` (service types).
+- Used by: `haraka` (built-in `outbound` service and `dkim_sign` plugin), `onboard` (DKIM keys), `plugin-bundled`.
+
+## Tests
+
+```sh
+node --test 'packages/outbound/test/**/*.test.ts'
+node conformance/outbound/postfix.ts      # black-box delivery to Postfix in a container (Docker)
+node bench/outbound/run.ts --messages 2000
+```
+
+The tests deliver to a v4-engine SMTP sink over TCP (`conformance/outbound`), with a fake DNS zone and a test CA.
+
+## Limits and gaps
+
+- The crash count for quarantine is in memory; a restart resets it.
+- After a mid-DATA failure the next MX is tried on the next attempt.
+- An expired lease from a crashed process becomes a deferral in the store; outbound fires no `deferred` hook for it.
+- DANE needs a DNSSEC-validating resolver on a trusted path (`dane_resolver`).
+
+Details: [docs/s-outbound/STATUS.md](../../docs/s-outbound/STATUS.md), [docs/s-outbound/DECISIONS.md](../../docs/s-outbound/DECISIONS.md).
