@@ -22,7 +22,9 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
 - Oracles: tsdav (MIT) client test (discovery via well-known, address book listing, create/read/update with
   If-Match, 412 on a stale ETag, sync-collection, delete). CalDAVTester (Apache-2.0) CardDAV suites in a
   `python:2.7-slim` container: 223 tests, 129 ok, 37 skipped (features we do not claim), 57 documented differences in
-  `conformance/dav/expected.json`, 0 unexpected.
+  `conformance/dav/expected.json`, 0 unexpected. Radicale 3.9.2 black-box differential: 32 steps, 11 differences,
+  each documented in `conformance/dav/radicale-expected.json` (every one is Radicale departing from an RFC, a layout
+  difference, or 200 vs 204); sync, query and multiget answers match.
 - Tests: `packages/dav/test` (XML, WebDAV, CardDAV, units), `packages/haraka/test/dav.test.ts` (SQLite composition,
   Basic via the directory, the web verifier). Coverage of `packages/dav/src`: 99.8% lines, 96.4% branches, 98.3%
   functions; `paths.ts`/`privileges.ts` 100%.
@@ -31,7 +33,6 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
 
 - No groupware quota (V14) and no other users' principals (V4): both wait for a directory lookup by account (R2).
 - Store processes do not shut down after an account was opened (R3, store-sqlite).
-- Radicale differential not run yet.
 - CalDAVTester differences worth closing: control characters and repeated UIDs accepted by the codec (R5).
 - No expand-property / principal-property-search REPORTs (iOS uses them for discovery niceties, not for sync).
 
@@ -41,6 +42,7 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
 node --test packages/dav/test/*.test.ts packages/haraka/test/dav.test.ts
 node --test --experimental-test-coverage --test-coverage-include='packages/dav/src/**' --test-force-exit packages/dav/test/*.test.ts packages/haraka/test/dav.test.ts
 node conformance/dav/caldavtester.ts --output conformance/work/caldavtester.log   # docker; clones CalDAVTester + PyCalendar
+node conformance/dav/radicale.ts --start-radicale --radicale-port 40232                # docker
 node conformance/dav/server.ts --port 40080                                       # a DAV server for manual clients
 npm run ci
 ```
