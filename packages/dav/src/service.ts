@@ -25,10 +25,11 @@ import { createScheduler, itipAppliedRef } from './scheduling/scheduler.ts'
 
 /**
  * The DAV header (RFC 4918 §10.1): no locking (class 2), so Finder-style WebDAV mounts are read-only; calendar and
- * contacts clients do not lock.
+ * contacts clients do not lock. `calendar-proxy`, `resource-sharing` (draft-pot) and `calendarserver-sharing` tell
+ * clients about delegation and sharing (SH31, SH32).
  */
 export const DAV_COMPLIANCE =
-  '1, 3, access-control, calendar-access, addressbook, extended-mkcol, calendar-auto-schedule, calendar-no-timezone'
+  '1, 3, access-control, calendar-access, addressbook, extended-mkcol, calendar-auto-schedule, calendar-no-timezone, calendar-proxy, resource-sharing, calendarserver-sharing'
 
 /**
  * `davService(options)` returns the `ServiceFactory` s-server lists in `config/services` (D4). Its service mounts

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, Grantee } from '@haraka/core'
 import { parseXml, textOf } from '@haraka/dav'
+import type { VisibleCollection } from '@haraka/store'
 import { email, ics, sharingServer, type SharingServer } from './sharing-server.ts'
 import { find, props, statuses, text } from './support.ts'
 
@@ -505,7 +506,7 @@ describe('sharing edges', () => {
     assert.equal(p.get('{DAV:}share-resource-uri')?.status, 404)
     const bobs = await x.sharing.openGroupware(await x.actor('alice'), 'alice' as AccountId)
     const wide = await bobs.collectionByName('calendar', 'wide')
-    assert.equal(wide?.acl?.find((e) => e.identifier === 'bob')?.rights, 'lrs0')
+    assert.equal((wide as VisibleCollection | null)?.acl?.find((e) => e.identifier === 'bob')?.rights, 'lrs0')
   })
 
   it('shares an address book with its presets', async () => {
