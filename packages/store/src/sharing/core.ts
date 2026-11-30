@@ -86,6 +86,10 @@ const aclRights = (kind: ShareKind, acl: readonly AclEntry[], grantee: string) =
 
 /** What the service lends the core: opening stores and walking every object of an account. */
 export interface SharingHooks {
+  /** The owner's first open creates its account, as `GroupwareService.open` does (DAV and JMAP rely on it). */
+  ensureAccount(account: AccountId, signal?: Cancellable): Promise<void>
+  /** Whether the account exists in the store; a sharee never creates one. */
+  exists(account: AccountId, signal?: Cancellable): Promise<boolean>
   /** The account opened with a principal's per-user state. */
   openFor(account: AccountId, principal: PrincipalId, signal?: Cancellable): Promise<AccountStore>
   /** The principal's subscribed objects in an account, into the index (RFC 9670 §1.4 session list). */
@@ -142,6 +146,9 @@ export class SharingCore {
     const isOwner = owner?.id === actor.principal
     const self = isOwner ? owner : await this.principals.principal(actor.principal, signal)
     if (!owner || !self) throw hidden()
+    if (isOwner) await this.hooks.ensureAccount(account, signal)
+    // a missing account answers as one without rights
+    else if (!(await this.hooks.exists(account, signal))) throw hidden()
     await this.prepare(account, owner, signal)
     return {
       actor,

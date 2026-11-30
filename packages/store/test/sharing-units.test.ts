@@ -7,6 +7,10 @@ import {
   type ChangeBeacon,
   type ChangeOrigin,
   createMemoryGroupwareDriver,
+  createMemoryShareIndex,
+  createSharingService,
+  DEFAULT_GROUPWARE_DEFAULTS,
+  groupwareSharingDriver,
   type MailView,
   MemoryTables,
   onlyReplies,
@@ -15,7 +19,7 @@ import {
 } from '@haraka/store'
 import { sharingRowsTests } from '../../../conformance/sharing/rows-kit.ts'
 import { invitation } from '../../../conformance/sharing/matrix-kit.ts'
-import { CAST } from '../../../conformance/sharing/principals.ts'
+import { CAST, fixtureResolver } from '../../../conformance/sharing/principals.ts'
 import { memorySharingHarness, openWorld, type World } from '../../../conformance/sharing/world.ts'
 import { card, event } from '../../../conformance/store/groupware-fixture.ts'
 import { collect, input, message, readAll } from '../../../conformance/store/kit.ts'
@@ -467,6 +471,24 @@ describe('sharing service details', () => {
       true,
     )
     await v.close()
+  })
+
+  it('a store failure while checking that an account exists is not taken for a missing account', async () => {
+    const down = { ...w.store, open: async () => Promise.reject(new StoreError('STORE_UNAVAILABLE', 'down')) }
+    const principals = fixtureResolver(Object.values(CAST))
+    const sharing = createSharingService({
+      store: down,
+      groupware: w.groupware,
+      driver: groupwareSharingDriver({
+        groupware: w.parts.groupware,
+        index: createMemoryShareIndex(),
+        defaults: DEFAULT_GROUPWARE_DEFAULTS,
+      }),
+      principals,
+      notifier: w.notifier,
+    })
+    await assert.rejects(sharing.openMail(bob, ALICE), code('STORE_UNAVAILABLE'))
+    await assert.rejects(w.sharing.openMail(bob, 'gina' as AccountId), code('STORE_NO_MAILBOX'))
   })
 
   it('switched off: only the own account, and no sharee opens anything', async () => {
