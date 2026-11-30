@@ -26,7 +26,12 @@ Decisions: [DECISIONS.md](DECISIONS.md).
 - **Scheduling for the owner** (SH33): in another's calendar a change schedules as the owner with the user as
   SENT-BY, needing the owner's calendar template `iw` (invite, cancel) or `1` (reply); events a delegate creates are
   organized by the owner.
-- **Push** (SH17): channels cover the session accounts through the user's views and follow `watchAccess`.
+- **Push** (SH17): EventSource, WebSocket and Web Push cover the session accounts through the user's views and follow
+  `watchAccess`; CalendarAlerts fire for the own account and for subscribed shared calendars (the user's own alerts
+  on its visible calendars, SH21).
+- **Company directory** (SH34): a read-only `directory` address book in the user's own account (`store.ini [sharing]
+  directory_book`): the tenant's individuals, shared accounts and groups (with members), as CardDAV serves it; writes
+  are `forbidden`; address lookups see it, so Autosaved skips colleagues; MCP `contacts_search` finds them.
 - **MCP** (SH28): `account` argument on mail, calendar and contacts tools; `mail_list_accounts`; send-as through
   submission.
 - **Matrix**: `packages/jmap/test/sharing-matrix.test.ts` runs all 37 `jmap` rows (every `expandMatrix` case),
@@ -38,9 +43,9 @@ Decisions: [DECISIONS.md](DECISIONS.md).
 ## Gaps
 
 - Per-user event properties per occurrence (`PerUserEvent.overrides`) are not read or written through JMAP.
-- CalendarAlert push for shared calendars; Web Push of shared accounts (S3-8).
 - Principal/getAvailability never shows event details (`showDetails`).
-- The virtual `directory` address book (SH34) is not offered over JMAP.
+- The directory book's changes are not in AddressBook/ContactCard `/changes` (the directory keeps no change log);
+  get and query always see the current directory (read at most once a minute per account).
 - Delegation has no /changes and does not expose the seen mode (`AccountSharingSettings`); admins use the admin API.
 
 ## Re-run

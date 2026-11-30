@@ -52,6 +52,7 @@ import { WebPush } from './push/subscription.ts'
 import type { VapidKeys } from './push/vapid.ts'
 import { CloseCode, upgradeWebSocket } from './push/websocket.ts'
 import { CalendarAlerts } from './calendars/alerts.ts'
+import type { CalendarAlert } from '@haraka/groupware'
 import { Groupware, type SchedulingSender } from './calendars/gw.ts'
 import { type NotificationInput, recordCalendarEventNotification } from './calendars/notification.ts'
 import {
@@ -255,7 +256,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     (account) => shareNotificationStates(account, sharing),
   )
   const webPush = new WebPush({
-    hub,
+    subscribe: (user, send) => subscribeUser(user, null, send),
     log: opts.log,
     ...(opts.vapid ? { vapid: opts.vapid } : {}),
     maxAgeMs: opts.maxSubscriptionAgeMs ?? 7 * 86_400_000,
@@ -794,12 +795,53 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   }
 
   /** RFC 8620 §7.3 EventSource. */
+  /**
+   * CalendarAlerts of the user's own account and of each shared account with a subscribed calendar (SH21), following
+   * the user's access.
+   */
+  async function watchAlerts(
+    alerts: CalendarAlerts,
+    principal: JmapPrincipal,
+    emit: (alert: CalendarAlert) => void,
+    log: Logger,
+  ): Promise<() => void> {
+    const stops = new Map<AccountId, () => void>()
+    let stopped = false
+    const follow = async () => {
+      const ids = (await accessible(principal))
+        .filter((a) => a.namespace === 'personal' || (a.subscribed && a.kinds.includes('calendar')))
+        .map((a) => a.account)
+      for (const [id, stop] of stops)
+        if (!ids.includes(id)) {
+          stop()
+          stops.delete(id)
+        }
+      for (const id of ids) {
+        const account = await openAccount(principal, id)
+        if (!stopped && !stops.has(id))
+          stops.set(
+            id,
+            alerts.watch(account, emit, (err) => log.warn('calendar alerts failed', err)),
+          )
+      }
+    }
+    await follow()
+    const state = await userState(principal)
+    const onAccess = () => void follow().catch((err) => log.warn('following calendar alerts failed', err as Error))
+    state.onAccess.add(onAccess)
+    return () => {
+      stopped = true
+      state.onAccess.delete(onAccess)
+      for (const stop of stops.values()) stop()
+    }
+  }
+
   async function eventSource(request: Request, principal: JmapPrincipal, log: Logger, signal: Cancellable) {
     const params = new URL(request.url).searchParams
     const types = (params.get('types') || '*').split(',')
     const closeAfter = params.get('closeafter') === 'state'
     const ping = Math.min(Number(params.get('ping') ?? 0) || 0, opts.maxPingSeconds ?? 300)
-    const account = await openAccount(principal)
+    await openAccount(principal)
     const encoder = new TextEncoder()
     let open = true
     let stop = () => {}
@@ -821,11 +863,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         // draft-ietf-jmap-calendars §6.4: the CalendarAlert pseudo-type, sent as the `calendarAlert` event
         const stopAlerts =
           alerts && (types.includes('*') || types.includes('CalendarAlert'))
-            ? alerts.watch(
-                account,
-                (a) => write('calendarAlert', a),
-                (err) => log.warn('calendar alerts failed', err),
-              )
+            ? await watchAlerts(alerts, principal, (a) => write('calendarAlert', a), log)
             : () => {}
         stop = () => {
           open = false

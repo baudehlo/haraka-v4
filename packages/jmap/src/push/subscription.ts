@@ -8,7 +8,8 @@ import { visible } from '../objects.ts'
 import { CAP } from '../protocol.ts'
 import { applyPatch, checkState, pick, SetResult } from '../standard.ts'
 import { fromBase64url } from './base64url.ts'
-import type { Changed, PushHub } from './hub.ts'
+import type { JmapPrincipal } from '../protocol.ts'
+import type { Changed } from './hub.ts'
 import type { VapidKeys } from './vapid.ts'
 import { type PushTarget, sendPush } from './webpush.ts'
 
@@ -18,7 +19,8 @@ export const PUSH_PROPERTIES = ['id', 'deviceClientId', 'verificationCode', 'exp
 const TYPE = 'PushSubscription'
 
 export interface WebPushOptions {
-  readonly hub: PushHub
+  /** Pushes every account of the user's session, following its access (the server's channels do the same, SH17). */
+  readonly subscribe: (user: JmapPrincipal, send: (changed: Changed) => void) => Promise<() => void>
   readonly log: Logger
   readonly vapid?: VapidKeys & { readonly subject: string }
   readonly maxAgeMs: number
@@ -79,14 +81,9 @@ export class WebPush {
     }
     if (running) return
     this.#active.set(account.id, () => {})
-    const stop = await this.#opts.hub.subscribe(
-      account.access?.principal ?? account.owner,
-      [account.id],
-      null,
-      (changed) => {
-        this.#deliver(account, changed).catch((err) => this.#opts.log.warn('web push failed', err as Error))
-      },
-    )
+    const stop = await this.#opts.subscribe(account.access?.principal ?? account.owner, (changed) => {
+      this.#deliver(account, changed).catch((err) => this.#opts.log.warn('web push failed', err as Error))
+    })
     this.#active.set(account.id, stop)
   }
 

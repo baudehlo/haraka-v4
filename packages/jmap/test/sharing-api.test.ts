@@ -862,4 +862,70 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.equal(saved[0][1].ids.length, 1)
     assert.equal(saved[1][1].ids.length, 1, 'only the directory card')
   })
+
+  it("fires the user's own alerts of a subscribed shared calendar, never the owner's (SH21)", async () => {
+    const { o, account } = await owner()
+    const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z')
+    const soon = iso(Date.now() + 2500)
+    const start = new Date(Date.now() + 3_600_000).toISOString().slice(0, 19)
+    const absolute = { '@type': 'Alert', action: 'display', trigger: { '@type': 'AbsoluteTrigger', when: soon } }
+    const made = await w.call(o, [
+      ['Calendar/set', { accountId: account, create: { c: { name: 'Shared' } } }, 'c'],
+      [
+        'CalendarEvent/set',
+        {
+          accountId: account,
+          create: {
+            e: { calendarIds: { '#c': true }, title: 'x', start, timeZone: 'Etc/UTC', alerts: { owners: absolute } },
+          },
+        },
+        'e',
+      ],
+    ])
+    const cal = made[0][1].created.c.id
+    const ev = made[1][1].created.e.id
+    one(
+      await w.call(o, [
+        [
+          'Calendar/set',
+          {
+            accountId: account,
+            update: { [cal]: { [`shareWith/${pid(bob)}`]: { mayReadItems: true, mayUpdatePrivate: true } } },
+          },
+          's',
+        ],
+      ]),
+    )
+    one(
+      await w.call(bob, [
+        ['CalendarEvent/set', { accountId: account, update: { [ev]: { alerts: { bobs: absolute } } } }, 's'],
+      ]),
+    )
+    const res = await fetch(`${w.url}/jmap/eventsource?types=CalendarAlert&closeafter=no&ping=0`, {
+      headers: { authorization: `Basic ${Buffer.from(`${bob.name}:pw-${bob.id}`).toString('base64')}` },
+    })
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+    const alerts: Json[] = []
+    let buf = ''
+    const reading = (async () => {
+      for (;;) {
+        const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }))
+        if (done) return
+        buf += new TextDecoder().decode(value)
+        for (const m of buf.matchAll(/event: calendarAlert\ndata: (.*)\n\n/g)) alerts.push(JSON.parse(m[1] as string))
+        buf = buf.slice(buf.lastIndexOf('\n\n') + 2)
+      }
+    })()
+    try {
+      await until(() => (alerts.length ? alerts : undefined), 8000)
+      await new Promise((r) => setTimeout(r, 300))
+      assert.deepEqual(
+        alerts.map((a) => [a.accountId, a.calendarEventId, a.alertId]),
+        [[account, ev, 'bobs']],
+      )
+    } finally {
+      await reader.cancel()
+      await reading
+    }
+  })
 })
