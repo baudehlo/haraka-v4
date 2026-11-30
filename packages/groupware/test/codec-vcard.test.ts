@@ -257,6 +257,14 @@ describe('vCard parse and serialise (RFC 6350, RFC 2426, RFC 7095)', () => {
     assert.ok(v3.includes('\r\nX-T;VALUE=date-time:2024-01-01T10:10:10Z\r\n'), v3)
   })
 
+  it('writes a 4.0 URI UID as the 3.0 text UID (RFC 2426 §3.6.7)', () => {
+    for (const uid of ['ann', 'urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6']) {
+      const v3 = unfold(serializeVCard(parseVCard(vcard('4.0', `UID:${uid}`, 'FN:Ann')), '3.0'))
+      assert.ok(v3.includes(`\r\nUID:${uid}\r\n`), v3)
+      assert.equal(parseVCard(enc(v3)).card[1].find((p) => p[0] === 'uid')?.[3], uid)
+    }
+  })
+
   it('tolerates a missing VERSION (read as 3.0) and refuses other versions', () => {
     assert.equal(parseVCard(enc('BEGIN:VCARD\nFN:x\nEND:VCARD\n')).version, '3.0')
     invalid(() => parseVCard(vcard('2.1' as '3.0', 'FN:x')), 'version')
