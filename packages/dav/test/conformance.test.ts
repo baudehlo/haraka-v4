@@ -16,6 +16,7 @@ import {
   serverInfo,
 } from '../../../conformance/dav/caldavtester.ts'
 import {
+  CALDAV_STEPS,
   differences,
   main as radicaleMain,
   normaliseMultistatus,
@@ -243,6 +244,7 @@ describe('Radicale differential', () => {
     root: '/dav/',
     principal: '/dav/principals/user01/',
     home: '/dav/addressbooks/user01/',
+    calendarHome: '/dav/calendars/user01/',
   })
 
   it('finds no differences between two of our own servers', async () => {
@@ -250,7 +252,7 @@ describe('Radicale differential', () => {
     try {
       const ours = await runSteps(target(a.url, 'a'), 'user01')
       const theirs = await runSteps(target(b.url, 'b'), 'user01')
-      assert.equal(ours.length, STEPS.length)
+      assert.equal(ours.length, STEPS.length + CALDAV_STEPS.length)
       assert.deepEqual(differences(ours, theirs), [])
       assert.equal(ours.find((r) => r.step === 'PUT stale If-Match')?.status, 412)
       assert.ok(ours.find((r) => r.step === 'delta sync')?.body.some((l) => / 404$/.test(l)))
@@ -260,7 +262,7 @@ describe('Radicale differential', () => {
   })
 
   it('marks a body that is not XML', () => {
-    const c = { t: target('http://x', 'x'), book: '/b/', etags: new Map(), token: '' }
+    const c = { t: target('http://x', 'x'), book: '/b/', calendar: '/c/', etags: new Map(), token: '' }
     assert.deepEqual(normaliseMultistatus('<oops', c), ['<not XML>'])
   })
 
