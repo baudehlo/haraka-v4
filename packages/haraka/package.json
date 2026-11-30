@@ -28,6 +28,7 @@
     "@haraka/mailauth": "*",
     "@haraka/message-index": "*",
     "@haraka/outbound": "*",
+    "@haraka/plugin-bundled": "*",
     "@haraka/queue": "*",
     "@haraka/rspamd": "*",
     "@haraka/search-fts5": "*",

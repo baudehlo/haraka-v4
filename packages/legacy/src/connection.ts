@@ -344,9 +344,16 @@ export interface Connection {
   [k: string]: any
 }
 
-/** haraka-config resolved from the project under test, so `config.get('smtp.ini')` reads its config/ as v3 does. */
+/**
+ * haraka-config resolved from the project under test, so `config.get('smtp.ini')` reads its config/ as v3 does; an
+ * install root without its own copy (a v4 install) uses this package's.
+ */
 export function projectConfig(root = process.cwd()) {
-  return createRequire(`${root}/package.json`)('haraka-config')
+  try {
+    return createRequire(`${root}/package.json`)('haraka-config')
+  } catch {
+    return createRequire(import.meta.url)('haraka-config')
+  }
 }
 
 export function createConnection(client: Client = {}, server: Server = {}, cfg: Cfg = {}) {
