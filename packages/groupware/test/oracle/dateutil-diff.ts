@@ -16,7 +16,8 @@ const N = 40
 
 /** Where dateutil and RFC 5545 part ways (docs/d2-recur/DECISIONS.md R10). */
 export function knownDeviation(rule: string): string | null {
-  if (/BYDAY=[^;]*\d[A-Z]{2}/.test(rule) && /BYDAY=([^;]*,)?[A-Z]{2}(,|;|$)/.test(rule)) return 'numbered and plain BYDAY'
+  if (/BYDAY=[^;]*\d[A-Z]{2}/.test(rule) && /BYDAY=([^;]*,)?[A-Z]{2}(,|;|$)/.test(rule))
+    return 'numbered and plain BYDAY'
   if (rule.includes('FREQ=WEEKLY') && rule.includes('BYSETPOS')) return 'BYSETPOS in the first, partial week'
   if (rule.includes('BYWEEKNO') && /WKST=(?!MO)/.test(rule)) return 'weeks of the previous year under WKST'
   return null
@@ -47,7 +48,16 @@ export function differential(
     writeFileSync(src, JSON.stringify(cases.map((c) => ({ ...c, horizon: horizonMs(c.rule), n: N }))))
     const run = spawnSync(
       'uv',
-      ['run', '--quiet', '--with', 'python-dateutil==2.9.0.post0', 'python3', join(import.meta.dirname, 'rrule_oracle.py'), src, dst],
+      [
+        'run',
+        '--quiet',
+        '--with',
+        'python-dateutil==2.9.0.post0',
+        'python3',
+        join(import.meta.dirname, 'rrule_oracle.py'),
+        src,
+        dst,
+      ],
       { stdio: 'inherit' },
     )
     if (run.status !== 0) throw new Error(`dateutil oracle failed: ${run.status}`)

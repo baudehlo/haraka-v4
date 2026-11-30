@@ -188,7 +188,11 @@ function* expandEvent(
   }
   const futures = [...patches]
     .filter(([, p]) => rangeOf(p) === 'thisandfuture')
-    .map(([rid, patch]) => ({ rid, patch, shift: (typeof patch.start === 'string' ? parseLocal(patch.start) : rid) - rid }))
+    .map(([rid, patch]) => ({
+      rid,
+      patch,
+      shift: (typeof patch.start === 'string' ? parseLocal(patch.start) : rid) - rid,
+    }))
     .sort((a, b) => a.rid - b.rid)
   const futureOf = (rid: number) => futures.findLast((f) => f.rid <= rid)
 
@@ -202,7 +206,8 @@ function* expandEvent(
       utcEnd: endOf(z, localStart, utcStart, duration),
       build: () => {
         const ridText = formatLocal(rid)
-        if (own) return instanceOf(applyPatch({ ...base, start: ridText }, patch as PatchObject), ridText, localStart, master)
+        if (own)
+          return instanceOf(applyPatch({ ...base, start: ridText }, patch as PatchObject), ridText, localStart, master)
         const e = (patch ? applyPatch(base, patch) : structuredClone(base)) as Obj
         return instanceOf(e, ridText, localStart, master)
       },

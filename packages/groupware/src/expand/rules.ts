@@ -41,7 +41,7 @@ const list = (v: JCalValue): JCalValue[] => (Array.isArray(v) ? v : [v])
 
 /** A jCal RECUR value (RFC 7265 §3.6.10) as a JSCalendar rule; `until` stays as written, for the caller's zone. */
 export function recurRule(v: { readonly [part: string]: JCalValue }): { rule: RecurrenceRule; until?: string } {
-  const rule: Record<string, unknown> = { frequency: String(v.freq ?? '').toLowerCase() }
+  const rule: Record<string, unknown> = { frequency: String(v.freq).toLowerCase() }
   const numbers: Record<string, string> = {
     interval: 'interval',
     count: 'count',

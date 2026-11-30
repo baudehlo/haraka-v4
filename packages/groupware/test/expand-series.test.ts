@@ -9,7 +9,7 @@ import {
   recurrenceExpander,
 } from '../src/index.ts'
 import { ical } from './support/codec.ts'
-import { eventOf, ids, iso, spans, take, WIDE } from './support/expand.ts'
+import { eventOf, ids, iso, spans, take } from './support/expand.ts'
 
 const NY = 'America/New_York'
 const base = { '@type': 'Event' as const, uid: 'u', start: '2024-01-01T09:00:00', duration: 'PT1H' }
@@ -111,7 +111,9 @@ describe('RDATE, EXDATE and overrides', () => {
   })
 
   it('reads the RANGE marker in every patch shape and ignores other ranges', () => {
-    const marker = { recurrenceId: { '@type': 'ICalProperty', name: 'recurrence-id', parameters: { range: 'THISANDFUTURE' } } }
+    const marker = {
+      recurrenceId: { '@type': 'ICalProperty', name: 'recurrence-id', parameters: { range: 'THISANDFUTURE' } },
+    }
     const shapes = [
       { 'iCalendar/convertedProperties/recurrenceId': marker.recurrenceId },
       { 'iCalendar/convertedProperties': marker },
@@ -132,7 +134,10 @@ describe('RDATE, EXDATE and overrides', () => {
       ...base,
       recurrenceRule: { frequency: 'daily', count: 3 },
       recurrenceOverrides: {
-        '2024-01-02T09:00:00': { 'iCalendar/convertedProperties/recurrenceId': { parameters: { range: 'X' } }, start: '2024-01-02T11:00:00' },
+        '2024-01-02T09:00:00': {
+          'iCalendar/convertedProperties/recurrenceId': { parameters: { range: 'X' } },
+          start: '2024-01-02T11:00:00',
+        },
       },
     }
     assert.deepEqual(
@@ -179,11 +184,7 @@ describe('RDATE, EXDATE and overrides', () => {
     const range = { start: Date.UTC(2024, 0, 1, 10), end: Date.UTC(2024, 0, 1, 12) }
     assert.deepEqual(ids(take(point, 10, range)), ['2024-01-01T10:00:00', '2024-01-01T11:00:00'])
     const long: JSCalendarEvent = { ...base, duration: 'PT90M', recurrenceRule: { frequency: 'hourly', count: 5 } }
-    assert.deepEqual(ids(take(long, 10, range)), [
-      '2024-01-01T09:00:00',
-      '2024-01-01T10:00:00',
-      '2024-01-01T11:00:00',
-    ])
+    assert.deepEqual(ids(take(long, 10, range)), ['2024-01-01T09:00:00', '2024-01-01T10:00:00', '2024-01-01T11:00:00'])
     const negative: JSCalendarEvent = { ...base, duration: '-PT1H' }
     assert.equal(take(negative)[0]?.utcEnd, Date.UTC(2024, 0, 1, 9))
     const odd: JSCalendarEvent = { ...base, duration: 'junk' }
@@ -216,10 +217,21 @@ describe('rules', () => {
         take({
           ...base,
           start: '2024-01-31T09:00:00',
-          recurrenceRule: { frequency: 'monthly', count: 4, rscale: 'gregorian', byMonthDay, ...(skip ? { skip } : {}) },
+          recurrenceRule: {
+            frequency: 'monthly',
+            count: 4,
+            rscale: 'gregorian',
+            byMonthDay,
+            ...(skip ? { skip } : {}),
+          },
         }),
       ) as string[]
-    assert.deepEqual(monthly(), ['2024-01-31T09:00:00', '2024-03-31T09:00:00', '2024-05-31T09:00:00', '2024-07-31T09:00:00'])
+    assert.deepEqual(monthly(), [
+      '2024-01-31T09:00:00',
+      '2024-03-31T09:00:00',
+      '2024-05-31T09:00:00',
+      '2024-07-31T09:00:00',
+    ])
     assert.deepEqual(monthly('forward'), [
       '2024-01-31T09:00:00',
       '2024-03-01T09:00:00',
@@ -291,7 +303,14 @@ describe('rules', () => {
     ])
     const secondly = take({
       ...base,
-      recurrenceRule: { frequency: 'secondly', interval: 7, count: 4, byHour: [10], byMinute: [5], bySecond: [0, 14, 21] },
+      recurrenceRule: {
+        frequency: 'secondly',
+        interval: 7,
+        count: 4,
+        byHour: [10],
+        byMinute: [5],
+        bySecond: [0, 14, 21],
+      },
     })
     // Every 7 seconds from 09:00:00 meets 10:05 only from the second day.
     assert.deepEqual(ids(secondly), [
@@ -364,12 +383,20 @@ describe('laziness and limits', () => {
   it('throws GW_LIMIT past the instance limit and past the work limit', () => {
     const event: JSCalendarEvent = { ...base, recurrenceRule: { frequency: 'hourly' } }
     const run = (limit: number, expander = recurrenceExpander) => [
-      ...expander.expand(event, { start: Date.UTC(2024, 0, 1), end: Date.UTC(2024, 0, 2) }, { floatingTimeZone: 'Etc/UTC', limit }),
+      ...expander.expand(
+        event,
+        { start: Date.UTC(2024, 0, 1), end: Date.UTC(2024, 0, 2) },
+        { floatingTimeZone: 'Etc/UTC', limit },
+      ),
     ]
     assert.equal(run(15).length, 15)
     assert.throws(() => run(14), limitError)
     assert.throws(() => run(100, createRecurrenceExpander({ maxWork: 10 })), limitError)
-    const counted: JSCalendarEvent = { ...base, start: '1900-01-01T00:00:00', recurrenceRule: { frequency: 'minutely', count: 1e9 } }
+    const counted: JSCalendarEvent = {
+      ...base,
+      start: '1900-01-01T00:00:00',
+      recurrenceRule: { frequency: 'minutely', count: 1e9 },
+    }
     assert.throws(() => take(counted, 1, { start: Date.UTC(2024, 0, 1), end: Date.UTC(2024, 0, 2) }), limitError)
   })
 
@@ -386,13 +413,26 @@ describe('the index with the expander (09 §4, D12)', () => {
   const parse = (b: Uint8Array) => groupwareParser.parseObject('calendar', b, 'x.ics', { window })
 
   it('indexes every instance in the window and gives COUNT rules an end', () => {
-    const p = parse(ical('BEGIN:VEVENT', 'UID:w', 'DTSTART:20240101T090000Z', 'DURATION:PT1H', 'RRULE:FREQ=WEEKLY', 'END:VEVENT'))
+    const p = parse(
+      ical('BEGIN:VEVENT', 'UID:w', 'DTSTART:20240101T090000Z', 'DURATION:PT1H', 'RRULE:FREQ=WEEKLY', 'END:VEVENT'),
+    )
     assert.equal(p.index.instances.length, 105)
     assert.equal(p.index.end, null)
-    const c = parse(ical('BEGIN:VEVENT', 'UID:c', 'DTSTART:20240101T090000Z', 'DURATION:PT1H', 'RRULE:FREQ=DAILY;COUNT=3', 'END:VEVENT'))
+    const c = parse(
+      ical(
+        'BEGIN:VEVENT',
+        'UID:c',
+        'DTSTART:20240101T090000Z',
+        'DURATION:PT1H',
+        'RRULE:FREQ=DAILY;COUNT=3',
+        'END:VEVENT',
+      ),
+    )
     assert.equal(c.index.end, Date.UTC(2024, 0, 3, 10))
     // A COUNT too large to walk to its end leaves the end open.
-    const big = parse(ical('BEGIN:VEVENT', 'UID:b', 'DTSTART:20240101T090000Z', 'RRULE:FREQ=DAILY;COUNT=200000', 'END:VEVENT'))
+    const big = parse(
+      ical('BEGIN:VEVENT', 'UID:b', 'DTSTART:20240101T090000Z', 'RRULE:FREQ=DAILY;COUNT=200000', 'END:VEVENT'),
+    )
     assert.equal(big.index.instances.length, 731)
     assert.equal(big.index.end, null)
     assert.throws(
@@ -469,6 +509,5 @@ describe('the index with the expander (09 §4, D12)', () => {
       p.index.instances.map((i) => iso(i.start)),
       ['2024-01-01T09:00:00Z', '2024-01-02T09:00:00Z'],
     )
-    void WIDE
   })
 })

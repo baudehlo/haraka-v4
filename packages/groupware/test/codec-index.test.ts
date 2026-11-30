@@ -572,7 +572,9 @@ describe('codec odds and ends', () => {
       'bad/PT1H',
     ])
     assert.deepEqual(vcardCodec.parse(vcard('4.0', 'X-T;VALUE=time:1022')).card[1][1], ['x-t', {}, 'time', '10:22'])
-    const todo = bareIndex(ical('BEGIN:VTODO', 'UID:t', 'DUE:20240601T100000Z', 'RRULE:FREQ=DAILY;COUNT=2', 'END:VTODO'))
+    const todo = bareIndex(
+      ical('BEGIN:VTODO', 'UID:t', 'DUE:20240601T100000Z', 'RRULE:FREQ=DAILY;COUNT=2', 'END:VTODO'),
+    )
     assert.equal(todo.instances[0]?.recurrenceId, null)
     assert.equal(index(ical('BEGIN:VEVENT', 'DTSTART:20240601T100000Z', 'END:VEVENT')).uid, '')
     assert.equal(vcardCodec.index(vcardCodec.parse(vcard('4.0', 'N:Doe;Jane')), 'x').fullName, 'Jane Doe')

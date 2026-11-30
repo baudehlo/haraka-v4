@@ -64,7 +64,12 @@ export function ruleCase(shape: RuleShape = {}): fc.Arbitrary<RuleCase> {
       }
       if (subDaily) {
         bymonth = bymonthday = byyearday = bysetpos = undefined
-        const grid = { HOURLY: [1, 2, 3, 4, 6], MINUTELY: [1, 2, 5, 15], SECONDLY: [1, 5, 15, 30] }[r.freq]
+        const grids: Record<string, number[]> = {
+          HOURLY: [1, 2, 3, 4, 6],
+          MINUTELY: [1, 2, 5, 15],
+          SECONDLY: [1, 5, 15, 30],
+        }
+        const grid = grids[r.freq] as number[]
         interval = grid[interval % grid.length] as number
         if (r.freq === 'HOURLY') byhour = onGrid(byhour, r.h, interval)
         if (r.freq === 'MINUTELY') byminute = onGrid(byminute, r.mi, interval)
@@ -75,7 +80,7 @@ export function ruleCase(shape: RuleShape = {}): fc.Arbitrary<RuleCase> {
       if (r.freq === 'WEEKLY') bymonthday = undefined
       const numbered = (r.freq === 'YEARLY' && !byweekno) || r.freq === 'MONTHLY'
       if (byday && (!numbered || (!shape.mixedDays && byday.some(([, n]) => n === 0))))
-        byday = byday.map(([day]) => [day, 0] as [string, number])
+        byday = byday.map(([day]) => [day, 0] as [(typeof WEEKDAYS)[number], number])
       const parts = [`FREQ=${r.freq}`, `INTERVAL=${interval}`]
       if (r.wkst) parts.push(`WKST=${r.wkst}`)
       const lists: [string, number[] | undefined][] = [
@@ -97,10 +102,25 @@ export function ruleCase(shape: RuleShape = {}): fc.Arbitrary<RuleCase> {
 /** How far to look for a case's first instances: rarer rules need longer. */
 export function horizonMs(rule: string): number {
   const freq = /FREQ=(\w+)/.exec(rule)?.[1] as (typeof FREQUENCIES)[number]
-  const days = { YEARLY: 30 * 366, MONTHLY: 10 * 366, WEEKLY: 3 * 366, DAILY: 3 * 366, HOURLY: 40, MINUTELY: 3, SECONDLY: 0.2 }[freq]
+  const days = {
+    YEARLY: 30 * 366,
+    MONTHLY: 10 * 366,
+    WEEKLY: 3 * 366,
+    DAILY: 3 * 366,
+    HOURLY: 40,
+    MINUTELY: 3,
+    SECONDLY: 0.2,
+  }[freq]
   return days * 86_400_000
 }
 
 /** `YYYYMMDDThhmmss` as UTC ms. */
 export const startMs = (s: string): number =>
-  Date.UTC(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)), Number(s.slice(9, 11)), Number(s.slice(11, 13)), Number(s.slice(13, 15)))
+  Date.UTC(
+    Number(s.slice(0, 4)),
+    Number(s.slice(4, 6)) - 1,
+    Number(s.slice(6, 8)),
+    Number(s.slice(9, 11)),
+    Number(s.slice(11, 13)),
+    Number(s.slice(13, 15)),
+  )

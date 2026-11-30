@@ -222,7 +222,8 @@ export function* occurrences(
       if (periodStart < END_DAY * DAY_MS && periodStart <= until) {
         if (!dayMatches(dayNo)) skipTo(((dayNo + 1) * DAY_MS) / (seconds * 1000))
         else if (rank > 4 && byHour && !byHour.includes(hour)) skipTo(((dayNo * 24 + hour + 1) * 3600) / seconds)
-        else if (rank > 5 && byMinute && !byMinute.includes(minute)) skipTo((dayNo * 1440 + hour * 60 + minute + 1) * 60)
+        else if (rank > 5 && byMinute && !byMinute.includes(minute))
+          skipTo((dayNo * 1440 + hour * 60 + minute + 1) * 60)
         else
           candidates = expand(
             [dayNo],

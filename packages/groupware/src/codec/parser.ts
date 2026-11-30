@@ -65,7 +65,10 @@ export function createICalendarCodec(options: CodecOptions = {}): ICalendarCodec
       fromJSCalendar(events, { ...opts, ...(isRuleInstance ? { isRuleInstance } : {}) }),
     index: (ical, opts) => {
       const o = zonesOf(ical, opts)
-      return calendarIndex(ical, o, { ...(expander ? { expander } : {}), events: toJSCalendar(ical, o.timeZones).events })
+      return calendarIndex(ical, o, {
+        ...(expander ? { expander } : {}),
+        events: toJSCalendar(ical, o.timeZones).events,
+      })
     },
   }
 }

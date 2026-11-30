@@ -18,7 +18,9 @@ interface Golden {
 const times = (day: string, list: string) => list.split(',').map((t) => `${day}T${t.padStart(5, '0')}:00`)
 
 const twentyMinutes = (day: string) =>
-  [9, 10, 11, 12, 13, 14, 15, 16].flatMap((h) => [0, 20, 40].map((m) => `${day}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`))
+  [9, 10, 11, 12, 13, 14, 15, 16].flatMap((h) =>
+    [0, 20, 40].map((m) => `${day}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`),
+  )
 
 /** RFC 5545 §3.8.5.3, every RRULE example; all in America/New_York. */
 const GOLDENS: readonly Golden[] = [
@@ -158,10 +160,7 @@ const GOLDENS: readonly Golden[] = [
     title: 'every other year in January to March for 10',
     start: '19970310T090000',
     rules: ['FREQ=YEARLY;INTERVAL=2;COUNT=10;BYMONTH=1,2,3'],
-    expected: [
-      ...dates('1997-03:10'),
-      ...[1999, 2001, 2003].flatMap((y) => dates(`${y}-01:10;${y}-02:10;${y}-03:10`)),
-    ],
+    expected: [...dates('1997-03:10'), ...[1999, 2001, 2003].flatMap((y) => dates(`${y}-01:10;${y}-02:10;${y}-03:10`))],
   },
   {
     title: 'every third year on days 1, 100 and 200',
@@ -261,7 +260,10 @@ const GOLDENS: readonly Golden[] = [
   {
     title: 'every 20 minutes from 9:00 to 16:40',
     start: '19970902T090000',
-    rules: ['FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16;BYMINUTE=0,20,40', 'FREQ=MINUTELY;INTERVAL=20;BYHOUR=9,10,11,12,13,14,15,16'],
+    rules: [
+      'FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16;BYMINUTE=0,20,40',
+      'FREQ=MINUTELY;INTERVAL=20;BYHOUR=9,10,11,12,13,14,15,16',
+    ],
     expected: [...twentyMinutes('1997-09-02'), ...twentyMinutes('1997-09-03')],
     open: true,
   },

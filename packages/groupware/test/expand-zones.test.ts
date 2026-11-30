@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  createICalendarCodec,
   groupwareParser,
   icalendarCodec,
   intlTimeZones,
@@ -11,7 +10,7 @@ import {
   withVTimezones,
 } from '../src/index.ts'
 import { ical } from './support/codec.ts'
-import { eventOf, iso, spans, take } from './support/expand.ts'
+import { iso, spans, take } from './support/expand.ts'
 
 /** RFC 5545 §3.6.5, the first example (every New York rule since 1967) under a TZID no IANA zone has. */
 const RFC_NEW_YORK = [
@@ -272,9 +271,11 @@ describe('VTIMEZONE evaluation (RFC 5545 §3.6.5, RFC 7809)', () => {
     assert.equal(zones.offset('RFC-New-York', Date.UTC(2024, 6, 1)), -4 * HOUR)
     const plain = icalendarCodec.parse(ical('BEGIN:VTIMEZONE', 'TZID:Europe/Paris', 'END:VTIMEZONE'))
     assert.equal(withVTimezones(plain, intlTimeZones), intlTimeZones)
-    const empty = withVTimezones(icalendarCodec.parse(ical('BEGIN:VTIMEZONE', 'TZID:Empty', 'END:VTIMEZONE')), intlTimeZones)
+    const empty = withVTimezones(
+      icalendarCodec.parse(ical('BEGIN:VTIMEZONE', 'TZID:Empty', 'END:VTIMEZONE')),
+      intlTimeZones,
+    )
     assert.equal(empty.offset('Empty', 0), null)
     assert.equal(empty.toUtc('Empty', '2024-01-01T00:00:00'), null)
-    void createICalendarCodec
   })
 })

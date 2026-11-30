@@ -16,6 +16,6 @@ export function todoSeries(ical: JCal, zones: TimeZoneSource): JSCalendarEvent |
     if (!props.some((p) => p[0] === 'dtend' || p[0] === 'duration')) props.push(['duration', {}, 'duration', 'PT0S'])
     return ['vevent', props as JCalComponent[1], c[2]]
   }
-  const comps = ical[2].flatMap((c) => (c[0] === 'vtimezone' ? [c] : c[0] === 'vtodo' ? [asEvent(c)] : []))
+  const comps = ical[2].map((c) => (c[0] === 'vtodo' ? asEvent(c) : c))
   return toJSCalendar([ical[0], ical[1], comps], zones).events.find((e) => e.recurrenceId === undefined)
 }
