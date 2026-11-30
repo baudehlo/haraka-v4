@@ -15,6 +15,7 @@
     "@haraka/auth": "*",
     "@haraka/config": "*",
     "@haraka/core": "*",
+    "@haraka/message-index": "*",
     "@haraka/outbound": "*",
     "@haraka/queue": "*",
     "@haraka/smtp": "*",

@@ -171,7 +171,9 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
     }
   })
 
-  it('prevent_credential_leaks refuses a message holding the sender credentials', async () => {
+  it('prevent_credential_leaks (an install copy of the v3 file, over the native port) reads notes.auth_passwd', async () => {
+    const own = path.join(root, 'plugins', 'prevent_credential_leaks.js')
+    fs.copyFileSync(path.join(bundledPluginsDir, 'prevent_credential_leaks.js'), own)
     const s = await serve(['parity_session', 'rcpt_to.in_host_list', 'prevent_credential_leaks', 'parity_capture'])
     try {
       const body = 'Subject: login\r\n\r\nmy login is alice and the password is s3cret-Pass\r\n'
@@ -179,6 +181,7 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
       assert.equal(last(r), '550 5.7.1 Credential leak detected: never give out your username/password to anyone!')
       assert.equal(last(await session(s.port, { ehlo: 'leaky.test' })), '250 2.0.0 captured')
     } finally {
+      fs.rmSync(own)
       await s.stop()
     }
   })
