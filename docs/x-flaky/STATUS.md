@@ -33,8 +33,6 @@ The groupware tests now reach 100% of `packages/groupware/src` without the prope
 them. IMAP property tests pin their seeds; SMTP reaches 100% without its property tests. No other 100%-list file
 varied across the full runs.
 
-Not changed (root tooling, not mine): with `--test-force-exit`, the spec report of a test file sometimes lost its last
-tests (the `ℹ tests` total varied between 545 and 572 for the same files). Coverage and exit codes were unaffected.
 
 ## 2. d4-dav R5 (codec)
 
@@ -61,6 +59,30 @@ Verdict: a real lost wake-up, bounded by the 30 s rescan, plus test timing.
 - Runs: `fs-store.test.ts` + `conformance.test.ts` 30/30 alongside main's CI and a full coverage run.
 - Gap: a watch started later anywhere in the process (e.g. another store) still restarts the FSEvents stream; changes
   during the restart wait for the rescan (queue README).
+
+## 5. Test count varies between identical runs (parent's item)
+
+Cause: `--test-force-exit` (N9) exits each test file's process as soon as its tests end. On macOS pipe writes are
+asynchronous, so report lines still queued for the runner are lost, and the file's last tests vanish from the count.
+Exit codes still fail the run on a failing test; only the count and the report shrink.
+
+| Groupware tests, 10 runs each | `ℹ tests` |
+| --- | --- |
+| with `--test-force-exit` (spec and tap) | 528–553, 7 of 20 runs short |
+| without it | 553 every run |
+| with it and `tools/coverage/blocking-stdio.ts` | 553 every run (20 of 20) |
+
+`node -e "process.stdout.write('x'.repeat(4 MiB)); process.exit(0)" | wc -c` gives 65536–131072 bytes; with the preload,
+all 4194304. Fix: `tools/coverage/run.ts` loads `blocking-stdio.ts` into every test process (`--import`); it makes
+stdout and stderr block. Test: `test/tools/coverage.test.ts` "a test process that exits at once still delivers
+everything it wrote to a pipe". `npm test` needs the same flag (requests.md R1).
+
+Conditional registration: none found. Every Docker/Postgres/Valkey suite (store-postgres, auth directory-postgres,
+ban redis-kv) registers always and starts its own container, so a missing dependency fails the run. The only dynamic
+skip is fs-store's "root ignores permissions". Data-driven tests read committed fixtures. The one main CI log on disk
+(`/tmp/haraka-v4-ci.log`, 10:38, 4597 tests) ran the Postgres suites; older main logs are not kept, so I cannot say
+whether they ran in earlier runs. The test count on main also changes with every merge, so compare counts only for
+the same commit.
 
 ## Also fixed
 
