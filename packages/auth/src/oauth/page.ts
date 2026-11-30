@@ -8,7 +8,7 @@ main{max-width:26rem;margin:3rem auto;background:#fff;border-radius:12px;padding
 h1{font-size:1.25rem;margin:0 0 1rem}label{display:block;margin:.6rem 0}input[type=text],input[type=password]{width:100%;padding:.55rem;box-sizing:border-box;border:1px solid #bbb;border-radius:6px}
 ul{padding:0;list-style:none}li{margin:.4rem 0}.warn{color:#8a4b00}.err{color:#b00020}.row{display:flex;gap:.6rem;margin-top:1.2rem}
 button{flex:1;padding:.65rem;border-radius:6px;border:0;font-size:1rem;cursor:pointer}.allow{background:#2457d6;color:#fff}.deny{background:#e4e6eb}
-small{color:#555}`
+small{color:#555}[hidden]{display:none}`
 
 function shell(title: string, nonce: string, body: string, script = ''): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -17,13 +17,15 @@ function shell(title: string, nonce: string, body: string, script = ''): string 
   }</body></html>`
 }
 
+/** No `form-action`: Chrome applies it to the redirect after the consent POST, and native apps redirect to their own schemes. */
 export function pageHeaders(nonce: string): Record<string, string> {
   return {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
     'x-frame-options': 'DENY',
-    'referrer-policy': 'no-referrer',
-    'content-security-policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self' *; frame-ancestors 'none'`,
+    // same-origin: with no-referrer browsers send `Origin: null` on the consent form POST, which the origin check refuses
+    'referrer-policy': 'same-origin',
+    'content-security-policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'`,
   }
 }
 
