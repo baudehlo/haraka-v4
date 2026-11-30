@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, test } from 'node:test'
 import { newForm, formOf } from '../src/cal/event-form.ts'
 import { localMs as L, toLocal, toDate } from '../src/cal/time.ts'
 import type { CalendarEvent } from '../src/cal/types.ts'
 import type { JmapClient } from '../src/jmap/client.ts'
+import { hasOthers, inviteState, myParticipant, statusWords } from '../src/cal/rsvp.ts'
 import { CalendarModel, scopesFor, seriesPatch } from '../src/state/calendar.ts'
-import { type GroupwareServer, startGroupware } from './support/groupware-server.ts'
+import { BOB, type GroupwareServer, startGroupware } from './support/groupware-server.ts'
 
 const NY = 'America/New_York'
 const BERLIN = 'Europe/Berlin'
@@ -257,6 +258,84 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
     await m.remove(find('2026-12-17'))
   })
 
+  it('invites a local participant; they accept; the organizer sees it (RFC 6638 through JMAP)', async () => {
+    const bobClient = await server.client(BOB)
+    const bob = new CalendarModel(bobClient, { zone: BERLIN, firstDay: 1 })
+    await bob.start()
+    const f = newForm(L('2026-12-21T10:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: BERLIN })
+    // without "send invitations" nothing reaches bob
+    const quiet = await m.create({ ...f, title: 'Quiet', participants: 'bob@cal.test' }, false)
+    const id = await m.create({ ...f, title: 'Review', participants: 'Bob <bob@cal.test>' })
+    await bob.setView('week', L('2026-12-21'))
+    assert.deepEqual(
+      bob.state.occurrences.map((o) => o.event.title),
+      ['Review'],
+    )
+    const copy = bob.state.occurrences[0] as (typeof bob.state.occurrences)[number]
+    const mine = myParticipant(await bob.event(copy.id), await bob.identities())
+    assert.equal(mine?.[1].participationStatus, 'needs-action')
+    assert.equal((await bob.event(copy.id)).isOrigin, false)
+    await bob.rsvp(copy.id, 'accepted')
+    const organizer = await m.event(id)
+    const bobs = Object.values(organizer.participants ?? {}).find((p) => p.calendarAddress === 'mailto:bob@cal.test')
+    assert.equal(bobs?.participationStatus, 'accepted')
+    assert.equal(statusWords(bobs?.participationStatus), 'Accepted')
+    assert.equal(hasOthers(organizer, await m.identities()), true)
+    const alone = await m.create({ ...f, title: 'Alone' })
+    await assert.rejects(m.rsvp(alone, 'accepted'), { type: 'forbidden' })
+    const byId = (x: string) => m.state.occurrences.find((o) => o.id === x) as (typeof m.state.occurrences)[number]
+    await m.remove(byId(alone))
+    // the organizer cancels: bob's copy is marked cancelled
+    await m.remove(byId(id))
+    await bob.load()
+    assert.equal((await bob.event(copy.id)).status, 'cancelled')
+    await bob.removeCancelled(copy.id)
+    await m.remove(byId(quiet))
+  })
+
+  it('answers an invitation from a message: added to the calendar, then the reply goes out', async () => {
+    const ics = (method: string, sequence: number) =>
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//test//EN',
+        `METHOD:${method}`,
+        'BEGIN:VEVENT',
+        'UID:offsite@x.test',
+        `SEQUENCE:${sequence}`,
+        'DTSTAMP:20261120T100000Z',
+        'DTSTART;TZID=Europe/Paris:20261222T090000',
+        'DURATION:PT2H',
+        'SUMMARY:Offsite',
+        ...(method === 'CANCEL' ? ['STATUS:CANCELLED'] : []),
+        'ORGANIZER;CN=Olga:mailto:olga@x.test',
+        'ATTENDEE;CN=Alice;PARTSTAT=NEEDS-ACTION:mailto:alice@cal.test',
+        'END:VEVENT',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n')
+    const parse = async (text: string) => {
+      const { blobId } = await client.upload(new Blob([text], { type: 'text/calendar' }))
+      return (await m.parse(blobId))[0] as CalendarEvent
+    }
+    const request = await parse(ics('REQUEST', 0))
+    assert.equal((await m.invitation(request)).state, 'new')
+    const id = await m.answer(request, 'tentative')
+    const stored = await m.event(id)
+    assert.equal(myParticipant(stored, await m.identities())?.[1].participationStatus, 'tentative')
+    assert.equal((await m.invitation(request)).state, 'current')
+    assert.equal(await m.answer(request, 'accepted'), id)
+    const update = await parse(ics('REQUEST', 2))
+    assert.equal((await m.invitation(update)).state, 'updated')
+    assert.equal(await m.answer(update, 'declined'), id)
+    assert.equal(myParticipant(await m.event(id), await m.identities())?.[1].participationStatus, 'declined')
+    assert.equal((await m.invitation(request)).state, 'outdated')
+    const cancel = await parse(ics('CANCEL', 3))
+    assert.equal((await m.invitation(cancel)).state, 'cancelled')
+    await m.removeCancelled(id)
+    assert.equal((await m.invitation(request)).stored, null)
+  })
+
   it('turns a CalendarAlert into a notification and acknowledges it on dismiss (draft-35 §6)', async () => {
     const f = newForm(L('2026-12-18T09:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: NY })
     const id = await m.create({ ...f, title: 'Dentist', alerts: [10] })
@@ -325,4 +404,25 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
     })
     assert.deepEqual(seriesPatch(base, base, { title: 'x' }), { title: 'x' })
   })
+})
+
+test('invitation states and participation words', () => {
+  const e = { id: 'e', calendarIds: {}, start: '2026-12-01T09:00:00' } as CalendarEvent
+  assert.equal(inviteState({ ...e, method: 'cancel' }, null), 'cancelled')
+  assert.equal(inviteState({ ...e, status: 'cancelled' }, e), 'cancelled')
+  assert.equal(inviteState({ ...e, sequence: 1 }, null), 'new')
+  assert.equal(inviteState({ ...e, sequence: 1 }, e), 'updated')
+  assert.equal(inviteState(e, { ...e, sequence: 1 }), 'outdated')
+  assert.equal(inviteState(e, e), 'current')
+  assert.equal(statusWords(undefined), 'Not answered yet')
+  assert.equal(statusWords('tentative'), 'Maybe')
+  assert.equal(statusWords('x-custom'), 'x-custom')
+  const ids = [{ id: 'i', name: 'Me', calendarAddress: 'MAILTO:me@x.test' }]
+  const ev = {
+    participants: { a: { email: 'me@x.test' }, b: { calendarAddress: 'mailto:you@x.test' }, c: { name: 'No address' } },
+  }
+  assert.equal(myParticipant(ev, ids)?.[0], 'a')
+  assert.equal(myParticipant({}, ids), null)
+  assert.equal(hasOthers(ev, ids), true)
+  assert.equal(hasOthers({ participants: { a: { email: 'me@x.test' } } }, ids), false)
 })

@@ -20,6 +20,7 @@ import type { Command } from '../src/keys.ts'
 import { formatRoute, parseRoute } from '../src/routes.ts'
 import type { Scope } from '../src/state/calendar.ts'
 import { errorText } from '../src/state/mail.ts'
+import { statusWords } from '../src/cal/rsvp.ts'
 import { EventDialog, ScopeDialog } from './event-dialog.tsx'
 import { useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
@@ -95,6 +96,7 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
   const open = useCallback(
     async (occ: Occurrence) => {
       try {
+        await calendar.identities()
         const event = await calendar.event(occ.id)
         const base = occ.recurring ? await calendar.event(occ.baseId) : event
         // the occurrence's own times, the series' rule
@@ -224,11 +226,19 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           existing={editing.event}
           recurring={editing.occ?.recurring ?? false}
           onClose={() => setEditing(null)}
-          onSave={async (form, scope) => {
-            if (editing.occ === null) await calendar.create(form)
-            else await calendar.save(editing.occ, form, scope)
+          onSave={async (form, scope, send) => {
+            if (editing.occ === null) await calendar.create(form, send)
+            else await calendar.save(editing.occ, form, scope, send)
           }}
           onDelete={editing.occ === null ? null : (scope) => calendar.remove(editing.occ as Occurrence, scope)}
+          onRsvp={
+            editing.occ === null
+              ? null
+              : async (status) => {
+                  await calendar.rsvp((editing.occ as Occurrence).baseId, status)
+                  model.notify(`Reply sent: ${statusWords(status)}`)
+                }
+          }
         />
       ) : null}
       {drop !== null ? (
