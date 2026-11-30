@@ -14,16 +14,24 @@ directory.
   - Drag to move and resize in day/week (15-minute snap); "this event / this and following / all events" for series
     (W3–W6), deletes with the same choice.
   - Live updates from push (Calendar, CalendarEvent); CalendarAlert notifications (W9).
+- Contacts (RFC 9610), shown when the session has `urn:ietf:params:jmap:contacts` (`#/contacts/<card>`):
+  - Address books (all, one, new, rename, delete); list sorted by name with server search; card view (write to an
+    address, call a number); editor (W16) with photo upload (W17); create and delete; `c` new, `/` search.
+  - "Add to contacts" on a message (W18); compose autocomplete reads the same cards.
+- Invitation card in the mail view (W19): summary and "Add to calendar" / "Update in calendar"; Accept/Decline hidden
+  until D6.
 
 ## Numbers
 
 - `packages/webmail` node tests: 185 pass; coverage lines 99.8, branches 96.3, functions 96.8 (package-scoped).
+- `e2e/suite/contacts.suite.ts`: 4 Playwright tests (contact CRUD with photo, search, autocomplete, add a sender,
+  address books, invitation card → calendar).
 - `e2e/suite/calendar.suite.ts`: 4 Playwright tests against the real suite (create a weekly event, week/month/agenda
   and keys, drag one occurrence, resize all, split "this and following", delete one/all, hide a calendar).
 
 ## Gaps
 
-- Contacts screen and the invitation card: in progress.
+- No contact groups (JSContact `kind: group`), no merge of duplicates, no vCard import/export in the UI.
 - No undo for calendar changes (mail actions have one).
 - No event search; no mini-month in the sidebar; no drag to create (click creates at the slot).
 - Display zone is the browser's (W1); no setting.
@@ -32,8 +40,8 @@ directory.
 ## Re-run
 
 ```sh
-node --test packages/webmail/test/cal.test.ts packages/webmail/test/calendar-model.test.ts
+node --test packages/webmail/test/cal.test.ts packages/webmail/test/calendar-model.test.ts packages/webmail/test/contacts-model.test.ts
 node --test --experimental-test-coverage --test-coverage-include='packages/webmail/src/**' 'packages/webmail/test/**/*.test.ts'
-cd packages/webmail && node src/build.ts && npx playwright test -c e2e/suite/playwright.config.ts calendar.suite.ts
+cd packages/webmail && node src/build.ts && npx playwright test -c e2e/suite/playwright.config.ts
 npm run ci
 ```

@@ -5,9 +5,11 @@ import { addressList, displayName, formatSize, fullDate, hue, initials, linkify,
 import type { Email, EmailBodyPart } from '../src/jmap/types.ts'
 import { previewKind } from '../src/preview.ts'
 import { FRAME_SANDBOX } from '../src/sanitise.ts'
-import type { MailModel } from '../src/state/mail.ts'
+import { errorText, type MailModel } from '../src/state/mail.ts'
+import { formatRoute } from '../src/routes.ts'
 import { saveBlob, useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
+import { InviteCards } from './invite.tsx'
 
 export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
   const { model } = useApp()
@@ -119,7 +121,7 @@ function MessageView({
   expanded: boolean
   onToggle: () => void
 }): JSX.Element {
-  const { model, compose, editDraft } = useApp()
+  const { model, contacts, compose, editDraft, navigate } = useApp()
   const identities = useStore(model.store, (s) => s.identities)
   const from = email.from?.[0] ?? { name: null, email: '' }
   const isDraft = email.keywords.$draft === true
@@ -164,6 +166,24 @@ function MessageView({
                 </button>
               </>
             )}
+            {contacts.available && from.email && !isDraft ? (
+              <button
+                type="button"
+                class="link"
+                title={`Add ${from.email} to contacts`}
+                onClick={() =>
+                  contacts.addSender(from).then(
+                    ({ id, created }) => {
+                      model.notify(created ? `Added ${displayName(from)} to contacts` : 'Already in your contacts')
+                      navigate(formatRoute({ kind: 'contacts', card: id }))
+                    },
+                    (err) => model.notify(errorText(err), true),
+                  )
+                }
+              >
+                Add to contacts
+              </button>
+            ) : null}
             <button
               type="button"
               class="link"
@@ -189,6 +209,7 @@ function MessageView({
             </button>
           </div>
           <Body email={email} />
+          <InviteCards email={email} />
           <Attachments email={email} />
         </>
       ) : null}

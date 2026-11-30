@@ -54,6 +54,8 @@ import {
   zoneList,
 } from '../src/cal/time.ts'
 import type { CalendarEvent } from '../src/cal/types.ts'
+import { calendarParts, eventSpan, organizerOf } from '../src/cal/invite.ts'
+import type { Email, EmailBodyPart } from '../src/jmap/types.ts'
 
 const L = localMs
 const NY = 'America/New_York'
@@ -406,4 +408,49 @@ test('drag results: the new start in the event zone, the new duration, snapping'
   assert.equal(snap(53), 60)
   assert.equal(startShift('2026-12-01T09:00:00', '2026-12-02T10:00:00'), DAY_MS + 3_600_000)
   assert.equal(lengthOf({ duration: 'PT45M' }), 2_700_000)
+})
+
+test('invitations: the calendar parts of a message, when and who', () => {
+  const part = (p: Partial<EmailBodyPart>): EmailBodyPart => ({
+    partId: '1',
+    blobId: 'B1',
+    size: 1,
+    name: null,
+    type: 'text/plain',
+    ...p,
+  })
+  const email = {
+    attachments: [
+      part({ blobId: 'B1', type: 'text/calendar' }),
+      part({ blobId: 'B2', type: 'application/octet-stream', name: 'invite.ICS' }),
+      part({ blobId: 'B3' }),
+    ],
+    textBody: [part({ blobId: 'B1', type: 'TEXT/CALENDAR' }), part({ blobId: null, type: 'text/calendar' })],
+    htmlBody: [part({ blobId: 'B4', type: 'application/ics' })],
+  } as unknown as Email
+  assert.deepEqual(
+    calendarParts(email).map((p) => p.blobId),
+    ['B1', 'B2', 'B4'],
+  )
+  assert.deepEqual(calendarParts({} as Email), [])
+  const ny = eventSpan(event({ start: '2026-12-17T09:00:00', timeZone: NY, duration: 'PT1H' }), 'Europe/London')
+  assert.deepEqual(
+    [toLocal(ny.start), toLocal(ny.end), ny.allDay],
+    ['2026-12-17T14:00:00', '2026-12-17T15:00:00', false],
+  )
+  const floating = eventSpan(event({ start: '2026-12-17T09:00:00' }), 'Europe/London')
+  assert.deepEqual([toLocal(floating.start), floating.end === floating.start], ['2026-12-17T09:00:00', true])
+  const allDay = eventSpan(event({ start: '2026-12-17T00:00:00', showWithoutTime: true }), NY)
+  assert.deepEqual([toDate(allDay.start), toDate(allDay.end), allDay.allDay], ['2026-12-17', '2026-12-18', true])
+  assert.equal(
+    organizerOf(
+      event({
+        organizerCalendarAddress: 'mailto:bob@x.test',
+        participants: { o: { name: 'Bob', calendarAddress: 'MAILTO:bob@x.test' } },
+      }),
+    ),
+    'Bob <bob@x.test>',
+  )
+  assert.equal(organizerOf(event({ organizerCalendarAddress: 'mailto:bob@x.test' })), 'bob@x.test')
+  assert.equal(organizerOf(event({})), null)
 })

@@ -5,7 +5,7 @@ import { emptyDraft } from '../src/compose.ts'
 import { formatSize } from '../src/format.ts'
 import { maxDelayedSend } from '../src/state/mail.ts'
 import { CalendarList } from './calendar-sidebar.tsx'
-import { CAPABILITY } from '../src/jmap/types.ts'
+import { AddressBookList } from './contacts.tsx'
 import { Icon, roleIcon } from './icons.tsx'
 import { useApp, useStore } from './hooks.ts'
 
@@ -16,10 +16,10 @@ export type Section = 'mail' | 'calendar' | 'contacts'
 
 /** Mail, Calendar, Contacts: the calendar and contacts only when the session offers them. */
 function AppSwitch({ section, onPick }: { section: Section; onPick: () => void }): JSX.Element | null {
-  const { model, calendar, navigate } = useApp()
+  const { calendar, contacts, navigate } = useApp()
   const apps: [Section, string, string][] = [['mail', 'Mail', '#/']]
   if (calendar.available) apps.push(['calendar', 'Calendar', '#/calendar'])
-  if (model.client.hasCapability(CAPABILITY.contacts)) apps.push(['contacts', 'Contacts', '#/contacts'])
+  if (contacts.available) apps.push(['contacts', 'Contacts', '#/contacts'])
   if (apps.length === 1) return null
   return (
     <div class="apps" role="tablist" aria-label="Apps">
@@ -48,6 +48,13 @@ export function Sidebar({ section, onPick }: { section: Section; onPick: () => v
       <nav class="sidebar" aria-label="Calendars">
         <AppSwitch section={section} onPick={onPick} />
         <CalendarList />
+      </nav>
+    )
+  if (section === 'contacts')
+    return (
+      <nav class="sidebar" aria-label="Address books">
+        <AppSwitch section={section} onPick={onPick} />
+        <AddressBookList />
       </nav>
     )
   return <MailSidebar section={section} onPick={onPick} />

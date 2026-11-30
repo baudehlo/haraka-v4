@@ -244,7 +244,9 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
     assert.equal(parsed.title, 'Planning')
     assert.equal(parsed.method, 'request')
     assert.equal(await m.findUid('invite-1@x.test'), null)
-    const id = await m.addParsed(parsed)
+    // the mail view adds invitations before the calendar screen has loaded anything
+    const id = await new CalendarModel(client, { zone: BERLIN }).addParsed(parsed)
+    await m.load()
     assert.equal(await m.findUid('invite-1@x.test'), id)
     assert.deepEqual(titles(), ['2026-12-17T15:00 Planning'])
     assert.equal(await m.addParsed({ ...parsed, title: 'Planning (moved)' }), id)
