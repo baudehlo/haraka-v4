@@ -1,8 +1,8 @@
 # @haraka/search-postgres
 
 A `SearchIndex` driver for `@haraka/store` that lives in PostgreSQL: pg_trgm substring candidates plus ranked JMAP
-search through `tsvector` or pg_textsearch BM25. It is the cluster default in decision N14, but the server's `store`
-service does not build it yet: an embedder passes it to `createStoreService`.
+search through `tsvector` or pg_textsearch BM25. It is the cluster default in decision N14; the server's `store` service
+selects it with `store.ini [main] search = postgres`.
 
 ## What it does
 
@@ -26,7 +26,8 @@ service does not build it yet: an embedder passes it to `createStoreService`.
 
 ## Configuration
 
-None read by the package; `store.ini [main] search = postgres` is not wired in the server yet.
+None read by the package. The server's `store` service passes `store.ini [search]`: `url` (default `[postgres]
+url`), `schema` (`haraka_search`) and `ranking` (`tsvector`; `bm25`).
 
 ## Standards
 
@@ -36,7 +37,7 @@ Serves RFC 9051 §6.4.4 SEARCH text keys and RFC 8621 §4.4 `Email/query` text f
 
 - Depends on: `@haraka/core`, `@haraka/store`; `pg` (MIT). pg_textsearch (PostgreSQL licence) runs inside the
   database server and is optional.
-- Used by: no workspace package.
+- Used by: `haraka` (the `store` service).
 
 ## Tests
 
@@ -55,6 +56,5 @@ node packages/search-postgres/bench/run.ts --messages 100000 --body 1000-4000 --
 - One shared table set for every account (no partitioning by account).
 - Postgres errors propagate unmapped; the indexer retries from the watermark.
 - Measured only at 100k messages and under heavy machine load; 1M was skipped.
-- Not selectable from `store.ini` yet.
 
 Details: [docs/s-search/postgres.md](../../docs/s-search/postgres.md), [docs/s-search/STATUS.md](../../docs/s-search/STATUS.md).

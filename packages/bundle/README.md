@@ -18,6 +18,9 @@ dispatches `haraka quickstart` to it.
   - The first operator (`admin@<domain>` by default, password generated and printed once) and a postmaster alias in
     a new SQLite directory.
   - A DKIM key, a self-signed certificate for the host, the DNS records as a zone file, and a DNS doctor run.
+  - Calendars and contacts: `@haraka/dav` at `/dav/`, `autoconfig.ini [dav] url` when the HTTPS port is not 443; the
+    output lists the CalDAV and CardDAV URL and the Apple profile link. Each account's default calendar and address
+    book are created by the groupware store on first use (docs/d0-dav D22).
 - `docker/Dockerfile`: `node:26-slim`, non-root, read-only root filesystem; `entrypoint.sh` runs quickstart into
   `/data` on first start (`HARAKA_DOMAIN`, `HARAKA_HOST`, `HARAKA_ADMIN`, `HARAKA_ADMIN_PASSWORD`,
   `HARAKA_PUBLIC_IPS`), then `haraka -c /data`.
@@ -27,7 +30,8 @@ dispatches `haraka quickstart` to it.
 ## Public API
 
 - `quickstart(options, seams)` → `QuickstartResult` (`dir`, `admin`, `password`, `records`, `doctor`).
-- `quickstartFiles(options)`, `portsOf(plan)`, `generatedPassword()`, `ini(sections)`.
+- `quickstartFiles(options)`, `autoconfigSections(domain, host, ports)`, `portsOf(plan)`, `generatedPassword()`,
+  `ini(sections)`.
 - `runQuickstartCli(argv, io)`, `QUICKSTART_USAGE`:
 
 ```
@@ -59,7 +63,8 @@ docker build -f packages/bundle/docker/Dockerfile -t haraka:4 . && node conforma
 ```
 
 `quickstart.test.ts` boots the real server from a written install and checks SMTP submission, local delivery, IMAPS
-SEARCH, HTTPS webmail and admin, the JMAP session, autoconfig and the onboard API. `docker-smoke.test.ts` checks the
+SEARCH, HTTPS webmail and admin, the JMAP session, autoconfig, the onboard API and DAV discovery (well-known
+redirect, principal, default calendar and address book, the Apple profile). `docker-smoke.test.ts` checks the
 smoke runner's hardened run arguments; the container run itself is manual.
 
 ## Limits and gaps

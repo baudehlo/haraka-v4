@@ -38,7 +38,7 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-dav-compose-'))
     s = await start(
       {
-        services: ['store', '@haraka/dav'],
+        services: ['store', '@haraka/dav', '@haraka/jmap'],
         store: {
           main: { driver: 'sqlite', blob: 'memory', search: 'none' },
           sqlite: { dir: path.join(dir, 'accounts') },
@@ -47,7 +47,7 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
         dav: {
           main: { allow_insecure: true },
           addressbook: { default_name: 'My Cards' },
-          limits: { max_resource_size: '200B' },
+          limits: { max_resource_size: '320B' },
         },
       },
       { services: [{ ref: directoryServiceRef, impl: directory }] },
@@ -112,7 +112,8 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
     assert.equal(refused?.status, 507)
     assert.match(await (refused as Response).text(), /quota-not-exceeded/)
     assert.ok(VCARD.length + sizes.reduce((a, b) => a + b, 0) <= 600)
-    assert.equal((await dav('DELETE', '/dav/addressbooks/acct-alice/default/q0.vcf')).status, 204)
+    for (let n = 0; n < sizes.length; n++)
+      assert.equal((await dav('DELETE', `/dav/addressbooks/acct-alice/default/q${n}.vcf`)).status, 204)
   })
 
   it("reads another user's principal through the directory, and 404s an unknown account", async () => {
@@ -136,6 +137,71 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
     const res = await fetch(`http://127.0.0.1:${s.http}/dav/`, { method: 'PROPFIND' })
     assert.equal(res.status, 401)
     assert.match(res.headers.get('www-authenticate') ?? '', /Basic/)
+  })
+
+  it('composes the expander into CalDAV and JMAP, and the parser into the store verify', async () => {
+    const daily = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//t//EN',
+      'BEGIN:VEVENT',
+      'UID:daily',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20350105T090000Z',
+      'DTEND:20350105T100000Z',
+      'RRULE:FREQ=DAILY;COUNT=3',
+      'SUMMARY:Far',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n')
+    assert.equal(
+      (await dav('PUT', '/dav/calendars/acct-alice/default/daily.ics', daily, { 'content-type': 'text/calendar' }))
+        .status,
+      201,
+    )
+    const query = (start: string, end: string) =>
+      `<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${start}" end="${end}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`
+    // outside the index window only the expander can tell the 6th from the 7th
+    assert.match(
+      await (
+        await dav('REPORT', '/dav/calendars/acct-alice/default/', query('20350107T090000Z', '20350107T091000Z'))
+      ).text(),
+      /daily\.ics/,
+    )
+    assert.doesNotMatch(
+      await (
+        await dav('REPORT', '/dav/calendars/acct-alice/default/', query('20350108T090000Z', '20350108T091000Z'))
+      ).text(),
+      /daily\.ics/,
+    )
+    const jmap = await fetch(`http://127.0.0.1:${s.http}/jmap/api`, {
+      method: 'POST',
+      headers: {
+        authorization: `Basic ${Buffer.from('alice@local.test:secret').toString('base64')}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'],
+        methodCalls: [
+          [
+            'CalendarEvent/query',
+            {
+              accountId: 'acct-alice',
+              filter: { after: '2035-01-01T00:00:00', before: '2035-02-01T00:00:00' },
+              expandRecurrences: true,
+              timeZone: 'Etc/UTC',
+            },
+            'q',
+          ],
+        ],
+      }),
+    })
+    const result = (await jmap.json()) as { methodResponses: [string, { ids?: string[] }, string][] }
+    assert.equal(result.methodResponses[0]?.[1].ids?.length, 3, JSON.stringify(result))
+    const report = await s.server.services.get(groupwareServiceRef).verify('acct-alice' as AccountId)
+    assert.ok(report.objects >= 1)
+    assert.deepEqual(report.problems, [])
   })
 
   it('reports its health', () => {

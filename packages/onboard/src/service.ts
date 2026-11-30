@@ -11,7 +11,7 @@ import { createAcmeManager } from './acme/index.ts'
 import type { AcmeManagerLike } from './certificates.ts'
 import { type OnboardConfig, onboardConfigShape } from './config.ts'
 import { DkimKeyDirectory, type DkimKeyFile } from './dkim.ts'
-import { type PolicyFetcher, runDoctor } from './doctor.ts'
+import { type PolicyFetcher, type RedirectFetcher, runDoctor } from './doctor.ts'
 import { domainRecords, mxHosts } from './records.ts'
 import { listenForChallenges, type ResponderListener } from './responder-listener.ts'
 import { type Onboarding, onboardMount } from './routes.ts'
@@ -20,6 +20,7 @@ export interface OnboardServiceOptions {
   /** Default: the server's `dnsServiceRef`. */
   readonly dns?: DnsResolver
   readonly fetchPolicy?: PolicyFetcher
+  readonly fetchRedirect?: RedirectFetcher
   /** Builds the ACME manager when `[acme] enabled`; default `createAcmeManager` from the `[acme]` settings. */
   readonly acme?: (cfg: OnboardConfig['acme'] & { dir: string }, ctx: ServiceContext) => AcmeManagerLike
   readonly now?: () => number
@@ -91,6 +92,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
       dns: dns(),
       timeoutMs: cfg().doctor.timeout,
       ...(opts.fetchPolicy ? { fetchPolicy: opts.fetchPolicy } : {}),
+      ...(opts.fetchRedirect ? { fetchRedirect: opts.fetchRedirect } : {}),
       ...(opts.now ? { now: opts.now } : {}),
     })
 
@@ -105,6 +107,7 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
             mxHosts: mxHosts({ config: c, me: ctx.me }),
             addresses: [...c.main.ipv4, ...c.main.ipv6],
             mtaStsPolicy: mtaStsPolicy(client().mtaSts),
+            davUrl: client().dav?.url ?? null,
           },
           doctorOptions(),
           signal,

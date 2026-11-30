@@ -4,6 +4,7 @@ import fsp, { type FileHandle } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { type Cancellable, type Clock, createLogger, HarakaError, type Logger, type QueueId } from '@haraka/core'
 import type { Destination, EnqueueRequest, QueueItem, QueueRecipient } from './item.ts'
 import type { AttemptEnd } from './outbound.ts'
@@ -75,6 +76,8 @@ type Patch = Partial<Omit<NativeName, 'id'>>
 const HEADER_READ = 64 * 1024
 const WRITE_CHUNK = 64 * 1024
 const BATCH_REFRESH_MAX = 64
+// FSEvents reports after about 50 ms; a slower probe means a loaded machine or a watch that reports nothing
+const WATCH_START_MS = 1000
 
 const queueError = (code: QueueErrorCode, message: string, cause?: unknown, temporary = false) =>
   new HarakaError<QueueErrorCode>(code, message, { cause, temporary })
@@ -167,6 +170,11 @@ export class FsQueueStore implements QueueStore {
   #scanAgain = false
   #dirSync: { running?: Promise<void>; queued?: Promise<void> } = {}
   #closed = false
+  /**
+   * Until the first scan ends, watch events only mark the scan stale (it runs once more): a refresh during it could
+   * load a file the scan is resolving, and a late refresh of a change made before open races the store's own recovery.
+   */
+  #indexed = false
   #suspendGen = 0
 
   constructor(options: FsQueueStoreOptions) {
@@ -190,14 +198,21 @@ export class FsQueueStore implements QueueStore {
     try {
       await fsp.mkdir(this.#dir, { recursive: true })
       await this.#cleanTmp()
+      // watching before the scan: a change made during the scan is then seen by one of them
+      if (watch) await this.#watch()
       await this.#loadSuspended()
       await this.#scan()
+      if (this.#changed.size) {
+        this.#changed.clear()
+        await this.#scan()
+      }
     } catch (err) {
       throw err instanceof HarakaError ? err : io(err)
     }
-    // closed while indexing: no watcher or timer may outlive close()
+    // closed while indexing: no timer may outlive close()
     if (this.#closed) return
-    if (watch) this.#watch()
+    this.#indexed = true
+    if (this.#changed.size) this.#changedTimer = setTimeout(() => this.#refreshChanged(), 5)
     if (rescanMs > 0) {
       this.#rescan = setInterval(() => this.#requestScan(), rescanMs)
       this.#rescan.unref()
@@ -364,13 +379,35 @@ export class FsQueueStore implements QueueStore {
     }
   }
 
-  #watch(): void {
+  /**
+   * Starts the directory watch and waits until it reports a probe file. macOS (libuv FSEvents) starts a watch
+   * asynchronously and misses changes made before then; a watch that stays silent leaves the rescans to heal.
+   */
+  async #watch(): Promise<void> {
+    if (this.#closed) return
+    const probe = this.#tmpName()
+    const live = Promise.withResolvers<void>()
     try {
-      this.#watcher = watch(this.#dir, (_event, file) => this.#onChange(file))
+      this.#watcher = watch(this.#dir, (_event, file) => (file === probe ? live.resolve() : this.#onChange(file)))
       this.#watcher.on('error', (err) => this.#watchFailed(err))
     } catch (err) {
       this.#watchFailed(err as Error)
+      return
     }
+    const file = path.join(this.#dir, probe)
+    const deadline = Date.now() + WATCH_START_MS
+    let seen = false
+    void live.promise.then(() => {
+      seen = true
+    })
+    // the probe is rewritten: a write before the watch is live goes unreported
+    while (!seen && !this.#closed && Date.now() < deadline) {
+      await fsp.writeFile(file, '')
+      await Promise.race([live.promise, sleep(25)])
+    }
+    if (!seen && !this.#closed)
+      this.#log.warn(`the watch of ${this.#dir} reported nothing in ${WATCH_START_MS} ms, relying on rescans`)
+    await fsp.unlink(file)
   }
 
   #watchFailed(err: Error): void {
@@ -390,7 +427,7 @@ export class FsQueueStore implements QueueStore {
     if (this.#gone.delete(file) || this.#mine.delete(file)) return
     if (file !== SUSPEND_FILE && !parseName(file)) return
     this.#changed.add(file)
-    this.#changedTimer ??= setTimeout(() => this.#refreshChanged(), 5)
+    if (this.#indexed) this.#changedTimer ??= setTimeout(() => this.#refreshChanged(), 5)
   }
 
   #refreshChanged(): void {

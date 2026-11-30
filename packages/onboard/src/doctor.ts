@@ -29,14 +29,23 @@ export interface DoctorInputs {
   readonly addresses: readonly string[]
   /** The MTA-STS policy this server serves; null when MTA-STS is off. */
   readonly mtaStsPolicy: string | null
+  /** The CalDAV/CardDAV context URL; its host's `/.well-known/caldav|carddav` must redirect there (RFC 6764 §5). */
+  readonly davUrl?: string | null
 }
 
 /** Fetches `https://mta-sts.<domain>/.well-known/mta-sts.txt`; null for any failure but an answer body. */
 export type PolicyFetcher = (url: string, signal: Cancellable) => Promise<{ status: number; body: string } | null>
 
+/** Requests a URL without following redirects; null when there is no HTTPS answer. */
+export type RedirectFetcher = (
+  url: string,
+  signal: Cancellable,
+) => Promise<{ status: number; location: string | null } | null>
+
 export interface DoctorOptions {
   readonly dns: DnsResolver
   readonly fetchPolicy?: PolicyFetcher
+  readonly fetchRedirect?: RedirectFetcher
   readonly timeoutMs?: number
   readonly now?: () => number
 }
@@ -71,6 +80,16 @@ export const defaultFetchPolicy: PolicyFetcher = async (url, signal) => {
   try {
     const res = await fetch(url, { redirect: 'error', signal: signal as AbortSignal })
     return { status: res.status, body: (await res.text()).slice(0, 65_536) }
+  } catch {
+    return null
+  }
+}
+
+export const defaultFetchRedirect: RedirectFetcher = async (url, signal) => {
+  try {
+    const res = await fetch(url, { redirect: 'manual', signal: signal as AbortSignal })
+    await res.body?.cancel()
+    return { status: res.status, location: res.headers.get('location') }
   } catch {
     return null
   }
@@ -147,10 +166,32 @@ export async function runDoctor(
     return { ...base, status: 'ok', found: [got.body], message: '' }
   }
 
+  const wellKnown = async (kind: 'caldav' | 'carddav', davUrl: string): Promise<DoctorCheck> => {
+    const base = { id: `well-known:${kind}`, required: false }
+    const url = new URL(`/.well-known/${kind}`, davUrl).href
+    const got = await (opts.fetchRedirect ?? defaultFetchRedirect)(url, sig)
+    if (got === null)
+      return { ...base, status: 'error', found: [], message: `${url} is not reachable over verified HTTPS` }
+    const target = got.location === null ? null : new URL(got.location, url).href
+    const found = target === null ? [] : [target]
+    if (got.status < 300 || got.status > 399 || target === null)
+      return {
+        ...base,
+        status: 'wrong',
+        found,
+        message: `${url} answered ${got.status}; it must redirect to ${davUrl}`,
+      }
+    if (target !== davUrl)
+      return { ...base, status: 'wrong', found, message: `${url} redirects to ${target}; expected ${davUrl}` }
+    return { ...base, status: 'ok', found, message: '' }
+  }
+
+  const davUrl = inputs.davUrl ?? null
   const checks = await Promise.all([
     ...inputs.records.map(check),
     ...inputs.addresses.map(ptr),
     ...(inputs.mtaStsPolicy === null ? [] : [policy()]),
+    ...(davUrl === null ? [] : [wellKnown('caldav', davUrl), wellKnown('carddav', davUrl)]),
   ])
   return {
     domain: inputs.domain,
@@ -233,6 +274,11 @@ async function checkCname(r: DnsRecord, q: Query): Promise<Result> {
 }
 
 function checkTxt(r: DnsRecord, records: readonly string[]): Result {
+  if (r.value.startsWith('path=')) {
+    const paths = records.filter((t) => t.trim().startsWith('path='))
+    if (paths.length === 0) return missing(r, records)
+    return paths.some((t) => t.trim() === r.value) ? ok(paths) : wrong(r, paths, 'The context path differs')
+  }
   const kind = r.value.slice(0, r.value.indexOf(';') < 0 ? r.value.indexOf(' ') : r.value.indexOf(';')).trim()
   const prefix = kind.toLowerCase()
   const mine = records.filter((t) => t.trim().toLowerCase().startsWith(prefix))

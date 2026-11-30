@@ -7,9 +7,11 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 ## What it does
 
 - Records for a domain: MX, A/AAAA, SPF, DKIM, DMARC, MTA-STS TXT and host, TLS-RPT, RFC 6186/8314 SRV, JMAP SRV,
-  autoconfig/autodiscover names, and DANE TLSA (`3 1 1`) when enabled; also as a zone file.
+  RFC 6764 CalDAV/CardDAV SRV and `TXT path=` (`_caldavs`/`_carddavs`, with `_caldav`/`_carddav` set to `.` over
+  TLS), autoconfig/autodiscover names, and DANE TLSA (`3 1 1`) when enabled; also as a zone file.
 - Doctor: resolves every record through the server's DNS service, checks PTR and forward-confirmed reverse DNS and
-  fetches the HTTPS MTA-STS policy; reports what to publish or change.
+  fetches the HTTPS MTA-STS policy; checks that `/.well-known/caldav` and `/.well-known/carddav` on the DAV host
+  redirect to the DAV URL (not followed, verified HTTPS); reports what to publish or change.
 - DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
   pending → active → retired rotation; activation checks that the TXT record resolves (or is forced).
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
@@ -21,7 +23,7 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 
 ## Public API
 
-- Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, acme?, now? })`. Uses
+- Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, fetchRedirect?, acme?, now? })`. Uses
   `dnsServiceRef`, `webAuthServiceRef` (required for the API) and `directoryServiceRef`. HTTP mounts:
   `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert store for the server's TLS
   listeners when ACME is on. Health: `onboard`.
@@ -48,7 +50,7 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
 ## Standards
 
 RFC 1035, 3596, 5321 (MX), 7208 (SPF), 6376 and 8463 (DKIM), 9989 (DMARC), 8461 (MTA-STS), 8460 (TLS-RPT), 6186 and
-8314 (SRV), 7671 and 7672 (DANE), 8555 (ACME), 7638 (JWK thumbprint), 8620 §2.2 (JMAP SRV).
+8314 (SRV), 6764 (CalDAV/CardDAV SRV, TXT, well-known), 7671 and 7672 (DANE), 8555 (ACME), 7638 (JWK thumbprint), 8620 §2.2 (JMAP SRV).
 
 ## Depends on / used by
 

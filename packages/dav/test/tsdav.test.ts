@@ -61,4 +61,56 @@ describe('tsdav client', () => {
       ['ts.vcf'],
     )
   })
+
+  it('creates a calendar, stores, queries by time range, updates and deletes events', async () => {
+    const client = await createDAVClient({
+      serverUrl: `${base}/`,
+      credentials: { username: 'user02', password: 'user02' },
+      authMethod: 'Basic',
+      defaultAccountType: 'caldav',
+    })
+    const made = await client.makeCalendar({
+      url: `${base}/dav/calendars/user02/work/`,
+      props: { displayname: 'Work' },
+    })
+    assert.equal(made[0]?.ok, true)
+    const calendars = await client.fetchCalendars()
+    const work = calendars.find((c) => c.url.endsWith('/work/'))
+    assert.ok(work)
+    assert.equal(work.displayName, 'Work')
+    const ics = (uid: string, day: string) =>
+      `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nBEGIN:VEVENT\r\nUID:${uid}\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:2026${day}T090000Z\r\nDTEND:2026${day}T100000Z\r\nSUMMARY:${uid}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`
+    assert.equal(
+      (await client.createCalendarObject({ calendar: work, filename: 'a.ics', iCalString: ics('a', '0302') })).status,
+      201,
+    )
+    assert.equal(
+      (await client.createCalendarObject({ calendar: work, filename: 'b.ics', iCalString: ics('b', '0410') })).status,
+      201,
+    )
+    const march = await client.fetchCalendarObjects({
+      calendar: work,
+      timeRange: { start: '2026-03-01T00:00:00Z', end: '2026-04-01T00:00:00Z' },
+    })
+    assert.deepEqual(
+      march.map((o) => o.url.split('/').pop()),
+      ['a.ics'],
+    )
+    const all = await client.fetchCalendarObjects({ calendar: work })
+    assert.equal(all.length, 2)
+    const a = all.find((o) => o.url.endsWith('a.ics')) as (typeof all)[number]
+    assert.equal(a.data, ics('a', '0302'))
+    assert.equal((await client.updateCalendarObject({ calendarObject: { ...a, data: ics('a', '0303') } })).status, 204)
+    const multi = await client.calendarMultiGet({
+      url: work.url,
+      props: { 'd:getetag': {}, 'c:calendar-data': {} },
+      objectUrls: [a.url],
+      depth: '1',
+    })
+    assert.match(String(multi[0]?.props?.calendarData), /20260303T090000Z/)
+    const fresh = (await client.fetchCalendarObjects({ calendar: work })).find((o) => o.url === a.url) as typeof a
+    assert.equal((await client.deleteCalendarObject({ calendarObject: a })).status, 412)
+    assert.equal((await client.deleteCalendarObject({ calendarObject: fresh })).status, 204)
+    assert.equal((await client.fetchCalendarObjects({ calendar: work })).length, 1)
+  })
 })

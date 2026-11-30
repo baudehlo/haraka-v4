@@ -7,6 +7,8 @@ import { formatIgnores, scanIgnores } from './ignores.ts'
 import { parseLcov } from './lcov.ts'
 import { runInherit, type Runner, type Writer } from '../lib/process.ts'
 
+const BLOCKING_STDIO = new URL('./blocking-stdio.ts', import.meta.url).pathname
+
 export function nodeTestArgs(config: CoverageConfig, lcovFile: string, tests = config.tests): string[] {
   return [
     '--test',
@@ -19,6 +21,7 @@ export function nodeTestArgs(config: CoverageConfig, lcovFile: string, tests = c
     ...(config.testTimeoutMs === undefined ? [] : [`--test-timeout=${config.testTimeoutMs}`]),
     // a test file whose leaked handle keeps its process alive would otherwise stall CI after its tests finished
     '--test-force-exit',
+    `--import=${BLOCKING_STDIO}`,
     '--test-reporter=spec',
     '--test-reporter-destination=stdout',
     '--test-reporter=lcov',

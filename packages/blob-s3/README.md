@@ -1,8 +1,8 @@
 # @haraka/blob-s3
 
 A `BlobStore` driver for `@haraka/store` on S3-compatible object storage. No AWS SDK: a SigV4 signer (`signV4`, checked
-against the AWS test suite and the S3 documentation examples) and a fetch-based client. It is a library: the server's
-`store` service does not select it yet, so an embedder passes it to `createStoreService`.
+against the AWS test suite and the S3 documentation examples) and a fetch-based client. The server's `store` service
+selects it with `store.ini [main] blob = s3`.
 
 ```ts
 const blobs = createS3BlobStore({
@@ -42,7 +42,9 @@ the S3 server. Spool files older than `graceMs` are removed too.
 
 ## Configuration
 
-None read by the package. `store.ini` reserves an `[s3]` section; the server does not read it yet.
+None read by the package. The server's `store` service passes `store.ini [s3]`: `endpoint`, `bucket`, `region`
+(`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix`, `force_path_style` (false) and
+`spool_dir` (`tmpDir`).
 
 ## Standards
 
@@ -53,7 +55,7 @@ None read by the package. `store.ini` reserves an `[s3]` section; the server doe
 ## Depends on / used by
 
 - Depends on: `@haraka/core`, `@haraka/store`.
-- Used by: no workspace package.
+- Used by: `haraka` (the `store` service).
 
 ## Tests
 
@@ -69,6 +71,5 @@ node --test 'packages/blob-s3/test/**/*.test.ts'   # starts and removes an adobe
 - No multipart upload (one PUT, ≤ 5 GiB) and no retries on temporary errors (the caller retries).
 - s3mock checks no signatures: SigV4 is proven by the AWS vectors only, not against a real AWS endpoint.
 - One sweeper per bucket at a time.
-- Not selectable from `store.ini` yet.
 
 Details: [docs/t2-store/wp5d.md](../../docs/t2-store/wp5d.md).

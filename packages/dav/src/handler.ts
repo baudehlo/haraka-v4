@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
 import {
   type CollectionPatch,
+  type Etag,
   type CollectionSpec,
   GroupwareError,
   type GroupwareParser,
@@ -9,13 +10,17 @@ import {
   type GroupwareStore,
   type ObjectFields,
   type ParsedObject,
+  type RecurrenceExpander,
   type Precondition,
   type StoredObject,
   UidConflictError,
   type VCardCodec,
 } from '@haraka/groupware'
 import type { HttpClient } from 'haraka'
-import { addressbookMultiget, addressbookQuery } from './carddav.ts'
+import { calendarQuery, freeBusyQuery } from './caldav.ts'
+import { addressbookQuery } from './carddav.ts'
+import { multiget } from './reports.ts'
+import { getCalendarObject } from './calendar-data.ts'
 import { getAddressObject, isVCardType } from './vcard.ts'
 import type { DavConfig } from './config.ts'
 import {
@@ -78,6 +83,11 @@ export interface DavHandlerOptions {
   readonly parser?: GroupwareParser
   /** vCard 3.0 ⇄ 4.0 conversion and address-data property selection (RFC 6352 §10.4). */
   readonly vcard?: VCardCodec
+  /**
+   * D2's expander: with it, the parser's index holds every recurrence instance in the window and time ranges are
+   * exact; without it a recurring object always matches a time range.
+   */
+  readonly expander?: RecurrenceExpander
   readonly now?: () => number
   /** Opened account stores kept for reuse. */
   readonly maxOpenAccounts?: number
@@ -89,7 +99,7 @@ export type DavHandler = (request: Request, signal: Cancellable, client?: HttpCl
 
 /** Request bodies other than PUT: PROPFIND, PROPPATCH, MKCOL and REPORT XML. */
 const MAX_XML_BODY = 4 * 1024 * 1024
-const ALLOW = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, REPORT'
+const ALLOW = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MKCALENDAR, COPY, MOVE, REPORT'
 const READ = '{DAV:}read' as const
 
 /** The methods a resource of this kind accepts (RFC 9110 §10.2.1 Allow); OPTIONS answers before authentication. */
@@ -98,7 +108,9 @@ function allowFor(path: DavPath | null): string {
     case 'object':
       return 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, REPORT'
     case 'collection':
-      return 'OPTIONS, PROPFIND, PROPPATCH, DELETE, MKCOL, REPORT'
+      return path.kind === 'calendar'
+        ? 'OPTIONS, PROPFIND, PROPPATCH, DELETE, MKCOL, MKCALENDAR, REPORT'
+        : 'OPTIONS, PROPFIND, PROPPATCH, DELETE, MKCOL, REPORT'
     case undefined:
       return ALLOW
     default:
@@ -170,6 +182,13 @@ function grouped(results: readonly (readonly [XmlElement, number, XmlElement?])[
 
 const PROTECTED = () => x(D('cannot-modify-protected-property'))
 
+/** A COPY or MOVE result: 201 names the new resource (RFC 9110 §15.3.2), 204 replaced one. */
+const copied = (result: { created: boolean; etag: Etag }, target: URL): Response =>
+  new Response(null, {
+    status: result.created ? 201 : 204,
+    headers: { etag: quoteEtag(result.etag), ...(result.created && { location: target.href }) },
+  })
+
 /**
  * RFC 4791 §5.3.2.1 / RFC 6352 §6.3.2.1 no-uid-conflict: a PUT, COPY or MOVE may not replace a resource with one of
  * another UID.
@@ -198,6 +217,7 @@ function instructions(body: XmlElement): [XmlElement, XmlElement | null][] {
 function collectionChanges(
   r: Resource,
   changes: readonly [XmlElement, XmlElement | null][],
+  creating: boolean,
   resourcetype?: (value: XmlElement) => boolean,
 ): { ok: true; patch: CollectionPatch } | { ok: false; results: [XmlElement, number, XmlElement?][] } {
   const results: [XmlElement, number, XmlElement?][] = []
@@ -215,9 +235,15 @@ function collectionChanges(
     if (live === undefined) {
       dead[el.name] = value === null ? null : storeDeadProperty(value)
       results.push([el, 200])
-    } else if (live.patch && live.applies(r)) {
-      patch = { ...patch, ...live.patch(value, r) }
-      results.push([el, 200])
+    } else if (live.patch && live.applies(r) && (creating || !live.createOnly)) {
+      try {
+        patch = { ...patch, ...live.patch(value, r) }
+        results.push([el, 200])
+      } catch (err) {
+        if (!(err instanceof DavError)) throw err
+        failed = true
+        results.push([el, err.status, ...(err.condition ? [err.condition] : [])] as [XmlElement, number, XmlElement?])
+      }
     } else {
       failed = true
       results.push([el, 403, PROTECTED()])
@@ -253,7 +279,8 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
   const methods: Readonly<Record<string, (req: DavRequest, path: DavPath) => Promise<Response>>> = {
     PROPFIND: propfind,
     PROPPATCH: proppatch,
-    MKCOL: mkcol,
+    MKCOL: (req, path) => createCollection(req, path, false),
+    MKCALENDAR: (req, path) => createCollection(req, path, true),
     GET: (req, path) => get(req, path, false),
     HEAD: (req, path) => get(req, path, true),
     PUT: put,
@@ -300,6 +327,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       now: now(),
       parser: opts.parser,
       vcard: opts.vcard,
+      expander: opts.expander,
       store: (account) => storeOf(account, signal),
       principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
     }
@@ -307,7 +335,11 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     let response: Response
     try {
       const method = methods[request.method]
-      if (path === null) throw new DavError(404)
+      // a collection nested in a collection names no resource of the layout: RFC 4791 §5.3.1.2's location precondition
+      if (path === null)
+        throw request.method === 'MKCALENDAR'
+          ? new DavError(403, CAL('calendar-collection-location-ok'))
+          : new DavError(request.method === 'MKCOL' ? 403 : 404)
       if (method === undefined) throw new DavError(405, null, { allow: ALLOW })
       response = await method(req, path)
     } catch (err) {
@@ -396,7 +428,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     // D18: dead properties live on collections only; homes and principals have no writable properties
     if (!isStoredCollection(r))
       return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 403] as const)))])
-    const result = collectionChanges(r, changes)
+    const result = collectionChanges(r, changes, false)
     if (!result.ok) return multistatus([propstatResponse(r.href, grouped(result.results))])
     const store = await req.store(r.account as AccountId)
     await store.updateCollection(
@@ -408,34 +440,40 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
   }
 
-  async function mkcol(req: DavRequest, path: DavPath): Promise<Response> {
+  /**
+   * MKCOL (RFC 4918 §9.3, extended by RFC 5689) and MKCALENDAR (RFC 4791 §5.3.1): a collection in a home, with the
+   * properties the body sets; a failed property fails the whole request with a per-property response.
+   */
+  async function createCollection(req: DavRequest, path: DavPath, calendar: boolean): Promise<Response> {
     const r = await resolve(req, path)
-    if (r.exists) throw new DavError(405, null, { allow: ALLOW })
+    if (r.exists)
+      throw calendar ? new DavError(403, D('resource-must-be-null')) : new DavError(405, null, { allow: ALLOW })
     // only collections in a home: no collections inside collections
     if (path.type !== 'collection') throw new DavError(path.type === 'object' && r.collection === null ? 409 : 403)
+    if (calendar && path.kind !== 'calendar') throw new DavError(403, CAL('calendar-collection-location-ok'))
     requireParentPrivilege(r, '{DAV:}bind')
     const body = await xmlBody(req).catch((err: unknown) => {
       throw err instanceof DavError && err.status === 400 ? new DavError(415) : err
     })
     let spec: CollectionSpec = { kind: path.kind, name: path.name }
     if (body !== null) {
-      // RFC 5689 §3.1: an extended MKCOL body; anything else is an entity this server does not understand
-      if (body.name !== D('mkcol')) throw new DavError(415)
+      // RFC 5689 §3.1, RFC 4791 §9.3: anything else is an entity this server does not understand
+      if (body.name !== (calendar ? CAL('mkcalendar') : D('mkcol'))) throw new DavError(415)
       const marker = path.kind === 'addressbook' ? CARD('addressbook') : CAL('calendar')
-      const result = collectionChanges(r, instructions(body), (value) => {
+      const result = collectionChanges(r, instructions(body), true, (value) => {
         const types = elements(value).map((e) => e.name)
         return types.includes(D('collection')) && types.includes(marker) && types.length === 2
       })
       if (!result.ok) {
-        const propstat = grouped(result.results)
+        const response = propstatResponse(r.href, grouped(result.results))
+        // RFC 4791 §5.3.1 answers a failed MKCALENDAR with a multistatus; RFC 5689 §3.3 a failed MKCOL with mkcol-response
+        if (calendar) return multistatus([response])
         return xmlResponse(
           403,
           x(
             D('mkcol-response'),
             {},
-            propstatResponse(r.href, propstat).children.filter(
-              (c) => typeof c !== 'string' && c.name === D('propstat'),
-            ),
+            response.children.filter((c) => typeof c !== 'string' && c.name === D('propstat')),
           ),
         )
       }
@@ -466,8 +504,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const ifNoneMatch = parseEtagList(req.request.headers.get('if-none-match'))
     if (ifNoneMatch === '*' || ifNoneMatch?.includes(o.etag))
       return new Response(null, { status: 304, headers: { etag } })
-    const { body, contentType } =
-      r.kind === 'addressbook' ? getAddressObject(req, o) : { body: o.data as Uint8Array, contentType: o.contentType }
+    const { body, contentType } = r.kind === 'addressbook' ? getAddressObject(req, o) : getCalendarObject(req, o)
     const headers: Record<string, string> = {
       'content-type': contentType,
       etag,
@@ -593,7 +630,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
         },
         req.signal,
       )
-      return new Response(null, { status: result.created ? 201 : 204, headers: { etag: quoteEtag(result.etag) } })
+      return copied(result, target)
     }
     requirePrivilege(r, READ)
     if (!req.parser) throw new DavError(501)
@@ -615,7 +652,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       },
       req.signal,
     )
-    return new Response(null, { status: result.created ? 201 : 204, headers: { etag: quoteEtag(result.etag) } })
+    return copied(result, target)
   }
 
   async function report(req: DavRequest, path: DavPath): Promise<Response> {
@@ -625,9 +662,19 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     if (!r.exists) throw new DavError(404)
     requirePrivilege(r, READ)
     if (!(SUPPORTED_REPORTS[r.type] ?? []).includes(body.name)) throw new DavError(403, D('supported-report'))
-    if (body.name === D('sync-collection')) return syncCollection(req, r, body)
-    if (body.name === CARD('addressbook-multiget')) return addressbookMultiget(req, r, body)
-    return addressbookQuery(req, r, body)
+    switch (body.name) {
+      case D('sync-collection'):
+        return syncCollection(req, r, body)
+      case CARD('addressbook-query'):
+        return addressbookQuery(req, r, body)
+      case CAL('calendar-query'):
+        return calendarQuery(req, r, body)
+      case CAL('free-busy-query'):
+        // DAV:read, checked above, aggregates CALDAV:read-free-busy (RFC 4791 §6.1.1)
+        return freeBusyQuery(req, r, body)
+      default:
+        return multiget(req, r, body)
+    }
   }
 
   /** RFC 6578 §3: the changed and removed members since the client's token. */

@@ -21,7 +21,40 @@ export const FEATURES = [
   'sync-report-limit',
   'well-known',
   'carddav',
+  'caldav',
+  'no-duplicate-uids',
 ] as const
+
+/** The CalDAV suites for calendars without scheduling, sharing or CalendarServer extensions (09 §7 D5). */
+export const CALDAV_FILES = [
+  'bad-ical',
+  'conditional',
+  'copymove',
+  'ctag',
+  'current-user-principal',
+  'delete',
+  'depthreports',
+  'duplicate_uids',
+  'encodedURIs',
+  'errors',
+  'floating',
+  'freebusy',
+  'get',
+  'json',
+  'limits',
+  'mkcalendar',
+  'nonascii',
+  'options',
+  'propfind',
+  'proppatch',
+  'put',
+  'recurrenceput',
+  'reports',
+  'sync-report',
+  'timezones',
+  'vtodos',
+  'well-known',
+].map((f) => `CalDAV/${f}.xml`)
 
 /**
  * Substitutions that map CalendarServer's URL layout onto `/dav/` (d0-dav D6): principals and homes are keyed by
@@ -41,6 +74,7 @@ export const SUBSTITUTIONS: Readonly<Record<string, string>> = {
   '$i18nguid:': 'i18nuser',
   '$addressbook:': 'default',
   '$calendar:': 'default',
+  '$tasks:': 'default',
   // the request-URI is not itself a member of a sync-collection result
   '$calendar_sync_extra_items:': '[]',
   '$calendar_sync_extra_count:': '0',
@@ -66,13 +100,13 @@ export function serverInfo(template: string, host: string, port: number): string
 }
 
 /**
- * A test file adapted to this server: a `<start>` that deletes an address book re-creates it at once, because a
- * deleted default address book is not re-created (d0-dav D22) and the rest of the start PUTs into it.
+ * A test file adapted to this server: a `<start>` that deletes an address book or calendar re-creates it at once,
+ * because a deleted default collection is not re-created (d0-dav D22) and the rest of the start PUTs into it.
  */
 export function adaptTest(xml: string): string {
   return xml.replace(/<start>[\s\S]*?<\/start>/, (start) =>
     start.replace(
-      /<request>\s*<method>DELETE<\/method>\s*<ruri>(\$addressbookpath\d+:\/)<\/ruri>\s*<\/request>/g,
+      /<request>\s*<method>DELETE<\/method>\s*<ruri>(\$(?:addressbook|calendar)path\d+:\/)<\/ruri>\s*<\/request>/g,
       (del, ruri: string) => `${del}<request><method>MKCOL</method><ruri>${ruri}</ruri></request>`,
     ),
   )
@@ -90,21 +124,24 @@ export async function fetchCalDavTester(dir: string, git = 'git'): Promise<{ tes
   return { tester, pycalendar }
 }
 
-/** Writes serverinfo.xml and the adapted CardDAV tests into `<dir>/config`; returns that directory. */
+/** Writes serverinfo.xml and the adapted CardDAV and CalDAV tests into `<dir>/config`; returns that directory. */
 export function prepare(tester: string, dir: string, host: string, port: number): string {
   const config = path.join(dir, 'config')
-  const tests = path.join(config, 'tests', 'CardDAV')
-  fs.mkdirSync(tests, { recursive: true })
   const server = path.join(tester, 'scripts', 'server')
+  fs.mkdirSync(config, { recursive: true })
   fs.writeFileSync(
     path.join(config, 'serverinfo.xml'),
     serverInfo(fs.readFileSync(path.join(server, 'serverinfo.xml'), 'utf8'), host, port),
   )
   fs.copyFileSync(path.join(server, 'serverinfo.dtd'), path.join(config, 'serverinfo.dtd'))
-  const source = path.join(tester, 'scripts', 'tests', 'CardDAV')
-  for (const f of fs.readdirSync(source)) {
-    const text = fs.readFileSync(path.join(source, f), 'utf8')
-    fs.writeFileSync(path.join(tests, f), f.endsWith('.xml') ? adaptTest(text) : text)
+  for (const suite of ['CardDAV', 'CalDAV']) {
+    const source = path.join(tester, 'scripts', 'tests', suite)
+    const tests = path.join(config, 'tests', suite)
+    fs.mkdirSync(tests, { recursive: true })
+    for (const f of fs.readdirSync(source)) {
+      const text = fs.readFileSync(path.join(source, f), 'utf8')
+      fs.writeFileSync(path.join(tests, f), f.endsWith('.xml') ? adaptTest(text) : text)
+    }
   }
   return config
 }
@@ -145,7 +182,7 @@ export interface CalDavTesterResults {
   readonly ignored: number
   readonly failed: number
   readonly errors: number
-  /** `<file>/<suite>/<test>` of each failure, and `<file>` of each file whose start failed. */
+  /** `<dir>.<file>/<suite>/<test>` of each failure, and `<dir>.<file>` of each file whose start failed. */
   readonly failures: readonly string[]
 }
 
@@ -153,7 +190,7 @@ export function parseResults(text: string): CalDavTesterResults {
   const count = (key: string) => Number(text.match(new RegExp(`${key}=(\\d+)`))?.[1] ?? 0)
   const failures: string[] = []
   for (const block of text.split(/^={20,}$/m).slice(1)) {
-    const name = block.match(/^[\w.]*tests\.\w+\.(\S.*)$/m)?.[1]
+    const name = block.match(/^[\w.]*tests\.(\w+\.\S.*)$/m)?.[1]
     if (name) failures.push(name.trim())
   }
   return {
@@ -209,13 +246,14 @@ export async function main(argv: string[], out: Writer = process.stdout, bin = '
   try {
     const port = server?.port ?? Number(values.port)
     const config = prepare(tester, values.work, values.host, port)
-    const files =
-      values.files?.split(',') ??
-      fs
+    const files = values.files?.split(',') ?? [
+      ...fs
         .readdirSync(path.join(config, 'tests', 'CardDAV'))
         .filter((f) => f.endsWith('.xml'))
         .sort()
-        .map((f) => `CardDAV/${f}`)
+        .map((f) => `CardDAV/${f}`),
+      ...CALDAV_FILES,
+    ]
     const text = await runCalDavTester(
       {
         tester,

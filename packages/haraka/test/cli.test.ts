@@ -170,28 +170,34 @@ if (process.send) process.send('up')
         restartDelayMs: 20,
         ...(mode === 'reuseport' ? { platform: 'linux' } : { mode }),
       })
-      for (
-        let i = 0;
-        i < 200 && !(fs.existsSync(flag) && fs.readFileSync(flag, 'utf8').length >= 2 && sup.pids().length === 2);
-        i++
-      )
-        await new Promise((r) => setTimeout(r, 20))
-      await new Promise((r) => setTimeout(r, 300))
-      assert.equal(sup.pids().length, 2)
-      sup.reload()
-      for (let i = 0; i < 100 && fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length < 2; i++)
-        await new Promise((r) => setTimeout(r, 20))
-      const hup = fs.readFileSync(`${flag}.hup`, 'utf8')
-      assert.match(hup, /1/)
-      assert.match(hup, /2/)
-      if (mode === 'reuseport') assert.match(hup, /11|21/)
-      const old = sup.pids()
-      await sup.restart()
-      for (let i = 0; i < 100 && sup.pids().length < 2; i++) await new Promise((r) => setTimeout(r, 20))
-      assert.equal(sup.pids().length, 2)
-      assert.ok(sup.pids().every((p) => !old.includes(p)))
-      assert.ok(lines.some((l) => /worker 2 restarting/.test(l)))
-      await sup.stop()
+      // a failed assertion must still stop the workers: they inherit the test's stdout and would hold the runner open
+      try {
+        for (
+          let i = 0;
+          i < 200 && !(fs.existsSync(flag) && fs.readFileSync(flag, 'utf8').length >= 2 && sup.pids().length === 2);
+          i++
+        )
+          await new Promise((r) => setTimeout(r, 20))
+        await new Promise((r) => setTimeout(r, 300))
+        assert.equal(sup.pids().length, 2)
+        sup.reload()
+        // each worker appends its id, and in reuseport mode HARAKA_REUSEPORT too
+        const hupLength = mode === 'reuseport' ? 4 : 2
+        for (let i = 0; i < 100 && fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length < hupLength; i++)
+          await new Promise((r) => setTimeout(r, 20))
+        const hup = fs.readFileSync(`${flag}.hup`, 'utf8')
+        assert.match(hup, /1/)
+        assert.match(hup, /2/)
+        if (mode === 'reuseport') assert.match(hup, /11|21/)
+        const old = sup.pids()
+        await sup.restart()
+        for (let i = 0; i < 100 && sup.pids().length < 2; i++) await new Promise((r) => setTimeout(r, 20))
+        assert.equal(sup.pids().length, 2)
+        assert.ok(sup.pids().every((p) => !old.includes(p)))
+        assert.ok(lines.some((l) => /worker 2 restarting/.test(l)))
+      } finally {
+        await sup.stop()
+      }
       assert.equal(sup.pids().length, 0)
       assert.ok(lines.some((l) => /\[supervisor\].*worker 1 exited code=3/.test(l)))
     })

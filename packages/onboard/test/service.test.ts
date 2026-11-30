@@ -124,6 +124,11 @@ describe('onboard API', () => {
       [],
     )
     assert.equal(full.ok, true)
+    assert.equal(full.checks.find((c) => c.id === 'txt:caldavs')?.status, 'ok')
+    assert.match(
+      full.checks.find((c) => c.id === 'well-known:caldav')?.message as string,
+      /^https:\/\/mail\.example\.test\/\.well-known\/caldav /,
+    )
   })
 
   test('DKIM rotation: pending until published, then activated; retired keys can be deleted', async () => {

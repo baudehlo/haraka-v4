@@ -5,6 +5,8 @@ import { BlockList, isIPv6 } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
+import { davService } from '@haraka/dav'
+import { recurrenceExpander } from '@haraka/groupware'
 import { type ConfigLoader, createConfigLoader, pluginConfig, schema } from '@haraka/config'
 import {
   type AnyPluginDefinition,
@@ -55,7 +57,7 @@ import {
   smtpUtf8,
   starttls,
 } from '@haraka/smtp'
-import { createStoreService, storeServiceRef } from '@haraka/store'
+import { createStoreService, storeDriversExtensionPoint, storeServiceRef } from '@haraka/store'
 import { messageIndexer } from '@haraka/message-index'
 import { createWireDriver, type RunningListener } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
@@ -92,7 +94,7 @@ import {
 } from './server.ts'
 import type { HarakaService, HttpMount, ListenSpec, ServiceContext, ServiceFactory, TcpMount } from './service.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
-import { storeService } from './store-service.ts'
+import { storeDriverRegistry, storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
 import { dkimSignPlugin, outboundService } from '@haraka/outbound'
 import {
@@ -226,6 +228,13 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const adminRoutes: AdminRoute[] = []
   registry.publish('haraka', adminRoutesExtensionPoint, { add: (route) => void adminRoutes.push(route) })
   registry.publish('haraka', certStoresExtensionPoint, { add: (store) => void certStores.push(store) })
+  const storeDrivers = storeDriverRegistry()
+  registry.publish('haraka', storeDriversExtensionPoint, {
+    mailStore: (name, create) => void storeDrivers.mailStore.set(name, create),
+    blobStore: (name, create) => void storeDrivers.blobStore.set(name, create),
+    searchIndex: (name, create) => void storeDrivers.searchIndex.set(name, create),
+    notifier: (name, create) => void storeDrivers.notifier.set(name, create),
+  })
 
   // --- plugins
   if (root !== null) {
@@ -353,9 +362,11 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   let smtpDrivers = 0
   const builtin: Record<string, ServiceFactory> = {
     smtp: smtpService,
-    store: storeService,
+    store: (c) => storeService(c, storeDrivers),
     deliver: deliverService,
     outbound: outboundService(),
+    // CalDAV with D2's expander (expand, free-busy, time ranges beyond the index window); @haraka/jmap defaults to it
+    '@haraka/dav': davService({ expander: recurrenceExpander }),
   }
   for (const name of serviceNames) {
     const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)

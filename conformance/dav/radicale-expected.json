@@ -9,5 +9,10 @@
   "DELETE card": "ours 204, Radicale 200 (both success)",
   "DELETE book": "ours 204, Radicale 200 (both success)",
   "PROPPATCH a protected property": "ours 403 cannot-modify-protected-property (RFC 4918 \u00a79.2); Radicale stores DAV:getetag as a dead property",
-  "unknown REPORT": "ours 403 DAV:supported-report (RFC 3253 \u00a73.6); Radicale 207"
+  "unknown REPORT": "ours 403 DAV:supported-report (RFC 3253 \u00a73.6); Radicale 207",
+  "MKCALENDAR on an existing calendar": "ours 403 DAV:resource-must-be-null (RFC 4791 \u00a75.3.1.2); Radicale 409",
+  "PUT a VTODO into a VEVENT calendar": "ours 403 CALDAV:supported-calendar-component (RFC 4791 \u00a75.3.2.1); Radicale stores it despite the component set",
+  "PUT duplicate calendar UID": "ours 403 CALDAV:no-uid-conflict (RFC 4791 \u00a75.3.2.1); Radicale 409",
+  "calendar sync": "Radicale lists the VTODO it accepted into the VEVENT-only calendar",
+  "DELETE calendar": "ours 204, Radicale 200 (both success)"
 }

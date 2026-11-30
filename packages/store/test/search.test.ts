@@ -207,6 +207,34 @@ describe('searchWithIndex through the store', () => {
   })
 })
 
+describe('expunge', () => {
+  it('removes an expunged message the index already holds', async () => {
+    const driver = createMemoryDriver()
+    const svc = service({ driver, blobs: createMemoryBlobStore() }, { indexer: messageIndexer })
+    await svc.ensureAccount(ALICE)
+    const store = await svc.open(ALICE)
+    const inbox = await boxId(store, 'INBOX')
+    await store.append(inbox, [await input(store, message('doomed'), ['\\Deleted'])], ORIGIN)
+    const index = createMemorySearchIndex()
+    const indexer = createSearchIndexer({ driver, index })
+    const find = async () => {
+      const out = []
+      for await (const page of index.candidates(ALICE, null, {
+        op: 'and',
+        terms: [{ field: 'subject', value: 'doomed' }],
+      }))
+        out.push(...page)
+      return out
+    }
+    await indexer.catchUp(ALICE)
+    assert.deepEqual(await find(), [{ mailbox: inbox, uid: 1 }])
+    await store.expunge(inbox, null, ORIGIN)
+    await indexer.catchUp(ALICE)
+    assert.deepEqual(await find(), [])
+    await store.close()
+  })
+})
+
 describe('mailbox deletion', () => {
   it('drops the mailbox from the index', async () => {
     const driver = createMemoryDriver()

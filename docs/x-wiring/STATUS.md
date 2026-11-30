@@ -8,9 +8,19 @@
    Tests: `packages/haraka/test/local-bounce.test.ts` (createServer e2e), `packages/deliver/test/worker.test.ts`
    (`report` seam: expiry, failing report).
 
+2. **Cluster config.** `store.ini` selects `driver = postgres`, `blob = s3`, `search = postgres`,
+   `notifier = postgres`, and any driver a plugin registers through `storeDriversExtensionPoint`. `[limits]` and
+   `[defaults]` are applied; `tombstone_ttl`, `sharding` and `step_budget` removed. Decisions W8–W17.
+   Tests: `packages/haraka/test/cluster.test.ts` (two createServer nodes on one Postgres + s3mock: SMTP on A, IMAP IDLE,
+   SEARCH and FETCH on B; blob in the bucket), `packages/haraka/test/store-config.test.ts` (extension point drivers,
+   default mailboxes, config refusals).
+3. **Guide.** `docs/guide/README.md` § Cluster: store.ini and auth.ini for a cluster.
+
 ## Gaps
 
 - No delay notices for local deferrals (W5).
+- `notifier = redis`/`ipc` not built in (W15); mail tombstones never trimmed (W11); no store GC command.
+- The cluster test proves sharing between two servers in one process; no multi-host or load-balancer test.
 - After an attempt that could not be recorded, the worker retries on the next queue wake-up, not on a timer at lease
   expiry (pre-existing).
 
@@ -18,5 +28,6 @@
 
 ```sh
 node --test --test-force-exit packages/haraka/test/local-bounce.test.ts packages/deliver/test/worker.test.ts
+node --test --test-force-exit packages/haraka/test/cluster.test.ts packages/haraka/test/store-config.test.ts  # Docker
 npm run ci
 ```

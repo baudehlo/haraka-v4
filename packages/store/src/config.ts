@@ -10,23 +10,21 @@ export const storeConfigShape = {
     blob: 'string=fs',
     search: 'string=fts5',
     notifier: 'string=in-process',
-    /** Tombstones older than this are trimmed; QRESYNC clients older than that resync fully. */
-    tombstone_ttl: 'duration=90d',
     max_message_size: 'bytes=50MB',
   },
   processes: {
     /** store-sqlite only. One process measured ≥4,000 msg/s; the second spreads accounts (decided B7). */
     count: 'int=2',
-    sharding: 'enum:account-hash=account-hash',
     socket_dir: 'path?',
   },
   limits: {
+    /** Rows per driver statement and per STORE page (05 §8.3: short steps). */
     page_size: 'int=500',
-    /** 05 §8.3: no store call holds the loop longer than this. */
-    step_budget: 'duration=5ms',
+    /** store-sqlite: the longest a commit group waits for more calls. */
     group_commit_window: 'duration=2ms',
   },
   defaults: {
+    /** Created with each new account; Sent, Drafts, Trash, Junk and Archive get their RFC 6154 special use. */
     mailboxes: 'list=INBOX,Sent,Drafts,Trash,Junk,Archive',
   },
 } as const satisfies Shape

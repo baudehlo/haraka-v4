@@ -24,12 +24,23 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
 - Oracles: tsdav (MIT) client test (discovery via well-known, address book listing, create/read/update with
   If-Match, 412 on a stale ETag, sync-collection, delete). CalDAVTester (Apache-2.0) CardDAV suites in a
   `python:2.7-slim` container: 223 tests, 129 ok, 37 skipped (features we do not claim), 57 documented differences in
-  `conformance/dav/expected.json`, 0 unexpected. Radicale 3.9.2 black-box differential: 32 steps, 11 differences,
+  `conformance/dav/expected.json`, 0 unexpected. With the CalDAV suites (27 files, no scheduling or sharing): 734
+  tests, 437 ok, 182 skipped, 115 documented differences (58 CalDAV), 0 unexpected. Radicale 3.9.2 black-box differential: 32 steps, 11 differences,
   each documented in `conformance/dav/radicale-expected.json` (every one is Radicale departing from an RFC, a layout
   difference, or 200 vs 204); sync, query and multiget answers match.
 - Tests: `packages/dav/test` (XML, WebDAV, CardDAV, units), `packages/haraka/test/dav.test.ts` (SQLite composition,
   Basic via the directory, the web verifier). Coverage of `packages/dav/src`: 99.8% lines, 96.4% branches, 98.3%
   functions; `paths.ts`/`privileges.ts` 100%.
+
+- CalDAV (WP-D5, RFC 4791): calendar collections and properties (component sets, time zones by id and VTIMEZONE,
+  transparency, collations, max-resource-size, max-instances), MKCALENDAR, calendar-query (comp/prop/param filters,
+  text-match, time ranges on components, properties and alarms, validated filters), calendar-multiget,
+  free-busy-query, VTODO, calendar-data partial retrieval, expand, limit-recurrence-set, limit-freebusy-set, jCal,
+  RFC 7809 time zones by reference (calendar-timezone-id, CalDAV-Timezones), queries across the home. Recurrences
+  through D2's expander (index inside its window, expansion beyond it).
+- Composition: `@haraka/dav` gets `recurrenceExpander` (JMAP defaults to it); the store's verify parses with
+  `groupwareParser`. Tested end to end in `packages/haraka/test/dav.test.ts` (CalDAV beyond the index window, JMAP
+  `expandRecurrences`, verify without problems).
 
 ## Gaps
 

@@ -41,6 +41,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(dav): groupware quota and principals
 - fix(store-sqlite): stop store processes with open clients
 - fix(deliver): bounce permanent local failures
+- feat(haraka): store.ini postgres, s3 and notifier choices
+- feat(haraka): store drivers from plugins via extension point
+- feat(dav): CalDAV (RFC 4791)
+- feat(autoconfig): CalDAV/CardDAV in Apple profile
+- feat(autoconfig): DAV entries in Thunderbird config
+- feat(onboard): RFC 6764 SRV and TXT records
+- feat(onboard): doctor checks DAV well-known
+- feat(bundle): quickstart prints DAV URLs
+- fix(queue): close the FS queue watch race
+- fix(test): keep test reports whole under force-exit
+- fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me
 - fix(groupware): write vCard 3.0 UID as text
 - feat(auth): add principalByAccount to directories

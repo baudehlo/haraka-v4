@@ -105,7 +105,8 @@ export function createS3Client(opts: S3ClientOptions): S3Client {
     delete headers.host
     let res: Response
     try {
-      res = await fetch(target, { method, headers, body: o.body, signal: o.signal })
+      // with the DOM lib (the UI packages' typecheck) BodyInit excludes Uint8Array<ArrayBufferLike>
+      res = await fetch(target, { method, headers, body: o.body as RequestInit['body'], signal: o.signal })
     } catch (err) {
       o.signal?.throwIfAborted()
       throw new StoreError('BLOB_IO', `s3 ${method} ${target.pathname}: ${(err as Error).message}`, {

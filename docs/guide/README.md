@@ -41,7 +41,7 @@ docker compose -f packages/bundle/docker/compose.yaml up -d
 | 465 | submission over implicit TLS |
 | 143 / 993 | IMAP (STARTTLS) / IMAPS |
 | 4190 | ManageSieve |
-| 443 | HTTPS: webmail, JMAP, admin, autoconfig, MTA-STS policy |
+| 443 | HTTPS: webmail, JMAP, CalDAV/CardDAV, admin, autoconfig, MTA-STS policy |
 
 Listeners are `[listener:<name>]` sections in `smtp.ini`, `imap.ini`, `managesieve.ini`, `http.ini`.
 
@@ -55,6 +55,7 @@ Publish the records quickstart prints (also shown in the admin UI under the doma
 - DMARC `TXT` at `_dmarc.<domain>` (starts at `p=quarantine`).
 - MTA-STS (`_mta-sts` TXT and the `mta-sts` host), TLS-RPT (`_smtp._tls`).
 - SRV records for client setup, and `autoconfig`/`autodiscover` names.
+- CalDAV/CardDAV discovery (RFC 6764): `SRV` and `TXT path=/dav/` at `_caldavs._tcp` and `_carddavs._tcp`.
 
 Ask your hosting provider to set the reverse DNS (PTR) of each address to the mail host. Re-run the DNS check from the
 admin UI after publishing.
@@ -83,6 +84,32 @@ Thunderbird, Outlook and Apple Mail configure themselves from the email address 
 | JMAP | `https://<host>/.well-known/jmap` | 443 | TLS | same |
 
 The username is the full email address.
+
+## Calendars and contacts
+
+Every account has a calendar (`Calendar`) and an address book (`Contacts`), created on its first use. They sync over
+CalDAV and CardDAV at `https://<host>/dav/` and over JMAP; the webmail uses JMAP. Quickstart prints both URLs.
+
+Use an app password with the `http` scope for each calendar or contacts app (see [Domains and users](#domains-and-users)).
+The username is the full email address.
+
+- **iPhone, iPad, Mac**: open `https://<host>/mobileconfig?email=<you@domain>` in Safari and install the profile
+  (Settings → General → VPN & Device Management on iOS; System Settings → Privacy & Security → Profiles on macOS). One
+  profile adds the mail, calendar and contacts accounts; each asks for the app password. The profile is unsigned, so
+  the device warns once.
+  Without the profile: Settings → Calendar → Accounts → Add Account → Other → Add CalDAV Account, server `<host>`
+  (contacts: Add CardDAV Account).
+- **Thunderbird**: add the mail account first. Its autoconfig file names the CalDAV and CardDAV URL. To add them by
+  hand: Address Book → New Address Book → Add CardDAV Address Book, and Calendar → New Calendar → On the Network, both
+  with your address and `https://<host>/dav/`.
+- **DAVx⁵ (Android)**: add an account with "Login with email address" and the app password. It finds the server from
+  the `_caldavs._tcp`/`_carddavs._tcp` records. Without them, choose "Login with URL and user name" and enter
+  `https://<host>/dav/`.
+
+Discovery from a bare address needs the SRV and TXT records from [DNS](#dns). Without them, clients try
+`https://<domain>/.well-known/caldav` and `/.well-known/carddav`. The mail host answers both with a redirect to
+`/dav/`; if your domain's website runs elsewhere, have it redirect both paths to `https://<host>/dav/`. The DNS check
+tests the records and the redirects.
 
 ## Webmail
 
@@ -126,6 +153,59 @@ Stop the server, or back up while it runs in this order:
 4. `config/`: includes the DKIM keys, TLS keys and `auth.ini`'s secret key. Keep it private.
 
 Restore by putting all four back and starting the server.
+
+## Cluster
+
+Several Haraka nodes can serve the same mailboxes. They share one PostgreSQL database (mail store, search index,
+change notifications, directory) and one S3-compatible bucket (message bodies). Mail delivered on one node shows up at
+once in IMAP IDLE, JMAP push and the webmail on every other node. Put the nodes behind a TCP load balancer or list them
+all as MX hosts.
+
+`config/store.ini` on every node:
+
+```ini
+[main]
+driver = postgres
+blob = s3
+search = postgres
+notifier = postgres
+
+[postgres]
+url = postgres://haraka:secret@db.internal:5432/mail
+; schema = haraka_store
+; pool_max = 10
+
+[search]
+; schema = haraka_search
+; ranking = bm25        ; needs the pg_textsearch extension; default tsvector
+
+[s3]
+endpoint = https://s3.eu-west-1.amazonaws.com
+region = eu-west-1
+bucket = example-mail
+prefix = blobs/
+access_key_id = AKIA...
+secret_access_key = ...
+; force_path_style = true   ; MinIO, Garage and most non-AWS servers
+```
+
+`config/auth.ini` on every node, so all nodes see the same users and web sessions:
+
+```ini
+[directory]
+backend = postgres
+url = postgres://haraka:secret@db.internal:5432/mail
+```
+
+Secrets can come from the environment instead: `url = ${env:DATABASE_URL}`, or override any key with
+`HARAKA_STORE__POSTGRES__URL`, `HARAKA_STORE__S3__SECRET_ACCESS_KEY` and so on.
+
+- Each node creates or upgrades the database schemas at start; nodes may start together.
+- Each node keeps its own `queue/` and delivers the mail it accepted. Back up the database and the bucket instead of
+  `data/`.
+- Web sessions and ban counters live in the Postgres directory (`auth.ini [kv] backend = auto`); Redis/Valkey is
+  optional.
+- Store garbage collection has no command or schedule yet; when it gets one, run it from one node at a time.
 
 ## Upgrading from Haraka v3
 

@@ -21,7 +21,8 @@ server process.
 - Indexes: `CalendarIndex` (time spans, free-busy type, recurrence summary, alarms, organizer and attendees, text)
   within a window of two years either side of now, and `CardIndex`.
 - `GroupwareParser`: validates an object for its collection (one UID, no METHOD, one component type, vCard 3.0 or 4.0)
-  and parses iTIP messages.
+  and parses iTIP messages. Content lines with control characters other than HTAB are refused (RFC 5545 §3.1,
+  RFC 6350 §3.3).
 - Types for iMIP scheduling (`ImipService`, `imipServiceRef`, `ImipHooks`) and JMAP Calendars
   (`JMAP_CALENDARS_CAPABILITIES`, `JMAP_CALENDARS_METHODS`).
 

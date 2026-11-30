@@ -20,5 +20,9 @@
   "files": [
     "src",
     "dist"
-  ]
+  ],
+  "devDependencies": {
+    "@types/plist": "^3.0.5",
+    "plist": "^3.1.1"
+  }
 }

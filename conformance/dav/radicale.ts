@@ -17,11 +17,13 @@ export interface DiffTarget {
   readonly root: string
   readonly principal: string
   readonly home: string
+  readonly calendarHome: string
 }
 
 interface Ctx {
   readonly t: DiffTarget
   readonly book: string
+  readonly calendar: string
   readonly etags: Map<string, string>
   token: string
 }
@@ -221,11 +223,118 @@ export const STEPS: readonly DiffStep[] = [
   },
 ]
 
+const CNS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"'
+const ics = (uid: string, body: readonly string[], comp = 'VEVENT') =>
+  [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//diff//EN',
+    `BEGIN:${comp}`,
+    `UID:${uid}`,
+    'DTSTAMP:20260101T000000Z',
+    ...body,
+    `END:${comp}`,
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n')
+const calQuery = (filter: string) =>
+  `<c:calendar-query ${CNS}><d:prop><d:getetag/></d:prop><c:filter><c:comp-filter name="VCALENDAR">${filter}</c:comp-filter></c:filter></c:calendar-query>`
+
+/** The CalDAV half: MKCALENDAR, component restrictions, time-range and text queries, multiget, free-busy, sync. */
+export const CALDAV_STEPS: readonly DiffStep[] = [
+  {
+    name: 'MKCALENDAR',
+    method: 'MKCALENDAR',
+    path: (c) => c.calendar,
+    body: `<c:mkcalendar ${CNS}><d:set><d:prop><d:displayname>Diff</d:displayname><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>`,
+  },
+  { name: 'MKCALENDAR on an existing calendar', method: 'MKCALENDAR', path: (c) => c.calendar },
+  {
+    name: 'calendar properties',
+    method: 'PROPFIND',
+    path: (c) => c.calendar,
+    headers: () => ({ depth: '0' }),
+    body: `<d:propfind ${CNS}><d:prop><d:resourcetype/><d:displayname/><c:supported-calendar-component-set/></d:prop></d:propfind>`,
+  },
+  {
+    name: 'PUT event',
+    method: 'PUT',
+    path: (c) => `${c.calendar}m.ics`,
+    headers: () => ({ 'content-type': 'text/calendar' }),
+    body: ics('m', ['DTSTART:20260302T090000Z', 'DTEND:20260302T100000Z', 'SUMMARY:Morning meeting']),
+  },
+  {
+    name: 'PUT second event',
+    method: 'PUT',
+    path: (c) => `${c.calendar}l.ics`,
+    headers: () => ({ 'content-type': 'text/calendar' }),
+    body: ics('l', ['DTSTART:20260302T120000Z', 'DTEND:20260302T130000Z', 'SUMMARY:Lunch', 'STATUS:TENTATIVE']),
+  },
+  {
+    name: 'PUT a VTODO into a VEVENT calendar',
+    method: 'PUT',
+    path: (c) => `${c.calendar}t.ics`,
+    headers: () => ({ 'content-type': 'text/calendar' }),
+    body: ics('t', ['SUMMARY:Task'], 'VTODO'),
+  },
+  {
+    name: 'PUT duplicate calendar UID',
+    method: 'PUT',
+    path: (c) => `${c.calendar}dup.ics`,
+    headers: () => ({ 'content-type': 'text/calendar' }),
+    body: ics('m', ['DTSTART:20260303T090000Z']),
+  },
+  {
+    name: 'calendar-query time range',
+    method: 'REPORT',
+    path: (c) => c.calendar,
+    headers: () => ({ depth: '1' }),
+    body: calQuery(
+      '<c:comp-filter name="VEVENT"><c:time-range start="20260302T000000Z" end="20260302T110000Z"/></c:comp-filter>',
+    ),
+  },
+  {
+    name: 'calendar-query text-match',
+    method: 'REPORT',
+    path: (c) => c.calendar,
+    headers: () => ({ depth: '1' }),
+    body: calQuery(
+      '<c:comp-filter name="VEVENT"><c:prop-filter name="SUMMARY"><c:text-match>LUNCH</c:text-match></c:prop-filter></c:comp-filter>',
+    ),
+  },
+  {
+    name: 'calendar-query is-not-defined',
+    method: 'REPORT',
+    path: (c) => c.calendar,
+    headers: () => ({ depth: '1' }),
+    body: calQuery(
+      '<c:comp-filter name="VEVENT"><c:prop-filter name="STATUS"><c:is-not-defined/></c:prop-filter></c:comp-filter>',
+    ),
+  },
+  {
+    name: 'calendar-multiget',
+    method: 'REPORT',
+    path: (c) => c.calendar,
+    body: (c) =>
+      `<c:calendar-multiget ${CNS}><d:prop><d:getetag/></d:prop><d:href>${c.calendar}m.ics</d:href><d:href>${c.calendar}none.ics</d:href></c:calendar-multiget>`,
+  },
+  {
+    name: 'free-busy-query',
+    method: 'REPORT',
+    path: (c) => c.calendar,
+    headers: () => ({ depth: '1' }),
+    body: `<c:free-busy-query ${CNS}><c:time-range start="20260302T000000Z" end="20260303T000000Z"/></c:free-busy-query>`,
+  },
+  { name: 'calendar sync', method: 'REPORT', path: (c) => c.calendar, body: () => sync('') },
+  { name: 'DELETE calendar', method: 'DELETE', path: (c) => c.calendar },
+]
+
 /** Server-specific paths and values replaced by placeholders, so two servers' answers compare. */
 function normaliseText(s: string, c: Ctx): string {
   return s
     .replaceAll(c.t.origin, '{origin}')
     .replaceAll(c.book, '{book}/')
+    .replaceAll(c.calendar, '{calendar}/')
     .replaceAll(c.t.home, '{home}/')
     .replaceAll(c.t.principal, '{principal}/')
     .replace(/\/+$/, '/')
@@ -273,6 +382,14 @@ export function normaliseMultistatus(body: string, c: Ctx): string[] {
   return lines.sort()
 }
 
+/** The FREEBUSY lines of a text/calendar answer, unfolded, with FBTYPE quoting normalised. */
+export const freeBusyLines = (text: string): string[] =>
+  text
+    .replace(/\r?\n[ \t]/g, '')
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('FREEBUSY'))
+    .map((l) => l.replace(/"/g, ''))
+
 export interface StepResult {
   readonly step: string
   readonly status: number
@@ -280,8 +397,12 @@ export interface StepResult {
 }
 
 /** Runs every step against one server as `user`. */
-export async function runSteps(t: DiffTarget, user: string, steps: readonly DiffStep[] = STEPS): Promise<StepResult[]> {
-  const c: Ctx = { t, book: `${t.home}diff-book/`, etags: new Map(), token: '' }
+export async function runSteps(
+  t: DiffTarget,
+  user: string,
+  steps: readonly DiffStep[] = [...STEPS, ...CALDAV_STEPS],
+): Promise<StepResult[]> {
+  const c: Ctx = { t, book: `${t.home}diff-book/`, calendar: `${t.calendarHome}diff-cal/`, etags: new Map(), token: '' }
   const auth = `Basic ${Buffer.from(`${user}:${user}`).toString('base64')}`
   const out: StepResult[] = []
   for (const s of steps) {
@@ -302,7 +423,11 @@ export async function runSteps(t: DiffTarget, user: string, steps: readonly Diff
     if (s.method === 'GET' && etag) c.etags.set(s.path(c).slice(c.book.length), etag)
     const token = text.match(/<(?:\w+:)?sync-token>([^<]+)</)?.[1]
     if (token && s.name === 'initial sync') c.token = token
-    out.push({ step: s.name, status: res.status, body: res.status === 207 ? normaliseMultistatus(text, c) : [] })
+    out.push({
+      step: s.name,
+      status: res.status,
+      body: res.status === 207 ? normaliseMultistatus(text, c) : freeBusyLines(text),
+    })
   }
   return out
 }
@@ -383,11 +508,19 @@ export async function main(argv: string[], out: Writer = process.stdout, bin = '
         root: '/dav/',
         principal: `/dav/principals/${user}/`,
         home: `/dav/addressbooks/${user}/`,
+        calendarHome: `/dav/calendars/${user}/`,
       },
       user,
     )
     const theirs = await runSteps(
-      { name: 'radicale', origin: radicaleOrigin, root: '/', principal: `/${user}/`, home: `/${user}/` },
+      {
+        name: 'radicale',
+        origin: radicaleOrigin,
+        root: '/',
+        principal: `/${user}/`,
+        home: `/${user}/`,
+        calendarHome: `/${user}/`,
+      },
       user,
     )
     const diffs = differences(ours, theirs)

@@ -18,7 +18,8 @@ deliver step lease from it.
   enqueues share the directory fsync.
 - Reads a Haraka v3 queue directory in place (both v3 name forms); a v3 item is rewritten in the native format on its
   first content change.
-- Watches the directory for other processes' changes, rescans every `rescanMs`, removes stale temp files, renames
+- Watches the directory for other processes' changes (the watch is live before `opened` resolves), rescans every
+  `rescanMs`, removes stale temp files, renames
   unreadable files to `error.<name>`, and shares suspensions through `.suspended.json`.
 - `exclusive: true` (single process, `nodes=0`) keeps leases in memory: a delivery costs one unlink and a grouped
   directory fsync.
@@ -73,5 +74,7 @@ cross-process cases.
 - Writing the v3 format (`v3Interop`, for a downgrade) is not built.
 - No `QUEUE_FULL` limit.
 - Full rescans read the whole directory.
+- On macOS, a watch started anywhere in the process restarts libuv's FSEvents stream, and changes made meanwhile reach
+  the other watches only at the next rescan.
 
 Format and decisions: [docs/s-server/queue.md](../../docs/s-server/queue.md).

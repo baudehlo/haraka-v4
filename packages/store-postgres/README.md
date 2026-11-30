@@ -1,8 +1,8 @@
 # @haraka/store-postgres
 
 A PostgreSQL `MailStoreDriver` and a LISTEN/NOTIFY `Notifier` for `@haraka/store`, for clusters where several nodes
-share one store. It is a library: the server's built-in `store` service does not select it yet, so an embedder wires
-it into `createStoreService`.
+share one store. The server's `store` service selects it with `store.ini [main] driver = postgres` and
+`notifier = postgres`.
 
 ## What it does
 
@@ -29,8 +29,8 @@ it into `createStoreService`.
 
 ## Configuration
 
-None read by the package. `store.ini` reserves a `[postgres]` section for the driver's options; the server does not
-read it yet.
+None read by the package. The server's `store` service passes `store.ini [postgres]`: `url`, `schema`
+(`haraka_store`), `pool_max` (10) and the notifier's `channel` (`haraka_store`); every node migrates at start.
 
 ## Standards
 
@@ -39,7 +39,7 @@ The mail semantics are `@haraka/store`'s.
 ## Depends on / used by
 
 - Depends on: `@haraka/core`, `@haraka/store`, `@haraka/groupware`; `pg` (MIT).
-- Used by: no workspace package; the conformance kit tests it.
+- Used by: `haraka` (the `store` service); the conformance kit tests it.
 
 ## Tests
 
@@ -60,6 +60,5 @@ MODEL_RUNS=200 node --test packages/store-postgres/test/contract.test.ts
 - Text columns cannot hold NUL (`STORE_CANNOT`); a lone surrogate becomes U+FFFD.
 - An aborted signal stops between statements; a running statement is not cancelled.
 - Writes to one account are serialised on the account row.
-- Not selectable from `store.ini` yet.
 
 Details: [docs/t2-store/wp5c.md](../../docs/t2-store/wp5c.md), [docs/d3-gwstore/DECISIONS.md](../../docs/d3-gwstore/DECISIONS.md).
