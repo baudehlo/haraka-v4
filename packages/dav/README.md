@@ -18,6 +18,8 @@ store it reads.
   `address-data` with vCard 3.0/4.0 conversion and property selection, GET content negotiation, `no-uid-conflict`.
 - CalDAV: calendar homes, calendar collections and the scheduling inbox/outbox paths; calendar objects through
   PUT/GET/DELETE and `sync-collection`.
+- Groupware quota: the directory's STORAGE limit less mail usage (507 `DAV:quota-not-exceeded`); other users'
+  principals are readable through the directory.
 - Authentication through `@haraka/auth`'s web verifier (Basic with app passwords, Bearer, the webmail cookie), else
   Basic against the directory. Basic over plain HTTP is refused unless `allow_insecure`.
 
@@ -58,17 +60,18 @@ RFC 4918 (WebDAV), 5689 (extended MKCOL), 5397, 3744 (ACL properties), 6578 (syn
 ```sh
 node --test 'packages/dav/test/**/*.test.ts' packages/haraka/test/dav.test.ts
 npm run conformance:caldavtester    # CalDAVTester CardDAV suites in a container (Docker)
+npm run conformance:radicale        # black-box differential against Radicale (Docker; --start-radicale)
 node conformance/dav/server.ts --port 40080   # a DAV server for manual clients
 ```
 
 `tsdav.test.ts` runs the tsdav client (discovery, list, create/update with If-Match, sync, delete). CalDAVTester
-differences are listed in `conformance/dav/expected.json`.
+differences are listed in `conformance/dav/expected.json`, Radicale differences in
+`conformance/dav/radicale-expected.json`.
 
 ## Limits and gaps
 
 - No CalDAV REPORTs (`calendar-query`, `calendar-multiget`, `free-busy-query`) and no MKCALENDAR; no implicit
   scheduling (no iMIP service is provided).
-- No groupware quota and no other users' principals.
 - No expand-property or principal-property-search REPORTs.
 - The codec accepts control characters and repeated UIDs that CalDAVTester expects refused.
 
