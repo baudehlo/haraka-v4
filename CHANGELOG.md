@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(haraka): SIGUSR2 restarts workers one by one
 - feat: add @haraka/groupware and @haraka/dav contracts
 - feat(store): groupware store on all drivers
+- feat: add groupware iCalendar/vCard codec
 - feat(store-sqlite): groupware tables (schema v3)
 - feat(store-postgres): groupware tables (schema v2)
 - feat(onboard): DNS records and the DNS doctor
