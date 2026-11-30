@@ -23,6 +23,9 @@ Decisions: [DECISIONS.md](DECISIONS.md).
 - **Rights in methods**: Email keywords (`s`/`w` on every mailbox), mailboxIds (`i`/`te`), destroy (`te`), import,
   copy across accounts; CalendarEvent mayWriteAll / mayWriteOwn / mayRSVP; per-user event properties and alerts
   (SH21); per-user calendar colours and subscriptions; ContactCard mayWrite.
+- **Scheduling for the owner** (SH33): in another's calendar a change schedules as the owner with the user as
+  SENT-BY, needing the owner's calendar template `iw` (invite, cancel) or `1` (reply); events a delegate creates are
+  organized by the owner.
 - **Push** (SH17): channels cover the session accounts through the user's views and follow `watchAccess`.
 - **MCP** (SH28): `account` argument on mail, calendar and contacts tools; `mail_list_accounts`; send-as through
   submission.
@@ -34,8 +37,6 @@ Decisions: [DECISIONS.md](DECISIONS.md).
 
 ## Gaps
 
-- Scheduling on behalf from JMAP: a delegate's change to an owner-organized event does not write `SENT-BY` yet (DAV,
-  S4, does); JMAP `sendSchedulingMessages` uses the user's own addresses.
 - Per-user event properties per occurrence (`PerUserEvent.overrides`) are not read or written through JMAP.
 - CalendarAlert push for shared calendars; Web Push of shared accounts (S3-8).
 - Principal/getAvailability never shows event details (`showDetails`).
