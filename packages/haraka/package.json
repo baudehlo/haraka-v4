@@ -26,6 +26,7 @@
     "@haraka/external": "*",
     "@haraka/groupware": "*",
     "@haraka/imap": "*",
+    "@haraka/jmap": "*",
     "@haraka/legacy": "*",
     "@haraka/mailauth": "*",
     "@haraka/message-index": "*",

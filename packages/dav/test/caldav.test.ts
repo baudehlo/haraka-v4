@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { recurrenceExpander } from '@haraka/groupware'
 import { davFixture, find, props, statuses, text } from './support.ts'
 
 const CALS = '/dav/calendars/acct-alice'
@@ -621,14 +622,8 @@ describe('free-busy-query (RFC 4791 §7.10)', () => {
 })
 
 describe('calendar edges', () => {
-  it('answers time ranges from the index when the parser expands recurrences', async () => {
-    // the sentinel only says "the index is complete"; these objects do not recur
-    const expander = {
-      expand() {
-        throw new Error('unused')
-      },
-    }
-    const f = davFixture({ expander })
+  it('answers time ranges from the index and the expander', async () => {
+    const f = davFixture({ expander: recurrenceExpander })
     const put = (name: string, body: string) => f.request('PUT', `${CALS}/default/${name}`, { body })
     await put(
       'a.ics',
@@ -823,5 +818,188 @@ describe('calendar edges', () => {
       ).status,
       400,
     )
+  })
+})
+
+describe('recurrences with the expander (d2-recur)', () => {
+  const weekly = vevent('weekly', [
+    'DTSTART;TZID=Europe/Berlin:20260302T090000',
+    'DTEND;TZID=Europe/Berlin:20260302T100000',
+    'RRULE:FREQ=WEEKLY;COUNT=10',
+    'SUMMARY:Weekly',
+  ])
+  const moved = vevent(
+    'moved',
+    ['DTSTART:20260302T120000Z', 'DTEND:20260302T130000Z', 'RRULE:FREQ=DAILY;COUNT=5', 'SUMMARY:Daily'],
+    [],
+  ).replace(
+    'END:VCALENDAR',
+    [
+      'BEGIN:VEVENT',
+      'UID:moved',
+      'DTSTAMP:20260101T000000Z',
+      'RECURRENCE-ID:20260304T120000Z',
+      'DTSTART:20260304T150000Z',
+      'DTEND:20260304T160000Z',
+      'SUMMARY:Moved',
+      'STATUS:TENTATIVE',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n'),
+  )
+  const allday = vevent('allday', [
+    'DTSTART;VALUE=DATE:20260310',
+    'DTEND;VALUE=DATE:20260311',
+    'RRULE:FREQ=YEARLY',
+    'SUMMARY:Birthday',
+  ])
+
+  async function cal(config: Record<string, unknown> = {}) {
+    const f = davFixture({ expander: recurrenceExpander, config })
+    for (const [name, body] of [
+      ['weekly.ics', weekly],
+      ['moved.ics', moved],
+      ['allday.ics', allday],
+    ] as const)
+      assert.equal((await f.request('PUT', `${CALS}/default/${name}`, { body })).status, 201, name)
+    return f
+  }
+  const range = (s: string, e: string) => inEvent(`<c:time-range start="${s}" end="${e}"/>`)
+  const expandData = (s: string, e: string) => `<c:calendar-data><c:expand start="${s}" end="${e}"/></c:calendar-data>`
+
+  it('matches the instances, in the index window and beyond it', async () => {
+    const f = await cal()
+    assert.deepEqual(await hits(f as never, range('20260316T080000Z', '20260316T081000Z')), ['weekly.ics'])
+    assert.deepEqual(await hits(f as never, range('20260317T080000Z', '20260317T081000Z')), [])
+    assert.deepEqual(await hits(f as never, range('20260304T120000Z', '20260304T130000Z')), [])
+    assert.deepEqual(await hits(f as never, range('20260304T150000Z', '20260304T153000Z')), ['moved.ics'])
+    assert.deepEqual(await hits(f as never, range('20400310T000000Z', '20400311T000000Z')), ['allday.ics'])
+    assert.deepEqual(await hits(f as never, range('20400312T000000Z', '20400313T000000Z')), [])
+  })
+
+  it('expands instances into UTC components with RECURRENCE-IDs (RFC 4791 §9.6.5)', async () => {
+    const f = await cal()
+    const data = async (href: string, d: string) =>
+      text(
+        await f.multistatus(
+          'REPORT',
+          `${CALS}/default/`,
+          `<c:calendar-multiget ${NS}><d:prop>${d}</d:prop><d:href>${CALS}/default/${href}</d:href></c:calendar-multiget>`,
+        ),
+        '{urn:ietf:params:xml:ns:caldav}calendar-data',
+      )
+    const w = await data('weekly.ics', expandData('20260309T000000Z', '20260317T000000Z'))
+    assert.equal(w.match(/BEGIN:VEVENT/g)?.length, 2)
+    assert.match(w, /DTSTART:20260309T080000Z\r\nDTEND:20260309T090000Z\r\nRECURRENCE-ID:20260309T080000Z/)
+    assert.doesNotMatch(w, /RRULE|VTIMEZONE|TZID/)
+    const m = await data('moved.ics', expandData('20260304T000000Z', '20260305T000000Z'))
+    assert.match(m, /DTSTART:20260304T150000Z/)
+    assert.match(m, /RECURRENCE-ID:20260304T120000Z/)
+    assert.match(m, /SUMMARY:Moved/)
+    const a = await data('allday.ics', expandData('20270101T000000Z', '20280101T000000Z'))
+    assert.match(a, /DTSTART;VALUE=DATE:20270310\r\nDTEND;VALUE=DATE:20270311\r\nRECURRENCE-ID;VALUE=DATE:20270310/)
+    const limited = await data(
+      'moved.ics',
+      '<c:calendar-data><c:limit-recurrence-set start="20260305T000000Z" end="20260306T000000Z"/></c:calendar-data>',
+    )
+    assert.equal(limited.match(/BEGIN:VEVENT/g)?.length, 1)
+    const kept = await data(
+      'moved.ics',
+      '<c:calendar-data><c:limit-recurrence-set start="20260304T000000Z" end="20260305T000000Z"/></c:calendar-data>',
+    )
+    assert.equal(kept.match(/BEGIN:VEVENT/g)?.length, 2)
+  })
+
+  it('answers 403 max-instances past the limit, and keeps such objects as query candidates', async () => {
+    const f = await cal({ limits: { max_instances: '2' } })
+    const res = await f.request('REPORT', `${CALS}/default/`, {
+      body: `<c:calendar-multiget ${NS}><d:prop>${expandData('20260301T000000Z', '20260401T000000Z')}</d:prop><d:href>${CALS}/default/weekly.ics</d:href></c:calendar-multiget>`,
+    })
+    assert.equal(res.status, 403)
+    assert.match(await res.text(), /max-instances/)
+    assert.deepEqual(await hits(f as never, range('20400301T000000Z', '20400401T000000Z')), ['allday.ics'])
+    const fb = await f.request('REPORT', `${CALS}/default/`, {
+      body: `<c:free-busy-query ${NS}><c:time-range start="20350101T000000Z" end="20360101T000000Z"/></c:free-busy-query>`,
+    })
+    assert.equal(fb.status, 200)
+  })
+
+  it('computes free-busy over recurrences, in the window and beyond it', async () => {
+    const f = await cal()
+    const fb = async (s: string, e: string) =>
+      (
+        await (
+          await f.request('REPORT', `${CALS}/default/`, {
+            body: `<c:free-busy-query ${NS}><c:time-range start="${s}" end="${e}"/></c:free-busy-query>`,
+          })
+        ).text()
+      ).replace(/\r\n /g, '')
+    const week = await fb('20260302T000000Z', '20260306T000000Z')
+    assert.match(
+      week,
+      /FREEBUSY;FBTYPE=BUSY:20260302T080000Z\/20260302T090000Z,20260302T120000Z\/20260302T130000Z,20260303T120000Z\/20260303T130000Z,20260305T120000Z\/20260305T130000Z/,
+    )
+    assert.match(week, /FREEBUSY;FBTYPE=BUSY-TENTATIVE:20260304T150000Z\/20260304T160000Z/)
+    await f.request('PUT', `${CALS}/default/far.ics`, {
+      body: vevent('far', [
+        'DTSTART:20350105T090000Z',
+        'DTEND:20350105T100000Z',
+        'RRULE:FREQ=DAILY;COUNT=3',
+        'TRANSP:OPAQUE',
+      ]),
+    })
+    await f.request('PUT', `${CALS}/default/farfree.ics`, {
+      body: vevent('farfree', ['DTSTART:20350105T120000Z', 'DTEND:20350105T130000Z', 'TRANSP:TRANSPARENT']),
+    })
+    await f.request('PUT', `${CALS}/default/farmaybe.ics`, {
+      body: vevent('farmaybe', ['DTSTART:20350106T120000Z', 'DTEND:20350106T130000Z', 'STATUS:TENTATIVE']),
+    })
+    const far = await fb('20350105T000000Z', '20350107T000000Z')
+    assert.match(far, /FREEBUSY;FBTYPE=BUSY:20350105T090000Z\/20350105T100000Z,20350106T090000Z\/20350106T100000Z\r\n/)
+    assert.match(far, /FREEBUSY;FBTYPE=BUSY-TENTATIVE:20350106T120000Z\/20350106T130000Z/)
+  })
+
+  it('limits a VFREEBUSY to the periods in range (RFC 4791 §9.6.7)', async () => {
+    const f = davFixture({ expander: recurrenceExpander })
+    const vfb = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:x',
+      'BEGIN:VFREEBUSY',
+      'UID:fb',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260301T000000Z',
+      'DTEND:20260310T000000Z',
+      'FREEBUSY:20260302T090000Z/20260302T100000Z,20260305T090000Z/20260305T100000Z',
+      'FREEBUSY;FBTYPE=BUSY-TENTATIVE:20260308T090000Z/20260308T100000Z',
+      'END:VFREEBUSY',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n')
+    await f.request('MKCALENDAR', `${CALS}/fb/`, {
+      body: `<c:mkcalendar ${NS}><d:set><d:prop><c:supported-calendar-component-set><c:comp name="VFREEBUSY"/><c:comp name="VTODO"/></c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>`,
+    })
+    assert.equal((await f.request('PUT', `${CALS}/fb/fb.ics`, { body: vfb })).status, 201)
+    const d = text(
+      await f.multistatus(
+        'REPORT',
+        `${CALS}/fb/`,
+        `<c:calendar-multiget ${NS}><d:prop><c:calendar-data><c:limit-freebusy-set start="20260304T000000Z" end="20260306T000000Z"/></c:calendar-data></d:prop><d:href>${CALS}/fb/fb.ics</d:href></c:calendar-multiget>`,
+      ),
+      '{urn:ietf:params:xml:ns:caldav}calendar-data',
+    )
+    assert.match(d, /FREEBUSY:20260305T090000Z\/20260305T100000Z\r\n/)
+    assert.doesNotMatch(d, /20260302T09|BUSY-TENTATIVE/)
+    const todo = vtodo('t', ['DTSTART:20260301T090000Z', 'RRULE:FREQ=DAILY;COUNT=3'])
+    await f.request('PUT', `${CALS}/default/t.ics`, { body: todo })
+    const e = text(
+      await f.multistatus(
+        'REPORT',
+        `${CALS}/default/`,
+        `<c:calendar-multiget ${NS}><d:prop>${expandData('20260301T000000Z', '20260310T000000Z')}</d:prop><d:href>${CALS}/default/t.ics</d:href></c:calendar-multiget>`,
+      ),
+      '{urn:ietf:params:xml:ns:caldav}calendar-data',
+    )
+    assert.match(e, /RRULE/)
   })
 })

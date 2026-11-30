@@ -5,9 +5,21 @@ import {
   isIanaZone,
   type JCalComponent,
   type JCalProperty,
+  type JSCalendarEvent,
   type ParsedCalendar,
+  type RecurrenceExpander,
 } from '@haraka/groupware'
-import { icalText, indexOverlaps, propertyTime, timeRange, zoneOfVtimezone, zoneOffset } from './calendar-data.ts'
+import {
+  expandedOverlaps,
+  icalText,
+  indexOverlaps,
+  instancesOf,
+  limitError,
+  propertyTime,
+  timeRange,
+  zoneOfVtimezone,
+  zoneOffset,
+} from './calendar-data.ts'
 import { CAL, D, DavError, multistatus, propstatResponse, statusResponse } from './http.ts'
 import { propstats } from './props.ts'
 import type { DavRequest, Resource } from './resource.ts'
@@ -21,8 +33,8 @@ interface FilterCtx {
   /** The zone floating times are read in. */
   readonly zone: string | null
   readonly parsed: ParsedCalendar
-  /** The index holds every instance in its window (the parser had the expander). */
-  readonly expanded: boolean
+  readonly expander: RecurrenceExpander | undefined
+  readonly limit: number
 }
 
 type CompTest = (comp: JCalComponent, ctx: FilterCtx, depth: number) => boolean
@@ -77,9 +89,13 @@ function propFilter(el: XmlElement): (comp: JCalComponent, ctx: FilterCtx) => bo
  */
 function componentInRange(comp: JCalComponent, range: Range, ctx: FilterCtx, depth: number): boolean {
   const index = ctx.parsed.index
-  if (depth === 1) return indexOverlaps(index, range.start, range.end, ctx.zone, ctx.expanded)
+  if (depth === 1) {
+    const hit = indexOverlaps(index, range.start, range.end, ctx.zone, ctx.expander !== undefined)
+    if (hit !== 'unknown') return hit
+    return expandedOverlaps(ctx.parsed, range, ctx.zone, ctx.expander as RecurrenceExpander, ctx.limit)
+  }
   if (comp[0] === 'valarm') {
-    if (index.recurrence !== null && !ctx.expanded) return true
+    if (index.recurrence !== null && ctx.expander === undefined) return true
     if (!(range.start >= index.window.start && range.end <= index.window.end)) return true
     return index.alarms.some((a) => a.at >= range.start && a.at < range.end)
   }
@@ -202,7 +218,7 @@ export async function calendarQuery(req: DavRequest, r: Resource, body: XmlEleme
               collections: [collection.id],
               component: narrow.component,
               // without the expander the store's index misses recurrences, so it narrows by component only
-              ...(narrow.timeRange && req.expanded && { timeRange: widened(narrow.timeRange) }),
+              ...(narrow.timeRange && req.expander && { timeRange: widened(narrow.timeRange) }),
             },
             fields,
             req.signal,
@@ -211,7 +227,8 @@ export async function calendarQuery(req: DavRequest, r: Resource, body: XmlEleme
     for await (const page of pages)
       for (const o of [...page].sort((a, b) => (a.name < b.name ? -1 : 1))) {
         const parsed = o.parsed as ParsedCalendar
-        if (!matches(parsed.ical, { zone, parsed, expanded: req.expanded })) continue
+        if (!matches(parsed.ical, { zone, parsed, expander: req.expander, limit: req.config.limits.max_instances }))
+          continue
         if (responses.length === limit) {
           truncated = true
           break scan
@@ -233,6 +250,12 @@ const widened = (range: Range) => ({
 })
 
 type FbType = 'BUSY' | 'BUSY-TENTATIVE' | 'BUSY-UNAVAILABLE'
+
+/** RFC 5545 §3.2.9 FBTYPE of an expanded instance: cancelled and transparent ones are free. */
+function fbTypeOf(event: JSCalendarEvent): FbType | null {
+  if (event.status === 'cancelled' || event.freeBusyStatus === 'free') return null
+  return event.status === 'tentative' ? 'BUSY-TENTATIVE' : 'BUSY'
+}
 
 const stamp = (t: number) => `${new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')}`
 
@@ -259,15 +282,36 @@ export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlEleme
       req.signal,
     ))
       for (const o of page) {
-        const index = (o.parsed as ParsedCalendar).index
+        const parsed = o.parsed as ParsedCalendar
+        const index = parsed.index
         if (index.component !== 'VEVENT' && index.component !== 'VFREEBUSY') continue
-        for (const i of index.instances) {
-          if (i.freeBusy === 'FREE') continue
-          const shift = index.floating ? zoneOffset(collection.timeZone, i.start) : 0
-          const s = Math.max(i.start - shift, range.start)
-          const e = Math.min(i.end - shift, range.end)
-          if (e <= s) continue
-          busy.set(i.freeBusy, [...(busy.get(i.freeBusy) ?? []), [s, e]])
+        const add = (type: FbType, start: number, end: number) => {
+          const s = Math.max(start, range.start)
+          const e = Math.min(end, range.end)
+          if (e > s) busy.set(type, [...(busy.get(type) ?? []), [s, e]])
+        }
+        const inWindow = range.start >= index.window.start && range.end <= index.window.end
+        if (inWindow || req.expander === undefined || index.component === 'VFREEBUSY') {
+          for (const i of index.instances) {
+            const shift = index.floating ? zoneOffset(collection.timeZone, i.start) : 0
+            if (i.freeBusy !== 'FREE') add(i.freeBusy, i.start - shift, i.end - shift)
+          }
+          continue
+        }
+        // outside the index window the expander answers, at most max-instances instances per event
+        try {
+          for (const i of instancesOf(
+            parsed,
+            range,
+            collection.timeZone,
+            req.expander,
+            req.config.limits.max_instances,
+          )) {
+            const type = fbTypeOf(i.event)
+            if (type) add(type, i.utcStart, i.utcEnd)
+          }
+        } catch (err) {
+          throw limitError(err)
         }
       }
   const props: JCalProperty[] = [

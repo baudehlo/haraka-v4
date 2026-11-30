@@ -6,7 +6,7 @@ import { HarakaError } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryServiceRef } from '@haraka/auth'
 import { davConfigShape } from '@haraka/dav'
-import { groupwareServiceRef } from '@haraka/groupware'
+import { groupwareParser, groupwareServiceRef, indexWindow } from '@haraka/groupware'
 import {
   createGroupwareService,
   createInProcessNotifier,
@@ -136,6 +136,11 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
     driver: groupwareDriver,
     notifier: createInProcessNotifier(),
     ensureAccount: (account, signal) => service.ensureAccount(account, signal),
+    // `haraka store verify` re-derives each index the way DAV and JMAP wrote it
+    parse: (kind, bytes, name, window) =>
+      kind === 'calendar'
+        ? groupwareParser.parseObject('calendar', bytes, name, { window: window ?? indexWindow(Date.now()) })
+        : groupwareParser.parseObject('addressbook', bytes, name, { window: indexWindow(Date.now()) }),
     // D28: the directory's STORAGE limit less what mail uses; the directory may be composed after the store
     storageQuota: async (account, signal) => {
       const owner = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal)

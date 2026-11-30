@@ -5,6 +5,9 @@ import { BlockList, isIPv6 } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
+import { davService } from '@haraka/dav'
+import { recurrenceExpander } from '@haraka/groupware'
+import { jmapServiceFactory } from '@haraka/jmap'
 import { type ConfigLoader, createConfigLoader, pluginConfig, schema } from '@haraka/config'
 import {
   type AnyPluginDefinition,
@@ -356,6 +359,9 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     store: storeService,
     deliver: deliverService,
     outbound: outboundService(),
+    // the calendar services with D2's expander: CalDAV expand and free-busy, JMAP expandRecurrences
+    '@haraka/dav': davService({ expander: recurrenceExpander }),
+    '@haraka/jmap': jmapServiceFactory({ expander: recurrenceExpander }),
   }
   for (const name of serviceNames) {
     const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)

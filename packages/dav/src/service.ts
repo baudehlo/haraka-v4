@@ -2,12 +2,12 @@ import { type DirectoryBackend, directoryServiceRef, type Principal, webAuthServ
 import { schema } from '@haraka/config'
 import type { AccountId, Cancellable } from '@haraka/core'
 import {
-  createGroupwareParser,
   type GroupwareParser,
   groupwareParser,
   groupwareServiceRef,
   type ImipService,
   type RecurrenceExpander,
+  recurrenceExpander,
   vcardCodec,
 } from '@haraka/groupware'
 import type { HttpClient, HttpMount, ServiceFactory } from 'haraka'
@@ -115,10 +115,10 @@ export const davService: DavServiceFactory =
       },
       config: current,
       log: ctx.log.child({ origin: 'dav' }),
-      parser:
-        options.parser ?? (options.expander ? createGroupwareParser({ expander: options.expander }) : groupwareParser),
+      // groupwareParser expands recurrences with recurrenceExpander by default (d2-recur)
+      parser: options.parser ?? groupwareParser,
       vcard: vcardCodec,
-      ...(options.expander && { expander: options.expander }),
+      expander: options.expander ?? recurrenceExpander,
       ...(options.now && { now: options.now }),
     })
     const dav: HttpMount = {

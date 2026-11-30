@@ -327,7 +327,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       now: now(),
       parser: opts.parser,
       vcard: opts.vcard,
-      expanded: opts.expander !== undefined,
+      expander: opts.expander,
       store: (account) => storeOf(account, signal),
       principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
     }

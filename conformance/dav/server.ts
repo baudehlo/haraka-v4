@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { createLogger, textSink, type AccountId, type LogLevel, type PrincipalId } from '@haraka/core'
 import { schema } from '@haraka/config'
-import { groupwareParser, vcardCodec } from '@haraka/groupware'
+import { groupwareParser, recurrenceExpander, vcardCodec } from '@haraka/groupware'
 import { createGroupwareService, createInProcessNotifier, createMemoryGroupwareDriver } from '@haraka/store'
 import { createDavHandler, davConfigShape, type DavConfig, type DavPrincipal, wellKnownMounts } from '@haraka/dav'
 
@@ -84,6 +84,7 @@ export async function startDavServer(
     ),
     parser: groupwareParser,
     vcard: vcardCodec,
+    expander: recurrenceExpander,
   })
   const wellKnown = wellKnownMounts()
   const server = http.createServer((req, res) => {

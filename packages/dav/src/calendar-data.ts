@@ -1,5 +1,8 @@
 import {
   type CalendarIndex,
+  type ExpandedInstance,
+  GroupwareError,
+  type RecurrenceExpander,
   icalendarCodec,
   ianaZoneFor,
   intlTimeZones,
@@ -50,8 +53,9 @@ export const overlaps = (s: number, e: number, start: number, end: number): bool
 
 /**
  * Whether an object's instances overlap `[start, end)`, from its index (D12): the instance spans inside the index
- * window, the overall span of a non-recurring object outside it. A recurring object is a candidate when the index was
- * built without the expander, or when the window does not cover the range.
+ * window, the overall span of a non-recurring object outside it. Without the expander a recurring object is a candidate
+ * from its first start to its UNTIL; with it, a recurring object the window does not cover is `unknown` and the caller
+ * expands it.
  */
 export function indexOverlaps(
   index: CalendarIndex,
@@ -59,19 +63,57 @@ export function indexOverlaps(
   end: number,
   zone: string | null,
   expanded: boolean,
-): boolean {
+): boolean | 'unknown' {
   const local = (t: number) => (index.floating && Number.isFinite(t) ? t + zoneOffset(zone, t) : t)
   const s = local(start)
   const e = local(end)
   if (index.start === null) return true
-  // without the expander a recurring object's index holds its first instance, RDATEs and overrides only (d1 C29):
-  // anything between its first start and its last end is a candidate
+  // without the expander a recurring object's index holds its first instance, RDATEs and overrides only (d1 C29)
   if (index.recurrence !== null && !expanded)
     return e > index.start && (index.recurrence.until === null || s < index.recurrence.until)
   if (s >= index.window.start && e <= index.window.end)
     return index.instances.some((i) => overlaps(i.start, i.end, s, e))
   if (index.recurrence === null) return overlaps(index.start, index.end ?? Number.POSITIVE_INFINITY, s, e)
-  return true
+  return 'unknown'
+}
+
+/** The bounds an expansion takes for an open time-range end. */
+const FAR = 8.64e15
+
+/** The expanded instances of an object overlapping `range` (RFC 4791 §9.9); a VTODO or VJOURNAL has no JSCalendar view. */
+export function* instancesOf(
+  parsed: ParsedCalendar,
+  range: { start: number; end: number },
+  zone: string | null,
+  expander: RecurrenceExpander,
+  limit: number,
+): Generator<ExpandedInstance> {
+  const span = { start: Math.max(range.start, -FAR), end: Math.min(range.end, FAR) }
+  for (const event of parsed.events)
+    for (const i of expander.expand(event, span, { floatingTimeZone: zone ?? 'Etc/UTC', limit }))
+      if (overlaps(i.utcStart, i.utcEnd, range.start, range.end)) yield i
+}
+
+/** An expansion past `max_instances` (GW_LIMIT) as 403 CALDAV:max-instances; anything else unchanged. */
+export function limitError(err: unknown): unknown {
+  return err instanceof GroupwareError && err.code === 'GW_LIMIT' ? new DavError(403, CAL('max-instances')) : err
+}
+
+/** Whether any instance overlaps; at the instance limit the object stays a candidate. */
+export function expandedOverlaps(
+  parsed: ParsedCalendar,
+  range: { start: number; end: number },
+  zone: string | null,
+  expander: RecurrenceExpander,
+  limit: number,
+): boolean {
+  if (parsed.events.length === 0) return true
+  try {
+    return !instancesOf(parsed, range, zone, expander, limit).next().done
+  } catch (err) {
+    if (err instanceof GroupwareError && err.code === 'GW_LIMIT') return true
+    throw err
+  }
 }
 
 /** The UTC instant of a DATE or DATE-TIME property value (TZID by IANA name, floating in `zone`). */
@@ -155,20 +197,143 @@ export function withTimeZones(ical: JCalComponent, span: { start: number; end: n
   return added.length ? [ical[0], ical[1], [...added, ...ical[2]]] : ical
 }
 
-/** The calendar data of an object as asked: the stored bytes unless a selection, jCal or added time zones need a new one. */
+const stampUtc = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')
+const dateOf = (t: number) => new Date(t).toISOString().slice(0, 10)
+const RULES = new Set(['rrule', 'rdate', 'exdate', 'exrule', 'recurrence-id', 'dtstart', 'dtend', 'duration'])
+
+/** A RECURRENCE-ID or JSCalendar recurrence id as `YYYY-MM-DDThh:mm:ss`. */
+const ridKey = (value: string) => (value.length === 10 ? `${value}T00:00:00` : value.slice(0, 19))
+
+/**
+ * RFC 4791 §9.6.5 CALDAV:expand: each instance in the range as its own component, in UTC, with a RECURRENCE-ID when the
+ * object recurs and without recurrence properties. VTODO and VJOURNAL (no JSCalendar view) come back unexpanded.
+ */
+function expandCalendar(
+  req: DavRequest,
+  parsed: ParsedCalendar,
+  range: { start: number; end: number },
+  zone: string | null,
+): JCalComponent {
+  const ical = parsed.ical
+  if (parsed.events.length === 0 || req.expander === undefined) return ical
+  const name = parsed.index.component.toLowerCase()
+  const comps = ical[2].filter((c) => c[0] === name)
+  const master = comps.find((c) => !c[1].some((p) => p[0] === 'recurrence-id')) ?? (comps[0] as JCalComponent)
+  const overrides = new Map<string, JCalComponent>()
+  for (const c of comps) {
+    const rid = c[1].find((p) => p[0] === 'recurrence-id')
+    if (rid) overrides.set(ridKey(String(rid[3])), c)
+  }
+  const recurring = parsed.index.recurrence !== null
+  const start = master[1].find((p) => p[0] === 'dtstart')
+  const allDay = start?.[2] === 'date'
+  const out: JCalComponent[] = []
+  try {
+    for (const i of instancesOf(parsed, range, zone, req.expander, req.config.limits.max_instances)) {
+      const source = (i.recurrenceId && overrides.get(ridKey(i.recurrenceId))) || master
+      const props: JCalProperty[] = allDay
+        ? [
+            ['dtstart', {}, 'date', i.event.start.slice(0, 10)],
+            [
+              'dtend',
+              {},
+              'date',
+              dateOf(Date.parse(`${i.event.start.slice(0, 10)}T00:00:00Z`) + (i.utcEnd - i.utcStart)),
+            ],
+          ]
+        : [
+            ['dtstart', {}, 'date-time', stampUtc(i.utcStart)],
+            ['dtend', {}, 'date-time', stampUtc(i.utcEnd)],
+          ]
+      if (recurring && i.recurrenceId) {
+        const original =
+          start &&
+          propertyTime(
+            [start[0], start[1], start[2], `${i.recurrenceId}${String(start[3]).endsWith('Z') ? 'Z' : ''}`],
+            zone,
+          )
+        props.push(
+          allDay
+            ? ['recurrence-id', {}, 'date', i.recurrenceId.slice(0, 10)]
+            : ['recurrence-id', {}, 'date-time', stampUtc(original ?? i.utcStart)],
+        )
+      }
+      out.push([source[0], [...props, ...source[1].filter((p) => !RULES.has(p[0]))], source[2]])
+    }
+  } catch (err) {
+    throw limitError(err)
+  }
+  return [ical[0], ical[1], out]
+}
+
+/**
+ * RFC 4791 §9.6.6 CALDAV:limit-recurrence-set: the master and the overrides whose RECURRENCE-ID or start is in the
+ * range; §9.6.7 CALDAV:limit-freebusy-set: the FREEBUSY periods overlapping it.
+ */
+function limitCalendar(
+  ical: JCalComponent,
+  recurrence: XmlElement | undefined,
+  freebusy: XmlElement | undefined,
+  zone: string | null,
+): JCalComponent {
+  const rr = recurrence && timeRange(recurrence)
+  const fb = freebusy && timeRange(freebusy)
+  const inRange = (r: { start: number; end: number }, p: JCalProperty | undefined) => {
+    const t = p && propertyTime(p, zone)
+    return t !== undefined && t !== null && t >= r.start && t < r.end
+  }
+  const comps = ical[2].flatMap((c): JCalComponent[] => {
+    const rid = c[1].find((p) => p[0] === 'recurrence-id')
+    if (
+      rr &&
+      rid &&
+      !inRange(rr, rid) &&
+      !inRange(
+        rr,
+        c[1].find((p) => p[0] === 'dtstart'),
+      )
+    )
+      return []
+    if (fb && c[0] === 'vfreebusy') {
+      const props = c[1].flatMap((p): JCalProperty[] => {
+        if (p[0] !== 'freebusy') return [p]
+        const periods = p.slice(3).filter((v) => {
+          const [s, e] = v as [string, string]
+          return Date.parse(s) < fb.end && Date.parse(e) > fb.start
+        })
+        return periods.length ? [[p[0], p[1], p[2], ...periods] as JCalProperty] : []
+      })
+      return [[c[0], props, c[2]]]
+    }
+    return [c]
+  })
+  return [ical[0], ical[1], comps]
+}
+
+/**
+ * The calendar data of an object as asked: the stored bytes unless expansion, limits, a selection, jCal or added time
+ * zones need a new one. `zone` reads floating times (the calendar's time zone).
+ */
 export function calendarBytes(
   req: DavRequest,
   o: StoredObject,
   requested: XmlElement | null,
+  zone: string | null = null,
 ): { text: string; type: string } {
   const data = o.data as Uint8Array
   const parsed = o.parsed as ParsedCalendar | undefined
   const sel = requested && child(requested, CAL('comp'))
+  const expand = requested && child(requested, CAL('expand'))
+  const recurrence = (requested && child(requested, CAL('limit-recurrence-set'))) ?? undefined
+  const freebusy = (requested && child(requested, CAL('limit-freebusy-set'))) ?? undefined
   const json = requested?.attrs['content-type'] === JCAL_TYPE
   const zones = req.request.headers.get('caldav-timezones')?.trim().toUpperCase() === 'T'
-  if ((!sel && !json && !zones) || parsed === undefined) return { text: decoder.decode(data), type: o.contentType }
+  if ((!sel && !json && !zones && !expand && !recurrence && !freebusy) || parsed === undefined)
+    return { text: decoder.decode(data), type: o.contentType }
   let ical = parsed.ical
-  if (zones)
+  if (expand) ical = expandCalendar(req, parsed, timeRange(expand), zone)
+  else if (recurrence || freebusy) ical = limitCalendar(ical, recurrence, freebusy, zone)
+  if (zones && !expand)
     ical = withTimeZones(ical, {
       start: parsed.index.start ?? parsed.index.window.start,
       end: parsed.index.end ?? parsed.index.window.end,
@@ -185,7 +350,7 @@ export const calendarDataProperty: LiveProperty = {
   needs: { data: true, parsed: true },
   value(r, req, requested) {
     checkCalendarData(requested)
-    return [calendarBytes(req, r.object as StoredObject, requested).text]
+    return [calendarBytes(req, r.object as StoredObject, requested, r.collection?.timeZone ?? null).text]
   },
 }
 
