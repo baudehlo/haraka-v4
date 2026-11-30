@@ -232,6 +232,17 @@ const cancel = (ical: JCal, attendees: readonly Attendee[], now: string): Schedu
       ]
     : []
 
+/**
+ * RFC 5545 §3.2.18 SENT-BY: a delegate sends for the owner (`owner`, its cal-addresses), so the owner's ORGANIZER or
+ * ATTENDEE properties name the delegate as the sender.
+ */
+export function withSentBy(ical: JCal, owner: readonly string[], sentBy: string): JCal {
+  const mine = new Set(owner.map(calAddress))
+  const fix = (p: JCalProperty): JCalProperty =>
+    (p[0] === 'organizer' || p[0] === 'attendee') && mine.has(calAddress(p[3])) ? withParam(p, 'sent-by', sentBy) : p
+  return [ical[0], ical[1], ical[2].map((c) => (SCHEDULED.has(c[0]) ? [c[0], c[1].map(fix), c[2]] : c))]
+}
+
 /** Sets SCHEDULE-STATUS on the organizer's copy (RFC 6638 §7.3) and drops SCHEDULE-FORCE-SEND (§7.2). */
 export function withScheduleStatus(ical: JCal, status: ReadonlyMap<string, string>): JCal {
   const fix = (p: JCalProperty): JCalProperty => {

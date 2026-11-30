@@ -69,6 +69,9 @@ describe('supportedPrivileges', () => {
     assert.deepEqual(names(supportedPrivileges('calendar')), [
       ['{DAV:}read', ['{DAV:}read-current-user-privilege-set', '{urn:ietf:params:xml:ns:caldav}read-free-busy']],
       ['{DAV:}write', ['{DAV:}write-properties', '{DAV:}write-content', '{DAV:}bind', '{DAV:}unbind']],
+      '{DAV:}read-acl',
+      '{DAV:}write-acl',
+      '{DAV:}share',
     ])
     const read = supportedPrivileges('calendar')[0]
     assert.equal(read?.children[0]?.abstract, true)

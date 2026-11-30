@@ -224,7 +224,7 @@ describe('addressbook-multiget (RFC 6352 §8.7) and address-data (§10.4)', () =
 
   it('serves stored bytes without a codec, and 501 for property selection', async () => {
     const f = await seeded()
-    const none = davFixture({ groupware: f.groupware, vcard: undefined })
+    const none = davFixture({ world: f.world, vcard: undefined })
     const ms = await none.multistatus(
       'REPORT',
       BOOK,

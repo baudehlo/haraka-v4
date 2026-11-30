@@ -79,6 +79,8 @@ const SUBJECT: Readonly<Record<string, string>> = {
 /** RFC 6047 §2: a multipart/alternative mail with a text summary and the iTIP part, `method` on its Content-Type. */
 export function imipMail(o: {
   from: string
+  /** RFC 5322 §3.6.2: a delegate sending for `from` (SH33). */
+  sender?: string
   to: string
   method: string
   summary: string
@@ -94,6 +96,7 @@ export function imipMail(o: {
   return encoder.encode(
     [
       `From: <${o.from}>`,
+      ...(o.sender ? [`Sender: <${o.sender}>`] : []),
       `To: <${o.to}>`,
       `Subject: ${encoded}`,
       `Date: ${new Date(o.date).toUTCString()}`,
@@ -331,6 +334,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     const fromDomain = outbound.from.slice(outbound.from.lastIndexOf('@') + 1).toLowerCase()
     let mail = imipMail({
       from: outbound.from,
+      ...((await senderOf(outbound, signal)) ?? {}),
       to,
       method: outbound.message.method,
       summary: summaryOf(outbound.message.parsed.ical),
@@ -384,6 +388,14 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       signal,
     )
     return { calendarAddress: recipient, status: '1.1', ...(item && { queueId: item.id }) }
+  }
+
+  /** A principal other than the account's owner sends as its delegate: Sender is its own address (SH33). */
+  async function senderOf(outbound: ImipOutbound, signal?: Cancellable): Promise<{ sender: string } | null> {
+    if (outbound.principal === null) return null
+    const actor = await opts.directory()?.principal(outbound.principal, signal)
+    if (!actor || actor.account === outbound.account || !actor.emails[0]) return null
+    return { sender: actor.emails[0] }
   }
 
   async function localAccount(address: string, signal?: Cancellable): Promise<AccountId | null> {

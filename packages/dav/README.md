@@ -18,6 +18,15 @@ store it reads.
   `address-data` with vCard 3.0/4.0 conversion and property selection, GET content negotiation, `no-uid-conflict`.
 - CalDAV: calendar homes, calendar collections and the scheduling inbox/outbox paths; calendar objects through
   PUT/GET/DELETE and `sync-collection`.
+- Sharing (docs/s0-share/DESIGN.md §5.3): every account, the user's own included, is opened through the
+  `SharingService` (`sharingServiceRef`) as a `GroupwareView`, so other users' homes answer with the user's rights and
+  unknown objects are 404. Shared collections the user subscribed are mounted in its own home as
+  `shared-<owner login>-<name>`. POST `DAV:share-resource` (draft-pot-webdav-resource-sharing-04) or Apple `CS:share`
+  shares a calendar or address book instantly; `DAV:invite`, `CS:invite`, `DAV:acl` (read-only) and
+  `DAV:share-access` show it. Sharees keep their own VALARMs and TRANSP. Delegation through Apple's
+  `calendar-proxy-read`/`-write` group principals (PROPPATCH `group-member-set`), `calendar-proxy-*-for`, and the
+  expand-property REPORT; a delegate schedules for the owner with SENT-BY. Free/busy of other users needs their `0`
+  right. A read-only `directory` address book lists the user's tenant.
 - Groupware quota: the directory's STORAGE limit less mail usage (507 `DAV:quota-not-exceeded`); other users'
   principals are readable through the directory.
 - Authentication through `@haraka/auth`'s web verifier (Basic with app passwords, Bearer, the webmail cookie), else
@@ -26,13 +35,17 @@ store it reads.
 ## Public API
 
 - Service: `service` (`davService()`), `davService(options?)` (seams `parser`, `expander`, `imip`, `now`). Needs
-  `groupwareServiceRef`; uses `webAuthServiceRef` or `directoryServiceRef`. HTTP mounts: `/dav` (`user`), the
+  `sharingServiceRef` and `groupwareServiceRef` (the scheduler delivers as the system); uses `webAuthServiceRef` or
+  `directoryServiceRef` (also for grantee names, the directory book and delegates' Sender addresses). HTTP mounts: `/dav` (`user`), the
   well-known paths (`none`). Health: `dav`.
 - `createDavHandler`, `wellKnownMounts`, `davPrincipal`, `directoryDavAuthenticator`, `DAV_COMPLIANCE`, `DAV_PREFIX`,
   `WELL_KNOWN_PATHS`, path parsing, privileges, properties, the XML parser and writer, vCard selection helpers.
 - `davConfigShape`, `DavConfig`.
+- `createDavHandler({ sharing, … })`: the handler over a `SharingService`; options `directory` (the directory book) and
+  `directoryPrincipal` (grantee names).
 - `sharedPrivileges(resource, rights)`: a non-owner's DAV:current-user-privilege-set from its rights letters
-  (docs/s0-share/DESIGN.md §1; used from WP-S4).
+  (docs/s0-share/DESIGN.md §1).
+- Sharing helpers: `shareResource`, `perUserOverlay`, `directoryOverlay`, `mountName`, `proxyLevel`.
 
 ## Configuration
 
@@ -47,10 +60,14 @@ store it reads.
 | `[addressbook]` | `default_name` (`Contacts`) |
 | `[scheduling]` | `imip` (true), `inbound` (`updates`; `off`, `all`), `require_aligned` (true) |
 
+`store.ini [sharing] directory_book` (true) switches the directory address book (SH34); the other `[sharing]`
+keys are the store's.
+
 ## Standards
 
 RFC 4918 (WebDAV), 5689 (extended MKCOL), 5397, 3744 (ACL properties), 6578 (sync), 6764 (discovery), 6352
-(CardDAV), 7617 (Basic). CalDAV (RFC 4791) and scheduling (RFC 6638) only in part; see the gaps.
+(CardDAV), 7617 (Basic), 3253 §3.8 (expand-property), 5545 §3.2.18 (SENT-BY), 5322 §3.6.2 (Sender),
+draft-pot-webdav-resource-sharing-04, Apple CalendarServer caldav-sharing and caldav-proxy (documents). CalDAV (RFC 4791) and scheduling (RFC 6638) only in part; see the gaps.
 
 ## Depends on / used by
 
@@ -61,6 +78,7 @@ RFC 4918 (WebDAV), 5689 (extended MKCOL), 5397, 3744 (ACL properties), 6578 (syn
 
 ```sh
 node --test 'packages/dav/test/**/*.test.ts' packages/haraka/test/dav.test.ts
+node --test packages/dav/test/sharing-matrix.test.ts   # the DAV rows of the sharing enforcement matrix, end to end
 npm run conformance:caldavtester    # CalDAVTester CardDAV suites in a container (Docker)
 npm run conformance:radicale        # black-box differential against Radicale (Docker; --start-radicale)
 node conformance/dav/server.ts --port 40080   # a DAV server for manual clients
@@ -74,8 +92,10 @@ differences are listed in `conformance/dav/expected.json`, Radicale differences 
 
 - No CalDAV REPORTs (`calendar-query`, `calendar-multiget`, `free-busy-query`) and no MKCALENDAR; no implicit
   scheduling (no iMIP service is provided).
-- No expand-property or principal-property-search REPORTs.
+- No principal-property-search REPORT (Apple's delegate search); expand-property only on principals.
+- Sharing: no notification collection (sharing is instant); mount URL names are fixed; home-wide REPORTs skip mounts.
 - The codec accepts control characters and repeated UIDs that CalDAVTester expects refused.
 
-Details: [docs/d4-dav/STATUS.md](../../docs/d4-dav/STATUS.md), [docs/d4-dav/DECISIONS.md](../../docs/d4-dav/DECISIONS.md),
+Details: [docs/s4-dav/STATUS.md](../../docs/s4-dav/STATUS.md), [docs/s4-dav/DECISIONS.md](../../docs/s4-dav/DECISIONS.md),
+[docs/d4-dav/STATUS.md](../../docs/d4-dav/STATUS.md), [docs/d4-dav/DECISIONS.md](../../docs/d4-dav/DECISIONS.md),
 [docs/d0-dav/README.md](../../docs/d0-dav/README.md), [docs/d0-dav/DECISIONS.md](../../docs/d0-dav/DECISIONS.md).
