@@ -81,6 +81,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(mcp): Sieve that sends needs mail:send
 - feat(sharing): rights model and access-layer contract
 - feat(sharing): enforcement matrix and generator
+- feat(store): sharing service, views, per-user state
+- feat(store): share index and sharing rows
+- feat(auth): directory principals for sharing
+- fix(auth): shared accounts never authenticate
 - feat(sieve): sendingCommands, includedScripts
 - feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server
