@@ -1,0 +1,96 @@
+# Upgrading from Haraka v3
+
+v4 runs a v3 install directory: `haraka -c /path/to/haraka` reads `config/`, loads `plugins/` and `node_modules/`, and
+delivers the v3 queue directory in place. Most v3 plugins run unchanged on the legacy stage; the rest have native
+ports under the same names. This page lists what changes. The per-feature table, with the test behind each row, is
+[docs/x-parity/parity.md](../x-parity/parity.md).
+
+## Before you switch
+
+1. Install v4 beside v3 and run `haraka config check -c /path/to/haraka`. It resolves every config/plugins line and
+   validates smtp.ini, http.ini and the listeners.
+2. Read the boot log. Each line of config/plugins logs where it was found: your `plugins/` dir, `node_modules`, the v3
+   plugins v4 ships (`packages/legacy/plugins`), or a native built-in. Built-ins that replace a v3 plugin with built-in
+   behaviour (`tls`, `xclient`, `reseed_rng`, `profile`) log a notice saying where the feature lives now.
+3. Check the behaviour changes below against your plugins, then move traffic.
+
+## Plugins
+
+| You have | In v4 |
+|---|---|
+| A plugin bundled with v3 (`block_me`, `tarpit`, `delay_deny`, `queue/qmail-queue`, …) | Runs unchanged from the copy v4 ships, or from a native port of the same name and config file |
+| A copy of a bundled plugin in your own `plugins/` dir | Your copy wins, as in v3 |
+| An npm plugin (`haraka-plugin-*`, scoped packages) | Loads from `node_modules` on the legacy stage. All plugins installed with v3 3.4.2 behave as in v3 (one exception, below) |
+| `spf`, `dkim`, `rspamd` | Native checks of those names. `dkim` verifies only: add `dkim_sign` to sign (dkim_sign.ini, keys in `config/dkim/<domain>/<selector>.pem`) |
+| `clamd` | Still runs as the npm plugin; v4 also has the native `clamav` check |
+| `auth/flat_file` | Native: your `[users]` log in unchanged. PLAIN and LOGIN need TLS first (see below) |
+| `queue/smtp_forward`, `queue/smtp_proxy`, `queue/lmtp` | Native ports reading the same ini files |
+| `auth/auth_proxy`, `auth/auth_bridge`, `auth/auth_vpopmaild`, `queue/smtp_bridge` | Not available. Use `@haraka/auth` (SQL or LDAP directory) |
+| A plugin using `server.http.app` (express) | Not available. Native plugins add routes through the admin API extension point |
+
+## Behaviour changes
+
+**A plugin crash answers 4xx** (00 §9.1). In v3 a hook that threw synchronously continued as if it had called
+`next()`, and an async rejection killed the worker. In v4 both answer 451 (421 at connect), are logged at crit and
+counted in metrics. An `init_master`/`init_child` crash stops the boot with the plugin named. For an advisory plugin,
+put `on_error=continue` on its config/plugins line to get v3's behaviour back:
+
+```
+dcc on_error=continue
+```
+
+The differential run found three third-party plugins that crash with their default config and so behave differently
+(`dcc` without dccifd, `@mailprotector/haraka-plugin-secrets-manager`, `haraka-plugin-accounting-files`).
+
+**Stricter SMTP** (build decisions B1–B4, docs/wp0/decisions-needed.md):
+
+| | v3 | v4 |
+|---|---|---|
+| Commands sent after the end of DATA, before the reply | refused 503 | the same; pipelined commands run only after `BDAT n LAST` (B1) |
+| A command line ending in a bare LF | accepted | `500 5.5.2` (B2); `smtp.ini [main] bare_lf=normalise` accepts it |
+| A second MAIL inside a transaction | silently reset | `503` (B3) |
+| Unknown MAIL/RCPT parameters | ignored | `555` (B4); a plugin that adds a parameter registers an SMTP extension |
+| Replies | no enhanced status codes | RFC 3463 codes (`250 2.1.0 …`); the 250 after DATA no longer carries the queue id in parentheses |
+| AUTH PLAIN/LOGIN | offered on private networks without TLS (flat_file) | only after TLS, everywhere |
+
+**IMAP URLAUTH is off and BURL is not offered** (N16): `imap.ini [extensions] urlauth=true` turns URLAUTH on.
+
+**Passwords never reach plugin notes.** v3 set `connection.notes.auth_passwd`; v4 does not. The native
+`prevent_credential_leaks` asks the session instead. A v3 plugin that reads `notes.auth_passwd` sees nothing.
+
+**Signals.** SIGHUP reloads the config (v3 flushed the temp-fail queue: use `POST /api/v1/queue/retry`). SIGTERM and
+SIGINT drain gracefully; v3 drained on SIGTERM only as pid 1. SIGUSR2 (v3: restart the workers one by one) is not
+handled yet.
+
+**Removed:** INTERNALCMD (it ran any master method named over SMTP); the haraka CLI flags `-l`, `-p`, `-o`, `-t`,
+`--qlist`, `--qstat`, `--qunstick` (the queue operations are on the admin API, below).
+
+**Plugin timeouts.** Legacy plugins keep v3's `<name>.timeout`, then `plugin_timeout`, then 30 s. The phase deadline
+for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a config/plugins line sets one plugin's.
+
+## Config mapping
+
+| v3 | v4 |
+|---|---|
+| `smtp.ini [main] listen=ip:port,…` | `smtp.ini [listener:<name>] host=, port=, tls=none\|starttls\|implicit`. Without any `[listener:*]` section v4 listens on 0.0.0.0:25; v3's `listen` is not read |
+| `smtp.ini [main] smtps_port` | a listener with `tls=implicit` |
+| `smtp.ini [main] nodes` (default 1) | `nodes` (default 0: one process; `N`; `cpus`) |
+| `smtp.ini [main] inactivity_timeout` (s) | `[main] idle_timeout` (`5m`) |
+| `config/plugin_timeout` | `smtp.ini [main] plugin_timeout` (legacy plugins still read the file) |
+| `config/host_list` | read by `rcpt_to.in_host_list` as before; without that plugin, `smtp.ini [main] host_list` or the directory's domains |
+| `config/xclient.hosts` | read as before, beside `smtp.ini [xclient] hosts` |
+| `connection.ini [main] smtp_utf8`, `[headers] max_lines`, … | built in; SMTPUTF8 is always offered |
+| `tls.ini` | `tls.ini [main] key, cert, min_version` (PEM files in config/) |
+| `http.ini listen` + express | `http.ini [main] host, port, tls` and the admin token in `[admin] token` |
+| `outbound.ini` | `outbound.ini` (v4 keys: see packages/outbound); the v3 queue dir is read in place |
+| `log.ini [main] loglevel` | `log.ini [main] level`, `format=text\|json\|logfmt` |
+| `smtp_forward.ini`, `smtp_proxy.ini`, `lmtp.ini`, `auth_flat_file.ini`, `toobusy.maxlag`, `tarpit.ini`, `delay_deny.ini`, `data.signatures`, `block_me.*`, `qmail-queue.*`, `quarantine.ini` | unchanged |
+
+## Queue operations
+
+| v3 | v4 admin API (`http.ini`, bearer token `[admin] token`) |
+|---|---|
+| `haraka --qlist` | `GET /api/v1/queue` |
+| `haraka --qstat` | `GET /api/v1/queue/stats` |
+| `haraka --qunstick [domain]` | `POST /api/v1/queue/retry?domain=<domain>` |
+| `STATUS QUEUE …` over SMTP | the native `status` plugin, for clients on the same host |
