@@ -2,22 +2,30 @@ import type { AccountId } from '@haraka/core'
 import type { StoredObject } from '@haraka/groupware'
 import { CARD, D, DavError, multistatus, propstatResponse, statusResponse } from './http.ts'
 import { type DavPath, davHref, parseDavPath } from './paths.ts'
-import { fieldsFor, type PropRequest, propstats } from './props.ts'
+import { fieldsFor, type PropRequest, propRequestIn, propRequestOf, propstats } from './props.ts'
 import { type DavRequest, memberResource, type Resource } from './resource.ts'
-import { cardFilter } from './vcard.ts'
+import { cardFilter, checkAddressData } from './vcard.ts'
 import { child, elements, textOf, type XmlElement, x } from './xml.ts'
 
-const propRequest = (body: XmlElement): PropRequest => {
-  const prop = child(body, D('prop'))
-  return { type: 'prop', props: prop ? elements(prop) : [] }
+/** The report's properties, with every CARDDAV:address-data checked before any card is read (RFC 6352 §10.4). */
+function propRequest(body: XmlElement): PropRequest {
+  const request = propRequestIn(body) ?? propRequestOf(undefined)
+  if (request.type === 'prop')
+    for (const el of request.props) if (el.name === CARD('address-data')) checkAddressData(el)
+  return request
 }
 
-const book = (r: Resource) => r.path as Extract<DavPath, { type: 'collection' }>
+/** The address book a report runs in, and the one object it is limited to when its request-URI names an object. */
+function scopeOf(r: Resource): { book: Extract<DavPath, { type: 'collection' }>; only: string | null } {
+  const p = r.path as Extract<DavPath, { type: 'collection' | 'object' }>
+  if (p.type === 'collection') return { book: p, only: null }
+  return { book: { type: 'collection', kind: p.kind, account: p.account, name: p.collection }, only: p.name }
+}
 
 /** RFC 6352 §8.7: the named address objects of this address book, in request order. */
 export async function addressbookMultiget(req: DavRequest, r: Resource, body: XmlElement): Promise<Response> {
   const collection = r.collection as NonNullable<Resource['collection']>
-  const p = book(r)
+  const { book: p, only } = scopeOf(r)
   const pr = propRequest(body)
   const wanted: [string, string | null][] = []
   for (const el of elements(body, D('href'))) {
@@ -33,7 +41,8 @@ export async function addressbookMultiget(req: DavRequest, r: Resource, body: Xm
       target?.type === 'object' &&
       target.kind === p.kind &&
       target.account === p.account &&
-      target.collection === p.name
+      target.collection === p.name &&
+      (only === null || target.name === only)
     wanted.push([raw, inBook ? target.name : null])
   }
   const names = wanted.flatMap(([, n]) => (n === null ? [] : [n]))
@@ -63,7 +72,7 @@ export async function addressbookMultiget(req: DavRequest, r: Resource, body: Xm
 /** RFC 6352 §8.6: the address objects matching CARDDAV:filter, at most CARDDAV:limit of them. */
 export async function addressbookQuery(req: DavRequest, r: Resource, body: XmlElement): Promise<Response> {
   const collection = r.collection as NonNullable<Resource['collection']>
-  const p = book(r)
+  const { book: p, only } = scopeOf(r)
   const pr = propRequest(body)
   const matches = cardFilter(child(body, CARD('filter')))
   const limitEl = child(body, CARD('limit'))
@@ -77,7 +86,7 @@ export async function addressbookQuery(req: DavRequest, r: Resource, body: XmlEl
   const fields = { ...fieldsFor(pr), parsed: true }
   const responses: XmlElement[] = []
   let truncated = false
-  scan: for await (const page of store.get(collection.id, null, fields, req.signal))
+  scan: for await (const page of store.get(collection.id, only === null ? null : [only], fields, req.signal))
     for (const o of page) {
       const parsed = o.parsed
       if (parsed?.kind !== 'addressbook' || !matches(parsed.vcard)) continue

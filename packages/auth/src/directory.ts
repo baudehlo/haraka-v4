@@ -72,6 +72,8 @@ export interface DirectoryBackend {
   principal(id: PrincipalId, signal?: Cancellable): Promise<Principal | null>
   /** Login name or email → principal. */
   lookup(login: string, signal?: Cancellable): Promise<Principal | null>
+  /** The principal owning a store account (`Principal.account`). */
+  principalByAccount?(account: AccountId, signal?: Cancellable): Promise<Principal | null>
   resolveAddress(address: string, signal?: Cancellable): Promise<AddressResolution>
   domain(name: string, signal?: Cancellable): Promise<DomainInfo | null>
   verifyPassword(principal: PrincipalId, password: string, signal?: Cancellable): Promise<PasswordCheck>

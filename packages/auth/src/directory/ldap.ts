@@ -93,9 +93,11 @@ const fill = (template: string, key: string, value: string) => template.replaceA
 /** RFC 4517 §3.3.21 NameAndOptionalUID: a `uniqueMember` value may end in `#'0101'B`. */
 const memberDn = (value: string) => value.replace(/#'[01]*'B$/, '')
 
+const ACCOUNT_PREFIX = 'ldap-'
+
 /** Stable for as long as the principal id is: the same key, hashed into a store-safe token. */
 export const ldapAccountId = (id: PrincipalId) =>
-  `ldap-${createHash('sha256').update(id).digest('hex').slice(0, 32)}` as AccountId
+  `${ACCOUNT_PREFIX}${createHash('sha256').update(id).digest('hex').slice(0, 32)}` as AccountId
 
 const unavailable = (err: unknown) =>
   new DirectoryError('DIRECTORY_UNAVAILABLE', `ldap: ${(err as Error).message}`, { cause: err })
@@ -141,6 +143,7 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
   readonly #cacheSize: number
   readonly #now: () => number
   readonly #cache = new Map<string, { expires: number; value: Promise<unknown> }>()
+  readonly #accountOwners = new Map<AccountId, PrincipalId>()
   #client: Client | undefined
   #binding: Promise<Client> | undefined
 
@@ -230,11 +233,18 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
     filter: string,
     attributes: readonly string[],
     signal?: Cancellable,
+    paged = false,
   ): Promise<Entry[]> {
     if (signal?.aborted) throw signal.reason
     try {
       const client = await this.#service()
-      const result = await client.search(base, { scope, filter, attributes: [...attributes], derefAliases: 'never' })
+      const result = await client.search(base, {
+        scope,
+        filter,
+        attributes: [...attributes],
+        derefAliases: 'never',
+        paged,
+      })
       return result.searchEntries
     } catch (err) {
       const code = resultCode(err)
@@ -283,6 +293,7 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
       Promise.all(memberDns.map((dn) => this.#idByDn(dn, signal))),
     ])
     const displayName = first(entry, this.#attrs.displayName)
+    if (!group) this.#accountOwners.set(ldapAccountId(id), id)
     return {
       id,
       kind: group ? 'group' : 'individual',
@@ -320,6 +331,32 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
     return this.#cached(`principal:${id}`, async () => {
       const entry = await this.#entryById(id, signal)
       return entry ? this.#toPrincipal(entry, signal) : null
+    })
+  }
+
+  async principalByAccount(account: AccountId, signal?: Cancellable): Promise<Principal | null> {
+    if (!account.startsWith(ACCOUNT_PREFIX)) return null
+    if (!this.#accountOwners.has(account)) await this.#readAccountOwners(signal)
+    const id = this.#accountOwners.get(account)
+    const principal = id ? await this.principal(id, signal) : null
+    return principal?.account === account ? principal : null
+  }
+
+  /** Account ids are hashes of principal ids: an unknown one reads every principal's id, at most once per TTL. */
+  #readAccountOwners(signal?: Cancellable): Promise<void> {
+    return this.#cached('account-owners', async () => {
+      const entries = await this.#search(
+        this.#o.baseDn,
+        'sub',
+        this.#filters.principal,
+        this.#idAttributes,
+        signal,
+        true,
+      )
+      for (const entry of entries) {
+        const id = this.#idOf(entry)
+        this.#accountOwners.set(ldapAccountId(id), id)
+      }
     })
   }
 

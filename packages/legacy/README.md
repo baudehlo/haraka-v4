@@ -1,0 +1,69 @@
+# @haraka/legacy
+
+Runs Haraka v3 plugins unchanged on v4: the v3 hook runner, the compat `Connection`/`Transaction`/`Plugin` objects,
+the v3 logger and the bridge that makes a v3 plugin a kernel plugin. The server process loads v3 plugins through it
+whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plugins as files.
+
+## What it does
+
+- `HookRunner`: a port of v3's `plugins.js` hook loop: v3 return codes and `next()` arguments (including extra args),
+  HOOK_NEXT, the `deny` detour, per-plugin `on_error` (default tempfail; `log` crashes stay CONT) and `<name>.timeout`.
+- Bridge: `legacyDefinition` turns a v3 plugin into a kernel definition, interleaved with native plugins in
+  `config/plugins` order; `legacyDecision` maps `{retval, msg}` to a decision with v3's default codes (DENY 550, 554 at
+  connect and data; DENYSOFT 450, 451 from DATA on).
+- Compat surfaces: `Connection` and `Transaction` with v3's fields, `notes`, `results`, `message_stream` (including
+  `unpipe`), v3 address shapes (`LegacyAddress`), and an `outbound` shim whose `send_email` reaches the v4 queue.
+- Plugin loader: plain v3 files and npm packages (`require`), subdirectory and scoped names, `this.config` from the
+  real `haraka-config` package resolved from the install (else this package's), v3 core modules available to plain
+  plugins.
+- Search order for a `config/plugins` name: the install's `plugins/` and `node_modules/`, then this package's
+  `plugins/` (v3.4.2's bundled plugins, unmodified). A native plugin of the same name in `@haraka/plugin-bundled` or the
+  server's built-ins takes precedence; an install's own file wins over both.
+- Renamed v3 names (`renameV3Plugins`): old `config/plugins` entries load under their current plugin (`dnsbl` →
+  `dns-list`, `rcpt_to.access` → `access`, ...); `dkim_sign` keeps its name as a native v4 plugin.
+- v3 logger with `[conn_id]`/`[txn_id]` from the current scope (`[boot]` outside a session), in text, JSON and logfmt.
+
+## Public API
+
+- `HookRunner`, `LegacyResult` and the runner types.
+- `legacyDefinition`, `bindCompat`, `legacyDecision`, `connectionContext`, `runPhase`.
+- `Connection`, `createConnection`, `projectConfig`, `Transaction`, `createTransaction`.
+- `Plugin`, `loadAndCompile`, `registry`, `newGlobals`, `bundledPluginsDir`.
+- `logger`, `pluginConsole`, `LegacyAddress`, `detectShape`, `toShape`, `outbound`.
+- `renameV3Plugins`, `v3Renamed`.
+
+## Configuration
+
+None of its own. v3 plugins read their own files (`config/<plugin>.ini`, ...) through `haraka-config`, as in v3.
+
+## Standards
+
+Haraka v3.4.2 plugin API and hook semantics (`docs/Plugins.md` in the Haraka core repo).
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`, `@haraka/smtp`, `@haraka/queue`, `@haraka/email-address`, and the v3 libraries
+  `haraka-config`, `haraka-constants`, `haraka-dsn`, `haraka-email-message`, `haraka-net-utils`, `haraka-notes`,
+  `haraka-results`, `haraka-tld`, `haraka-utils`.
+- Used by: `haraka` (v3 plugin loading, the v3 CLI), `testing` (the `haraka-test-fixtures` drop-in).
+
+## Tests
+
+```sh
+node --test 'packages/legacy/test/**/*.test.ts'
+```
+
+`runner.diff.test.ts` runs differential scenarios against v3's own `plugins.js` (`test/v3/`); `parity.test.ts` loads
+the bundled v3 plugins through `createServer`. The v3.4.2-vs-v4 harness is in `docs/x-parity/harness`. The runner is
+on the 100% coverage list.
+
+## Limits and gaps
+
+- Not ported by design: `queue/smtp_bridge` (needs the client's password), vpopmaild's `sysadmin` CRAM-MD5,
+  INTERNALCMD.
+- Not built: LMTP to a unix socket (`lmtp.ini path=`), `haraka -t` and `-p`, `server.http.app` (express) for v3
+  plugins.
+- v4 behaviour changes for v3 operators: [docs/guide/upgrading-from-v3.md](../../docs/guide/upgrading-from-v3.md).
+
+Details: [docs/x-parity/STATUS.md](../../docs/x-parity/STATUS.md), [docs/x-parity/parity.md](../../docs/x-parity/parity.md),
+[docs/x-parity/DECISIONS.md](../../docs/x-parity/DECISIONS.md), [docs/t1-kernel/STATUS.md](../../docs/t1-kernel/STATUS.md).

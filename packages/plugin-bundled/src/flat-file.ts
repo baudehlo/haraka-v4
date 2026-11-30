@@ -11,7 +11,7 @@ import {
   plainMechanism,
   saslServiceRef,
 } from '@haraka/auth'
-import { type PrincipalId, reject, type StandardSchemaV1 } from '@haraka/core'
+import { type Address, type PrincipalId, reject, type StandardSchemaV1 } from '@haraka/core'
 import { definePlugin } from './define.ts'
 
 export interface FlatFileConfig {
@@ -42,8 +42,24 @@ export const flatFileSchema: StandardSchemaV1<unknown, FlatFileConfig> = {
 }
 
 // haraka-tld: v3's organizational-domain rules for constrain_sender
-const tld = createRequire(import.meta.url)('haraka-tld') as { get_organizational_domain(host: string): string | null }
+const tld = createRequire(import.meta.url)('haraka-tld') as {
+  get_organizational_domain(host: string): string | null
+  /** The suffix lists load asynchronously; before this resolves every lookup answers null. */
+  ready: Promise<void>
+}
+export const tldReady = tld.ready
 const getOrganizationalDomain = (host: string) => tld.get_organizational_domain(host)
+
+/**
+ * v3 auth_base `constrain_sender`: a MAIL FROM whose organizational domain differs from a qualified login's is refused.
+ */
+export function constrainSender(login: string | undefined, from: Address) {
+  if (!login?.includes('@') || from.host === null) return
+  const authOd = getOrganizationalDomain(login.split('@').pop() as string)
+  const envOd = getOrganizationalDomain(from.host)
+  if (authOd === envOd) return
+  return reject(550, '5.7.1', `Envelope domain '${envOd}' doesn't match AUTH domain '${authOd}'`)
+}
 
 const id = (user: string) => `flat_file:${user}` as PrincipalId
 
@@ -79,7 +95,8 @@ export function flatFilePlugin() {
   return definePlugin<FlatFileConfig>({
     name: 'auth/flat_file',
     config: { file: 'auth_flat_file.ini', schema: flatFileSchema },
-    setup(env) {
+    async setup(env) {
+      await tldReady
       const users = env.config.users
       const auth = new Authenticator({ directory: flatFileDirectory(() => users), log: env.log })
       const all = { PLAIN: plainMechanism(auth), LOGIN: loginMechanism(auth), 'CRAM-MD5': cramMd5Mechanism(auth) }
@@ -87,14 +104,7 @@ export function flatFilePlugin() {
       env.provideService(saslServiceRef, createSaslService({ authenticator: auth, mechanisms }))
     },
     hooks: {
-      mail(ctx, from) {
-        const login = ctx.session.auth?.username
-        if (!ctx.config.constrainSender || !login?.includes('@') || from.host === null) return
-        const authOd = getOrganizationalDomain(login.split('@').pop() as string)
-        const envOd = getOrganizationalDomain(from.host)
-        if (authOd === envOd) return
-        return reject(550, '5.7.1', `Envelope domain '${envOd}' doesn't match AUTH domain '${authOd}'`)
-      },
+      mail: (ctx, from) => (ctx.config.constrainSender ? constrainSender(ctx.session.auth?.username, from) : undefined),
     },
   })
 }

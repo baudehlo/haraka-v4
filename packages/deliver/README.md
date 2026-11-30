@@ -1,0 +1,77 @@
+# @haraka/deliver
+
+The local delivery step: queue items of class `local` go through resolve → per-account fork → Sieve → classify →
+[encrypt] → store. The built-in `deliver` service (in `haraka`; `config/services` line `deliver`) runs the worker in
+the server process and, when configured, an LMTP listener for an external MTA.
+
+## What it does
+
+- Resolve, per queue recipient and recursively: directory lookup → subaddress (`user+detail@`) → domain alias →
+  `deliver_resolve` plugins → domain catch-all → unknown (550 5.1.1). Groups expand to members; aliases, lists and
+  forwards resolve one hop deeper; loops are skipped and depth over 10 is 550 5.4.6; directory errors defer (451
+  4.4.3).
+- One copy per account per item.
+- Sieve: the account's active script through the `SieveRunner` seam (no script = keep; a runner error = implicit
+  keep), then the `deliver_sieve` transform. Actions keep, fileinto (`:create`, `:specialuse`, flags), discard,
+  redirect (through the `forward` seam), reject/ereject (550 5.7.1), and editheader edits.
+- Classify: the `deliver_classify` hook decides (Inbox, Junk or another mailbox, reject, tempfail, discard); without a
+  decision a spam verdict in the notes (`spam`, SpamAssassin, Rspamd) files the copy in Junk (`\Junk`, else `Junk`,
+  created if missing).
+- Store: creates the account on first delivery, checks the principal's quota (552 5.2.2), runs `deliver_encrypt`,
+  appends one blob per account. Store errors map to 552 5.2.2, 552 5.3.4 or 550 5.7.1; anything else defers 451 4.3.0.
+- Worker (`startLocalDelivery`): leases `local` destinations, wakes on `onReady` and one timer (never polls), maps
+  outcomes to `delivered`/`bounced`/`deferred`, retries on `LOCAL_RETRY_SCHEDULE`, bounces 550 5.4.7 past it.
+- LMTP-in (`createLmtpHandler`): an RFC 2033 listener straight into the delivery step, one reply per recipient,
+  nothing queued.
+- LMTP-out (`createLmtpStoreTransport`): an `OutboundTransport` handing mail to an external store over LMTP.
+- Log lines carry `queue_id`, `trace_id`, `txn_id`, `tenant` and `account`; `haraka:delivery:start`/`end` diagnostics
+  channels mark each delivery.
+
+## Public API
+
+- `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`); options include `directory`,
+  `store`, `log`, `kernel`, `sieve`, `forward`, `junk`.
+- `startLocalDelivery({ queue, deliver, log, concurrency?, leaseMs?, retrySchedule?, classes?, onAttemptEnd? })`,
+  `LOCAL_RETRY_SCHEDULE`.
+- `createLmtpHandler({ deliver, me, maxMessageBytes?, checkRcpt? })`, `createLmtpStoreTransport({ target, me, name? })`.
+- `deliverHookTable`, `localDeliveryContext`, `deliveryLogContext`, `toAddress`, `splitDetail`, `junkReason`.
+- Types: `DeliverHooks` (`deliver_resolve`, `deliver_sieve`, `deliver_classify`, `deliver_encrypt`,
+  `delivered_local`), `SieveRunner`, `SieveAction`, `SieveInput`, `Classification`, `RecipientOutcome`,
+  `LocalRecipient`, `LmtpStoreTarget`, `ForwardRequest`.
+
+## Configuration
+
+`deliver.ini`, read by the server's `deliver` service:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `[main] concurrency` | `4` | local deliveries in flight per process |
+| `[srs] secret` | unset | SRS for Sieve redirects and forwards; unset keeps the original sender |
+| `[listener:lmtp]` | absent | when present, LMTP-in listens there |
+
+## Standards
+
+RFC 2033 (LMTP), 5228 (Sieve actions), 5233 (subaddress), 5490 and 8579 (`:create`, `:specialuse`), 3463, 3464 (DSN
+fields), 6154 (`\Junk`).
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`, `@haraka/auth`, `@haraka/store`, `@haraka/queue`, `@haraka/smtp`, `@haraka/wire`,
+  `@haraka/message-index`.
+- Used by: `haraka` (the `deliver` service and `DeliverHooks`), `sieve` (implements its seams), `mailauth` (Junk
+  classification).
+
+## Tests
+
+```sh
+node --test 'packages/deliver/test/**/*.test.ts'
+```
+
+## Limits and gaps
+
+- Any deferred branch defers the whole queue recipient (at-least-once).
+- No DSN is sent for a local bounce: outbound skips the `local` class and the server's `deliver` service passes no
+  `onAttemptEnd`.
+- LMTP-out has no TLS and no connection reuse; LMTP-in has no STARTTLS or AUTH (run it on a private socket).
+
+Details: [docs/s-server/deliver.md](../../docs/s-server/deliver.md), [docs/s-sieve/STATUS.md](../../docs/s-sieve/STATUS.md).

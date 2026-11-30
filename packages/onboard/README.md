@@ -1,0 +1,75 @@
+# @haraka/onboard
+
+Everything needed to put a mail domain on the internet: the DNS records to publish, a DNS doctor that checks them,
+DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboard` service (`config/services` line
+`@haraka/onboard`, after `@haraka/auth`) runs in the server process; the admin UI's onboarding wizard is its client.
+
+## What it does
+
+- Records for a domain: MX, A/AAAA, SPF, DKIM, DMARC, MTA-STS TXT and host, TLS-RPT, RFC 6186/8314 SRV, JMAP SRV,
+  autoconfig/autodiscover names, and DANE TLSA (`3 1 1`) when enabled; also as a zone file.
+- Doctor: resolves every record through the server's DNS service, checks PTR and forward-confirmed reverse DNS and
+  fetches the HTTPS MTA-STS policy; reports what to publish or change.
+- DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
+  pending → active → retired rotation; activation checks that the TXT record resolves (or is forced).
+- ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or
+  a standalone port-80 listener), issuance, renewal before expiry; issued certificates are served to the TLS
+  listeners through a cert store with live swap. `selfSignedCertificate` for first starts.
+- `/api/v1/onboard` behind `@haraka/auth` web sessions (CSRF, roles, tenant scoping): `domains/:domain/records`,
+  `domains/:domain/doctor`, `domains/:domain/dkim` (list, generate, activate, delete), `certificates` (list, order),
+  `certificates/orders/:id`.
+
+## Public API
+
+- Service: `service` (`onboardService()`), `onboardService({ dns?, fetchPolicy?, acme?, now? })`. Uses
+  `dnsServiceRef`, `webAuthServiceRef` (required for the API) and `directoryServiceRef`. HTTP mounts:
+  `/api/v1/onboard`, and the ACME HTTP-01 responder when ACME is on. Provides a cert store for the server's TLS
+  listeners when ACME is on. Health: `onboard`.
+- `domainRecords`, `mxHosts`, `runDoctor`, `DkimKeyDirectory`, `onboardMount`, `listenForChallenges`, `configDirOf`.
+- ACME: `createAcmeManager`, `AcmeClient`, `AcmeError`, `AcmeProblemError`, `selfSignedCertificate`,
+  `buildCertificate`, the CSR, JWS and DER helpers.
+- `onboardConfigShape`, `OnboardConfig`.
+
+## Configuration
+
+`onboard.ini` (client host names and MTA-STS come from `autoconfig.ini`; the DKIM key directory defaults to
+`dkim_sign.ini [main] keys_dir`):
+
+| Section | Keys (defaults) |
+| --- | --- |
+| `[main]` | `mx` (empty = `config/me`), `ipv4`, `ipv6`, `ttl` (3600), `report_address` (empty = `postmaster@<domain>`) |
+| `[spf]` | `all` (`-all`; `~all`), `include` |
+| `[dmarc]` | `policy` (`quarantine`; `none`, `reject`), `adkim` (`r`), `aspf` (`r`) |
+| `[dkim]` | `algorithm` (`rsa-sha256`; `ed25519-sha256`), `bits` (2048), `dir` |
+| `[dane]` | `enabled` (false; needs DNSSEC on the zone) |
+| `[doctor]` | `timeout` (5s) |
+| `[acme]` | `enabled` (false), `directory_url` (Let's Encrypt production), `email`, `dir` (empty = `<config>/acme`), `listen` (empty = no standalone responder), `renew_before_days` (30) |
+
+## Standards
+
+RFC 1035, 3596, 5321 (MX), 7208 (SPF), 6376 and 8463 (DKIM), 9989 (DMARC), 8461 (MTA-STS), 8460 (TLS-RPT), 6186 and
+8314 (SRV), 7671 and 7672 (DANE), 8555 (ACME), 7638 (JWK thumbprint), 8620 §2.2 (JMAP SRV).
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/auth`, `@haraka/autoconfig`, `@haraka/outbound`, `haraka`
+  (service types); `mailauth` (tests).
+- Used by: `bundle` (quickstart writes its DKIM key and records); `admin-ui` talks to its API.
+
+## Tests
+
+```sh
+node --test 'packages/onboard/test/**/*.test.ts'
+node conformance/admin/acme/pebble.ts   # real issuance from Pebble in a container (Docker)
+```
+
+The ACME tests run against a fake ACME server with real JWS checks (`conformance/admin/acme/`).
+
+## Limits and gaps
+
+- No DNS provider APIs: the operator publishes the records; the doctor checks them.
+- ACME: HTTP-01 only (no DNS-01 or wildcards), no EAB, revocation, key rollover or ARI; failed orders are not kept;
+  the cert store matches exact names only.
+
+Details: [docs/s-admin/STATUS.md](../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../docs/s-admin/DECISIONS.md),
+[docs/s-admin/api.md](../../docs/s-admin/api.md), [docs/s-admin/acme/STATUS.md](../../docs/s-admin/acme/STATUS.md).

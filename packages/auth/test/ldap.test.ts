@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import type { PrincipalId } from '@haraka/core'
+import type { AccountId, PrincipalId } from '@haraka/core'
 import { Attribute, Change, Client } from 'ldapts'
 import {
   LDAP_ADMIN_DN,
@@ -131,6 +131,33 @@ describe('lookup and principal', () => {
     const dave = await open({ attributes: { name: ['employeeNumber'], displayName: [] } }).lookup('dave')
     assert.equal(dave?.name, dnOf('dave'))
     assert.equal(dave && 'displayName' in dave, false)
+  })
+})
+
+describe('principalByAccount', () => {
+  it('finds the owner of an account it has not seen, and nobody for a group or a foreign account', async () => {
+    const alice = await open().lookup('alice')
+    const staff = await open().resolveAddress('staff@example.com')
+    assert.ok(alice && staff.type === 'list')
+    const dir = open()
+    assert.deepEqual(await dir.principalByAccount?.(ldapAccountId(alice.id)), alice)
+    assert.equal(await dir.principalByAccount?.(ldapAccountId(staff.list.id)), null)
+    assert.equal(await dir.principalByAccount?.(ldapAccountId('ldap:ghost' as PrincipalId)), null)
+    assert.equal(await dir.principalByAccount?.('sql-account' as AccountId), null)
+  })
+
+  it('finds a principal it has returned without reading every id', async () => {
+    const dir = open()
+    const bob = await dir.lookup('bob')
+    assert.ok(bob?.account)
+    // cached, so a paused server fails only a search of every id
+    await dir.principal(bob.id)
+    await server.pause()
+    try {
+      assert.deepEqual(await dir.principalByAccount?.(bob.account), bob)
+    } finally {
+      await server.unpause()
+    }
   })
 })
 

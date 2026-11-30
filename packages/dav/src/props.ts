@@ -1,10 +1,21 @@
 import type { CollectionPatch, ObjectFields } from '@haraka/groupware'
-import { CAL, CARD, CS, D, type PropStat } from './http.ts'
+import { CAL, CARD, CS, D, DavError, type PropStat } from './http.ts'
 import { davHref, SCHEDULE_INBOX, SCHEDULE_OUTBOX, syncTokenUri } from './paths.ts'
 import { type DavResourceType, NS, type PrivilegeNode, supportedPrivileges } from './privileges.ts'
 import type { DavRequest, Resource } from './resource.ts'
 import { addressDataProperty } from './vcard.ts'
-import { clark, parseXml, serializeXml, textOf, XML_NS, type XmlElement, type XmlNode, x } from './xml.ts'
+import {
+  child,
+  clark,
+  elements,
+  parseXml,
+  serializeXml,
+  textOf,
+  XML_NS,
+  type XmlElement,
+  type XmlNode,
+  x,
+} from './xml.ts'
 
 const APPLE = (local: string) => clark(NS.apple, local)
 
@@ -32,7 +43,6 @@ const is =
 const isObject = is('calendar-object', 'address-object')
 const isStoredCollection = is('calendar', 'addressbook', 'schedule-inbox')
 const principalHref = (req: DavRequest) => davHref({ type: 'principal', account: req.principal.account })
-const own = (r: Resource, req: DavRequest) => r.account === req.principal.account
 
 const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
   root: [D('collection')],
@@ -53,6 +63,7 @@ export const SUPPORTED_REPORTS: Partial<Record<DavResourceType, string[]>> = {
   calendar: [D('sync-collection')],
   'schedule-inbox': [D('sync-collection')],
   addressbook: [D('sync-collection'), CARD('addressbook-query'), CARD('addressbook-multiget')],
+  'address-object': [CARD('addressbook-query'), CARD('addressbook-multiget')],
 }
 
 function privilegeTree(nodes: readonly PrivilegeNode[]): XmlElement[] {
@@ -83,7 +94,7 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     name: D('displayname'),
     allprop: true,
     applies: (r) => isStoredCollection(r) || r.type === 'principal',
-    value: (r, req) => [r.collection?.displayName ?? req.principal.displayName],
+    value: (r) => [r.collection?.displayName ?? r.principal?.displayName ?? ''],
     patch: (value, r) => ({ displayName: value === null ? (r.collection?.name ?? '') : textOf(value) }),
   },
   {
@@ -137,7 +148,7 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
   {
     name: D('alternate-URI-set'),
     applies: is('principal'),
-    value: (r, req) => (own(r, req) ? req.principal.emails.map((e) => href(`mailto:${e}`)) : []),
+    value: (r) => (r.principal?.emails ?? []).map((e) => href(`mailto:${e}`)),
   },
   {
     name: D('group-membership'),
@@ -173,7 +184,7 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
   {
     name: CAL('calendar-user-address-set'),
     applies: is('principal'),
-    value: (r, req) => [...(own(r, req) ? req.principal.emails.map((e) => href(`mailto:${e}`)) : []), href(r.href)],
+    value: (r) => [...(r.principal?.emails ?? []).map((e) => href(`mailto:${e}`)), href(r.href)],
   },
   {
     name: CAL('schedule-inbox-URL'),
@@ -294,4 +305,26 @@ export async function propstats(r: Resource, req: DavRequest, request: PropReque
       props: request.type === 'prop' ? missing : missing.filter((m) => request.include.some((i) => i.name === m.name)),
     },
   ]
+}
+
+export function propRequestOf(el: XmlElement | undefined): PropRequest {
+  return { type: 'prop', props: el ? elements(el) : [] }
+}
+
+/**
+ * The DAV:prop, DAV:allprop (with DAV:include) or DAV:propname of a PROPFIND or REPORT body (RFC 4918 §14.20, RFC 6352
+ * §10.7); null when there is none. More than one is a 400.
+ */
+export function propRequestIn(body: XmlElement): PropRequest | null {
+  const prop = child(body, D('prop'))
+  const allprop = child(body, D('allprop'))
+  const propname = child(body, D('propname'))
+  if ([prop, allprop, propname].filter(Boolean).length > 1) throw new DavError(400)
+  if (propname) return { type: 'propname' }
+  if (prop) return propRequestOf(prop)
+  if (allprop) {
+    const include = child(body, D('include'))
+    return { type: 'allprop', include: include ? elements(include) : [] }
+  }
+  return null
 }

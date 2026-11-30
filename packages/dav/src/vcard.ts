@@ -41,22 +41,28 @@ export function vcardBytes(
   return req.vcard.serialize({ version: doc.version, card: ['vcard', props] }, version ?? doc.version)
 }
 
+/** The vCard version a CARDDAV:address-data element asks for (null: as stored); 403 for one this server cannot write. */
+export function checkAddressData(requested: XmlElement): VCardVersion | null {
+  const type = requested.attrs['content-type'] ?? 'text/vcard'
+  const version = requested.attrs.version ?? null
+  if (type !== 'text/vcard' || (version !== null && !VERSIONS.includes(version as VCardVersion)))
+    throw new DavError(403, CARD('supported-address-data'))
+  return version as VCardVersion | null
+}
+
 /** RFC 6352 §10.4 CARDDAV:address-data in a REPORT's DAV:prop. */
 export const addressDataProperty: LiveProperty = {
   name: CARD('address-data'),
   applies: (r) => r.type === 'address-object',
   needs: { data: true, parsed: true },
   value(r, req, requested) {
-    const type = requested.attrs['content-type'] ?? 'text/vcard'
-    const version = requested.attrs.version ?? null
-    if (type !== 'text/vcard' || (version !== null && !VERSIONS.includes(version as VCardVersion)))
-      throw new DavError(403, CARD('supported-address-data'))
+    const version = checkAddressData(requested)
     const props = elements(requested, CARD('prop'))
     const names =
       child(requested, CARD('allprop')) || props.length === 0
         ? null
         : new Map(props.map((p) => [(p.attrs.name ?? '').toUpperCase(), p.attrs.novalue === 'yes']))
-    return [decoder.decode(vcardBytes(req, r.object as StoredObject, version as VCardVersion | null, names))]
+    return [decoder.decode(vcardBytes(req, r.object as StoredObject, version, names))]
   },
 }
 
@@ -143,7 +149,10 @@ function paramFilter(el: XmlElement): (p: JCardProperty) => boolean {
   const tm = child(el, CARD('text-match'))
   const test = tm && textMatch(tm)
   return (p) => {
-    const raw = p[1][name]
+    let raw = p[1][name]
+    // RFC 6350 §5.3: vCard 3.0's TYPE=pref is PREF in the 4.0 parse tree
+    if (name === 'type' && p[1].pref !== undefined)
+      raw = [...(raw === undefined ? [] : typeof raw === 'string' ? [raw] : raw), 'pref']
     if (notDefined) return raw === undefined
     if (raw === undefined) return false
     if (test === undefined) return true

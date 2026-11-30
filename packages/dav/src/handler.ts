@@ -8,6 +8,7 @@ import {
   type GroupwareService,
   type GroupwareStore,
   type ObjectFields,
+  type ParsedObject,
   type Precondition,
   type StoredObject,
   UidConflictError,
@@ -35,7 +36,16 @@ import {
   xmlResponse,
 } from './http.ts'
 import { type DavPath, davHref, parseDavPath, parseSyncToken, SCHEDULE_OUTBOX, syncTokenUri } from './paths.ts'
-import { liveProperty, fieldsFor, type PropRequest, propstats, SUPPORTED_REPORTS, storeDeadProperty } from './props.ts'
+import {
+  fieldsFor,
+  liveProperty,
+  type PropRequest,
+  propRequestIn,
+  propRequestOf,
+  propstats,
+  SUPPORTED_REPORTS,
+  storeDeadProperty,
+} from './props.ts'
 import {
   type DavPrincipal,
   type DavRequest,
@@ -71,6 +81,8 @@ export interface DavHandlerOptions {
   readonly now?: () => number
   /** Opened account stores kept for reuse. */
   readonly maxOpenAccounts?: number
+  /** Another account's principal (the directory's `principalByAccount`); without it other principals are 404. */
+  readonly principalOf?: (account: AccountId, signal: Cancellable) => Promise<DavPrincipal | null>
 }
 
 export type DavHandler = (request: Request, signal: Cancellable, client?: HttpClient) => Promise<Response>
@@ -79,6 +91,20 @@ export type DavHandler = (request: Request, signal: Cancellable, client?: HttpCl
 const MAX_XML_BODY = 4 * 1024 * 1024
 const ALLOW = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, REPORT'
 const READ = '{DAV:}read' as const
+
+/** The methods a resource of this kind accepts (RFC 9110 §10.2.1 Allow); OPTIONS answers before authentication. */
+function allowFor(path: DavPath | null): string {
+  switch (path?.type) {
+    case 'object':
+      return 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, REPORT'
+    case 'collection':
+      return 'OPTIONS, PROPFIND, PROPPATCH, DELETE, MKCOL, REPORT'
+    case undefined:
+      return ALLOW
+    default:
+      return 'OPTIONS, PROPFIND, PROPPATCH, REPORT'
+  }
+}
 
 const isObject = (r: Resource) => r.path.type === 'object'
 const isStoredCollection = (r: Resource) => r.path.type === 'collection' && r.collection !== null
@@ -94,22 +120,13 @@ async function xmlBody(req: DavRequest): Promise<XmlElement | null> {
   }
 }
 
-function propRequestOf(el: XmlElement | undefined): PropRequest {
-  return { type: 'prop', props: el ? elements(el) : [] }
-}
-
 /** PROPFIND body (RFC 4918 §14.20); none is DAV:allprop. */
 function propfindRequest(body: XmlElement | null): PropRequest {
   if (body === null) return { type: 'allprop', include: [] }
   if (body.name !== D('propfind')) throw new DavError(400)
-  if (child(body, D('propname'))) return { type: 'propname' }
-  const prop = child(body, D('prop'))
-  if (prop) return propRequestOf(prop)
-  if (child(body, D('allprop'))) {
-    const include = child(body, D('include'))
-    return { type: 'allprop', include: include ? elements(include) : [] }
-  }
-  throw new DavError(400)
+  const request = propRequestIn(body)
+  if (request === null) throw new DavError(400)
+  return request
 }
 
 /**
@@ -152,6 +169,15 @@ function grouped(results: readonly (readonly [XmlElement, number, XmlElement?])[
 }
 
 const PROTECTED = () => x(D('cannot-modify-protected-property'))
+
+/**
+ * RFC 4791 §5.3.2.1 / RFC 6352 §6.3.2.1 no-uid-conflict: a PUT, COPY or MOVE may not replace a resource with one of
+ * another UID.
+ */
+function keepUid(existing: StoredObject | null, uid: string, href: string, ns: (local: string) => string): void {
+  if (existing === null || (existing.parsed as ParsedObject).index.uid === uid) return
+  throw new DavError(403, x(ns('no-uid-conflict'), {}, x(D('href'), {}, href)))
+}
 
 /** Sets/removes from a DAV:propertyupdate or DAV:mkcol body, in document order. */
 function instructions(body: XmlElement): [XmlElement, XmlElement | null][] {
@@ -239,7 +265,14 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
 
   async function handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response> {
     if (request.method === 'OPTIONS')
-      return new Response(null, { status: 200, headers: { dav: DAV_COMPLIANCE, allow: ALLOW, 'content-length': '0' } })
+      return new Response(null, {
+        status: 200,
+        headers: {
+          dav: DAV_COMPLIANCE,
+          allow: allowFor(parseDavPath(new URL(request.url).pathname)),
+          'content-length': '0',
+        },
+      })
     const auth = await opts.authenticate(request, client, signal)
     if (!auth.ok) return auth.response
     const { principal } = auth
@@ -268,6 +301,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       parser: opts.parser,
       vcard: opts.vcard,
       store: (account) => storeOf(account, signal),
+      principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
     }
     const started = performance.now()
     let response: Response
@@ -445,7 +479,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
 
   async function put(req: DavRequest, path: DavPath): Promise<Response> {
     if (path.type !== 'object') throw new DavError(405, null, { allow: ALLOW })
-    const r = await resolve(req, path)
+    const r = await resolve(req, path, { parsed: true })
     if (r.collection === null)
       throw new DavError(path.collection === SCHEDULE_OUTBOX && path.kind === 'calendar' ? 403 : 409)
     if (r.exists) requirePrivilege(r, '{DAV:}write-content')
@@ -466,6 +500,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       path.kind === 'addressbook'
         ? req.parser.parseObject('addressbook', bytes, path.name, { window })
         : req.parser.parseObject('calendar', bytes, path.name, { window })
+    keepUid(r.object, parsed.index.uid, r.href, k)
     const ifScheduleTag = req.request.headers.get('if-schedule-tag-match')?.trim().replace(/^"|"$/g, '')
     const store = await req.store(path.account)
     const result = await store.put(
@@ -513,7 +548,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
   }
 
   async function copyOrMove(req: DavRequest, path: DavPath, move: boolean): Promise<Response> {
-    const r = await resolve(req, path, move ? {} : { data: true })
+    const r = await resolve(req, path, move ? { parsed: true } : { data: true, parsed: true })
     if (!r.exists) throw new DavError(404)
     if (path.type !== 'object') throw new DavError(403)
     const destination = req.request.headers.get('destination')
@@ -530,9 +565,15 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     if (to?.type !== 'object' || to.kind !== path.kind || to.account !== path.account) throw new DavError(403)
     if (to.collection === path.collection && to.name === path.name) throw new DavError(403)
     const overwrite = overwriteOf(req.request)
-    const t = await resolve(req, to)
+    const t = await resolve(req, to, { parsed: true })
     if (t.collection === null) throw new DavError(409)
     if (t.exists && !overwrite) throw new DavError(412)
+    keepUid(
+      t.object,
+      ((r.object as StoredObject).parsed as ParsedObject).index.uid,
+      t.href,
+      path.kind === 'addressbook' ? CARD : CAL,
+    )
     if (t.exists) requirePrivilege(t, '{DAV:}write-content')
     else requireParentPrivilege(t, '{DAV:}bind')
     const store = await req.store(path.account)
@@ -607,7 +648,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       if (!Number.isInteger(n) || n < 1) throw new DavError(400)
       limit = Math.min(limit, n)
     }
-    const pr = propRequestOf(child(body, D('prop')))
+    const pr = propRequestIn(body) ?? propRequestOf(undefined)
     const store = await req.store(r.account as AccountId)
     const changes = await store.changesSince({ collection: collection.id }, since, limit, req.signal)
     if (changes.status === 'expired') throw new DavError(403, D('valid-sync-token'))

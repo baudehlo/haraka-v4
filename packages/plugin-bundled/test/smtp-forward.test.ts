@@ -277,6 +277,37 @@ describe('queue/smtp_forward, fall-through', () => {
   })
 })
 
+describe('queue/smtp_forward routes for outbound (get_mx)', () => {
+  it('relayed mail it leaves to outbound goes to the route of its domain, with that route auth', async () => {
+    const routed = await sink({ auth: { user: 'fwd', pass: 'pw' } })
+    const ini = `host=127.0.0.1\nport=1\n[routed.test]\nhost=127.0.0.1\nport=${routed.port}\nauth_user=fwd\nauth_pass=pw\n`
+    fs.writeFileSync(path.join(cfg(), 'services'), 'smtp\noutbound\n')
+    try {
+      const s = await serve(ini, ['relay_all', 'queue/smtp_forward'])
+      try {
+        assert.match(last(await send(s.port, { to: ['x@routed.test'] })), /^250 /)
+        for (let i = 0; i < 100 && routed.messages.length === 0; i++) await new Promise((r) => setTimeout(r, 50))
+        assert.deepEqual([routed.messages[0]?.to, routed.messages[0]?.authUser], [['x@routed.test'], 'fwd'])
+      } finally {
+        await s.stop()
+      }
+      const f = await serve(
+        `${ini.replace('port=1\n', 'port=1\ndomain_selector=mail_from\n')}[remote.test]\nhost=127.0.0.1\nport=${routed.port}\n`,
+        ['relay_all', 'queue/smtp_forward'],
+      )
+      try {
+        assert.match(last(await send(f.port, { to: ['y@elsewhere.test'] })), /^250 /)
+        for (let i = 0; i < 100 && routed.messages.length < 2; i++) await new Promise((r) => setTimeout(r, 50))
+        assert.deepEqual(routed.messages[1]?.to, ['y@elsewhere.test'])
+      } finally {
+        await f.stop()
+      }
+    } finally {
+      fs.rmSync(path.join(cfg(), 'services'))
+    }
+  })
+})
+
 describe('smtp_forward.ini', () => {
   const parse = (ini: Record<string, Record<string, unknown>>) => {
     const r = forwardSchema['~standard'].validate(ini)

@@ -1,29 +1,78 @@
 # @haraka/webmail
 
 A JMAP-only webmail for Haraka: a single-page app (Preact) and the service that serves it at `/webmail` on the
-shared HTTP listener. The interaction model follows Fastmail's web client: split view, conversations, keyboard
-shortcuts (`?` lists them), search operators, undo for every action, undo send.
+shared HTTP listener in the server process. The interaction model follows Fastmail's web client: split view,
+conversations, keyboard shortcuts (`?` lists them), search operators, undo for every action, undo send. The app talks
+only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 
-Enable it with a line in `config/services`:
+## What it does
 
+- Service: serves the built app from memory with ETag/304, brotli/gzip and immutable caching of hashed files; serves
+  `/webmail/config.json` from `webmail.ini` (hot reload); sends a strict CSP, `X-Frame-Options: DENY`, nosniff,
+  no-referrer, COOP/CORP and Permissions-Policy; refuses path traversal; in a repository checkout builds the app at
+  start when `ui-dist/` is missing (esbuild).
+- JMAP client: session, per-microtask batching split by `maxCallsInRequest`, back-references, upload/download, push
+  over EventSource with reconnect and resync through `/changes` and `/queryChanges`.
+- Mail: folder tree with counts; conversation list (collapseThreads, paged on demand, virtual list); selection,
+  bulk actions and drag to folders; optimistic archive, delete, move, spam, flag and read with Undo; folder create,
+  rename, move, delete; per-message reply, forward, mark unread and `.eml` download; quota meter.
+- Compose: autosaved drafts, attachments (picker and drop), identity switch with signature swap, rich text, address
+  suggestions from mail and JMAP Contacts, send with an undo window (server-side HOLDFOR when the server offers
+  `maxDelayedSend`, else in the client), send later, `$answered`/`$forwarded`, Sent move.
+- Search: free text and `from: to: cc: bcc: subject: body: in: has: is: before: after: larger: smaller:`, quotes,
+  `-`, `OR`, parentheses; matches highlighted from SearchSnippet/get as text.
+- Settings: identities, VacationResponse, appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
+  Sieve through JMAP Sieve, with a raw editor).
+- Security: DOMPurify plus a sandboxed `srcdoc` frame with its own CSP, remote images blocked until allowed, `cid:`
+  images, noopener links; cookie sign-in with an in-memory CSRF token; nothing secret in storage.
+- Installable app: manifest, service worker, offline start, notification opt-in.
+
+## Public API
+
+- Service: `service` (`webmailService()`), `webmailService({ prefix?, build? })`. Needs no service refs. HTTP mount:
+  `/webmail` (`auth: none`). Health: `webmail` (fails when the app is not built).
+- `webmailConfigShape`, `WebmailConfig`, `RuntimeConfig`, `DEFAULT_ASSETS`.
+- Scripts: `npm run build:ui|typecheck:ui|dev|e2e|e2e:suite|e2e:filters -w @haraka/webmail`.
+
+## Configuration
+
+`webmail.ini`:
+
+| Key | Default |
+| --- | --- |
+| `[main] title` | `Haraka Webmail` |
+| `[main] session_url` | `/.well-known/jmap` (another origin must also be in `[csp] connect`) |
+| `[main] auth_url` | `/auth` |
+| `[main] auth` | `cookie` (sign in through `auth_url`), or `basic` (HTTP Basic straight to JMAP) |
+| `[main] undo_send` | `10s` (0–60 s) |
+| `[main] assets` | empty = this package's `ui-dist` |
+| `[csp] connect` | extra `connect-src` origins |
+
+## Standards
+
+RFC 8620 and 8621 (JMAP client), 9425 (quota display), 9661 (Sieve scripts), 9610 (contacts), RFC 4865 HOLDFOR
+through JMAP submission; Content Security Policy Level 3.
+
+## Depends on / used by
+
+- Depends on: `@haraka/config`, `haraka` (service types); `preact`, `dompurify` (bundled into the app).
+- Used by: loaded by `haraka` through `config/services`.
+
+## Tests
+
+```sh
+node --test 'packages/webmail/test/**/*.test.ts'
+npm run e2e -w @haraka/webmail          # Playwright (Chromium) against an in-memory JMAP server
+npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root)
+npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite
+npm run dev -w @haraka/webmail          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password
 ```
-@haraka/webmail
-```
 
-Settings live in `webmail.ini`:
+The UI components in `ui/` are outside the node coverage gate; Playwright tests them.
 
-```ini
-[main]
-title=Example Mail
-session_url=/.well-known/jmap   ; the JMAP session resource
-auth_url=/auth                  ; sign-in endpoints
-undo_send=10s
-assets=                         ; the built app; empty = this package's ui-dist
+## Limits and gaps
 
-[csp]
-connect=                        ; extra origins the app may call (JMAP on another host)
-```
+- Web Push delivery is not tested end to end (headless Chromium has no push service).
+- Rich text has no inline images or tables; no rich-text signatures.
 
-Development: `npm run dev -w @haraka/webmail` serves the app with an in-memory JMAP server on
-http://127.0.0.1:26080/webmail/ (alice@example.com / alice-password). `npm run e2e -w @haraka/webmail` runs the
-Playwright suite. Design decisions: `docs/webmail/DECISIONS.md`.
+Details: [docs/webmail/STATUS.md](../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../docs/webmail/DECISIONS.md).
