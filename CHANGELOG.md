@@ -107,6 +107,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(haraka): submission sender check (SH35)
 - feat(store): checkSubmission, one send-as rule
 - feat(deliver): Sieve fileinto into shared mailboxes
+- feat(webmail): sharing: shared folders, Share dialog, delegation
+- fix(store): a grant creates the grantee's account first
 - feat(sieve): sendingCommands, includedScripts
 - feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server
