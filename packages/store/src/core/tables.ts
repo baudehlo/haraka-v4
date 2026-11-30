@@ -1,4 +1,4 @@
-import type { BlobId, MailboxId, MessageId, Modseq, ThreadId, Uid, UidValidity } from '@haraka/core'
+import type { BlobId, MailboxId, MessageId, Modseq, PrincipalId, ThreadId, Uid, UidValidity } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Change } from '../changes.ts'
 import type { AclEntry, Flag, SearchQuery, SpecialUse } from '../model.ts'
@@ -44,6 +44,13 @@ export interface MessageRow {
   readonly index?: MessageIndex
 }
 
+/** A sharee's own \Seen on one message (docs/s0-share/DESIGN.md §4); no row means unseen. */
+export interface UserSeenRow {
+  readonly uid: Uid
+  readonly seen: boolean
+  readonly modseq: Modseq
+}
+
 export interface MailboxCounts {
   readonly messages: number
   readonly unseen: number
@@ -66,7 +73,7 @@ export interface Tables {
   mailbox(id: MailboxId): MailboxRow | undefined
   mailboxByName(name: string): MailboxRow | undefined
   putMailbox(row: MailboxRow): void
-  /** Also removes the mailbox's messages, ACL and metadata. */
+  /** Also removes the mailbox's messages, ACL and metadata, with every principal's per-user rows of it. */
   removeMailbox(id: MailboxId): void
   uids(mailbox: MailboxId): Uint32Array
   /** Ascending UIDs; only those that exist. */
@@ -89,6 +96,7 @@ export interface Tables {
   counts(mailbox: MailboxId): MailboxCounts
   insertMessage(row: MessageRow & { readonly index: MessageIndex }): void
   setFlags(mailbox: MailboxId, uid: Uid, flags: readonly Flag[], modseq: Modseq): void
+  /** Also removes the message's per-user \Seen rows. */
   deleteMessage(mailbox: MailboxId, uid: Uid): void
   addChange(change: Change): void
   /** Entries with `since < modseq <= until`, in modseq order then insertion order, at most `limit`. */
@@ -102,6 +110,22 @@ export interface Tables {
   setAcl(mailbox: MailboxId, identifier: string, rights: string | null): void
   metadata(mailbox: MailboxId | null): { readonly name: string; readonly value: Uint8Array }[]
   setMetadata(mailbox: MailboxId | null, name: string, value: Uint8Array | null): void
+  /**
+   * Per-user state of principals other than the owner (docs/s0-share/DESIGN.md §4, SH19): \Seen, subscriptions and
+   * `/private` metadata. The owner's are the plain columns above.
+   */
+  userSeen(principal: PrincipalId, mailbox: MailboxId, uids: readonly Uid[]): UserSeenRow[]
+  setUserSeen(principal: PrincipalId, mailbox: MailboxId, uid: Uid, seen: boolean, modseq: Modseq): void
+  /** Every principal's \Seen rows of these messages: COPY and MOVE carry them along. */
+  everyUserSeen(mailbox: MailboxId, uids: readonly Uid[]): (UserSeenRow & { readonly principal: PrincipalId })[]
+  /** The mailbox's messages without the principal's \Seen: how many, and the lowest UID. */
+  userUnseen(principal: PrincipalId, mailbox: MailboxId): { readonly unseen: number; readonly firstUnseen: Uid | null }
+  /** As `changedUids`, over the principal's \Seen rows. */
+  userChangedUids(principal: PrincipalId, mailbox: MailboxId, since: Modseq, after: Uid, limit: number): Uid[]
+  userSubscriptions(principal: PrincipalId): string[]
+  setUserSubscribed(principal: PrincipalId, name: string, subscribed: boolean): void
+  userMetadata(principal: PrincipalId, mailbox: MailboxId | null): { readonly name: string; readonly value: Uint8Array }[]
+  setUserMetadata(principal: PrincipalId, mailbox: MailboxId | null, name: string, value: Uint8Array | null): void
   /** Distinct blob ids > `after`, ascending, at most `limit`. */
   blobs(after: string, limit: number): BlobId[]
 }

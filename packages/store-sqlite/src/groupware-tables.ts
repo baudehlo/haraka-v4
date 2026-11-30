@@ -300,9 +300,28 @@ export class SqliteGroupwareTables implements GroupwareTables {
     return this.#run('DELETE FROM gw_change WHERE token < ?', before)
   }
 
+  sharingRows(prefix: string): { readonly key: string; readonly value: string }[] {
+    return this.#all(
+      'SELECT key, value FROM gw_sharing WHERE substr(key, 1, length(?)) = ? ORDER BY key',
+      prefix,
+      prefix,
+    ).map((r) => ({ key: r.key as string, value: r.value as string }))
+  }
+
+  putSharingRow(key: string, value: string | null): void {
+    if (value === null) this.#run('DELETE FROM gw_sharing WHERE key = ?', key)
+    else
+      this.#run(
+        'INSERT INTO gw_sharing (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
+        key,
+        value,
+      )
+  }
+
   /** `GroupwareDriver.deleteAccount`: every row goes; the counter moves past every token handed out, which expire. */
   reset(): void {
     this.atomic(() => {
+      this.#run('DELETE FROM gw_sharing')
       this.#run('DELETE FROM gw_change')
       this.#run('DELETE FROM gw_collection')
       this.#run('UPDATE gw_account SET token = token + 1, trimmed_below = token + 2, seeded = 0, storage = 0')

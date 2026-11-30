@@ -22,6 +22,7 @@ export class MemoryGroupwareTables implements GroupwareTables {
   readonly #objects = new Map<CollectionId, Map<string, ObjectRow>>()
   readonly #byId = new Map<ObjectId, ObjectRow>()
   #changes: GroupwareChangeRow[] = []
+  readonly #sharing = new Map<string, string>()
   #journal: (() => void)[] | null = null
 
   #undo(fn: () => void): void {
@@ -162,5 +163,16 @@ export class MemoryGroupwareTables implements GroupwareTables {
     this.#undo(() => (this.#changes = old))
     this.#changes = old.filter((c) => c.token >= before)
     return old.length - this.#changes.length
+  }
+
+  sharingRows(prefix: string): { readonly key: string; readonly value: string }[] {
+    return [...this.#sharing]
+      .filter(([key]) => key.startsWith(prefix))
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, value]) => ({ key, value }))
+  }
+
+  putSharingRow(key: string, value: string | null): void {
+    this.#put(this.#sharing, key, value ?? undefined)
   }
 }

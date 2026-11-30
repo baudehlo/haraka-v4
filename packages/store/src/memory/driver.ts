@@ -1,6 +1,6 @@
 import type { AccountId } from '@haraka/core'
 import type { EngineOptions } from '../core/engine.ts'
-import { StoreEngine } from '../core/engine.ts'
+import { StoreEngine, userScope } from '../core/engine.ts'
 import { type EngineRunner, engineDriver } from '../core/driver.ts'
 import type { MailStoreDriver } from '../driver.ts'
 import { StoreError } from '../errors.ts'
@@ -39,10 +39,10 @@ export function createMemoryDriver(opts: MemoryDriverOptions = {}): MailStoreDri
       sortInDriver: true,
       saveDate: true,
     },
-    async open(account) {
+    async open(account, _signal, o) {
       const engine = accounts.get(account)
       if (!engine) throw new StoreError('STORE_NO_MAILBOX', `account ${account} does not exist`)
-      return engineDriver(engine, { run: nextTurn, pageSize })
+      return engineDriver(engine, { run: nextTurn, pageSize, ...userScope(o) })
     },
     async createAccount(account, init) {
       if (accounts.has(account)) throw new StoreError('STORE_EXISTS', `account ${account} exists`)

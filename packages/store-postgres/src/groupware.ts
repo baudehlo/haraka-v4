@@ -276,6 +276,24 @@ export class PostgresGroupwareTables implements AsyncGroupwareTables {
     const r = await this.tx.query('DELETE FROM gw_changes WHERE gid = $1 AND token < $2', [this.gid, before])
     return r.rowCount as number
   }
+
+  async sharingRows(prefix: string): Promise<{ readonly key: string; readonly value: string }[]> {
+    return (
+      await this.#rows('SELECT key, value FROM gw_sharing WHERE gid = $1 AND starts_with(key, $2) ORDER BY key', [
+        prefix,
+      ])
+    ).map((r) => ({ key: r.key as string, value: r.value as string }))
+  }
+
+  async putSharingRow(key: string, value: string | null): Promise<void> {
+    if (value === null) await this.#rows('DELETE FROM gw_sharing WHERE gid = $1 AND key = $2', [key])
+    else
+      await this.#rows(
+        `INSERT INTO gw_sharing (gid, key, value) VALUES ($1, $2, $3)
+         ON CONFLICT (gid, key) DO UPDATE SET value = excluded.value`,
+        [key, value],
+      )
+  }
 }
 
 export interface PostgresGroupwareOptions {
@@ -329,6 +347,7 @@ export function postgresGroupwareDriver(pool: Db, opts: PostgresGroupwareOptions
         async (tx) => {
           const r = await row<{ gid: bigint }>(tx, 'SELECT gid FROM gw_accounts WHERE name = $1 FOR UPDATE', [account])
           if (!r) return
+          await tx.query('DELETE FROM gw_sharing WHERE gid = $1', [r.gid])
           await tx.query('DELETE FROM gw_changes WHERE gid = $1', [r.gid])
           await tx.query('DELETE FROM gw_collections WHERE gid = $1', [r.gid])
           // the counter moves past every token handed out, so they all expire
