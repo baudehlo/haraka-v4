@@ -1,0 +1,68 @@
+# @haraka/wire
+
+The socket driver for Haraka v4's sans-IO protocol engines. Every TCP protocol (SMTP, LMTP, IMAP, POP3, ManageSieve)
+and the outbound SMTP client run their engine through it in the server process.
+
+## What it does
+
+- Defines the engine contract: `push(bytes)`, `submit(input)` and `transport(event)` each return `EngineAction`s;
+  an engine never touches a socket, timer or clock.
+- Listens (`listen`) and dials (`connect`), then binds one engine to each socket.
+- TLS modes `none`, `starttls` and `implicit`; STARTTLS upgrades after the queued writes flush. Certificates come from
+  a `CertStore` by SNI; min version, ciphers, client certificates, ALPN and a handshake timeout are options.
+- PROXY protocol v1 and v2, accepted only from trusted CIDRs, with a header timeout.
+- COMPRESS=DEFLATE stream swap with a sync flush at the end of each turn.
+- Backpressure: pauses reading above the engine's unparsed-byte high-water mark or the write queue's; streams
+  `write-stream` sources (IMAP `BODY[]` from the blob store) behind earlier writes.
+- Corks the writes of one turn into one write; sets TCP_NODELAY only then.
+- Timers the engine arms by name (`idle`, `pre-auth`, `data`, `literal`, ...), and a write-stall timeout that closes a
+  peer that stops reading.
+- Gives each connection a session ID (v3's upper-case UUID), a logger bound to `conn_id`, and an `AbortSignal` that
+  fires on disconnect, drain or shutdown.
+- Optional protocol byte logging at level `protocol`.
+- Exposes TLS details to sessions, including the RFC 9266 `tls-exporter` channel binding for SCRAM-PLUS.
+
+## Public API
+
+- `createWireDriver(options?)` → `WireDriver` (`listen(spec, log)`, `connect(target, handler, log, signal?)`).
+- Types: `Engine`, `EngineAction`, `TransportEvent`, `TimerName`, `ConnectionInfo`, `DriverOptions` (`TlsOptions`,
+  `ProxyOptions`, `TimeoutOptions`, `BackpressureOptions`), `DriverConnection`, `ProtocolHandler`, `ListenerSpec`,
+  `RunningListener` (`drain(deadlineMs)`), `ConnectTarget`.
+- `parseProxy(bytes, versions)`, `readProxyHeader`, `PROXY_V1_MAX`.
+- Helpers: `upgrade` (TLS on an open socket), `tlsInfo`, `peerChain`, `cidrMatcher`, `normaliseIp`, `listenOptions`,
+  `ContextCache`, `SocketConnection`.
+
+## Configuration
+
+None of its own. Callers fill `DriverOptions` from their listener config (`smtp.ini`, `imap.ini`, ... and `tls.ini`).
+
+## Standards
+
+- RFC 8314 implicit TLS; STARTTLS as the protocols define it.
+- RFC 4978 COMPRESS=DEFLATE (the stream half).
+- RFC 9266 `tls-exporter` channel binding.
+- RFC 6125 / RFC 6066 §3: certificate name checks and SNI on outbound connections.
+- PROXY protocol v1 and v2 (HAProxy specification).
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`.
+- Used by: `haraka`, `smtp`, `imap`, `pop3`, `managesieve`, `outbound`, `deliver`.
+
+## Tests
+
+```sh
+node --test 'packages/wire/test/**/*.test.ts'
+```
+
+## Limits and gaps
+
+- A `write-stream` to a peer that stops reading has no write-stall timer; only the idle timeout bounds it
+  ([docs/fix-wire/STATUS.md](../../docs/fix-wire/STATUS.md)).
+- `connect()` uses fixed settings: idle 300 s, write stall 60 s, 1 MiB read and write high-water marks, no client
+  certificate.
+- `readHighWaterMark` must exceed the longest line an engine may hold (12288 octets for SMTP AUTH), or a partial line
+  stalls ([docs/t1-smtp/STATUS.md](../../docs/t1-smtp/STATUS.md)).
+- The driver logs outgoing protocol lines (`S:`) only; sessions log incoming commands from engine events.
+
+Design notes: [docs/wp0/README.md](../../docs/wp0/README.md), [docs/fix-wire/DECISIONS.md](../../docs/fix-wire/DECISIONS.md).

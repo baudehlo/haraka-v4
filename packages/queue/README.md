@@ -1,0 +1,77 @@
+# @haraka/queue
+
+The `QueueStore` contract, the outbound hook types and the filesystem queue store. The server process (and each
+worker when `nodes` > 0) opens the store; SMTP acceptance enqueues into it, and `@haraka/outbound` and the local
+deliver step lease from it.
+
+## What it does
+
+- Defines `QueueStore`: durable `enqueue` before the 250, per-destination `lease`/`ready`, `complete`/`defer`/
+  `release`/`quarantine`, the admin calls (`get`, `list`, `retryNow`, `remove`, `suspend`, `stats`) and `onReady`
+  wake-ups. The contract (durability, leases, terminal events, no loss and no duplicates across crashes) is TSDoc on
+  the interface.
+- Terminal-event rule (`AttemptEnd`): every attempt reports each recipient once as `delivered`, `bounced` or
+  `deferred`, or the item once as `delayed` after a `send_email` DELAY.
+- `createFsQueueStore`: one file per item and destination, state in the file name, a rename of the exact name read as
+  the claim, so several worker processes share one directory without lock files.
+- Content changes write a new revision through a temp file, fsync it, rename it and fsync the directory; concurrent
+  enqueues share the directory fsync.
+- Reads a Haraka v3 queue directory in place (both v3 name forms); a v3 item is rewritten in the native format on its
+  first content change.
+- Watches the directory for other processes' changes, rescans every `rescanMs`, removes stale temp files, renames
+  unreadable files to `error.<name>`, and shares suspensions through `.suspended.json`.
+- `exclusive: true` (single process, `nodes=0`) keeps leases in memory: a delivery costs one unlink and a grouped
+  directory fsync.
+- `holdUntil` on an item keeps it from being leased before that time.
+
+## Public API
+
+- `queueStoreRef` (`queue.store`): the `ServiceRef` the server provides.
+- `queueStoresExtensionPoint` (`queue.stores`): register another queue store driver by name.
+- `outboundTransportsExtensionPoint` (`queue.outboundTransports`): register an `OutboundTransport`.
+- `createFsQueueStore(options)`, `FsQueueStore`, `FsQueueStoreOptions` (`dir`, `host`, `clock`, `log`, `fsync`,
+  `onAttemptEnd`, `commitMs` 5 min, `watch`, `exclusive`, `rescanMs` 30 s, `tmpMaxAgeMs` 1 h).
+- Types: `QueueStore`, `QueueItem`, `EnqueueRequest`, `Destination`, `TrafficClass` (`remote`, `local`, `dsn`,
+  `report`), `QueueRecipient`, `Lease`, `QueueFilter`, `QueueStats`, `QueueErrorCode`, `TlsPolicy`,
+  `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
+  `V3QueueFileName`.
+- `OutboundHooks`: the v3 hooks `pre_send_trans_email`, `send_email`, `get_mx`, `deferred`, `bounce`, `delivered`,
+  and the new `route`, `tls_policy`, `delayed`.
+
+## Configuration
+
+The store takes options; `haraka` fills them from `queue.ini`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `[main] dir` | `queue` (daemon); none in library mode | queue directory, relative to the install root |
+| `[main] fsync` | `true` | off only for benchmarks and tests |
+
+## Standards
+
+- Haraka v3 queue file format (`outbound/qfile.js`): read in place.
+- RFC 3461 DSN fields, RFC 8460 TLS failure types and RFC 8689 REQUIRETLS in the item and policy types.
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`.
+- Used by: `haraka`, `outbound`, `deliver`, `legacy`, `jmap` (EmailSubmission), `sieve`, `plugin-bundled`.
+
+## Tests
+
+```sh
+node --test 'packages/queue/test/**/*.test.ts'
+QUEUE_CRASH_ITERATIONS=150 node --test packages/queue/test/crash.test.ts   # kill -9 under load
+node packages/queue/test/bench-enqueue.ts 2000 1 8 32
+```
+
+`conformance.test.ts` runs `queueStoreConformance` (`conformance/server/queue/kit.ts`) against the FS store, including
+cross-process cases.
+
+## Limits and gaps
+
+- Writing the v3 format (`v3Interop`, for a downgrade) is not built.
+- No `QUEUE_FULL` limit.
+- Full rescans read the whole directory.
+
+Format and decisions: [docs/s-server/queue.md](../../docs/s-server/queue.md).

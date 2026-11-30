@@ -1,0 +1,87 @@
+# @haraka/jmap
+
+The JMAP server: core, mail, submission, push, blobs, quotas, Sieve, contacts and calendars. The `jmap` service
+(`config/services` line `@haraka/jmap`) mounts its endpoints on the server's shared HTTP listener in the server
+process; the webmail is its main client.
+
+## What it does
+
+- Core (RFC 8620): the session object at `/.well-known/jmap` and `/jmap/session`, method dispatch at `/jmap/api`,
+  result references, creation ids across calls, implicit calls, method and set errors, problem details, every core
+  limit, CORS, `Core/echo`.
+- Mail (RFC 8621): Mailbox, Email (get with every property and `header:` form, query with every filter and sort,
+  collapseThreads, set, import, parse, copy), Thread, SearchSnippet, Identity, EmailSubmission (into the queue through
+  `queueStoreRef`, Bcc stripped), VacationResponse. State strings are the store's change-log MODSEQ.
+- Delayed send and Undo Send: RFC 4865 `HOLDFOR`/`HOLDUNTIL` on the queue's `holdUntil`, up to 30 days.
+- MDN/send and MDN/parse (RFC 9007).
+- Push: EventSource at `/jmap/eventsource` (types, closeafter, ping), WebSocket at `/jmap/ws` (RFC 8887, with push
+  enable/disable), PushSubscription with Web Push (RFC 8030), message encryption (RFC 8291) and VAPID (RFC 8292),
+  all on `node:crypto`.
+- Blobs: `/jmap/upload`, `/jmap/download` with per-account access checks; Blob/upload, Blob/get, Blob/lookup
+  (RFC 9404).
+- Quota/get, /changes, /query (RFC 9425).
+- SieveScript get/set/query/validate (RFC 9661) from `@haraka/sieve`.
+- Contacts (RFC 9610): AddressBook and ContactCard on the groupware store (vCard 4.0 objects, shared with CardDAV).
+- Calendars (draft-ietf-jmap-calendars-35, `[calendars] enabled`): Calendar, CalendarEvent (get, changes, set, copy,
+  query, queryChanges, parse), ParticipantIdentity, CalendarEventNotification; events are stored as iCalendar, shared
+  with CalDAV.
+- Authentication: `@haraka/auth`'s web session verifier (cookie, Bearer, OIDC) when present, else directory Basic and
+  Bearer.
+
+## Public API
+
+- Service: `service` / `jmapService`, `jmapServiceFactory({ authenticators?, route? })`. Needs `storeServiceRef`;
+  uses `queueStoreRef`, `directoryServiceRef`, `webAuthRef` (`auth.web`), `sieveScriptStoreRef` and
+  `groupwareServiceRef` when present. HTTP mounts (`user` auth): `PATHS.wellKnown`, `session`, `api`, `upload`,
+  `download`, `eventSource`, `ws` (WebSocket upgrade). Health: `jmap` with server stats.
+- `createJmapServer(options)` → `JmapServer`, `PATHS`, `serveJmap`, `toRequest`, `writeResponse` (node:http adapter).
+- Authenticators: `anyOf`, `directoryAuthenticator`, `tokenAuthenticator`, `webAuthenticator`,
+  `principalFromDirectory`.
+- Submission routing: `defaultRoute`, `directoryRoute`.
+- `jmapConfigShape`, `JmapConfig`, `VACATION_DEFAULT`, `METADATA_ROOT`, and the protocol and error types.
+
+## Configuration
+
+`jmap.ini`:
+
+| Section | Keys (defaults) |
+| --- | --- |
+| `[main]` | `public_url` (empty: from each request), `hostname` (`localhost`, for generated Message-IDs), `allow_insecure` (false) |
+| `[limits]` | `max_size_upload` (50MB), `max_concurrent_upload` (4), `max_size_request` (10MB), `max_concurrent_requests` (4), `max_calls_in_request` (32), `max_objects_in_get` (500), `max_objects_in_set` (500), `account_idle` (10m) |
+| `[calendars]` | `enabled` (true; needs the groupware service) |
+| `[push]` | `max_ping` (300 s), `max_subscription_age` (7d), `vapid_public_key`, `vapid_private_key` (empty: a new pair at every start), `vapid_subject` (`mailto:postmaster@localhost`), `allow_http_push` (false) |
+
+## Standards
+
+RFC 8620 (JMAP core), 8621 (mail), 8887 (WebSocket), 9404 (blobs), 9425 (quotas), 9007 (MDN), 9661 (Sieve), 9610
+(contacts), 9553 (JSContact), draft-ietf-jmap-calendars-35, RFC 8030, 8291, 8292 and 9749 (Web Push and VAPID),
+4865 (FUTURERELEASE parameters), 7807 (problem details).
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/store`, `@haraka/message-index`, `@haraka/queue`,
+  `@haraka/sieve`, `@haraka/groupware`, `@haraka/auth`, `haraka` (service types).
+- Used by: loaded by `haraka` through `config/services`; `webmail` talks to it over HTTP.
+
+## Tests
+
+```sh
+node --test 'packages/jmap/test/**/*.test.ts'
+node conformance/jmap/run.ts   # JMAP-TestSuite (see conformance/jmap/README.md)
+```
+
+`client.test.ts` drives the server with `jmap-client-ts`; `calendars/calendars.test.ts` checks the draft-35 figures.
+
+## Limits and gaps
+
+- JMAP-TestSuite: 159 of 173 files pass.
+- After a restart, Thread/changes can answer `cannotCalculateChanges` for a thread this process never saw.
+- Web Push subscriptions re-arm when their account is next used after a restart; without configured VAPID keys,
+  subscriptions made before a restart stop verifying.
+- No contacts sharing (RFC 9670).
+- Calendars: no recurrence expander is wired, so `expandRecurrences` over a rule answers `cannotCalculateOccurrences`
+  and time-range filters of recurring events are approximate; `sendSchedulingMessages` to other participants is
+  refused; no CalendarAlert push; no `Principal/getAvailability`.
+
+Details: [docs/s-jmap/STATUS.md](../../docs/s-jmap/STATUS.md), [docs/s-jmap/DECISIONS.md](../../docs/s-jmap/DECISIONS.md),
+[docs/d7-jmapcal/STATUS.md](../../docs/d7-jmapcal/STATUS.md), [docs/d7-jmapcal/DECISIONS.md](../../docs/d7-jmapcal/DECISIONS.md).
