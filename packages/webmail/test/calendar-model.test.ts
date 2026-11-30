@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict'
+import { after, before, describe, it } from 'node:test'
+import { newForm, formOf } from '../src/cal/event-form.ts'
+import { localMs as L, toLocal, toDate } from '../src/cal/time.ts'
+import type { CalendarEvent } from '../src/cal/types.ts'
+import type { JmapClient } from '../src/jmap/client.ts'
+import { CalendarModel, scopesFor, seriesPatch } from '../src/state/calendar.ts'
+import { type GroupwareServer, startGroupware } from './support/groupware-server.ts'
+
+const NY = 'America/New_York'
+const BERLIN = 'Europe/Berlin'
+
+describe('CalendarModel against the real server (JMAP Calendars on the groupware store)', () => {
+  let server: GroupwareServer
+  let client: JmapClient
+  let m: CalendarModel
+  const notes: string[] = []
+  before(async () => {
+    server = await startGroupware()
+    client = await server.client()
+    m = new CalendarModel(client, {
+      zone: BERLIN,
+      firstDay: 1,
+      now: () => Date.parse('2026-12-02T10:00:00Z'),
+      notify: (msg) => notes.push(msg),
+    })
+  })
+  after(() => server?.close())
+
+  const titles = () =>
+    m.state.occurrences
+      .toSorted((a, b) => a.start - b.start)
+      .map((o) => `${toLocal(o.start).slice(0, 16)} ${o.event.title}`)
+  const find = (date: string) => {
+    const o = m.state.occurrences.find((x) => toDate(x.start) === date)
+    assert.ok(o, `an occurrence on ${date}`)
+    return o
+  }
+  const weekly = (title: string, extra: Partial<ReturnType<typeof newForm>> = {}) => {
+    const f = newForm(L('2026-12-01T09:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: NY })
+    return { ...f, title, repeat: { ...f.repeat, preset: 'weekly' as const }, ...extra }
+  }
+
+  it('starts: calendars, the week around today, in the display zone', async () => {
+    assert.equal(m.available, true)
+    assert.equal(toDate(m.today()), '2026-12-02')
+    await m.start()
+    await m.start()
+    assert.equal(m.state.status, 'ready')
+    assert.equal(m.defaultCalendar()?.isDefault, true)
+    assert.deepEqual(m.state.occurrences, [])
+  })
+
+  let series: string
+  it('creates a weekly series and shows each occurrence where the server puts it', async () => {
+    series = await m.create(weekly('Standup', { alerts: [15], location: 'Room 1' }))
+    await m.setView('month', L('2026-12-02'))
+    // 09:00 in New York is 15:00 in Berlin
+    assert.deepEqual(titles(), [
+      '2026-12-01T15:00 Standup',
+      '2026-12-08T15:00 Standup',
+      '2026-12-15T15:00 Standup',
+      '2026-12-22T15:00 Standup',
+      '2026-12-29T15:00 Standup',
+    ])
+    const first = find('2026-12-01')
+    assert.equal(first.baseId, series)
+    assert.equal(first.recurring, true)
+    const full = await m.event(series)
+    assert.equal(full.timeZone, NY)
+    assert.deepEqual(Object.keys(full.alerts ?? {}), ['m15'])
+  })
+
+  it('moves one occurrence (this event): an override on the series', async () => {
+    await m.move(find('2026-12-08'), L('2026-12-08T16:00'), 'this')
+    const base = await m.event(series)
+    assert.deepEqual(base.recurrenceOverrides, { '2026-12-08T09:00:00': { start: '2026-12-08T10:00:00' } })
+    assert.ok(titles().includes('2026-12-08T16:00 Standup'))
+    assert.ok(titles().includes('2026-12-15T15:00 Standup'))
+  })
+
+  it('changes this and the following occurrences: the series is split (draft-35 §5.6.1)', async () => {
+    const occ = find('2026-12-15')
+    const form = formOf(await m.event(occ.id), NY)
+    assert.deepEqual(scopesFor({ title: 'x' }), ['this', 'following', 'all'])
+    await m.save(occ, { ...form, title: 'Retro' }, 'following')
+    assert.deepEqual(titles(), [
+      '2026-12-01T15:00 Standup',
+      '2026-12-08T16:00 Standup',
+      '2026-12-15T15:00 Retro',
+      '2026-12-22T15:00 Retro',
+      '2026-12-29T15:00 Retro',
+    ])
+    const base = await m.event(series)
+    assert.equal(base.recurrenceRule?.until, '2026-12-15T08:59:59')
+    const next = await m.event(find('2026-12-22').baseId)
+    assert.notEqual(next.id, series)
+    assert.equal(next.start, '2026-12-15T09:00:00')
+    assert.deepEqual(next.relatedTo?.[String(base.uid)]?.relation, { first: true })
+    assert.deepEqual(base.relatedTo?.[String(next.uid)]?.relation, { next: true })
+    assert.equal(next.locations?.l1?.name ?? Object.values(next.locations ?? {})[0]?.name, 'Room 1')
+  })
+
+  it('moves a whole series from one occurrence (all events)', async () => {
+    const occ = find('2026-12-22')
+    await m.move(occ, L('2026-12-22T17:00'), 'all')
+    const moved = await m.event(occ.baseId)
+    assert.equal(moved.start, '2026-12-15T11:00:00')
+    assert.deepEqual(titles().slice(2), ['2026-12-15T17:00 Retro', '2026-12-22T17:00 Retro', '2026-12-29T17:00 Retro'])
+    // the first occurrence of a series: "following" is the whole series
+    await m.resize(find('2026-12-15'), L('2026-12-15T19:00'), 'following')
+    assert.equal((await m.event(occ.baseId)).duration, 'PT2H')
+  })
+
+  it('deletes one occurrence, the rest of a series, and a whole series', async () => {
+    await m.remove(find('2026-12-29'), 'this')
+    assert.equal(titles().length, 4)
+    const retro = find('2026-12-15').baseId
+    const ex = await m.event(retro)
+    assert.deepEqual(ex.recurrenceOverrides, { '2026-12-29T11:00:00': { excluded: true } })
+    await m.remove(find('2026-12-08'), 'following')
+    assert.deepEqual(titles(), ['2026-12-01T15:00 Standup', '2026-12-15T17:00 Retro', '2026-12-22T17:00 Retro'])
+    assert.equal((await m.event(series)).recurrenceOverrides ?? null, null)
+    await m.remove(find('2026-12-22'), 'all')
+    await m.remove(find('2026-12-01'), 'following')
+    assert.deepEqual(titles(), [])
+  })
+
+  it('splits a series that ends after a count: the new part gets the rest of the count', async () => {
+    const f = newForm(L('2026-12-01T08:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: 'Etc/UTC' })
+    const id = await m.create({ ...f, title: 'Daily', repeat: { ...f.repeat, preset: 'daily', ends: 'count', count: 5 } })
+    assert.equal(titles().length, 5)
+    await m.save(find('2026-12-03'), { ...formOf(await m.event(find('2026-12-03').id), 'Etc/UTC'), title: 'Daily 2' }, 'following')
+    const rest = await m.event(find('2026-12-04').baseId)
+    assert.equal(rest.recurrenceRule?.count, 3)
+    assert.equal((await m.event(id)).recurrenceRule?.until, '2026-12-03T07:59:59')
+    assert.deepEqual(titles(), [
+      '2026-12-01T09:00 Daily',
+      '2026-12-02T09:00 Daily',
+      '2026-12-03T09:00 Daily 2',
+      '2026-12-04T09:00 Daily 2',
+      '2026-12-05T09:00 Daily 2',
+    ])
+    await m.remove(find('2026-12-01'), 'all')
+    await m.remove(find('2026-12-03'), 'all')
+  })
+
+  it('edits, moves, resizes and deletes a single event; a series cannot take a per-occurrence calendar', async () => {
+    const f = newForm(L('2026-12-10T12:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: BERLIN })
+    const id = await m.create({ ...f, title: 'Lunch' })
+    let occ = find('2026-12-10')
+    assert.equal(occ.recurring, false)
+    await m.save(occ, { ...formOf(await m.event(id), BERLIN), title: 'Long lunch', description: 'pasta' }, 'this')
+    await m.save(find('2026-12-10'), formOf(await m.event(id), BERLIN))
+    occ = find('2026-12-10')
+    assert.equal(occ.event.title, 'Long lunch')
+    await m.move(occ, L('2026-12-11T13:00'))
+    occ = find('2026-12-11')
+    await m.resize(occ, L('2026-12-11T15:30'))
+    const e = await m.event(id)
+    assert.deepEqual([e.start, e.duration, e.timeZone], ['2026-12-11T13:00:00', 'PT2H30M', BERLIN])
+    assert.deepEqual(scopesFor({ calendarIds: {} }), ['following', 'all'])
+    await m.remove(find('2026-12-11'))
+    assert.deepEqual(titles(), [])
+    await assert.rejects(m.event(id), { type: 'notFound' })
+    await assert.rejects(m.save(occ, formOf(e, BERLIN)), { type: 'notFound' })
+    await assert.rejects(m.change({ ...occ, recurring: true, baseId: 'nope' }, { title: 'x' }, 'all'), { type: 'notFound' })
+    await assert.rejects(m.remove({ ...occ, recurring: true, baseId: 'nope', id: 'nope' }, 'following'), {
+      type: 'notFound',
+    })
+  })
+
+  it('creates, hides, recolours and deletes calendars', async () => {
+    const id = await m.createCalendar('Work', '#3366cc')
+    const f = newForm(L('2026-12-14T09:00'), { calendarId: id, zone: BERLIN })
+    await m.create({ ...f, title: 'Work thing' })
+    assert.deepEqual(
+      m.visible().map((o) => o.event.title),
+      ['Work thing'],
+    )
+    await m.updateCalendar(id, { isVisible: false, color: '#aa0000' })
+    assert.deepEqual(m.visible(), [])
+    assert.equal(m.state.calendars.find((c) => c.id === id)?.color, '#aa0000')
+    await assert.rejects(m.updateCalendar(id, { color: 'not a colour!' }), { type: 'invalidProperties' })
+    assert.equal(m.state.calendars.find((c) => c.id === id)?.color, '#aa0000')
+    await assert.rejects(m.createCalendar('', '#000'), { type: 'invalidProperties' })
+    await assert.rejects(m.destroyCalendar(m.defaultCalendar()?.id ?? ''), { type: 'forbidden' })
+    await m.destroyCalendar(id)
+    assert.equal(m.state.calendars.length, 1)
+    assert.deepEqual(m.state.occurrences, [])
+  })
+
+  it('follows pushed changes another client made', async () => {
+    const other = await server.client()
+    const calendarId = m.defaultCalendar()?.id as string
+    await other.call('CalendarEvent/set', {
+      create: { x: { calendarIds: { [calendarId]: true }, title: 'From elsewhere', start: '2026-12-16T10:00:00', duration: 'PT1H' } },
+    })
+    await m.applyChange({ '@type': 'StateChange', changed: { other: { CalendarEvent: 'g9' } } })
+    assert.deepEqual(titles(), [])
+    await m.applyChange({ '@type': 'StateChange', changed: { [client.accountId]: { Calendar: 'g9' } } })
+    assert.deepEqual(titles(), ['2026-12-16T10:00 From elsewhere'])
+    await m.remove(find('2026-12-16'))
+  })
+
+  it('adds an invitation (text/calendar) to the calendar, once', async () => {
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//test//EN',
+      'METHOD:REQUEST',
+      'BEGIN:VEVENT',
+      'UID:invite-1@x.test',
+      'DTSTAMP:20261120T100000Z',
+      'DTSTART;TZID=America/New_York:20261217T090000',
+      'DURATION:PT1H',
+      'SUMMARY:Planning',
+      'ORGANIZER;CN=Bob:mailto:bob@x.test',
+      'ATTENDEE;CN=Alice;PARTSTAT=NEEDS-ACTION:mailto:alice@cal.test',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n')
+    const { blobId } = await client.upload(new Blob([ics], { type: 'text/calendar' }))
+    const [parsed] = await m.parse(blobId)
+    assert.ok(parsed)
+    assert.equal(parsed.title, 'Planning')
+    assert.equal(parsed.method, 'request')
+    assert.equal(await m.findUid('invite-1@x.test'), null)
+    const id = await m.addParsed(parsed)
+    assert.equal(await m.findUid('invite-1@x.test'), id)
+    assert.deepEqual(titles(), ['2026-12-17T15:00 Planning'])
+    assert.equal(await m.addParsed({ ...parsed, title: 'Planning (moved)' }), id)
+    assert.deepEqual(titles(), ['2026-12-17T15:00 Planning (moved)'])
+    const e = await m.event(id)
+    assert.equal(e.isOrigin, false)
+    assert.deepEqual(await m.parse('Gnonexistent'), [])
+    await m.remove(find('2026-12-17'))
+  })
+
+  it('turns a CalendarAlert into a notification and acknowledges it on dismiss (draft-35 §6)', async () => {
+    const f = newForm(L('2026-12-18T09:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: NY })
+    const id = await m.create({ ...f, title: 'Dentist', alerts: [10] })
+    const fired = await m.alert({
+      '@type': 'CalendarAlert',
+      accountId: client.accountId,
+      calendarEventId: id,
+      uid: 'x',
+      recurrenceId: null,
+      alertId: 'm10',
+    })
+    assert.deepEqual([fired.title, toLocal(fired.start as number), fired.allDay], ['Dentist', '2026-12-18T15:00:00', false])
+    const gone = await m.alert({ ...fired.alert, calendarEventId: 'gone' })
+    assert.deepEqual([gone.title, gone.start], ['(No title)', null])
+    assert.equal(m.state.alerts.length, 2)
+    await m.dismissAlert(fired.key)
+    await m.dismissAlert(gone.key)
+    await m.dismissAlert('none')
+    assert.deepEqual(m.state.alerts, [])
+    assert.ok((await m.event(id)).alerts?.m10?.acknowledged)
+    assert.equal(notes.length, 1)
+    await m.remove(find('2026-12-18'))
+  })
+
+  it('receives CalendarAlert pushes on the event source', async () => {
+    const calendarId = m.defaultCalendar()?.id as string
+    const start = Math.ceil(Date.now() / 1000) * 1000 + 63_000
+    const created = (await client.call('CalendarEvent/set', {
+      create: {
+        a: {
+          calendarIds: { [calendarId]: true },
+          title: 'Soon',
+          start: toLocal(start),
+          timeZone: 'Etc/UTC',
+          duration: 'PT1H',
+          alerts: { soon: { '@type': 'Alert', trigger: { '@type': 'OffsetTrigger', offset: '-PT1M' } } },
+        },
+      },
+    })) as { created: { a: { id: string } } }
+    const ac = new AbortController()
+    const got = new Promise<unknown>((resolve) => {
+      client
+        .push(() => {}, ac.signal, {
+          onEvent: (event, data) => {
+            if (event === 'calendarAlert') resolve(data)
+          },
+        })
+        .catch(() => {})
+    })
+    const data = (await Promise.race([got, new Promise((r) => setTimeout(r, 15_000, null))])) as Record<string, unknown>
+    ac.abort()
+    assert.deepEqual([data?.['@type'], data?.calendarEventId, data?.alertId], ['CalendarAlert', created.created.a.id, 'soon'])
+    await client.call('CalendarEvent/set', { destroy: [created.created.a.id] })
+  })
+
+  it('seriesPatch leaves a series without overrides alone', () => {
+    const base = { id: 'b', calendarIds: {}, start: '2026-12-01T09:00:00' } as CalendarEvent
+    assert.deepEqual(seriesPatch(base, { ...base, start: '2026-12-08T09:00:00' }, { start: '2026-12-08T10:00:00' }), {
+      start: '2026-12-01T10:00:00',
+    })
+    assert.deepEqual(seriesPatch(base, base, { title: 'x' }), { title: 'x' })
+  })
+})
