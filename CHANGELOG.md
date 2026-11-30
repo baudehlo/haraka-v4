@@ -73,6 +73,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(webmail): contacts screen
 - feat(webmail): invitation card in the mail view
 - feat(webmail): Connected apps in Settings
+- feat(webmail): send and answer invitations
 - feat(mcp): MCP server at /mcp with mail, calendar tools
 - feat(mcp): operator tools and haraka mcp stdio
 - fix(mcp): invitations need the mail:send scope
