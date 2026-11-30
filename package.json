@@ -10,7 +10,7 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "node --test --test-timeout=300000 --test-force-exit 'packages/*/test/**/*.test.ts' 'test/**/*.test.ts'",
+    "test": "node --import ./tools/coverage/blocking-stdio.ts --test --test-timeout=300000 --test-force-exit 'packages/*/test/**/*.test.ts' 'test/**/*.test.ts'",
     "test:coverage": "node tools/coverage/run.ts",
     "test:coverage:lcov": "node tools/coverage/run.ts --lcov coverage/lcov.info",
     "lint": "biome lint .",
