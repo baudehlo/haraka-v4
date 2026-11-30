@@ -95,11 +95,13 @@ export function vtimezone(zone: string, from: number, to: number): JCalComponent
   const observances: JCalComponent[] = []
   if (trs.length === 0) {
     const o = offsetAt(zone, start)
-    observances.push(observance(zone, { at: start - o, from: o, to: o }, o, null))
+    observances.push(observance(zone, { at: start - DAY - o, from: o, to: o }, o, null))
   } else {
     const first = trs[0] as Transition
-    if (first.at - start > DAY)
-      observances.push(observance(zone, { at: start - first.from, from: first.from, to: first.from }, first.to, null))
+    // The observance in force at the start of the range begins the local day before it.
+    observances.push(
+      observance(zone, { at: start - DAY - first.from, from: first.from, to: first.from }, first.to, null),
+    )
     // The yearly tail: from index `s` on, each transition repeats the one two before it. Two full cycles and a
     // transition in the last year of the range make it a rule that goes on.
     const same = (a: Transition, b: Transition) => a.from === b.from && a.to === b.to && sameRule(ruleOf(a), ruleOf(b))

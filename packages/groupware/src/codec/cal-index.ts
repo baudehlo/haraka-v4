@@ -193,19 +193,17 @@ export function calendarIndex(ical: JCal, opts: IndexOptions, seams: IndexSeams 
   }
 
   if (!recurring) {
-    if (master && span)
-      push(master, {
-        start: span.start,
-        end: span.end,
-        recurrenceId: null,
-        overridden: false,
-        freeBusy: freeBusyOf(master, kind),
-      })
-    for (const o of overrides) {
-      if (o === master) continue
-      const s = spanOf(o, kind, zones)
-      if (s)
-        push(o, { start: s.start, end: s.end, recurrenceId: ridOf(o), overridden: true, freeBusy: freeBusyOf(o, kind) })
+    for (const c of mine) {
+      const sp = c === master ? span : spanOf(c, kind, zones)
+      const own = prop(c, 'recurrence-id') !== undefined
+      if (sp)
+        push(c, {
+          start: sp.start,
+          end: sp.end,
+          recurrenceId: own ? ridOf(c) : null,
+          overridden: own,
+          freeBusy: freeBusyOf(c, kind),
+        })
     }
   } else if (master && span) {
     const length = span.end - span.start
