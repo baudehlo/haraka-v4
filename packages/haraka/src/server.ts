@@ -13,7 +13,7 @@ import type {
   QueueId,
   Services,
 } from '@haraka/core'
-import { createExtensionPoint } from '@haraka/core'
+import { createExtensionPoint, createServiceRef } from '@haraka/core'
 import type { LibraryConfig, ReloadResult } from '@haraka/config'
 import type { QueueStore } from '@haraka/queue'
 import type { BlobStore, MailStoreDriver, Notifier, SearchIndex } from '@haraka/store'
@@ -104,3 +104,10 @@ export interface AdminRoute {
 
 /** Replaces v3 `init_http` for native plugins: routes on the admin HTTP API (00 §3.2.9). */
 export const adminRoutesExtensionPoint = createExtensionPoint<{ add(route: AdminRoute): void }>('haraka.adminRoutes')
+
+/**
+ * A request through the shared HTTP listener's routing and credential checks, without a socket. The peer is not
+ * loopback, so operator mounts want credentials (the MCP operator tools call the admin API this way).
+ */
+export type HttpDispatch = (request: Request, signal?: Cancellable) => Promise<Response>
+export const httpDispatchRef = createServiceRef<HttpDispatch>('haraka.http')

@@ -114,6 +114,7 @@ describe('haraka quickstart', () => {
       'auth.ini',
       'imap.ini',
       'jmap.ini',
+      'mcp.ini',
       'onboard.ini',
       'tls_key.pem',
     ])
@@ -135,6 +136,7 @@ describe('haraka quickstart', () => {
     assert.match(out, /CalDAV: {4}https:\/\/mail\.example\.test\/dav\/ {2}\(calendars\)/)
     assert.match(out, /CardDAV: {3}https:\/\/mail\.example\.test\/dav\//)
     assert.match(out, /mobileconfig\?email=admin@example\.test/)
+    assert.match(out, /MCP: {7}https:\/\/mail\.example\.test(:\d+)?\/mcp {2}\(AI assistants\)/)
     assert.match(out, /_caldavs\._tcp\.example\.test\. 3600 IN SRV 0 1 443 mail\.example\.test\./)
     assert.match(out, /_carddavs\._tcp\.example\.test\. 3600 IN TXT "path=\/dav\/"/)
     assert.equal(result.doctor?.ok, false)
@@ -195,6 +197,11 @@ describe('haraka quickstart', () => {
     const records = await httpsGet('/api/v1/onboard/domains/example.test/records', { authorization: basic })
     assert.equal(records.status, 200, records.body)
     assert.ok((JSON.parse(records.body).records as { id: string }[]).some((r) => r.id === 'dkim:r20261129'))
+    const mcp = await httpsGet('/.well-known/oauth-protected-resource/mcp')
+    assert.equal(mcp.status, 200, mcp.body)
+    assert.match(JSON.parse(mcp.body).resource, /^https:\/\/mail\.example\.test(:\d+)?\/mcp$/)
+    const as = await httpsGet('/.well-known/oauth-authorization-server')
+    assert.ok(JSON.parse(as.body).scopes_supported.includes('mail:send'))
   })
 
   test('calendars and contacts: well-known redirect, a default calendar and address book, one Apple profile', async () => {

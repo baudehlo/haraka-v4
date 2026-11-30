@@ -25,6 +25,8 @@ const USAGE = `usage:
   haraka -c <dir>                 run the server (config in <dir>/config)
   haraka config check [-c <dir>]  validate the configuration
   haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
+  haraka mcp [-c <dir>]           MCP operator tools over stdio for the running server (HARAKA_TOKEN, or
+                                  HARAKA_USER and HARAKA_PASSWORD of an operator)
   haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
   haraka blob verify|repair|rebuild <dir>   the blob pack store
   haraka quickstart <domain>      write a working suite install (haraka quickstart --help)
@@ -111,6 +113,55 @@ export async function explainId(dir: string, id: string, io: CliIo): Promise<num
   return 0
 }
 
+export interface McpIo extends CliIo {
+  readonly input: NodeJS.ReadableStream
+  readonly output: { write(text: string): unknown }
+  readonly env: Readonly<Record<string, string | undefined>>
+}
+
+/**
+ * `haraka mcp`: MCP over stdio for the running server's operator (no OAuth on stdio; credentials from the
+ * environment). Bearer: `HARAKA_TOKEN`, else a session from `HARAKA_USER`/`HARAKA_PASSWORD`, else http.ini's admin
+ * token (queue, health and explain only: the directory API needs an operator's session).
+ */
+export async function mcpCommand(args: readonly string[], io: McpIo): Promise<number> {
+  const { values } = parseArgs({ args: [...args], options: { config: { type: 'string', short: 'c', default: '.' } } })
+  const loader = createConfigLoader(
+    { kind: 'directory', dir: configDir(path.resolve(values.config)), watch: false },
+    quietLog(),
+  )
+  const http = (await loader.load('http.ini', httpSchema)).current().value
+  await loader.close()
+  const host =
+    http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host.includes(':') ? `[${http.main.host}]` : http.main.host
+  const url = io.env.HARAKA_URL ?? `${http.main.tls ? 'https' : 'http'}://${host}:${http.main.port}`
+  let token = io.env.HARAKA_TOKEN
+  if (!token && io.env.HARAKA_USER && io.env.HARAKA_PASSWORD) {
+    const res = await io.fetch(`${url}/auth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: io.env.HARAKA_USER, password: io.env.HARAKA_PASSWORD }),
+    })
+    if (!res.ok) {
+      io.err(`[admin] sign-in as ${io.env.HARAKA_USER} failed: ${res.status}\n`)
+      return 1
+    }
+    token = ((await res.json()) as { access_token: string }).access_token
+  }
+  token ||= http.admin.token || undefined
+  // loaded on demand: only this command needs the MCP code
+  const { runMcpStdio } = await import('@haraka/mcp')
+  return runMcpStdio({
+    url,
+    ...(token ? { token } : {}),
+    ...(io.env.HARAKA_USER ? { account: io.env.HARAKA_USER } : {}),
+    input: io.input,
+    output: io.output,
+    errors: { write: io.err },
+    fetch: io.fetch,
+  })
+}
+
 /** The daemon: a single process (`nodes=0`), or a supervisor with N workers (00 §3.2.6). */
 /** The running daemon: the server when single-process, null under a supervisor. */
 export interface Daemon {
@@ -189,6 +240,8 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
     const { runQuickstartCli } = await import('@haraka/bundle')
     return runQuickstartCli(argv.slice(1), { out: io.out, err: io.err })
   }
+  if (argv[0] === 'mcp')
+    return mcpCommand(argv.slice(1), { ...io, input: process.stdin, output: process.stdout, env: process.env })
   if (argv[0] === 'blob') {
     const r = await packCli(argv.slice(1))
     ;(r.code === 0 ? io.out : io.err)(`${r.output}\n`)

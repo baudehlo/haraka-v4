@@ -27,6 +27,14 @@ and Sieve filters, and operators run the server, through MCP tools. The `mcp` se
   | `filters:write` | `filters_get`, `filters_update` (validated, then activated) |
 
   `x:write` implies `x:read`. `mail:send` is separate and unticked on the consent page.
+- Operator tools (`admin` scope, granted only to principals with the operator role) over the admin HTTP API, so the
+  API's own role checks and audit lines apply: `queue_stats`, `queue_list`, `queue_inspect`, `queue_retry`,
+  `queue_discard`, `server_health` (readiness and key counters), `dns_doctor`, `account_list`, `account_create`,
+  `account_disable`, `account_app_password`, `delivery_results` (by queue or transaction id). In process they run
+  through `httpDispatchRef` with a bearer session of the caller, created and revoked per call.
+- `haraka mcp`: the operator tools over stdio (newline-delimited JSON-RPC) against the running server; credentials
+  from the environment (`HARAKA_TOKEN`, or `HARAKA_USER` and `HARAKA_PASSWORD` of an operator; `HARAKA_URL`
+  overrides the http.ini address). Audit lines go to stderr.
 - Safety: truthful tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`); mail,
   event and contact content is returned with `contentTrust: "untrusted"` in `structuredContent` and wrapped in
   `<untrusted-data>` in the text; no tool reads mail content and sends; per-token rate limit; one audit line per call
@@ -36,12 +44,13 @@ and Sieve filters, and operators run the server, through MCP tools. The `mcp` se
 ## Public API
 
 - Service: `service` / `mcpService`, `mcpServiceFactory({ tools? })`. Uses `oauthServiceRef` (registers the `/mcp`
-  resource at start) and `jmapServerRef`. HTTP mounts (`auth: none`; the mount checks tokens): `/mcp`,
+  resource at start), `jmapServerRef`, `httpDispatchRef` and `webAuthServiceRef`. HTTP mounts (`auth: none`; the mount checks tokens): `/mcp`,
   `/.well-known/oauth-protected-resource`. Health: `mcp`.
 - `createMcpServer(options)` → `McpServer` (`handle(message, caller)`, `toolsFor(caller)`): the transport-free core.
 - `createMcpHttp(options)` → `McpHttp` (`handle`, `metadata`), `decodeHeaderValue`, `MCP_PATH`,
   `RESOURCE_METADATA_PATH`.
-- Tools: `mailTools(jmap, { confirmSend })`, `calendarTools`, `contactTools`, `filterTools`; `Tool`, `ToolContext`,
+- Tools: `mailTools(jmap, { confirmSend })`, `calendarTools`, `contactTools`, `filterTools`, `operatorTools(admin)`
+  (`AdminFetch`), `summariseMetrics`; `runMcpStdio(options)`; `Tool`, `ToolContext`,
   `ToolResult`, `ToolError`, `complete`, `untrusted`, `SCOPES`, `expandScopes`, `allowScope`.
 - Protocol: `MODERN_VERSIONS`, `LEGACY_VERSIONS`, `SUPPORTED_VERSIONS`, `ErrorCode`, `McpError`, `ScopeError`,
   `RateLimitError`, `parseMessage`; `validate` (the JSON Schema subset tool inputs use).
@@ -78,7 +87,8 @@ node --test 'packages/mcp/test/**/*.test.ts'
 
 `server.test.ts` boots `createServer` with auth, the store, JMAP and MCP and drives it with the official SDK client:
 discovery, the OAuth code flow with PKCE, tools per scope, refusals, audit lines, 2026-07-28 requests and send
-confirmation.
+confirmation. `operator.test.ts` runs the operator tools over `/mcp` (with onboard and an FS queue) and `haraka mcp`
+over stdio.
 
 ## Limits and gaps
 

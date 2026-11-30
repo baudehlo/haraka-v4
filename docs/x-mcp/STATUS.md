@@ -10,6 +10,11 @@
 - `@haraka/auth`: OAuth 2.1 authorization server (code + PKCE S256, refresh rotation, RFC 8414, 9207, 7591, 7009,
   client ID metadata documents, consent page, grants API for users and operators).
 - `@haraka/jmap`: `JmapServer.call`, `jmapServerRef`.
+- Operator tools (admin scope, operator role) over the admin API: queue stats/list/inspect/retry/discard, health and
+  key metrics, DNS doctor, account list/create/disable, app-password reset, delivery results. In process via
+  `httpDispatchRef` (new in `haraka`); `haraka mcp` serves them over stdio.
+- Quickstart and examples/suite enable MCP; admin-ui shows "Connected apps" on My account and (operators) on each
+  account, with Disconnect.
 - Docs: [DESIGN.md](DESIGN.md), [DECISIONS.md](DECISIONS.md), [requests.md](requests.md), packages/mcp/README.md,
   docs/guide/ai-assistants.md.
 
@@ -21,13 +26,15 @@
 
 ## Gaps / next
 
-- Operator tools (admin scope, `haraka mcp` stdio): next milestone.
-- Quickstart/suite enablement, webmail/admin-ui "Connected apps" UI: requested in requests.md.
+- Webmail "Connected apps" settings: d8-webcal builds it on the grants API.
+- No admin-ui Playwright spec for Connected apps (the API clients are tested against the real server).
+- `delivery_results` cannot look up by Message-ID (DECISIONS M22).
 - No resources, prompts or `subscriptions/listen`; legacy clients get no send confirmation (DECISIONS M3).
 
 ## Re-run
 
 ```sh
 node --test 'packages/mcp/test/**/*.test.ts'
-node --test packages/auth/test/oauth.test.ts packages/jmap/test/call.test.ts
+node --test packages/auth/test/oauth.test.ts packages/jmap/test/call.test.ts packages/admin-ui/test/clients.test.ts
+node --test packages/bundle/test/quickstart.test.ts
 ```

@@ -5,6 +5,7 @@ import { qrPath } from '../src/qr.ts'
 import { formatTime } from '../src/format.ts'
 import { passwordProblem, totpCode } from '../src/validate.ts'
 import { AppPasswords } from './accounts.tsx'
+import { ConnectedApps } from './connected.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
 import { createPasskey, passkeysSupported } from './passkey.ts'
 import { Badge, Card, ConfirmButton, CopyButton, ErrorText, Page, Table } from './widgets.tsx'
@@ -36,6 +37,7 @@ export function Me(): JSX.Element {
         create={(label, scopes) => session.me.createAppPassword({ label, scopes })}
         revoke={(id) => session.me.revoke(id)}
       />
+      <ConnectedApps list={() => session.me.grants()} revoke={(id) => session.me.revokeGrant(id)} />
     </Page>
   )
 }

@@ -76,7 +76,7 @@ import {
 import { systemResolver } from './dns.ts'
 import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
-import { type RunningHttp, startHttp } from './http.ts'
+import { matchMount, type RunningHttp, startHttp } from './http.ts'
 import { injectConnection } from './inject.ts'
 import { bundledPlugins } from '@haraka/plugin-bundled'
 import { queueSender } from './legacy/outbound.ts'
@@ -86,6 +86,7 @@ import { defaultEnqueue } from './queue-default.ts'
 import {
   adminRoutesExtensionPoint,
   type AdminRoute,
+  httpDispatchRef,
   type CreateServerOptions,
   type Explanation,
   type HealthReport,
@@ -494,6 +495,15 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     }
     return new Response('operator credentials required\n', { status: 401, headers: { 'www-authenticate': 'Bearer' } })
   }
+  const IN_PROCESS = 'in-process'
+  registry.provide(httpDispatchRef, async (request, signal) => {
+    const mount = matchMount(mounts(), new URL(request.url).pathname)
+    if (mount === undefined) return new Response('not found\n', { status: 404 })
+    return (
+      (await authorize(mount, request, IN_PROCESS)) ??
+      mount.handle(request, signal ?? drain.signal, { ip: IN_PROCESS, secure: true })
+    )
+  })
 
   // --- the Server
   const wire = createWireDriver()

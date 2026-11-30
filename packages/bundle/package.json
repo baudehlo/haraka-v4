@@ -18,6 +18,7 @@
     "@haraka/core": "*",
     "@haraka/dav": "*",
     "@haraka/mailauth": "*",
+    "@haraka/mcp": "*",
     "@haraka/onboard": "*",
     "@haraka/pop3": "*",
     "haraka": "*"
