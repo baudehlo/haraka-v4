@@ -101,6 +101,7 @@ const streamOptions = (o: PipeOptions = {}) => ({
 /** haraka-message-stream's reader API (`pipe`, `get_data`) over the v4 body; each call is a fresh reader. */
 export class LegacyMessageStream {
   readonly #body: () => MessageBody | null
+  readonly #piping = new Set<Writable>()
 
   constructor(body: () => MessageBody | null) {
     this.#body = body
@@ -112,10 +113,13 @@ export class LegacyMessageStream {
       if (options.end !== false) dest.end()
       return dest
     }
+    this.#piping.add(dest)
     const run = async () => {
       const prefix = options.clamd_style ? 'zINSTREAM\0' : ''
       if (prefix) dest.write(prefix)
       for await (const chunk of body.stream(streamOptions(options))) {
+        // Node's unpipe: stop writing, leave the destination open
+        if (!this.#piping.has(dest)) return
         if (options.clamd_style) {
           const len = Buffer.alloc(4)
           len.writeUInt32BE(chunk.length)
@@ -123,11 +127,19 @@ export class LegacyMessageStream {
         }
         if (!dest.write(chunk)) await new Promise((resolve) => dest.once('drain', resolve))
       }
+      this.#piping.delete(dest)
       if (options.clamd_style) dest.write(Buffer.alloc(4))
       if (options.end !== false) dest.end()
     }
     run().catch((err: unknown) => dest.destroy(err as Error))
     return dest
+  }
+
+  /** Stops piping into `dest`, or into every destination (spamassassin unpipes on a spamd error). */
+  unpipe(dest?: Writable): this {
+    if (dest === undefined) this.#piping.clear()
+    else this.#piping.delete(dest)
+    return this
   }
 
   get_data(options: PipeOptions | ((data: Buffer) => void), cb?: (data: Buffer) => void): void {

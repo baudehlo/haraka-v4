@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(external): milter client (protocol v6)
 - feat(external): Postfix policy delegation client
 - feat(core): HeaderEditor.insert, MessageBody.replaceBody
+- feat(legacy): ship the v3 bundled plugins
+- feat(plugin-bundled): native toobusy and status
+- fix(legacy): load scoped and subdirectory plugins
+- fix(legacy): ignore extra next() arguments
+- fix(legacy): pass v3 params to deny hooks
+- fix(haraka): XCLIENT recomputes local/private
+- fix(core): never resolve Node builtins as plugins
 - feat: add @haraka/groupware and @haraka/dav contracts
 - feat(onboard): DNS records and the DNS doctor
 - feat(onboard): DKIM key generation and rotation
