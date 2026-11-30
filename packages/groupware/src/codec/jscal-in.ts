@@ -8,7 +8,6 @@ import type {
   Link,
   Location,
   NDay,
-  Participant,
   PatchObject,
   RecurrenceRule,
   Relation,
@@ -176,11 +175,21 @@ function convertLink(prop: JCalProperty, ical: IcalCollector, pathPrefix: string
     link.display = set(paramList(params, 'display').map((d) => d.toLowerCase()))
     used.push('display')
   }
-  ical.converted_(`${pathPrefix}links/${id}`, prop, used, name === 'link' && rel === undefined, type === 'binary' ? 'binary' : undefined)
+  ical.converted_(
+    `${pathPrefix}links/${id}`,
+    prop,
+    used,
+    name === 'link' && rel === undefined,
+    type === 'binary' ? 'binary' : undefined,
+  )
   return [id, link as unknown as Link]
 }
 
-function convertRecur(v: { readonly [part: string]: JCalValue }, startTz: string | undefined, zones: TimeZoneSource): RecurrenceRule | null {
+function convertRecur(
+  v: { readonly [part: string]: JCalValue },
+  startTz: string | undefined,
+  zones: TimeZoneSource,
+): RecurrenceRule | null {
   const rule: Obj = { '@type': 'RecurrenceRule' }
   const nums = (x: JCalValue): number[] => (Array.isArray(x) ? x.map(Number) : [Number(x)])
   for (const [k, raw] of Object.entries(v)) {
@@ -225,7 +234,15 @@ function convertRecur(v: { readonly [part: string]: JCalValue }, startTz: string
       case 'byminute':
       case 'bysecond':
       case 'bysetpos': {
-        const key = { bymonthday: 'byMonthDay', byyearday: 'byYearDay', byweekno: 'byWeekNo', byhour: 'byHour', byminute: 'byMinute', bysecond: 'bySecond', bysetpos: 'bySetPosition' }[k]
+        const key = {
+          bymonthday: 'byMonthDay',
+          byyearday: 'byYearDay',
+          byweekno: 'byWeekNo',
+          byhour: 'byHour',
+          byminute: 'byMinute',
+          bysecond: 'bySecond',
+          bysetpos: 'bySetPosition',
+        }[k]
         rule[key] = nums(raw)
         break
       }
@@ -319,7 +336,11 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
         }
         break
       case 'styled-description':
-        if (styledConverts(prop) && !haveDescription && (param(params, 'derived')?.toUpperCase() !== 'TRUE' || !has('description'))) {
+        if (
+          styledConverts(prop) &&
+          !haveDescription &&
+          (param(params, 'derived')?.toUpperCase() !== 'TRUE' || !has('description'))
+        ) {
           ev.description = String(value)
           ev.descriptionContentType = param(params, 'fmttype') ?? 'text/plain'
           haveDescription = true
@@ -344,7 +365,10 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
           const days = Math.max(0, Math.round((localMs(end.local) - localMs(start.local)) / 86400_000))
           ev.duration = formatDuration(days, 0)
         } else {
-          const secs = Math.max(0, (utcOf(end.local, end.tz, ctx.zones) - utcOf(start.local, start.tz, ctx.zones)) / 1000)
+          const secs = Math.max(
+            0,
+            (utcOf(end.local, end.tz, ctx.zones) - utcOf(start.local, start.tz, ctx.zones)) / 1000,
+          )
           ev.duration = formatDuration(0, Math.round(secs))
         }
         if (end.tz !== start.tz && end.tz !== undefined) {
@@ -384,7 +408,15 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
                 : {
                     duration: end.startsWith('P')
                       ? end
-                      : formatDuration(0, Math.max(0, (utcOf(end.replace(/Z$/, ''), end.endsWith('Z') ? 'Etc/UTC' : d.tz, ctx.zones) - utcOf(d.local, d.tz, ctx.zones)) / 1000)),
+                      : formatDuration(
+                          0,
+                          Math.max(
+                            0,
+                            (utcOf(end.replace(/Z$/, ''), end.endsWith('Z') ? 'Etc/UTC' : d.tz, ctx.zones) -
+                              utcOf(d.local, d.tz, ctx.zones)) /
+                              1000,
+                          ),
+                        ),
                   }
             ical.converted_(`recurrenceOverrides/${id}`, prop, ['tzid'], true, type === 'period' ? 'period' : undefined)
           }
@@ -632,13 +664,16 @@ function convertAttendeeParams(params: JCalParameters, p: Obj): string[] {
   return used
 }
 
+/** The Alert id of a VALARM (§2.2.2): JSID, UID, or a UUIDv5 of its content. */
+export function alarmKey(c: JCalComponent): string {
+  const prop = (n: string) => c[1].find((p) => p[0] === n)
+  const jsid = prop('jsid')
+  const uid = prop('uid')
+  return jsid ? String(jsid[3]) : uid ? String(uid[3]) : uuidV5(JSCALENDAR_NS, alarmText(c))
+}
+
 function convertAlarms(alarms: readonly JCalComponent[]): Record<string, Alert> {
-  const keyOf = (c: JCalComponent): string => {
-    const prop = (n: string) => c[1].find((p) => p[0] === n)
-    const jsid = prop('jsid')
-    const uid = prop('uid')
-    return jsid ? String(jsid[3]) : uid ? String(uid[3]) : uuidV5(JSCALENDAR_NS, alarmText(c))
-  }
+  const keyOf = alarmKey
   const uidToKey = new Map<string, string>()
   for (const c of alarms) {
     const uid = c[1].find((p) => p[0] === 'uid')
@@ -671,7 +706,10 @@ function convertAlarms(alarms: readonly JCalComponent[]): Record<string, Alert> 
         ical.converted_('acknowledged', prop, [])
       } else if (name === 'related-to') {
         const key = uidToKey.get(String(value)) ?? String(value)
-        relatedTo[key] = { '@type': 'Relation', relation: set(paramList(params, 'reltype').map((r) => r.toLowerCase())) } as Relation
+        relatedTo[key] = {
+          '@type': 'Relation',
+          relation: set(paramList(params, 'reltype').map((r) => r.toLowerCase())),
+        } as Relation
         ical.converted_(`relatedTo/${key}`, prop, ['reltype'])
       } else if (name !== 'jsid' && !(name === 'uid' && String(value) === keyOf(c))) ical.keep(prop)
     }
@@ -687,7 +725,11 @@ function convertAlarms(alarms: readonly JCalComponent[]): Record<string, Alert> 
 
 const alarmText = (c: JCalComponent): string => c[1].map((p) => `${p[0]}:${icalValueText(p)}`).join('\n')
 
-function convertParticipantComponent(c: JCalComponent, participants: Record<string, Obj>, byAddress: Map<string, string>): void {
+function convertParticipantComponent(
+  c: JCalComponent,
+  participants: Record<string, Obj>,
+  byAddress: Map<string, string>,
+): void {
   const prop = (n: string) => c[1].find((p) => p[0] === n)
   const address = prop('calendar-address')
   const jsid = prop('jsid')
@@ -695,7 +737,13 @@ function convertParticipantComponent(c: JCalComponent, participants: Record<stri
   const existing = address ? byAddress.get(String(address[3]).toLowerCase()) : undefined
   const key =
     existing ??
-    (jsid ? String(jsid[3]) : address ? uuidV5(JSCALENDAR_NS, String(address[3])) : uid ? String(uid[3]) : uuidV5(JSCALENDAR_NS, alarmText(c)))
+    (jsid
+      ? String(jsid[3])
+      : address
+        ? uuidV5(JSCALENDAR_NS, String(address[3]))
+        : uid
+          ? String(uid[3])
+          : uuidV5(JSCALENDAR_NS, alarmText(c)))
   const p: Obj = participants[key] ?? { '@type': 'Participant' }
   participants[key] = p
   const ical = new IcalCollector('participant')
@@ -771,12 +819,28 @@ function applyNew(target: Obj, pointer: string, value: unknown): void {
   if (!(last in obj)) obj[last] = value
 }
 
-const NOT_PATCHED = new Set(['@type', 'uid', 'recurrenceId', 'recurrenceIdTimeZone', 'recurrenceRule', 'recurrenceOverrides', 'method', 'prodId', 'version'])
+const NOT_PATCHED = new Set([
+  '@type',
+  'uid',
+  'recurrenceId',
+  'recurrenceIdTimeZone',
+  'recurrenceRule',
+  'recurrenceOverrides',
+  'method',
+  'prodId',
+  'version',
+])
 
 const isPlain = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** A PatchObject turning `base` into `target`: whole values below the third level, null for removed keys. */
-export function diffPatch(base: Obj, target: Obj, prefix = '', depth = 0, out: Record<string, unknown> = {}): Record<string, unknown> {
+export function diffPatch(
+  base: Obj,
+  target: Obj,
+  prefix = '',
+  depth = 0,
+  out: Record<string, unknown> = {},
+): Record<string, unknown> {
   const keys = new Set([...Object.keys(base), ...Object.keys(target)])
   for (const k of keys) {
     if (depth === 0 && NOT_PATCHED.has(k)) continue
@@ -820,7 +884,10 @@ interface Ctx {
  * iCalendar → JSCalendar Events (draft-ietf-calext-jscalendar-icalendar §2): a main VEVENT with RRULE or RDATE takes
  * the components sharing its UID as `recurrenceOverrides`; other RECURRENCE-ID components stand alone (§2.1.3).
  */
-export function toJSCalendar(ical: JCal, zones: TimeZoneSource = intlTimeZones): { method: string | null; events: JSCalendarEvent[] } {
+export function toJSCalendar(
+  ical: JCal,
+  zones: TimeZoneSource = intlTimeZones,
+): { method: string | null; events: JSCalendarEvent[] } {
   const [, props, comps] = ical
   const methodProp = props.find((p) => p[0] === 'method')
   const method = methodProp ? String(methodProp[3]).toUpperCase() : null
@@ -844,7 +911,9 @@ export function toJSCalendar(ical: JCal, zones: TimeZoneSource = intlTimeZones):
   }
   for (const c of vevents) {
     if (hasProp(c, 'recurrence-id')) {
-      const main = vevents.find((m) => !hasProp(m, 'recurrence-id') && uidOf(m) === uidOf(c) && (hasProp(m, 'rrule') || hasProp(m, 'rdate')))
+      const main = vevents.find(
+        (m) => !hasProp(m, 'recurrence-id') && uidOf(m) === uidOf(c) && (hasProp(m, 'rrule') || hasProp(m, 'rdate')),
+      )
       if (!main) events.push(finish(convertEvent(c, ctx).event))
       continue
     }
@@ -857,7 +926,10 @@ export function toJSCalendar(ical: JCal, zones: TimeZoneSource = intlTimeZones):
         const rid = o[1].find((p) => p[0] === 'recurrence-id') as JCalProperty
         const key = inZone(dateValue(rid[3] as JCalValue, rid[2], rid[1]), event.timeZone as string | undefined, zones)
         const base: Obj = { ...event, start: key }
-        const mainOnly = stripConverted(event.iCalendar, (k) => k === 'recurrenceRule' || k.startsWith('recurrenceOverrides/'))
+        const mainOnly = stripConverted(
+          event.iCalendar,
+          (k) => k === 'recurrenceRule' || k.startsWith('recurrenceOverrides/'),
+        )
         if (mainOnly) base.iCalendar = mainOnly
         else delete base.iCalendar
         const patch = diffPatch(base, oe)

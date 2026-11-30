@@ -1,4 +1,4 @@
-import type { JCalParameters, JCalValue, JCard, JCardProperty, VCardDocument, VCardVersion } from '../content-line.ts'
+import type { JCalValue, JCard, JCardProperty, VCardDocument, VCardVersion } from '../content-line.ts'
 import { type ContentLine, contentLines, foldLine, invalid } from './lines.ts'
 import { jcalParams, formatParams } from './icalendar.ts'
 import {
@@ -185,7 +185,10 @@ function vcardProperty(line: ContentLine, version: VCardVersion): JCardProperty 
   const defaults = version === '3.0' ? VCARD3_DEFAULT_TYPES : VCARD4_DEFAULT_TYPES
   const defaultType = defaults.get(name)
   // vCard 3.0 VALUE=date/date-time on BDAY/REV names what 4.0 calls date-and-or-time/timestamp.
-  const date3 = version === '3.0' && (valueType === 'date' || valueType === 'date-time') && (defaultType === 'date-and-or-time' || defaultType === 'timestamp')
+  const date3 =
+    version === '3.0' &&
+    (valueType === 'date' || valueType === 'date-time') &&
+    (defaultType === 'date-and-or-time' || defaultType === 'timestamp')
   const type = date3 ? (defaultType as string) : (valueType ?? defaultType ?? 'unknown')
   let parsedType = type
   let vals = values(name, type, line.value)
@@ -204,8 +207,7 @@ export function parseVCard(bytes: Uint8Array): VCardDocument {
   const lines = contentLines(bytes)
   const first = lines[0]
   const last = lines.at(-1)
-  if (!first || first.name !== 'BEGIN' || first.value.trim().toUpperCase() !== 'VCARD')
-    throw invalid('syntax', 'no BEGIN:VCARD')
+  if (first?.name !== 'BEGIN' || first.value.trim().toUpperCase() !== 'VCARD') throw invalid('syntax', 'no BEGIN:VCARD')
   if (!last || last === first || last.name !== 'END' || last.value.trim().toUpperCase() !== 'VCARD')
     throw invalid('syntax', 'no END:VCARD at the end')
   const body = lines.slice(1, -1)
@@ -244,7 +246,9 @@ function formatVCardValue(type: string, v: JCalValue): string {
 }
 
 function formatStructured(v: readonly JCalValue[]): string {
-  return v.map((c) => (Array.isArray(c) ? c.map((i) => escapeText(String(i))).join(',') : escapeText(String(c)))).join(';')
+  return v
+    .map((c) => (Array.isArray(c) ? c.map((i) => escapeText(String(i))).join(',') : escapeText(String(c))))
+    .join(';')
 }
 
 function formatValues(type: string, vals: readonly JCalValue[]): string {
@@ -285,7 +289,11 @@ function to3(prop: JCardProperty): { prop: JCardProperty; type3: string | null }
     vals = [String(vals[0]).slice(4)]
     type = 'text'
   }
-  if ((type === 'date-and-or-time' || type === 'date') && typeof vals[0] === 'string' && /^--\d{2}-\d{2}$/.test(vals[0])) {
+  if (
+    (type === 'date-and-or-time' || type === 'date') &&
+    typeof vals[0] === 'string' &&
+    /^--\d{2}-\d{2}$/.test(vals[0])
+  ) {
     vals = [`1604-${vals[0].slice(2)}`]
     p['x-apple-omit-year'] = '1604'
   }

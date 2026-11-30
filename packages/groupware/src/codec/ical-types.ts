@@ -102,4 +102,10 @@ export const ICAL_STRICT: ReadonlySet<string> = new Set([
 ])
 
 /** Parameters whose value is a list (RFC 5545 §3.2.4, 3.2.5, 3.2.11; RFC 7986 §6.1, 6.3). */
-export const ICAL_MULTI_PARAMS: ReadonlySet<string> = new Set(['member', 'delegated-to', 'delegated-from', 'display', 'feature'])
+export const ICAL_MULTI_PARAMS: ReadonlySet<string> = new Set([
+  'member',
+  'delegated-to',
+  'delegated-from',
+  'display',
+  'feature',
+])

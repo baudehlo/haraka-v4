@@ -1,4 +1,4 @@
-import type { JCalParameters, JCalValue, JCardProperty, VCardDocument, VCardVersion } from '../content-line.ts'
+import type { JCalParameters, JCalValue, JCardProperty, VCardDocument } from '../content-line.ts'
 import type { Card } from '../jscontact.ts'
 
 type Obj = Record<string, unknown>
@@ -83,7 +83,8 @@ class Builder {
     this.counters.set(collection, n)
     const id = typeof params['prop-id'] === 'string' ? params['prop-id'] : `${PREFIX[collection]}${n}`
     const target = collection === 'pronouns' ? this.speakToAs() : this.card
-    const coll = (target[collection] ??= {}) as Obj
+    target[collection] ??= {}
+    const coll = target[collection] as Obj
     coll[id] = obj
     const group = params.group
     if (typeof group === 'string') this.byGroup.set(group, obj)
@@ -91,7 +92,8 @@ class Builder {
   }
 
   speakToAs(): Obj {
-    return (this.card.speakToAs ??= { '@type': 'SpeakToAs' }) as Obj
+    this.card.speakToAs ??= { '@type': 'SpeakToAs' }
+    return this.card.speakToAs as Obj
   }
 }
 
@@ -104,7 +106,12 @@ function leftover(obj: Obj, params: JCalParameters, used: readonly string[], typ
 }
 
 /** TYPE values → `contexts` (and phone `features`); unknown values stay for `vCardParams`. */
-function typeParams(obj: Obj, params: JCalParameters, contexts = CONTEXTS, features?: Readonly<Record<string, string>>): string[] {
+function typeParams(
+  obj: Obj,
+  params: JCalParameters,
+  contexts = CONTEXTS,
+  features?: Readonly<Record<string, string>>,
+): string[] {
   const unknown: string[] = []
   const ctx: string[] = []
   const feat: string[] = []
@@ -140,7 +147,11 @@ function anniversaryDate(type: string, v: string, params: JCalParameters): Obj |
 }
 
 /** JSCOMPS (RFC 9555 §3.3.1) → ordered components, or null when absent or invalid. */
-function jscomps(param: string | undefined, structured: readonly JCalValue[], kinds: readonly string[]): { components: Obj[]; separator: string | null } | null {
+function jscomps(
+  param: string | undefined,
+  structured: readonly JCalValue[],
+  kinds: readonly string[],
+): { components: Obj[]; separator: string | null } | null {
   if (param === undefined) return null
   const entries: string[] = []
   let cur = ''
@@ -154,7 +165,8 @@ function jscomps(param: string | undefined, structured: readonly JCalValue[], ki
   }
   entries.push(cur)
   const [sepEntry, ...rest] = entries
-  const separator = sepEntry === '' || sepEntry === undefined ? null : sepEntry.startsWith('s,') ? sepEntry.slice(2) : undefined
+  const separator =
+    sepEntry === '' || sepEntry === undefined ? null : sepEntry.startsWith('s,') ? sepEntry.slice(2) : undefined
   if (separator === undefined) return null
   const components: Obj[] = []
   for (const e of rest) {
@@ -244,7 +256,10 @@ export function toJSContact(doc: VCardDocument): Card {
   const b = new Builder()
   const props = doc.card[1].filter((p) => p[0] !== 'version')
   const fns = props.filter((p) => p[0] === 'fn' && p[1].language === undefined)
-  const mainFn = fns.reduce<JCardProperty | undefined>((best, p) => (!best || keysOf(p[1]).length < keysOf(best[1]).length ? p : best), undefined)
+  const mainFn = fns.reduce<JCardProperty | undefined>(
+    (best, p) => (!best || keysOf(p[1]).length < keysOf(best[1]).length ? p : best),
+    undefined,
+  )
   const labels: JCardProperty[] = []
   const jsprops: [string, unknown][] = []
   const orgByGroup = new Map<string, string[]>()
@@ -256,7 +271,13 @@ export function toJSContact(doc: VCardDocument): Card {
     const value = prop[3] as JCalValue
     const text = typeof value === 'string' ? value : ''
     const keep = () => b.vCardProps.push(prop)
-    const simple = (collection: string, obj: Obj, used: string[], contexts = CONTEXTS, features?: Readonly<Record<string, string>>) => {
+    const simple = (
+      collection: string,
+      obj: Obj,
+      used: string[],
+      contexts = CONTEXTS,
+      features?: Readonly<Record<string, string>>,
+    ) => {
       const unknown = typeParams(obj, params, contexts, features)
       pref(obj, params)
       leftover(obj, params, ['pref', ...used], unknown)
@@ -265,7 +286,8 @@ export function toJSContact(doc: VCardDocument): Card {
     switch (name) {
       case 'fn':
         if (prop === mainFn) {
-          const nm = (b.card.name ??= { '@type': 'Name' }) as Obj
+          b.card.name ??= { '@type': 'Name' }
+          const nm = b.card.name as Obj
           nm.full = text
           if (keysOf(params).length > 0) keep()
         } else keep()
@@ -317,7 +339,9 @@ export function toJSContact(doc: VCardDocument): Card {
       case 'birthplace':
       case 'deathplace': {
         const kind = name === 'birthplace' ? 'birth' : 'death'
-        const an = Object.values((b.card.anniversaries ?? {}) as Record<string, Obj>).find((a) => a.kind === kind && a.place === undefined)
+        const an = Object.values((b.card.anniversaries ?? {}) as Record<string, Obj>).find(
+          (a) => a.kind === kind && a.place === undefined,
+        )
         if (!an || (type !== 'text' && !(type === 'uri' && text.startsWith('geo:'))) || keysOf(params).length > 0) {
           keep()
           break
@@ -377,7 +401,8 @@ export function toJSContact(doc: VCardDocument): Card {
           if (unit && s !== '') unit.sortAs = s
         })
         const id = simple('organizations', org, ['sort-as'])
-        if (typeof params.group === 'string') orgByGroup.set(params.group, [...(orgByGroup.get(params.group) ?? []), id])
+        if (typeof params.group === 'string')
+          orgByGroup.set(params.group, [...(orgByGroup.get(params.group) ?? []), id])
         break
       }
       case 'member':
@@ -385,7 +410,8 @@ export function toJSContact(doc: VCardDocument): Card {
         if (keysOf(params).length > 0) keep()
         break
       case 'related': {
-        const rel = (b.card.relatedTo ??= {}) as Obj
+        b.card.relatedTo ??= {}
+        const rel = b.card.relatedTo as Obj
         rel[text] = { '@type': 'Relation', relation: setOf(asList(params.type)) }
         break
       }
@@ -421,7 +447,11 @@ export function toJSContact(doc: VCardDocument): Card {
         break
       case 'url':
       case 'contact-uri':
-        simple('links', { '@type': 'Link', ...resource(name === 'contact-uri' ? 'contact' : undefined, text, params) }, ['mediatype'])
+        simple(
+          'links',
+          { '@type': 'Link', ...resource(name === 'contact-uri' ? 'contact' : undefined, text, params) },
+          ['mediatype'],
+        )
         break
       case 'key':
         if (type !== 'uri') keep()
@@ -429,7 +459,11 @@ export function toJSContact(doc: VCardDocument): Card {
         break
       case 'fburl':
       case 'caluri':
-        simple('calendars', { '@type': 'Calendar', ...resource(name === 'fburl' ? 'freeBusy' : 'calendar', text, params) }, ['mediatype'])
+        simple(
+          'calendars',
+          { '@type': 'Calendar', ...resource(name === 'fburl' ? 'freeBusy' : 'calendar', text, params) },
+          ['mediatype'],
+        )
         break
       case 'caladruri':
         simple('schedulingAddresses', { '@type': 'SchedulingAddress', uri: text }, [])
@@ -445,7 +479,9 @@ export function toJSContact(doc: VCardDocument): Card {
       case 'hobby':
       case 'interest': {
         const info: Obj = { '@type': 'PersonalInfo', kind: name, value: text }
-        if (typeof params.level === 'string') info.level = (name === 'expertise' ? LEVELS[params.level.toLowerCase()] : undefined) ?? params.level.toLowerCase()
+        if (typeof params.level === 'string')
+          info.level =
+            (name === 'expertise' ? LEVELS[params.level.toLowerCase()] : undefined) ?? params.level.toLowerCase()
         if (typeof params.index === 'string' && /^\d+$/.test(params.index)) info.listAs = Number(params.index)
         leftover(info, params, ['level', 'index'])
         b.add('personalInfo', info, params)
@@ -481,7 +517,10 @@ export function toJSContact(doc: VCardDocument): Card {
 }
 
 function setNew(target: Obj, pointer: string, value: unknown): void {
-  const path = pointer.replace(/^\//, '').split('/').map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'))
+  const path = pointer
+    .replace(/^\//, '')
+    .split('/')
+    .map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'))
   let obj = target
   for (const seg of path.slice(0, -1)) {
     const next = obj[seg]

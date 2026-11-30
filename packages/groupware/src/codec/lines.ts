@@ -78,7 +78,8 @@ const NAME = /^(?:([A-Za-z0-9-]+)\.)?([A-Za-z0-9-]+)/
 export const decodeCaret = (s: string): string =>
   s.includes('^') ? s.replace(/\^([n'^])/g, (_, c: string) => (c === 'n' ? '\n' : c === "'" ? '"' : '^')) : s
 
-export const encodeCaret = (s: string): string => s.replace(/[\^\n"]/g, (c) => (c === '^' ? '^^' : c === '\n' ? '^n' : "^'"))
+export const encodeCaret = (s: string): string =>
+  s.replace(/[\^\n"]/g, (c) => (c === '^' ? '^^' : c === '\n' ? '^n' : "^'"))
 
 export function parseContentLine(raw: string, line: number): ContentLine {
   const m = NAME.exec(raw)

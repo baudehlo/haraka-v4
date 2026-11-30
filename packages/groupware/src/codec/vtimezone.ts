@@ -63,7 +63,11 @@ function ruleOf(tr: Transition): YearlyRule {
   const day = local.getUTCDate()
   const daysInMonth = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 0)).getUTCDate()
   const nth = day + 7 > daysInMonth ? -1 : Math.ceil(day / 7)
-  return { month: local.getUTCMonth() + 1, byday: `${nth}${DAYS[local.getUTCDay()]}`, time: toLocal(tr.at + tr.from).slice(11) }
+  return {
+    month: local.getUTCMonth() + 1,
+    byday: `${nth}${DAYS[local.getUTCDay()]}`,
+    time: toLocal(tr.at + tr.from).slice(11),
+  }
 }
 
 const sameRule = (a: YearlyRule, b: YearlyRule) => a.month === b.month && a.byday === b.byday && a.time === b.time
@@ -94,7 +98,8 @@ export function vtimezone(zone: string, from: number, to: number): JCalComponent
     observances.push(observance(zone, { at: start - o, from: o, to: o }, o, null))
   } else {
     const first = trs[0] as Transition
-    if (first.at - start > DAY) observances.push(observance(zone, { at: start - first.from, from: first.from, to: first.from }, first.to, null))
+    if (first.at - start > DAY)
+      observances.push(observance(zone, { at: start - first.from, from: first.from, to: first.from }, first.to, null))
     // The yearly tail: from index `s` on, each transition repeats the one two before it. Two full cycles and a
     // transition in the last year of the range make it a rule that goes on.
     const same = (a: Transition, b: Transition) => a.from === b.from && a.to === b.to && sameRule(ruleOf(a), ruleOf(b))

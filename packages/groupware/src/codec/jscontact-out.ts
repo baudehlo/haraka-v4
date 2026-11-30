@@ -4,7 +4,12 @@ import type { Card } from '../jscontact.ts'
 type Obj = Record<string, unknown>
 type Params = Record<string, string | readonly string[]>
 
-const CONTEXT_TYPES: Readonly<Record<string, string>> = { private: 'home', work: 'work', billing: 'billing', delivery: 'delivery' }
+const CONTEXT_TYPES: Readonly<Record<string, string>> = {
+  private: 'home',
+  work: 'work',
+  billing: 'billing',
+  delivery: 'delivery',
+}
 const FEATURE_TYPES: Readonly<Record<string, string>> = {
   mobile: 'cell',
   fax: 'fax',
@@ -17,7 +22,19 @@ const FEATURE_TYPES: Readonly<Record<string, string>> = {
 }
 const LEVELS: Readonly<Record<string, string>> = { low: 'beginner', medium: 'average', high: 'expert' }
 const N_KINDS = ['surname', 'given', 'given2', 'title', 'credential', 'surname2', 'generation']
-const ADR_NEW = ['room', 'apartment', 'floor', 'number', 'name', 'building', 'block', 'subdistrict', 'district', 'landmark', 'direction']
+const ADR_NEW = [
+  'room',
+  'apartment',
+  'floor',
+  'number',
+  'name',
+  'building',
+  'block',
+  'subdistrict',
+  'district',
+  'landmark',
+  'direction',
+]
 const PREFIX: Readonly<Record<string, string>> = {
   nicknames: 'nick',
   organizations: 'org',
@@ -60,7 +77,8 @@ const KNOWN = new Set([
 ])
 
 const keysOf = (o: unknown): string[] => (o && typeof o === 'object' ? Object.keys(o) : [])
-const list = (v: string | readonly string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? [...v] : [v as string])
+const list = (v: string | readonly string[] | undefined): string[] =>
+  v === undefined ? [] : Array.isArray(v) ? [...v] : [v as string]
 const one = (v: readonly string[]): string | readonly string[] => (v.length === 1 ? (v[0] as string) : v)
 
 /** Escapes `\`, `,` and `;` for a JSCOMPS entry (RFC 9555 §3.3.1). */
@@ -76,7 +94,16 @@ class Out {
   }
 
   /** The common parameters of a converted object: id, vCardParams, pref, contexts/features as TYPE, label. */
-  emit(collection: string, n: number, id: string, obj: Obj, name: string, params: Params, type: string, value: JCalValue): void {
+  emit(
+    collection: string,
+    n: number,
+    id: string,
+    obj: Obj,
+    name: string,
+    params: Params,
+    type: string,
+    value: JCalValue,
+  ): void {
     const p: Params = { ...params }
     if (id !== `${PREFIX[collection]}${n}`) p['prop-id'] = id
     const types = [
@@ -90,7 +117,8 @@ class Out {
     for (const [k, v] of Object.entries(extra)) if (k !== 'type') p[k] = v
     if (typeof obj.label === 'string') {
       let group = typeof p.group === 'string' ? p.group : undefined
-      while (group === undefined || (this.usedGroups.has(group) && typeof p.group !== 'string')) group = `item${++this.groups}`
+      while (group === undefined || (this.usedGroups.has(group) && typeof p.group !== 'string'))
+        group = `item${++this.groups}`
       this.usedGroups.add(group)
       p.group = group
       this.push(name, p, type, value)
@@ -118,7 +146,8 @@ function nValue(name: Obj): { value: JCalValue[]; params: Params } {
   const used = extended ? parts : parts.slice(0, 5)
   const value = used.map((v) => (v.length === 1 ? (v[0] as string) : v.length === 0 ? '' : v))
   const params: Params = {}
-  if (name.isOrdered === true) params.jscomps = jscompsOf(comps, N_KINDS, (name.defaultSeparator as string | undefined) ?? null)
+  if (name.isOrdered === true)
+    params.jscomps = jscompsOf(comps, N_KINDS, (name.defaultSeparator as string | undefined) ?? null)
   const sortAs = name.sortAs as Record<string, string> | undefined
   if (sortAs) {
     const s = N_KINDS.slice(0, extended ? 7 : 5).map((k) => sortAs[k] ?? '')
@@ -160,7 +189,9 @@ function adrValue(adr: Obj): { value: JCalValue[]; params: Params } {
   const base: JCalValue[] = [
     join(by('postOfficeBox')),
     extended ? spaced(by('room', 'floor', 'apartment', 'building')) : join(by('apartment')),
-    extended ? spaced(by('number', 'name', 'block', 'direction', 'landmark', 'subdistrict', 'district')) : join(by('name')),
+    extended
+      ? spaced(by('number', 'name', 'block', 'direction', 'landmark', 'subdistrict', 'district'))
+      : join(by('name')),
     join(by('locality')),
     join(by('region')),
     join(by('postcode')),
@@ -174,20 +205,30 @@ function adrValue(adr: Obj): { value: JCalValue[]; params: Params } {
   if (typeof adr.countryCode === 'string') params.cc = adr.countryCode
   if (adr.isOrdered === true) {
     const kinds = extended ? ['postOfficeBox', '', '', ...ADR_KINDS.slice(3)] : ADR_KINDS.slice(0, 7)
-    params.jscomps = jscompsOf((adr.components ?? []) as Obj[], kinds, (adr.defaultSeparator as string | undefined) ?? null)
+    params.jscomps = jscompsOf(
+      (adr.components ?? []) as Obj[],
+      kinds,
+      (adr.defaultSeparator as string | undefined) ?? null,
+    )
   }
   return { value, params }
 }
 
 function anniversaryValue(date: Obj): { type: string; value: string; params: Params } | null {
-  if (date['@type'] === 'Timestamp' && typeof date.utc === 'string') return { type: 'timestamp', value: date.utc, params: {} }
+  if (date['@type'] === 'Timestamp' && typeof date.utc === 'string')
+    return { type: 'timestamp', value: date.utc, params: {} }
   const pad = (n: unknown) => String(n).padStart(2, '0')
   const { year, month, day } = date as { year?: number; month?: number; day?: number }
   let value: string
-  if (year !== undefined) value = `${String(year).padStart(4, '0')}${month !== undefined ? `-${pad(month)}${day !== undefined ? `-${pad(day)}` : ''}` : ''}`
+  if (year !== undefined)
+    value = `${String(year).padStart(4, '0')}${month !== undefined ? `-${pad(month)}${day !== undefined ? `-${pad(day)}` : ''}` : ''}`
   else if (month !== undefined && day !== undefined) value = `--${pad(month)}-${pad(day)}`
   else return null
-  return { type: 'date-and-or-time', value, params: typeof date.calendarScale === 'string' ? { calscale: date.calendarScale } : {} }
+  return {
+    type: 'date-and-or-time',
+    value,
+    params: typeof date.calendarScale === 'string' ? { calscale: date.calendarScale } : {},
+  }
 }
 
 /** Shadow copies kept in vCardProps (FN/UID with parameters): reused while their value still matches the card. */
@@ -205,10 +246,19 @@ export function fromJSContact(card: Card, version: VCardVersion): VCardDocument 
   const name = c.name as Obj | undefined
   const each = (collection: string, f: (id: string, obj: Obj, n: number) => void) => {
     let n = 0
-    const target = collection === 'pronouns' ? ((c.speakToAs as Obj | undefined)?.pronouns as Obj | undefined) : (c[collection] as Obj | undefined)
+    const target =
+      collection === 'pronouns'
+        ? ((c.speakToAs as Obj | undefined)?.pronouns as Obj | undefined)
+        : (c[collection] as Obj | undefined)
     for (const [id, obj] of Object.entries(target ?? {})) f(id, obj as Obj, ++n)
   }
-  const plain = (collection: string, vname: string, key: string, type = 'text', more: (o: Obj, p: Params) => void = () => {}) =>
+  const plain = (
+    collection: string,
+    vname: string,
+    key: string,
+    type = 'text',
+    more: (o: Obj, p: Params) => void = () => {},
+  ) =>
     each(collection, (id, o, n) => {
       const p: Params = {}
       more(o, p)
@@ -226,7 +276,10 @@ export function fromJSContact(card: Card, version: VCardVersion): VCardDocument 
   else if (full !== undefined) out.push('fn', {}, 'text', full)
   else {
     const comps = ((name?.components ?? []) as Obj[]).filter((x) => x.kind !== 'separator').map((x) => String(x.value))
-    const derived = name?.isOrdered === true ? ((name.components ?? []) as Obj[]).map((x) => String(x.value)).join('') : comps.join(' ')
+    const derived =
+      name?.isOrdered === true
+        ? ((name.components ?? []) as Obj[]).map((x) => String(x.value)).join('')
+        : comps.join(' ')
     if (rest.some((p) => p[0] === 'fn')) {
       // A card that never had a usable FN keeps the one it came with.
     } else out.push('fn', derived ? { derived: 'TRUE' } : {}, 'text', derived)
@@ -245,7 +298,9 @@ export function fromJSContact(card: Card, version: VCardVersion): VCardDocument 
     if (sorts.length > 0) p['sort-as'] = one(sorts)
     out.emit('organizations', n, id, o, 'org', p, 'text', value)
   })
-  each('titles', (id, o, n) => out.emit('titles', n, id, o, o.kind === 'role' ? 'role' : 'title', {}, 'text', String(o.name)))
+  each('titles', (id, o, n) =>
+    out.emit('titles', n, id, o, o.kind === 'role' ? 'role' : 'title', {}, 'text', String(o.name)),
+  )
   each('emails', (id, o, n) => out.emit('emails', n, id, o, 'email', {}, 'text', String(o.address)))
   each('phones', (id, o, n) => {
     const number = String(o.number)
@@ -275,11 +330,14 @@ export function fromJSContact(card: Card, version: VCardVersion): VCardDocument 
     const kind = o.kind === 'birth' ? 'bday' : o.kind === 'death' ? 'deathdate' : 'anniversary'
     out.emit('anniversaries', n, id, o, kind, v.params, v.type, v.value)
     const place = o.place as Obj | undefined
-    if (place?.full !== undefined) out.push(o.kind === 'birth' ? 'birthplace' : 'deathplace', {}, 'text', String(place.full))
-    else if (place?.coordinates !== undefined) out.push(o.kind === 'birth' ? 'birthplace' : 'deathplace', {}, 'uri', String(place.coordinates))
+    if (place?.full !== undefined)
+      out.push(o.kind === 'birth' ? 'birthplace' : 'deathplace', {}, 'text', String(place.full))
+    else if (place?.coordinates !== undefined)
+      out.push(o.kind === 'birth' ? 'birthplace' : 'deathplace', {}, 'uri', String(place.coordinates))
   })
   const speak = c.speakToAs as Obj | undefined
-  if (typeof speak?.grammaticalGender === 'string') out.push('gramgender', {}, 'text', speak.grammaticalGender.toUpperCase())
+  if (typeof speak?.grammaticalGender === 'string')
+    out.push('gramgender', {}, 'text', speak.grammaticalGender.toUpperCase())
   plain('pronouns', 'pronouns', 'pronouns')
   each('links', (id, o, n) => {
     const p: Params = typeof o.mediaType === 'string' ? { mediatype: o.mediaType } : {}
@@ -316,7 +374,12 @@ export function fromJSContact(card: Card, version: VCardVersion): VCardDocument 
   for (const m of keysOf(c.members)) out.push('member', {}, 'uri', m)
   for (const [uri, rel] of Object.entries((c.relatedTo ?? {}) as Record<string, Obj>)) {
     const types = keysOf(rel.relation)
-    out.push('related', types.length > 0 ? { type: one(types) } : {}, /^[a-z][a-z0-9+.-]*:/i.test(uri) ? 'uri' : 'text', uri)
+    out.push(
+      'related',
+      types.length > 0 ? { type: one(types) } : {},
+      /^[a-z][a-z0-9+.-]*:/i.test(uri) ? 'uri' : 'text',
+      uri,
+    )
   }
   const keywords = keysOf(c.keywords)
   if (keywords.length > 0) out.push('categories', {}, 'text', ...keywords)

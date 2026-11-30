@@ -14,8 +14,8 @@ import type {
 } from '../jscalendar.ts'
 import { isExclusion } from '../jscalendar.ts'
 import { invalid } from './lines.ts'
-import { deepEqual, JSCALENDAR_NS, utcOf } from './jscal-in.ts'
-import { durationParts, formatDuration, uuidV5 } from './time.ts'
+import { JSCALENDAR_NS, utcOf } from './jscal-in.ts'
+import { durationParts, uuidV5 } from './time.ts'
 import { intlTimeZones, isIanaZone, localMs, toLocal } from './timezones.ts'
 import { vtimezone } from './vtimezone.ts'
 
@@ -74,7 +74,10 @@ function formOf(ev: JSCalendarEvent): Form {
     keys(ev.recurrenceOverrides).every((k) => zeroTime(k))
   )
     return 'date'
-  if ((ev.timeZone === 'Etc/UTC' || ev.timeZone === 'UTC') && (ev.endTimeZone === undefined || ev.endTimeZone === ev.timeZone))
+  if (
+    (ev.timeZone === 'Etc/UTC' || ev.timeZone === 'UTC') &&
+    (ev.endTimeZone === undefined || ev.endTimeZone === ev.timeZone)
+  )
     return 'utc'
   return ev.timeZone === undefined ? 'floating' : 'zoned'
 }
@@ -105,14 +108,15 @@ class Writer {
 
   /** A LocalDateTime in `tz` as a DATE, UTC, floating or TZID value. */
   dateProp(path: string, name: string, local: string, tz: string | undefined, form: Form): void {
-    if (form === 'date') return this.addAt(path, name, {}, 'date', local.slice(0, 10))
-    if (form === 'utc' || tz === 'Etc/UTC' || tz === 'UTC') {
+    if (form === 'date') this.addAt(path, name, {}, 'date', local.slice(0, 10))
+    else if (form === 'utc' || tz === 'Etc/UTC' || tz === 'UTC') {
       const utc = tz === undefined ? local : toLocal(utcOf(local, tz, this.zones))
-      return this.addAt(path, name, {}, 'date-time', `${utc}Z`)
+      this.addAt(path, name, {}, 'date-time', `${utc}Z`)
+    } else if (tz === undefined) this.addAt(path, name, {}, 'date-time', local)
+    else {
+      this.tzids.add(tz)
+      this.addAt(path, name, { tzid: tz }, 'date-time', local)
     }
-    if (tz === undefined) return this.addAt(path, name, {}, 'date-time', local)
-    this.tzids.add(tz)
-    this.addAt(path, name, { tzid: tz }, 'date-time', local)
   }
 }
 
@@ -121,7 +125,14 @@ const set = (s: object | undefined): string[] => keys(s)
 function linkProps(w: Writer, links: { readonly [id: string]: Link } | undefined, urlTaken = { v: false }): void {
   for (const [id, link] of Object.entries(links ?? {})) {
     const x = extra(w.ic, `links/${id}`)
-    const name = link.rel === 'enclosure' ? 'attach' : link.rel === 'icon' ? 'image' : link.rel === 'describedby' && !urlTaken.v ? 'url' : 'link'
+    const name =
+      link.rel === 'enclosure'
+        ? 'attach'
+        : link.rel === 'icon'
+          ? 'image'
+          : link.rel === 'describedby' && !urlTaken.v
+            ? 'url'
+            : 'link'
     if (name === 'url') urlTaken.v = true
     const data = x?.valueType === 'binary' ? /^data:[^,]*;base64,(.*)$/s.exec(link.href) : null
     const value = data ? (data[1] as string) : link.href
@@ -145,7 +156,9 @@ function participantProps(w: Writer, ev: JSCalendarEvent): JCalComponent[] {
     const isOrganizer = organizer !== undefined && p.calendarAddress === organizer
     const componentOnly = extra(p.iCalendar, 'calendarAddress')?.name === 'calendar-address'
     const organizerOnly =
-      isOrganizer && Object.keys(p).every((k) => ORGANIZER_PARAMS.has(k) || PARTICIPANT_ONLY.has(k)) && !extra(w.ic, `participants/${id}`)
+      isOrganizer &&
+      Object.keys(p).every((k) => ORGANIZER_PARAMS.has(k) || PARTICIPANT_ONLY.has(k)) &&
+      !extra(w.ic, `participants/${id}`)
     const asAttendee = p.calendarAddress !== undefined && !componentOnly && !organizerOnly
     if (asAttendee) {
       const params: Params = {}
@@ -180,7 +193,10 @@ function participantComponent(id: string, p: Participant, withName: boolean): JC
   const preserved = ic?.properties ?? []
   const uid = preserved.find((q) => q[0] === 'uid')
   if (!uid) w.add('uid', {}, 'text', id)
-  else if (String(uid[3]) !== id && (p.calendarAddress === undefined || uuidV5(JSCALENDAR_NS, p.calendarAddress) !== id))
+  else if (
+    String(uid[3]) !== id &&
+    (p.calendarAddress === undefined || uuidV5(JSCALENDAR_NS, p.calendarAddress) !== id)
+  )
     w.add('jsid', {}, 'text', id)
   if (p.calendarAddress !== undefined) w.add('calendar-address', {}, 'cal-address', p.calendarAddress)
   if (withName) w.add('summary', {}, 'text', p.name as string)
@@ -202,19 +218,34 @@ function alarmComponent(id: string, a: Alert, zones: TimeZoneSource): JCalCompon
   else if (String(uid[3]) !== id) w.add('jsid', {}, 'text', id)
   const t = a.trigger as Obj
   if (t['@type'] === 'AbsoluteTrigger') w.addAt('trigger', 'trigger', {}, 'date-time', String(t.when))
-  else w.addAt('trigger', 'trigger', t.relativeTo === 'end' ? { related: 'END' } : {}, 'duration', String(t.offset ?? 'PT0S'))
-  if (!preserved.some((q) => q[0] === 'action')) w.addAt('action', 'action', {}, 'text', (a.action ?? 'display').toUpperCase())
+  else
+    w.addAt(
+      'trigger',
+      'trigger',
+      t.relativeTo === 'end' ? { related: 'END' } : {},
+      'duration',
+      String(t.offset ?? 'PT0S'),
+    )
+  if (!preserved.some((q) => q[0] === 'action'))
+    w.addAt('action', 'action', {}, 'text', (a.action ?? 'display').toUpperCase())
   if (a.acknowledged !== undefined) w.addAt('acknowledged', 'acknowledged', {}, 'date-time', a.acknowledged)
   for (const [key, rel] of Object.entries(a.relatedTo ?? {})) relatedProp(w, key, rel.relation)
   // RFC 5545 §3.6.6: DISPLAY and EMAIL alarms need a DESCRIPTION, EMAIL also a SUMMARY.
-  if (!preserved.some((q) => q[0] === 'description') && (a.action ?? 'display') !== 'audio') w.add('description', {}, 'text', 'Reminder')
+  if (!preserved.some((q) => q[0] === 'description') && (a.action ?? 'display') !== 'audio')
+    w.add('description', {}, 'text', 'Reminder')
   if (a.action === 'email' && !preserved.some((q) => q[0] === 'summary')) w.add('summary', {}, 'text', 'Reminder')
   return ['valarm', [...w.props, ...preserved], [...(ic?.components ?? [])]]
 }
 
 function relatedProp(w: Writer, key: string, relation: object | undefined): void {
   const reltype = set(relation).map((r) => r.toUpperCase())
-  w.addAt(`relatedTo/${key}`, 'related-to', reltype.length > 0 ? { reltype: reltype.length === 1 ? (reltype[0] as string) : reltype } : {}, 'text', key)
+  w.addAt(
+    `relatedTo/${key}`,
+    'related-to',
+    reltype.length > 0 ? { reltype: reltype.length === 1 ? (reltype[0] as string) : reltype } : {},
+    'text',
+    key,
+  )
 }
 
 function locationProps(w: Writer, ev: JSCalendarEvent): JCalComponent[] {
@@ -232,9 +263,20 @@ function locationProps(w: Writer, ev: JSCalendarEvent): JCalComponent[] {
   for (const [id, loc] of Object.entries(ev.locations ?? {})) {
     if (!loc.iCalendar && extra(w.ic, `locations/${id}`)?.name === 'geo' && loc.name === undefined) {
       if (geoProp(`locations/${id}`, id, loc.coordinates)) continue
-    } else if (!loc.iCalendar && !haveLocation && loc.name !== undefined && (loc.coordinates === undefined || !haveGeo)) {
+    } else if (
+      !loc.iCalendar &&
+      !haveLocation &&
+      loc.name !== undefined &&
+      (loc.coordinates === undefined || !haveGeo)
+    ) {
       haveLocation = true
-      w.addAt(`locations/${id}`, 'location', uuidV5(JSCALENDAR_NS, loc.name) === id ? {} : { jsid: id }, 'text', loc.name)
+      w.addAt(
+        `locations/${id}`,
+        'location',
+        uuidV5(JSCALENDAR_NS, loc.name) === id ? {} : { jsid: id },
+        'text',
+        loc.name,
+      )
       if (loc.coordinates === undefined || geoProp(`locations/${id}/coordinates`, null, loc.coordinates)) continue
       throw invalid('syntax', `location ${id}: coordinates are not a geo: URI with two numbers`)
     }
@@ -271,7 +313,12 @@ const RULE_PART: ReadonlyArray<[keyof RecurrenceRule, string]> = [
   ['bySetPosition', 'bysetpos'],
 ]
 
-function recur(rule: RecurrenceRule, ev: JSCalendarEvent, form: Form, zones: TimeZoneSource): Record<string, JCalValue> {
+function recur(
+  rule: RecurrenceRule,
+  ev: JSCalendarEvent,
+  form: Form,
+  zones: TimeZoneSource,
+): Record<string, JCalValue> {
   const r: Record<string, JCalValue> = { freq: rule.frequency.toUpperCase() }
   const one = (v: readonly JCalValue[]): JCalValue => (v.length === 1 ? (v[0] as JCalValue) : v)
   if (rule.until !== undefined) {
@@ -313,7 +360,12 @@ interface OverrideOf {
   readonly form: Form
 }
 
-function eventComponent(ev: JSCalendarEvent, form: Form, opts: Ctx, override: OverrideOf | null): { comp: JCalComponent; tzids: Set<string> } {
+function eventComponent(
+  ev: JSCalendarEvent,
+  form: Form,
+  opts: Ctx,
+  override: OverrideOf | null,
+): { comp: JCalComponent; tzids: Set<string> } {
   const ic = ev.iCalendar
   const w = new Writer(ic, opts.zones)
   const zones = opts.zones
@@ -321,14 +373,23 @@ function eventComponent(ev: JSCalendarEvent, form: Form, opts: Ctx, override: Ov
   w.add('dtstamp', {}, 'date-time', ev.updated ?? opts.now)
   if (ev.created !== undefined) w.addAt('created', 'created', {}, 'date-time', ev.created)
   if (override !== null) w.dateProp('recurrenceId', 'recurrence-id', override.rid, override.tz, override.form)
-  else if (ev.recurrenceId !== undefined) w.dateProp('recurrenceId', 'recurrence-id', ev.recurrenceId, ev.recurrenceIdTimeZone, form)
+  else if (ev.recurrenceId !== undefined)
+    w.dateProp('recurrenceId', 'recurrence-id', ev.recurrenceId, ev.recurrenceIdTimeZone, form)
   if (ev.sequence !== undefined) w.addAt('sequence', 'sequence', {}, 'integer', ev.sequence)
-  if (ev.title !== undefined) w.addAt('title', 'summary', ev.locale !== undefined ? { language: ev.locale } : {}, 'text', ev.title)
+  if (ev.title !== undefined)
+    w.addAt('title', 'summary', ev.locale !== undefined ? { language: ev.locale } : {}, 'text', ev.title)
   if (ev.description !== undefined) {
     const styled =
       extra(ic, 'description')?.name === 'styled-description' ||
       (ev.descriptionContentType ?? 'text/plain') !== 'text/plain'
-    if (styled) w.addAt('description', 'styled-description', { fmttype: ev.descriptionContentType ?? 'text/plain' }, 'text', ev.description)
+    if (styled)
+      w.addAt(
+        'description',
+        'styled-description',
+        { fmttype: ev.descriptionContentType ?? 'text/plain' },
+        'text',
+        ev.description,
+      )
     else w.addAt('description', 'description', {}, 'text', ev.description)
   }
   w.dateProp('start', 'dtstart', ev.start, ev.timeZone, form)
@@ -345,10 +406,13 @@ function eventComponent(ev: JSCalendarEvent, form: Form, opts: Ctx, override: Ov
       w.dateProp('duration', 'dtend', toLocalIn(utcEnd, endTz, zones), endTz, endForm)
     } else w.addAt('duration', 'duration', {}, 'duration', ev.duration)
   }
-  if (ev.recurrenceRule && override === null) w.addAt('recurrenceRule', 'rrule', {}, 'recur', recur(ev.recurrenceRule, ev, form, zones))
+  if (ev.recurrenceRule && override === null)
+    w.addAt('recurrenceRule', 'rrule', {}, 'recur', recur(ev.recurrenceRule, ev, form, zones))
   if (override === null) overrideDates(w, ev, form, opts)
   if (ev.organizerCalendarAddress !== undefined) {
-    const owner = Object.entries(ev.participants ?? {}).find(([, p]) => p.calendarAddress === ev.organizerCalendarAddress)
+    const owner = Object.entries(ev.participants ?? {}).find(
+      ([, p]) => p.calendarAddress === ev.organizerCalendarAddress,
+    )
     const params: Params = {}
     if (owner) {
       const [id, p] = owner
@@ -363,12 +427,15 @@ function eventComponent(ev: JSCalendarEvent, form: Form, opts: Ctx, override: Ov
   const participantComps = participantProps(w, ev)
   if (ev.keywords) w.add('categories', {}, 'text', ...set(ev.keywords))
   for (const c of set(ev.categories)) w.add('concept', {}, 'uri', c)
-  if (ev.privacy !== undefined && !(ic?.properties ?? []).some((q) => q[0] === 'class')) w.addAt('privacy', 'class', {}, 'text', CLASS[ev.privacy] ?? 'PRIVATE')
+  if (ev.privacy !== undefined && !(ic?.properties ?? []).some((q) => q[0] === 'class'))
+    w.addAt('privacy', 'class', {}, 'text', CLASS[ev.privacy] ?? 'PRIVATE')
   if (ev.color !== undefined) w.addAt('color', 'color', {}, 'text', ev.color)
   if (ev.priority !== undefined) w.addAt('priority', 'priority', {}, 'integer', ev.priority)
   if (ev.status !== undefined) w.addAt('status', 'status', {}, 'text', ev.status.toUpperCase())
-  if (ev.freeBusyStatus !== undefined) w.addAt('freeBusyStatus', 'transp', {}, 'text', ev.freeBusyStatus === 'free' ? 'TRANSPARENT' : 'OPAQUE')
-  if (ev.showWithoutTime === true && form !== 'date') w.addAt('showWithoutTime', 'show-without-time', {}, 'boolean', true)
+  if (ev.freeBusyStatus !== undefined)
+    w.addAt('freeBusyStatus', 'transp', {}, 'text', ev.freeBusyStatus === 'free' ? 'TRANSPARENT' : 'OPAQUE')
+  if (ev.showWithoutTime === true && form !== 'date')
+    w.addAt('showWithoutTime', 'show-without-time', {}, 'boolean', true)
   for (const [uid, rel] of Object.entries(ev.relatedTo ?? {})) relatedProp(w, uid, rel.relation)
   const locationComps = locationProps(w, ev)
   for (const [id, vl] of Object.entries(ev.virtualLocations ?? {}) as [string, VirtualLocation][]) {
@@ -401,7 +468,8 @@ function overrideDates(w: Writer, ev: JSCalendarEvent, form: Form, opts: Ctx): v
   for (const [rid, patch] of rdates) {
     const x = extra(w.ic, `recurrenceOverrides/${rid}`)
     const params = { ...tz, ...(x?.parameters ?? {}) }
-    if (x?.valueType === 'period' && typeof patch.duration === 'string') w.add('rdate', params, 'period', [fmt(rid), patch.duration])
+    if (x?.valueType === 'period' && typeof patch.duration === 'string')
+      w.add('rdate', params, 'period', [fmt(rid), patch.duration])
     else w.add('rdate', params, dateType, fmt(rid))
   }
 }
@@ -416,7 +484,10 @@ function isRdate(ev: JSCalendarEvent, rid: string, opts: Ctx): boolean {
 export function applyPatch(base: JSCalendarEvent, patch: PatchObject): JSCalendarEvent {
   const out = structuredClone(base) as unknown as Obj
   for (const [pointer, value] of Object.entries(patch)) {
-    const path = pointer.replace(/^\//, '').split('/').map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'))
+    const path = pointer
+      .replace(/^\//, '')
+      .split('/')
+      .map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'))
     let obj = out
     for (const seg of path.slice(0, -1)) {
       const next = obj[seg]
@@ -439,7 +510,11 @@ interface Ctx {
 /** JSCalendar Events → one VCALENDAR (§3): VTIMEZONEs for every TZID used, PRODID, METHOD for iTIP. */
 export function fromJSCalendar(events: readonly JSCalendarEvent[], opts: FromJSCalendarOptions = {}): JCal {
   const zones = opts.timeZones ?? intlTimeZones
-  const ctx: Ctx = { zones, now: `${new Date().toISOString().slice(0, 19)}Z`, ...(opts.isRuleInstance ? { isRuleInstance: opts.isRuleInstance } : {}) }
+  const ctx: Ctx = {
+    zones,
+    now: `${new Date().toISOString().slice(0, 19)}Z`,
+    ...(opts.isRuleInstance ? { isRuleInstance: opts.isRuleInstance } : {}),
+  }
   const comps: JCalComponent[] = []
   const tzids = new Set<string>()
   const custom = new Map<string, JCalComponent>()
@@ -457,12 +532,21 @@ export function fromJSCalendar(events: readonly JSCalendarEvent[], opts: FromJSC
     for (const t of main.tzids) tzids.add(t)
     const startMs = localMs(ev.start)
     first = Math.min(first, startMs)
-    last = Math.max(last, startMs, ev.recurrenceRule ? (ev.recurrenceRule.until ? localMs(ev.recurrenceRule.until) : startMs + 10 * 365 * 86400_000) : startMs)
+    last = Math.max(
+      last,
+      startMs,
+      ev.recurrenceRule
+        ? ev.recurrenceRule.until
+          ? localMs(ev.recurrenceRule.until)
+          : startMs + 10 * 365 * 86400_000
+        : startMs,
+    )
     const { recurrenceRule: _r, recurrenceOverrides, ...plain } = ev
     for (const [rid, patch] of Object.entries(recurrenceOverrides ?? {})) {
       if (isExclusion(patch)) continue
       const periodOnly =
-        extra(ev.iCalendar, `recurrenceOverrides/${rid}`)?.valueType === 'period' && keys(patch).every((k) => k === 'duration')
+        extra(ev.iCalendar, `recurrenceOverrides/${rid}`)?.valueType === 'period' &&
+        keys(patch).every((k) => k === 'duration')
       if (isRdate(ev, rid, ctx) && (keys(patch).length === 0 || periodOnly)) continue
       const instance = applyPatch({ ...(plain as JSCalendarEvent), start: rid }, patch)
       const o = eventComponent(instance, formOf(instance), ctx, { rid, tz: ev.timeZone, form })
