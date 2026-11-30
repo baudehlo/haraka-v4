@@ -98,20 +98,26 @@ function withoutReply(event: Json, addresses: ReadonlySet<string>): Json {
         .replace(/^mailto:/i, '')
         .toLowerCase(),
     )
+  const all = Object.entries((event.participants ?? {}) as Json)
+  const replyIds = new Set(all.filter(([, p]) => replying(p)).map(([id]) => id))
   const participants = Object.fromEntries(
-    Object.entries((event.participants ?? {}) as Json).map(([id, p]) => [
-      id,
-      replying(p) ? omit(p as Json, REPLY_FIELDS) : p,
-    ]),
+    all.map(([id, p]) => [id, replyIds.has(id) ? omit(p as Json, REPLY_FIELDS) : p]),
   )
+  // an override patches one participant field by path: `participants/<id>/<field>`
+  const replyPath = (key: string) => {
+    const [head, id, field] = key.split('/')
+    return (
+      head === 'participants' &&
+      replyIds.has(id as string) &&
+      (REPLY_FIELDS as readonly string[]).includes(field as string)
+    )
+  }
   const overrides = Object.fromEntries(
     Object.entries((event.recurrenceOverrides ?? {}) as Json).map(([rid, patch]) => [
       rid,
       Object.fromEntries(
         Object.entries(patch as Json).filter(
-          ([key]) =>
-            !PER_USER_EVENT.some((k) => key === k || key.startsWith(`${k}/`)) &&
-            !REPLY_FIELDS.some((f) => key.endsWith(`/${f}`)),
+          ([key]) => !PER_USER_EVENT.some((k) => key === k || key.startsWith(`${k}/`)) && !replyPath(key),
         ),
       ),
     ]),
@@ -127,7 +133,8 @@ export function onlyReplies(before: ParsedObject, next: ParsedObject, addresses:
   if (before.kind !== 'calendar' || next.kind !== 'calendar') return false
   const who = new Set(addresses.map((a) => a.toLowerCase()))
   const events = (p: ParsedCalendar) => p.events.map((e) => withoutReply(e as unknown as Json, who))
-  const index = (p: ParsedCalendar) => ({ ...p.index, alarms: [] })
+  // the index window (and the instances and alarms inside it) depends on when the bytes were parsed, not on them
+  const index = ({ index: { window: _w, instances: _i, alarms: _a, ...content } }: ParsedCalendar) => content
   return isDeepStrictEqual(events(before), events(next)) && isDeepStrictEqual(index(before), index(next))
 }
 

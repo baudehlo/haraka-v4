@@ -75,6 +75,24 @@ export const sqliteSharingHarness: SharingHarness = {
   },
 }
 
+/** store-sqlite on a directory that outlives the harness: the sharing crash loop reopens it after a kill. */
+export function sqliteDirHarness(dir: string): SharingHarness {
+  return {
+    name: 'sqlite',
+    async open() {
+      const driver = createSqliteDriver({ dir: path.join(dir, 'accounts') })
+      const index = createSqliteShareIndex(path.join(dir, 'sharing.sqlite'))
+      return {
+        driver,
+        blobs: createMemoryBlobStore(),
+        groupware: driver.groupware,
+        index,
+        destroy: () => driver.close(),
+      }
+    },
+  }
+}
+
 export type Who = keyof typeof CAST
 
 export interface World {
