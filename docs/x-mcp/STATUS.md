@@ -6,7 +6,7 @@
   RFC 9728 metadata, 401/403 challenges with scopes, Origin check, per-token rate limit, audit line per call.
 - User tools over `JmapServer.call`: mail (search, get, thread, mailboxes, draft, update, trash, send with MRTR
   confirmation), calendar (calendars, events expanded, free/busy, create/update/delete), contacts (search, create,
-  update), Sieve filters (get, update with validation).
+  update), Sieve filters (get, update with validation; a script that sends mail needs `mail:send`, DECISIONS M25).
 - `@haraka/auth`: OAuth 2.1 authorization server (code + PKCE S256, refresh rotation, RFC 8414, 9207, 7591, 7009,
   client ID metadata documents, consent page, grants API for users and operators).
 - `@haraka/jmap`: `JmapServer.call`, `jmapServerRef`.
@@ -48,7 +48,7 @@
 ## Re-run
 
 ```sh
-node --test 'packages/mcp/test/**/*.test.ts'
+node --test 'packages/mcp/test/**/*.test.ts' packages/sieve/test/sending.test.ts
 node --test packages/auth/test/oauth.test.ts packages/jmap/test/call.test.ts packages/admin-ui/test/clients.test.ts
 node --test packages/bundle/test/quickstart.test.ts
 ```

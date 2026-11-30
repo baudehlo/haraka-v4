@@ -17,3 +17,5 @@
    (`DELETE /api/v1/me/oauth/grants/<id>`, cookie + `X-CSRF-Token`); operators: `GET/DELETE /api/v1/oauth/grants`
    with `?principal=<id>`. The API is in `@haraka/auth`; I can build the admin-ui part if wanted.
 6. **docs/decisions/README.md**: add `docs/x-mcp/DECISIONS.md` to "Decisions by area".
+7. **CHANGELOG.md** (Unreleased): `feat(mcp): Sieve that sends needs mail:send` and
+   `feat(sieve): sendingCommands, includedScripts`.

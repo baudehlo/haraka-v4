@@ -46,7 +46,7 @@ want to allow, and press **Allow**.
 | Send mail as you (`mail:send`) | send a draft or a new message |
 | Calendars (`calendar:read`, `calendar:write`) | list events, free/busy, create, change and delete events |
 | Contacts (`contacts:read`, `contacts:write`) | search, create and change contacts |
-| Mail filters (`filters:write`) | read and replace your Sieve filters |
+| Mail filters (`filters:write`) | read and replace your Sieve filters; filters that forward, auto-reply, notify or reject also need `mail:send` |
 
 Sending is off unless you tick it. Without it the assistant can only save drafts for you to review and send. Clients
 that support it ask you to confirm the recipients and subject before each send.

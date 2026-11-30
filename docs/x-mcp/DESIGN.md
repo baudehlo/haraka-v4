@@ -61,7 +61,7 @@ reference client in protocol tests.
 | calendar:write | `calendar_create_event`, `calendar_update_event`, `calendar_delete_event` | delete destructive |
 | contacts:read | `contacts_search` | readOnly |
 | contacts:write | `contacts_create`, `contacts_update` | |
-| filters:write | `filters_get`, `filters_update` (Sieve, validated before activation) | update destructive |
+| filters:write | `filters_get`, `filters_update` (Sieve, validated before activation; scripts that send mail need `mail:send` too, M25) | update destructive |
 | admin | `queue_stats`, `queue_list`, `queue_inspect`, `queue_retry`, `queue_discard`, `server_health`, `dns_doctor`, `account_list`, `account_create`, `account_disable`, `account_app_password`, `delivery_results` | discard/disable destructive |
 
 Mail content returned by any tool sits in `structuredContent` under `untrusted` (with `"trust": "untrusted-email-content"`),

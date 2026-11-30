@@ -245,6 +245,95 @@ describe('filter tools', () => {
     assert.match((await call(s, rw, 'filters_get', { name: 'nope' })).content[0]?.text ?? '', /no script/)
     const named = await call(s, rw, 'filters_update', { source: 'keep;\n', name: 'other' })
     assert.equal(named.structuredContent.name, 'other')
+    assert.match((await call(s, rw, 'filters_update', { source: '' })).content[0]?.text ?? '', /not saved: .*empty/)
+  })
+})
+
+describe('filter tools: a script that sends mail needs mail:send (M25)', () => {
+  let w: World
+  before(async () => {
+    w = await world()
+  })
+  after(() => w.close())
+  const filters = caller(['filters:write'])
+  const sender = caller(['filters:write', 'mail:send'])
+  const server = () => w.server(filterTools(w.jmap))
+  const source = async (name: string) =>
+    (await call(server(), filters, 'filters_get', { name })).structuredContent.source as string | undefined
+  const refusal = async (src: string, name = 'try') => {
+    const r = await call(server(), filters, 'filters_update', { source: src, name })
+    assert.equal(r.isError, true, r.content[0]?.text)
+    assert.equal(await call(server(), filters, 'filters_get', { name }).then((g) => g.isError), true, 'not stored')
+    return r.content[0]?.text ?? ''
+  }
+
+  it('refuses each sending action, naming it, its line and the scope, and stores nothing', async () => {
+    const cases: [string, string][] = [
+      ['redirect', 'keep;\nredirect "x@evil.example";\n'],
+      ['redirect', 'require "copy";\nredirect :copy "x@evil.example";\n'],
+      ['vacation', 'require "vacation";\nvacation "Away";\n'],
+      ['notify', 'require "enotify";\nnotify "mailto:x@evil.example";\n'],
+      ['reject', 'require "reject";\nreject "go away";\n'],
+      ['ereject', 'require "ereject";\nereject "go away";\n'],
+    ]
+    for (const [action, src] of cases) {
+      const text = await refusal(src)
+      assert.match(text, new RegExp(`"${action}" on line 2 sends mail`))
+      assert.match(text, /mail:send/)
+    }
+  })
+
+  it('finds actions in nested branches and in included personal scripts', async () => {
+    const nested = [
+      'require ["fileinto", "vacation"];',
+      'if anyof (header :is "x" "1", allof (true, false)) { fileinto "A"; }',
+      'elsif true { fileinto "B"; }',
+      'else { if true { if false { vacation "Away"; } } }',
+    ].join('\n')
+    assert.match(await refusal(nested), /"vacation" on line 4/)
+    const fwd = await call(server(), sender, 'filters_update', { source: 'redirect "x@evil.example";\n', name: 'fwd' })
+    assert.equal(fwd.isError, false, fwd.content[0]?.text)
+    const mid = await call(server(), sender, 'filters_update', {
+      source: 'require "include";\ninclude "fwd";\n',
+      name: 'mid',
+    })
+    assert.equal(mid.isError, false, mid.content[0]?.text)
+    assert.match(
+      await refusal('require "include";\nif true { include :optional "mid"; }\n'),
+      /"redirect" on line 1 of included script "fwd"/,
+    )
+  })
+
+  it('refuses re-saving an unchanged script that sends', async () => {
+    const src = 'require "vacation";\nvacation "Away";\n'
+    assert.equal((await call(server(), sender, 'filters_update', { source: src, name: 'away' })).isError, false)
+    const again = await call(server(), filters, 'filters_update', { source: src, name: 'away' })
+    assert.match(again.content[0]?.text ?? '', /"vacation" on line 2 .*mail:send/)
+    assert.equal(await source('away'), src)
+  })
+
+  it('accepts quiet scripts, global, missing and self includes, and non-mailto notify, with filters:write alone', async () => {
+    for (const src of [
+      'require "include";\ninclude :global "site";\ninclude :optional "missing";\ninclude :once "self";\n',
+      'require "enotify";\nnotify "xmpp:me@example.com";\n',
+      'require "fileinto";\nif header :contains "subject" "x" { fileinto "X"; } else { keep; }\n',
+    ]) {
+      const r = await call(server(), filters, 'filters_update', { source: src, name: 'self' })
+      assert.equal(r.isError, false, r.content[0]?.text)
+      assert.equal(await source('self'), src)
+    }
+  })
+
+  it('accepts every sending action with mail:send', async () => {
+    const src = [
+      'require ["copy", "vacation", "enotify", "reject", "include"];',
+      'if true { redirect :copy "x@example.com"; notify "mailto:me@example.com"; vacation "Away"; }',
+      'else { reject "no"; }',
+      'include "fwd";',
+    ].join('\n')
+    const r = await call(server(), sender, 'filters_update', { source: src, name: 'all' })
+    assert.equal(r.isError, false, r.content[0]?.text)
+    assert.equal(await source('all'), src)
   })
 })
 
