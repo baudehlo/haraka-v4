@@ -40,6 +40,7 @@ import {
   logger as legacyLogger,
   outbound as legacyOutbound,
   registry as legacyRegistry,
+  renameV3Plugins,
 } from '@haraka/legacy'
 import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
@@ -247,21 +248,18 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const pluginsText = await rawText(loader, 'plugins')
   // v3 kept the XCLIENT peers in config/xclient.hosts (xclient plugin); the session's built-in XCLIENT honours both
   const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
-  const file = parsePluginsFile(pluginsText)
   const configOf = pluginConfig(loader)
   const pluginRoot = root ?? process.cwd()
+  // the embedder's plugins and the install's own plugins/<name> files: v3 names and built-ins never shadow them
+  const ownPlugin = (name: string) =>
+    (options.plugins ?? []).some((d) => d.name === name) ||
+    ['.ts', '.mjs', '.js'].some((ext) => fs.existsSync(path.join(pluginRoot, 'plugins', `${name}${ext}`)))
+  const file = renameV3Plugins(parsePluginsFile(pluginsText), (text) => boot.notice(text), ownPlugin)
   const loaded = await loadPlugins({
     file,
     root: pluginRoot,
-    // built-in native plugins load only when config/plugins names them
-    // an install's own plugins/<name> file wins over a built-in of that name, as v3's plugins/ dir won over its core
-    byValue: [
-      ...(options.plugins ?? []),
-      ...builtinPlugins(configDir).filter(
-        (d) =>
-          !['.ts', '.mjs', '.js'].some((ext) => fs.existsSync(path.join(pluginRoot, 'plugins', `${d.name}${ext}`))),
-      ),
-    ],
+    // built-in native plugins load only when config/plugins names them; the install's own file of a name wins
+    byValue: [...(options.plugins ?? []), ...builtinPlugins(configDir).filter((d) => !ownPlugin(d.name))],
     fallbackDirs: [bundledPluginsDir],
     config: (def, binding) => configOf(def, binding),
     legacy: async (_source, binding) => {

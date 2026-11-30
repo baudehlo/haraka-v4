@@ -339,4 +339,24 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
       fs.rmSync(path.join(cfg(), 'tarpit.timeout'))
     }
   })
+
+  it('loads a v3 renamed plugin under its new name (max_unrecognized_commands → limit)', async () => {
+    const dir = path.join(root, 'node_modules', 'haraka-plugin-limit')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"haraka-plugin-limit","main":"index.js"}')
+    fs.writeFileSync(
+      path.join(dir, 'index.js'),
+      "exports.hook_unrecognized_command = function (next) { next(DENYDISCONNECT, 'limit stand-in') }\n",
+    )
+    const s = await serve(['max_unrecognized_commands'])
+    try {
+      const c = await Client.connect(s.port)
+      await c.read()
+      assert.equal(await c.send('XFROB'), '521 limit stand-in')
+      c.close()
+    } finally {
+      await s.stop()
+      fs.rmSync(dir, { recursive: true })
+    }
+  })
 })

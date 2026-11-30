@@ -1,4 +1,5 @@
 import type { AnyPluginDefinition } from '@haraka/core'
+import { authBridgePlugin, authProxyPlugin } from './auth-proxy.ts'
 import { flatFilePlugin } from './flat-file.ts'
 import { lmtpPlugin } from './lmtp.ts'
 import { builtInNotices } from './notices.ts'
@@ -8,6 +9,15 @@ import { smtpProxyPlugin } from './smtp-proxy.ts'
 import { statusPlugin } from './status.ts'
 import { toobusyPlugin } from './toobusy.ts'
 
+export {
+  authBridgePlugin,
+  authBridgeSchema,
+  authProxyPlugin,
+  authProxySchema,
+  parseHost,
+  proxyAuth,
+  proxyDirectory,
+} from './auth-proxy.ts'
 export { bodyTexts } from './body-text.ts'
 export { valueFile } from './define.ts'
 export { type FlatFileConfig, flatFileDirectory, flatFilePlugin, flatFileSchema } from './flat-file.ts'
@@ -28,6 +38,8 @@ export function bundledPlugins(): AnyPluginDefinition[] {
     smtpProxyPlugin(),
     lmtpPlugin,
     flatFilePlugin(),
+    authProxyPlugin,
+    authBridgePlugin,
     preventCredentialLeaksPlugin,
     ...builtInNotices,
   ]
