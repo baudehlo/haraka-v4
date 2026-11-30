@@ -35,7 +35,8 @@ async function server(sections: Record<string, Record<string, unknown>>) {
 }
 
 const ask = (c: Client, line: string): Promise<string> => Promise.race([c.send(line), c.closed.then(() => 'closed')])
-const MSG = (body = 'hello') => `From: <a@x.test>\r\nTo: <b@example.com>\r\nSubject: hi\r\n\r\n${body}\r\n`
+const MSG = (body = 'hello', extra = '') =>
+  `From: <a@x.test>\r\nTo: <b@example.com>\r\nSubject: hi\r\n${extra}\r\n${body}\r\n`
 
 async function send(port: number, opts: { rcpts?: string[]; body?: string } = {}) {
   const c = await Client.connect(port)
@@ -336,6 +337,8 @@ describe('MTA Hooks chains, grants and actions', () => {
       const s = await server({ 'mtahooks.p': section(sc, { timeout_ms: 200, on_failure: 'tempfail' }) })
       assert.match((await send(s.port)).rcpt as string, /^451 4\.3\.0/)
     }
+    const atConnect = await server({ 'mtahooks.p': section(broken, { stages: 'connect', on_failure: 'tempfail' }) })
+    assert.match((await send(atConnect.port)).greeting as string, /^421 /)
     const wrong = await scanner()
     const s = await server({ 'mtahooks.p': section(wrong, { token: 'wrong', on_failure: 'tempfail' }) })
     assert.match((await send(s.port)).rcpt as string, /^451 4\.3\.0/)
@@ -377,5 +380,87 @@ describe('MTA Hooks chains, grants and actions', () => {
     assert.equal(sc.registrations.size, 1)
     assert.equal(sc.deleted.length, 1)
     assert.match((await send(s.port)).dot as string, /^250/)
+  })
+
+  it('removes and edits header fields, writes findings, and passes session data to the transaction', async () => {
+    const seen: HookRequest[] = []
+    const first = await scripted((r) => {
+      if (r.stage === 'connect') return [{ op: 'add', path: '/ext/org.example.session', value: { seen: true } }]
+      if (r.stage !== 'data') return []
+      const i = (r.message?.headers ?? []).findIndex((h) => h.name === 'Subject')
+      const dup = (r.message?.headers ?? []).findIndex((h) => h.name === 'X-Dup')
+      return [
+        { op: 'remove', path: `/message/headers/${i}` },
+        { op: 'remove', path: `/message/headers/${dup - 1}` },
+        { op: 'add', path: '/message/headers/-', value: { name: 'Subject', value: ' [tagged] hi' } },
+        { op: 'add', path: '/ext/com.harakamail/findings/one', value: { score: 3 } },
+        { op: 'replace', path: '/envelope/from/address', value: null },
+      ]
+    })
+    const second = await scripted((r) => {
+      seen.push(r)
+      return []
+    })
+    const s = await server({
+      'mtahooks.one': section(first, {
+        stages: 'connect,ehlo,data',
+        properties: '/message/headers',
+        grant: ['/message/headers', '/ext/com.harakamail/findings/one', '/ext/org.example.session', '/envelope/from'],
+      }),
+      'mtahooks.two': section(second, { stages: 'ehlo,data', properties: '/ext,/message/headers' }),
+    })
+    const c = await Client.connect(s.port)
+    await c.read()
+    await ask(c, 'HELO client.test')
+    await ask(c, 'MAIL FROM:<a@x.test>')
+    await ask(c, 'RCPT TO:<b@example.com>')
+    await ask(c, 'DATA')
+    assert.match(await ask(c, `${MSG('hello', 'X-Dup: same\r\nX-Other: o\r\nX-Dup: same\r\n')}.`), /^250/)
+    c.close()
+    const data = seen.find((r) => r.stage === 'data')
+    assert.deepEqual(data?.ext?.['org.example.session'], { seen: true })
+    assert.deepEqual((data?.ext?.['com.harakamail']?.findings as Record<string, unknown>)?.one, { score: 3 })
+    assert.equal(seen.find((r) => r.stage === 'ehlo')?.stage, 'ehlo')
+    const [q] = [...s.queue.items.values()]
+    const text = q?.body.toString() ?? ''
+    assert.match(text, /Subject: \[tagged\] hi\r\n\r\n/)
+    assert.doesNotMatch(text, /Subject: hi/)
+    assert.match(text, /From: <a@x\.test>\r\nTo: <b@example\.com>\r\nX-Other: o\r\nX-Dup: same\r\nSubject/)
+    assert.equal(String(q?.item.mailFrom), '<>')
+  })
+
+  it('applies a filter, discards a recipient at data, and uses default texts', async () => {
+    const sc = await scripted((r) => {
+      if (r.stage === 'rcpt')
+        return [
+          { op: 'replace', path: '/action', value: 'reject' },
+          { op: 'replace', path: '/response', value: { code: 451, enhancedCode: '4.2.0', message: '' } },
+        ]
+      if (r.stage === 'data') return [{ op: 'replace', path: '/envelope/to/0/status', value: 'discarded' }]
+      return []
+    })
+    const s = await server({
+      'mtahooks.p': section(sc, {
+        filter: '{"envelopeTo": "*@limited.test"}',
+        grant: ['/action', '/response', '/envelope'],
+      }),
+    })
+    const r = await send(s.port, { rcpts: ['x@limited.test', 'b@example.com'] })
+    assert.match(r.rcpt as string, /^451 4\.2\.0 Try again later\|250/)
+    assert.match(r.dot as string, /^250/)
+    assert.equal(sc.hooks.filter((h) => h.request.stage === 'rcpt').length, 1)
+    assert.equal(s.queue.items.size, 1)
+    const bye = await scripted(() => [
+      { op: 'replace', path: '/action', value: 'disconnect' },
+      { op: 'replace', path: '/response', value: { code: 421, message: '' } },
+    ])
+    const s2 = await server({ 'mtahooks.p': section(bye, { stages: 'mail' }) })
+    assert.match((await send(s2.port)).mail as string, /^421 4\.7\.0 Closing connection/)
+    const no = await scripted(() => [
+      { op: 'replace', path: '/action', value: 'reject' },
+      { op: 'replace', path: '/response', value: { code: 553, message: '' } },
+    ])
+    const s3 = await server({ 'mtahooks.p': section(no, { stages: 'mail' }) })
+    assert.match((await send(s3.port)).mail as string, /^553 5\.7\.1 Rejected/)
   })
 })
