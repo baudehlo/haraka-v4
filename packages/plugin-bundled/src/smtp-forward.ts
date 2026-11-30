@@ -3,14 +3,14 @@ import {
   type Logger,
   type Reply,
   reject,
-  type CertStore,
   type HookCtx,
   type MessageBody,
   type StandardSchemaV1,
   tempfail,
 } from '@haraka/core'
 import type { SmtpHooks } from '@haraka/smtp'
-import { SmtpClient, SmtpFailure, socketDialer } from '@haraka/outbound'
+import { SmtpClient } from '@haraka/outbound'
+import { failed, type Outcome, openDownstream } from './downstream.ts'
 import { definePlugin } from './define.ts'
 
 /** One route: `[main]`, or a `[domain]` / `[user@domain]` section with `[main]` filling the keys it leaves out. */
@@ -118,20 +118,7 @@ export function routeFor(cfg: ForwardConfig, from: Address | null, rcpts: readon
 
 const nextHop = (r: ForwardRoute) => `${r.host}:${r.port}`
 
-// WHY: a client connection never asks its certificate store; the wire driver reads it only for servers
-/* node:coverage ignore next 1 */
-const NO_CERTS: CertStore = { name: 'none', lookup: () => Promise.resolve(null) }
-
-type Outcome = { ok: true; reply: Reply } | { ok: false; reply: Reply; temporary: boolean }
-
-const failed = (err: unknown): Outcome => {
-  // WHY: anything but an SMTP failure is a bug, which the kernel answers like any plugin crash (4xx)
-  /* node:coverage ignore next 1 */
-  if (!(err instanceof SmtpFailure)) throw err
-  return { ok: false, temporary: err.reply.code < 500, reply: err.reply }
-}
-
-/** One downstream session: connect, STARTTLS when asked and offered, AUTH, then each message's transaction. */
+/** One downstream session per transaction; each recipient batch is one downstream transaction. */
 async function forward(
   cfg: ForwardConfig,
   r: ForwardRoute,
@@ -139,59 +126,19 @@ async function forward(
   body: () => ReadableStream<Uint8Array>,
   opts: { helo: string; log: Logger; signal: AbortSignal },
 ): Promise<Outcome> {
-  let client: SmtpClient
-  try {
-    client = await SmtpClient.connect(
-      {
-        ip: r.host,
-        port: r.port,
-        servername: r.host,
-        tls: {
-          mode: 'starttls',
-          certStore: NO_CERTS,
-          ...(cfg.tls.minVersion ? { minVersion: cfg.tls.minVersion } : {}),
-        },
-        connectTimeoutMs: cfg.main.connect_timeout * 1000,
-      },
-      { helo: opts.helo, mode: 'smtp', timeouts: { greetingMs: 30_000, commandMs: 30_000, dataEndMs: 600_000 } },
-      socketDialer,
-      opts.log,
-      opts.signal,
-    )
-  } catch (err) {
-    return failed(err)
-  }
-  const out = await session(client, cfg, r, envelope, body).catch(failed)
+  const client = await openDownstream(cfg, r, opts)
+  if (!(client instanceof SmtpClient)) return client
+  const out = await transactions(client, cfg, envelope, body).catch(failed)
   void client.quit()
   return out
 }
 
-async function session(
+async function transactions(
   client: SmtpClient,
   cfg: ForwardConfig,
-  r: ForwardRoute,
   envelope: { from: string; rcpts: readonly string[] },
   body: () => ReadableStream<Uint8Array>,
 ): Promise<Outcome> {
-  const useTls = r.enable_tls && !cfg.tls.no_tls_hosts.includes(r.host)
-  const mustTls = cfg.tls.force_tls_hosts.includes(r.host)
-  if ((useTls || mustTls) && client.capabilities.has('STARTTLS')) {
-    const tls = await client.starttls()
-    if (cfg.tls.rejectUnauthorized && !tls.verified) {
-      return {
-        ok: false,
-        temporary: true,
-        reply: { code: 451, enhanced: '4.7.5', lines: [`${r.host}: certificate not verified`] },
-      }
-    }
-  } else if (mustTls) {
-    return {
-      ok: false,
-      temporary: true,
-      reply: { code: 451, enhanced: '4.7.4', lines: [`${r.host} does not offer STARTTLS`] },
-    }
-  }
-  if (r.auth_user) await client.auth(r.auth_user, r.auth_pass)
   const batches = cfg.main.one_message_per_rcpt ? envelope.rcpts.map((a) => [a]) : [envelope.rcpts]
   let last: Reply | null = null
   for (const [i, rcpts] of batches.entries()) {
