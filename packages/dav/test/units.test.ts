@@ -25,6 +25,7 @@ describe('fromGroupwareError', () => {
       ['GW_OVER_QUOTA', 507],
       ['GW_LIMIT', 507],
       ['GW_FORBIDDEN', 403],
+      ['GW_NO_PERMISSION', 403],
       ['GW_UNAVAILABLE', 503],
       ['GW_CORRUPT', 500],
     ]

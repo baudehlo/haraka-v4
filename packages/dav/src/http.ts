@@ -98,6 +98,7 @@ export function fromGroupwareError(err: unknown, kind: CollectionKind, conflictH
     case 'GW_LIMIT':
       return new DavError(507)
     case 'GW_FORBIDDEN':
+    case 'GW_NO_PERMISSION':
       return new DavError(403)
     case 'GW_UNAVAILABLE':
       return new DavError(503, null, { 'retry-after': '30' })

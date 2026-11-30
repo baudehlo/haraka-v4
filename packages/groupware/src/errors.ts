@@ -28,6 +28,8 @@ export type GroupwareErrorCode =
   | 'GW_LIMIT'
   /** The operation is never allowed here (deleting the scheduling inbox, MOVE of a collection): 403; JMAP `forbidden`. */
   | 'GW_FORBIDDEN'
+  /** The actor lacks the right on a collection it knows (sharing, RFC 3744 §7.1.1): 403; JMAP `forbidden`. */
+  | 'GW_NO_PERMISSION'
   /** Store process down, database unreachable, lock timeout: 503. */
   | 'GW_UNAVAILABLE'
   /** Checksum or invariant failure found on read. */

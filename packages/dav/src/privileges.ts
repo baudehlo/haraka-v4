@@ -1,3 +1,4 @@
+import { hasAnyRight, hasRights, KNOWN_RIGHTS, type Rights } from '@haraka/core'
 import { type DavPath, SCHEDULE_INBOX, SCHEDULE_OUTBOX } from './paths.ts'
 
 export const NS = {
@@ -17,6 +18,10 @@ export type DavPrivilege =
   | '{DAV:}bind'
   | '{DAV:}unbind'
   | '{DAV:}read-current-user-privilege-set'
+  | '{DAV:}read-acl'
+  | '{DAV:}write-acl'
+  /** draft-pot-webdav-resource-sharing §4.2. */
+  | '{DAV:}share'
   | '{urn:ietf:params:xml:ns:caldav}read-free-busy'
   | '{urn:ietf:params:xml:ns:caldav}schedule-deliver'
   | '{urn:ietf:params:xml:ns:caldav}schedule-deliver-invite'
@@ -142,4 +147,79 @@ function prune(nodes: readonly PrivilegeNode[], keep: ReadonlySet<DavPrivilege>)
 /** DAV:supported-privilege-set of a resource: the tree cut down to what its owner can hold. */
 export function supportedPrivileges(resource: DavResourceType): readonly PrivilegeNode[] {
   return prune(TREE, new Set(OWNER[resource]))
+}
+
+/**
+ * A privilege and the rights letters that grant it to a non-owner; `known` means any of `KNOWN_RIGHTS`
+ * (docs/s0-share/DESIGN.md §1). Collections and objects read their own ACL; homes, the scheduling inbox and the
+ * outbox read the owner's calendar account template.
+ */
+type RightsRule = readonly [privilege: DavPrivilege, letters: Rights | 'known']
+
+const COLLECTION_RULES: readonly RightsRule[] = [
+  [D('read'), 'r'],
+  [D('read-current-user-privilege-set'), 'known'],
+  [C('read-free-busy'), '0'],
+  // per-user properties only; owner-level ones (description, components) also need `x`, checked by the handler
+  [D('write-properties'), 'known'],
+  [D('write-content'), 'w'],
+  [D('bind'), 'i'],
+  [D('unbind'), 'te'],
+  [D('write'), 'lwite'],
+  [D('read-acl'), 'a'],
+  [D('write-acl'), 'a'],
+  [D('share'), 'a'],
+]
+
+const OBJECT_RULES: readonly RightsRule[] = [
+  [D('read'), 'r'],
+  [D('read-current-user-privilege-set'), 'known'],
+  [C('read-free-busy'), '0'],
+  [D('write'), 'w'],
+  [D('write-properties'), 'w'],
+  [D('write-content'), 'w'],
+]
+
+const SHARED_RULES: Readonly<Partial<Record<DavResourceType, readonly RightsRule[]>>> = {
+  calendar: COLLECTION_RULES,
+  addressbook: COLLECTION_RULES.filter(([p]) => p !== C('read-free-busy')),
+  'calendar-object': OBJECT_RULES,
+  'address-object': OBJECT_RULES.filter(([p]) => p !== C('read-free-busy')),
+  // deleting a collection also needs `x` on it, checked by the handler
+  'calendar-home': [
+    [D('read'), 'known'],
+    [D('read-current-user-privilege-set'), 'known'],
+    [D('bind'), 'k'],
+    [D('unbind'), 'known'],
+  ],
+  'addressbook-home': [
+    [D('read'), 'known'],
+    [D('read-current-user-privilege-set'), 'known'],
+    [D('bind'), 'k'],
+    [D('unbind'), 'known'],
+  ],
+  'schedule-inbox': [
+    [D('read'), 'r'],
+    [D('read-current-user-privilege-set'), 'r'],
+    [D('unbind'), 'te'],
+  ],
+  'schedule-outbox': [
+    [D('read'), 'r'],
+    [D('read-current-user-privilege-set'), 'r'],
+    [C('schedule-send'), 'riw1'],
+    [C('schedule-send-invite'), 'iw'],
+    [C('schedule-send-reply'), '1'],
+    [C('schedule-send-freebusy'), 'r'],
+  ],
+}
+
+/**
+ * DAV:current-user-privilege-set of another principal's resource from its rights (docs/s0-share/DESIGN.md §1), on top
+ * of what every authenticated principal holds (inbox delivery, principals).
+ */
+export function sharedPrivileges(resource: DavResourceType, rights: Rights): readonly DavPrivilege[] {
+  const out = new Set(AUTHENTICATED[resource] ?? [])
+  for (const [privilege, letters] of SHARED_RULES[resource] ?? [])
+    if (letters === 'known' ? hasAnyRight(rights, KNOWN_RIGHTS) : hasRights(rights, letters)) out.add(privilege)
+  return [...out]
 }
