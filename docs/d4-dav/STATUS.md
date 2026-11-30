@@ -1,0 +1,39 @@
+# d4-dav STATUS
+
+Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware composition in `packages/haraka`
+(`store-service.ts`, `test/dav.test.ts`) and the `@haraka/dav` lines in quickstart and `examples/suite`.
+
+## Done
+
+- WebDAV core (RFC 4918): PROPFIND Depth 0/1 (infinity and missing Depth refused), propname/allprop/include,
+  PROPPATCH (atomic, protected properties 403 + 424, dead properties on collections), MKCOL and extended MKCOL
+  (RFC 5689), GET/HEAD/PUT/DELETE with strong ETags, If-Match/If-None-Match (lists, `*`, weak tags), COPY/MOVE within
+  the home (Overwrite, 502 for another host), 409/412/403/405/507 cases, OPTIONS with the DAV header.
+- RFC 5397 current-user-principal, RFC 3744 current-user-privilege-set / supported-privilege-set / owner /
+  principal-collection-set, RFC 6578 sync-collection (store tokens, tombstones, limit, 507 truncation), RFC 6764
+  well-known redirects.
+- CardDAV (RFC 6352) on d1's codec: addressbook-home-set, supported-address-data, max-resource-size,
+  addressbook-query (prop-filter, param-filter, text-match with three collations, is-not-defined, anyof/allof, limit),
+  addressbook-multiget, address-data with vCard 3.0/4.0 conversion and property selection, GET negotiation,
+  no-uid-conflict with the existing href.
+- Composition: the `store` service provides `groupwareServiceRef` on the same driver with `dav.ini` limits and names;
+  `@haraka/dav` in quickstart and `examples/suite` services; `dav.ini` written by quickstart. The in-process SQLite
+  driver is now closed on drain.
+- Tests: `packages/dav/test` (XML, WebDAV, CardDAV, units), `packages/haraka/test/dav.test.ts` (SQLite composition,
+  Basic via the directory, the web verifier). Coverage of `packages/dav/src`: 99.8% lines, 96.4% branches, 98.3%
+  functions; `paths.ts`/`privileges.ts` 100%.
+
+## Gaps
+
+- No groupware quota (V14) and no other users' principals (V4): both wait for a directory lookup by account (R2).
+- Store processes do not shut down after an account was opened (R3, store-sqlite).
+- Oracles not run yet: tsdav client test, CalDAVTester CardDAV suites, Radicale differential (`conformance/dav`).
+- No expand-property / principal-property-search REPORTs (iOS uses them for discovery niceties, not for sync).
+
+## Re-run
+
+```sh
+node --test packages/dav/test/*.test.ts packages/haraka/test/dav.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/dav/src/**' --test-force-exit packages/dav/test/*.test.ts packages/haraka/test/dav.test.ts
+npm run ci
+```

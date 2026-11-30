@@ -69,6 +69,7 @@ const SERVICES = [
   '@haraka/imap',
   '@haraka/pop3',
   '@haraka/jmap',
+  '@haraka/dav',
   '@haraka/webmail',
   '@haraka/autoconfig',
   '@haraka/onboard',
@@ -164,6 +165,7 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
     'config/imap.ini': ini({ listener: { imap: `${ip6}:${ports.imap}`, imaps: `${ip6}:${ports.imaps}` } }),
     'config/pop3.ini': ini({ listener: { pop3: `${ip6}:${ports.pop3}`, pop3s: `${ip6}:${ports.pop3s}` } }),
     'config/jmap.ini': ini({ main: { hostname: o.host, public_url: url } }),
+    'config/dav.ini': ini({ main: { allow_insecure: false } }),
     'config/webmail.ini': ini({ main: { title: `${o.domain} mail` } }),
     'config/autoconfig.ini': ini({ main: { host: o.host, name: o.domain }, mta_sts: { mode: 'testing' } }),
     'config/onboard.ini': ini({

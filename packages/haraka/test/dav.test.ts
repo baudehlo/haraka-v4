@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { type DirectoryBackend, directoryServiceRef, webAuthServiceRef } from '@haraka/auth'
+import type { AccountId } from '@haraka/core'
+import { groupwareServiceRef } from '@haraka/groupware'
+import { memoryDirectory } from '../../deliver/test/support/directory.ts'
+import { type Started, start } from './support.ts'
+
+const directory: DirectoryBackend = {
+  ...memoryDirectory({
+    principals: [{ name: 'alice', emails: ['alice@local.test'], account: 'acct-alice' as AccountId }],
+  }),
+  verifyPassword: async (_id, password) =>
+    ({ ok: password === 'secret' }) as Awaited<ReturnType<DirectoryBackend['verifyPassword']>>,
+}
+
+const VCARD = 'BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c1\r\nFN:Carol\r\nEMAIL:carol@x.test\r\nEND:VCARD\r\n'
+
+describe('dav composition: store-sqlite groupware, dav.ini, the @haraka/dav service', () => {
+  let s: Started
+  let dir: string
+  before(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-dav-compose-'))
+    s = await start(
+      {
+        services: ['store', '@haraka/dav'],
+        store: {
+          main: { driver: 'sqlite', blob: 'memory', search: 'none' },
+          sqlite: { dir: path.join(dir, 'accounts') },
+          processes: { count: 0 },
+        },
+        dav: {
+          main: { allow_insecure: true },
+          addressbook: { default_name: 'My Cards' },
+          limits: { max_resource_size: '200B' },
+        },
+      },
+      { services: [{ ref: directoryServiceRef, impl: directory }] },
+    )
+  })
+  after(async () => {
+    await s?.stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  const dav = (method: string, p: string, body?: string, headers: Record<string, string> = {}, password = 'secret') =>
+    fetch(`http://127.0.0.1:${s.http}${p}`, {
+      method,
+      redirect: 'manual',
+      headers: { authorization: `Basic ${Buffer.from(`alice@local.test:${password}`).toString('base64')}`, ...headers },
+      ...(body !== undefined && { body }),
+    })
+
+  it('provides the groupware store beside the mail store', () => {
+    assert.ok(s.server.services.find(groupwareServiceRef))
+  })
+
+  it('redirects the well-known paths without credentials (RFC 6764)', async () => {
+    const res = await fetch(`http://127.0.0.1:${s.http}/.well-known/carddav`, { redirect: 'manual' })
+    assert.equal(res.status, 301)
+    assert.equal(res.headers.get('location'), '/dav/')
+  })
+
+  it('stores a card in the default address book named by dav.ini, in the account file', async () => {
+    const put = await dav('PUT', '/dav/addressbooks/acct-alice/default/c1.vcf', VCARD, { 'content-type': 'text/vcard' })
+    assert.equal(put.status, 201)
+    assert.equal(await (await dav('GET', '/dav/addressbooks/acct-alice/default/c1.vcf')).text(), VCARD)
+    const ms = await (
+      await dav(
+        'PROPFIND',
+        '/dav/addressbooks/acct-alice/default/',
+        '<d:propfind xmlns:d="DAV:"><d:prop><d:displayname/></d:prop></d:propfind>',
+        { depth: '0' },
+      )
+    ).text()
+    assert.match(ms, /<d:displayname>My Cards<\/d:displayname>/)
+    assert.ok(fs.readdirSync(path.join(dir, 'accounts')).length > 0)
+    const big = await dav(
+      'PUT',
+      '/dav/addressbooks/acct-alice/default/big.vcf',
+      VCARD.replace('Carol', 'C'.repeat(300)),
+    )
+    assert.equal(big.status, 403)
+  })
+
+  it('refuses a wrong password and Basic without credentials', async () => {
+    assert.equal((await dav('PROPFIND', '/dav/', undefined, { depth: '0' }, 'wrong')).status, 401)
+    const res = await fetch(`http://127.0.0.1:${s.http}/dav/`, { method: 'PROPFIND' })
+    assert.equal(res.status, 401)
+    assert.match(res.headers.get('www-authenticate') ?? '', /Basic/)
+  })
+
+  it('reports its health', () => {
+    assert.ok(s.server.health().checks.some((c) => c.name === 'dav' && c.ok))
+  })
+})
+
+describe('dav composition: s-auth web verifier', () => {
+  let s: Started
+  const seen: boolean[] = []
+  const alice = {
+    id: 'p1',
+    kind: 'individual',
+    name: 'alice',
+    tenant: null,
+    account: 'acct-w',
+    emails: [],
+    disabled: false,
+  }
+  const web = {
+    async verifyRequest(request: Request, info: { secure?: boolean }) {
+      seen.push(info.secure === true)
+      return request.headers.get('authorization') === 'Bearer tok'
+        ? { ok: true, principal: alice }
+        : { ok: false, response: new Response(null, { status: 401, headers: { 'www-authenticate': 'Bearer' } }) }
+    },
+  }
+  before(async () => {
+    s = await start(
+      { services: ['store', '@haraka/dav'], store: { main: { driver: 'memory', blob: 'memory', search: 'none' } } },
+      { services: [{ ref: webAuthServiceRef, impl: web as never }] },
+    )
+  })
+  after(() => s?.stop())
+
+  it('authenticates through verifyRequest and tells it the request was plain http', async () => {
+    const ok = await fetch(`http://127.0.0.1:${s.http}/dav/principals/acct-w/`, {
+      method: 'PROPFIND',
+      headers: { authorization: 'Bearer tok', depth: '0' },
+    })
+    assert.equal(ok.status, 207)
+    const refused = await fetch(`http://127.0.0.1:${s.http}/dav/`, { method: 'PROPFIND', headers: { depth: '0' } })
+    assert.equal(refused.status, 401)
+    assert.equal(refused.headers.get('www-authenticate'), 'Bearer')
+    assert.deepEqual(seen, [false, false])
+  })
+})

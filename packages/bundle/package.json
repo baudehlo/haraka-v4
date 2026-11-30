@@ -16,6 +16,7 @@
     "@haraka/autoconfig": "*",
     "@haraka/config": "*",
     "@haraka/core": "*",
+    "@haraka/dav": "*",
     "@haraka/mailauth": "*",
     "@haraka/onboard": "*",
     "@haraka/pop3": "*",
