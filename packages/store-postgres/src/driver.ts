@@ -746,7 +746,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): Postgres
           const modseq = await allocate(tx, messages.length, sum(messages.map((m) => m.index.size)))
           const list = messages.map((m, i) => fresh(split(m), Number(mb.uid_next) + i))
           await insert(tx, mb, list, modseq)
-          const seen = list.filter((m, i) => user?.seen && hasFlag((messages[i] as NewMessage).flags, '\\Seen'))
+          const seen = list.filter((_m, i) => user?.seen && hasFlag((messages[i] as NewMessage).flags, '\\Seen'))
           if (seen.length)
             await markSeen(
               tx,
