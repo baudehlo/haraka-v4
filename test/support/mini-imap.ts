@@ -70,7 +70,8 @@ export async function startMini(opt: MiniOptions = {}): Promise<MiniServer> {
   const durable = (send: () => void) => {
     if (opt.bug === 'ack-before-write') {
       send()
-      setTimeout(persist, 30)
+      // a wide window so a kill lands inside it on a loaded machine: the oracle's test must not be flaky
+      setTimeout(persist, 400)
     } else {
       persist()
       send()
