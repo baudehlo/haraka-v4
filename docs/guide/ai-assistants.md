@@ -31,6 +31,9 @@ want to allow, and press **Allow**.
   Anthropic's servers, so the mail host must be reachable from the internet.
 - **VS Code**: add to `.vscode/mcp.json`: `{ "servers": { "haraka": { "type": "http", "url": "https://mail.example.com/mcp" } } }`.
 - **Cursor**: add to `~/.cursor/mcp.json`: `{ "mcpServers": { "haraka": { "url": "https://mail.example.com/mcp" } } }`.
+- **Any other MCP client**: give it the URL; it finds the sign-in on its own (OAuth discovery from the server's
+  401 answer, then registration and the browser sign-in). The client must support MCP's Streamable HTTP transport
+  and OAuth. For a client that wants a pre-registered client id, use dynamic registration at `/oauth/register`.
 - **MCP Inspector** (testing): `npx @modelcontextprotocol/inspector`, transport *Streamable HTTP*. The Inspector runs
   in the browser at `http://localhost:6274`; allow that origin with `origins=http://localhost:6274` in `mcp.ini`.
 
@@ -50,6 +53,7 @@ that support it ask you to confirm the recipients and subject before each send.
 
 Messages from other people can contain text written to trick an assistant. Haraka marks message, event and contact
 content as untrusted in every answer, and no single tool both reads mail and sends it. Still, grant only what you need.
+What these defaults do and do not prevent: [docs/x-mcp/THREATS.md](../x-mcp/THREATS.md).
 
 ## Disconnect an assistant
 
