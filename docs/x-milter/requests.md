@@ -8,6 +8,7 @@ mailauth/outbound test kits, docs/wp0/changes.md row), `...externalPlugins` in `
 
 - feat(external): Postfix policy delegation client
 - feat(core): HeaderEditor.insert, MessageBody.replaceBody
+- feat(external): MTA Hooks client (HTTP, NDJSON)
 
 ## Noticed, not changed
 

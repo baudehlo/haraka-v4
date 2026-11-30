@@ -164,7 +164,7 @@ describe('external.ini', () => {
     assert.deepEqual(v.policies, [
       { name: 'grey', socket: 'inet:h:2', stage: 'rcpt', timeout_ms: 10_000, on_error: 'tempfail' },
     ])
-    assert.deepEqual(await validate(undefined), { value: { milters: [], policies: [] } })
+    assert.deepEqual(await validate(undefined), { value: { milters: [], policies: [], mtahooks: [] } })
   })
 
   it('reports unknown sections, stages and bad values', async () => {

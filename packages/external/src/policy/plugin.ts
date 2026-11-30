@@ -168,7 +168,7 @@ async function run(ctx: TxnCtx, stage: PolicyDelegationSpec['stage'], rcpt: Reci
       decision = act(ctx, spec.name, reply.action)
       if (decision === undefined) continue
     } catch (err) {
-      ctx.results.add({ err: `policy ${spec.name} (${spec.socket}) failed at ${stage}: ${(err as Error).message}` })
+      ctx.results.add({ err: `${spec.name} (${spec.socket}) failed at ${stage}: ${(err as Error).message}` })
       if (spec.on_error === 'continue') continue
       decision = { action: 'tempfail', code: 451, enhanced: '4.3.5', text: 'Server configuration problem' }
     }

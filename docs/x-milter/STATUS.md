@@ -16,20 +16,32 @@ requests to other owners: [requests.md](requests.md).
 - **Postfix policy delegation client**, plugin `policy`, `[policy.<name>]` (`socket`, `stage`, `timeout_ms`,
   `on_error`): the attribute protocol at MAIL, RCPT or DATA, pooled connections, access(5) actions (see P3).
   Tested against `conformance/external/policy-server.ts` (a tiny greylisting server, also runnable).
+- **MTA Hooks client** (draft-degennaro-mta-hooks-02), plugin `mtahooks`, `[mtahooks.<label>]`: discovery,
+  registration (confirmed narrowing only, renewal, 404 re-registration, DELETE on shutdown), inbound stages
+  connect/ehlo/mail/rcpt/data as one chain per stage, filters, property projection, JSON Patch with §6.2 validation
+  (grants with values/max/relax, most-specific grant, stricter-only actions, immutable fields, recipients, header and
+  address checks), actions → decisions, header edits in place, recipients, sender, ext/findings, delayMs, onFailure;
+  HTTP(S) with bearer token or client certificate, and NDJSON over a unix socket. Tested against
+  `conformance/external/reference-scanner.ts` (HTTP and NDJSON; runnable).
 - Interop: against the real Rspamd proxy worker in milter mode (container): clean mail queued with its X-Spamd-Bar and
   Authentication-Results headers, GTUBE refused `554 5.7.1 Gtube pattern` (2026-11-30, passed).
 
 ## Gaps
+
+- MTA Hooks: outbound stages (route, transmit, delivery, dsn), the `spawn` transport (external plugin runner), CBOR,
+  body changes (`rawMessage`, `bodyValues`), EHLO `capabilities`, several subscriptions per label (DECISIONS M1–M12).
+  No third-party scanner was available to run against.
 
 - OpenDKIM not run: no maintained container image.
 - FILTER is not supported by the policy client (no transports per message).
 
 ## Numbers
 
-- 54 tests; coverage of `packages/external/src`: lines 100%, branches 99.6%, functions 100%.
+- 84 tests; coverage of `packages/external/src`: lines 100%, branches 99.6%, functions 100%.
 
 ## Re-run
 
 - `node --test packages/external/test/*.test.ts`
 - `node conformance/external/policy-server.ts [port]` (greylisting policy server, default port 36025)
+- `node conformance/external/reference-scanner.ts` (MTA Hooks reference scanner; prints its discovery URL and token)
 - `node conformance/external/milter-blackbox.ts` (Docker; container `x-milter-rspamd-*`, removed after)
