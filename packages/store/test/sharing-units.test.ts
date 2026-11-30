@@ -7,6 +7,10 @@ import {
   type ChangeBeacon,
   type ChangeOrigin,
   createMemoryGroupwareDriver,
+  createMemoryShareIndex,
+  createSharingService,
+  DEFAULT_GROUPWARE_DEFAULTS,
+  groupwareSharingDriver,
   type MailView,
   MemoryTables,
   onlyReplies,
@@ -15,7 +19,7 @@ import {
 } from '@haraka/store'
 import { sharingRowsTests } from '../../../conformance/sharing/rows-kit.ts'
 import { invitation } from '../../../conformance/sharing/matrix-kit.ts'
-import { CAST } from '../../../conformance/sharing/principals.ts'
+import { CAST, fixtureResolver } from '../../../conformance/sharing/principals.ts'
 import { memorySharingHarness, openWorld, type World } from '../../../conformance/sharing/world.ts'
 import { card, event } from '../../../conformance/store/groupware-fixture.ts'
 import { collect, input, message, readAll } from '../../../conformance/store/kit.ts'
@@ -396,6 +400,11 @@ describe('sharing service details', () => {
     await gw.setAcl(cal.id, { identifier: BOB, rights: '1' }, GW)
     const v = await w.sharing.openGroupware(bob, ALICE)
     const yes = invitation('inv1', 'ACCEPTED')
+    assert.equal((await v.collection(cal.id)).myRights, '1')
+    assert.equal((await v.collectionByName('calendar', 'rsvp'))?.id, cal.id)
+    assert.ok(!(await v.collections('calendar')).some((x) => x.id === cal.id))
+    assert.deepEqual(await v.getById([(await collect(gw.get(cal.id, null, {})))[0]?.id as never], {}), [])
+    await assert.rejects(collect(v.get(cal.id, null, {})), code('GW_NO_COLLECTION'))
     await v.put(cal.id, 'inv1.ics', yes.bytes, yes.parsed, PUT())
     const renamed = invitation('inv1', 'DECLINED', 'Renamed')
     await assert.rejects(v.put(cal.id, 'inv1.ics', renamed.bytes, renamed.parsed, PUT()), code('GW_NO_PERMISSION'))
@@ -417,6 +426,8 @@ describe('sharing service details', () => {
     await assert.rejects(v.put(cal.id, 'new.ics', yes.bytes, yes.parsed, PUT()), code('GW_NO_PERMISSION'))
     await gw.setAcl(cal.id, { identifier: BOB, rights: null }, GW)
     await assert.rejects(v.put(cal.id, 'inv1.ics', yes.bytes, yes.parsed, PUT()), code('GW_NO_COLLECTION'))
+    await assert.rejects(v.collection(cal.id), code('GW_NO_COLLECTION'))
+    assert.equal(await v.collectionByName('calendar', 'rsvp'), null)
     const series = (partstat: string, alarm: string) =>
       new TextEncoder().encode(
         [
@@ -460,6 +471,24 @@ describe('sharing service details', () => {
       true,
     )
     await v.close()
+  })
+
+  it('a store failure while checking that an account exists is not taken for a missing account', async () => {
+    const down = { ...w.store, open: async () => Promise.reject(new StoreError('STORE_UNAVAILABLE', 'down')) }
+    const principals = fixtureResolver(Object.values(CAST))
+    const sharing = createSharingService({
+      store: down,
+      groupware: w.groupware,
+      driver: groupwareSharingDriver({
+        groupware: w.parts.groupware,
+        index: createMemoryShareIndex(),
+        defaults: DEFAULT_GROUPWARE_DEFAULTS,
+      }),
+      principals,
+      notifier: w.notifier,
+    })
+    await assert.rejects(sharing.openMail(bob, ALICE), code('STORE_UNAVAILABLE'))
+    await assert.rejects(w.sharing.openMail(bob, 'gina' as AccountId), code('STORE_NO_MAILBOX'))
   })
 
   it('switched off: only the own account, and no sharee opens anything', async () => {

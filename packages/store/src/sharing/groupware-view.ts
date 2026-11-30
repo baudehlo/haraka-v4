@@ -43,6 +43,9 @@ const SHAREE_DEFAULTS: PerUserCollection = {
 
 const PER_USER = new Set<string>(PER_USER_COLLECTION_FIELDS)
 
+/** Rights that let an actor address one collection: the known ones, and `1` for RSVP (S1-27). */
+const REACHES = `${KNOWN_RIGHTS}1`
+
 /** Rights that open another's groupware: known ones, free/busy (`0`) and RSVP as the owner (`1`). */
 export const ACCOUNT_OPENS = `${KNOWN_RIGHTS}01`
 
@@ -221,12 +224,15 @@ export function groupwareView(
       return out
     },
     async collection(id, signal) {
-      const { collection, rights } = await need(id, '', signal)
-      return visible(collection, rights, await mine(signal), signal)
+      const c = await inner.collection(id, signal)
+      const rights = await rightsOf(c, signal)
+      // `1` alone: the delegate answers invitations in it (S1-27), so it may address it; nothing is listed or read
+      if (!hasAnyRight(rights, REACHES)) throw refuse.hidden(`collection ${id}`)
+      return visible(c, rights, await mine(signal), signal)
     },
     async collectionByName(kind, name, signal) {
       const c = await inner.collectionByName(kind, name, signal)
-      if (!c || !hasAnyRight(await rightsOf(c, signal), KNOWN_RIGHTS)) return null
+      if (!c || !hasAnyRight(await rightsOf(c, signal), REACHES)) return null
       return view.collection(c.id, signal)
     },
     async createCollection(spec, origin, signal) {
@@ -270,7 +276,7 @@ export function groupwareView(
         const c = await inner.collection(collection, signal)
         const rights = await rightsOf(c, signal)
         // `1` alone lets a delegate answer invitations without seeing the calendar otherwise
-        if (!hasAnyRight(rights, `${KNOWN_RIGHTS}1`)) throw refuse.hidden(`collection ${collection}`)
+        if (!hasAnyRight(rights, REACHES)) throw refuse.hidden(`collection ${collection}`)
         const [existing] = await first(inner.get(collection, [name], { parsed: true }, signal))
         const emails = ctx.self.emails
         const was = existing?.parsed as ParsedObject

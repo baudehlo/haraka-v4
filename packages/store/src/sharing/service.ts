@@ -118,7 +118,21 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
     notifier: opts.notifier,
     now: opts.now ?? Date.now,
     newId: opts.newId ?? randomUUID,
-    hooks: { openFor, recount, applyTemplate },
+    hooks: {
+      openFor,
+      recount,
+      applyTemplate,
+      ensureAccount: (account, signal) => store.ensureAccount(account, signal),
+      async exists(account, signal) {
+        try {
+          await (await store.open(account, signal)).close()
+          return true
+        } catch (err) {
+          if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return false
+          throw err
+        }
+      },
+    },
   })
 
   /** Owners, operators, and tenant admins of the owner's tenant manage an account's shares. */

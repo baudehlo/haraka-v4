@@ -89,6 +89,9 @@ export const CAST = {
   bob: person('bob', T1, ['team']),
   carol: person('carol', T1),
   erin: { ...person('erin', T1), displayName: undefined },
+  /** frank and gina have no store account until something creates one. */
+  frank: person('frank', T1),
+  gina: person('gina', T1),
   dave: person('dave', T2),
   team: {
     id: 'p-team' as PrincipalId,
