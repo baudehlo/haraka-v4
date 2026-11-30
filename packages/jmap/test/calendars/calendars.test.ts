@@ -564,26 +564,142 @@ describe('JMAP Calendars (draft-ietf-jmap-calendars-35)', () => {
     assert.equal(expanded[1].type, 'cannotCalculateChanges')
   })
 
-  it('expands non-recurring events and needs the expander for rules (§5.11)', async () => {
+  it('expands recurrences, with overrides and exclusions (§5.11)', async () => {
     const r = await one('CalendarEvent/query', {
       expandRecurrences: true,
-      timeZone: 'Australia/Melbourne',
-      filter: { after: '2023-02-01T00:00:00', before: '2023-02-28T00:00:00', title: 'party' },
+      timeZone: 'Europe/Paris',
+      filter: { after: '2026-01-01T00:00:00', before: '2026-02-01T00:00:00', title: 'planning' },
     })
-    assert.equal(r.ids.length, 1)
     assert.equal(r.canCalculateChanges, false)
+    // Standup: daily ×5 from 5 January, the 6th renamed Planning, the 7th excluded
+    const q = await one('CalendarEvent/query', {
+      expandRecurrences: true,
+      timeZone: 'Europe/Paris',
+      filter: { after: '2026-01-01T00:00:00', before: '2026-02-01T00:00:00', inCalendar: work },
+    })
+    const got = await one('CalendarEvent/get', {
+      ids: q.ids,
+      properties: ['title', 'start', 'recurrenceId', 'utcStart'],
+    })
+    const standup = got.list.filter((e: Json) => ['Standup', 'Planning'].includes(e.title))
+    assert.deepEqual(
+      standup.map((e: Json) => [e.start, e.title, e.utcStart]),
+      [
+        ['2026-01-05T09:00:00', 'Standup', '2026-01-05T08:00:00Z'],
+        ['2026-01-06T09:00:00', 'Planning', '2026-01-06T08:00:00Z'],
+        ['2026-01-08T09:00:00', 'Standup', '2026-01-08T08:00:00Z'],
+        ['2026-01-09T09:00:00', 'Standup', '2026-01-09T08:00:00Z'],
+      ],
+    )
+    assert.deepEqual(r.ids, [standup[1].id])
+    // a text condition must hold for the same instance (§5.11.1)
+    assert.deepEqual(
+      (
+        await one('CalendarEvent/query', {
+          expandRecurrences: true,
+          filter: { after: '2026-01-08T00:00:00', before: '2026-02-01T00:00:00', title: 'planning' },
+        })
+      ).ids,
+      [],
+    )
+  })
+
+  it('filters recurring events by time range through the expander (§5.11.1)', async () => {
+    const ids = async (after: string, before: string) =>
+      (await one('CalendarEvent/query', { timeZone: 'Europe/London', filter: { after, before, title: 'foobar' } })).ids
+    // weekly on Wednesdays from 8 January 2025, no end
+    assert.equal((await ids('2027-06-01T00:00:00', '2027-06-03T00:00:00')).length, 1)
+    assert.equal((await ids('2027-06-03T00:00:00', '2027-06-09T00:00:00')).length, 0)
+    assert.equal((await ids('2024-01-01T00:00:00', '2025-01-08T00:00:00')).length, 0)
+    // the 5 March 2025 instance moved to 10:00
+    assert.equal((await ids('2025-03-05T09:00:00', '2025-03-05T10:00:00')).length, 0)
+    assert.equal((await ids('2025-03-05T10:00:00', '2025-03-05T10:30:00')).length, 1)
+  })
+
+  it('writes an added instance as RDATE and an override as RECURRENCE-ID (d1-codec C16)', async () => {
+    const r = await one('CalendarEvent/set', {
+      create: {
+        wk: {
+          calendarIds: { [work]: true },
+          uid: 'weekly-c16',
+          title: 'Weekly',
+          start: '2026-02-02T12:00:00',
+          timeZone: 'Etc/UTC',
+          duration: 'PT1H',
+          recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'weekly', count: 3 },
+          recurrenceOverrides: {
+            '2026-02-04T12:00:00': {},
+            '2026-02-09T12:00:00': { title: 'Moved', start: '2026-02-09T15:00:00' },
+          },
+        },
+      },
+    })
+    const id = r.created.wk.id
+    const store = await h.groupware.open(A)
+    const [o] = await store.getById([id], { data: true })
+    const ics = Buffer.from(o?.data as Uint8Array).toString()
+    assert.match(ics, /\r\nRDATE[^\r]*:20260204T120000Z?\r\n/)
+    assert.match(ics, /\r\nRECURRENCE-ID[^\r]*:20260209T120000Z?\r\n/)
+    const q = await one('CalendarEvent/query', {
+      expandRecurrences: true,
+      filter: { after: '2026-02-01T00:00:00', before: '2026-03-01T00:00:00', uid: 'weekly-c16' },
+    })
+    const got = await one('CalendarEvent/get', { ids: q.ids, properties: ['start', 'title'] })
+    assert.deepEqual(
+      got.list.map((e: Json) => [e.start, e.title]),
+      [
+        ['2026-02-02T12:00:00', 'Weekly'],
+        ['2026-02-04T12:00:00', 'Weekly'],
+        ['2026-02-09T15:00:00', 'Moved'],
+        ['2026-02-16T12:00:00', 'Weekly'],
+      ],
+    )
+    // removing the added instance drops it; removing a rule instance excludes it (§5.9)
+    const d = await one('CalendarEvent/set', {
+      destroy: [instanceId(id, '2026-02-04T12:00:00'), instanceId(id, '2026-02-16T12:00:00')],
+    })
+    assert.equal(d.destroyed.length, 2)
+    const base = (await one('CalendarEvent/get', { ids: [id], properties: ['recurrenceOverrides'] })).list[0]
+    assert.deepEqual(base.recurrenceOverrides, {
+      '2026-02-09T12:00:00': { title: 'Moved', start: '2026-02-09T15:00:00' },
+      '2026-02-16T12:00:00': { excluded: true },
+    })
+    await one('CalendarEvent/set', { destroy: [id] })
+  })
+
+  it('answers cannotCalculateOccurrences past the instance limit (§5.11)', async () => {
+    const r = await one('CalendarEvent/set', {
+      create: {
+        m: {
+          calendarIds: { [work]: true },
+          title: 'Every minute',
+          start: '2026-01-01T00:00:00',
+          timeZone: 'Etc/UTC',
+          recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'minutely', count: 50_000 },
+        },
+        forever: {
+          calendarIds: { [work]: true },
+          start: '2026-01-01T00:00:00',
+          timeZone: 'Etc/UTC',
+          recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'minutely' },
+        },
+      },
+    })
+    // the index refuses more instances than it holds (D2): the rule is the invalid property
+    assert.deepEqual(r.notCreated.forever.properties, ['recurrenceRule'])
     const [e] = await call([
       [
         'CalendarEvent/query',
         {
           accountId: A,
           expandRecurrences: true,
-          filter: { after: '2026-01-01T00:00:00', before: '2026-02-01T00:00:00' },
+          filter: { after: '2026-01-01T00:00:00', before: '2026-03-01T00:00:00' },
         },
         'x',
       ],
     ])
     assert.equal(e[1].type, 'cannotCalculateOccurrences')
+    await one('CalendarEvent/set', { destroy: [r.created.m.id] })
   })
 
   it('reads events CalDAV wrote and follows /changes (§5.8)', async () => {
@@ -873,6 +989,36 @@ describe('JMAP Calendars switched off', () => {
         String(await h.call([['Calendar/get', { accountId: A }, 'c']], { using: USING }).catch(String)),
         /unknownCapability/,
       )
+    } finally {
+      await h.close()
+    }
+  })
+})
+
+describe('JMAP Calendars without the recurrence expander', () => {
+  it('expands only events without a rule', async () => {
+    const h = await harness({ server: { expander: undefined } })
+    try {
+      const one = async (name: string, args: Json) =>
+        only(await h.call([[name, { accountId: A, ...args }, 'c']], { using: USING }))
+      const [cal] = (await one('Calendar/get', {})).list
+      await one('CalendarEvent/set', {
+        create: {
+          once: { calendarIds: { [cal.id]: true }, title: 'Once', start: '2026-01-10T10:00:00' },
+          rule: {
+            calendarIds: { [cal.id]: true },
+            start: '2026-01-05T10:00:00',
+            recurrenceRule: { '@type': 'RecurrenceRule', frequency: 'daily' },
+          },
+        },
+      })
+      const filter = { after: '2026-01-01T00:00:00', before: '2026-02-01T00:00:00' }
+      const r = await one('CalendarEvent/query', { expandRecurrences: true, filter: { ...filter, title: 'once' } })
+      assert.equal(r.ids.length, 1)
+      const [e] = await h.call([['CalendarEvent/query', { accountId: A, expandRecurrences: true, filter }, 'x']], {
+        using: USING,
+      })
+      assert.equal(e[1].type, 'cannotCalculateOccurrences')
     } finally {
       await h.close()
     }

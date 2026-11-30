@@ -227,7 +227,10 @@ export async function storeService(
           driver = client
           groupwareDriver = client.groupware
           syncFile = (file) => client.syncFile(file)
-          closers.push(() => procs.close())
+          closers.push(async () => {
+            await client.close()
+            await procs.close()
+          })
         }
         break
       case 'postgres': {
