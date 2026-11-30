@@ -30,7 +30,7 @@ import {
   type ScheduleTag,
   type StoredObject,
 } from '@haraka/groupware'
-import { type DkimKeyStore, signMessage } from '@haraka/outbound'
+import { type DkimKeyStore, envelopeAddress, signMessage } from '@haraka/outbound'
 import type { QueueStore } from '@haraka/queue'
 import type { DavConfig } from '../config.ts'
 import { applyCancel, applyReply, applyRequest, calAddress, organizerOf, sequenceOf, uidOf } from './itip.ts'
@@ -75,18 +75,6 @@ const encoder = new TextEncoder()
 export const newScheduleTag = (): ScheduleTag => `S${randomBytes(12).toString('base64url')}` as ScheduleTag
 
 const _stampOf = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')
-
-function mailAddress(email: string): Address {
-  const at = email.lastIndexOf('@')
-  return {
-    address: email,
-    user: email.slice(0, at),
-    host: email.slice(at + 1).toLowerCase(),
-    original: email,
-    isNull: () => email === '',
-    format: () => `<${email}>`,
-  }
-}
 
 const SUBJECT: Readonly<Record<string, string>> = {
   REQUEST: 'Invitation',
@@ -159,9 +147,9 @@ async function findByUid(store: GroupwareStore, uid: string, signal?: Cancellabl
   return null
 }
 
-async function defaultCalendar(store: GroupwareStore, signal?: Cancellable): Promise<Collection | null> {
-  const calendars = await store.collections('calendar', signal)
-  return calendars.find((c) => c.role === 'default') ?? calendars.find((c) => c.role !== 'inbox') ?? null
+/** The default calendar: one always exists (the last calendar cannot be deleted, d3-gwstore G12 moves the role). */
+async function defaultCalendar(store: GroupwareStore, signal?: Cancellable): Promise<Collection> {
+  return (await store.collections('calendar', signal)).find((c) => c.role === 'default') as Collection
 }
 
 /**
@@ -217,9 +205,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   }
 
   /** Files the iTIP message in the account's scheduling inbox (RFC 6638 §4.1) for clients that process it. */
-  async function deposit(store: GroupwareStore, msg: ItipMessage, signal?: Cancellable): Promise<string | null> {
-    const inbox = (await store.collections('calendar', signal)).find((c) => c.role === 'inbox')
-    if (!inbox) return null
+  async function deposit(store: GroupwareStore, msg: ItipMessage, signal?: Cancellable): Promise<string> {
+    // every account has its inbox, and it cannot be deleted (d0-dav D7)
+    const inbox = (await store.collections('calendar', signal)).find((c) => c.role === 'inbox') as Collection
     const name = `${randomUUID()}.ics`
     const bytes = icalendarCodec.serialize(msg.parsed.ical)
     const parsed: ParsedCalendar = { kind: 'calendar', ...msg.parsed }
@@ -313,11 +301,9 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         }
         if (msg.method === 'CANCEL') return { outcome: 'ignored', reason: 'no-match' }
         if (!create) {
-          const name = await deposit(store, msg, signal)
-          return name ? { outcome: 'pending', name } : { outcome: 'ignored', reason: 'policy' }
+          return { outcome: 'pending', name: await deposit(store, msg, signal) }
         }
         const calendar = await defaultCalendar(store, signal)
-        if (!calendar) return { outcome: 'ignored', reason: 'policy' }
         const name = `${randomUUID()}.ics`
         const r = await write(calendar.id, name, applyRequest(null, msg.parsed.ical, ''), newScheduleTag(), null)
         await deposit(store, msg, signal)
@@ -366,12 +352,12 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
       const sigs = signMessage(mail, keys)
       mail = Buffer.concat([Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join('')), mail])
     }
-    const rcpt = mailAddress(to)
+    const rcpt = envelopeAddress(to)
     const [item] = await queue.enqueue(
       {
         traceId: randomBytes(16).toString('hex') as TraceId,
         tenant: null,
-        mailFrom: mailAddress(outbound.from),
+        mailFrom: envelopeAddress(outbound.from),
         mailParams: {},
         rcpts: [
           {

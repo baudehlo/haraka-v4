@@ -1,5 +1,5 @@
 import type { Cancellable } from '@haraka/core'
-import { GroupwareError, icalendarCodec, type JCal, type JCalProperty } from '@haraka/groupware'
+import { icalendarCodec, type JCal, type JCalProperty } from '@haraka/groupware'
 import { busyPeriods, freeBusyCalendar } from '../caldav.ts'
 import { CAL, D, DavError, readBody, xmlResponse } from '../http.ts'
 import type { DavPath } from '../paths.ts'
@@ -32,11 +32,11 @@ export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancell
   let ical: JCal
   try {
     ical = req.parser.parseItip(bytes, { window: { start: req.now, end: req.now } }).ical
-  } catch (err) {
-    if (err instanceof GroupwareError) throw new DavError(403, CAL('valid-calendar-data'))
-    throw err
+  } catch {
+    throw new DavError(403, CAL('valid-calendar-data'))
   }
-  const method = String(ical[1].find((p) => p[0] === 'method')?.[3] ?? '').toUpperCase()
+  // parseItip refuses data without METHOD
+  const method = String(ical[1].find((p) => p[0] === 'method')?.[3]).toUpperCase()
   const fb = ical[2].find((c) => c[0] === 'vfreebusy')
   if (method !== 'REQUEST' || !fb) throw new DavError(403, CAL('valid-scheduling-message'))
   const organizer = fb[1].find((p) => p[0] === 'organizer')
