@@ -36,7 +36,7 @@ export type Who = (typeof PEOPLE)[number]
 export function castDirectory() {
   const memory = memoryDirectory({
     principals: [
-      person('alice', T1),
+      { ...person('alice', T1), quota: { storage: 10 * 1024 * 1024, messages: 1000, mailboxes: null } },
       person('bob', T1, ['team']),
       person('carol', T1),
       person('erin', T1),

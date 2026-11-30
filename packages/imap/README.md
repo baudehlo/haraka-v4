@@ -100,7 +100,6 @@ the RFCs.
 
 - imaptest: base protocol 0 failures; 7 extension failures, all `uidbatches`, where imaptest disagrees with RFC 10022.
 - SORT and `STORE 1:*` load every UID of the mailbox.
-- Sharing: NOTIFY follows the accounts visible at NOTIFY SET; a share granted later needs a new NOTIFY SET.
 - Not done: XAPPLEPUSHSERVICE, URLAUTH=BINARY, UIDONLY's UIDFETCH. NOTIFY sends EXISTS/STATUS only for MessageNew and
   has no AnnotationChange.
 - SETQUOTA answers NO; `\Recent`, session caps and the recent map are per process.

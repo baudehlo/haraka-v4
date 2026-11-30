@@ -21,7 +21,7 @@
     "licences:update": "node tools/licences/check.ts --update",
     "bench": "node bench/run.ts",
     "bench:micro": "node bench/micro/run.ts",
-    "ci": "npm run licences && npm run lint && npm run format:check && npm run typecheck && npm run test:coverage && npm run build",
+    "ci": "npm run licences && npm run lint && npm run format:check && npm run typecheck && node tools/untracked-guard.ts npm run test:coverage && npm run build",
     "bench:setup": "node bench/lib/v3.ts",
     "conformance:imaptest": "node conformance/imaptest/run.ts",
     "conformance:diff": "node conformance/dovecot/diff.ts",
