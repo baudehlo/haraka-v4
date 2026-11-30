@@ -1,10 +1,13 @@
 import type { AccountId } from '@haraka/core'
 import type { Collection, CollectionKind, ObjectFields, StoredObject } from '@haraka/groupware'
+import type { VisibleCollection } from '@haraka/store'
 import { checkCalendarData } from './calendar-data.ts'
 import { CAL, CARD, D, DavError, multistatus, propstatResponse, statusResponse } from './http.ts'
 import { type DavPath, parseDavPath } from './paths.ts'
 import { fieldsFor, type PropRequest, propRequestIn, propRequestOf, propstats } from './props.ts'
-import { type DavRequest, memberResource, type Resource } from './resource.ts'
+import { type DavRequest, memberResource, type Resource, resolve } from './resource.ts'
+
+const READ = '{DAV:}read' as const
 import { checkAddressData } from './vcard.ts'
 import { elements, textOf, type XmlElement } from './xml.ts'
 
@@ -25,8 +28,11 @@ export function reportProps(body: XmlElement): { request: PropRequest; fields: O
  */
 export interface ReportScope {
   readonly kind: CollectionKind
+  /** The account whose data it reads: a mount's owner. */
   readonly account: AccountId
-  /** Null for the whole home. */
+  /** The request-URI's account: member hrefs are built under it. */
+  readonly home: AccountId
+  /** The collection segment of the request-URI; null for the whole home. */
   readonly collection: string | null
   /** The one object a request-URI names. */
   readonly only: string | null
@@ -34,12 +40,13 @@ export interface ReportScope {
 
 export function scopeOf(r: Resource): ReportScope {
   const p = r.path as Extract<DavPath, { type: 'home' | 'collection' | 'object' }>
-  if (p.type === 'home') return { kind: p.kind, account: p.account, collection: null, only: null }
-  if (p.type === 'collection') return { kind: p.kind, account: p.account, collection: p.name, only: null }
-  return { kind: p.kind, account: p.account, collection: p.collection, only: p.name }
+  const base = { kind: p.kind, account: r.account as AccountId, home: p.account }
+  if (p.type === 'home') return { ...base, collection: null, only: null }
+  if (p.type === 'collection') return { ...base, collection: p.name, only: null }
+  return { ...base, collection: p.collection, only: p.name }
 }
 
-/** The collections a report reads: the one named, or the home's (the scheduling inbox only when named). */
+/** The collections a report reads: the one named, or the home's readable ones (the scheduling inbox only when named). */
 export async function scopeCollections(
   req: DavRequest,
   r: Resource,
@@ -47,7 +54,9 @@ export async function scopeCollections(
 ): Promise<readonly Collection[]> {
   if (scope.collection !== null) return [r.collection as Collection]
   const store = await req.store(scope.account)
-  return (await store.collections(scope.kind, req.signal)).filter((c) => c.role !== 'inbox')
+  return (await store.collections(scope.kind, req.signal)).filter(
+    (c) => c.role !== 'inbox' && (r.rights === null || c.myRights.includes('r')),
+  )
 }
 
 /** A member resource of a report's results. */
@@ -55,11 +64,11 @@ export function objectResource(r: Resource, scope: ReportScope, collection: Coll
   const path: DavPath = {
     type: 'object',
     kind: scope.kind,
-    account: scope.account,
-    collection: collection.name,
+    account: scope.home,
+    collection: scope.collection ?? collection.name,
     name: o.name,
   }
-  return memberResource(r, path, collection, o)
+  return memberResource(r, path, collection as VisibleCollection, o)
 }
 
 /** RFC 6352 §8.7 addressbook-multiget and RFC 4791 §7.9 calendar-multiget: the named objects, in request order. */
@@ -79,36 +88,47 @@ export async function multiget(req: DavRequest, r: Resource, body: XmlElement): 
     const inScope =
       t?.type === 'object' &&
       t.kind === scope.kind &&
-      t.account === scope.account &&
+      t.account === scope.home &&
       (scope.collection === null || t.collection === scope.collection) &&
       (scope.only === null || t.name === scope.only)
     wanted.push([raw, inScope ? { collection: t.collection, name: t.name } : null])
   }
-  const store = await req.store(scope.account)
-  const found = new Map<string, { collection: Collection; object: StoredObject }>()
+  const found = new Map<string, { collection: Resource; object: StoredObject } | 403>()
   const byCollection = Map.groupBy(
     wanted.flatMap(([, w]) => (w === null ? [] : [w])),
     (w) => w.collection,
   )
   for (const [name, items] of byCollection) {
-    const collection = await store.collectionByName(scope.kind, name, req.signal)
-    if (collection === null) continue
+    // each collection as the user sees it: a mount, another's, or one it may not read
+    const c = await resolve(req, { type: 'collection', kind: scope.kind, account: scope.home, name }).catch(
+      (err: unknown) => {
+        if (err instanceof DavError && err.status === 404) return null
+        throw err
+      },
+    )
+    if (c?.collection == null) continue
+    if (!c.privileges.has(READ)) {
+      for (const i of items) found.set(`${name}/${i.name}`, 403)
+      continue
+    }
+    const store = await req.store(c.account as AccountId)
     for await (const page of store.get(
-      collection.id,
+      c.collection.id,
       items.map((i) => i.name),
       pr.fields,
       req.signal,
     ))
-      for (const o of page) found.set(`${name}/${o.name}`, { collection, object: o })
+      for (const o of page) found.set(`${name}/${o.name}`, { collection: c, object: o })
   }
   const responses: XmlElement[] = []
   for (const [href, w] of wanted) {
     const hit = w === null ? undefined : found.get(`${w.collection}/${w.name}`)
-    if (hit === undefined) responses.push(statusResponse(href, 404))
-    else
-      responses.push(
-        propstatResponse(href, await propstats(objectResource(r, scope, hit.collection, hit.object), req, pr.request)),
-      )
+    if (hit === undefined || hit === 403) responses.push(statusResponse(href, hit ?? 404))
+    else {
+      const path = parseDavPath(new URL(href, req.url).pathname) as DavPath
+      const m = memberResource(hit.collection, path, hit.collection.collection, hit.object)
+      responses.push(propstatResponse(href, await propstats(m, req, pr.request)))
+    }
   }
   return multistatus(responses)
 }

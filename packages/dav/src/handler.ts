@@ -1,14 +1,15 @@
 import { randomBytes } from 'node:crypto'
-import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
+import { hasAnyRight, hasRights } from '@haraka/core'
+import type { AccountId, Cancellable, Logger, PrincipalId, SessionId, TenantId } from '@haraka/core'
 import {
+  type CollectionKind,
   type CollectionPatch,
   type Etag,
   type CollectionSpec,
   GroupwareError,
   type GroupwareParser,
-  type GroupwareService,
-  type GroupwareStore,
   icalendarCodec,
+  type JCal,
   type JCalComponent,
   type ObjectFields,
   type ParsedCalendar,
@@ -19,13 +20,14 @@ import {
   UidConflictError,
   type VCardCodec,
 } from '@haraka/groupware'
+import type { Actor, GroupwareView, PerUserEvent, SharingPrincipal, SharingService } from '@haraka/store'
 import type { HttpClient } from 'haraka'
 import { calendarQuery, freeBusyQuery } from './caldav.ts'
 import { addressbookQuery } from './carddav.ts'
 import { multiget } from './reports.ts'
-import { myAddresses, sendPlan } from './scheduling/implicit.ts'
+import { myAddresses, type SchedulingAs, sendPlan } from './scheduling/implicit.ts'
 import { outboxPost } from './scheduling/outbox.ts'
-import { hasForceSend, planChange, withScheduleStatus } from './scheduling/itip.ts'
+import { hasForceSend, organizerOf, planChange, type SchedulingPlan, withScheduleStatus } from './scheduling/itip.ts'
 import { newScheduleTag, type Scheduler } from './scheduling/scheduler.ts'
 import { getCalendarObject } from './calendar-data.ts'
 import { getAddressObject, isVCardType } from './vcard.ts'
@@ -47,6 +49,7 @@ import {
   statusResponse,
   xmlResponse,
 } from './http.ts'
+import type { DavPrivilege } from './privileges.ts'
 import { type DavPath, davHref, parseDavPath, parseSyncToken, SCHEDULE_OUTBOX, syncTokenUri } from './paths.ts'
 import {
   fieldsFor,
@@ -58,10 +61,18 @@ import {
   SUPPORTED_REPORTS,
   storeDeadProperty,
 } from './props.ts'
+import { type DirectoryEntry, directoryOverlay } from './directory-book.ts'
+import { expandProperty } from './expand.ts'
+import { mountsOf } from './mounts.ts'
+import { setProxyMembers } from './proxy.ts'
+import { shareResource } from './sharing.ts'
+import { hasPerUserData, original, ownerPart, perUserOnly, perUserOverlay, perUserRow } from './per-user.ts'
 import {
   type DavPrincipal,
   type DavRequest,
+  type Mount,
   memberResource,
+  needPrivileges,
   type Resource,
   requireParentPrivilege,
   requirePrivilege,
@@ -80,8 +91,11 @@ export type DavAuthenticator = (
 >
 
 export interface DavHandlerOptions {
-  /** Looked up per request: the groupware service may be provided by a service listed after this one. */
-  readonly groupware: () => GroupwareService
+  /**
+   * Looked up per request: the store service may be listed after this one. Every account, the user's own included, is
+   * opened through it (docs/s0-share/DESIGN.md SH14).
+   */
+  readonly sharing: () => SharingService
   readonly authenticate: DavAuthenticator
   /** The current `dav.ini` (hot-reloaded). */
   readonly config: () => DavConfig
@@ -96,15 +110,29 @@ export interface DavHandlerOptions {
    */
   readonly expander?: RecurrenceExpander
   readonly now?: () => number
-  /** Opened account stores kept for reuse. */
+  /** Opened account views kept for reuse, per user and account. */
   readonly maxOpenAccounts?: number
   /** RFC 6638 implicit scheduling and the outbox; without it calendar writes schedule nothing. */
   readonly scheduler?: Scheduler
+  /** The company directory address book (SH34): off when absent or `enabled` says so. */
+  readonly directory?: {
+    enabled(): boolean
+    /** The principals of a tenant. */
+    list(tenant: TenantId | null, signal: Cancellable): Promise<readonly DirectoryEntry[]>
+  }
+  /** A directory principal by id: grantees in DAV:acl and DAV:invite. */
+  readonly directoryPrincipal?: (id: PrincipalId, signal: Cancellable) => Promise<SharingPrincipal | null>
   /** Another account's principal (the directory's `principalByAccount`); without it other principals are 404. */
   readonly principalOf?: (account: AccountId, signal: Cancellable) => Promise<DavPrincipal | null>
 }
 
 export type DavHandler = (request: Request, signal: Cancellable, client?: HttpClient) => Promise<Response>
+
+/** A sharing request's types: draft-pot's `application/davsharing+xml`, and plain XML (Apple's CS:share). */
+const isXml = (request: Request) =>
+  /^(application\/davsharing\+xml|application\/xml|text\/xml)?$/i.test(
+    request.headers.get('content-type')?.split(';')[0]?.trim() ?? '',
+  )
 
 /** Request bodies other than PUT: PROPFIND, PROPPATCH, MKCOL and REPORT XML. */
 const MAX_XML_BODY = 4 * 1024 * 1024
@@ -130,6 +158,95 @@ function allowFor(path: DavPath | null): string {
 const stampOf = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
 const isObject = (r: Resource) => r.path.type === 'object'
+
+/**
+ * An existing resource, else 404. An object of a collection the user knows but may not read is a 403 first: whether
+ * it exists is not the user's to know.
+ */
+function found(r: Resource): Resource {
+  if (r.exists) return r
+  if (isObject(r) && r.collection !== null) requirePrivilege(r, READ)
+  throw new DavError(404)
+}
+
+/** If-Match against a sharee's derived ETag goes to the store as the stored one. */
+function storePrecondition(p: Precondition, current: StoredObject | null): Precondition {
+  return p.type === 'match' && current ? { type: 'match', etag: original(current).etag } : p
+}
+
+const collectionHref = (path: Extract<DavPath, { type: 'object' }>) =>
+  davHref({ type: 'collection', kind: path.kind, account: path.account, name: path.collection })
+
+/**
+ * Who a calendar write schedules as (SH33): the user, for its own calendars and for events it organizes itself; the
+ * owner otherwise, with the user as SENT-BY.
+ */
+async function schedulingAs(req: DavRequest, r: Resource, ical: JCal): Promise<SchedulingAs> {
+  const self = { principal: req.principal, sentBy: null }
+  if (r.rights === null) return self
+  const organizer = organizerOf(ical)?.address
+  if (organizer !== undefined && myAddresses(req.principal).includes(organizer)) return self
+  const owner = (await req.store(r.account as AccountId)).owner
+  return {
+    principal: {
+      id: owner.id,
+      account: r.account as AccountId,
+      name: owner.name,
+      displayName: owner.displayName ?? owner.name,
+      emails: owner.emails,
+    },
+    sentBy: req.principal,
+  }
+}
+
+/**
+ * A delegate's iTIP messages need the owner's calendar template (DESIGN §1): `iw` to invite and cancel as the
+ * organizer, `1` to reply as an attendee; the refusal names the owner's outbox.
+ */
+async function mayScheduleAs(req: DavRequest, r: Resource, as: SchedulingAs, plan: SchedulingPlan): Promise<void> {
+  if (as.sentBy === null || plan.messages.length === 0) return
+  const template = await (await req.store(r.account as AccountId)).accountRights('calendar', req.signal)
+  const [letters, privilege] =
+    plan.role === 'organizer'
+      ? (['iw', CALDAV_PRIVILEGE('schedule-send-invite')] as const)
+      : (['1', CALDAV_PRIVILEGE('schedule-send-reply')] as const)
+  if (!hasRights(template, letters))
+    throw needPrivileges(
+      davHref({ type: 'collection', kind: 'calendar', account: r.account as AccountId, name: SCHEDULE_OUTBOX }),
+      privilege,
+    )
+}
+
+const CALDAV_PRIVILEGE = (local: string) => `{urn:ietf:params:xml:ns:caldav}${local}` as DavPrivilege
+
+/** A view's refusal of a known resource as RFC 3744 §7.1.1 need-privileges. */
+const denied =
+  (href: string, privilege: DavPrivilege) =>
+  (err: unknown): never => {
+    if (err instanceof GroupwareError && err.code === 'GW_NO_PERMISSION') throw needPrivileges(href, privilege)
+    throw err
+  }
+
+/**
+ * What PROPFIND Depth 1 tells of a member the user may list but not read (`l` without `r`): what it is and what the
+ * user may do there, as JMAP Calendar/get does; every other property is 403.
+ */
+const LISTED = new Set([
+  D('resourcetype'),
+  D('displayname'),
+  D('current-user-privilege-set'),
+  D('owner'),
+  '{http://apple.com/ns/ical/}calendar-color',
+])
+
+async function listed(m: Resource, req: DavRequest, pr: PropRequest): Promise<PropStat[]> {
+  if (pr.type === 'propname') return propstats(m, req, pr)
+  const asked = pr.type === 'prop' ? pr.props : [...LISTED].map((name) => x(name))
+  const shown = asked.filter((p) => LISTED.has(p.name))
+  const refused = asked.filter((p) => !LISTED.has(p.name)).map((p) => x(p.name))
+  const out = await propstats(m, req, { type: 'prop', props: shown })
+  return refused.length ? [...out, { status: 403, props: refused }] : out
+}
 const isStoredCollection = (r: Resource) => r.path.type === 'collection' && r.collection !== null
 
 async function xmlBody(req: DavRequest): Promise<XmlElement | null> {
@@ -267,20 +384,22 @@ function collectionChanges(
 export function createDavHandler(opts: DavHandlerOptions): DavHandler {
   const now = opts.now ?? Date.now
   const maxOpen = opts.maxOpenAccounts ?? 1000
-  const open = new Map<AccountId, Promise<GroupwareStore>>()
+  const open = new Map<string, Promise<GroupwareView>>()
 
-  function storeOf(account: AccountId, signal: Cancellable): Promise<GroupwareStore> {
-    let s = open.get(account)
+  /** The user's view of an account, kept for reuse: a view checks the user's rights on every call (SH16). */
+  function viewOf(principal: PrincipalId, actor: () => Promise<Actor>, account: AccountId, signal: Cancellable) {
+    const key = `${principal}\n${account}`
+    let s = open.get(key)
     if (s) {
-      open.delete(account)
-      open.set(account, s)
+      open.delete(key)
+      open.set(key, s)
       return s
     }
-    s = opts.groupware().open(account, signal)
-    s.catch(() => open.delete(account))
-    open.set(account, s)
+    s = actor().then(async (a) => perUserOverlay(await opts.sharing().openGroupware(a, account, signal), opts.parser))
+    s.catch(() => open.delete(key))
+    open.set(key, s)
     if (open.size > maxOpen) {
-      const [oldest, store] = open.entries().next().value as [AccountId, Promise<GroupwareStore>]
+      const [oldest, store] = open.entries().next().value as [string, Promise<GroupwareView>]
       open.delete(oldest)
       store.then((st) => st.close()).catch(() => undefined)
     }
@@ -299,7 +418,11 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     COPY: (req, path) => copyOrMove(req, path, false),
     MOVE: (req, path) => copyOrMove(req, path, true),
     REPORT: report,
-    POST: (req, path) => outboxPost(req, path, req.signal),
+    POST: async (req, path) =>
+      // a collection's POST is a sharing request (SH31); the outbox's a free-busy request (RFC 6638 §5)
+      path.type === 'collection' && !(path.kind === 'calendar' && path.name === SCHEDULE_OUTBOX) && isXml(req.request)
+        ? shareResource(req, path, await readBody(req.request, MAX_XML_BODY))
+        : outboxPost(req, path, req.signal),
   }
 
   async function handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response> {
@@ -319,6 +442,10 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const log = opts.log.child({ conn_id: session, origin: 'dav', account: principal.account })
     const url = new URL(request.url)
     const path = parseDavPath(url.pathname)
+    let acting: Promise<Actor> | undefined
+    let own: Promise<GroupwareView> | undefined
+    const actor = () => (acting ??= opts.sharing().actor(principal.id, signal))
+    const mounts: Partial<Record<CollectionKind, Promise<readonly Mount[]>>> = {}
     const req: DavRequest = {
       request,
       url,
@@ -341,8 +468,20 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       vcard: opts.vcard,
       expander: opts.expander,
       scheduler: opts.scheduler,
-      store: (account) => storeOf(account, signal),
+      store: (account) => {
+        if (account !== principal.account || !opts.directory?.enabled())
+          return viewOf(principal.id, actor, account, signal)
+        const directory = opts.directory
+        own ??= viewOf(principal.id, actor, account, signal).then((v) =>
+          directoryOverlay(v, async () => directory.list((await actor()).tenant, signal), opts.parser),
+        )
+        return own
+      },
       principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
+      mounts: (kind) => (mounts[kind] ??= mountsOf(req, opts.sharing(), actor, kind)),
+      actor,
+      sharing: opts.sharing(),
+      directoryPrincipal: async (id) => (await opts.directoryPrincipal?.(id, signal)) ?? null,
     }
     const started = performance.now()
     let response: Response
@@ -396,14 +535,20 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const p = r.path
     if (p.type === 'root') yield await resolve(req, { type: 'principals' })
     else if (p.type === 'principals') yield await resolve(req, { type: 'principal', account: req.principal.account })
+    else if (p.type === 'principal')
+      for (const access of ['read', 'write'] as const)
+        yield await resolve(req, { type: 'proxy', account: p.account, access })
     else if (p.type === 'home') {
       const store = await req.store(p.account)
       for (const c of await store.collections(p.kind, req.signal))
         yield memberResource(r, { type: 'collection', kind: p.kind, account: p.account, name: c.name }, c)
-      if (p.kind === 'calendar')
+      if (r.rights === null)
+        for (const m of await req.mounts(p.kind))
+          yield await resolve(req, { type: 'collection', kind: p.kind, account: p.account, name: m.name }, fields)
+      if (p.kind === 'calendar' && (r.rights === null || hasAnyRight(r.rights, 'riw1')))
         yield memberResource(r, { type: 'collection', kind: p.kind, account: p.account, name: SCHEDULE_OUTBOX }, null)
     } else if (p.type === 'collection' && r.collection) {
-      const store = await req.store(p.account)
+      const store = await req.store(r.account as AccountId)
       for await (const page of store.get(r.collection.id, null, fields, req.signal))
         for (const o of page)
           yield memberResource(
@@ -421,13 +566,14 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     if (depth === null || depth === 'infinity') throw new DavError(403, D('propfind-finite-depth'))
     const pr = propfindRequest(await xmlBody(req))
     const fields = fieldsFor(pr)
-    const r = await resolve(req, path, fields)
-    if (!r.exists) throw new DavError(404)
+    const r = found(await resolve(req, path, fields))
     requirePrivilege(r, READ)
     const responses = [propstatResponse(r.href, await propstats(r, req, pr))]
     if (depth === '1')
       for await (const m of members(req, r, fields))
-        responses.push(propstatResponse(m.href, await propstats(m, req, pr)))
+        responses.push(
+          propstatResponse(m.href, m.privileges.has(READ) ? await propstats(m, req, pr) : await listed(m, req, pr)),
+        )
     return multistatus(responses)
   }
 
@@ -435,21 +581,37 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const body = await xmlBody(req)
     if (body?.name !== D('propertyupdate')) throw new DavError(400)
     const changes = instructions(body)
-    const r = await resolve(req, path)
-    if (!r.exists) throw new DavError(404)
+    const r = found(await resolve(req, path))
     requirePrivilege(r, '{DAV:}write-properties')
+    if (r.type === 'calendar-proxy') return proxyPatch(req, r, changes)
     // D18: dead properties live on collections only; homes and principals have no writable properties
     if (!isStoredCollection(r))
       return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 403] as const)))])
     const result = collectionChanges(r, changes, false)
     if (!result.ok) return multistatus([propstatResponse(r.href, grouped(result.results))])
     const store = await req.store(r.account as AccountId)
-    await store.updateCollection(
-      (r.collection as NonNullable<Resource['collection']>).id,
-      result.patch,
-      req.origin,
-      req.signal,
-    )
+    // a sharee's own copy takes the per-user properties; the others need `x` (DESIGN §1), which the view checks
+    await store
+      .updateCollection((r.collection as NonNullable<Resource['collection']>).id, result.patch, req.origin, req.signal)
+      .catch(denied(r.href, '{DAV:}write-properties'))
+    return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
+  }
+
+  /** SH32: the owner sets a proxy group's members; nothing else of it is writable. */
+  async function proxyPatch(
+    req: DavRequest,
+    r: Resource,
+    changes: readonly [XmlElement, XmlElement | null][],
+  ): Promise<Response> {
+    const members = changes.filter(([el, value]) => el.name === D('group-member-set') && value !== null)
+    if (members.length !== changes.length)
+      return multistatus([
+        propstatResponse(
+          r.href,
+          grouped(changes.map(([el, value]) => (members.some(([m]) => m === el) && value ? [el, 424] : [el, 403]))),
+        ),
+      ])
+    for (const [, value] of members) await setProxyMembers(r, req, value as XmlElement)
     return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
   }
 
@@ -501,13 +663,16 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       }
     }
     const store = await req.store(path.account)
-    await store.createCollection(spec, req.origin, req.signal)
+    await store
+      .createCollection(spec, req.origin, req.signal)
+      .catch(denied(davHref({ type: 'home', kind: path.kind, account: path.account }), '{DAV:}bind'))
     return new Response(null, { status: 201, headers: { 'cache-control': 'no-cache' } })
   }
 
   async function get(req: DavRequest, path: DavPath, head: boolean): Promise<Response> {
-    const r = await resolve(req, path, { data: true, parsed: path.type === 'object' && path.kind === 'addressbook' })
-    if (!r.exists) throw new DavError(404)
+    const r = found(
+      await resolve(req, path, { data: true, parsed: path.type === 'object' && path.kind === 'addressbook' }),
+    )
     if (isStoredCollection(r)) return exportCollection(req, r, head)
     if (!isObject(r)) throw new DavError(405, null, { allow: 'OPTIONS, PROPFIND, PROPPATCH, REPORT' })
     requirePrivilege(r, READ)
@@ -574,62 +739,86 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const r = await resolve(req, path, { parsed: true })
     if (r.collection === null)
       throw new DavError(path.collection === SCHEDULE_OUTBOX && path.kind === 'calendar' ? 403 : 409)
-    if (r.exists) requirePrivilege(r, '{DAV:}write-content')
-    else requireParentPrivilege(r, '{DAV:}bind')
-    const precondition = preconditionOf(req.request, r.object)
+    // a sharee's write may hold on rights finer than DAV privileges (`2` organizer, `1` RSVP, `s` per-user): the view decides
+    if (r.rights === null) {
+      if (r.exists) requirePrivilege(r, '{DAV:}write-content')
+      else requireParentPrivilege(r, '{DAV:}bind')
+    }
+    const precondition = storePrecondition(preconditionOf(req.request, r.object), r.object)
     if (!req.parser) throw new DavError(501)
     const k = path.kind === 'addressbook' ? CARD : CAL
     const type = req.request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
     if (type !== undefined && (path.kind === 'addressbook' ? !isVCardType(type) : type !== 'text/calendar'))
       throw new DavError(403, path.kind === 'addressbook' ? k('supported-address-data') : k('supported-calendar-data'))
-    const bytes = await readBody(
+    let bytes = await readBody(
       req.request,
       req.config.limits.max_resource_size,
       () => new DavError(403, k('max-resource-size')),
     )
     const window = { start: req.now - req.config.index.past, end: req.now + req.config.index.future }
-    const parsed =
+    let parsed =
       path.kind === 'addressbook'
         ? req.parser.parseObject('addressbook', bytes, path.name, { window })
         : req.parser.parseObject('calendar', bytes, path.name, { window })
     keepUid(r.object, parsed.index.uid, r.href, k)
     const ifScheduleTag = req.request.headers.get('if-schedule-tag-match')?.trim().replace(/^"|"$/g, '')
-    const store = await req.store(path.account)
+    const store = await req.store(r.account as AccountId)
     const contentType = path.kind === 'addressbook' ? 'text/vcard; charset=utf-8' : 'text/calendar; charset=utf-8'
+    const was = r.object && original(r.object)
+    const before = (was?.parsed as ParsedCalendar | undefined)?.ical ?? null
+    // SH21: a sharee's alarms and TRANSP are its own; a change of nothing else is its per-user row alone
+    let mine: PerUserEvent | null = null
+    if (r.rights !== null && parsed.kind === 'calendar') {
+      mine = perUserRow(before, parsed.ical)
+      if (was && before && perUserOnly(before, parsed.ical)) {
+        await store.setPerUser(was.id, mine, req.origin, req.signal).catch(denied(r.href, '{DAV:}write-content'))
+        return new Response(null, { status: 204 })
+      }
+      bytes = icalendarCodec.serialize(ownerPart(before, parsed.ical))
+      parsed = req.parser.parseObject('calendar', bytes, path.name, { window })
+    }
     // RFC 6638 §3.2: implicit scheduling for calendar objects outside the scheduling inbox
-    const plan =
+    const as =
       req.scheduler && parsed.kind === 'calendar' && r.collection.role !== 'inbox'
-        ? planChange(
-            (r.object?.parsed as ParsedCalendar | undefined)?.ical ?? null,
-            parsed.ical,
-            myAddresses(req.principal),
-            stampOf(req.now),
-          )
+        ? await schedulingAs(req, r, parsed.ical)
         : null
-    let result = await store.put(
-      r.collection.id,
-      path.name,
-      bytes,
-      parsed,
-      {
-        precondition,
-        contentType,
-        origin: req.origin,
-        ...(ifScheduleTag ? { ifScheduleTagMatch: ifScheduleTag as never } : {}),
-        // RFC 6638 §3.2.10: the organizer's changes move the Schedule-Tag; an attendee's own changes keep it
-        ...(plan?.role === 'organizer' && r.object && { scheduleTag: newScheduleTag() }),
-      },
-      req.signal,
-    )
+    const plan =
+      as && parsed.kind === 'calendar'
+        ? planChange(before, parsed.ical, myAddresses(as.principal), stampOf(req.now))
+        : null
+    if (as && plan) await mayScheduleAs(req, r, as, plan)
+    let result = await store
+      .put(
+        r.collection.id,
+        path.name,
+        bytes,
+        parsed,
+        {
+          precondition,
+          contentType,
+          origin: req.origin,
+          ...(ifScheduleTag ? { ifScheduleTagMatch: ifScheduleTag as never } : {}),
+          // RFC 6638 §3.2.10: the organizer's changes move the Schedule-Tag; an attendee's own changes keep it
+          ...(plan?.role === 'organizer' && r.object && { scheduleTag: newScheduleTag() }),
+        },
+        req.signal,
+      )
+      .catch(denied(r.exists ? r.href : collectionHref(path), r.exists ? '{DAV:}write-content' : '{DAV:}bind'))
     const created = result.created
-    let modified = false
-    if (plan?.role && parsed.kind === 'calendar' && req.scheduler) {
+    // the sharee's own alarms and TRANSP; without `s` it keeps none (the presets tie `s` to every write right)
+    if (mine && hasPerUserData(mine))
+      await store.setPerUser(result.id, mine, req.origin, req.signal).catch((err: unknown) => {
+        if (!(err instanceof GroupwareError && err.code === 'GW_NO_PERMISSION')) throw err
+      })
+    let modified = mine !== null
+    if (as && plan?.role && parsed.kind === 'calendar' && req.scheduler) {
       const statuses = await sendPlan(
         plan,
         {
           scheduler: req.scheduler,
           parser: req.parser,
-          principal: req.principal,
+          principal: as.principal,
+          sentBy: as.sentBy,
           origin: req.origin,
           window,
           signal: req.signal,
@@ -656,7 +845,8 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
         modified = true
       }
     }
-    // stored as sent, the ETag may be returned (RFC 4791 §5.3.4, RFC 6352 §6.3.2.3); after scheduling changed it, not
+    // stored as sent, the ETag may be returned (RFC 4791 §5.3.4, RFC 6352 §6.3.2.3); after scheduling changed it, or
+    // for a sharee whose copy differs from what it sent, not
     const headers: Record<string, string> = modified ? {} : { etag: quoteEtag(result.etag) }
     if (result.scheduleTag !== null) headers['schedule-tag'] = `"${result.scheduleTag}"`
     return new Response(null, { status: created ? 201 : 204, headers })
@@ -664,45 +854,63 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
 
   async function remove(req: DavRequest, path: DavPath): Promise<Response> {
     const r = await resolve(req, path, { parsed: path.type === 'object' && path.kind === 'calendar' })
-    if (!r.exists) throw new DavError(404)
     if (path.type === 'object') {
+      if (r.collection === null) throw new DavError(404)
       requireParentPrivilege(r, '{DAV:}unbind')
-      const precondition = preconditionOf(req.request, r.object)
-      const store = await req.store(path.account)
-      const collection = r.collection as NonNullable<Resource['collection']>
-      await store.delete(collection.id, path.name, precondition, req.origin, req.signal)
+      found(r)
+      const precondition = storePrecondition(preconditionOf(req.request, r.object), r.object)
+      const store = await req.store(r.account as AccountId)
+      const collection = r.collection
       // RFC 6638 §3.2.1.2 / §3.2.2.3: the organizer cancels, an attendee declines
-      const before = (r.object?.parsed as ParsedCalendar | undefined)?.ical
-      if (req.scheduler && req.parser && before && collection.role !== 'inbox') {
-        const plan = planChange(before, null, myAddresses(req.principal), stampOf(req.now))
+      const before = (original(r.object as StoredObject).parsed as ParsedCalendar | undefined)?.ical
+      const scheduling = req.scheduler && req.parser && before && collection.role !== 'inbox'
+      const as = scheduling && before ? await schedulingAs(req, r, before) : null
+      const plan = as && before ? planChange(before, null, myAddresses(as.principal), stampOf(req.now)) : null
+      if (as && plan) await mayScheduleAs(req, r, as, plan)
+      await store
+        .delete(collection.id, path.name, precondition, req.origin, req.signal)
+        .catch(denied(collectionHref(path), '{DAV:}unbind'))
+      if (as && plan && req.scheduler && req.parser) {
         const window = { start: req.now - req.config.index.past, end: req.now + req.config.index.future }
         await sendPlan(
           plan,
           {
             scheduler: req.scheduler,
             parser: req.parser,
-            principal: req.principal,
+            principal: as.principal,
+            sentBy: as.sentBy,
             origin: req.origin,
             window,
             signal: req.signal,
           },
-          before,
+          before as JCal,
         )
       }
       return new Response(null, { status: 204 })
     }
+    found(r)
     if (!isStoredCollection(r)) throw new DavError(403)
     requireParentPrivilege(r, '{DAV:}unbind')
     // collections carry no entity tag, so If-Match can never match
     if (req.request.headers.has('if-match')) throw new DavError(412)
     const store = await req.store(r.account as AccountId)
-    await store.deleteCollection((r.collection as NonNullable<Resource['collection']>).id, req.origin, req.signal)
+    const id = (r.collection as NonNullable<Resource['collection']>).id
+    // draft-pot-webdav-resource-sharing §4.7.4: deleting a mount unsubscribes; the owner's collection stays
+    if (r.mount) await store.updateCollection(id, { isSubscribed: false }, req.origin, req.signal)
+    else
+      await store
+        .deleteCollection(id, req.origin, req.signal)
+        .catch(
+          denied(
+            davHref({ type: 'home', kind: r.kind as CollectionKind, account: r.account as AccountId }),
+            '{DAV:}unbind',
+          ),
+        )
     return new Response(null, { status: 204 })
   }
 
   async function copyOrMove(req: DavRequest, path: DavPath, move: boolean): Promise<Response> {
-    const r = await resolve(req, path, move ? { parsed: true } : { data: true, parsed: true })
-    if (!r.exists) throw new DavError(404)
+    const r = found(await resolve(req, path, move ? { parsed: true } : { data: true, parsed: true }))
     if (path.type !== 'object') throw new DavError(403)
     const destination = req.request.headers.get('destination')
     if (!destination) throw new DavError(400)
@@ -715,10 +923,12 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     // RFC 4918 §9.8.5, §9.9.4: another server is 502
     if (target.host !== req.url.host) throw new DavError(502)
     const to = parseDavPath(target.pathname)
-    if (to?.type !== 'object' || to.kind !== path.kind || to.account !== path.account) throw new DavError(403)
+    if (to?.type !== 'object' || to.kind !== path.kind) throw new DavError(403)
     if (to.collection === path.collection && to.name === path.name) throw new DavError(403)
     const overwrite = overwriteOf(req.request)
     const t = await resolve(req, to, { parsed: true })
+    // within one account: a mount and the owner's URL of the same account are one store
+    if (t.account !== r.account) throw new DavError(403)
     if (t.collection === null) throw new DavError(409)
     if (t.exists && !overwrite) throw new DavError(412)
     keepUid(
@@ -729,23 +939,25 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     )
     if (t.exists) requirePrivilege(t, '{DAV:}write-content')
     else requireParentPrivilege(t, '{DAV:}bind')
-    const store = await req.store(path.account)
-    const source = r.object as StoredObject
+    const store = await req.store(r.account as AccountId)
+    const source = original(r.object as StoredObject)
     const from = r.collection as NonNullable<Resource['collection']>
     if (move) {
       requireParentPrivilege(r, '{DAV:}unbind')
-      const result = await store.move(
-        from.id,
-        path.name,
-        t.collection.id,
-        to.name,
-        {
-          precondition: preconditionOf(req.request, source),
-          overwrite,
-          origin: req.origin,
-        },
-        req.signal,
-      )
+      const result = await store
+        .move(
+          from.id,
+          path.name,
+          t.collection.id,
+          to.name,
+          {
+            precondition: storePrecondition(preconditionOf(req.request, r.object), r.object),
+            overwrite,
+            origin: req.origin,
+          },
+          req.signal,
+        )
+        .catch(denied(r.href, '{DAV:}unbind'))
       return copied(result, target)
     }
     requirePrivilege(r, READ)
@@ -756,27 +968,29 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       to.kind === 'addressbook'
         ? req.parser.parseObject('addressbook', bytes, to.name, { window })
         : req.parser.parseObject('calendar', bytes, to.name, { window })
-    const result = await store.put(
-      t.collection.id,
-      to.name,
-      bytes,
-      parsed,
-      {
-        precondition: overwrite ? { type: 'none' } : { type: 'absent' },
-        contentType: source.contentType,
-        origin: req.origin,
-      },
-      req.signal,
-    )
+    const result = await store
+      .put(
+        t.collection.id,
+        to.name,
+        bytes,
+        parsed,
+        {
+          precondition: overwrite ? { type: 'none' } : { type: 'absent' },
+          contentType: source.contentType,
+          origin: req.origin,
+        },
+        req.signal,
+      )
+      .catch(denied(t.href, t.exists ? '{DAV:}write-content' : '{DAV:}bind'))
     return copied(result, target)
   }
 
   async function report(req: DavRequest, path: DavPath): Promise<Response> {
     const body = await xmlBody(req)
     if (body === null) throw new DavError(400)
-    const r = await resolve(req, path)
-    if (!r.exists) throw new DavError(404)
-    requirePrivilege(r, READ)
+    const r = found(await resolve(req, path))
+    // RFC 4791 §7.10: free-busy-query needs CALDAV:read-free-busy, which DAV:read aggregates
+    requirePrivilege(r, body.name === CAL('free-busy-query') ? CALDAV_PRIVILEGE('read-free-busy') : READ)
     if (!(SUPPORTED_REPORTS[r.type] ?? []).includes(body.name)) throw new DavError(403, D('supported-report'))
     switch (body.name) {
       case D('sync-collection'):
@@ -786,8 +1000,9 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       case CAL('calendar-query'):
         return calendarQuery(req, r, body)
       case CAL('free-busy-query'):
-        // DAV:read, checked above, aggregates CALDAV:read-free-busy (RFC 4791 §6.1.1)
         return freeBusyQuery(req, r, body)
+      case D('expand-property'):
+        return expandProperty(req, r, body)
       default:
         return multiget(req, r, body)
     }
@@ -816,10 +1031,10 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const changes = await store.changesSince({ collection: collection.id }, since, limit, req.signal)
     if (changes.status === 'expired') throw new DavError(403, D('valid-sync-token'))
     const live = changes.objects.filter((o) => !o.removed).map((o) => o.name)
-    const found = new Map<string, StoredObject>()
+    const objects = new Map<string, StoredObject>()
     if (live.length)
       for await (const page of store.get(collection.id, live, fieldsFor(pr), req.signal))
-        for (const o of page) found.set(o.name, o)
+        for (const o of page) objects.set(o.name, o)
     const responses: XmlElement[] = []
     const p = r.path as Extract<DavPath, { type: 'collection' }>
     for (const change of changes.objects) {
@@ -830,7 +1045,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
         collection: p.name,
         name: change.name,
       }
-      const o = found.get(change.name)
+      const o = objects.get(change.name)
       if (change.removed || o === undefined) responses.push(statusResponse(davHref(objectPath), 404))
       else
         responses.push(

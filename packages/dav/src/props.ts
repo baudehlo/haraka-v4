@@ -12,6 +12,15 @@ import { davHref, SCHEDULE_INBOX, SCHEDULE_OUTBOX, syncTokenUri } from './paths.
 import { type DavResourceType, NS, type PrivilegeNode, supportedPrivileges } from './privileges.ts'
 import type { DavRequest, Resource } from './resource.ts'
 import { calendarDataProperty, JCAL_TYPE, zoneOfVtimezone } from './calendar-data.ts'
+import { groupMembership, proxyForProperty, proxyMembers, proxyTypes } from './proxy.ts'
+import {
+  aclProperty,
+  csInviteProperty,
+  inviteProperty,
+  ownerUrl,
+  shareAccessProperty,
+  sharedResourceTypes,
+} from './sharing.ts'
 import { addressDataProperty } from './vcard.ts'
 import {
   child,
@@ -28,7 +37,8 @@ import {
 
 const APPLE = (local: string) => clark(NS.apple, local)
 
-export type PropValue = readonly XmlNode[] | null
+/** A property's children; null when the resource has none (404); `forbidden` when the user may not read it (403). */
+export type PropValue = readonly XmlNode[] | null | 'forbidden'
 
 /** A live property (RFC 4918 §4.2): computed from the resource, protected unless it has `patch`. */
 export interface LiveProperty {
@@ -64,6 +74,7 @@ const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
   root: [D('collection')],
   'principal-collection': [D('collection')],
   principal: [D('principal')],
+  'calendar-proxy': [D('principal')],
   'calendar-home': [D('collection')],
   'addressbook-home': [D('collection')],
   calendar: [D('collection'), CAL('calendar')],
@@ -76,6 +87,9 @@ const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
 
 /** RFC 3253 §3.1.5 DAV:supported-report-set, by resource type. CalDAV adds its reports to `calendar`. */
 export const SUPPORTED_REPORTS: Partial<Record<DavResourceType, string[]>> = {
+  // RFC 3253 §3.8: Apple reads delegates and their names in one request
+  principal: [D('expand-property')],
+  'calendar-proxy': [D('expand-property')],
   calendar: [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget'), CAL('free-busy-query')],
   'schedule-inbox': [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget')],
   'calendar-object': [CAL('calendar-query'), CAL('calendar-multiget')],
@@ -107,13 +121,17 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     name: D('resourcetype'),
     allprop: true,
     applies: () => true,
-    value: (r) => RESOURCE_TYPES[r.type].map((t) => x(t)),
+    value: (r) => [...RESOURCE_TYPES[r.type], ...sharedResourceTypes(r), ...proxyTypes(r)].map((t) => x(t)),
   },
   {
     name: D('displayname'),
     allprop: true,
-    applies: (r) => isStoredCollection(r) || r.type === 'principal',
-    value: (r) => [r.collection?.displayName ?? r.principal?.displayName ?? ''],
+    applies: (r) => isStoredCollection(r) || r.type === 'principal' || r.type === 'calendar-proxy',
+    value: (r) => [
+      r.type === 'calendar-proxy'
+        ? `${r.principal?.displayName}: calendar-proxy-${(r.path as { access: string }).access}`
+        : (r.collection?.displayName ?? r.principal?.displayName ?? ''),
+    ],
     patch: (value, r) => ({ displayName: value === null ? (r.collection?.name ?? '') : textOf(value) }),
   },
   {
@@ -161,7 +179,7 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
   },
   {
     name: D('principal-URL'),
-    applies: is('principal'),
+    applies: is('principal', 'calendar-proxy'),
     value: (r) => [href(r.href)],
   },
   {
@@ -172,7 +190,24 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
   {
     name: D('group-membership'),
     applies: is('principal'),
-    value: () => [],
+    value: groupMembership,
+  },
+  {
+    name: D('group-member-set'),
+    applies: is('calendar-proxy'),
+    value: proxyMembers,
+    // PROPPATCH of a proxy group's members is the handler's (SH32): it changes account shares, not the collection
+    patch: () => ({}),
+  },
+  {
+    name: CS('calendar-proxy-read-for'),
+    applies: is('principal'),
+    value: (r, req) => proxyForProperty(r, req, 'read'),
+  },
+  {
+    name: CS('calendar-proxy-write-for'),
+    applies: is('principal'),
+    value: (r, req) => proxyForProperty(r, req, 'write'),
   },
   {
     name: D('supported-report-set'),
@@ -349,6 +384,48 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
         : null
     },
   },
+  {
+    name: D('acl'),
+    applies: is('calendar', 'addressbook'),
+    value: aclProperty,
+  },
+  {
+    name: D('invite'),
+    applies: is('calendar', 'addressbook'),
+    value: inviteProperty,
+  },
+  {
+    name: CS('invite'),
+    applies: is('calendar', 'addressbook'),
+    value: csInviteProperty,
+  },
+  {
+    name: D('share-access'),
+    applies: is('calendar', 'addressbook'),
+    value: shareAccessProperty,
+  },
+  {
+    name: D('share-resource-uri'),
+    applies: is('calendar', 'addressbook'),
+    value: (r) => {
+      const url = ownerUrl(r)
+      return url === null ? null : [href(url)]
+    },
+  },
+  {
+    name: CS('shared-url'),
+    applies: is('calendar', 'addressbook'),
+    value: (r) => {
+      const url = ownerUrl(r)
+      return url === null ? null : [href(url)]
+    },
+  },
+  {
+    // Apple Calendar offers sharing where this says so (caldav-sharing)
+    name: CS('allowed-sharing-modes'),
+    applies: is('calendar', 'addressbook'),
+    value: (r) => (r.privileges.has('{DAV:}share') ? [x(CS('can-be-shared'))] : []),
+  },
   calendarDataProperty,
   addressDataProperty,
 ]
@@ -386,6 +463,7 @@ export const storeDeadProperty = (el: XmlElement): string => serializeXml(el, fa
 export async function propstats(r: Resource, req: DavRequest, request: PropRequest): Promise<PropStat[]> {
   const found: XmlElement[] = []
   const missing: XmlElement[] = []
+  const forbidden: XmlElement[] = []
   const dead = isObject(r) ? [] : Object.keys(r.collection?.deadProperties ?? {})
   if (request.type === 'propname') {
     for (const p of LIVE_PROPERTIES) if (p.applies(r)) found.push(x(p.name))
@@ -405,6 +483,7 @@ export async function propstats(r: Resource, req: DavRequest, request: PropReque
     if (live) {
       const value = live.applies(r) ? await live.value(r, req, el) : null
       if (value === null) missing.push(x(el.name))
+      else if (value === 'forbidden') forbidden.push(x(el.name))
       else found.push(x(el.name, {}, ...value))
       continue
     }
@@ -419,6 +498,8 @@ export async function propstats(r: Resource, req: DavRequest, request: PropReque
       status: 404,
       props: request.type === 'prop' ? missing : missing.filter((m) => request.include.some((i) => i.name === m.name)),
     },
+    // RFC 3744 §5.5 DAV:acl and the sharing properties need DAV:read-acl
+    { status: 403, props: forbidden },
   ]
 }
 

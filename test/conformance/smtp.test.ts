@@ -21,8 +21,9 @@ import { main as serverMain, startMiniServer } from '../../conformance/smtp/serv
 import { Sink, tmpDir } from '../support/tmp.ts'
 import { tlsOptions } from '../support/fake-smtp.ts'
 
+// replies are grouped by quiet time, so the window must outlast a reply's delay on a loaded CI machine
 const talk = (port: number, sends: (string | Buffer)[]) =>
-  runScript(port, { name: 'x', source: 't', steps: sends.map((send) => ({ send })) }, 60)
+  runScript(port, { name: 'x', source: 't', steps: sends.map((send) => ({ send })) }, 250)
 
 describe('conformance/smtp: mini server', () => {
   it('answers a transaction like v3 with rcpt_to.in_host_list and an accepting queue', async () => {

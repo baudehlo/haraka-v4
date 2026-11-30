@@ -1,6 +1,6 @@
 import type { Cancellable } from '@haraka/core'
 import { icalendarCodec, type JCal, type JCalProperty } from '@haraka/groupware'
-import { busyPeriods, freeBusyCalendar } from '../caldav.ts'
+import { busyPeriods, freeBusyCalendar, viewBusy } from '../caldav.ts'
 import { CAL, D, DavError, readBody, xmlResponse } from '../http.ts'
 import type { DavPath } from '../paths.ts'
 import { type DavRequest, requirePrivilege, resolve } from '../resource.ts'
@@ -53,11 +53,23 @@ export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancell
       responses.push(x(CAL('response'), {}, recipient, x(CAL('request-status'), {}, '3.7;Invalid calendar user')))
       continue
     }
-    const store = await req.store(account)
-    const calendars = (await store.collections('calendar', signal)).filter(
-      (c) => c.role !== 'inbox' && c.includeInAvailability !== 'none',
-    )
-    const busy = await busyPeriods(req, store, calendars, range)
+    // another user's busy time is what its view lets the user read (`0`, SH13); none at all is no authority
+    const store = await req.store(account).catch(() => null)
+    if (store === null) {
+      responses.push(x(CAL('response'), {}, recipient, x(CAL('request-status'), {}, '3.8;No authority')))
+      continue
+    }
+    const busy =
+      account === req.principal.account
+        ? await busyPeriods(
+            req,
+            store,
+            (await store.collections('calendar', signal)).filter(
+              (c) => c.role !== 'inbox' && c.includeInAvailability !== 'none',
+            ),
+            range,
+          )
+        : viewBusy(await store.freeBusy(range, signal))
     const reply = freeBusyCalendar({ uid, organizer, attendee }, range, req.now, busy)
     responses.push(
       x(

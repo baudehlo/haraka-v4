@@ -36,6 +36,7 @@ export type DavResourceType =
   | 'root'
   | 'principal-collection'
   | 'principal'
+  | 'calendar-proxy'
   | 'calendar-home'
   | 'addressbook-home'
   | 'calendar'
@@ -46,9 +47,8 @@ export type DavResourceType =
   | 'address-object'
 
 /**
- * Who is asking about a resource of `account`: its owner, or another authenticated principal of this server. There is
- * no sharing yet (09 §9.4), so the ACL model is these two fixed sets; only DAV:current-user-privilege-set is served
- * (no ACL method, no DAV:acl property).
+ * Who is asking about a resource of `account`: its owner, with the fixed sets below, or another authenticated
+ * principal, whose privileges come from its rights (`sharedPrivileges`). There is no ACL method (SH31).
  */
 export type DavAccess = 'owner' | 'authenticated'
 
@@ -60,6 +60,8 @@ export function resourceType(path: DavPath): DavResourceType {
       return 'principal-collection'
     case 'principal':
       return 'principal'
+    case 'proxy':
+      return 'calendar-proxy'
     case 'home':
       return path.kind === 'calendar' ? 'calendar-home' : 'addressbook-home'
     case 'collection':
@@ -82,16 +84,20 @@ const DELIVER = [
   'schedule-deliver-reply',
   'schedule-query-freebusy',
 ].map(C)
+/** RFC 3744 §3.6, §3.11 and draft-pot §4.2: the owner reads the ACL and shares (SH31, SH42). */
+const SHARE = [D('read-acl'), D('write-acl'), D('share')]
 const SEND = ['schedule-send', 'schedule-send-invite', 'schedule-send-reply', 'schedule-send-freebusy'].map(C)
 
 const OWNER: Readonly<Record<DavResourceType, readonly DavPrivilege[]>> = {
   root: READ,
   'principal-collection': READ,
   principal: READ,
+  // the owner sets its delegates by PROPPATCH of DAV:group-member-set (SH32)
+  'calendar-proxy': [...READ, D('write-properties')],
   'calendar-home': [...READ, D('write-properties'), D('bind'), D('unbind')],
   'addressbook-home': [...READ, D('write-properties'), D('bind'), D('unbind')],
-  calendar: [...READ, C('read-free-busy'), ...WRITE],
-  addressbook: [...READ, ...WRITE],
+  calendar: [...READ, C('read-free-busy'), ...WRITE, ...SHARE],
+  addressbook: [...READ, ...WRITE, ...SHARE],
   'schedule-inbox': [...READ, D('unbind'), ...DELIVER],
   'schedule-outbox': [...READ, ...SEND],
   'calendar-object': [...READ, C('read-free-busy'), D('write'), D('write-properties'), D('write-content')],
@@ -106,6 +112,7 @@ const AUTHENTICATED: Readonly<Partial<Record<DavResourceType, readonly DavPrivil
   root: READ,
   'principal-collection': READ,
   principal: READ,
+  'calendar-proxy': READ,
   'schedule-inbox': DELIVER,
 }
 
@@ -130,6 +137,7 @@ const TREE: readonly PrivilegeNode[] = [
     children: [{ ...leaf(D('read-current-user-privilege-set')), abstract: true }, leaf(C('read-free-busy'))],
   },
   { privilege: D('write'), children: [D('write-properties'), D('write-content'), D('bind'), D('unbind')].map(leaf) },
+  ...SHARE.map(leaf),
   { privilege: C('schedule-deliver'), children: DELIVER.slice(1).map(leaf) },
   { privilege: C('schedule-send'), children: SEND.slice(1).map(leaf) },
 ]
