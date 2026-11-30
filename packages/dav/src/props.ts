@@ -1,8 +1,17 @@
-import type { CollectionPatch, ObjectFields } from '@haraka/groupware'
+import {
+  type CalendarComponent,
+  type CollectionPatch,
+  icalendarCodec,
+  isIanaZone,
+  type JCalComponent,
+  type ObjectFields,
+  vtimezone,
+} from '@haraka/groupware'
 import { CAL, CARD, CS, D, DavError, type PropStat } from './http.ts'
 import { davHref, SCHEDULE_INBOX, SCHEDULE_OUTBOX, syncTokenUri } from './paths.ts'
 import { type DavResourceType, NS, type PrivilegeNode, supportedPrivileges } from './privileges.ts'
 import type { DavRequest, Resource } from './resource.ts'
+import { calendarDataProperty, JCAL_TYPE, zoneOfVtimezone } from './calendar-data.ts'
 import { addressDataProperty } from './vcard.ts'
 import {
   child,
@@ -31,9 +40,16 @@ export interface LiveProperty {
   readonly needs?: ObjectFields
   /** The property's children; null when the resource has no value (404 in its propstat). */
   value(r: Resource, req: DavRequest, requested: XmlElement): PropValue | Promise<PropValue>
-  /** PROPPATCH and extended MKCOL: the collection change for a new value (null: removed). */
+  /**
+   * PROPPATCH, extended MKCOL and MKCALENDAR: the collection change for a new value (null: removed). Throws a
+   * `DavError` for a value it refuses.
+   */
   readonly patch?: (value: XmlElement | null, r: Resource) => CollectionPatch
+  /** Settable only when the collection is created (RFC 4791 §5.2.3 supported-calendar-component-set). */
+  readonly createOnly?: true
 }
+
+const CALENDAR_COMPONENTS: readonly string[] = ['VEVENT', 'VTODO', 'VJOURNAL', 'VFREEBUSY']
 
 const href = (h: string) => x(D('href'), {}, h)
 const is =
@@ -60,8 +76,9 @@ const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
 
 /** RFC 3253 §3.1.5 DAV:supported-report-set, by resource type. CalDAV adds its reports to `calendar`. */
 export const SUPPORTED_REPORTS: Partial<Record<DavResourceType, string[]>> = {
-  calendar: [D('sync-collection')],
-  'schedule-inbox': [D('sync-collection')],
+  calendar: [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget'), CAL('free-busy-query')],
+  'schedule-inbox': [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget')],
+  'calendar-object': [CAL('calendar-query'), CAL('calendar-multiget')],
   addressbook: [D('sync-collection'), CARD('addressbook-query'), CARD('addressbook-multiget')],
   'address-object': [CARD('addressbook-query'), CARD('addressbook-multiget')],
 }
@@ -235,6 +252,85 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     value: (r) => [String(r.collection?.sortOrder ?? 0)],
     patch: (value) => ({ sortOrder: value === null ? 0 : Number.parseInt(textOf(value), 10) || 0 }),
   },
+  {
+    name: CAL('supported-calendar-component-set'),
+    applies: is('calendar', 'schedule-inbox'),
+    value: (r) => (r.collection?.components ?? []).map((name) => x(CAL('comp'), { name })),
+    createOnly: true,
+    patch(value) {
+      const components =
+        value === null ? [] : elements(value, CAL('comp')).map((c) => (c.attrs.name ?? '').toUpperCase())
+      if (!components.length || components.some((c) => !CALENDAR_COMPONENTS.includes(c)))
+        throw new DavError(403, CAL('supported-calendar-component'))
+      return { components: components as CalendarComponent[] }
+    },
+  },
+  {
+    name: CAL('supported-calendar-data'),
+    applies: is('calendar', 'schedule-inbox'),
+    value: () =>
+      ['text/calendar', JCAL_TYPE].map((type) => x(CAL('calendar-data'), { 'content-type': type, version: '2.0' })),
+  },
+  {
+    name: CAL('max-resource-size'),
+    applies: is('calendar'),
+    value: (_r, req) => [String(req.config.limits.max_resource_size)],
+  },
+  {
+    name: CAL('max-instances'),
+    applies: is('calendar'),
+    value: (_r, req) => [String(req.config.limits.max_instances)],
+  },
+  {
+    name: CAL('calendar-timezone'),
+    applies: is('calendar'),
+    value: (r, req) => {
+      const zone = r.collection?.timeZone
+      if (!zone) return null
+      const year = 365 * 86_400_000
+      const ical: JCalComponent = [
+        'vcalendar',
+        [
+          ['version', {}, 'text', '2.0'],
+          ['prodid', {}, 'text', '-//Haraka//DAV//EN'],
+        ],
+        [vtimezone(zone, req.now - year, req.now + 2 * year)],
+      ]
+      return [new TextDecoder().decode(icalendarCodec.serialize(ical))]
+    },
+    patch: (value) => ({ timeZone: value === null ? null : zoneOfVtimezone(textOf(value)) }),
+  },
+  {
+    name: CAL('calendar-timezone-id'),
+    applies: is('calendar'),
+    value: (r) => (r.collection?.timeZone ? [r.collection.timeZone] : null),
+    patch(value) {
+      if (value === null) return { timeZone: null }
+      const zone = textOf(value).trim()
+      // RFC 7809 §5.2: an unknown identifier fails CALDAV:valid-timezone
+      if (!isIanaZone(zone)) throw new DavError(403, CAL('valid-timezone'))
+      return { timeZone: zone }
+    },
+  },
+  {
+    name: CAL('schedule-calendar-transp'),
+    applies: is('calendar'),
+    value: (r) => [x(CAL(r.collection?.includeInAvailability === 'none' ? 'transparent' : 'opaque'))],
+    patch: (value) => ({
+      includeInAvailability: value !== null && child(value, CAL('transparent')) ? 'none' : 'all',
+    }),
+  },
+  {
+    name: CAL('supported-collation-set'),
+    applies: is('calendar', 'schedule-inbox'),
+    value: () => ['i;ascii-casemap', 'i;octet', 'i;unicode-casemap'].map((c) => x(CAL('supported-collation'), {}, c)),
+  },
+  {
+    name: CARD('supported-collation-set'),
+    applies: is('addressbook'),
+    value: () => ['i;ascii-casemap', 'i;octet', 'i;unicode-casemap'].map((c) => x(CARD('supported-collation'), {}, c)),
+  },
+  calendarDataProperty,
   addressDataProperty,
 ]
 

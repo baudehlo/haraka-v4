@@ -3,7 +3,7 @@ import type { ParsedCard } from '@haraka/groupware'
 import { CARD, DavError } from './http.ts'
 import type { LiveProperty } from './props.ts'
 import type { DavRequest } from './resource.ts'
-import { child, elements, type XmlElement } from './xml.ts'
+import { child, elements, type XmlElement, x } from './xml.ts'
 
 /** text/vcard (RFC 6350), and the vCard 3.0 types RFC 2425/2426 and older clients use. */
 export const isVCardType = (type: string): boolean =>
@@ -113,10 +113,13 @@ const COLLATIONS: Readonly<Record<string, (s: string) => string>> = {
 
 type Test = (value: string) => boolean
 
-/** RFC 6352 §10.5.4 CARDDAV:text-match. */
-function textMatch(el: XmlElement): Test {
-  const fold = COLLATIONS[el.attrs.collation ?? 'i;unicode-casemap']
-  if (fold === undefined) throw new DavError(403, CARD('supported-collation'))
+/**
+ * RFC 6352 §10.5.4 CARDDAV:text-match and RFC 4791 §9.7.5 CALDAV:text-match (substring, default i;ascii-casemap);
+ * an unknown collation fails the precondition of the element's own namespace.
+ */
+export function textMatch(el: XmlElement, defaultCollation = 'i;unicode-casemap'): Test {
+  const fold = COLLATIONS[el.attrs.collation ?? defaultCollation]
+  if (fold === undefined) throw new DavError(403, x(`{${el.ns}}supported-collation`))
   const type = el.attrs['match-type'] ?? 'contains'
   const negate = el.attrs['negate-condition'] === 'yes'
   const needle = fold(textContent(el))
@@ -166,7 +169,7 @@ function propFilter(el: XmlElement): (props: readonly JCardProperty[]) => boolea
   if (!name) throw new DavError(400)
   const anyof = testOf(el)
   const notDefined = child(el, CARD('is-not-defined')) !== undefined
-  const texts = elements(el, CARD('text-match')).map(textMatch)
+  const texts = elements(el, CARD('text-match')).map((t) => textMatch(t))
   const params = elements(el, CARD('param-filter')).map(paramFilter)
   return (props) => {
     const matching = props.filter((p) => p[0] === name)
