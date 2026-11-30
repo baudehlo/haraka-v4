@@ -36,6 +36,16 @@ function setError(res: SetResponse<unknown>): JmapError | null {
 }
 
 /**
+ * "All contacts": the user's own books. The read-only ones (the company directory, SH34) are browsed on their own;
+ * where every book is read-only (another's account) all of them.
+ */
+function allBooks(books: readonly AddressBook[]): Record<string, unknown>[] {
+  const own = books.filter((b) => b.myRights?.mayWrite !== false)
+  if (own.length === 0 || own.length === books.length) return []
+  return [{ operator: 'OR', conditions: own.map((b) => ({ inAddressBook: b.id })) }]
+}
+
+/**
  * The contacts view model over JMAP Contacts (RFC 9610): address books, the card list (ContactCard/query, so the
  * server searches), and card changes. One card is in one address book (D7 J7-3).
  */
@@ -87,9 +97,9 @@ export class ContactsModel {
   /** Reloads the list for the current book and search; an older load finishing late is dropped. */
   async load(): Promise<void> {
     const seq = ++this.#seq
-    const { bookId, search } = this.state
+    const { bookId, search, books } = this.state
     const conditions = [
-      ...(bookId === null ? [] : [{ inAddressBook: bookId }]),
+      ...(bookId === null ? allBooks(books) : [{ inAddressBook: bookId }]),
       ...(search.trim() ? [{ text: search.trim() }] : []),
     ]
     const filter = conditions.length > 1 ? { operator: 'AND', conditions } : (conditions[0] ?? null)

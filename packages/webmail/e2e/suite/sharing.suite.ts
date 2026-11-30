@@ -48,6 +48,26 @@ async function admin(method: string, path: string, body?: unknown): Promise<Json
   return res.status === 204 ? {} : ((await res.json()) as Json)
 }
 
+/** From and Sender of the messages with `subject` in `who`'s inbox. */
+async function fromAndSender(who: Who, subject: string): Promise<string[]> {
+  const account = await accountOf(who)
+  const [boxes] = await jmap(who, [['Mailbox/get', { accountId: account, ids: null }, 'm']])
+  const inbox = boxes?.list.find((m: Json) => m.role === 'inbox').id
+  const [, got] = await jmap(who, [
+    ['Email/query', { accountId: account, filter: { subject, inMailbox: inbox } }, 'q'],
+    [
+      'Email/get',
+      {
+        accountId: account,
+        '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+        properties: ['from', 'sender'],
+      },
+      'g',
+    ],
+  ])
+  return (got?.list ?? []).map((e: Json) => `${e.from?.[0]?.email}|${e.sender?.[0]?.email ?? ''}`).sort()
+}
+
 async function login(page: Page, who: Who): Promise<void> {
   await page.goto('/webmail/')
   await page.getByLabel('Email address').fill(who.username)
@@ -74,7 +94,7 @@ async function put(who: Who, account: string, mailbox: string, subject: string):
         create: {
           e: {
             mailboxIds: { [mailbox]: true },
-            from: [{ name: 'Carol', email: 'carol@example.org' }],
+            from: [{ name: 'Dana Scully', email: 'dana@example.org' }],
             to: [{ email: ALICE.username }],
             subject,
             textBody: [{ partId: 't', type: 'text/plain' }],
@@ -197,29 +217,12 @@ test('alice gives bob delegation; bob sends on her behalf', async ({ page, brows
   await bob.keyboard.press('c')
   const compose = bob.getByRole('region', { name: 'Compose' })
   await compose.getByLabel('From').selectOption({ label: `${ALICE.username} (shared)` })
-  await compose.locator('input[name=to]').fill(ALICE.username)
+  await compose.locator('input[name=to]').fill(BOB.username)
   await compose.getByLabel('Subject').fill('Sent for Alice')
   await compose.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(bob.getByRole('status')).toContainText('Message sent', { timeout: 20_000 })
-  // alice receives it from herself, with bob as Sender (RFC 5322 §3.6.2)
-  const alice = await accountOf(ALICE)
-  await expect
-    .poll(async () => {
-      const [, got] = await jmap(ALICE, [
-        ['Email/query', { accountId: alice, filter: { subject: 'Sent for Alice' } }, 'q'],
-        [
-          'Email/get',
-          {
-            accountId: alice,
-            '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-            properties: ['from', 'sender'],
-          },
-          'g',
-        ],
-      ])
-      return (got?.list ?? []).map((e: Json) => `${e.from?.[0]?.email}|${e.sender?.[0]?.email}`)
-    })
-    .toContain(`${ALICE.username}|${BOB.username}`)
+  // it arrives From alice with bob as Sender (RFC 5322 §3.6.2); bob sent it to himself to keep alice's inbox as seeded
+  await expect.poll(() => fromAndSender(BOB, 'Sent for Alice')).toEqual([`${ALICE.username}|${BOB.username}`])
 
   // alice removes the delegation: bob loses the address
   await row.getByRole('button', { name: `Change ${BOB.username}` }).click()
@@ -277,30 +280,29 @@ test('support@ is a shared account alice and bob both use', async ({ page, brows
     await p.keyboard.press('c')
     const compose = p.getByRole('region', { name: 'Compose' })
     await compose.getByLabel('From').selectOption({ label: 'Support <support@suite.test> (shared)' })
-    await compose.locator('input[name=to]').fill(ALICE.username)
+    await compose.locator('input[name=to]').fill(BOB.username)
     await compose.getByLabel('Subject').fill(`Reply as support from ${who.username}`)
     await compose.getByRole('button', { name: 'Send', exact: true }).click()
     await expect(p.getByRole('status')).toContainText('Message sent', { timeout: 20_000 })
   }
   // send as: From support@, no Sender (SH12)
-  const alice = await accountOf(ALICE)
-  const [own] = await jmap(ALICE, [['Mailbox/get', { accountId: alice, ids: null }, 'm']])
-  const aliceInbox = own?.list.find((m: Json) => m.role === 'inbox').id
   await expect
-    .poll(async () => {
-      const [, got] = await jmap(ALICE, [
-        ['Email/query', { accountId: alice, filter: { subject: 'Reply as support from', inMailbox: aliceInbox } }, 'q'],
-        [
-          'Email/get',
-          {
-            accountId: alice,
-            '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-            properties: ['from', 'sender', 'subject'],
-          },
-          'g',
-        ],
-      ])
-      return (got?.list ?? []).map((e: Json) => `${e.from?.[0]?.email}|${e.sender?.[0]?.email ?? ''}`).sort()
-    })
+    .poll(() => fromAndSender(BOB, 'Reply as support from'))
     .toEqual(['support@suite.test|', 'support@suite.test|'])
+})
+
+test('the company directory is a read-only address book with search', async ({ page }) => {
+  await login(page, BOB)
+  await page.getByRole('tab', { name: 'Contacts' }).click()
+  await page.locator('[data-book=Directory] .folder-link').click()
+  await expect(page.locator('[data-book=Directory]')).toHaveClass(/current/)
+  await expect(page.locator('[data-book=Directory]').getByRole('button', { name: 'Delete Directory' })).toHaveCount(0)
+  await page.getByLabel('Search contacts').fill('alice')
+  await page.locator('.card-row').filter({ hasText: ALICE.username }).first().click()
+  const card = page.getByRole('article').filter({ hasText: ALICE.username })
+  await expect(card).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Edit' })).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Delete' })).toHaveCount(0)
+  // the user's own book still takes new cards
+  await expect(page.getByRole('button', { name: 'New', exact: true })).toBeVisible()
 })

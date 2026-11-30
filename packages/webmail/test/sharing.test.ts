@@ -13,6 +13,7 @@ import {
   shareEntries,
 } from '../src/sharing.ts'
 import { ComposeController } from '../src/state/compose.ts'
+import { ContactsModel } from '../src/state/contacts.ts'
 import { MailModel } from '../src/state/mail.ts'
 import { ownerLabel, SharingModel } from '../src/state/sharing.ts'
 import { ALICE, startSuite } from './support/suite-server.ts'
@@ -216,6 +217,18 @@ describe('sharing against the suite server', () => {
     assert.deepEqual([d?.rights, d?.send], [{ mailbox: 'lrs', calendar: 'lrswite012' }, 'on-behalf'])
     await a.setDelegation(bob?.id as string, { mailbox: 'lrs', calendar: 'lrswite012', addressbook: 'lr' }, 'on-behalf')
     assert.equal((await a.delegations()).find((x) => x.principalId === bob?.id)?.rights.addressbook, 'lr')
+    // bob's contacts: "All contacts" leaves out the read-only directory (SH34); alice's books are all read-only to him
+    const bobContacts = new ContactsModel(client(BOB))
+    await bobContacts.start()
+    const directory = bobContacts.state.books.find((x) => x.myRights?.mayWrite === false)
+    assert.equal(directory?.name, 'Directory')
+    assert.deepEqual(bobContacts.state.cards, [], 'bob has no cards of his own')
+    await bobContacts.show({ bookId: directory?.id as string, search: 'alice' })
+    assert.ok(bobContacts.state.cards.length >= 1)
+    const sharedBooks = new ContactsModel(bobContacts.client.forAccount(a.client.ownAccountId))
+    await sharedBooks.start()
+    assert.ok(sharedBooks.state.books.length > 0)
+    assert.ok(sharedBooks.state.books.every((x) => x.myRights?.mayWrite === false))
 
     const bobMail = new MailModel(client(BOB))
     await bobMail.start()
