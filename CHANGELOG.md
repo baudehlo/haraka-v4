@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Unreleased
 
 - feat(external): milter client (protocol v6)
+- feat(external): Postfix policy delegation client
+- feat(core): HeaderEditor.insert, MessageBody.replaceBody
 - feat: add @haraka/groupware and @haraka/dav contracts
 - feat(onboard): DNS records and the DNS doctor
 - feat(onboard): DKIM key generation and rotation
