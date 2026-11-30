@@ -536,6 +536,11 @@ export function eventMethods(
         const touched = patchedProperties(basePatch)
         const e = toStored(next, calendar, touched.includes('start'))
         const before = toStored(base, calendar, false)
+        // the default `isDraft: false` of the JMAP view is not written into an event that never had it
+        if (stored.event.isDraft === undefined) {
+          if (e.isDraft === false) delete e.isDraft
+          delete before.isDraft
+        }
         const serverSet: Record<string, unknown> = {}
         const changed = [...new Set([...Object.keys(e), ...Object.keys(before)])].filter(
           (k) => k !== 'updated' && k !== 'sequence' && JSON.stringify(e[k]) !== JSON.stringify(before[k]),

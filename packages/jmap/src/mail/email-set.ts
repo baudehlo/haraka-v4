@@ -72,7 +72,7 @@ async function place(
   flags: readonly Flag[],
   internalDate: number,
   ctx: MethodContext,
-): Promise<EmailRec> {
+): Promise<EmailRec | null> {
   const origin = account.origin(null)
   const [first, ...rest] = mailboxes as [MailboxId, ...MailboxId[]]
   const appended = await account.store.append(first, [{ blob, flags, internalDate }], origin, ctx.signal)
@@ -80,8 +80,8 @@ async function place(
   for (const to of rest) await account.store.copy(first, uidSet([uid]), to, false, origin, ctx.signal)
   await account.view.sync(ctx.signal)
   const id = account.view.byCopy.get(`${first}\u0000${uid}`)
-  // the view indexes every message appended without \Deleted, as this one was
-  return account.view.emails.get(id as MessageId) as EmailRec
+  // the view indexes every message appended without \Deleted, as this one was, in a mailbox the user may read
+  return (id && account.view.emails.get(id)) || null
 }
 
 /** Removes copies: `\Deleted` then UID EXPUNGE of exactly those UIDs, per mailbox. */
@@ -122,7 +122,14 @@ const writeError = (err: unknown) =>
     (err as Error).message,
   )
 
-const createdView = (rec: EmailRec) => ({ id: rec.id, blobId: rec.blobId, threadId: rec.threadId, size: rec.size })
+/**
+ * The created email. Added to a mailbox the user may add to but not read (`i` without `r`, an IMAP drop box) it is
+ * stored, and its id and thread stay unknown to the user: they are null.
+ */
+const createdView = (rec: EmailRec | null, blob: { readonly id: string; readonly size: number }) =>
+  rec
+    ? { id: rec.id, blobId: rec.blobId, threadId: rec.threadId, size: rec.size }
+    : { id: null, blobId: blob.id, threadId: null, size: blob.size }
 
 export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions) {
   const synced: AccountResolver = async (ctx, id) => {
@@ -257,9 +264,10 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
           (blobId) => blobBytes(account, ctx.resolveId(blobId) ?? blobId, ctx),
           opts,
         )
-        const rec = await place(account, await writeBlob(account, bytes, ctx), mailboxes, flags, receivedAt, ctx)
-        ctx.createdIds.set(cid, rec.id)
-        result.created[cid] = createdView(rec)
+        const blob = await writeBlob(account, bytes, ctx)
+        const rec = await place(account, blob, mailboxes, flags, receivedAt, ctx)
+        if (rec) ctx.createdIds.set(cid, rec.id)
+        result.created[cid] = createdView(rec, blob)
       })
     const pending: { rawId: string; rec: EmailRec; patch: Record<string, unknown> }[] = []
     for (const [rawId, patch] of Object.entries(updates)) {
@@ -321,8 +329,8 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
           ? await writeBlob(account, (await blobBytes(account, blobId, ctx)) as Uint8Array, ctx)
           : { id: blobId as BlobId, size: blob.size, created: false }
         const rec = await place(account, written, mailboxes, flags, receivedAt, ctx)
-        ctx.createdIds.set(cid, rec.id)
-        result.created[cid] = createdView(rec)
+        if (rec) ctx.createdIds.set(cid, rec.id)
+        result.created[cid] = createdView(rec, written)
       })
     const out = result.toJSON(account.id, oldState, String(account.view.states.Email))
     return { accountId: account.id, oldState, newState: out.newState, created: out.created, notCreated: out.notCreated }
@@ -351,16 +359,10 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         const receivedAt = receivedAtArg(obj.receivedAt, source.receivedAt)
         // SH18: the same blob, read through the user's view of the source (so `r` there), appended through its view
         // of the target (`i`, and only the flags it may set); unlike `MailView.copyFrom`, receivedAt may change
-        const rec = await place(
-          account,
-          { id: source.blobId, size: source.size, created: false },
-          mailboxes,
-          flags,
-          receivedAt,
-          ctx,
-        )
-        ctx.createdIds.set(cid, rec.id)
-        result.created[cid] = createdView(rec)
+        const blob = { id: source.blobId, size: source.size, created: false }
+        const rec = await place(account, blob, mailboxes, flags, receivedAt, ctx)
+        if (rec) ctx.createdIds.set(cid, rec.id)
+        result.created[cid] = createdView(rec, blob)
         destroyFrom.push(source.id)
       })
     const out = result.toJSON(account.id, oldState, String(account.view.states.Email))

@@ -229,11 +229,13 @@ export function principalMethods(shared: SharingContext, calendars: Groupware | 
     if (end - start > MAX_AVAILABILITY_DAYS * 86_400_000)
       throw new MethodError('invalidArguments', `at most ${MAX_AVAILABILITY_DAYS} days`)
     optStrList(args, 'eventProperties')
+    // an unknown principal, another tenant's, or one without calendars is busy never (SH5: no existence leak)
     const p = await find(ctx, str(args, 'id'))
-    if (p === null || p === 'anyone' || p.account === null)
-      throw new MethodError('invalidArguments', 'no such principal')
     const actor = await shared.actor(ctx)
-    const view = await shared.sharing.openGroupware(actor, p.account, ctx.signal).catch(() => null)
+    const view =
+      p === null || p === 'anyone' || p.account === null
+        ? null
+        : await shared.sharing.openGroupware(actor, p.account, ctx.signal).catch(() => null)
     let busy: Awaited<ReturnType<NonNullable<typeof view>['freeBusy']>> = []
     if (view)
       try {
