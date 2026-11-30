@@ -1,0 +1,63 @@
+# @haraka/plugin-bundled
+
+Native v4 ports of plugins bundled with Haraka v3, under their v3 names and config files, so an unchanged
+`config/plugins` keeps working. The plugins ship with the server (`bundledPlugins()` in `builtinPlugins`) and run in
+the SMTP session when `config/plugins` names them; an install's own plugin file of the same name wins.
+
+## What it does
+
+| Plugin (`config/plugins` name) | Config file | Does |
+| --- | --- | --- |
+| `toobusy` | `toobusy.maxlag` (70 ms) | refuses connections while event-loop lag is over the limit |
+| `status` | none | the v3 STATUS verb (QUEUE LIST/INSPECT/STATS/DISCARD/PUSH, POOL LIST) over the v4 queue, for local clients with no proxy hop |
+| `queue/smtp_forward` | `smtp_forward.ini` | queues accepted mail for a downstream SMTP host, per-domain routes, also as `get_mx` routes |
+| `queue/smtp_proxy` | `smtp_proxy.ini` | relays the transaction to a downstream host |
+| `queue/lmtp` | `lmtp.ini` (default `127.0.0.1:24`) | queues mail for LMTP delivery over TCP |
+| `auth/flat_file` | `auth_flat_file.ini` | AUTH against a user/password list, with optional sender constraint |
+| `auth/auth_proxy` | `auth_proxy.ini` | AUTH by trying the credentials on a downstream SMTP server |
+| `auth/auth_bridge` | `smtp_bridge.ini` | AUTH through the downstream host of `smtp_bridge` |
+| `auth/auth_vpopmaild` | `auth_vpopmaild.ini` (default `127.0.0.1:89`) | AUTH against vpopmaild |
+| `prevent_credential_leaks` | none | rejects mail that contains the session's own AUTH credentials |
+| `tls`, `xclient`, `reseed_rng`, `profile` | none | log where the feature lives now in v4 and do nothing else |
+
+## Public API
+
+- `bundledPlugins()`: every port, for the server's built-in list.
+- Plugins and helpers: `toobusyPlugin`, `lagMeter`, `statusPlugin`, `statusCommand`, `smtpForwardPlugin`,
+  `forwardSchema`, `routeFor`, `smtpProxyPlugin`, `lmtpPlugin`, `lmtpSchema`, `flatFilePlugin`, `flatFileSchema`,
+  `flatFileDirectory`, `constrainSender`, `authProxyPlugin`, `authProxySchema`, `authBridgePlugin`,
+  `authBridgeSchema`, `proxyAuth`, `proxyDirectory`, `parseHost`, `vpopmaildPlugin`, `vpopmaildSchema`,
+  `vpopmaildDirectory`, `vpopmaildLogin`, `preventCredentialLeaksPlugin`, `builtInNotices`, `bodyTexts`,
+  `valueFile`.
+
+## Configuration
+
+The v3 files in the table above, with v3's keys and defaults.
+
+## Standards
+
+Haraka v3.4.2 behaviour of each plugin; RFC 5321 and RFC 2033 for the downstream clients.
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`, `@haraka/smtp`, `@haraka/queue`, `@haraka/outbound`, `@haraka/auth`,
+  `@haraka/message-index`; `haraka-tld`.
+- Used by: `haraka` (built-in plugins).
+
+## Tests
+
+```sh
+node --test 'packages/plugin-bundled/test/**/*.test.ts'
+```
+
+The tests run each port through `createServer` over TCP against real downstream peers.
+
+## Limits and gaps
+
+- Not ported by design: `queue/smtp_bridge` (it relays with the client's password, which v4 does not keep), and
+  vpopmaild's `sysadmin` CRAM-MD5.
+- `queue/lmtp` speaks LMTP over TCP only (no `path=` unix socket).
+- STATUS `POOL LIST` answers `{}`; pool gauges are on `/api/v1/metrics`.
+- The other v3 bundled plugins run unchanged through `@haraka/legacy`.
+
+Details: [docs/x-parity/STATUS.md](../../docs/x-parity/STATUS.md), [docs/x-parity/parity.md](../../docs/x-parity/parity.md).
