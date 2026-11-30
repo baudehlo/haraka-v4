@@ -20,7 +20,7 @@ import {
   type PerUserCollection,
   type VisibleCollection,
 } from './contract.ts'
-import type { Ctx, GrantTarget, Refusals, SharingCore } from './core.ts'
+import { type Ctx, type GrantTarget, onCollection, type Refusals, type SharingCore } from './core.ts'
 
 export const groupwareRefusals: Refusals = {
   hidden: (what) => new GroupwareError('GW_NO_COLLECTION', `${what} does not exist`),
@@ -45,8 +45,8 @@ const PER_USER = new Set<string>(PER_USER_COLLECTION_FIELDS)
 export const ACCOUNT_OPENS = `${KNOWN_RIGHTS}01`
 
 /** The actor organizes the event: JMAP mayWriteOwn / the `2` right. */
-function organizes(parsed: ParsedObject | undefined, emails: readonly string[]): boolean {
-  if (parsed?.kind !== 'calendar' || parsed.index.organizer === null) return false
+function organizes(parsed: ParsedObject, emails: readonly string[]): boolean {
+  if (parsed.kind !== 'calendar' || parsed.index.organizer === null) return false
   const organizer = parsed.index.organizer.replace(/^mailto:/i, '')
   return emails.some((e) => e.toLowerCase() === organizer)
 }
@@ -185,9 +185,9 @@ export function groupwareView(
       const created = await inner.createCollection(spec, origin, signal)
       let acl: AclEntry[] = []
       for (const s of all) {
-        const rights = s.rights[spec.kind]
+        const rights = onCollection(normalizeRights(spec.kind, s.rights[spec.kind] ?? ''))
         if (!rights) continue
-        await core.writeEntry(ctx, target(created, acl), s.grantee, normalizeRights(spec.kind, rights), false, signal)
+        await core.writeEntry(ctx, target(created, acl), s.grantee, rights, false, signal)
         acl = [...acl, { identifier: s.grantee, rights }]
       }
       return view.collection(created.id, signal)
@@ -215,10 +215,10 @@ export function groupwareView(
       if (!isOwner) {
         const { rights } = await need(collection, '', signal)
         const [existing] = await first(inner.get(collection, [name], { parsed: true }, signal))
-        const emails = ctx.self?.emails ?? []
+        const emails = ctx.self.emails
         const allowed = existing
           ? rights.includes('w') ||
-            (rights.includes('2') && organizes(existing.parsed, emails) && organizes(parsed, emails))
+            (rights.includes('2') && organizes(existing.parsed as ParsedObject, emails) && organizes(parsed, emails))
           : rights.includes('i')
         if (!allowed) throw refuse.denied(`${existing ? 'changing' : 'adding'} ${name} is not allowed`)
       }

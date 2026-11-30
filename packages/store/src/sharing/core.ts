@@ -1,5 +1,13 @@
 import type { AccountId, Cancellable, Grantee, PrincipalId, Rights, ShareKind, TenantId } from '@haraka/core'
-import { checkGrant, effectiveRights, hasRights, normalizeRights, SUPPORTED_RIGHTS, unionRights } from '@haraka/core'
+import {
+  checkGrant,
+  effectiveRights,
+  hasRights,
+  minusRights,
+  normalizeRights,
+  SUPPORTED_RIGHTS,
+  unionRights,
+} from '@haraka/core'
 import type { CollectionId } from '@haraka/groupware'
 import type { AccountStore } from '../account-store.ts'
 import type { AclEntry } from '../model.ts'
@@ -42,7 +50,7 @@ export interface Ctx {
   readonly owner: SharingPrincipal
   readonly isOwner: boolean
   /** The actor's own principal, for its addresses (organizer checks, ShareEvent `changedBy`). */
-  readonly self: SharingPrincipal | null
+  readonly self: SharingPrincipal
   /** The actor's groups; `SharingCore.refresh` re-reads them once `membership_ttl` passed (SH8). */
   groups: readonly PrincipalId[]
 }
@@ -65,6 +73,9 @@ export interface GrantTarget {
   /** SH25: a direct grant of `l` to an individual subscribes it. */
   subscribe(principal: PrincipalId): Promise<void>
 }
+
+/** `k` in a calendar or address book template creates collections; on a collection it means nothing (DESIGN §1). */
+export const onCollection = (rights: Rights | null): Rights | null => (rights && minusRights(rights, 'k')) || null
 
 /** The access channel of a grantee on the notifier: its own key, a group's, or `anyone` of a tenant. */
 export const accessKey = (grantee: Grantee, tenant: TenantId | null) =>
@@ -128,15 +139,16 @@ export class SharingCore {
 
   async context(actor: Actor, account: AccountId, hidden: () => Error, signal?: Cancellable): Promise<Ctx> {
     const owner = await this.principals.byAccount(account, signal)
-    if (!owner) throw hidden()
-    const isOwner = owner.id === actor.principal
+    const isOwner = owner?.id === actor.principal
+    const self = isOwner ? owner : await this.principals.principal(actor.principal, signal)
+    if (!owner || !self) throw hidden()
     await this.prepare(account, owner, signal)
     return {
       actor,
       account,
       owner,
       isOwner,
-      self: isOwner ? owner : await this.principals.principal(actor.principal, signal),
+      self,
       groups: isOwner ? [] : await this.groupsOf(actor.principal, signal),
     }
   }
@@ -151,9 +163,11 @@ export class SharingCore {
     return ctx.isOwner || (this.config.enabled && ctx.owner.tenant === ctx.actor.tenant)
   }
 
+  /**
+   * A non-owner's rights on one object. The views answer the owner's themselves, and exist only for actors the
+   * owner's account `reaches`; `accounts` filters other tenants first.
+   */
   rights(kind: ShareKind, acl: readonly AclEntry[], ctx: Ctx): Rights {
-    if (ctx.isOwner) return SUPPORTED_RIGHTS[kind]
-    if (!this.reaches(ctx)) return ''
     const grants = acl.map((e) => ({ grantee: e.identifier as Grantee, rights: e.rights }))
     return effectiveRights(kind, grants, { principal: ctx.actor.principal, groups: ctx.groups, isOwner: false })
   }
@@ -162,18 +176,17 @@ export class SharingCore {
     return share.grantee === 'anyone' || share.grantee === ctx.actor.principal || ctx.groups.includes(share.grantee)
   }
 
-  /** The actor's account-level rights of a kind: the union of the templates naming it. */
+  /** The actor's account-level rights of a kind: the union of the templates naming it. Callers check `reaches`. */
   template(kind: ShareKind, shares: readonly AccountShare[], ctx: Ctx): Rights {
     if (ctx.isOwner) return SUPPORTED_RIGHTS[kind]
-    if (!this.reaches(ctx)) return ''
     return normalizeRights(
       kind,
       unionRights(...shares.filter((s) => this.#names(ctx, s)).map((s) => s.rights[kind] ?? '')),
     )
   }
 
+  /** Callers check `reaches`. */
   sendRight(shares: readonly AccountShare[], ctx: Ctx): SendRight | null {
-    if (!this.reaches(ctx)) return null
     const mine = shares.filter((s) => this.#names(ctx, s)).map((s) => s.send)
     return mine.includes('as') ? 'as' : mine.includes('on-behalf') ? 'on-behalf' : null
   }
@@ -186,8 +199,9 @@ export class SharingCore {
     return { seen: owner.kind === 'shared' ? 'shared' : 'per-user' }
   }
 
-  async settings(account: AccountId, owner: SharingPrincipal, signal?: Cancellable): Promise<AccountSharingSettings> {
-    return (await (await this.sharing(account, signal)).shares(signal)).settings ?? this.defaultSettings(owner)
+  /** `prepare` wrote the row before any view or admin call reads it. */
+  async settings(account: AccountId, signal?: Cancellable): Promise<AccountSharingSettings> {
+    return (await (await this.sharing(account, signal)).shares(signal)).settings as AccountSharingSettings
   }
 
   /** SH13, once per account: the settings row and, with `freebusy = tenant`, free/busy for the tenant. */
@@ -306,15 +320,11 @@ export class SharingCore {
     signal?: Cancellable,
   ): Promise<void> {
     if (to.account === null) return
-    const by = ctx.actor.admin !== null && !ctx.isOwner ? null : ctx.self
+    const by = ctx.self
     const event: ShareEvent = {
       id: this.newId(),
       at: this.now(),
-      changedBy: {
-        principal: ctx.actor.principal,
-        name: by?.displayName ?? by?.name ?? 'admin',
-        email: by?.emails[0] ?? null,
-      },
+      changedBy: { principal: by.id, name: by.displayName ?? by.name, email: by.emails[0] ?? null },
       kind: target.kind,
       account: ctx.account,
       object: target.object,

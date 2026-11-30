@@ -10,9 +10,15 @@ export interface FixturePrincipal extends SharingPrincipal {
 export function fixtureResolver(list: readonly FixturePrincipal[]): PrincipalResolver & {
   set(p: FixturePrincipal): void
   remove(id: PrincipalId): void
+  /** While true, `groupsOf` fails as an unreachable LDAP server would. */
+  down(on: boolean): void
 } {
   const byId = new Map(list.map((p) => [p.id, p]))
+  let down = false
   return {
+    down: (on) => {
+      down = on
+    },
     set: (p) => void byId.set(p.id, p),
     remove: (id) => void byId.delete(id),
     async principal(id) {
@@ -33,6 +39,7 @@ export function fixtureResolver(list: readonly FixturePrincipal[]): PrincipalRes
       )
     },
     async groupsOf(id) {
+      if (down) throw new Error('directory down')
       const out = new Set<PrincipalId>()
       const walk = (p: PrincipalId, depth: number) => {
         for (const g of byId.get(p)?.memberOf ?? [])
@@ -81,7 +88,7 @@ export const CAST = {
   alice: person('alice', T1),
   bob: person('bob', T1, ['team']),
   carol: person('carol', T1),
-  erin: person('erin', T1),
+  erin: { ...person('erin', T1), displayName: undefined },
   dave: person('dave', T2),
   team: {
     id: 'p-team' as PrincipalId,
@@ -130,7 +137,7 @@ export const CAST = {
     disabled: false,
   },
   gone: { ...person('gone', T1), disabled: true },
-  ops: { ...person('ops', T1), account: null, roles: ['operator'] },
+  ops: { ...person('ops', T1), account: null, emails: [], roles: ['operator'] },
   ta: { ...person('ta', T1), account: null, roles: ['tenant-admin'] },
   ta2: { ...person('ta2', T2), account: null, roles: ['tenant-admin'] },
 } as const satisfies Record<string, FixturePrincipal>

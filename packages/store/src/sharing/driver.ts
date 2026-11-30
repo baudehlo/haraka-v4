@@ -110,7 +110,7 @@ export function accountSharingDriver(account: AccountId, gw: GroupwareAccountDri
     async shareEvents(signal) {
       return parse<ShareEvent>(await rows(NOTICE, signal), NOTICE)
         .map(([, e]) => e)
-        .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
+        .sort((a, b) => a.at - b.at)
     },
     async putShareEvents(add, remove, signal) {
       await gw.putSharing(

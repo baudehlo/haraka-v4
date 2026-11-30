@@ -52,7 +52,6 @@ export function mailView(
 
   const rightsOf = async (mailbox: MailboxId, signal?: Cancellable): Promise<Rights> => {
     if (isOwner) return (await inner.mailboxes(signal)).some((m) => m.id === mailbox) ? SUPPORTED_RIGHTS.mailbox : ''
-    if (!core.reaches(ctx)) return ''
     await core.refresh(ctx, signal)
     try {
       return core.rights('mailbox', await inner.getAcl(mailbox, signal), ctx)
@@ -135,14 +134,14 @@ export function mailView(
     },
   })
 
-  /** SH45 and SH11: new mailboxes copy their parent's ACL and every account template. */
+  /** SH45 and SH11: new mailboxes copy their parent's ACL and every account template, parents (shorter names) first. */
   const inherit = async (before: readonly MailboxInfo[], signal?: Cancellable) => {
     const owner = await system()
     try {
       const known = new Set(before.map((m) => m.id))
       const { shares } = await (await core.sharing(ctx.account, signal)).shares(signal)
       const boxes = await owner.mailboxes(signal)
-      for (const mb of boxes.filter((m) => !known.has(m.id)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      for (const mb of boxes.filter((m) => !known.has(m.id)).sort((a, b) => a.name.length - b.name.length)) {
         const parent = mb.parent === null ? [] : await owner.getAcl(mb.parent, signal)
         const entries = new Map(parent.map((e) => [e.identifier, normalizeRights('mailbox', e.rights)]))
         for (const s of shares)
@@ -292,7 +291,7 @@ export function mailView(
         return inner.store(mailbox, uids, { op: change.op, flags: allowed }, unchangedSince, origin, signal)
       // replace only the flags the actor may set; the others stay as they are
       const current = await collect(inner.fetchMeta(mailbox, uids, ['flags'], {}, signal))
-      const present = [...new Set(current.flatMap((m) => m.flags ?? []))]
+      const present = [...new Set(current.flatMap((m) => m.flags as Flag[]))]
       const remove = present.filter((f) => mayFlag(rights, f) && !hasFlag(change.flags, f))
       const results = []
       for (const part of [
@@ -312,7 +311,9 @@ export function mailView(
       if (hasRights(rights, 'swt') || !result.mapping.length) return result
       // rule 5: copies keep only the flags the actor may set
       const copies = uidSet(result.mapping.map(([, u]) => u))
-      const flags = (await collect(inner.fetchMeta(to, copies, ['flags'], {}, signal))).flatMap((m) => m.flags ?? [])
+      const flags = (await collect(inner.fetchMeta(to, copies, ['flags'], {}, signal))).flatMap(
+        (m) => m.flags as Flag[],
+      )
       const drop = [...new Set(flags)].filter((f) => !mayFlag(rights, f))
       if (drop.length) await inner.store(to, copies, { op: 'remove', flags: drop }, null, origin, signal)
       return result
@@ -432,7 +433,7 @@ export function mailView(
       }
       const inputs: AppendInput[] = metas.map((m) => ({
         blob: { id: m.blob as BlobId, size: m.size as number, created: false },
-        flags: keepFlags(rights, m.flags ?? []),
+        flags: keepFlags(rights, m.flags as Flag[]),
         internalDate: m.internalDate as number,
       }))
       const appended = await inner.append(to, inputs, origin, signal)

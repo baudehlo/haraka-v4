@@ -8,6 +8,7 @@ import type { Notifier } from '../notifier.ts'
 import type {
   AccessibleAccount,
   AccountShare,
+  AccountSharingSettings,
   Actor,
   PrincipalResolver,
   SharingDriver,
@@ -20,6 +21,7 @@ import {
   type GrantTarget,
   type SharingConfig,
   SharingCore,
+  onCollection,
 } from './core.ts'
 import { ACCOUNT_OPENS, collectionTarget, groupwareView } from './groupware-view.ts'
 import { mailRefusals, mailView } from './mail-view.ts'
@@ -105,7 +107,7 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
       // the scheduling inbox reads the template itself (DESIGN §2)
       if (c.role === 'inbox') continue
       const acl = await sd.collectionAcl(c.id, signal)
-      await core.writeEntry(ctx, collectionTarget(core, ctx, sd, c, acl), grantee, rights, true, signal)
+      await core.writeEntry(ctx, collectionTarget(core, ctx, sd, c, acl), grantee, onCollection(rights), true, signal)
     }
   }
 
@@ -148,7 +150,7 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
           store.open(account, signal),
         )
       if (!core.reaches(ctx)) throw noMailbox(account)()
-      const settings = await core.settings(account, ctx.owner, signal)
+      const settings = await core.settings(account, signal)
       const inner = await store.open(account, signal, { perUser: actor.principal, seen: settings.seen })
       const { shares } = await (await core.sharing(account, signal)).shares(signal)
       // the account opens for any known right, and for `p` alone (delivery, SH36)
@@ -187,7 +189,8 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
     async accounts(actor, signal) {
       const out: AccessibleAccount[] = []
       const self = await principals.principal(actor.principal, signal)
-      if (actor.account && self)
+      if (!self) return out
+      if (actor.account)
         out.push({
           account: actor.account,
           owner: self,
@@ -238,13 +241,13 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
           readOnly: objects.every((r) => hasRights(READ_ONLY, normalizeRights(r.kind as ShareKind, r.rights))),
         })
       }
-      return [...out, ...others.sort((a, b) => (a.owner.name < b.owner.name ? -1 : 1))]
+      return [...out, ...others.sort((a, b) => a.owner.name.localeCompare(b.owner.name))]
     },
 
     async accountShares(actor, account, signal) {
-      const ctx = await manage(actor, account, signal)
+      await manage(actor, account, signal)
       const { shares, settings } = await (await core.sharing(account, signal)).shares(signal)
-      return { shares, settings: settings ?? core.defaultSettings(ctx.owner) }
+      return { shares, settings: settings as AccountSharingSettings }
     },
 
     async setAccountShare(actor, account, share, signal) {
@@ -297,12 +300,13 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
       const p = await principals.lookup(address, signal)
       if (!p?.account) return { allowed: false }
       if (p.id === actor.principal) return { allowed: true, account: p.account, mode: 'own' }
+      if (!config.enabled || p.tenant !== actor.tenant) return { allowed: false }
       const ctx: Ctx = {
         actor,
         account: p.account,
         owner: p,
         isOwner: false,
-        self: null,
+        self: p,
         groups: await core.groupsOf(actor.principal, signal),
       }
       const mode = core.sendRight((await (await core.sharing(p.account, signal)).shares(signal)).shares, ctx)
