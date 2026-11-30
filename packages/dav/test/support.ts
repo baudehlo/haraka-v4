@@ -94,7 +94,12 @@ export function davFixture(
       ...opts.headers,
     }
     return handler(
-      new Request(`http://dav.test${path}`, { method, headers, ...(opts.body !== undefined && { body: opts.body }) }),
+      new Request(`http://dav.test${path}`, {
+        method,
+        headers,
+        // bytes, so Request adds no text/plain content type of its own
+        ...(opts.body !== undefined && { body: typeof opts.body === 'string' ? new TextEncoder().encode(opts.body) : opts.body }),
+      }),
       undefined,
       { ip: '127.0.0.1', secure: opts.secure ?? true },
     )

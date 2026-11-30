@@ -30,7 +30,7 @@ const is =
   (r: Resource) =>
     types.includes(r.type)
 const isObject = is('calendar-object', 'address-object')
-const isStoredCollection = (r: Resource) => r.collection !== null && !isObject(r)
+const isStoredCollection = is('calendar', 'addressbook', 'schedule-inbox')
 const principalHref = (req: DavRequest) => davHref({ type: 'principal', account: req.principal.account })
 const own = (r: Resource, req: DavRequest) => r.account === req.principal.account
 
@@ -266,14 +266,14 @@ export async function propstats(r: Resource, req: DavRequest, request: PropReque
     for (const name of dead) found.push(x(name))
     return [{ status: 200, props: found }]
   }
-  const wanted =
-    request.type === 'prop'
-      ? request.props
-      : [
-          ...LIVE_PROPERTIES.filter((p) => p.allprop && p.applies(r)).map((p) => x(p.name)),
-          ...dead.map((name) => x(name)),
-          ...request.include.filter((el) => !liveProperty(el.name)?.allprop && !dead.includes(el.name)),
-        ]
+  let wanted: readonly XmlElement[] = request.type === 'prop' ? request.props : []
+  if (request.type === 'allprop') {
+    const all = [
+      ...LIVE_PROPERTIES.filter((p) => p.allprop && p.applies(r)).map((p) => x(p.name)),
+      ...dead.map((name) => x(name)),
+    ]
+    wanted = [...all, ...request.include.filter((el) => !all.some((a) => a.name === el.name))]
+  }
   for (const el of wanted) {
     const live = liveProperty(el.name)
     if (live) {
