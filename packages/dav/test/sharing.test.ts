@@ -551,3 +551,36 @@ describe('sharing edges', () => {
     assert.ok(deepest >= 8, String(deepest))
   })
 })
+
+describe('finding people (RFC 3744 §9.4, calendarserver-principal-search)', () => {
+  it('lists the searchable properties and finds principals of the tenant by name or address', async () => {
+    const set = await x.dav('bob', 'REPORT', `${P}/`, `<d:principal-search-property-set xmlns:d="DAV:"/>`, {
+      depth: '0',
+    })
+    assert.equal(set.status, 200)
+    assert.match(await set.text(), /calendar-user-address-set/)
+    const search = (body: string) => x.multistatus('bob', 'REPORT', `${P}/`, body, { depth: '0' })
+    const any = await search(
+      `<d:principal-property-search ${NS} test="anyof"><d:property-search><d:prop><d:displayname/></d:prop><d:match>ali</d:match></d:property-search><d:property-search><d:prop><c:calendar-user-address-set/></d:prop><d:match>carol@</d:match></d:property-search><d:prop><d:displayname/><cs:email-address-set/></d:prop></d:principal-property-search>`,
+    )
+    assert.deepEqual([...props(any).keys()].sort(), [`${P}/alice/`, `${P}/carol/`])
+    assert.equal(text(any, '{http://calendarserver.org/ns/}email-address'), email('alice'))
+    const all = await search(
+      `<d:principal-property-search ${NS}><d:property-search><d:prop><d:displayname/></d:prop><d:match>ali</d:match></d:property-search><d:property-search><d:prop><c:calendar-user-address-set/></d:prop><d:match>carol@</d:match></d:property-search></d:principal-property-search>`,
+    )
+    assert.equal(props(all).size, 0)
+    const apple = await search(
+      `<cs:calendarserver-principal-search ${NS} context="user"><cs:search-token>da</cs:search-token><cs:limit><cs:nresults>5</cs:nresults></cs:limit><d:prop><d:displayname/></d:prop></cs:calendarserver-principal-search>`,
+    )
+    // dave is in another tenant
+    assert.equal(props(apple).size, 0)
+    const erin = await search(
+      `<cs:calendarserver-principal-search ${NS}><cs:search-token>erin</cs:search-token><d:prop><d:displayname/></d:prop></cs:calendarserver-principal-search>`,
+    )
+    assert.deepEqual([...props(erin).keys()], [`${P}/erin/`])
+    assert.equal(
+      (await x.dav('bob', 'REPORT', `${P}/`, `<d:principal-property-search xmlns:d="DAV:"/>`, { depth: '0' })).status,
+      400,
+    )
+  })
+})

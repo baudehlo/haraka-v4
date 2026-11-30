@@ -146,6 +146,14 @@ export const davService: DavServiceFactory =
           return out
         },
       },
+      async principalSearch(tenant, text, limit, signal) {
+        const admin = ctx.services.find(directoryServiceRef)?.admin
+        const page = await admin?.listPrincipals({ tenant, search: text, limit }, signal)
+        return (page?.items ?? []).flatMap((p) => {
+          const found = p.kind === 'individual' || p.kind === 'shared' ? davPrincipal(p) : null
+          return found === null || found instanceof Response ? [] : [found]
+        })
+      },
       directoryPrincipal: async (id, signal) =>
         (await ctx.services.find(directoryServiceRef)?.principal(id, signal)) ?? null,
       principalOf: async (account, signal) => {

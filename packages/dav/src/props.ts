@@ -87,6 +87,11 @@ const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
 
 /** RFC 3253 §3.1.5 DAV:supported-report-set, by resource type. CalDAV adds its reports to `calendar`. */
 export const SUPPORTED_REPORTS: Partial<Record<DavResourceType, string[]>> = {
+  'principal-collection': [
+    D('principal-property-search'),
+    D('principal-search-property-set'),
+    CS('calendarserver-principal-search'),
+  ],
   // RFC 3253 §3.8: Apple reads delegates and their names in one request
   principal: [D('expand-property')],
   'calendar-proxy': [D('expand-property')],
@@ -366,6 +371,12 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     name: CARD('supported-collation-set'),
     applies: is('addressbook'),
     value: () => ['i;ascii-casemap', 'i;octet', 'i;unicode-casemap'].map((c) => x(CARD('supported-collation'), {}, c)),
+  },
+  {
+    // CalendarServer: the addresses Apple Calendar shows and searches
+    name: CS('email-address-set'),
+    applies: is('principal'),
+    value: (r) => (r.principal?.emails ?? []).map((e) => x(CS('email-address'), {}, e)),
   },
   {
     name: CAL('calendar-user-type'),

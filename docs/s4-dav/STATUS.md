@@ -21,6 +21,8 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
   expand-property REPORT. A delegate's writes schedule as the owner with SENT-BY (template `iw` / `1`), iMIP From the
   owner with Sender the delegate.
 - **Free/busy (SH13)** of other users through `GroupwareView.freeBusy` (`0`), `3.8;No authority` without access.
+- **Finding people.** principal-property-search, principal-search-property-set and calendarserver-principal-search
+  over the directory (the user's tenant).
 - **Directory book (SH34).** Read-only virtual `directory` address book of the tenant (`store.ini [sharing]
   directory_book`).
 - **Matrix suite (the deliverable).** `packages/dav/test/sharing-matrix.test.ts`: every DAV row of
@@ -35,8 +37,6 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
 
 - CalDAVTester's sharing, proxy and ACL suites are not run yet (their accounts need proxies and shares preset in
   `conformance/dav/server.ts`); tsdav has no sharing API, so the tsdav flows cover only the user's own home.
-- No `principal-property-search` / `principal-search-property-set` REPORT: Apple's delegate picker cannot search the
-  directory; adding a delegate by address works.
 - No notification collection (`CS:notification-URL`): sharing is instant, sharees are told by ShareEvents (JMAP).
 - Mount URL names are fixed (displayname is per-user and renameable).
 - Home-wide REPORTs (calendar-query/multiget on the home) read only the user's own collections, not mounts.

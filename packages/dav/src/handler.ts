@@ -35,6 +35,7 @@ import type { DavConfig } from './config.ts'
 import {
   CAL,
   CARD,
+  CS,
   D,
   DavError,
   errorResponse,
@@ -63,6 +64,12 @@ import {
 } from './props.ts'
 import { type DirectoryEntry, directoryOverlay } from './directory-book.ts'
 import { expandProperty } from './expand.ts'
+import {
+  calendarserverPrincipalSearch,
+  type PrincipalSearch,
+  principalPropertySearch,
+  principalSearchPropertySet,
+} from './principal-search.ts'
 import { mountsOf } from './mounts.ts'
 import { setProxyMembers } from './proxy.ts'
 import { shareResource } from './sharing.ts'
@@ -120,6 +127,8 @@ export interface DavHandlerOptions {
     /** The principals of a tenant. */
     list(tenant: TenantId | null, signal: Cancellable): Promise<readonly DirectoryEntry[]>
   }
+  /** Finds principals of a tenant by name or address (principal-property-search); without it nothing is found. */
+  readonly principalSearch?: PrincipalSearch
   /** A directory principal by id: grantees in DAV:acl and DAV:invite. */
   readonly directoryPrincipal?: (id: PrincipalId, signal: Cancellable) => Promise<SharingPrincipal | null>
   /** Another account's principal (the directory's `principalByAccount`); without it other principals are 404. */
@@ -385,6 +394,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
   const now = opts.now ?? Date.now
   const maxOpen = opts.maxOpenAccounts ?? 1000
   const open = new Map<string, Promise<GroupwareView>>()
+  const search: PrincipalSearch = opts.principalSearch ?? (async () => [])
 
   /** The user's view of an account, kept for reuse: a view checks the user's rights on every call (SH16). */
   function viewOf(principal: PrincipalId, actor: () => Promise<Actor>, account: AccountId, signal: Cancellable) {
@@ -1003,6 +1013,12 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
         return freeBusyQuery(req, r, body)
       case D('expand-property'):
         return expandProperty(req, r, body)
+      case D('principal-property-search'):
+        return principalPropertySearch(req, search, body)
+      case D('principal-search-property-set'):
+        return principalSearchPropertySet()
+      case CS('calendarserver-principal-search'):
+        return calendarserverPrincipalSearch(req, search, body)
       default:
         return multiget(req, r, body)
     }
