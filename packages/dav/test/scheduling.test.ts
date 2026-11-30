@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { groupwareParser, type JCal, type ParsedCalendar } from '@haraka/groupware'
-import type { AccountId } from '@haraka/core'
+import type { AccountId, PrincipalId } from '@haraka/core'
 import { memoryKeyStore, dkimKey } from '@haraka/outbound'
 import { generateKeyPairSync } from 'node:crypto'
 import { find, props, schedulingFixture, text } from './support.ts'
@@ -393,6 +393,113 @@ describe('the scheduler (iTIP and iMIP)', () => {
     assert.match(
       await (await noImip.request('GET', `${ALICE}/default/m.ics`)).text().then(unfold),
       /SCHEDULE-STATUS=5\.3/,
+    )
+  })
+})
+
+describe('scheduling as a delegate (SH33)', () => {
+  const delegate = async (f: ReturnType<typeof schedulingFixture>, calendar: string | null) => {
+    const sharing = f.world.sharing
+    const alice = await sharing.actor('p-alice' as PrincipalId)
+    await sharing.setAccountShare(alice, 'acct-alice' as AccountId, {
+      grantee: 'p-bob' as PrincipalId,
+      rights: calendar === null ? {} : { calendar },
+      send: null,
+    })
+    return alice
+  }
+  const mailOf = async (f: ReturnType<typeof schedulingFixture>, n = 0) => {
+    const items = (await f.queue.list({}, { limit: 10 })).items
+    const mail = new TextDecoder().decode(await bodyOf(f, items[n]?.id as never))
+    const ical = Buffer.from(
+      /method=\w+\r\nContent-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--/.exec(mail)?.[1] ?? '',
+      'base64',
+    )
+    return { mail, ical: unfold(ical.toString()) }
+  }
+
+  it('invites and cancels for the owner: From the owner, Sender and SENT-BY the delegate', async () => {
+    const f = schedulingFixture()
+    await delegate(f, 'lrswite012')
+    const put = await f.request('PUT', `${ALICE}/default/m.ics`, {
+      user: 'bob',
+      body: meeting([], ['carol@remote.test']),
+      headers: { 'content-type': 'text/calendar' },
+    })
+    assert.equal(put.status, 201)
+    const { mail, ical } = await mailOf(f)
+    assert.match(mail, /^From: <alice@example\.com>\r\nSender: <bob@example\.com>/m)
+    assert.match(ical, /ORGANIZER;[^\r\n]*SENT-BY="?mailto:bob@example\.com/)
+    assert.match(ical, /METHOD:REQUEST/)
+    assert.equal((await f.request('DELETE', `${ALICE}/default/m.ics`, { user: 'bob' })).status, 204)
+    const cancel = await mailOf(f, 1)
+    assert.match(cancel.ical, /METHOD:CANCEL/)
+    assert.match(cancel.ical, /SENT-BY/)
+  })
+
+  it('answers an invitation for the owner with ATTENDEE;SENT-BY', async () => {
+    const f = schedulingFixture()
+    const invitation = (partstat: string) =>
+      meeting()
+        .replace('ORGANIZER;CN=Alice:mailto:alice@example.com', 'ORGANIZER:mailto:carol@remote.test')
+        .replace(
+          'ATTENDEE;PARTSTAT=ACCEPTED:mailto:alice@example.com',
+          `ATTENDEE;PARTSTAT=${partstat}:mailto:alice@example.com`,
+        )
+    assert.equal(
+      (
+        await f.request('PUT', `${ALICE}/default/i.ics`, {
+          body: invitation('NEEDS-ACTION'),
+          headers: { 'content-type': 'text/calendar' },
+        })
+      ).status,
+      201,
+    )
+    const before = (await f.queue.list({}, { limit: 10 })).items.length
+    await delegate(f, 'lrswite012')
+    const put = await f.request('PUT', `${ALICE}/default/i.ics`, {
+      user: 'bob',
+      body: invitation('ACCEPTED'),
+      headers: { 'content-type': 'text/calendar' },
+    })
+    assert.equal(put.status, 204)
+    const { mail, ical } = await mailOf(f, before)
+    assert.match(mail, /Sender: <bob@example\.com>/)
+    assert.match(ical, /METHOD:REPLY/)
+    assert.match(ical, /ATTENDEE;[^\r\n]*SENT-BY="?mailto:bob@example\.com[^\r\n]*mailto:alice@example\.com/)
+  })
+
+  it('refuses to schedule for the owner without the calendar template (403 on the outbox), and writes nothing', async () => {
+    const f = schedulingFixture()
+    const alice = await delegate(f, null)
+    const view = await f.world.sharing.openGroupware(alice, 'acct-alice' as AccountId)
+    const cal = await view.collectionByName('calendar', 'default')
+    await view.setAcl(
+      cal?.id as never,
+      { identifier: 'p-bob', rights: 'lrswite' },
+      { via: 'admin', session: null, principal: null },
+    )
+    const put = await f.request('PUT', `${ALICE}/default/m.ics`, {
+      user: 'bob',
+      body: meeting([], ['carol@remote.test']),
+      headers: { 'content-type': 'text/calendar' },
+    })
+    assert.equal(put.status, 403)
+    assert.match(await put.text(), /acct-alice\/outbox\/.*schedule-send-invite/)
+    assert.equal((await f.request('GET', `${ALICE}/default/m.ics`)).status, 404)
+    // an event without attendees schedules nothing: the collection right is enough
+    const plain = meeting([], [])
+      .replace(/ATTENDEE[^\r\n]*\r\n/g, '')
+      .replace(/ORGANIZER[^\r\n]*\r\n/, '')
+    assert.equal(
+      (
+        await f.request('PUT', `${ALICE}/default/p.ics`, {
+          user: 'bob',
+          body: plain,
+          headers: { 'content-type': 'text/calendar' },
+        })
+      ).status,
+      201,
     )
   })
 })

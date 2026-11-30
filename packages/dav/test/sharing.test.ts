@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, Grantee } from '@haraka/core'
-import type { parseXml } from '@haraka/dav'
+import { parseXml, textOf } from '@haraka/dav'
 import { email, ics, sharingServer, type SharingServer } from './sharing-server.ts'
 import { find, props, statuses, text } from './support.ts'
 
@@ -396,5 +396,82 @@ describe('unknown is missing (invariant 2, SH5)', () => {
         assert.equal(a.status, 404, `${who} ${method} ${real}`)
         assert.deepEqual([b.status, await b.text()], [a.status, await a.text()])
       }
+  })
+})
+
+describe('the directory address book (SH34)', () => {
+  it("lists the user's tenant in a read-only book of its own home", async () => {
+    const home = await x.multistatus(
+      'bob',
+      'PROPFIND',
+      '/dav/addressbooks/bob/',
+      propfind('<d:current-user-privilege-set/>'),
+      { depth: '1' },
+    )
+    const book = props(home).get('/dav/addressbooks/bob/directory/')
+    assert.ok(book)
+    assert.doesNotMatch(JSON.stringify(book.get('{DAV:}current-user-privilege-set')?.el), /write-content|bind/)
+    const all = await x.multistatus(
+      'bob',
+      'REPORT',
+      '/dav/addressbooks/bob/directory/',
+      `<card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:prop><card:address-data/></d:prop></card:addressbook-query>`,
+      { depth: '1' },
+    )
+    const cards = [...props(all).values()].map((p) =>
+      textOf(p.get('{urn:ietf:params:xml:ns:carddav}address-data')?.el as never),
+    )
+    const joined = JSON.stringify(cards)
+    assert.match(joined, /FN:Alice/)
+    assert.match(joined, /KIND:group/)
+    assert.match(joined, /MEMBER:mailto:bob@t1.example/)
+    assert.doesNotMatch(joined, /dave/)
+    const get = await x.dav('bob', 'GET', '/dav/addressbooks/bob/directory/alice.vcf')
+    assert.equal(get.status, 200)
+    assert.match(await get.text(), /EMAIL:alice@t1.example/)
+    assert.equal(
+      (
+        await x.dav(
+          'bob',
+          'PUT',
+          '/dav/addressbooks/bob/directory/x.vcf',
+          'BEGIN:VCARD\r\nVERSION:4.0\r\nUID:x\r\nFN:X\r\nEND:VCARD\r\n',
+          { 'content-type': 'text/vcard' },
+        )
+      ).status,
+      403,
+    )
+    assert.equal((await x.dav('bob', 'DELETE', '/dav/addressbooks/bob/directory/alice.vcf')).status, 403)
+    assert.equal((await x.dav('bob', 'DELETE', '/dav/addressbooks/bob/directory/')).status, 403)
+    // dave's tenant has dave alone
+    const daves = await x.multistatus(
+      'dave',
+      'PROPFIND',
+      '/dav/addressbooks/dave/directory/',
+      propfind('<d:getetag/>'),
+      { depth: '1' },
+    )
+    assert.deepEqual([...props(daves).keys()].sort(), [
+      '/dav/addressbooks/dave/directory/',
+      '/dav/addressbooks/dave/directory/dave.vcf',
+    ])
+  })
+
+  it('syncs fully, then reports no change for the current token and asks for a full sync otherwise', async () => {
+    const sync = (token: string) =>
+      x.dav(
+        'bob',
+        'REPORT',
+        '/dav/addressbooks/bob/directory/',
+        `<d:sync-collection xmlns:d="DAV:"><d:sync-token>${token}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>`,
+      )
+    const first = parseXml(await (await sync('')).text())
+    assert.ok(props(first).has('/dav/addressbooks/bob/directory/carol.vcf'))
+    const token = text(first, '{DAV:}sync-token')
+    const again = parseXml(await (await sync(token)).text())
+    assert.equal(props(again).size, 0)
+    const old = await sync('https://harakamail.com/ns/sync/1')
+    assert.equal(old.status, 403)
+    assert.match(await old.text(), /valid-sync-token/)
   })
 })

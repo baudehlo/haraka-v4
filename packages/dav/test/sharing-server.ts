@@ -39,8 +39,19 @@ export function sharingDirectory(): DirectoryBackend {
       { name: 'staff', kind: 'group', emails: [], account: null, tenant: T1 },
     ],
   })
+  const all = ['alice', 'bob', 'carol', 'dave', 'erin', 'team', 'staff'] as PrincipalId[]
   return {
     ...memory,
+    admin: {
+      listPrincipals: async (q: { tenant: TenantId | null }) => {
+        const items = []
+        for (const id of all) {
+          const p = await memory.principal(id)
+          if (p && p.tenant === q.tenant) items.push(id === 'team' ? { ...p, members: ['bob' as PrincipalId] } : p)
+        }
+        return { items, next: null }
+      },
+    } as unknown as DirectoryBackend['admin'],
     principalByAccount: async (account) => memory.principal(account as string as PrincipalId),
     verifyPassword: async (_id, password) =>
       ({ ok: password === 'secret' }) as Awaited<ReturnType<DirectoryBackend['verifyPassword']>>,

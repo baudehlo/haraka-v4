@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { hasAnyRight, hasRights } from '@haraka/core'
-import type { AccountId, Cancellable, Logger, PrincipalId, SessionId } from '@haraka/core'
+import type { AccountId, Cancellable, Logger, PrincipalId, SessionId, TenantId } from '@haraka/core'
 import {
   type CollectionKind,
   type CollectionPatch,
@@ -61,6 +61,7 @@ import {
   SUPPORTED_REPORTS,
   storeDeadProperty,
 } from './props.ts'
+import { type DirectoryEntry, directoryOverlay } from './directory-book.ts'
 import { expandProperty } from './expand.ts'
 import { mountsOf } from './mounts.ts'
 import { setProxyMembers } from './proxy.ts'
@@ -113,6 +114,12 @@ export interface DavHandlerOptions {
   readonly maxOpenAccounts?: number
   /** RFC 6638 implicit scheduling and the outbox; without it calendar writes schedule nothing. */
   readonly scheduler?: Scheduler
+  /** The company directory address book (SH34): off when absent or `enabled` says so. */
+  readonly directory?: {
+    enabled(): boolean
+    /** The principals of a tenant. */
+    list(tenant: TenantId | null, signal: Cancellable): Promise<readonly DirectoryEntry[]>
+  }
   /** A directory principal by id: grantees in DAV:acl and DAV:invite. */
   readonly directoryPrincipal?: (id: PrincipalId, signal: Cancellable) => Promise<SharingPrincipal | null>
   /** Another account's principal (the directory's `principalByAccount`); without it other principals are 404. */
@@ -436,6 +443,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const url = new URL(request.url)
     const path = parseDavPath(url.pathname)
     let acting: Promise<Actor> | undefined
+    let own: Promise<GroupwareView> | undefined
     const actor = () => (acting ??= opts.sharing().actor(principal.id, signal))
     const mounts: Partial<Record<CollectionKind, Promise<readonly Mount[]>>> = {}
     const req: DavRequest = {
@@ -460,7 +468,15 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       vcard: opts.vcard,
       expander: opts.expander,
       scheduler: opts.scheduler,
-      store: (account) => viewOf(principal.id, actor, account, signal),
+      store: (account) => {
+        if (account !== principal.account || !opts.directory?.enabled())
+          return viewOf(principal.id, actor, account, signal)
+        const directory = opts.directory
+        own ??= viewOf(principal.id, actor, account, signal).then((v) =>
+          directoryOverlay(v, async () => directory.list((await actor()).tenant, signal), opts.parser),
+        )
+        return own
+      },
       principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
       mounts: (kind) => (mounts[kind] ??= mountsOf(req, opts.sharing(), actor, kind)),
       actor,

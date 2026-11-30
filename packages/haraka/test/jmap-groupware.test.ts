@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { type DirectoryBackend, directoryServiceRef } from '@haraka/auth'
-import type { AccountId } from '@haraka/core'
+import type { AccountId, PrincipalId } from '@haraka/core'
 import { memoryDirectory } from '../../deliver/test/support/directory.ts'
 import { type Started, start } from './support.ts'
 
+const memory = memoryDirectory({
+  principals: [{ name: 'alice', emails: ['alice@local.test'], account: 'acct-alice' as AccountId }],
+})
 const directory: DirectoryBackend = {
-  ...memoryDirectory({
-    principals: [{ name: 'alice', emails: ['alice@local.test'], account: 'acct-alice' as AccountId }],
-  }),
+  ...memory,
+  // DAV opens accounts through the sharing service, which finds an account's owner here (as SQL and LDAP do)
+  principalByAccount: async (account) => (account === 'acct-alice' ? memory.principal('alice' as PrincipalId) : null),
   verifyPassword: async (_id, password) =>
     ({ ok: password === 'secret' }) as Awaited<ReturnType<DirectoryBackend['verifyPassword']>>,
 }

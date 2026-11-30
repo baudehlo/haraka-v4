@@ -12,6 +12,7 @@ import {
 } from '@haraka/groupware'
 import type { Actor, GroupwareView, SharingPrincipal, SharingService, VisibleCollection } from '@haraka/store'
 import type { DavConfig } from './config.ts'
+import { isDirectoryBook } from './directory-book.ts'
 import { D, DavError } from './http.ts'
 import { type DavPath, davHref, SCHEDULE_OUTBOX } from './paths.ts'
 import {
@@ -169,7 +170,8 @@ export async function resolve(req: DavRequest, path: DavPath, fields: ObjectFiel
     throw new DavError(404)
   // the scheduling inbox of another account exists for it only with the template's `r` (DESIGN §1)
   if (collection?.role === 'inbox' && template !== null && !collection.myRights.includes('r')) throw new DavError(404)
-  const rights = collection === null || (own && !mount) ? template : collection.myRights
+  // the user's own collections carry the owner's fixed privileges; the read-only directory book its `lr`
+  const rights = collection === null || (own && !mount && !isDirectoryBook(collection)) ? template : collection.myRights
   const found = {
     ...base,
     kind,
@@ -234,7 +236,9 @@ export function memberResource(
   const type = resourceType(path)
   // a member collection carries its own rights; an object its collection's
   const rights =
-    path.type === 'collection' && collection !== null && parent.rights !== null ? collection.myRights : parent.rights
+    path.type === 'collection' && collection !== null && (parent.rights !== null || isDirectoryBook(collection))
+      ? collection.myRights
+      : parent.rights
   return {
     path,
     href: davHref(path),
