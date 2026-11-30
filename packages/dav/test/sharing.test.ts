@@ -860,3 +860,78 @@ describe('sharing details', () => {
     assert.equal(sync.status, 207)
   })
 })
+
+describe("a sharee's own calendar properties, as Apple Calendar sets them", () => {
+  const APPLE = `<A:propertyupdate xmlns:A="DAV:"><A:set><A:prop><B:calendar-color xmlns:B="http://apple.com/ns/ical/" symbolic-color="custom">#FF2968FF</B:calendar-color><B:calendar-order xmlns:B="http://apple.com/ns/ical/">3</B:calendar-order><A:displayname>Team (mine)</A:displayname><B:refreshrate xmlns:B="http://apple.com/ns/ical/">PT5M</B:refreshrate></A:prop></A:set></A:propertyupdate>`
+  const READ = propfind(
+    '<d:displayname/>',
+    '<a:calendar-color xmlns:a="http://apple.com/ns/ical/"/>',
+    '<a:calendar-order xmlns:a="http://apple.com/ns/ical/"/>',
+    '<a:refreshrate xmlns:a="http://apple.com/ns/ical/"/>',
+  )
+  const values = async (who: Parameters<SharingServer['dav']>[0], url: string) => {
+    const ms = await x.multistatus(who, 'PROPFIND', url, READ, { depth: '0' })
+    const p = [...props(ms).values()][0] as Map<string, { status: number; el: ReturnType<typeof parseXml> }>
+    return [...p.entries()]
+      .filter(([, v]) => v.status === 200)
+      .map(([k, v]) => [k.replace(/^\{[^}]*\}/, ''), textOf(v.el)])
+  }
+
+  it('stores a reader’s colour, order, name and dead properties for it alone, and refuses owner-level ones per property', async () => {
+    assert.equal((await x.dav('alice', 'MKCALENDAR', `${CAL}/alice/apple/`)).status, 201)
+    await x.dav(
+      'alice',
+      'PROPPATCH',
+      `${CAL}/alice/apple/`,
+      `<d:propertyupdate ${NS}><d:set><d:prop><d:displayname>Apple</d:displayname></d:prop></d:set></d:propertyupdate>`,
+    )
+    for (const who of ['bob', 'carol'])
+      assert.equal(
+        (await x.dav('alice', 'POST', `${CAL}/alice/apple/`, shareBody(`mailto:${email(who)}`, 'read'), SHARING))
+          .status,
+        200,
+      )
+    const set = await x.dav('bob', 'PROPPATCH', `${CAL}/bob/shared-alice-apple/`, APPLE)
+    assert.equal(set.status, 207)
+    const text207 = await set.text()
+    assert.equal(text207.match(/200 OK/g)?.length, 1)
+    assert.doesNotMatch(text207, /403|424/)
+    assert.deepEqual(await values('bob', `${CAL}/bob/shared-alice-apple/`), [
+      ['displayname', 'Team (mine)'],
+      ['calendar-color', '#FF2968FF'],
+      ['calendar-order', '3'],
+      ['refreshrate', 'PT5M'],
+    ])
+    assert.deepEqual(await values('alice', `${CAL}/alice/apple/`), [
+      ['displayname', 'Apple'],
+      ['calendar-order', '0'],
+    ])
+    assert.deepEqual(await values('carol', `${CAL}/alice/apple/`), [
+      ['displayname', 'Apple'],
+      ['calendar-order', '0'],
+    ])
+    // an owner-level property in the same request: it is refused, the rest fails with it (RFC 4918 §9.2)
+    const mixed = await x.dav(
+      'bob',
+      'PROPPATCH',
+      `${CAL}/bob/shared-alice-apple/`,
+      `<d:propertyupdate ${NS}><d:set><d:prop><d:displayname>Again</d:displayname><c:calendar-description>owner's</c:calendar-description></d:prop></d:set></d:propertyupdate>`,
+    )
+    assert.equal(mixed.status, 207)
+    const ms = parseXml(await mixed.text())
+    const got = [...props(ms).values()][0] as Map<string, { status: number }>
+    assert.equal(got.get('{DAV:}displayname')?.status, 424)
+    assert.equal(got.get('{urn:ietf:params:xml:ns:caldav}calendar-description')?.status, 403)
+    assert.ok(find(ms, '{DAV:}need-privileges'))
+    assert.equal((await values('bob', `${CAL}/bob/shared-alice-apple/`))[0]?.[1], 'Team (mine)')
+    // removing its dead property leaves the owner's (none here)
+    const removed = await x.dav(
+      'bob',
+      'PROPPATCH',
+      `${CAL}/bob/shared-alice-apple/`,
+      `<d:propertyupdate ${NS}><d:remove><d:prop><a:refreshrate xmlns:a="http://apple.com/ns/ical/"/></d:prop></d:remove></d:propertyupdate>`,
+    )
+    assert.equal(removed.status, 207)
+    assert.equal((await values('bob', `${CAL}/bob/shared-alice-apple/`)).length, 3)
+  })
+})
