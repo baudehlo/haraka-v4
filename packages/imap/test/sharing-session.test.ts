@@ -333,7 +333,12 @@ describe('across accounts', () => {
       await text(c, `GETQUOTAROOT "Other Users/alice/copy-${n}"`),
       /QUOTAROOT "Other Users\/alice\/copy-\d+" "Other Users\/alice"/,
     )
-    assert.match(await text(c, 'GETQUOTA "Other Users/alice"'), /\* QUOTA "Other Users\/alice"/)
+    // the owner's limits (SH10), not the actor's (bob has none)
+    assert.match(
+      await text(c, 'GETQUOTA "Other Users/alice"'),
+      /\* QUOTA "Other Users\/alice" \(STORAGE \d+ 10240 MESSAGE \d+ 1000\)/,
+    )
+    assert.match(await text(c, 'GETQUOTAROOT INBOX'), /\* QUOTA "" \(\)/)
     await bob.close()
   })
 
