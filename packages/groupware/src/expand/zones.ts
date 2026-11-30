@@ -139,25 +139,35 @@ export function vtimezoneZone(vtz: JCalComponent): Zone | null {
   return { toUtc: (local) => toUtcBy(offset, local), toLocal: (utc) => utc + offset(utc), fixed: false }
 }
 
-/** The VTIMEZONEs of an object or an `iCalendar.components` list whose TZID is not an IANA zone, by TZID. */
+/**
+ * The VTIMEZONEs of an object or an `iCalendar.components` list, by TZID and by the IANA zone the TZID maps to (the
+ * name the JSCalendar view carries).
+ */
 export function customZones(components: readonly JCalComponent[]): Map<string, () => Zone | null> {
   const out = new Map<string, () => Zone | null>()
   for (const c of components) {
     if (c[0] !== 'vtimezone') continue
     const tzid = String(prop(c, 'tzid')?.[3] ?? '')
-    if (tzid === '' || ianaZoneFor(tzid) !== null) continue
+    if (tzid === '') continue
     let zone: Zone | null | undefined
-    out.set(tzid, () => {
+    const lazy = () => {
       zone ??= vtimezoneZone(c)
       return zone
-    })
+    }
+    out.set(tzid, lazy)
+    const iana = ianaZoneFor(tzid)
+    if (iana === null) continue
+    // the link (Brazil/East) and the zone it resolves to (America/Sao_Paulo)
+    for (const name of [iana, new Intl.DateTimeFormat('en', { timeZone: iana }).resolvedOptions().timeZone])
+      if (!out.has(name)) out.set(name, lazy)
   }
   return out
 }
 
 /**
- * `base` plus the object's own VTIMEZONEs for TZIDs that name no IANA zone (RFC 7809 §3: the client's definition
- * wins for its own object). IANA names stay with `base`.
+ * `base` plus the object's own VTIMEZONEs (RFC 7809 §3: the client's definition wins for its own object, also under an
+ * IANA name whose rules have changed since, e.g. Brazil/East with daylight saving). Zones it does not define stay
+ * with `base`.
  */
 export function withVTimezones(ical: JCal, base: TimeZoneSource): TimeZoneSource {
   const custom = customZones(ical[2])
