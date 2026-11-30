@@ -10,6 +10,7 @@ import type {
 } from '@haraka/core'
 import type { MtaHooksSpec } from '../config.ts'
 import { matches } from './filter.ts'
+import { spawnScanner } from './runner.ts'
 import { project } from './state.ts'
 import { httpTransport, ndjsonTransport, type Registered, type Transport, TransportError } from './transport.ts'
 
@@ -39,6 +40,27 @@ export function checkConfirmed(requested: RegistrationRequest, confirmed: Regist
   return null
 }
 
+/** HTTP, a unix socket, or a scanner Haraka runs itself and reaches over its socket. */
+function transportFor(spec: MtaHooksSpec, log: Logger): Transport {
+  const t = spec.transport
+  if (t.type === 'http') return httpTransport(t, { userAgent: `Haraka/${SOFTWARE_VERSION}` })
+  if (t.type === 'unix') return ndjsonTransport(t.path)
+  const child = spawnScanner(t, spec.label, log)
+  const nd = ndjsonTransport(child.socket)
+  return {
+    async register(request, signal) {
+      await child.ready()
+      return nd.register(request, signal)
+    },
+    deregister: (reg, signal) => nd.deregister(reg, signal),
+    hook: (reg, ids, request, timeoutMs, signal) => nd.hook(reg, ids, request, timeoutMs, signal),
+    close() {
+      nd.close()
+      void child.stop()
+    },
+  }
+}
+
 /** One `[mtahooks.<label>]`: its registration (registered on first use, renewed, deregistered on close) and calls. */
 export class Scanner {
   readonly spec: MtaHooksSpec
@@ -55,13 +77,7 @@ export class Scanner {
   constructor(spec: MtaHooksSpec, me: string, log: Logger, transport?: Transport) {
     this.spec = spec
     this.#log = log
-    this.#transport =
-      transport ??
-      (spec.transport.type === 'unix'
-        ? ndjsonTransport(spec.transport.path)
-        : httpTransport(spec.transport as Extract<MtaHooksSpec['transport'], { type: 'http' }>, {
-            userAgent: `Haraka/${SOFTWARE_VERSION}`,
-          }))
+    this.#transport = transport ?? transportFor(spec, log)
     this.#request = {
       name: spec.mtaName ?? me,
       label: spec.label,

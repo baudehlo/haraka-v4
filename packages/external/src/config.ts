@@ -34,6 +34,10 @@ const mtaHooksShape = {
   discovery: 'string?',
   registration: 'string?',
   socket: 'string?',
+  command: 'string?',
+  allow_fs_read: 'list=',
+  allow_fs_write: 'list=',
+  restart: 'enum:never|on-failure|always=on-failure',
   token: 'secret?',
   cert: 'string?',
   key: 'string?',
@@ -65,12 +69,22 @@ export function parseGrant(line: string): Grant {
 }
 
 function transportOf(v: MtaHooksSection): ExternalTransport {
+  if (v.command !== null) {
+    if (v.socket !== null || v.discovery !== null || v.registration !== null)
+      throw new Error('command excludes socket, discovery and registration')
+    return {
+      type: 'spawn',
+      command: v.command.split(/\s+/).filter(Boolean),
+      allow: { fsRead: v.allow_fs_read.filter(Boolean), fsWrite: v.allow_fs_write.filter(Boolean) },
+      restart: v.restart,
+    }
+  }
   if (v.socket !== null) {
     if (v.discovery !== null || v.registration !== null) throw new Error('socket excludes discovery and registration')
     return { type: 'unix', path: v.socket.replace(/^unix:/, '') }
   }
   if ((v.discovery === null) === (v.registration === null))
-    throw new Error('needs one of discovery, registration or socket')
+    throw new Error('needs one of discovery, registration, socket or command')
   const auth =
     v.token !== null
       ? { type: 'bearer' as const, token: v.token }

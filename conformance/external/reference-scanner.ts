@@ -260,8 +260,16 @@ export async function startReferenceScanner(options: ReferenceScannerOptions = {
   }
 }
 
-/** `node conformance/external/reference-scanner.ts`: the reference scanner on an OS-chosen 127.0.0.1 port. */
+/**
+ * `node conformance/external/reference-scanner.ts`: the reference scanner on an OS-chosen 127.0.0.1 port, or, when
+ * Haraka runs it (`command =` in `[mtahooks.<label>]`), as NDJSON on the socket `HARAKA_MTAHOOKS_SOCKET` names.
+ */
 if (import.meta.main) {
-  const s = await startReferenceScanner()
-  process.stdout.write(`[boot] MTA Hooks reference scanner: discovery ${s.discovery}, token ${s.token}\n`)
+  const socket = process.env.HARAKA_MTAHOOKS_SOCKET
+  const s = await startReferenceScanner(socket ? { path: socket } : {})
+  process.stdout.write(`[boot] MTA Hooks reference scanner on ${s.socket ?? s.discovery}\n`)
+  process.once('SIGTERM', async () => {
+    await s.close()
+    process.exit(0)
+  })
 }

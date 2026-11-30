@@ -10,6 +10,7 @@ import { startReferenceScanner } from '../../../conformance/external/reference-s
 import { externalConfigSchema } from '../src/config.ts'
 import { matches } from '../src/mtahooks/filter.ts'
 import { applyPatch, parsePointer } from '../src/mtahooks/patch.ts'
+import { permissionArgs, shouldRestart, spawnScanner } from '../src/mtahooks/runner.ts'
 import { checkConfirmed, Scanner } from '../src/mtahooks/scanner.ts'
 import { buildState, project } from '../src/mtahooks/state.ts'
 import { httpTransport, ndjsonTransport } from '../src/mtahooks/transport.ts'
@@ -307,12 +308,19 @@ describe('external.ini [mtahooks.*]', () => {
       },
       'mtahooks.av': { socket: 'unix:/run/av.sock', stages: 'mail,data' },
       'mtahooks.c': { registration: 'https://s.test/r', cert: '/c.pem', key: '/k.pem', ca: '/ca.pem' },
+      'mtahooks.d': { command: 'node  scanner.js --x', allow_fs_read: '/opt/s', restart: 'always' },
     })) as unknown as {
       value: {
         mtahooks: { label: string; transport: unknown; subscriptions: Subscription[]; mtaName: string | null }[]
       }
     }
-    const [spam, av, c] = r.value.mtahooks
+    const [spam, av, c, d] = r.value.mtahooks
+    assert.deepEqual(d?.transport, {
+      type: 'spawn',
+      command: ['node', 'scanner.js', '--x'],
+      allow: { fsRead: ['/opt/s'], fsWrite: [] },
+      restart: 'always',
+    })
     assert.equal(spam?.mtaName, 'mx1.test')
     assert.deepEqual(spam?.subscriptions[0]?.grants, [
       { path: '/ext/org.example.spam', values: ['a', 'b*'], max: 10, relax: true },
@@ -340,18 +348,20 @@ describe('external.ini [mtahooks.*]', () => {
       'mtahooks.f': { socket: 'unix:/a', grant: ['action'] },
       'mtahooks.g': { socket: 'unix:/a', grant: ['/action max=x'] },
       'mtahooks.h': { socket: 'unix:/a', timeout_ms: 'x' },
+      'mtahooks.i': { command: 'node s.js', socket: 'unix:/a' },
     })) as { issues: { message: string }[] }
     assert.deepEqual(
       r.issues.map((i) => i.message),
       [
         '[mtahooks.a] socket excludes discovery and registration',
-        '[mtahooks.b] needs one of discovery, registration or socket',
+        '[mtahooks.b] needs one of discovery, registration, socket or command',
         '[mtahooks.c] an HTTP scanner needs token, or cert and key (draft §4.3)',
         '[mtahooks.mta] the label must be 1-64 of A-Z a-z 0-9 - _ : and not mta',
         '[mtahooks.e] unsupported stages route',
         "[mtahooks.f] grant 'action': a grant starts with a property path",
         "[mtahooks.g] grant '/action max=x': unknown option 'max=x'",
         r.issues[7]?.message as string,
+        '[mtahooks.i] command excludes socket, discovery and registration',
       ],
     )
     assert.match(r.issues[7]?.message ?? '', /^\[mtahooks\.h\]/)
@@ -681,5 +691,60 @@ describe('the reference scanner', () => {
     await assert.rejects(t.hook(r, { requestId: '2', context: 'c' }, { stage: 'mail' } as HookRequest, 30), /timed out/)
     await t.deregister(r)
     assert.deepEqual(nd.deleted, [r.registration.id])
+  })
+})
+
+describe('scanner runner', () => {
+  it('adds the permission flags to a Node scanner only', () => {
+    const spec = {
+      type: 'spawn',
+      command: ['node', 'x.js', '--flag'],
+      allow: { fsRead: ['/r'], fsWrite: ['/w'] },
+      restart: 'never',
+    } as const
+    assert.deepEqual(permissionArgs(spec, '/sock'), [
+      'node',
+      '--permission',
+      '--allow-fs-read=/sock',
+      '--allow-fs-read=/r',
+      '--allow-fs-write=/sock',
+      '--allow-fs-write=/w',
+      'x.js',
+      '--flag',
+    ])
+    assert.deepEqual(
+      permissionArgs({ ...spec, command: ['/usr/bin/scanner', '-v'], allow: undefined } as never, '/s'),
+      ['/usr/bin/scanner', '-v'],
+    )
+    assert.deepEqual(permissionArgs({ ...spec, allow: undefined } as never, '/s').slice(0, 4), [
+      'node',
+      '--permission',
+      '--allow-fs-read=/s',
+      '--allow-fs-write=/s',
+    ])
+  })
+
+  it('restarts by policy', () => {
+    assert.deepEqual(
+      [
+        shouldRestart('never', 1),
+        shouldRestart('on-failure', 0),
+        shouldRestart('on-failure', 1),
+        shouldRestart('on-failure', null),
+        shouldRestart('always', 0),
+      ],
+      [false, false, true, true, true],
+    )
+  })
+
+  it('times out waiting for a socket that never appears', async () => {
+    const log = { info: () => undefined, warn: () => undefined, error: () => undefined } as never
+    const r = spawnScanner(
+      { type: 'spawn', command: ['node', '-e', 'setTimeout(() => {}, 5000)'], restart: 'never' },
+      'idle',
+      log,
+    )
+    await assert.rejects(r.ready(100), /not ready after 100 ms/)
+    await r.stop()
   })
 })
