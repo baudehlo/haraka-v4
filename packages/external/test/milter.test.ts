@@ -6,7 +6,7 @@ import { after, describe, it } from 'node:test'
 import { Client, memoryQueue, start } from '../../haraka/test/support.ts'
 import { assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
 import { milterPlugin } from '../src/index.ts'
-import { Action, Command, MacroStage, Protocol, Response } from '../src/milter/protocol.ts'
+import { Action, Command, encodePacket, MacroStage, Protocol, Response } from '../src/milter/protocol.ts'
 import { type FakeMilter, fakeMilter, indexed, reply } from './support/milter.ts'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -84,6 +84,7 @@ describe('milter client against a scripted milter', () => {
               reply(Response.addRcpt, '<c@example.com>'),
               reply(Response.delRcpt, '<b@example.com>'),
               reply(Response.changeFrom, '<bounce@x.test>'),
+              encodePacket(Response.replaceBody, Buffer.from('replaced\r\n')),
               reply(Response.accept),
             ]
           : undefined,
@@ -97,6 +98,7 @@ describe('milter client against a scripted milter', () => {
     assert.match(text, /X-Spam: Yes\r\n/)
     assert.match(text, /Subject: \[SPAM\] hello\r\n/)
     assert.doesNotMatch(text, /Subject: hello/)
+    assert.match(text, /\r\n\r\nreplaced\r\n$/)
     assert.deepEqual(
       queued?.item.rcpts.map((x) => String(x.address)),
       ['<c@example.com>'],
@@ -286,13 +288,6 @@ describe('milter failures', () => {
           cmd.code === Command.bodyEnd ? [reply(Response.addRcpt, '<x@y>'), reply(Response.accept)] : undefined,
       },
     ],
-    [
-      'replaces the body',
-      {
-        script: (cmd) =>
-          cmd.code === Command.bodyEnd ? [reply(Response.replaceBody, 'new'), reply(Response.accept)] : undefined,
-      },
-    ],
     ['speaks an unknown version', { version: 7 }],
     [
       'sends an empty reply code',
@@ -357,6 +352,15 @@ describe('milter sessions', () => {
     }
     capture.stop()
     assertLogIds(capture)
+  })
+
+  it("loads by name from the server's built-in plugins", async () => {
+    const m = await milter()
+    const queue = memoryQueue()
+    const s = await start({ plugins: ['milter'], external: { 'milter.test': { socket: m.socket } } }, { queue })
+    cleanup.push(s.stop)
+    assert.match((await send(s.port)).dot as string, /^250/)
+    assert.equal(m.connections.length, 1)
   })
 
   it('aborts a milter whose MAIL a later milter refused', async () => {

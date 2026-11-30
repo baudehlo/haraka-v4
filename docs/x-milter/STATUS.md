@@ -11,7 +11,8 @@ requests to other owners: [requests.md](requests.md).
   smfi_setsymlist lists), connect/helo/mail/rcpt/data/header/eoh/body/eom, ABORT on reset, QUIT on disconnect;
   replies accept/continue/reject/tempfail/discard/replycode (multi-line, 421)/connfail/progress/skip; modifications
   add/insert/change/delete header, add rcpt (with parameters), delete rcpt, change from, quarantine, replace body
-  (see gaps); timeouts; `on_error` per milter. Sockets: `inet:host:port`, `inet:port@host`, `inet6:`, `unix:`/`local:`.
+  ; timeouts; `on_error` per milter. Sockets: `inet:host:port`, `inet:port@host`, `inet6:`, `unix:`/`local:`.
+- `config/plugins` names `milter` / `policy`: both are in the server's built-in plugins.
 - **Postfix policy delegation client**, plugin `policy`, `[policy.<name>]` (`socket`, `stage`, `timeout_ms`,
   `on_error`): the attribute protocol at MAIL, RCPT or DATA, pooled connections, access(5) actions (see P3).
   Tested against `conformance/external/policy-server.ts` (a tiny greylisting server, also runnable).
@@ -20,12 +21,8 @@ requests to other owners: [requests.md](requests.md).
 
 ## Gaps
 
-- SMFIR_REPLBODY and mid-block SMFIR_INSHEADER need `MessageBody.replaceBody` / `HeaderEditor.insert` from s-server
-  (requests.md). Until then a body replacement is a milter failure and a mid-block insert appends.
-- A changed header (SMFIR_CHGHEADER) moves to the end of the block.
 - OpenDKIM not run: no maintained container image.
 - FILTER is not supported by the policy client (no transports per message).
-- The `milter` and `policy` plugins load by name only once s-server adds it to `builtinPlugins` (requests.md); library mode passes it.
 
 ## Numbers
 

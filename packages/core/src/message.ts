@@ -26,6 +26,8 @@ export interface HeaderEditor extends HeaderView {
   add(name: string, value: string): void
   /** Insert at the top, where trace fields (Received, Authentication-Results, DKIM-Signature) go. */
   prepend(name: string, value: string): void
+  /** Insert before the field at `index` (0 is the top; an index past the end appends). Milters insert by position. */
+  insert(index: number, name: string, value: string): void
   /** Remove every field with this name, or only those whose raw value matches. Returns the count removed. */
   remove(name: string, match?: string | RegExp): number
 }
@@ -56,4 +58,6 @@ export interface MessageBody {
   stream(opts?: BodyStreamOptions): ReadableStream<Uint8Array>
   /** Buffers the whole message (v3 `get_data`). Prefer `stream()`. */
   bytes(opts?: BodyStreamOptions, signal?: Cancellable): Promise<Uint8Array>
+  /** Replaces the bytes after the header block; the header block and its edits stay (milter SMFIR_REPLBODY). */
+  replaceBody(bytes: Uint8Array): void
 }
