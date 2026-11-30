@@ -46,6 +46,9 @@ npm run ci
 
 ## Gaps / notes for owners
 
+- The groupware 100% gate missed one arm (`o.user ?? ''`, jscontact-out.ts) when the random property tests did not
+  generate it; a deterministic case in `codec-jscontact.test.ts` now covers it.
+
 - `packages/haraka/src/store-service.ts` drain closes the store processes but not its `StoreClient`; harmless now,
   but s-server may want `client.close()` first.
 - docs/d4-dav/STATUS.md still lists R3 as open (not my file).
