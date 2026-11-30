@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import http from 'node:http'
 import https from 'node:https'
 import tls from 'node:tls'
@@ -21,6 +22,8 @@ export interface HttpListenerOptions {
   readonly mounts: () => readonly HttpMount[]
   readonly authorize: HttpAuthCheck
   readonly log: Logger
+  /** One line per request: method, path (no query), status, time, Basic user and peer, by connection id. */
+  readonly accessLog?: boolean
 }
 
 export interface RunningHttp {
@@ -101,13 +104,39 @@ function sniCallback(store: CertStore, log: Logger): tls.TlsOptions['SNICallback
   }
 }
 
+/** The user an HTTP Basic header names (never the password). */
+function basicUser(header: string | undefined): string | null {
+  if (!header?.startsWith('Basic ')) return null
+  const decoded = Buffer.from(header.slice(6), 'base64').toString('utf8')
+  const colon = decoded.indexOf(':')
+  return colon < 0 ? null : decoded.slice(0, colon)
+}
+
 /** The one shared HTTP(S) listener: JMAP, webmail, admin API and autoconfig by prefix (PLAN §Contracts). */
 export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp> {
   const log = opts.log.child({ scope: 'admin', origin: 'http' })
   const secure = opts.tls !== undefined
+  // keep-alive requests share their connection's id
+  const connLogs = new WeakMap<object, Logger>()
+  const connLog = (socket: object) => {
+    let l = connLogs.get(socket)
+    if (l === undefined) {
+      l = opts.log.child({ conn_id: randomUUID().toUpperCase(), origin: 'http' })
+      connLogs.set(socket, l)
+    }
+    return l
+  }
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     const controller = new AbortController()
-    res.once('close', () => controller.abort())
+    const started = performance.now()
+    res.once('close', () => {
+      controller.abort()
+      if (!opts.accessLog) return
+      const user = basicUser(req.headers.authorization)
+      connLog(req.socket).info(
+        `${req.method} ${(req.url ?? '').split('?')[0]} ${res.writableFinished ? res.statusCode : 'aborted'} ms=${(performance.now() - started).toFixed(1)}${user === null ? '' : ` user=${JSON.stringify(user)}`} ip=${req.socket.remoteAddress}`,
+      )
+    })
     const run = async () => {
       const request = toRequest(req, secure, controller.signal)
       const path = new URL(request.url).pathname
@@ -129,37 +158,45 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     })
   }
   const pem = (v: string | Uint8Array) => (typeof v === 'string' ? v : Buffer.from(v))
-  const server = opts.tls
-    ? https.createServer(
-        {
-          key: pem(opts.tls.key),
-          cert: pem(opts.tls.cert),
-          ...(opts.tls.certStore ? { SNICallback: sniCallback(opts.tls.certStore, log) } : {}),
-        },
-        handler,
-      )
-    : http.createServer(handler)
-  server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
-    const mount = matchMount(opts.mounts(), new URL(req.url as string, 'http://x').pathname)
-    if (mount?.upgrade) mount.upgrade(req, socket, head)
-    else socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
-  })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(opts.port, opts.host, () => {
-      server.off('error', reject)
-      resolve()
+  const sni = opts.tls?.certStore ? { SNICallback: sniCallback(opts.tls.certStore, log) } : {}
+  const create = () =>
+    opts.tls
+      ? https.createServer({ key: pem(opts.tls.key), cert: pem(opts.tls.cert), ...sni }, handler)
+      : http.createServer(handler)
+  const servers: http.Server[] = []
+  let port = opts.port
+  // `host` may list addresses (`100.64.0.1,fd7a::1`): one server each, all on the port the first one got
+  for (const host of opts.host.split(',')) {
+    const server = create()
+    server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+      const mount = matchMount(opts.mounts(), new URL(req.url as string, 'http://x').pathname)
+      if (mount?.upgrade) mount.upgrade(req, socket, head)
+      else socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
     })
-  })
-  const port = (server.address() as AddressInfo).port
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(port, host.trim(), () => {
+        server.off('error', reject)
+        resolve()
+      })
+    })
+    port = (server.address() as AddressInfo).port
+    servers.push(server)
+  }
   log.info(`http listening on ${opts.host}:${port}`)
   return {
     host: opts.host,
     port,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve())
-        server.closeAllConnections()
-      }),
+    close: async () => {
+      await Promise.all(
+        servers.map(
+          (server) =>
+            new Promise<void>((resolve) => {
+              server.close(() => resolve())
+              server.closeAllConnections()
+            }),
+        ),
+      )
+    },
   }
 }

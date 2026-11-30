@@ -1,0 +1,357 @@
+import { execFile, spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { parseArgs, promisify } from 'node:util'
+import { selfSignedCertificate } from '@haraka/onboard'
+import { createDAVClient } from 'tsdav'
+import {
+  exampleConfig,
+  host,
+  MAILPIT,
+  message,
+  ports,
+  repo,
+  sendMail,
+  type Target,
+  tailnetIps,
+  target,
+  trustLocalCert,
+  USERS,
+} from './lib.ts'
+
+const run = promisify(execFile)
+const TAILSCALE = process.env.TAILSCALE ?? '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
+
+const USAGE = `npm run dev:clients [-- --local] [-- --no-mailpit]
+
+Runs examples/clients for real mail, calendar and contacts clients over Tailscale (docs/guide/real-clients.md).
+  --local       bind loopback with a self-signed certificate instead (no Tailscale needed; for scripted checks)
+  --no-mailpit  do not start Mailpit (outbound mail then waits in the queue)`
+
+const say = (line: string) => process.stdout.write(`[clients] ${line}\n`)
+
+function fail(why: string): never {
+  process.stderr.write(`[clients] ${why}\n`)
+  process.exit(1)
+}
+
+/** Tailscale is up, this Mac has the configured name and addresses, and the HTTPS certificate is current. */
+async function tailscaleCert(t: Target): Promise<void> {
+  let status: { BackendState?: string; Self?: { DNSName?: string; TailscaleIPs?: string[] } }
+  try {
+    status = JSON.parse((await run(TAILSCALE, ['status', '--json'])).stdout)
+  } catch (err) {
+    fail(`cannot run ${TAILSCALE} status: ${(err as Error).message}`)
+  }
+  if (status.BackendState !== 'Running')
+    fail(`Tailscale is ${status.BackendState ?? 'not running'}: connect it, or run with --local`)
+  const name = status.Self?.DNSName?.replace(/\.$/, '')
+  if (name !== host) fail(`this Mac is ${name} on the tailnet; examples/clients/config/me says ${host}`)
+  const mine = status.Self?.TailscaleIPs ?? []
+  const missing = tailnetIps.split(',').filter((ip) => !mine.includes(ip.trim()))
+  if (missing.length)
+    fail(`the config binds ${missing.join(', ')}, which this Mac does not have (it has ${mine.join(', ')})`)
+  fs.mkdirSync(path.dirname(t.certFile), { recursive: true })
+  try {
+    // tailscale keeps the certificate cached and renews it when due
+    await run(TAILSCALE, ['cert', '--cert-file', t.certFile, '--key-file', t.keyFile, host])
+  } catch (err) {
+    fail(
+      `tailscale cert failed: ${(err as { stderr?: string }).stderr || (err as Error).message}\n` +
+        'Turn on HTTPS Certificates at https://login.tailscale.com/admin/dns',
+    )
+  }
+  say(`certificate for ${host} in ${path.relative(repo, t.certFile)}`)
+}
+
+/** --local: the example config with loopback instead of the Tailscale addresses, its own data and certificate. */
+function localConfig(t: Target): void {
+  fs.mkdirSync(t.configDir, { recursive: true })
+  for (const file of fs.readdirSync(exampleConfig)) {
+    const text = fs.readFileSync(path.join(exampleConfig, file), 'utf8')
+    fs.writeFileSync(
+      path.join(t.configDir, file),
+      text.replaceAll(tailnetIps, '127.0.0.1,::1').replaceAll('.work/clients/', '.work/clients-local/'),
+    )
+  }
+  if (!fs.existsSync(t.certFile)) {
+    fs.mkdirSync(path.dirname(t.certFile), { recursive: true })
+    const { key, cert } = selfSignedCertificate([host, 'localhost'], { days: 365 })
+    fs.writeFileSync(t.keyFile, key, { mode: 0o600 })
+    fs.writeFileSync(t.certFile, cert)
+  }
+}
+
+async function docker(args: string[]): Promise<string> {
+  return (await run('docker', args)).stdout.trim()
+}
+
+/** Mailpit (MIT) catches every message for another domain: SMTP 127.0.0.1:58125, UI 127.0.0.1:58825. */
+async function mailpit(): Promise<void> {
+  try {
+    const state = await docker(['inspect', '-f', '{{.State.Running}}', MAILPIT.container]).catch(() => 'absent')
+    if (state === 'true') return say('Mailpit already running')
+    if (state === 'false') await docker(['start', MAILPIT.container])
+    else
+      await docker([
+        'run',
+        '-d',
+        '--name',
+        MAILPIT.container,
+        '-p',
+        `127.0.0.1:${MAILPIT.smtp}:1025`,
+        '-p',
+        `127.0.0.1:${MAILPIT.ui}:8025`,
+        'axllent/mailpit',
+      ])
+    say(`Mailpit started (docker container ${MAILPIT.container})`)
+  } catch (err) {
+    say(`Mailpit not started (${(err as Error).message.split('\n')[0]}); outbound mail stays queued`)
+  }
+}
+
+/** The server as `haraka -c <dir>`; its output goes to the terminal and to the log file. */
+function startServer(t: Target): Promise<ReturnType<typeof spawn>> {
+  fs.mkdirSync(t.work, { recursive: true })
+  const log = fs.createWriteStream(t.logFile, { flags: 'a' })
+  const child = spawn(process.execPath, [path.join(repo, 'packages/haraka/src/cli.ts'), '-c', t.configDir], {
+    cwd: repo,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  return new Promise((resolve, reject) => {
+    let seen = ''
+    const onData = (chunk: Buffer) => {
+      process.stdout.write(chunk)
+      log.write(chunk)
+      if (seen !== null) {
+        seen += chunk.toString()
+        if (/listening: /.test(seen)) {
+          seen = ''
+          resolve(child)
+        }
+      }
+    }
+    child.stdout.on('data', onData)
+    child.stderr.on('data', onData)
+    child.once('exit', (code) => {
+      log.end()
+      reject(new Error(`the server exited (${code}); see ${t.logFile}`))
+    })
+  })
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: admin API answers, read loosely
+type Json = Record<string, any>
+
+async function api(t: Target, token: string, method: string, p: string, body?: unknown): Promise<Json> {
+  const res = await fetch(`${t.base}/api/v1${p}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  if (!res.ok) throw new Error(`${method} ${p}: ${res.status} ${await res.text()}`)
+  return res.status === 204 ? {} : ((await res.json()) as Json)
+}
+
+const ics = (uid: string, lines: string[]) =>
+  [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Haraka//clients example//EN',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    ...lines,
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n')
+const day = (offset: number, hhmm: string) => {
+  const d = new Date(Date.now() + offset * 86_400_000)
+  return `${d.toISOString().slice(0, 10).replaceAll('-', '')}T${hhmm}00Z`
+}
+
+/**
+ * First start only (no support@ yet): the shared support@ account both users work in, a few events and contacts for
+ * alice, and some mail to reply to, move and flag.
+ */
+async function seed(t: Target): Promise<void> {
+  const login = await fetch(`${t.base}/auth/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: USERS.operator.user, password: USERS.operator.pass }),
+  })
+  const { access_token: token } = (await login.json()) as Json
+  if ((await api(t, token, 'GET', '/directory/principals?search=support%40suite.test')).items.length > 0) return
+  const helpdesk = await api(t, token, 'POST', '/directory/principals', {
+    kind: 'group',
+    name: 'helpdesk@suite.test',
+    emails: ['helpdesk@suite.test'],
+    displayName: 'Helpdesk',
+  })
+  const members: string[] = []
+  for (const u of [USERS.alice, USERS.bob])
+    members.push((await api(t, token, 'GET', `/directory/principals?search=${encodeURIComponent(u.user)}`)).items[0].id)
+  await api(t, token, 'PATCH', `/directory/principals/${helpdesk.id}`, { members })
+  const support = await api(t, token, 'POST', '/directory/principals', {
+    kind: 'shared',
+    name: 'support@suite.test',
+    emails: ['support@suite.test'],
+    displayName: 'Support',
+  })
+  await api(t, token, 'PUT', `/accounts/${support.account}/shares/helpdesk@suite.test`, {
+    rights: { mailbox: 'lrswipkte' },
+    send: 'as',
+  })
+  say('created support@suite.test (shared; alice and bob through the helpdesk group, send as)')
+
+  const dav = await createDAVClient({
+    serverUrl: `${t.base}/dav/`,
+    credentials: { username: USERS.alice.user, password: USERS.alice.pass },
+    authMethod: 'Basic',
+    defaultAccountType: 'caldav',
+  })
+  const [calendar] = await dav.fetchCalendars()
+  if (calendar) {
+    await dav.createCalendarObject({
+      calendar,
+      filename: 'standup.ics',
+      iCalString: ics('standup@clients.test', [
+        `DTSTART:${day(1, '1400')}`,
+        `DTEND:${day(1, '1415')}`,
+        'RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR',
+        'SUMMARY:Team standup',
+        `DTSTAMP:${day(0, '0000')}`,
+      ]),
+    })
+    await dav.createCalendarObject({
+      calendar,
+      filename: 'dentist.ics',
+      iCalString: ics('dentist@clients.test', [
+        `DTSTART:${day(3, '1600')}`,
+        `DTEND:${day(3, '1700')}`,
+        'SUMMARY:Dentist',
+        'LOCATION:Main Street 12',
+        `DTSTAMP:${day(0, '0000')}`,
+        'BEGIN:VALARM',
+        'ACTION:DISPLAY',
+        'DESCRIPTION:Dentist',
+        'TRIGGER:-PT30M',
+        'END:VALARM',
+      ]),
+    })
+  }
+  const carddav = await createDAVClient({
+    serverUrl: `${t.base}/dav/`,
+    credentials: { username: USERS.alice.user, password: USERS.alice.pass },
+    authMethod: 'Basic',
+    defaultAccountType: 'carddav',
+  })
+  const books = await carddav.fetchAddressBooks()
+  const book = books.find((b) => !b.url.endsWith('/directory/'))
+  if (book) {
+    for (const [uid, fn, n, email, tel] of [
+      ['carol@clients.test', 'Carol Danvers', 'Danvers;Carol;;;', 'carol@example.org', '+1 555 0100'],
+      ['dave@clients.test', 'Dave Lister', 'Lister;Dave;;;', 'dave@example.net', '+44 20 7946 0000'],
+    ] as const) {
+      await carddav.createVCard({
+        addressBook: book,
+        filename: `${uid.split('@')[0]}.vcf`,
+        vCardString: [
+          'BEGIN:VCARD',
+          'VERSION:3.0',
+          `UID:${uid}`,
+          `FN:${fn}`,
+          `N:${n}`,
+          `EMAIL;TYPE=INTERNET:${email}`,
+          `TEL;TYPE=CELL:${tel}`,
+          'END:VCARD',
+          '',
+        ].join('\r\n'),
+      })
+    }
+  }
+  say('added two events and two contacts for alice')
+
+  await sendMail(t, {
+    from: USERS.bob.user,
+    to: [USERS.alice.user],
+    login: USERS.bob,
+    raw: message({
+      from: `Bob <${USERS.bob.user}>`,
+      to: `Alice <${USERS.alice.user}>`,
+      subject: 'Welcome to Haraka v4 (with an attachment)',
+      extra: 'Content-Type: multipart/mixed; boundary="b1"',
+      body: [
+        '--b1',
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        'Hi Alice, the notes are attached. Reply, flag, move or delete this one.',
+        '--b1',
+        'Content-Type: text/plain; name="notes.txt"',
+        'Content-Disposition: attachment; filename="notes.txt"',
+        '',
+        'Meeting notes: nothing decided.',
+        '--b1--',
+      ].join('\r\n'),
+    }),
+  })
+  await sendMail(t, {
+    from: 'carol@example.org',
+    to: [USERS.alice.user, 'support@suite.test'],
+    port: ports.mx,
+    raw: message({
+      from: 'Carol Danvers <carol@example.org>',
+      to: 'Support <support@suite.test>',
+      subject: 'My printer is on fire',
+      body: 'Please help. A reply goes out to Mailpit.',
+    }),
+  })
+  say('delivered two messages to alice (one also to support@)')
+}
+
+function urls(t: Target): string {
+  const b = t.base
+  const lines = [
+    '',
+    `Haraka v4 for real clients (${t.mode === 'local' ? 'LOCAL: loopback, self-signed certificate' : `Tailscale ${tailnetIps}`})`,
+    '',
+    `  Webmail         ${b}/webmail/      alice@suite.test / alice-dev-password, bob@suite.test / bob-dev-password`,
+    `  Admin           ${b}/admin/        admin@suite.test / admin-dev-password`,
+    `  Apple profile   ${b}/mobileconfig?email=alice@suite.test`,
+    `                  ${b}/mobileconfig?email=bob@suite.test`,
+    `  CalDAV/CardDAV  ${b}/dav/          (DAVx5: "Login with URL and user name")`,
+    `  JMAP session    ${b}/.well-known/jmap`,
+    `  Thunderbird     ${b}/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=alice@suite.test`,
+    `  IMAP            ${host}:${ports.imaps}  SSL/TLS, normal password, login = full address`,
+    `  SMTP            ${host}:${ports.submissions} SSL/TLS, or :${ports.submission} STARTTLS; same login`,
+    `  POP3            ${host}:${ports.pop3s}  SSL/TLS`,
+    `  ManageSieve     ${host}:${ports.managesieve}  STARTTLS`,
+    `  Shared account  support@suite.test (alice and bob; the webmail From menu, IMAP "Other Users")`,
+    `  Mailpit         http://127.0.0.1:${MAILPIT.ui}/   (every message to another domain)`,
+    `  Inject inbound  swaks --server 127.0.0.1:${ports.mx} --from you@example.org --to alice@suite.test`,
+    `  Log file        ${path.relative(process.cwd(), t.logFile)}`,
+    '  Checklist       docs/guide/real-clients.md',
+    '',
+  ]
+  return lines.join('\n')
+}
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: { local: { type: 'boolean' }, 'no-mailpit': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+  })
+  if (values.help) return void process.stdout.write(`${USAGE}\n`)
+  const t = target(values.local === true)
+  if (t.mode === 'local') localConfig(t)
+  else await tailscaleCert(t)
+  if (!values['no-mailpit']) await mailpit()
+  const child = await startServer(t).catch((err: Error) => fail(err.message))
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal))
+  child.removeAllListeners('exit')
+  child.once('exit', (code) => process.exit(code ?? 0))
+  trustLocalCert(t)
+  await seed(t).catch((err: Error) => say(`seeding failed: ${err.message}`))
+  process.stdout.write(urls(t))
+}
+
+if (import.meta.main) await main()

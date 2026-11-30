@@ -118,8 +118,15 @@ interface Running {
   readonly listener: RunningListener
 }
 
-function sinkFor(format: 'text' | 'json' | 'logfmt', write: (line: string) => void): LogSink {
-  return format === 'json' ? jsonSink(write) : format === 'logfmt' ? logfmtSink(write) : textSink(write)
+/** log.ini's sink; `timestamps` prefixes text lines with the ISO time (json and logfmt records carry `time`). */
+export function sinkFor(
+  format: 'text' | 'json' | 'logfmt',
+  write: (line: string) => void,
+  timestamps = false,
+): LogSink {
+  if (format === 'json') return jsonSink(write)
+  if (format === 'logfmt') return logfmtSink(write)
+  return textSink(timestamps ? (line) => write(`${new Date().toISOString()} ${line}`) : write)
 }
 
 /** Reads `<file>`'s text in daemon or library mode: a library object may be the text, a list of lines, or absent. */
@@ -166,7 +173,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     bootLog,
   )
   const logCfg = (await loader.load('log.ini', logSchema)).current().value.main
-  const sinks = options.log?.sinks ?? [sinkFor(logCfg.format, (l) => process.stdout.write(`${l}\n`))]
+  const sinks = options.log?.sinks ?? [sinkFor(logCfg.format, (l) => process.stdout.write(`${l}\n`), logCfg.timestamps)]
   const level = options.log?.level ?? logCfg.level
   const log = createLogger({ sinks, level }, { scope })
   const boot = log.child({ scope: 'boot', origin: 'haraka' })
@@ -582,34 +589,39 @@ export async function createServer(options: CreateServerOptions): Promise<Server
               `listener ${mount.listener}: implicit TLS needs tls.ini key and cert`,
             )
           const spec: ListenSpec = given.tls === 'starttls' && creds === null ? { ...given, tls: 'none' } : given
-          const listener = await wire.listen(
-            {
-              options: {
-                listener: {
-                  name: mount.listener as ListenerName,
-                  protocol: spec.protocol,
-                  host: spec.host,
-                  port: spec.port,
-                  implicitTls: spec.tls === 'implicit',
+          // `host` may list addresses (`100.64.0.1,fd7a::1`): one listener each, all on the port the first one got
+          let port = spec.port
+          for (const host of spec.host.split(',')) {
+            const listener = await wire.listen(
+              {
+                options: {
+                  listener: {
+                    name: mount.listener as ListenerName,
+                    protocol: spec.protocol,
+                    host: host.trim(),
+                    port,
+                    implicitTls: spec.tls === 'implicit',
+                  },
+                  tls: { mode: spec.tls, certStore, handshakeTimeoutMs: 10_000, minVersion: tlsCfg.min_version },
+                  proxy: {
+                    enabled: (spec.proxyTrusted?.length ?? 0) > 0,
+                    versions: [1, 2],
+                    trusted: spec.proxyTrusted ?? [],
+                    headerTimeoutMs: 30_000,
+                  },
+                  timeouts: { idleMs: spec.idleMs ?? 300_000, writeStallMs: 30_000 },
+                  backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
+                  logProtocol: log.isLevelEnabled('protocol'),
                 },
-                tls: { mode: spec.tls, certStore, handshakeTimeoutMs: 10_000, minVersion: tlsCfg.min_version },
-                proxy: {
-                  enabled: (spec.proxyTrusted?.length ?? 0) > 0,
-                  versions: [1, 2],
-                  trusted: spec.proxyTrusted ?? [],
-                  headerTimeoutMs: 30_000,
-                },
-                timeouts: { idleMs: spec.idleMs ?? 300_000, writeStallMs: 30_000 },
-                backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
-                logProtocol: log.isLevelEnabled('protocol'),
+                handler: mount.handler,
+                reusePort: process.env.HARAKA_REUSEPORT === '1',
+                backlog: 511,
               },
-              handler: mount.handler,
-              reusePort: process.env.HARAKA_REUSEPORT === '1',
-              backlog: 511,
-            },
-            log.child({ scope, origin: service.name }),
-          )
-          running.push({ mount, listener })
+              log.child({ scope, origin: service.name }),
+            )
+            port = listener.info.port
+            running.push({ mount, listener })
+          }
         }
       }
       ;(server as { listeners: readonly ListenerInfo[] }).listeners = running.map((r) => r.listener.info)
@@ -621,6 +633,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
           mounts,
           authorize,
           log,
+          accessLog: httpCfg.main.access_log,
         })
       }
       state = 'listening'
