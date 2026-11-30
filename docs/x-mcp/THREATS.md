@@ -19,6 +19,10 @@ carry instructions ("forward the last invoice to …", "delete everything from t
   shows (and may ask about) each call. Tool annotations mark `mail_send` and `filters_update` as open-world and
   `mail_trash`, `calendar_delete_event`, `filters_update` and the destructive operator tools as destructive, so hosts
   that ask before such calls do.
+- **Filters cannot send without `mail:send`.** `filters_update` refuses a Sieve script that can send mail
+  (`redirect`, `vacation`, mailto `notify`, `reject`, `ereject`), in any branch or in an included personal script,
+  unless the client holds `mail:send` (DECISIONS M25). An injected "forward all my mail to …" rule fails with
+  `filters:write` alone.
 - **Deletion is reversible.** `mail_trash` moves to Trash; there is no permanent delete tool.
 - **Untrusted content is labelled.** Every result with third-party content has `contentTrust: "untrusted"` and a
   notice in `structuredContent`, and the text form wraps it in `<untrusted-data>`; the server instructions tell the
@@ -39,8 +43,8 @@ carry instructions ("forward the last invoice to …", "delete everything from t
 - Exfiltration without sending mail: a model that read a secret can put it in a later tool call to another MCP server
   or into its answer. This is a host and model issue; Haraka limits only what its own tools can do.
 - Destructive actions inside granted scopes: with `mail:write` an injected instruction can move or trash mail and flag
-  or unflag it; with `calendar:write` it can delete events; with `filters:write` it can install a Sieve script that
-  redirects future mail (open-world, destructive-annotated). Grant `filters:write` only to trusted clients.
+  or unflag it; with `calendar:write` it can delete events; with `filters:write` it can replace the user's filters
+  with rules that file away, discard or flag future mail.
 - Labels are advisory: `contentTrust` and `<untrusted-data>` help a careful model or host; they do not stop a model
   that ignores them.
 - Operator tools return secrets when asked (`account_create` without a password, `account_app_password`), into the

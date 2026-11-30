@@ -33,6 +33,9 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `validScriptName`, `DEFAULT_PARSE_LIMITS`, `DEFAULT_COMPILE_LIMITS`, `DEFAULT_RUN_LIMITS`, `SieveSyntaxError`,
   `SieveRuntimeError`; types `SieveEnvironment` (the seams: duplicate, mailbox checks, include, spam/virus, lists,
   environment), `SieveResult`.
+- Static checks: `sendingCommands(script)` (every `redirect`, `vacation`, mailto `notify`, `reject` and `ereject`, in
+  every branch, with its position) and `includedScripts(script)`; `@haraka/mcp` refuses such scripts without
+  `mail:send`.
 - Storage: `sieveScriptStoreRef` (provided by `@haraka/managesieve`), `metadataScriptStore`, `ScriptStore`,
   `ScriptError`, `checkName`, `DEFAULT_SCRIPT_LIMITS` (256 KiB, 64 scripts, 512-byte names), `SIEVE_METADATA_ROOT`.
 - Delivery: `createSieveRunner`, `sieveDeliverySeams({ services, me, log, srs?, runner? })` (the deliver step's

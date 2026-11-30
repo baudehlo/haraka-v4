@@ -1,3 +1,4 @@
+import { type CompiledScript, compile, includedScripts, sendingCommands } from '@haraka/sieve'
 import type { JsonSchema } from '../schema.ts'
 import { complete, type Tool, type ToolContext, ToolError, untrusted } from '../tools.ts'
 import { get, type Jmap, type JmapBackend, jmapFor, setErrors, USING } from './backend.ts'
@@ -439,15 +440,53 @@ export function contactTools(backend: JmapBackend): Tool[] {
   ]
 }
 
+type StoredScript = { id: string; name: string; blobId: string; isActive: boolean }
+
+/** Compiles Sieve source; a syntax error becomes a tool error with its line. */
+function compiled(source: string, label = ''): CompiledScript {
+  const c = compile(source)
+  if (!c.ok) throw new ToolError(`invalid Sieve${label}: line ${c.error.line}: ${c.error.message}`)
+  return c.script
+}
+
+/**
+ * Refuses a script that can send mail (DECISIONS M25): the script itself and every personal script it includes,
+ * read from the store, or the new source when it includes the script being written. Global scripts are the
+ * operator's and are not followed.
+ */
+async function refuseSending(
+  jmap: Jmap,
+  all: readonly StoredScript[],
+  name: string,
+  script: CompiledScript,
+): Promise<void> {
+  const seen = new Set([name])
+  const queue: { label: string; script: CompiledScript }[] = [{ label: '', script }]
+  for (let item = queue.shift(); item; item = queue.shift()) {
+    const use = sendingCommands(item.script)[0]
+    if (use)
+      throw new ToolError(
+        `refused: "${use.command}" on line ${use.pos.line}${item.label} sends mail; a script that can send mail (redirect, vacation, notify, reject, ereject) needs the mail:send scope. Nothing was saved.`,
+      )
+    for (const inc of includedScripts(item.script)) {
+      if (inc.location !== 'personal' || seen.has(inc.name)) continue
+      seen.add(inc.name)
+      const stored = all.find((s) => s.name === inc.name)
+      if (!stored) continue
+      const r = await jmap.run(USING.sieve, [['Blob/get', { ids: [stored.blobId], properties: ['data:asText'] }, 'b']])
+      const source = (get(r, 'b').list as { 'data:asText'?: string }[])[0]?.['data:asText'] ?? ''
+      queue.push({
+        label: ` of included script "${inc.name}"`,
+        script: compiled(source, ` in included script "${inc.name}"`),
+      })
+    }
+  }
+}
+
 export function filterTools(backend: JmapBackend): Tool[] {
   const open = (ctx: ToolContext) => jmapFor(backend, ctx)
   const scripts = async (jmap: Jmap) =>
-    get(await jmap.run(USING.sieve, [['SieveScript/get', {}, 's']]), 's').list as {
-      id: string
-      name: string
-      blobId: string
-      isActive: boolean
-    }[]
+    get(await jmap.run(USING.sieve, [['SieveScript/get', {}, 's']]), 's').list as StoredScript[]
   return [
     {
       name: 'filters_get',
@@ -484,7 +523,7 @@ export function filterTools(backend: JmapBackend): Tool[] {
       name: 'filters_update',
       title: 'Change mail filters',
       description:
-        'Replace a Sieve script (default: the active one, or "haraka-mcp" when none) with new source, after validation, and activate it. Sieve can redirect and reject mail.',
+        'Replace a Sieve script (default: the active one, or "haraka-mcp" when none) with new source, after validation, and activate it. A script that can send mail (redirect, vacation, notify, reject, ereject), also through include, is refused unless the client holds mail:send.',
       scope: 'filters:write',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       inputSchema: {
@@ -502,6 +541,8 @@ export function filterTools(backend: JmapBackend): Tool[] {
         const target =
           typeof args.name === 'string' ? all.find((s) => s.name === args.name) : all.find((s) => s.isActive)
         const name = typeof args.name === 'string' ? args.name : (target?.name ?? 'haraka-mcp')
+        const script = compiled(args.source as string)
+        if (!ctx.caller.scopes.has('mail:send')) await refuseSending(jmap, all, name, script)
         const u = await jmap.run(USING.sieve, [
           [
             'Blob/upload',
@@ -510,9 +551,6 @@ export function filterTools(backend: JmapBackend): Tool[] {
           ],
         ])
         const blobId = (get(u, 'u').created as Record<string, { id: string }>).b?.id as string
-        const v = await jmap.run(USING.sieve, [['SieveScript/validate', { blobId }, 'v']])
-        const invalid = get(v, 'v').error as { description?: string } | null
-        if (invalid) throw new ToolError(`invalid Sieve: ${invalid.description ?? 'syntax error'}`)
         const set = target
           ? { update: { [target.id]: { blobId } }, onSuccessActivateScript: target.id }
           : { create: { s: { name, blobId } }, onSuccessActivateScript: '#s' }

@@ -24,7 +24,7 @@ and Sieve filters, and operators run the server, through MCP tools. The `mcp` se
   | `calendar:read` | `calendar_list_calendars`, `calendar_list_events` (recurrences expanded), `calendar_free_busy` |
   | `calendar:write` | `calendar_create_event`, `calendar_update_event`, `calendar_delete_event` |
   | `contacts:read` / `contacts:write` | `contacts_search` / `contacts_create`, `contacts_update` |
-  | `filters:write` | `filters_get`, `filters_update` (validated, then activated) |
+  | `filters:write` | `filters_get`, `filters_update` (validated, then activated; a script that can send mail (`redirect`, `vacation`, mailto `notify`, `reject`, `ereject`, also in included personal scripts) also needs `mail:send`) |
 
   `x:write` implies `x:read`. `mail:send` is separate and unticked on the consent page.
 - Operator tools (`admin` scope, granted only to principals with the operator role) over the admin HTTP API, so the
@@ -75,7 +75,8 @@ JSON-RPC 2.0, RFC 9728, 6750, 8707; JMAP RFC 8620, 8621, 9404, 9610, 9661, draft
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/auth`, `@haraka/jmap`, `haraka` (service types).
+- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/auth`, `@haraka/jmap`, `@haraka/sieve` (the send check),
+  `haraka` (service types).
   Dev: `@modelcontextprotocol/sdk` (MIT), the reference client in the protocol tests.
 - Used by: `haraka` (composed from `config/services`).
 

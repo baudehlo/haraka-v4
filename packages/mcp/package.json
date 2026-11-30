@@ -16,6 +16,7 @@
     "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/jmap": "*",
+    "@haraka/sieve": "*",
     "haraka": "*"
   },
   "files": [
