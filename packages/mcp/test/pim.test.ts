@@ -247,3 +247,125 @@ describe('filter tools', () => {
     assert.equal(named.structuredContent.name, 'other')
   })
 })
+
+describe('calendar tools and scheduling (D6): participants are told only with mail:send', () => {
+  const sent: string[] = []
+  let w: World
+  before(async () => {
+    w = await world({
+      schedule: async (_p, before, after) => void sent.push(after === null ? 'delete' : before ? 'update' : 'create'),
+    })
+  })
+  after(() => w.close())
+
+  async function meeting(title: string, participants = true): Promise<string> {
+    const cal = (await call(w.server(calendarTools(w.jmap)), caller(['calendar:read']), 'calendar_list_calendars'))
+      .structuredContent.calendars[0].id
+    const r = await w.jmap.call(principal, {
+      using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'],
+      methodCalls: [
+        [
+          'CalendarEvent/set',
+          {
+            accountId: principal.accountId,
+            create: {
+              m: {
+                calendarIds: { [cal]: true },
+                title,
+                start: '2027-02-01T10:00:00',
+                timeZone: 'Etc/UTC',
+                duration: 'PT1H',
+                ...(participants && {
+                  participants: {
+                    a: {
+                      '@type': 'Participant',
+                      calendarAddress: `mailto:${ALICE.emails[0]}`,
+                      roles: { owner: true, attendee: true },
+                    },
+                    b: { '@type': 'Participant', calendarAddress: 'mailto:bob@remote.test', roles: { attendee: true } },
+                  },
+                }),
+              },
+            },
+          },
+          's',
+        ],
+      ],
+    })
+    return ((r.methodResponses[0] as readonly unknown[])[1] as { created: { m: { id: string } } }).created.m.id
+  }
+
+  it('changes and deletes without telling anyone under calendar:write alone, and says so', async () => {
+    const s = w.server(calendarTools(w.jmap))
+    const rw = caller(['calendar:write'])
+    const id = await meeting('Sync')
+    const u = await call(s, rw, 'calendar_update_event', { eventId: id, title: 'Sync (moved)' })
+    assert.equal(u.isError, false, u.content[0]?.text)
+    assert.match(u.structuredContent.schedulingMessages, /not sent: .*mail:send/)
+    const d = await call(s, rw, 'calendar_delete_event', { eventId: id })
+    assert.match(d.structuredContent.schedulingMessages, /not sent/)
+    assert.deepEqual(sent, [])
+    const created = await call(s, caller(['calendar:write', 'mail:send']), 'calendar_create_event', {
+      title: 'Solo',
+      start: '2027-02-02T10:00',
+    })
+    assert.equal(created.isError, false)
+    assert.deepEqual(sent, [])
+  })
+
+  it('tells the participants with mail:send, and leaves events without others alone', async () => {
+    const s = w.server(calendarTools(w.jmap))
+    const send = caller(['calendar:write', 'mail:send'])
+    const id = await meeting('Review')
+    const u = await call(s, send, 'calendar_update_event', { eventId: id, title: 'Review (moved)' })
+    assert.equal(u.structuredContent.schedulingMessages, 'sent')
+    const d = await call(s, send, 'calendar_delete_event', { eventId: id })
+    assert.equal(d.structuredContent.schedulingMessages, 'sent')
+    assert.deepEqual(sent, ['update', 'delete'])
+    const alone = await meeting('Alone', false)
+    const quiet = await call(s, send, 'calendar_update_event', { eventId: alone, title: 'Alone 2' })
+    assert.equal(quiet.structuredContent.schedulingMessages, undefined)
+    assert.deepEqual(sent, ['update', 'delete'])
+  })
+
+  it('makes the change without messages on a server with no scheduling service', async () => {
+    const bare = await world()
+    try {
+      const s = bare.server(calendarTools(bare.jmap))
+      const cal = (await call(s, caller(['calendar:read']), 'calendar_list_calendars')).structuredContent.calendars[0]
+        .id
+      const r = await bare.jmap.call(principal, {
+        using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'],
+        methodCalls: [
+          [
+            'CalendarEvent/set',
+            {
+              accountId: principal.accountId,
+              create: {
+                m: {
+                  calendarIds: { [cal]: true },
+                  title: 'x',
+                  start: '2027-02-01T10:00:00',
+                  timeZone: 'Etc/UTC',
+                  participants: {
+                    b: { '@type': 'Participant', calendarAddress: 'mailto:bob@remote.test', roles: { attendee: true } },
+                  },
+                },
+              },
+            },
+            's',
+          ],
+        ],
+      })
+      const id = ((r.methodResponses[0] as readonly unknown[])[1] as { created: { m: { id: string } } }).created.m.id
+      const u = await call(s, caller(['calendar:write', 'mail:send']), 'calendar_update_event', {
+        eventId: id,
+        title: 'y',
+      })
+      assert.equal(u.isError, false, u.content[0]?.text)
+      assert.match(u.structuredContent.schedulingMessages, /no scheduling service/)
+    } finally {
+      await bare.close()
+    }
+  })
+})

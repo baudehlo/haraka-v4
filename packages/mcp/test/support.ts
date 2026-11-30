@@ -2,7 +2,7 @@ import type { AccountId, PrincipalId } from '@haraka/core'
 import { createLogger, textSink } from '@haraka/core'
 import type { Principal } from '@haraka/auth'
 import { recurrenceExpander } from '@haraka/groupware'
-import { createJmapServer, type JmapServer, tokenAuthenticator } from '@haraka/jmap'
+import { createJmapServer, type JmapServer, type SchedulingSender, tokenAuthenticator } from '@haraka/jmap'
 import { messageIndexer } from '@haraka/message-index'
 import type { EnqueueRequest, QueueItem, QueueStore } from '@haraka/queue'
 import {
@@ -87,7 +87,7 @@ export interface World {
 }
 
 /** A real JMAP server over the in-memory store and groupware drivers, and a logger the tests read. */
-export async function world(): Promise<World> {
+export async function world(opts: { schedule?: SchedulingSender } = {}): Promise<World> {
   const store = createStoreService({
     driver: createMemoryDriver(),
     blobs: createMemoryBlobStore(),
@@ -109,6 +109,7 @@ export async function world(): Promise<World> {
     hostname: 'test.example',
     groupware,
     expander: recurrenceExpander,
+    ...(opts.schedule && { schedule: opts.schedule }),
   })
   let account: AccountStore | null = null
   return {
