@@ -430,6 +430,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
           addReceived: smtpCfg.headers.add_received,
           cleanAuthResults: smtpCfg.headers.clean_auth_results,
           banner: smtpCfg.main.banner,
+          senderCheck: l.sender_check ?? l.auth === 'required',
         },
         extensions,
         rules,

@@ -32,7 +32,7 @@ export function primaryAddress(emails: readonly string[]): string | null {
 
 /** How `actor` (whose directory addresses are `emails`) may send as `address`; null: not at all. */
 export async function submissionRight(
-  sharing: SharingService,
+  sharing: Pick<SharingService, 'sendAs'>,
   actor: Actor,
   emails: readonly string[],
   address: string,
@@ -74,7 +74,7 @@ export type SubmissionVerdict =
  * addresses or have a right of its own.
  */
 export async function checkSubmission(
-  sharing: SharingService,
+  sharing: Pick<SharingService, 'sendAs'>,
   actor: Actor,
   emails: readonly string[],
   message: SubmissionAddresses,
