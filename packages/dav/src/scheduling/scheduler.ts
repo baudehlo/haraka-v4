@@ -1,16 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { DirectoryBackend } from '@haraka/auth'
 import { createServiceRef } from '@haraka/core'
-import type {
-  AccountId,
-  Address,
-  Cancellable,
-  DomainName,
-  HookKernel,
-  Logger,
-  PrincipalId,
-  TraceId,
-} from '@haraka/core'
+import type { AccountId, Cancellable, DomainName, HookKernel, Logger, PrincipalId, TraceId } from '@haraka/core'
 import {
   type Collection,
   type GroupwareOrigin,

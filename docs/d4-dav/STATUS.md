@@ -24,8 +24,9 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
 - Oracles: tsdav (MIT) client test (discovery via well-known, address book listing, create/read/update with
   If-Match, 412 on a stale ETag, sync-collection, delete). CalDAVTester (Apache-2.0) CardDAV suites in a
   `python:2.7-slim` container: 223 tests, 129 ok, 37 skipped (features we do not claim), 57 documented differences in
-  `conformance/dav/expected.json`, 0 unexpected. With the CalDAV suites (27 files, no scheduling or sharing): 734
-  tests, 437 ok, 182 skipped, 115 documented differences (58 CalDAV), 0 unexpected. Radicale 3.9.2 black-box differential: 32 steps, 11 differences,
+  `conformance/dav/expected.json`, 0 unexpected. With the CalDAV suites (27 files plus 5 scheduling files, no sharing): 1159
+  tests, 648 ok, 187 skipped, 324 documented differences, 0 unexpected. Most scheduling differences are
+  CalendarServer's urn:x-uid: address rewriting and the inbox-count cascades after it. Radicale 3.9.2 black-box differential: 32 steps, 11 differences,
   each documented in `conformance/dav/radicale-expected.json` (every one is Radicale departing from an RFC, a layout
   difference, or 200 vs 204); sync, query and multiget answers match.
 - Tests: `packages/dav/test` (XML, WebDAV, CardDAV, units), `packages/haraka/test/dav.test.ts` (SQLite composition,

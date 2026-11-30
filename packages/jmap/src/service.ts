@@ -168,7 +168,6 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
     }
     const service: HarakaService & { readonly jmap: typeof server } = {
       name: 'jmap',
-      provides: [{ ref: itipAppliedRef as ServiceRef<unknown>, impl: itipApplied }],
       http: [
         mount(PATHS.wellKnown, 'user'),
         mount(PATHS.session, 'user'),
@@ -184,7 +183,10 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
           },
         },
       ],
-      provides: [{ ref: jmapServerRef, impl: server }],
+      provides: [
+        { ref: jmapServerRef, impl: server },
+        { ref: itipAppliedRef as ServiceRef<unknown>, impl: itipApplied },
+      ],
       async drain() {
         await server.close()
       },

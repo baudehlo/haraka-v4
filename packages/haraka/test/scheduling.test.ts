@@ -153,7 +153,7 @@ describe('scheduling end to end: CalDAV invitation, local delivery, iMIP out and
     const notes = await jmap('bob', [['CalendarEventNotification/query', { accountId: 'bob' }, 'n']])
     assert.ok(((notes[0]?.[1].ids as string[]) ?? []).length >= 1, JSON.stringify(notes))
     const cal = await jmap('bob', [['Calendar/get', { accountId: 'bob' }, 'c']])
-    const calendarId = (cal[0]?.[1].list as { id: string }[])[0]?.id as string
+    const calendarId = ((cal[0]?.[1].list ?? []) as { id: string }[])[0]?.id as string
     const created = await jmap('bob', [
       [
         'CalendarEvent/set',
