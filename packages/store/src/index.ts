@@ -35,6 +35,12 @@ export { engineDriver, type EngineRunner, type EngineDriverOptions } from './cor
 export type * from './core/tables.ts'
 export type * from './core/groupware-tables.ts'
 export { MemoryTables, INITIAL_ACCOUNT } from './memory/tables.ts'
+export * from './groupware/engine.ts'
+export * from './groupware/match.ts'
+export * from './groupware/steps.ts'
+export * from './groupware/driver.ts'
+export * from './groupware/memory-tables.ts'
+export * from './groupware/service.ts'
 
 type Factory<T> = (options: Readonly<Record<string, unknown>>) => T | Promise<T>
 
