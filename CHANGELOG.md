@@ -93,6 +93,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(dav): per-user alarms, directory book
 - feat(haraka): store verify repairs the share index
 - feat(auth): LDAP principal search
+- feat(admin-ui): shared mailboxes, account shares, delegation
+- feat(core): export the rights model as @haraka/core/rights
+- fix(store): admins create a missing account they manage
+- fix(store): operators resolve grantees of any tenant
 - feat(sieve): sendingCommands, includedScripts
 - feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server
