@@ -10,8 +10,8 @@ packages/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md]
 - Parity table for every v3 bundled plugin, the 27 plugins installed with v3, 22 third-party npm plugins and the core
   features (CLI, STATUS, INTERNALCMD, signals, HTTP).
 - v4 ships the v3 bundled plugins unmodified; an unchanged config/plugins loads them (core `fallbackDirs`).
-- Proven through createServer over TCP: block_me, data.signatures, delay_deny, prevent_credential_leaks (notes),
-  process_title, rcpt_to.in_host_list, record_envelope_addresses, tarpit, queue/{deliver,discard,lmtp,qmail-queue,
+- Proven through createServer over TCP: block_me, data.signatures, delay_deny, an install copy of prevent_credential_leaks,
+  process_title, rcpt_to.in_host_list, record_envelope_addresses, tarpit, queue/{deliver,discard,qmail-queue,
   quarantine,test}, scoped package names, an install's own copy winning, v3 plugin timeouts.
 - Compat fixes: subdirectory and scoped plugin names; v3 core deps for plain plugins in a v4 install root;
   `haraka-config` from the install or @haraka/legacy; `next()` extra args (known-senders tempfailed every message);
@@ -20,36 +20,40 @@ packages/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md]
 - XCLIENT: honours `config/xclient.hosts`; recomputes local/private flags for the new client address (they kept the
   proxy's, so a remote client behind a local proxy looked local).
 - Differential harness v3.4.2 vs v4 CLI (`docs/x-parity/harness`).
-
 - Batch 2, native and tested through createServer: `queue/smtp_forward`, `queue/smtp_proxy`, `queue/lmtp`,
   `auth/flat_file`, `prevent_credential_leaks` (session credential probe). An install's own plugin file wins over a
   built-in.
-
 - Batch 3: v3 smtp.ini `listen`/`port`/`listen_host`/`smtps_port`; CLI `-l`, `-o`, `--qlist`, `--qstat`,
   `--qunstick` (admin API); SIGUSR2 rolling worker restart; docs/guide/upgrading-from-v3.md.
-
 - Batch 4: v3 renamed plugin names (dnsbl → dns-list, …); native `auth/auth_proxy`, `auth/auth_bridge`.
-
 - Batch 5: packages/haraka function coverage up (real tests: daemon signal handlers, supervisor kill after drain,
   CLI default io, message_stream errors/backpressure); native `auth/auth_vpopmaild`; smtp_forward `get_mx` routes;
   haraka-tld readiness race fixed.
 
-## Gaps (next)
+## Gaps
 
-- CLI `-t` (test one plugin) and `-p` (scaffold).
-- Documented, not planned: `queue/smtp_bridge` (needs the client's password), vpopmaild CRAM-MD5, legacy `server.http.app` (express), INTERNALCMD, LMTP over a unix socket.
+No operator-facing gap is open beyond these, each recorded in parity.md:
 
-## Numbers
+- Not ported by design: `queue/smtp_bridge` (it relays with the client's password, which v4 does not keep), vpopmaild's
+  `sysadmin` CRAM-MD5, INTERNALCMD (it ran any master method named over SMTP).
+- Not built: LMTP to a unix socket (`lmtp.ini path=`; use LMTP over TCP), `haraka -t` (test one plugin) and `-p`
+  (scaffold), `server.http.app` (express) for legacy plugins (native plugins use the admin route extension point).
+- v4 behaviour changes an operator must know: docs/guide/upgrading-from-v3.md (crash → 4xx, `init_*` crash stops the
+  boot, SMTP strictness B1–B4, SIGHUP reloads config, AUTH PLAIN/LOGIN only after TLS).
 
-- packages/legacy tests pass (parity.test.ts 15). packages/plugin-bundled: 32 tests, 100% lines/branches/functions.
-- Harness: org plugins 26/27 same as v3 (dcc differs by crash policy); third-party 12 same, 6 fail in both, 1 better,
-  3 differ by crash policy.
+## Numbers (last full `npm run ci`, b30521b)
+
+- 4396 tests pass. packages/plugin-bundled 100 / 99.75 / 100 (lines/branches/functions); packages/legacy
+  99.72 / 98.18 / 100; packages/haraka 99.76 / 97.59 / 97.66.
+- Differential harness (v3.4.2 vs the v4 CLI, docs/x-parity/harness/results.json): 44 of 49 npm plugins answer with
+  v3's reply codes; the 5 others differ by the v4 crash policy or run better in v4 (parity.md explains each).
 
 ## Re-run
 
 ```sh
 node --test packages/legacy/test/parity.test.ts packages/plugin-bundled/test/*.test.ts
-# differential run (needs bench/v3 installed and an npm root with the plugins, see harness/run.ts)
+# differential run: bench/v3 installed, and an npm root holding the plugins of harness/plugins.json
 (cd bench/v3 && npm ci --ignore-scripts)
-node docs/x-parity/harness/run.ts /tmp/haraka-x-parity-npm
+mkdir -p /tmp/haraka-x-parity-npm && (cd /tmp/haraka-x-parity-npm && npm init -y >/dev/null && npm install --ignore-scripts <packages>)
+node docs/x-parity/harness/run.ts /tmp/haraka-x-parity-npm && npx biome format --write docs/x-parity/harness
 ```
