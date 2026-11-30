@@ -45,6 +45,7 @@ Add `milterPlugin` (and later `policyPlugin`, `mtaHooksPlugin`) from `@haraka/ex
 ## CHANGELOG.md (Unreleased)
 
 - feat(external): milter client (protocol v6)
+- feat(external): Postfix policy delegation client
 
 ## Noticed, not changed (s-server)
 
