@@ -128,9 +128,17 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
 
   it('splits a series that ends after a count: the new part gets the rest of the count', async () => {
     const f = newForm(L('2026-12-01T08:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: 'Etc/UTC' })
-    const id = await m.create({ ...f, title: 'Daily', repeat: { ...f.repeat, preset: 'daily', ends: 'count', count: 5 } })
+    const id = await m.create({
+      ...f,
+      title: 'Daily',
+      repeat: { ...f.repeat, preset: 'daily', ends: 'count', count: 5 },
+    })
     assert.equal(titles().length, 5)
-    await m.save(find('2026-12-03'), { ...formOf(await m.event(find('2026-12-03').id), 'Etc/UTC'), title: 'Daily 2' }, 'following')
+    await m.save(
+      find('2026-12-03'),
+      { ...formOf(await m.event(find('2026-12-03').id), 'Etc/UTC'), title: 'Daily 2' },
+      'following',
+    )
     const rest = await m.event(find('2026-12-04').baseId)
     assert.equal(rest.recurrenceRule?.count, 3)
     assert.equal((await m.event(id)).recurrenceRule?.until, '2026-12-03T07:59:59')
@@ -164,7 +172,9 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
     assert.deepEqual(titles(), [])
     await assert.rejects(m.event(id), { type: 'notFound' })
     await assert.rejects(m.save(occ, formOf(e, BERLIN)), { type: 'notFound' })
-    await assert.rejects(m.change({ ...occ, recurring: true, baseId: 'nope' }, { title: 'x' }, 'all'), { type: 'notFound' })
+    await assert.rejects(m.change({ ...occ, recurring: true, baseId: 'nope' }, { title: 'x' }, 'all'), {
+      type: 'notFound',
+    })
     await assert.rejects(m.remove({ ...occ, recurring: true, baseId: 'nope', id: 'nope' }, 'following'), {
       type: 'notFound',
     })
@@ -194,7 +204,14 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
     const other = await server.client()
     const calendarId = m.defaultCalendar()?.id as string
     await other.call('CalendarEvent/set', {
-      create: { x: { calendarIds: { [calendarId]: true }, title: 'From elsewhere', start: '2026-12-16T10:00:00', duration: 'PT1H' } },
+      create: {
+        x: {
+          calendarIds: { [calendarId]: true },
+          title: 'From elsewhere',
+          start: '2026-12-16T10:00:00',
+          duration: 'PT1H',
+        },
+      },
     })
     await m.applyChange({ '@type': 'StateChange', changed: { other: { CalendarEvent: 'g9' } } })
     assert.deepEqual(titles(), [])
@@ -249,7 +266,10 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
       recurrenceId: null,
       alertId: 'm10',
     })
-    assert.deepEqual([fired.title, toLocal(fired.start as number), fired.allDay], ['Dentist', '2026-12-18T15:00:00', false])
+    assert.deepEqual(
+      [fired.title, toLocal(fired.start as number), fired.allDay],
+      ['Dentist', '2026-12-18T15:00:00', false],
+    )
     const gone = await m.alert({ ...fired.alert, calendarEventId: 'gone' })
     assert.deepEqual([gone.title, gone.start], ['(No title)', null])
     assert.equal(m.state.alerts.length, 2)
@@ -289,7 +309,10 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
     })
     const data = (await Promise.race([got, new Promise((r) => setTimeout(r, 15_000, null))])) as Record<string, unknown>
     ac.abort()
-    assert.deepEqual([data?.['@type'], data?.calendarEventId, data?.alertId], ['CalendarAlert', created.created.a.id, 'soon'])
+    assert.deepEqual(
+      [data?.['@type'], data?.calendarEventId, data?.alertId],
+      ['CalendarAlert', created.created.a.id, 'soon'],
+    )
     await client.call('CalendarEvent/set', { destroy: [created.created.a.id] })
   })
 

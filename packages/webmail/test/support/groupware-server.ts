@@ -19,8 +19,11 @@ const FILES: Readonly<Record<string, string>> = {
   'http.ini': '[main]\nhost=127.0.0.1\nport=0\n',
   'jmap.ini': '[main]\nallow_insecure=true\n',
   'log.ini': '[main]\nlevel=warn\n',
-  'me': 'mail.cal.test\n',
-  'accounts.json': JSON.stringify({ domains: ['cal.test'], accounts: [{ login: USER.username, password: USER.password }] }),
+  me: 'mail.cal.test\n',
+  'accounts.json': JSON.stringify({
+    domains: ['cal.test'],
+    accounts: [{ login: USER.username, password: USER.password }],
+  }),
 }
 
 /**

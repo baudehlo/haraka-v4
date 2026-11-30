@@ -1,10 +1,24 @@
 import { canonical, diff, eventProps, type EventForm } from '../cal/event-form.ts'
-import { movedStart, occurrenceOf, type Occurrence, resizedDuration, viewRange, type CalendarView } from '../cal/layout.ts'
+import {
+  movedStart,
+  occurrenceOf,
+  type Occurrence,
+  resizedDuration,
+  viewRange,
+  type CalendarView,
+} from '../cal/layout.ts'
 import { endBefore, shiftOverrides, splitOverrides } from '../cal/recurrence.ts'
 import { DAY_MS, localMs, localZone, startOfDay, toLocal, toUtcDate, utcOf, wallOf } from '../cal/time.ts'
 import type { Calendar, CalendarAlert, CalendarEvent, ParticipantIdentity, RecurrenceRule } from '../cal/types.ts'
 import { type JmapClient, JmapError } from '../jmap/client.ts'
-import { CAPABILITY, type GetResponse, type Id, type QueryResponse, type SetResponse, type StateChange } from '../jmap/types.ts'
+import {
+  CAPABILITY,
+  type GetResponse,
+  type Id,
+  type QueryResponse,
+  type SetResponse,
+  type StateChange,
+} from '../jmap/types.ts'
 import { Store } from './store.ts'
 
 /** Which occurrences a change to one occurrence of a series applies to. */
@@ -69,7 +83,7 @@ const SERIES_ONLY = [
 /** Not allowed in a single occurrence's change (draft-35 §5.9; one calendar per event, D16). */
 const NOT_PER_OCCURRENCE = ['calendarIds', 'recurrenceRule', 'recurrenceOverrides']
 
-const without = (o: Readonly<Record<string, unknown>>, keys: readonly string[]): Record<string, unknown> =>
+const without = (o: object, keys: readonly string[]): Record<string, unknown> =>
   Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)))
 
 /** The scopes the dialog offers for a change: a new calendar or rule cannot apply to one occurrence. */
@@ -249,7 +263,7 @@ export class CalendarModel {
   async create(form: EventForm): Promise<Id> {
     const props = Object.fromEntries(Object.entries(eventProps(form)).filter(([, v]) => v !== null))
     const res = await this.#after(this.#set({ create: { e: props } }))
-    return (res.created?.e as { id: Id }).id
+    return String(res.created?.e?.id)
   }
 
   /** Saves the dialog for `occ`; `scope` matters only for an occurrence of a series. */
@@ -392,7 +406,7 @@ export class CalendarModel {
     const err = setError(res)
     if (err !== null) throw err
     await this.loadCalendars()
-    return (res.created?.c as { id: Id }).id
+    return String(res.created?.c?.id)
   }
 
   async updateCalendar(id: Id, patch: Partial<Pick<Calendar, 'name' | 'color' | 'isVisible'>>): Promise<void> {
@@ -452,16 +466,22 @@ export class CalendarModel {
       return existing
     }
     const res = await this.#after(this.#set({ create: { e: { ...props, calendarIds: { [calendarId]: true } } } }))
-    return (res.created?.e as { id: Id }).id
+    return String(res.created?.e?.id)
   }
 
   // Push
 
   async applyChange(change: StateChange): Promise<void> {
-    if (this.state.status !== 'ready') return
     const types = change.changed[this.client.accountId] ?? {}
-    if ('Calendar' in types) await this.loadCalendars()
-    if ('Calendar' in types || 'CalendarEvent' in types) await this.load()
+    if ('Calendar' in types) await this.resync()
+    else if ('CalendarEvent' in types && this.state.status === 'ready') await this.load()
+  }
+
+  /** Reloads calendars and the visible range (after a push, or a reconnect). */
+  async resync(): Promise<void> {
+    if (this.state.status !== 'ready') return
+    await this.loadCalendars()
+    await this.load()
   }
 
   /** A CalendarAlert from the event source: kept until dismissed, with what the notification shows. */

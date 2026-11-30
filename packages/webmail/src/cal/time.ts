@@ -63,7 +63,8 @@ export function wallOf(utc: number, zone: string): number {
 export function utcOf(local: number, zone: string): number {
   const before = local - (wallOf(local - DAY_MS, zone) - (local - DAY_MS))
   const after = local - (wallOf(local + DAY_MS, zone) - (local + DAY_MS))
-  for (const guess of [Math.min(before, after), Math.max(before, after)]) if (wallOf(guess, zone) === local) return guess
+  for (const guess of [Math.min(before, after), Math.max(before, after)])
+    if (wallOf(guess, zone) === local) return guess
   return before
 }
 

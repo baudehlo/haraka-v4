@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { diff, canonical, endOf, eventProps, formErrors, formOf, newForm, participantEmail } from '../src/cal/event-form.ts'
+import {
+  diff,
+  canonical,
+  endOf,
+  eventProps,
+  formErrors,
+  formOf,
+  newForm,
+  participantEmail,
+} from '../src/cal/event-form.ts'
 import {
   agendaDays,
   inAllDayRow,
@@ -114,7 +123,13 @@ test('repeat presets, rules and their descriptions', () => {
   assert.equal(none.preset, 'none')
   assert.equal(ruleOf(none, tue), null)
   assert.deepEqual(none.byDay, ['tu'])
-  const custom = { ...none, preset: 'custom' as const, frequency: 'weekly' as const, interval: 2, byDay: ['we', 'mo'] as const }
+  const custom = {
+    ...none,
+    preset: 'custom' as const,
+    frequency: 'weekly' as const,
+    interval: 2,
+    byDay: ['we', 'mo'] as const,
+  }
   const rule = ruleOf({ ...custom, byDay: [...custom.byDay], ends: 'count', count: 6 }, tue)
   assert.deepEqual(rule, {
     '@type': 'RecurrenceRule',
@@ -128,26 +143,34 @@ test('repeat presets, rules and their descriptions', () => {
   })
   assert.equal(describeRule(rule as NonNullable<typeof rule>, tue), 'Every 2 weeks on Monday, Wednesday, 6 times')
   const back = repeatOf(rule, tue)
-  assert.deepEqual([back.preset, back.frequency, back.interval, back.byDay, back.ends, back.count], [
-    'custom',
-    'weekly',
-    2,
-    ['mo', 'we'],
-    'count',
-    6,
-  ])
+  assert.deepEqual(
+    [back.preset, back.frequency, back.interval, back.byDay, back.ends, back.count],
+    ['custom', 'weekly', 2, ['mo', 'we'], 'count', 6],
+  )
   const until = ruleOf({ ...none, preset: 'daily', ends: 'until', until: '2026-12-10' }, tue)
   assert.deepEqual(until, { '@type': 'RecurrenceRule', frequency: 'daily', until: '2026-12-10T23:59:59' })
   assert.equal(repeatOf(until, tue).until, '2026-12-10')
   assert.equal(describeRule(until as NonNullable<typeof until>, tue), 'Daily, until 2026-12-10')
-  assert.equal(ruleOf({ ...none, preset: 'custom', frequency: 'daily', interval: 0, byDay: [] }, tue)?.interval, undefined)
+  assert.equal(
+    ruleOf({ ...none, preset: 'custom', frequency: 'daily', interval: 0, byDay: [] }, tue)?.interval,
+    undefined,
+  )
   assert.equal(ruleOf({ ...none, preset: 'daily', ends: 'until', until: '' }, tue)?.until, undefined)
   assert.equal(describeRule({ frequency: 'monthly' }, tue), 'Monthly on day 1')
-  assert.equal(describeRule({ frequency: 'monthly', byDay: [{ day: 'tu', nthOfPeriod: 1 }] }, tue), 'Monthly on the first Tuesday')
-  assert.equal(describeRule({ frequency: 'monthly', byDay: [{ day: 'fr', nthOfPeriod: -1 }] }, tue), 'Monthly on the last Friday')
+  assert.equal(
+    describeRule({ frequency: 'monthly', byDay: [{ day: 'tu', nthOfPeriod: 1 }] }, tue),
+    'Monthly on the first Tuesday',
+  )
+  assert.equal(
+    describeRule({ frequency: 'monthly', byDay: [{ day: 'fr', nthOfPeriod: -1 }] }, tue),
+    'Monthly on the last Friday',
+  )
   assert.equal(describeRule({ frequency: 'yearly', interval: 3, count: 1 }, tue), 'Every 3 years, once')
   assert.equal(describeRule({ frequency: 'hourly', interval: 2 }, tue), 'Every 2 hours')
-  assert.equal(describeRule({ frequency: 'monthly', byDay: [{ day: 'mo', nthOfPeriod: 9 }] }, tue), 'Monthly on the 9th Monday')
+  assert.equal(
+    describeRule({ frequency: 'monthly', byDay: [{ day: 'mo', nthOfPeriod: 9 }] }, tue),
+    'Monthly on the 9th Monday',
+  )
   // rules the presets cannot say stay custom
   assert.equal(repeatOf({ frequency: 'daily', interval: 3 }, tue).preset, 'custom')
   assert.equal(repeatOf({ frequency: 'monthly', byMonthDay: [1, 15] }, tue).preset, 'custom')
@@ -172,7 +195,12 @@ test('splitting a series: the end of the first part and the overrides', () => {
   assert.deepEqual(shiftOverrides(undefined, 1), {})
 })
 
-const event = (e: Partial<CalendarEvent>): CalendarEvent => ({ id: 'E1', calendarIds: { C1: true }, start: '2026-12-01T09:00:00', ...e })
+const event = (e: Partial<CalendarEvent>): CalendarEvent => ({
+  id: 'E1',
+  calendarIds: { C1: true },
+  start: '2026-12-01T09:00:00',
+  ...e,
+})
 
 test('the event form from an event and back', () => {
   const e = event({
@@ -225,7 +253,10 @@ test('the event form from an event and back', () => {
   assert.deepEqual(Object.keys(edited.alerts as object), ['y', 'z', 'm0', 'm60'])
   assert.equal((edited.alerts as Record<string, { trigger: { offset: string } }>).m60?.trigger.offset, '-PT1H')
   assert.equal((edited.alerts as Record<string, { trigger: { offset: string } }>).m0?.trigger.offset, 'PT0S')
-  const ps = edited.participants as Record<string, { participationStatus: string; calendarAddress: string; name?: string }>
+  const ps = edited.participants as Record<
+    string,
+    { participationStatus: string; calendarAddress: string; name?: string }
+  >
   assert.deepEqual(Object.keys(ps), ['r', 'p', 'p2'])
   assert.equal(ps.p?.participationStatus, 'accepted')
   assert.equal(ps.p?.name, 'Bob')
@@ -245,15 +276,22 @@ test('all-day events, new events and form errors', () => {
   assert.equal(endOf(day), L('2026-12-26'))
   assert.equal(formOf(event({ showWithoutTime: true }), NY).endDate, '2026-12-01')
   const n = newForm(L('2026-12-01T23:30'), { calendarId: 'C1', zone: NY })
-  assert.deepEqual([n.startDate, n.startTime, n.endDate, n.endTime, n.timeZone], ['2026-12-01', '23:30', '2026-12-02', '00:30', NY])
+  assert.deepEqual(
+    [n.startDate, n.startTime, n.endDate, n.endTime, n.timeZone],
+    ['2026-12-01', '23:30', '2026-12-02', '00:30', NY],
+  )
   const props = eventProps(n)
   assert.deepEqual(
-    Object.entries(props).filter(([, v]) => v !== null).map(([k]) => k),
+    Object.entries(props)
+      .filter(([, v]) => v !== null)
+      .map(([k]) => k),
     ['calendarIds', 'title', 'description', 'showWithoutTime', 'start', 'timeZone', 'duration'],
   )
   assert.equal(props.duration, 'PT1H')
   assert.equal(newForm(L('2026-12-01'), { calendarId: 'C1', zone: NY, allDay: true }).endDate, '2026-12-01')
-  assert.deepEqual(formErrors({ ...n, endDate: '2026-12-01', endTime: '23:00' }), ['The event must end after it starts'])
+  assert.deepEqual(formErrors({ ...n, endDate: '2026-12-01', endTime: '23:00' }), [
+    'The event must end after it starts',
+  ])
   assert.deepEqual(formErrors({ ...n, startDate: '' }), ['Enter a start and an end'])
   assert.deepEqual(formErrors({ ...n, calendarId: '', participants: 'not an address' }), [
     'Choose a calendar',
@@ -288,13 +326,14 @@ test('view ranges, steps and titles', () => {
 })
 
 test('occurrences in the display zone, and their layout', () => {
-  const timed = occ({ start: '2026-12-01T09:00:00', timeZone: NY, utcStart: '2026-12-01T14:00:00Z', utcEnd: '2026-12-01T15:00:00Z' }, 'Europe/Berlin')
-  assert.deepEqual([toLocal(timed.start), toLocal(timed.end), timed.recurring, timed.calendarId], [
-    '2026-12-01T15:00:00',
-    '2026-12-01T16:00:00',
-    false,
-    'C1',
-  ])
+  const timed = occ(
+    { start: '2026-12-01T09:00:00', timeZone: NY, utcStart: '2026-12-01T14:00:00Z', utcEnd: '2026-12-01T15:00:00Z' },
+    'Europe/Berlin',
+  )
+  assert.deepEqual(
+    [toLocal(timed.start), toLocal(timed.end), timed.recurring, timed.calendarId],
+    ['2026-12-01T15:00:00', '2026-12-01T16:00:00', false, 'C1'],
+  )
   const floating = occ({ start: '2026-12-01T09:00:00', duration: 'PT2H' })
   assert.equal(toLocal(floating.end), '2026-12-01T11:00:00')
   const allDay = occ({ id: 'A', start: '2026-12-01T00:00:00', showWithoutTime: true, duration: 'P2D' })
@@ -318,25 +357,37 @@ test('occurrences in the display zone, and their layout', () => {
     pt: [720, 20, 0, 1],
     late: [1410, 30, 0, 1],
   })
-  assert.deepEqual(layoutDay([late], d + DAY_MS).map((x) => [x.top, x.height]), [[0, 90]])
+  assert.deepEqual(
+    layoutDay([late], d + DAY_MS).map((x) => [x.top, x.height]),
+    [[0, 90]],
+  )
 
   const days = Array.from({ length: 7 }, (_, i) => L('2026-11-30') + i * DAY_MS)
   const long = occ({ id: 'long', start: '2026-11-29T00:00:00', showWithoutTime: true, duration: 'P3D' })
   const rows = layoutRow([allDay, long, a], days)
-  assert.deepEqual(rows.map((r) => [r.occ.id, r.first, r.span, r.lane]), [
-    ['long', 0, 2, 0],
-    ['A', 1, 2, 1],
-  ])
-  assert.deepEqual(layoutRow([a, b], days, true).map((r) => [r.occ.id, r.first, r.span, r.lane]), [
-    ['a', 1, 1, 0],
-    ['b', 1, 1, 1],
-  ])
+  assert.deepEqual(
+    rows.map((r) => [r.occ.id, r.first, r.span, r.lane]),
+    [
+      ['long', 0, 2, 0],
+      ['A', 1, 2, 1],
+    ],
+  )
+  assert.deepEqual(
+    layoutRow([a, b], days, true).map((r) => [r.occ.id, r.first, r.span, r.lane]),
+    [
+      ['a', 1, 1, 0],
+      ['b', 1, 1, 1],
+    ],
+  )
   assert.deepEqual(layoutRow([a], []), [])
   const agenda = agendaDays([a, allDay, late], d, d + 3 * DAY_MS)
-  assert.deepEqual(agenda.map((x) => [toDate(x.day), x.items.map((o) => o.id)]), [
-    ['2026-12-01', ['A', 'a', 'late']],
-    ['2026-12-02', ['A', 'late']],
-  ])
+  assert.deepEqual(
+    agenda.map((x) => [toDate(x.day), x.items.map((o) => o.id)]),
+    [
+      ['2026-12-01', ['A', 'a', 'late']],
+      ['2026-12-02', ['A', 'late']],
+    ],
+  )
 })
 
 test('drag results: the new start in the event zone, the new duration, snapping', () => {

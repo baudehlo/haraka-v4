@@ -150,11 +150,13 @@ export function eventProps(f: EventForm, before?: CalendarEvent): Record<string,
   for (const m of f.alerts)
     if (!covered.has(m))
       alerts[`m${m}`] = {
-      '@type': 'Alert',
-      trigger: { '@type': 'OffsetTrigger', offset: formatDuration(-m * 60_000), relativeTo: 'start' },
-      action: 'display',
-    }
-  const known = new Map(Object.entries(before?.participants ?? {}).map(([id, p]) => [participantEmail(p).toLowerCase(), [id, p] as const]))
+        '@type': 'Alert',
+        trigger: { '@type': 'OffsetTrigger', offset: formatDuration(-m * 60_000), relativeTo: 'start' },
+        action: 'display',
+      }
+  const known = new Map(
+    Object.entries(before?.participants ?? {}).map(([id, p]) => [participantEmail(p).toLowerCase(), [id, p] as const]),
+  )
   const participants: Record<string, Participant> = Object.fromEntries(
     Object.entries(before?.participants ?? {}).filter(([, p]) => participantEmail(p) === ''),
   )
@@ -195,17 +197,17 @@ export function canonical(v: unknown): string {
   if (v === undefined || v === null || v === '' || v === false) return 'null'
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`
   if (typeof v !== 'object') return JSON.stringify(v)
-  const keys = Object.keys(v).filter((k) => canonical((v as Record<string, unknown>)[k]) !== 'null').sort()
+  const keys = Object.keys(v)
+    .filter((k) => canonical((v as Record<string, unknown>)[k]) !== 'null')
+    .sort()
   if (keys.length === 0) return 'null'
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(',')}}`
 }
 
 /** A /set patch (RFC 8620 §5.3) of the top-level properties that differ; a missing value is null. */
-export function diff(
-  before: Readonly<Record<string, unknown>>,
-  after: Readonly<Record<string, unknown>>,
-): Record<string, unknown> {
+export function diff(before: object, after: object): Record<string, unknown> {
   const patch: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(after)) if (canonical(before[k]) !== canonical(v)) patch[k] = v ?? null
+  const old = before as Readonly<Record<string, unknown>>
+  for (const [k, v] of Object.entries(after)) if (canonical(old[k]) !== canonical(v)) patch[k] = v ?? null
   return patch
 }

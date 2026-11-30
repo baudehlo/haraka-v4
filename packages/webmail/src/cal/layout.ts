@@ -50,10 +50,12 @@ export function viewTitle(view: CalendarView, anchor: number, firstDay: number, 
   if (view === 'day') return fmt(day, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
   if (view === 'month') return fmt(day, { month: 'long', year: 'numeric' })
   const { start, end } = viewRange(view, day, firstDay)
-  return new Intl.DateTimeFormat(locale, { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).formatRange(
-    start,
-    end - DAY_MS,
-  )
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).formatRange(start, end - DAY_MS)
 }
 
 /** One occurrence placed in the display zone's wall-clock time. */

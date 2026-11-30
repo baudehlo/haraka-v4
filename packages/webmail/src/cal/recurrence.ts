@@ -83,7 +83,11 @@ function presetRule(preset: RepeatPreset, start: number): RecurrenceRule | null 
     case 'daily':
       return { '@type': 'RecurrenceRule', frequency: 'daily' }
     case 'weekdays':
-      return { '@type': 'RecurrenceRule', frequency: 'weekly', byDay: WORK_WEEK.map((d) => ({ '@type': 'NDay', day: d })) }
+      return {
+        '@type': 'RecurrenceRule',
+        frequency: 'weekly',
+        byDay: WORK_WEEK.map((d) => ({ '@type': 'NDay', day: d })),
+      }
     case 'weekly':
       return { '@type': 'RecurrenceRule', frequency: 'weekly' }
     case 'monthly':
@@ -135,7 +139,9 @@ export function repeatOf(rule: RecurrenceRule | null | undefined, start: number)
           return r !== null && r.frequency === rule.frequency && sameDays(r.byDay, rule.byDay)
         }) ?? 'custom')
     : 'custom'
-  const freq = ['daily', 'weekly', 'monthly', 'yearly'].includes(rule.frequency) ? (rule.frequency as Frequency) : 'daily'
+  const freq = ['daily', 'weekly', 'monthly', 'yearly'].includes(rule.frequency)
+    ? (rule.frequency as Frequency)
+    : 'daily'
   return {
     ...base,
     ...ends,
@@ -183,7 +189,7 @@ export function describeRule(rule: RecurrenceRule, start: number): string {
     unit === undefined
       ? `Every ${plural(n, rule.frequency.replace(/ly$/, ''))}`
       : n === 1
-        ? { day: 'Daily', week: 'Weekly', month: 'Monthly', year: 'Yearly' }[unit]
+        ? ({ day: 'Daily', week: 'Weekly', month: 'Monthly', year: 'Yearly' }[unit] as string)
         : `Every ${n} ${unit}s`
   const days = rule.byDay ?? []
   if (days.length) {
