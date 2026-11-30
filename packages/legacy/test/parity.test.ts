@@ -5,12 +5,12 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
 import { queueStoreRef } from '@haraka/queue'
-import { registry } from '../src/index.ts'
+import { bundledPluginsDir, registry } from '../src/index.ts'
 import { Client } from '../../haraka/test/support.ts'
 
 /**
- * The bundled v3.4.2 plugins (test/v3/plugins, unmodified) through the real server: an install root outside the
- * repo, config/plugins naming them as v3 did, SMTP over TCP. Each case is a row of docs/x-parity/parity.md.
+ * The bundled v3.4.2 plugins (packages/legacy/plugins, unmodified) through the real server: an install root outside
+ * the repo, config/plugins naming them as v3 did, SMTP over TCP. Each case is a row of docs/x-parity/parity.md.
  */
 
 const HELPERS: Record<string, string> = {
@@ -87,7 +87,7 @@ const captured = () =>
 
 before(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-x-parity-'))
-  fs.cpSync(path.join(import.meta.dirname, 'v3', 'plugins'), path.join(root, 'plugins'), { recursive: true })
+  fs.mkdirSync(path.join(root, 'plugins'))
   for (const [f, src] of Object.entries(HELPERS)) fs.writeFileSync(path.join(root, 'plugins', f), src)
   fs.mkdirSync(cfg())
   for (const [f, text] of Object.entries(CONFIG)) fs.writeFileSync(path.join(cfg(), f), text)
@@ -272,6 +272,20 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
       assert.equal(last(await session(s.port, { to: ['nope@test.com'] })), '550 5.7.1 <nope@test.com> denied')
       assert.equal(last(await session(s.port, { to: ['yes@anywhere.test'] })), '250 2.0.0 captured')
     } finally {
+      await s.stop()
+    }
+  })
+
+  it("an install's own copy of a bundled plugin takes precedence", async () => {
+    const own = path.join(root, 'plugins', 'data.signatures.js')
+    const v3 = fs.readFileSync(path.join(bundledPluginsDir, 'data.signatures.js'), 'utf8')
+    fs.writeFileSync(own, v3.replace('Mail matches a known spam signature', 'local copy says no'))
+    const s = await serve(['rcpt_to.in_host_list', 'data.signatures', 'parity_capture'])
+    try {
+      const bad = await session(s.port, { body: 'Subject: deal\r\n\r\nbuy cheap pills now\r\n' })
+      assert.equal(last(bad), '550 5.7.1 local copy says no')
+    } finally {
+      fs.rmSync(own)
       await s.stop()
     }
   })

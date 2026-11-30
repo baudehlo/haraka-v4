@@ -31,6 +31,8 @@ export interface ResolveOptions {
   readonly root: string
   /** Library mode: plugins passed by value, matched by name first. */
   readonly byValue?: readonly AnyPluginDefinition[]
+  /** Searched last for a v3 plain `<dir>/<name>.js`, as v3 searched its own core plugins after the install's. */
+  readonly fallbackDirs?: readonly string[]
 }
 
 /**
@@ -65,6 +67,10 @@ export async function resolvePlugin(binding: PluginBinding, options: ResolveOpti
     const definition = await definitionOf(main)
     if (definition !== undefined) return { kind: 'native', definition, from: pkg }
     return { kind: 'legacy', form: 'package', path: path.dirname(req.resolve(`${pkg}/package.json`)) }
+  }
+  for (const fallback of options.fallbackDirs ?? []) {
+    const file = path.join(fallback, `${name}.js`)
+    if (fs.existsSync(file)) return { kind: 'legacy', form: 'plain', path: file }
   }
   throw new HarakaError('PLUGIN_NOT_FOUND', `plugin ${name} not found in ${dir} or node_modules`)
 }

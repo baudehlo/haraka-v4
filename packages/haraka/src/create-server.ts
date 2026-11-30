@@ -35,7 +35,12 @@ import {
   type TlsCredentials,
   type TransactionId,
 } from '@haraka/core'
-import { logger as legacyLogger, outbound as legacyOutbound, registry as legacyRegistry } from '@haraka/legacy'
+import {
+  bundledPluginsDir,
+  logger as legacyLogger,
+  outbound as legacyOutbound,
+  registry as legacyRegistry,
+} from '@haraka/legacy'
 import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
   auth as authExtension,
@@ -245,6 +250,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     root: root ?? process.cwd(),
     // built-in native plugins load only when config/plugins names them
     byValue: [...(options.plugins ?? []), ...builtinPlugins(configDir)],
+    fallbackDirs: [bundledPluginsDir],
     config: (def, binding) => configOf(def, binding),
     legacy: async (_source, binding) => {
       const plugin = loadLegacyPlugin(binding.plugin)

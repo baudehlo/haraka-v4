@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import { describe, it } from 'node:test'
 
 import { definePluginFor, loadPlugins, parsePluginsFile, resolvePlugin } from '@haraka/core'
@@ -101,6 +102,15 @@ describe('plugin resolution', () => {
     ])
     await assert.rejects(resolvePlugin(bind('broken')[0] as never, { root }), { code: 'PLUGIN_INVALID' })
     await assert.rejects(resolvePlugin(bind('nowhere')[0] as never, { root }), { code: 'PLUGIN_NOT_FOUND' })
+  })
+
+  it('searches the fallback dirs last, as v3 searched its core plugins after the install', async () => {
+    const core = tmpDir('core-plugins')
+    writeTree(core, { 'plain.js': 'exports.register = function () {}\n', 'queue/fwd.js': '\n' })
+    const at = async (name: string) => resolvePlugin(bind(name)[0] as never, { root, fallbackDirs: [core] })
+    assert.deepEqual(await at('plain'), { kind: 'legacy', form: 'plain', path: path.join(root, 'plugins', 'plain.js') })
+    assert.deepEqual(await at('queue/fwd'), { kind: 'legacy', form: 'plain', path: path.join(core, 'queue', 'fwd.js') })
+    await assert.rejects(at('nowhere'), { code: 'PLUGIN_NOT_FOUND' })
   })
 
   it('loadPlugins keeps config/plugins order, wraps v3 plugins when a legacy loader is given', async () => {

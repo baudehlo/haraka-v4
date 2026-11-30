@@ -69,6 +69,13 @@ describe('run (sync-aware)', () => {
     assert.deepEqual(core(runner.run('mail', conn as never)), { hook: 'mail', retval: OK, msg: 'yes' })
   })
 
+  it('ignores extra next() arguments: next(null, null, x) is CONT, never a crash', () => {
+    const { runner, conn } = setup('data_post', [(next: Function) => next(null, null, ['example.com'])])
+    const r = runner.run('data_post', conn as never) as LegacyResult
+    assert.deepEqual(core(r), { hook: 'data_post', retval: CONT, msg: null })
+    assert.equal(r.failure, undefined)
+  })
+
   it('returns a promise only when a hook goes async', async () => {
     const { runner, conn } = setup('mail', [(next: Function) => setImmediate(() => next(DENY, 'no'))])
     const res = runner.run('mail', conn as never)

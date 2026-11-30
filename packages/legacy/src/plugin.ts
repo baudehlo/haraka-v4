@@ -39,6 +39,9 @@ const exists = (p: string) => fs.existsSync(p)
 
 const fromLegacy = createRequire(import.meta.url)
 
+/** The plugins bundled with v3, shipped unmodified; searched after the install's own (README.md there). */
+export const bundledPluginsDir = path.join(import.meta.dirname, '..', 'plugins')
+
 /**
  * A plain v3 plugin requires v3 core's own dependencies (haraka-net-utils, haraka-tld, haraka-dsn, ...) by bare name:
  * Haraka's node_modules held them. A v4 install root may not, so this package's copies stand in.
@@ -113,19 +116,22 @@ export class Plugin {
     const root = projectRoot()
     const bare = name.startsWith('haraka-plugin-') ? name.slice(14) : name
     // plugins.js _get_plugin_path in installed mode: plain file, haraka-plugin-<name>, then <name> as a folder or package
-    const paths = exists(path.join(root, 'plugins'))
-      ? [
-          path.resolve(root, 'plugins', `${bare}.js`),
-          path.resolve(root, 'node_modules', `haraka-plugin-${bare}`, 'package.json'),
-          path.resolve(root, '..', `haraka-plugin-${bare}`, 'package.json'),
-          path.resolve(root, 'plugins', bare, 'package.json'),
-          path.resolve(root, 'node_modules', bare, 'package.json'),
-        ]
-      : [
-          path.resolve(root, 'node_modules', name, 'package.json'),
-          path.resolve(root, `${name}.js`),
-          path.resolve(root, 'package.json'),
-        ]
+    const paths =
+      process.env.HARAKA !== undefined || exists(path.join(root, 'plugins'))
+        ? [
+            path.resolve(root, 'plugins', `${bare}.js`),
+            path.resolve(root, 'node_modules', `haraka-plugin-${bare}`, 'package.json'),
+            path.resolve(root, '..', `haraka-plugin-${bare}`, 'package.json'),
+            path.resolve(root, 'plugins', bare, 'package.json'),
+            path.resolve(root, 'node_modules', bare, 'package.json'),
+            path.join(bundledPluginsDir, `${bare}.js`),
+          ]
+        : [
+            path.resolve(root, 'node_modules', name, 'package.json'),
+            path.resolve(root, `${name}.js`),
+            path.join(bundledPluginsDir, `${bare}.js`),
+            path.resolve(root, 'package.json'),
+          ]
     for (const p of paths) {
       if (!exists(p)) continue
       if (p.endsWith(`${path.sep}package.json`) || isFile(path.join(path.dirname(p), 'package.json')))
