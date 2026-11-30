@@ -204,6 +204,14 @@ describe('CalDAVTester runner', () => {
     assert.match(out.at(-1) as string, /"unexpected": \[\n {2}"CardDAV.sync-report"/)
     const last = calls('docker').at(-1) as string[]
     assert.match(last.at(-1) as string, /CardDAV\/sync\.xml$/)
+    // the sharing suites: their files and features; expectations of files not run are not reported fixed
+    const sharing = await withEnv({ FAKE_STDOUT: REPORT }, () =>
+      main(['--work', work, '--expected', expected, '--port', '1', '--suite', 'sharing'], writer, dockerBin, git),
+    )
+    assert.equal(sharing, 1)
+    assert.match((calls('docker').at(-1) as string[]).at(-1) as string, /CalDAV\/calendaruserproxy\.xml/)
+    assert.match(fs.readFileSync(path.join(work, 'config', 'serverinfo.xml'), 'utf8'), /<feature>shared-calendars</)
+    assert.doesNotMatch(out.at(-1) as string, /"fixed": \[\n/)
   })
 })
 

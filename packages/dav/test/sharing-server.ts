@@ -43,13 +43,15 @@ export function sharingDirectory(): DirectoryBackend {
   return {
     ...memory,
     admin: {
-      listPrincipals: async (q: { tenant: TenantId | null }) => {
+      listPrincipals: async (q: { tenant: TenantId | null; search?: string; limit?: number }) => {
         const items = []
         for (const id of all) {
           const p = await memory.principal(id)
-          if (p && p.tenant === q.tenant) items.push(id === 'team' ? { ...p, members: ['bob' as PrincipalId] } : p)
+          const found = !q.search || [p?.name, ...(p?.emails ?? [])].some((v) => v?.includes(q.search as string))
+          if (p && p.tenant === q.tenant && found)
+            items.push(id === 'team' ? { ...p, members: ['bob' as PrincipalId] } : p)
         }
-        return { items, next: null }
+        return { items: items.slice(0, q.limit), next: null }
       },
     } as unknown as DirectoryBackend['admin'],
     principalByAccount: async (account) => memory.principal(account as string as PrincipalId),

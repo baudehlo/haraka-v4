@@ -1,4 +1,4 @@
-import type { Cancellable } from '@haraka/core'
+import type { AccountId, Cancellable } from '@haraka/core'
 import { icalendarCodec, type JCal, type JCalProperty } from '@haraka/groupware'
 import { busyPeriods, freeBusyCalendar, viewBusy } from '../caldav.ts'
 import { CAL, D, DavError, readBody, xmlResponse } from '../http.ts'
@@ -21,7 +21,8 @@ export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancell
   const r = await resolve(req, path)
   if (r.type !== 'schedule-outbox' || !req.scheduler || !req.parser)
     throw new DavError(405, null, { allow: 'OPTIONS, PROPFIND, REPORT' })
-  requirePrivilege(r, '{urn:ietf:params:xml:ns:caldav}schedule-send')
+  // a delegate holding the owner's calendar template `r` asks for free/busy as the owner (DESIGN §1)
+  requirePrivilege(r, '{urn:ietf:params:xml:ns:caldav}schedule-send-freebusy')
   const type = req.request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
   if (type !== 'text/calendar') throw new DavError(415)
   const bytes = await readBody(
@@ -40,7 +41,8 @@ export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancell
   const fb = ical[2].find((c) => c[0] === 'vfreebusy')
   if (method !== 'REQUEST' || !fb) throw new DavError(403, CAL('valid-scheduling-message'))
   const organizer = fb[1].find((p) => p[0] === 'organizer')
-  if (!organizer || !myAddresses(req.principal).includes(calAddress(organizer[3])))
+  const owner = r.rights === null ? req.principal : (await req.store(r.account as AccountId)).owner
+  if (!organizer || !myAddresses(owner).includes(calAddress(organizer[3])))
     throw new DavError(403, CAL('organizer-allowed'))
   const range = { start: at(fb[1].find((p) => p[0] === 'dtstart')), end: at(fb[1].find((p) => p[0] === 'dtend')) }
   if (!(range.end > range.start)) throw new DavError(403, CAL('valid-calendar-data'))

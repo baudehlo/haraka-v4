@@ -1,7 +1,7 @@
 import type { AccountId, Grantee, Rights } from '@haraka/core'
 import { hasRights, PRESETS } from '@haraka/core'
-import { type SharingService, StoreError } from '@haraka/store'
-import { CS, D, DavError } from './http.ts'
+import type { SharingService } from '@haraka/store'
+import { CS, D } from './http.ts'
 import { davHref, type ProxyAccess } from './paths.ts'
 import type { DavRequest, Resource } from './resource.ts'
 import { granteeInfo, granteeText } from './sharing.ts'
@@ -11,14 +11,15 @@ import { textOf, type XmlElement, x } from './xml.ts'
  * Calendar delegation as Apple's caldav-proxy group principals (docs/s0-share/DESIGN.md §5.3, SH32). The groups are
  * views of the owner's account shares: a grantee whose calendar template holds the write preset is in
  * `calendar-proxy-write`, one with the read preset (and not write) in `calendar-proxy-read`. Setting a group's members
- * sets those templates; the other kinds of a share stay as they are.
+ * sets those templates; the other kinds of a share stay as they are. A proxy is an individual or a group, never the
+ * owner or `anyone`.
  */
 
 const PRESET = PRESETS.calendar
 
-export function proxyLevel(rights: Rights | undefined): ProxyAccess | null {
-  if (rights !== undefined && hasRights(rights, PRESET.write)) return 'write'
-  return rights !== undefined && hasRights(rights, PRESET.read) ? 'read' : null
+export function proxyLevel(rights: Rights = ''): ProxyAccess | null {
+  if (hasRights(rights, PRESET.write)) return 'write'
+  return hasRights(rights, PRESET.read) ? 'read' : null
 }
 
 const proxyHref = (account: AccountId, access: ProxyAccess) => davHref({ type: 'proxy', account, access })
@@ -54,13 +55,17 @@ export async function proxyForProperty(r: Resource, req: DavRequest, access: Pro
   return (await proxyFor(req, access)).map((a) => x(D('href'), {}, davHref({ type: 'principal', account: a })))
 }
 
-/** DAV:group-membership of the user's own principal: the proxy groups it is in. */
-export async function groupMembership(r: Resource, req: DavRequest): Promise<XmlElement[]> {
-  if (r.rights !== null) return []
-  const out: XmlElement[] = []
+/** The proxy groups the user is in. */
+export async function proxyGroups(req: DavRequest): Promise<string[]> {
+  const out: string[] = []
   for (const access of ['read', 'write'] as const)
-    for (const a of await proxyFor(req, access)) out.push(x(D('href'), {}, proxyHref(a, access)))
+    for (const a of await proxyFor(req, access)) out.push(proxyHref(a, access))
   return out
+}
+
+/** DAV:group-membership of the user's own principal: its proxy groups. Another's is not the user's to know. */
+export async function groupMembership(r: Resource, req: DavRequest): Promise<XmlElement[]> {
+  return r.rights !== null ? [] : (await proxyGroups(req)).map((h) => x(D('href'), {}, h))
 }
 
 /** The resourcetype marks of a proxy group. */
@@ -72,22 +77,19 @@ export const proxyTypes = (r: Resource): string[] =>
  * template; members left out lose their calendar template. Unknown or unshareable members fail with 403, before any
  * change (SH6).
  */
-export async function setProxyMembers(r: Resource, req: DavRequest, value: XmlElement): Promise<void> {
+export async function setProxyMembers(r: Resource, req: DavRequest, value: XmlElement): Promise<boolean> {
   const p = r.path as { account: AccountId; access: ProxyAccess }
   const actor = await req.actor()
   const wanted = new Set<Grantee>()
   for (const el of value.children)
     if (typeof el !== 'string' && el.name === D('href')) {
       const grantee = await req.sharing.resolveGrantee(actor, await granteeText(req, textOf(el).trim()), req.signal)
-      if (grantee === null) throw new DavError(403)
+      if (grantee === null || grantee === 'anyone' || grantee === req.principal.id) return false
       wanted.add(grantee)
     }
   const { shares } = await req.sharing.accountShares(actor, p.account, req.signal)
-  // the store refuses the owner itself, and `anyone` unless users may share with it (SH4, SH6)
   const set = (share: Parameters<SharingService['setAccountShare']>[2]) =>
-    req.sharing.setAccountShare(actor, p.account, share, req.signal).catch((err: unknown) => {
-      throw err instanceof StoreError ? new DavError(403) : err
-    })
+    req.sharing.setAccountShare(actor, p.account, share, req.signal)
   for (const s of shares)
     if (proxyLevel(s.rights.calendar) === p.access && !wanted.has(s.grantee)) {
       const { calendar: _, ...rest } = s.rights
@@ -98,4 +100,5 @@ export async function setProxyMembers(r: Resource, req: DavRequest, value: XmlEl
     const s = shares.find((e) => e.grantee === grantee)
     await set({ grantee, rights: { ...s?.rights, calendar: PRESET[p.access] }, send: s?.send ?? null })
   }
+  return true
 }
