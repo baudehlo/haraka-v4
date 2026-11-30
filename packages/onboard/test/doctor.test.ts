@@ -9,6 +9,7 @@ import {
   type DkimKeyFile,
   type DnsRecord,
   type DoctorInputs,
+  type RedirectFetcher,
   dkimPublicKey,
   domainRecords,
   reverseName,
@@ -207,6 +208,68 @@ describe('doctor', () => {
     )
     assert.ok(aborted.checks.every((c) => c.status === 'error'))
     assert.ok(!aborted.checks.some((c) => c.id === 'mta-sts-policy'))
+  })
+
+  test('CalDAV/CardDAV: the TXT context path and the well-known redirects (RFC 6764 §4–5)', async () => {
+    const dav = 'https://mail.example.test/dav/'
+    const zone = (txt: string[]) =>
+      zoneResolver(zoneOf(records, { ...ptr, '_caldavs._tcp.example.test': { TXT: txt } }))
+    const run = async (txt: string[], answer: Awaited<ReturnType<RedirectFetcher>>) => {
+      const report = await runDoctor(
+        { ...inputs, davUrl: dav },
+        { dns: zone(txt), fetchPolicy: served, fetchRedirect: async () => answer },
+      )
+      return { s: statuses(report), report }
+    }
+    const good = await run(['path=/dav/'], { status: 301, location: '/dav/' })
+    assert.equal(good.s['txt:caldavs'], 'ok')
+    assert.equal(good.s['txt:carddavs'], 'ok')
+    assert.equal(good.s['well-known:caldav'], 'ok')
+    assert.deepEqual(good.report.checks.find((c) => c.id === 'well-known:carddav')?.found, [dav])
+    const wrong = await run(['path=/caldav/'], { status: 302, location: 'https://other.test/dav/' })
+    assert.equal(wrong.s['txt:caldavs'], 'wrong')
+    assert.match(wrong.report.checks.find((c) => c.id === 'well-known:caldav')?.message as string, /other\.test/)
+    const missing = await run(['v=spf1 -all'], { status: 200, location: null })
+    assert.equal(missing.s['txt:caldavs'], 'missing')
+    assert.equal(missing.s['well-known:caldav'], 'wrong')
+    assert.equal((await run([], null)).s['well-known:carddav'], 'error')
+    assert.equal(missing.report.ok, true)
+  })
+
+  test('the default redirect fetcher reads the redirect without following it', async (t) => {
+    const http = await import('node:http')
+    const server = http.createServer((req, res) => {
+      res.writeHead(req.url === '/.well-known/caldav' ? 301 : 404, { location: '/dav/' })
+      res.end('moved')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => server.close())
+    const { port } = server.address() as { port: number }
+    const r = await runDoctor(
+      {
+        domain: 'example.test',
+        records: [],
+        mxHosts: [],
+        addresses: [],
+        mtaStsPolicy: null,
+        davUrl: `http://127.0.0.1:${port}/dav/`,
+      },
+      { dns: zoneResolver({}) },
+    )
+    assert.equal(statuses(r)['well-known:caldav'], 'ok')
+    assert.equal(statuses(r)['well-known:carddav'], 'wrong')
+    const down = await runDoctor(
+      {
+        domain: 'example.invalid',
+        records: [],
+        mxHosts: [],
+        addresses: [],
+        mtaStsPolicy: null,
+        davUrl: 'https://example.invalid/dav/',
+      },
+      { dns: zoneResolver({}), timeoutMs: 2000 },
+    )
+    assert.equal(statuses(down)['well-known:caldav'], 'error')
   })
 
   test('the default policy fetcher refuses what it cannot fetch', async () => {

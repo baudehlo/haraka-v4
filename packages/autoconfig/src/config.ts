@@ -18,6 +18,11 @@ export const autoconfigConfigShape = {
     /** The JMAP session resource; empty = `https://<host>/.well-known/jmap`. */
     url: 'string=',
   },
+  dav: {
+    enabled: 'bool=true',
+    /** The CalDAV/CardDAV context path (RFC 6764 §5); empty = `https://<host>/dav/`. */
+    url: 'string=',
+  },
   mta_sts: {
     mode: 'enum:none|testing|enforce=testing',
     /** Seconds (RFC 8461 §3.2: at most 31557600). */
@@ -37,6 +42,16 @@ export interface Endpoint {
   readonly tls: TlsMode
 }
 
+/** Where CalDAV and CardDAV clients start: the context path of RFC 6764 §5, resolved into its parts. */
+export interface DavSettings {
+  /** Always ends in `/`. */
+  readonly url: string
+  readonly host: string
+  readonly port: number
+  readonly path: string
+  readonly secure: boolean
+}
+
 export interface MtaStsSettings {
   readonly mode: 'none' | 'testing' | 'enforce'
   readonly maxAge: number
@@ -52,7 +67,19 @@ export interface ClientSettings {
   /** Implicit TLS first (RFC 8314 §3.3 prefers it). */
   readonly submission: readonly Endpoint[]
   readonly jmap: string | null
+  readonly dav: DavSettings | null
   readonly mtaSts: MtaStsSettings
+}
+
+/** Throws on a URL that is not http(s), so a typo in autoconfig.ini fails at load. */
+export function davSettings(url: string): DavSettings {
+  const u = new URL(url)
+  if (u.protocol !== 'https:' && u.protocol !== 'http:')
+    throw new Error(`autoconfig.ini [dav] url: not http(s): ${url}`)
+  const secure = u.protocol === 'https:'
+  const path = u.pathname.endsWith('/') ? u.pathname : `${u.pathname}/`
+  const port = Number(u.port || (secure ? 443 : 80))
+  return { url: `${u.origin}${path}`, host: u.hostname.toLowerCase(), port, path, secure }
 }
 
 export function clientSettings(cfg: AutoconfigConfig, me: string): ClientSettings {
@@ -71,6 +98,7 @@ export function clientSettings(cfg: AutoconfigConfig, me: string): ClientSetting
     pop3: at(cfg.pop3),
     submission,
     jmap: cfg.jmap.enabled ? cfg.jmap.url || `https://${host}/.well-known/jmap` : null,
+    dav: cfg.dav.enabled ? davSettings(cfg.dav.url || `https://${host}/dav/`) : null,
     mtaSts: {
       mode: cfg.mta_sts.mode,
       maxAge: cfg.mta_sts.max_age,

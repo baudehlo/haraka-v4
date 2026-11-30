@@ -5,9 +5,11 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { createConfigLoader } from '@haraka/config'
 import { createLogger } from '@haraka/core'
+import plist from 'plist'
 import {
   autodiscoverXml,
   type ClientSettings,
+  davSettings,
   escapeXml,
   loadClientSettings,
   mobileconfig,
@@ -24,6 +26,7 @@ const pop3Only: ClientSettings = {
   pop3: { host: 'pop.example.org', port: 110, tls: 'starttls' },
   submission: [{ host: 'mx.example.org', port: 587, tls: 'starttls' }],
   jmap: null,
+  dav: null,
   mtaSts: { mode: 'testing', maxAge: 86_400, mx: ['mx.example.org'] },
 }
 
@@ -47,6 +50,63 @@ test('POP3-only STARTTLS settings in each format', () => {
     false,
   )
   assert.equal(mobileconfig({ ...pop3Only, submission: [] }, 'a@example.org'), null)
+})
+
+test('DAV settings: the context path in its parts; http is allowed for development, other schemes are not', () => {
+  assert.deepEqual(davSettings('https://Mail.Example.org/dav'), {
+    url: 'https://mail.example.org/dav/',
+    host: 'mail.example.org',
+    port: 443,
+    path: '/dav/',
+    secure: true,
+  })
+  assert.deepEqual(davSettings('http://127.0.0.1:21080/dav/'), {
+    url: 'http://127.0.0.1:21080/dav/',
+    host: '127.0.0.1',
+    port: 21080,
+    path: '/dav/',
+    secure: false,
+  })
+  assert.equal(davSettings('http://h.example.org/').port, 80)
+  assert.throws(() => davSettings('ftp://h.example.org/dav/'), /not http/)
+})
+
+test('one profile sets up mail, calendars and contacts: valid plist, unique UUIDs', () => {
+  const s = { ...pop3Only, imap: { host: 'mx.example.org', port: 993, tls: 'implicit' as const } }
+  const withDav = { ...s, dav: davSettings('https://dav.example.org:8443/dav/') }
+  const profile = plist.parse(mobileconfig(withDav, 'a@example.org') as string) as Record<string, unknown> & {
+    PayloadContent: Record<string, unknown>[]
+  }
+  assert.equal(profile.PayloadType, 'Configuration')
+  const [mail, caldav, carddav] = profile.PayloadContent
+  assert.equal(mail?.PayloadType, 'com.apple.mail.managed')
+  assert.deepEqual(caldav, {
+    PayloadType: 'com.apple.caldav.account',
+    PayloadVersion: 1,
+    PayloadIdentifier: `org.example.caldav.${nameUuid('a@example.org/caldav')}`,
+    PayloadUUID: nameUuid('a@example.org/caldav'),
+    PayloadDisplayName: 'Ex & Co calendars',
+    CalDAVAccountDescription: 'Ex & Co calendars',
+    CalDAVHostName: 'dav.example.org',
+    CalDAVPort: 8443,
+    CalDAVUseSSL: true,
+    CalDAVPrincipalURL: 'https://dav.example.org:8443/dav/',
+    CalDAVUsername: 'a@example.org',
+  })
+  assert.equal(carddav?.PayloadType, 'com.apple.carddav.account')
+  assert.equal(carddav?.CardDAVUsername, 'a@example.org')
+  const uuids = [profile.PayloadUUID, ...profile.PayloadContent.map((p) => p.PayloadUUID)]
+  assert.equal(new Set(uuids).size, 4)
+  const davOnly = plist.parse(mobileconfig({ ...withDav, submission: [] }, 'a@example.org') as string) as {
+    PayloadContent: { PayloadType: string }[]
+  }
+  assert.deepEqual(
+    davOnly.PayloadContent.map((p) => p.PayloadType),
+    ['com.apple.caldav.account', 'com.apple.carddav.account'],
+  )
+  const moz = mozillaConfig(withDav, 'example.org')
+  assert.match(moz, /<calendar type="caldav">\s*<username>%EMAILADDRESS%<\/username>\s*<authentication>http-basic</)
+  assert.doesNotMatch(mozillaConfig(s, 'example.org'), /addressBook/)
 })
 
 test('stable name UUIDs are RFC 4122-shaped', () => {

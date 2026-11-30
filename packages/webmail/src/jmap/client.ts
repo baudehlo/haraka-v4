@@ -52,10 +52,15 @@ const USING: Readonly<Record<string, readonly string[]>> = {
   SieveScript: [CAPABILITY.sieve],
   ContactCard: [CAPABILITY.contacts],
   AddressBook: [CAPABILITY.contacts],
+  Calendar: [CAPABILITY.calendars],
+  CalendarEvent: [CAPABILITY.calendars],
+  ParticipantIdentity: [CAPABILITY.calendars],
+  CalendarEventNotification: [CAPABILITY.calendars],
 }
 
 /** The capabilities a method needs in `using`; unknown types get only core. */
 export function capabilitiesFor(method: string): readonly string[] {
+  if (method === 'CalendarEvent/parse') return [CAPABILITY.calendarsParse]
   return USING[method.slice(0, method.indexOf('/'))] ?? []
 }
 
@@ -288,7 +293,13 @@ export class JmapClient {
   async push(
     onChange: (change: StateChange) => void,
     signal: AbortSignal,
-    opts: { readonly types?: readonly string[]; readonly onOpen?: () => void; readonly backoffMs?: number } = {},
+    opts: {
+      readonly types?: readonly string[]
+      readonly onOpen?: () => void
+      readonly backoffMs?: number
+      /** Events other than `state`, e.g. `calendarAlert` (draft-35 §6.4), with their parsed data. */
+      readonly onEvent?: (event: string, data: unknown) => void
+    } = {},
   ): Promise<void> {
     const base = opts.backoffMs ?? 1000
     let delay = base
@@ -303,7 +314,10 @@ export class JmapClient {
         const res = await this.#http(url, { method: 'GET', headers: { accept: 'text/event-stream' }, signal })
         opts.onOpen?.()
         delay = base
-        await readEvents(res, signal, (data) => onChange(JSON.parse(data) as StateChange))
+        await readEvents(res, signal, (event, data) => {
+          if (event === 'state') onChange(JSON.parse(data) as StateChange)
+          else if (opts.onEvent !== undefined && event !== 'ping') opts.onEvent(event, parseJson(data))
+        })
       } catch (err) {
         if (signal.aborted || (err instanceof JmapError && err.type === 'unauthenticated')) return
       }
@@ -313,7 +327,11 @@ export class JmapClient {
   }
 }
 
-async function readEvents(res: Response, signal: AbortSignal, onState: (data: string) => void): Promise<void> {
+async function readEvents(
+  res: Response,
+  signal: AbortSignal,
+  onEvent: (event: string, data: string) => void,
+): Promise<void> {
   if (res.body === null) return
   const parser = new SseParser()
   const decoder = new TextDecoder()
@@ -327,11 +345,19 @@ async function readEvents(res: Response, signal: AbortSignal, onState: (data: st
       const { done, value } = await reader.read()
       if (done) return
       for (const ev of parser.push(decoder.decode(value, { stream: true }))) {
-        if (ev.event === 'state') onState(ev.data)
+        onEvent(ev.event, ev.data)
       }
     }
   } finally {
     signal.removeEventListener('abort', cancel)
+  }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
   }
 }
 

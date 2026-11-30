@@ -69,8 +69,8 @@ export function zoneFile(records: readonly DnsRecord[]): string {
 
 /**
  * Every record a mail domain needs on this server: MX, SPF, DKIM (active and pending keys), DMARC (RFC 9989),
- * MTA-STS (RFC 8461) and TLS-RPT (RFC 8460), client discovery (RFC 6186/8314 SRV, RFC 8620 JMAP SRV, autoconfig and
- * autodiscover host names) and optional DANE TLSA (RFC 7672).
+ * MTA-STS (RFC 8461) and TLS-RPT (RFC 8460), client discovery (RFC 6186/8314 SRV, RFC 8620 JMAP SRV, RFC 6764
+ * CalDAV/CardDAV SRV and TXT, autoconfig and autodiscover host names) and optional DANE TLSA (RFC 7672).
  */
 export function domainRecords(i: RecordInputs): DnsRecord[] {
   const d = i.domain.toLowerCase()
@@ -184,6 +184,25 @@ export function domainRecords(i: RecordInputs): DnsRecord[] {
   if (c.jmap) {
     const u = new URL(c.jmap)
     srv('jmap', 'jmap', Number(u.port || 443), u.hostname, 'JMAP clients (RFC 8620 §2.2)')
+  }
+  if (c.dav) {
+    // RFC 6764 §3–4: the SRV names the host and port, a TXT `path=` at the same name the context path
+    for (const [kind, what] of [
+      ['caldav', 'Calendar clients (CalDAV)'],
+      ['carddav', 'Contacts clients (CardDAV)'],
+    ] as const) {
+      const service = c.dav.secure ? `${kind}s` : kind
+      srv(service, service, c.dav.port, c.dav.host, `${what}, RFC 6764`)
+      add({
+        id: `txt:${service}`,
+        type: 'TXT',
+        name: `_${service}._tcp.${d}`,
+        value: `path=${c.dav.path}`,
+        purpose: `${what}: the context path`,
+        required: false,
+      })
+      if (c.dav.secure) none(kind, kind, `${what}: no cleartext ${kind === 'caldav' ? 'CalDAV' : 'CardDAV'}`)
+    }
   }
   add({
     id: 'autoconfig',

@@ -1,16 +1,20 @@
 # @haraka/autoconfig
 
-Mail client autoconfiguration on the shared HTTP listener: Mozilla autoconfig, Microsoft Autodiscover, Apple
-`.mobileconfig` profiles and the MTA-STS policy file. The `autoconfig` service (`config/services` line
+Mail, calendar and contacts client autoconfiguration on the shared HTTP listener: Mozilla autoconfig, Microsoft
+Autodiscover, Apple `.mobileconfig` profiles and the MTA-STS policy file. The `autoconfig` service (`config/services` line
 `@haraka/autoconfig`) runs in the server process; `@haraka/onboard` reads the same settings to build DNS records.
 
 ## What it does
 
 - Mozilla autoconfig (`config-v1.1.xml`) at `/.well-known/autoconfig/mail/config-v1.1.xml` and
-  `/mail/config-v1.1.xml`, by `emailaddress` or by the `autoconfig.` host name.
+  `/mail/config-v1.1.xml`, by `emailaddress` or by the `autoconfig.` host name. With DAV on, `<addressBook
+  type="carddav">` and `<calendar type="caldav">` (HTTP Basic, the DAV URL) follow `<emailProvider>`.
 - Autodiscover: POX XML (`POST /autodiscover/autodiscover.xml`, Outlook schema, 64 KiB body limit) and the JSON
   redirect (`/autodiscover/autodiscover.json`); `/Autodiscover` and `/AutoDiscover` casings too.
-- Apple configuration profiles (unsigned) at `/mobileconfig?email=…`.
+- Apple configuration profiles (unsigned) at `/mobileconfig?email=…`: one profile with `com.apple.mail.managed`,
+  `com.apple.caldav.account` and `com.apple.carddav.account` payloads. Each payload has a stable name-based UUID, so a
+  new download replaces the old accounts. The DAV principal URL is the context path (`/dav/`); the device finds the
+  principal with DAV:current-user-principal.
 - The MTA-STS policy at `/.well-known/mta-sts.txt` (on the `mta-sts.` host).
 - Logins are the full email address; implicit TLS is announced first (submission 465 and IMAPS 993), STARTTLS 587
   beside it; JMAP's session URL is included.
@@ -25,7 +29,8 @@ Mail client autoconfiguration on the shared HTTP listener: Mozilla autoconfig, M
   `domainOfHost`, `parseAddress`.
 - Formats: `mozillaConfig`, `autodiscoverXml`, `autodiscoverError`, `parsePoxRequest`, `OUTLOOK_SCHEMA`,
   `mobileconfig`, `mtaStsPolicy`.
-- `autoconfigConfigShape`, `AutoconfigConfig`, `ClientSettings`, `Endpoint`, `MtaStsSettings`.
+- `autoconfigConfigShape`, `AutoconfigConfig`, `ClientSettings`, `Endpoint`, `MtaStsSettings`, `DavSettings`,
+  `davSettings(url)`.
 
 ## Configuration
 
@@ -39,12 +44,14 @@ Mail client autoconfiguration on the shared HTTP listener: Mozilla autoconfig, M
 | `[submission]` | `enabled` (true), `host`, `port` (465), `tls` (`implicit`) |
 | `[submission_starttls]` | `enabled` (true), `port` (587) |
 | `[jmap]` | `enabled` (true), `url` (empty = `https://<host>/.well-known/jmap`) |
+| `[dav]` | `enabled` (true), `url` (empty = `https://<host>/dav/`; the CalDAV/CardDAV context path, http(s) only) |
 | `[mta_sts]` | `mode` (`testing`; `none`, `enforce`), `max_age` (604800 s, 86400–31557600), `mx` (empty = the host) |
 
 ## Standards
 
-Mozilla autoconfig `config-v1.1.xml`, Microsoft [MS-OXDSCLI] (POX Autodiscover), Apple Configuration Profile
-Reference (`com.apple.mail.managed`), RFC 8461 (MTA-STS policy), RFC 8314 and 6409 (submission ports), RFC 8620 §2.2
+Mozilla autoconfig `config-v1.1.xml` (wiki.mozilla.org/Thunderbird:Autoconfiguration:ConfigFileFormat), Microsoft
+[MS-OXDSCLI] (POX Autodiscover), Apple Configuration Profile Reference (github.com/apple/device-management, MIT:
+`com.apple.mail.managed`, `com.apple.caldav.account`, `com.apple.carddav.account`), RFC 6764 (DAV context path), RFC 8461 (MTA-STS policy), RFC 8314 and 6409 (submission ports), RFC 8620 §2.2
 (JMAP session URL).
 
 ## Depends on / used by
@@ -62,6 +69,10 @@ node --test 'packages/autoconfig/test/**/*.test.ts'
 
 ## Limits and gaps
 
-- `.mobileconfig` profiles are unsigned.
+- `.mobileconfig` profiles are unsigned (no signing option exists yet).
+- Autodiscover (Outlook) carries no calendar or contacts settings; Outlook does not speak CalDAV/CardDAV.
+- Thunderbird finds calendars and address books by RFC 6764 as well; whether a given release reads `<addressBook>` /
+  `<calendar>` from the file is not verified (docs/d9-autocfg/DECISIONS.md).
 
-Details: [docs/s-admin/STATUS.md](../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../docs/s-admin/DECISIONS.md).
+Details: [docs/s-admin/STATUS.md](../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../docs/s-admin/DECISIONS.md),
+[docs/d9-autocfg/DECISIONS.md](../../docs/d9-autocfg/DECISIONS.md) (calendars and contacts).
