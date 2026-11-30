@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { selfSignedCertificate } from '@haraka/onboard'
@@ -86,13 +87,12 @@ async function docker(args: string[]): Promise<string> {
   return (await run('docker', args)).stdout.trim()
 }
 
-/** Mailpit (MIT) catches every message for another domain: SMTP 127.0.0.1:58125, UI 127.0.0.1:58825. */
+/** Mailpit (MIT) catches every message for another domain: SMTP 127.0.0.1:58525, UI 127.0.0.1:58825. */
 async function mailpit(): Promise<void> {
   try {
     const state = await docker(['inspect', '-f', '{{.State.Running}}', MAILPIT.container]).catch(() => 'absent')
-    if (state === 'true') return say('Mailpit already running')
     if (state === 'false') await docker(['start', MAILPIT.container])
-    else
+    if (state === 'absent')
       await docker([
         'run',
         '-d',
@@ -104,10 +104,31 @@ async function mailpit(): Promise<void> {
         `127.0.0.1:${MAILPIT.ui}:8025`,
         'axllent/mailpit',
       ])
-    say(`Mailpit started (docker container ${MAILPIT.container})`)
   } catch (err) {
-    say(`Mailpit not started (${(err as Error).message.split('\n')[0]}); outbound mail stays queued`)
+    return say(`Mailpit not started (${(err as Error).message.split('\n')[0]}); outbound mail stays queued`)
   }
+  // the port sits in macOS's ephemeral range: another process may hold it and hide Docker's forward
+  const banner = await mailpitBanner()
+  if (/Mailpit/.test(banner)) say(`Mailpit on 127.0.0.1:${MAILPIT.smtp} (docker container ${MAILPIT.container})`)
+  else say(`127.0.0.1:${MAILPIT.smtp} is not Mailpit (${banner || 'no answer'}); outbound mail will fail`)
+}
+
+async function mailpitBanner(): Promise<string> {
+  for (let i = 0; i < 20; i++) {
+    const line = await new Promise<string>((resolve) => {
+      const socket = net.connect(MAILPIT.smtp, '127.0.0.1')
+      socket.setEncoding('utf8')
+      socket.once('data', (d: string) => {
+        socket.destroy()
+        resolve(d.trim())
+      })
+      socket.once('error', () => resolve(''))
+      socket.once('close', () => resolve(''))
+    })
+    if (line) return line
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  return ''
 }
 
 /** The server as `haraka -c <dir>`; its output goes to the terminal and to the log file. */

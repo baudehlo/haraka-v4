@@ -14,7 +14,7 @@ export const USERS = {
 } as const
 export type Login = { readonly user: string; readonly pass: string }
 
-export const MAILPIT = { container: 'c-clients-mailpit', smtp: 58125, ui: 58825 } as const
+export const MAILPIT = { container: 'c-clients-mailpit', smtp: 58525, ui: 58825 } as const
 
 const ini = (file: string, section: string, key: string): string => {
   const text = fs.readFileSync(path.join(exampleConfig, file), 'utf8')

@@ -140,6 +140,7 @@ export class ManageSieveSession {
       tls: this.#tls,
       service: 'sieve',
       host: this.#opts.me,
+      sessionId: this.#conn.id,
     }
   }
 

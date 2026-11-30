@@ -36,7 +36,7 @@ The POP3 server: a sans-IO engine, the session over `@haraka/store` and the `pop
 | Section | Keys (defaults) |
 | --- | --- |
 | `[main]` | `greeting` (`Haraka POP3 ready`), `implementation` (`Haraka`; empty hides it), `hostname` (OS host name), `login_requires_tls` (true), `stls` (true), `retr_sets_seen` (true), `exclusive` (false) |
-| `[listener]` | `pop3` (`[::]:110`), `pop3s` (`[::]:995`) |
+| `[listener]` | `pop3` (`[::]:110`), `pop3s` (`[::]:995`); `[100.64.0.1,fd7a::1]:995` binds each address |
 | `[limits]` | `max_line` (1KB), `max_auth_line` (16KB), `max_bad_commands` (10), `max_auth_failures` (3), `sessions_per_ip` (20; 0 = unlimited) |
 | `[timeouts]` | `pre_auth` (60s), `autologout` (10m; lower values are raised to 10 minutes) |
 

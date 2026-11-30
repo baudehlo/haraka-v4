@@ -209,6 +209,7 @@ export class Pop3Session {
       tls: this.#tls,
       service: 'pop',
       host: this.#opts.config.main.hostname ?? os.hostname(),
+      sessionId: this.#conn.id,
     }
   }
 
