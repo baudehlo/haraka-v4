@@ -1,10 +1,11 @@
 import { directoryServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
-import { createDeliverService, createLmtpHandler, startLocalDelivery } from '@haraka/deliver'
+import { createDeliverService, createLmtpHandler, sharedFolders, startLocalDelivery } from '@haraka/deliver'
+import { DEFAULT_NAMESPACES } from '@haraka/imap/namespace'
 import { dsnReporterRef } from '@haraka/outbound'
 import { sieveDeliverySeams } from '@haraka/sieve'
 import { queueStoreRef } from '@haraka/queue'
-import { storeServiceRef } from '@haraka/store'
+import { sharingServiceRef, storeServiceRef } from '@haraka/store'
 import type { HarakaService, ServiceContext, TcpMount } from './service.ts'
 
 const deliverSchema = schema({
@@ -29,19 +30,32 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
   const cfg = all.main
   const raw = ((await ctx.config.raw('deliver.ini', 'ini')) ?? {}) as Record<string, unknown>
   const queue = ctx.services.find(queueStoreRef)
+  const directory = ctx.services.get(directoryServiceRef)
+  // SH36: Sieve names other accounts' mailboxes with the IMAP namespace prefixes
+  const ns = (((await ctx.config.raw('imap.ini', 'ini')) ?? {}) as { namespace?: Record<string, unknown> }).namespace
+  const shared = sharedFolders({
+    sharing: ctx.services.get(sharingServiceRef),
+    directory,
+    namespaces: {
+      other: String(ns?.other ?? '') || DEFAULT_NAMESPACES.other,
+      shared: String(ns?.shared ?? '') || DEFAULT_NAMESPACES.shared,
+    },
+  })
   const seams = sieveDeliverySeams({
     services: ctx.services,
     me: ctx.me,
     log: ctx.log,
     ...(all.srs.secret ? { srs: { secret: all.srs.secret } } : {}),
+    runner: { shared },
   })
   const deliver = createDeliverService({
-    directory: ctx.services.get(directoryServiceRef),
+    directory,
     store: ctx.services.get(storeServiceRef),
     log: ctx.log,
     kernel: ctx.kernel as never,
     sieve: seams.sieve,
     forward: seams.forward,
+    shared,
   })
   let worker: ReturnType<typeof startLocalDelivery> | null = null
   const tcp: TcpMount[] =

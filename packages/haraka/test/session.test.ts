@@ -84,7 +84,14 @@ describe('submission, AUTH, STARTTLS, XCLIENT, relay rules', () => {
           main: { host_list: '' },
           xclient: { hosts: '127.0.0.1' },
           'listener:mx': { host: '127.0.0.1', port: 0, tls: 'starttls', auth: 'optional' },
-          'listener:submission': { host: '127.0.0.1', port: 0, tls: 'starttls', auth: 'required' },
+          // the sender rules have their own suite (sharing-submission.test.ts); this directory has no principals
+          'listener:submission': {
+            host: '127.0.0.1',
+            port: 0,
+            tls: 'starttls',
+            auth: 'required',
+            sender_check: false,
+          },
         },
         tls: { main: { key: pem(tlsKey), cert: pem(tlsCert) } },
         plugins: ['auth_policy'],

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { AccountId, Cancellable, Logger } from '@haraka/core'
-import type { SieveAction, SieveInput, SieveRunner } from '@haraka/deliver'
+import type { SharedFolders, SieveAction, SieveInput, SieveRunner } from '@haraka/deliver'
 import { StoreError, type StoreService } from '@haraka/store'
 import { type CompiledScript, compile, type CompileResult } from './compile.ts'
 import {
@@ -47,6 +47,8 @@ export interface SieveRunnerOptions {
   readonly vacation?: Partial<PeriodLimits>
   /** RFC 7352 tracking period. Default 7 days, at most 30 days. */
   readonly duplicate?: Partial<PeriodLimits>
+  /** `mailboxexists` on other accounts' mailboxes (RFC 5490 §3.1): true where the script owner may post (SH36). */
+  readonly shared?: SharedFolders
   /** RFC 6609 `:global` scripts by name. */
   readonly globalScript?: (name: string, signal?: Cancellable) => Promise<string | null>
   /** Apply an enabled JMAP VacationResponse (RFC 8621 §8) when the script sends none. Default true. */
@@ -203,10 +205,17 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
         now,
         limits,
         duplicate: (id) => tracking.seen(account, `dup:${id}`, signal),
-        mailboxExists: async (name) =>
-          (await known()).some((b) =>
+        mailboxExists: async (name) => {
+          const target =
+            input.principal && opts.shared ? await opts.shared.target(input.principal, name, signal) : 'personal'
+          if (target !== 'personal') {
+            await target?.view.close()
+            return target !== null
+          }
+          return (await known()).some((b) =>
             name.toUpperCase() === 'INBOX' ? b.name.toUpperCase() === 'INBOX' : b.name === name,
-          ),
+          )
+        },
         specialUseExists: async (mailbox, uses) => {
           const list = await known()
           const scope = mailbox === null ? list : list.filter((b) => b.name === mailbox)

@@ -76,6 +76,8 @@ export interface SieveRunner {
 export interface SieveInput {
   /** The account whose script runs. */
   readonly account: AccountId
+  /** Its owner: the actor of `fileinto` and `mailboxexists` on other accounts' mailboxes (SH36). */
+  readonly principal?: PrincipalId
   /** Bound to this copy's queue, transaction and account ids. */
   readonly log: Logger
   readonly envelope: { readonly from: Address; readonly to: Address }
@@ -155,4 +157,5 @@ export {
   startLocalDelivery,
 } from './worker.ts'
 export { createLmtpHandler, type LmtpHandlerOptions } from './lmtp.ts'
+export { type PostTarget, type SharedFolders, sharedFolders } from './shared.ts'
 export { createLmtpStoreTransport, type LmtpStoreTransportOptions } from './lmtp-out.ts'
