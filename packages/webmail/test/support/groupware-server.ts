@@ -18,7 +18,7 @@ const FILES: Readonly<Record<string, string>> = {
   services: 'store\n@haraka/auth\n@haraka/jmap\n@haraka/dav\n@haraka/mcp\n',
   'dav.ini': '[main]\nallow_insecure=true\n',
   'mcp.ini': '[main]\nenabled=true\n',
-  'store.ini': '[main]\ndriver=memory\nblob=memory\nsearch=none\n',
+  'store.ini': '[main]\ndriver=memory\nblob=memory\nsearch=none\n[sharing]\ndirectory_book=false\n',
   'http.ini': '[main]\nhost=127.0.0.1\nport=0\n',
   'jmap.ini': '[main]\nallow_insecure=true\n',
   'log.ini': '[main]\nlevel=warn\n',
