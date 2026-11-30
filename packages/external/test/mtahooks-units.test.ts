@@ -91,6 +91,8 @@ const base = (stage = 'data'): HookRequest =>
     ext: { 'com.harakamail': { findings: {} }, 'org.example.a': { n: 1 } },
   }) as unknown as HookRequest
 
+const b64 = (s: string) => Buffer.from(s).toString('base64')
+
 describe('patch validation (§6.2)', () => {
   const check = (ops: unknown[], s = sub(), stage = 'data', label = 'spam') => {
     const before = base(stage)
@@ -176,6 +178,33 @@ describe('patch validation (§6.2)', () => {
         /envelope\/from is not an address/,
       ],
       [[{ op: 'add', path: '/message/headers/0', value: { name: 'Bad Name', value: ' x' } }], {}, 'data', /malformed/],
+      [
+        [{ op: 'add', path: '/rawMessage', value: 'not base64!' }],
+        { grants: [{ path: '/rawMessage' }] },
+        'data',
+        /rawMessage is not base64/,
+      ],
+      [
+        [{ op: 'add', path: '/rawMessage', value: b64('no separator') }],
+        { grants: [{ path: '/rawMessage' }] },
+        'data',
+        /no header block/,
+      ],
+      [
+        [{ op: 'add', path: '/rawMessage', value: b64('Bad Name: x\r\n\r\nb') }],
+        { grants: [{ path: '/rawMessage' }] },
+        'data',
+        /malformed header field/,
+      ],
+      [
+        [
+          { op: 'add', path: '/rawMessage', value: b64('A: b\r\n\r\nc') },
+          { op: 'add', path: '/message/headers/0', value: { name: 'X', value: ' y' } },
+        ],
+        { grants: [{ path: '/rawMessage' }, { path: '/message/headers' }] },
+        'data',
+        /not both/,
+      ],
     ]
     for (const [ops, over, stage, want] of cases)
       assert.match(check(ops, sub(over), stage) ?? 'valid', want, JSON.stringify(ops))

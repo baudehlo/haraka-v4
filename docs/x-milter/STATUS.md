@@ -30,7 +30,7 @@ requests to other owners: [requests.md](requests.md).
 ## Gaps
 
 - MTA Hooks: outbound stages (route, transmit, delivery, dsn), CBOR, network permission for spawned scanners,
-  body changes (`rawMessage`, `bodyValues`), EHLO `capabilities`, several subscriptions per label (DECISIONS M1–M12).
+  body changes through `bodyValues`/`bodyStructure` (`rawMessage` works), EHLO `capabilities`, several subscriptions per label (DECISIONS M1–M12).
   No third-party scanner was available to run against.
 
 - OpenDKIM not run: no maintained container image.
@@ -38,7 +38,7 @@ requests to other owners: [requests.md](requests.md).
 
 ## Numbers
 
-- 87 tests; coverage of `packages/external/src`: lines 100%, branches 99.6%, functions 100%.
+- 89 tests; coverage of `packages/external/src`: lines 100%, branches 99.6%, functions 100%.
 
 ## Re-run
 
