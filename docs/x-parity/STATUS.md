@@ -25,10 +25,12 @@ packages/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md]
   `auth/flat_file`, `prevent_credential_leaks` (session credential probe). An install's own plugin file wins over a
   built-in.
 
+- Batch 3: v3 smtp.ini `listen`/`port`/`listen_host`/`smtps_port`; CLI `-l`, `-o`, `--qlist`, `--qstat`,
+  `--qunstick` (admin API); SIGUSR2 rolling worker restart; docs/guide/upgrading-from-v3.md.
+
 ## Gaps (next)
 
-- CLI: `-o`, `-l`, `--qlist`, `--qstat`, `--qunstick`, `-t`; SIGUSR2.
-- docs/guide/upgrading-from-v3.md.
+- CLI `-t` (test one plugin) and `-p` (scaffold).
 - Documented, not planned unless trivial: `auth/auth_proxy`, `auth/auth_bridge`, `auth/auth_vpopmaild`,
   `queue/smtp_bridge`, legacy `server.http.app` (express), INTERNALCMD, smtp_forward's per-domain `get_mx`.
 
