@@ -1,0 +1,73 @@
+import type { Cancellable } from '@haraka/core'
+import { GroupwareError, icalendarCodec, type JCal, type JCalProperty } from '@haraka/groupware'
+import { busyPeriods, freeBusyCalendar } from '../caldav.ts'
+import { CAL, D, DavError, readBody, xmlResponse } from '../http.ts'
+import type { DavPath } from '../paths.ts'
+import { type DavRequest, requirePrivilege, resolve } from '../resource.ts'
+import { type XmlElement, x } from '../xml.ts'
+import { myAddresses } from './implicit.ts'
+import { calAddress } from './itip.ts'
+
+const decoder = new TextDecoder()
+
+const at = (p: JCalProperty | undefined) => Date.parse(String(p?.[3] ?? ''))
+
+/**
+ * RFC 6638 §5: a VFREEBUSY REQUEST POSTed to the user's scheduling outbox. Each attendee on this server gets a
+ * VFREEBUSY REPLY over their calendars (transparent ones aside); anyone else 3.7. Other iTIP methods are sent by
+ * implicit scheduling, not POST (403 CALDAV:valid-scheduling-message).
+ */
+export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancellable): Promise<Response> {
+  const r = await resolve(req, path)
+  if (r.type !== 'schedule-outbox' || !req.scheduler || !req.parser)
+    throw new DavError(405, null, { allow: 'OPTIONS, PROPFIND, REPORT' })
+  requirePrivilege(r, '{urn:ietf:params:xml:ns:caldav}schedule-send')
+  const type = req.request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+  if (type !== 'text/calendar') throw new DavError(415)
+  const bytes = await readBody(
+    req.request,
+    req.config.limits.max_resource_size,
+    () => new DavError(403, CAL('max-resource-size')),
+  )
+  let ical: JCal
+  try {
+    ical = req.parser.parseItip(bytes, { window: { start: req.now, end: req.now } }).ical
+  } catch (err) {
+    if (err instanceof GroupwareError) throw new DavError(403, CAL('valid-calendar-data'))
+    throw err
+  }
+  const method = String(ical[1].find((p) => p[0] === 'method')?.[3] ?? '').toUpperCase()
+  const fb = ical[2].find((c) => c[0] === 'vfreebusy')
+  if (method !== 'REQUEST' || !fb) throw new DavError(403, CAL('valid-scheduling-message'))
+  const organizer = fb[1].find((p) => p[0] === 'organizer')
+  if (!organizer || !myAddresses(req.principal).includes(calAddress(organizer[3])))
+    throw new DavError(403, CAL('organizer-allowed'))
+  const range = { start: at(fb[1].find((p) => p[0] === 'dtstart')), end: at(fb[1].find((p) => p[0] === 'dtend')) }
+  if (!(range.end > range.start)) throw new DavError(403, CAL('valid-calendar-data'))
+  const uid = String(fb[1].find((p) => p[0] === 'uid')?.[3] ?? '')
+  const responses: XmlElement[] = []
+  for (const attendee of fb[1].filter((p) => p[0] === 'attendee')) {
+    const recipient = x(CAL('recipient'), {}, x(D('href'), {}, String(attendee[3])))
+    const account = await req.scheduler.localAccount(calAddress(attendee[3]), signal)
+    if (account === null) {
+      responses.push(x(CAL('response'), {}, recipient, x(CAL('request-status'), {}, '3.7;Invalid calendar user')))
+      continue
+    }
+    const store = await req.store(account)
+    const calendars = (await store.collections('calendar', signal)).filter(
+      (c) => c.role !== 'inbox' && c.includeInAvailability !== 'none',
+    )
+    const busy = await busyPeriods(req, store, calendars, range)
+    const reply = freeBusyCalendar({ uid, organizer, attendee }, range, req.now, busy)
+    responses.push(
+      x(
+        CAL('response'),
+        {},
+        recipient,
+        x(CAL('request-status'), {}, '2.0;Success'),
+        x(CAL('calendar-data'), {}, decoder.decode(icalendarCodec.serialize(reply))),
+      ),
+    )
+  }
+  return xmlResponse(200, x(CAL('schedule-response'), {}, ...responses))
+}

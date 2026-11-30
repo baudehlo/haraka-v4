@@ -5,7 +5,7 @@ import { BlockList, isIPv6 } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
-import { davService } from '@haraka/dav'
+import { davService, imipPlugin } from '@haraka/dav'
 import { recurrenceExpander } from '@haraka/groupware'
 import { type ConfigLoader, createConfigLoader, pluginConfig, schema } from '@haraka/config'
 import {
@@ -682,6 +682,7 @@ export const builtinPlugins = (configDir: string | null): AnyPluginDefinition[] 
   rspamdCheck,
   rspamdLearn,
   clamavCheck,
+  imipPlugin,
   ...externalPlugins,
   ...bundledPlugins(),
 ]

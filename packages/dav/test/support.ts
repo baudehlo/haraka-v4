@@ -1,6 +1,16 @@
-import { createLogger, textSink, type AccountId, type PrincipalId } from '@haraka/core'
+import { type AccountId, createLogger, type HookKernel, type PrincipalId, textSink } from '@haraka/core'
 import { schema } from '@haraka/config'
-import { type GroupwareService, groupwareParser, type VCardCodec, vcardCodec } from '@haraka/groupware'
+import type { DirectoryBackend } from '@haraka/auth'
+import {
+  type GroupwareService,
+  groupwareParser,
+  type ImipHooks,
+  recurrenceExpander,
+  type VCardCodec,
+  vcardCodec,
+} from '@haraka/groupware'
+import type { DkimKeyStore } from '@haraka/outbound'
+import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
 import { createGroupwareService, createInProcessNotifier, createMemoryGroupwareDriver } from '@haraka/store'
 import {
   createDavHandler,
@@ -8,6 +18,8 @@ import {
   davConfigShape,
   type DavHandlerOptions,
   type DavPrincipal,
+  createScheduler,
+  type ItipApplied,
   parseXml,
   textOf,
   type XmlElement,
@@ -21,7 +33,13 @@ export const USERS: Readonly<Record<string, DavPrincipal>> = {
     displayName: 'Alice A',
     emails: ['alice@example.com'],
   },
-  bob: { id: 'p-bob' as PrincipalId, account: 'acct-bob' as AccountId, name: 'bob', displayName: 'Bob', emails: [] },
+  bob: {
+    id: 'p-bob' as PrincipalId,
+    account: 'acct-bob' as AccountId,
+    name: 'bob',
+    displayName: 'Bob',
+    emails: ['bob@example.com'],
+  },
 }
 
 export function davConfig(raw: Record<string, unknown> = {}): DavConfig {
@@ -64,7 +82,7 @@ export interface DavFixture {
 
 export function davFixture(
   options: Partial<
-    Pick<DavHandlerOptions, 'parser' | 'vcard' | 'now' | 'maxOpenAccounts' | 'principalOf' | 'expander'>
+    Pick<DavHandlerOptions, 'parser' | 'vcard' | 'now' | 'maxOpenAccounts' | 'principalOf' | 'expander' | 'scheduler'>
   > & {
     config?: Record<string, unknown>
     groupware?: GroupwareService
@@ -93,6 +111,7 @@ export function davFixture(
     ...(options.maxOpenAccounts && { maxOpenAccounts: options.maxOpenAccounts }),
     ...(options.principalOf && { principalOf: options.principalOf }),
     ...(options.expander && { expander: options.expander }),
+    ...(options.scheduler && { scheduler: options.scheduler }),
   })
   const request: DavFixture['request'] = (method, path, opts = {}) => {
     const user = opts.user === undefined ? 'alice' : opts.user
@@ -173,3 +192,60 @@ export function statuses(ms: XmlElement): Map<string, number> {
 
 export const PROPFIND = (...props: string[]) =>
   `<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"><d:prop>${props.map((p) => `<${p}/>`).join('')}</d:prop></d:propfind>`
+
+/** A directory over `USERS` for the scheduler: their e-mail addresses resolve to their accounts. */
+export function usersDirectory(): DirectoryBackend {
+  const byEmail = new Map(Object.values(USERS).flatMap((u) => u.emails.map((e) => [e, u] as const)))
+  return {
+    resolveAddress: async (address: string) => {
+      const u = byEmail.get(address.toLowerCase())
+      return u
+        ? {
+            type: 'principal',
+            principal: {
+              id: u.id,
+              kind: 'individual',
+              name: u.name,
+              tenant: null,
+              account: u.account,
+              emails: u.emails,
+              disabled: false,
+            },
+            detail: null,
+          }
+        : { type: 'unknown' }
+    },
+  } as unknown as DirectoryBackend
+}
+
+/** A DAV fixture with the scheduling service: local users from `USERS`, other addresses into a memory queue. */
+export function schedulingFixture(
+  options: { config?: Record<string, unknown>; dkim?: DkimKeyStore; kernel?: HookKernel<ImipHooks> } = {},
+) {
+  const groupware = createGroupwareService({
+    driver: createMemoryGroupwareDriver(),
+    notifier: createInProcessNotifier(),
+  })
+  const queue = memoryQueue()
+  const applied: ItipApplied[] = []
+  const lines: string[] = []
+  const scheduler = createScheduler({
+    groupware: () => groupware,
+    directory: usersDirectory,
+    queue: () => queue,
+    ...(options.dkim && { dkimKeys: () => options.dkim }),
+    parser: groupwareParser,
+    config: () => davConfig(options.config),
+    log: createLogger({ sinks: [textSink((l) => lines.push(l))] }, { scope: 'boot' }),
+    me: 'dav.test',
+    ...(options.kernel && { kernel: options.kernel }),
+    onApplied: async (a) => void applied.push(a),
+  })
+  const f = davFixture({
+    groupware,
+    scheduler,
+    expander: recurrenceExpander,
+    ...(options.config && { config: options.config }),
+  })
+  return { ...f, scheduler, queue, applied, schedulerLog: lines }
+}

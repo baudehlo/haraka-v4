@@ -1,6 +1,7 @@
 import {
   type CalendarComponent,
   type Collection,
+  type GroupwareStore,
   icalendarCodec,
   isIanaZone,
   type JCalComponent,
@@ -309,7 +310,28 @@ export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlEleme
   const calendars = (await scopeCollections(req, r, scope)).filter(
     (c) => scope.collection !== null || c.includeInAvailability !== 'none',
   )
-  const busy = new Map<FbType, [number, number][]>()
+  const ical = freeBusyCalendar(null, range, req.now, await busyPeriods(req, store, calendars, range))
+  return new Response(icalendarCodec.serialize(ical) as Uint8Array<ArrayBuffer>, {
+    status: 200,
+    headers: { 'content-type': 'text/calendar; charset=utf-8' },
+  })
+}
+
+type Busy = Map<FbType, [number, number][]>
+
+/** The busy periods of `calendars` in `range`, per FBTYPE (RFC 4791 §7.10). */
+export async function busyPeriods(
+  req: DavRequest,
+  store: GroupwareStore,
+  calendars: readonly Collection[],
+  range: Range,
+): Promise<Busy> {
+  const busy: Busy = new Map()
+  const add = (type: FbType, start: number, end: number) => {
+    const s = Math.max(start, range.start)
+    const e = Math.min(end, range.end)
+    if (e > s) busy.set(type, [...(busy.get(type) ?? []), [s, e]])
+  }
   for (const collection of calendars)
     for await (const page of store.query(
       { kind: 'calendar', collections: [collection.id], timeRange: widened(range) },
@@ -319,16 +341,11 @@ export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlEleme
       for (const o of page) {
         const parsed = o.parsed as ParsedCalendar
         const index = parsed.index
-        if (index.component !== 'VEVENT' && index.component !== 'VFREEBUSY') continue
-        const add = (type: FbType, start: number, end: number) => {
-          const s = Math.max(start, range.start)
-          const e = Math.min(end, range.end)
-          if (e > s) busy.set(type, [...(busy.get(type) ?? []), [s, e]])
-        }
         if (index.component === 'VFREEBUSY') {
           for (const [type, s, e] of freeBusyPeriods(parsed.ical)) add(type, s, e)
           continue
         }
+        if (index.component !== 'VEVENT') continue
         const inWindow = range.start >= index.window.start && range.end <= index.window.end
         if (inWindow || req.expander === undefined) {
           for (const i of index.instances) {
@@ -353,11 +370,25 @@ export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlEleme
           throw limitError(err)
         }
       }
+  return busy
+}
+
+/**
+ * A VCALENDAR with one VFREEBUSY over `range`: merged periods per FBTYPE. `reply` makes it an RFC 5546 §3.3.3
+ * METHOD:REPLY for a scheduling outbox request (UID, ORGANIZER, ATTENDEE).
+ */
+export function freeBusyCalendar(
+  reply: { readonly uid: string; readonly organizer: JCalProperty; readonly attendee: JCalProperty } | null,
+  range: Range,
+  now: number,
+  busy: Busy,
+): JCalComponent {
   const props: JCalProperty[] = [
-    ['dtstamp', {}, 'date-time', stamp(req.now)],
+    ['dtstamp', {}, 'date-time', stamp(now)],
     ['dtstart', {}, 'date-time', stamp(range.start)],
     ['dtend', {}, 'date-time', stamp(range.end)],
   ]
+  if (reply) props.push(['uid', {}, 'text', reply.uid], reply.organizer, reply.attendee)
   for (const type of ['BUSY', 'BUSY-TENTATIVE', 'BUSY-UNAVAILABLE'] as const) {
     const merged: [number, number][] = []
     for (const [s, e] of (busy.get(type) ?? []).sort((a, b) => a[0] - b[0])) {
@@ -373,16 +404,13 @@ export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlEleme
         ...merged.map(([s, e]) => [stamp(s), stamp(e)]),
       ] as JCalProperty)
   }
-  const ical: JCalComponent = [
+  return [
     'vcalendar',
     [
       ['version', {}, 'text', '2.0'],
       ['prodid', {}, 'text', '-//Haraka//DAV//EN'],
+      ...(reply ? ([['method', {}, 'text', 'REPLY']] as JCalProperty[]) : []),
     ],
     [['vfreebusy', props, []]],
   ]
-  return new Response(icalendarCodec.serialize(ical) as Uint8Array<ArrayBuffer>, {
-    status: 200,
-    headers: { 'content-type': 'text/calendar; charset=utf-8' },
-  })
 }
