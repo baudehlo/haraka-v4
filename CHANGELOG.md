@@ -95,6 +95,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(haraka): store verify repairs the share index
 - feat(auth): LDAP principal search
 - feat(admin-ui): shared mailboxes, account shares, delegation
+- feat(jmap): sharing (RFC 9670), Delegation, send-as
+- feat(mcp): account argument, mail_list_accounts
 - feat(core): export the rights model as @haraka/core/rights
 - fix(store): admins create a missing account they manage
 - fix(store): operators resolve grantees of any tenant
