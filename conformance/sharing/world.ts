@@ -102,7 +102,7 @@ export async function openWorld(h: SharingHarness, config: Partial<SharingConfig
       notifier,
       config: { freebusy: 'none', ...config },
       now: () => world.now,
-      newId: () => `e${++n}`,
+      newId: () => `e${String(++n).padStart(6, '0')}`,
     }),
     actor: (who) => world.sharing.actor(CAST[who].id),
     async close() {

@@ -309,8 +309,7 @@ export function mailView(
       await need(from, move ? 'rte' : 'r', undefined, signal)
       const rights = await need(to, 'i', undefined, signal)
       const result = await inner.copy(from, uids, to, move, origin, signal)
-      const strip = (['\\Seen', '\\Deleted', '$other'] as const).filter((f) => !mayFlag(rights, f))
-      if (!strip.length || !result.mapping.length) return result
+      if (hasRights(rights, 'swt') || !result.mapping.length) return result
       // rule 5: copies keep only the flags the actor may set
       const copies = uidSet(result.mapping.map(([, u]) => u))
       const flags = (await collect(inner.fetchMeta(to, copies, ['flags'], {}, signal))).flatMap((m) => m.flags ?? [])
