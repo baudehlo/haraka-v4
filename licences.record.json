@@ -173,6 +173,9 @@
   "html-encoding-sniffer": [
     "MIT"
   ],
+  "ical-generator": [
+    "MIT"
+  ],
   "iconv-lite": [
     "MIT"
   ],
@@ -244,6 +247,9 @@
   ],
   "mitata": [
     "MIT"
+  ],
+  "node-ical": [
+    "Apache-2.0"
   ],
   "nodemailer": [
     "MIT-0"
@@ -323,6 +329,9 @@
   "redis": [
     "MIT"
   ],
+  "rrule-temporal": [
+    "MIT"
+  ],
   "safer-buffer": [
     "MIT"
   ],
@@ -336,6 +345,15 @@
     "ISC"
   ],
   "strnum": [
+    "MIT"
+  ],
+  "temporal-polyfill": [
+    "MIT"
+  ],
+  "temporal-spec": [
+    "Apache-2.0"
+  ],
+  "temporal-utils": [
     "MIT"
   ],
   "tldts": [
