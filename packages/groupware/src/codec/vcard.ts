@@ -325,7 +325,7 @@ function formatProperty(prop: JCardProperty, version: VCardVersion): string {
     shownType === 'unknown' || shownType === (defaults.get(name) ?? null)
       ? ''
       : `;VALUE=${version === '3.0' ? valueName3(shownType, vals[0]) : shownType}`
-  const text = version === '3.0' && type.startsWith('date') ? extendedDate(vals) : formatValues(type, vals)
+  const text = version === '3.0' && EXTENDED_3.has(type) ? vals.map(String).join(',') : formatValues(type, vals)
   return foldLine(`${group}${name.toUpperCase()}${formatParams(params, 'group')}${valueParam}:${text}`)
 }
 
@@ -333,7 +333,8 @@ function formatProperty(prop: JCardProperty, version: VCardVersion): string {
 const valueName3 = (type: string, v: JCalValue | undefined): string =>
   type === 'date-and-or-time' || type === 'timestamp' ? (String(v).includes('T') ? 'date-time' : 'date') : type
 
-const extendedDate = (vals: readonly JCalValue[]): string => vals.map(String).join(',')
+/** vCard 3.0 clients write and expect the ISO 8601 extended form (RFC 2426 §3.1.5 examples). */
+const EXTENDED_3 = new Set(['date', 'date-time', 'date-and-or-time', 'timestamp', 'utc-offset'])
 
 /** Writes `version`, defaulting to the document's own (RFC 6352 §5.1.1 lets a client ask for 3.0). */
 export function serializeVCard(doc: VCardDocument, version: VCardVersion = doc.version): Uint8Array {

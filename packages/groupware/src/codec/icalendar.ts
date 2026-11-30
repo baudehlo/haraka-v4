@@ -104,6 +104,8 @@ export function icalProperty(line: ContentLine): JCalProperty {
   let type = valueType ?? defaultType ?? 'unknown'
   // Clients write all-day DTSTART/DTEND/EXDATE without VALUE=DATE.
   if (valueType === null && type === 'date-time' && /^\d{8}(?:,\d{8})*$/.test(line.value)) type = 'date'
+  // RFC 5545 §4's own example (and clients) write an absolute TRIGGER without VALUE=DATE-TIME.
+  if (valueType === null && type === 'duration' && parseDateTime(line.value) !== null) type = 'date-time'
   const values = propertyValues(name, type, line.value, line)
   return values ? [name, params, type, ...values] : [name, params, 'unknown', line.value]
 }
