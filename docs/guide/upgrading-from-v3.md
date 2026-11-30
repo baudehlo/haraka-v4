@@ -72,8 +72,7 @@ for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a 
 
 | v3 | v4 |
 |---|---|
-| `smtp.ini [main] listen=ip:port,…` | `smtp.ini [listener:<name>] host=, port=, tls=none\|starttls\|implicit`. Without any `[listener:*]` section v4 listens on 0.0.0.0:25; v3's `listen` is not read |
-| `smtp.ini [main] smtps_port` | a listener with `tls=implicit` |
+| `smtp.ini [main] listen=ip:port,…`, `port`, `listen_host`, `smtps_port` | read as before when smtp.ini has no `[listener:<name>]` section: listeners `smtp`, `smtp-2`, …; the `smtps_port` one uses implicit TLS. New installs use `[listener:<name>] host=, port=, tls=none\|starttls\|implicit, auth=` (names scope plugins: `[listener:submission]` in config/plugins) |
 | `smtp.ini [main] nodes` (default 1) | `nodes` (default 0: one process; `N`; `cpus`) |
 | `smtp.ini [main] inactivity_timeout` (s) | `[main] idle_timeout` (`5m`) |
 | `config/plugin_timeout` | `smtp.ini [main] plugin_timeout` (legacy plugins still read the file) |

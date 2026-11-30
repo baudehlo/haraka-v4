@@ -1,3 +1,4 @@
+import { isIPv6 } from 'node:net'
 import os from 'node:os'
 import { type ConfigLoader, type Infer, schema } from '@haraka/config'
 import { HarakaError, type ListenerName, type LogFormat, type LogLevel } from '@haraka/core'
@@ -101,8 +102,35 @@ const DEFAULT_LISTENERS: Readonly<Record<string, Readonly<Record<string, unknown
   smtp: { port: 25, auth: 'optional' },
 }
 
+/** `host:port`, `[v6]:port` or a bare host (port 25), as v3's haraka-net-utils Endpoint parsed `listen`. */
+function endpoint(text: string, port: number): { host: string; port: number } {
+  if (isIPv6(text)) return { host: text === '::0' ? '::' : text, port }
+  const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(text) ?? /^([^:]+)(?::(\d+))?$/.exec(text)
+  if (m === null) throw new HarakaError('CONFIG_INVALID', `smtp.ini [main] listen: cannot parse '${text}'`)
+  const host = m[1] === '::0' ? '::' : (m[1] as string)
+  return { host, port: m[2] === undefined ? port : Number(m[2]) }
+}
+
 /**
- * The `[listener:<name>]` sections of smtp.ini. None: one `smtp` listener on port 25 (v3's default). The section
+ * v3's `[main] listen` (comma-separated), `port`/`listen_host`, and `smtps_port` (implicit TLS on that port), when
+ * smtp.ini has no `[listener:*]` section. Named `smtp`, then `smtp-2`, … in listen order.
+ */
+function v3Listeners(main: Record<string, unknown>): [string, Record<string, unknown>][] | null {
+  const addrs: { host: string; port: number }[] = []
+  if (main.port !== undefined && main.port !== '') {
+    addrs.push(endpoint(String(main.listen_host || '::'), Number(main.port)))
+  }
+  for (const a of String(main.listen ?? '').split(/\s*,\s*/)) if (a !== '') addrs.push(endpoint(a, 25))
+  if (addrs.length === 0) return null
+  const smtps = Number(main.smtps_port ?? 465)
+  return addrs.map((a, i) => [
+    i === 0 ? 'smtp' : `smtp-${i + 1}`,
+    { host: a.host, port: a.port, auth: 'optional', ...(a.port === smtps ? { tls: 'implicit' } : {}) },
+  ])
+}
+
+/**
+ * The `[listener:<name>]` sections of smtp.ini. None: v3's `listen`, else one `smtp` listener on port 25 (v3's default). The section
  * names are the listener names config/plugins scopes to (`[listener:submission]`).
  */
 export async function readListeners(loader: ConfigLoader): Promise<readonly ListenerConfig[]> {
@@ -110,7 +138,7 @@ export async function readListeners(loader: ConfigLoader): Promise<readonly List
   const sections = Object.entries(raw).filter(([k]) => k.startsWith('listener:'))
   const entries = sections.length
     ? sections.map(([k, v]) => [k.slice('listener:'.length), v] as const)
-    : Object.entries(DEFAULT_LISTENERS)
+    : (v3Listeners((raw.main ?? {}) as Record<string, unknown>) ?? Object.entries(DEFAULT_LISTENERS))
   const out: ListenerConfig[] = []
   for (const [name, section] of entries) {
     const result = await listenerSchema['~standard'].validate(section)
