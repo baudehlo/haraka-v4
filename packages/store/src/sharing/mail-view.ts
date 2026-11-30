@@ -17,6 +17,8 @@ export const mailRefusals: Refusals = {
   limit: (what) => new StoreError('STORE_LIMIT', what),
 }
 
+type RightsMap = Map<MailboxId, { info: MailboxInfo; rights: Rights }>
+
 const ALL = { ranges: [[1, 0xffff_ffff]] } as const
 const MESSAGE_CHANGES = new Set<string>(['append', 'flags', 'expunge'])
 
@@ -62,7 +64,7 @@ export function mailView(
   }
 
   /** Every mailbox with the actor's rights; ACLs re-read only for mailboxes whose modseq moved. */
-  const rightsMap = async (signal?: Cancellable): Promise<Map<MailboxId, { info: MailboxInfo; rights: Rights }>> => {
+  const rightsMap = async (signal?: Cancellable): Promise<RightsMap> => {
     const out = new Map<MailboxId, { info: MailboxInfo; rights: Rights }>()
     await core.refresh(ctx, signal)
     for (const info of await inner.mailboxes(signal)) {
@@ -78,6 +80,14 @@ export function mailView(
       out.set(info.id, { info, rights })
     }
     return out
+  }
+
+  /** A mailbox as the actor sees it: a parent it cannot list is skipped for the nearest listed ancestor, else none. */
+  const visible = (map: RightsMap, info: MailboxInfo, rights: Rights): VisibleMailbox => {
+    let p = info.parent
+    while (p !== null && !(map.get(p) as { rights: Rights }).rights.includes('l'))
+      p = (map.get(p) as { info: MailboxInfo }).info.parent
+    return { ...info, parent: p, myRights: rights }
   }
 
   /** Rule 2: unknown answers as missing; known without the right is NOPERM. */
@@ -196,15 +206,14 @@ export function mailView(
     settings,
     async mailboxes(signal) {
       const map = await rightsMap(signal)
-      const visible = [...map.values()].filter((m) => m.rights.includes('l'))
-      const ids = new Set(visible.map((m) => m.info.id))
-      // a parent the actor cannot list is skipped: the nearest listed ancestor, else none
-      const parentOf = (info: MailboxInfo): MailboxInfo['parent'] => {
-        let p = info.parent
-        while (p !== null && !ids.has(p)) p = (map.get(p) as { info: MailboxInfo }).info.parent
-        return p
-      }
-      return visible.map(({ info, rights }): VisibleMailbox => ({ ...info, parent: parentOf(info), myRights: rights }))
+      return [...map.values()]
+        .filter((m) => m.rights.includes('l'))
+        .map(({ info, rights }) => visible(map, info, rights))
+    },
+    async find(name, signal) {
+      const map = await rightsMap(signal)
+      const found = [...map.values()].find((m) => m.info.name === name)
+      return found && hasAnyRight(found.rights, KNOWN_RIGHTS) ? visible(map, found.info, found.rights) : null
     },
     async myRights(mailbox, signal) {
       const rights = await rightsOf(mailbox, signal)

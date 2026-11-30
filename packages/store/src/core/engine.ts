@@ -22,7 +22,7 @@ import type {
 import { ancestorNames, DELIMITER, isWithin, normalizeMailboxName, parentName } from '../names.ts'
 import { matchesQuery, sortRows } from '../query.ts'
 import { EMPTY_UID_SET, hasUid, intersectSorted, uidSet } from '../uidset.ts'
-import type { MailboxRow, MessageRow, Tables } from './tables.ts'
+import type { MailboxRow, MessageRow, Tables, UserSeenRow } from './tables.ts'
 
 const MAX_UID = 0xffff_ffff
 const INDEX_FIELDS: readonly MetaField[] = ['envelope', 'bodyStructure', 'preview', 'sort', 'thread', 'index']
@@ -57,16 +57,46 @@ export const userScope = (o: AccountOpenOptions | undefined): { user?: UserScope
   o?.perUser ? { user: { principal: o.perUser, seen: o.seen !== 'shared' } } : {}
 
 const SEEN = '\\Seen'
-const withoutSeen = (flags: readonly string[]) => flags.filter((f) => f.toLowerCase() !== '\\seen')
+export const withoutSeen = (flags: readonly string[]) => flags.filter((f) => f.toLowerCase() !== '\\seen')
+
+/** Rows with a sharee's own \Seen rows applied: its \Seen, and the later MODSEQ. Drivers without `Tables` use it too. */
+export function overlaySeen<R extends Pick<MessageRow, 'uid' | 'flags' | 'modseq'>>(
+  rows: readonly R[],
+  seenRows: readonly UserSeenRow[],
+): R[] {
+  const mine = new Map(seenRows.map((s) => [s.uid, s]))
+  return rows.map((r) => {
+    const s = mine.get(r.uid)
+    const flags = withoutSeen(r.flags)
+    return {
+      ...r,
+      flags: s?.seen ? normalizeFlags([...flags, SEEN]) : flags,
+      modseq: s && s.modseq > r.modseq ? s.modseq : r.modseq,
+    }
+  })
+}
+
+/**
+ * A change-log entry as a sharee with its own \Seen reads it: a shared `flags` entry loses its flag list (it holds the
+ * owner's \Seen), an `append` gets the sharee's \Seen (`seen`).
+ */
+export function changeSeenAs(c: Change, seen: boolean): Change {
+  if (c.type === 'flags' && c.flags) {
+    const { flags: _, ...rest } = c
+    return rest
+  }
+  if (c.type !== 'append') return c
+  return { ...c, flags: seen ? normalizeFlags([...withoutSeen(c.flags), SEEN]) : withoutSeen(c.flags) }
+}
 
 /** Whether `q` reads \Seen or MODSEQ, which a per-user scope overlays. */
-function readsUserState(q: SearchQuery): boolean {
+export function readsUserState(q: SearchQuery): boolean {
   if ('op' in q) return (q.op === 'not' ? [q.of] : q.of).some(readsUserState)
   return q.key === 'modseq' || (q.key === 'flag' && q.flag.toLowerCase() === '\\seen')
 }
 
 /** A change-log entry `user` may read: shared entries, and per-user ones of its own. */
-const readable = (c: Change, user: UserScope | undefined) =>
+export const readableBy = (c: Change, user: UserScope | undefined) =>
   !('principal' in c) || c.principal === undefined || c.principal === user?.principal
 
 const randomId = (kind: 'email' | 'thread') => `${kind === 'email' ? 'M' : 'T'}${randomBytes(9).toString('base64url')}`
@@ -231,24 +261,14 @@ export class StoreEngine {
     user: UserScope | undefined,
   ): R[] {
     if (!user?.seen || !rows.length) return rows as R[]
-    const mine = new Map(
-      this.tables
-        .userSeen(
-          user.principal,
-          id,
-          rows.map((r) => r.uid),
-        )
-        .map((s) => [s.uid, s]),
+    return overlaySeen(
+      rows,
+      this.tables.userSeen(
+        user.principal,
+        id,
+        rows.map((r) => r.uid),
+      ),
     )
-    return rows.map((r) => {
-      const s = mine.get(r.uid)
-      const flags = withoutSeen(r.flags)
-      return {
-        ...r,
-        flags: s?.seen ? normalizeFlags([...flags, SEEN]) : flags,
-        modseq: s && s.modseq > r.modseq ? s.modseq : r.modseq,
-      }
-    })
   }
 
   changedUids(id: MailboxId, since: Modseq, after: Uid, limit: number, user?: UserScope): Uid[] {
@@ -706,18 +726,13 @@ export class StoreEngine {
   changesSince(since: Modseq, limit: number, user?: UserScope): ChangesResult {
     const result = this.#changesSince(since, limit)
     if (result.status === 'expired') return result
-    const changes = result.changes.filter((c) => readable(c, user))
+    const changes = result.changes.filter((c) => readableBy(c, user))
     return { ...result, changes: user?.seen ? changes.map((c) => this.#seenAs(c, user)) : changes }
   }
 
   #seenAs(c: Change, user: UserScope): Change {
-    if (c.type === 'flags' && c.flags) {
-      const { flags: _, ...rest } = c
-      return rest
-    }
-    if (c.type !== 'append') return c
-    const [mine] = this.tables.userSeen(user.principal, c.mailbox, [c.uid])
-    return { ...c, flags: mine?.seen ? normalizeFlags([...withoutSeen(c.flags), SEEN]) : withoutSeen(c.flags) }
+    const seen = c.type === 'append' && this.tables.userSeen(user.principal, c.mailbox, [c.uid])[0]?.seen === true
+    return changeSeenAs(c, seen)
   }
 
   #changesSince(since: Modseq, limit: number): ChangesResult {
@@ -796,7 +811,7 @@ export class StoreEngine {
   }
 }
 
-const isPrivate = (name: string) => name === '/private' || name.startsWith('/private/')
+export const isPrivate = (name: string) => name === '/private' || name.startsWith('/private/')
 
 /** RFC 5464 entry names are case-insensitive and live under `/private` or `/shared`. */
 export function metadataName(name: string): string {

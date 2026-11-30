@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId, PrincipalId } from '@haraka/core'
-import { type CollectionId, GroupwareError, type GroupwareOrigin } from '@haraka/groupware'
+import { type CollectionId, GroupwareError, type GroupwareOrigin, groupwareParser } from '@haraka/groupware'
 import {
   type Actor,
   type ChangeBeacon,
@@ -9,10 +9,12 @@ import {
   createMemoryGroupwareDriver,
   type MailView,
   MemoryTables,
+  onlyReplies,
   StoreError,
   uidSet,
 } from '@haraka/store'
 import { sharingRowsTests } from '../../../conformance/sharing/rows-kit.ts'
+import { invitation } from '../../../conformance/sharing/matrix-kit.ts'
 import { CAST } from '../../../conformance/sharing/principals.ts'
 import { memorySharingHarness, openWorld, type World } from '../../../conformance/sharing/world.ts'
 import { card, event } from '../../../conformance/store/groupware-fixture.ts'
@@ -367,6 +369,96 @@ describe('sharing service details', () => {
     stop()
     assert.ok(beacons.length > 0)
     await w.sharing.setAccountShare(alice, ALICE, { grantee: CAST.carol.id, remove: true })
+    await v.close()
+  })
+
+  it('find: a known mailbox by name, listed or not; nothing for an unknown or missing one', async () => {
+    const parent = await owner.createMailbox('Hid', {}, ORIGIN)
+    const child = await owner.createMailbox('Hid/Den', {}, ORIGIN)
+    await owner.setAcl(child.id, { identifier: BOB, rights: 'ri' })
+    await owner.setAcl(inbox, { identifier: BOB, rights: 'lr' })
+    const v = await w.sharing.openMail(bob, ALICE)
+    assert.ok(!(await v.mailboxes()).some((m) => m.id === child.id))
+    const found = await v.find('Hid/Den')
+    assert.deepEqual([found?.id, found?.myRights, found?.parent], [child.id, 'ri', null])
+    assert.equal(await v.find('Hid'), null)
+    assert.equal(await v.find('Nope'), null)
+    assert.equal((await owner.find('Hid/Den'))?.parent, parent.id)
+    assert.equal((await owner.find('Hid'))?.myRights, 'lrswipkxtea')
+    await v.close()
+  })
+
+  it("RSVP: with `1` a delegate changes only the owner's participation (and per-user parts)", async () => {
+    const gw = await w.sharing.openGroupware(alice, ALICE)
+    const cal = await gw.createCollection({ kind: 'calendar', name: 'rsvp' }, GW)
+    const inv = invitation('inv1', 'NEEDS-ACTION')
+    await gw.put(cal.id, 'inv1.ics', inv.bytes, inv.parsed, PUT())
+    await gw.setAcl(cal.id, { identifier: BOB, rights: '1' }, GW)
+    const v = await w.sharing.openGroupware(bob, ALICE)
+    const yes = invitation('inv1', 'ACCEPTED')
+    await v.put(cal.id, 'inv1.ics', yes.bytes, yes.parsed, PUT())
+    const renamed = invitation('inv1', 'DECLINED', 'Renamed')
+    await assert.rejects(v.put(cal.id, 'inv1.ics', renamed.bytes, renamed.parsed, PUT()), code('GW_NO_PERMISSION'))
+    const theirs = invitation('inv1', 'ACCEPTED')
+    const text = new TextDecoder()
+      .decode(theirs.bytes)
+      .replace('PARTSTAT=ACCEPTED:mailto:carol', 'PARTSTAT=DECLINED:mailto:carol')
+    const carolChanged = groupwareParser.parseObject('calendar', new TextEncoder().encode(text), 'inv1.ics', {
+      window: { start: Date.UTC(2025, 0, 1), end: Date.UTC(2028, 0, 1) },
+    })
+    assert.equal(onlyReplies(theirs.parsed, carolChanged, ['alice@t1.example']), false)
+    const c = card({ fn: 'C', uid: 'inv1' }, 'inv1.ics')
+    await assert.rejects(v.put(cal.id, 'inv1.ics', c.bytes, c.parsed, PUT('text/vcard')), code('GW_NO_PERMISSION'))
+    assert.equal(onlyReplies(c.parsed, c.parsed, []), false)
+    const lone = groupwareParser.parseObject('calendar', put('lone').bytes, 'lone.ics', {
+      window: { start: Date.UTC(2025, 0, 1), end: Date.UTC(2028, 0, 1) },
+    })
+    assert.equal(onlyReplies(lone, lone, []), true)
+    await assert.rejects(v.put(cal.id, 'new.ics', yes.bytes, yes.parsed, PUT()), code('GW_NO_PERMISSION'))
+    await gw.setAcl(cal.id, { identifier: BOB, rights: null }, GW)
+    await assert.rejects(v.put(cal.id, 'inv1.ics', yes.bytes, yes.parsed, PUT()), code('GW_NO_COLLECTION'))
+    const series = (partstat: string, alarm: string) =>
+      new TextEncoder().encode(
+        [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//x//y//EN',
+          'BEGIN:VEVENT',
+          'UID:series',
+          'DTSTAMP:20260101T000000Z',
+          'DTSTART:20260601T100000Z',
+          'DTEND:20260601T110000Z',
+          'RRULE:FREQ=DAILY;COUNT=3',
+          'SUMMARY:Daily',
+          'ORGANIZER:mailto:carol@t1.example',
+          'ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:alice@t1.example',
+          'END:VEVENT',
+          'BEGIN:VEVENT',
+          'UID:series',
+          'DTSTAMP:20260101T000000Z',
+          'RECURRENCE-ID:20260602T100000Z',
+          'DTSTART:20260602T100000Z',
+          'DTEND:20260602T110000Z',
+          'SUMMARY:Daily',
+          'ORGANIZER:mailto:carol@t1.example',
+          `ATTENDEE;PARTSTAT=${partstat}:mailto:alice@t1.example`,
+          'BEGIN:VALARM',
+          `TRIGGER:${alarm}`,
+          'ACTION:DISPLAY',
+          'END:VALARM',
+          'END:VEVENT',
+          'END:VCALENDAR',
+          '',
+        ].join('\r\n'),
+      )
+    const parse = (b: Uint8Array) =>
+      groupwareParser.parseObject('calendar', b, 'series.ics', {
+        window: { start: Date.UTC(2025, 0, 1), end: Date.UTC(2028, 0, 1) },
+      })
+    assert.equal(
+      onlyReplies(parse(series('NEEDS-ACTION', '-PT5M')), parse(series('ACCEPTED', '-PT15M')), ['alice@t1.example']),
+      true,
+    )
     await v.close()
   })
 

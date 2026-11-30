@@ -30,7 +30,20 @@ export * from './thread.ts'
 export * from './decode.ts'
 export * from './service.ts'
 export * from './backup.ts'
-export { type EngineOptions, metadataName, metaOf, StoreEngine, type UserScope, userScope } from './core/engine.ts'
+export {
+  changeSeenAs,
+  type EngineOptions,
+  isPrivate,
+  metadataName,
+  metaOf,
+  overlaySeen,
+  readableBy,
+  readsUserState,
+  StoreEngine,
+  type UserScope,
+  userScope,
+  withoutSeen,
+} from './core/engine.ts'
 export { engineDriver, type EngineRunner, type EngineDriverOptions } from './core/driver.ts'
 export type * from './core/tables.ts'
 export type * from './core/groupware-tables.ts'
@@ -47,7 +60,7 @@ export * from './sharing/memory-index.ts'
 export * from './sharing/driver.ts'
 export { DEFAULT_SHARING_CONFIG, type SharingConfig, accessKey } from './sharing/core.ts'
 export * from './sharing/service.ts'
-export { ACCOUNT_OPENS } from './sharing/groupware-view.ts'
+export { ACCOUNT_OPENS, onlyReplies } from './sharing/groupware-view.ts'
 export { mayFlag } from './sharing/mail-view.ts'
 
 type Factory<T> = (options: Readonly<Record<string, unknown>>) => T | Promise<T>
