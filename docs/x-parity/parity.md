@@ -37,14 +37,14 @@ in the OS temp dir), `packages/plugin-bundled/test/*.test.ts` (native ports, als
 | `auth/flat_file` | native `auth/flat_file` | flat-file.test.ts: `[users]` log in with the `[core] methods` (PLAIN, LOGIN after TLS; CRAM-MD5), `constrain_sender`. Provides the SASL service, so it replaces `@haraka/auth` logins on that server (P14) |
 | `auth/auth_proxy` | native `auth/auth_proxy` | auth-proxy.test.ts: `user@domain` checked by AUTH against the hosts `auth_proxy.ini [domains]` lists, next host on a connection failure, the local part after a refusal of the full name |
 | `auth/auth_bridge` | native `auth/auth_bridge` | auth-proxy.test.ts: every login checked by AUTH against `smtp_bridge.ini` host:port |
-| `auth/auth_vpopmaild` | **missing** | |
+| `auth/auth_vpopmaild` | native `auth/auth_vpopmaild` | vpopmaild.test.ts against a stand-in vpopmaild: `slogin`, `[main]` and per-domain sections, `constrain_sender`. CRAM-MD5 through the `sysadmin` account is not ported |
 | `queue/deliver` | runs unchanged | parity.test.ts: through the outbound shim into the v4 queue. Redundant: v4 queues relayed mail itself |
 | `queue/discard` | runs unchanged | parity.test.ts |
 | `queue/lmtp` | native `queue/lmtp` | lmtp.test.ts: each recipient queued for LMTP to its `lmtp.ini` section (or `[main]`, default 127.0.0.1:24), delivered by the outbound service with its retries (P17). Unix socket `path` is not supported |
 | `queue/qmail-queue` | runs unchanged | parity.test.ts with a stand-in `qmail-queue`: message on fd 0, envelope on fd 1 |
 | `queue/quarantine` | runs unchanged | parity.test.ts: `quarantine_path`, sub-directory, `quarantine_action` |
-| `queue/smtp_bridge` | **missing** | Loads; its `get_mx` hook is not run for legacy plugins |
-| `queue/smtp_forward` | native `queue/smtp_forward` | smtp-forward.test.ts: forward at queue time, downstream reply passed back (5xx reject, 4xx tempfail, unreachable 451); per-domain and per-address routes, `domain_selector`, `check_sender`, `check_recipient` with split-route deferral, `auth_user`/`auth_pass`, `enable_tls`, `[tls]` rejectUnauthorized/no_tls_hosts/force_tls_hosts/minVersion, `one_message_per_rcpt`, `enable_outbound`, `queue.wants`. One connection per transaction (no pool, P16); per-domain `get_mx` routing of relayed mail is not ported |
+| `queue/smtp_bridge` | **not ported** | It relays with the client's own AUTH password, which v4 does not keep beyond the session (P15). Use outbound.ini `[relay]` with fixed credentials |
+| `queue/smtp_forward` | native `queue/smtp_forward` | smtp-forward.test.ts: forward at queue time, downstream reply passed back (5xx reject, 4xx tempfail, unreachable 451); per-domain and per-address routes, `domain_selector`, `check_sender`, `check_recipient` with split-route deferral, `auth_user`/`auth_pass`, `enable_tls`, `[tls]` rejectUnauthorized/no_tls_hosts/force_tls_hosts/minVersion, `one_message_per_rcpt`, `enable_outbound`, `queue.wants`. One connection per transaction (no pool, P16). Relayed mail it leaves to outbound (`enable_outbound=false`) goes to its route through the outbound `get_mx` hook, as v3 |
 | `queue/smtp_proxy` | native `queue/smtp_proxy` | smtp-proxy.test.ts: downstream opened at MAIL, verdicts on MAIL, RCPT (rcpt_ok), DATA and after the message; RSET/QUIT/disconnect close it; `enable_outbound` |
 | `queue/test` | runs unchanged | parity.test.ts |
 

@@ -25,8 +25,8 @@ ports under the same names. This page lists what changes. The per-feature table,
 | `clamd` | Still runs as the npm plugin; v4 also has the native `clamav` check |
 | `auth/flat_file` | Native: your `[users]` log in unchanged. PLAIN and LOGIN need TLS first (see below). Like every auth plugin it provides the server's SASL service, so use one auth plugin, or `@haraka/auth`, per server |
 | `queue/smtp_forward`, `queue/smtp_proxy`, `queue/lmtp` | Native ports reading the same ini files |
-| `auth/auth_proxy`, `auth/auth_bridge` | Native ports reading auth_proxy.ini / smtp_bridge.ini |
-| `auth/auth_vpopmaild`, `queue/smtp_bridge` | Not available. Use `@haraka/auth` (SQL or LDAP directory) and outbound.ini `[relay]` |
+| `auth/auth_proxy`, `auth/auth_bridge`, `auth/auth_vpopmaild` | Native ports reading auth_proxy.ini / smtp_bridge.ini / auth_vpopmaild.ini |
+| `queue/smtp_bridge` | Not available: it reused the client's password, which v4 does not keep. Use outbound.ini `[relay]` with fixed credentials |
 | An old name v3 redirected (`dnsbl`, `rate_limit`, `data.headers`, `max_unrecognized_commands`, …) | Redirected the same way, with v3's notice. `dkim_sign` is the native v4 signer |
 | A plugin using `server.http.app` (express) | Not available. Native plugins add routes through the admin API extension point |
 

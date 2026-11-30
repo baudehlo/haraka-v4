@@ -30,10 +30,14 @@ packages/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md]
 
 - Batch 4: v3 renamed plugin names (dnsbl → dns-list, …); native `auth/auth_proxy`, `auth/auth_bridge`.
 
+- Batch 5: packages/haraka function coverage up (real tests: daemon signal handlers, supervisor kill after drain,
+  CLI default io, message_stream errors/backpressure); native `auth/auth_vpopmaild`; smtp_forward `get_mx` routes;
+  haraka-tld readiness race fixed.
+
 ## Gaps (next)
 
 - CLI `-t` (test one plugin) and `-p` (scaffold).
-- Documented, not planned: `auth/auth_vpopmaild`, `queue/smtp_bridge`, legacy `server.http.app` (express), INTERNALCMD, smtp_forward's per-domain `get_mx`.
+- Documented, not planned: `queue/smtp_bridge` (needs the client's password), vpopmaild CRAM-MD5, legacy `server.http.app` (express), INTERNALCMD, LMTP over a unix socket.
 
 ## Numbers
 
