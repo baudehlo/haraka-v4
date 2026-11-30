@@ -20,6 +20,8 @@ export interface JmapClientOptions {
   readonly headers?: () => Readonly<Record<string, string>>
   /** Called once per request answered 401, before the request fails. */
   readonly onUnauthenticated?: () => void
+  /** The account calls go to when they name none; default: the primary mail account. */
+  readonly accountId?: Id
 }
 
 /**
@@ -56,6 +58,9 @@ const USING: Readonly<Record<string, readonly string[]>> = {
   CalendarEvent: [CAPABILITY.calendars],
   ParticipantIdentity: [CAPABILITY.calendars],
   CalendarEventNotification: [CAPABILITY.calendars],
+  Principal: [CAPABILITY.principals],
+  ShareNotification: [CAPABILITY.principals],
+  Delegation: [CAPABILITY.delegation],
 }
 
 /** The capabilities a method needs in `using`; unknown types get only core. */
@@ -140,6 +145,7 @@ export class JmapClient {
   }
 
   get accountId(): Id {
+    if (this.#options.accountId !== undefined) return this.#options.accountId
     const id = this.session.primaryAccounts[CAPABILITY.mail]
     if (id === undefined) throw new JmapError('noMailAccount', 'the session has no primary mail account')
     return id
@@ -147,6 +153,23 @@ export class JmapClient {
 
   get core(): CoreCapability {
     return this.session.capabilities[CAPABILITY.core] as CoreCapability
+  }
+
+  /** The user's own account (the primary mail account), whichever account this client defaults to. */
+  get ownAccountId(): Id {
+    const id = this.session.primaryAccounts[CAPABILITY.mail]
+    if (id === undefined) throw new JmapError('noMailAccount', 'the session has no primary mail account')
+    return id
+  }
+
+  /**
+   * A client on the same session whose calls default to another account (a shared account, RFC 9670 §1.4); it
+   * shares nothing else, so push stays with this one.
+   */
+  forAccount(accountId: Id): JmapClient {
+    const c = new JmapClient({ ...this.#options, fetch: this.#fetch, accountId })
+    c.#session = this.#session
+    return c
   }
 
   hasCapability(uri: string): boolean {

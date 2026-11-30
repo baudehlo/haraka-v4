@@ -13,6 +13,14 @@ export const CAPABILITY = {
   contacts: 'urn:ietf:params:jmap:contacts',
   calendars: 'urn:ietf:params:jmap:calendars',
   calendarsParse: 'urn:ietf:params:jmap:calendars:parse',
+  /** RFC 9670. */
+  principals: 'urn:ietf:params:jmap:principals',
+  /** RFC 9670 §1.5.2: an account capability of accounts owned by a principal. */
+  principalsOwner: 'urn:ietf:params:jmap:principals:owner',
+  /** draft-ietf-jmap-mail-sharing. */
+  mailShare: 'urn:ietf:params:jmap:mail:share',
+  /** Haraka's account shares (Delegation/get, /set). */
+  delegation: 'https://harakamail.com/jmap/delegation',
 } as const
 
 export interface CoreCapability {
@@ -64,6 +72,7 @@ export interface MailboxRights {
   readonly mayRename: boolean
   readonly mayDelete: boolean
   readonly maySubmit: boolean
+  readonly mayShare?: boolean
 }
 
 export type MailboxRole = 'inbox' | 'drafts' | 'sent' | 'trash' | 'junk' | 'archive' | 'important' | 'all' | 'flagged'
@@ -80,7 +89,12 @@ export interface Mailbox {
   readonly unreadThreads: number
   readonly myRights?: MailboxRights
   readonly isSubscribed?: boolean
+  /** Who else may use it (jmap-mail-sharing); null unless the user may share it. */
+  readonly shareWith?: ShareWith | null
 }
+
+/** A `shareWith` map: principal id → JMAP rights object. */
+export type ShareWith = Readonly<Record<Id, Readonly<Record<string, boolean>>>>
 
 export interface EmailAddress {
   readonly name: string | null

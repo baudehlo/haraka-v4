@@ -52,6 +52,13 @@ export interface AddressBook {
   readonly sortOrder: number
   readonly isDefault: boolean
   readonly isSubscribed?: boolean
+  /** RFC 9610 §2 AddressBookRights. */
+  readonly myRights?: {
+    readonly mayRead: boolean
+    readonly mayWrite: boolean
+    readonly mayShare: boolean
+    readonly mayDelete: boolean
+  }
 }
 
 export interface AddressForm {

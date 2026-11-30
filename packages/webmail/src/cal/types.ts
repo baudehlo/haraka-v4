@@ -92,6 +92,11 @@ export interface CalendarRights {
   readonly mayReadItems: boolean
   readonly mayWriteAll: boolean
   readonly mayDelete: boolean
+  readonly mayReadFreeBusy?: boolean
+  readonly mayWriteOwn?: boolean
+  readonly mayUpdatePrivate?: boolean
+  readonly mayRSVP?: boolean
+  readonly mayShare?: boolean
 }
 
 export interface Calendar {
