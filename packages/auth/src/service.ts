@@ -48,6 +48,7 @@ import { createSaslService, type SaslServiceImpl } from './sasl/service.ts'
 import type { SaslMechanism } from './sasl.ts'
 import { authFailureSinkRef, directoryServiceRef, saslServiceRef } from './refs.ts'
 import { AdminApi } from './web/admin.ts'
+import { sharingServiceRef } from '@haraka/store'
 import type { ClientInfo } from './web/http.ts'
 import { SessionStore } from './web/sessions.ts'
 import { WebAuth } from './web/web-auth.ts'
@@ -318,7 +319,7 @@ async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, root: str
 
 /**
  * The auth service (docs/overnight/PLAN.md, s-auth): the directory, the shared SASL service, web sessions (`/auth`),
- * the directory admin API (`/api/v1/directory`, `/api/v1/me`, `/api/v1/bans`) and auto-ban. Provides
+ * the directory admin API (`/api/v1/directory`, `/api/v1/me`, `/api/v1/bans`, `/api/v1/accounts` shares) and auto-ban. Provides
  * `saslServiceRef`, `directoryServiceRef`, `authFailureSinkRef`, `banServiceRef` and `webAuthServiceRef`.
  */
 export async function createAuthService(ctx: AuthServiceContext, seams: AuthServiceSeams = {}): Promise<AuthService> {
@@ -410,6 +411,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
     minPasswordLength: cfg.web.min_password_length,
     log: ctx.log.child({ scope: 'admin', origin: 'auth' }),
     ...(ban ? { bans: ban } : {}),
+    sharing: () => ctx.services.find(sharingServiceRef),
   })
 
   const oauth = cfg.oauth.enabled
@@ -462,6 +464,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
       mount('/api/v1/directory', admin),
       mount('/api/v1/me', admin),
       mount('/api/v1/bans', admin),
+      mount('/api/v1/accounts', admin),
       ...(oauth
         ? [
             mount('/oauth', (request, signal, info) => oauth.handle(request, signal, info)),
