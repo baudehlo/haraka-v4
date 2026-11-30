@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { migrate, openSqliteDb, routedDirectory, SqlDirectory } from '@haraka/auth'
-import type { DomainName, PrincipalId } from '@haraka/core'
+import type { AccountId, DomainName, PrincipalId } from '@haraka/core'
 
 async function directory(domain: string, user: string, password: string) {
   const db = openSqliteDb(':memory:')
@@ -62,6 +62,12 @@ test('routes logins, addresses and domains by domain; credentials go to the owni
     }),
   )
   assert.equal(readOnly.admin, undefined)
+  assert.equal(readOnly.principalByAccount, undefined)
+  const byAccount = routedDirectory([{ backend: corp.dir, domains: ['corp.example'] }], main.dir)
+  assert.equal((await byAccount.principalByAccount?.(corp.p.account as AccountId))?.id, corp.p.id)
+  assert.equal((await byAccount.principalByAccount?.(main.p.account as AccountId))?.id, main.p.id)
+  assert.equal(await byAccount.principalByAccount?.('no-such-account' as AccountId), null)
+  assert.deepEqual(await byAccount.verifyPassword(corp.p.id, 'carol-pw'), { ok: true, credential: 'password' })
   await corp.db.close()
   await main.db.close()
 })

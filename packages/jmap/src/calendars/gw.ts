@@ -8,6 +8,8 @@ import {
   type GroupwareParser,
   type GroupwareService,
   type GroupwareStore,
+  createICalendarCodec,
+  type ICalendarCodec,
   indexWindow,
   intlTimeZones,
   type IndexOptions,
@@ -64,6 +66,8 @@ export class Groupware {
   readonly service: GroupwareService
   readonly parser: GroupwareParser
   readonly expander: RecurrenceExpander | undefined
+  /** iCalendar ⇄ JSCalendar, with the expander when there is one (it tells RDATEs from rule instances, d1-codec C16). */
+  readonly codec: ICalendarCodec
   readonly log: Logger
   readonly calendars: boolean
   readonly #onOpen: GroupwareOptions['onOpen']
@@ -73,6 +77,7 @@ export class Groupware {
     this.service = opts.service
     this.parser = opts.parser
     this.expander = opts.expander
+    this.codec = createICalendarCodec(opts.expander ? { expander: opts.expander } : {})
     this.log = opts.log
     this.calendars = opts.calendars ?? false
     this.#onOpen = opts.onOpen

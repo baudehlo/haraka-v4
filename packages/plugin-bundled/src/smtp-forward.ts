@@ -1,4 +1,5 @@
 import {
+  definePluginFor,
   type Address,
   type Logger,
   type Reply,
@@ -11,7 +12,7 @@ import {
 import type { SmtpHooks } from '@haraka/smtp'
 import { SmtpClient } from '@haraka/outbound'
 import { failed, type Outcome, openDownstream } from './downstream.ts'
-import { definePlugin } from './define.ts'
+import type { MxHost, OutboundHooks } from '@haraka/queue'
 
 /** One route: `[main]`, or a `[domain]` / `[user@domain]` section with `[main]` filling the keys it leaves out. */
 export interface ForwardRoute {
@@ -165,7 +166,7 @@ const NEXT_HOP = 'smtp_forward.next_hop'
  * differs from the transaction's first ("Split transaction, retry soon"). One connection per transaction.
  */
 export function smtpForwardPlugin() {
-  return definePlugin<ForwardConfig>({
+  return definePluginFor<SmtpHooks<MessageBody> & OutboundHooks>()<ForwardConfig>({
     name: 'queue/smtp_forward',
     config: { file: 'smtp_forward.ini', schema: forwardSchema },
     hooks: {
@@ -197,6 +198,23 @@ export function smtpForwardPlugin() {
       },
       queue: queueForward,
       queue_outbound: queueForward,
+      /** v3 get_mx: relayed mail the forward did not take goes to the route of its domain (or sender) instead of MX. */
+      get_mx(ctx, domain) {
+        const cfg = ctx.config
+        const item = ctx.delivery.item
+        const key = (cfg.main.domain_selector === 'mail_from' ? String(item.mailFrom.host) : domain).toLowerCase()
+        const r = cfg.routes.get(key)
+        if (r === undefined) return
+        const mx: MxHost = {
+          exchange: r.host,
+          priority: 0,
+          port: r.port,
+          lmtp: false,
+          fromDns: false,
+          ...(r.auth_user ? { auth: { user: r.auth_user, pass: r.auth_pass } } : {}),
+        }
+        return [mx]
+      },
     },
   })
 }

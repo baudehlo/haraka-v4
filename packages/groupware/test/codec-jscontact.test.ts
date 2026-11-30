@@ -205,7 +205,10 @@ describe('vCard → JSContact → vCard (RFC 9555), property by property', () =>
         e2: { '@type': 'EmailAddress', address: 'ann@home', label: 'Home', vCardParams: { group: 'item1' } },
         e3: { '@type': 'EmailAddress', address: 'ann@other', label: 'Other' },
       },
-      onlineServices: { o1: { '@type': 'OnlineService', uri: 'https://s', user: 'ann', service: 'S' } },
+      onlineServices: {
+        o1: { '@type': 'OnlineService', uri: 'https://s', user: 'ann', service: 'S' },
+        o2: { '@type': 'OnlineService', service: 'T' },
+      },
       media: { m1: { '@type': 'Media', uri: 'https://x/p' } },
       anniversaries: {
         a1: { '@type': 'Anniversary', kind: 'birth', date: { year: 1980 }, place: { coordinates: 'geo:1,2' } },
@@ -227,6 +230,7 @@ describe('vCard → JSContact → vCard (RFC 9555), property by property', () =>
       'item1.X-ABLABEL:Home',
       'item3.EMAIL;PROP-ID=e3:ann@other',
       'SOCIALPROFILE;PROP-ID=o1;SERVICE-TYPE=S;USERNAME=ann:https://s',
+      'SOCIALPROFILE;PROP-ID=o2;SERVICE-TYPE=T;VALUE=text:',
       'PHOTO;PROP-ID=m1:https://x/p',
       'BDAY;PROP-ID=a1:1980',
       'BIRTHPLACE;VALUE=uri:geo:1,2',

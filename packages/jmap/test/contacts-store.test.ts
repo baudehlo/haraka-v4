@@ -181,6 +181,27 @@ describe('JMAP Contacts on the groupware store', () => {
     assert.ok(u.updated[id])
     const got = only(await call([['ContactCard/get', { accountId: A, ids: [id] }, 'g']])).list[0]
     assert.deepEqual([got.addressBookIds, got.name.full], [{ [work]: true }, 'Moved Person'])
+    // ordered name components with a separator survive the vCard (RFC 9555 JSCOMPS)
+    const name = {
+      components: [
+        { kind: 'given', value: 'Sam' },
+        { kind: 'separator', value: '-' },
+        { kind: 'surname', value: 'Ord' },
+      ],
+      isOrdered: true,
+      defaultSeparator: ' ',
+    }
+    const ord = only(
+      await call([
+        ['ContactCard/set', { accountId: A, create: { o: { addressBookIds: { [work]: true }, name } } }, 's'],
+      ]),
+    ).created.o.id
+    const back = only(await call([['ContactCard/get', { accountId: A, ids: [ord], properties: ['name'] }, 'g']]))
+    assert.equal(back.list[0].name.defaultSeparator, ' ')
+    assert.deepEqual(
+      back.list[0].name.components.map((c: Json) => c.value),
+      ['Sam', '-', 'Ord'],
+    )
     const two = only(
       await call([
         ['ContactCard/set', { accountId: A, update: { [id]: { addressBookIds: { [work]: true, x: true } } } }, 's'],

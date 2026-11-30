@@ -289,6 +289,8 @@ function to3(prop: JCardProperty): { prop: JCardProperty; type3: string | null }
     vals = [String(vals[0]).slice(4)]
     type = 'text'
   }
+  // RFC 2426 §3.6.7: a 3.0 UID is always text
+  if (name === 'uid') type = 'text'
   if (
     (type === 'date-and-or-time' || type === 'date') &&
     typeof vals[0] === 'string' &&
