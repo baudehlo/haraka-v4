@@ -47,7 +47,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
   `PolicyDelegationSpec`, `HARAKA_EXT` (`com.harakamail`).
 - Sharing rights (`rights.ts`, docs/s0-share/DESIGN.md §1): `Right`, `Rights`, `ShareKind`, `Grantee`,
   `SUPPORTED_RIGHTS`, `KNOWN_RIGHTS`, `PRESETS`, `parseRights`, `changeRights`, `normalizeRights`, `imapRights`,
-  `effectiveRights`, `checkGrant`, `JMAP_RIGHTS`, `toJmapRights`, `fromJmapRights`.
+  `effectiveRights`, `checkGrant`, `JMAP_RIGHTS`, `toJmapRights`, `fromJmapRights`. Also exported alone as
+  `@haraka/core/rights` for browser bundles (the admin UI, the webmail): it imports no Node built-ins.
 
 ## Configuration
 

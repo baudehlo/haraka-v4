@@ -14,6 +14,7 @@ import type {
   ShareIndexEntry,
   PrincipalResolver,
   SharingDriver,
+  SharingPrincipal,
   SharingService,
 } from './contract.ts'
 import {
@@ -137,11 +138,17 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
     },
   })
 
-  /** Owners, operators, and tenant admins of the owner's tenant manage an account's shares. */
+  const administers = (actor: Actor, owner: SharingPrincipal) =>
+    actor.admin === 'operator' || (actor.admin === 'tenant-admin' && actor.tenant === owner.tenant)
+
+  /**
+   * Owners, operators, and tenant admins of the owner's tenant manage an account's shares. An admin, like the owner,
+   * creates a missing account: a new shared account is set up before any mail reaches it.
+   */
   const manage = async (actor: Actor, account: AccountId, signal?: Cancellable): Promise<Ctx> => {
-    const ctx = await core.context(actor, account, noMailbox(account), signal)
-    const admin = actor.admin === 'operator' || (actor.admin === 'tenant-admin' && actor.tenant === ctx.owner.tenant)
-    if (!ctx.isOwner && !admin) throw new StoreError('STORE_NO_PERMISSION', `account ${account} is not yours`)
+    const ctx = await core.context(actor, account, noMailbox(account), signal, (owner) => administers(actor, owner))
+    if (!ctx.isOwner && !administers(actor, ctx.owner))
+      throw new StoreError('STORE_NO_PERMISSION', `account ${account} is not yours`)
     // an admin writes as the owner would, without data access of its own (SH4)
     return { ...ctx, isOwner: true }
   }
@@ -301,7 +308,9 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
       const href = /\/principals\/(?:[^/]+\/)*?([^/]+)\/?$/.exec(t)
       const name = href ? decodeURIComponent(href[1] as string) : t.replace(/^mailto:/i, '')
       const p = await principals.lookup(name, signal)
-      if (!p || p.disabled || p.tenant !== actor.tenant || (p.kind !== 'individual' && p.kind !== 'group')) return null
+      // an operator manages every tenant's accounts (the admin API); checkTarget still refuses other tenants' owners
+      const tenant = actor.admin === 'operator' || p?.tenant === actor.tenant
+      if (!p || p.disabled || !tenant || (p.kind !== 'individual' && p.kind !== 'group')) return null
       return p.id
     },
 

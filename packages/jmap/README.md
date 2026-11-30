@@ -27,17 +27,29 @@ process; the webmail is its main client.
   with CalDAV.
 - Authentication: `@haraka/auth`'s web session verifier (cookie, Bearer, OIDC) when present, else directory Basic and
   Bearer.
+- Sharing (docs/s0-share/DESIGN.md §5.2, docs/s3-jmap): every account, the user's own included, opens through
+  `SharingService` views, so every right is checked by the store. The session lists the own account and each shared
+  account with a subscribed object (`isPersonal: false`, `isReadOnly`, per-account capabilities, never vacation or
+  Sieve; RFC 9670 §1.4); unsubscribed shares answer too and are found through Principal/get. Principal/get, /query,
+  /changes, /queryChanges, /set (forbidden), Principal/getAvailability; ShareNotification/get, /changes, /query,
+  /queryChanges, /set (destroy); `shareWith` and `myRights.mayShare` on Mailbox, Calendar and AddressBook; the vendor
+  `Delegation/get|set` (`https://harakamail.com/jmap/delegation`) for account shares and send rights; send-as and
+  on-behalf in EmailSubmission (`Sender:` added); per-user \Seen, calendar colours, event alerts and keywords; push
+  of shared accounts to every user who sees them.
 
 ## Public API
 
 - Service: `service` / `jmapService`, `jmapServiceFactory({ authenticators?, route? })`. Needs `storeServiceRef`;
-  uses `queueStoreRef`, `directoryServiceRef`, `webAuthRef` (`auth.web`), `sieveScriptStoreRef` and
+  uses `sharingServiceRef`, `queueStoreRef`, `directoryServiceRef`, `webAuthRef` (`auth.web`), `sieveScriptStoreRef` and
   `groupwareServiceRef` when present. HTTP mounts (`user` auth): `PATHS.wellKnown`, `session`, `api`, `upload`,
   `download`, `eventSource`, `ws` (WebSocket upgrade). Health: `jmap` with server stats. Provides `jmapServerRef`
   (`jmap.server`).
 - `createJmapServer(options)` → `JmapServer`, `PATHS`, `serveJmap`, `toRequest`, `writeResponse` (node:http adapter).
   `JmapServer.call(principal, request)` runs a Request object in process with the same methods, limits and checks as
-  `POST /jmap/api` (the MCP tools use it).
+  `POST /jmap/api`, and `JmapServer.session(principal)` returns the session object (the MCP tools use both).
+  Options `sharing` (the `SharingService`; required with `groupware`, else a standalone one over the authenticated
+  users), `principals` (the directory for Principal/*), `shareWithAnyone`.
+- `usersDirectory`, `principalIdOf`, `jmapUserOf`: the standalone directory of authenticated users and id helpers.
 - Authenticators: `anyOf`, `directoryAuthenticator`, `tokenAuthenticator`, `webAuthenticator`,
   `principalFromDirectory`.
 - Submission routing: `defaultRoute`, `directoryRoute`.
@@ -59,7 +71,7 @@ process; the webmail is its main client.
 
 ## Standards
 
-RFC 8620 (JMAP core), 8621 (mail), 8887 (WebSocket), 9404 (blobs), 9425 (quotas), 9007 (MDN), 9661 (Sieve), 9610
+RFC 8620 (JMAP core), 8621 (mail), 9670 (sharing), draft-ietf-jmap-mail-sharing-03, 8887 (WebSocket), 9404 (blobs), 9425 (quotas), 9007 (MDN), 9661 (Sieve), 9610
 (contacts), 9553 (JSContact), draft-ietf-jmap-calendars-35, RFC 8030, 8291, 8292 and 9749 (Web Push and VAPID),
 4865 (FUTURERELEASE parameters), 7807 (problem details).
 
@@ -76,7 +88,8 @@ node --test 'packages/jmap/test/**/*.test.ts'
 node conformance/jmap/run.ts   # JMAP-TestSuite (see conformance/jmap/README.md)
 ```
 
-`client.test.ts` drives the server with `jmap-client-ts`; `calendars/calendars.test.ts` checks the draft-35 figures.
+`client.test.ts` drives the server with `jmap-client-ts`; `calendars/calendars.test.ts` checks the draft-35 figures;
+`sharing-matrix.test.ts` runs every `jmap` case of the sharing enforcement matrix against `createServer`.
 
 ## Limits and gaps
 
@@ -84,10 +97,11 @@ node conformance/jmap/run.ts   # JMAP-TestSuite (see conformance/jmap/README.md)
 - After a restart, Thread/changes can answer `cannotCalculateChanges` for a thread this process never saw.
 - Web Push subscriptions re-arm when their account is next used after a restart; without configured VAPID keys,
   subscriptions made before a restart stop verifying.
-- No contacts sharing (RFC 9670).
+- Sharing: see [docs/s3-jmap/STATUS.md](../../docs/s3-jmap/STATUS.md) (no SENT-BY scheduling from JMAP, per-occurrence
+  per-user overrides, CalendarAlert push for shared calendars).
 - Calendars: no recurrence expander is wired, so `expandRecurrences` over a rule answers `cannotCalculateOccurrences`
   and time-range filters of recurring events are approximate; `sendSchedulingMessages` to other participants is
-  refused; no CalendarAlert push; no `Principal/getAvailability`.
+  refused; no CalendarAlert push for shared calendars.
 
 Details: [docs/s-jmap/STATUS.md](../../docs/s-jmap/STATUS.md), [docs/s-jmap/DECISIONS.md](../../docs/s-jmap/DECISIONS.md),
 [docs/d7-jmapcal/STATUS.md](../../docs/d7-jmapcal/STATUS.md), [docs/d7-jmapcal/DECISIONS.md](../../docs/d7-jmapcal/DECISIONS.md).

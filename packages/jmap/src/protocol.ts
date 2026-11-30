@@ -1,4 +1,5 @@
 import type { AccountId, PrincipalId } from '@haraka/core'
+import type { SessionAccount } from './sharing.ts'
 
 /** RFC 8620 §3.2 Invocation: `[name, arguments, methodCallId]`. */
 export type Invocation = readonly [name: string, args: Record<string, unknown>, callId: string]
@@ -61,4 +62,17 @@ export const DEFAULT_LIMITS: CoreLimits = {
   maxCallsInRequest: 32,
   maxObjectsInGet: 500,
   maxObjectsInSet: 500,
+}
+
+/** RFC 8620 §2 Session object. */
+export interface SessionObject {
+  readonly capabilities: Readonly<Record<string, unknown>>
+  readonly accounts: Readonly<Record<string, SessionAccount>>
+  readonly primaryAccounts: Readonly<Record<string, string>>
+  readonly username: string
+  readonly apiUrl: string
+  readonly downloadUrl: string
+  readonly uploadUrl: string
+  readonly eventSourceUrl: string
+  readonly state: string
 }

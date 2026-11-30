@@ -18,7 +18,7 @@ export function watchErrors(page: Page): string[] {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   page.on('console', (m) => {
     // Failed API calls the test provokes on purpose log as resource errors with their status.
-    if (m.type() === 'error' && !/status of (401|403|404|409|503)/.test(m.text())) errors.push(m.text())
+    if (m.type() === 'error' && !/status of (400|401|403|404|409|503)/.test(m.text())) errors.push(m.text())
   })
   return errors
 }

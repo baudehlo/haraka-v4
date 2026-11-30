@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId, PrincipalId } from '@haraka/core'
 import { type AccountStore, expandMatrix, type MailView, type MatrixCase } from '@haraka/store'
@@ -290,32 +293,50 @@ async function runCase(s: SharingServer, c: MatrixCase, op: Op): Promise<string>
   }
 }
 
-describe('IMAP rows of the sharing enforcement matrix, end to end (memory store)', () => {
-  let s: SharingServer
-  before(async () => {
-    s = await startSharingServer()
-  })
-  after(() => s?.close())
-  const cases = expandMatrix()
-  const rows = [...new Set(cases.filter((c) => c.row.protocol === 'imap').map((c) => c.row))]
+const STORES: readonly { readonly name: string; readonly store: (dir: string) => Record<string, unknown> }[] = [
+  { name: 'memory', store: () => ({}) },
+  {
+    name: 'sqlite',
+    store: (dir) => ({
+      main: { driver: 'sqlite', blob: 'memory', search: 'none' },
+      sqlite: { dir: path.join(dir, 'accounts') },
+      processes: { count: 0 },
+    }),
+  },
+]
 
-  it('every IMAP row has an operation', () => {
-    assert.deepEqual(
-      rows.map((r) => r.id).filter((id) => !OPS[id]),
-      [],
-    )
-  })
-
-  for (const row of rows) {
-    const op = OPS[row.id] as Op
-    it(row.id, async () => {
-      const wrong: string[] = []
-      for (const c of cases.filter((k) => k.row === row)) {
-        const got = await runCase(s, c, op)
-        const ok = acceptable(c, op.selects === true)
-        if (!ok.includes(got)) wrong.push(`${c.actor} (${c.grant ?? '-'}): ${got}, expected ${ok.join(' / ')}`)
-      }
-      assert.deepEqual(wrong, [])
+for (const { name, store } of STORES)
+  describe(`IMAP rows of the sharing enforcement matrix, end to end (${name} store)`, () => {
+    let s: SharingServer
+    let dir: string
+    before(async () => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-s2-imap-matrix-'))
+      s = await startSharingServer(store(dir))
     })
-  }
-})
+    after(async () => {
+      await s?.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    })
+    const cases = expandMatrix()
+    const rows = [...new Set(cases.filter((c) => c.row.protocol === 'imap').map((c) => c.row))]
+
+    it('every IMAP row has an operation', () => {
+      assert.deepEqual(
+        rows.map((r) => r.id).filter((id) => !OPS[id]),
+        [],
+      )
+    })
+
+    for (const row of rows) {
+      const op = OPS[row.id] as Op
+      it(row.id, async () => {
+        const wrong: string[] = []
+        for (const c of cases.filter((k) => k.row === row)) {
+          const got = await runCase(s, c, op)
+          const ok = acceptable(c, op.selects === true)
+          if (!ok.includes(got)) wrong.push(`${c.actor} (${c.grant ?? '-'}): ${got}, expected ${ok.join(' / ')}`)
+        }
+        assert.deepEqual(wrong, [])
+      })
+    }
+  })

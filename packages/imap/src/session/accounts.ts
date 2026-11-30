@@ -39,8 +39,18 @@ export class SessionAccounts {
     this.own = own
     this.#ns = ns
     this.#signal = signal
-    this.#unwatch = sharing.watchAccess(actor, () => (this.#list = null), signal)
+    this.#unwatch = sharing.watchAccess(
+      actor,
+      () => {
+        this.#list = null
+        this.onAccess?.()
+      },
+      signal,
+    )
   }
+
+  /** Called when grants to the actor, its groups or `anyone` change (NOTIFY follows new accounts). */
+  onAccess: (() => void) | null = null
 
   get actor(): Actor {
     return this.#actor

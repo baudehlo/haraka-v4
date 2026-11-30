@@ -1,6 +1,6 @@
 import type { JsonSchema } from '../schema.ts'
 import { complete, type Tool, type ToolContext, ToolError, untrusted } from '../tools.ts'
-import { get, type Jmap, type JmapBackend, jmapFor, setErrors, USING } from './backend.ts'
+import { get, type Jmap, type JmapBackend, jmapFor, setErrors, USING, withAccount } from './backend.ts'
 
 interface Address {
   readonly name: string | null
@@ -171,7 +171,7 @@ export function mailTools(
   backend: JmapBackend,
   opts: { readonly confirmSend: boolean } = { confirmSend: true },
 ): Tool[] {
-  const open = (ctx: ToolContext) => jmapFor(backend, ctx)
+  const open = (ctx: ToolContext, args: Record<string, unknown>) => jmapFor(backend, ctx, args.account)
 
   const search: Tool = {
     name: 'mail_search',
@@ -199,7 +199,7 @@ export function mailTools(
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const jmap = open(ctx)
+      const jmap = open(ctx, args)
       const filter: Record<string, unknown> = {}
       for (const k of ['text', 'from', 'to', 'subject'] as const) if (typeof args[k] === 'string') filter[k] = args[k]
       if (typeof args.mailbox === 'string') filter.inMailbox = await resolveMailbox(jmap, args.mailbox, false)
@@ -250,7 +250,7 @@ export function mailTools(
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const r = await open(ctx).run(USING.mail, [
+      const r = await open(ctx, args).run(USING.mail, [
         [
           'Email/get',
           {
@@ -284,7 +284,7 @@ export function mailTools(
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const jmap = open(ctx)
+      const jmap = open(ctx, args)
       let threadId = args.threadId as string | undefined
       if (!threadId && typeof args.emailId === 'string') {
         const r = await jmap.run(USING.mail, [['Email/get', { ids: [args.emailId], properties: ['threadId'] }, 'g']])
@@ -319,8 +319,8 @@ export function mailTools(
     scope: 'mail:read',
     annotations: read,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    async run(_args, ctx) {
-      const r = await open(ctx).run(USING.mail, [
+    async run(args, ctx) {
+      const r = await open(ctx, args).run(USING.mail, [
         ['Mailbox/get', { properties: ['id', 'name', 'parentId', 'role', 'totalEmails', 'unreadEmails'] }, 'm'],
       ])
       return complete({ mailboxes: get(r, 'm').list })
@@ -334,7 +334,12 @@ export function mailTools(
     subject: str('Subject', { maxLength: 998 }),
     body: str('Plain text body', { maxLength: 1_000_000 }),
     inReplyTo: str('Email id this replies to: sets In-Reply-To and References', { maxLength: 255 }),
-    from: str('Send as this address (one of your identities); default your primary address', { maxLength: 320 }),
+    from: str(
+      'Send as this address: one of your identities, or an account you may send as; default your primary address',
+      {
+        maxLength: 320,
+      },
+    ),
   } satisfies Record<string, JsonSchema>
 
   /** The Email/set create object for a draft. */
@@ -345,9 +350,11 @@ export function mailTools(
       email: string
       name: string
     }[]
-    const fromAddress = typeof args.from === 'string' ? parseAddress(args.from).email.toLowerCase() : null
-    const identity = fromAddress ? identities.find((i) => i.email.toLowerCase() === fromAddress) : identities[0]
-    if (!identity) throw new ToolError(fromAddress ? `${fromAddress} is not one of your identities` : 'no identity')
+    const from = typeof args.from === 'string' ? parseAddress(args.from) : null
+    const fromAddress = from?.email.toLowerCase() ?? null
+    // another address (an account the caller may send as, SH12) goes out with the primary identity; submission checks it
+    const identity = identities.find((i) => i.email.toLowerCase() === fromAddress) ?? identities[0]
+    if (!identity) throw new ToolError('no identity')
     let subject = typeof args.subject === 'string' ? args.subject : ''
     const reply: Record<string, unknown> = {}
     if (typeof args.inReplyTo === 'string') {
@@ -369,7 +376,11 @@ export function mailTools(
       email: {
         mailboxIds: { [await resolveMailbox(jmap, 'drafts')]: true },
         keywords: { $draft: true, $seen: true },
-        from: [{ name: identity.name || null, email: identity.email }],
+        from: [
+          from && from.email.toLowerCase() !== identity.email.toLowerCase()
+            ? from
+            : { name: identity.name || null, email: identity.email },
+        ],
         ...(list('to').length ? { to: list('to') } : {}),
         ...(list('cc').length ? { cc: list('cc') } : {}),
         ...(list('bcc').length ? { bcc: list('bcc') } : {}),
@@ -394,7 +405,7 @@ export function mailTools(
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const jmap = open(ctx)
+      const jmap = open(ctx, args)
       const { email } = await draftObject(jmap, args)
       const r = await jmap.run(USING.mail, [
         [
@@ -429,7 +440,7 @@ export function mailTools(
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const jmap = open(ctx)
+      const jmap = open(ctx, args)
       const patch: Record<string, unknown> = {}
       if (typeof args.moveTo === 'string') patch.mailboxIds = { [await resolveMailbox(jmap, args.moveTo)]: true }
       if (typeof args.read === 'boolean') patch['keywords/$seen'] = args.read || null
@@ -452,7 +463,7 @@ export function mailTools(
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const jmap = open(ctx)
+      const jmap = open(ctx, args)
       const trashId = await resolveMailbox(jmap, 'trash')
       return complete(await patchEmails(jmap, args.emailIds as string[], { mailboxIds: { [trashId]: true } }))
     },
@@ -471,7 +482,7 @@ export function mailTools(
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const jmap = open(ctx)
+      const jmap = open(ctx, args)
       const composing = typeof args.draftId !== 'string'
       if (composing && !(args.to as unknown[] | undefined)?.length) throw new ToolError('give draftId, or to and body')
       const addresses = (list: unknown) => ((list as Address[] | null) ?? []).map((a) => a.email)
@@ -558,7 +569,34 @@ export function mailTools(
     },
   }
 
-  return [search, getEmail, getThread, listMailboxes, saveDraft, update, trash, send]
+  const accountList: Tool = {
+    name: 'mail_list_accounts',
+    title: 'List accounts',
+    description:
+      'Your own account and the shared or delegated accounts in your session (mail, calendars, contacts). Pass an id as `account` to the mail, calendar and contacts tools.',
+    scope: 'mail:read',
+    annotations: read,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    async run(_args, ctx) {
+      const jmap = jmapFor(backend, ctx)
+      const session = await backend.session(jmap.principal, ctx.signal)
+      const has = (caps: Readonly<Record<string, unknown>>, name: string) => `urn:ietf:params:jmap:${name}` in caps
+      return complete({
+        accounts: Object.entries(session.accounts).map(([id, a]) => ({
+          account: id,
+          name: a.name,
+          own: a.isPersonal,
+          readOnly: a.isReadOnly,
+          mail: has(a.accountCapabilities, 'mail'),
+          send: has(a.accountCapabilities, 'submission'),
+          calendars: has(a.accountCapabilities, 'calendars'),
+          contacts: has(a.accountCapabilities, 'contacts'),
+        })),
+      })
+    },
+  }
+
+  return [accountList, ...withAccount([search, getEmail, getThread, listMailboxes, saveDraft, update, trash, send])]
 }
 
 async function patchEmails(jmap: Jmap, emailIds: readonly string[], patch: Record<string, unknown>) {

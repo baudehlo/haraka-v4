@@ -54,6 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(bundle): quickstart prints DAV URLs
 - fix(queue): close the FS queue watch race
 - fix(test): keep test reports whole under force-exit
+- test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me
 - fix(groupware): write vCard 3.0 UID as text
@@ -93,6 +94,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(dav): per-user alarms, directory book
 - feat(haraka): store verify repairs the share index
 - feat(auth): LDAP principal search
+- feat(admin-ui): shared mailboxes, account shares, delegation
+- feat(jmap): sharing (RFC 9670), Delegation, send-as
+- feat(mcp): account argument, mail_list_accounts
+- feat(core): export the rights model as @haraka/core/rights
+- fix(store): admins create a missing account they manage
+- fix(store): operators resolve grantees of any tenant
 - feat(sieve): sendingCommands, includedScripts
 - feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server

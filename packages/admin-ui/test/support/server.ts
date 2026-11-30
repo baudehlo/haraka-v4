@@ -67,7 +67,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
           main: { host: '127.0.0.1', port: opts.port ?? 0 },
           ...(opts.adminToken ? { admin: { token: opts.adminToken } } : {}),
         },
-        store: { main: { driver: 'memory', blob: 'memory' } },
+        store: { main: { driver: 'memory', blob: 'memory' }, search: { dir: path.join(tmp, 'search') } },
         queue: { main: { dir: path.join(tmp, 'queue'), fsync: false } },
         outbound: { main: { me: ME } },
         auth: {
