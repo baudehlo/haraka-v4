@@ -107,7 +107,7 @@ export interface JmapServerOptions {
    * (`standaloneSharing`). Required with `groupware`.
    */
   readonly sharing?: SharingService
-  /** The directory for Principal/get and /query (RFC 9670); default: the standalone sharing's users. */
+  /** The directory for Principal/get and /query (RFC 9670); required with `sharing`. */
   readonly principals?: PrincipalResolver
   /** `store.ini [sharing] users_may_share_with_anyone`: the `anyone` principal's `mayShareWith`. */
   readonly shareWithAnyone?: boolean
@@ -235,9 +235,11 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   const channels = new Set<() => void>()
   let closed = false
   // calendar and address-book ACLs live in the groupware store's own sharing rows: those need the real service
-  if (opts.groupware && !opts.sharing) throw new Error('createJmapServer: groupware needs a sharing service')
+  if (opts.sharing ? !opts.principals : opts.groupware)
+    throw new Error('createJmapServer: groupware needs sharing, and sharing needs principals')
   const standalone = opts.sharing ? null : standaloneSharing(opts.store)
   const sharing = opts.sharing ?? (standalone as NonNullable<typeof standalone>).sharing
+  const principals = opts.principals ?? (standalone as NonNullable<typeof standalone>).principals
   const hub = new PushHub(
     (user, id) => openAccount(user, id),
     opts.log,
@@ -412,7 +414,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     actor: async (ctx: MethodContext) => (await userState(ctx.principal, ctx.signal)).actor,
     accessible: (ctx: MethodContext) => accessible(ctx.principal, ctx.signal),
     own,
-    principals: opts.principals ?? standalone?.principals ?? null,
+    principals,
     shareWithAnyone: opts.shareWithAnyone ?? false,
     sessionAccount: (account: AccessibleAccount, self: JmapPrincipal) => sessionAccount(account, self),
   }

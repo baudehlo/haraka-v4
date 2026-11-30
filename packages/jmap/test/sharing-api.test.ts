@@ -538,4 +538,219 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.equal(r.created.n.shareWith[pid(bob)].mayRename, false)
     assert.equal(r.created.n.shareWith[pid(bob)].mayReadItems, true)
   })
+
+  it('answers the edges of Principal/getAvailability, Principal/query and shareWith', async () => {
+    const { o, account, mailbox } = await owner()
+    // a tentative and a confirmed event, free/busy for bob
+    const made = await w.call(o, [
+      ['Calendar/set', { accountId: account, create: { c: { name: 'Busy' } } }, 'c'],
+      [
+        'CalendarEvent/set',
+        {
+          accountId: account,
+          create: {
+            t: {
+              calendarIds: { '#c': true },
+              title: 't',
+              start: '2026-07-01T09:00:00',
+              timeZone: 'Etc/UTC',
+              duration: 'PT1H',
+              status: 'tentative',
+            },
+            f: {
+              calendarIds: { '#c': true },
+              title: 'f',
+              start: '2026-07-02T09:00:00',
+              timeZone: 'Etc/UTC',
+              duration: 'PT1H',
+            },
+          },
+        },
+        'e',
+      ],
+    ])
+    const cal = made[0][1].created.c.id
+    one(
+      await w.call(o, [
+        [
+          'Calendar/set',
+          { accountId: account, update: { [cal]: { [`shareWith/${pid(bob)}`]: { mayReadFreeBusy: true } } } },
+          's',
+        ],
+      ]),
+    )
+    const ask = (args: Record<string, unknown>) =>
+      w.call(bob, [['Principal/getAvailability', { accountId: bob.account, id: pid(o), ...args }, 'a']])
+    const busy = one(await ask({ utcStart: '2026-07-01T00:00:00Z', utcEnd: '2026-07-03T00:00:00Z' }))
+    assert.deepEqual(
+      busy.list.map((b: Json) => [b.utcStart, b.busyStatus, b.event]),
+      [
+        ['2026-07-01T09:00:00Z', 'tentative', null],
+        ['2026-07-02T09:00:00Z', 'confirmed', null],
+      ],
+    )
+    assert.equal((await ask({ utcStart: 'x', utcEnd: '2026-07-03T00:00:00Z' }))[0][1].type, 'invalidArguments')
+    assert.equal(
+      (await ask({ utcStart: '2026-01-01T00:00:00Z', utcEnd: '2028-01-01T00:00:00Z' }))[0][1].type,
+      'invalidArguments',
+    )
+    const query = await w.call(bob, [
+      [
+        'Principal/query',
+        {
+          accountId: bob.account,
+          filter: { operator: 'OR', conditions: [{ name: 'Carol' }, { email: 'dave' }, { type: 'resource' }] },
+          sort: [{ property: 'email', isAscending: false }],
+          position: 0,
+          limit: 5,
+        },
+        'q',
+      ],
+    ])
+    assert.deepEqual(one(query).ids, [pid(CAST.carol)])
+    const bad = await w.call(o, [
+      [
+        'Mailbox/set',
+        {
+          accountId: account,
+          update: {
+            [mailbox]: { shareWith: { [pid(bob)]: { mayReadItems: 'yes' } } },
+          },
+          create: {
+            a: { name: 'A', shareWith: 'everyone' },
+            b: { name: 'B', shareWith: { [pid(bob)]: { mayFly: true } } },
+          },
+        },
+        's',
+      ],
+    ])
+    const r = one(bad)
+    assert.deepEqual(r.notUpdated[mailbox].properties, ['shareWith'])
+    assert.equal(r.notCreated.a.type, 'invalidProperties')
+    assert.equal(r.notCreated.b.type, 'invalidProperties')
+    // shareWith null removes every entry
+    one(await share(o, account, mailbox, { mayReadItems: true }))
+    one(await w.call(o, [['Mailbox/set', { accountId: account, update: { [mailbox]: { shareWith: null } } }, 's']]))
+    const after = one(
+      await w.call(o, [['Mailbox/get', { accountId: account, ids: [mailbox], properties: ['shareWith'] }, 'g']]),
+    )
+    assert.deepEqual(after.list[0].shareWith, {})
+  })
+
+  it('shares address books and calendars on create, and keeps mail out of a calendar-only share', async () => {
+    const { o, account } = await owner()
+    const made = await w.call(o, [
+      [
+        'AddressBook/set',
+        { accountId: account, create: { b: { name: 'Team', shareWith: { [pid(bob)]: { mayRead: true } } } } },
+        'b',
+      ],
+      [
+        'Calendar/set',
+        { accountId: account, create: { c: { name: 'Team', shareWith: { [pid(bob)]: { mayReadItems: true } } } } },
+        'c',
+      ],
+    ])
+    assert.ok(made[0][1].created.b.id, JSON.stringify(made[0][1]))
+    assert.equal(made[0][1].created.b.shareWith, undefined)
+    assert.ok(made[1][1].created.c.id)
+    const s = await session(bob)
+    const caps = Object.keys(s.accounts[account].accountCapabilities)
+    assert.ok(caps.includes('urn:ietf:params:jmap:contacts') && caps.includes('urn:ietf:params:jmap:calendars'))
+    assert.ok(!caps.includes('urn:ietf:params:jmap:mail'))
+    const mail = await w.call(bob, [['Mailbox/get', { accountId: account }, 'm']])
+    assert.equal(mail[0][1].type, 'accountNotSupportedByMethod')
+    const vacation = await w.call(bob, [['VacationResponse/get', { accountId: account }, 'v']])
+    assert.equal(vacation[0][1].type, 'accountNotSupportedByMethod')
+    const up = await fetch(`${w.url}/jmap/upload/${account}/`, {
+      method: 'POST',
+      headers: { authorization: `Basic ${Buffer.from(`${bob.name}:pw-${bob.id}`).toString('base64')}` },
+      body: 'x',
+    })
+    assert.equal(up.status, 404)
+    const books = one(await w.call(bob, [['AddressBook/get', { accountId: account }, 'b']]))
+    assert.equal(books.list[0].myRights.mayWrite, false)
+    assert.equal(books.list[0].shareWith, null)
+    // the sharee subscribes its own copy; the owner's stays as it was
+    const sub = one(
+      await w.call(bob, [
+        ['AddressBook/set', { accountId: account, update: { [books.list[0].id]: { isSubscribed: false } } }, 's'],
+      ]),
+    )
+    assert.equal(sub.updated[books.list[0].id], null)
+  })
+
+  it('refuses Delegation shapes it cannot store, and the owner as a delegate', async () => {
+    const { o, account } = await owner()
+    const r = one(
+      await w.call(o, [
+        [
+          'Delegation/set',
+          {
+            accountId: account,
+            create: {
+              a: { principalId: pid(bob), rights: 'all' },
+              b: { principalId: pid(bob), rights: { mailbox: 7 } },
+              c: { rights: {} },
+              d: { principalId: pid(o), rights: { mailbox: 'lr' } },
+              e: { principalId: pid(bob), colour: 'red' },
+            },
+          },
+          's',
+        ],
+      ]),
+    )
+    assert.deepEqual(r.notCreated.a.properties, ['rights'])
+    assert.deepEqual(r.notCreated.b.properties, ['rights/mailbox'])
+    assert.deepEqual(r.notCreated.c.properties, ['principalId'])
+    assert.equal(r.notCreated.d.type, 'invalidProperties')
+    assert.deepEqual(r.notCreated.e.properties, ['colour'])
+  })
+
+  it('reads and refuses identities of another account by id; the own account may add a send-as identity', async () => {
+    const { o, account } = await owner()
+    one(
+      await w.call(o, [
+        ['Delegation/set', { accountId: account, create: { b: { principalId: pid(bob), send: 'as' } } }, 's'],
+      ]),
+    )
+    const all = one(await w.call(bob, [['Identity/get', { accountId: account }, 'i']]))
+    const res = await w.call(bob, [
+      ['Identity/get', { accountId: account, ids: [all.list[0].id, 'nope'], properties: ['email'] }, 'g'],
+      [
+        'Identity/set',
+        { accountId: account, update: { [all.list[0].id]: { name: 'x' } }, destroy: [all.list[0].id] },
+        's',
+      ],
+      ['Identity/set', { accountId: bob.account, create: { boss: { email: o.emails[0], name: 'For the boss' } } }, 'o'],
+    ])
+    assert.deepEqual(res[0][1].list, [{ id: all.list[0].id, email: o.emails[0] }])
+    assert.deepEqual(res[0][1].notFound, ['nope'])
+    assert.equal(res[1][1].notUpdated[all.list[0].id].type, 'forbidden')
+    assert.equal(res[1][1].notDestroyed[all.list[0].id].type, 'forbidden')
+    assert.ok(res[2][1].created.boss.id)
+    // without the right, no identities and no send-as identity
+    one(await w.call(o, [['Delegation/set', { accountId: account, destroy: [pid(bob)] }, 's']]))
+    const { o: other } = await owner()
+    const none = await w.call(bob, [
+      ['Identity/set', { accountId: bob.account, create: { x: { email: other.emails[0] } } }, 's'],
+    ])
+    assert.equal(none[0][1].notCreated.x.type, 'forbiddenFrom')
+  })
+
+  it('lists ShareNotifications newest last by default and counts them on request', async () => {
+    const { o, account, mailbox } = await owner()
+    one(await share(o, account, mailbox, { mayReadItems: true }))
+    const q = one(
+      await w.call(bob, [
+        [
+          'ShareNotification/query',
+          { accountId: bob.account, filter: { before: '2999-01-01T00:00:00Z', after: null }, calculateTotal: true },
+          'q',
+        ],
+      ]),
+    )
+    assert.ok(q.total >= 1)
+    assert.equal(q.ids.length, q.total)
+  })
 })

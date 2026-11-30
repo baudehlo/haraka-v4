@@ -23,7 +23,7 @@ import type { JmapAccount } from './account.ts'
 import type { MethodContext } from './dispatch.ts'
 import type { JmapPrincipal } from './protocol.ts'
 import { isObject } from './args.ts'
-import { invalidProperties, SetError } from './errors.ts'
+import { invalidProperties } from './errors.ts'
 import { applyPatch } from './standard.ts'
 import { granteeOfJmapId, jmapPrincipalId, type SessionAccount } from './sharing.ts'
 
@@ -69,7 +69,7 @@ export function shareWithChanges(
   next: unknown,
   owner: string | undefined,
 ): ShareChange[] {
-  if (next !== null && !isObject(next)) throw invalidProperties(['shareWith'])
+  if (next !== null && next !== undefined && !isObject(next)) throw invalidProperties(['shareWith'])
   const wanted = (next ?? {}) as Record<string, unknown>
   const out: ShareChange[] = []
   for (const id of new Set([...Object.keys(current), ...Object.keys(wanted)])) {
@@ -128,8 +128,8 @@ export interface SharingContext {
   accessible(ctx: MethodContext): Promise<readonly AccessibleAccount[]>
   /** The user's own account; `accountNotSupportedByMethod` for any other. */
   own(ctx: MethodContext, accountId: string): Promise<JmapAccount>
-  /** The directory (Principal/get, /query); null when the server has none. */
-  readonly principals: PrincipalResolver | null
+  /** The directory (Principal/get, /query). */
+  readonly principals: PrincipalResolver
   /** `store.ini [sharing] users_may_share_with_anyone`. */
   readonly shareWithAnyone: boolean
   /** The RFC 8620 Account object of an accessible account, as the session shows it. */
@@ -148,10 +148,8 @@ export async function writeCollectionShares(
   origin: GroupwareOrigin,
   signal?: Cancellable,
 ) {
-  if (!changes.length) return
-  if (!isView(store)) throw new SetError('forbidden', 'sharing is not available')
   for (const c of changes)
-    await store.setAcl(
+    await (store as GroupwareView).setAcl(
       collection,
       c.rights === null ? { identifier: c.grantee, rights: null } : { identifier: c.grantee, rights: c.rights },
       origin,

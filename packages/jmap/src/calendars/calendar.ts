@@ -181,9 +181,13 @@ export function calendarMethodsOf(resolve: AccountResolver, gw: Groupware): [str
         })
         calendars.set(made.id, made)
         ctx.createdIds.set(cid, made.id)
-        const { name: _n, ...serverSet } = calendarOf(made)
-        const normalised = normalisedShareWith('calendar', shares, serverSet.shareWith as never)
-        result.created[cid] = { ...serverSet, ...(normalised ? { shareWith: normalised } : {}) }
+        const { name: _n, shareWith: given, ...serverSet } = calendarOf(made)
+        const normalised = normalisedShareWith('calendar', shares, given as never)
+        // RFC 8620 §5.3: shareWith comes back only when the client did not send it or the server changed it
+        result.created[cid] = {
+          ...serverSet,
+          ...(shareWith === undefined ? { shareWith: given } : normalised ? { shareWith: normalised } : {}),
+        }
       })
     for (const [rawId, patch] of Object.entries(update))
       await result.each('update', rawId, ctx, async () => {

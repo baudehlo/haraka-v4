@@ -50,14 +50,13 @@ export function principalMethods(shared: SharingContext, calendars: Groupware | 
   async function find(ctx: MethodContext, id: string): Promise<SharingPrincipal | 'anyone' | null> {
     const grantee = granteeOfJmapId(id)
     if (grantee === 'anyone') return 'anyone'
-    if (grantee === null || !shared.principals) return null
+    if (grantee === null) return null
     const p = await shared.principals.principal(grantee as PrincipalId, ctx.signal)
     const actor = await shared.actor(ctx)
     return p && !p.disabled && SHOWN.includes(p.kind) && p.tenant === actor.tenant ? p : null
   }
 
   async function all(ctx: MethodContext, text?: string): Promise<SharingPrincipal[]> {
-    if (!shared.principals) return []
     const actor = await shared.actor(ctx)
     const out: SharingPrincipal[] = []
     let after: string | undefined
@@ -92,6 +91,7 @@ export function principalMethods(shared: SharingContext, calendars: Groupware | 
       }
     const accessible = (await shared.accessible(ctx)).filter((a) => a.owner.id === p.id)
     const email = p.emails[0] ?? null
+    const address = email && `mailto:${email}`
     const calendarAccount = accessible.find((a) => a.kinds.includes('calendar'))?.account ?? null
     return {
       id: jmapPrincipalId(p.id),
@@ -108,8 +108,8 @@ export function principalMethods(shared: SharingContext, calendars: Groupware | 
                 accountId: calendarAccount,
                 mayGetAvailability: true,
                 mayShareWith: isTarget(p),
-                calendarAddress: email === null ? null : `mailto:${email}`,
-                sendTo: email === null ? null : { imip: `mailto:${email}` },
+                calendarAddress: address,
+                sendTo: address && { imip: address },
               },
             }
           : {}),
