@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer, type Server } from 'haraka'
+import { connectApp } from './oauth-app.ts'
 
 const repo = fileURLToPath(new URL('../../../../', import.meta.url))
 export const ALICE = { username: 'alice@suite.test', password: 'alice-dev-password' }
@@ -55,6 +56,9 @@ async function start(root: string): Promise<() => Promise<void>> {
     )
   }
   await rm(path.join(dir, 'jmap.ini'), { force: true })
+  // @haraka/mcp, so the OAuth grants the Connected apps settings list exist
+  await writeFile(path.join(dir, 'services'), `${await readFile(path.join(dir, 'services'), 'utf8')}@haraka/mcp\n`)
+  await writeFile(path.join(dir, 'mcp.ini'), '[main]\nenabled=true\n')
   await writeFile(path.join(dir, 'log.ini'), '[main]\nlevel=warn\n')
   await writeFile(
     path.join(dir, 'auth.ini'),
@@ -67,6 +71,7 @@ async function start(root: string): Promise<() => Promise<void>> {
   const base = `http://127.0.0.1:${http.port}`
   process.env.WEBMAIL_SUITE_URL = base
   await seed(base)
+  await connectApp(base, ALICE, 'Assistant Desktop', ['mail:read', 'mail:send', 'calendar:read'])
   return async () => {
     await server.close()
     await rm(root, { recursive: true, force: true })
