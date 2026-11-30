@@ -21,7 +21,15 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   `maxDelayedSend`, else in the client), send later, `$answered`/`$forwarded`, Sent move.
 - Search: free text and `from: to: cc: bcc: subject: body: in: has: is: before: after: larger: smaller:`, quotes,
   `-`, `OR`, parentheses; matches highlighted from SearchSnippet/get as text.
-- Settings: identities, VacationResponse, appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
+- Calendar (draft-ietf-jmap-calendars-35, when the session offers it): day, week, month and agenda views with
+  keyboard shortcuts; calendars with colours, show/hide, rename, new, delete; an event editor (all day, time zones,
+  repeat presets and custom rules, alerts, location, description, participants as a list); drag to move and resize;
+  "this event / this and following / all events" for repeating events; occurrences expanded by the server; live
+  updates by push; CalendarAlert notifications.
+- Contacts (RFC 9610): address books; a list sorted by name with server search; card view and editor (names,
+  emails, phones, addresses, organisation, notes, photo); "Add to contacts" from a message.
+- Invitations: a text/calendar part shows an event card with "Add to calendar" (CalendarEvent/parse, then set).
+- Settings: identities, VacationResponse, connected apps (OAuth/MCP clients, with Disconnect), appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
   Sieve through JMAP Sieve, with a raw editor).
 - Security: DOMPurify plus a sandboxed `srcdoc` frame with its own CSP, remote images blocked until allowed, `cid:`
   images, noopener links; cookie sign-in with an in-memory CSRF token; nothing secret in storage.
@@ -51,7 +59,8 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 ## Standards
 
 RFC 8620 and 8621 (JMAP client), 9425 (quota display), 9661 (Sieve scripts), 9610 (contacts), RFC 4865 HOLDFOR
-through JMAP submission; Content Security Policy Level 3.
+through JMAP submission; draft-ietf-jmap-calendars-35 and JSCalendar (RFC 8984, jscalendarbis); Content Security
+Policy Level 3.
 
 ## Depends on / used by
 
@@ -63,7 +72,7 @@ through JMAP submission; Content Security Policy Level 3.
 ```sh
 node --test 'packages/webmail/test/**/*.test.ts'
 npm run e2e -w @haraka/webmail          # Playwright (Chromium) against an in-memory JMAP server
-npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root)
+npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root), calendar included
 npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite
 npm run dev -w @haraka/webmail          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password
 ```
@@ -75,4 +84,10 @@ The UI components in `ui/` are outside the node coverage gate; Playwright tests 
 - Web Push delivery is not tested end to end (headless Chromium has no push service).
 - Rich text has no inline images or tables; no rich-text signatures.
 
-Details: [docs/webmail/STATUS.md](../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../docs/webmail/DECISIONS.md).
+- Calendar: the display zone is the browser's; no undo, no event search; invitations are not sent and
+  Accept/Decline are not offered (scheduling waits for D6).
+- Contacts: no groups, no vCard import/export.
+
+Details: [docs/webmail/STATUS.md](../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../docs/webmail/DECISIONS.md),
+calendar and contacts: [docs/d8-webcal/STATUS.md](../../docs/d8-webcal/STATUS.md),
+[docs/d8-webcal/DECISIONS.md](../../docs/d8-webcal/DECISIONS.md).

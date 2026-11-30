@@ -9,7 +9,7 @@ import { JmapAccount } from './account.ts'
 import type { Authenticator } from './auth.ts'
 import { blobBytes, blobMethods, resolveBlob, storeUpload, UploadTooLarge } from './blob.ts'
 import { dispatch, type MethodContext, type MethodSpec, parseRequest } from './dispatch.ts'
-import { MethodError, type MethodErrorType, type RequestError } from './errors.ts'
+import { MethodError, type MethodErrorType, RequestError } from './errors.ts'
 import { emailMethods } from './mail/email.ts'
 import { emailSetMethods } from './mail/email-set.ts'
 import { identityMethods } from './mail/identity.ts'
@@ -19,7 +19,7 @@ import { COLLATIONS, queryMethods } from './mail/query.ts'
 import { defaultRoute, MAX_DELAYED_SEND, type SubmissionRoute, submissionMethods } from './mail/submission.ts'
 import { snippetMethods, threadMethods } from './mail/thread.ts'
 import { vacationMethods } from './mail/vacation.ts'
-import { CAP, type CoreLimits, DEFAULT_LIMITS, type JmapPrincipal } from './protocol.ts'
+import { CAP, type CoreLimits, DEFAULT_LIMITS, type JmapPrincipal, type JmapResponse } from './protocol.ts'
 import { type Changed, PushHub, type TypeState } from './push/hub.ts'
 import { toBase64url } from './push/base64url.ts'
 import { WebPush } from './push/subscription.ts'
@@ -155,6 +155,11 @@ export interface JmapServer {
   readonly capabilities: ReadonlySet<string>
   /** Every HTTP route under the JMAP prefixes. */
   handle(request: Request, signal?: Cancellable): Promise<Response>
+  /**
+   * Runs a Request object for `principal` in process, as POST /jmap/api does: the same methods, limits, access checks,
+   * state and push (the MCP tools use it). Throws the RequestError of a malformed request or a full slot.
+   */
+  call(principal: JmapPrincipal, request: unknown, signal?: Cancellable): Promise<JmapResponse>
   /** RFC 8887: the `upgrade` event of a node:http server for `/jmap/ws`. */
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>
   /** Open accounts and live push channels. */
@@ -422,6 +427,26 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     }
   }
 
+  async function call(principal: JmapPrincipal, body: unknown, signal?: Cancellable): Promise<JmapResponse> {
+    const release = acquire(inFlight, principal.username, limits.maxConcurrentRequests)
+    if (!release) throw new RequestError('limit', 'too many concurrent requests', { limit: 'maxConcurrentRequests' })
+    try {
+      const req = parseRequest(body, limits, capabilities)
+      const state = sessionObject(principal, opts.publicUrl?.replace(/\/$/, '') ?? '').state
+      return await dispatch(req, {
+        methods,
+        capabilities,
+        limits,
+        principal,
+        log: requestLog(principal),
+        signal,
+        sessionState: () => state,
+      })
+    } finally {
+      release()
+    }
+  }
+
   async function upload(request: Request, principal: JmapPrincipal, accountId: string, signal: Cancellable) {
     if (request.method !== 'POST') return problem(405, 'about:blank', 'POST only')
     if (accountId !== principal.accountId) return problem(404, 'about:blank', 'no such account')
@@ -657,6 +682,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     methods,
     capabilities,
     handle,
+    call,
     upgrade,
     stats: () => ({ accounts: accounts.size, channels: channels.size }),
     calendarNotification: async (principal, n) => recordCalendarEventNotification(await openAccount(principal), n),

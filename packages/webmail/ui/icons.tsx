@@ -25,6 +25,8 @@ const paths: Record<string, string> = {
   junk: 'M12 3l9 16H3zM12 10v4',
   plus: 'M12 5v14M5 12h14',
   logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  contacts: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 20a8 8 0 0116 0',
   image: 'M4 5h16v14H4zM8 10a1 1 0 100 2 1 1 0 000-2M4 17l5-5 4 4 3-3 4 4',
 }
 

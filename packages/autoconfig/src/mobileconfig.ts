@@ -28,45 +28,72 @@ function plist(v: PlistValue, indent: string): string {
 }
 
 /**
- * An unsigned Apple configuration profile with one `com.apple.mail.managed` payload (Apple's Configuration Profile
- * Reference). iOS and macOS install it after a warning that it is unsigned; the password is asked for on install.
- * Null when there is no IMAP (or POP3) and submission endpoint to describe.
+ * An unsigned Apple configuration profile (Apple's Configuration Profile Reference, github.com/apple/device-management)
+ * that sets up mail (`com.apple.mail.managed`), calendars (`com.apple.caldav.account`) and contacts
+ * (`com.apple.carddav.account`) in one install. iOS and macOS warn that it is unsigned and ask for the password (an
+ * app password) per account. Null when there is nothing to describe.
  */
 export function mobileconfig(s: ClientSettings, email: string): string | null {
-  const incoming = s.imap ?? s.pop3
-  const outgoing = s.submission[0]
-  if (!incoming || !outgoing) return null
   const domain = email.slice(email.lastIndexOf('@') + 1)
   const reverse = domain.split('.').reverse().join('.')
-  const mail = {
-    PayloadType: 'com.apple.mail.managed',
-    PayloadVersion: 1,
-    PayloadIdentifier: `${reverse}.mail.${nameUuid(`${email}/mail`)}`,
-    PayloadUUID: nameUuid(`${email}/mail`),
-    PayloadDisplayName: s.name || domain,
-    EmailAccountDescription: s.name || domain,
-    EmailAccountName: email,
-    EmailAccountType: s.imap ? 'EmailTypeIMAP' : 'EmailTypePOP',
-    EmailAddress: email,
-    IncomingMailServerHostName: incoming.host,
-    IncomingMailServerPortNumber: incoming.port,
-    IncomingMailServerUseSSL: true,
-    IncomingMailServerAuthentication: 'EmailAuthPassword',
-    IncomingMailServerUsername: email,
-    OutgoingMailServerHostName: outgoing.host,
-    OutgoingMailServerPortNumber: outgoing.port,
-    OutgoingMailServerUseSSL: true,
-    OutgoingMailServerAuthentication: 'EmailAuthPassword',
-    OutgoingMailServerUsername: email,
-    OutgoingPasswordSameAsIncomingPassword: true,
-    PreventMove: false,
-    PreventAppSheet: false,
-    SMIMEEnabled: false,
-    allowMailDrop: true,
+  const label = s.name || domain
+  const ids = (kind: string) => ({
+    PayloadIdentifier: `${reverse}.${kind}.${nameUuid(`${email}/${kind}`)}`,
+    PayloadUUID: nameUuid(`${email}/${kind}`),
+  })
+  const payloads: Record<string, PlistValue>[] = []
+  const incoming = s.imap ?? s.pop3
+  const outgoing = s.submission[0]
+  if (incoming && outgoing)
+    payloads.push({
+      PayloadType: 'com.apple.mail.managed',
+      PayloadVersion: 1,
+      ...ids('mail'),
+      PayloadDisplayName: label,
+      EmailAccountDescription: label,
+      EmailAccountName: email,
+      EmailAccountType: s.imap ? 'EmailTypeIMAP' : 'EmailTypePOP',
+      EmailAddress: email,
+      IncomingMailServerHostName: incoming.host,
+      IncomingMailServerPortNumber: incoming.port,
+      IncomingMailServerUseSSL: true,
+      IncomingMailServerAuthentication: 'EmailAuthPassword',
+      IncomingMailServerUsername: email,
+      OutgoingMailServerHostName: outgoing.host,
+      OutgoingMailServerPortNumber: outgoing.port,
+      OutgoingMailServerUseSSL: true,
+      OutgoingMailServerAuthentication: 'EmailAuthPassword',
+      OutgoingMailServerUsername: email,
+      OutgoingPasswordSameAsIncomingPassword: true,
+      PreventMove: false,
+      PreventAppSheet: false,
+      SMIMEEnabled: false,
+      allowMailDrop: true,
+    })
+  if (s.dav) {
+    // The principal URL is the context path: the account id is not exposed to an unauthenticated download, and the
+    // client finds its principal there with DAV:current-user-principal (RFC 6764 §6, step 5).
+    for (const [kind, prefix, what] of [
+      ['caldav', 'CalDAV', 'calendars'],
+      ['carddav', 'CardDAV', 'contacts'],
+    ] as const)
+      payloads.push({
+        PayloadType: `com.apple.${kind}.account`,
+        PayloadVersion: 1,
+        ...ids(kind),
+        PayloadDisplayName: `${label} ${what}`,
+        [`${prefix}AccountDescription`]: `${label} ${what}`,
+        [`${prefix}HostName`]: s.dav.host,
+        [`${prefix}Port`]: s.dav.port,
+        [`${prefix}UseSSL`]: s.dav.secure,
+        [`${prefix}PrincipalURL`]: s.dav.url,
+        [`${prefix}Username`]: email,
+      })
   }
+  if (payloads.length === 0) return null
   const profile = {
-    PayloadContent: [mail],
-    PayloadDisplayName: `${s.name || domain} mail (${email})`,
+    PayloadContent: payloads,
+    PayloadDisplayName: `${label} (${email})`,
     PayloadIdentifier: `${reverse}.profile.${nameUuid(email)}`,
     PayloadRemovalDisallowed: false,
     PayloadType: 'Configuration',

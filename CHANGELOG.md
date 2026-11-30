@@ -44,6 +44,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(haraka): store.ini postgres, s3 and notifier choices
 - feat(haraka): store drivers from plugins via extension point
 - feat(dav): CalDAV (RFC 4791)
+- feat(autoconfig): CalDAV/CardDAV in Apple profile
+- feat(autoconfig): DAV entries in Thunderbird config
+- feat(onboard): RFC 6764 SRV and TXT records
+- feat(onboard): doctor checks DAV well-known
+- feat(bundle): quickstart prints DAV URLs
 - fix(queue): close the FS queue watch race
 - fix(test): keep test reports whole under force-exit
 - fix(groupware): refuse control chars and repeated UID
@@ -61,6 +66,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(bundle): haraka quickstart
 - feat(bundle): Dockerfile and Compose example
 - feat(webmail): Sieve filter editor
+- feat(webmail): calendar views and event editor
+- feat(webmail): contacts screen
+- feat(webmail): invitation card in the mail view
+- feat(webmail): Connected apps in Settings
+- feat(mcp): MCP server at /mcp with mail, calendar tools
+- feat(mcp): operator tools and haraka mcp stdio
+- feat(admin-ui): Connected apps
+- feat(auth): OAuth 2.1 authorization server
+- fix(auth): consent page works in real browsers
+- feat(jmap): JmapServer.call for in-process requests
 - feat(search-postgres): Postgres search index driver
 - feat(blob-pack): segment-file blob store
 - feat(sieve): Sieve interpreter and delivery runner

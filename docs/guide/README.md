@@ -41,7 +41,7 @@ docker compose -f packages/bundle/docker/compose.yaml up -d
 | 465 | submission over implicit TLS |
 | 143 / 993 | IMAP (STARTTLS) / IMAPS |
 | 4190 | ManageSieve |
-| 443 | HTTPS: webmail, JMAP, admin, autoconfig, MTA-STS policy |
+| 443 | HTTPS: webmail, JMAP, CalDAV/CardDAV, admin, autoconfig, MTA-STS policy |
 
 Listeners are `[listener:<name>]` sections in `smtp.ini`, `imap.ini`, `managesieve.ini`, `http.ini`.
 
@@ -55,6 +55,7 @@ Publish the records quickstart prints (also shown in the admin UI under the doma
 - DMARC `TXT` at `_dmarc.<domain>` (starts at `p=quarantine`).
 - MTA-STS (`_mta-sts` TXT and the `mta-sts` host), TLS-RPT (`_smtp._tls`).
 - SRV records for client setup, and `autoconfig`/`autodiscover` names.
+- CalDAV/CardDAV discovery (RFC 6764): `SRV` and `TXT path=/dav/` at `_caldavs._tcp` and `_carddavs._tcp`.
 
 Ask your hosting provider to set the reverse DNS (PTR) of each address to the mail host. Re-run the DNS check from the
 admin UI after publishing.
@@ -84,6 +85,32 @@ Thunderbird, Outlook and Apple Mail configure themselves from the email address 
 
 The username is the full email address.
 
+## Calendars and contacts
+
+Every account has a calendar (`Calendar`) and an address book (`Contacts`), created on its first use. They sync over
+CalDAV and CardDAV at `https://<host>/dav/` and over JMAP; the webmail uses JMAP. Quickstart prints both URLs.
+
+Use an app password with the `http` scope for each calendar or contacts app (see [Domains and users](#domains-and-users)).
+The username is the full email address.
+
+- **iPhone, iPad, Mac**: open `https://<host>/mobileconfig?email=<you@domain>` in Safari and install the profile
+  (Settings → General → VPN & Device Management on iOS; System Settings → Privacy & Security → Profiles on macOS). One
+  profile adds the mail, calendar and contacts accounts; each asks for the app password. The profile is unsigned, so
+  the device warns once.
+  Without the profile: Settings → Calendar → Accounts → Add Account → Other → Add CalDAV Account, server `<host>`
+  (contacts: Add CardDAV Account).
+- **Thunderbird**: add the mail account first. Its autoconfig file names the CalDAV and CardDAV URL. To add them by
+  hand: Address Book → New Address Book → Add CardDAV Address Book, and Calendar → New Calendar → On the Network, both
+  with your address and `https://<host>/dav/`.
+- **DAVx⁵ (Android)**: add an account with "Login with email address" and the app password. It finds the server from
+  the `_caldavs._tcp`/`_carddavs._tcp` records. Without them, choose "Login with URL and user name" and enter
+  `https://<host>/dav/`.
+
+Discovery from a bare address needs the SRV and TXT records from [DNS](#dns). Without them, clients try
+`https://<domain>/.well-known/caldav` and `/.well-known/carddav`. The mail host answers both with a redirect to
+`/dav/`; if your domain's website runs elsewhere, have it redirect both paths to `https://<host>/dav/`. The DNS check
+tests the records and the redirects.
+
 ## Webmail
 
 `https://<host>/webmail/`. Sign in with your address and password. Press `?` for the keyboard shortcuts. Search
@@ -95,6 +122,12 @@ signatures and the vacation reply.
 Filters are Sieve scripts (RFC 5228). Edit them in the webmail, or with any ManageSieve client on port 4190.
 `fileinto`, `vacation`, `redirect`, `reject`, `imap4flags` and most RFC extensions work. A vacation reply goes once per
 sender per period.
+
+## AI assistants (MCP)
+
+Assistants such as Claude, VS Code or Cursor connect to `https://<mail host>/mcp` and, after you allow them in the
+browser, read and organise mail, calendars, contacts and filters as you. Sending needs its own permission. Setup per
+client, permissions and how to disconnect: [ai-assistants.md](ai-assistants.md).
 
 ## Milters, policy servers and scanners
 

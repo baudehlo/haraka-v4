@@ -4,12 +4,18 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AuthClient } from '../src/auth.ts'
 import { type Draft, draftFromEmail, emptyDraft, forwardDraft, replyDraft, textToHtml } from '../src/compose.ts'
 import type { RuntimeConfig } from '../src/runtime-config.ts'
-import { KeyMap } from '../src/keys.ts'
+import { type Command, KeyMap } from '../src/keys.ts'
+import type { CalendarAlert } from '../src/cal/types.ts'
 import { formatRoute, parseRoute, type Route } from '../src/routes.ts'
 import { createSanitiser } from '../src/sanitise.ts'
+import { CalendarModel } from '../src/state/calendar.ts'
+import { ContactsModel } from '../src/state/contacts.ts'
 import { ComposeController } from '../src/state/compose.ts'
 import type { MailModel } from '../src/state/mail.ts'
+import { CalendarAlerts } from './calendar-alerts.tsx'
+import { CalendarScreen } from './calendar.tsx'
 import { ComposePane } from './compose.tsx'
+import { ContactsScreen } from './contacts.tsx'
 import { HelpDialog, MoveDialog, ToastView } from './dialogs.tsx'
 import { type AppContext, Ctx, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
@@ -23,6 +29,27 @@ import { composeMode } from './theme.ts'
 const sanitise = createSanitiser(DOMPurify)
 const composeKeys = new WeakMap<ComposeController, number>()
 let composeSeq = 0
+
+/** The locale's first day of the week (0 = Sunday), Monday when the browser does not say. */
+function firstDayOfWeek(): number {
+  const locale = new Intl.Locale(navigator.language) as Intl.Locale & {
+    getWeekInfo?: () => { firstDay: number }
+    weekInfo?: { firstDay: number }
+  }
+  return ((locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 1) % 7
+}
+
+/** Commands every screen understands; the rest belong to the screen's own key mode. */
+const GLOBAL_COMMANDS: readonly Command[] = [
+  'help',
+  'goInbox',
+  'goDrafts',
+  'goSent',
+  'goArchive',
+  'goTrash',
+  'goCalendar',
+  'goContacts',
+]
 
 const inField = (t: EventTarget | null): boolean =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
@@ -46,6 +73,12 @@ export function App({
   const open = useStore(model.store, (s) => s.open !== null)
   const search = useRef<HTMLInputElement>(null)
   const keys = useMemo(() => new KeyMap(), [])
+  const calendar = useMemo(
+    () => new CalendarModel(model.client, { notify: (m, e) => model.notify(m, e), firstDay: firstDayOfWeek() }),
+    [model],
+  )
+  const contacts = useMemo(() => new ContactsModel(model.client), [model])
+  const screenKeys = useMemo<AppContext['screenKeys']>(() => ({ current: null }), [])
 
   const navigate = useCallback((hash: string) => {
     if (location.hash === hash) setRoute(parseRoute(hash))
@@ -82,8 +115,19 @@ export function App({
   )
 
   const ctx: AppContext = useMemo(
-    () => ({ model, auth, config, sanitise, compose: openCompose, editDraft, navigate }),
-    [model, auth, config, openCompose, editDraft, navigate],
+    () => ({
+      model,
+      calendar,
+      contacts,
+      screenKeys,
+      auth,
+      config,
+      sanitise,
+      compose: openCompose,
+      editDraft,
+      navigate,
+    }),
+    [model, calendar, contacts, screenKeys, auth, config, openCompose, editDraft, navigate],
   )
 
   useEffect(() => {
@@ -97,11 +141,28 @@ export function App({
     const ac = new AbortController()
     model.start().then(() => {
       model.client
-        .push((c) => model.applyChange(c), ac.signal, { onOpen: () => model.resync().catch(() => {}) })
+        .push(
+          (c) => {
+            model.applyChange(c)
+            calendar.applyChange(c).catch(() => {})
+            contacts.applyChange(c).catch(() => {})
+          },
+          ac.signal,
+          {
+            onOpen: () => {
+              model.resync().catch(() => {})
+              calendar.resync().catch(() => {})
+              contacts.resync().catch(() => {})
+            },
+            onEvent: (event, data) => {
+              if (event === 'calendarAlert') calendar.alert(data as CalendarAlert).catch(() => {})
+            },
+          },
+        )
         .catch(() => {})
     })
     return () => ac.abort()
-  }, [model])
+  }, [model, calendar, contacts])
 
   // The route drives the view.
   useEffect(() => {
@@ -155,14 +216,19 @@ export function App({
         if (e.key === 'Escape') setDialog(null)
         return
       }
-      const command = keys.command({
-        key: e.key,
-        ctrlKey: e.ctrlKey,
-        metaKey: e.metaKey,
-        altKey: e.altKey,
-        inField: inField(e.target),
-      })
+      const mode = route.kind === 'calendar' || route.kind === 'contacts' ? route.kind : 'mail'
+      const command = keys.command(
+        { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, inField: inField(e.target) },
+        mode,
+      )
       if (command === null) return
+      if (mode !== 'mail') {
+        if (screenKeys.current?.(command)) {
+          e.preventDefault()
+          return
+        }
+        if (!GLOBAL_COMMANDS.includes(command)) return
+      }
       if (compose !== null && !['back', 'send', 'undo'].includes(command)) return
       const s = model.state
       const goto = (role: string): void => {
@@ -206,13 +272,15 @@ export function App({
         goSent: () => goto('sent'),
         goArchive: () => goto('archive'),
         goTrash: () => goto('trash'),
+        goCalendar: () => calendar.available && navigate('#/calendar'),
+        goContacts: () => contacts.available && navigate('#/contacts'),
       }
       e.preventDefault()
       Promise.resolve(run[command]?.()).catch(() => {})
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [dialog, compose, keys, model, navigate, reply, openCompose, backToList])
+  }, [dialog, compose, keys, model, navigate, reply, openCompose, backToList, route, screenKeys, calendar])
 
   const [query, setQuery] = useState(view.search)
   useEffect(() => setQuery(view.search), [view.search])
@@ -232,7 +300,10 @@ export function App({
 
   return (
     <Ctx.Provider value={ctx}>
-      <div class={`app${open || compose ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}`} data-status={status}>
+      <div
+        class={`app${(route.kind === 'contacts' ? route.card !== null : open || compose) ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}`}
+        data-status={status}
+      >
         <header class="topbar">
           <button type="button" class="icon-btn menu" title="Folders" onClick={() => setNavOpen((v) => !v)}>
             <Icon name="menu" label="Folders" />
@@ -262,12 +333,19 @@ export function App({
             <Icon name="logout" label="Sign out" />
           </button>
         </header>
-        <Sidebar onPick={() => setNavOpen(false)} />
+        <Sidebar
+          section={route.kind === 'calendar' || route.kind === 'contacts' ? route.kind : 'mail'}
+          onPick={() => setNavOpen(false)}
+        />
         <button type="button" class="scrim" aria-label="Close folders" onClick={() => setNavOpen(false)} />
         {route.kind === 'settings' ? (
           <Settings tab={route.tab} />
         ) : route.kind === 'scheduled' ? (
           <ScheduledView />
+        ) : route.kind === 'calendar' ? (
+          <CalendarScreen view={route.view} date={route.date} />
+        ) : route.kind === 'contacts' ? (
+          <ContactsScreen card={route.card} />
         ) : (
           <>
             <div class="list-col">
@@ -285,6 +363,7 @@ export function App({
         )}
         {dialog === 'help' ? <HelpDialog onClose={() => setDialog(null)} /> : null}
         {dialog === 'move' ? <MoveDialog onClose={() => setDialog(null)} /> : null}
+        <CalendarAlerts />
         <ToastView />
       </div>
     </Ctx.Provider>

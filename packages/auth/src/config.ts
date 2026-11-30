@@ -79,6 +79,18 @@ export const authConfigShape = {
     /** WebAuthn relying party id (a registrable domain suffix of the web host); unset = the request's host. */
     rp_id: 'host?',
   },
+  /** OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint). */
+  oauth: {
+    enabled: 'bool=true',
+    /** Issuer URL (`https://mail.example.com`); empty = each request's origin. */
+    issuer: 'string=',
+    access_ttl: 'duration=1h',
+    refresh_ttl: 'duration=30d',
+    /** RFC 7591 registration (most MCP clients in 2026 still use it). */
+    dynamic_registration: 'bool=true',
+    /** Client ID metadata documents: an https client_id is fetched from the web. */
+    client_metadata_documents: 'bool=true',
+  },
   /** First start with an empty directory: create this operator. */
   bootstrap: {
     operator: 'email?',

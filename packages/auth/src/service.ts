@@ -32,6 +32,7 @@ import type { SqlDb } from './directory/sql-db.ts'
 import { SqlKeyValueStore } from './directory/sql-kv.ts'
 import { migrate, SqlDirectory } from './directory/sql.ts'
 import { openSqliteDb } from './directory/sqlite.ts'
+import { OAuthServer } from './oauth/server.ts'
 import { createOidcVerifier } from './oidc.ts'
 import { Authenticator } from './sasl/authenticator.ts'
 import {
@@ -53,6 +54,9 @@ import { WebAuth } from './web/web-auth.ts'
 
 /** JMAP, the webmail and other HTTP services verify requests with this (`verifyRequest`). */
 export const webAuthServiceRef = createServiceRef<WebAuth>('auth.web')
+
+/** The OAuth 2.1 authorization server: resources register with it and verify its access tokens. */
+export const oauthServiceRef = createServiceRef<OAuthServer>('auth.oauth')
 
 /** The part of haraka's `ServiceContext` this service reads. */
 export interface AuthServiceContext {
@@ -79,6 +83,8 @@ export interface AuthService {
   readonly sasl: SaslServiceImpl
   readonly directory: DirectoryBackend
   readonly webAuth: WebAuth
+  /** Null when auth.ini `[oauth] enabled = false`. */
+  readonly oauth: OAuthServer | null
   readonly ban: BanService | null
   start(): Promise<void>
   drain(deadlineMs: number): Promise<void>
@@ -92,6 +98,8 @@ export interface AuthServiceSeams {
   readonly now?: () => number
   /** A directory backend for `backend = ldap` (or any other), built from auth.ini. */
   readonly directory?: (config: AuthConfig, log: Logger) => Promise<DirectoryBackend & { close?(): Promise<void> }>
+  /** Fetches OAuth client ID metadata documents. */
+  readonly fetch?: typeof fetch
 }
 
 const HEALTH_INTERVAL_MS = 30_000
@@ -404,6 +412,22 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
     ...(ban ? { bans: ban } : {}),
   })
 
+  const oauth = cfg.oauth.enabled
+    ? new OAuthServer({
+        kv,
+        webAuth,
+        directory,
+        log: ctx.log.child({ scope: 'admin', origin: 'oauth' }),
+        ...(cfg.oauth.issuer ? { issuer: cfg.oauth.issuer } : {}),
+        accessTtlSeconds: Math.ceil(cfg.oauth.access_ttl / 1000),
+        refreshTtlSeconds: Math.ceil(cfg.oauth.refresh_ttl / 1000),
+        dynamicRegistration: cfg.oauth.dynamic_registration,
+        clientMetadataDocuments: cfg.oauth.client_metadata_documents,
+        ...(seams.now ? { now: seams.now } : {}),
+        ...(seams.fetch ? { fetch: seams.fetch } : {}),
+      })
+    : null
+
   let healthy: { ok: boolean; detail: string } = { ok: true, detail: directory.name }
   const ping = async () => {
     try {
@@ -431,17 +455,29 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
     sasl,
     directory,
     webAuth,
+    oauth,
     ban,
     http: [
       mount('/auth', (request, signal, info) => webAuth.handle(request, signal, info)),
       mount('/api/v1/directory', admin),
       mount('/api/v1/me', admin),
       mount('/api/v1/bans', admin),
+      ...(oauth
+        ? [
+            mount('/oauth', (request, signal, info) => oauth.handle(request, signal, info)),
+            mount('/.well-known/oauth-authorization-server', (request, signal, info) =>
+              oauth.handle(request, signal, info),
+            ),
+            mount('/api/v1/me/oauth', (request, signal, info) => oauth.handleGrants(request, signal, info)),
+            mount('/api/v1/oauth', (request, signal, info) => oauth.handleGrants(request, signal, info)),
+          ]
+        : []),
     ],
     provides: [
       { ref: saslServiceRef as ServiceRef<unknown>, impl: sasl },
       { ref: directoryServiceRef as ServiceRef<unknown>, impl: directory },
       { ref: webAuthServiceRef as ServiceRef<unknown>, impl: webAuth },
+      ...(oauth ? [{ ref: oauthServiceRef as ServiceRef<unknown>, impl: oauth }] : []),
       ...(ban
         ? [
             { ref: authFailureSinkRef as ServiceRef<unknown>, impl: ban },

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer, type Server } from 'haraka'
+import { connectApp } from './oauth-app.ts'
 
 const repo = fileURLToPath(new URL('../../../../', import.meta.url))
 export const ALICE = { username: 'alice@suite.test', password: 'alice-dev-password' }
@@ -55,6 +56,9 @@ async function start(root: string): Promise<() => Promise<void>> {
     )
   }
   await rm(path.join(dir, 'jmap.ini'), { force: true })
+  // @haraka/mcp, so the OAuth grants the Connected apps settings list exist
+  await writeFile(path.join(dir, 'services'), `${await readFile(path.join(dir, 'services'), 'utf8')}@haraka/mcp\n`)
+  await writeFile(path.join(dir, 'mcp.ini'), '[main]\nenabled=true\n')
   await writeFile(path.join(dir, 'log.ini'), '[main]\nlevel=warn\n')
   await writeFile(
     path.join(dir, 'auth.ini'),
@@ -67,11 +71,31 @@ async function start(root: string): Promise<() => Promise<void>> {
   const base = `http://127.0.0.1:${http.port}`
   process.env.WEBMAIL_SUITE_URL = base
   await seed(base)
+  await connectApp(base, ALICE, 'Assistant Desktop', ['mail:read', 'mail:send', 'calendar:read'])
   return async () => {
     await server.close()
     await rm(root, { recursive: true, force: true })
   }
 }
+
+const INVITE = [
+  'BEGIN:VCALENDAR',
+  'VERSION:2.0',
+  'PRODID:-//suite//EN',
+  'METHOD:REQUEST',
+  'BEGIN:VEVENT',
+  'UID:planning-2026@example.net',
+  'DTSTAMP:20261001T100000Z',
+  'DTSTART;TZID=America/New_York:20261217T090000',
+  'DURATION:PT1H',
+  'SUMMARY:Planning',
+  'LOCATION:Room 4',
+  'ORGANIZER;CN=Dave Lister:mailto:dave@example.net',
+  `ATTENDEE;CN=Alice;PARTSTAT=NEEDS-ACTION:mailto:${ALICE.username}`,
+  'END:VEVENT',
+  'END:VCALENDAR',
+  '',
+].join('\r\n')
 
 async function seed(base: string): Promise<void> {
   const session = (await (await fetch(`${base}/.well-known/jmap`, { headers: { authorization: basic } })).json()) as {
@@ -134,6 +158,25 @@ async function seed(base: string): Promise<void> {
             bodyValues: { t: { value: `Body of suite message ${i}\n\n> quoted\n` } },
           }),
     }
+  }
+  // An invitation (RFC 6047 iMIP REQUEST) for the invitation card.
+  const ics = (await (
+    await fetch(`${base}/jmap/upload/${accountId}/`, {
+      method: 'POST',
+      headers: { authorization: basic, 'content-type': 'text/calendar' },
+      body: INVITE,
+    })
+  ).json()) as { blobId: string }
+  create.invite = {
+    mailboxIds: { [inbox]: true },
+    keywords: { $seen: true },
+    from: [{ name: 'Dave Lister', email: 'dave@example.net' }],
+    to: [{ name: 'Alice', email: ALICE.username }],
+    subject: 'Invitation: Planning',
+    receivedAt: '2026-10-02T09:00:00Z',
+    textBody: [{ partId: 't', type: 'text/plain' }],
+    bodyValues: { t: { value: 'You are invited to Planning.' } },
+    attachments: [{ blobId: ics.blobId, type: 'text/calendar', name: 'invite.ics', disposition: 'attachment' }],
   }
   const [name, res] = (await jmap(base, [['Email/set', { accountId, create }, 's']]))[0] as [
     string,

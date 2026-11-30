@@ -15,9 +15,20 @@ function server(kind: 'incomingServer' | 'outgoingServer', type: string, e: Endp
   ].join('\n')
 }
 
+function davEntry(kind: 'addressBook' | 'calendar', type: string, url: string): string {
+  return [
+    `  <${kind} type="${type}">`,
+    '    <username>%EMAILADDRESS%</username>',
+    '    <authentication>http-basic</authentication>',
+    `    <serverURL>${x(url)}</serverURL>`,
+    `  </${kind}>`,
+  ].join('\n')
+}
+
 /**
  * Thunderbird's autoconfig file (the "config-v1.1.xml" format, wiki.mozilla.org/Thunderbird:Autoconfiguration).
- * Logins are the full address (s-auth D7).
+ * Logins are the full address (s-auth D7). `<addressBook>` and `<calendar>` are siblings of `<emailProvider>`
+ * (Thunderbird:Autoconfiguration:ConfigFileFormat).
  */
 export function mozillaConfig(s: ClientSettings, domain: string): string {
   const lines = [
@@ -32,6 +43,7 @@ export function mozillaConfig(s: ClientSettings, domain: string): string {
   if (s.pop3) lines.push(server('incomingServer', 'pop3', s.pop3))
   for (const e of s.submission) lines.push(server('outgoingServer', 'smtp', e))
   lines.push('  </emailProvider>')
+  if (s.dav) lines.push(davEntry('addressBook', 'carddav', s.dav.url), davEntry('calendar', 'caldav', s.dav.url))
   lines.push('</clientConfig>', '')
   return lines.join('\n')
 }

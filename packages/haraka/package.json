@@ -29,6 +29,7 @@
     "@haraka/imap": "*",
     "@haraka/legacy": "*",
     "@haraka/mailauth": "*",
+    "@haraka/mcp": "*",
     "@haraka/message-index": "*",
     "@haraka/outbound": "*",
     "@haraka/plugin-bundled": "*",

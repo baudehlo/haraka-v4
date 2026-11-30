@@ -11,6 +11,8 @@ export const CAPABILITY = {
   quota: 'urn:ietf:params:jmap:quota',
   sieve: 'urn:ietf:params:jmap:sieve',
   contacts: 'urn:ietf:params:jmap:contacts',
+  calendars: 'urn:ietf:params:jmap:calendars',
+  calendarsParse: 'urn:ietf:params:jmap:calendars:parse',
 } as const
 
 export interface CoreCapability {

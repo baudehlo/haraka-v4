@@ -144,6 +144,23 @@ export class DirectoryApi {
   putAlias = (address: string, targets: readonly string[]): Promise<Alias> =>
     this.#api.put(`/directory/aliases/${seg(address)}`, { targets })
   deleteAlias = (address: string): Promise<void> => this.#api.delete(`/directory/aliases/${seg(address)}`)
+
+  /** Connected applications of any principal: operators only. */
+  grants = async (principal: string): Promise<readonly OAuthGrant[]> =>
+    (await this.#api.get<{ grants: OAuthGrant[] }>(`/oauth/grants${query({ principal })}`)).grants
+  revokeGrant = (principal: string, grant: string): Promise<void> =>
+    this.#api.delete(`/oauth/grants/${seg(grant)}${query({ principal })}`)
+}
+
+/** An application (an MCP client) the user allowed through OAuth (`@haraka/auth` grants). */
+export interface OAuthGrant {
+  readonly id: string
+  readonly client: string
+  readonly clientId: string
+  readonly resource: string
+  readonly scopes: readonly string[]
+  readonly createdAt: string
+  readonly lastUsedAt: string
 }
 
 /** `/api/v1/me/*`: every signed-in user, for their own account. */
@@ -160,6 +177,10 @@ export class MeApi {
     this.#api.post('/me/app-passwords', input)
   /** An app password or a passkey. */
   revoke = (credential: string): Promise<void> => this.#api.delete(`/me/credentials/${seg(credential)}`)
+  /** Applications (MCP clients) the user connected; revoking one ends its tokens at once. */
+  grants = async (): Promise<readonly OAuthGrant[]> =>
+    (await this.#api.get<{ grants: OAuthGrant[] }>('/me/oauth/grants')).grants
+  revokeGrant = (grant: string): Promise<void> => this.#api.delete(`/me/oauth/grants/${seg(grant)}`)
 }
 
 export interface Ban {

@@ -33,8 +33,11 @@ process; the webmail is its main client.
 - Service: `service` / `jmapService`, `jmapServiceFactory({ authenticators?, route? })`. Needs `storeServiceRef`;
   uses `queueStoreRef`, `directoryServiceRef`, `webAuthRef` (`auth.web`), `sieveScriptStoreRef` and
   `groupwareServiceRef` when present. HTTP mounts (`user` auth): `PATHS.wellKnown`, `session`, `api`, `upload`,
-  `download`, `eventSource`, `ws` (WebSocket upgrade). Health: `jmap` with server stats.
+  `download`, `eventSource`, `ws` (WebSocket upgrade). Health: `jmap` with server stats. Provides `jmapServerRef`
+  (`jmap.server`).
 - `createJmapServer(options)` → `JmapServer`, `PATHS`, `serveJmap`, `toRequest`, `writeResponse` (node:http adapter).
+  `JmapServer.call(principal, request)` runs a Request object in process with the same methods, limits and checks as
+  `POST /jmap/api` (the MCP tools use it).
 - Authenticators: `anyOf`, `directoryAuthenticator`, `tokenAuthenticator`, `webAuthenticator`,
   `principalFromDirectory`.
 - Submission routing: `defaultRoute`, `directoryRoute`.

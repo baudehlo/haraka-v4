@@ -11,7 +11,8 @@ import {
   toUtcDate,
   updateIdentity,
 } from '../src/state/settings.ts'
-import { SHORTCUTS } from '../src/keys.ts'
+import { ShortcutTable } from './dialogs.tsx'
+import { ConnectedApps } from './connected-apps.tsx'
 import { Filters } from './filters.tsx'
 import { useApp, useStore } from './hooks.ts'
 import { Notifications } from './notifications.tsx'
@@ -22,6 +23,7 @@ const TABS = [
   ['vacation', 'Vacation response'],
   ['appearance', 'Appearance'],
   ['notifications', 'Notifications'],
+  ['apps', 'Connected apps'],
   ['filters', 'Filters'],
   ['shortcuts', 'Keyboard shortcuts'],
 ] as const
@@ -51,21 +53,9 @@ export function Settings({ tab }: { tab: string }): JSX.Element {
         {current === 'vacation' ? <Vacation /> : null}
         {current === 'appearance' ? <Appearance /> : null}
         {current === 'notifications' ? <Notifications /> : null}
+        {current === 'apps' ? <ConnectedApps /> : null}
         {current === 'filters' ? <Filters /> : null}
-        {current === 'shortcuts' ? (
-          <table class="shortcuts">
-            <tbody>
-              {SHORTCUTS.map(([k, , l]) => (
-                <tr key={k}>
-                  <td>
-                    <kbd>{k}</kbd>
-                  </td>
-                  <td>{l}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : null}
+        {current === 'shortcuts' ? <ShortcutTable /> : null}
       </div>
     </section>
   )

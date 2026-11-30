@@ -50,6 +50,4 @@ async function boot(): Promise<void> {
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { type: 'module' }).catch(() => {})
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { type: 'module' }).catch(() => {})
-
 boot()

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { KeyMap, SHORTCUTS } from '../src/keys.ts'
+import { CALENDAR_SHORTCUTS, CONTACTS_SHORTCUTS, KeyMap, SHORTCUTS } from '../src/keys.ts'
 
 test('single keys, prefixes, fields and modifiers', () => {
   const k = new KeyMap()
@@ -23,4 +23,21 @@ test('single keys, prefixes, fields and modifiers', () => {
   assert.equal(k.command({ key: 'Enter', metaKey: true }), 'send')
   assert.equal(k.command({ key: 'r', metaKey: true }), null)
   assert.ok(SHORTCUTS.some(([, c]) => c === 'help'))
+})
+
+test('calendar and contacts keys; g works everywhere', () => {
+  const k = new KeyMap()
+  assert.equal(k.command({ key: 't' }, 'calendar'), 'today')
+  assert.equal(k.command({ key: 'ArrowRight' }, 'calendar'), 'nextPeriod')
+  assert.equal(k.command({ key: '3' }, 'calendar'), 'monthView')
+  assert.equal(k.command({ key: 'c' }, 'calendar'), 'newEvent')
+  assert.equal(k.command({ key: '*' }, 'calendar'), null)
+  assert.equal(k.command({ key: 'a' }, 'calendar'), 'agendaView')
+  assert.equal(k.command({ key: 'g' }, 'calendar'), null)
+  assert.equal(k.command({ key: 'c' }, 'calendar'), 'goCalendar')
+  assert.equal(k.command({ key: 'g' }, 'contacts'), null)
+  assert.equal(k.command({ key: 'p' }, 'contacts'), 'goContacts')
+  assert.equal(k.command({ key: 'c' }, 'contacts'), 'newContact')
+  assert.equal(k.command({ key: 'Enter', ctrlKey: true }, 'contacts'), null)
+  assert.ok(CALENDAR_SHORTCUTS.length > 0 && CONTACTS_SHORTCUTS.length > 0)
 })
