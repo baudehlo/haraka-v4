@@ -5,16 +5,18 @@ import { createServer, type Server } from 'haraka'
 import { JmapClient } from '../../src/jmap/client.ts'
 
 export const USER = { username: 'alice@cal.test', password: 'alice-cal-password' }
+export const BOB = { username: 'bob@cal.test', password: 'bob-cal-password' }
 
 export interface GroupwareServer {
   readonly url: string
-  /** A client signed in as alice with HTTP Basic, connected. */
-  client(): Promise<JmapClient>
+  /** A client signed in with HTTP Basic (alice unless told), connected. */
+  client(user?: { readonly username: string; readonly password: string }): Promise<JmapClient>
   close(): Promise<void>
 }
 
 const FILES: Readonly<Record<string, string>> = {
-  services: 'store\n@haraka/auth\n@haraka/jmap\n@haraka/mcp\n',
+  services: 'store\n@haraka/auth\n@haraka/jmap\n@haraka/dav\n@haraka/mcp\n',
+  'dav.ini': '[main]\nallow_insecure=true\n',
   'mcp.ini': '[main]\nenabled=true\n',
   'store.ini': '[main]\ndriver=memory\nblob=memory\nsearch=none\n',
   'http.ini': '[main]\nhost=127.0.0.1\nport=0\n',
@@ -23,13 +25,16 @@ const FILES: Readonly<Record<string, string>> = {
   me: 'mail.cal.test\n',
   'accounts.json': JSON.stringify({
     domains: ['cal.test'],
-    accounts: [{ login: USER.username, password: USER.password }],
+    accounts: [
+      { login: USER.username, password: USER.password },
+      { login: BOB.username, password: BOB.password },
+    ],
   }),
 }
 
 /**
  * The real server with the store, @haraka/auth, @haraka/jmap (JMAP Calendars and Contacts on the in-memory
- * groupware store) and @haraka/mcp (an OAuth resource, so apps can be connected), on an OS-chosen port. Its temp directory goes on close.
+ * groupware store), @haraka/dav (the scheduler: iTIP between local accounts) and @haraka/mcp (an OAuth resource, so apps can be connected), on an OS-chosen port. Its temp directory goes on close.
  */
 export async function startGroupware(): Promise<GroupwareServer> {
   const root = await mkdtemp(path.join(tmpdir(), 'webmail-gw-'))
@@ -44,10 +49,10 @@ export async function startGroupware(): Promise<GroupwareServer> {
     const server: Server = await createServer({ config: { dir } })
     await server.listen()
     const url = `http://127.0.0.1:${server.http?.port}`
-    const auth = `Basic ${Buffer.from(`${USER.username}:${USER.password}`).toString('base64')}`
     return {
       url,
-      client: async () => {
+      client: async (user = USER) => {
+        const auth = `Basic ${Buffer.from(`${user.username}:${user.password}`).toString('base64')}`
         const c = new JmapClient({ sessionUrl: `${url}/.well-known/jmap`, headers: () => ({ authorization: auth }) })
         await c.connect()
         return c

@@ -19,15 +19,18 @@ directory.
     address, call a number); editor (W16) with photo upload (W17); create and delete; `c` new, `/` search.
   - "Add to contacts" on a message (W18); compose autocomplete reads the same cards.
 - Settings → Connected apps (W20): OAuth/MCP clients with their access in plain words, last use, Disconnect.
-- Invitation card in the mail view (W19): summary and "Add to calendar" / "Update in calendar"; Accept/Decline hidden
-  until D6.
+- Scheduling (D6): invitations and updates sent from the event dialog (W10); Yes / Maybe / No in the event dialog and
+  on the invitation card (W21); the card marks Updated, outdated and Cancelled invitations (W22); participants' replies
+  shown in the dialog.
+- Invitation card in the mail view (W19).
 
 ## Numbers
 
 - `packages/webmail` node tests: all pass; coverage lines 99.8, branches 96.3, functions 96.8 (full run).
+- `e2e/suite/scheduling.suite.ts`: alice invites bob (both local), bob answers Yes in his calendar, alice sees Accepted.
 - `e2e/suite/apps.suite.ts`: Connected apps (a grant made through the real OAuth flow, listed and disconnected).
 - `e2e/suite/contacts.suite.ts`: 4 Playwright tests (contact CRUD with photo, search, autocomplete, add a sender,
-  address books, invitation card → calendar).
+  address books, invitation cards: answer, update, cancellation).
 - `e2e/suite/calendar.suite.ts`: 4 Playwright tests against the real suite (create a weekly event, week/month/agenda
   and keys, drag one occurrence, resize all, split "this and following", delete one/all, hide a calendar).
 
@@ -37,7 +40,7 @@ directory.
 - No undo for calendar changes (mail actions have one).
 - No event search; no mini-month in the sidebar; no drag to create (click creates at the slot).
 - Display zone is the browser's (W1); no setting.
-- Accept/Decline and sending invitations wait for D6 (W10).
+- Replies are for the whole series; no per-occurrence replies, no counter-proposals, no CalendarEventNotification list.
 
 ## Re-run
 

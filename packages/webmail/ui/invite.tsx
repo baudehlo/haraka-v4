@@ -1,12 +1,14 @@
 import type { JSX } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
+import { useCallback, useEffect, useState } from 'preact/hooks'
 import { calendarParts, eventSpan, organizerOf } from '../src/cal/invite.ts'
 import { describeRule } from '../src/cal/recurrence.ts'
+import { inviteState, myParticipant, type Partstat, statusWords } from '../src/cal/rsvp.ts'
 import { localMs, toDate } from '../src/cal/time.ts'
-import type { CalendarEvent } from '../src/cal/types.ts'
+import type { CalendarEvent, ParticipantIdentity } from '../src/cal/types.ts'
 import type { Email } from '../src/jmap/types.ts'
 import { formatRoute } from '../src/routes.ts'
 import { errorText } from '../src/state/mail.ts'
+import { RSVP_CHOICES } from './event-dialog.tsx'
 import { useApp } from './hooks.ts'
 import { Icon } from './icons.tsx'
 
@@ -15,9 +17,10 @@ const dateFmt = fmt({ weekday: 'long', day: 'numeric', month: 'long', year: 'num
 const timeFmt = fmt({ hour: 'numeric', minute: '2-digit' })
 
 /**
- * An invitation (a text/calendar part, RFC 6047) as an event summary with "Add to calendar": the server parses it
- * (CalendarEvent/parse, draft-35 §5.13) and the event is created, or updated when its uid is already there.
- * Accept and Decline wait for scheduling (D6).
+ * An invitation (a text/calendar part, RFC 6047) as an event summary. The server parses it (CalendarEvent/parse,
+ * draft-35 §5.13). A REQUEST to the user offers Yes / Maybe / No (the reply goes to the organizer through the
+ * server's scheduler, adding the event first when needed); other messages offer "Add to calendar". An update newer
+ * than the copy in the calendar is marked Updated; a CANCEL is marked Cancelled and can remove the copy.
  */
 export function InviteCards({ email }: { email: Email }): JSX.Element | null {
   const { calendar } = useApp()
@@ -32,57 +35,64 @@ export function InviteCards({ email }: { email: Email }): JSX.Element | null {
   )
 }
 
+interface Loaded {
+  readonly event: CalendarEvent
+  readonly stored: CalendarEvent | null
+  readonly identities: readonly ParticipantIdentity[]
+}
+
 function InviteCard({ blobId }: { blobId: string }): JSX.Element | null {
   const { calendar, model, navigate } = useApp()
-  const [events, setEvents] = useState<CalendarEvent[] | null>(null)
-  const [saved, setSaved] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [busy, setBusy] = useState(false)
+  const load = useCallback(async (): Promise<Loaded | null> => {
+    const list = await calendar.parse(blobId)
+    // the main event of a series comes first; overrides of single occurrences travel with it
+    const event = list.find((x) => !x.recurrenceId) ?? list[0]
+    if (event === undefined) return null
+    const [{ stored }, identities] = await Promise.all([calendar.invitation(event), calendar.identities()])
+    return { event, stored, identities }
+  }, [calendar, blobId])
   useEffect(() => {
     let live = true
-    calendar
-      .parse(blobId)
-      .then(async (list) => {
-        const uid = list[0]?.uid
-        const existing = uid === undefined ? null : await calendar.findUid(uid)
-        if (!live) return
-        setEvents(list)
-        setSaved(existing)
-      })
-      .catch(() => live && setEvents([]))
+    load().then(
+      (l) => live && setLoaded(l),
+      () => {},
+    )
     return () => {
       live = false
     }
-  }, [calendar, blobId])
-  if (events === null || events.length === 0) return null
-  // the main event of a series comes first; overrides of single occurrences travel with it
-  const e = events.find((x) => !x.recurrenceId) ?? (events[0] as CalendarEvent)
+  }, [load])
+  if (loaded === null) return null
+  const { event: e, stored, identities } = loaded
+  const state = inviteState(e, stored)
   const span = eventSpan(e, calendar.zone)
-  const cancelled = e.method === 'cancel' || e.status === 'cancelled'
   const location = Object.values(e.locations ?? {})[0]?.name
   const organizer = organizerOf(e)
-  const add = async (): Promise<void> => {
+  const invited = e.method === 'request' && myParticipant(e, identities) !== null
+  const answer = stored === null ? undefined : myParticipant(stored, identities)?.[1].participationStatus
+  const act = async (action: () => Promise<unknown>, done: string): Promise<void> => {
     setBusy(true)
     try {
-      const id = await calendar.addParsed(e)
-      setSaved(id)
-      model.notify(saved === null ? 'Added to your calendar' : 'Updated in your calendar')
+      await action()
+      model.notify(done)
+      setLoaded(await load())
     } catch (err) {
       model.notify(errorText(err), true)
     } finally {
       setBusy(false)
     }
   }
+  const label = state === 'cancelled' ? 'Cancelled' : state === 'updated' ? 'Updated' : null
   return (
-    <section class={`invite${cancelled ? ' cancelled' : ''}`} aria-label="Invitation">
+    <section class={`invite ${state}`} aria-label="Invitation">
       <div class="invite-date" aria-hidden="true">
         <span>{fmt({ month: 'short' }).format(span.start)}</span>
         <strong class="invite-day">{new Date(span.start).getUTCDate()}</strong>
       </div>
       <div class="invite-body">
-        <h3>
-          {cancelled ? 'Cancelled: ' : ''}
-          {e.title || '(No title)'}
-        </h3>
+        {label ? <span class="badge">{label}</span> : null}
+        <h3>{e.title || '(No title)'}</h3>
         <div>
           {dateFmt.format(span.start)}
           {span.allDay ? ', all day' : `, ${timeFmt.format(span.start)} – ${timeFmt.format(span.end)}`}
@@ -90,13 +100,55 @@ function InviteCard({ blobId }: { blobId: string }): JSX.Element | null {
         {e.recurrenceRule ? <div class="muted">{describeRule(e.recurrenceRule, localMs(e.start))}</div> : null}
         {location ? <div class="muted">{location}</div> : null}
         {organizer ? <div class="muted">Organiser: {organizer}</div> : null}
+        {state === 'outdated' ? <div class="muted">A newer version is in your calendar.</div> : null}
+        {invited && answer !== undefined && answer !== 'needs-action' ? (
+          <div>Your reply: {statusWords(answer)}</div>
+        ) : null}
         <div class="form-foot">
-          {cancelled ? null : (
-            <button type="button" class="primary" disabled={busy} onClick={() => add()}>
-              <Icon name="calendar" /> {saved === null ? 'Add to calendar' : 'Update in calendar'}
+          {invited && state !== 'cancelled' && state !== 'outdated' ? (
+            <fieldset class="rsvp" aria-label="Going?">
+              <span>Going?</span>
+              {RSVP_CHOICES.map(([status, text]) => (
+                <button
+                  key={status}
+                  type="button"
+                  aria-pressed={state !== 'updated' && answer === status}
+                  class={state !== 'updated' && answer === status ? 'current' : ''}
+                  disabled={busy}
+                  onClick={() =>
+                    act(() => calendar.answer(e, status as Partstat), `Reply sent: ${statusWords(status)}`)
+                  }
+                >
+                  {text}
+                </button>
+              ))}
+            </fieldset>
+          ) : null}
+          {!invited && (state === 'new' || state === 'updated') ? (
+            <button
+              type="button"
+              class="primary"
+              disabled={busy}
+              onClick={() =>
+                act(
+                  () => calendar.addParsed(e),
+                  state === 'new' ? 'Added to your calendar' : 'Updated in your calendar',
+                )
+              }
+            >
+              <Icon name="calendar" /> {state === 'new' ? 'Add to calendar' : 'Update in calendar'}
             </button>
-          )}
-          {saved !== null ? (
+          ) : null}
+          {state === 'cancelled' && stored !== null ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => act(() => calendar.removeCancelled(stored.id), 'Removed from your calendar')}
+            >
+              Remove from calendar
+            </button>
+          ) : null}
+          {stored !== null ? (
             <button
               type="button"
               class="link"

@@ -8,6 +8,7 @@ import {
   type CalendarView,
 } from '../cal/layout.ts'
 import { endBefore, shiftOverrides, splitOverrides } from '../cal/recurrence.ts'
+import { inviteState, myParticipant, type Partstat } from '../cal/rsvp.ts'
 import { DAY_MS, localMs, localZone, startOfDay, toLocal, toUtcDate, utcOf, wallOf } from '../cal/time.ts'
 import type { Calendar, CalendarAlert, CalendarEvent, ParticipantIdentity, RecurrenceRule } from '../cal/types.ts'
 import { type JmapClient, JmapError } from '../jmap/client.ts'
@@ -241,10 +242,14 @@ export class CalendarModel {
     return e
   }
 
-  async #set(args: Record<string, unknown>): Promise<SetResponse<{ id: Id }>> {
+  /**
+   * CalendarEvent/set. `schedule` sends iTIP to the other participants (draft-35 §5.9.2: REQUEST/CANCEL as organizer,
+   * REPLY as attendee); the server sends nothing for an event without others.
+   */
+  async #set(args: Record<string, unknown>, schedule = true): Promise<SetResponse<{ id: Id }>> {
     const res = await this.client.call<SetResponse<{ id: Id }>>('CalendarEvent/set', {
       ...args,
-      sendSchedulingMessages: false,
+      sendSchedulingMessages: schedule,
     })
     const err = setError(res)
     if (err !== null) throw err
@@ -260,16 +265,16 @@ export class CalendarModel {
   }
 
   /** Creates an event from the dialog; returns its id. */
-  async create(form: EventForm): Promise<Id> {
+  async create(form: EventForm, schedule = true): Promise<Id> {
     const props = Object.fromEntries(Object.entries(eventProps(form)).filter(([, v]) => v !== null))
-    const res = await this.#after(this.#set({ create: { e: props } }))
+    const res = await this.#after(this.#set({ create: { e: props } }, schedule))
     return String(res.created?.e?.id)
   }
 
   /** Saves the dialog for `occ`; `scope` matters only for an occurrence of a series. */
-  async save(occ: Occurrence, form: EventForm, scope: Scope = 'all'): Promise<void> {
+  async save(occ: Occurrence, form: EventForm, scope: Scope = 'all', schedule = true): Promise<void> {
     const current = await this.event(occ.id)
-    await this.change(occ, diff(current, eventProps(form, current)), scope, current)
+    await this.change(occ, diff(current, eventProps(form, current)), scope, current, schedule)
   }
 
   /** Moves an occurrence so it starts at `displayStart` (local ms in the display zone), keeping its length. */
@@ -298,19 +303,24 @@ export class CalendarModel {
     changes: Readonly<Record<string, unknown>>,
     scope: Scope,
     current?: CalendarEvent,
+    schedule = true,
   ): Promise<void> {
     if (Object.keys(changes).length === 0) return
-    if (!occ.recurring) return void (await this.#after(this.#set({ update: { [occ.id]: changes } })))
+    if (!occ.recurring) return void (await this.#after(this.#set({ update: { [occ.id]: changes } }, schedule)))
     if (scope === 'this')
-      return void (await this.#after(this.#set({ update: { [occ.id]: without(changes, NOT_PER_OCCURRENCE) } })))
+      return void (await this.#after(
+        this.#set({ update: { [occ.id]: without(changes, NOT_PER_OCCURRENCE) } }, schedule),
+      ))
     const events = await this.#get([...new Set([occ.id, occ.baseId])])
     const base = events.get(occ.baseId)
     const instance = current ?? events.get(occ.id)
     if (base === undefined || instance === undefined) throw new JmapError('notFound', 'The event no longer exists')
     const rid = instance.recurrenceId ?? base.start
     if (scope === 'all' || localMs(rid) <= localMs(base.start))
-      return void (await this.#after(this.#set({ update: { [base.id]: seriesPatch(base, instance, changes) } })))
-    await this.#after(this.#set(await this.#split(base, instance, rid, changes)))
+      return void (await this.#after(
+        this.#set({ update: { [base.id]: seriesPatch(base, instance, changes) } }, schedule),
+      ))
+    await this.#after(this.#set(await this.#split(base, instance, rid, changes), schedule))
   }
 
   /** draft-35 §5.6.1: the series ends before `rid`; a copy with the changes starts there, linked by `relatedTo`. */
@@ -463,12 +473,50 @@ export class CalendarModel {
     const existing = event.uid === undefined ? null : await this.findUid(event.uid)
     if (existing !== null) {
       const { uid: _u, ...rest } = props
-      await this.#after(this.#set({ update: { [existing]: rest } }))
+      await this.#after(this.#set({ update: { [existing]: rest } }, false))
       return existing
     }
     const target = calendarId ?? this.defaultCalendar()?.id ?? ''
-    const res = await this.#after(this.#set({ create: { e: { ...props, calendarIds: { [target]: true } } } }))
+    const res = await this.#after(this.#set({ create: { e: { ...props, calendarIds: { [target]: true } } } }, false))
     return String(res.created?.e?.id)
+  }
+
+  // Replies (RFC 5546 REPLY through the server's scheduler)
+
+  /** The user's ParticipantIdentities, loaded when first needed (the mail view may ask before the calendar started). */
+  async identities(): Promise<readonly ParticipantIdentity[]> {
+    if (this.state.identities.length === 0) await this.loadIdentities()
+    return this.state.identities
+  }
+
+  /** Answers an invitation in the calendar: the user's participationStatus, sent to the organizer. */
+  async rsvp(id: Id, status: Partstat): Promise<void> {
+    const event = await this.event(id)
+    const me = myParticipant(event, await this.identities())
+    if (me === null) throw new JmapError('forbidden', 'You are not a participant of this event')
+    await this.#after(this.#set({ update: { [id]: { [`participants/${me[0]}/participationStatus`]: status } } }))
+  }
+
+  /** The copy in the calendar of a parsed invitation, if any, and how the invitation compares to it. */
+  async invitation(
+    parsed: CalendarEvent,
+  ): Promise<{ stored: CalendarEvent | null; state: ReturnType<typeof inviteState> }> {
+    const id = parsed.uid === undefined ? null : await this.findUid(parsed.uid)
+    const stored = id === null ? null : await this.event(id)
+    return { stored, state: inviteState(parsed, stored) }
+  }
+
+  /** Accepts, declines or says maybe to an invitation from a message, adding it to the calendar first if needed. */
+  async answer(parsed: CalendarEvent, status: Partstat): Promise<Id> {
+    const { stored, state } = await this.invitation(parsed)
+    const id = stored === null || state === 'updated' ? await this.addParsed(parsed) : stored.id
+    await this.rsvp(id, status)
+    return id
+  }
+
+  /** Removes a cancelled event from the calendar without telling anyone (the organizer cancelled it). */
+  async removeCancelled(id: Id): Promise<void> {
+    await this.#after(this.#set({ destroy: [id] }, false))
   }
 
   // Push
@@ -512,11 +560,14 @@ export class CalendarModel {
     const fired = this.state.alerts.find((a) => a.key === key)
     this.store.set((s) => ({ alerts: s.alerts.filter((a) => a.key !== key) }))
     if (fired === undefined) return
-    await this.#set({
-      update: {
-        [fired.alert.calendarEventId]: { [`alerts/${fired.alert.alertId}/acknowledged`]: toUtcDate(this.#now()) },
+    await this.#set(
+      {
+        update: {
+          [fired.alert.calendarEventId]: { [`alerts/${fired.alert.alertId}/acknowledged`]: toUtcDate(this.#now()) },
+        },
       },
-    }).catch((err: Error) => this.#notify(err.message, true))
+      false,
+    ).catch((err: Error) => this.#notify(err.message, true))
   }
 }
 

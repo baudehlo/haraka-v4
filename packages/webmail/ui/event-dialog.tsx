@@ -1,12 +1,29 @@
 import type { JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { ALERT_CHOICES, type EventForm, eventProps, diff, formErrors, formStart } from '../src/cal/event-form.ts'
+import { parseAddresses } from '../src/compose.ts'
+import {
+  ALERT_CHOICES,
+  diff,
+  type EventForm,
+  eventProps,
+  formErrors,
+  formStart,
+  participantEmail,
+} from '../src/cal/event-form.ts'
+import { organizerOf } from '../src/cal/invite.ts'
+import { myParticipant, type Partstat, statusWords } from '../src/cal/rsvp.ts'
 import { describeRule, presets, ruleOf, WEEKDAYS, type Frequency } from '../src/cal/recurrence.ts'
 import { zoneList } from '../src/cal/time.ts'
 import type { CalendarEvent, Weekday } from '../src/cal/types.ts'
 import { type Scope, scopesFor } from '../src/state/calendar.ts'
 import { Dialog } from './dialogs.tsx'
 import { useApp, useStore } from './hooks.ts'
+
+export const RSVP_CHOICES: readonly (readonly [Partstat, string])[] = [
+  ['accepted', 'Yes'],
+  ['tentative', 'Maybe'],
+  ['declined', 'No'],
+]
 
 const DAY_LETTERS: Readonly<Record<Weekday, string>> = {
   su: 'Sun',
@@ -28,18 +45,25 @@ export function EventDialog({
   recurring,
   onSave,
   onDelete,
+  onRsvp,
   onClose,
 }: {
   initial: EventForm
   existing: CalendarEvent | null
   recurring: boolean
-  onSave: (form: EventForm, scope: Scope) => Promise<void>
+  onSave: (form: EventForm, scope: Scope, send: boolean) => Promise<void>
   onDelete: ((scope: Scope) => Promise<void>) | null
+  onRsvp: ((status: Partstat) => Promise<void>) | null
   onClose: () => void
 }): JSX.Element {
   const { calendar } = useApp()
   const calendars = useStore(calendar.store, (s) => s.calendars)
+  const identities = useStore(calendar.store, (s) => s.identities)
   const [f, setF] = useState(initial)
+  const [send, setSend] = useState(true)
+  const attendee = existing?.isOrigin === false
+  const me = existing === null ? null : myParticipant(existing, identities)
+  const others = parseAddresses(f.participants).length > 0
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [asking, setAsking] = useState<{ verb: 'save' | 'delete'; scopes: Scope[] } | null>(null)
@@ -67,7 +91,7 @@ export function EventDialog({
   const save = (): void => {
     const changes = existing === null ? null : diff(existing, eventProps(f, existing))
     if (errors.length) setError(errors.join('. '))
-    else if (changes === null || !recurring) run(() => onSave(f, 'all'))
+    else if (changes === null || !recurring) run(() => onSave(f, 'all', send))
     else if (Object.keys(changes).length === 0) onClose()
     else setAsking({ verb: 'save', scopes: scopesFor(changes) })
   }
@@ -83,7 +107,9 @@ export function EventDialog({
         verb={asking.verb}
         scopes={asking.scopes}
         onPick={(scope) =>
-          run(() => (asking.verb === 'save' ? onSave(f, scope) : (onDelete as (s: Scope) => Promise<void>)(scope)))
+          run(() =>
+            asking.verb === 'save' ? onSave(f, scope, send) : (onDelete as (s: Scope) => Promise<void>)(scope),
+          )
         }
         onClose={() => setAsking(null)}
       />
@@ -98,6 +124,26 @@ export function EventDialog({
           save()
         }}
       >
+        {attendee && me !== null && onRsvp !== null ? (
+          <fieldset class="rsvp" aria-label="Going?">
+            <span>Going?</span>
+            {RSVP_CHOICES.map(([status, label]) => (
+              <button
+                key={status}
+                type="button"
+                aria-pressed={me[1].participationStatus === status}
+                class={me[1].participationStatus === status ? 'current' : ''}
+                disabled={busy}
+                onClick={() => run(() => onRsvp(status))}
+              >
+                {label}
+              </button>
+            ))}
+          </fieldset>
+        ) : null}
+        {attendee && existing?.organizerCalendarAddress ? (
+          <p class="muted">Organiser: {organizerOf(existing)}</p>
+        ) : null}
         <label>
           Title
           <input
@@ -313,8 +359,22 @@ export function EventDialog({
             placeholder="name@example.com, …"
             onInput={(e) => set({ participants: e.currentTarget.value })}
           />
-          <span class="muted small">Invitations are not sent yet; participants are saved with the event.</span>
         </label>
+        {existing !== null && Object.keys(existing.participants ?? {}).length ? (
+          <ul class="participants" aria-label="Replies">
+            {Object.entries(existing.participants ?? {}).map(([id, p]) => (
+              <li key={id}>
+                {p.name || participantEmail(p)} <span class="muted">· {statusWords(p.participationStatus)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {others && !attendee ? (
+          <label class="check">
+            <input type="checkbox" checked={send} onChange={(e) => setSend(e.currentTarget.checked)} /> Send invitations
+            and updates to participants
+          </label>
+        ) : null}
         <label>
           Description
           <textarea rows={4} value={f.description} onInput={(e) => set({ description: e.currentTarget.value })} />

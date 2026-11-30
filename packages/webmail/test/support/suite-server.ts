@@ -59,6 +59,11 @@ async function start(root: string): Promise<() => Promise<void>> {
   // @haraka/mcp, so the OAuth grants the Connected apps settings list exist
   await writeFile(path.join(dir, 'services'), `${await readFile(path.join(dir, 'services'), 'utf8')}@haraka/mcp\n`)
   await writeFile(path.join(dir, 'mcp.ini'), '[main]\nenabled=true\n')
+  // replies to the seeded invitations' external organizer would bounce into alice's inbox; local scheduling stays on
+  await writeFile(
+    path.join(dir, 'dav.ini'),
+    `${await readFile(path.join(dir, 'dav.ini'), 'utf8')}\n[scheduling]\nimip=false\n`,
+  )
   await writeFile(path.join(dir, 'log.ini'), '[main]\nlevel=warn\n')
   await writeFile(
     path.join(dir, 'auth.ini'),
@@ -78,24 +83,28 @@ async function start(root: string): Promise<() => Promise<void>> {
   }
 }
 
-const INVITE = [
-  'BEGIN:VCALENDAR',
-  'VERSION:2.0',
-  'PRODID:-//suite//EN',
-  'METHOD:REQUEST',
-  'BEGIN:VEVENT',
-  'UID:planning-2026@example.net',
-  'DTSTAMP:20261001T100000Z',
-  'DTSTART;TZID=America/New_York:20261217T090000',
-  'DURATION:PT1H',
-  'SUMMARY:Planning',
-  'LOCATION:Room 4',
-  'ORGANIZER;CN=Dave Lister:mailto:dave@example.net',
-  `ATTENDEE;CN=Alice;PARTSTAT=NEEDS-ACTION:mailto:${ALICE.username}`,
-  'END:VEVENT',
-  'END:VCALENDAR',
-  '',
-].join('\r\n')
+/** An iMIP message from an external organizer (RFC 6047): the invitation, an update, the cancellation. */
+const invite = (method: string, sequence: number, hour: string) =>
+  [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//suite//EN',
+    `METHOD:${method}`,
+    'BEGIN:VEVENT',
+    'UID:planning-2026@example.net',
+    `SEQUENCE:${sequence}`,
+    'DTSTAMP:20261001T100000Z',
+    `DTSTART;TZID=America/New_York:20261217T${hour}0000`,
+    'DURATION:PT1H',
+    'SUMMARY:Planning',
+    'LOCATION:Room 4',
+    ...(method === 'CANCEL' ? ['STATUS:CANCELLED'] : []),
+    'ORGANIZER;CN=Dave Lister:mailto:dave@example.net',
+    `ATTENDEE;CN=Alice;PARTSTAT=NEEDS-ACTION:mailto:${ALICE.username}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n')
 
 async function seed(base: string): Promise<void> {
   const session = (await (await fetch(`${base}/.well-known/jmap`, { headers: { authorization: basic } })).json()) as {
@@ -159,24 +168,31 @@ async function seed(base: string): Promise<void> {
           }),
     }
   }
-  // An invitation (RFC 6047 iMIP REQUEST) for the invitation card.
-  const ics = (await (
-    await fetch(`${base}/jmap/upload/${accountId}/`, {
-      method: 'POST',
-      headers: { authorization: basic, 'content-type': 'text/calendar' },
-      body: INVITE,
-    })
-  ).json()) as { blobId: string }
-  create.invite = {
-    mailboxIds: { [inbox]: true },
-    keywords: { $seen: true },
-    from: [{ name: 'Dave Lister', email: 'dave@example.net' }],
-    to: [{ name: 'Alice', email: ALICE.username }],
-    subject: 'Invitation: Planning',
-    receivedAt: '2026-10-02T09:00:00Z',
-    textBody: [{ partId: 't', type: 'text/plain' }],
-    bodyValues: { t: { value: 'You are invited to Planning.' } },
-    attachments: [{ blobId: ics.blobId, type: 'text/calendar', name: 'invite.ics', disposition: 'attachment' }],
+  // Invitations for the invitation card
+  const imip: [string, string, number, string][] = [
+    ['Invitation: Planning', 'REQUEST', 0, '09'],
+    ['Updated invitation: Planning', 'REQUEST', 1, '10'],
+    ['Cancelled: Planning', 'CANCEL', 2, '10'],
+  ]
+  for (const [i, [subject, method, sequence, hour]] of imip.entries()) {
+    const ics = (await (
+      await fetch(`${base}/jmap/upload/${accountId}/`, {
+        method: 'POST',
+        headers: { authorization: basic, 'content-type': 'text/calendar' },
+        body: invite(method, sequence, hour),
+      })
+    ).json()) as { blobId: string }
+    create[`imip${i}`] = {
+      mailboxIds: { [inbox]: true },
+      keywords: { $seen: true },
+      from: [{ name: 'Dave Lister', email: 'dave@example.net' }],
+      to: [{ name: 'Alice', email: ALICE.username }],
+      subject,
+      receivedAt: `2026-10-0${2 + i}T09:00:00Z`,
+      textBody: [{ partId: 't', type: 'text/plain' }],
+      bodyValues: { t: { value: `${subject}.` } },
+      attachments: [{ blobId: ics.blobId, type: 'text/calendar', name: 'invite.ics', disposition: 'attachment' }],
+    }
   }
   const [name, res] = (await jmap(base, [['Email/set', { accountId, create }, 's']]))[0] as [
     string,
