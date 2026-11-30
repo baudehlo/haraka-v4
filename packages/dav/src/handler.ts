@@ -119,6 +119,12 @@ export interface DavHandlerOptions {
 
 export type DavHandler = (request: Request, signal: Cancellable, client?: HttpClient) => Promise<Response>
 
+/** A sharing request's types: draft-pot's `application/davsharing+xml`, and plain XML (Apple's CS:share). */
+const isXml = (request: Request) =>
+  /^(application\/davsharing\+xml|application\/xml|text\/xml)?$/i.test(
+    request.headers.get('content-type')?.split(';')[0]?.trim() ?? '',
+  )
+
 /** Request bodies other than PUT: PROPFIND, PROPPATCH, MKCOL and REPORT XML. */
 const MAX_XML_BODY = 4 * 1024 * 1024
 const ALLOW = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MKCALENDAR, COPY, MOVE, REPORT, POST'
@@ -405,7 +411,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     REPORT: report,
     POST: async (req, path) =>
       // a collection's POST is a sharing request (SH31); the outbox's a free-busy request (RFC 6638 §5)
-      path.type === 'collection' && !(path.kind === 'calendar' && path.name === SCHEDULE_OUTBOX)
+      path.type === 'collection' && !(path.kind === 'calendar' && path.name === SCHEDULE_OUTBOX) && isXml(req.request)
         ? shareResource(req, path, await readBody(req.request, MAX_XML_BODY))
         : outboxPost(req, path, req.signal),
   }

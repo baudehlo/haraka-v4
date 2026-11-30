@@ -54,13 +54,24 @@ export interface SharingServer {
   /** One request as `who` (Basic). */
   dav(who: Who, method: string, path: string, body?: string, headers?: Record<string, string>): Promise<Response>
   /** A multistatus body, parsed; throws on another status. */
-  multistatus(who: Who, method: string, path: string, body: string, headers?: Record<string, string>): Promise<XmlElement>
+  multistatus(
+    who: Who,
+    method: string,
+    path: string,
+    body: string,
+    headers?: Record<string, string>,
+  ): Promise<XmlElement>
   /** The owner's collection id by name. */
   collectionId(owner: Who, kind: CollectionKind, name: string): Promise<string>
   /** Sets (null: removes) a grantee's entry on the owner's collection. */
   grant(owner: Who, kind: CollectionKind, name: string, grantee: Grantee, rights: Rights | null): Promise<void>
   /** Sets (null: removes) a grantee's account share. */
-  share(owner: Who, grantee: Grantee, rights: Partial<Record<CollectionKind, Rights>> | null, send?: SendRight | null): Promise<void>
+  share(
+    owner: Who,
+    grantee: Grantee,
+    rights: Partial<Record<CollectionKind, Rights>> | null,
+    send?: SendRight | null,
+  ): Promise<void>
   stop(): Promise<void>
 }
 

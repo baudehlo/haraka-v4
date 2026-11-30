@@ -65,7 +65,7 @@ export interface Env {
 export async function outcome(res: Response): Promise<string> {
   if (res.status < 300) return 'allowed'
   const body = await res.text()
-  if (res.status === 404) return '404'
+  if (res.status === 404 || res.status === 409) return String(res.status)
   if (res.status === 403 && /need-privileges/.test(body)) return '403 need-privileges'
   return `${res.status} ${body}`
 }
@@ -78,7 +78,12 @@ const PROPPATCH = (...p: string[]) =>
 /** Every property of a 207 answered 200: allowed; one 403: `property 403`. */
 async function propertyOutcome(res: Response, refused: string): Promise<string> {
   if (res.status !== 207) return outcome(res)
-  const statuses = [...(props(parseBody(await res.text())).values().next().value?.values() ?? [])].map((p) => p.status)
+  const statuses = [
+    ...(props(parseBody(await res.text()))
+      .values()
+      .next()
+      .value?.values() ?? []),
+  ].map((p) => p.status)
   if (statuses.length && statuses.every((s) => s === 200)) return 'allowed'
   if (statuses.some((s) => s === 403)) return refused
   return `207 ${statuses.join(',')}`
@@ -119,8 +124,7 @@ export const OPS: Readonly<Record<string, (e: Env) => Promise<string>>> = {
     )
     return sync === query ? sync : `sync ${sync}, query ${query}`
   },
-  'dav.put.new': async (e) =>
-    outcome(await e.x.dav(e.actor, 'PUT', `${e.url}new-${e.n}.ics`, ics(`new-${e.n}`), ICS)),
+  'dav.put.new': async (e) => outcome(await e.x.dav(e.actor, 'PUT', `${e.url}new-${e.n}.ics`, ics(`new-${e.n}`), ICS)),
   'dav.put.update': async (e) =>
     outcome(await e.x.dav(e.actor, 'PUT', `${e.url}${e.object}`, ics(e.object, { summary: 'changed' }), ICS)),
   'dav.put.own': async (e) =>
@@ -172,7 +176,9 @@ export const OPS: Readonly<Record<string, (e: Env) => Promise<string>>> = {
   'dav.card.get': async (e) => outcome(await e.x.dav(e.actor, 'GET', `${e.url}${e.object}`)),
   'dav.mkcalendar': async (e) => outcome(await e.x.dav(e.actor, 'MKCALENDAR', `${CAL}/${e.owner}/made-${e.n}/`)),
   'dav.inbox': async (e) =>
-    outcome(await e.x.dav(e.actor, 'PROPFIND', `${CAL}/${e.owner}/inbox/`, PROPFIND('<d:resourcetype/>'), { depth: '0' })),
+    outcome(
+      await e.x.dav(e.actor, 'PROPFIND', `${CAL}/${e.owner}/inbox/`, PROPFIND('<d:resourcetype/>'), { depth: '0' }),
+    ),
   'dav.schedule.reply': async (e) =>
     outcome(
       await e.x.dav(
@@ -244,6 +250,15 @@ export function acceptable(c: MatrixCase): readonly string[] {
   return blind && c.expect !== 'allowed' ? [c.expect, '404'] : [c.expect]
 }
 
+/**
+ * Through the mount, an unknown collection is a missing one in the actor's own home: PUT into it is 409 (RFC 4918
+ * §9.7.1), as for any missing collection (SH5).
+ */
+function acceptableMounted(c: MatrixCase): readonly string[] {
+  const base = acceptable(c)
+  return base.includes('404') && /\.put\.|card\.put/.test(c.row.id) ? [...base, '409'] : base
+}
+
 let serial = 0
 
 async function setup(x: SharingServer, row: MatrixRow, actor: Who, mounted: boolean) {
@@ -280,18 +295,21 @@ async function setup(x: SharingServer, row: MatrixRow, actor: Who, mounted: bool
     )
     assert.equal(mkcol.status, 201)
     object = `c${n}.vcf`
-    assert.equal((await x.dav(owner, 'PUT', `${BOOK}/${owner}/${name}/${object}`, vcard(object, `Card ${n}`), VCF)).status, 201)
+    assert.equal(
+      (await x.dav(owner, 'PUT', `${BOOK}/${owner}/${name}/${object}`, vcard(object, `Card ${n}`), VCF)).status,
+      201,
+    )
   }
   const home = kind === 'calendar' ? CAL : BOOK
-  const url =
-    mounted && actor !== owner ? `${home}/${actor}/shared-${owner}-${name}/` : `${home}/${owner}/${name}/`
+  const url = mounted && actor !== owner ? `${home}/${actor}/shared-${owner}-${name}/` : `${home}/${owner}/${name}/`
   return { n, owner, kind, name, object, url }
 }
 
 /** Runs one case; for `revoked`, the operation before and after the owner removes the grant. */
 async function runCase(x: SharingServer, c: MatrixCase, mounted: boolean): Promise<string> {
   const op = OPS[c.row.id] as (e: Env) => Promise<string>
-  const actor: Who = c.actor === 'owner' ? (c.row.kind === 'account' ? 'erin' : 'alice') : c.actor === 'other-tenant' ? 'dave' : 'bob'
+  const actor: Who =
+    c.actor === 'owner' ? (c.row.kind === 'account' ? 'erin' : 'alice') : c.actor === 'other-tenant' ? 'dave' : 'bob'
   const grantee: Grantee | null =
     c.actor === 'owner' || c.actor === 'none'
       ? null
@@ -315,7 +333,9 @@ async function runCase(x: SharingServer, c: MatrixCase, mounted: boolean): Promi
   if (mounted && grantee !== null && c.grant !== null) {
     const view = await x.sharing.openGroupware(await x.actor(actor), f.owner as never).catch(() => null)
     const id = await x.collectionId(f.owner, f.kind, f.name)
-    await view?.updateCollection(id as never, { isSubscribed: true }, { via: 'admin', session: null, principal: null }).catch(() => null)
+    await view
+      ?.updateCollection(id as never, { isSubscribed: true }, { via: 'admin', session: null, principal: null })
+      .catch(() => null)
   }
   const env: Env = { x, actor, ...f }
   try {
@@ -343,8 +363,8 @@ function suite(mounted: boolean) {
         const wrong: string[] = []
         for (const c of cases.filter((k) => k.row === row)) {
           const got = await runCase(x, c, mounted)
-          if (!acceptable(c).includes(got))
-            wrong.push(`${c.actor} (${c.grant ?? '-'}): ${got}, expected ${acceptable(c).join(' / ')}`)
+          const ok = mounted ? acceptableMounted(c) : acceptable(c)
+          if (!ok.includes(got)) wrong.push(`${c.actor} (${c.grant ?? '-'}): ${got}, expected ${ok.join(' / ')}`)
         }
         assert.deepEqual(wrong, [])
       })
@@ -355,8 +375,15 @@ suite(false)
 suite(true)
 
 it('covers every DAV row of the matrix', () => {
-  const ids = new Set(expandMatrix().filter((c) => c.row.protocol === 'dav').map((c) => c.row.id))
-  assert.deepEqual([...ids].filter((id) => !OPS[id]), [])
+  const ids = new Set(
+    expandMatrix()
+      .filter((c) => c.row.protocol === 'dav')
+      .map((c) => c.row.id),
+  )
+  assert.deepEqual(
+    [...ids].filter((id) => !OPS[id]),
+    [],
+  )
   void find
   void text
 })

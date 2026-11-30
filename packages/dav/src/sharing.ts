@@ -151,7 +151,12 @@ export function sharedResourceTypes(r: Resource): string[] {
 export function ownerUrl(r: Resource): string | null {
   if (!isShareable(r) || r.rights === null) return null
   const p = r.path as Extract<DavPath, { type: 'collection' }>
-  return davHref({ type: 'collection', kind: p.kind, account: r.account as never, name: (r.collection as VisibleCollection).name })
+  return davHref({
+    type: 'collection',
+    kind: p.kind,
+    account: r.account as never,
+    name: (r.collection as VisibleCollection).name,
+  })
 }
 
 interface Change {
@@ -169,14 +174,18 @@ function changesOf(body: XmlElement): Change[] {
     })
   if (body.name === CS('share'))
     return [
-      ...elements(body, CS('set')).map((s): Change => ({
-        href: textOf(child(s, D('href')) ?? x(D('href'))).trim(),
-        access: child(s, CS('read-write')) ? 'read-write' : 'read',
-      })),
-      ...elements(body, CS('remove')).map((s): Change => ({
-        href: textOf(child(s, D('href')) ?? x(D('href'))).trim(),
-        access: 'no-access',
-      })),
+      ...elements(body, CS('set')).map(
+        (s): Change => ({
+          href: textOf(child(s, D('href')) ?? x(D('href'))).trim(),
+          access: child(s, CS('read-write')) ? 'read-write' : 'read',
+        }),
+      ),
+      ...elements(body, CS('remove')).map(
+        (s): Change => ({
+          href: textOf(child(s, D('href')) ?? x(D('href'))).trim(),
+          access: 'no-access',
+        }),
+      ),
     ]
   throw new DavError(400)
 }
@@ -234,7 +243,8 @@ export async function shareResource(req: DavRequest, path: DavPath, bytes: Uint8
     await view
       .setAcl(id, { identifier: g.grantee, rights: g.rights || null } as never, req.origin, req.signal)
       .catch((err: unknown) => {
-        if (err instanceof GroupwareError && err.code === 'GW_NO_PERMISSION') throw needPrivileges(r.href, '{DAV:}share')
+        if (err instanceof GroupwareError && err.code === 'GW_NO_PERMISSION')
+          throw needPrivileges(r.href, '{DAV:}share')
         if (err instanceof GroupwareError && err.code === 'GW_FORBIDDEN') throw new DavError(403)
         throw err
       })
