@@ -128,6 +128,7 @@ policy (a plugin crash answers 4xx; an `init_*` crash stops the boot). All 27 bu
 | v3 feature | v4 | Notes |
 |---|---|---|
 | `haraka -c <dir>` | same | `<dir>/config` when present (v3 layout) |
+| Renamed plugin names (`dnsbl`, `max_unrecognized_commands`, `data.headers`, … in v3 plugins.js `deprecated`) | same | renamed.test.ts, parity.test.ts: loaded under the new name with v3's notice. `dkim_sign` stays the native v4 signer; `dkim_verify` loads the native `dkim` check |
 | smtp.ini `listen`, `port`, `listen_host`, `smtps_port` | same | units.test.ts: read when smtp.ini has no `[listener:*]` section; listeners `smtp`, `smtp-2`, …, implicit TLS on `smtps_port` |
 | `-v`, `-h` | same | |
 | `-i`/`--install <dir>` | native: `haraka quickstart <domain> --dir` | Writes a whole-suite install (directory, DKIM, TLS) |

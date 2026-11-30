@@ -26,6 +26,7 @@ ports under the same names. This page lists what changes. The per-feature table,
 | `auth/flat_file` | Native: your `[users]` log in unchanged. PLAIN and LOGIN need TLS first (see below) |
 | `queue/smtp_forward`, `queue/smtp_proxy`, `queue/lmtp` | Native ports reading the same ini files |
 | `auth/auth_proxy`, `auth/auth_bridge`, `auth/auth_vpopmaild`, `queue/smtp_bridge` | Not available. Use `@haraka/auth` (SQL or LDAP directory) |
+| An old name v3 redirected (`dnsbl`, `rate_limit`, `data.headers`, `max_unrecognized_commands`, …) | Redirected the same way, with v3's notice. `dkim_sign` is the native v4 signer |
 | A plugin using `server.http.app` (express) | Not available. Native plugins add routes through the admin API extension point |
 
 ## Behaviour changes

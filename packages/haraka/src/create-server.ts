@@ -40,6 +40,7 @@ import {
   logger as legacyLogger,
   outbound as legacyOutbound,
   registry as legacyRegistry,
+  renameV3Plugins,
 } from '@haraka/legacy'
 import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
@@ -247,7 +248,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const pluginsText = await rawText(loader, 'plugins')
   // v3 kept the XCLIENT peers in config/xclient.hosts (xclient plugin); the session's built-in XCLIENT honours both
   const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
-  const file = parsePluginsFile(pluginsText)
+  const file = renameV3Plugins(parsePluginsFile(pluginsText), (text) => boot.notice(text))
   const configOf = pluginConfig(loader)
   const pluginRoot = root ?? process.cwd()
   const loaded = await loadPlugins({
