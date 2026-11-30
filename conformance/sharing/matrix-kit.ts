@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId, PrincipalId, Rights } from '@haraka/core'
 import { hasAnyRight, hasRights, KNOWN_RIGHTS } from '@haraka/core'
-import { type CollectionId, GroupwareError, type GroupwareOrigin, type ObjectId } from '@haraka/groupware'
+import {
+  type CollectionId,
+  GroupwareError,
+  type GroupwareOrigin,
+  groupwareParser,
+  type ObjectId,
+} from '@haraka/groupware'
 import {
   type Actor,
   type ChangeOrigin,
@@ -170,6 +176,31 @@ const put =
     return undefined
   }
 const BOB_MAIL = CAST.bob.emails[0]
+const PUT_CAL = { precondition: { type: 'none' }, contentType: 'text/calendar', origin: GW_ORIGIN } as const
+
+/** An invitation from carol to alice, with alice's PARTSTAT, through the real codec (RSVP compares parsed events). */
+export function invitation(uid: string, partstat: string, summary = 'Planning') {
+  const text = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Haraka//sharing kit//EN',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    `DTSTAMP:${partstat === 'NEEDS-ACTION' ? '20260101T000000Z' : '20260102T000000Z'}`,
+    'DTSTART:20260601T100000Z',
+    'DTEND:20260601T110000Z',
+    `SUMMARY:${summary}`,
+    'ORGANIZER:mailto:carol@t1.example',
+    `ATTENDEE;PARTSTAT=${partstat};RSVP=TRUE:mailto:alice@t1.example`,
+    'ATTENDEE;PARTSTAT=ACCEPTED:mailto:carol@t1.example',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n')
+  const bytes = new TextEncoder().encode(text)
+  const window = { start: Date.UTC(2025, 0, 1), end: Date.UTC(2028, 0, 1) }
+  return { bytes, parsed: groupwareParser.parseObject('calendar', bytes, `${uid}`, { window }) }
+}
 const sendAs =
   (mode: 'as' | 'on-behalf', hidden: Outcome): Op =>
   async (x) => {
@@ -477,7 +508,13 @@ export const STORE_OPS: Readonly<Record<string, Op>> = {
     })
     return undefined
   },
-  'jmap.event.rsvp': async (x) => (hasRights(await collectionRights(x), '1') ? 'allowed' : 'refused'),
+  'jmap.event.rsvp': async (x) => {
+    const v = await x.gw().catch(() => null)
+    if (!v) return 'hidden'
+    const reply = invitation(x.objectName, 'ACCEPTED')
+    await v.put(x.collection, x.objectName, reply.bytes, reply.parsed, PUT_CAL)
+    return undefined
+  },
   'jmap.availability': async (x) => {
     const v = await x.gw().catch(() => null)
     const busy = v ? await v.freeBusy({ start: Date.UTC(2026, 0, 1), end: Date.UTC(2027, 0, 1) }) : []
@@ -617,9 +654,11 @@ async function setup(
     collection = coll.id
     objectName = kind === 'calendar' ? `e${n}.ics` : `c${n}.vcf`
     const data =
-      kind === 'calendar'
-        ? event({ uid: objectName, organizer: BOB_MAIL as string, start: Date.UTC(2026, 5, 1) })
-        : card({ fn: `Card ${n}`, uid: objectName }, objectName)
+      c.row.id === 'jmap.event.rsvp'
+        ? invitation(objectName, 'NEEDS-ACTION')
+        : kind === 'calendar'
+          ? event({ uid: objectName, organizer: BOB_MAIL as string, start: Date.UTC(2026, 5, 1) })
+          : card({ fn: `Card ${n}`, uid: objectName }, objectName)
     const r = await gw.put(collection, objectName, data.bytes, data.parsed, {
       precondition: { type: 'none' },
       contentType: 'text/calendar',

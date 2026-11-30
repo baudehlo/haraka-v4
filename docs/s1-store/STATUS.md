@@ -15,12 +15,14 @@ directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [reque
   principal's \Seen.
 - **Sharing rows** in each account's groupware storage on memory, SQLite and Postgres (`gw_sharing`); collection ACL
   and per-user changes move sync tokens.
-- **Share index**: memory, `sharing.sqlite` (SQLite installations).
+- **Share index**: memory, `sharing.sqlite` (SQLite installations), Postgres tables (`PostgresDriver.shareIndex`).
+- **Postgres**: per-user state in the mail driver; matrix, invariants, rows and index kits run on Postgres too.
+- **Addressing without `l`**: `MailView.find(name)`; RSVP with `1` through `GroupwareView.put` (S1-27).
 - **Directory** (`@haraka/auth`): `directoryPrincipals` (ids, accounts, logins, addresses, `$group`, transitive groups
   depth 8, tenant search); SASL refuses shared principals (passwords, SCRAM, tokens).
 - **Composition**: the `store` service provides `sharingServiceRef` (`packages/haraka/src/store-service.ts`).
 - **Matrix**: `conformance/sharing/matrix-kit.ts` runs all 101 rows of `ENFORCEMENT_MATRIX` (825 cases of
-  `expandMatrix`) at the store level on memory: green. `conformance/sharing/invariants-kit.ts`: DESIGN §6
+  `expandMatrix`) at the store level on memory, SQLite and Postgres: green. `conformance/sharing/invariants-kit.ts`: DESIGN §6
   invariants 1–4 and 7–12 (5 and 6: POP3 is S2's; SASL in `packages/auth/test/sharing.test.ts`).
 
 ## How S2/S3/S4 use it
@@ -44,7 +46,6 @@ directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [reque
 
 ## Gaps (milestone 2, in progress)
 
-- Postgres: per-user state in the mail driver (`perUser` is ignored there today), the share index table.
 - LDAP: principal search for share dialogs; group membership already works through `memberOf`.
 - Per-user calendar merge/split helpers in `@haraka/groupware` (DAV VALARM replacement, SH21) and PUT detection of
   per-user-only changes (today a sharee's PUT needs `w`, or `2` as organizer).

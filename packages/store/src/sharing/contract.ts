@@ -154,6 +154,11 @@ export interface MailView extends AccountStore {
   mailboxes(signal?: Cancellable): Promise<readonly VisibleMailbox[]>
   myRights(mailbox: MailboxId, signal?: Cancellable): Promise<Rights>
   /**
+   * The mailbox named `name` when the actor knows it (one of `KNOWN_RIGHTS`, RFC 4314 §4: `r`, `i`, `k`, `x` or `a`
+   * without `l` still SELECT, APPEND, MYRIGHTS); the owner: any existing mailbox. Null otherwise, as for a missing one.
+   */
+  find(name: string, signal?: Cancellable): Promise<VisibleMailbox | null>
+  /**
    * Sieve `fileinto` and delivery into another's mailbox (SH36): the mailbox named `name` when the actor holds `p`
    * on it, which alone does not make it listed or known; else null. Then `append` with origin `deliver` needs `p`.
    */
