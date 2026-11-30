@@ -476,11 +476,21 @@ describe('wire driver: outbound connect and STARTTLS', () => {
       createWireDriver().connect({ host: '127.0.0.1', port: 1 }, lineHandler(), log, AbortSignal.abort()),
       /aborted/i,
     )
-    const srv = net.createServer().listen(0)
-    await new Promise((r) => srv.once('listening', r))
-    const port = (srv.address() as net.AddressInfo).port
-    srv.close()
-    await assert.rejects(createWireDriver().connect({ host: '127.0.0.1', port }, lineHandler(), log), /ECONNREFUSED/)
+    // a just-freed ephemeral port can be taken by another process before the connect: try again on a fresh one
+    let refused: unknown
+    for (let attempt = 0; attempt < 5 && refused === undefined; attempt++) {
+      const srv = net.createServer().listen(0)
+      await new Promise((r) => srv.once('listening', r))
+      const port = (srv.address() as net.AddressInfo).port
+      await new Promise((r) => srv.close(r))
+      await createWireDriver()
+        .connect({ host: '127.0.0.1', port }, lineHandler(), log)
+        .then(
+          (conn) => conn.close('test: port was taken'),
+          (err: unknown) => (refused = err),
+        )
+    }
+    assert.match(String(refused), /ECONNREFUSED/)
     const ac = new AbortController()
     const hang = net.createServer().listen(0)
     await new Promise((r) => hang.once('listening', r))
