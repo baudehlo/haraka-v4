@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { GroupwareError } from '@haraka/groupware'
-import { card, davFixture, event, find, PROPFIND, props, statuses, text } from './support.ts'
+import { card, davFixture, event, find, PROPFIND, props, statuses, text, USERS } from './support.ts'
 
 const AB = '/dav/addressbooks/acct-alice'
 const CALS = '/dav/calendars/acct-alice'
@@ -96,6 +96,28 @@ describe('WebDAV core', () => {
       assert.match(await res.text(), /propfind-finite-depth/)
     }
     assert.equal((await f.request('PROPFIND', '/dav/', { headers: { depth: '2' } })).status, 400)
+  })
+
+  it("shows other users' principals read-only when the directory knows them", async () => {
+    const f = davFixture({
+      principalOf: async (account) => Object.values(USERS).find((u) => u.account === account) ?? null,
+    })
+    const p = props(
+      await f.multistatus(
+        'PROPFIND',
+        '/dav/principals/acct-bob/',
+        PROPFIND('d:displayname', 'd:current-user-privilege-set', 'cal:calendar-user-address-set'),
+        { depth: '0' },
+      ),
+    ).get('/dav/principals/acct-bob/')
+    assert.equal(p?.get('{DAV:}displayname')?.el.children[0], 'Bob')
+    assert.ok(find(p?.get('{DAV:}current-user-privilege-set')?.el as never, '{DAV:}read'))
+    assert.ok(!find(p?.get('{DAV:}current-user-privilege-set')?.el as never, '{DAV:}write'))
+    const patch = await f.request('PROPPATCH', '/dav/principals/acct-bob/', {
+      body: '<d:propertyupdate xmlns:d="DAV:"><d:set><d:prop><d:displayname>x</d:displayname></d:prop></d:set></d:propertyupdate>',
+    })
+    assert.equal(patch.status, 403)
+    assert.equal((await f.request('PROPFIND', '/dav/principals/acct-nobody/', { headers: { depth: '0' } })).status, 404)
   })
 
   it('hides other accounts', async () => {

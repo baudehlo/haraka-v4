@@ -107,6 +107,11 @@ export const davService: DavServiceFactory =
     const handler = createDavHandler({
       groupware: () => ctx.services.get(groupwareServiceRef),
       authenticate,
+      principalOf: async (account, signal) => {
+        const found = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal)
+        const principal = found ? davPrincipal(found) : null
+        return principal instanceof Response ? null : principal
+      },
       config: current,
       log: ctx.log.child({ origin: 'dav' }),
       parser: options.parser ?? groupwareParser,

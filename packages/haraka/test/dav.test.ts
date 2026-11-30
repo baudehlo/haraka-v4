@@ -4,15 +4,27 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { type DirectoryBackend, directoryServiceRef, webAuthServiceRef } from '@haraka/auth'
-import type { AccountId } from '@haraka/core'
+import type { AccountId, PrincipalId } from '@haraka/core'
 import { groupwareServiceRef } from '@haraka/groupware'
-import { memoryDirectory } from '../../deliver/test/support/directory.ts'
+import { memoryDirectory, quota } from '../../deliver/test/support/directory.ts'
 import { type Started, start } from './support.ts'
 
+const memory = memoryDirectory({
+  principals: [
+    { name: 'alice', emails: ['alice@local.test'], account: 'acct-alice' as AccountId, quota: quota(600) },
+    { name: 'bob', displayName: 'Bob B', emails: ['bob@local.test'], account: 'acct-bob' as AccountId },
+  ],
+})
 const directory: DirectoryBackend = {
-  ...memoryDirectory({
-    principals: [{ name: 'alice', emails: ['alice@local.test'], account: 'acct-alice' as AccountId }],
-  }),
+  ...memory,
+  principalByAccount: async (account) =>
+    memory.principal(
+      account === 'acct-alice'
+        ? ('alice' as PrincipalId)
+        : account === 'acct-bob'
+          ? ('bob' as PrincipalId)
+          : ('none' as PrincipalId),
+    ),
   verifyPassword: async (_id, password) =>
     ({ ok: password === 'secret' }) as Awaited<ReturnType<DirectoryBackend['verifyPassword']>>,
 }
@@ -84,6 +96,39 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
       VCARD.replace('Carol', 'C'.repeat(300)),
     )
     assert.equal(big.status, 403)
+  })
+
+  it('counts groupware bytes against the directory STORAGE quota (D28)', async () => {
+    const sizes: number[] = []
+    let refused: Response | null = null
+    for (let n = 0; n < 20 && refused === null; n++) {
+      const body = VCARD.replace('UID:c1', `UID:q${n}`)
+      const res = await dav('PUT', `/dav/addressbooks/acct-alice/default/q${n}.vcf`, body, {
+        'content-type': 'text/vcard',
+      })
+      if (res.status === 201) sizes.push(body.length)
+      else refused = res
+    }
+    assert.equal(refused?.status, 507)
+    assert.match(await (refused as Response).text(), /quota-not-exceeded/)
+    assert.ok(VCARD.length + sizes.reduce((a, b) => a + b, 0) <= 600)
+    assert.equal((await dav('DELETE', '/dav/addressbooks/acct-alice/default/q0.vcf')).status, 204)
+  })
+
+  it("reads another user's principal through the directory, and 404s an unknown account", async () => {
+    const ms = await (
+      await dav(
+        'PROPFIND',
+        '/dav/principals/acct-bob/',
+        '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:displayname/><c:calendar-user-address-set/><d:current-user-privilege-set/></d:prop></d:propfind>',
+        { depth: '0' },
+      )
+    ).text()
+    assert.match(ms, /<d:displayname>Bob B<\/d:displayname>/)
+    assert.match(ms, /mailto:bob@local.test/)
+    assert.doesNotMatch(ms, /write/)
+    assert.equal((await dav('PROPFIND', '/dav/principals/acct-none/', undefined, { depth: '0' })).status, 404)
+    assert.equal((await dav('PROPFIND', '/dav/addressbooks/acct-bob/', undefined, { depth: '0' })).status, 404)
   })
 
   it('refuses a wrong password and Basic without credentials', async () => {

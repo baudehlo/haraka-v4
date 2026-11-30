@@ -43,7 +43,6 @@ const is =
 const isObject = is('calendar-object', 'address-object')
 const isStoredCollection = is('calendar', 'addressbook', 'schedule-inbox')
 const principalHref = (req: DavRequest) => davHref({ type: 'principal', account: req.principal.account })
-const own = (r: Resource, req: DavRequest) => r.account === req.principal.account
 
 const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
   root: [D('collection')],
@@ -95,7 +94,7 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     name: D('displayname'),
     allprop: true,
     applies: (r) => isStoredCollection(r) || r.type === 'principal',
-    value: (r, req) => [r.collection?.displayName ?? req.principal.displayName],
+    value: (r) => [r.collection?.displayName ?? r.principal?.displayName ?? ''],
     patch: (value, r) => ({ displayName: value === null ? (r.collection?.name ?? '') : textOf(value) }),
   },
   {
@@ -149,7 +148,7 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
   {
     name: D('alternate-URI-set'),
     applies: is('principal'),
-    value: (r, req) => (own(r, req) ? req.principal.emails.map((e) => href(`mailto:${e}`)) : []),
+    value: (r) => (r.principal?.emails ?? []).map((e) => href(`mailto:${e}`)),
   },
   {
     name: D('group-membership'),
@@ -185,7 +184,7 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
   {
     name: CAL('calendar-user-address-set'),
     applies: is('principal'),
-    value: (r, req) => [...(own(r, req) ? req.principal.emails.map((e) => href(`mailto:${e}`)) : []), href(r.href)],
+    value: (r) => [...(r.principal?.emails ?? []).map((e) => href(`mailto:${e}`)), href(r.href)],
   },
   {
     name: CAL('schedule-inbox-URL'),

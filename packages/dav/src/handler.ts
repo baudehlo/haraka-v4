@@ -81,6 +81,8 @@ export interface DavHandlerOptions {
   readonly now?: () => number
   /** Opened account stores kept for reuse. */
   readonly maxOpenAccounts?: number
+  /** Another account's principal (the directory's `principalByAccount`); without it other principals are 404. */
+  readonly principalOf?: (account: AccountId, signal: Cancellable) => Promise<DavPrincipal | null>
 }
 
 export type DavHandler = (request: Request, signal: Cancellable, client?: HttpClient) => Promise<Response>
@@ -299,6 +301,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       parser: opts.parser,
       vcard: opts.vcard,
       store: (account) => storeOf(account, signal),
+      principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
     }
     const started = performance.now()
     let response: Response
