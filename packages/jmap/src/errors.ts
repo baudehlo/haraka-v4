@@ -21,6 +21,9 @@ export type MethodErrorType =
   | 'fromAccountNotSupportedByMethod'
   /** RFC 9404 §4.3 */
   | 'unknownDataType'
+  /** draft-ietf-jmap-calendars §5.11 */
+  | 'expandDurationTooLarge'
+  | 'cannotCalculateOccurrences'
 
 /** A method call fails as a whole: becomes `["error", {type, description}, callId]`. */
 export class MethodError extends Error {
@@ -67,6 +70,9 @@ export type SetErrorType =
   | 'mdnAlreadySent'
   /** RFC 9610 §2.3 */
   | 'addressBookHasContents'
+  /** draft-ietf-jmap-calendars §4.3, §5.9 */
+  | 'calendarHasEvent'
+  | 'noSupportedScheduleMethods'
 
 /** One object of a /set or /copy call fails; the others go on. */
 export class SetError extends Error {
