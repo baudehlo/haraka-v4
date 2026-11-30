@@ -19,7 +19,7 @@ const directory: DirectoryBackend = {
 
 const VCARD = 'BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c1\r\nFN:Carol\r\nEMAIL:carol@x.test\r\nEND:VCARD\r\n'
 
-describe('dav composition: store-sqlite groupware, dav.ini, the @haraka/dav service', () => {
+describe('dav composition: store-sqlite groupware in store processes, dav.ini, the @haraka/dav service', () => {
   let s: Started
   let dir: string
   before(async () => {
@@ -30,7 +30,7 @@ describe('dav composition: store-sqlite groupware, dav.ini, the @haraka/dav serv
         store: {
           main: { driver: 'sqlite', blob: 'memory', search: 'none' },
           sqlite: { dir: path.join(dir, 'accounts') },
-          processes: { count: 0 },
+          processes: { count: 2 },
         },
         dav: {
           main: { allow_insecure: true },
