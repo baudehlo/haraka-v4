@@ -69,6 +69,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(webmail): calendar views and event editor
 - feat(webmail): contacts screen
 - feat(webmail): invitation card in the mail view
+- feat(mcp): MCP server at /mcp with mail, calendar tools
+- feat(auth): OAuth 2.1 authorization server
+- feat(jmap): JmapServer.call for in-process requests
 - feat(search-postgres): Postgres search index driver
 - feat(blob-pack): segment-file blob store
 - feat(sieve): Sieve interpreter and delivery runner
