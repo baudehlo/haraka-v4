@@ -15,7 +15,7 @@ const directory: DirectoryBackend = {
 
 const VCARD = 'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:c1\r\nFN:Carol Dav\r\nEMAIL:carol@x.test\r\nEND:VCARD\r\n'
 const AUTH = { authorization: `Basic ${Buffer.from('alice@local.test:secret').toString('base64')}` }
-const USING = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:contacts']
+const USING = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:contacts', 'urn:ietf:params:jmap:calendars']
 
 describe('jmap composition: JMAP Contacts over the groupware store the dav service writes', () => {
   let s: Started
@@ -60,5 +60,31 @@ describe('jmap composition: JMAP Contacts over the groupware store the dav servi
       list.map((c) => [c.uid, c.name.full]),
       [['c1', 'Carol Dav']],
     )
+  })
+
+  it('offers JMAP Calendars on the same store (jmap.ini [calendars] enabled by default)', async () => {
+    const [cal] = await jmap([['Calendar/get', { accountId: 'acct-alice' }, 'c']])
+    const calendars = (cal as [string, { list: { id: string; isDefault: boolean }[] }, string])[1].list
+    const def = calendars.find((c) => c.isDefault)
+    assert.ok(def)
+    const [set] = await jmap([
+      [
+        'CalendarEvent/set',
+        {
+          accountId: 'acct-alice',
+          create: {
+            e: {
+              calendarIds: { [def.id]: true },
+              title: 'Composed',
+              start: '2026-12-01T10:00:00',
+              timeZone: 'Europe/London',
+            },
+          },
+        },
+        'e',
+      ],
+    ])
+    const created = (set as [string, { created: Record<string, { id: string }> }, string])[1].created
+    assert.match(created.e?.id ?? '', /^O/)
   })
 })

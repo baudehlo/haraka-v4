@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import type { Cancellable } from '@haraka/core'
-import type {
-  Collection,
-  CollectionId,
-  GroupwareStore,
-  JSCalendarEvent,
-  ObjectId,
-  ParsedCalendar,
-  StoredObject,
+import {
+  type Collection,
+  type CollectionId,
+  GroupwareError,
+  type GroupwareStore,
+  type JSCalendarEvent,
+  type ObjectId,
+  type ParsedCalendar,
+  type RecurrenceExpander,
+  type StoredObject,
 } from '@haraka/groupware'
 import { type Args, isObject, optBool, optInt, optObject, optStr, optStrList, optUint, str } from '../args.ts'
 import type { JmapAccount } from '../account.ts'
@@ -35,7 +37,8 @@ import {
   isRecurring,
   matchesText,
   normalAddress,
-  occurrence,
+  isRuleInstance,
+  occurrenceOf,
   occurrences,
   parseEventId,
   type StoredEvent,
@@ -138,7 +141,11 @@ interface Resolved {
 }
 
 /** An event id to its stored event, or to one occurrence of it (draft-35 §5.7 synthetic ids). */
-function resolveId(id: string, objects: ReadonlyMap<string, StoredObject>): Resolved | null {
+function resolveId(
+  id: string,
+  objects: ReadonlyMap<string, StoredObject>,
+  expander: RecurrenceExpander | undefined,
+): Resolved | null {
   const { base, rid } = parseEventId(id)
   const o = objects.get(base)
   if (!o) return null
@@ -147,7 +154,7 @@ function resolveId(id: string, objects: ReadonlyMap<string, StoredObject>): Reso
   if (direct) return { stored: direct, rid: null, event: direct.event }
   const main = evs.find((e) => e.id === base)
   if (rid === null || !main || !isRecurring(main.event)) return null
-  const inst = occurrence(main.event, rid)
+  const inst = occurrenceOf(main.event, rid, expander)
   return inst ? { stored: main, rid, event: inst } : null
 }
 
@@ -226,7 +233,7 @@ export function eventMethods(
     } else {
       const objects = await objectsFor(store, asked, calendars, ctx.signal)
       for (const id of asked) {
-        const r = resolveId(id, objects)
+        const r = resolveId(id, objects, gw.expander)
         if (r) found.set(id, view(r, id, mine))
       }
     }
@@ -359,7 +366,15 @@ export function eventMethods(
     now: number,
   ) {
     const bytes = gw.codec.serialize(gw.codec.fromJSCalendar(events as unknown as JSCalendarEvent[]))
-    const parsed = gw.parseCalendar(bytes, target.name, now)
+    let parsed: ParsedCalendar
+    try {
+      parsed = gw.parseCalendar(bytes, target.name, now)
+    } catch (err) {
+      // too many instances for the index window: the rule, not the account, is over a limit
+      if (err instanceof GroupwareError && err.code === 'GW_LIMIT')
+        throw invalidProperties(['recurrenceRule'], err.message)
+      throw err
+    }
     return store.put(
       target.collection,
       target.name,
@@ -441,11 +456,17 @@ export function eventMethods(
       calendars,
       ctx.signal,
     )
+    // several changes to one resource in one request: each starts from the last one's result
+    const refresh = async (base: string) => {
+      const [o] = await store.getById([base as ObjectId], { parsed: true }, ctx.signal)
+      if (o) objects.set(base, o)
+      else objects.delete(base)
+    }
 
     for (const [rawId, patch] of Object.entries(update))
       await result.each('update', rawId, ctx, async () => {
         const id = ctx.resolveId(rawId)
-        const r = resolveId(id, objects)
+        const r = resolveId(id, objects, gw.expander)
         if (!r) throw new SetError('notFound')
         const stored = r.stored
         const current = eventView(stored, mine)
@@ -508,13 +529,14 @@ export function eventMethods(
             now,
           ),
         )
+        await refresh(stored.object.id)
         result.updated[rawId] = Object.keys(serverSet).length ? serverSet : null
       })
 
     for (const rawId of destroy)
       await result.each('destroy', rawId, ctx, async () => {
         const id = ctx.resolveId(rawId)
-        const r = resolveId(id, objects)
+        const r = resolveId(id, objects, gw.expander)
         if (!r) throw new SetError('notFound')
         const o = r.stored.object
         const events = resourceEvents(o)
@@ -529,7 +551,7 @@ export function eventMethods(
             // one occurrence: an exclusion for a rule instance, or the added instance removed (draft-35 §5.9)
             const base = r.stored.event
             const overrides = { ...(base.recurrenceOverrides as Record<string, unknown> | undefined) }
-            if (isObject(base.recurrenceRule)) overrides[r.rid] = { excluded: true }
+            if (isRuleInstance(base, r.rid, gw.expander)) overrides[r.rid] = { excluded: true }
             else delete overrides[r.rid]
             const next: EventJson = { ...base, recurrenceOverrides: overrides }
             if (isOrigin(base, mine)) {
@@ -542,6 +564,7 @@ export function eventMethods(
             write(store, { collection: o.collection, name: o.name }, rest, { type: 'match', etag: o.etag }, ctx, now),
           )
         }
+        await refresh(o.id)
         result.destroyed.push(rawId)
       })
     return result.toJSON(account.id, oldState, gwState(await store.token(ctx.signal)))
