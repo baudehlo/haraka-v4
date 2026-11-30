@@ -4,7 +4,7 @@ import { definePlugin } from './define.ts'
 import { failed, type Outcome, openDownstream } from './downstream.ts'
 import { type ForwardConfig, forwardSchema } from './smtp-forward.ts'
 
-const path = (raw: string) => ({ raw, utf8: /[^\x00-\x7f]/.test(raw) })
+const path = (raw: string) => ({ raw, utf8: /\P{ASCII}/u.test(raw) })
 
 const refuse = (reply: Reply) =>
   reply.code < 500
