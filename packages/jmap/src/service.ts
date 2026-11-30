@@ -5,7 +5,7 @@ import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
 import { queueStoreRef } from '@haraka/queue'
 import { sieveScriptStoreRef } from '@haraka/sieve'
-import { sharingServiceRef, storeServiceRef } from '@haraka/store'
+import { sharingServiceRef, storeConfigShape, storeServiceRef } from '@haraka/store'
 import {
   groupwareParser,
   groupwareServiceRef,
@@ -77,9 +77,8 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       ...(web ? [webAuthenticator(web)] : directory ? [directoryAuthenticator(directory)] : []),
     )
     const sharing = ctx.services.find(sharingServiceRef)
-    // store.ini [sharing] users_may_share_with_anyone: the Everyone principal's mayShareWith (the store validates it)
-    const storeIni = ((await ctx.config.raw('store.ini', 'ini')) ?? {}) as { sharing?: Record<string, unknown> }
-    const anyone = String(storeIni.sharing?.users_may_share_with_anyone ?? 'false').toLowerCase()
+    // store.ini [sharing] (SH43): the Everyone principal's mayShareWith and the directory book (SH34)
+    const store = await ctx.config.load('store.ini', schema({ sharing: storeConfigShape.sharing }))
     const server = createJmapServer({
       store: ctx.services.get(storeServiceRef),
       ...(sharing
@@ -87,7 +86,20 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
             sharing,
             // the directory may be composed after JMAP: looked up on every call
             principals: directoryPrincipals(() => ctx.services.find(directoryServiceRef)),
-            shareWithAnyone: ['true', 'yes', 'on', '1'].includes(anyone),
+            shareWithAnyone: store.current().value.sharing.users_may_share_with_anyone,
+            directoryBook: {
+              enabled: () => store.current().value.sharing.directory_book,
+              async list(tenant, signal) {
+                const admin = ctx.services.find(directoryServiceRef)?.admin
+                const out: Principal[] = []
+                for (let after: string | null | undefined; admin && after !== null; ) {
+                  const page = await admin.listPrincipals({ tenant, limit: 500, ...(after && { after }) }, signal)
+                  out.push(...page.items.filter((p) => !p.disabled))
+                  after = page.next
+                }
+                return out
+              },
+            },
           }
         : {}),
       authenticate,

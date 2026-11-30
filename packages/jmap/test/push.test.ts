@@ -3,7 +3,9 @@ import { after, before, describe, it } from 'node:test'
 import { generateVapidKeys } from '../src/push/vapid.ts'
 import { toBase64url } from '../src/push/base64url.ts'
 import { PushService } from './push/push-service.ts'
-import { ALICE, type Harness, harness, type Json, message, only, USING } from './support.ts'
+import type { MailboxId } from '@haraka/core'
+import { principalIdOf } from '../src/index.ts'
+import { ALICE, BOB, type Harness, harness, type Json, message, only, USING } from './support.ts'
 
 const A = ALICE.accountId
 
@@ -191,6 +193,45 @@ describe('JMAP push', () => {
     assert.equal(change.vapid?.sub, 'mailto:ops@example.com')
     const d = only(await h.call([['PushSubscription/set', { destroy: [id] }, 'd']]))
     assert.deepEqual(d.destroyed, [id])
+  })
+
+  it("pushes a shared account's changes to the sharee's subscription (SH17)", async () => {
+    const sub = push.subscribe('/sub/bob', { applicationServerKey: vapid.publicKey })
+    const made = only(
+      await h.call(
+        [
+          [
+            'PushSubscription/set',
+            { create: { p: { deviceClientId: 'bob-phone', url: sub.url, keys: sub.keys } } },
+            'p',
+          ],
+        ],
+        { token: 'bob-token' },
+      ),
+    )
+    const id = made.created.p.id
+    const verification = JSON.parse((await until(() => push.received.find((r) => r.path === '/sub/bob'))).payload)
+    only(
+      await h.call(
+        [['PushSubscription/set', { update: { [id]: { verificationCode: verification.verificationCode } } }, 'u']],
+        { token: 'bob-token' },
+      ),
+    )
+    const alice = await h.sharing.actor(principalIdOf(ALICE))
+    const view = await h.sharing.openMail(alice, A)
+    const inbox = (await view.mailboxes()).find((m) => m.name === 'INBOX')?.id as MailboxId
+    await view.setAcl(inbox, { identifier: principalIdOf(BOB), rights: 'lrs' })
+    await view.close()
+    const shared = await until(() =>
+      push.received.find((r) => r.path === '/sub/bob' && JSON.parse(r.payload).changed?.[A]),
+    )
+    assert.ok(JSON.parse(shared.payload).changed[A].Mailbox)
+    const n = push.received.length
+    await h.deliver(message({ subject: 'for the team' }))
+    const change = await until(() =>
+      push.received.slice(n).find((r) => r.path === '/sub/bob' && JSON.parse(r.payload).changed?.[A]?.Email),
+    )
+    assert.equal(JSON.parse(change.payload)['@type'], 'StateChange')
   })
 
   it('validates PushSubscription input and drops gone endpoints', async () => {
