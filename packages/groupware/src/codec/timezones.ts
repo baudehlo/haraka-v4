@@ -78,3 +78,52 @@ export const intlTimeZones: TimeZoneSource = {
     return fits.length > 0 ? Math.min(...fits) : wall - before
   },
 }
+
+/** Windows zone names Exchange and Outlook write, mapped as CLDR windowsZones maps their "001" territory. */
+const WINDOWS_ZONES: Readonly<Record<string, string>> = {
+  'Dateline Standard Time': 'Etc/GMT+12',
+  'Hawaiian Standard Time': 'Pacific/Honolulu',
+  'Alaskan Standard Time': 'America/Anchorage',
+  'Pacific Standard Time': 'America/Los_Angeles',
+  'US Mountain Standard Time': 'America/Phoenix',
+  'Mountain Standard Time': 'America/Denver',
+  'Central Standard Time': 'America/Chicago',
+  'Eastern Standard Time': 'America/New_York',
+  'Atlantic Standard Time': 'America/Halifax',
+  'E. South America Standard Time': 'America/Sao_Paulo',
+  'UTC': 'Etc/UTC',
+  'GMT Standard Time': 'Europe/London',
+  'Greenwich Standard Time': 'Atlantic/Reykjavik',
+  'W. Europe Standard Time': 'Europe/Berlin',
+  'Central Europe Standard Time': 'Europe/Budapest',
+  'Romance Standard Time': 'Europe/Paris',
+  'Central European Standard Time': 'Europe/Warsaw',
+  'GTB Standard Time': 'Europe/Bucharest',
+  'FLE Standard Time': 'Europe/Kiev',
+  'South Africa Standard Time': 'Africa/Johannesburg',
+  'Israel Standard Time': 'Asia/Jerusalem',
+  'Russian Standard Time': 'Europe/Moscow',
+  'Arabian Standard Time': 'Asia/Dubai',
+  'India Standard Time': 'Asia/Kolkata',
+  'SE Asia Standard Time': 'Asia/Bangkok',
+  'China Standard Time': 'Asia/Shanghai',
+  'Singapore Standard Time': 'Asia/Singapore',
+  'Tokyo Standard Time': 'Asia/Tokyo',
+  'Korea Standard Time': 'Asia/Seoul',
+  'AUS Eastern Standard Time': 'Australia/Sydney',
+  'New Zealand Standard Time': 'Pacific/Auckland',
+}
+
+/**
+ * The IANA zone a TZID names (draft-ietf-calext-jscalendar-icalendar §2.1.5): the name itself, the IANA tail of a
+ * path-style TZID (`/mozilla.org/20050126_1/America/New_York`), or a Windows zone name. Null when none fits.
+ */
+export function ianaZoneFor(tzid: string): string | null {
+  if (isIanaZone(tzid)) return tzid
+  const parts = tzid.split('/').filter((p) => p !== '')
+  for (let i = 1; i < parts.length - 1; i++) {
+    const tail = parts.slice(i).join('/')
+    if (isIanaZone(tail)) return tail
+  }
+  return WINDOWS_ZONES[tzid] ?? null
+}
