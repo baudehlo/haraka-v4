@@ -297,7 +297,11 @@ export function sharingTests(h: SharingHarness): void {
       await gw.setAcl(cal.id, { identifier: CAST.frank.id, rights: 'lr' }, GW)
       assert.equal((await w.sharing.shareEvents(frank)).find((e) => e.object === cal.id)?.name, 'Frank time')
       await gw.setAcl(cal.id, { identifier: CAST.frank.id, rights: null }, GW)
-      await w.sharing.setAccountShare(c.alice, ALICE, { grantee: CAST.frank.id, rights: { calendar: 'lr' }, send: null })
+      await w.sharing.setAccountShare(c.alice, ALICE, {
+        grantee: CAST.frank.id,
+        rights: { calendar: 'lr' },
+        send: null,
+      })
       await w.sharing.setAccountShare(c.alice, ALICE, { grantee: CAST.frank.id, remove: true })
       await owner.setAcl(box.id, { identifier: CAST.frank.id, rights: null })
     })

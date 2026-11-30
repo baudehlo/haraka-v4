@@ -166,7 +166,7 @@ export function App({
   useEffect(() => {
     const ac = new AbortController()
     model.start().then(() => {
-      sharing.load().catch(() => {})
+      sharing.load().catch((err) => model.notify(`Shared accounts: ${errorText(err)}`, true))
       model.client
         .push(
           (c) => {

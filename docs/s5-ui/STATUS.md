@@ -19,15 +19,41 @@ account in a tenant, a group by address, seen mode, refusals, a user's own deleg
 `e2e/sharing.spec.ts` (shared mailbox and delegation in the browser), `conformance/sharing/invariants-kit.ts` (the two
 store fixes, memory/SQLite/Postgres).
 
-## Webmail: next
+## Webmail: done
 
-Needs s3-jmap (Principal, ShareNotification, shareWith/myRights, session accounts, Delegation/get|set).
+- Sidebar: "Shared with me" (mail), "Shared calendars", "Shared address books", one group per owner (person or
+  shared account); subscribed objects listed, "Manage <owner>" shows all with Show checkboxes.
+- Another account's folder, calendar or address book opens in the usual screens (`#/account/<id>/…`); actions the
+  user may not take are hidden (myRights).
+- Share dialog on own folders, calendars and address books (`mayShare`): people and groups from Principal/query,
+  plain-word levels, change and remove.
+- Share notifications: a bell with the count; "Show it" subscribes and opens; Dismiss.
+- Settings > Delegation: add, change, remove a delegate (Mail, Calendars, Contacts levels; send as / on behalf).
+- From picker: addresses of accounts with a send right ("(shared)"); on-behalf gets Sender from the server.
+- The company directory address book (SH34): read-only, searchable, left out of "All contacts".
+- Store fixes found on the way (rows in docs/wp0/changes.md): a grant creates a never-used grantee's account before
+  its ShareEvent; a collection's ShareEvent carries its display name.
+
+Tests: `packages/webmail/test/sharing.test.ts` (levels; SharingModel, MailModel and ContactsModel against the real
+suite: folder and calendar shares, notifications, subscribe, delegation with send on behalf delivered with Sender,
+support@ through a group, the directory book), `e2e/suite/sharing.suite.ts` (Playwright on the real suite: alice
+shares a folder and a calendar read-only with bob, bob sees them and cannot change them; delegation and send on
+behalf; support@ used by both; the directory).
+
+## Gaps
+
+- Shared calendars show one owner at a time (U9), not overlaid on the user's week.
+- Keyboard mail shortcuts are off in another account's folders (they would act on the user's own model).
+- The From picker does not say whether an address is "as" or "on behalf" (JMAP does not expose the mode).
+- No UI for the account's seen mode in the webmail (admins set it in the admin UI; Delegation does not carry it).
+- Groups are not managed in the webmail (directory admin only).
 
 ## Re-run
 
 ```sh
 node --test packages/admin-ui/test/sharing.test.ts packages/admin-ui/test/rights-bundle.test.ts \
-  packages/store/test/sharing-memory.test.ts
+  packages/store/test/sharing-memory.test.ts packages/webmail/test/sharing.test.ts
 npm run e2e -w @haraka/admin-ui
+npm run e2e:suite -w @haraka/webmail   # sharing.suite.ts among them
 npm run ci
 ```

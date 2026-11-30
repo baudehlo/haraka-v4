@@ -31,6 +31,12 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 - Invitations: events with participants send invitations and updates (`sendSchedulingMessages`, on by default);
   invited users answer Yes / Maybe / No in the event or on the invitation card a text/calendar part shows in a
   message (CalendarEvent/parse), which also marks updated and cancelled invitations.
+- Sharing (RFC 9670, jmap-mail-sharing, Haraka Delegation): other people's and shared accounts' folders, calendars
+  and address books in the sidebar by owner, with subscribe; they open in the usual screens (`#/account/<id>/…`),
+  showing only actions `myRights` allow; a Share dialog on own folders, calendars and address books (people and
+  groups, plain-word levels); share notifications with a link that subscribes; Settings > Delegation (Mail,
+  Calendars, Contacts levels and send as / on behalf); the From picker offers addresses the user may send from; the
+  company directory as a read-only, searchable address book.
 - Settings: identities, VacationResponse, connected apps (OAuth/MCP clients, with Disconnect), appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
   Sieve through JMAP Sieve, with a raw editor).
 - Security: DOMPurify plus a sandboxed `srcdoc` frame with its own CSP, remote images blocked until allowed, `cid:`
@@ -60,13 +66,14 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 
 ## Standards
 
-RFC 8620 and 8621 (JMAP client), 9425 (quota display), 9661 (Sieve scripts), 9610 (contacts), RFC 4865 HOLDFOR
+RFC 8620 and 8621 (JMAP client), RFC 9670 (sharing, principals), draft-ietf-jmap-mail-sharing, RFC 5322 §3.6.2 (Sender), 9425 (quota display), 9661 (Sieve scripts), 9610 (contacts), RFC 4865 HOLDFOR
 through JMAP submission; draft-ietf-jmap-calendars-35 and JSCalendar (RFC 8984, jscalendarbis); Content Security
 Policy Level 3.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/config`, `haraka` (service types); `preact`, `dompurify` (bundled into the app).
+- Depends on: `@haraka/config`, `haraka` (service types); `@haraka/core/rights` (share levels), `preact`, `dompurify`
+  (bundled into the app).
 - Used by: loaded by `haraka` through `config/services`.
 
 ## Tests
@@ -86,6 +93,7 @@ The UI components in `ui/` are outside the node coverage gate; Playwright tests 
 - Web Push delivery is not tested end to end (headless Chromium has no push service).
 - Rich text has no inline images or tables; no rich-text signatures.
 
+- Sharing: shared calendars show one owner at a time; mail shortcuts are off in another account's folders.
 - Calendar: the display zone is the browser's; no undo, no event search; replies are for the whole series.
 - Contacts: no groups, no vCard import/export.
 
