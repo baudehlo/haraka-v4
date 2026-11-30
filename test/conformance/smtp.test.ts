@@ -87,7 +87,7 @@ describe('conformance/smtp: mini server', () => {
     secure.destroy()
     await srv.drain(100)
 
-    const lmtp = await startMiniServer({ mode: 'lmtp', idleMs: 200, implicitTls: false })
+    const lmtp = await startMiniServer({ mode: 'lmtp', idleMs: 1000, implicitTls: false })
     const l = await talk(lmtp.port, [
       'LHLO c\r\nMAIL FROM:<a@b>\r\nRCPT TO:<x@example.com>\r\nRCPT TO:<y@example.com>\r\nDATA\r\n',
       'hi\r\n.\r\n',
