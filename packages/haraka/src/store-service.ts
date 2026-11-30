@@ -3,7 +3,7 @@ import { createFsBlobStore } from '@haraka/blob-fs'
 import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
 import { createS3BlobStore } from '@haraka/blob-s3'
 import { type Infer, schema } from '@haraka/config'
-import { HarakaError } from '@haraka/core'
+import { type AccountId, type Cancellable, HarakaError } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'
 import { davConfigShape } from '@haraka/dav'
@@ -350,8 +350,21 @@ export async function storeService(
         freebusy: cfg.sharing.freebusy,
       },
     })
+    /** `haraka store verify` (POST /api/v1/store/verify?account=…&repair=true): mail, then the share index (SH15). */
+    const verify = async (request: Request, signal: Cancellable): Promise<Response> => {
+      const url = new URL(request.url)
+      if (url.pathname !== '/api/v1/store/verify') return Response.json({ type: 'not-found' }, { status: 404 })
+      if (request.method !== 'POST') return Response.json({ type: 'method-not-allowed' }, { status: 405 })
+      const accounts = url.searchParams.getAll('account') as AccountId[]
+      if (!accounts.length) for await (const page of driver.accounts(signal)) accounts.push(...page)
+      const mail = []
+      for (const account of accounts) mail.push(...(await service.verify(account, signal)).problems)
+      const index = await sharing.verifyIndex(accounts, url.searchParams.get('repair') === 'true', signal)
+      return Response.json({ accounts: accounts.length, mail, index })
+    }
     return {
       name: 'store',
+      http: [{ prefix: '/api/v1/store', auth: 'operator', handle: verify }],
       provides: [
         { ref: storeServiceRef, impl: service },
         { ref: groupwareServiceRef, impl: groupware },

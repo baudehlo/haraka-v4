@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto'
 import type { ConnectionOptions } from 'node:tls'
 import type { AccountId, Cancellable, DomainName, PrincipalId } from '@haraka/core'
 import { Client, type Entry, FilterParser, ResultCodeError } from 'ldapts'
-import type { AddressResolution, DirectoryBackend, DomainInfo, PasswordCheck, Principal } from '../directory.ts'
+import type {
+  AddressResolution,
+  DirectoryBackend,
+  DomainInfo,
+  PasswordCheck,
+  Principal,
+  PrincipalQuery,
+} from '../directory.ts'
 import { DirectoryError } from './errors.ts'
 import { type ResolveSource, resolveAddress } from './resolve.ts'
 import { normalizeAddress, normalizeLogin } from './sql.ts'
@@ -368,6 +375,36 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
 
   byEmail(address: string, signal?: Cancellable): Promise<Principal | null> {
     return this.#cached(`address:${address}`, () => this.#one(fill(this.#filters.address, 'address', address), signal))
+  }
+
+  /**
+   * Share dialogs (`directoryPrincipals`): principals whose login, address or display name contain `search`, in id
+   * order, `limit` at a time after `after`. LDAP principals have no tenant.
+   */
+  async search(query: PrincipalQuery, signal?: Cancellable): Promise<{ items: Principal[]; next: string | null }> {
+    if (query.tenant) return { items: [], next: null }
+    const text = query.search?.trim()
+    const a = this.#attrs
+    const like = text
+      ? `(|${[...a.name, ...a.emails, ...a.displayName].map((attr) => `(${attr}=*${escapeFilterValue(text)}*)`).join('')})`
+      : ''
+    const entries = await this.#search(
+      this.#o.baseDn,
+      'sub',
+      `(&${this.#filters.principal}${like})`,
+      this.#entryAttributes,
+      signal,
+      true,
+    )
+    const all: Principal[] = []
+    for (const entry of entries) {
+      const p = await this.#toPrincipal(entry, signal)
+      if (!query.kind || p.kind === query.kind) all.push(p)
+    }
+    const after = all.sort((x, y) => (x.id < y.id ? -1 : 1)).filter((p) => !query.after || p.id > query.after)
+    const limit = query.limit ?? 100
+    const items = after.slice(0, limit)
+    return { items, next: after.length > limit ? (items.at(-1) as Principal).id : null }
   }
 
   async alias(): Promise<readonly string[] | null> {
