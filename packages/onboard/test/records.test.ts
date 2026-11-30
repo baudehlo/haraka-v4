@@ -47,6 +47,13 @@ describe('domain records', () => {
     assert.equal(by.get('autoconfig')?.name, 'autoconfig.example.test')
     assert.equal(by.get('autodiscover')?.type, 'CNAME')
     assert.equal(by.get('srv:autodiscover')?.value, '0 1 443 mail.example.test')
+    for (const kind of ['caldav', 'carddav']) {
+      assert.equal(by.get(`srv:${kind}s`)?.name, `_${kind}s._tcp.example.test`)
+      assert.equal(by.get(`srv:${kind}s`)?.value, '0 1 443 mail.example.test')
+      assert.equal(by.get(`txt:${kind}s`)?.name, `_${kind}s._tcp.example.test`)
+      assert.equal(by.get(`txt:${kind}s`)?.value, 'path=/dav/')
+      assert.equal(by.get(`srv:${kind}`)?.value, '0 0 0 .')
+    }
     assert.ok(records.every((r) => r.ttl === 3600))
     assert.equal(by.has('a:mail.example.test:192.0.2.1'), false)
   })
@@ -73,6 +80,7 @@ describe('domain records', () => {
         pop3: { enabled: 'true', tls: 'starttls', port: '110' },
         submission: { enabled: 'false' },
         jmap: { url: 'https://jmap.example.test:8443/.well-known/jmap' },
+        dav: { url: 'http://dav.example.test:8080/groupware' },
         mta_sts: { mode: 'none' },
       }),
       dkim: [],
@@ -91,6 +99,9 @@ describe('domain records', () => {
     assert.equal(by.has('srv:submissions'), false)
     assert.equal(by.get('srv:submission')?.value, '0 1 587 mail.example.test')
     assert.equal(by.get('srv:jmap')?.value, '0 1 8443 jmap.example.test')
+    assert.equal(by.get('srv:caldav')?.value, '0 1 8080 dav.example.test')
+    assert.equal(by.get('txt:carddav')?.value, 'path=/groupware/')
+    assert.equal(by.has('srv:caldavs'), false)
     assert.equal(by.get('tlsa:mx1.example.test')?.name, '_25._tcp.mx1.example.test')
     assert.equal(by.get('tlsa:mx1.example.test')?.value, tlsaValue(cert))
     assert.match(tlsaValue(cert), /^3 1 1 [0-9a-f]{64}$/)
@@ -103,10 +114,16 @@ describe('domain records', () => {
       domain: 'example.test',
       me: 'mail.example.test',
       config: onboardConfig(),
-      client: client({ pop3: { enabled: 'true' }, imap: { enabled: 'false' }, jmap: { enabled: 'false' } }),
+      client: client({
+        pop3: { enabled: 'true' },
+        imap: { enabled: 'false' },
+        jmap: { enabled: 'false' },
+        dav: { enabled: 'false' },
+      }),
       dkim: [],
     })
     const ids = records.map((r) => r.id)
+    assert.ok(!ids.some((id) => id.includes('dav')))
     assert.ok(ids.includes('srv:pop3s') && ids.includes('srv:pop3'))
     assert.ok(!ids.includes('srv:imaps') && !ids.includes('srv:jmap'))
   })

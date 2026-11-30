@@ -80,17 +80,26 @@
   "@types/pg": [
     "MIT"
   ],
+  "@types/plist": [
+    "MIT"
+  ],
   "@types/trusted-types": [
     "MIT"
   ],
   "@typescript/typescript-darwin-arm64": [
     "Apache-2.0"
   ],
+  "@xmldom/xmldom": [
+    "MIT"
+  ],
   "anynum": [
     "MIT"
   ],
   "asn1js": [
     "BSD-3-Clause"
+  ],
+  "base64-js": [
+    "MIT"
   ],
   "bcp-47": [
     "MIT"
@@ -299,6 +308,9 @@
   "playwright-core": [
     "Apache-2.0"
   ],
+  "plist": [
+    "MIT"
+  ],
   "postgres-array": [
     "MIT"
   ],
@@ -420,6 +432,9 @@
     "Apache-2.0"
   ],
   "xml-naming": [
+    "MIT"
+  ],
+  "xmlbuilder": [
     "MIT"
   ],
   "xmlchars": [
