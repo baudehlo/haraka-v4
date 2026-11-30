@@ -42,8 +42,16 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
 ## Gaps
 
 - CalDAVTester's other sharing suites (sharing-groups, -invites, -proxies, -sync, -notification-sync, …) are not in
-  the run; most test the invitation flow. tsdav has no sharing API, so the tsdav flows cover only the user's own home.
-- No per-user dead properties for sharees and proxies (CalendarServer's per-proxy properties).
+  the run; most test the invitation flow. tsdav has no sharing API; `tsdav.test.ts` covers a shared calendar found as a mount by `fetchCalendars` and written through it.
+- **Client-facing gaps (Apple Calendar):**
+  - No per-user dead properties for sharees and delegates (CalendarServer's per-proxy properties): a sharee's
+    PROPPATCH that includes a dead property fails as a whole (403 need-privileges, the rest 424); the live per-user
+    properties (displayname, calendar-color, calendar-order, timezone, transp) work.
+  - CS:invite / DAV:invite are shown only to holders of `a` (SH42), so a sharee's client cannot list the other sharees.
+  - Notifications are written already accepted (`invite-accepted`, SH31): clients show no accept/decline prompt.
+- The other CalDAVTester differences in `conformance/dav/expected.json` are deliberate (404 for unknown, SH5) or
+  CalendarServer fixtures (groups, resources, locations, preconfigured delegations, `urn:x-uid` hrefs, exact XML
+  formatting).
 - Mount URL names are fixed (displayname is per-user and renameable).
 - Home-wide REPORTs (calendar-query/multiget on the home) read only the user's own collections, not mounts.
 - A sharee's own per-user change does not move a sync token its other devices see unless the store moves it.
