@@ -7,6 +7,7 @@ import {
   groupwareServiceRef,
   type ImipService,
   type RecurrenceExpander,
+  recurrenceExpander,
   vcardCodec,
 } from '@haraka/groupware'
 import type { HttpClient, HttpMount, ServiceFactory } from 'haraka'
@@ -114,8 +115,10 @@ export const davService: DavServiceFactory =
       },
       config: current,
       log: ctx.log.child({ origin: 'dav' }),
+      // groupwareParser expands recurrences with recurrenceExpander by default (d2-recur)
       parser: options.parser ?? groupwareParser,
       vcard: vcardCodec,
+      expander: options.expander ?? recurrenceExpander,
       ...(options.now && { now: options.now }),
     })
     const dav: HttpMount = {

@@ -41,6 +41,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(dav): groupware quota and principals
 - fix(store-sqlite): stop store processes with open clients
 - fix(deliver): bounce permanent local failures
+- feat(haraka): store.ini postgres, s3 and notifier choices
+- feat(haraka): store drivers from plugins via extension point
+- feat(dav): CalDAV (RFC 4791)
 - fix(queue): close the FS queue watch race
 - fix(test): keep test reports whole under force-exit
 - fix(groupware): refuse control chars and repeated UID

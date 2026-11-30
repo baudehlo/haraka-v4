@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { createLogger, textSink, type AccountId, type LogLevel, type PrincipalId } from '@haraka/core'
 import { schema } from '@haraka/config'
-import { groupwareParser, vcardCodec } from '@haraka/groupware'
+import { groupwareParser, recurrenceExpander, vcardCodec } from '@haraka/groupware'
 import { createGroupwareService, createInProcessNotifier, createMemoryGroupwareDriver } from '@haraka/store'
 import { createDavHandler, davConfigShape, type DavConfig, type DavPrincipal, wellKnownMounts } from '@haraka/dav'
 
@@ -51,6 +51,17 @@ export async function startDavServer(
     driver: createMemoryGroupwareDriver(),
     notifier: createInProcessNotifier(),
   })
+  // CalendarServer's default calendar takes every component; CalDAVTester PUTs VFREEBUSY and VJOURNAL into it
+  for (const user of users.values()) {
+    const store = await groupware.open(user.account)
+    const calendar = await store.collectionByName('calendar', 'default')
+    if (calendar)
+      await store.updateCollection(
+        calendar.id,
+        { components: ['VEVENT', 'VTODO', 'VJOURNAL', 'VFREEBUSY'] },
+        { via: 'admin', session: null, principal: null },
+      )
+  }
   const config = (schema(davConfigShape)['~standard'].validate({}) as { value: DavConfig }).value
   const handler = createDavHandler({
     groupware: () => groupware,
@@ -73,6 +84,7 @@ export async function startDavServer(
     ),
     parser: groupwareParser,
     vcard: vcardCodec,
+    expander: recurrenceExpander,
   })
   const wellKnown = wellKnownMounts()
   const server = http.createServer((req, res) => {
