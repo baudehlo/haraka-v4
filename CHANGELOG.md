@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(legacy): pass v3 params to deny hooks
 - fix(haraka): XCLIENT recomputes local/private
 - fix(core): never resolve Node builtins as plugins
+- feat(plugin-bundled): native smtp_forward and smtp_proxy
+- feat(plugin-bundled): native queue/lmtp and auth/flat_file
+- feat(plugin-bundled): native prevent_credential_leaks
+- feat(outbound): SmtpClient.command and data
 - feat: add @haraka/groupware and @haraka/dav contracts
 - feat(store): groupware store on all drivers
 - feat(store-sqlite): groupware tables (schema v3)
