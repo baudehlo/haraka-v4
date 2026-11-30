@@ -35,7 +35,8 @@ process; the webmail is its main client.
   /queryChanges, /set (destroy); `shareWith` and `myRights.mayShare` on Mailbox, Calendar and AddressBook; the vendor
   `Delegation/get|set` (`https://harakamail.com/jmap/delegation`) for account shares and send rights; send-as and
   on-behalf in EmailSubmission (`Sender:` added); per-user \Seen, calendar colours, event alerts and keywords; push
-  of shared accounts to every user who sees them.
+  (EventSource, WebSocket, Web Push, CalendarAlert) of shared accounts to every user who sees them; the company
+  directory as a read-only `directory` address book (SH34, `store.ini [sharing] directory_book`).
 
 ## Public API
 
@@ -48,7 +49,7 @@ process; the webmail is its main client.
   `JmapServer.call(principal, request)` runs a Request object in process with the same methods, limits and checks as
   `POST /jmap/api`, and `JmapServer.session(principal)` returns the session object (the MCP tools use both).
   Options `sharing` (the `SharingService`; required with `groupware`, else a standalone one over the authenticated
-  users), `principals` (the directory for Principal/*), `shareWithAnyone`.
+  users), `principals` (the directory for Principal/*; required with `sharing`), `shareWithAnyone`, `directoryBook`.
 - `usersDirectory`, `principalIdOf`, `jmapUserOf`: the standalone directory of authenticated users and id helpers.
 - Authenticators: `anyOf`, `directoryAuthenticator`, `tokenAuthenticator`, `webAuthenticator`,
   `principalFromDirectory`.
@@ -97,11 +98,11 @@ node conformance/jmap/run.ts   # JMAP-TestSuite (see conformance/jmap/README.md)
 - After a restart, Thread/changes can answer `cannotCalculateChanges` for a thread this process never saw.
 - Web Push subscriptions re-arm when their account is next used after a restart; without configured VAPID keys,
   subscriptions made before a restart stop verifying.
-- Sharing: see [docs/s3-jmap/STATUS.md](../../docs/s3-jmap/STATUS.md) (no SENT-BY scheduling from JMAP, per-occurrence
-  per-user overrides, CalendarAlert push for shared calendars).
+- Sharing: see [docs/s3-jmap/STATUS.md](../../docs/s3-jmap/STATUS.md) (per-occurrence per-user overrides, availability
+  details, directory book changes in `/changes`).
 - Calendars: no recurrence expander is wired, so `expandRecurrences` over a rule answers `cannotCalculateOccurrences`
   and time-range filters of recurring events are approximate; `sendSchedulingMessages` to other participants is
-  refused; no CalendarAlert push for shared calendars.
+  refused; per-occurrence per-user alerts of shared events are not read.
 
 Details: [docs/s-jmap/STATUS.md](../../docs/s-jmap/STATUS.md), [docs/s-jmap/DECISIONS.md](../../docs/s-jmap/DECISIONS.md),
 [docs/d7-jmapcal/STATUS.md](../../docs/d7-jmapcal/STATUS.md), [docs/d7-jmapcal/DECISIONS.md](../../docs/d7-jmapcal/DECISIONS.md).
