@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import type { AccountId, BlobId, MailboxId, MessageId, Modseq, ThreadId, Uid } from '@haraka/core'
+import type { AccountId, BlobId, MailboxId, MessageId, Modseq, PrincipalId, ThreadId, Uid } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Change, ChangesResult } from '../changes.ts'
-import type { CopyResult, MailboxPatch, NewMessage, VerifyReport } from '../driver.ts'
+import type { AccountOpenOptions, CopyResult, MailboxPatch, NewMessage, VerifyReport } from '../driver.ts'
 import { StoreError } from '../errors.ts'
 import { applyFlagChange, hasFlag, normalizeFlags, sameFlags } from '../flags.ts'
 import type {
@@ -42,6 +42,32 @@ export type CopyMove = {
   readonly to: MailboxId
   readonly move: boolean
 }
+
+/**
+ * An account opened for a principal other than its owner (`AccountOpenOptions.perUser`): its subscriptions and
+ * `/private` metadata are its own, and with `seen` its \Seen too (docs/s0-share/DESIGN.md §4).
+ */
+export interface UserScope {
+  readonly principal: PrincipalId
+  readonly seen: boolean
+}
+
+/** `engineDriver` options for `AccountOpenOptions`: the scope, or nothing for the owner. */
+export const userScope = (o: AccountOpenOptions | undefined): { user?: UserScope } =>
+  o?.perUser ? { user: { principal: o.perUser, seen: o.seen !== 'shared' } } : {}
+
+const SEEN = '\\Seen'
+const withoutSeen = (flags: readonly string[]) => flags.filter((f) => f.toLowerCase() !== '\\seen')
+
+/** Whether `q` reads \Seen or MODSEQ, which a per-user scope overlays. */
+function readsUserState(q: SearchQuery): boolean {
+  if ('op' in q) return (q.op === 'not' ? [q.of] : q.of).some(readsUserState)
+  return q.key === 'modseq' || (q.key === 'flag' && q.flag.toLowerCase() === '\\seen')
+}
+
+/** A change-log entry `user` may read: shared entries, and per-user ones of its own. */
+const readable = (c: Change, user: UserScope | undefined) =>
+  !('principal' in c) || c.principal === undefined || c.principal === user?.principal
 
 const randomId = (kind: 'email' | 'thread') => `${kind === 'email' ? 'M' : 'T'}${randomBytes(9).toString('base64url')}`
 
@@ -106,21 +132,26 @@ export class StoreEngine {
     }
   }
 
-  mailboxInfo(id: MailboxId): MailboxInfo {
-    return this.#info(this.#mailbox(id), new Set(this.tables.subscriptions()))
+  #subscriptions(user: UserScope | undefined): string[] {
+    return user ? this.tables.userSubscriptions(user.principal) : this.tables.subscriptions()
   }
 
-  mailboxes(): MailboxInfo[] {
-    const subs = new Set(this.tables.subscriptions())
+  mailboxInfo(id: MailboxId, user?: UserScope): MailboxInfo {
+    return this.#info(this.#mailbox(id), new Set(this.#subscriptions(user)))
+  }
+
+  mailboxes(user?: UserScope): MailboxInfo[] {
+    const subs = new Set(this.#subscriptions(user))
     return this.tables
       .mailboxes()
       .toSorted((a, b) => (a.name < b.name ? -1 : 1))
       .map((r) => this.#info(r, subs))
   }
 
-  status(id: MailboxId): MailboxStatus {
+  status(id: MailboxId, user?: UserScope): MailboxStatus {
     const row = this.#mailbox(id)
-    const c = this.tables.counts(id)
+    const counts = this.tables.counts(id)
+    const c = user?.seen ? { ...counts, ...this.tables.userUnseen(user.principal, id) } : counts
     return {
       id,
       uidValidity: row.uidValidity,
@@ -156,6 +187,7 @@ export class StoreEngine {
     after: Uid,
     limit: number,
     fields: readonly MetaField[],
+    user?: UserScope,
   ): { readonly items: MessageMeta[]; readonly last: Uid | null } {
     this.#mailbox(id)
     const want = new Set(fields)
@@ -166,7 +198,7 @@ export class StoreEngine {
       if (byUid.length) rows.push(...this.tables.messages(id, byUid, withIndex))
       byUid = []
     }
-    const page = (last: Uid | null) => ({ items: rows.map((r) => metaOf(r, want)), last })
+    const page = (last: Uid | null) => ({ items: this.#overlay(id, rows, user).map((r) => metaOf(r, want)), last })
     let budget = limit
     for (const [first, end] of set.ranges) {
       if (end <= after) continue
@@ -192,9 +224,39 @@ export class StoreEngine {
     return page(null)
   }
 
-  changedUids(id: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {
+  /** Rows as `user` sees them: its own \Seen, and the later of the row's and its \Seen row's MODSEQ. */
+  #overlay<R extends Pick<MessageRow, 'uid' | 'flags' | 'modseq'>>(
+    id: MailboxId,
+    rows: readonly R[],
+    user: UserScope | undefined,
+  ): R[] {
+    if (!user?.seen || !rows.length) return rows as R[]
+    const mine = new Map(
+      this.tables
+        .userSeen(
+          user.principal,
+          id,
+          rows.map((r) => r.uid),
+        )
+        .map((s) => [s.uid, s]),
+    )
+    return rows.map((r) => {
+      const s = mine.get(r.uid)
+      const flags = withoutSeen(r.flags)
+      return {
+        ...r,
+        flags: s?.seen ? normalizeFlags([...flags, SEEN]) : flags,
+        modseq: s && s.modseq > r.modseq ? s.modseq : r.modseq,
+      }
+    })
+  }
+
+  changedUids(id: MailboxId, since: Modseq, after: Uid, limit: number, user?: UserScope): Uid[] {
     this.#mailbox(id)
-    return this.tables.changedUids(id, since, after, limit)
+    const shared = this.tables.changedUids(id, since, after, limit)
+    if (!user?.seen) return shared
+    const own = this.tables.userChangedUids(user.principal, id, since, after, limit)
+    return [...new Set([...shared, ...own])].sort((a, b) => a - b).slice(0, limit)
   }
 
   vanished(id: MailboxId, since: Modseq, within?: UidSet): UidSet {
@@ -238,7 +300,17 @@ export class StoreEngine {
     if (mb.uidNext + n - 1 > MAX_UID) throw new StoreError('STORE_LIMIT', `mailbox ${mb.name} is out of UIDs`)
   }
 
-  append(id: MailboxId, messages: readonly NewMessage[]) {
+  /** A sharee's \Seen goes to its own row instead of the shared flags. */
+  #split(msg: NewMessage, user: UserScope | undefined): { readonly msg: NewMessage; readonly seen: boolean } {
+    if (!user?.seen) return { msg, seen: false }
+    return { msg: { ...msg, flags: withoutSeen(msg.flags) }, seen: hasFlag(msg.flags, SEEN) }
+  }
+
+  #own(id: MailboxId, uid: Uid, seen: boolean, modseq: Modseq, user: UserScope | undefined): void {
+    if (seen) this.tables.setUserSeen((user as UserScope).principal, id, uid, true, modseq)
+  }
+
+  append(id: MailboxId, messages: readonly NewMessage[], user?: UserScope) {
     return this.tables.atomic(() => {
       const mb = this.#mailbox(id)
       this.#checkUidSpace(mb, messages.length)
@@ -248,7 +320,12 @@ export class StoreEngine {
       }
       const modseq = this.#allocate()
       const now = this.#now()
-      const uids = messages.map((m, i) => this.#insert(mb, m, mb.uidNext + i, modseq, now).uid)
+      const uids = messages.map((m, i) => {
+        const { msg, seen } = this.#split(m, user)
+        const uid = this.#insert(mb, msg, mb.uidNext + i, modseq, now).uid
+        this.#own(id, uid, seen, modseq, user)
+        return uid
+      })
       this.tables.putMailbox({ ...mb, uidNext: mb.uidNext + messages.length, highestModseq: modseq })
       this.#quota(
         messages.length,
@@ -258,34 +335,49 @@ export class StoreEngine {
     })
   }
 
-  setFlags(id: MailboxId, uids: UidSet, change: FlagChange, unchangedSince: Modseq | null) {
+  setFlags(id: MailboxId, uids: UidSet, change: FlagChange, unchangedSince: Modseq | null, user?: UserScope) {
     return this.tables.atomic(() => {
       const mb = this.#mailbox(id)
-      const rows = this.tables.messages(id, intersectSorted(uids, this.tables.uids(id)), false)
+      const stored = this.tables.messages(id, intersectSorted(uids, this.tables.uids(id)), false)
+      const seen = new Map(this.#overlay(id, stored, user).map((r) => [r.uid, r]))
       const failed: Uid[] = []
       const updates: [Uid, ReturnType<typeof applyFlagChange>][] = []
-      for (const row of rows) {
-        if (unchangedSince !== null && row.modseq > unchangedSince) {
+      const own: [Uid, boolean][] = []
+      for (const row of stored) {
+        const mine = seen.get(row.uid) as MessageRow
+        if (unchangedSince !== null && mine.modseq > unchangedSince) {
           failed.push(row.uid)
           continue
         }
-        const next = applyFlagChange(row.flags, change)
-        if (!sameFlags(next, row.flags)) updates.push([row.uid, next])
+        const next = applyFlagChange(mine.flags, change)
+        // a sharee's \Seen goes to its own row; the owner's stays in the shared flags
+        const shared = user?.seen
+          ? normalizeFlags([...withoutSeen(next), ...row.flags.filter((f) => f === SEEN)])
+          : next
+        if (!sameFlags(shared, row.flags)) updates.push([row.uid, shared])
+        if (user?.seen && hasFlag(next, SEEN) !== hasFlag(mine.flags, SEEN)) own.push([row.uid, hasFlag(next, SEEN)])
       }
-      if (!updates.length) return { modified: EMPTY_UID_SET, failed: uidSet(failed), modseq: null }
+      if (!updates.length && !own.length) return { modified: EMPTY_UID_SET, failed: uidSet(failed), modseq: null }
       const modseq = this.#allocate()
       for (const [uid, flags] of updates) this.tables.setFlags(id, uid, flags, modseq)
-      const modified = uidSet(updates.map(([uid]) => uid))
-      const same = updates.every(([, f]) => sameFlags(f, (updates[0] as (typeof updates)[0])[1]))
-      this.tables.addChange({
-        type: 'flags',
-        modseq,
-        mailbox: id,
-        uids: modified,
-        ...(same ? { flags: (updates[0] as (typeof updates)[0])[1] } : {}),
-      })
+      if (updates.length) {
+        const first = (updates[0] as (typeof updates)[0])[1]
+        const same = updates.every(([, f]) => sameFlags(f, first))
+        this.tables.addChange({
+          type: 'flags',
+          modseq,
+          mailbox: id,
+          uids: uidSet(updates.map(([uid]) => uid)),
+          ...(same ? { flags: first } : {}),
+        })
+      }
+      if (own.length) {
+        const principal = (user as UserScope).principal
+        for (const [uid, value] of own) this.tables.setUserSeen(principal, id, uid, value, modseq)
+        this.tables.addChange({ type: 'flags', modseq, mailbox: id, uids: uidSet(own.map(([uid]) => uid)), principal })
+      }
       this.tables.putMailbox({ ...mb, highestModseq: modseq })
-      return { modified, failed: uidSet(failed), modseq }
+      return { modified: uidSet([...updates, ...own].map(([uid]) => uid)), failed: uidSet(failed), modseq }
     })
   }
 
@@ -311,12 +403,21 @@ export class StoreEngine {
       this.#checkUidSpace(dst, rows.length)
       const modseq = this.#allocate()
       const now = this.#now()
+      // every sharee's own \Seen travels with the message; a move's delete drops the source rows
+      const seenBy = this.tables.everyUserSeen(
+        from,
+        rows.map((r) => r.uid),
+      )
       if (move) {
         this.#remove(src, rows, modseq)
         this.tables.putMailbox({ ...src, highestModseq: modseq })
       }
       const target = this.#mailbox(to)
-      const mapping = rows.map((r, i) => [r.uid, this.#insert(target, r, target.uidNext + i, modseq, now).uid] as const)
+      const mapping = rows.map((r, i) => {
+        const uid = this.#insert(target, r, target.uidNext + i, modseq, now).uid
+        for (const s of seenBy) if (s.uid === r.uid) this.tables.setUserSeen(s.principal, to, uid, s.seen, modseq)
+        return [r.uid, uid] as const
+      })
       this.tables.putMailbox({ ...target, uidNext: target.uidNext + rows.length, highestModseq: modseq })
       this.#quota(
         rows.length,
@@ -342,7 +443,7 @@ export class StoreEngine {
     })
   }
 
-  replace(id: MailboxId, old: Uid, message: NewMessage) {
+  replace(id: MailboxId, old: Uid, message: NewMessage, user?: UserScope) {
     return this.tables.atomic(() => {
       const mb = this.#mailbox(id)
       const [prev] = this.tables.messages(id, [old], false)
@@ -351,7 +452,9 @@ export class StoreEngine {
       normalizeFlags(message.flags)
       const modseq = this.#allocate()
       this.#remove(mb, [prev], modseq)
-      const uid = this.#insert(mb, message, mb.uidNext, modseq, this.#now()).uid
+      const { msg, seen } = this.#split(message, user)
+      const uid = this.#insert(mb, msg, mb.uidNext, modseq, this.#now()).uid
+      this.#own(id, uid, seen, modseq, user)
       this.#quota(1, message.index.size)
       this.tables.putMailbox({ ...mb, uidNext: mb.uidNext + 1, highestModseq: modseq })
       return { uid, modseq }
@@ -364,21 +467,25 @@ export class StoreEngine {
     q: SearchQuery,
     after: Uid,
     limit: number,
+    user?: UserScope,
   ): { readonly uids: Uid[]; readonly last: Uid | null } {
-    const { rows, last } = this.#search(id, q, after, limit)
+    const { rows, last } = this.#search(id, q, after, limit, user)
     return { uids: rows.map((r) => r.uid), last }
   }
 
-  emailIdsPage(id: MailboxId, q: SearchQuery, after: Uid, limit: number) {
-    const { rows, last } = this.#search(id, q, after, limit)
+  emailIdsPage(id: MailboxId, q: SearchQuery, after: Uid, limit: number, user?: UserScope) {
+    const { rows, last } = this.#search(id, q, after, limit, user)
     return { ids: rows.map((r) => r.emailId), last }
   }
 
-  #search(id: MailboxId, q: SearchQuery, after: Uid, limit: number) {
+  #search(id: MailboxId, q: SearchQuery, after: Uid, limit: number, user: UserScope | undefined) {
     this.#mailbox(id)
-    const page = this.tables.search(id, q, after, limit)
+    // the tables prefilter on the shared \Seen and MODSEQ columns, which a sharee's own state overrides
+    const overlaid = user?.seen === true && readsUserState(q)
+    const page = this.tables.search(id, overlaid ? { key: 'all' } : q, after, limit)
     const now = this.#now()
-    return { rows: page.rows.filter((r) => matchesQuery(q, r, now)), last: page.last }
+    const rows = overlaid ? this.#overlay(id, page.rows, user) : page.rows
+    return { rows: rows.filter((r) => matchesQuery(q, r, now)), last: page.last }
   }
 
   sortRows(id: MailboxId, keys: readonly SortKey[], uids: readonly Uid[]): Uid[] {
@@ -497,15 +604,22 @@ export class StoreEngine {
     this.tables.addChange({ type: 'mailbox-update', modseq, mailbox: mb.id, subscribed })
   }
 
-  setSubscribed(name: string, subscribed: boolean): void {
+  setSubscribed(name: string, subscribed: boolean, user?: UserScope): void {
     this.tables.atomic(() => {
       const norm = normalizeMailboxName(name)
-      if (this.tables.subscriptions().includes(norm) !== subscribed) this.#subscribe(norm, subscribed)
+      if (this.#subscriptions(user).includes(norm) === subscribed) return
+      if (!user) return this.#subscribe(norm, subscribed)
+      // per user: logged for that principal only; the mailbox row (shared) is not touched
+      this.tables.setUserSubscribed(user.principal, norm, subscribed)
+      const mb = this.tables.mailboxByName(norm)
+      if (!mb) return
+      const modseq = this.#allocate()
+      this.tables.addChange({ type: 'mailbox-update', modseq, mailbox: mb.id, subscribed, principal: user.principal })
     })
   }
 
-  subscriptions(): string[] {
-    return this.tables.subscriptions().toSorted()
+  subscriptions(user?: UserScope): string[] {
+    return this.#subscriptions(user).toSorted()
   }
 
   getAcl(id: MailboxId): AclEntry[] {
@@ -529,27 +643,36 @@ export class StoreEngine {
     id: MailboxId | null,
     names: readonly string[],
     opts: { readonly depth: 0 | 1 | 'infinity'; readonly maxSize?: number },
+    user?: UserScope,
   ): MetadataEntry[] {
     if (id !== null) this.#mailbox(id)
+    const stored = this.tables.metadata(id)
+    const entries = user
+      ? [...stored.filter((e) => !isPrivate(e.name)), ...this.tables.userMetadata(user.principal, id)]
+      : stored
     const wanted = names.map(metadataName)
     const under = (name: string, root: string) => {
       if (name === root) return true
       if (opts.depth === 0 || !name.startsWith(`${root}/`)) return false
       return opts.depth === 'infinity' || !name.slice(root.length + 1).includes('/')
     }
-    return this.tables
-      .metadata(id)
+    return entries
       .filter((e) => wanted.some((w) => under(e.name, w)))
       .filter((e) => opts.maxSize === undefined || e.value.length <= opts.maxSize)
       .toSorted((a, b) => (a.name < b.name ? -1 : 1))
   }
 
-  setMetadata(id: MailboxId | null, entries: readonly MetadataEntry[]): Modseq {
+  setMetadata(id: MailboxId | null, entries: readonly MetadataEntry[], user?: UserScope): Modseq {
     return this.tables.atomic(() => {
       if (id !== null) this.#mailbox(id)
       const named = entries.map((e) => ({ name: metadataName(e.name), value: e.value }))
       const modseq = this.#allocate()
       for (const e of named) {
+        if (user && isPrivate(e.name)) {
+          this.tables.setUserMetadata(user.principal, id, e.name, e.value)
+          this.tables.addChange({ type: 'metadata', modseq, mailbox: id, name: e.name, principal: user.principal })
+          continue
+        }
         this.tables.setMetadata(id, e.name, e.value)
         this.tables.addChange({ type: 'metadata', modseq, mailbox: id, name: e.name })
       }
@@ -575,8 +698,29 @@ export class StoreEngine {
     return this.tables.account().modseq
   }
 
-  /** Pages end on a MODSEQ boundary, so resuming from `highest` never skips entries of a half-read commit. */
-  changesSince(since: Modseq, limit: number): ChangesResult {
+  /**
+   * Pages end on a MODSEQ boundary, so resuming from `highest` never skips entries of a half-read commit. Other
+   * principals' per-user entries are left out; for a sharee with its own \Seen, shared flag lists lose the owner's
+   * \Seen (a `flags` entry drops its list, an `append` gets the sharee's \Seen).
+   */
+  changesSince(since: Modseq, limit: number, user?: UserScope): ChangesResult {
+    const result = this.#changesSince(since, limit)
+    if (result.status === 'expired') return result
+    const changes = result.changes.filter((c) => readable(c, user))
+    return { ...result, changes: user?.seen ? changes.map((c) => this.#seenAs(c, user)) : changes }
+  }
+
+  #seenAs(c: Change, user: UserScope): Change {
+    if (c.type === 'flags' && c.flags) {
+      const { flags: _, ...rest } = c
+      return rest
+    }
+    if (c.type !== 'append') return c
+    const [mine] = this.tables.userSeen(user.principal, c.mailbox, [c.uid])
+    return { ...c, flags: mine?.seen ? normalizeFlags([...withoutSeen(c.flags), SEEN]) : withoutSeen(c.flags) }
+  }
+
+  #changesSince(since: Modseq, limit: number): ChangesResult {
     const acc = this.tables.account()
     const oldest = acc.trimmedBelow - 1n
     if (since < oldest) return { status: 'expired', oldest, highest: acc.modseq }
@@ -651,6 +795,8 @@ export class StoreEngine {
     return { ok: problems.length === 0, problems }
   }
 }
+
+const isPrivate = (name: string) => name === '/private' || name.startsWith('/private/')
 
 /** RFC 5464 entry names are case-insensitive and live under `/private` or `/shared`. */
 export function metadataName(name: string): string {

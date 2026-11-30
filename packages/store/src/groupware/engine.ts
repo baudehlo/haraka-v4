@@ -434,6 +434,40 @@ export class GroupwareEngine {
     return { id: row.id, etag: row.etag, scheduleTag, created: !existing, token }
   }
 
+  *sharingRows(prefix: string): Step<{ readonly key: string; readonly value: string }[]> {
+    return yield* t.sharingRows(prefix)
+  }
+
+  /**
+   * Writes sharing rows (`AccountSharingDriver`) in one commit. `touch` names the collections whose sync token moves
+   * (an ACL or a sharee's own values changed) and the objects whose modseq moves (a sharee's per-user event data), so
+   * JMAP state, DAV sync and getctag see the change. Returns the commit's token, or the current one when nothing is
+   * touched.
+   */
+  *putSharing(
+    rows: readonly { readonly key: string; readonly value: string | null }[],
+    touch: { readonly collections: readonly CollectionId[]; readonly objects: readonly ObjectId[] },
+  ): Step<SyncToken> {
+    const collections: CollectionRow[] = []
+    for (const id of touch.collections) collections.push(yield* this.#collection(id))
+    const objects = yield* t.objectsById(touch.objects)
+    if (objects.length < new Set(touch.objects).size) throw fail('GW_NO_OBJECT', 'object does not exist')
+    for (const r of rows) yield* t.putSharingRow(r.key, r.value)
+    if (!collections.length && !objects.length) return (yield* t.account()).token
+    const token = yield* this.#allocate()
+    for (const c of collections) {
+      yield* t.putCollection({ ...c, syncToken: token })
+      yield* this.#logCollection(c, token, false)
+    }
+    for (const o of objects) {
+      const coll = yield* this.#collection(o.collection)
+      yield* t.putObject({ ...o, modseq: token })
+      yield* t.putCollection({ ...coll, syncToken: token })
+      yield* this.#logObject(o, coll.kind, token, false)
+    }
+    return token
+  }
+
   *getPage(
     collection: CollectionId,
     names: readonly string[] | null,

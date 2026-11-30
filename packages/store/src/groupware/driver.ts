@@ -85,6 +85,17 @@ export interface GroupwareAccountDriver {
   trimTombstones(before: SyncToken, signal?: Cancellable): Promise<number>
   /** Problems the rows show (tokens, ETags, the UID rule, the quota counter, the log), plus the driver's own checks. */
   verify(signal?: Cancellable): Promise<readonly string[]>
+  /** The account's sharing rows by key prefix (`GroupwareEngine.sharingRows`). */
+  sharingRows(
+    prefix: string,
+    signal?: Cancellable,
+  ): Promise<readonly { readonly key: string; readonly value: string }[]>
+  /** One commit of sharing rows, moving the tokens of what they touch (`GroupwareEngine.putSharing`). */
+  putSharing(
+    rows: readonly { readonly key: string; readonly value: string | null }[],
+    touch: { readonly collections: readonly CollectionId[]; readonly objects: readonly ObjectId[] },
+    signal?: Cancellable,
+  ): Promise<SyncToken>
 }
 
 /** The groupware half of a store driver. */
@@ -160,6 +171,8 @@ export function engineGroupwareDriver(
     token: (signal) => read(() => engine.token(), signal),
     trimTombstones: (before, signal) => write(() => engine.trimTombstones(before), signal),
     verify: (signal) => read(() => engine.verify(), signal),
+    sharingRows: (prefix, signal) => read(() => engine.sharingRows(prefix), signal),
+    putSharing: (rows, touch, signal) => write(() => engine.putSharing(rows, touch), signal),
   }
 }
 

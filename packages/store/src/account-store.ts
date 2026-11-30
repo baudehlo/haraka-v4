@@ -14,7 +14,7 @@ import type {
 } from '@haraka/core'
 import type { BlobWriter, BlobWriteResult } from './blob.ts'
 import type { ChangesResult } from './changes.ts'
-import type { CopyResult, MailboxPatch, VerifyReport } from './driver.ts'
+import type { AccountOpenOptions, CopyResult, MailboxPatch, VerifyReport } from './driver.ts'
 import type {
   AclEntry,
   BlobRange,
@@ -171,7 +171,8 @@ export interface AccountStore {
 
 /** Opens accounts and runs store maintenance. One per process; with `store-sqlite` it is a client of the store processes. */
 export interface StoreService {
-  open(account: AccountId, signal?: Cancellable): Promise<AccountStore>
+  /** `opts.perUser`: the account as a sharee sees its own per-user state (docs/s0-share/DESIGN.md §4). */
+  open(account: AccountId, signal?: Cancellable, opts?: AccountOpenOptions): Promise<AccountStore>
   ensureAccount(account: AccountId, signal?: Cancellable): Promise<void>
   deleteAccount(account: AccountId, signal?: Cancellable): Promise<void>
   /** `haraka store verify`: blobs vs hashes, indexes vs blobs, UID/MODSEQ/quota/change-log invariants. */

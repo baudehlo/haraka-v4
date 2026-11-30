@@ -1,7 +1,7 @@
-import type { BlobId, MailboxId, Modseq, Uid } from '@haraka/core'
+import type { BlobId, MailboxId, Modseq, PrincipalId, Uid } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Change } from '../changes.ts'
-import type { AccountRow, MailboxCounts, MailboxRow, MessageRow, Tables } from '../core/tables.ts'
+import type { AccountRow, MailboxCounts, MailboxRow, MessageRow, Tables, UserSeenRow } from '../core/tables.ts'
 import { hasFlag, keywordsOf } from '../flags.ts'
 import type { AclEntry, Flag, SearchQuery } from '../model.ts'
 import { needsIndex } from '../query.ts'
@@ -31,6 +31,10 @@ export class MemoryTables implements Tables {
   readonly #subscriptions = new Set<string>()
   readonly #acl = new Map<MailboxId, Map<string, string>>()
   readonly #metadata = new Map<MailboxId | null, Map<string, Uint8Array>>()
+  /** Per-user rows, keyed by principal then `mailbox\u0000uid` (seen), name (subscriptions), `mailbox\u0000name`. */
+  readonly #userSeen = new Map<PrincipalId, Map<string, UserSeenRow>>()
+  readonly #userSubs = new Map<PrincipalId, Set<string>>()
+  readonly #userMeta = new Map<PrincipalId, Map<string, Uint8Array>>()
   #journal: (() => void)[] | null = null
   /** Each mailbox's UIDs, ascending, built on demand; dropped by every insert, delete and rollback. */
   readonly #sorted = new Map<MailboxId, Uint32Array>()
@@ -97,6 +101,10 @@ export class MemoryTables implements Tables {
     this.#put(this.#messages, id, undefined)
     this.#put(this.#acl, id, undefined)
     this.#put(this.#metadata, id, undefined)
+    for (const rows of this.#userSeen.values())
+      for (const key of rows.keys()) if (key.startsWith(`${id}\u0000`)) this.#put(rows, key, undefined)
+    for (const rows of this.#userMeta.values())
+      for (const key of rows.keys()) if (key.startsWith(`${id}\u0000`)) this.#put(rows, key, undefined)
   }
 
   #box(id: MailboxId): Map<Uid, StoredMessage> {
@@ -191,6 +199,7 @@ export class MemoryTables implements Tables {
   deleteMessage(id: MailboxId, uid: Uid): void {
     const box = this.#box(id)
     const row = box.get(uid) as StoredMessage
+    for (const rows of this.#userSeen.values()) this.#put(rows, `${id}\u0000${uid}`, undefined)
     box.delete(uid)
     this.#sorted.delete(id)
     this.#undo(() => {
@@ -262,6 +271,76 @@ export class MemoryTables implements Tables {
     if (value === null) entries.delete(name)
     else entries.set(name, value.slice())
     this.#put(this.#metadata, id, entries)
+  }
+
+  #userMap<V>(map: Map<PrincipalId, Map<string, V>>, principal: PrincipalId): Map<string, V> {
+    let rows = map.get(principal)
+    if (!rows) {
+      rows = new Map()
+      map.set(principal, rows)
+    }
+    return rows
+  }
+
+  userSeen(principal: PrincipalId, mailbox: MailboxId, uids: readonly Uid[]): UserSeenRow[] {
+    const rows = this.#userSeen.get(principal)
+    return uids.flatMap((uid) => rows?.get(`${mailbox}\u0000${uid}`) ?? [])
+  }
+
+  setUserSeen(principal: PrincipalId, mailbox: MailboxId, uid: Uid, seen: boolean, modseq: Modseq): void {
+    this.#put(this.#userMap(this.#userSeen, principal), `${mailbox}\u0000${uid}`, { uid, seen, modseq })
+  }
+
+  everyUserSeen(mailbox: MailboxId, uids: readonly Uid[]) {
+    return [...this.#userSeen.keys()].flatMap((principal) =>
+      this.userSeen(principal, mailbox, uids).map((r) => ({ ...r, principal })),
+    )
+  }
+
+  userUnseen(principal: PrincipalId, mailbox: MailboxId) {
+    let unseen = 0
+    let firstUnseen: Uid | null = null
+    for (const uid of this.#uids(mailbox)) {
+      if (this.#userSeen.get(principal)?.get(`${mailbox}\u0000${uid}`)?.seen) continue
+      unseen++
+      firstUnseen ??= uid
+    }
+    return { unseen, firstUnseen }
+  }
+
+  userChangedUids(principal: PrincipalId, mailbox: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {
+    return this.userSeen(principal, mailbox, [...this.#uids(mailbox)])
+      .filter((r) => r.uid > after && r.modseq > since)
+      .map((r) => r.uid)
+      .slice(0, limit)
+  }
+
+  userSubscriptions(principal: PrincipalId): string[] {
+    return [...(this.#userSubs.get(principal) ?? [])]
+  }
+
+  setUserSubscribed(principal: PrincipalId, name: string, subscribed: boolean): void {
+    let subs = this.#userSubs.get(principal)
+    if (!subs) {
+      subs = new Set()
+      this.#userSubs.set(principal, subs)
+    }
+    const set = subs
+    const had = set.has(name)
+    this.#undo(() => (had ? set.add(name) : set.delete(name)))
+    if (subscribed) set.add(name)
+    else set.delete(name)
+  }
+
+  userMetadata(principal: PrincipalId, mailbox: MailboxId | null) {
+    const prefix = `${mailbox ?? ''}\u0000`
+    return [...(this.#userMeta.get(principal) ?? [])]
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, value]) => ({ name: key.slice(prefix.length), value }))
+  }
+
+  setUserMetadata(principal: PrincipalId, mailbox: MailboxId | null, name: string, value: Uint8Array | null): void {
+    this.#put(this.#userMap(this.#userMeta, principal), `${mailbox ?? ''}\u0000${name}`, value?.slice())
   }
 
   blobs(after: string, limit: number): BlobId[] {

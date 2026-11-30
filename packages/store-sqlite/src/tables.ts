@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
-import type { BlobId, MailboxId, MessageId, Modseq, ThreadId, Uid } from '@haraka/core'
+import type { BlobId, MailboxId, MessageId, Modseq, PrincipalId, ThreadId, Uid } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import {
   type AccountRow,
@@ -16,6 +16,7 @@ import {
   type SearchQuery,
   type SpecialUse,
   type Tables,
+  type UserSeenRow,
 } from '@haraka/store'
 import { KEYWORD_ROWS } from './schema.ts'
 
@@ -141,6 +142,8 @@ function prefilter(q: SearchQuery): Prefilter | null {
   return has(TEXT_COLUMNS[q.field], needle)
 }
 
+const toSeen = (r: Row): UserSeenRow => ({ uid: n(r.uid), seen: n(r.seen) === 1, modseq: big(r.modseq) })
+
 function toChange(r: Row): Change {
   const data = JSON.parse(r.data as string) as object
   return { type: r.type, modseq: big(r.modseq), mailbox: r.mailbox, ...data } as Change
@@ -254,6 +257,8 @@ export class SqliteTables implements Tables {
     this.#run('DELETE FROM message WHERE mailbox = ?', id)
     this.#run('DELETE FROM acl WHERE mailbox = ?', id)
     this.#run('DELETE FROM metadata WHERE mailbox = ?', id)
+    this.#run('DELETE FROM user_seen WHERE mailbox = ?', id)
+    this.#run('DELETE FROM user_metadata WHERE mailbox = ?', id)
     this.#run('DELETE FROM mailbox WHERE id = ?', id)
   }
 
@@ -401,6 +406,7 @@ export class SqliteTables implements Tables {
 
   deleteMessage(mailbox: MailboxId, uid: Uid): void {
     this.#run('DELETE FROM message WHERE mailbox = ? AND uid = ?', mailbox, uid)
+    this.#run('DELETE FROM user_seen WHERE mailbox = ? AND uid = ?', mailbox, uid)
   }
 
   addChange(change: Change): void {
@@ -479,6 +485,95 @@ export class SqliteTables implements Tables {
     else
       this.#run(
         'INSERT INTO metadata (mailbox, name, value) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value',
+        mailbox ?? '',
+        name,
+        value,
+      )
+  }
+
+  userSeen(principal: PrincipalId, mailbox: MailboxId, uids: readonly Uid[]): UserSeenRow[] {
+    return this.#all(
+      `SELECT uid, seen, modseq FROM user_seen
+       WHERE principal = ? AND mailbox = ? AND uid IN (SELECT value FROM json_each(?)) ORDER BY uid`,
+      principal,
+      mailbox,
+      JSON.stringify(uids),
+    ).map(toSeen)
+  }
+
+  setUserSeen(principal: PrincipalId, mailbox: MailboxId, uid: Uid, seen: boolean, modseq: Modseq): void {
+    this.#run(
+      `INSERT INTO user_seen (principal, mailbox, uid, seen, modseq) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT DO UPDATE SET seen = excluded.seen, modseq = excluded.modseq`,
+      principal,
+      mailbox,
+      uid,
+      seen ? 1 : 0,
+      modseq,
+    )
+  }
+
+  everyUserSeen(mailbox: MailboxId, uids: readonly Uid[]) {
+    return this.#all(
+      `SELECT principal, uid, seen, modseq FROM user_seen
+       WHERE mailbox = ? AND uid IN (SELECT value FROM json_each(?))`,
+      mailbox,
+      JSON.stringify(uids),
+    ).map((r) => ({ ...toSeen(r), principal: r.principal as PrincipalId }))
+  }
+
+  userUnseen(principal: PrincipalId, mailbox: MailboxId) {
+    const r = this.#get(
+      `SELECT count(*) AS unseen, min(m.uid) AS first FROM message m WHERE m.mailbox = ? AND NOT EXISTS
+         (SELECT 1 FROM user_seen u WHERE u.principal = ? AND u.mailbox = m.mailbox AND u.uid = m.uid AND u.seen = 1)`,
+      mailbox,
+      principal,
+    ) as Row
+    return { unseen: n(r.unseen), firstUnseen: r.first === null ? null : n(r.first) }
+  }
+
+  userChangedUids(principal: PrincipalId, mailbox: MailboxId, since: Modseq, after: Uid, limit: number): Uid[] {
+    return this.#all(
+      'SELECT uid FROM user_seen WHERE principal = ? AND mailbox = ? AND uid > ? AND modseq > ? ORDER BY uid LIMIT ?',
+      principal,
+      mailbox,
+      after,
+      since,
+      limit,
+    ).map((r) => n(r.uid))
+  }
+
+  userSubscriptions(principal: PrincipalId): string[] {
+    return this.#all('SELECT name FROM user_subscription WHERE principal = ?', principal).map((r) => r.name as string)
+  }
+
+  setUserSubscribed(principal: PrincipalId, name: string, subscribed: boolean): void {
+    if (subscribed)
+      this.#run('INSERT OR IGNORE INTO user_subscription (principal, name) VALUES (?, ?)', principal, name)
+    else this.#run('DELETE FROM user_subscription WHERE principal = ? AND name = ?', principal, name)
+  }
+
+  userMetadata(principal: PrincipalId, mailbox: MailboxId | null) {
+    return this.#all(
+      'SELECT name, value FROM user_metadata WHERE principal = ? AND mailbox = ?',
+      principal,
+      mailbox ?? '',
+    ).map((r) => ({ name: r.name as string, value: r.value as Uint8Array }))
+  }
+
+  setUserMetadata(principal: PrincipalId, mailbox: MailboxId | null, name: string, value: Uint8Array | null): void {
+    if (value === null)
+      this.#run(
+        'DELETE FROM user_metadata WHERE principal = ? AND mailbox = ? AND name = ?',
+        principal,
+        mailbox ?? '',
+        name,
+      )
+    else
+      this.#run(
+        `INSERT INTO user_metadata (principal, mailbox, name, value) VALUES (?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET value = excluded.value`,
+        principal,
         mailbox ?? '',
         name,
         value,

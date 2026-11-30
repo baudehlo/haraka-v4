@@ -192,7 +192,39 @@ CREATE INDEX gw_change_token ON gw_change (token);
 CREATE INDEX gw_change_collection ON gw_change (collection, token);
 `
 
+/**
+ * Sharing (docs/s0-share/DESIGN.md §3–§4): a sharee's own \Seen, subscriptions and `/private` metadata, and the
+ * account's sharing rows (templates, settings, collection ACLs, per-user calendar data, share events) as keyed JSON.
+ */
+export const V3_TO_V4 = `
+CREATE TABLE user_seen (
+  principal TEXT NOT NULL,
+  mailbox TEXT NOT NULL,
+  uid INTEGER NOT NULL,
+  seen INTEGER NOT NULL,
+  modseq INTEGER NOT NULL,
+  PRIMARY KEY (principal, mailbox, uid)
+) WITHOUT ROWID;
+CREATE INDEX user_seen_message ON user_seen (mailbox, uid);
+CREATE TABLE user_subscription (
+  principal TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (principal, name)
+) WITHOUT ROWID;
+CREATE TABLE user_metadata (
+  principal TEXT NOT NULL,
+  mailbox TEXT NOT NULL,
+  name TEXT NOT NULL,
+  value BLOB NOT NULL,
+  PRIMARY KEY (principal, mailbox, name)
+) WITHOUT ROWID;
+CREATE TABLE gw_sharing (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) WITHOUT ROWID;
+`
+
 /** `MIGRATIONS[n]` takes a store from version n to n + 1; version 0 is an empty file. */
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2, V2_TO_V3]
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2, V2_TO_V3, V3_TO_V4]
 
 export const SCHEMA_VERSION = MIGRATIONS.length

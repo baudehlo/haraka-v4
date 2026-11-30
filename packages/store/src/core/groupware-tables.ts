@@ -102,6 +102,13 @@ export interface GroupwareTables {
   /** Rows with `since < token <= until`, in token order, at most `limit`; `collection` null = every collection. */
   changes(since: SyncToken, until: SyncToken, collection: CollectionId | null, limit: number): GroupwareChangeRow[]
   trimChanges(before: SyncToken): number
+  /**
+   * The account's sharing rows (`AccountSharingDriver`: templates, settings, collection ACLs, per-user calendar data,
+   * share events) as JSON text by key, in key order; `prefix` '' = all.
+   */
+  sharingRows(prefix: string): { readonly key: string; readonly value: string }[]
+  /** Null removes the row. */
+  putSharingRow(key: string, value: string | null): void
 }
 
 /** `GroupwareTables` with async storage (Postgres). The transaction the runner opens replaces `atomic`. */

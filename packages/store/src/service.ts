@@ -458,8 +458,8 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
   }
 
   return {
-    async open(account, signal) {
-      const store = accountStore(account, await driver.open(account, signal))
+    async open(account, signal, o) {
+      const store = accountStore(account, await driver.open(account, signal, o))
       // after a restart the index may be behind commits nobody kicked it for
       searchIndexer?.kick(account)
       return store

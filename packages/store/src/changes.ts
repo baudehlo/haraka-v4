@@ -1,9 +1,11 @@
-import type { AccountId, MailboxId, MessageId, Modseq, Uid } from '@haraka/core'
+import type { AccountId, MailboxId, MessageId, Modseq, PrincipalId, Uid } from '@haraka/core'
 import type { AclEntry, Flag, SpecialUse, UidSet } from './model.ts'
 
 /**
  * One entry of the per-account change log (08 §6.4), ordered by `modseq`. JMAP `state` is a position in this log.
- * Every entry is written in the same atomic commit as the change it describes.
+ * Every entry is written in the same atomic commit as the change it describes. `principal` marks a change to one
+ * sharee's per-user state (\Seen, subscription, `/private` metadata; docs/s0-share/DESIGN.md §4): only an account
+ * opened for that principal (`AccountOpenOptions.perUser`) reads it.
  */
 export type Change =
   | {
@@ -20,6 +22,7 @@ export type Change =
       readonly mailbox: MailboxId
       readonly uids: UidSet
       readonly flags?: readonly Flag[]
+      readonly principal?: PrincipalId
     }
   /**
    * The tombstone that QRESYNC `VANISHED (EARLIER)` reads. `emailIds` (one per UID, ascending UID order) lets JMAP name
@@ -55,6 +58,7 @@ export type Change =
       readonly subscribed?: boolean
       readonly specialUse?: readonly SpecialUse[]
       readonly sortOrder?: number
+      readonly principal?: PrincipalId
     }
   | {
       readonly type: 'acl'
@@ -62,7 +66,13 @@ export type Change =
       readonly mailbox: MailboxId
       readonly entry: AclEntry | { readonly identifier: string; readonly rights: null }
     }
-  | { readonly type: 'metadata'; readonly modseq: Modseq; readonly mailbox: MailboxId | null; readonly name: string }
+  | {
+      readonly type: 'metadata'
+      readonly modseq: Modseq
+      readonly mailbox: MailboxId | null
+      readonly name: string
+      readonly principal?: PrincipalId
+    }
 
 export type ChangeType = Change['type']
 

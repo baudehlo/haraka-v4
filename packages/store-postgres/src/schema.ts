@@ -155,8 +155,46 @@ CREATE TABLE gw_changes (
 CREATE INDEX gw_changes_collection ON gw_changes (gid, collection, token);
 `
 
+/**
+ * Sharing (docs/s0-share/DESIGN.md §3–§4): a sharee's own \Seen, subscriptions and `/private` metadata, and the
+ * account's sharing rows (templates, settings, collection ACLs, per-user calendar data, share events) as keyed JSON.
+ */
+export const V2_TO_V3 = `
+CREATE TABLE user_seen (
+  aid bigint NOT NULL,
+  principal text COLLATE "C" NOT NULL,
+  mailbox bigint NOT NULL,
+  uid bigint NOT NULL,
+  seen boolean NOT NULL,
+  modseq bigint NOT NULL,
+  PRIMARY KEY (aid, principal, mailbox, uid),
+  FOREIGN KEY (aid, mailbox) REFERENCES mailboxes ON DELETE CASCADE
+);
+CREATE INDEX user_seen_message ON user_seen (aid, mailbox, uid);
+CREATE TABLE user_subscriptions (
+  aid bigint NOT NULL REFERENCES accounts ON DELETE CASCADE,
+  principal text COLLATE "C" NOT NULL,
+  name text COLLATE "C" NOT NULL,
+  PRIMARY KEY (aid, principal, name)
+);
+CREATE TABLE user_metadata (
+  aid bigint NOT NULL REFERENCES accounts ON DELETE CASCADE,
+  principal text COLLATE "C" NOT NULL,
+  mailbox bigint NOT NULL,
+  name text COLLATE "C" NOT NULL,
+  value bytea NOT NULL,
+  PRIMARY KEY (aid, principal, mailbox, name)
+);
+CREATE TABLE gw_sharing (
+  gid bigint NOT NULL REFERENCES gw_accounts ON DELETE CASCADE,
+  key text COLLATE "C" NOT NULL,
+  value text NOT NULL,
+  PRIMARY KEY (gid, key)
+);
+`
+
 /** `MIGRATIONS[n]` takes a schema from version n to n + 1; version 0 is an empty schema. */
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2]
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2, V2_TO_V3]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
 

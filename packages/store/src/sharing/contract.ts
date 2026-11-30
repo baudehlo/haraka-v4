@@ -14,6 +14,7 @@ import type {
   Collection,
   CollectionId,
   CollectionPatch,
+  FreeBusyType,
   GroupwareOrigin,
   GroupwareStore,
   JSCalendarEvent,
@@ -56,6 +57,8 @@ export interface SharingPrincipal {
   readonly account: AccountId | null
   readonly tenant: TenantId | null
   readonly disabled: boolean
+  /** Admin scopes (`@haraka/auth` `PrincipalRole`): `SharingService.actor` derives `Actor.admin` from them. */
+  readonly roles?: readonly ('operator' | 'tenant-admin')[]
 }
 
 /** The directory as sharing reads it; `@haraka/auth` provides one over its `DirectoryBackend` (WP-S1). */
@@ -151,6 +154,11 @@ export interface MailView extends AccountStore {
   mailboxes(signal?: Cancellable): Promise<readonly VisibleMailbox[]>
   myRights(mailbox: MailboxId, signal?: Cancellable): Promise<Rights>
   /**
+   * Sieve `fileinto` and delivery into another's mailbox (SH36): the mailbox named `name` when the actor holds `p`
+   * on it, which alone does not make it listed or known; else null. Then `append` with origin `deliver` needs `p`.
+   */
+  postTarget(name: string, signal?: Cancellable): Promise<MailboxId | null>
+  /**
    * COPY/MOVE across accounts and JMAP Email/copy: messages of `from` in `source` into `to` here, keeping the blobs (no
    * byte copy). Needs `r` there (`te` too for a move) and `i` here; flags as rule 5. Not atomic across the two
    * accounts: a move appends here first and expunges there after.
@@ -207,6 +215,11 @@ export interface GroupwareView extends GroupwareStore {
   readonly isOwner: boolean
   collections(kind: Collection['kind'], signal?: Cancellable): Promise<readonly VisibleCollection[]>
   collection(id: CollectionId, signal?: Cancellable): Promise<VisibleCollection>
+  /**
+   * The actor's account-level rights of a kind (the union of the account templates naming it): `k` creates
+   * collections; on calendars `r` opens the scheduling inbox, `iw` sends invitations and `1` replies as the owner.
+   */
+  accountRights(kind: Collection['kind'], signal?: Cancellable): Promise<Rights>
   getAcl(collection: CollectionId, signal?: Cancellable): Promise<readonly AclEntry[]>
   setAcl(
     collection: CollectionId,
@@ -214,6 +227,15 @@ export interface GroupwareView extends GroupwareStore {
     origin: GroupwareOrigin,
     signal?: Cancellable,
   ): Promise<SyncToken>
+  /**
+   * Busy time of the owner's calendars whose free/busy the actor may read (`0`) and the owner counts
+   * (`includeInAvailability` not `none`), overlapping `range`: JMAP Principal/getAvailability, CalDAV free-busy.
+   * Reveals no event content.
+   */
+  freeBusy(
+    range: { readonly start: number; readonly end: number },
+    signal?: Cancellable,
+  ): Promise<readonly { readonly start: number; readonly end: number; readonly freeBusy: FreeBusyType }[]>
   /** The actor's per-user data for these objects (the owner's are in the objects). */
   perUser(ids: readonly ObjectId[], signal?: Cancellable): Promise<ReadonlyMap<ObjectId, PerUserEvent>>
   setPerUser(id: ObjectId, data: PerUserEvent | null, origin: GroupwareOrigin, signal?: Cancellable): Promise<SyncToken>
@@ -366,6 +388,10 @@ export interface AccountSharingDriver {
   ): Promise<SyncToken>
   /** A deleted principal: its entries, templates and per-user rows. */
   forget(principal: PrincipalId, signal?: Cancellable): Promise<void>
+  /** The ShareEvents kept for this account's owner (`SharingService.shareEvents`), oldest first. */
+  shareEvents(signal?: Cancellable): Promise<readonly ShareEvent[]>
+  /** Adds and removes ShareEvents in one commit. */
+  putShareEvents(add: readonly ShareEvent[], remove: readonly string[], signal?: Cancellable): Promise<void>
 }
 
 /** What a store driver package provides for sharing (registered next to its mail driver). */

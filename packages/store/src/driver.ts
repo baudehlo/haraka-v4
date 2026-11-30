@@ -77,6 +77,11 @@ export interface MailStoreDriver {
  */
 export interface AccountOpenOptions {
   readonly perUser?: PrincipalId
+  /**
+   * With `perUser`: `shared` keeps the owner's \Seen for everyone (a team inbox, `AccountSharingSettings.seen`);
+   * subscriptions and `/private` metadata stay per user. Default `per-user`.
+   */
+  readonly seen?: 'per-user' | 'shared'
 }
 
 export type SearchKeyName = SearchQuery extends infer Q ? (Q extends { readonly key: infer K } ? K : never) : never

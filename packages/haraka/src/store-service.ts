@@ -5,7 +5,7 @@ import { createS3BlobStore } from '@haraka/blob-s3'
 import { type Infer, schema } from '@haraka/config'
 import { HarakaError } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
-import { directoryServiceRef } from '@haraka/auth'
+import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'
 import { davConfigShape } from '@haraka/dav'
 import { groupwareParser, groupwareServiceRef, indexWindow } from '@haraka/groupware'
 import {
@@ -15,18 +15,24 @@ import {
   createMemoryBlobStore,
   createMemoryDriver,
   createMemoryGroupwareDriver,
+  createMemoryShareIndex,
+  createSharingService,
   createStoreService,
+  DEFAULT_GROUPWARE_DEFAULTS,
   DEFAULT_MAILBOXES,
   type GroupwareDriver,
   type MailStoreDriver,
   type Notifier,
   type SearchIndex,
+  type ShareIndexDriver,
+  sharingServiceRef,
+  groupwareSharingDriver,
   type StoreEvent,
   storeConfigShape,
   storeServiceRef,
 } from '@haraka/store'
 import { createPostgresDriver, createPostgresNotifier } from '@haraka/store-postgres'
-import { createSqliteDriver, startStoreProcesses } from '@haraka/store-sqlite'
+import { createSqliteDriver, createSqliteShareIndex, startStoreProcesses } from '@haraka/store-sqlite'
 import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
 import { createPostgresSearchIndex } from '@haraka/search-postgres'
 import type { HarakaService, ServiceContext } from './service.ts'
@@ -192,6 +198,8 @@ export async function storeService(
   const closers: (() => Promise<unknown> | undefined)[] = []
   let driver: MailStoreDriver
   let groupwareDriver: GroupwareDriver
+  // the share index (SH15): sharing.sqlite beside the SQLite accounts, else in this process
+  let shareIndex: ShareIndexDriver | undefined
   // store-sqlite runs the pack's segment fsyncs in its own commit rounds, so blob and WAL flushes never overlap
   let syncFile: ((file: string) => Promise<void>) | undefined
   try {
@@ -201,6 +209,8 @@ export async function storeService(
         groupwareDriver = createMemoryGroupwareDriver()
         break
       case 'sqlite':
+        shareIndex = createSqliteShareIndex(path.join(dir(cfg.sqlite.dir), '..', 'sharing.sqlite'))
+        closers.push(() => shareIndex?.close())
         if (cfg.processes.count === 0) {
           const sqlite = createSqliteDriver({
             dir: dir(cfg.sqlite.dir),
@@ -294,6 +304,7 @@ export async function storeService(
       ...(search === null ? {} : { search }),
       onEvent: (e: StoreEvent) => ctx.kernel.observe(e.hook, e.event as never, ...(e.args as [never, never, never])),
     })
+    const gwSettings = await groupwareSettings(ctx)
     const groupware = createGroupwareService({
       driver: groupwareDriver,
       // groupwareBeaconAccount keeps groupware beacons apart from mail's on a shared notifier
@@ -317,13 +328,33 @@ export async function storeService(
           await mail.close()
         }
       },
-      ...(await groupwareSettings(ctx)),
+      ...gwSettings,
+    })
+    const sharing = createSharingService({
+      store: service,
+      groupware,
+      // the directory may be composed after the store: looked up on every call
+      principals: directoryPrincipals(() => ctx.services.find(directoryServiceRef)),
+      notifier,
+      driver: groupwareSharingDriver({
+        groupware: groupwareDriver,
+        index: shareIndex ?? createMemoryShareIndex(),
+        defaults: { ...DEFAULT_GROUPWARE_DEFAULTS, ...gwSettings.defaults },
+      }),
+      config: {
+        enabled: cfg.sharing.enabled,
+        membershipTtl: cfg.sharing.membership_ttl,
+        maxGrants: cfg.sharing.max_grants,
+        usersMayShareWithAnyone: cfg.sharing.users_may_share_with_anyone,
+        freebusy: cfg.sharing.freebusy,
+      },
     })
     return {
       name: 'store',
       provides: [
         { ref: storeServiceRef, impl: service },
         { ref: groupwareServiceRef, impl: groupware },
+        { ref: sharingServiceRef, impl: sharing },
       ],
       async drain() {
         for (const close of closers) await close()
