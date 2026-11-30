@@ -3,7 +3,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
-import { type ReferenceScannerOptions, startReferenceScanner } from '../../../conformance/external/reference-scanner.ts'
+import type { HookRequest } from '@haraka/core'
+import {
+  type ReferenceScannerOptions,
+  type ScanResult,
+  startReferenceScanner,
+} from '../../../conformance/external/reference-scanner.ts'
+import { selfSigned } from '../../pop3/test/support/server.ts'
 import { Client, memoryQueue, start } from '../../haraka/test/support.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'x-milter-hooks-'))
@@ -84,5 +90,292 @@ describe('MTA Hooks client against the reference scanner', () => {
     assert.match(r.rcpt as string, /^550 5\.1\.1 Blocked recipient\|250/)
     assert.match(r.dot as string, /^550 5\.7\.1 Spam detected/)
     assert.equal(s.queue.items.size, 0)
+  })
+
+  it('discovers the registration endpoint, and deregisters on shutdown', async () => {
+    const sc = await scanner()
+    const s = await server({ 'mtahooks.spam': { ...section(sc), registration: undefined, discovery: sc.discovery } })
+    assert.match((await send(s.port)).dot as string, /^250/)
+    const id = [...sc.registrations.keys()][0]
+    await s.stop()
+    assert.deepEqual(sc.deleted, [id])
+  })
+
+  it('speaks NDJSON over a unix socket', async () => {
+    const sc = await scanner({ path: path.join(dir, 'scanner.sock') })
+    const s = await server({
+      'mtahooks.local': {
+        socket: sc.socket,
+        stages: 'rcpt,data',
+        properties: '/envelope,/rawMessage',
+        grant: ['/action', '/response', '/message/headers', '/ext/org.example.reference'],
+      },
+    })
+    const r = await send(s.port, { rcpts: ['blocked@example.com', 'b@example.com'] })
+    assert.match(r.rcpt as string, /^550 5\.1\.1 Blocked recipient\|250/)
+    assert.match(r.dot as string, /^250/)
+    assert.match([...s.queue.items.values()][0]?.body.toString() ?? '', /^X-Reference-Scanner: clean/)
+    assert.equal(sc.hooks[0]?.request.session, undefined)
+  })
+
+  it('uses HTTPS with a private CA and a client certificate', async () => {
+    const { key, cert } = selfSigned()
+    fs.writeFileSync(path.join(dir, 'key.pem'), key)
+    fs.writeFileSync(path.join(dir, 'cert.pem'), cert)
+    const sc = await scanner({ tls: { key, cert, clientCa: cert } })
+    const s = await server({
+      'mtahooks.tls': {
+        ...section(sc),
+        token: undefined,
+        cert: path.join(dir, 'cert.pem'),
+        key: path.join(dir, 'key.pem'),
+        ca: path.join(dir, 'cert.pem'),
+      },
+    })
+    assert.match((await send(s.port)).dot as string, /^250/)
+    assert.equal(sc.hooks.length, 2)
+  })
+
+  it('refuses plain HTTP to a non-loopback scanner and a registration on another origin', async () => {
+    const s = await server({
+      'mtahooks.far': { registration: 'http://192.0.2.1/v1/registrations', token: 't', on_failure: 'tempfail' },
+    })
+    assert.match((await send(s.port)).dot as string, /^451 4\.3\.0/)
+    assert.match(s.log.text(), /needs https/)
+  })
+})
+
+describe('MTA Hooks chains, grants and actions', () => {
+  /** A scanner answering every request with `patch(request)`. */
+  const scripted = (patch: (r: HookRequest) => ScanResult, extra: ReferenceScannerOptions = {}) =>
+    scanner({ ...extra, scan: (r) => patch(r) })
+
+  it("runs scanners in order; the second sees the first one's edits; a terminal action ends the chain", async () => {
+    const first = await scripted((r) =>
+      r.stage === 'data'
+        ? [
+            { op: 'add', path: '/message/headers/-', value: { name: 'X-First', value: ' 1' } },
+            { op: 'add', path: '/ext/org.example.first', value: { score: 1 } },
+          ]
+        : [],
+    )
+    const seen: HookRequest[] = []
+    const second = await scripted((r) => {
+      seen.push(r)
+      return r.stage === 'data' ? [{ op: 'replace', path: '/action', value: 'reject' }] : []
+    })
+    const third = await scripted(() => [])
+    const s = await server({
+      'mtahooks.one': section(first, { grant: ['/message/headers', '/ext/org.example.first'] }),
+      'mtahooks.two': section(second, { properties: '/message/headers,/ext' }),
+      'mtahooks.three': section(third),
+    })
+    const r = await send(s.port)
+    assert.match(r.dot as string, /^550 /)
+    const data = seen.find((x) => x.stage === 'data')
+    assert.ok(data?.message?.headers.some((h) => h.name === 'X-First'))
+    assert.deepEqual(data?.ext?.['org.example.first'], { score: 1 })
+    assert.equal(third.hooks.filter((h) => h.request.stage === 'data').length, 0)
+  })
+
+  it('refuses a patch beyond its grants, or that lowers the action without relax', async () => {
+    const cases: [string, ScanResult, Record<string, unknown>, RegExp][] = [
+      [
+        'ungranted path',
+        [{ op: 'add', path: '/message/headers/0', value: { name: 'X', value: ' y' } }],
+        { grant: ['/action'] },
+        /is not granted/,
+      ],
+      [
+        'value not allowed',
+        [{ op: 'replace', path: '/action', value: 'discard' }],
+        { grant: ['/action values=reject|quarantine'] },
+        /not an allowed value/,
+      ],
+      ['immutable', [{ op: 'replace', path: '/stage', value: 'mail' }], {}, /cannot change/],
+      [
+        'test on unsent',
+        [{ op: 'test', path: '/senderAuth', value: null }],
+        { properties: '/envelope' },
+        /was not sent/,
+      ],
+      ['failed test', [{ op: 'test', path: '/action', value: 'reject' }], {}, /test failed/],
+      [
+        'malformed header',
+        [{ op: 'add', path: '/message/headers/0', value: { name: 'X', value: ' a\r\nB: c' } }],
+        {},
+        /malformed/,
+      ],
+    ]
+    for (const [what, patch, extra, why] of cases) {
+      const sc = await scripted((r) => (r.stage === 'data' ? patch : []))
+      const s = await server({ 'mtahooks.p': section(sc, extra) })
+      assert.match((await send(s.port)).dot as string, /^250/, what)
+      assert.match(s.log.text(), why, what)
+      const strict = await server({ 'mtahooks.p': section(sc, { ...extra, on_failure: 'tempfail' }) })
+      assert.match((await send(strict.port)).dot as string, /^451 4\.3\.0/, what)
+    }
+  })
+
+  it('keeps a quarantine stricter-only; relax lets a later scanner accept', async () => {
+    const hold = await scripted((r) =>
+      r.stage === 'mail' ? [{ op: 'replace', path: '/action', value: 'quarantine' }] : [],
+    )
+    const lenient = await scripted((r) =>
+      r.stage === 'data' ? [{ op: 'replace', path: '/action', value: 'accept' }] : [],
+    )
+    const strict = await server({ 'mtahooks.a': section(hold, { stages: 'mail' }), 'mtahooks.b': section(lenient) })
+    assert.match((await send(strict.port)).dot as string, /^250/)
+    assert.equal(strict.queue.items.size, 0)
+    assert.match(strict.log.text(), /needs relax/)
+    const relaxed = await server({
+      'mtahooks.a': section(hold, { stages: 'mail' }),
+      'mtahooks.b': section(lenient, { grant: ['/action relax'] }),
+    })
+    assert.match((await send(relaxed.port)).dot as string, /^250/)
+    assert.equal(relaxed.queue.items.size, 1)
+  })
+
+  it('discards recipients and messages, adds recipients and changes the sender', async () => {
+    const sc = await scripted((r) => {
+      if (r.stage === 'rcpt' && r.envelope?.to.at(-1)?.address === 'c@example.com')
+        return [{ op: 'replace', path: '/action', value: 'discard' }]
+      if (r.stage === 'data')
+        return [
+          {
+            op: 'add',
+            path: '/envelope/to/-',
+            value: {
+              address: 'archive@example.com',
+              parameters: {},
+              status: 'accepted',
+              response: null,
+              decidedBy: 'mta',
+              expansion: null,
+            },
+          },
+          { op: 'replace', path: '/envelope/from/address', value: 'bounce@x.test' },
+        ]
+      return []
+    })
+    const s = await server({ 'mtahooks.p': section(sc, { grant: ['/action', '/envelope'] }) })
+    assert.match((await send(s.port, { rcpts: ['b@example.com', 'c@example.com'] })).dot as string, /^250/)
+    const rcpts = [...s.queue.items.values()].flatMap((x) => x.item.rcpts.map((r) => String(r.address))).sort()
+    assert.deepEqual(rcpts, ['<archive@example.com>', '<b@example.com>'])
+    assert.equal(String([...s.queue.items.values()][0]?.item.mailFrom), '<bounce@x.test>')
+    for (const stage of ['mail', 'data']) {
+      const d = await scripted((r) => (r.stage === stage ? [{ op: 'replace', path: '/action', value: 'discard' }] : []))
+      const s2 = await server({ 'mtahooks.p': section(d, { stages: 'mail,data' }) })
+      assert.match((await send(s2.port)).dot as string, /^250/)
+      assert.equal(s2.queue.items.size, 0, stage)
+    }
+    const all = await scripted((r) =>
+      r.stage === 'rcpt' ? [{ op: 'replace', path: '/action', value: 'discard' }] : [],
+    )
+    const s3 = await server({ 'mtahooks.p': section(all) })
+    assert.match((await send(s3.port)).dot as string, /^250/)
+    assert.equal(s3.queue.items.size, 0)
+  })
+
+  it('maps reject, tempfail and disconnect replies, at connect too, and delays', async () => {
+    const cases: [string, readonly unknown[], string, RegExp][] = [
+      [
+        'connect',
+        [
+          { op: 'replace', path: '/action', value: 'reject' },
+          { op: 'replace', path: '/response', value: { code: 554, enhancedCode: '5.7.1', message: 'go away' } },
+        ],
+        'greeting',
+        /^554 go away/,
+      ],
+      ['connect', [{ op: 'replace', path: '/action', value: 'reject' }], 'greeting', /^554 Service unavailable/],
+      ['ehlo', [{ op: 'replace', path: '/action', value: 'disconnect' }], 'ehlo', /^421 Closing connection/],
+      [
+        'mail',
+        [
+          { op: 'replace', path: '/action', value: 'reject' },
+          { op: 'replace', path: '/response', value: { code: 450, enhancedCode: '5.1.1', message: 'later' } },
+        ],
+        'mail',
+        /^450 4\.7\.1 later/,
+      ],
+      [
+        'mail',
+        [
+          { op: 'replace', path: '/action', value: 'reject' },
+          { op: 'replace', path: '/response', value: { code: 250, message: 'odd' } },
+        ],
+        'mail',
+        /^550 5\.7\.1 Rejected/,
+      ],
+      [
+        'rcpt',
+        [
+          { op: 'replace', path: '/action', value: 'disconnect' },
+          { op: 'replace', path: '/response', value: { code: 421, enhancedCode: '4.7.0', message: 'bye' } },
+        ],
+        'rcpt',
+        /^421 4\.7\.0 bye/,
+      ],
+      ['data', [{ op: 'replace', path: '/action', value: 'quarantine' }], 'dot', /^250/],
+      ['connect', [{ op: 'add', path: '/response/delayMs', value: 50 }], 'greeting', /^220/],
+    ]
+    for (const [stage, patch, where, want] of cases) {
+      const sc = await scripted((r) => (r.stage === stage ? (patch as ScanResult) : []))
+      const s = await server({ 'mtahooks.p': section(sc, { stages: stage, grant: ['/action', '/response'] }) })
+      const r = await send(s.port)
+      assert.match(r[where] ?? '', want, `${stage} ${JSON.stringify(patch)}`)
+    }
+  })
+
+  it('applies onFailure to timeouts, errors, rate limits and failed registrations; re-registers after 404', async () => {
+    const hang = await scripted(() => 'hang')
+    const broken = await scripted(() => ({ status: 500, code: 'INTERNAL_ERROR' }))
+    const limited = await scripted(() => ({ status: 429, code: 'RATE_LIMITED', retryAfter: 60 }))
+    for (const sc of [hang, broken, limited]) {
+      const s = await server({ 'mtahooks.p': section(sc, { timeout_ms: 200, on_failure: 'tempfail' }) })
+      assert.match((await send(s.port)).rcpt as string, /^451 4\.3\.0/)
+    }
+    const wrong = await scanner()
+    const s = await server({ 'mtahooks.p': section(wrong, { token: 'wrong', on_failure: 'tempfail' }) })
+    assert.match((await send(s.port)).rcpt as string, /^451 4\.3\.0/)
+    assert.match(s.log.text(), /registration failed: registration: HTTP 401 INVALID_CREDENTIALS/)
+    const forgetful = await scanner()
+    const s2 = await server({ 'mtahooks.p': section(forgetful) })
+    await send(s2.port)
+    for (const id of [...forgetful.registrations.keys()]) forgetful.forget(id)
+    assert.match((await send(s2.port)).dot as string, /^250/)
+    assert.equal(forgetful.registrations.size, 1)
+  })
+
+  it('takes a narrowed registration and refuses a widened one', async () => {
+    const narrow = await scanner({
+      confirm: (req) => ({
+        ...req,
+        subscriptions: req.subscriptions.map((sub) => ({ ...sub, properties: ['/envelope'] })),
+      }),
+    })
+    const s = await server({ 'mtahooks.p': section(narrow) })
+    await send(s.port)
+    assert.equal(narrow.hooks.at(-1)?.request.message, undefined)
+    const wide = await scanner({
+      confirm: (req) => ({
+        ...req,
+        subscriptions: req.subscriptions.map((sub) => ({ ...sub, grants: [...sub.grants, { path: '/session' }] })),
+      }),
+    })
+    const s2 = await server({ 'mtahooks.p': section(wide, { on_failure: 'tempfail' }) })
+    assert.match((await send(s2.port)).rcpt as string, /^451 4\.3\.0/)
+    assert.match(s2.log.text(), /widened the grants/)
+  })
+
+  it('registers again before the registration expires', async () => {
+    const sc = await scanner({ expiresInMs: 1200 })
+    const s = await server({ 'mtahooks.p': section(sc) })
+    await send(s.port)
+    await new Promise((r) => setTimeout(r, 1300))
+    assert.equal(sc.registrations.size, 1)
+    assert.equal(sc.deleted.length, 1)
+    assert.match((await send(s.port)).dot as string, /^250/)
   })
 })

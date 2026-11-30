@@ -7,7 +7,7 @@ export { PolicyClient } from './policy/client.ts'
 export { closePolicyClients, policyPlugin } from './policy/plugin.ts'
 export { mtaHooksPlugin } from './mtahooks/plugin.ts'
 export { applyPatch, PatchError } from './mtahooks/patch.ts'
-export { invalidPatch } from './mtahooks/validate.ts'
+export { invalidPatch, unsentRead } from './mtahooks/validate.ts'
 
 import { milterPlugin } from './milter/plugin.ts'
 import { mtaHooksPlugin } from './mtahooks/plugin.ts'

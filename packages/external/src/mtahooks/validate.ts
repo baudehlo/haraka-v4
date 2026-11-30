@@ -87,6 +87,8 @@ const strings = (v: Json): string[] =>
 const size = (v: Json): number => (v instanceof Uint8Array ? v.length : Buffer.byteLength(JSON.stringify(v) ?? ''))
 
 const IMMUTABLE = new Set(['stage', 'timestamp', 'timeoutMs'])
+/** §5.2: sent at every inbound stage whatever the properties. */
+const ALWAYS_SENT = new Set(['stage', 'action', 'decidedBy', 'response', 'timestamp', 'timeoutMs'])
 
 /** §6.4: the actions each inbound stage permits. */
 const STAGE_ACTIONS: Readonly<Record<MtaHooksInboundStage, readonly MtaHooksAction[]>> = {
@@ -115,22 +117,22 @@ const HEADER_NAME = /^[!-9;-~]+$/
 const HEADER_VALUE = /^(?:[^\r\n]|\r\n[ \t])*$/
 const ADDRESS = /^[^\s<>@]+@[^\s<>@]+$/
 
-/**
- * §6.2 validation of the state a patch produced. Returns why it is invalid, or null. `ops` is checked for rule 2
- * (`from` and `test` paths covered by the properties).
- */
-export function invalidPatch(
-  before: HookRequest,
-  after: HookRequest,
-  ops: readonly JsonPatchOperation[],
-  sub: Subscription,
-  label: string,
-): string | null {
+/** §6.2 rule 2: a `test` path or a `copy`/`move` source the subscription did not send. */
+export function unsentRead(ops: readonly JsonPatchOperation[], sub: Subscription): string | null {
   for (const op of ops) {
     const read = op.op === 'test' ? op.path : op.op === 'copy' || op.op === 'move' ? op.from : null
-    if (read !== null && !sub.properties.some((p) => covers(p, parsePointer(read))))
+    if (
+      read !== null &&
+      !ALWAYS_SENT.has(parsePointer(read)[0] as string) &&
+      !sub.properties.some((p) => covers(p, parsePointer(read)))
+    )
       return `${op.op} reads ${read}, which was not sent`
   }
+  return null
+}
+
+/** §6.2 rules 3–6 on the state a patch produced. Returns why it is invalid, or null. */
+export function invalidPatch(before: HookRequest, after: HookRequest, sub: Subscription, label: string): string | null {
   const stage = before.stage as MtaHooksInboundStage
   for (const loc of changedLocations(before, after)) {
     const where = pointer(loc)

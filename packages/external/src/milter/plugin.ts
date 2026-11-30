@@ -154,7 +154,7 @@ async function runStage(
       st.conn?.quit()
       st.conn = null
       ctx.results.add({
-        err: `milter ${st.spec.name} (${st.spec.socket}) failed at ${stage}: ${(err as Error).message}`,
+        err: `${st.spec.name} (${st.spec.socket}) failed at ${stage}: ${(err as Error).message}`,
       })
       if (st.spec.on_error === 'tempfail') return failure(stage)
     }

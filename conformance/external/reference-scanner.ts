@@ -1,5 +1,7 @@
 import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
+import type { TLSSocket } from 'node:tls'
 import type {
   DiscoveryDocument,
   HookRequest,
@@ -54,6 +56,8 @@ export interface ReferenceScannerOptions {
   /** Alters the confirmed registration (narrow it, or widen it to test refusal). */
   readonly confirm?: (requested: RegistrationRequest) => RegistrationRequest
   readonly path?: string
+  /** HTTPS on `localhost`; with `clientCa` a verified client certificate replaces the bearer token. */
+  readonly tls?: { readonly key: string; readonly cert: string; readonly clientCa?: string }
 }
 
 interface Recorded {
@@ -151,7 +155,7 @@ export async function startReferenceScanner(options: ReferenceScannerOptions = {
     })
     await new Promise<void>((resolve) => server.listen(options.path, resolve))
   } else {
-    server = http.createServer(async (req, res) => {
+    const handler: http.RequestListener = async (req, res) => {
       const chunks: Buffer[] = []
       for await (const c of req) chunks.push(c as Buffer)
       const body = Buffer.concat(chunks).toString()
@@ -184,7 +188,8 @@ export async function startReferenceScanner(options: ReferenceScannerOptions = {
         }
         return send(200, doc)
       }
-      if (req.headers.authorization !== `Bearer ${token}`) {
+      const certified = options.tls?.clientCa !== undefined && (req.socket as TLSSocket).authorized
+      if (!certified && req.headers.authorization !== `Bearer ${token}`) {
         return send(401, problem(401, req.headers.authorization ? 'INVALID_CREDENTIALS' : 'AUTHENTICATION_REQUIRED'), {
           'www-authenticate': 'Bearer',
         })
@@ -219,11 +224,23 @@ export async function startReferenceScanner(options: ReferenceScannerOptions = {
         return send(out.status, out.status === 204 ? null : out.body)
       }
       send(404, problem(404, 'INVALID_REQUEST'))
-    })
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    }
+    const tls = options.tls
+    server =
+      tls === undefined
+        ? http.createServer(handler)
+        : https.createServer(
+            {
+              key: tls.key,
+              cert: tls.cert,
+              ...(tls.clientCa === undefined ? {} : { ca: tls.clientCa, requestCert: true, rejectUnauthorized: true }),
+            },
+            handler,
+          )
+    await new Promise<void>((resolve) => server.listen(0, tls === undefined ? '127.0.0.1' : 'localhost', resolve))
   }
   const port = options.path === undefined ? (server.address() as net.AddressInfo).port : 0
-  const base = `http://127.0.0.1:${port}`
+  const base = options.tls === undefined ? `http://127.0.0.1:${port}` : `https://localhost:${port}`
   return {
     url: base,
     discovery: `${base}/.well-known/mta-hooks`,
@@ -237,7 +254,7 @@ export async function startReferenceScanner(options: ReferenceScannerOptions = {
     forget: (id: string) => registrations.delete(id),
     close: async () => {
       for (const s of sockets) s.destroy()
-      if (server instanceof http.Server) server.closeAllConnections()
+      if (server instanceof http.Server || server instanceof https.Server) server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     },
   }

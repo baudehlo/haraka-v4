@@ -304,7 +304,10 @@ describe('milter failures', () => {
       const replies = Object.values(r).join('\n')
       assert.match(replies, /^4[25]1 (4\.7\.1 )?Service unavailable/m)
       assert.equal(s.queue.items.size, 0)
-      assert.match(s.log.text(), /milter test \(inet:127\.0\.0\.1:\d+\) failed at/)
+      assert.match(
+        s.log.text(),
+        /\] milter: test \(inet:127\.0\.0\.1:\d+\) failed at|milter ?test \(inet:127\.0\.0\.1:\d+\) failed at/,
+      )
     })
   }
 
@@ -313,7 +316,7 @@ describe('milter failures', () => {
     const r = await send(s.port)
     assert.match(r.dot as string, /^250/)
     assert.equal(s.queue.items.size, 1)
-    assert.equal(s.log.records.filter((x) => /milter gone/.test(x.msg)).length, 1)
+    assert.equal(s.log.records.filter((x) => /gone \(inet/.test(x.msg)).length, 1)
   })
 
   it('refuses the greeting when the milter is unreachable at connect', async () => {

@@ -23,7 +23,7 @@ import { EXTERNAL_INI, type ExternalConfig, externalConfigSchema } from '../conf
 import { applyPatch, type PatchError } from './patch.ts'
 import { Scanner, ScannerFailure } from './scanner.ts'
 import { buildState } from './state.ts'
-import { covers, invalidPatch } from './validate.ts'
+import { covers, invalidPatch, unsentRead } from './validate.ts'
 
 type H = SmtpHooks<MessageBody>
 type Ctx = SessionCtx<ExternalConfig>
@@ -188,9 +188,9 @@ async function apply(ctx: Ctx, stage: MtaHooksInboundStage, before: HookRequest,
     else Object.assign(c, { action, by: after.decidedBy })
     return undefined
   }
-  if (stage === 'data' && (action === 'quarantine' || action === 'discard'))
-    return finish(ctx, action, after.decidedBy as string)
-  return reply(after, stage)
+  const refused = reply(after, stage)
+  if (refused !== undefined || stage !== 'data') return refused
+  return finish(ctx, action as 'accept' | 'quarantine' | 'discard', after.decidedBy as string)
 }
 
 /** Quarantine or discard of the message, after dropping the discarded recipients. */
@@ -230,13 +230,15 @@ async function runStage(ctx: Ctx, stage: MtaHooksInboundStage): Promise<Decision
     try {
       const patch = await scanner.invoke(state, sub, { requestId: randomUUID(), context: ctx.session.id }, ctx.signal)
       if (patch.length === 0) continue
+      const unsent = unsentRead(patch, sub)
+      if (unsent !== null) throw new ScannerFailure(`invalid patch: ${unsent}`)
       let next: HookRequest
       try {
         next = applyPatch(state, patch)
       } catch (err) {
         throw new ScannerFailure(`invalid patch: ${(err as PatchError).message}`)
       }
-      const why = invalidPatch(state, next, patch, sub, scanner.label)
+      const why = invalidPatch(state, next, sub, scanner.label)
       if (why !== null) throw new ScannerFailure(`invalid patch: ${why}`)
       if (next.action !== state.action) next = { ...next, decidedBy: scanner.label }
       if (next.envelope && state.envelope) {
@@ -255,7 +257,7 @@ async function runStage(ctx: Ctx, stage: MtaHooksInboundStage): Promise<Decision
       state = next
       if (MTA_HOOKS_TERMINAL_ACTIONS.has(state.action as MtaHooksAction)) break
     } catch (err) {
-      ctx.results.add({ err: `mtahooks ${scanner.label} failed at ${stage}: ${(err as Error).message}` })
+      ctx.results.add({ err: `${scanner.label} failed at ${stage}: ${(err as Error).message}` })
       if (sub.onFailure === 'tempfail') return failure(stage)
     }
   }
