@@ -68,14 +68,8 @@ export function perUserTests(h: StoreHarness): void {
       assert.deepEqual(r.modified, uidSet([2, 3]))
       assert.deepEqual(await seenUids(c.bob, c.inbox), [2, 3])
       assert.deepEqual(await seenUids(c.owner, c.inbox), [1])
-      assert.deepEqual(
-        [(await c.bob.status(c.inbox)).unseen, (await c.bob.status(c.inbox)).firstUnseen],
-        [1, 1],
-      )
-      assert.deepEqual(
-        [(await c.owner.status(c.inbox)).unseen, (await c.owner.status(c.inbox)).firstUnseen],
-        [2, 2],
-      )
+      assert.deepEqual([(await c.bob.status(c.inbox)).unseen, (await c.bob.status(c.inbox)).firstUnseen], [1, 1])
+      assert.deepEqual([(await c.owner.status(c.inbox)).unseen, (await c.owner.status(c.inbox)).firstUnseen], [2, 2])
       const seen = { key: 'flag', flag: '\\Seen', present: true } as const
       assert.deepEqual(await c.bob.search(c.inbox, seen), uidSet([2, 3]))
       assert.deepEqual(await c.owner.search(c.inbox, seen), uidSet([1]))
@@ -136,13 +130,9 @@ export function perUserTests(h: StoreHarness): void {
       assert.deepEqual(r.failed, uidSet([1]))
     })
 
-    it('APPEND, COPY, MOVE and REPLACE keep each principal\'s \\Seen with the message', async () => {
+    it("APPEND, COPY, MOVE and REPLACE keep each principal's \\Seen with the message", async () => {
       const from = await c.owner.changesSince(0n, 1).then((r) => (r.status === 'ok' ? r.highest : 0n))
-      const appended = await c.bob.append(
-        c.inbox,
-        [await input(c.bob, message(4), ['\\Seen', '\\Draft'])],
-        ORIGIN,
-      )
+      const appended = await c.bob.append(c.inbox, [await input(c.bob, message(4), ['\\Seen', '\\Draft'])], ORIGIN)
       const uid = appended.uids[0] as number
       assert.deepEqual((await flagsOf(c.owner, c.inbox)).at(-1), [uid, ['\\Draft']])
       assert.deepEqual((await flagsOf(c.bob, c.inbox)).at(-1), [uid, ['\\Seen', '\\Draft']])

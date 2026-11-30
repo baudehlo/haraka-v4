@@ -43,6 +43,10 @@ export * from './groupware/memory-tables.ts'
 export * from './groupware/service.ts'
 export * from './sharing/contract.ts'
 export * from './sharing/matrix.ts'
+export * from './sharing/memory-index.ts'
+export * from './sharing/driver.ts'
+export { DEFAULT_SHARING_CONFIG, type SharingConfig, accessKey } from './sharing/core.ts'
+export * from './sharing/service.ts'
 
 type Factory<T> = (options: Readonly<Record<string, unknown>>) => T | Promise<T>
 

@@ -231,7 +231,15 @@ export class StoreEngine {
     user: UserScope | undefined,
   ): R[] {
     if (!user?.seen || !rows.length) return rows as R[]
-    const mine = new Map(this.tables.userSeen(user.principal, id, rows.map((r) => r.uid)).map((s) => [s.uid, s]))
+    const mine = new Map(
+      this.tables
+        .userSeen(
+          user.principal,
+          id,
+          rows.map((r) => r.uid),
+        )
+        .map((s) => [s.uid, s]),
+    )
     return rows.map((r) => {
       const s = mine.get(r.uid)
       const flags = withoutSeen(r.flags)
@@ -343,7 +351,9 @@ export class StoreEngine {
         }
         const next = applyFlagChange(mine.flags, change)
         // a sharee's \Seen goes to its own row; the owner's stays in the shared flags
-        const shared = user?.seen ? normalizeFlags([...withoutSeen(next), ...row.flags.filter((f) => f === SEEN)]) : next
+        const shared = user?.seen
+          ? normalizeFlags([...withoutSeen(next), ...row.flags.filter((f) => f === SEEN)])
+          : next
         if (!sameFlags(shared, row.flags)) updates.push([row.uid, shared])
         if (user?.seen && hasFlag(next, SEEN) !== hasFlag(mine.flags, SEEN)) own.push([row.uid, hasFlag(next, SEEN)])
       }

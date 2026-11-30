@@ -124,7 +124,10 @@ export interface Tables {
   userChangedUids(principal: PrincipalId, mailbox: MailboxId, since: Modseq, after: Uid, limit: number): Uid[]
   userSubscriptions(principal: PrincipalId): string[]
   setUserSubscribed(principal: PrincipalId, name: string, subscribed: boolean): void
-  userMetadata(principal: PrincipalId, mailbox: MailboxId | null): { readonly name: string; readonly value: Uint8Array }[]
+  userMetadata(
+    principal: PrincipalId,
+    mailbox: MailboxId | null,
+  ): { readonly name: string; readonly value: Uint8Array }[]
   setUserMetadata(principal: PrincipalId, mailbox: MailboxId | null, name: string, value: Uint8Array | null): void
   /** Distinct blob ids > `after`, ascending, at most `limit`. */
   blobs(after: string, limit: number): BlobId[]

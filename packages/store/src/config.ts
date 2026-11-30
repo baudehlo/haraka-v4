@@ -23,6 +23,21 @@ export const storeConfigShape = {
     /** store-sqlite: the longest a commit group waits for more calls. */
     group_commit_window: 'duration=2ms',
   },
+  /** docs/s0-share/DESIGN.md "Config". */
+  sharing: {
+    /** False: every protocol sees only the actor's own account, as before sharing. */
+    enabled: 'bool=true',
+    /** How long a session trusts the group memberships it read (SH8). */
+    membership_ttl: 'duration=60s',
+    /** Entries per object ACL (jmap-mail-sharing §3.5). */
+    max_grants: 'int=100',
+    /** Users may grant `anyone` (admins always may, SH6). */
+    users_may_share_with_anyone: 'bool=false',
+    /** `tenant`: a new account's calendar template gives `anyone` free/busy (SH13). */
+    freebusy: 'enum:tenant|none=tenant',
+    /** The read-only company address book (SH34). */
+    directory_book: 'bool=true',
+  },
   defaults: {
     /** Created with each new account; Sent, Drafts, Trash, Junk and Archive get their RFC 6154 special use. */
     mailboxes: 'list=INBOX,Sent,Drafts,Trash,Junk,Archive',

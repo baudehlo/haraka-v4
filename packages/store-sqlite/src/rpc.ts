@@ -63,6 +63,8 @@ const GW_CALLS = [
   'token',
   'trimTombstones',
   'verify',
+  'sharingRows',
+  'putSharing',
 ] as const
 const GW = 'gw.'
 

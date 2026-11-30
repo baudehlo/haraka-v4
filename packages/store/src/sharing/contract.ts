@@ -56,6 +56,8 @@ export interface SharingPrincipal {
   readonly account: AccountId | null
   readonly tenant: TenantId | null
   readonly disabled: boolean
+  /** Admin scopes (`@haraka/auth` `PrincipalRole`): `SharingService.actor` derives `Actor.admin` from them. */
+  readonly roles?: readonly ('operator' | 'tenant-admin')[]
 }
 
 /** The directory as sharing reads it; `@haraka/auth` provides one over its `DirectoryBackend` (WP-S1). */
@@ -366,6 +368,10 @@ export interface AccountSharingDriver {
   ): Promise<SyncToken>
   /** A deleted principal: its entries, templates and per-user rows. */
   forget(principal: PrincipalId, signal?: Cancellable): Promise<void>
+  /** The ShareEvents kept for this account's owner (`SharingService.shareEvents`), oldest first. */
+  shareEvents(signal?: Cancellable): Promise<readonly ShareEvent[]>
+  /** Adds and removes ShareEvents in one commit. */
+  putShareEvents(add: readonly ShareEvent[], remove: readonly string[], signal?: Cancellable): Promise<void>
 }
 
 /** What a store driver package provides for sharing (registered next to its mail driver). */
