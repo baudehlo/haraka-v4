@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net'
 import { after } from 'node:test'
 import type { Server } from 'node:http'
 import type { AccountId, QueueId } from '@haraka/core'
+import { recurrenceExpander } from '@haraka/groupware'
 import { createLogger, textSink } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import type { EnqueueRequest, QueueItem, QueueStore } from '@haraka/queue'
@@ -144,6 +145,7 @@ export async function harness(
     queue: () => queue,
     hostname: 'test.example',
     groupware,
+    expander: recurrenceExpander,
     ...(opts.now ? { now: opts.now } : {}),
     ...opts.server,
   })

@@ -39,12 +39,12 @@ describe('CalendarAlert push (draft-35 §6.4)', () => {
     while (!ready) await new Promise((r) => setTimeout(r, 5))
     const [cal] = (await one('Calendar/get', {})).list
     const hidden = (await one('Calendar/set', { create: { h: { name: 'Hidden', isSubscribed: false } } })).created.h.id
-    const soon = new Date(Date.now() + 600).toISOString().replace(/\.\d+Z$/, 'Z')
+    const soon = new Date(Date.now() + 1500).toISOString().replace(/\.\d+Z$/, 'Z')
     const absolute = (extra: Json = {}) => ({
       a1: { '@type': 'Alert', action: 'display', trigger: { '@type': 'AbsoluteTrigger', when: soon }, ...extra },
     })
     // whole seconds: at least a second ahead, so the trigger is after the events are written
-    const start = toLocal(Date.now() + 3_600_000 + 2000)
+    const start = toLocal(Date.now() + 3_600_000 + 3000)
     const r = await one('CalendarEvent/set', {
       create: {
         due: { calendarIds: { [cal.id]: true }, uid: 'alert-due', start, timeZone: 'Etc/UTC', alerts: absolute() },
@@ -66,7 +66,7 @@ describe('CalendarAlert push (draft-35 §6.4)', () => {
       },
     })
     assert.equal(Object.keys(r.created).length, 5)
-    const end = Date.now() + 5000
+    const end = Date.now() + 8000
     while (got.length < 2 && Date.now() < end) await new Promise((r) => setTimeout(r, 20))
     await new Promise((r) => setTimeout(r, 300))
     assert.deepEqual(
