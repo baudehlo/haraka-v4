@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Cancellable } from '@haraka/core'
+import { type Cancellable, hasRights } from '@haraka/core'
 import {
   type Collection,
   type CollectionId,
@@ -634,10 +634,16 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
     const origin = gw.origin(ctx)
     const result = new SetResult()
     const now = account.now()
+    /** RFC 9610 §2: creating, changing and destroying cards needs mayWrite. */
+    const mayWrite = (book: CollectionId) => {
+      const c = books.get(book)
+      if (!c || !hasRights(rightsOn(c), 'iwte')) throw new SetError('forbidden', 'mayWrite is needed')
+    }
     for (const [cid, obj] of Object.entries(create))
       await result.each('create', cid, ctx, async () => {
         if ('id' in obj) throw invalidProperties(['id'], 'server-set')
         const into = bookIdArg(obj.addressBookIds, books, ctx)
+        mayWrite(into)
         const value = card(await checkMedia(account, obj, ctx), now)
         // RFC 9610 §3: one card per uid in the account (the store checks only per address book)
         const existingId = await byUid(store, value.uid as string, ctx.signal)
@@ -672,6 +678,8 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
         const { id: _id, ...next } = applyPatch(before, patch)
         if (next.uid !== before.uid) throw invalidProperties(['uid'], 'immutable')
         const into = bookIdArg(next.addressBookIds, books, ctx)
+        mayWrite(current.collection)
+        mayWrite(into)
         const value = card(await checkMedia(account, next, ctx), now, before)
         let etag = current.etag
         if (into !== current.collection)
@@ -704,6 +712,7 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
         const id = ctx.resolveId(rawId) as ObjectId
         const [current] = (await store.getById([id], { parsed: true }, ctx.signal)).filter(isCard)
         if (!current) throw new SetError('notFound')
+        mayWrite(current.collection)
         await gwTry(() =>
           store.delete(current.collection, current.name, { type: 'match', etag: current.etag }, origin, ctx.signal),
         )

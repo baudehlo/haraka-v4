@@ -1,7 +1,7 @@
-import type { BlobId, MailboxId, MessageId } from '@haraka/core'
+import { type BlobId, hasRights, type MailboxId, type MessageId } from '@haraka/core'
 import { type MimePart, messageIndexer } from '@haraka/message-index'
 import type { BlobWriteResult, Flag, FlagChange } from '@haraka/store'
-import { uidSet } from '@haraka/store'
+import { StoreError, uidSet } from '@haraka/store'
 import { type Args, isObject, optStrList, str } from '../args.ts'
 import type { JmapAccount } from '../account.ts'
 import { blobBytes, resolveBlob } from '../blob.ts'
@@ -96,6 +96,32 @@ async function removeCopies(account: JmapAccount, copies: readonly Copy[], ctx: 
   }
 }
 
+/** RFC 4314 §4 as RFC 8621 §2 applies it: \Seen needs `s`, \Deleted `t`, every other keyword `w`. */
+const rightFor = (flag: Flag) => {
+  const lower = flag.toLowerCase()
+  return lower === '\\seen' ? 's' : lower === '\\deleted' ? 't' : 'w'
+}
+
+/** The user's rights per mailbox, read once per /set call (the view checks again on every write). */
+function rightsCache(account: JmapAccount, ctx: MethodContext) {
+  const known = new Map<MailboxId, Promise<string>>()
+  return (mailbox: MailboxId) => {
+    let r = known.get(mailbox)
+    if (!r) {
+      r = account.store.myRights(mailbox, ctx.signal)
+      known.set(mailbox, r)
+    }
+    return r
+  }
+}
+
+/** A store refusal of one email's write, as its SetError. */
+const writeError = (err: unknown) =>
+  new SetError(
+    err instanceof StoreError && err.code === 'STORE_NO_PERMISSION' ? 'forbidden' : 'notFound',
+    (err as Error).message,
+  )
+
 const createdView = (rec: EmailRec) => ({ id: rec.id, blobId: rec.blobId, threadId: rec.threadId, size: rec.size })
 
 export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions) {
@@ -118,6 +144,15 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
     ctx: MethodContext,
   ) {
     const origin = account.origin(null)
+    const rightsOf = rightsCache(account, ctx)
+    /** RFC 8621 §2: a keyword change needs its right on every mailbox of the email. */
+    const mayFlags = async (rec: EmailRec, flags: readonly Flag[]) => {
+      for (const c of rec.copies) {
+        const rights = await rightsOf(c.mailbox)
+        if (!flags.every((f) => rights.includes(rightFor(f))))
+          throw new SetError('forbidden', `changing ${flags.join(' ')} is not allowed in mailbox ${c.mailbox}`)
+      }
+    }
     const flagOps = new Map<string, { mailbox: MailboxId; change: FlagChange; uids: number[]; ids: string[] }>()
     const moves: { rawId: string; rec: EmailRec; add: MailboxId[]; remove: Copy[] }[] = []
     for (const { rawId, rec, patch } of updates) {
@@ -136,6 +171,14 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         }
         if (props.includes('keywords')) {
           const wanted = keywordsArg(next.keywords)
+          const before = new Set([...account.view.keywordsOf(rec)].map((f) => f.toLowerCase()))
+          const after = new Set(wanted.map((f) => f.toLowerCase()))
+          await mayFlags(rec, [
+            ...wanted.filter((f) => !before.has(f.toLowerCase())),
+            ...[...account.view.keywordsOf(rec)].filter(
+              (f) => !after.has(f.toLowerCase()) && f.toLowerCase() !== '\\deleted',
+            ),
+          ])
           if (!('keywords' in patch)) {
             for (const path of Object.keys(patch).filter((p) => p.startsWith('keywords/'))) {
               const kw = path.slice('keywords/'.length).replaceAll('~1', '/').replaceAll('~0', '~')
@@ -154,6 +197,12 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
           const wanted = mailboxIdsArg(account, ctx, next.mailboxIds)
           const add = wanted.filter((m) => !rec.copies.some((c) => c.mailbox === m))
           const remove = rec.copies.filter((c) => !wanted.includes(c.mailbox))
+          // RFC 8621 §2: mayAddItems where it arrives, mayRemoveItems where it leaves
+          for (const m of add)
+            if (!(await rightsOf(m)).includes('i')) throw new SetError('forbidden', `cannot add to mailbox ${m}`)
+          for (const c of remove)
+            if (!hasRights(await rightsOf(c.mailbox), 'te'))
+              throw new SetError('forbidden', `cannot remove from mailbox ${c.mailbox}`)
           if (add.length || remove.length) moves.push({ rawId, rec, add, remove })
         }
         result.updated[rawId] = null
@@ -162,7 +211,7 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
     const fail = (ids: readonly string[], err: unknown) => {
       for (const id of ids) {
         delete result.updated[id]
-        result.notUpdated[id] = new SetError('notFound', (err as Error).message).toJSON()
+        result.notUpdated[id] = writeError(err).toJSON()
       }
     }
     for (const op of flagOps.values())
@@ -220,9 +269,12 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
     }
     await update(account, pending, result, ctx)
     const doomed: Copy[] = []
+    const rightsOf = rightsCache(account, ctx)
     for (const rawId of destroy) {
       const rec = view.emails.get((ctx.resolveId(rawId) ?? rawId) as MessageId)
       if (!rec) result.notDestroyed[rawId] = new SetError('notFound').toJSON()
+      else if (!(await Promise.all(rec.copies.map((c) => rightsOf(c.mailbox)))).every((r) => hasRights(r, 'te')))
+        result.notDestroyed[rawId] = new SetError('forbidden', 'mayRemoveItems is needed in every mailbox').toJSON()
       else {
         doomed.push(...rec.copies)
         result.destroyed.push(rawId)
@@ -297,6 +349,8 @@ export function emailSetMethods(resolve: AccountResolver, opts: EmailSetOptions)
         const mailboxes = mailboxIdsArg(account, ctx, obj.mailboxIds)
         const flags = 'keywords' in obj ? keywordsArg(obj.keywords) : [...from.view.keywordsOf(source)]
         const receivedAt = receivedAtArg(obj.receivedAt, source.receivedAt)
+        // SH18: the same blob, read through the user's view of the source (so `r` there), appended through its view
+        // of the target (`i`, and only the flags it may set); unlike `MailView.copyFrom`, receivedAt may change
         const rec = await place(
           account,
           { id: source.blobId, size: source.size, created: false },

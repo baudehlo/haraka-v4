@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { Cancellable } from '@haraka/core'
+import { type Cancellable, hasRights } from '@haraka/core'
+import type { GroupwareView, PerUserEvent } from '@haraka/store'
+import { isView, rightsOn } from '../share.ts'
 import type { JCal } from '@haraka/groupware'
 import {
   type Collection,
@@ -59,6 +61,24 @@ import {
   utcToZoned,
   zonedToUtc,
 } from './time.ts'
+
+/** draft-35 §5.4: what each sharee keeps for itself (`PerUserEvent`); the owner's values live in the event. */
+const PER_USER = ['keywords', 'color', 'freeBusyStatus', 'useDefaultAlerts', 'alerts'] as const
+
+/**
+ * A sharee's view of an event (SH21): its own keywords, colour and free/busy status where it set them, else the
+ * owner's; its own alerts only (the owner's alarms are not the sharee's).
+ */
+export function withPerUser(e: EventJson, mine: PerUserEvent | undefined): EventJson {
+  const out: EventJson = { ...e, useDefaultAlerts: mine?.useDefaultAlerts ?? false }
+  delete out.alerts
+  if (mine?.alerts) out.alerts = mine.alerts
+  for (const k of ['keywords', 'color', 'freeBusyStatus'] as const) if (mine?.[k] !== undefined) out[k] = mine[k]
+  return out
+}
+
+const perUserOf = (e: EventJson): PerUserEvent =>
+  Object.fromEntries(PER_USER.filter((k) => e[k] !== undefined).map((k) => [k, e[k]])) as PerUserEvent
 
 export const CALENDARS = 'urn:ietf:params:jmap:calendars'
 export const CALENDARS_PARSE = 'urn:ietf:params:jmap:calendars:parse'
@@ -237,6 +257,11 @@ export function eventMethods(
         const r = resolveId(id, objects, gw.expander)
         if (r) found.set(id, view(r, id, mine))
       }
+    }
+    if (isView(store) && !store.isOwner && found.size) {
+      const bases = [...new Set([...found.keys()].map((id) => parseEventId(id).base))] as ObjectId[]
+      const own = await store.perUser(bases, ctx.signal)
+      for (const [id, e] of found) found.set(id, withPerUser(e, own.get(parseEventId(id).base as ObjectId)))
     }
     const list: Record<string, unknown>[] = []
     const notFound: string[] = []
@@ -418,6 +443,8 @@ export function eventMethods(
       await result.each('create', cid, ctx, async () => {
         for (const p of ['id', 'baseEventId', 'isOrigin']) if (p in obj) throw invalidProperties([p], 'server-set')
         const calendar = calendarArg(obj.calendarIds, calendars, ctx)
+        // draft-35 §4: creating needs mayWriteAll
+        if (!hasRights(rightsOn(calendar), 'iwte')) throw new SetError('forbidden', 'mayWriteAll is needed')
         const e = toStored(obj, calendar, obj.start !== undefined && obj.start !== null)
         const serverSet: Record<string, unknown> = {}
         const fill = (k: string, v: unknown) => {
@@ -474,7 +501,10 @@ export function eventMethods(
         const r = resolveId(id, objects, gw.expander)
         if (!r) throw new SetError('notFound')
         const stored = r.stored
-        const current = eventView(stored, mine)
+        const base = eventView(stored, mine)
+        const sharee = isView(store) && !store.isOwner
+        const own = sharee ? (await store.perUser([stored.object.id], ctx.signal)).get(stored.object.id) : undefined
+        const current = sharee ? withPerUser(base, own) : base
         let basePatch = patch
         if (r.rid !== null) {
           // an occurrence: the change becomes its override on the base event (draft-35 §5.9)
@@ -486,7 +516,15 @@ export function eventMethods(
           const ov = { ...((overrides?.[r.rid] as Record<string, unknown> | undefined) ?? {}), ...patch }
           basePatch = overrides ? { [`recurrenceOverrides/${r.rid}`]: ov } : { recurrenceOverrides: { [r.rid]: ov } }
         }
-        const next = applyPatch(current, basePatch)
+        const asked = applyPatch(current, basePatch)
+        // a sharee's per-user properties go to its own row (`s`); the event keeps the owner's (draft-35 §5.4)
+        const perUser = sharee && JSON.stringify(perUserOf(asked)) !== JSON.stringify(perUserOf(current))
+        const next: EventJson = { ...asked }
+        if (sharee)
+          for (const k of PER_USER) {
+            if (base[k] === undefined) delete next[k]
+            else next[k] = base[k]
+          }
         const changedServerSet = ['id', 'baseEventId', 'isOrigin'].filter(
           (k) => k in basePatch && JSON.stringify(next[k]) !== JSON.stringify(current[k]),
         )
@@ -497,8 +535,27 @@ export function eventMethods(
         const calendar = calendarArg(next.calendarIds, calendars, ctx)
         const touched = patchedProperties(basePatch)
         const e = toStored(next, calendar, touched.includes('start'))
-        const before = toStored(current, calendar, false)
+        const before = toStored(base, calendar, false)
         const serverSet: Record<string, unknown> = {}
+        const changed = [...new Set([...Object.keys(e), ...Object.keys(before)])].filter(
+          (k) => k !== 'updated' && k !== 'sequence' && JSON.stringify(e[k]) !== JSON.stringify(before[k]),
+        )
+        const writePerUser = () =>
+          gwTry(() => (store as GroupwareView).setPerUser(stored.object.id, perUserOf(asked), gw.origin(ctx), ctx.signal))
+        if (sharee && !changed.length && calendar.id === stored.object.collection) {
+          if (perUser) await writePerUser()
+          await refresh(stored.object.id)
+          result.updated[rawId] = null
+          return
+        }
+        // draft-35 §4: mayWriteAll, or mayWriteOwn for events the user organizes, or mayRSVP for its owner's reply
+        const rights = rightsOn(calendars.get(stored.object.collection) as Collection)
+        const allowed =
+          hasRights(rights, 'iwte') ||
+          (rights.includes('2') && isOrigin(base, mine) && isOrigin(e, mine)) ||
+          (rights.includes('1') && changed.every((k) => k === 'participants'))
+        if (!allowed) throw new SetError('forbidden', 'this change needs mayWriteAll')
+        if (perUser) await writePerUser()
         if (isOrigin(e, mine)) {
           const significant = [...new Set([...Object.keys(e), ...Object.keys(before)])].some(
             (k) => !NOT_SCHEDULING.includes(k) && JSON.stringify(e[k]) !== JSON.stringify(before[k]),
@@ -545,6 +602,9 @@ export function eventMethods(
         const r = resolveId(id, objects, gw.expander)
         if (!r) throw new SetError('notFound')
         const o = r.stored.object
+        const rights = rightsOn(calendars.get(o.collection) as Collection)
+        if (!hasRights(rights, 'iwte') && !(rights.includes('2') && isOrigin(r.stored.event, mine)))
+          throw new SetError('forbidden', 'destroying needs mayWriteAll')
         const events = resourceEvents(o)
         const schedules = scheduling(r.stored.event)
         const before = (o.parsed as ParsedCalendar).ical
