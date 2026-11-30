@@ -4,7 +4,21 @@ import { Readable } from 'node:stream'
 import { createLogger, textSink, type AccountId, type LogLevel, type PrincipalId } from '@haraka/core'
 import { schema } from '@haraka/config'
 import { groupwareParser, recurrenceExpander, vcardCodec } from '@haraka/groupware'
-import { createGroupwareService, createInProcessNotifier, createMemoryGroupwareDriver } from '@haraka/store'
+import { messageIndexer } from '@haraka/message-index'
+import {
+  createGroupwareService,
+  createInProcessNotifier,
+  createMemoryBlobStore,
+  createMemoryDriver,
+  createMemoryGroupwareDriver,
+  createMemoryShareIndex,
+  createSharingService,
+  createStoreService,
+  DEFAULT_GROUPWARE_DEFAULTS,
+  groupwareSharingDriver,
+  type PrincipalResolver,
+  type SharingPrincipal,
+} from '@haraka/store'
 import type { DirectoryBackend } from '@haraka/auth'
 import {
   createDavHandler,
@@ -35,6 +49,30 @@ export function caldavtesterUsers(count = 40): DavTestUser[] {
   return out
 }
 
+/** The sharing service's directory: the test users, one tenant, no groups. */
+function usersResolver(list: readonly DavTestUser[]): PrincipalResolver {
+  const all: SharingPrincipal[] = list.map((u) => ({
+    id: u.id,
+    kind: 'individual',
+    name: u.name,
+    displayName: u.displayName,
+    emails: u.emails,
+    account: u.account,
+    tenant: null,
+    disabled: false,
+  }))
+  return {
+    principal: async (id) => all.find((p) => p.id === id) ?? null,
+    byAccount: async (account) => all.find((p) => p.account === account) ?? null,
+    lookup: async (name) => {
+      const n = name.toLowerCase()
+      return all.find((p) => p.name === n || p.emails.includes(n)) ?? null
+    },
+    groupsOf: async () => [],
+    search: async (q) => ({ items: all.slice(0, q.limit), next: null }),
+  }
+}
+
 export interface DavTestServer {
   readonly port: number
   readonly url: string
@@ -55,9 +93,26 @@ export async function startDavServer(
   } = {},
 ): Promise<DavTestServer> {
   const users = new Map((opts.users ?? caldavtesterUsers()).map((u) => [u.name, u]))
-  const groupware = createGroupwareService({
-    driver: createMemoryGroupwareDriver(),
-    notifier: createInProcessNotifier(),
+  const principals = usersResolver([...users.values()])
+  const notifier = createInProcessNotifier()
+  const driver = createMemoryGroupwareDriver()
+  const groupware = createGroupwareService({ driver, notifier })
+  const sharing = createSharingService({
+    store: createStoreService({
+      driver: createMemoryDriver(),
+      blobs: createMemoryBlobStore(),
+      notifier,
+      indexer: messageIndexer,
+    }),
+    groupware,
+    driver: groupwareSharingDriver({
+      groupware: driver,
+      index: createMemoryShareIndex(),
+      defaults: DEFAULT_GROUPWARE_DEFAULTS,
+    }),
+    principals,
+    notifier,
+    config: { usersMayShareWithAnyone: true },
   })
   // CalendarServer's default calendar takes every component; CalDAVTester PUTs VFREEBUSY and VJOURNAL into it
   for (const user of users.values()) {
@@ -81,6 +136,10 @@ export async function startDavServer(
     groupware: () => groupware,
     directory: () =>
       ({
+        principal: async (id: string) => {
+          const u = [...users.values()].find((x) => x.id === id)
+          return u ? { ...u, kind: 'individual', tenant: null, disabled: false } : null
+        },
         resolveAddress: async (address: string) => {
           const u = byEmail.get(address.toLowerCase())
           return u
@@ -95,7 +154,8 @@ export async function startDavServer(
     me: 'dav.test',
   })
   const handler = createDavHandler({
-    groupware: () => groupware,
+    sharing: () => sharing,
+    directoryPrincipal: (id) => principals.principal(id),
     authenticate: async (request) => {
       const header = request.headers.get('authorization') ?? ''
       const [login = '', password] = Buffer.from(header.replace(/^basic /i, ''), 'base64')

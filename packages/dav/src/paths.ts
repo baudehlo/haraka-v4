@@ -5,6 +5,8 @@ import type { CollectionKind } from '@haraka/groupware'
  * The URL layout under `/dav/` (decisions D6–D8):
  *
  *   /dav/principals/<account>/                      principal (RFC 3744 §2, RFC 5397 current-user-principal)
+ *   /dav/principals/<account>/calendar-proxy-read/  delegates' group principals (Apple caldav-proxy, SH32); and
+ *   /dav/principals/<account>/calendar-proxy-write/ -write
  *   /dav/calendars/<account>/                       CALDAV:calendar-home-set
  *   /dav/calendars/<account>/<collection>/          calendar; `inbox` and `outbox` are the RFC 6638 boxes
  *   /dav/calendars/<account>/<collection>/<name>    calendar object resource
@@ -26,10 +28,14 @@ export const SCHEDULE_OUTBOX = 'outbox'
 const HOMES: Readonly<Record<string, CollectionKind>> = { calendars: 'calendar', addressbooks: 'addressbook' }
 const HOME_SEGMENT: Readonly<Record<CollectionKind, string>> = { calendar: 'calendars', addressbook: 'addressbooks' }
 
+/** The two calendar-proxy groups of a principal. */
+export type ProxyAccess = 'read' | 'write'
+
 export type DavPath =
   | { readonly type: 'root' }
   | { readonly type: 'principals' }
   | { readonly type: 'principal'; readonly account: AccountId }
+  | { readonly type: 'proxy'; readonly account: AccountId; readonly access: ProxyAccess }
   | { readonly type: 'home'; readonly kind: CollectionKind; readonly account: AccountId }
   | { readonly type: 'collection'; readonly kind: CollectionKind; readonly account: AccountId; readonly name: string }
   | {
@@ -70,6 +76,12 @@ export function parseDavPath(pathname: string): DavPath | null {
   if (top === undefined) return { type: 'root' }
   if (top === 'principals') {
     if (account === undefined) return { type: 'principals' }
+    if (parts.length === 3 && (collection === 'calendar-proxy-read' || collection === 'calendar-proxy-write'))
+      return {
+        type: 'proxy',
+        account: account as AccountId,
+        access: collection === 'calendar-proxy-read' ? 'read' : 'write',
+      }
     return parts.length === 2 ? { type: 'principal', account: account as AccountId } : null
   }
   const kind = HOMES[top]
@@ -91,6 +103,8 @@ export function davHref(path: DavPath): string {
       return `${DAV_PREFIX}/principals/`
     case 'principal':
       return `${DAV_PREFIX}/principals/${enc(path.account)}/`
+    case 'proxy':
+      return `${DAV_PREFIX}/principals/${enc(path.account)}/calendar-proxy-${path.access}/`
     case 'home':
       return `${DAV_PREFIX}/${HOME_SEGMENT[path.kind]}/${enc(path.account)}/`
     case 'collection':

@@ -301,6 +301,39 @@ export function sharingTests(h: SharingHarness): void {
       assert.deepEqual(c.ta.admin, 'tenant-admin')
     })
 
+    it('SH15: verify finds index rows a crash left behind and repairs them from the ACLs', async () => {
+      await w.sharing.setAccountShare(c.alice, ALICE, { grantee: BOB, rights: { calendar: 'lr' }, send: null })
+      const clean = await w.sharing.verifyIndex([ALICE, 'erin' as AccountId], false)
+      assert.deepEqual(clean.problems, [], JSON.stringify(clean.problems))
+      const box = await owner.createMailbox('Crashed', {}, ORIGIN)
+      // the ACL committed, the index write did not: as a process killed between the two
+      const system = await w.store.open(ALICE)
+      await system.setAcl(box.id, { identifier: BOB, rights: 'lr' })
+      await system.close()
+      await w.parts.index.replace(ALICE, 'mailbox', inbox, [
+        { grantee: BOB, tenant: CAST.alice.tenant, rights: 'lrswipkxtea' },
+      ])
+      await w.parts.index.replace(ALICE, 'calendar', 'Cgone', [
+        { grantee: BOB, tenant: CAST.alice.tenant, rights: 'lr' },
+      ])
+      const found = await w.sharing.verifyIndex([ALICE], true)
+      assert.deepEqual(
+        found.problems.map((p) => [p.kind, p.object, p.detail]).toSorted(),
+        [
+          ['calendar', 'Cgone', 'stale'],
+          ['mailbox', box.id, 'missing'],
+          ['mailbox', inbox, (await owner.getAcl(inbox)).length ? 'rights' : 'stale'],
+        ].toSorted(),
+      )
+      assert.deepEqual((await w.sharing.verifyIndex([ALICE], false)).problems, [])
+      const bob = await w.sharing.openMail(c.bob, ALICE)
+      assert.ok((await w.sharing.accounts(c.bob)).some((a) => a.account === ALICE))
+      assert.ok((await bob.mailboxes()).some((m) => m.id === box.id))
+      await bob.close()
+      await owner.setAcl(box.id, { identifier: BOB, rights: null })
+      await w.sharing.setAccountShare(c.alice, ALICE, { grantee: BOB, remove: true })
+    })
+
     it('12: leaving a group revokes access within membership_ttl, without an ACL change', async () => {
       const box = await owner.createMailbox('Team', {}, ORIGIN)
       await owner.setAcl(box.id, { identifier: CAST.staff.id, rights: 'lr' })

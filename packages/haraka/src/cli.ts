@@ -29,6 +29,7 @@ const USAGE = `usage:
                                   HARAKA_USER and HARAKA_PASSWORD of an operator)
   haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
   haraka blob verify|repair|rebuild <dir>   the blob pack store
+  haraka store verify [--repair] [account...] [-c <dir>]   accounts and the share index of the running server
   haraka quickstart <domain>      write a working suite install (haraka quickstart --help)
   haraka --version
 v3 compatibility:
@@ -260,6 +261,7 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
       qlist: { type: 'boolean' },
       qstat: { type: 'boolean' },
       qunstick: { type: 'boolean' },
+      repair: { type: 'boolean' },
     },
   })
   const dir = configDir(path.resolve(values.config))
@@ -284,12 +286,38 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
     return problems.length ? 1 : 0
   }
   if (cmd === 'explain' && sub !== undefined) return explainId(dir, sub, io)
+  if (cmd === 'store' && sub === 'verify') return storeVerify(dir, positionals.slice(2), values.repair === true, io)
   if (cmd !== undefined) {
     io.err(`unknown command ${[cmd, sub, arg].filter(Boolean).join(' ')}\n${USAGE}\n`)
     return 2
   }
   const log = createLogger({ sinks: [textSink((l) => io.out(`${l}\n`))], level: 'info' }, { scope: 'supervisor' })
   return runDaemon(dir, log, process.argv[1] ?? import.meta.filename)
+}
+
+/**
+ * `haraka store verify`: the running server checks each account (UID/MODSEQ/quota/change-log invariants, blobs) and
+ * the share index against the ACLs (SH15); `--repair` rewrites the index rows that differ. Exit 1 on what is left.
+ */
+export async function storeVerify(
+  dir: string,
+  accounts: readonly string[],
+  repair: boolean,
+  io: CliIo,
+): Promise<number> {
+  const query = new URLSearchParams(accounts.map((a): [string, string] => ['account', a]))
+  if (repair) query.set('repair', 'true')
+  const r = (await v3.admin(dir, io, `/store/verify?${query}`, 'POST')) as {
+    accounts: number
+    mail: { code: string; detail: string }[]
+    index: { problems: { account: string; kind: string; object: string; detail: string }[]; repaired: boolean }
+  }
+  for (const p of r.mail) io.out(`mail ${p.code}: ${p.detail}\n`)
+  for (const p of r.index.problems)
+    io.out(`index ${p.account} ${p.kind} ${p.object || '-'}: ${p.detail}${r.index.repaired ? ' (repaired)' : ''}\n`)
+  const left = r.mail.length + (r.index.repaired ? 0 : r.index.problems.length)
+  io.out(`${r.accounts} accounts: ${left ? `${left} problems` : 'OK'}\n`)
+  return left ? 1 : 0
 }
 
 /** SIGTERM and SIGINT drain the daemon (00 §3.2.6), then the process exits. */

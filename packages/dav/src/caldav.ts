@@ -310,14 +310,30 @@ export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlEleme
   const calendars = (await scopeCollections(req, r, scope)).filter(
     (c) => scope.collection !== null || c.includeInAvailability !== 'none',
   )
-  const ical = freeBusyCalendar(null, range, req.now, await busyPeriods(req, store, calendars, range))
+  // free/busy without `r` (SH13): the view's busy time, which reveals no event
+  const busy =
+    r.rights !== null && !r.rights.includes('r')
+      ? viewBusy(await store.freeBusy(range, req.signal))
+      : await busyPeriods(req, store, calendars, range)
+  const ical = freeBusyCalendar(null, range, req.now, busy)
   return new Response(icalendarCodec.serialize(ical) as Uint8Array<ArrayBuffer>, {
     status: 200,
     headers: { 'content-type': 'text/calendar; charset=utf-8' },
   })
 }
 
-type Busy = Map<FbType, [number, number][]>
+export type Busy = Map<FbType, [number, number][]>
+
+/** `GroupwareView.freeBusy` periods by FBTYPE. */
+export function viewBusy(periods: readonly { start: number; end: number; freeBusy: string }[]): Busy {
+  const busy: Busy = new Map()
+  // the view leaves FREE time out
+  for (const p of periods) {
+    const type = p.freeBusy as FbType
+    busy.set(type, [...(busy.get(type) ?? []), [p.start, p.end]])
+  }
+  return busy
+}
 
 /** The busy periods of `calendars` in `range`, per FBTYPE (RFC 4791 §7.10). */
 export async function busyPeriods(

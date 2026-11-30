@@ -13,6 +13,7 @@ import {
   startOpenLdap,
 } from '../../../conformance/auth/ldap.ts'
 import { DirectoryError } from '../src/directory/errors.ts'
+import { directoryPrincipals } from '../src/sharing.ts'
 import {
   createLdapDirectory,
   escapeFilterValue,
@@ -364,5 +365,27 @@ describe('startOpenLdap', () => {
       '[ "$1" = port ] && echo 127.0.0.1:1; [ "$1" = logs ] && echo "Running /container/run/process/slapd/run"; exit 0',
     )
     await assert.rejects(startOpenLdap(bin, 300), /timed out waiting for an admin bind/)
+  })
+})
+
+describe('sharing over LDAP', () => {
+  it('searches principals for share dialogs and resolves groups through directoryPrincipals', async () => {
+    const dir = open()
+    const alice = await dir.lookup('alice')
+    assert.ok(alice)
+    const found = await dir.search?.({ search: 'ali' })
+    assert.ok(found?.items.some((p) => p.id === alice.id))
+    const groups = await dir.search?.({ kind: 'group' })
+    assert.ok(groups?.items.length && groups.items.every((p) => p.kind === 'group'))
+    assert.deepEqual(await dir.search?.({ tenant: 't1' as never }), { items: [], next: null })
+    const first = await dir.search?.({ limit: 1 })
+    assert.equal(first?.items.length, 1)
+    const second = await dir.search?.({ limit: 1, after: first?.next as string })
+    assert.ok(second?.items[0] && second.items[0].id > (first?.items[0]?.id as string))
+    const r = directoryPrincipals(dir)
+    const staff = (await r.search({ tenant: null, kinds: ['group'], text: 'staff', limit: 10 })).items[0]
+    assert.ok(staff)
+    assert.equal((await r.lookup(`$${staff.name}`))?.id, staff.id)
+    assert.ok((await r.groupsOf(alice.id)).includes(staff.id))
   })
 })

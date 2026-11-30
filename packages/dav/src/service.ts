@@ -14,8 +14,10 @@ import {
   recurrenceExpander,
   vcardCodec,
 } from '@haraka/groupware'
+import { sharingServiceRef, storeConfigShape } from '@haraka/store'
 import type { HttpClient, HttpMount, ServiceFactory } from 'haraka'
 import { davConfigShape } from './config.ts'
+import type { DirectoryEntry } from './directory-book.ts'
 import { createDavHandler, type DavAuthenticator } from './handler.ts'
 import { DAV_PREFIX, WELL_KNOWN_PATHS } from './paths.ts'
 import type { DavPrincipal } from './resource.ts'
@@ -23,10 +25,11 @@ import { createScheduler, itipAppliedRef } from './scheduling/scheduler.ts'
 
 /**
  * The DAV header (RFC 4918 §10.1): no locking (class 2), so Finder-style WebDAV mounts are read-only; calendar and
- * contacts clients do not lock.
+ * contacts clients do not lock. `calendar-proxy`, `resource-sharing` (draft-pot) and `calendarserver-sharing` tell
+ * clients about delegation and sharing (SH31, SH32).
  */
 export const DAV_COMPLIANCE =
-  '1, 3, access-control, calendar-access, addressbook, extended-mkcol, calendar-auto-schedule, calendar-no-timezone'
+  '1, 3, access-control, calendar-access, addressbook, extended-mkcol, calendar-auto-schedule, calendar-no-timezone, calendar-proxy, resource-sharing, calendarserver-sharing'
 
 /**
  * `davService(options)` returns the `ServiceFactory` s-server lists in `config/services` (D4). Its service mounts
@@ -110,6 +113,8 @@ export const davService: DavServiceFactory =
         return directoryDavAuthenticator(directory, () => current().main.allow_insecure)(request, client, signal)
       return fromPrincipal(null)
     }
+    // the directory book switch is the sharing config's (SH34, SH43); unknown store.ini keys are ignored here
+    const store = await ctx.config.load('store.ini', schema({ sharing: storeConfigShape.sharing }))
     const parser = options.parser ?? groupwareParser
     const scheduler = createScheduler({
       groupware: () => ctx.services.get(groupwareServiceRef),
@@ -126,8 +131,23 @@ export const davService: DavServiceFactory =
       ...(options.now && { now: options.now }),
     })
     const handler = createDavHandler({
-      groupware: () => ctx.services.get(groupwareServiceRef),
+      sharing: () => ctx.services.get(sharingServiceRef),
       authenticate,
+      directory: {
+        enabled: () => store.current().value.sharing.directory_book,
+        async list(tenant, signal) {
+          const admin = ctx.services.find(directoryServiceRef)?.admin
+          const out: DirectoryEntry[] = []
+          for (let after: string | null | undefined; admin && after !== null; ) {
+            const page = await admin.listPrincipals({ tenant, limit: 500, ...(after && { after }) }, signal)
+            out.push(...page.items.filter((p) => !p.disabled))
+            after = page.next
+          }
+          return out
+        },
+      },
+      directoryPrincipal: async (id, signal) =>
+        (await ctx.services.find(directoryServiceRef)?.principal(id, signal)) ?? null,
       principalOf: async (account, signal) => {
         const found = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal)
         const principal = found ? davPrincipal(found) : null
@@ -154,8 +174,8 @@ export const davService: DavServiceFactory =
       health: () => [
         {
           name: 'dav',
-          ok: ctx.services.find(groupwareServiceRef) !== undefined,
-          detail: ctx.services.find(groupwareServiceRef) ? 'groupware store' : 'no groupware store',
+          ok: ctx.services.find(sharingServiceRef) !== undefined,
+          detail: ctx.services.find(sharingServiceRef) ? 'groupware store' : 'no groupware store',
         },
       ],
     }

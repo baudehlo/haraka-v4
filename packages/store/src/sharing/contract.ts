@@ -310,6 +310,22 @@ export interface SharingService {
   watchAccess(actor: Actor, listener: () => void, signal?: Cancellable): () => void
   /** Removes a deleted principal's entries from every ACL and template that names it, and its index rows. */
   forgetPrincipal(principal: PrincipalId, signal?: Cancellable): Promise<void>
+  /**
+   * `haraka store verify` (SH15): the share index of these accounts against their ACLs and templates, which are the
+   * truth. A crash between an ACL commit and its index write leaves a difference; `repair` rewrites those rows.
+   */
+  verifyIndex(accounts: readonly AccountId[], repair: boolean, signal?: Cancellable): Promise<IndexReport>
+}
+
+/** What `verifyIndex` found: one problem per object whose index rows differ from its ACL. */
+export interface IndexReport {
+  readonly problems: readonly {
+    readonly account: AccountId
+    readonly kind: ShareIndexEntry['kind']
+    readonly object: string
+    readonly detail: 'missing' | 'stale' | 'rights'
+  }[]
+  readonly repaired: boolean
 }
 
 export const sharingServiceRef = createServiceRef<SharingService>('store.sharing')
