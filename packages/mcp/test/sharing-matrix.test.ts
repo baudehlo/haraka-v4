@@ -4,8 +4,9 @@ import type { Principal } from '@haraka/auth'
 import { createLogger } from '@haraka/core'
 import { expandMatrix } from '@haraka/store'
 import { acceptable, type CaseEnv, type Op, runCase } from '../../jmap/test/matrix/cases.ts'
-import { type MatrixWorld, matrixWorld } from '../../jmap/test/matrix/world.ts'
+import { CAST, type MatrixWorld, matrixWorld } from '../../jmap/test/matrix/world.ts'
 import { mailTools } from '../src/jmap/mail.ts'
+import { contactTools } from '../src/jmap/pim.ts'
 import { createMcpServer, type McpServer } from '../src/server.ts'
 import { expandScopes } from '../src/tools.ts'
 import { call, caller } from './support.ts'
@@ -15,7 +16,7 @@ import { call, caller } from './support.ts'
  * whole server (`createServer`), called through the MCP server core as an OAuth grant would (SH28).
  */
 const tool = (server: McpServer, who: Principal, name: string, args: Record<string, unknown>) =>
-  call(server, caller(['mail:read', 'mail:write', 'mail:send'], who), name, args)
+  call(server, caller(['mail:read', 'mail:write', 'mail:send', 'contacts:read'], who), name, args)
 
 /** A tool failure as the matrix names it: `tool error <JMAP error type>`. */
 const toolError = (text: string) =>
@@ -29,8 +30,8 @@ describe('sharing enforcement matrix: MCP rows end to end', () => {
     server = createMcpServer({
       name: 'matrix',
       version: '0',
-      tools: mailTools(w.jmap, { confirmSend: false }),
-      scopes: expandScopes(['mail:read', 'mail:write', 'mail:send']),
+      tools: [...mailTools(w.jmap, { confirmSend: false }), ...contactTools(w.jmap)],
+      scopes: expandScopes(['mail:read', 'mail:write', 'mail:send', 'contacts:read']),
       log: createLogger({ sinks: [] }, { scope: 'boot' }),
       limits: { maxResults: 50, maxBodyChars: 2000 },
       callsPerMinute: 0,
@@ -54,6 +55,15 @@ describe('sharing enforcement matrix: MCP rows end to end', () => {
       return r.isError ? toolError(r.content[0]?.text ?? '') : 'allowed'
     },
   }
+
+  it('finds colleagues in the company directory book (SH34)', async () => {
+    const r = await tool(server, CAST.bob, 'contacts_search', { text: 'carol' })
+    assert.equal(r.isError, false, r.content[0]?.text)
+    assert.deepEqual(
+      (r.structuredContent?.contacts as { emails?: string[] }[] | undefined)?.map((c) => c.emails),
+      [[CAST.carol.emails[0]]],
+    )
+  })
 
   const cases = expandMatrix().filter((c) => c.row.protocol === 'mcp')
   it('has an operation for every MCP row', () => {

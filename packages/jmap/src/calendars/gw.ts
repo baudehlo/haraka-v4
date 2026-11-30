@@ -59,6 +59,8 @@ export interface GroupwareOptions {
   readonly schedule?: SchedulingSender
   /** Runs once per account, before its first use (the D29 contacts migration). */
   readonly onOpen?: (account: JmapAccount, store: GroupwareStore, signal?: Cancellable) => Promise<void>
+  /** Wraps the user's own groupware after `onOpen` (the company directory book, SH34). */
+  readonly overlay?: (account: JmapAccount, store: GroupwareStore) => GroupwareStore
 }
 
 /** The newest token per kind for push (d0-dav D3: one counter for both kinds). */
@@ -88,6 +90,7 @@ export class Groupware {
   readonly calendars: boolean
   readonly schedule: SchedulingSender | undefined
   readonly #onOpen: GroupwareOptions['onOpen']
+  readonly #overlay: GroupwareOptions['overlay']
   readonly #open = new WeakMap<JmapAccount, Opened>()
 
   constructor(opts: GroupwareOptions) {
@@ -99,6 +102,7 @@ export class Groupware {
     this.calendars = opts.calendars ?? false
     this.schedule = opts.schedule
     this.#onOpen = opts.onOpen
+    this.#overlay = opts.overlay
   }
 
   attach(account: JmapAccount): void {
@@ -111,8 +115,9 @@ export class Groupware {
       const store = (async () => {
         // the server's accounts open the actor's GroupwareView (SH14); a bare account is its owner's own
         const s = await (account.access ? account.access.groupware(signal) : this.service.open(account.id, signal))
-        if (account.isOwn) await this.#onOpen?.(account, s, signal)
-        return s
+        if (!account.isOwn) return s
+        await this.#onOpen?.(account, s, signal)
+        return this.#overlay ? this.#overlay(account, s) : s
       })()
       o = { store, tokens: null }
       this.#open.set(account, o)
