@@ -1,6 +1,6 @@
 # Haraka v4: state (updated 2026-11-30)
 
-`main` at the latest commit passes `npm run ci`: 4,810 tests and the full coverage gate (≥95% per package, 100% on the
+`main` at the latest commit passes `npm run ci`: 5,616 tests and the full coverage gate (≥95% per package, 100% on the
 pure packages). Key decisions and how to change them: `docs/decisions/README.md` (N1–N17, plus one decision file per
 area).
 
@@ -38,6 +38,7 @@ Verified by hand this morning:
 | Calendars, contacts | groupware, dav | One store for CalDAV (RFC 4791), CardDAV (RFC 6352), scheduling + iMIP (RFC 6638/6047) and JMAP Calendars (draft-35) + Contacts; own iCalendar/vCard codec and RRULE engine; CalDAVTester 0 unexpected, Radicale black-box diff |
 | External plugins | external | Milter (protocol v6), Postfix policy delegation, MTA Hooks (HTTP, NDJSON socket, spawned under `--permission`) |
 | v3 parity | legacy, plugin-bundled | v3 bundled plugins ship unmodified; native smtp_forward, smtp_proxy, lmtp, auth_* ports; v3 CLI flags; `docs/x-parity/parity.md`, `docs/guide/upgrading-from-v3.md` |
+| Sharing | store, auth, imap, jmap, dav, webmail, admin-ui | One rights model (RFC 4314 letters) checked in one store layer for every protocol: IMAP ACL + NAMESPACE, JMAP Sharing (RFC 9670), DAV sharing + calendar proxy, delegation, send-as / on-behalf (SMTP + JMAP), shared accounts (support@), groups (SQL, LDAP), per-user \Seen; enforcement matrix (101 rows, 825 cases) end to end per protocol (`docs/s0-share/`) |
 | AI assistants | mcp | MCP server at `/mcp` + `haraka mcp` stdio; OAuth 2.1 server; scoped tools, sending opt-in (N17, `docs/x-mcp/THREATS.md`) |
 | UI and ops | webmail, admin-ui, onboard, autoconfig, bundle | Fastmail-style JMAP webmail (threads, search, filters, rich text, send later, notifications, calendar, contacts, invitations, connected apps); admin UI; DNS records + doctor; ACME; quickstart; Docker |
 
