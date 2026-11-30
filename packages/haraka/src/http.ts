@@ -4,7 +4,7 @@ import https from 'node:https'
 import tls from 'node:tls'
 import type { AddressInfo } from 'node:net'
 import { type Duplex, Readable } from 'node:stream'
-import type { CertStore, Logger } from '@haraka/core'
+import type { CertStore, Logger, SessionId } from '@haraka/core'
 import type { HttpMount } from './service.ts'
 
 /** Checks the credentials an `operator` or `user` mount needs; null = allowed, else the refusal to send. */
@@ -121,7 +121,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
   const connLog = (socket: object) => {
     let l = connLogs.get(socket)
     if (l === undefined) {
-      l = opts.log.child({ conn_id: randomUUID().toUpperCase(), origin: 'http' })
+      l = opts.log.child({ conn_id: randomUUID().toUpperCase() as SessionId, origin: 'http' })
       connLogs.set(socket, l)
     }
     return l

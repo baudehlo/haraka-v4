@@ -29,7 +29,9 @@ Runs examples/clients for real mail, calendar and contacts clients over Tailscal
   --local       bind loopback with a self-signed certificate instead (no Tailscale needed; for scripted checks)
   --no-mailpit  do not start Mailpit (outbound mail then waits in the queue)`
 
-const say = (line: string) => process.stdout.write(`[clients] ${line}\n`)
+const say = (line: string): void => {
+  process.stdout.write(`[clients] ${line}\n`)
+}
 
 function fail(why: string): never {
   process.stderr.write(`[clients] ${why}\n`)
