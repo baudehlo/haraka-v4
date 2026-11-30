@@ -65,6 +65,17 @@ const isFile = (p: string) => {
 /** The project under test. haraka-test-fixtures derives it from its own install path; a symlinked v4 kit cannot. */
 const projectRoot = () => process.env.HARAKA_TEST_ROOT ?? process.cwd()
 
+/** plugins.js get_timeout: `<name>.timeout`, else `plugin_timeout`, else 30 seconds. */
+function v3Timeout(name: string): number {
+  const root = projectRoot()
+  const config = projectConfig(root).module_config(root)
+  for (const file of [`${name}.timeout`, 'plugin_timeout']) {
+    const t = Number.parseFloat(config.get(file))
+    if (!Number.isNaN(t)) return t
+  }
+  return 30
+}
+
 export const registry = {
   registered_hooks: {} as Record<
     string,
@@ -82,7 +93,7 @@ export class Plugin {
   [k: string]: any
   name: string
   base: Record<string, Plugin> = {}
-  timeout = 10
+  timeout: number
   hasPackageJson = false
   plugin_path: string | undefined
   config: any
@@ -93,6 +104,7 @@ export class Plugin {
 
   constructor(name: string) {
     this.name = name.startsWith('haraka-plugin-') ? name.slice(14) : name
+    this.timeout = v3Timeout(this.name)
     this.plugin_path = this._get_plugin_path(name)
     this.config = this._get_config()
     constants.import(globalThis)

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
 import { queueStoreRef } from '@haraka/queue'
-import { bundledPluginsDir, registry } from '../src/index.ts'
+import { bundledPluginsDir, Plugin, registry } from '../src/index.ts'
 import { Client } from '../../haraka/test/support.ts'
 
 /**
@@ -21,6 +21,7 @@ exports.hook_ehlo = function (next, connection, host) {
   if (host === 'tarpit.test') connection.notes.tarpit = 1
   if (host === 'leaky.test') { connection.notes.auth_user = 'alice@test.com'; connection.notes.auth_passwd = 's3cret-Pass' }
   if (host === 'discard.test') connection.notes.discard = true
+  if (host === 'quarantine.test') { connection.notes.quarantine = 'held'; connection.notes.quarantine_action = [OK, 'held for review'] }
   if (host === 'denied.test') return next(DENY, 'helo refused by parity_session')
   next()
 }
@@ -309,6 +310,30 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
       assert.match(r[3] as string, /^250 /)
     } finally {
       await s.stop()
+    }
+  })
+
+  it('queue/quarantine writes the message under quarantine_path and answers with quarantine_action', async () => {
+    const dir = path.join(root, 'quarantine')
+    fs.writeFileSync(path.join(cfg(), 'quarantine.ini'), `[main]\nquarantine_path=${dir}\n`)
+    const s = await serve(['parity_session', 'rcpt_to.in_host_list', 'queue/quarantine'])
+    try {
+      assert.equal(last(await session(s.port, { ehlo: 'quarantine.test' })), '250 2.0.0 held for review')
+      const [day] = fs.readdirSync(path.join(dir, 'held'))
+      const [file] = fs.readdirSync(path.join(dir, 'held', day as string))
+      assert.match(fs.readFileSync(path.join(dir, 'held', day as string, file as string), 'utf8'), /\nhello\n$/)
+    } finally {
+      await s.stop()
+    }
+  })
+
+  it('takes a plugin timeout from <name>.timeout, else plugin_timeout, else 30 s, as v3 did', () => {
+    fs.writeFileSync(path.join(cfg(), 'tarpit.timeout'), '2.5\n')
+    try {
+      assert.equal(new Plugin('tarpit').timeout, 2.5)
+      assert.equal(new Plugin('data.signatures').timeout, 30)
+    } finally {
+      fs.rmSync(path.join(cfg(), 'tarpit.timeout'))
     }
   })
 })

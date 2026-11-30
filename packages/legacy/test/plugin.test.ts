@@ -113,7 +113,7 @@ describe('package plugins', () => {
     assert.equal((registry.runner.run('mail', target) as { retval: number }).retval, constants.ok)
   })
 
-  it('inherits copies missing methods, calls the base register, and skips an unresolvable base', () => {
+  it('inherits copies missing methods, calls the base register, finds v3 bases in the bundled dir, skips an unresolvable base', () => {
     at('pkg')
     const plugin = new Plugin('pkg')
     plugin.inherits('base')
@@ -122,8 +122,10 @@ describe('package plugins', () => {
     assert.ok(plugin.base_registered)
     lines = []
     logger.set_loglevel('DEBUG')
+    plugin.inherits('nope/base')
+    assert.ok(lines.some((l) => l.includes("inherits('nope/base') not resolvable")))
     plugin.inherits('auth/auth_base')
-    assert.ok(lines.some((l) => l.includes("inherits('auth/auth_base') not resolvable")))
+    assert.equal(typeof plugin.check_plain_passwd, 'function')
   })
 
   it('haraka_require serves the outbound shim and resolves the rest from the project', () => {
