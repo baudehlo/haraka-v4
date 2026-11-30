@@ -217,8 +217,9 @@ SharingService ── openMail(actor, account) → MailView       (AccountStore 
   when it has mailboxes; `submission` only with a send right; `contacts`/`calendars` when it has collections
   (`mayCreateCalendar`, `mayCreateAddressBook` from `mayCreate`); `quota` read-only (the owner's); never
   `vacationresponse` or `sieve` for another's account. Every account owned by a principal carries
-  `urn:ietf:params:jmap:principals:owner { accountIdForPrincipal: <own account>, principalId }`; the own account also
-  carries `urn:ietf:params:jmap:principals { currentUserPrincipalId }` and `urn:ietf:params:jmap:mail:share`.
+  `urn:ietf:params:jmap:principals:owner { accountIdForPrincipal: <own account>, principalId }`, and every account
+  with mail carries `urn:ietf:params:jmap:mail:share`; the own account also carries
+  `urn:ietf:params:jmap:principals { currentUserPrincipalId }`.
   The session state changes when `watchAccess` fires.
 - New grants subscribe the grantee automatically when it is named directly (an individual); group and `anyone`
   grants start unsubscribed, so a company-wide share does not flood every session (SH25). Unsubscribed shares are
