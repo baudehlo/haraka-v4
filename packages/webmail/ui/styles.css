@@ -293,7 +293,8 @@ button:focus-visible {
   padding: 0;
 }
 
-.folder:hover .folder-delete {
+.folder:hover .folder-delete,
+.folder:focus-within .folder-delete {
   display: inline-flex;
 }
 
@@ -1843,4 +1844,109 @@ kbd {
 .invite.cancelled .badge {
   background: color-mix(in srgb, var(--danger) 15%, var(--bg));
   color: var(--danger);
+}
+
+/* Sharing */
+.shared-owner {
+  margin: 0.25rem 0;
+}
+
+.shared-owner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.15rem 0.5rem;
+  font-weight: 600;
+}
+
+.shared-owner-head .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shared-owner .check {
+  padding: 0.2rem 0.5rem;
+}
+
+.share-dialog h3 {
+  font-size: 14px;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.share-list,
+.share-found,
+.share-notes {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.share-dialog .share-list li {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.share-dialog .share-list .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-dialog .share-list select,
+.share-dialog .share-add select {
+  width: auto;
+}
+
+.share-add {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.share-dialog .share-add input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+.share-bell {
+  position: relative;
+}
+
+.share-bell .count {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.delegates {
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+}
+
+.delegates th,
+.delegates td {
+  text-align: left;
+  padding: 0.3rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.delegate-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.delegate-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
 }

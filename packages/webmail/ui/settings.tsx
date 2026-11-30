@@ -16,6 +16,7 @@ import { ConnectedApps } from './connected-apps.tsx'
 import { Filters } from './filters.tsx'
 import { useApp, useStore } from './hooks.ts'
 import { Notifications } from './notifications.tsx'
+import { DelegationSettings } from './sharing.tsx'
 import { getTheme, setTheme, type Theme } from './theme.ts'
 
 const TABS = [
@@ -24,6 +25,7 @@ const TABS = [
   ['appearance', 'Appearance'],
   ['notifications', 'Notifications'],
   ['apps', 'Connected apps'],
+  ['delegation', 'Delegation'],
   ['filters', 'Filters'],
   ['shortcuts', 'Keyboard shortcuts'],
 ] as const
@@ -54,6 +56,7 @@ export function Settings({ tab }: { tab: string }): JSX.Element {
         {current === 'appearance' ? <Appearance /> : null}
         {current === 'notifications' ? <Notifications /> : null}
         {current === 'apps' ? <ConnectedApps /> : null}
+        {current === 'delegation' ? <DelegationSettings /> : null}
         {current === 'filters' ? <Filters /> : null}
         {current === 'shortcuts' ? <ShortcutTable /> : null}
       </div>
@@ -63,7 +66,9 @@ export function Settings({ tab }: { tab: string }): JSX.Element {
 
 function Identities(): JSX.Element {
   const { model } = useApp()
-  const identities = useStore(model.store, (s) => s.identities)
+  const all = useStore(model.store, (s) => s.identities)
+  // another account's addresses belong to its owner
+  const identities = all.filter((i) => i.accountId === undefined)
   return (
     <div>
       <h2>Identities & signatures</h2>

@@ -65,6 +65,11 @@ async function start(root: string): Promise<() => Promise<void>> {
     `${await readFile(path.join(dir, 'dav.ini'), 'utf8')}\n[scheduling]\nimip=false\n`,
   )
   await writeFile(path.join(dir, 'log.ini'), '[main]\nlevel=warn\n')
+  // group changes the sharing tests make apply at once instead of after the 60 s membership cache (SH8)
+  await writeFile(
+    path.join(dir, 'store.ini'),
+    `${await readFile(path.join(dir, 'store.ini'), 'utf8')}\n[sharing]\nmembership_ttl=0\n`,
+  )
   await writeFile(
     path.join(dir, 'auth.ini'),
     `${await readFile(path.join(dir, 'auth.ini'), 'utf8')}\n[main]\nscrypt_cost=10\n`,

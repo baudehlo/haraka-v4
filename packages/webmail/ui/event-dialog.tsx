@@ -47,6 +47,7 @@ export function EventDialog({
   onDelete,
   onRsvp,
   onClose,
+  readOnly = false,
 }: {
   initial: EventForm
   existing: CalendarEvent | null
@@ -55,9 +56,12 @@ export function EventDialog({
   onDelete: ((scope: Scope) => Promise<void>) | null
   onRsvp: ((status: Partstat) => Promise<void>) | null
   onClose: () => void
+  /** A shared calendar the user may only view (no mayWriteAll, jmap-calendars §4). */
+  readOnly?: boolean
 }): JSX.Element {
   const { calendar } = useApp()
-  const calendars = useStore(calendar.store, (s) => s.calendars)
+  const all = useStore(calendar.store, (s) => s.calendars)
+  const calendars = readOnly ? all : all.filter((c) => c.myRights?.mayWriteAll !== false)
   const identities = useStore(calendar.store, (s) => s.identities)
   const [f, setF] = useState(initial)
   const [send, setSend] = useState(true)
@@ -385,9 +389,11 @@ export function EventDialog({
           </p>
         ) : null}
         <div class="form-foot">
-          <button type="submit" class="primary" disabled={busy}>
-            Save
-          </button>
+          {readOnly ? null : (
+            <button type="submit" class="primary" disabled={busy}>
+              Save
+            </button>
+          )}
           <button type="button" onClick={onClose}>
             Cancel
           </button>

@@ -346,6 +346,8 @@ export class SharingCore {
       oldRights: before || null,
       newRights: after || null,
     }
+    // the grantee may never have signed in: its account is created as its first login would
+    await this.hooks.ensureAccount(to.account, signal)
     await (await this.sharing(to.account, signal)).putShareEvents([event], [], signal)
   }
 

@@ -11,18 +11,22 @@ import { createSanitiser } from '../src/sanitise.ts'
 import { CalendarModel } from '../src/state/calendar.ts'
 import { ContactsModel } from '../src/state/contacts.ts'
 import { ComposeController } from '../src/state/compose.ts'
-import type { MailModel } from '../src/state/mail.ts'
+import { MailModel } from '../src/state/mail.ts'
+import { SharingModel } from '../src/state/sharing.ts'
+import type { Id } from '../src/jmap/types.ts'
 import { CalendarAlerts } from './calendar-alerts.tsx'
 import { CalendarScreen } from './calendar.tsx'
 import { ComposePane } from './compose.tsx'
 import { ContactsScreen } from './contacts.tsx'
 import { HelpDialog, MoveDialog, ToastView } from './dialogs.tsx'
 import { type AppContext, Ctx, useStore } from './hooks.ts'
+import { errorText } from '../src/state/mail.ts'
 import { Icon } from './icons.tsx'
 import { MessageList } from './list.tsx'
 import { Reader, Toolbar } from './reader.tsx'
 import { ScheduledView } from './scheduled.tsx'
 import { Settings } from './settings.tsx'
+import { ShareNotifications } from './sharing.tsx'
 import { Sidebar } from './sidebar.tsx'
 import { composeMode } from './theme.ts'
 
@@ -78,6 +82,25 @@ export function App({
     [model],
   )
   const contacts = useMemo(() => new ContactsModel(model.client), [model])
+  const sharing = useMemo(() => new SharingModel(model.client), [model])
+  // models of other accounts (RFC 9670 §1.4), made when first shown
+  const scoped = useMemo(() => new Map<Id, Scoped>(), [model])
+  const scopedFor = useCallback(
+    (accountId: Id): Scoped => {
+      let s = scoped.get(accountId)
+      if (s === undefined) {
+        const client = model.client.forAccount(accountId)
+        s = {
+          mail: new MailModel(client),
+          calendar: new CalendarModel(client, { notify: (m, e) => model.notify(m, e), firstDay: firstDayOfWeek() }),
+          contacts: new ContactsModel(client),
+        }
+        scoped.set(accountId, s)
+      }
+      return s
+    },
+    [model, scoped],
+  )
   const screenKeys = useMemo<AppContext['screenKeys']>(() => ({ current: null }), [])
 
   const navigate = useCallback((hash: string) => {
@@ -119,6 +142,9 @@ export function App({
       model,
       calendar,
       contacts,
+      account: null,
+      own: model,
+      sharing,
       screenKeys,
       auth,
       config,
@@ -127,7 +153,7 @@ export function App({
       editDraft,
       navigate,
     }),
-    [model, calendar, contacts, screenKeys, auth, config, openCompose, editDraft, navigate],
+    [model, calendar, contacts, sharing, screenKeys, auth, config, openCompose, editDraft, navigate],
   )
 
   useEffect(() => {
@@ -140,12 +166,19 @@ export function App({
   useEffect(() => {
     const ac = new AbortController()
     model.start().then(() => {
+      sharing.load().catch((err) => model.notify(`Shared accounts: ${errorText(err)}`, true))
       model.client
         .push(
           (c) => {
             model.applyChange(c)
             calendar.applyChange(c).catch(() => {})
             contacts.applyChange(c).catch(() => {})
+            sharing.applyChange(c).catch(() => {})
+            for (const s of scoped.values()) {
+              s.mail.applyChange(c)
+              s.calendar.applyChange(c).catch(() => {})
+              s.contacts.applyChange(c).catch(() => {})
+            }
           },
           ac.signal,
           {
@@ -153,6 +186,12 @@ export function App({
               model.resync().catch(() => {})
               calendar.resync().catch(() => {})
               contacts.resync().catch(() => {})
+              sharing.load().catch(() => {})
+              for (const s of scoped.values()) {
+                s.mail.resync().catch(() => {})
+                s.calendar.resync().catch(() => {})
+                s.contacts.resync().catch(() => {})
+              }
             },
             onEvent: (event, data) => {
               if (event === 'calendarAlert') calendar.alert(data as CalendarAlert).catch(() => {})
@@ -162,11 +201,25 @@ export function App({
         .catch(() => {})
     })
     return () => ac.abort()
-  }, [model, calendar, contacts])
+  }, [model, calendar, contacts, sharing, scoped])
+
+  // Subscribing to a shared account brings it into the session, and with a send right its addresses (SH12, SH24).
+  useEffect(() => {
+    let listed = ''
+    return sharing.store.subscribe(() => {
+      const now = sharing.state.accounts
+        .filter((a) => a.inSession)
+        .map((a) => a.accountId)
+        .join()
+      if (now === listed) return
+      listed = now
+      model.loadIdentities().catch(() => {})
+    })
+  }, [sharing, model])
 
   // The route drives the view.
   useEffect(() => {
-    if (status !== 'ready' || route.kind !== 'mail') return
+    if (status !== 'ready' || route.kind !== 'mail' || route.account !== undefined) return
     const s = model.state
     const mailboxId = route.search ? s.view.mailboxId : (route.mailboxId ?? model.mailbox('inbox')?.id ?? null)
     const run = async (): Promise<void> => {
@@ -184,7 +237,8 @@ export function App({
   // The model moves the reading pane by itself (j/k, after an archive); keep the address in step without a new
   // history entry, so a reload shows the same thread.
   useEffect(() => {
-    if (status !== 'ready' || parseRoute(location.hash).kind !== 'mail') return
+    const here = parseRoute(location.hash)
+    if (status !== 'ready' || here.kind !== 'mail' || here.account !== undefined) return
     const hash = formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: openRep })
     if (location.hash !== hash && (location.hash !== '' || openRep !== null)) history.replaceState(null, '', hash)
   }, [openRep, view, status])
@@ -222,6 +276,8 @@ export function App({
         mode,
       )
       if (command === null) return
+      // in another account the mail commands would act on the user's own selection
+      if (route.account !== undefined && mode === 'mail' && !GLOBAL_COMMANDS.includes(command)) return
       if (mode !== 'mail') {
         if (screenKeys.current?.(command)) {
           e.preventDefault()
@@ -326,6 +382,7 @@ export function App({
           <button type="button" class="icon-btn" title="Keyboard shortcuts (?)" onClick={() => setDialog('help')}>
             ?
           </button>
+          <ShareNotifications />
           <button type="button" class="icon-btn" title="Settings" onClick={() => navigate('#/settings')}>
             <Icon name="settings" label="Settings" />
           </button>
@@ -334,11 +391,23 @@ export function App({
           </button>
         </header>
         <Sidebar
+          route={route}
           section={route.kind === 'calendar' || route.kind === 'contacts' ? route.kind : 'mail'}
           onPick={() => setNavOpen(false)}
         />
         <button type="button" class="scrim" aria-label="Close folders" onClick={() => setNavOpen(false)} />
-        {route.kind === 'settings' ? (
+        {route.account !== undefined && route.kind !== 'settings' && route.kind !== 'scheduled' ? (
+          <SharedScreen
+            route={route}
+            scoped={scopedFor(route.account)}
+            outer={ctx}
+            compose={
+              compose !== null ? (
+                <ComposePane key={composeKeys.get(compose)} c={compose} onClose={closeCompose} />
+              ) : null
+            }
+          />
+        ) : route.kind === 'settings' ? (
           <Settings tab={route.tab} />
         ) : route.kind === 'scheduled' ? (
           <ScheduledView />
@@ -366,6 +435,91 @@ export function App({
         <CalendarAlerts />
         <ToastView />
       </div>
+    </Ctx.Provider>
+  )
+}
+
+const started = new WeakSet<MailModel>()
+
+interface Scoped {
+  readonly mail: MailModel
+  readonly calendar: CalendarModel
+  readonly contacts: ContactsModel
+}
+
+/**
+ * Mail, calendar or contacts of another account: the same screens over that account's models, in a context whose
+ * links stay in the account. Compose stays the user's own (replies go out from the user's account, SH12).
+ */
+function SharedScreen({
+  route,
+  scoped,
+  outer,
+  compose,
+}: {
+  route: Route
+  scoped: Scoped
+  outer: AppContext
+  compose: JSX.Element | null
+}): JSX.Element {
+  const account = route.account as Id
+  const [moving, setMoving] = useState(false)
+  const status = useStore(scoped.mail.store, (s) => s.status)
+  const ctx = useMemo<AppContext>(
+    () => ({
+      ...outer,
+      model: scoped.mail,
+      calendar: scoped.calendar,
+      contacts: scoped.contacts,
+      account,
+      navigate: (hash: string) => {
+        const r = parseRoute(hash)
+        const inAccount = r.kind === 'mail' || r.kind === 'calendar' || r.kind === 'contacts'
+        outer.navigate(inAccount && r.account === undefined ? formatRoute({ ...r, account }) : hash)
+      },
+    }),
+    [outer, scoped, account],
+  )
+  useEffect(() => {
+    if (route.kind !== 'mail' || started.has(scoped.mail)) return
+    started.add(scoped.mail)
+    scoped.mail.start().catch((err) => outer.own.notify(errorText(err), true))
+  }, [scoped, route.kind])
+  useEffect(() => {
+    if (route.kind !== 'mail' || status !== 'ready') return
+    const m = scoped.mail
+    const run = async (): Promise<void> => {
+      const mailboxId = route.mailboxId ?? m.mailbox('inbox')?.id ?? m.state.mailboxes[0]?.id ?? null
+      if (mailboxId !== m.state.view.mailboxId || route.search !== m.state.view.search)
+        await m.setView({ mailboxId, search: route.search })
+      if (route.thread === null) m.closeThread()
+      else if (m.state.open === null || m.emails.get(route.thread)?.threadId !== m.state.open.threadId)
+        await m.openThread(route.thread)
+    }
+    run().catch(() => {})
+  }, [route, status, scoped])
+  const back = (): void => {
+    const v = scoped.mail.state.view
+    ctx.navigate(formatRoute({ kind: 'mail', mailboxId: v.mailboxId, search: v.search, thread: null }))
+  }
+  return (
+    <Ctx.Provider value={ctx}>
+      {route.kind === 'calendar' ? (
+        <CalendarScreen view={route.view} date={route.date} />
+      ) : route.kind === 'contacts' ? (
+        <ContactsScreen card={route.card} />
+      ) : (
+        <>
+          <div class="list-col" data-account={account}>
+            <Toolbar onMove={() => scoped.mail.targets().length && setMoving(true)} />
+            <MessageList />
+          </div>
+          <div class="reader-col">
+            {compose !== null ? <Ctx.Provider value={outer}>{compose}</Ctx.Provider> : <Reader onBack={back} />}
+          </div>
+          {moving ? <MoveDialog onClose={() => setMoving(false)} /> : null}
+        </>
+      )}
     </Ctx.Provider>
   )
 }

@@ -8,6 +8,7 @@ import {
   type Id,
   type Identity,
   type Mailbox,
+  type MailboxRights,
   type QueryChangesResponse,
   type QueryResponse,
   type SetResponse,
@@ -51,6 +52,18 @@ export const READ_PROPERTIES = [
 ] as const
 
 export const PAGE = 50
+
+const ALL_RIGHTS: MailboxRights = {
+  mayReadItems: true,
+  mayAddItems: true,
+  mayRemoveItems: true,
+  maySetSeen: true,
+  maySetKeywords: true,
+  mayCreateChild: true,
+  mayRename: true,
+  mayDelete: true,
+  maySubmit: true,
+}
 
 export interface View {
   /** The folder shown; a search without `in:` ignores it. */
@@ -181,12 +194,21 @@ export class MailModel {
     return byRole(this.state.mailboxes, role)
   }
 
+  /**
+   * What the user may do in the folder shown (RFC 8621 §2 myRights); everything when the server does not say. A
+   * search spans folders, so it allows what the server will check per email.
+   */
+  get rights(): MailboxRights {
+    const m = this.state.mailboxes.find((x) => x.id === this.state.view.mailboxId)
+    return (this.state.view.search === '' ? m?.myRights : undefined) ?? ALL_RIGHTS
+  }
+
   async start(): Promise<void> {
     try {
       await this.client.connect()
-      const identities = this.client.call<GetResponse<Identity>>('Identity/get', {}).catch(() => ({ list: [] }))
+      const identities = this.#identities().catch(() => [])
       await this.loadMailboxes()
-      this.store.set({ identities: (await identities).list })
+      this.store.set({ identities: await identities })
       await this.loadQuota().catch(() => {})
       const inbox = this.mailbox('inbox') ?? this.state.mailboxes[0]
       await this.setView({ mailboxId: inbox?.id ?? null, search: '' })
@@ -274,8 +296,26 @@ export class MailModel {
   }
 
   async loadIdentities(): Promise<void> {
-    const res = await this.client.call<GetResponse<Identity>>('Identity/get', {})
-    this.store.set({ identities: res.list })
+    this.store.set({ identities: await this.#identities() })
+  }
+
+  /**
+   * The addresses the user may send from: its own identities, then those of each other account in the session that
+   * grants a send right (the server lists them only then, SH12), marked with that account.
+   */
+  async #identities(): Promise<Identity[]> {
+    const inAccount = (accountId: Id) =>
+      this.client
+        .call<GetResponse<Identity>>('Identity/get', { accountId })
+        .then((r) => r.list.map((i) => ({ ...i, id: `${accountId}/${i.id}`, accountId })))
+    // a shared account's model offers that account's addresses, named as the user's own model names them
+    if (this.client.accountId !== this.client.ownAccountId) return inAccount(this.client.accountId)
+    const own = await this.client.call<GetResponse<Identity>>('Identity/get', {})
+    const others = Object.entries(this.client.session.accounts).filter(
+      ([id, a]) => id !== this.client.ownAccountId && CAPABILITY.submission in a.accountCapabilities,
+    )
+    const shared = await Promise.all(others.map(([accountId]) => inAccount(accountId).catch(() => [])))
+    return [...own.list, ...shared.flat()]
   }
 
   /** The filter for a view: the folder, or the parsed search (excluding Trash and Junk unless `in:` says). */

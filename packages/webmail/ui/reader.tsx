@@ -15,32 +15,42 @@ export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
   const { model } = useApp()
   const role = useStore(model.store, (s) => s.mailboxes.find((m) => m.id === s.view.mailboxId)?.role ?? null)
   const count = useStore(model.store, (s) => s.selected.size)
+  // a shared folder: only what the owner allows (RFC 8621 §2 myRights)
+  const rights = useStore(model.store, () => model.rights)
   const act = (fn: () => Promise<void>) => () => {
     fn().catch(() => {})
   }
   return (
     <div class="toolbar" role="toolbar" aria-label="Actions">
       {count > 0 ? <span class="sel-count">{count} selected</span> : null}
-      <button type="button" class="icon-btn" title="Archive (e)" onClick={act(() => model.archive())}>
-        <Icon name="archive" label="Archive" />
-      </button>
-      <button type="button" class="icon-btn" title="Delete (#)" onClick={act(() => model.remove())}>
-        <Icon name="trash" label="Delete" />
-      </button>
-      {role !== 'junk' ? (
-        <button type="button" class="icon-btn" title="Spam (!)" onClick={act(() => model.markSpam())}>
-          <Icon name="spam" label="Spam" />
+      {rights.mayRemoveItems ? (
+        <>
+          <button type="button" class="icon-btn" title="Archive (e)" onClick={act(() => model.archive())}>
+            <Icon name="archive" label="Archive" />
+          </button>
+          <button type="button" class="icon-btn" title="Delete (#)" onClick={act(() => model.remove())}>
+            <Icon name="trash" label="Delete" />
+          </button>
+          {role !== 'junk' ? (
+            <button type="button" class="icon-btn" title="Spam (!)" onClick={act(() => model.markSpam())}>
+              <Icon name="spam" label="Spam" />
+            </button>
+          ) : null}
+          <button type="button" class="icon-btn" title="Move (m)" onClick={onMove}>
+            <Icon name="move" label="Move" />
+          </button>
+        </>
+      ) : null}
+      {rights.maySetKeywords ? (
+        <button type="button" class="icon-btn" title="Flag (s)" onClick={act(() => model.toggleFlag())}>
+          <Icon name="flag" label="Flag" />
         </button>
       ) : null}
-      <button type="button" class="icon-btn" title="Move (m)" onClick={onMove}>
-        <Icon name="move" label="Move" />
-      </button>
-      <button type="button" class="icon-btn" title="Flag (s)" onClick={act(() => model.toggleFlag())}>
-        <Icon name="flag" label="Flag" />
-      </button>
-      <button type="button" class="icon-btn" title="Read / unread" onClick={act(() => model.toggleRead())}>
-        <Icon name="unread" label="Toggle read" />
-      </button>
+      {rights.maySetSeen ? (
+        <button type="button" class="icon-btn" title="Read / unread" onClick={act(() => model.toggleRead())}>
+          <Icon name="unread" label="Toggle read" />
+        </button>
+      ) : null}
       {count > 0 ? (
         <button type="button" class="link" onClick={() => model.clearSelection()}>
           Clear

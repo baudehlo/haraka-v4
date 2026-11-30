@@ -281,20 +281,44 @@ export function sharingTests(h: SharingHarness): void {
       await mine.close()
     })
 
-    it('admins in scope create a missing account when they manage it; nobody else creates one', async () => {
+    it('a grant to someone whose store account does not exist yet creates it and its ShareEvent', async () => {
       const FRANK = 'frank' as AccountId
+      await assert.rejects(w.store.open(FRANK), code('STORE_NO_MAILBOX'))
+      const box = await owner.createMailbox('ForFrank', {}, ORIGIN)
+      await owner.setAcl(box.id, { identifier: CAST.frank.id, rights: 'lr' })
+      const frank = await w.actor('frank')
+      assert.deepEqual(
+        (await w.sharing.shareEvents(frank)).map((e) => [e.object, e.newRights]),
+        [[box.id, 'lr']],
+      )
+      // a collection's ShareEvent names it as people see it (DAV:displayname, JMAP name), not by its URL segment
+      const gw = await w.sharing.openGroupware(c.alice, ALICE)
+      const cal = await gw.createCollection({ kind: 'calendar', name: 'frank-cal', displayName: 'Frank time' }, GW)
+      await gw.setAcl(cal.id, { identifier: CAST.frank.id, rights: 'lr' }, GW)
+      assert.equal((await w.sharing.shareEvents(frank)).find((e) => e.object === cal.id)?.name, 'Frank time')
+      await gw.setAcl(cal.id, { identifier: CAST.frank.id, rights: null }, GW)
+      await w.sharing.setAccountShare(c.alice, ALICE, {
+        grantee: CAST.frank.id,
+        rights: { calendar: 'lr' },
+        send: null,
+      })
+      await w.sharing.setAccountShare(c.alice, ALICE, { grantee: CAST.frank.id, remove: true })
+      await owner.setAcl(box.id, { identifier: CAST.frank.id, rights: null })
+    })
+
+    it('admins in scope create a missing account when they manage it; nobody else creates one', async () => {
       const GINA = 'gina' as AccountId
       const missing = (account: AccountId) => assert.rejects(w.store.open(account), code('STORE_NO_MAILBOX'))
       for (const outsider of [c.bob, c.ta2]) {
-        await assert.rejects(w.sharing.accountShares(outsider, FRANK), code('STORE_NO_MAILBOX'))
+        await assert.rejects(w.sharing.accountShares(outsider, GINA), code('STORE_NO_MAILBOX'))
         await assert.rejects(
-          w.sharing.setAccountShare(outsider, FRANK, { grantee: BOB, rights: { mailbox: 'lr' }, send: null }),
+          w.sharing.setAccountShare(outsider, GINA, { grantee: BOB, rights: { mailbox: 'lr' }, send: null }),
           code('STORE_NO_MAILBOX'),
         )
-        await missing(FRANK)
+        await missing(GINA)
       }
-      assert.deepEqual((await w.sharing.accountShares(c.ops, FRANK)).shares, [])
-      await (await w.store.open(FRANK)).close()
+      assert.deepEqual((await w.sharing.accountShares(c.ops, GINA)).shares, [])
+      await (await w.store.open(GINA)).close()
       await w.sharing.setAccountShare(c.ta, GINA, { grantee: BOB, rights: { mailbox: 'lr' }, send: 'as' })
       assert.deepEqual(
         (await w.sharing.accountShares(c.ta, GINA)).shares.map((s) => [s.grantee, s.send]),
