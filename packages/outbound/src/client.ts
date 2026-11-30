@@ -295,6 +295,19 @@ export class SmtpClient {
     return { mail, rcpts, final: accepted ? final : null, lmtp: null }
   }
 
+  /** One command and its reply: `smtp_proxy` steps a transaction as its own client's commands arrive. */
+  async command(command: SmtpCommand): Promise<Reply> {
+    this.#submit({ type: 'send', commands: [command] })
+    return this.#reply('transaction')
+  }
+
+  /** The message after a 354 to DATA, and the reply to its end. */
+  async data(body: ReadableStream<Uint8Array>): Promise<Reply> {
+    this.bodyUsed = true
+    this.#submit({ type: 'data', source: body, chunking: false })
+    return this.#reply('transaction', this.#opts.timeouts.dataEndMs)
+  }
+
   /** RSET before reuse; false when the connection is no longer usable. */
   async reset(): Promise<boolean> {
     if (this.#closed) return false

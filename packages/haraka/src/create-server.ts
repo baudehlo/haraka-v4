@@ -249,11 +249,19 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
   const file = parsePluginsFile(pluginsText)
   const configOf = pluginConfig(loader)
+  const pluginRoot = root ?? process.cwd()
   const loaded = await loadPlugins({
     file,
-    root: root ?? process.cwd(),
+    root: pluginRoot,
     // built-in native plugins load only when config/plugins names them
-    byValue: [...(options.plugins ?? []), ...builtinPlugins(configDir)],
+    // an install's own plugins/<name> file wins over a built-in of that name, as v3's plugins/ dir won over its core
+    byValue: [
+      ...(options.plugins ?? []),
+      ...builtinPlugins(configDir).filter(
+        (d) =>
+          !['.ts', '.mjs', '.js'].some((ext) => fs.existsSync(path.join(pluginRoot, 'plugins', `${d.name}${ext}`))),
+      ),
+    ],
     fallbackDirs: [bundledPluginsDir],
     config: (def, binding) => configOf(def, binding),
     legacy: async (_source, binding) => {

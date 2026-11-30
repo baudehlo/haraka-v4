@@ -83,6 +83,16 @@ export interface AuthIdentity {
   readonly domain: DomainName | null
 }
 
+/**
+ * The login a session proved with a password (SMTP AUTH PLAIN/LOGIN), for checks that look for credentials in mail the
+ * user sends (v3 prevent_credential_leaks). The password stays inside the session; it is never in notes or logs.
+ */
+export interface CredentialProbe {
+  readonly user: string
+  /** True when `text` holds both the login (its local part, any case) and the password. */
+  appearsIn(text: string): boolean
+}
+
 /** SMTP/LMTP session state. Native plugins read it; writes go through the listed setters so the change log sees them. */
 export interface Session {
   readonly id: SessionId
@@ -94,6 +104,8 @@ export interface Session {
   readonly tls: TlsInfo | null
   readonly hello: { readonly verb: 'HELO' | 'EHLO' | 'LHLO'; readonly host: string } | null
   readonly auth: AuthIdentity | null
+  /** Set after a PLAIN or LOGIN login: checks for leaked credentials without exposing the password. */
+  readonly credentials?: CredentialProbe | null
   /** Transaction-scoped while a transaction exists, as in v3 (01 §10 C3). */
   readonly relaying: boolean
   setRelaying(value: boolean): void

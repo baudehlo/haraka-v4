@@ -1,0 +1,84 @@
+import type { StandardSchemaV1 } from '@haraka/core'
+import { queueStoreRef } from '@haraka/queue'
+import { definePlugin } from './define.ts'
+
+export interface LmtpTarget {
+  readonly host: string
+  readonly port: number
+}
+
+export interface LmtpConfig {
+  readonly main: LmtpTarget
+  readonly domains: ReadonlyMap<string, LmtpTarget>
+}
+
+const target = (s: Record<string, unknown>, base: LmtpTarget): LmtpTarget => ({
+  host: s.host === undefined || s.host === '' ? base.host : String(s.host),
+  port: s.port === undefined || s.port === '' ? base.port : Number(s.port),
+})
+
+/** lmtp.ini as v3 read it: `[main]` host (127.0.0.1) and port (24), and a section per domain. */
+export const lmtpSchema: StandardSchemaV1<unknown, LmtpConfig> = {
+  '~standard': {
+    version: 1,
+    vendor: 'haraka',
+    validate(input) {
+      const ini = (input ?? {}) as Record<string, Record<string, unknown>>
+      const main = target(ini.main ?? {}, { host: '127.0.0.1', port: 24 })
+      const domains = new Map<string, LmtpTarget>()
+      for (const [name, s] of Object.entries(ini)) if (name !== 'main') domains.set(name.toLowerCase(), target(s, main))
+      return { value: { main, domains } }
+    },
+  },
+}
+
+/**
+ * Native `queue/lmtp`: queues the transaction for LMTP delivery to the lmtp.ini target of each recipient's domain.
+ * v3 handed it to outbound with a `get_mx` override; v4 queues it with transport `lmtp` and the target as relay, so
+ * the outbound service delivers it with its retries and bounces. A unix socket `path` is not supported.
+ */
+export const lmtpPlugin = definePlugin<LmtpConfig>({
+  name: 'queue/lmtp',
+  config: { file: 'lmtp.ini', schema: lmtpSchema },
+  hooks: {
+    async queue(ctx) {
+      const txn = ctx.txn
+      const wants = (txn.notes.legacy.queue as { wants?: string } | undefined)?.wants
+      if (wants && wants !== 'lmtp') return
+      const queue = ctx.services.get(queueStoreRef)
+      const rcpts = txn.rcpts
+        .filter((r) => r.status === 'accepted')
+        .map((r) => {
+          const domain = String(r.address.host).toLowerCase()
+          const relay = ctx.config.domains.get(domain) ?? ctx.config.main
+          return {
+            address: r.address,
+            params: r.params,
+            destination: { class: 'remote', domain, transport: 'lmtp', relay } as const,
+          }
+        })
+      const items = await queue.enqueue(
+        {
+          traceId: txn.traceId,
+          tenant: txn.tenant,
+          mailFrom: txn.mailFrom as NonNullable<typeof txn.mailFrom>,
+          mailParams: txn.mailParams,
+          rcpts,
+          notes: {},
+          origin: {
+            session: ctx.session.id,
+            txn: txn.id,
+            remoteIp: ctx.session.remote.ip,
+            auth: ctx.session.auth,
+          },
+          dsn: {},
+          body: (txn.body as NonNullable<typeof txn.body>).stream(),
+        },
+        ctx.signal,
+      )
+      const ids = items.map((i) => i.id).join(',')
+      ctx.log.info(`queued for LMTP: ${ids}`)
+      return { id: ids }
+    },
+  },
+})
