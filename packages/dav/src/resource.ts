@@ -13,7 +13,7 @@ import {
 import type { Actor, GroupwareView, SharingPrincipal, SharingService, VisibleCollection } from '@haraka/store'
 import type { DavConfig } from './config.ts'
 import { D, DavError } from './http.ts'
-import { type DavPath, davHref, SCHEDULE_INBOX, SCHEDULE_OUTBOX } from './paths.ts'
+import { type DavPath, davHref, SCHEDULE_OUTBOX } from './paths.ts'
 import {
   currentUserPrivileges,
   type DavPrivilege,
@@ -128,7 +128,7 @@ export async function resolve(req: DavRequest, path: DavPath, fields: ObjectFiel
   if (path.type === 'root' || path.type === 'principals')
     return { ...base, kind: null, account: null, rights: null, privileges: privilegesOf(type, '') }
   const own = path.account === req.principal.account
-  if (path.type === 'principal') {
+  if (path.type === 'principal' || path.type === 'proxy') {
     // other principals are readable (attendee lookup, RFC 6638 §2.4.1); an unknown account is 404
     const principal = own ? req.principal : await req.principalOf(path.account)
     if (principal === null) throw new DavError(404)

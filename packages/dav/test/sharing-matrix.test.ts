@@ -4,7 +4,7 @@ import { hasAnyRight, KNOWN_RIGHTS } from '@haraka/core'
 import type { Grantee, Rights } from '@haraka/core'
 import type { CollectionKind } from '@haraka/groupware'
 import { expandMatrix, type MatrixCase, type MatrixRow } from '@haraka/store'
-import { email, sharingServer, type SharingServer, type Who } from './sharing-server.ts'
+import { email, ics, sharingServer, type SharingServer, type Who } from './sharing-server.ts'
 import { find, props, text } from './support.ts'
 
 /**
@@ -16,31 +16,6 @@ import { find, props, text } from './support.ts'
 
 const CAL = '/dav/calendars'
 const BOOK = '/dav/addressbooks'
-
-export function ics(
-  uid: string,
-  o: { summary?: string; organizer?: string; attendees?: readonly [string, string][]; alarm?: string } = {},
-): string {
-  return [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//test//EN',
-    'BEGIN:VEVENT',
-    `UID:${uid}`,
-    'DTSTAMP:20260101T000000Z',
-    'DTSTART:20260601T100000Z',
-    'DTEND:20260601T110000Z',
-    `SUMMARY:${o.summary ?? 'Meeting'}`,
-    ...(o.organizer ? [`ORGANIZER:mailto:${o.organizer}`] : []),
-    ...(o.attendees ?? []).map(([who, partstat]) => `ATTENDEE;PARTSTAT=${partstat}:mailto:${who}`),
-    ...(o.alarm
-      ? ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${o.alarm}`, `TRIGGER:-PT${o.alarm.length}M`, 'END:VALARM']
-      : []),
-    'END:VEVENT',
-    'END:VCALENDAR',
-    '',
-  ].join('\r\n')
-}
 
 const vcard = (uid: string, fn: string) => `BEGIN:VCARD\r\nVERSION:4.0\r\nUID:${uid}\r\nFN:${fn}\r\nEND:VCARD\r\n`
 

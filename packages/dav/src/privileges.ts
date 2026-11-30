@@ -36,6 +36,7 @@ export type DavResourceType =
   | 'root'
   | 'principal-collection'
   | 'principal'
+  | 'calendar-proxy'
   | 'calendar-home'
   | 'addressbook-home'
   | 'calendar'
@@ -59,6 +60,8 @@ export function resourceType(path: DavPath): DavResourceType {
       return 'principal-collection'
     case 'principal':
       return 'principal'
+    case 'proxy':
+      return 'calendar-proxy'
     case 'home':
       return path.kind === 'calendar' ? 'calendar-home' : 'addressbook-home'
     case 'collection':
@@ -89,6 +92,8 @@ const OWNER: Readonly<Record<DavResourceType, readonly DavPrivilege[]>> = {
   root: READ,
   'principal-collection': READ,
   principal: READ,
+  // the owner sets its delegates by PROPPATCH of DAV:group-member-set (SH32)
+  'calendar-proxy': [...READ, D('write-properties')],
   'calendar-home': [...READ, D('write-properties'), D('bind'), D('unbind')],
   'addressbook-home': [...READ, D('write-properties'), D('bind'), D('unbind')],
   calendar: [...READ, C('read-free-busy'), ...WRITE, ...SHARE],
@@ -107,6 +112,7 @@ const AUTHENTICATED: Readonly<Partial<Record<DavResourceType, readonly DavPrivil
   root: READ,
   'principal-collection': READ,
   principal: READ,
+  'calendar-proxy': READ,
   'schedule-inbox': DELIVER,
 }
 

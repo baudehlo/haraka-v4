@@ -1,0 +1,400 @@
+import assert from 'node:assert/strict'
+import { after, before, describe, it } from 'node:test'
+import type { AccountId, Grantee } from '@haraka/core'
+import type { parseXml } from '@haraka/dav'
+import { email, ics, sharingServer, type SharingServer } from './sharing-server.ts'
+import { find, props, statuses, text } from './support.ts'
+
+const CAL = '/dav/calendars'
+const ICS = { 'content-type': 'text/calendar' }
+const P = '/dav/principals'
+const NS = 'xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/" xmlns:c="urn:ietf:params:xml:ns:caldav"'
+const propfind = (...p: string[]) => `<d:propfind ${NS}><d:prop>${p.join('')}</d:prop></d:propfind>`
+const members = (...hrefs: string[]) =>
+  `<d:propertyupdate ${NS}><d:set><d:prop><d:group-member-set>${hrefs.map((h) => `<d:href>${h}</d:href>`).join('')}</d:group-member-set></d:prop></d:set></d:propertyupdate>`
+const hrefsIn = (el: ReturnType<typeof parseXml> | undefined) =>
+  (el?.children ?? []).flatMap((c) =>
+    typeof c !== 'string' && c.name === '{DAV:}href' ? [text(c, '') || String(c.children[0])] : [],
+  )
+
+let x: SharingServer
+before(async () => {
+  x = await sharingServer()
+})
+after(() => x?.stop())
+
+const prop = async (who: Parameters<SharingServer['dav']>[0], path: string, name: string, p: string) => {
+  const ms = await x.multistatus(who, 'PROPFIND', path, propfind(p), { depth: '0' })
+  return [...props(ms).values()][0]?.get(name)
+}
+
+describe('calendar-proxy delegation (SH32)', () => {
+  it('lists the proxy groups of a principal and sets delegates by PROPPATCH of group-member-set', async () => {
+    const ms = await x.multistatus('alice', 'PROPFIND', `${P}/alice/`, propfind('<d:resourcetype/>'), { depth: '1' })
+    assert.deepEqual(
+      [...props(ms).keys()],
+      [`${P}/alice/`, `${P}/alice/calendar-proxy-read/`, `${P}/alice/calendar-proxy-write/`],
+    )
+    assert.ok(find(ms, '{http://calendarserver.org/ns/}calendar-proxy-write'))
+    const set = await x.dav('alice', 'PROPPATCH', `${P}/alice/calendar-proxy-write/`, members(`${P}/bob/`))
+    assert.equal(set.status, 207)
+    assert.match(await set.text(), /200 OK/)
+    const write = await prop(
+      'alice',
+      `${P}/alice/calendar-proxy-write/`,
+      '{DAV:}group-member-set',
+      '<d:group-member-set/>',
+    )
+    assert.deepEqual(hrefsIn(write?.el), [`${P}/bob/`])
+    const { shares } = await x.sharing.accountShares(await x.actor('alice'), 'alice' as AccountId)
+    assert.deepEqual(shares.find((s) => s.grantee === 'bob')?.rights, { calendar: 'lrswite012' })
+  })
+
+  it('shows the delegate whom it acts for, with names through expand-property, and lets it write', async () => {
+    const forWrite = await prop(
+      'bob',
+      `${P}/bob/`,
+      '{http://calendarserver.org/ns/}calendar-proxy-write-for',
+      '<cs:calendar-proxy-write-for/>',
+    )
+    assert.deepEqual(hrefsIn(forWrite?.el), [`${P}/alice/`])
+    const groups = await prop('bob', `${P}/bob/`, '{DAV:}group-membership', '<d:group-membership/>')
+    assert.deepEqual(hrefsIn(groups?.el), [`${P}/alice/calendar-proxy-write/`])
+    const report = await x.multistatus(
+      'bob',
+      'REPORT',
+      `${P}/bob/`,
+      `<d:expand-property ${NS}><d:property name="calendar-proxy-write-for" namespace="http://calendarserver.org/ns/"><d:property name="displayname"/><d:property name="calendar-user-address-set" namespace="urn:ietf:params:xml:ns:caldav"/></d:property></d:expand-property>`,
+      { depth: '0' },
+    )
+    assert.equal(text(report, '{DAV:}displayname'), 'Alice')
+    assert.match(JSON.stringify(report), /mailto:alice@t1.example/)
+    const put = await x.dav('bob', 'PUT', `${CAL}/alice/default/by-bob.ics`, ics('by-bob'), ICS)
+    assert.equal(put.status, 201)
+  })
+
+  it('moves a delegate between groups and removes it, keeping the other kinds of its share', async () => {
+    await x.share('alice', 'bob' as Grantee, { calendar: 'lrswite012', addressbook: 'lr' })
+    assert.equal(
+      (await x.dav('alice', 'PROPPATCH', `${P}/alice/calendar-proxy-read/`, members(`mailto:${email('bob')}`))).status,
+      207,
+    )
+    let { shares } = await x.sharing.accountShares(await x.actor('alice'), 'alice' as AccountId)
+    assert.deepEqual(shares.find((s) => s.grantee === 'bob')?.rights, { calendar: 'lrs0', addressbook: 'lr' })
+    const read = await prop(
+      'bob',
+      `${P}/bob/`,
+      '{http://calendarserver.org/ns/}calendar-proxy-read-for',
+      '<cs:calendar-proxy-read-for/>',
+    )
+    assert.deepEqual(hrefsIn(read?.el), [`${P}/alice/`])
+    assert.equal((await x.dav('alice', 'PROPPATCH', `${P}/alice/calendar-proxy-read/`, members())).status, 207)
+    ;({ shares } = await x.sharing.accountShares(await x.actor('alice'), 'alice' as AccountId))
+    assert.deepEqual(shares.find((s) => s.grantee === 'bob')?.rights, { addressbook: 'lr' })
+    await x.share('alice', 'bob' as Grantee, null)
+    await x.dav('alice', 'PROPPATCH', `${P}/alice/calendar-proxy-write/`, members(`${P}/bob/`))
+    await x.dav('alice', 'PROPPATCH', `${P}/alice/calendar-proxy-write/`, members())
+    ;({ shares } = await x.sharing.accountShares(await x.actor('alice'), 'alice' as AccountId))
+    assert.equal(
+      shares.find((s) => s.grantee === 'bob'),
+      undefined,
+    )
+  })
+
+  it('refuses others the members and the change, unknown and foreign members, and other properties', async () => {
+    const theirs = await prop(
+      'bob',
+      `${P}/alice/calendar-proxy-write/`,
+      '{DAV:}group-member-set',
+      '<d:group-member-set/>',
+    )
+    assert.equal(theirs?.status, 403)
+    const patch = await x.dav('bob', 'PROPPATCH', `${P}/alice/calendar-proxy-write/`, members(`${P}/bob/`))
+    assert.equal(patch.status, 403)
+    assert.match(await patch.text(), /need-privileges/)
+    for (const who of ['mailto:nobody@t1.example', `mailto:${email('dave')}`, `${P}/alice/`])
+      assert.equal(
+        (await x.dav('alice', 'PROPPATCH', `${P}/alice/calendar-proxy-write/`, members(who))).status,
+        403,
+        who,
+      )
+    const other = await x.dav(
+      'alice',
+      'PROPPATCH',
+      `${P}/alice/calendar-proxy-write/`,
+      `<d:propertyupdate ${NS}><d:set><d:prop><d:displayname>x</d:displayname></d:prop></d:set></d:propertyupdate>`,
+    )
+    assert.match(await other.text(), /403 Forbidden/)
+    assert.equal(
+      (
+        await x.dav('alice', 'PROPFIND', `${P}/nobody/calendar-proxy-read/`, propfind('<d:displayname/>'), {
+          depth: '0',
+        })
+      ).status,
+      404,
+    )
+  })
+})
+
+const shareBody = (who: string, access: string) =>
+  `<d:share-resource xmlns:d="DAV:"><d:sharee><d:href>${who}</d:href><d:share-access><d:${access}/></d:share-access></d:sharee></d:share-resource>`
+const SHARING = { 'content-type': 'application/davsharing+xml' }
+
+describe('sharing a collection (SH30, SH31)', () => {
+  before(async () => {
+    assert.equal((await x.dav('alice', 'MKCALENDAR', `${CAL}/alice/team/`)).status, 201)
+    assert.equal(
+      (await x.dav('alice', 'PUT', `${CAL}/alice/team/t1.ics`, ics('t1', { alarm: 'owner' }), ICS)).status,
+      201,
+    )
+  })
+
+  it('shares instantly with draft-pot share-resource: a mount in the sharee home, invite and ACL for the owner', async () => {
+    const res = await x.dav(
+      'alice',
+      'POST',
+      `${CAL}/alice/team/`,
+      shareBody(`mailto:${email('bob')}`, 'read-write'),
+      SHARING,
+    )
+    assert.equal(res.status, 200)
+    const home = await x.multistatus(
+      'bob',
+      'PROPFIND',
+      `${CAL}/bob/`,
+      propfind('<d:resourcetype/>', '<d:share-access/>', '<cs:shared-url/>'),
+      { depth: '1' },
+    )
+    const mount = props(home).get(`${CAL}/bob/shared-alice-team/`)
+    assert.ok(mount, 'mounted')
+    assert.ok(find(mount.get('{DAV:}resourcetype')?.el as never, '{http://calendarserver.org/ns/}shared'))
+    assert.ok(find(mount.get('{DAV:}share-access')?.el as never, '{DAV:}read-write'))
+    assert.equal(
+      text(mount.get('{http://calendarserver.org/ns/}shared-url')?.el as never, '{DAV:}href'),
+      `${CAL}/alice/team/`,
+    )
+    const owner = await x.multistatus(
+      'alice',
+      'PROPFIND',
+      `${CAL}/alice/team/`,
+      propfind(
+        '<d:invite/>',
+        '<cs:invite/>',
+        '<d:acl/>',
+        '<d:share-access/>',
+        '<d:resourcetype/>',
+        '<cs:allowed-sharing-modes/>',
+      ),
+      { depth: '0' },
+    )
+    const p = [...props(owner).values()][0] as Map<string, { status: number; el: ReturnType<typeof parseXml> }>
+    const invite = p.get('{DAV:}invite')?.el as ReturnType<typeof parseXml>
+    assert.equal(text(invite, '{DAV:}href'), `mailto:${email('bob')}`)
+    assert.ok(find(invite, '{DAV:}invite-accepted'))
+    assert.ok(find(find(invite, '{DAV:}share-access') as never, '{DAV:}read-write'))
+    const cs = p.get('{http://calendarserver.org/ns/}invite')?.el as ReturnType<typeof parseXml>
+    assert.equal(text(find(cs, '{http://calendarserver.org/ns/}organizer') as never, '{DAV:}href'), `${P}/alice/`)
+    assert.equal(
+      text(find(cs, '{http://calendarserver.org/ns/}user') as never, '{http://calendarserver.org/ns/}common-name'),
+      'Bob',
+    )
+    assert.ok(find(cs, '{http://calendarserver.org/ns/}read-write'))
+    const acl = p.get('{DAV:}acl')?.el as ReturnType<typeof parseXml>
+    assert.match(JSON.stringify(acl), /\/dav\/principals\/bob\/.*write-content/)
+    assert.ok(find(p.get('{DAV:}share-access')?.el as never, '{DAV:}shared-owner'))
+    assert.ok(find(p.get('{DAV:}resourcetype')?.el as never, '{http://calendarserver.org/ns/}shared-owner'))
+    assert.ok(
+      find(
+        p.get('{http://calendarserver.org/ns/}allowed-sharing-modes')?.el as never,
+        '{http://calendarserver.org/ns/}can-be-shared',
+      ),
+    )
+    const events = await x.sharing.shareEvents(await x.actor('bob'))
+    assert.ok(events.some((e) => e.name === 'team' && e.newRights?.includes('w')))
+  })
+
+  it('works through the mount with the owner URL hrefs kept apart: GET, multiget, sync', async () => {
+    const get = await x.dav('bob', 'GET', `${CAL}/bob/shared-alice-team/t1.ics`)
+    assert.equal(get.status, 200)
+    const body = await get.text()
+    assert.match(body, /UID:t1/)
+    // SH21: the owner's alarm is the owner's
+    assert.doesNotMatch(body, /VALARM/)
+    const multi = await x.multistatus(
+      'bob',
+      'REPORT',
+      `${CAL}/bob/shared-alice-team/`,
+      `<c:calendar-multiget ${NS}><d:prop><d:getetag/></d:prop><d:href>${CAL}/bob/shared-alice-team/t1.ics</d:href><d:href>${CAL}/bob/shared-alice-team/none.ics</d:href></c:calendar-multiget>`,
+    )
+    assert.equal(props(multi).get(`${CAL}/bob/shared-alice-team/t1.ics`)?.get('{DAV:}getetag')?.status, 200)
+    assert.equal(statuses(multi).get(`${CAL}/bob/shared-alice-team/none.ics`), 404)
+    const sync = await x.multistatus(
+      'bob',
+      'REPORT',
+      `${CAL}/bob/shared-alice-team/`,
+      `<d:sync-collection ${NS}><d:sync-token/><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>`,
+    )
+    assert.ok(props(sync).has(`${CAL}/bob/shared-alice-team/t1.ics`))
+    const token = text(sync, '{DAV:}sync-token')
+    // invariant 7: the owner's change reaches the sharee's sync
+    assert.equal((await x.dav('alice', 'PUT', `${CAL}/alice/team/t2.ics`, ics('t2'), ICS)).status, 201)
+    const next = await x.multistatus(
+      'bob',
+      'REPORT',
+      `${CAL}/bob/shared-alice-team/`,
+      `<d:sync-collection ${NS}><d:sync-token>${token}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>`,
+    )
+    assert.deepEqual([...props(next).keys()], [`${CAL}/bob/shared-alice-team/t2.ics`])
+  })
+
+  it('keeps alarms and TRANSP per user (SH21) and writes the rest into the owner event', async () => {
+    const mine = ics('t1', { alarm: 'bobs' }).replace('END:VEVENT', 'TRANSP:TRANSPARENT\r\nEND:VEVENT')
+    const put = await x.dav('bob', 'PUT', `${CAL}/bob/shared-alice-team/t1.ics`, mine, ICS)
+    assert.equal(put.status, 204)
+    const bobs = await x.dav('bob', 'GET', `${CAL}/alice/team/t1.ics`)
+    const bobText = await bobs.text()
+    assert.match(bobText, /DESCRIPTION:bobs/)
+    assert.match(bobText, /TRANSP:TRANSPARENT/)
+    assert.doesNotMatch(bobText, /DESCRIPTION:owner/)
+    const alices = await x.dav('alice', 'GET', `${CAL}/alice/team/t1.ics`)
+    const aliceText = await alices.text()
+    assert.match(aliceText, /DESCRIPTION:owner/)
+    assert.doesNotMatch(aliceText, /bobs|TRANSPARENT/)
+    assert.notEqual(bobs.headers.get('etag'), alices.headers.get('etag'))
+    // a content change with the sharee's ETag: the summary for everyone, the alarm stays the sharee's
+    const change = await x.dav(
+      'bob',
+      'PUT',
+      `${CAL}/alice/team/t1.ics`,
+      mine.replace('SUMMARY:Meeting', 'SUMMARY:Moved'),
+      {
+        ...ICS,
+        'if-match': bobs.headers.get('etag') as string,
+      },
+    )
+    assert.equal(change.status, 204)
+    assert.equal(change.headers.get('etag'), null)
+    const after = await (await x.dav('alice', 'GET', `${CAL}/alice/team/t1.ics`)).text()
+    assert.match(after, /SUMMARY:Moved/)
+    assert.match(after, /DESCRIPTION:owner/)
+    assert.doesNotMatch(after, /bobs/)
+    assert.equal(
+      (await x.dav('bob', 'PUT', `${CAL}/alice/team/t1.ics`, mine, { ...ICS, 'if-match': '"stale"' })).status,
+      412,
+    )
+  })
+
+  it('refuses sharing without `a`, with unknown or foreign sharees, and removes with no-access or CS:share remove', async () => {
+    const denied = await x.dav(
+      'bob',
+      'POST',
+      `${CAL}/bob/shared-alice-team/`,
+      shareBody(`mailto:${email('carol')}`, 'read'),
+      SHARING,
+    )
+    assert.equal(denied.status, 403)
+    assert.match(await denied.text(), /need-privileges/)
+    for (const who of [`mailto:${email('dave')}`, 'mailto:nobody@t1.example', `${P}/alice/`])
+      assert.equal(
+        (await x.dav('alice', 'POST', `${CAL}/alice/team/`, shareBody(who, 'read'), SHARING)).status,
+        403,
+        who,
+      )
+    assert.equal(
+      (
+        await x.dav(
+          'alice',
+          'POST',
+          `${CAL}/alice/team/`,
+          '<d:share-resource xmlns:d="DAV:"><d:sharee><d:href>x</d:href><d:share-access><d:all/></d:share-access></d:sharee></d:share-resource>',
+          SHARING,
+        )
+      ).status,
+      400,
+    )
+    assert.equal(
+      (await x.dav('alice', 'POST', `${CAL}/alice/team/`, '<d:nonsense xmlns:d="DAV:"/>', SHARING)).status,
+      400,
+    )
+    assert.equal((await x.dav('alice', 'POST', `${CAL}/alice/team/`, '<d:broken', SHARING)).status, 400)
+    // Apple: CS:share sets carol read, then removes her
+    const cs = (op: string) => `<cs:share ${NS}>${op}</cs:share>`
+    assert.equal(
+      (
+        await x.dav(
+          'alice',
+          'POST',
+          `${CAL}/alice/team/`,
+          cs(`<cs:set><d:href>mailto:${email('carol')}</d:href><cs:summary>Team</cs:summary><cs:read/></cs:set>`),
+          { 'content-type': 'text/xml' },
+        )
+      ).status,
+      200,
+    )
+    assert.equal((await x.dav('carol', 'GET', `${CAL}/carol/shared-alice-team/t1.ics`)).status, 200)
+    assert.equal(
+      (await x.dav('carol', 'PUT', `${CAL}/carol/shared-alice-team/t1.ics`, ics('t1', { summary: 'no' }), ICS)).status,
+      403,
+    )
+    assert.equal(
+      (
+        await x.dav(
+          'alice',
+          'POST',
+          `${CAL}/alice/team/`,
+          cs(`<cs:remove><d:href>mailto:${email('carol')}</d:href></cs:remove>`),
+        )
+      ).status,
+      200,
+    )
+    assert.equal((await x.dav('carol', 'GET', `${CAL}/carol/shared-alice-team/t1.ics`)).status, 404)
+    assert.equal((await x.dav('carol', 'GET', `${CAL}/alice/team/t1.ics`)).status, 404)
+    // the scheduling inbox and the home are not shareable; the outbox POST stays free-busy
+    assert.equal(
+      (await x.dav('alice', 'POST', `${CAL}/alice/inbox/`, shareBody(`mailto:${email('carol')}`, 'read'), SHARING))
+        .status,
+      403,
+    )
+  })
+
+  it('unsubscribes when the sharee deletes its mount; the owner URL still answers', async () => {
+    assert.equal((await x.dav('bob', 'DELETE', `${CAL}/bob/shared-alice-team/`)).status, 204)
+    assert.equal(
+      (await x.dav('bob', 'PROPFIND', `${CAL}/bob/shared-alice-team/`, propfind('<d:displayname/>'), { depth: '0' }))
+        .status,
+      404,
+    )
+    assert.equal((await x.dav('bob', 'GET', `${CAL}/alice/team/t1.ics`)).status, 200)
+    assert.equal((await x.dav('alice', 'GET', `${CAL}/alice/team/t1.ics`)).status, 200)
+    // no-access removes the grant
+    assert.equal(
+      (await x.dav('alice', 'POST', `${CAL}/alice/team/`, shareBody(`${P}/bob/`, 'no-access'), SHARING)).status,
+      200,
+    )
+    assert.equal((await x.dav('bob', 'GET', `${CAL}/alice/team/t1.ics`)).status, 404)
+  })
+})
+
+describe('unknown is missing (invariant 2, SH5)', () => {
+  it('answers a collection and object the user knows nothing of byte for byte as missing ones', async () => {
+    assert.equal((await x.dav('alice', 'MKCALENDAR', `${CAL}/alice/secret/`)).status, 201)
+    assert.equal((await x.dav('alice', 'PUT', `${CAL}/alice/secret/s.ics`, ics('s'), ICS)).status, 201)
+    const pairs: [string, string, string][] = [
+      ['PROPFIND', `${CAL}/alice/secret/`, `${CAL}/alice/missing/`],
+      ['GET', `${CAL}/alice/secret/s.ics`, `${CAL}/alice/missing/s.ics`],
+      ['PROPFIND', `${CAL}/alice/`, `${CAL}/nobody/`],
+      ['DELETE', `${CAL}/alice/secret/`, `${CAL}/alice/missing/`],
+    ]
+    for (const who of ['bob', 'dave'] as const)
+      for (const [method, real, missing] of pairs) {
+        const a = await x.dav(who, method, real, method === 'PROPFIND' ? propfind('<d:displayname/>') : undefined, {
+          depth: '0',
+        })
+        const b = await x.dav(who, method, missing, method === 'PROPFIND' ? propfind('<d:displayname/>') : undefined, {
+          depth: '0',
+        })
+        assert.equal(a.status, 404, `${who} ${method} ${real}`)
+        assert.deepEqual([b.status, await b.text()], [a.status, await a.text()])
+      }
+  })
+})

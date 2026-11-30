@@ -138,3 +138,29 @@ export async function sharingServer(store: Record<string, unknown> = {}): Promis
     stop: () => s.stop(),
   }
 }
+
+/** A one-event iCalendar object starting 2026-06-01 10:00Z. */
+export function ics(
+  uid: string,
+  o: { summary?: string; organizer?: string; attendees?: readonly [string, string][]; alarm?: string } = {},
+): string {
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//test//EN',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    'DTSTAMP:20260101T000000Z',
+    'DTSTART:20260601T100000Z',
+    'DTEND:20260601T110000Z',
+    `SUMMARY:${o.summary ?? 'Meeting'}`,
+    ...(o.organizer ? [`ORGANIZER:mailto:${o.organizer}`] : []),
+    ...(o.attendees ?? []).map(([who, partstat]) => `ATTENDEE;PARTSTAT=${partstat}:mailto:${who}`),
+    ...(o.alarm
+      ? ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${o.alarm}`, `TRIGGER:-PT${o.alarm.length}M`, 'END:VALARM']
+      : []),
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n')
+}

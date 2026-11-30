@@ -61,7 +61,9 @@ import {
   SUPPORTED_REPORTS,
   storeDeadProperty,
 } from './props.ts'
+import { expandProperty } from './expand.ts'
 import { mountsOf } from './mounts.ts'
+import { setProxyMembers } from './proxy.ts'
 import { shareResource } from './sharing.ts'
 import { hasPerUserData, original, ownerPart, perUserOnly, perUserOverlay, perUserRow } from './per-user.ts'
 import {
@@ -517,6 +519,9 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const p = r.path
     if (p.type === 'root') yield await resolve(req, { type: 'principals' })
     else if (p.type === 'principals') yield await resolve(req, { type: 'principal', account: req.principal.account })
+    else if (p.type === 'principal')
+      for (const access of ['read', 'write'] as const)
+        yield await resolve(req, { type: 'proxy', account: p.account, access })
     else if (p.type === 'home') {
       const store = await req.store(p.account)
       for (const c of await store.collections(p.kind, req.signal))
@@ -562,6 +567,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const changes = instructions(body)
     const r = found(await resolve(req, path))
     requirePrivilege(r, '{DAV:}write-properties')
+    if (r.type === 'calendar-proxy') return proxyPatch(req, r, changes)
     // D18: dead properties live on collections only; homes and principals have no writable properties
     if (!isStoredCollection(r))
       return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 403] as const)))])
@@ -572,6 +578,24 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     await store
       .updateCollection((r.collection as NonNullable<Resource['collection']>).id, result.patch, req.origin, req.signal)
       .catch(denied(r.href, '{DAV:}write-properties'))
+    return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
+  }
+
+  /** SH32: the owner sets a proxy group's members; nothing else of it is writable. */
+  async function proxyPatch(
+    req: DavRequest,
+    r: Resource,
+    changes: readonly [XmlElement, XmlElement | null][],
+  ): Promise<Response> {
+    const members = changes.filter(([el, value]) => el.name === D('group-member-set') && value !== null)
+    if (members.length !== changes.length)
+      return multistatus([
+        propstatResponse(
+          r.href,
+          grouped(changes.map(([el, value]) => (members.some(([m]) => m === el) && value ? [el, 424] : [el, 403]))),
+        ),
+      ])
+    for (const [, value] of members) await setProxyMembers(r, req, value as XmlElement)
     return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
   }
 
@@ -961,6 +985,8 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
         return calendarQuery(req, r, body)
       case CAL('free-busy-query'):
         return freeBusyQuery(req, r, body)
+      case D('expand-property'):
+        return expandProperty(req, r, body)
       default:
         return multiget(req, r, body)
     }

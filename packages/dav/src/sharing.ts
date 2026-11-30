@@ -191,7 +191,7 @@ function changesOf(body: XmlElement): Change[] {
 }
 
 /** A sharee href as `SharingService.resolveGrantee` reads it: principal URLs of this server become addresses. */
-async function granteeText(req: DavRequest, href: string): Promise<string> {
+export async function granteeText(req: DavRequest, href: string): Promise<string> {
   let pathname: string
   try {
     pathname = new URL(href, req.url).pathname
