@@ -23,6 +23,7 @@ export const FEATURES = [
   'carddav',
   'caldav',
   'no-duplicate-uids',
+  'implicit-scheduling',
 ] as const
 
 /** The CalDAV suites for calendars without scheduling, sharing or CalendarServer extensions (09 §7 D5). */
@@ -54,6 +55,12 @@ export const CALDAV_FILES = [
   'timezones',
   'vtodos',
   'well-known',
+  // scheduling (RFC 6638) between the test accounts
+  'schedulepost',
+  'scheduleprops',
+  'implicitscenario1',
+  'implicitreschedule',
+  'implicitcancels',
 ].map((f) => `CalDAV/${f}.xml`)
 
 /**
@@ -87,6 +94,8 @@ export function serverInfo(template: string, host: string, port: number): string
   let out = template
     .replace(/<host>[^<]*<\/host>/, `<host>${host}</host>`)
     .replace(/<nonsslport>[^<]*<\/nonsslport>/, `<nonsslport>${port}</nonsslport>`)
+    // scheduling here is synchronous: an inbox item is there when the PUT returns, so a missing one fails fast
+    .replace(/<waitcount>[^<]*<\/waitcount>/, '<waitcount>8</waitcount>')
     .replace(
       /<features>[\s\S]*?<\/features>/,
       `<features>${FEATURES.map((f) => `<feature>${f}</feature>`).join('')}</features>`,

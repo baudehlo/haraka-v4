@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Cancellable } from '@haraka/core'
+import type { JCal } from '@haraka/groupware'
 import {
   type Collection,
   type CollectionId,
@@ -375,7 +376,7 @@ export function eventMethods(
         throw invalidProperties(['recurrenceRule'], err.message)
       throw err
     }
-    return store.put(
+    const r = await store.put(
       target.collection,
       target.name,
       bytes,
@@ -383,6 +384,7 @@ export function eventMethods(
       { precondition, contentType: CALENDAR_TYPE, origin: gw.origin(ctx) },
       ctx.signal,
     )
+    return { ...r, ical: parsed.ical }
   }
 
   /** Participants other than the user: `sendSchedulingMessages` would have to reach them. */
@@ -404,11 +406,13 @@ export function eventMethods(
     const now = account.now()
     const stamp = toUtcDate(now)
     const result = new SetResult()
-    // iTIP sending is the scheduling service's (D6); until it is wired, invitations cannot go out (draft-35 §5.9)
-    const refuseScheduling = (e: EventJson) => {
-      if (schedule && others(e, mine))
-        throw new SetError('noSupportedScheduleMethods', 'scheduling messages cannot be sent from JMAP yet')
+    // iTIP goes out through the scheduling service (D6); without one, invitations cannot be sent (draft-35 §5.9)
+    const scheduling = (e: EventJson) => {
+      if (!schedule || !others(e, mine)) return false
+      if (!gw.schedule) throw new SetError('noSupportedScheduleMethods', 'no scheduling service on this server')
+      return true
     }
+    const send = (before: JCal | null, after: JCal | null) => gw.schedule?.(ctx.principal, before, after, ctx.signal)
 
     for (const [cid, obj] of Object.entries(create))
       await result.each('create', cid, ctx, async () => {
@@ -436,10 +440,11 @@ export function eventMethods(
         if (obj.utcStart !== undefined && obj.timeZone === undefined) serverSet.timeZone = e.timeZone
         if (obj.utcStart !== undefined) serverSet.start = e.start
         if (obj.utcEnd !== undefined) serverSet.duration = e.duration
-        refuseScheduling(e)
+        const schedules = scheduling(e)
         const r = await gwTry(() =>
           write(store, { collection: calendar.id, name: `${randomUUID()}.ics` }, [e], { type: 'absent' }, ctx, now),
         )
+        if (schedules) await send(null, r.ical)
         ctx.createdIds.set(cid, r.id)
         result.created[cid] = {
           id: r.id,
@@ -503,7 +508,7 @@ export function eventMethods(
             e.sequence = serverSet.sequence = seq + 1
           e.updated = serverSet.updated = stamp
         }
-        refuseScheduling(e)
+        const schedules = scheduling(e)
         const events = resourceEvents(stored.object).map((x, i) => (i === stored.index ? e : x))
         let etag = stored.object.etag
         if (calendar.id !== stored.object.collection)
@@ -519,7 +524,7 @@ export function eventMethods(
               ),
             )
           ).etag
-        await gwTry(() =>
+        const written = await gwTry(() =>
           write(
             store,
             { collection: calendar.id, name: stored.object.name },
@@ -529,6 +534,7 @@ export function eventMethods(
             now,
           ),
         )
+        if (schedules) await send((stored.object.parsed as ParsedCalendar).ical, written.ical)
         await refresh(stored.object.id)
         result.updated[rawId] = Object.keys(serverSet).length ? serverSet : null
       })
@@ -540,12 +546,14 @@ export function eventMethods(
         if (!r) throw new SetError('notFound')
         const o = r.stored.object
         const events = resourceEvents(o)
-        refuseScheduling(r.stored.event)
-        if (r.rid === null && events.length === 1)
+        const schedules = scheduling(r.stored.event)
+        const before = (o.parsed as ParsedCalendar).ical
+        if (r.rid === null && events.length === 1) {
           await gwTry(() =>
             store.delete(o.collection, o.name, { type: 'match', etag: o.etag }, gw.origin(ctx), ctx.signal),
           )
-        else {
+          if (schedules) await send(before, null)
+        } else {
           let rest = events.filter((_, i) => i !== r.stored.index)
           if (r.rid !== null) {
             // one occurrence: an exclusion for a rule instance, or the added instance removed (draft-35 §5.9)
@@ -560,9 +568,10 @@ export function eventMethods(
             }
             rest = events.map((x, i) => (i === r.stored.index ? next : x))
           }
-          await gwTry(() =>
+          const written = await gwTry(() =>
             write(store, { collection: o.collection, name: o.name }, rest, { type: 'match', etag: o.etag }, ctx, now),
           )
+          if (schedules) await send(before, written.ical)
         }
         await refresh(o.id)
         result.destroyed.push(rawId)

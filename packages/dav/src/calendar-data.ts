@@ -12,6 +12,7 @@ import {
   type ParsedCalendar,
   type StoredObject,
   vtimezone,
+  withVTimezones,
 } from '@haraka/groupware'
 import { CAL, DavError } from './http.ts'
 import type { LiveProperty } from './props.ts'
@@ -89,8 +90,10 @@ export function* instancesOf(
   limit: number,
 ): Generator<ExpandedInstance> {
   const span = { start: Math.max(range.start, -FAR), end: Math.min(range.end, FAR) }
+  // the object's own VTIMEZONEs win (RFC 7809 §3)
+  const timeZones = withVTimezones(parsed.ical, intlTimeZones)
   for (const event of parsed.events)
-    for (const i of expander.expand(event, span, { floatingTimeZone: zone ?? 'Etc/UTC', limit }))
+    for (const i of expander.expand(event, span, { floatingTimeZone: zone ?? 'Etc/UTC', limit, timeZones }))
       if (overlaps(i.utcStart, i.utcEnd, range.start, range.end)) yield i
 }
 

@@ -8,7 +8,10 @@ import {
   type GroupwareParser,
   type GroupwareService,
   type GroupwareStore,
+  icalendarCodec,
+  type JCalComponent,
   type ObjectFields,
+  type ParsedCalendar,
   type ParsedObject,
   type RecurrenceExpander,
   type Precondition,
@@ -20,6 +23,10 @@ import type { HttpClient } from 'haraka'
 import { calendarQuery, freeBusyQuery } from './caldav.ts'
 import { addressbookQuery } from './carddav.ts'
 import { multiget } from './reports.ts'
+import { myAddresses, sendPlan } from './scheduling/implicit.ts'
+import { outboxPost } from './scheduling/outbox.ts'
+import { hasForceSend, planChange, withScheduleStatus } from './scheduling/itip.ts'
+import { newScheduleTag, type Scheduler } from './scheduling/scheduler.ts'
 import { getCalendarObject } from './calendar-data.ts'
 import { getAddressObject, isVCardType } from './vcard.ts'
 import type { DavConfig } from './config.ts'
@@ -91,6 +98,8 @@ export interface DavHandlerOptions {
   readonly now?: () => number
   /** Opened account stores kept for reuse. */
   readonly maxOpenAccounts?: number
+  /** RFC 6638 implicit scheduling and the outbox; without it calendar writes schedule nothing. */
+  readonly scheduler?: Scheduler
   /** Another account's principal (the directory's `principalByAccount`); without it other principals are 404. */
   readonly principalOf?: (account: AccountId, signal: Cancellable) => Promise<DavPrincipal | null>
 }
@@ -99,7 +108,7 @@ export type DavHandler = (request: Request, signal: Cancellable, client?: HttpCl
 
 /** Request bodies other than PUT: PROPFIND, PROPPATCH, MKCOL and REPORT XML. */
 const MAX_XML_BODY = 4 * 1024 * 1024
-const ALLOW = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MKCALENDAR, COPY, MOVE, REPORT'
+const ALLOW = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MKCALENDAR, COPY, MOVE, REPORT, POST'
 const READ = '{DAV:}read' as const
 
 /** The methods a resource of this kind accepts (RFC 9110 §10.2.1 Allow); OPTIONS answers before authentication. */
@@ -109,14 +118,16 @@ function allowFor(path: DavPath | null): string {
       return 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, REPORT'
     case 'collection':
       return path.kind === 'calendar'
-        ? 'OPTIONS, PROPFIND, PROPPATCH, DELETE, MKCOL, MKCALENDAR, REPORT'
-        : 'OPTIONS, PROPFIND, PROPPATCH, DELETE, MKCOL, REPORT'
+        ? 'OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, DELETE, MKCOL, MKCALENDAR, REPORT, POST'
+        : 'OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, DELETE, MKCOL, REPORT'
     case undefined:
       return ALLOW
     default:
       return 'OPTIONS, PROPFIND, PROPPATCH, REPORT'
   }
 }
+
+const stampOf = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
 const isObject = (r: Resource) => r.path.type === 'object'
 const isStoredCollection = (r: Resource) => r.path.type === 'collection' && r.collection !== null
@@ -288,6 +299,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     COPY: (req, path) => copyOrMove(req, path, false),
     MOVE: (req, path) => copyOrMove(req, path, true),
     REPORT: report,
+    POST: (req, path) => outboxPost(req, path, req.signal),
   }
 
   async function handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response> {
@@ -328,6 +340,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       parser: opts.parser,
       vcard: opts.vcard,
       expander: opts.expander,
+      scheduler: opts.scheduler,
       store: (account) => storeOf(account, signal),
       principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
     }
@@ -495,7 +508,8 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
   async function get(req: DavRequest, path: DavPath, head: boolean): Promise<Response> {
     const r = await resolve(req, path, { data: true, parsed: path.type === 'object' && path.kind === 'addressbook' })
     if (!r.exists) throw new DavError(404)
-    if (!isObject(r)) throw new DavError(405, null, { allow: 'OPTIONS, PROPFIND, PROPPATCH, DELETE, REPORT' })
+    if (isStoredCollection(r)) return exportCollection(req, r, head)
+    if (!isObject(r)) throw new DavError(405, null, { allow: 'OPTIONS, PROPFIND, PROPPATCH, REPORT' })
     requirePrivilege(r, READ)
     const o = r.object as StoredObject
     const etag = quoteEtag(o.etag)
@@ -511,6 +525,47 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       'content-length': String(body.byteLength),
     }
     if (o.scheduleTag !== null) headers['schedule-tag'] = `"${o.scheduleTag}"`
+    return new Response(head ? null : (body as Uint8Array<ArrayBuffer>), { status: 200, headers })
+  }
+
+  /**
+   * GET on a calendar or address book: every object in one iCalendar stream (VTIMEZONEs once per TZID) or one vCard
+   * stream, for export and calendar subscription.
+   */
+  async function exportCollection(req: DavRequest, r: Resource, head: boolean): Promise<Response> {
+    requirePrivilege(r, READ)
+    const collection = r.collection as NonNullable<Resource['collection']>
+    const store = await req.store(r.account as AccountId)
+    const zones = new Map<string, JCalComponent>()
+    const comps: JCalComponent[] = []
+    const cards: Uint8Array[] = []
+    for await (const page of store.get(collection.id, null, { data: true, parsed: true }, req.signal))
+      for (const o of page) {
+        const parsed = o.parsed as ParsedObject
+        if (parsed.kind === 'addressbook') {
+          cards.push(o.data as Uint8Array)
+          continue
+        }
+        for (const c of parsed.ical[2])
+          if (c[0] !== 'vtimezone') comps.push(c)
+          else zones.set(String(c[1].find((p) => p[0] === 'tzid')?.[3]), c)
+      }
+    const body =
+      collection.kind === 'addressbook'
+        ? Buffer.concat(cards)
+        : icalendarCodec.serialize([
+            'vcalendar',
+            [
+              ['version', {}, 'text', '2.0'],
+              ['prodid', {}, 'text', '-//Haraka//DAV//EN'],
+              ['x-wr-calname', {}, 'unknown', collection.displayName],
+            ],
+            [...zones.values(), ...comps],
+          ])
+    const headers = {
+      'content-type': collection.kind === 'addressbook' ? 'text/vcard; charset=utf-8' : 'text/calendar; charset=utf-8',
+      'content-length': String(body.byteLength),
+    }
     return new Response(head ? null : (body as Uint8Array<ArrayBuffer>), { status: 200, headers })
   }
 
@@ -540,39 +595,100 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     keepUid(r.object, parsed.index.uid, r.href, k)
     const ifScheduleTag = req.request.headers.get('if-schedule-tag-match')?.trim().replace(/^"|"$/g, '')
     const store = await req.store(path.account)
-    const result = await store.put(
+    const contentType = path.kind === 'addressbook' ? 'text/vcard; charset=utf-8' : 'text/calendar; charset=utf-8'
+    // RFC 6638 §3.2: implicit scheduling for calendar objects outside the scheduling inbox
+    const plan =
+      req.scheduler && parsed.kind === 'calendar' && r.collection.role !== 'inbox'
+        ? planChange(
+            (r.object?.parsed as ParsedCalendar | undefined)?.ical ?? null,
+            parsed.ical,
+            myAddresses(req.principal),
+            stampOf(req.now),
+          )
+        : null
+    let result = await store.put(
       r.collection.id,
       path.name,
       bytes,
       parsed,
       {
         precondition,
-        contentType: path.kind === 'addressbook' ? 'text/vcard; charset=utf-8' : 'text/calendar; charset=utf-8',
+        contentType,
         origin: req.origin,
         ...(ifScheduleTag ? { ifScheduleTagMatch: ifScheduleTag as never } : {}),
+        // RFC 6638 §3.2.10: the organizer's changes move the Schedule-Tag; an attendee's own changes keep it
+        ...(plan?.role === 'organizer' && r.object && { scheduleTag: newScheduleTag() }),
       },
       req.signal,
     )
-    // the bytes are stored as sent, so the ETag may be returned (RFC 4791 §5.3.4, RFC 6352 §6.3.2.3)
-    const headers: Record<string, string> = { etag: quoteEtag(result.etag) }
+    const created = result.created
+    let modified = false
+    if (plan?.role && parsed.kind === 'calendar' && req.scheduler) {
+      const statuses = await sendPlan(
+        plan,
+        {
+          scheduler: req.scheduler,
+          parser: req.parser,
+          principal: req.principal,
+          origin: req.origin,
+          window,
+          signal: req.signal,
+        },
+        parsed.ical,
+      )
+      const status = plan.role === 'organizer' ? statuses : new Map<string, string>()
+      if (status.size || hasForceSend(parsed.ical)) {
+        // RFC 6638 §7.3: the organizer's copy records each attendee's SCHEDULE-STATUS
+        const stored = icalendarCodec.serialize(withScheduleStatus(parsed.ical, status))
+        result = await store.put(
+          r.collection.id,
+          path.name,
+          stored,
+          req.parser.parseObject('calendar', stored, path.name, { window }),
+          {
+            precondition: { type: 'match', etag: result.etag },
+            contentType,
+            origin: req.origin,
+            scheduleTag: result.scheduleTag,
+          },
+          req.signal,
+        )
+        modified = true
+      }
+    }
+    // stored as sent, the ETag may be returned (RFC 4791 §5.3.4, RFC 6352 §6.3.2.3); after scheduling changed it, not
+    const headers: Record<string, string> = modified ? {} : { etag: quoteEtag(result.etag) }
     if (result.scheduleTag !== null) headers['schedule-tag'] = `"${result.scheduleTag}"`
-    return new Response(null, { status: result.created ? 201 : 204, headers })
+    return new Response(null, { status: created ? 201 : 204, headers })
   }
 
   async function remove(req: DavRequest, path: DavPath): Promise<Response> {
-    const r = await resolve(req, path)
+    const r = await resolve(req, path, { parsed: path.type === 'object' && path.kind === 'calendar' })
     if (!r.exists) throw new DavError(404)
     if (path.type === 'object') {
       requireParentPrivilege(r, '{DAV:}unbind')
       const precondition = preconditionOf(req.request, r.object)
       const store = await req.store(path.account)
-      await store.delete(
-        (r.collection as NonNullable<Resource['collection']>).id,
-        path.name,
-        precondition,
-        req.origin,
-        req.signal,
-      )
+      const collection = r.collection as NonNullable<Resource['collection']>
+      await store.delete(collection.id, path.name, precondition, req.origin, req.signal)
+      // RFC 6638 §3.2.1.2 / §3.2.2.3: the organizer cancels, an attendee declines
+      const before = (r.object?.parsed as ParsedCalendar | undefined)?.ical
+      if (req.scheduler && req.parser && before && collection.role !== 'inbox') {
+        const plan = planChange(before, null, myAddresses(req.principal), stampOf(req.now))
+        const window = { start: req.now - req.config.index.past, end: req.now + req.config.index.future }
+        await sendPlan(
+          plan,
+          {
+            scheduler: req.scheduler,
+            parser: req.parser,
+            principal: req.principal,
+            origin: req.origin,
+            window,
+            signal: req.signal,
+          },
+          before,
+        )
+      }
       return new Response(null, { status: 204 })
     }
     if (!isStoredCollection(r)) throw new DavError(403)

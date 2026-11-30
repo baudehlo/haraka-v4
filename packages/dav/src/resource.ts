@@ -20,6 +20,7 @@ import {
   type DavResourceType,
   resourceType,
 } from './privileges.ts'
+import type { Scheduler } from './scheduling/scheduler.ts'
 import { x } from './xml.ts'
 
 /** The authenticated user, as the DAV layer needs it. */
@@ -46,6 +47,7 @@ export interface DavRequest {
   readonly vcard: VCardCodec | undefined
   /** A calendar-query's CALDAV:timezone(-id): floating times in its calendar-data are read in it. */
   readonly floatingZone?: string | null
+  readonly scheduler: Scheduler | undefined
   /** D2's expander; with it the parser's index holds every recurrence instance in its window. */
   readonly expander: RecurrenceExpander | undefined
   /** The account's store; only the user's own account is opened in this release. */

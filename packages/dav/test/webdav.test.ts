@@ -348,7 +348,7 @@ describe('objects', () => {
     assert.equal((await f.request('PUT', `${AB}/default/x.vcf`, { body: card('x', 'X') })).status, 501)
   })
 
-  it('stores calendar objects and refuses GET on collections', async () => {
+  it('stores calendar objects and exports collections on GET', async () => {
     const f = davFixture()
     const res = await f.request('PUT', `${CALS}/default/e.ics`, {
       body: event('e'),
@@ -358,9 +358,30 @@ describe('objects', () => {
     const got = await f.request('GET', `${CALS}/default/e.ics`)
     assert.equal(got.headers.get('content-type'), 'text/calendar; charset=utf-8')
     assert.equal(await got.text(), event('e'))
+    const zone =
+      'BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT'
+    for (const uid of ['z', 'y']) {
+      const body = event(uid)
+        .replace('BEGIN:VEVENT', zone)
+        .replace('DTSTART:20260302T100000Z', 'DTSTART;TZID=Europe/Berlin:20260302T100000')
+      assert.equal((await f.request('PUT', `${CALS}/default/${uid}.ics`, { body })).status, 201)
+    }
     const coll = await f.request('GET', `${CALS}/default/`)
-    assert.equal(coll.status, 405)
-    assert.match(coll.headers.get('allow') ?? '', /PROPFIND/)
+    assert.equal(coll.status, 200)
+    const all = await coll.text()
+    assert.equal(all.match(/BEGIN:VEVENT/g)?.length, 3)
+    assert.equal(all.match(/BEGIN:VTIMEZONE/g)?.length, 1)
+    assert.match(all, /X-WR-CALNAME:/)
+    assert.equal(
+      (await f.request('HEAD', `${CALS}/default/`)).headers.get('content-type'),
+      'text/calendar; charset=utf-8',
+    )
+    await f.request('PUT', `${AB}/default/a.vcf`, { body: card('a', 'A') })
+    await f.request('PUT', `${AB}/default/b.vcf`, { body: card('b', 'B') })
+    assert.equal((await (await f.request('GET', `${AB}/default/`)).text()).match(/BEGIN:VCARD/g)?.length, 2)
+    const outbox = await f.request('GET', `${CALS}/outbox/`)
+    assert.equal(outbox.status, 405)
+    assert.match(outbox.headers.get('allow') ?? '', /PROPFIND/)
     assert.equal((await f.request('GET', `${CALS}/default/none.ics`)).status, 404)
   })
 

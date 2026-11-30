@@ -1,5 +1,6 @@
 import type { CoreHooks } from '@haraka/core'
 import type { DeliverHooks } from '@haraka/deliver'
+import type { ImipHooks } from '@haraka/groupware'
 import type { ImapHooks } from '@haraka/imap'
 import type { MimeBody, MimeNeeds } from '@haraka/message-index'
 import type { OutboundHooks } from '@haraka/queue'
@@ -16,7 +17,8 @@ export interface HarakaHooks
     ImapHooks,
     StoreHooks,
     DeliverHooks,
-    OutboundHooks {}
+    OutboundHooks,
+    ImipHooks {}
 
 /** What a check may declare in `needs`. */
 export interface HarakaNeeds extends SmtpNeeds<MimeBody>, MimeNeeds {}

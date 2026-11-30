@@ -1,11 +1,15 @@
 import { type DirectoryBackend, directoryServiceRef, type Principal, webAuthServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
-import type { AccountId, Cancellable } from '@haraka/core'
+import type { AccountId, Cancellable, HookKernel, ServiceRef } from '@haraka/core'
+import { dkimKeyStoreRef } from '@haraka/outbound'
+import { queueStoreRef } from '@haraka/queue'
 import {
   type GroupwareParser,
   groupwareParser,
   groupwareServiceRef,
+  type ImipHooks,
   type ImipService,
+  imipServiceRef,
   type RecurrenceExpander,
   recurrenceExpander,
   vcardCodec,
@@ -15,6 +19,7 @@ import { davConfigShape } from './config.ts'
 import { createDavHandler, type DavAuthenticator } from './handler.ts'
 import { DAV_PREFIX, WELL_KNOWN_PATHS } from './paths.ts'
 import type { DavPrincipal } from './resource.ts'
+import { createScheduler, itipAppliedRef } from './scheduling/scheduler.ts'
 
 /**
  * The DAV header (RFC 4918 §10.1): no locking (class 2), so Finder-style WebDAV mounts are read-only; calendar and
@@ -105,6 +110,21 @@ export const davService: DavServiceFactory =
         return directoryDavAuthenticator(directory, () => current().main.allow_insecure)(request, client, signal)
       return fromPrincipal(null)
     }
+    const parser = options.parser ?? groupwareParser
+    const scheduler = createScheduler({
+      groupware: () => ctx.services.get(groupwareServiceRef),
+      directory: () => ctx.services.find(directoryServiceRef),
+      queue: () => ctx.services.find(queueStoreRef),
+      dkimKeys: () => ctx.services.find(dkimKeyStoreRef),
+      parser,
+      config: current,
+      log: ctx.log.child({ origin: 'imip' }),
+      me: ctx.me,
+      // HarakaHooks extends ImipHooks: the composed kernel serves the imip_* hooks
+      kernel: ctx.kernel as unknown as HookKernel<ImipHooks>,
+      onApplied: async (applied, signal) => ctx.services.find(itipAppliedRef)?.(applied, signal),
+      ...(options.now && { now: options.now }),
+    })
     const handler = createDavHandler({
       groupware: () => ctx.services.get(groupwareServiceRef),
       authenticate,
@@ -116,7 +136,8 @@ export const davService: DavServiceFactory =
       config: current,
       log: ctx.log.child({ origin: 'dav' }),
       // groupwareParser expands recurrences with recurrenceExpander by default (d2-recur)
-      parser: options.parser ?? groupwareParser,
+      parser,
+      scheduler,
       vcard: vcardCodec,
       expander: options.expander ?? recurrenceExpander,
       ...(options.now && { now: options.now }),
@@ -129,6 +150,7 @@ export const davService: DavServiceFactory =
     return {
       name: 'dav',
       http: [dav, ...wellKnownMounts()],
+      provides: [{ ref: imipServiceRef as ServiceRef<unknown>, impl: options.imip ?? scheduler }],
       health: () => [
         {
           name: 'dav',

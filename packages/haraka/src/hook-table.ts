@@ -107,6 +107,11 @@ export function createHookTable(
     ...(deliverHookTable as unknown as Record<keyof DeliverHooks, HookInfo<never>>),
     pre_send_trans_email: t('lifecycle'),
     ...(outboundHookTable as unknown as Record<Exclude<keyof OutboundHooks, 'pre_send_trans_email'>, HookInfo<never>>),
+    // the scheduling service's hooks (d0-dav D21): the target is an ImipEvent, whose `account` the log lines carry
+    imip_send: generic('transform', ['discard', 'reject']),
+    imip_sent: generic('observe'),
+    imip_receive: generic('decide', ['accept', 'discard']),
+    imip_received: generic('observe'),
   }
   return { ...table, ...overrides } as HookTable<HarakaHooks>
 }

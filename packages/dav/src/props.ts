@@ -332,6 +332,23 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     applies: is('addressbook'),
     value: () => ['i;ascii-casemap', 'i;octet', 'i;unicode-casemap'].map((c) => x(CARD('supported-collation'), {}, c)),
   },
+  {
+    name: CAL('calendar-user-type'),
+    applies: is('principal'),
+    value: () => ['INDIVIDUAL'],
+  },
+  {
+    // RFC 6638 §9.2: where the scheduling server puts new invitations
+    name: CAL('schedule-default-calendar-URL'),
+    applies: is('schedule-inbox'),
+    async value(r, req) {
+      const store = await req.store(r.account as NonNullable<Resource['account']>)
+      const calendar = (await store.collections('calendar', req.signal)).find((c) => c.role === 'default')
+      return calendar
+        ? [href(davHref({ type: 'collection', kind: 'calendar', account: r.account as never, name: calendar.name }))]
+        : null
+    },
+  },
   calendarDataProperty,
   addressDataProperty,
 ]

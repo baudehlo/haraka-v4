@@ -15,7 +15,12 @@
     "@haraka/auth": "*",
     "@haraka/config": "*",
     "@haraka/core": "*",
+    "@haraka/deliver": "*",
     "@haraka/groupware": "*",
+    "@haraka/message-index": "*",
+    "@haraka/outbound": "*",
+    "@haraka/queue": "*",
+    "@haraka/store": "*",
     "haraka": "*"
   },
   "files": [

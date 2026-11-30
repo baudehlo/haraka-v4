@@ -26,7 +26,8 @@ import { WebPush } from './push/subscription.ts'
 import type { VapidKeys } from './push/vapid.ts'
 import { CloseCode, upgradeWebSocket } from './push/websocket.ts'
 import { CalendarAlerts } from './calendars/alerts.ts'
-import { Groupware } from './calendars/gw.ts'
+import { Groupware, type SchedulingSender } from './calendars/gw.ts'
+import { type NotificationInput, recordCalendarEventNotification } from './calendars/notification.ts'
 import {
   CALENDAR_CAPABILITIES,
   type CalendarLimits,
@@ -74,6 +75,8 @@ export interface JmapServerOptions {
   readonly groupware?: GroupwareService
   /** D2's recurrence expander for the groupware parser and JMAP Calendars. */
   readonly expander?: RecurrenceExpander
+  /** D6 scheduling for `sendSchedulingMessages`; without it scheduling changes are refused. */
+  readonly schedule?: SchedulingSender
   /** JMAP Calendars (`jmap.ini [calendars] enabled`); needs `groupware`. Default on (d0-dav D16). */
   readonly calendars?: boolean
   /** draft-35 §1.5.1 account limits; default `DEFAULT_CALENDAR_LIMITS`. */
@@ -161,6 +164,8 @@ export interface JmapServer {
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>
   /** Open accounts and live push channels. */
   stats(): { accounts: number; channels: number }
+  /** Records a draft-35 §7 CalendarEventNotification for `principal`'s account (an applied iTIP message, D6). */
+  calendarNotification(principal: JmapPrincipal, n: NotificationInput): Promise<string>
   close(): Promise<void>
 }
 
@@ -193,6 +198,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         ...(opts.expander ? { expander: opts.expander } : {}),
         log: opts.log,
         calendars: opts.calendars ?? true,
+        ...(opts.schedule ? { schedule: opts.schedule } : {}),
         onOpen: async (account, store, signal) => {
           await migrateMetadataContacts(account, store, groupware as Groupware, signal)
         },
@@ -679,6 +685,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     call,
     upgrade,
     stats: () => ({ accounts: accounts.size, channels: channels.size }),
+    calendarNotification: async (principal, n) => recordCalendarEventNotification(await openAccount(principal), n),
     async close() {
       if (closed) return
       closed = true

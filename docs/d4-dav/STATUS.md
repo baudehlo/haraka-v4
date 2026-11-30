@@ -24,8 +24,9 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
 - Oracles: tsdav (MIT) client test (discovery via well-known, address book listing, create/read/update with
   If-Match, 412 on a stale ETag, sync-collection, delete). CalDAVTester (Apache-2.0) CardDAV suites in a
   `python:2.7-slim` container: 223 tests, 129 ok, 37 skipped (features we do not claim), 57 documented differences in
-  `conformance/dav/expected.json`, 0 unexpected. With the CalDAV suites (27 files, no scheduling or sharing): 734
-  tests, 437 ok, 182 skipped, 115 documented differences (58 CalDAV), 0 unexpected. Radicale 3.9.2 black-box differential: 32 steps, 11 differences,
+  `conformance/dav/expected.json`, 0 unexpected. With the CalDAV suites (27 files plus 5 scheduling files, no sharing): 1159
+  tests, 648 ok, 187 skipped, 324 documented differences, 0 unexpected. Most scheduling differences are
+  CalendarServer's urn:x-uid: address rewriting and the inbox-count cascades after it. Radicale 3.9.2 black-box differential: 32 steps, 11 differences,
   each documented in `conformance/dav/radicale-expected.json` (every one is Radicale departing from an RFC, a layout
   difference, or 200 vs 204); sync, query and multiget answers match.
 - Tests: `packages/dav/test` (XML, WebDAV, CardDAV, units), `packages/haraka/test/dav.test.ts` (SQLite composition,
@@ -41,6 +42,17 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
 - Composition: `@haraka/dav` gets `recurrenceExpander` (JMAP defaults to it); the store's verify parses with
   `groupwareParser`. Tested end to end in `packages/haraka/test/dav.test.ts` (CalDAV beyond the index window, JMAP
   `expandRecurrences`, verify without problems).
+
+- Scheduling (WP-D6, RFC 6638 / 5546 / 6047): implicit scheduling on CalDAV PUT/DELETE (organizer REQUEST/CANCEL,
+  attendee REPLY, SCHEDULE-AGENT, SCHEDULE-FORCE-SEND, SCHEDULE-STATUS, Schedule-Tag rules), local delivery into the
+  attendee's calendar and scheduling inbox, iMIP out through the outbound queue (DKIM-signed), iMIP in as the native
+  `imip` plugin on `delivered_local` (alignment, `dav.ini [scheduling]` policy, `imip_*` hooks composed into
+  HarakaHooks), free-busy by outbox POST, schedule-default-calendar-URL, calendar-user-type. JMAP
+  `sendSchedulingMessages` goes through the same scheduler; applied iTIP records CalendarEventNotifications. GET
+  exports a calendar or address book. End to end: `packages/haraka/test/scheduling.test.ts` (CalDAV invite → bob's
+  calendar locally, carol by iMIP in the queue, carol's REPLY through SMTP → alice's PARTSTAT; JMAP notification and
+  JMAP-sent invitation).
+- R7(a): an object's own VTIMEZONE wins over IANA rules (`customZones`, groupware).
 
 ## Gaps
 

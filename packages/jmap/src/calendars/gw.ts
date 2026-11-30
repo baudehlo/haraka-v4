@@ -13,6 +13,7 @@ import {
   indexWindow,
   intlTimeZones,
   type IndexOptions,
+  type JCal,
   type ParsedCalendar,
   type ParsedCard,
   type RecurrenceExpander,
@@ -21,6 +22,7 @@ import {
 } from '@haraka/groupware'
 import type { JmapAccount } from '../account.ts'
 import type { MethodContext } from '../dispatch.ts'
+import type { JmapPrincipal } from '../protocol.ts'
 import { MethodError, SetError } from '../errors.ts'
 
 /**
@@ -33,6 +35,14 @@ export function parseGwState(state: string): SyncToken | null {
   return /^g(0|[1-9]\d{0,18})$/.test(state) ? BigInt(state.slice(1)) : null
 }
 
+/** Sends the iTIP messages a calendar change by `principal` implies (D6, RFC 6638 implicit scheduling). */
+export type SchedulingSender = (
+  principal: JmapPrincipal,
+  before: JCal | null,
+  after: JCal | null,
+  signal?: Cancellable,
+) => Promise<void>
+
 export interface GroupwareOptions {
   readonly service: GroupwareService
   readonly parser: GroupwareParser
@@ -41,6 +51,8 @@ export interface GroupwareOptions {
   readonly log: Logger
   /** JMAP Calendars is on (`jmap.ini [calendars] enabled`). */
   readonly calendars?: boolean
+  /** `sendSchedulingMessages`; without it a change that would schedule fails with `noSupportedScheduleMethods`. */
+  readonly schedule?: SchedulingSender
   /** Runs once per account, before its first use (the D29 contacts migration). */
   readonly onOpen?: (account: JmapAccount, store: GroupwareStore, signal?: Cancellable) => Promise<void>
 }
@@ -70,6 +82,7 @@ export class Groupware {
   readonly codec: ICalendarCodec
   readonly log: Logger
   readonly calendars: boolean
+  readonly schedule: SchedulingSender | undefined
   readonly #onOpen: GroupwareOptions['onOpen']
   readonly #open = new WeakMap<JmapAccount, Opened>()
 
@@ -80,6 +93,7 @@ export class Groupware {
     this.codec = createICalendarCodec(opts.expander ? { expander: opts.expander } : {})
     this.log = opts.log
     this.calendars = opts.calendars ?? false
+    this.schedule = opts.schedule
     this.#onOpen = opts.onOpen
   }
 

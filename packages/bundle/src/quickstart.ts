@@ -143,6 +143,8 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
       'junk_classify',
       '# Native DKIM signing of outgoing mail with the keys in config/dkim (onboard manages them).',
       'dkim_sign',
+      '# Calendar invitations and replies arriving by mail (iMIP) update the recipient calendars (dav.ini [scheduling]).',
+      'imip',
       '',
     ].join('\n'),
     'config/log.ini': ini({ main: { level: 'info', format: 'text' } }),

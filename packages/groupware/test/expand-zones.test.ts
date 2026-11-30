@@ -264,7 +264,7 @@ describe('VTIMEZONE evaluation (RFC 5545 §3.6.5, RFC 7809)', () => {
     assert.equal(take(bare)[0]?.utcStart, Date.UTC(2024, 2, 8, 9, 30))
   })
 
-  it('withVTimezones leaves IANA names and unknown zones to the base source', () => {
+  it('withVTimezones leaves zones the object does not define, or defines without observances, to the base source', () => {
     const jcal = icalendarCodec.parse(ical(...RFC_NEW_YORK))
     const zones = withVTimezones(jcal, intlTimeZones)
     assert.equal(zones.offset('Europe/Paris', 0), 3600_000)
@@ -274,12 +274,40 @@ describe('VTIMEZONE evaluation (RFC 5545 §3.6.5, RFC 7809)', () => {
     assert.equal(zones.toUtc('RFC-New-York', 'garbage'), null)
     assert.equal(zones.offset('RFC-New-York', Date.UTC(2024, 6, 1)), -4 * HOUR)
     const plain = icalendarCodec.parse(ical('BEGIN:VTIMEZONE', 'TZID:Europe/Paris', 'END:VTIMEZONE'))
-    assert.equal(withVTimezones(plain, intlTimeZones), intlTimeZones)
+    assert.equal(withVTimezones(plain, intlTimeZones).offset('Europe/Paris', 0), 3600_000)
     const empty = withVTimezones(
       icalendarCodec.parse(ical('BEGIN:VTIMEZONE', 'TZID:Empty', 'END:VTIMEZONE')),
       intlTimeZones,
     )
     assert.equal(empty.offset('Empty', 0), null)
     assert.equal(empty.toUtc('Empty', '2024-01-01T00:00:00'), null)
+  })
+
+  it("withVTimezones lets the object's own definition win over an IANA name (RFC 7809 §3)", () => {
+    // Brazil/East as a 2007 client wrote it: daylight saving from October, which IANA dropped in 2019
+    const brazil = icalendarCodec.parse(
+      ical(
+        'BEGIN:VTIMEZONE',
+        'TZID:Brazil/East',
+        'BEGIN:STANDARD',
+        'TZOFFSETFROM:-0200',
+        'TZOFFSETTO:-0300',
+        'DTSTART:20080217T000000',
+        'RRULE:FREQ=YEARLY;BYMONTH=2;BYDAY=3SU',
+        'END:STANDARD',
+        'BEGIN:DAYLIGHT',
+        'TZOFFSETFROM:-0300',
+        'TZOFFSETTO:-0200',
+        'DTSTART:20071014T000000',
+        'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=2SU',
+        'END:DAYLIGHT',
+        'END:VTIMEZONE',
+      ),
+    )
+    const zones = withVTimezones(brazil, intlTimeZones)
+    assert.equal(intlTimeZones.toUtc('America/Sao_Paulo', '2026-12-11T12:00:00'), Date.UTC(2026, 11, 11, 15))
+    assert.equal(zones.toUtc('Brazil/East', '2026-12-11T12:00:00'), Date.UTC(2026, 11, 11, 14))
+    assert.equal(zones.toUtc('America/Sao_Paulo', '2026-12-11T12:00:00'), Date.UTC(2026, 11, 11, 14))
+    assert.equal(zones.offset('Europe/Paris', 0), 3600_000)
   })
 })
