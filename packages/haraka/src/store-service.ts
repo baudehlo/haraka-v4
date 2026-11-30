@@ -4,6 +4,7 @@ import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-
 import { schema } from '@haraka/config'
 import { HarakaError } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
+import { directoryServiceRef } from '@haraka/auth'
 import { davConfigShape } from '@haraka/dav'
 import { groupwareServiceRef } from '@haraka/groupware'
 import {
@@ -135,6 +136,19 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
     driver: groupwareDriver,
     notifier: createInProcessNotifier(),
     ensureAccount: (account, signal) => service.ensureAccount(account, signal),
+    // D28: the directory's STORAGE limit less what mail uses; the directory may be composed after the store
+    storageQuota: async (account, signal) => {
+      const owner = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal)
+      const limit = owner?.quota?.storage ?? null
+      if (limit === null) return null
+      const mail = await service.open(account, signal)
+      try {
+        const roots = await mail.quota(signal)
+        return Math.max(0, limit - (roots[0]?.resources.get('STORAGE')?.usage ?? 0))
+      } finally {
+        await mail.close()
+      }
+    },
     ...(await groupwareSettings(ctx)),
   })
   return {
