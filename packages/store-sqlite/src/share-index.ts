@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { AccountId, Grantee, PrincipalId, TenantId } from '@haraka/core'
 import type { ShareIndexDriver, ShareIndexEntry } from '@haraka/store'
@@ -37,6 +39,7 @@ const toEntry = (r: Row): ShareIndexEntry => ({
  * (WAL, a busy timeout). Discovery only (SH15): `haraka store verify` rebuilds it from the accounts.
  */
 export function createSqliteShareIndex(file: string): ShareIndexDriver {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000')
   db.exec(SCHEMA)

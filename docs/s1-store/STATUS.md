@@ -23,6 +23,8 @@ directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [reque
 - **Admin API** (`@haraka/auth`): `GET /api/v1/accounts/:account/shares`, `PUT`/`DELETE …/shares/:grantee`
   (body `{ rights: { mailbox?, calendar?, addressbook? }, send: 'as' | 'on-behalf' | null }`; grantee = id, login,
   address, `$group` or `anyone`), `GET`/`PUT …/sharing-settings` (`{ seen }`).
+- **LDAP**: groups through `memberOf` (transitive), `$group` and principal search (`LdapDirectory.search`).
+- **`haraka store verify [--repair] [account...]`**: mail verify and the share index over the running server.
 - **Index verify/repair**: `SharingService.verifyIndex(accounts, repair)` (SH15); crash loop
   `packages/store-sqlite/test/sharing-crash.test.ts` (kill -9 while granting: acknowledged grants survive, index
   repairs to clean).
@@ -52,10 +54,9 @@ directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [reque
 
 ## Gaps (milestone 2, in progress)
 
-- LDAP: principal search for share dialogs; group membership already works through `memberOf`.
+- A routed directory (internal + LDAP by domain) searches only the internal one (`admin.listPrincipals`).
 - Per-user calendar merge/split: S4 built them in `packages/dav/src/per-user.ts` (DAV VALARM overlay); a sharee's PUT
   needs `w`, `2` as organizer, or `1` for an RSVP (S1-27).
-- `haraka store verify` CLI wiring of `SharingService.verifyIndex` (packages/haraka is s-server's; see requests.md).
 - Orphans (S1-24): per-user mail rows of forgotten principals, ACL rows of deleted collections.
 
 ## Re-run

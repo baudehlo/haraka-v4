@@ -92,6 +92,11 @@ export interface DirectoryBackend {
   webauthn?: WebAuthnStore
   /** Admin API CRUD; present when `capabilities.write`. */
   admin?: DirectoryAdmin
+  /** Read-only backends (LDAP): principals for share dialogs, as `DirectoryAdmin.listPrincipals`. */
+  search?(
+    query: PrincipalQuery,
+    signal?: Cancellable,
+  ): Promise<{ readonly items: readonly Principal[]; readonly next: string | null }>
 }
 
 export interface WebAuthnCredential {
