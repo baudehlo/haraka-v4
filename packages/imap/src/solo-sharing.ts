@@ -35,7 +35,11 @@ export function soloSharing(store: StoreService): SharingService {
       notifier,
       ensureAccount: (account, signal) => store.ensureAccount(account, signal),
     }),
-    driver: groupwareSharingDriver({ groupware: driver, index: createMemoryShareIndex(), defaults: DEFAULT_GROUPWARE_DEFAULTS }),
+    driver: groupwareSharingDriver({
+      groupware: driver,
+      index: createMemoryShareIndex(),
+      defaults: DEFAULT_GROUPWARE_DEFAULTS,
+    }),
     principals: {
       principal: async (id) => self(id),
       byAccount: async (account) => self(account),

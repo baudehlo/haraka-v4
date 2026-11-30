@@ -233,6 +233,24 @@ interface Selection {
 /** One text for unknown and missing mailboxes (DESIGN §6 invariant 2). */
 const NO_MAILBOX = 'Mailbox does not exist'
 
+const hidden = (err: unknown): boolean => err instanceof StoreError && err.code === 'STORE_NO_MAILBOX'
+
+/** Commands on the selected mailbox (RFC 9051 §6.4 and extensions). */
+const SELECTED_STATE = new Set<CommandName>([
+  'CLOSE',
+  'UNSELECT',
+  'EXPUNGE',
+  'SEARCH',
+  'FETCH',
+  'STORE',
+  'COPY',
+  'MOVE',
+  'SORT',
+  'THREAD',
+  'REPLACE',
+  'UIDBATCHES',
+])
+
 const refusal = (err: unknown): boolean =>
   err instanceof StoreError && (err.code === 'STORE_NO_PERMISSION' || err.code === 'STORE_NO_MAILBOX')
 
@@ -655,7 +673,13 @@ export class ImapSession {
     try {
       reply = (await this.#commandHook(cmd)) ?? (await this.#dispatch(cmd))
     } catch (err) {
-      reply = { responses: [this.#failure(cmd.tag, err)] }
+      // SH16, RFC 4314 §5.1.1: the selected mailbox no longer known (access revoked) is a refusal, not a disappearance
+      const revoked = this.#state === 'selected' && SELECTED_STATE.has(cmd.name) && hidden(err)
+      reply = {
+        responses: [
+          revoked ? tagged(cmd.tag, 'NO', 'Permission denied', { code: 'NOPERM' }) : this.#failure(cmd.tag, err),
+        ],
+      }
     } finally {
       this.#streamed = []
     }
@@ -1672,7 +1696,9 @@ export class ImapSession {
             }
             break
           case 'mailbox-delete':
-            view.deleted = true
+            // in another's account this is also a revoked `l` (the view cannot tell them apart): the session stays
+            // selected and its commands answer NO [NOPERM] (SH16); the own mailbox gone ends the session
+            if (this.#sel?.store === this.#st) view.deleted = true
             break
           case 'mailbox-rename':
             view.mailbox = { ...view.mailbox, name: c.to }
@@ -1703,12 +1729,7 @@ export class ImapSession {
       const arrived = view.arrived.splice(0)
       view.append(arrived)
       out.push({ type: 'EXISTS', count: view.exists })
-      for (const uid of this.#deps.shared.claimRecent(
-        this.#vs.account,
-        view.mailbox.id,
-        arrived,
-        !view.readOnly,
-      ))
+      for (const uid of this.#deps.shared.claimRecent(this.#vs.account, view.mailbox.id, arrived, !view.readOnly))
         view.recent.add(uid)
       if (!this.#rev2) out.push({ type: 'RECENT', count: view.recentCount })
     }
@@ -2406,7 +2427,8 @@ export class ImapSession {
       if (!account) return no('No such quota root', 'NONEXISTENT')
       ;({ view, prefix } = account)
     }
-    const rootName = (name: string) => (prefix ? [prefix.slice(0, -DELIMITER.length), name].filter(Boolean).join(DELIMITER) : name)
+    const rootName = (name: string) =>
+      prefix ? [prefix.slice(0, -DELIMITER.length), name].filter(Boolean).join(DELIMITER) : name
     const roots = await view.quota(signal)
     const principal = await this.#deps.directory?.principal(view.owner.id, signal)
     const limits: Record<string, number | null | undefined> = {
@@ -2625,7 +2647,12 @@ export class ImapSession {
       const subscribed = new Set(account ? [] : await view.subscriptions(signal))
       for (const mb of await view.mailboxes(signal))
         if (mb.selectable)
-          all.push({ view, prefix, mb: account || !subscribed.has(mb.name) ? mb : { ...mb, subscribed: true }, name: prefix + mb.name })
+          all.push({
+            view,
+            prefix,
+            mb: account || !subscribed.has(mb.name) ? mb : { ...mb, subscribed: true },
+            name: prefix + mb.name,
+          })
     }
     const out = new Map<string, Found>()
     const add = (f: Found | undefined) => {
@@ -2683,7 +2710,9 @@ export class ImapSession {
       if (!set) continue
       const uids = selected ? [...uidsOf(set)].filter((u) => selected.has(u)) : [...uidsOf(set)]
       if (!uids.length && !names.has('COUNT')) continue
-      const modseq = usesModseq(cmd.keys) ? await this.#maxModseqIn(view, mb.id, reportedOf(uids, cmd.return)) : undefined
+      const modseq = usesModseq(cmd.keys)
+        ? await this.#maxModseqIn(view, mb.id, reportedOf(uids, cmd.return))
+        : undefined
       const data = this.#esearch(cmd.tag, true, uids, cmd.return, modseq, uids)
       if (data) out.push({ type: 'ESEARCH', data: { ...data, mailbox: { name, uidValidity: mb.uidValidity } } })
     }

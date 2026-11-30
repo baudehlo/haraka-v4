@@ -95,7 +95,9 @@ export class SessionAccounts {
   }
 
   /** The own account, then every other one the actor can open, with their wire prefixes. */
-  async all(): Promise<{ readonly view: MailView; readonly prefix: string; readonly account: AccessibleAccount | null }[]> {
+  async all(): Promise<
+    { readonly view: MailView; readonly prefix: string; readonly account: AccessibleAccount | null }[]
+  > {
     const out: { view: MailView; prefix: string; account: AccessibleAccount | null }[] = [
       { view: this.own, prefix: '', account: null },
     ]
@@ -113,4 +115,3 @@ export class SessionAccounts {
     await Promise.all([this.own.close(), ...views.map((v) => v.close())])
   }
 }
-
