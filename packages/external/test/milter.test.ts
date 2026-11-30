@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict'
+import { after, describe, it } from 'node:test'
+import { Client, memoryQueue, start } from '../../haraka/test/support.ts'
+import { milterPlugin } from '../src/index.ts'
+import { Action, Command, MacroStage, Protocol, Response } from '../src/milter/protocol.ts'
+import { type FakeMilter, fakeMilter, indexed, reply } from './support/milter.ts'
+
+const cleanup: (() => Promise<void>)[] = []
+after(async () => {
+  for (const c of cleanup.reverse()) await c()
+})
+
+async function milter(opts: Parameters<typeof fakeMilter>[0] = {}): Promise<FakeMilter> {
+  const m = await fakeMilter(opts)
+  cleanup.push(m.close)
+  return m
+}
+
+/** A library-mode server with the milter plugin and the given `[milter.*]` sections. */
+async function server(sections: Record<string, Record<string, unknown>>) {
+  const queue = memoryQueue()
+  const s = await start({ plugins: ['milter'], external: sections }, { queue, plugins: [milterPlugin] })
+  cleanup.push(s.stop)
+  return { ...s, queue }
+}
+
+const MSG = 'From: <a@x.test>\r\nTo: <b@example.com>\r\nSubject: hello\r\n\r\nbody line\r\n'
+
+/** A command's reply, or `closed` once the server hung up. */
+const ask = (c: Client, line: string): Promise<string> =>
+  Promise.race([c.send(line), c.closed.then(() => 'closed')])
+
+/** One SMTP transaction; returns each reply. */
+async function send(port: number, rcpts = ['b@example.com'], msg = MSG) {
+  const c = await Client.connect(port)
+  const replies: Record<string, string> = { greeting: await c.read() }
+  replies.ehlo = await ask(c, 'EHLO client.test')
+  replies.mail = await ask(c, 'MAIL FROM:<a@x.test> SIZE=100')
+  const rcpt: string[] = []
+  for (const r of rcpts) rcpt.push(await ask(c, `RCPT TO:<${r}>`))
+  replies.rcpt = rcpt.join('|')
+  replies.data = await ask(c, 'DATA')
+  if (replies.data.startsWith('354')) replies.dot = await ask(c, `${msg}.`)
+  replies.quit = await ask(c, 'QUIT')
+  c.close()
+  return replies
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 50))
+
+describe('milter client against a scripted milter', () => {
+  it('sends every stage with macros and queues the message', async () => {
+    const m = await milter()
+    const s = await server({ 'milter.test': { socket: m.socket } })
+    const r = await send(s.port)
+    assert.match(r.dot as string, /^250/)
+    await settle()
+    const trace = m.trace().join('')
+    assert.equal(trace, 'ODCHDMDRDTLLLLNBDEQ')
+    const seen = m.connections[0] ?? []
+    const connect = seen.find((c) => c.code === Command.connect)
+    assert.equal(connect?.strings[0], '[127.0.0.1]')
+    const mail = seen.find((c) => c.code === Command.mail)
+    assert.deepEqual(mail?.strings, ['<a@x.test>', 'SIZE=100'])
+    const macros = seen.filter((c) => c.code === Command.macro).map((c) => c.strings.join('|'))
+    assert.ok(
+      macros.some((m) => m.startsWith('Cj|mx.test')),
+      macros.join('\n'),
+    )
+    assert.equal(s.queue.items.size, 1)
+  })
+
+  it('applies end-of-message modifications', async () => {
+    const m = await milter({
+      script: (cmd) =>
+        cmd.code === Command.bodyEnd
+          ? [
+              reply(Response.addHeader, 'X-Spam', 'Yes'),
+              indexed(Response.insertHeader, 0, 'X-Top', 'first'),
+              indexed(Response.changeHeader, 1, 'Subject', '[SPAM] hello'),
+              reply(Response.addRcpt, '<c@example.com>'),
+              reply(Response.delRcpt, '<b@example.com>'),
+              reply(Response.changeFrom, '<bounce@x.test>'),
+              reply(Response.accept),
+            ]
+          : undefined,
+    })
+    const s = await server({ 'milter.test': { socket: m.socket } })
+    const r = await send(s.port)
+    assert.match(r.dot as string, /^250/)
+    const [queued] = [...s.queue.items.values()]
+    const text = queued?.body.toString() ?? ''
+    assert.match(text, /^X-Top: first\r\n/)
+    assert.match(text, /X-Spam: Yes\r\n/)
+    assert.match(text, /Subject: \[SPAM\] hello\r\n/)
+    assert.doesNotMatch(text, /Subject: hello/)
+    assert.deepEqual(
+      queued?.item.rcpts.map((x) => String(x.address)),
+      ['<c@example.com>'],
+    )
+    assert.equal(String(queued?.item.mailFrom), '<bounce@x.test>')
+  })
+
+  it('maps refusals at each stage to replies', async () => {
+    const cases: [string, Buffer, keyof Awaited<ReturnType<typeof send>>, RegExp][] = [
+      [Command.connect, reply(Response.reject), 'greeting', /^554 Command rejected/],
+      [Command.helo, reply(Response.tempfail), 'ehlo', /^451 Service unavailable/],
+      [Command.mail, reply(Response.replyCode, '553 5.1.8 bad sender'), 'mail', /^553 5\.1\.8 bad sender/],
+      [Command.rcpt, reply(Response.reject), 'rcpt', /^550 5\.7\.1 Command rejected/],
+      [Command.data, reply(Response.replyCode, '452 4.3.1 full'), 'data', /^452 4\.3\.1 full/],
+      [Command.header, reply(Response.reject), 'dot', /^550 5\.7\.1/],
+      [Command.endOfHeaders, reply(Response.tempfail), 'dot', /^451/],
+      [Command.body, reply(Response.reject), 'dot', /^550/],
+      [
+        Command.bodyEnd,
+        reply(Response.replyCode, '550-5.7.1 first\r\n550 5.7.1 second'),
+        'dot',
+        /^550-5\.7\.1 first\n550 5\.7\.1 second/,
+      ],
+      [Command.bodyEnd, reply(Response.replyCode, '421 4.7.0 go away'), 'dot', /^421 4\.7\.0 go away/],
+      [Command.bodyEnd, reply(Response.replyCode, '550 4.7.0 wrong class'), 'dot', /^550 5\.7\.1 wrong class/],
+    ]
+    for (const [code, answer, where, want] of cases) {
+      const m = await milter({ script: (cmd) => (cmd.code === code ? [answer] : undefined) })
+      const s = await server({ 'milter.test': { socket: m.socket } })
+      const c = await Client.connect(s.port)
+      const r: Record<string, string> = { greeting: await c.read() }
+      if (where !== 'greeting') {
+        r.ehlo = await ask(c, 'EHLO client.test')
+        r.mail = await ask(c, 'MAIL FROM:<a@x.test>')
+        r.rcpt = await ask(c, 'RCPT TO:<b@example.com>')
+        r.data = await ask(c, 'DATA')
+        if (r.data.startsWith('354')) r.dot = await ask(c, `${MSG}.`)
+      }
+      c.close()
+      assert.match(r[where] ?? '', want, `${code} → ${r[where]}`)
+      assert.equal(s.queue.items.size, 0, code)
+    }
+  })
+
+  it('discards and quarantines', async () => {
+    for (const [code, answer] of [
+      [Command.rcpt, [reply(Response.discard)]],
+      [Command.bodyEnd, [reply(Response.discard)]],
+      [Command.connect, [reply(Response.discard)]],
+      [Command.bodyEnd, [reply(Response.quarantine, 'held for review'), reply(Response.continue)]],
+    ] as const) {
+      const m = await milter({ script: (cmd) => (cmd.code === code ? [...answer] : undefined) })
+      const s = await server({ 'milter.test': { socket: m.socket } })
+      const r = await send(s.port)
+      assert.match(r.dot as string, /^250/)
+      assert.equal(s.queue.items.size, 0)
+      assert.match(s.log.text(), /milter test: discard|message quarantineed|quarantine/)
+    }
+  })
+
+  it('stops calling a milter that accepted the session or the message', async () => {
+    const m = await milter({ script: (cmd) => (cmd.code === Command.connect ? [reply(Response.accept)] : undefined) })
+    const s = await server({ 'milter.test': { socket: m.socket } })
+    await send(s.port)
+    await settle()
+    assert.equal(m.trace().join(''), 'ODCQ')
+    const m2 = await milter({ script: (cmd) => (cmd.code === Command.mail ? [reply(Response.accept)] : undefined) })
+    const s2 = await server({ 'milter.test': { socket: m2.socket } })
+    const r = await send(s2.port)
+    assert.match(r.dot as string, /^250/)
+    await settle()
+    assert.equal(m2.trace().join(''), 'ODCHDMQ')
+  })
+
+  it('honours negotiated skips, no-reply steps, macro lists and leading spaces', async () => {
+    const m = await milter({
+      protocol:
+        Protocol.noHelo |
+        Protocol.noRcpt |
+        Protocol.noReplyConnect |
+        Protocol.noReplyMail |
+        Protocol.noReplyHeader |
+        Protocol.noReplyBody |
+        Protocol.noReplyEndOfHeaders |
+        Protocol.noReplyData |
+        Protocol.headerLeadingSpace,
+      macros: { [MacroStage.connect]: '{client_addr} {client_port} {unknown_macro}', [MacroStage.mail]: '{mail_addr}' },
+      script: (cmd) =>
+        cmd.code === Command.bodyEnd
+          ? [reply(Response.addHeader, 'X-Lead', ' spaced'), reply(Response.continue)]
+          : undefined,
+    })
+    const s = await server({ 'milter.test': { socket: m.socket } })
+    const r = await send(s.port)
+    assert.match(r.dot as string, /^250/)
+    await settle()
+    const seen = m.connections[0] ?? []
+    assert.equal(m.trace().join(''), 'ODCDMDTLLLLNBDEQ')
+    assert.deepEqual(seen[1]?.strings.slice(0, 3), ['C{client_addr}', '127.0.0.1', '{client_port}'])
+    assert.deepEqual(seen[3]?.strings, ['M{mail_addr}', 'a@x.test'])
+    assert.equal(seen.find((c) => c.code === Command.header)?.strings[1]?.[0], ' ')
+    const [queued] = [...s.queue.items.values()]
+    assert.match(queued?.body.toString() ?? '', /X-Lead: spaced\r\n/)
+  })
+
+  it('sends large bodies in 65535-byte chunks and stops at SMFIR_SKIP', async () => {
+    const big = `${MSG.trimEnd()}\r\n${'x'.repeat(998)}\r\n`.repeat(1) + `${'y'.repeat(998)}\r\n`.repeat(200)
+    const m = await milter({
+      protocol: Protocol.skip,
+      script: (cmd, all) =>
+        cmd.code === Command.body && all.filter((c) => c.code === Command.body).length === 2
+          ? [reply(Response.skip)]
+          : undefined,
+    })
+    const s = await server({ 'milter.test': { socket: m.socket } })
+    const r = await send(s.port, ['b@example.com'], big)
+    assert.match(r.dot as string, /^250/)
+    const bodies = (m.connections[0] ?? []).filter((c) => c.code === Command.body)
+    assert.equal(bodies.length, 2)
+    assert.equal(bodies[0]?.data.length, 65_535)
+  })
+
+  it('keeps waiting through progress replies', async () => {
+    const m = await milter({
+      script: (cmd) =>
+        cmd.code === Command.bodyEnd ? [reply(Response.progress), reply(Response.progress)] : undefined,
+    })
+    const late = await milter({})
+    void late
+    const s = await server({ 'milter.test': { socket: m.socket, timeout_ms: 300 } })
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO client.test')
+    await c.send('MAIL FROM:<a@x.test>')
+    await c.send('RCPT TO:<b@example.com>')
+    await c.send('DATA')
+    const dot = c.send(`${MSG}.`)
+    // the milter answered progress twice and then nothing: the timeout re-arms after each, then fires
+    assert.match(await dot, /^451 4\.7\.1/)
+    c.close()
+  })
+
+  it("runs several milters in file order; each sees the previous one's header edits", async () => {
+    const first = await milter({
+      script: (cmd) =>
+        cmd.code === Command.bodyEnd
+          ? [reply(Response.addHeader, 'X-First', '1'), reply(Response.continue)]
+          : undefined,
+    })
+    const second = await milter()
+    const s = await server({ 'milter.one': { socket: first.socket }, 'milter.two': { socket: second.socket } })
+    await send(s.port)
+    const headers = (second.connections[0] ?? []).filter((c) => c.code === Command.header).map((c) => c.strings[0])
+    assert.ok(headers.includes('X-First'), headers.join(','))
+  })
+
+  it('aborts an unfinished message on RSET and serves a second transaction', async () => {
+    const m = await milter()
+    const s = await server({ 'milter.test': { socket: m.socket } })
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO client.test')
+    await c.send('MAIL FROM:<a@x.test>')
+    await c.send('RSET')
+    await c.send('MAIL FROM:<a@x.test>')
+    await c.send('RCPT TO:<b@example.com>')
+    await c.send('DATA')
+    assert.match(await c.send(`${MSG}.`), /^250/)
+    await c.send('QUIT')
+    await c.closed
+    await settle()
+    assert.match(m.trace().join(''), /^ODCHDMADMDRDTL+NBDEQ$/)
+  })
+})
+
+describe('milter failures', () => {
+  const failing: [string, Parameters<typeof fakeMilter>[0]][] = [
+    ['hangs', { script: (cmd) => (cmd.code === Command.mail ? 'hang' : undefined) }],
+    ['closes', { script: (cmd) => (cmd.code === Command.mail ? 'close' : undefined) }],
+    ['answers nonsense', { script: (cmd) => (cmd.code === Command.mail ? [reply('Z')] : undefined) }],
+    [
+      'sends an unnegotiated modification',
+      {
+        actions: Action.addHeaders,
+        script: (cmd) =>
+          cmd.code === Command.bodyEnd ? [reply(Response.addRcpt, '<x@y>'), reply(Response.accept)] : undefined,
+      },
+    ],
+    [
+      'replaces the body',
+      {
+        script: (cmd) =>
+          cmd.code === Command.bodyEnd ? [reply(Response.replaceBody, 'new'), reply(Response.accept)] : undefined,
+      },
+    ],
+    ['speaks an unknown version', { version: 7 }],
+    ['wants steps not offered', { protocol: Protocol.rcptRejected }],
+    ['sends an oversized packet', { negotiation: Buffer.from([0xff, 0, 0, 0, 0x4f]) }],
+  ]
+  for (const [what, opts] of failing) {
+    it(`tempfails the session when a milter ${what} (on_error=tempfail)`, async () => {
+      const m = await milter(opts)
+      const s = await server({ 'milter.test': { socket: m.socket, timeout_ms: 200 } })
+      const r = await send(s.port)
+      const replies = Object.values(r).join('\n')
+      assert.match(replies, /^4[25]1 (4\.7\.1 )?Service unavailable/m)
+      assert.equal(s.queue.items.size, 0)
+      assert.match(s.log.text(), /milter test \(127\.0\.0\.1:\d+\) failed at/)
+    })
+  }
+
+  it('continues without a dead milter under on_error=continue, for the rest of the session', async () => {
+    const s = await server({ 'milter.gone': { socket: 'inet:127.0.0.1:1', on_error: 'continue' } })
+    const r = await send(s.port)
+    assert.match(r.dot as string, /^250/)
+    assert.equal(s.queue.items.size, 1)
+    assert.equal(s.log.records.filter((x) => /milter gone/.test(x.msg)).length, 1)
+  })
+
+  it('refuses the greeting when the milter is unreachable at connect', async () => {
+    const s = await server({ 'milter.gone': { socket: 'unix:/nonexistent/milter.sock' } })
+    const c = await Client.connect(s.port)
+    assert.match(await c.read(), /^421 Service unavailable/)
+    c.close()
+  })
+})
