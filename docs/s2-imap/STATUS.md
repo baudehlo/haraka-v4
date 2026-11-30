@@ -26,6 +26,8 @@ Branch `s2-imap`. WP-S2 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7:
   `expandMatrix()`, over IMAP against a createServer (store + IMAP + directory, memory store): all pass (~5 s).
 - `packages/imap/test/sharing-session.test.ts`: 17 tests (invariants 2, 3, 4, 7, 10 and the IMAP surfaces);
   `packages/pop3/test/sharing.test.ts`: invariant 5.
+- Dovecot 2.4.5 black-box differential for ACL/NAMESPACE: [dovecot-acl.md](dovecot-acl.md) (every difference is a
+  recorded choice).
 - packages/imap coverage (package tests only): lines 99.6%, branches 95.8%, functions 97.1%.
 
 ## Gaps
@@ -33,7 +35,7 @@ Branch `s2-imap`. WP-S2 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7:
 - The matrix suite runs on the memory store only; SQLite/Postgres come with S1's drivers (rerun with
   `startSharingServer({ main: { driver: 'sqlite' ... } })`).
 - NOTIFY follows the accounts visible at NOTIFY SET (DECISIONS I16).
-- imaptest ACL tests and a Dovecot black-box differential for ACL/NAMESPACE: not run yet.
+- imaptest ACL tests: not run yet.
 - Sieve `fileinto` into another's mailbox and the SMTP sender check (DESIGN §5.4) are not in this branch's ownership.
 
 ## Re-run
@@ -42,5 +44,6 @@ Branch `s2-imap`. WP-S2 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7:
 node --test packages/imap/test/sharing-matrix.test.ts packages/imap/test/sharing-session.test.ts \
   packages/pop3/test/sharing.test.ts
 node --test 'packages/imap/test/**/*.test.ts'
+node packages/imap/test/dovecot-acl-diff.ts   # Docker
 npm run ci
 ```
