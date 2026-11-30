@@ -109,7 +109,10 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
         driver = client
         groupwareDriver = client.groupware
         syncFile = (file) => client.syncFile(file)
-        stop = () => procs.close()
+        stop = async () => {
+          await client.close()
+          await procs.close()
+        }
       }
       break
     default:

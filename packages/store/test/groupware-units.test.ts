@@ -48,8 +48,7 @@ const boom = {
 } as unknown as GroupwareTables
 
 /** An engine and memory tables, each step run atomically, as the memory driver does. */
-function local() {
-  const tables = new MemoryGroupwareTables()
+function local(tables = new MemoryGroupwareTables()) {
   const engine = new GroupwareEngine({
     newId: (
       (n = 0) =>
@@ -67,6 +66,11 @@ describe('groupware steps', () => {
   it('a table call that throws throws inside the step, sync and async', async () => {
     assert.equal(runSync(failing(), boom), 'boom')
     assert.equal(await runAsync(failing(), boom as never), 'boom')
+  })
+
+  it('a table call that returns resumes the async step with its value', async () => {
+    const { tables, engine, run } = local()
+    assert.equal(await runAsync(engine.token(), tables as never), run(engine.token()))
   })
 
   it('storage failures become GroupwareErrors; others pass', () => {
@@ -112,6 +116,27 @@ describe('groupware engine past one chunk', () => {
     const whole = run(engine.changesSince({ kind: 'calendar' }, 1n, 10_000))
     assert.equal(whole.status === 'ok' && whole.objects.length, 600)
     assert.deepEqual(run(engine.verify()), [])
+  })
+})
+
+describe('groupware query', () => {
+  it('returns hits in id order whatever order the tables return rows in', () => {
+    // SQL drivers return `objectsById` rows in storage order, which random ids make unsorted
+    class Unordered extends MemoryGroupwareTables {
+      override objectsById(ids: readonly ObjectId[]): ObjectRow[] {
+        const rows = super.objectsById(ids)
+        return [...rows.slice(1), ...rows.slice(0, 1)]
+      }
+    }
+    const { run, engine, calendar } = local(new Unordered())
+    for (const uid of ['a', 'b', 'c']) {
+      const e = event({ uid })
+      run(engine.put(calendar, `${uid}.ics`, e.bytes, e.parsed, PUT, LIMITS))
+    }
+    const page = run(engine.queryPage({ kind: 'calendar', collections: null }, {}, '', 10))
+    const ids = page.items.map((h) => h.id)
+    assert.equal(ids.length, 3)
+    assert.deepEqual(ids, ids.toSorted())
   })
 })
 
@@ -188,6 +213,18 @@ describe('memory groupware driver', () => {
     })
     assert.deepEqual(await svc.verify(null), { accounts: 1, objects: 1, problems: [] })
     assert.equal(await svc.trimTombstones(ALICE, 0n as SyncToken), 0)
+    await svc.close()
+  })
+
+  it('the service ensures the mail account before it opens the groupware one', async () => {
+    const ensured: AccountId[] = []
+    const svc = createGroupwareService({
+      driver: createMemoryGroupwareDriver(),
+      notifier: createInProcessNotifier(),
+      ensureAccount: async (account) => void ensured.push(account),
+    })
+    await svc.open(ALICE)
+    assert.deepEqual(ensured, [ALICE])
     await svc.close()
   })
 })
