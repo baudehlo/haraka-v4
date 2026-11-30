@@ -317,5 +317,10 @@
   "CalDAV.implicitcancels/Organizer add attendee to instance they were initially not part of/13": "CalendarServer rewrites cal-addresses to urn:x-uid:<guid> (with CN/EMAIL parameters); ours keep the mailto: addresses the client wrote, so the byte comparison fails on that first",
   "CalDAV.implicitcancels/Organizer add attendee to instance they were initially not part of/14": "an inbox item count off after an earlier failed check in the same test skipped its DELETEALL clean-up",
   "CalDAV.implicitcancels/Organizer add attendee to instance they were initially not part of/15": "CalendarServer rewrites cal-addresses to urn:x-uid:<guid> (with CN/EMAIL parameters); ours keep the mailto: addresses the client wrote, so the byte comparison fails on that first",
-  "CalDAV.implicitcancels/Organizer add attendee to instance they were initially not part of/-1": "an inbox item count off after an earlier failed check in the same test skipped its DELETEALL clean-up"
+  "CalDAV.implicitcancels/Organizer add attendee to instance they were initially not part of/-1": "an inbox item count off after an earlier failed check in the same test skipped its DELETEALL clean-up",
+  "CalDAV.implicitscenario1/TZID reset/6": "GETNEW finds nothing new after the urn:x-uid comparison failure of the step before it in this suite",
+  "CalDAV.implicitscenario1/TZID reset/7": "GETNEW finds nothing new after the urn:x-uid comparison failure of the step before it in this suite",
+  "CalDAV.implicitscenario1/No master Organizer/6": "GETNEW finds nothing new after the urn:x-uid comparison failure of the step before it in this suite",
+  "CalDAV.implicitscenario1/No master Organizer/12": "GETNEW finds nothing new after the urn:x-uid comparison failure of the step before it in this suite",
+  "CalDAV.implicitscenario1/No master Organizer/13": "GETNEW finds nothing new after the urn:x-uid comparison failure of the step before it in this suite"
 }
