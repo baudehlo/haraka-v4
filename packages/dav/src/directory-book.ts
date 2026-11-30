@@ -28,7 +28,7 @@ export interface DirectoryEntry extends Pick<SharingPrincipal, 'id' | 'kind' | '
 
 const KINDS = new Set(['individual', 'shared', 'group'])
 
-const escape = (s: string) => s.replace(/[\\,;]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n')
+const vcardText = (s: string) => s.replace(/[\\,;]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n')
 
 /** RFC 6350 vCard 4.0 of one principal; members by address, else by `urn:x-haraka:principal:<id>`. */
 export function directoryCard(e: DirectoryEntry, all: ReadonlyMap<PrincipalId, DirectoryEntry>): string {
@@ -36,9 +36,9 @@ export function directoryCard(e: DirectoryEntry, all: ReadonlyMap<PrincipalId, D
     'BEGIN:VCARD',
     'VERSION:4.0',
     `UID:urn:x-haraka:principal:${e.id}`,
-    `FN:${escape(e.displayName ?? e.name)}`,
+    `FN:${vcardText(e.displayName ?? e.name)}`,
     ...(e.kind === 'group' ? ['KIND:group'] : []),
-    `NICKNAME:${escape(e.name)}`,
+    `NICKNAME:${vcardText(e.name)}`,
     ...e.emails.map((m) => `EMAIL:${m}`),
     ...(e.members ?? []).map((id) => {
       const m = all.get(id)?.emails[0]

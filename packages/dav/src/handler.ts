@@ -395,7 +395,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       open.set(key, s)
       return s
     }
-    s = actor().then(async (a) => perUserOverlay(await opts.sharing().openGroupware(a, account, signal)))
+    s = actor().then(async (a) => perUserOverlay(await opts.sharing().openGroupware(a, account, signal), opts.parser))
     s.catch(() => open.delete(key))
     open.set(key, s)
     if (open.size > maxOpen) {

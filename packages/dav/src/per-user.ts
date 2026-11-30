@@ -4,6 +4,8 @@ import {
   type Alert,
   type Etag,
   fromJSCalendar,
+  type GroupwareParser,
+  groupwareParser,
   icalendarCodec,
   type JCal,
   type JCalComponent,
@@ -163,7 +165,7 @@ export const original = (o: StoredObject): StoredObject => originals.get(o) ?? o
 
 const isCalendar = (o: StoredObject) => o.contentType.toLowerCase().startsWith('text/calendar')
 
-function overlaid<T extends StoredObject>(o: T, row: PerUserEvent | undefined): T {
+function overlaid<T extends StoredObject>(o: T, row: PerUserEvent | undefined, parser: GroupwareParser): T {
   const etag = `${o.etag}-${createHash('sha256')
     .update(JSON.stringify(canonical(row ?? null)))
     .digest('base64url')
@@ -177,7 +179,10 @@ function overlaid<T extends StoredObject>(o: T, row: PerUserEvent | undefined): 
       ...out,
       size: data.byteLength,
       ...(o.data && { data }),
-      ...(o.parsed && { parsed: { ...(o.parsed as ParsedCalendar), ical: merged } }),
+      // the events and the index carry alarms too: parsed again from the user's copy
+      ...(o.parsed && {
+        parsed: parser.parseObject('calendar', data, o.name, { window: (o.parsed as ParsedCalendar).index.window }),
+      }),
     }
   }
   originals.set(out, o)
@@ -185,12 +190,12 @@ function overlaid<T extends StoredObject>(o: T, row: PerUserEvent | undefined): 
 }
 
 /** A sharee's view whose calendar objects carry the sharee's per-user data (SH21); the owner's view as it is. */
-export function perUserOverlay(view: GroupwareView): GroupwareView {
+export function perUserOverlay(view: GroupwareView, parser: GroupwareParser = groupwareParser): GroupwareView {
   if (view.isOwner) return view
   const overlay = async <T extends StoredObject>(page: readonly T[]): Promise<T[]> => {
     const cal = page.filter(isCalendar)
     const rows = cal.length ? await view.perUser(cal.map((o) => o.id)) : new Map()
-    return page.map((o) => (isCalendar(o) ? overlaid(o, rows.get(o.id)) : o))
+    return page.map((o) => (isCalendar(o) ? overlaid(o, rows.get(o.id), parser) : o))
   }
   return {
     ...view,

@@ -217,10 +217,6 @@ function parentOf(r: Resource): { href: string; privileges: ReadonlySet<DavPrivi
   return { href: davHref(home), privileges: privilegesOf(resourceType(home), r.parentRights ?? null) }
 }
 
-export function parentPrivileges(r: Resource): ReadonlySet<DavPrivilege> {
-  return parentOf(r).privileges
-}
-
 export function requireParentPrivilege(r: Resource, privilege: DavPrivilege): void {
   const parent = parentOf(r)
   if (!parent.privileges.has(privilege)) throw needPrivileges(parent.href, privilege)

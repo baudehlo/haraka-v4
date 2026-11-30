@@ -475,3 +475,76 @@ describe('the directory address book (SH34)', () => {
     assert.match(await old.text(), /valid-sync-token/)
   })
 })
+
+describe('sharing edges', () => {
+  it('shares with a group and with anyone, shows them in DAV:acl and the invites, and cuts a sharee grant to its rights', async () => {
+    assert.equal((await x.dav('alice', 'MKCALENDAR', `${CAL}/alice/wide/`)).status, 201)
+    const post = (who: Parameters<SharingServer['dav']>[0], href: string, access = 'read') =>
+      x.dav(who, 'POST', `${CAL}/alice/wide/`, shareBody(href, access), SHARING)
+    assert.equal((await post('alice', `${P}/$team/`)).status, 200)
+    assert.equal((await post('alice', `${P}/anyone/`)).status, 200)
+    assert.equal((await post('alice', 'http://[broken')).status, 403)
+    await x.grant('alice', 'calendar', 'wide', 'carol' as Grantee, 'lrsa')
+    // carol holds `lrsa`: her read-write grant to bob holds only what she has
+    assert.equal((await post('carol', `mailto:${email('bob')}`, 'read-write')).status, 200)
+    await x.grant('alice', 'calendar', 'wide', 'erin' as Grantee, 'l')
+    const ms = await x.multistatus(
+      'alice',
+      'PROPFIND',
+      `${CAL}/alice/wide/`,
+      propfind('<d:acl/>', '<d:invite/>', '<d:share-resource-uri/>'),
+      { depth: '0' },
+    )
+    const p = [...props(ms).values()][0] as Map<string, { status: number; el: ReturnType<typeof parseXml> }>
+    const acl = JSON.stringify(p.get('{DAV:}acl')?.el)
+    assert.match(acl, /authenticated/)
+    assert.match(acl, /%24team/)
+    const invite = JSON.stringify(p.get('{DAV:}invite')?.el)
+    assert.match(invite, /principals\/anyone/)
+    assert.doesNotMatch(invite, /erin/)
+    assert.equal(p.get('{DAV:}share-resource-uri')?.status, 404)
+    const bobs = await x.sharing.openGroupware(await x.actor('alice'), 'alice' as AccountId)
+    const wide = await bobs.collectionByName('calendar', 'wide')
+    assert.equal(wide?.acl?.find((e) => e.identifier === 'bob')?.rights, 'lrs0')
+  })
+
+  it('shares an address book with its presets', async () => {
+    const res = await x.dav(
+      'alice',
+      'POST',
+      '/dav/addressbooks/alice/default/',
+      shareBody(`mailto:${email('bob')}`, 'read-write'),
+      SHARING,
+    )
+    assert.equal(res.status, 200)
+    const view = await x.sharing.openGroupware(await x.actor('alice'), 'alice' as AccountId)
+    assert.equal(
+      (await view.collectionByName('addressbook', 'default'))?.acl?.find((e) => e.identifier === 'bob')?.rights,
+      'lrwite',
+    )
+    assert.equal(
+      (
+        await x.dav('bob', 'MOVE', '/dav/addressbooks/bob/default/x.vcf', undefined, {
+          destination: '/dav/addressbooks/bob/directory/x.vcf',
+        })
+      ).status,
+      404,
+    )
+  })
+
+  it('expands hrefs it cannot resolve as 404s, passes missing properties through and stops at depth three', async () => {
+    const report = await x.multistatus(
+      'bob',
+      'REPORT',
+      `${P}/bob/`,
+      `<d:expand-property ${NS}><d:property name="alternate-URI-set"><d:property name="displayname"/></d:property><d:property name="getetag"/><d:property name="resourcetype"><d:property name="displayname"/></d:property><d:property name="principal-URL"><d:property name="principal-URL"><d:property name="principal-URL"><d:property name="principal-URL"><d:property name="displayname"/></d:property></d:property></d:property></d:property></d:expand-property>`,
+      { depth: '0' },
+    )
+    const json = JSON.stringify(report)
+    assert.match(json, /404 Not Found/)
+    assert.ok(find(report, '{DAV:}getetag'))
+    assert.ok(find(report, '{DAV:}principal'))
+    const deepest = json.split('principal-URL').length
+    assert.ok(deepest >= 8, String(deepest))
+  })
+})
