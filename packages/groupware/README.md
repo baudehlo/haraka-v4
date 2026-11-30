@@ -37,6 +37,7 @@ server process.
 - Interfaces `ICalendarCodec`, `VCardCodec`, `GroupwareParser`, `RecurrenceExpander`, `TimeZoneSource`.
 - Errors: `GroupwareError` (`GW_*` codes), `UidConflictError`; ids helpers; JSCalendar and JSContact types,
   `isExclusion`.
+- `GW_NO_PERMISSION`: a sharee lacks the right on a collection it knows (docs/s0-share/DESIGN.md §3).
 
 ## Configuration
 

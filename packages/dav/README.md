@@ -31,6 +31,8 @@ store it reads.
 - `createDavHandler`, `wellKnownMounts`, `davPrincipal`, `directoryDavAuthenticator`, `DAV_COMPLIANCE`, `DAV_PREFIX`,
   `WELL_KNOWN_PATHS`, path parsing, privileges, properties, the XML parser and writer, vCard selection helpers.
 - `davConfigShape`, `DavConfig`.
+- `sharedPrivileges(resource, rights)`: a non-owner's DAV:current-user-privilege-set from its rights letters
+  (docs/s0-share/DESIGN.md §1; used from WP-S4).
 
 ## Configuration
 

@@ -45,6 +45,9 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`.
 - External plugin types: MTA Hooks request, response, registration and discovery objects, `MilterSpec`,
   `PolicyDelegationSpec`, `HARAKA_EXT` (`com.harakamail`).
+- Sharing rights (`rights.ts`, docs/s0-share/DESIGN.md §1): `Right`, `Rights`, `ShareKind`, `Grantee`,
+  `SUPPORTED_RIGHTS`, `KNOWN_RIGHTS`, `PRESETS`, `parseRights`, `changeRights`, `normalizeRights`, `imapRights`,
+  `effectiveRights`, `checkGrant`, `JMAP_RIGHTS`, `toJmapRights`, `fromJmapRights`.
 
 ## Configuration
 

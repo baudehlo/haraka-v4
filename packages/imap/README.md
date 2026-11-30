@@ -39,6 +39,8 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 - Types: the command AST (`Command`, `SearchKey`, `FetchItem`, `SequenceSet`, ...), `Response`, `ImapHooks`,
   `ImapCapability`, `MailboxView`, `CommandHandler`.
 - `imapConfigShape`, `ImapConfig`.
+- Shared namespaces (`namespace.ts`, docs/s0-share/DESIGN.md §5.1; used from WP-S2): `DEFAULT_NAMESPACES`,
+  `placeOf`, `nameOf`, `namespaceResponse`.
 
 ## Configuration
 
