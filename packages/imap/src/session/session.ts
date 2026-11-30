@@ -17,7 +17,6 @@ import type { BanService } from '@haraka/ban'
 import {
   type AccountStore,
   type AclEntry,
-  type Actor,
   type AppendInput,
   type BlobWriter,
   type BlobWriteResult,
@@ -584,7 +583,7 @@ export class ImapSession {
   }
 
   async close(): Promise<void> {
-    this.#notify?.unwatch()
+    this.#notifyOff()
     if (!this.#closed || this.#ipCounted) this.#deps.kernel?.observe('imap_disconnect', this.#target())
     this.#closed = true
     this.#unwatch?.()
@@ -1026,7 +1025,8 @@ export class ImapSession {
     this.#account = account
     try {
       const actor = await this.#deps.sharing.actor(identity.principal, this.#conn.signal)
-      const own = await this.#openAccount(actor, account)
+      // the owner's first open creates an account the directory knows and the store has not seen
+      const own = await this.#deps.sharing.openMail(actor, account, this.#conn.signal)
       this.#accounts = new SessionAccounts(this.#deps.sharing, actor, own, this.#s.namespaces, this.#conn.signal)
     } catch (err) {
       ImapShared.count(shared.perAccount, account, -1)
@@ -1105,18 +1105,6 @@ export class ImapSession {
 
   get #rev2(): boolean {
     return this.#enabled.has('IMAP4rev2')
-  }
-
-  /** An account the directory knows but the store has not seen yet is created on first login. */
-  async #openAccount(actor: Actor, account: AccountId): Promise<MailView> {
-    const { sharing, store } = this.#deps
-    try {
-      return await sharing.openMail(actor, account, this.#conn.signal)
-    } catch (err) {
-      if (!(err instanceof StoreError) || err.code !== 'STORE_NO_MAILBOX') throw err
-      await store.ensureAccount(account, this.#conn.signal)
-      return sharing.openMail(actor, account, this.#conn.signal)
-    }
   }
 
   // mailboxes (RFC 9051 §6.3)
@@ -1492,26 +1480,28 @@ export class ImapSession {
 
   // NOTIFY (RFC 5465)
 
-  /** The group that governs a mailbox: the first that names it (§6); the selected mailbox matches `selected`. */
-  #groupOf(mailbox: MailboxId): NotifyGroup | null {
+  /**
+   * The group that governs a mailbox: the first that names it (§6); the selected mailbox matches `selected`.
+   * `personal` and `inboxes` are the own account's (RFC 5465 §6.1); the other filters reach shared mailboxes too.
+   */
+  #groupOf(a: NotifyAccount, mailbox: MailboxId): NotifyGroup | null {
     const n = this.#notify
     if (!n) return null
-    const selected = this.#isSelected(this.#st, mailbox)
+    const selected = this.#isSelected(a.view, mailbox)
     for (const g of n.spec.groups) {
       const f = g.mailboxes.filter
       if (f === 'selected' || f === 'selected-delayed') {
         if (selected) return g
         continue
       }
-      if (notifyMatches(n, g, mailbox)) return g
+      if (notifyMatches(a, a.view === this.#st, g, mailbox)) return g
     }
     return null
   }
 
   async #notifyCmd(cmd: Cmd<'NOTIFY'>): Promise<Reply> {
     if (!this.#s.notify || this.#s.disabled.includes('NOTIFY')) bad('NOTIFY is not available')
-    this.#notify?.unwatch()
-    this.#notify = null
+    this.#notifyOff()
     if (cmd.spec === 'NONE') return { responses: [tagged(cmd.tag, 'OK', 'Notify off')] }
     const spec = cmd.spec
     for (const g of spec.groups) {
@@ -1523,40 +1513,54 @@ export class ImapSession {
         no('MessageNew and MessageExpunge go together', 'BADEVENT')
       if (g.events.includes('AnnotationChange')) no('AnnotationChange is not supported', 'BADEVENT')
     }
-    const [all, subscriptions, head] = await Promise.all([
-      this.#st.mailboxes(this.#conn.signal),
-      this.#st.subscriptions(this.#conn.signal),
-      this.#st.changesSince(2n ** 62n, 0, this.#conn.signal),
-    ])
-    const unwatch = this.#st.watch({ type: 'account' }, () => this.#notifyBeacon(), this.#conn.signal)
-    this.#notify = {
-      spec,
-      cursor: head.highest,
-      names: new Map(all.map((m) => [m.id, m.name])),
-      subscribed: new Set(subscriptions),
-      unwatch,
+    const signal = this.#conn.signal
+    const accounts: NotifyAccount[] = []
+    // SH17: another account's changes arrive through its view, which drops what the actor may not see
+    for (const { view, prefix, account } of await this.#acc.all()) {
+      const [all, head] = await Promise.all([view.mailboxes(signal), view.changesSince(2n ** 62n, 0, signal)])
+      const subscriptions = account
+        ? all.filter((m) => m.subscribed).map((m) => m.name)
+        : await view.subscriptions(signal)
+      accounts.push({
+        view,
+        prefix,
+        cursor: head.highest,
+        names: new Map(all.map((m) => [m.id, m.name])),
+        subscribed: new Set(subscriptions),
+        unwatch: view.watch({ type: 'account' }, () => this.#notifyBeacon(), signal),
+        selectable: all.filter((m) => m.selectable).map((m) => m.id),
+      })
     }
+    this.#notify = { spec, accounts }
     const out: Response[] = []
     if (spec.status) {
-      for (const mb of all) {
-        if (!mb.selectable || this.#isSelected(this.#st, mb.id)) continue
-        const g = this.#groupOf(mb.id)
-        if (g && g.events !== 'NONE' && g.events.includes('MessageNew')) out.push(await this.#notifyStatus(mb.id, g))
-      }
+      for (const a of accounts)
+        for (const id of a.selectable) {
+          if (this.#isSelected(a.view, id)) continue
+          const g = this.#groupOf(a, id)
+          if (!g || g.events === 'NONE' || !g.events.includes('MessageNew')) continue
+          const status = await this.#notifyStatus(a, id, g).catch(unlessRefused)
+          if (status) out.push(status)
+        }
     }
     out.push(tagged(cmd.tag, 'OK', 'Notify set'))
     return { responses: out }
   }
 
-  async #notifyStatus(mailbox: MailboxId, g: NotifyGroup): Promise<Response> {
-    const st = await this.#st.status(mailbox, this.#conn.signal)
+  #notifyOff(): void {
+    for (const a of this.#notify?.accounts ?? []) a.unwatch()
+    this.#notify = null
+  }
+
+  async #notifyStatus(a: NotifyAccount, mailbox: MailboxId, g: NotifyGroup): Promise<Response> {
+    const st = await a.view.status(mailbox, this.#conn.signal)
     const items = new Map<StatusItem, number | bigint | string>([
       ['MESSAGES', st.messages],
       ['UIDNEXT', st.uidNext],
       ['UIDVALIDITY', st.uidValidity],
     ])
     if (g.events !== 'NONE' && g.events.includes('FlagChange')) items.set('HIGHESTMODSEQ', st.highestModseq)
-    return { type: 'STATUS', mailbox: this.#notify?.names.get(mailbox) ?? '', items }
+    return { type: 'STATUS', mailbox: a.prefix + (a.names.get(mailbox) ?? ''), items }
   }
 
   /** A beacon while NOTIFY is on: notify now unless a command runs (then at its end). */
@@ -1576,32 +1580,45 @@ export class ImapSession {
     })
   }
 
-  /** Changes since the notify cursor as STATUS, LIST and METADATA responses for the other mailboxes (§5). */
+  /** Changes since each account's notify cursor as STATUS, LIST and METADATA responses for the other mailboxes (§5). */
   async #notifications(): Promise<Response[]> {
     const n = this.#notify
     if (!n || !this.#notifyDirty) return []
     this.#notifyDirty = false
+    const out: Response[] = []
+    for (const a of n.accounts) out.push(...(await this.#accountNotifications(n, a)))
+    return out
+  }
+
+  async #accountNotifications(n: NotifyState, a: NotifyAccount): Promise<Response[]> {
     const status = new Map<MailboxId, NotifyGroup>()
     const out: Response[] = []
+    const own = a.view === this.#st
     const wants = (mailbox: MailboxId, event: NotifyEvent) => {
-      const g = this.#groupOf(mailbox)
+      const g = this.#groupOf(a, mailbox)
       return g !== null && g.events !== 'NONE' && g.events.includes(event) ? g : null
     }
     const anyWants = (mailbox: MailboxId | null, event: NotifyEvent) =>
       (mailbox !== null && wants(mailbox, event) !== null) ||
-      n.spec.groups.some((g) => g.mailboxes.filter === 'personal' && g.events !== 'NONE' && g.events.includes(event))
+      (own &&
+        n.spec.groups.some((g) => g.mailboxes.filter === 'personal' && g.events !== 'NONE' && g.events.includes(event)))
     const list = (mailbox: string, attributes: string[], oldName?: string): Response => ({
       type: 'LIST',
-      data: { attributes, delimiter: DELIMITER, mailbox, ...(oldName === undefined ? {} : { oldName }) },
+      data: {
+        attributes,
+        delimiter: DELIMITER,
+        mailbox: a.prefix + mailbox,
+        ...(oldName === undefined ? {} : { oldName: a.prefix + oldName }),
+      },
     })
     for (;;) {
-      const r = await this.#st.changesSince(n.cursor, 1000, this.#conn.signal)
+      const r = await a.view.changesSince(a.cursor, 1000, this.#conn.signal)
       if (r.status === 'expired') {
-        n.cursor = r.highest
+        a.cursor = r.highest
         break
       }
       for (const c of r.changes) {
-        const selected = c.mailbox !== null && this.#isSelected(this.#st, c.mailbox)
+        const selected = c.mailbox !== null && this.#isSelected(a.view, c.mailbox)
         switch (c.type) {
           case 'append':
           case 'expunge':
@@ -1612,24 +1629,32 @@ export class ImapSession {
             break
           }
           case 'mailbox-create':
-            n.names.set(c.mailbox, c.name)
+            a.names.set(c.mailbox, c.name)
             if (anyWants(c.mailbox, 'MailboxName')) out.push(list(c.name, []))
             break
           case 'mailbox-rename':
-            n.names.set(c.mailbox, c.to)
+            a.names.set(c.mailbox, c.to)
             if (anyWants(c.mailbox, 'MailboxName')) out.push(list(c.to, [], c.from))
             break
           case 'mailbox-delete': {
-            const name = n.names.get(c.mailbox)
+            const name = a.names.get(c.mailbox)
             if (name !== undefined && anyWants(c.mailbox, 'MailboxName')) out.push(list(name, ['\\NonExistent']))
-            n.names.delete(c.mailbox)
+            a.names.delete(c.mailbox)
             break
           }
           case 'mailbox-update': {
-            const name = n.names.get(c.mailbox)
-            if (c.subscribed === undefined || name === undefined) break
-            if (c.subscribed) n.subscribed.add(name)
-            else n.subscribed.delete(name)
+            const name = a.names.get(c.mailbox)
+            if (name === undefined) {
+              // an ACL change made the mailbox listable: it appears to the actor as a new mailbox
+              const found = (await a.view.mailboxes(this.#conn.signal)).find((m) => m.id === c.mailbox)
+              if (!found) break
+              a.names.set(found.id, found.name)
+              if (anyWants(found.id, 'MailboxName')) out.push(list(found.name, []))
+              break
+            }
+            if (c.subscribed === undefined) break
+            if (c.subscribed) a.subscribed.add(name)
+            else a.subscribed.delete(name)
             if (anyWants(c.mailbox, 'SubscriptionChange')) out.push(list(name, c.subscribed ? ['\\Subscribed'] : []))
             break
           }
@@ -1639,7 +1664,7 @@ export class ImapSession {
             if (anyWants(c.mailbox, event))
               out.push({
                 type: 'METADATA',
-                mailbox: c.mailbox === null ? '' : (n.names.get(c.mailbox) ?? ''),
+                mailbox: c.mailbox === null ? '' : a.prefix + (a.names.get(c.mailbox) ?? ''),
                 entries: [c.name],
               })
             break
@@ -1647,10 +1672,14 @@ export class ImapSession {
         }
       }
       const lastChange = r.changes.at(-1)
-      n.cursor = r.more && lastChange ? lastChange.modseq : r.highest
+      a.cursor = r.more && lastChange ? lastChange.modseq : r.highest
       if (!r.more) break
     }
-    for (const [mailbox, g] of status) if (n.names.has(mailbox)) out.push(await this.#notifyStatus(mailbox, g))
+    for (const [mailbox, g] of status)
+      if (a.names.has(mailbox)) {
+        const s = await this.#notifyStatus(a, mailbox, g).catch(unlessRefused)
+        if (s) out.push(s)
+      }
     return out
   }
 
@@ -2748,33 +2777,43 @@ export class ImapSession {
 type NotifyGroup = NotifySpec['groups'][number]
 type NotifyEvent = Exclude<NotifyGroup['events'], 'NONE'>[number]
 
-interface NotifyState {
-  readonly spec: NotifySpec
+/** One account NOTIFY follows: its change-log cursor and the names the actor knows there. */
+interface NotifyAccount {
+  readonly view: MailView
+  readonly prefix: string
   cursor: Modseq
+  /** Mailbox names as the account has them; the wire name adds `prefix`. */
   readonly names: Map<MailboxId, string>
   readonly subscribed: Set<string>
+  readonly selectable: readonly MailboxId[]
   readonly unwatch: () => void
+}
+
+interface NotifyState {
+  readonly spec: NotifySpec
+  readonly accounts: readonly NotifyAccount[]
 }
 
 const MESSAGE_EVENTS = new Set<NotifyEvent>(['MessageNew', 'MessageExpunge', 'FlagChange', 'AnnotationChange'])
 
 /** Whether a group's mailbox filter (other than `selected`) names the mailbox (RFC 5465 §6.1). */
-function notifyMatches(n: NotifyState, g: NotifyGroup, mailbox: MailboxId): boolean {
-  const name = n.names.get(mailbox)
+function notifyMatches(a: NotifyAccount, own: boolean, g: NotifyGroup, mailbox: MailboxId): boolean {
+  const name = a.names.get(mailbox)
   if (name === undefined) return false
+  const wire = a.prefix + name
   const src = g.mailboxes as SearchSource
   const listed = (src.mailboxes ?? []).map((m) => normalName(m.name))
   switch (src.filter) {
     case 'inboxes':
-      return name === 'INBOX'
+      return own && name === 'INBOX'
     case 'personal':
-      return true
+      return own
     case 'subscribed':
-      return n.subscribed.has(name)
+      return a.subscribed.has(name)
     case 'mailboxes':
-      return listed.includes(name)
+      return listed.includes(wire)
     default:
-      return listed.some((l) => name === l || name.startsWith(`${l}${DELIMITER}`))
+      return listed.some((l) => wire === l || wire.startsWith(`${l}${DELIMITER}`))
   }
 }
 
