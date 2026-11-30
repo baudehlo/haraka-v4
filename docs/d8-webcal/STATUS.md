@@ -18,12 +18,14 @@ directory.
   - Address books (all, one, new, rename, delete); list sorted by name with server search; card view (write to an
     address, call a number); editor (W16) with photo upload (W17); create and delete; `c` new, `/` search.
   - "Add to contacts" on a message (W18); compose autocomplete reads the same cards.
+- Settings → Connected apps (W20): OAuth/MCP clients with their access in plain words, last use, Disconnect.
 - Invitation card in the mail view (W19): summary and "Add to calendar" / "Update in calendar"; Accept/Decline hidden
   until D6.
 
 ## Numbers
 
-- `packages/webmail` node tests: 185 pass; coverage lines 99.8, branches 96.3, functions 96.8 (package-scoped).
+- `packages/webmail` node tests: all pass; coverage lines 99.8, branches 96.3, functions 96.8 (full run).
+- `e2e/suite/apps.suite.ts`: Connected apps (a grant made through the real OAuth flow, listed and disconnected).
 - `e2e/suite/contacts.suite.ts`: 4 Playwright tests (contact CRUD with photo, search, autocomplete, add a sender,
   address books, invitation card → calendar).
 - `e2e/suite/calendar.suite.ts`: 4 Playwright tests against the real suite (create a weekly event, week/month/agenda
