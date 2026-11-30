@@ -104,6 +104,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(core): export the rights model as @haraka/core/rights
 - fix(store): admins create a missing account they manage
 - fix(store): operators resolve grantees of any tenant
+- feat(haraka): submission sender check (SH35)
+- feat(store): checkSubmission, one send-as rule
+- feat(deliver): Sieve fileinto into shared mailboxes
 - feat(sieve): sendingCommands, includedScripts
 - feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server
