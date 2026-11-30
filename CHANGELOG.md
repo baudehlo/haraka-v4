@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat: add @haraka/groupware and @haraka/dav contracts
 - feat(store): groupware store on all drivers
 - feat: add groupware iCalendar/vCard codec
+- feat: expand groupware recurrences and zones
 - feat(dav): WebDAV core and CardDAV
 - feat(haraka): compose the groupware store
 - feat(jmap): JMAP Contacts on the groupware store
