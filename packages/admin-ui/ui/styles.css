@@ -419,6 +419,18 @@ details.card summary {
   color: var(--muted);
 }
 
+.notice {
+  background: var(--accent-soft);
+  padding: 0.5em 0.8em;
+  border-radius: var(--radius);
+  margin: 0.6em 0;
+}
+
+.form h3 {
+  margin: 0.4em 0 0;
+  font-size: 1em;
+}
+
 .small-text {
   font-size: 0.88em;
   font-weight: 400;

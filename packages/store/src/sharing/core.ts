@@ -141,12 +141,19 @@ export class SharingCore {
     return groups
   }
 
-  async context(actor: Actor, account: AccountId, hidden: () => Error, signal?: Cancellable): Promise<Ctx> {
+  /** `creates`: a non-owner who, like the owner, creates the account when it is missing (an admin managing it). */
+  async context(
+    actor: Actor,
+    account: AccountId,
+    hidden: () => Error,
+    signal?: Cancellable,
+    creates?: (owner: SharingPrincipal) => boolean,
+  ): Promise<Ctx> {
     const owner = await this.principals.byAccount(account, signal)
     const isOwner = owner?.id === actor.principal
     const self = isOwner ? owner : await this.principals.principal(actor.principal, signal)
     if (!owner || !self) throw hidden()
-    if (isOwner) await this.hooks.ensureAccount(account, signal)
+    if (isOwner || creates?.(owner)) await this.hooks.ensureAccount(account, signal)
     // a missing account answers as one without rights
     else if (!(await this.hooks.exists(account, signal))) throw hidden()
     await this.prepare(account, owner, signal)
