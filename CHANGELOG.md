@@ -44,6 +44,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(haraka): store.ini postgres, s3 and notifier choices
 - feat(haraka): store drivers from plugins via extension point
 - feat(dav): CalDAV (RFC 4791)
+- feat(dav): scheduling and iMIP (RFC 6638, 6047)
+- feat(jmap): sendSchedulingMessages
+- fix(groupware): own VTIMEZONE wins over IANA
 - feat(autoconfig): CalDAV/CardDAV in Apple profile
 - feat(autoconfig): DAV entries in Thunderbird config
 - feat(onboard): RFC 6764 SRV and TXT records
