@@ -14,19 +14,19 @@ directory; the groupware wiring in `packages/jmap/src/{server,service,config,err
   CalendarEventNotification get/changes/set/query/queryChanges. Events are iCalendar in the store (CalDAV reads them);
   occurrences by instance id (update → override, destroy → exclusion), `utcStart`/`utcEnd`, reduceParticipants,
   recurrenceOverridesBefore/After.
+- Recurrence through D2's expander: `expandRecurrences`, time ranges over series, instance ids, RDATE vs override on
+  write (d1-codec C16), `GW_LIMIT` → `cannotCalculateOccurrences` (J7-21).
 - Oracles: draft-35 §8 Figures 7–21 and §5.9.1 Figures 1–6 as tests (`test/calendars/calendars.test.ts`).
-- Push: AddressBook, ContactCard, Calendar, CalendarEvent states from the store's `gw:<account>` beacons.
+- Push: AddressBook, ContactCard, Calendar, CalendarEvent states from the store's `gw:<account>` beacons; CalendarAlert on EventSource.
 
 ## Numbers
 
-- `packages/jmap`: 299 tests; coverage lines 99.45, branches 95.29, functions 96.49 (package-scoped run).
+- `packages/jmap`: 305 tests; coverage lines 99.6, branches 95.4, functions 96.6 (package-scoped run).
 
 ## Gaps
 
-- Recurrence: waiting for D2's expander. Until then `expandRecurrences` over a rule answers
-  `cannotCalculateOccurrences` and time-range filters of recurring events are approximate (J7-21).
 - `sendSchedulingMessages` with other participants is refused (J7-15) until D6's iTIP sending is wired.
-- CalendarAlert push (draft-35 §6.4) needs an alarm scheduler; not built.
+- CalendarAlert push goes to EventSource only (J7-26): not to Web Push or WebSocket, and calendar default alerts (`useDefaultAlerts`) do not fire.
 - `Principal/getAvailability` not offered (J7-24).
 - `/changes` reports a resource holding several stand-alone instances by its object id only; VTODO resources show up
   in CalendarEvent/changes as ids `/get` does not find.
