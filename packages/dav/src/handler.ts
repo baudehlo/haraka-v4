@@ -1,0 +1,641 @@
+import { randomBytes } from 'node:crypto'
+import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
+import {
+  type CollectionPatch,
+  type CollectionSpec,
+  GroupwareError,
+  type GroupwareParser,
+  type GroupwareService,
+  type GroupwareStore,
+  type ObjectFields,
+  type Precondition,
+  type StoredObject,
+  UidConflictError,
+  type VCardCodec,
+} from '@haraka/groupware'
+import type { HttpClient } from 'haraka'
+import { addressbookMultiget, addressbookQuery } from './carddav.ts'
+import { getAddressObject, isVCardType } from './vcard.ts'
+import type { DavConfig } from './config.ts'
+import {
+  CAL,
+  CARD,
+  D,
+  DavError,
+  errorResponse,
+  fromGroupwareError,
+  multistatus,
+  type PropStat,
+  parseDepth,
+  parseEtagList,
+  propstatResponse,
+  quoteEtag,
+  readBody,
+  statusResponse,
+  xmlResponse,
+} from './http.ts'
+import { type DavPath, davHref, parseDavPath, parseSyncToken, SCHEDULE_OUTBOX, syncTokenUri } from './paths.ts'
+import { liveProperty, fieldsFor, type PropRequest, propstats, SUPPORTED_REPORTS, storeDeadProperty } from './props.ts'
+import {
+  type DavPrincipal,
+  type DavRequest,
+  memberResource,
+  type Resource,
+  requireParentPrivilege,
+  requirePrivilege,
+  resolve,
+} from './resource.ts'
+import { DAV_COMPLIANCE } from './service.ts'
+import { child, elements, parseXml, textOf, XmlError, type XmlElement, x } from './xml.ts'
+
+/** Who sent a request, or the 401/403/429/503 to answer. */
+export type DavAuthenticator = (
+  request: Request,
+  client: HttpClient | undefined,
+  signal: Cancellable,
+) => Promise<
+  { readonly ok: true; readonly principal: DavPrincipal } | { readonly ok: false; readonly response: Response }
+>
+
+export interface DavHandlerOptions {
+  /** Looked up per request: the groupware service may be provided by a service listed after this one. */
+  readonly groupware: () => GroupwareService
+  readonly authenticate: DavAuthenticator
+  /** The current `dav.ini` (hot-reloaded). */
+  readonly config: () => DavConfig
+  readonly log: Logger
+  /** Without one, PUT and COPY answer 501. */
+  readonly parser?: GroupwareParser
+  /** vCard 3.0 ⇄ 4.0 conversion and address-data property selection (RFC 6352 §10.4). */
+  readonly vcard?: VCardCodec
+  readonly now?: () => number
+  /** Opened account stores kept for reuse. */
+  readonly maxOpenAccounts?: number
+}
+
+export type DavHandler = (request: Request, signal: Cancellable, client?: HttpClient) => Promise<Response>
+
+/** Request bodies other than PUT: PROPFIND, PROPPATCH, MKCOL and REPORT XML. */
+const MAX_XML_BODY = 4 * 1024 * 1024
+const ALLOW = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, REPORT'
+const READ = '{DAV:}read' as const
+
+const isObject = (r: Resource) => r.path.type === 'object'
+const isStoredCollection = (r: Resource) => r.path.type === 'collection' && r.collection !== null
+
+async function xmlBody(req: DavRequest): Promise<XmlElement | null> {
+  const bytes = await readBody(req.request, MAX_XML_BODY)
+  if (bytes.byteLength === 0) return null
+  try {
+    return parseXml(bytes)
+  } catch (err) {
+    if (err instanceof XmlError || err instanceof TypeError) throw new DavError(400)
+    throw err
+  }
+}
+
+function propRequestOf(el: XmlElement | undefined): PropRequest {
+  return { type: 'prop', props: el ? elements(el) : [] }
+}
+
+/** PROPFIND body (RFC 4918 §14.20); none is DAV:allprop. */
+function propfindRequest(body: XmlElement | null): PropRequest {
+  if (body === null) return { type: 'allprop', include: [] }
+  if (body.name !== D('propfind')) throw new DavError(400)
+  if (child(body, D('propname'))) return { type: 'propname' }
+  const prop = child(body, D('prop'))
+  if (prop) return propRequestOf(prop)
+  if (child(body, D('allprop'))) {
+    const include = child(body, D('include'))
+    return { type: 'allprop', include: include ? elements(include) : [] }
+  }
+  throw new DavError(400)
+}
+
+/**
+ * If-Match / If-None-Match (RFC 9110 §13.1) against the current object, as the store's `Precondition`. Lists and weak
+ * tags are decided here; `*` and one strong tag go to the store, which checks them in the write's commit.
+ */
+function preconditionOf(request: Request, current: StoredObject | null): Precondition {
+  const ifMatch = parseEtagList(request.headers.get('if-match'))
+  const ifNoneMatch = parseEtagList(request.headers.get('if-none-match'))
+  if (ifNoneMatch !== null && ifNoneMatch !== '*' && current && ifNoneMatch.includes(current.etag))
+    throw new DavError(412)
+  if (ifNoneMatch === '*') return { type: 'absent' }
+  if (ifMatch === '*') return { type: 'exists' }
+  if (ifMatch !== null) {
+    if (current === null || !ifMatch.includes(current.etag)) throw new DavError(412)
+    return { type: 'match', etag: current.etag }
+  }
+  return { type: 'none' }
+}
+
+/** RFC 4918 §10.6 Overwrite. */
+function overwriteOf(request: Request): boolean {
+  const v = request.headers.get('overwrite')?.trim().toUpperCase() ?? 'T'
+  if (v !== 'T' && v !== 'F') throw new DavError(400)
+  return v === 'T'
+}
+
+/** Groups `[element, status, error?]` results into propstats. */
+function grouped(results: readonly (readonly [XmlElement, number, XmlElement?])[]): PropStat[] {
+  const out: (PropStat & { props: XmlElement[] })[] = []
+  for (const [el, status, error] of results) {
+    let g = out.find((p) => p.status === status && p.error?.name === error?.name)
+    if (!g) {
+      g = { status, props: [], ...(error && { error }) }
+      out.push(g)
+    }
+    g.props.push(x(el.name))
+  }
+  return out
+}
+
+const PROTECTED = () => x(D('cannot-modify-protected-property'))
+
+/** Sets/removes from a DAV:propertyupdate or DAV:mkcol body, in document order. */
+function instructions(body: XmlElement): [XmlElement, XmlElement | null][] {
+  const out: [XmlElement, XmlElement | null][] = []
+  for (const op of elements(body)) {
+    const prop = child(op, D('prop'))
+    if (op.name === D('set') && prop) for (const p of elements(prop)) out.push([p, p])
+    else if (op.name === D('remove') && prop) for (const p of elements(prop)) out.push([p, null])
+    else throw new DavError(400)
+  }
+  return out
+}
+
+/**
+ * The property changes a PROPPATCH or extended MKCOL asks for, as one collection patch, or the per-property failures:
+ * protected live properties fail with 403 and the rest with 424 (RFC 4918 §9.2, RFC 5689 §3).
+ */
+function collectionChanges(
+  r: Resource,
+  changes: readonly [XmlElement, XmlElement | null][],
+  resourcetype?: (value: XmlElement) => boolean,
+): { ok: true; patch: CollectionPatch } | { ok: false; results: [XmlElement, number, XmlElement?][] } {
+  const results: [XmlElement, number, XmlElement?][] = []
+  let patch: CollectionPatch = {}
+  const dead: Record<string, string | null> = {}
+  let failed = false
+  for (const [el, value] of changes) {
+    if (el.name === D('resourcetype') && resourcetype && value) {
+      const ok = resourcetype(value)
+      failed ||= !ok
+      results.push(ok ? [el, 200] : [el, 403, x(D('valid-resourcetype'))])
+      continue
+    }
+    const live = liveProperty(el.name)
+    if (live === undefined) {
+      dead[el.name] = value === null ? null : storeDeadProperty(value)
+      results.push([el, 200])
+    } else if (live.patch && live.applies(r)) {
+      patch = { ...patch, ...live.patch(value, r) }
+      results.push([el, 200])
+    } else {
+      failed = true
+      results.push([el, 403, PROTECTED()])
+    }
+  }
+  if (failed) return { ok: false, results: results.map(([el, s, e]) => (s === 200 ? [el, 424] : [el, s, e])) }
+  return { ok: true, patch: Object.keys(dead).length ? { ...patch, deadProperties: dead } : patch }
+}
+
+export function createDavHandler(opts: DavHandlerOptions): DavHandler {
+  const now = opts.now ?? Date.now
+  const maxOpen = opts.maxOpenAccounts ?? 1000
+  const open = new Map<AccountId, Promise<GroupwareStore>>()
+
+  function storeOf(account: AccountId, signal: Cancellable): Promise<GroupwareStore> {
+    let s = open.get(account)
+    if (s) {
+      open.delete(account)
+      open.set(account, s)
+      return s
+    }
+    s = opts.groupware().open(account, signal)
+    s.catch(() => open.delete(account))
+    open.set(account, s)
+    if (open.size > maxOpen) {
+      const [oldest, store] = open.entries().next().value as [AccountId, Promise<GroupwareStore>]
+      open.delete(oldest)
+      store.then((st) => st.close()).catch(() => undefined)
+    }
+    return s
+  }
+
+  const methods: Readonly<Record<string, (req: DavRequest, path: DavPath) => Promise<Response>>> = {
+    PROPFIND: propfind,
+    PROPPATCH: proppatch,
+    MKCOL: mkcol,
+    GET: (req, path) => get(req, path, false),
+    HEAD: (req, path) => get(req, path, true),
+    PUT: put,
+    DELETE: remove,
+    COPY: (req, path) => copyOrMove(req, path, false),
+    MOVE: (req, path) => copyOrMove(req, path, true),
+    REPORT: report,
+  }
+
+  async function handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response> {
+    if (request.method === 'OPTIONS')
+      return new Response(null, { status: 200, headers: { dav: DAV_COMPLIANCE, allow: ALLOW, 'content-length': '0' } })
+    const auth = await opts.authenticate(request, client, signal)
+    if (!auth.ok) return auth.response
+    const { principal } = auth
+    const session = `dav-${randomBytes(6).toString('hex')}` as SessionId
+    const log = opts.log.child({ conn_id: session, origin: 'dav', account: principal.account })
+    const url = new URL(request.url)
+    const path = parseDavPath(url.pathname)
+    const req: DavRequest = {
+      request,
+      url,
+      principal,
+      config: opts.config(),
+      log,
+      signal,
+      origin: {
+        via:
+          path?.type === 'home' || path?.type === 'collection' || path?.type === 'object'
+            ? path.kind === 'calendar'
+              ? 'caldav'
+              : 'carddav'
+            : 'carddav',
+        session,
+        principal: principal.id,
+      },
+      now: now(),
+      parser: opts.parser,
+      vcard: opts.vcard,
+      store: (account) => storeOf(account, signal),
+    }
+    const started = performance.now()
+    let response: Response
+    try {
+      const method = methods[request.method]
+      if (path === null) throw new DavError(404)
+      if (method === undefined) throw new DavError(405, null, { allow: ALLOW })
+      response = await method(req, path)
+    } catch (err) {
+      response = await failure(req, path, err)
+    }
+    log.protocol(`${request.method} ${url.pathname} ${response.status} ${Math.round(performance.now() - started)}ms`)
+    return response
+  }
+
+  async function failure(req: DavRequest, path: DavPath | null, err: unknown): Promise<Response> {
+    if (err instanceof DavError) return errorResponse(err)
+    if (err instanceof GroupwareError) {
+      const kind = path !== null && 'kind' in path ? path.kind : 'addressbook'
+      let conflict: string | null = null
+      if (err instanceof UidConflictError) {
+        const store = await req.store(req.principal.account)
+        const c = await store.collection(err.existing.collection, req.signal).catch(() => null)
+        if (c)
+          conflict = davHref({
+            type: 'object',
+            kind: c.kind,
+            account: req.principal.account,
+            collection: c.name,
+            name: err.existing.name,
+          })
+      }
+      const e = fromGroupwareError(err, kind, conflict)
+      if (e.status >= 500) req.log.error(`${req.request.method} ${req.url.pathname}: ${err.message}`, err)
+      return errorResponse(e)
+    }
+    if (req.signal?.aborted) {
+      req.log.debug(`${req.request.method} ${req.url.pathname} aborted`)
+      return new Response(null, { status: 499 })
+    }
+    req.log.error(`${req.request.method} ${req.url.pathname} failed`, err as Error)
+    return new Response(null, { status: 500 })
+  }
+
+  /** The members of a collection-like resource, for PROPFIND Depth 1. */
+  async function* members(req: DavRequest, r: Resource, fields: ObjectFields): AsyncIterable<Resource> {
+    const p = r.path
+    if (p.type === 'root') yield await resolve(req, { type: 'principals' })
+    else if (p.type === 'principals') yield await resolve(req, { type: 'principal', account: req.principal.account })
+    else if (p.type === 'home') {
+      const store = await req.store(p.account)
+      for (const c of await store.collections(p.kind, req.signal))
+        yield memberResource(r, { type: 'collection', kind: p.kind, account: p.account, name: c.name }, c)
+      if (p.kind === 'calendar')
+        yield memberResource(r, { type: 'collection', kind: p.kind, account: p.account, name: SCHEDULE_OUTBOX }, null)
+    } else if (p.type === 'collection' && r.collection) {
+      const store = await req.store(p.account)
+      for await (const page of store.get(r.collection.id, null, fields, req.signal))
+        for (const o of page)
+          yield memberResource(
+            r,
+            { type: 'object', kind: p.kind, account: p.account, collection: p.name, name: o.name },
+            r.collection,
+            o,
+          )
+    }
+  }
+
+  async function propfind(req: DavRequest, path: DavPath): Promise<Response> {
+    const depth = parseDepth(req.request.headers.get('depth'))
+    // RFC 4918 §9.1: no Depth means infinity, which this server refuses
+    if (depth === null || depth === 'infinity') throw new DavError(403, D('propfind-finite-depth'))
+    const pr = propfindRequest(await xmlBody(req))
+    const fields = fieldsFor(pr)
+    const r = await resolve(req, path, fields)
+    if (!r.exists) throw new DavError(404)
+    requirePrivilege(r, READ)
+    const responses = [propstatResponse(r.href, await propstats(r, req, pr))]
+    if (depth === '1')
+      for await (const m of members(req, r, fields))
+        responses.push(propstatResponse(m.href, await propstats(m, req, pr)))
+    return multistatus(responses)
+  }
+
+  async function proppatch(req: DavRequest, path: DavPath): Promise<Response> {
+    const body = await xmlBody(req)
+    if (body?.name !== D('propertyupdate')) throw new DavError(400)
+    const changes = instructions(body)
+    const r = await resolve(req, path)
+    if (!r.exists) throw new DavError(404)
+    requirePrivilege(r, '{DAV:}write-properties')
+    // D18: dead properties live on collections only; homes and principals have no writable properties
+    if (!isStoredCollection(r))
+      return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 403] as const)))])
+    const result = collectionChanges(r, changes)
+    if (!result.ok) return multistatus([propstatResponse(r.href, grouped(result.results))])
+    const store = await req.store(r.account as AccountId)
+    await store.updateCollection(
+      (r.collection as NonNullable<Resource['collection']>).id,
+      result.patch,
+      req.origin,
+      req.signal,
+    )
+    return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
+  }
+
+  async function mkcol(req: DavRequest, path: DavPath): Promise<Response> {
+    const r = await resolve(req, path)
+    if (r.exists) throw new DavError(405, null, { allow: ALLOW })
+    // only collections in a home: no collections inside collections
+    if (path.type !== 'collection') throw new DavError(path.type === 'object' && r.collection === null ? 409 : 403)
+    requireParentPrivilege(r, '{DAV:}bind')
+    const body = await xmlBody(req).catch((err: unknown) => {
+      throw err instanceof DavError && err.status === 400 ? new DavError(415) : err
+    })
+    let spec: CollectionSpec = { kind: path.kind, name: path.name }
+    if (body !== null) {
+      // RFC 5689 §3.1: an extended MKCOL body; anything else is an entity this server does not understand
+      if (body.name !== D('mkcol')) throw new DavError(415)
+      const marker = path.kind === 'addressbook' ? CARD('addressbook') : CAL('calendar')
+      const result = collectionChanges(r, instructions(body), (value) => {
+        const types = elements(value).map((e) => e.name)
+        return types.includes(D('collection')) && types.includes(marker) && types.length === 2
+      })
+      if (!result.ok) {
+        const propstat = grouped(result.results)
+        return xmlResponse(
+          403,
+          x(
+            D('mkcol-response'),
+            {},
+            propstatResponse(r.href, propstat).children.filter(
+              (c) => typeof c !== 'string' && c.name === D('propstat'),
+            ),
+          ),
+        )
+      }
+      spec = {
+        ...spec,
+        ...(result.patch as Omit<CollectionPatch, 'role' | 'deadProperties'>),
+        ...(result.patch.deadProperties && {
+          deadProperties: Object.fromEntries(
+            Object.entries(result.patch.deadProperties).filter((e): e is [string, string] => e[1] !== null),
+          ),
+        }),
+      }
+    }
+    const store = await req.store(path.account)
+    await store.createCollection(spec, req.origin, req.signal)
+    return new Response(null, { status: 201, headers: { 'cache-control': 'no-cache' } })
+  }
+
+  async function get(req: DavRequest, path: DavPath, head: boolean): Promise<Response> {
+    const r = await resolve(req, path, { data: true, parsed: path.type === 'object' && path.kind === 'addressbook' })
+    if (!r.exists) throw new DavError(404)
+    if (!isObject(r)) throw new DavError(405, null, { allow: 'OPTIONS, PROPFIND, PROPPATCH, DELETE, REPORT' })
+    requirePrivilege(r, READ)
+    const o = r.object as StoredObject
+    const etag = quoteEtag(o.etag)
+    const ifMatch = parseEtagList(req.request.headers.get('if-match'))
+    if (ifMatch !== null && ifMatch !== '*' && !ifMatch.includes(o.etag)) throw new DavError(412)
+    const ifNoneMatch = parseEtagList(req.request.headers.get('if-none-match'))
+    if (ifNoneMatch === '*' || ifNoneMatch?.includes(o.etag))
+      return new Response(null, { status: 304, headers: { etag } })
+    const { body, contentType } =
+      r.kind === 'addressbook' ? getAddressObject(req, o) : { body: o.data as Uint8Array, contentType: o.contentType }
+    const headers: Record<string, string> = {
+      'content-type': contentType,
+      etag,
+      'content-length': String(body.byteLength),
+    }
+    if (o.scheduleTag !== null) headers['schedule-tag'] = `"${o.scheduleTag}"`
+    return new Response(head ? null : body, { status: 200, headers })
+  }
+
+  async function put(req: DavRequest, path: DavPath): Promise<Response> {
+    if (path.type !== 'object') throw new DavError(405, null, { allow: ALLOW })
+    const r = await resolve(req, path)
+    if (r.collection === null)
+      throw new DavError(path.collection === SCHEDULE_OUTBOX && path.kind === 'calendar' ? 403 : 409)
+    if (r.exists) requirePrivilege(r, '{DAV:}write-content')
+    else requireParentPrivilege(r, '{DAV:}bind')
+    const precondition = preconditionOf(req.request, r.object)
+    if (!req.parser) throw new DavError(501)
+    const k = path.kind === 'addressbook' ? CARD : CAL
+    const type = req.request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+    if (type !== undefined && (path.kind === 'addressbook' ? !isVCardType(type) : type !== 'text/calendar'))
+      throw new DavError(403, path.kind === 'addressbook' ? k('supported-address-data') : k('supported-calendar-data'))
+    const bytes = await readBody(
+      req.request,
+      req.config.limits.max_resource_size,
+      () => new DavError(403, k('max-resource-size')),
+    )
+    const window = { start: req.now - req.config.index.past, end: req.now + req.config.index.future }
+    const parsed =
+      path.kind === 'addressbook'
+        ? req.parser.parseObject('addressbook', bytes, path.name, { window })
+        : req.parser.parseObject('calendar', bytes, path.name, { window })
+    const ifScheduleTag = req.request.headers.get('if-schedule-tag-match')?.trim().replace(/^"|"$/g, '')
+    const store = await req.store(path.account)
+    const result = await store.put(
+      r.collection.id,
+      path.name,
+      bytes,
+      parsed,
+      {
+        precondition,
+        contentType: path.kind === 'addressbook' ? 'text/vcard; charset=utf-8' : 'text/calendar; charset=utf-8',
+        origin: req.origin,
+        ...(ifScheduleTag ? { ifScheduleTagMatch: ifScheduleTag as never } : {}),
+      },
+      req.signal,
+    )
+    // the bytes are stored as sent, so the ETag may be returned (RFC 4791 §5.3.4, RFC 6352 §6.3.2.3)
+    const headers: Record<string, string> = { etag: quoteEtag(result.etag) }
+    if (result.scheduleTag !== null) headers['schedule-tag'] = `"${result.scheduleTag}"`
+    return new Response(null, { status: result.created ? 201 : 204, headers })
+  }
+
+  async function remove(req: DavRequest, path: DavPath): Promise<Response> {
+    const r = await resolve(req, path)
+    if (!r.exists) throw new DavError(404)
+    if (path.type === 'object') {
+      requireParentPrivilege(r, '{DAV:}unbind')
+      const precondition = preconditionOf(req.request, r.object)
+      const store = await req.store(path.account)
+      await store.delete(
+        (r.collection as NonNullable<Resource['collection']>).id,
+        path.name,
+        precondition,
+        req.origin,
+        req.signal,
+      )
+      return new Response(null, { status: 204 })
+    }
+    if (!isStoredCollection(r)) throw new DavError(403)
+    requireParentPrivilege(r, '{DAV:}unbind')
+    // collections carry no entity tag, so If-Match can never match
+    if (req.request.headers.has('if-match')) throw new DavError(412)
+    const store = await req.store(r.account as AccountId)
+    await store.deleteCollection((r.collection as NonNullable<Resource['collection']>).id, req.origin, req.signal)
+    return new Response(null, { status: 204 })
+  }
+
+  async function copyOrMove(req: DavRequest, path: DavPath, move: boolean): Promise<Response> {
+    const r = await resolve(req, path, move ? {} : { data: true })
+    if (!r.exists) throw new DavError(404)
+    if (path.type !== 'object') throw new DavError(403)
+    const destination = req.request.headers.get('destination')
+    if (!destination) throw new DavError(400)
+    let target: URL
+    try {
+      target = new URL(destination, req.url)
+    } catch {
+      throw new DavError(400)
+    }
+    // RFC 4918 §9.8.5, §9.9.4: another server is 502
+    if (target.host !== req.url.host) throw new DavError(502)
+    const to = parseDavPath(target.pathname)
+    if (to?.type !== 'object' || to.kind !== path.kind || to.account !== path.account) throw new DavError(403)
+    if (to.collection === path.collection && to.name === path.name) throw new DavError(403)
+    const overwrite = overwriteOf(req.request)
+    const t = await resolve(req, to)
+    if (t.collection === null) throw new DavError(409)
+    if (t.exists && !overwrite) throw new DavError(412)
+    if (t.exists) requirePrivilege(t, '{DAV:}write-content')
+    else requireParentPrivilege(t, '{DAV:}bind')
+    const store = await req.store(path.account)
+    const source = r.object as StoredObject
+    const from = r.collection as NonNullable<Resource['collection']>
+    if (move) {
+      requireParentPrivilege(r, '{DAV:}unbind')
+      const result = await store.move(
+        from.id,
+        path.name,
+        t.collection.id,
+        to.name,
+        {
+          precondition: preconditionOf(req.request, source),
+          overwrite,
+          origin: req.origin,
+        },
+        req.signal,
+      )
+      return new Response(null, { status: result.created ? 201 : 204, headers: { etag: quoteEtag(result.etag) } })
+    }
+    requirePrivilege(r, READ)
+    if (!req.parser) throw new DavError(501)
+    const bytes = source.data as Uint8Array
+    const window = { start: req.now - req.config.index.past, end: req.now + req.config.index.future }
+    const parsed =
+      to.kind === 'addressbook'
+        ? req.parser.parseObject('addressbook', bytes, to.name, { window })
+        : req.parser.parseObject('calendar', bytes, to.name, { window })
+    const result = await store.put(
+      t.collection.id,
+      to.name,
+      bytes,
+      parsed,
+      {
+        precondition: overwrite ? { type: 'none' } : { type: 'absent' },
+        contentType: source.contentType,
+        origin: req.origin,
+      },
+      req.signal,
+    )
+    return new Response(null, { status: result.created ? 201 : 204, headers: { etag: quoteEtag(result.etag) } })
+  }
+
+  async function report(req: DavRequest, path: DavPath): Promise<Response> {
+    const body = await xmlBody(req)
+    if (body === null) throw new DavError(400)
+    const r = await resolve(req, path)
+    if (!r.exists) throw new DavError(404)
+    requirePrivilege(r, READ)
+    if (!(SUPPORTED_REPORTS[r.type] ?? []).includes(body.name)) throw new DavError(403, D('supported-report'))
+    if (body.name === D('sync-collection')) return syncCollection(req, r, body)
+    if (body.name === CARD('addressbook-multiget')) return addressbookMultiget(req, r, body)
+    return addressbookQuery(req, r, body)
+  }
+
+  /** RFC 6578 §3: the changed and removed members since the client's token. */
+  async function syncCollection(req: DavRequest, r: Resource, body: XmlElement): Promise<Response> {
+    const collection = r.collection as NonNullable<Resource['collection']>
+    const tokenText = textOf(child(body, D('sync-token')) ?? x(D('sync-token'))).trim()
+    const since = tokenText === '' ? null : parseSyncToken(tokenText)
+    if (since === null && tokenText !== '') throw new DavError(403, D('valid-sync-token'))
+    const level = textOf(child(body, D('sync-level')) ?? x(D('sync-level'), {}, '1')).trim()
+    // members are never collections, so infinite is the same as 1 here
+    if (level !== '1' && level !== 'infinite') throw new DavError(400)
+    const nresults =
+      child(body, D('limit')) &&
+      textOf(child(child(body, D('limit')) as XmlElement, D('nresults')) ?? x(D('nresults'))).trim()
+    let limit = req.config.limits.max_results
+    if (nresults !== undefined) {
+      const n = Number(nresults)
+      if (!Number.isInteger(n) || n < 1) throw new DavError(400)
+      limit = Math.min(limit, n)
+    }
+    const pr = propRequestOf(child(body, D('prop')))
+    const store = await req.store(r.account as AccountId)
+    const changes = await store.changesSince({ collection: collection.id }, since, limit, req.signal)
+    if (changes.status === 'expired') throw new DavError(403, D('valid-sync-token'))
+    const live = changes.objects.filter((o) => !o.removed).map((o) => o.name)
+    const found = new Map<string, StoredObject>()
+    if (live.length)
+      for await (const page of store.get(collection.id, live, fieldsFor(pr), req.signal))
+        for (const o of page) found.set(o.name, o)
+    const responses: XmlElement[] = []
+    const p = r.path as Extract<DavPath, { type: 'collection' }>
+    for (const change of changes.objects) {
+      const objectPath: DavPath = {
+        type: 'object',
+        kind: p.kind,
+        account: p.account,
+        collection: p.name,
+        name: change.name,
+      }
+      const o = found.get(change.name)
+      if (change.removed || o === undefined) responses.push(statusResponse(davHref(objectPath), 404))
+      else
+        responses.push(
+          propstatResponse(davHref(objectPath), await propstats(memberResource(r, objectPath, collection, o), req, pr)),
+        )
+    }
+    if (changes.more) responses.push(statusResponse(r.href, 507, x(D('number-of-matches-within-limits'))))
+    return multistatus(responses, x(D('sync-token'), {}, syncTokenUri(changes.token)))
+  }
+
+  return handle
+}
