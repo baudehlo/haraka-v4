@@ -48,6 +48,8 @@ export interface AccountAccess {
   readonly listed: AccessibleAccount
   /** The actor's `GroupwareView` of the account (rejects when the actor knows no calendar or address book there). */
   readonly groupware: (signal?: Cancellable) => Promise<GroupwareStore>
+  /** The user subscribed to or unsubscribed from something here: its session's account list may change (SH24). */
+  readonly subscriptionsChanged: () => void
 }
 
 /**

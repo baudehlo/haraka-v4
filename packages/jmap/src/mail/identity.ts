@@ -6,7 +6,16 @@ import { invalidProperties, MethodError, SetError } from '../errors.ts'
 import { objectChanges, objectGet, visible } from '../objects.ts'
 import { CAP } from '../protocol.ts'
 import type { SharingContext } from '../share.ts'
-import { type AccountResolver, applyPatch, changesArgs, checkState, getArgs, pick, SetResult, setArgs } from '../standard.ts'
+import {
+  type AccountResolver,
+  applyPatch,
+  changesArgs,
+  checkState,
+  getArgs,
+  pick,
+  SetResult,
+  setArgs,
+} from '../standard.ts'
 
 export const IDENTITY_PROPERTIES = [
   'id',
@@ -98,7 +107,8 @@ const listState = (list: readonly unknown[]) =>
 
 /** The identities a submission in `account` may name. */
 export async function identitiesOf(account: JmapAccount, shared: SharingContext, ctx: MethodContext) {
-  if (account.isOwn) return new Map([...(await account.live('Identity', ctx.signal))].map(([id, o]) => [id, visible(o)]))
+  if (account.isOwn)
+    return new Map([...(await account.live('Identity', ctx.signal))].map(([id, o]) => [id, visible(o)]))
   return new Map((await sharedIdentities(account, shared, ctx)).map((i) => [i.id, i as Record<string, unknown>]))
 }
 

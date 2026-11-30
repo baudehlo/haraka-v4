@@ -143,13 +143,18 @@ async function mailFixture(w: MatrixWorld, x: CaseEnv, ownerActor: Actor) {
     const renames = row.endsWith('.rename')
     if (x.grantee && moves) await view.setAcl(src.id, { identifier: x.grantee, rights: 'lrte' })
     if (x.grantee && renames)
-      await w.sharing.setAccountShare(ownerActor, x.account, { grantee: x.grantee, rights: { mailbox: 'k' }, send: null })
+      await w.sharing.setAccountShare(ownerActor, x.account, {
+        grantee: x.grantee,
+        rights: { mailbox: 'k' },
+        send: null,
+      })
     x.grant = async (rights) => {
       if (x.grantee === null) return
       const owner = await w.sharing.openMail(ownerActor, x.account)
       try {
         if (rights === null && moves) await owner.setAcl(src.id, { identifier: x.grantee, rights: null })
-        if (rights === null && renames) await w.sharing.setAccountShare(ownerActor, x.account, { grantee: x.grantee, remove: true })
+        if (rights === null && renames)
+          await w.sharing.setAccountShare(ownerActor, x.account, { grantee: x.grantee, remove: true })
         await owner
           .setAcl(mb.id, rights === null ? { identifier: x.grantee, rights: null } : { identifier: x.grantee, rights })
           .catch((err) => {

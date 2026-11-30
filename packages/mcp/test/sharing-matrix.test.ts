@@ -42,7 +42,7 @@ describe('sharing enforcement matrix: MCP rows end to end', () => {
     'mcp.mail.read': async (x: CaseEnv) => {
       const r = await tool(server, x.who, 'mail_search', { account: x.account, mailbox: x.object })
       if (r.isError) return toolError(r.content[0]?.text ?? '')
-      return (r.structuredContent?.emails as unknown[]).length ? 'allowed' : 'no results'
+      return (r.structuredContent?.emails as unknown[] | undefined)?.length ? 'allowed' : 'no results'
     },
     'mcp.mail.send-as': async (x: CaseEnv) => {
       const r = await tool(server, x.who, 'mail_send', {

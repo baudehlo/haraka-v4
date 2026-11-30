@@ -93,7 +93,8 @@ export function normalisedShareWith(
   const differs = changes.some(
     (c) =>
       c.asked !== null &&
-      JSON.stringify(c.rights ? toJmapRights(kind, c.rights) : null) !== JSON.stringify({ ...emptyRights(kind), ...c.asked }),
+      JSON.stringify(c.rights ? toJmapRights(kind, c.rights) : null) !==
+        JSON.stringify({ ...emptyRights(kind), ...c.asked }),
   )
   return differs ? after : null
 }
@@ -108,7 +109,10 @@ export const isView = (store: GroupwareStore): store is GroupwareView => 'accoun
  * The `shareWith` a /set patch asks for (the whole map, `shareWith/<id>` or `shareWith/<id>/<right>`), removing those
  * keys from `patch`; undefined when the patch does not touch it.
  */
-export function patchedShareWith(current: Record<string, RightsObject> | null, patch: Record<string, unknown>): unknown {
+export function patchedShareWith(
+  current: Record<string, RightsObject> | null,
+  patch: Record<string, unknown>,
+): unknown {
   const keys = Object.keys(patch).filter((k) => k === 'shareWith' || k.startsWith('shareWith/'))
   if (!keys.length) return undefined
   const asked = Object.fromEntries(keys.map((k) => [k, patch[k]]))
@@ -154,4 +158,3 @@ export async function writeCollectionShares(
       signal,
     )
 }
-

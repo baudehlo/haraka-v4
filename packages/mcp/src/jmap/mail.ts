@@ -334,9 +334,12 @@ export function mailTools(
     subject: str('Subject', { maxLength: 998 }),
     body: str('Plain text body', { maxLength: 1_000_000 }),
     inReplyTo: str('Email id this replies to: sets In-Reply-To and References', { maxLength: 255 }),
-    from: str('Send as this address: one of your identities, or an account you may send as; default your primary address', {
-      maxLength: 320,
-    }),
+    from: str(
+      'Send as this address: one of your identities, or an account you may send as; default your primary address',
+      {
+        maxLength: 320,
+      },
+    ),
   } satisfies Record<string, JsonSchema>
 
   /** The Email/set create object for a draft. */
@@ -567,10 +570,10 @@ export function mailTools(
   }
 
   const accountList: Tool = {
-    name: 'account_list',
+    name: 'mail_list_accounts',
     title: 'List accounts',
     description:
-      'Your own account and the shared or delegated accounts in your session. Pass an id as `account` to the mail, calendar and contacts tools.',
+      'Your own account and the shared or delegated accounts in your session (mail, calendars, contacts). Pass an id as `account` to the mail, calendar and contacts tools.',
     scope: 'mail:read',
     annotations: read,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },

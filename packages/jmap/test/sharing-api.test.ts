@@ -1,0 +1,541 @@
+import assert from 'node:assert/strict'
+import { after, before, describe, it } from 'node:test'
+import type { Principal } from '@haraka/auth'
+import type { AccountId, MailboxId } from '@haraka/core'
+import { jmapPrincipalId } from '../src/index.ts'
+import { CAST, type Json, type MatrixWorld, matrixWorld, person, T1 } from './matrix/world.ts'
+
+const MAIL_SHARE = 'urn:ietf:params:jmap:mail:share'
+const PRINCIPALS = 'urn:ietf:params:jmap:principals'
+const OWNER = 'urn:ietf:params:jmap:principals:owner'
+const pid = (p: Principal) => jmapPrincipalId(p.id)
+
+/** The first response, failing loudly on an error. */
+const one = (res: Json[]): Json => {
+  if (res[0]?.[0] === 'error') throw new Error(JSON.stringify(res[0]))
+  return res[0][1]
+}
+
+/** Reads server-sent events from a fetch body. */
+function events(res: Response) {
+  const got: Json[] = []
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+  let buf = ''
+  let opened = () => {}
+  const ready = new Promise<void>((r) => {
+    opened = r
+  })
+  void (async () => {
+    for (;;) {
+      const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }))
+      if (done) return
+      buf += new TextDecoder().decode(value)
+      for (let at = buf.indexOf('\n\n'); at >= 0; at = buf.indexOf('\n\n')) {
+        const block = buf.slice(0, at)
+        buf = buf.slice(at + 2)
+        opened()
+        const data = /^data: (.*)$/m.exec(block)?.[1]
+        if (/^event: state$/m.test(block) && data) got.push(JSON.parse(data).changed)
+      }
+    }
+  })()
+  return { got, ready, cancel: () => reader.cancel() }
+}
+
+async function until<T>(f: () => T | undefined, ms = 5000): Promise<T> {
+  const end = Date.now() + ms
+  for (;;) {
+    const v = f()
+    if (v !== undefined) return v
+    if (Date.now() > end) throw new Error('timed out')
+    await new Promise((r) => setTimeout(r, 10))
+  }
+}
+
+describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
+  let w: MatrixWorld
+  let n = 0
+  const bob = CAST.bob
+  before(async () => {
+    w = await matrixWorld()
+  })
+  after(() => w.close())
+
+  /** A new owner with a mailbox `Shared` holding one message. */
+  async function owner() {
+    const o = w.directory.add(person(`s${++n}`, T1))
+    const account = o.account as AccountId
+    const view = await w.sharing.openMail(await w.sharing.actor(o.id), account)
+    const mb = await view.createMailbox('Shared', {}, { protocol: 'imap', session: null })
+    const writer = view.blobWriter()
+    await writer.write(Buffer.from(`From: carol@t1.example\r\nSubject: hi\r\nMessage-ID: <${o.id}@x>\r\n\r\nbody\r\n`))
+    await view.append(mb.id, [{ blob: await writer.commit(), flags: [], internalDate: Date.now() }], {
+      protocol: 'deliver',
+      session: null,
+    })
+    await view.close()
+    return { o, account, mailbox: mb.id as MailboxId }
+  }
+  const share = (
+    who: Principal,
+    account: AccountId,
+    mailbox: string,
+    rights: Record<string, boolean> | null,
+    to = bob,
+  ) =>
+    w.call(who, [
+      ['Mailbox/set', { accountId: account, update: { [mailbox]: { [`shareWith/${pid(to)}`]: rights } } }, 's'],
+    ])
+  const session = async (who: Principal) => (await (await w.fetch(who, '/jmap/session')).json()) as Json
+
+  it('lists a directly shared account in the session: not personal, read-only, its capabilities and owner', async () => {
+    const { o, account, mailbox } = await owner()
+    const before = await session(bob)
+    assert.equal(before.accounts[account], undefined)
+    assert.equal(one(await share(o, account, mailbox, { mayReadItems: true, maySetSeen: true })).updated[mailbox], null)
+    const s = await session(bob)
+    assert.notEqual(s.state, before.state)
+    const a = s.accounts[account]
+    assert.equal(a.name, o.emails[0])
+    assert.equal(a.isPersonal, false)
+    assert.equal(a.isReadOnly, true)
+    const caps = Object.keys(a.accountCapabilities)
+    assert.ok(caps.includes('urn:ietf:params:jmap:mail') && caps.includes(MAIL_SHARE))
+    for (const never of [
+      'urn:ietf:params:jmap:vacationresponse',
+      'urn:ietf:params:jmap:sieve',
+      'urn:ietf:params:jmap:submission',
+    ])
+      assert.ok(!caps.includes(never), never)
+    assert.deepEqual(a.accountCapabilities[OWNER], { accountIdForPrincipal: bob.account, principalId: pid(o) })
+    assert.equal(a.accountCapabilities['urn:ietf:params:jmap:mail'].mayCreateTopLevelMailbox, false)
+    const mine = s.accounts[bob.account as string]
+    assert.equal(mine.isPersonal, true)
+    assert.deepEqual(mine.accountCapabilities[PRINCIPALS], { currentUserPrincipalId: pid(bob) })
+    // the sharee sees the mailbox with its own rights and no shareWith; the owner sees bob in shareWith
+    const got = one(await w.call(bob, [['Mailbox/get', { accountId: account, ids: [mailbox] }, 'g']]))
+    assert.equal(got.list[0].myRights.mayReadItems, true)
+    assert.equal(got.list[0].myRights.mayShare, false)
+    assert.equal(got.list[0].shareWith, null)
+    const theirs = one(await w.call(o, [['Mailbox/get', { accountId: account, ids: [mailbox] }, 'g']]))
+    assert.deepEqual(Object.keys(theirs.list[0].shareWith), [pid(bob)])
+  })
+
+  it('keeps a group share out of the session until subscribed; Principal/get finds the account', async () => {
+    const { o, account, mailbox } = await owner()
+    one(await share(o, account, mailbox, { mayReadItems: true }, CAST.team))
+    assert.equal((await session(bob)).accounts[account], undefined)
+    const p = one(await w.call(bob, [['Principal/get', { accountId: bob.account, ids: [pid(o)] }, 'p']])).list[0]
+    assert.equal(p.type, 'individual')
+    assert.equal(p.email, o.emails[0])
+    assert.equal(p.accounts[account].isPersonal, false)
+    // the account answers though it is not in the session (RFC 9670 §1.4); subscribing puts it there
+    const r = one(
+      await w.call(bob, [['Mailbox/set', { accountId: account, update: { [mailbox]: { isSubscribed: true } } }, 's']]),
+    )
+    assert.equal(r.updated[mailbox], null)
+    assert.ok((await session(bob)).accounts[account])
+  })
+
+  it('answers Principal/get, /query, /changes and /set (RFC 9670 §2)', async () => {
+    const { o } = await owner()
+    const res = await w.call(bob, [
+      [
+        'Principal/get',
+        { accountId: bob.account, ids: [pid(o), pid(CAST.dave), 'anyone', 'nonsense', pid(CAST.team)] },
+        'g',
+      ],
+      ['Principal/query', { accountId: bob.account, filter: { email: o.emails[0] } }, 'q'],
+      [
+        'Principal/query',
+        {
+          accountId: bob.account,
+          filter: {
+            operator: 'AND',
+            conditions: [{ type: 'group' }, { operator: 'NOT', conditions: [{ name: 'Every' }] }],
+          },
+          sort: [{ property: 'name', isAscending: false }],
+          calculateTotal: true,
+        },
+        'g2',
+      ],
+      ['Principal/query', { accountId: bob.account, filter: { text: 'carol' }, sort: [{ property: 'email' }] }, 't'],
+      ['Principal/query', { accountId: bob.account, filter: { operator: 'XOR', conditions: [] } }, 'e1'],
+      ['Principal/query', { accountId: bob.account, filter: { colour: 'red' } }, 'e2'],
+      ['Principal/query', { accountId: bob.account, sort: [{ property: 'id' }] }, 'e3'],
+      ['Principal/query', { accountId: bob.account, filter: 'x' }, 'e4'],
+      ['Principal/changes', { accountId: bob.account, sinceState: '0' }, 'c'],
+      ['Principal/queryChanges', { accountId: bob.account, sinceQueryState: '0' }, 'qc'],
+      [
+        'Principal/set',
+        { accountId: bob.account, create: { x: {} }, update: { [pid(bob)]: { name: 'B' } }, destroy: [pid(o)] },
+        's',
+      ],
+      ['Principal/get', { accountId: bob.account }, 'all'],
+      ['Principal/query', { accountId: bob.account, filter: { accountIds: [bob.account], timeZone: 'Etc/UTC' } }, 'a'],
+    ])
+    const byId = Object.fromEntries(res.map((r) => [r[2], r]))
+    const g = byId.g[1]
+    assert.deepEqual(g.notFound, [pid(CAST.dave), 'nonsense'])
+    assert.deepEqual(
+      g.list.map((p: Json) => [p.id, p.type]),
+      [
+        [pid(o), 'individual'],
+        ['anyone', 'group'],
+        [pid(CAST.team), 'group'],
+      ],
+    )
+    assert.equal(g.list[1].capabilities[MAIL_SHARE].mayShareWith, true)
+    assert.equal(g.list[0].capabilities['urn:ietf:params:jmap:calendars'].calendarAddress, `mailto:${o.emails[0]}`)
+    assert.deepEqual(byId.q[1].ids, [pid(o)])
+    assert.deepEqual(byId.g2[1].ids, [pid(CAST.team), pid(CAST.staff)])
+    assert.equal(byId.g2[1].total, 2)
+    assert.deepEqual(byId.t[1].ids, [pid(CAST.carol)])
+    for (const e of ['e1', 'e2']) assert.equal(byId[e][1].type, 'unsupportedFilter')
+    assert.equal(byId.e3[1].type, 'unsupportedSort')
+    assert.equal(byId.e4[1].type, 'invalidArguments')
+    for (const c of ['c', 'qc']) assert.equal(byId[c][1].type, 'cannotCalculateChanges')
+    const s = byId.s[1]
+    assert.equal(s.notCreated.x.type, 'forbidden')
+    assert.equal(s.notUpdated[pid(bob)].type, 'forbidden')
+    assert.equal(s.notDestroyed[pid(o)].type, 'forbidden')
+    assert.ok(byId.all[1].list.some((p: Json) => p.id === pid(o)))
+    assert.deepEqual(byId.a[1].ids, [])
+    // Principals live in the user's own account
+    const other = await w.call(bob, [['Principal/get', { accountId: CAST.carol.account, ids: [] }, 'x']])
+    assert.equal(other[0][1].type, 'accountNotFound')
+  })
+
+  it('writes a ShareNotification for a direct grant and its revocation, and lets the user dismiss it (RFC 9670 §3)', async () => {
+    const { o, account, mailbox } = await owner()
+    const start = one(await w.call(bob, [['ShareNotification/get', { accountId: bob.account }, 'g']]))
+    one(await share(o, account, mailbox, { mayReadItems: true }))
+    one(await share(o, account, mailbox, null))
+    const res = await w.call(bob, [
+      ['ShareNotification/changes', { accountId: bob.account, sinceState: start.state }, 'c'],
+      [
+        'ShareNotification/query',
+        {
+          accountId: bob.account,
+          filter: { objectAccountId: account, objectType: 'Mailbox' },
+          sort: [{ property: 'created', isAscending: false }],
+        },
+        'q',
+      ],
+      [
+        'ShareNotification/get',
+        { accountId: bob.account, '#ids': { resultOf: 'q', name: 'ShareNotification/query', path: '/ids' } },
+        'g',
+      ],
+      [
+        'ShareNotification/query',
+        { accountId: bob.account, filter: { after: '2999-01-01T00:00:00Z', before: null } },
+        'none',
+      ],
+      ['ShareNotification/query', { accountId: bob.account, filter: { mine: true } }, 'e1'],
+      ['ShareNotification/query', { accountId: bob.account, sort: [{ property: 'name' }] }, 'e2'],
+      ['ShareNotification/queryChanges', { accountId: bob.account, sinceQueryState: '0' }, 'e3'],
+    ])
+    const byId = Object.fromEntries(res.map((r) => [r[2], r]))
+    assert.equal(byId.c[1].created.length, 2)
+    const [revoked, granted] = byId.g[1].list
+    assert.deepEqual(granted.changedBy, { name: o.displayName, email: o.emails[0], principalId: pid(o) })
+    assert.equal(granted.objectId, mailbox)
+    assert.equal(granted.oldRights, null)
+    assert.equal(granted.newRights.mayReadItems, true)
+    assert.equal(revoked.newRights, null)
+    assert.equal(revoked.oldRights.mayReadItems, true)
+    assert.deepEqual(byId.none[1].ids, [])
+    assert.equal(byId.e1[1].type, 'unsupportedFilter')
+    assert.equal(byId.e2[1].type, 'unsupportedSort')
+    assert.equal(byId.e3[1].type, 'cannotCalculateChanges')
+    const set = one(
+      await w.call(bob, [
+        [
+          'ShareNotification/set',
+          {
+            accountId: bob.account,
+            create: { x: {} },
+            update: { [granted.id]: { name: 'x' } },
+            destroy: [granted.id, 'nope'],
+          },
+          's',
+        ],
+      ]),
+    )
+    assert.equal(set.notCreated.x.type, 'forbidden')
+    assert.equal(set.notUpdated[granted.id].type, 'forbidden')
+    assert.equal(set.notDestroyed.nope.type, 'notFound')
+    assert.deepEqual(set.destroyed, [granted.id])
+    const after = one(
+      await w.call(bob, [['ShareNotification/changes', { accountId: bob.account, sinceState: set.oldState }, 'c']]),
+    )
+    assert.deepEqual(after.destroyed, [granted.id])
+    // a group grant writes none (SH46)
+    const { o: o2, account: a2, mailbox: m2 } = await owner()
+    one(await share(o2, a2, m2, { mayReadItems: true }, CAST.team))
+    const later = one(
+      await w.call(bob, [
+        ['ShareNotification/query', { accountId: bob.account, filter: { objectAccountId: a2 } }, 'q'],
+      ]),
+    )
+    assert.deepEqual(later.ids, [])
+  })
+
+  it('manages account shares with Delegation/get and /set (SH27); a send right makes identities and submission', async () => {
+    const { o, account } = await owner()
+    const D = 'https://harakamail.com/jmap/delegation'
+    const set = one(
+      await w.call(o, [
+        [
+          'Delegation/set',
+          {
+            accountId: account,
+            create: {
+              b: { principalId: pid(bob), rights: { mailbox: 'lrs', calendar: 'lrs0' }, send: 'on-behalf' },
+              bad: { principalId: pid(CAST.carol), rights: { mailbox: 'q' }, send: 'sometimes' },
+              nobody: { principalId: 'nope' },
+              foreign: { principalId: pid(CAST.dave), rights: { mailbox: 'lr' } },
+            },
+          },
+          's',
+        ],
+      ]),
+    )
+    assert.deepEqual(set.created.b, { id: pid(bob) })
+    assert.deepEqual(set.notCreated.bad.properties.toSorted(), ['rights/mailbox', 'send'])
+    assert.equal(set.notCreated.nobody.type, 'invalidProperties')
+    assert.equal(set.notCreated.foreign.type, 'forbidden')
+    const got = one(await w.call(o, [['Delegation/get', { accountId: account }, 'g']]))
+    assert.deepEqual(got.list, [
+      { id: pid(bob), principalId: pid(bob), rights: { mailbox: 'lrs', calendar: 'lrs0' }, send: 'on-behalf' },
+    ])
+    assert.equal(got.state, set.newState)
+    const s = await session(bob)
+    assert.ok('urn:ietf:params:jmap:submission' in s.accounts[account].accountCapabilities)
+    assert.ok(D in s.capabilities)
+    // the owner's identities in its account, read-only for the delegate
+    const ids = await w.call(bob, [
+      ['Identity/get', { accountId: account }, 'i'],
+      ['Identity/set', { accountId: account, create: { x: { email: o.emails[0] } } }, 's'],
+    ])
+    assert.deepEqual(
+      ids[0][1].list.map((i: Json) => [i.email, i.mayDelete]),
+      [[o.emails[0], false]],
+    )
+    assert.equal(ids[1][1].notCreated.x.type, 'forbidden')
+    const ch = await w.call(bob, [
+      ['Identity/changes', { accountId: account, sinceState: ids[0][1].state }, 'c'],
+      ['Identity/changes', { accountId: account, sinceState: 'old' }, 'd'],
+    ])
+    assert.deepEqual(ch[0][1].created, [])
+    assert.equal(ch[1][1].type, 'cannotCalculateChanges')
+    // the delegate may not manage the owner's shares; the owner changes and removes them
+    const theirs = await w.call(bob, [['Delegation/get', { accountId: account }, 'g']])
+    assert.equal(theirs[0][1].type, 'accountNotSupportedByMethod')
+    const again = one(
+      await w.call(o, [
+        [
+          'Delegation/set',
+          {
+            accountId: account,
+            ifInState: got.state,
+            create: { dup: { principalId: pid(bob) } },
+            update: { [pid(bob)]: { send: null, 'rights/mailbox': 'lrswi' }, nope: {} },
+          },
+          's',
+        ],
+        ['Delegation/set', { accountId: account, update: { [pid(bob)]: { principalId: pid(CAST.carol) } } }, 'p'],
+        ['Delegation/set', { accountId: account, ifInState: 'stale' }, 'st'],
+      ]),
+    )
+    assert.equal(again.notCreated.dup.type, 'alreadyExists')
+    assert.equal(again.updated[pid(bob)], null)
+    assert.equal(again.notUpdated.nope.type, 'notFound')
+    const after = one(await w.call(o, [['Delegation/get', { accountId: account, ids: [pid(bob), 'nope'] }, 'g']]))
+    assert.deepEqual(after.list[0].rights.mailbox, 'lrswi')
+    assert.deepEqual(after.notFound, ['nope'])
+    const gone = one(await w.call(o, [['Delegation/set', { accountId: account, destroy: [pid(bob), 'nope'] }, 's']]))
+    assert.deepEqual(gone.destroyed, [pid(bob)])
+    assert.equal(gone.notDestroyed.nope.type, 'notFound')
+    assert.equal((await session(bob)).accounts[account], undefined)
+  })
+
+  it('sends as another account from the own account with a send right, adding Sender on behalf (SH12)', async () => {
+    const { o, account } = await owner()
+    const D = 'https://harakamail.com/jmap/delegation'
+    const send = async () => {
+      const drafts = one(await w.call(bob, [['Mailbox/get', { accountId: bob.account }, 'm']])).list.find(
+        (m: Json) => m.role === 'drafts',
+      ).id
+      const ident = one(await w.call(bob, [['Identity/get', { accountId: bob.account }, 'i']])).list[0].id
+      const before = w.queue.items.length
+      const res = await w.call(bob, [
+        [
+          'Email/set',
+          {
+            accountId: bob.account,
+            create: {
+              e: {
+                mailboxIds: { [drafts]: true },
+                from: [{ email: o.emails[0] }],
+                sender: [{ email: 'someone-else@t1.example' }],
+                to: [{ email: 'x@elsewhere.example' }],
+                subject: 'for the boss',
+                bodyStructure: { type: 'text/plain', partId: 'b' },
+                bodyValues: { b: { value: 'hi' } },
+              },
+            },
+          },
+          'e',
+        ],
+        ['EmailSubmission/set', { accountId: bob.account, create: { s: { identityId: ident, emailId: '#e' } } }, 's'],
+      ])
+      const s = res[1][1]
+      return { s, body: Buffer.from(w.queue.items[before]?.body ?? []).toString(), item: w.queue.items[before] }
+    }
+    assert.equal((await send()).s.notCreated.s.type, 'forbiddenFrom')
+    one(
+      await w.call(o, [
+        ['Delegation/set', { accountId: account, create: { b: { principalId: pid(bob), send: 'on-behalf' } } }, 's'],
+      ]),
+    )
+    const sent = await send()
+    assert.ok(sent.s.created.s, JSON.stringify(sent.s))
+    assert.match(sent.body, new RegExp(`^Sender: ${bob.emails[0]}\\r$`, 'm'))
+    assert.doesNotMatch(sent.body, /someone-else/)
+    assert.equal(sent.item?.req.mailFrom.address, bob.emails[0])
+    assert.equal(sent.item?.req.origin.auth?.principal, bob.id)
+    void D
+  })
+
+  it('keeps \\Seen and calendar alerts per user (SH19, SH21) and colours per user (draft-35 §4.3)', async () => {
+    const { o, account, mailbox } = await owner()
+    one(await share(o, account, mailbox, { mayReadItems: true, maySetSeen: true }))
+    const id = one(await w.call(bob, [['Email/query', { accountId: account, filter: { inMailbox: mailbox } }, 'q']]))
+      .ids[0]
+    one(await w.call(bob, [['Email/set', { accountId: account, update: { [id]: { 'keywords/$seen': true } } }, 's']]))
+    const kw = async (who: Principal) =>
+      one(await w.call(who, [['Email/get', { accountId: account, ids: [id], properties: ['keywords'] }, 'g']])).list[0]
+        .keywords
+    assert.deepEqual(await kw(bob), { $seen: true })
+    assert.deepEqual(await kw(o), {})
+    // a calendar shared read with own per-user state: bob's alert and colour are bob's
+    const made = await w.call(o, [
+      ['Calendar/set', { accountId: account, create: { c: { name: 'Team', color: 'red' } } }, 'c'],
+      [
+        'CalendarEvent/set',
+        {
+          accountId: account,
+          create: {
+            e: {
+              calendarIds: { '#c': true },
+              title: 'standup',
+              start: '2026-06-01T09:00:00',
+              timeZone: 'Etc/UTC',
+              duration: 'PT15M',
+              alerts: { own: { '@type': 'Alert', trigger: { '@type': 'OffsetTrigger', offset: '-PT1H' } } },
+            },
+          },
+        },
+        'e',
+      ],
+    ])
+    const cal = made[0][1].created.c.id
+    const ev = made[1][1].created.e.id
+    one(
+      await w.call(o, [
+        [
+          'Calendar/set',
+          {
+            accountId: account,
+            update: { [cal]: { [`shareWith/${pid(bob)}`]: { mayReadItems: true, mayUpdatePrivate: true } } },
+          },
+          's',
+        ],
+      ]),
+    )
+    const r = one(
+      await w.call(bob, [
+        [
+          'CalendarEvent/set',
+          {
+            accountId: account,
+            update: {
+              [ev]: {
+                alerts: { mine: { '@type': 'Alert', trigger: { '@type': 'OffsetTrigger', offset: '-PT5M' } } },
+                keywords: { mine: true },
+              },
+            },
+          },
+          's',
+        ],
+        ['Calendar/set', { accountId: account, update: { [cal]: { color: 'blue' } } }, 'c'],
+      ]),
+    )
+    assert.equal(r.updated[ev], null)
+    const theirs = await w.call(bob, [
+      ['CalendarEvent/get', { accountId: account, ids: [ev], properties: ['alerts', 'keywords', 'title'] }, 'g'],
+      ['Calendar/get', { accountId: account, ids: [cal], properties: ['color', 'myRights'] }, 'c'],
+    ])
+    assert.deepEqual(Object.keys(theirs[0][1].list[0].alerts), ['mine'])
+    assert.deepEqual(theirs[0][1].list[0].keywords, { mine: true })
+    assert.equal(theirs[1][1].list[0].color, 'blue')
+    assert.equal(theirs[1][1].list[0].myRights.mayWriteAll, false)
+    const owners = await w.call(o, [
+      ['CalendarEvent/get', { accountId: account, ids: [ev], properties: ['alerts', 'keywords'] }, 'g'],
+      ['Calendar/get', { accountId: account, ids: [cal], properties: ['color'] }, 'c'],
+    ])
+    assert.deepEqual(Object.keys(owners[0][1].list[0].alerts), ['own'])
+    assert.equal(owners[0][1].list[0].keywords, undefined)
+    assert.equal(owners[1][1].list[0].color, 'red')
+  })
+
+  it('pushes the owner account to the sharee, and a new share as it happens (SH17, RFC 8620 §7)', async () => {
+    const { o, account, mailbox } = await owner()
+    const res = await fetch(`${w.url}/jmap/eventsource?types=*&closeafter=no&ping=0`, {
+      headers: { authorization: `Basic ${Buffer.from(`${bob.name}:pw-${bob.id}`).toString('base64')}` },
+    })
+    const ev = events(res)
+    await ev.ready
+    try {
+      one(await share(o, account, mailbox, { mayReadItems: true }))
+      // the new account arrives with all its states; bob's own account with its new ShareNotification state
+      await until(() => ev.got.find((c) => c[account]?.Email))
+      await until(() => ev.got.find((c) => c[bob.account as string]?.ShareNotification))
+      const seen = ev.got.length
+      const view = await w.sharing.openMail(await w.sharing.actor(o.id), account)
+      const writer = view.blobWriter()
+      await writer.write(Buffer.from('Subject: more\r\nMessage-ID: <more@x>\r\n\r\nx\r\n'))
+      await view.append(mailbox, [{ blob: await writer.commit(), flags: [], internalDate: Date.now() }], {
+        protocol: 'deliver',
+        session: null,
+      })
+      await view.close()
+      await until(() => ev.got.slice(seen).find((c) => c[account]?.Email))
+    } finally {
+      await ev.cancel()
+    }
+  })
+
+  it('refuses to change the owner in shareWith and returns the normalised rights (SH4, RFC 8620 §5.3)', async () => {
+    const { o, account, mailbox } = await owner()
+    const r = one(
+      await w.call(o, [
+        [
+          'Mailbox/set',
+          {
+            accountId: account,
+            update: { [mailbox]: { shareWith: { [pid(o)]: { mayReadItems: true } } } },
+            create: { n: { name: 'New', shareWith: { [pid(bob)]: { mayRename: true, mayReadItems: true } } } },
+          },
+          's',
+        ],
+      ]),
+    )
+    assert.deepEqual(r.notUpdated[mailbox].properties, ['shareWith'])
+    // x needs mayRename and mayDelete (SH40): only lr is granted, and the server says so
+    assert.equal(r.created.n.shareWith[pid(bob)].mayRename, false)
+    assert.equal(r.created.n.shareWith[pid(bob)].mayReadItems, true)
+  })
+})

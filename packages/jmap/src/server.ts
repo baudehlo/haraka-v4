@@ -289,17 +289,19 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
           onAccess: new Set(),
           stop: () => {},
         }
-        state.stop = sharing.watchAccess(actor, () => {
-          state.accounts = null
-          state.generation++
-          for (const f of state.onAccess) f()
-        })
+        state.stop = sharing.watchAccess(actor, () => accessChanged(state))
         return state
       })()
       users.set(principal.username, pending)
       pending.catch(() => users.delete(principal.username))
     }
     return pending
+  }
+
+  function accessChanged(state: UserState) {
+    state.accounts = null
+    state.generation++
+    for (const f of state.onAccess) f()
   }
 
   /** `SharingService.accounts` for the user: its own account first, then every account it knows something in. */
@@ -365,7 +367,13 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
           mail,
           own ? principal : jmapUserOf(listed.owner),
           now,
-          { principal, actor, listed, groupware: (signal) => sharing.openGroupware(actor, id, signal) },
+          {
+            principal,
+            actor,
+            listed,
+            groupware: (signal) => sharing.openGroupware(actor, id, signal),
+            subscriptionsChanged: () => void userState(principal).then(accessChanged),
+          },
           id,
         )
         groupware?.attach(account)
@@ -381,7 +389,10 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   /** RFC 8620 §3.6.2: an account the user knows nothing in is `accountNotFound`, as if it did not exist (SH5). */
   const resolve: AccountResolver = async (ctx: MethodContext, accountId: string) => {
     const id = accountId as AccountId
-    if (id !== ctx.principal.accountId && !(await accessible(ctx.principal, ctx.signal)).some((a) => a.account === id)) {
+    if (
+      id !== ctx.principal.accountId &&
+      !(await accessible(ctx.principal, ctx.signal)).some((a) => a.account === id)
+    ) {
       const key = viewKey(ctx.principal, id)
       const stale = accounts.get(key)
       if (stale && !hub.watching(key)) drop(key, stale)
@@ -531,7 +542,9 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         ? {
             [JMAP_SHARING_CAPABILITIES.principals]: { currentUserPrincipalId: jmapPrincipalId(principalIdOf(self)) },
             [DELEGATION_CAPABILITY]: {},
-            ...(calendarsOn ? { [AVAILABILITY_CAPABILITY]: { maxAvailabilityDuration: MAX_AVAILABILITY_DAYS * 86_400 } } : {}),
+            ...(calendarsOn
+              ? { [AVAILABILITY_CAPABILITY]: { maxAvailabilityDuration: MAX_AVAILABILITY_DAYS * 86_400 } }
+              : {}),
           }
         : {}),
       [JMAP_SHARING_CAPABILITIES.owner]: {
@@ -686,9 +699,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     initial?: Readonly<Record<string, TypeState>>,
   ): Promise<() => void> {
     const ids = async () =>
-      (await accessible(principal))
-        .filter((a) => a.namespace === 'personal' || a.subscribed)
-        .map((a) => a.account)
+      (await accessible(principal)).filter((a) => a.namespace === 'personal' || a.subscribed).map((a) => a.account)
     let current = await ids()
     let sub = await hub.subscribe(principal, current, types, send, initial)
     const state = await userState(principal)

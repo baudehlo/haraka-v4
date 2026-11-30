@@ -48,10 +48,10 @@ export interface Jmap {
   run(using: readonly string[], calls: readonly Call[]): Promise<Results>
 }
 
-/** The `account` argument of the user tools (SH28): an account from account_list, the caller's own by default. */
+/** The `account` argument of the user tools (SH28): an account from mail_list_accounts, the caller's own by default. */
 export const ACCOUNT_ARG = {
   type: 'string',
-  description: 'An account id from account_list (a shared or delegated account); default your own',
+  description: 'An account id from mail_list_accounts (a shared or delegated account); default your own',
   maxLength: 255,
 } as const
 

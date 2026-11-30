@@ -148,8 +148,7 @@ export async function matrixWorld(): Promise<MatrixWorld> {
   })
   await server.listen()
   const url = `http://127.0.0.1:${server.http?.port}`
-  const auth = (who: Principal) =>
-    `Basic ${Buffer.from(`${who.name}:${passwordOf(who.id)}`).toString('base64')}`
+  const auth = (who: Principal) => `Basic ${Buffer.from(`${who.name}:${passwordOf(who.id)}`).toString('base64')}`
   return {
     server,
     url,

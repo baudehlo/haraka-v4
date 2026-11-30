@@ -96,8 +96,10 @@ export function delegationMethods(shared: SharingContext): [string, MethodSpec][
         await shared.sharing.setAccountShare(actor, account.id, share, ctx.signal)
       } catch (err) {
         // SH6: unknown, foreign and non-target principals get one answer
-        if (err instanceof StoreError && err.code === 'STORE_NO_PERMISSION') throw new SetError('forbidden', err.message)
-        if (err instanceof StoreError && err.code === 'STORE_CANNOT') throw invalidProperties(['principalId'], err.message)
+        if (err instanceof StoreError && err.code === 'STORE_NO_PERMISSION')
+          throw new SetError('forbidden', err.message)
+        if (err instanceof StoreError && err.code === 'STORE_CANNOT')
+          throw invalidProperties(['principalId'], err.message)
         throw err
       }
     }

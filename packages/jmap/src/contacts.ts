@@ -505,7 +505,9 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
           await writeCollectionShares(store, c.id, shares, origin, ctx.signal)
           // a delegate holding only the template's `k` keeps no per-user state on what it created (SH11)
           if (isView(store) && !store.isOwner && !rightsOn(c).includes('l')) return c
-          return refetch(v.isSubscribed ? c : await store.updateCollection(c.id, { isSubscribed: false }, origin, ctx.signal))
+          return refetch(
+            v.isSubscribed ? c : await store.updateCollection(c.id, { isSubscribed: false }, origin, ctx.signal),
+          )
         })
         books.set(made.id, made)
         ctx.createdIds.set(cid, made.id)
@@ -551,6 +553,7 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
             : current,
         )
         books.set(id, next)
+        if ('isSubscribed' in changed && !account.isOwn) account.access?.subscriptionsChanged()
         const normalised = normalisedShareWith('addressbook', shares, bookOf(next).shareWith as never)
         result.updated[rawId] = normalised ? { shareWith: normalised } : null
       })

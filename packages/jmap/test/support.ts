@@ -53,7 +53,11 @@ export function testSharing(
     groupware,
     principals: directory.principals,
     notifier,
-    driver: groupwareSharingDriver({ groupware: driver, index: createMemoryShareIndex(), defaults: DEFAULT_GROUPWARE_DEFAULTS }),
+    driver: groupwareSharingDriver({
+      groupware: driver,
+      index: createMemoryShareIndex(),
+      defaults: DEFAULT_GROUPWARE_DEFAULTS,
+    }),
   })
   return {
     sharing,

@@ -151,7 +151,10 @@ export function calendarMethodsOf(resolve: AccountResolver, gw: Groupware): [str
       await result.each('create', cid, ctx, async () => {
         for (const p of SERVER_SET) if (p in obj) throw invalidProperties([p], 'server-set')
         const { shareWith, ...props } = obj
-        const shares = shareWith === undefined || shareWith === null ? [] : shareWithChanges('calendar', {}, shareWith, account.owner.principalId)
+        const shares =
+          shareWith === undefined || shareWith === null
+            ? []
+            : shareWithChanges('calendar', {}, shareWith, account.owner.principalId)
         const { displayName, timeZone, description, color, sortOrder, includeInAvailability, ...rest } =
           calendarPatch(props)
         const made = await gwTry(async () => {
@@ -218,6 +221,7 @@ export function calendarMethodsOf(resolve: AccountResolver, gw: Groupware): [str
           : current
         const next = isView(store) ? await store.collection(id as CollectionId, ctx.signal) : updated
         calendars.set(id, next)
+        if ('isSubscribed' in changed && !account.isOwn) account.access?.subscriptionsChanged()
         const normalised = normalisedShareWith('calendar', shares, calendarOf(next).shareWith as never)
         result.updated[rawId] = normalised ? { shareWith: normalised } : null
       })

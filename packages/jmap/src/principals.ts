@@ -63,7 +63,13 @@ export function principalMethods(shared: SharingContext, calendars: Groupware | 
     let after: string | undefined
     do {
       const r = await shared.principals.search(
-        { tenant: actor.tenant, kinds: SHOWN, limit: SEARCH_PAGE, ...(text ? { text } : {}), ...(after ? { after } : {}) },
+        {
+          tenant: actor.tenant,
+          kinds: SHOWN,
+          limit: SEARCH_PAGE,
+          ...(text ? { text } : {}),
+          ...(after ? { after } : {}),
+        },
         ctx.signal,
       )
       out.push(...r.items.filter((p) => !p.disabled && SHOWN.includes(p.kind) && p.tenant === actor.tenant))
@@ -143,7 +149,7 @@ export function principalMethods(shared: SharingContext, calendars: Groupware | 
       if (f.operator === 'NOT') return !conds.some((c) => matches(o, c))
       throw new MethodError('unsupportedFilter', `operator ${String(f.operator)}`)
     }
-    const has = (v: string | null, q: unknown) => v !== null && v.toLowerCase().includes(String(q).toLowerCase())
+    const has = (v: string | null, q: unknown) => v?.toLowerCase().includes(String(q).toLowerCase()) === true
     for (const [k, v] of Object.entries(f)) {
       if (k === 'accountIds') {
         if (!Array.isArray(v) || !Object.keys(o.accounts ?? {}).some((id) => v.includes(id))) return false
@@ -243,7 +249,8 @@ export function principalMethods(shared: SharingContext, calendars: Groupware | 
       } finally {
         await view.close()
       }
-    const status = (f: string) => (f === 'BUSY-TENTATIVE' ? 'tentative' : f === 'BUSY-UNAVAILABLE' ? 'unavailable' : 'confirmed')
+    const status = (f: string) =>
+      f === 'BUSY-TENTATIVE' ? 'tentative' : f === 'BUSY-UNAVAILABLE' ? 'unavailable' : 'confirmed'
     return {
       accountId: account.id,
       list: busy.map((b) => ({

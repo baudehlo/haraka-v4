@@ -546,7 +546,9 @@ export function eventMethods(
           (k) => k !== 'updated' && k !== 'sequence' && JSON.stringify(e[k]) !== JSON.stringify(before[k]),
         )
         const writePerUser = () =>
-          gwTry(() => (store as GroupwareView).setPerUser(stored.object.id, perUserOf(asked), gw.origin(ctx), ctx.signal))
+          gwTry(() =>
+            (store as GroupwareView).setPerUser(stored.object.id, perUserOf(asked), gw.origin(ctx), ctx.signal),
+          )
         if (sharee && !changed.length && calendar.id === stored.object.collection) {
           if (perUser) await writePerUser()
           await refresh(stored.object.id)

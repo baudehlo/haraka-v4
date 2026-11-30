@@ -195,7 +195,8 @@ export const JMAP_OPS: Readonly<Record<string, Op>> = {
     update(x, 'CalendarEvent/set', x.item, {
       alerts: { a: { '@type': 'Alert', trigger: { '@type': 'OffsetTrigger', offset: '-PT5M' } } },
     }),
-  'jmap.event.rsvp': (x) => update(x, 'CalendarEvent/set', x.item, { 'participants/o/participationStatus': 'accepted' }),
+  'jmap.event.rsvp': (x) =>
+    update(x, 'CalendarEvent/set', x.item, { 'participants/o/participationStatus': 'accepted' }),
   'jmap.availability': async (x) => {
     const res = await call(x, [
       [
