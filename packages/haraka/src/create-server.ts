@@ -75,6 +75,7 @@ import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
 import { type RunningHttp, startHttp } from './http.ts'
 import { injectConnection } from './inject.ts'
+import { bundledPlugins } from '@haraka/plugin-bundled'
 import { queueSender } from './legacy/outbound.ts'
 import { bindLegacy, legacyPluginDefinition, loadLegacyPlugin } from './legacy/plugins.ts'
 import { Registry, subscribeMetrics } from './metrics.ts'
@@ -243,6 +244,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const sessionOf = new WeakMap<object, SmtpSession>()
   const table = createHookTable((txn) => sessionOf.get(txn) as never)
   const pluginsText = await rawText(loader, 'plugins')
+  // v3 kept the XCLIENT peers in config/xclient.hosts (xclient plugin); the session's built-in XCLIENT honours both
+  const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
   const file = parsePluginsFile(pluginsText)
   const configOf = pluginConfig(loader)
   const loaded = await loadPlugins({
@@ -402,7 +405,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         settings: {
           me,
           auth: l.auth,
-          xclient: blockList(smtpCfg.xclient.hosts),
+          xclient: blockList([...smtpCfg.xclient.hosts, ...v3XclientHosts]),
           maxMessageBytes: smtpCfg.main.max_message_bytes,
           maxReceived: smtpCfg.main.max_received,
           addReceived: smtpCfg.headers.add_received,
@@ -661,6 +664,7 @@ const builtinPlugins = (configDir: string | null): AnyPluginDefinition[] => [
   rspamdCheck,
   rspamdLearn,
   clamavCheck,
+  ...bundledPlugins(),
 ]
 
 /** `config/services` lines name packages: their `service` export (or default export) is the factory. */

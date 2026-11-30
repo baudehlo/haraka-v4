@@ -111,6 +111,7 @@ describe('plugin resolution', () => {
     assert.deepEqual(await at('plain'), { kind: 'legacy', form: 'plain', path: path.join(root, 'plugins', 'plain.js') })
     assert.deepEqual(await at('queue/fwd'), { kind: 'legacy', form: 'plain', path: path.join(core, 'queue', 'fwd.js') })
     await assert.rejects(at('nowhere'), { code: 'PLUGIN_NOT_FOUND' })
+    await assert.rejects(at('tls'), { code: 'PLUGIN_NOT_FOUND' })
   })
 
   it('loadPlugins keeps config/plugins order, wraps v3 plugins when a legacy loader is given', async () => {

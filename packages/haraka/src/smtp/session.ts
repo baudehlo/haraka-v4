@@ -38,7 +38,7 @@ import { bindLegacy } from '../legacy/plugins.ts'
 import { srsReverse } from '@haraka/sieve'
 import { mapReply } from './replies.ts'
 import type { MessageBody } from './body.ts'
-import { type RecipientMeta, SmtpSession, type SmtpTransaction } from './state.ts'
+import { type RecipientMeta, remoteState, SmtpSession, type SmtpTransaction } from './state.ts'
 
 const states = constants.connection.state as Record<string, number>
 
@@ -768,6 +768,10 @@ export class SessionDriver implements CompatHost {
       s.remote.ip = a.addr
       s.remote.host = null
       s.remote.info = null
+      // the proxy's loopback/private flags must not carry over to the client it speaks for
+      const client = remoteState(a.addr, s.remote.port)
+      s.remote.is_local = client.is_local
+      s.remote.is_private = client.is_private
     }
     if (a.port !== undefined) s.remote.port = a.port
     if (a.name !== undefined) s.remote.host = a.name
