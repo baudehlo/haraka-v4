@@ -28,6 +28,8 @@ const paths: Record<string, string> = {
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   contacts: 'M12 4a4 4 0 100 8 4 4 0 000-8zM4 20a8 8 0 0116 0',
   image: 'M4 5h16v14H4zM8 10a1 1 0 100 2 1 1 0 000-2M4 17l5-5 4 4 3-3 4 4',
+  share: 'M18 5a3 3 0 100 .1M6 12a3 3 0 100 .1M18 19a3 3 0 100 .1M8.6 13.5l6.8 4M15.4 6.5l-6.8 4',
+  bell: 'M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20a2 2 0 004 0',
 }
 
 export function Icon({ name, label }: { name: string; label?: string }): JSX.Element {

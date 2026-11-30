@@ -81,17 +81,21 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
     return occurrences.filter((o) => visible.has(o.calendarId))
   }, [calendars, occurrences])
   const byId = useMemo(() => new Map(calendars.map((c) => [c.id, c])), [calendars])
+  // a shared calendar: only what the owner allows (jmap-calendars §4 mayWriteAll)
+  const writable = useMemo(() => calendars.filter((c) => c.myRights?.mayWriteAll !== false), [calendars])
+  const mayWrite = (calendarId: string): boolean => byId.get(calendarId)?.myRights?.mayWriteAll !== false
 
   const create = useCallback(
     (start: number, allDay = false) => {
-      const cal = calendar.defaultCalendar()
+      const cal = writable.find((c) => c.isDefault) ?? writable[0]
+      if (cal === undefined) return
       setEditing({
         form: newForm(start, { calendarId: cal?.id ?? '', zone: calendar.zone, allDay }),
         occ: null,
         event: null,
       })
     },
-    [calendar],
+    [calendar, writable],
   )
   const open = useCallback(
     async (occ: Occurrence) => {
@@ -116,7 +120,10 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
   }
   /** A drop on an occurrence of a series asks which occurrences move. */
   const dropped = (occ: Occurrence, apply: (scope: Scope) => Promise<void>): void => {
-    if (occ.recurring) setDrop({ occ, apply })
+    if (!mayWrite(occ.calendarId)) {
+      model.notify('You can view this calendar but not change it', true)
+      calendar.load().catch(() => {})
+    } else if (occ.recurring) setDrop({ occ, apply })
     else report(apply('all'))
   }
 
@@ -188,9 +195,11 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
             </button>
           ))}
         </fieldset>
-        <button type="button" class="primary" onClick={() => create(anchor + 9 * 3_600_000)} title="New event (c)">
-          <Icon name="plus" /> New event
-        </button>
+        {writable.length > 0 ? (
+          <button type="button" class="primary" onClick={() => create(anchor + 9 * 3_600_000)} title="New event (c)">
+            <Icon name="plus" /> New event
+          </button>
+        ) : null}
       </div>
       {view === 'day' || view === 'week' ? (
         <TimeGrid
@@ -230,7 +239,12 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
             if (editing.occ === null) await calendar.create(form, send)
             else await calendar.save(editing.occ, form, scope, send)
           }}
-          onDelete={editing.occ === null ? null : (scope) => calendar.remove(editing.occ as Occurrence, scope)}
+          readOnly={editing.occ !== null && !mayWrite(editing.occ.calendarId)}
+          onDelete={
+            editing.occ === null || !mayWrite(editing.occ.calendarId)
+              ? null
+              : (scope) => calendar.remove(editing.occ as Occurrence, scope)
+          }
           onRsvp={
             editing.occ === null
               ? null

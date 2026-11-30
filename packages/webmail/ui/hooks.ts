@@ -8,6 +8,8 @@ import type { Command } from '../src/keys.ts'
 import type { CalendarModel } from '../src/state/calendar.ts'
 import type { ContactsModel } from '../src/state/contacts.ts'
 import type { MailModel } from '../src/state/mail.ts'
+import type { SharingModel } from '../src/state/sharing.ts'
+import type { Id } from '../src/jmap/types.ts'
 import type { Store } from '../src/state/store.ts'
 
 /** Re-renders when the selected slice changes (by `Object.is`). */
@@ -29,9 +31,15 @@ export function useStore<S extends object, T>(store: Store<S>, select: (s: S) =>
 }
 
 export interface AppContext {
+  /** The models of the account on screen: the user's own, or a shared one (`account`). */
   readonly model: MailModel
   readonly calendar: CalendarModel
   readonly contacts: ContactsModel
+  /** The account on screen when it is not the user's own. */
+  readonly account: Id | null
+  /** The user's own mail model: identities, compose, notices. */
+  readonly own: MailModel
+  readonly sharing: SharingModel
   /** The current screen's handler for its own commands (calendar, contacts); true when it handled one. */
   readonly screenKeys: { current: ((command: Command) => boolean) | null }
   readonly auth: AuthClient

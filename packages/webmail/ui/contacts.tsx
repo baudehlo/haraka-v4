@@ -18,6 +18,7 @@ import { formatRoute } from '../src/routes.ts'
 import { errorText } from '../src/state/mail.ts'
 import { useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
+import { ShareButton } from './sharing.tsx'
 
 const LABELS: Readonly<Record<string, string>> = { '': 'Other', work: 'Work', private: 'Home', mobile: 'Mobile' }
 const EMPTY_ADDRESS: AddressForm = { street: '', locality: '', region: '', postcode: '', country: '' }
@@ -62,6 +63,7 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
   const cards = useStore(contacts.store, (s) => s.cards)
   const search = useStore(contacts.store, (s) => s.search)
   const [editing, setEditing] = useState<'new' | 'edit' | null>(null)
+  const mayCreate = useStore(contacts.store, (s) => s.books.some((b) => b.myRights?.mayWrite !== false))
   const [query, setQuery] = useState(search)
   const searchBox = useRef<HTMLInputElement>(null)
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -73,7 +75,7 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
   useLayoutEffect(() => {
     screenKeys.current = (command: Command): boolean => {
       if (editing !== null) return false
-      if (command === 'newContact') setEditing('new')
+      if (command === 'newContact' && mayCreate) setEditing('new')
       else if (command === 'search') searchBox.current?.focus()
       else return false
       return true
@@ -81,7 +83,7 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
     return () => {
       screenKeys.current = null
     }
-  }, [screenKeys, editing])
+  }, [screenKeys, editing, mayCreate])
 
   const open = (id: string | null): void => navigate(formatRoute({ kind: 'contacts', card: id }))
   const onSearch = (q: string): void => {
@@ -105,9 +107,11 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
             value={query}
             onInput={(e) => onSearch(e.currentTarget.value)}
           />
-          <button type="button" class="primary" title="New contact (c)" onClick={() => setEditing('new')}>
-            <Icon name="plus" /> New
-          </button>
+          {mayCreate ? (
+            <button type="button" class="primary" title="New contact (c)" onClick={() => setEditing('new')}>
+              <Icon name="plus" /> New
+            </button>
+          ) : null}
         </div>
         <ul class="card-list" aria-label="Contacts">
           {cards.map((c) => (
@@ -178,8 +182,13 @@ function CardPane({
   useEffect(() => {
     contacts.card(id).then(setCard, () => setMissing(true))
   }, [contacts, id, listed])
+  const books = useStore(contacts.store, (s) => s.books)
   if (missing) return <p class="muted empty">This contact no longer exists.</p>
   if (card === null) return <p class="muted empty">Loading…</p>
+  // a shared address book: only what the owner allows (RFC 9610 §2 mayWrite)
+  const writable = Object.keys(card.addressBookIds ?? {}).every(
+    (b) => books.find((x) => x.id === b)?.myRights?.mayWrite !== false,
+  )
   if (editing)
     return (
       <CardEditor
@@ -203,21 +212,23 @@ function CardPane({
           {f.organization ? <div class="muted">{f.organization}</div> : null}
         </div>
       </header>
-      <div class="contact-actions">
-        <button type="button" onClick={() => onEdit(true)}>
-          Edit
-        </button>
-        <button
-          type="button"
-          class="danger"
-          onClick={() => {
-            if (!window.confirm(`Delete ${name}?`)) return
-            contacts.remove(id).then(onDeleted, (err) => model.notify(errorText(err), true))
-          }}
-        >
-          Delete
-        </button>
-      </div>
+      {writable ? (
+        <div class="contact-actions">
+          <button type="button" onClick={() => onEdit(true)}>
+            Edit
+          </button>
+          <button
+            type="button"
+            class="danger"
+            onClick={() => {
+              if (!window.confirm(`Delete ${name}?`)) return
+              contacts.remove(id).then(onDeleted, (err) => model.notify(errorText(err), true))
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      ) : null}
       <dl class="contact-fields">
         {f.emails.map((e) => (
           <div key={`e${e.value}`}>
@@ -515,6 +526,11 @@ export function AddressBookList(): JSX.Element {
             >
               <Icon name="folder" /> <span class="name">{b.name}</span>
             </button>
+            {b.myRights?.mayShare ? (
+              <ShareButton
+                target={{ kind: 'addressbook', accountId: contacts.client.accountId, id: b.id, name: b.name }}
+              />
+            ) : null}
             <button
               type="button"
               class="icon-btn folder-delete"

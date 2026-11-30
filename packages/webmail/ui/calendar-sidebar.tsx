@@ -3,6 +3,7 @@ import { errorText } from '../src/state/mail.ts'
 import { colourOf } from './calendar.tsx'
 import { useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
+import { ShareButton } from './sharing.tsx'
 
 const PALETTE = ['#2f6fde', '#2e7d32', '#c62828', '#ef6c00', '#6a1b9a', '#00838f', '#ad1457', '#5d4037']
 
@@ -35,6 +36,11 @@ export function CalendarList(): JSX.Element {
               value={/^#[0-9a-f]{6}$/i.test(c.color ?? '') ? (c.color as string) : PALETTE[0]}
               onChange={(e) => report(calendar.updateCalendar(c.id, { color: e.currentTarget.value }))}
             />
+            {c.myRights?.mayShare ? (
+              <ShareButton
+                target={{ kind: 'calendar', accountId: calendar.client.accountId, id: c.id, name: c.name }}
+              />
+            ) : null}
             <button
               type="button"
               class="icon-btn folder-delete"

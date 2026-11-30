@@ -8,6 +8,8 @@ import { CalendarList } from './calendar-sidebar.tsx'
 import { AddressBookList } from './contacts.tsx'
 import { Icon, roleIcon } from './icons.tsx'
 import { useApp, useStore } from './hooks.ts'
+import { ShareButton, SharedAddressBooks, SharedCalendars, SharedFolders } from './sharing.tsx'
+import type { Route } from '../src/routes.ts'
 
 export const DRAG_TYPE = 'application/x-webmail-emails'
 const FOLDER_DRAG = 'application/x-webmail-folder'
@@ -42,29 +44,50 @@ function AppSwitch({ section, onPick }: { section: Section; onPick: () => void }
   )
 }
 
-export function Sidebar({ section, onPick }: { section: Section; onPick: () => void }): JSX.Element {
+export function Sidebar({
+  route,
+  section,
+  onPick,
+}: {
+  route: Route
+  section: Section
+  onPick: () => void
+}): JSX.Element {
   if (section === 'calendar')
     return (
       <nav class="sidebar" aria-label="Calendars">
         <AppSwitch section={section} onPick={onPick} />
-        <CalendarList />
+        {route.account === undefined ? <CalendarList /> : <OwnLink section={section} />}
+        <SharedCalendars route={route} />
       </nav>
     )
   if (section === 'contacts')
     return (
       <nav class="sidebar" aria-label="Address books">
         <AppSwitch section={section} onPick={onPick} />
-        <AddressBookList />
+        {route.account === undefined ? <AddressBookList /> : <OwnLink section={section} />}
+        <SharedAddressBooks route={route} />
       </nav>
     )
-  return <MailSidebar section={section} onPick={onPick} />
+  return <MailSidebar route={route} section={section} onPick={onPick} />
 }
 
-function MailSidebar({ section, onPick }: { section: Section; onPick: () => void }): JSX.Element {
+/** Back to the user's own calendars or contacts from another account's. */
+function OwnLink({ section }: { section: 'calendar' | 'contacts' }): JSX.Element {
+  const { navigate } = useApp()
+  return (
+    <button type="button" class="link new-folder" onClick={() => navigate(`#/${section}`)}>
+      <Icon name={section} /> {section === 'calendar' ? 'My calendars' : 'My contacts'}
+    </button>
+  )
+}
+
+function MailSidebar({ route, section, onPick }: { route: Route; section: Section; onPick: () => void }): JSX.Element {
   const { model, compose, navigate } = useApp()
   const tree = useStore(model.store, (s) => s.tree)
   const mailboxes = useStore(model.store, (s) => s.mailboxes)
-  const current = useStore(model.store, (s) => (s.view.search === '' ? s.view.mailboxId : null))
+  const shownHere = useStore(model.store, (s) => (s.view.search === '' ? s.view.mailboxId : null))
+  const current = route.account === undefined ? shownHere : null
   const identities = useStore(model.store, (s) => s.identities)
   const quota = useStore(model.store, (s) => s.quota)
   const [over, setOver] = useState<string | null>(null)
@@ -150,6 +173,9 @@ function MailSidebar({ section, onPick }: { section: Section; onPick: () => void
                 ) : null}
               </button>
             )}
+            {m.myRights?.mayShare && editing !== m.id ? (
+              <ShareButton target={{ kind: 'mailbox', accountId: model.client.accountId, id: m.id, name: m.name }} />
+            ) : null}
             {m.role === null && editing !== m.id ? (
               <button
                 type="button"
@@ -165,6 +191,7 @@ function MailSidebar({ section, onPick }: { section: Section; onPick: () => void
           </li>
         ))}
       </ul>
+      <SharedFolders route={route} />
       {maxDelayedSend(model) > 0 ? (
         <button
           type="button"

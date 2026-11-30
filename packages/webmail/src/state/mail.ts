@@ -8,6 +8,7 @@ import {
   type Id,
   type Identity,
   type Mailbox,
+  type MailboxRights,
   type QueryChangesResponse,
   type QueryResponse,
   type SetResponse,
@@ -51,6 +52,18 @@ export const READ_PROPERTIES = [
 ] as const
 
 export const PAGE = 50
+
+const ALL_RIGHTS: MailboxRights = {
+  mayReadItems: true,
+  mayAddItems: true,
+  mayRemoveItems: true,
+  maySetSeen: true,
+  maySetKeywords: true,
+  mayCreateChild: true,
+  mayRename: true,
+  mayDelete: true,
+  maySubmit: true,
+}
 
 export interface View {
   /** The folder shown; a search without `in:` ignores it. */
@@ -181,6 +194,15 @@ export class MailModel {
     return byRole(this.state.mailboxes, role)
   }
 
+  /**
+   * What the user may do in the folder shown (RFC 8621 §2 myRights); everything when the server does not say. A
+   * search spans folders, so it allows what the server will check per email.
+   */
+  get rights(): MailboxRights {
+    const m = this.state.mailboxes.find((x) => x.id === this.state.view.mailboxId)
+    return (this.state.view.search === '' ? m?.myRights : undefined) ?? ALL_RIGHTS
+  }
+
   async start(): Promise<void> {
     try {
       await this.client.connect()
@@ -282,19 +304,17 @@ export class MailModel {
    * grants a send right (the server lists them only then, SH12), marked with that account.
    */
   async #identities(): Promise<Identity[]> {
+    const inAccount = (accountId: Id) =>
+      this.client
+        .call<GetResponse<Identity>>('Identity/get', { accountId })
+        .then((r) => r.list.map((i) => ({ ...i, id: `${accountId}/${i.id}`, accountId })))
+    // a shared account's model offers that account's addresses, named as the user's own model names them
+    if (this.client.accountId !== this.client.ownAccountId) return inAccount(this.client.accountId)
     const own = await this.client.call<GetResponse<Identity>>('Identity/get', {})
-    if (this.client.accountId !== this.client.ownAccountId) return [...own.list]
     const others = Object.entries(this.client.session.accounts).filter(
       ([id, a]) => id !== this.client.ownAccountId && CAPABILITY.submission in a.accountCapabilities,
     )
-    const shared = await Promise.all(
-      others.map(([accountId]) =>
-        this.client
-          .call<GetResponse<Identity>>('Identity/get', { accountId })
-          .then((r) => r.list.map((i) => ({ ...i, id: `${accountId}/${i.id}`, accountId })))
-          .catch(() => []),
-      ),
-    )
+    const shared = await Promise.all(others.map(([accountId]) => inAccount(accountId).catch(() => [])))
     return [...own.list, ...shared.flat()]
   }
 

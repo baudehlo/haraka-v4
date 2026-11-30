@@ -111,6 +111,7 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
               {identities.map((i) => (
                 <option key={i.id} value={i.id}>
                   {i.name ? `${i.name} <${i.email}>` : i.email}
+                  {i.accountId === undefined ? '' : ' (shared)'}
                 </option>
               ))}
             </select>

@@ -1,17 +1,29 @@
 import { type CalendarView, VIEWS } from './cal/layout.ts'
 import type { Id } from './jmap/types.ts'
 
-/** Hash routes, so the server serves one page and reloads and links keep the view. */
-export type Route =
+/**
+ * Hash routes, so the server serves one page and reloads and links keep the view. Mail, calendar and contacts in
+ * another account (RFC 9670 §1.4) carry it: `#/account/<accountId>/mailbox/…`.
+ */
+export type Route = (
   | { readonly kind: 'mail'; readonly mailboxId: Id | null; readonly search: string; readonly thread: Id | null }
   | { readonly kind: 'settings'; readonly tab: string }
   | { readonly kind: 'scheduled' }
   /** `date` is `YYYY-MM-DD`, empty for today. */
   | { readonly kind: 'calendar'; readonly view: CalendarView; readonly date: string }
   | { readonly kind: 'contacts'; readonly card: Id | null }
+) & { readonly account?: Id }
 
 export function parseRoute(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, '').split('/').map(safeDecode)
+  const all = hash.replace(/^#\/?/, '').split('/').map(safeDecode)
+  if (all[0] === 'account' && all[1]) {
+    const inner = parseParts(all.slice(2))
+    return inner.kind === 'settings' || inner.kind === 'scheduled' ? inner : { ...inner, account: all[1] }
+  }
+  return parseParts(all)
+}
+
+function parseParts(parts: readonly string[]): Route {
   const thread = parts[2] === 'thread' ? (parts[3] ?? null) : null
   if (parts[0] === 'settings') return { kind: 'settings', tab: parts[1] ?? '' }
   if (parts[0] === 'scheduled') return { kind: 'scheduled' }
@@ -26,6 +38,13 @@ export function parseRoute(hash: string): Route {
 }
 
 export function formatRoute(r: Route): string {
+  const path = formatPath(r)
+  return r.account === undefined
+    ? path
+    : `#/account/${encodeURIComponent(r.account)}${path.slice(1) === '/' ? '' : path.slice(1)}`
+}
+
+function formatPath(r: Route): string {
   if (r.kind === 'settings') return r.tab ? `#/settings/${encodeURIComponent(r.tab)}` : '#/settings'
   if (r.kind === 'scheduled') return '#/scheduled'
   if (r.kind === 'calendar') return `#/calendar/${r.view}${r.date ? `/${r.date}` : ''}`
