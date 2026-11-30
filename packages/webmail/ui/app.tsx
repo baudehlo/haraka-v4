@@ -9,14 +9,15 @@ import type { CalendarAlert } from '../src/cal/types.ts'
 import { formatRoute, parseRoute, type Route } from '../src/routes.ts'
 import { createSanitiser } from '../src/sanitise.ts'
 import { CalendarModel } from '../src/state/calendar.ts'
+import { ContactsModel } from '../src/state/contacts.ts'
 import { ComposeController } from '../src/state/compose.ts'
 import type { MailModel } from '../src/state/mail.ts'
 import { CalendarAlerts } from './calendar-alerts.tsx'
 import { CalendarScreen } from './calendar.tsx'
 import { ComposePane } from './compose.tsx'
+import { ContactsScreen } from './contacts.tsx'
 import { HelpDialog, MoveDialog, ToastView } from './dialogs.tsx'
 import { type AppContext, Ctx, useStore } from './hooks.ts'
-import { CAPABILITY } from '../src/jmap/types.ts'
 import { Icon } from './icons.tsx'
 import { MessageList } from './list.tsx'
 import { Reader, Toolbar } from './reader.tsx'
@@ -76,6 +77,7 @@ export function App({
     () => new CalendarModel(model.client, { notify: (m, e) => model.notify(m, e), firstDay: firstDayOfWeek() }),
     [model],
   )
+  const contacts = useMemo(() => new ContactsModel(model.client), [model])
   const screenKeys = useMemo<AppContext['screenKeys']>(() => ({ current: null }), [])
 
   const navigate = useCallback((hash: string) => {
@@ -113,8 +115,19 @@ export function App({
   )
 
   const ctx: AppContext = useMemo(
-    () => ({ model, calendar, screenKeys, auth, config, sanitise, compose: openCompose, editDraft, navigate }),
-    [model, calendar, screenKeys, auth, config, openCompose, editDraft, navigate],
+    () => ({
+      model,
+      calendar,
+      contacts,
+      screenKeys,
+      auth,
+      config,
+      sanitise,
+      compose: openCompose,
+      editDraft,
+      navigate,
+    }),
+    [model, calendar, contacts, screenKeys, auth, config, openCompose, editDraft, navigate],
   )
 
   useEffect(() => {
@@ -132,12 +145,14 @@ export function App({
           (c) => {
             model.applyChange(c)
             calendar.applyChange(c).catch(() => {})
+            contacts.applyChange(c).catch(() => {})
           },
           ac.signal,
           {
             onOpen: () => {
               model.resync().catch(() => {})
               calendar.resync().catch(() => {})
+              contacts.resync().catch(() => {})
             },
             onEvent: (event, data) => {
               if (event === 'calendarAlert') calendar.alert(data as CalendarAlert).catch(() => {})
@@ -147,7 +162,7 @@ export function App({
         .catch(() => {})
     })
     return () => ac.abort()
-  }, [model, calendar])
+  }, [model, calendar, contacts])
 
   // The route drives the view.
   useEffect(() => {
@@ -258,7 +273,7 @@ export function App({
         goArchive: () => goto('archive'),
         goTrash: () => goto('trash'),
         goCalendar: () => calendar.available && navigate('#/calendar'),
-        goContacts: () => model.client.hasCapability(CAPABILITY.contacts) && navigate('#/contacts'),
+        goContacts: () => contacts.available && navigate('#/contacts'),
       }
       e.preventDefault()
       Promise.resolve(run[command]?.()).catch(() => {})
@@ -285,7 +300,10 @@ export function App({
 
   return (
     <Ctx.Provider value={ctx}>
-      <div class={`app${open || compose ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}`} data-status={status}>
+      <div
+        class={`app${(route.kind === 'contacts' ? route.card !== null : open || compose) ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}`}
+        data-status={status}
+      >
         <header class="topbar">
           <button type="button" class="icon-btn menu" title="Folders" onClick={() => setNavOpen((v) => !v)}>
             <Icon name="menu" label="Folders" />
@@ -326,6 +344,8 @@ export function App({
           <ScheduledView />
         ) : route.kind === 'calendar' ? (
           <CalendarScreen view={route.view} date={route.date} />
+        ) : route.kind === 'contacts' ? (
+          <ContactsScreen card={route.card} />
         ) : (
           <>
             <div class="list-col">

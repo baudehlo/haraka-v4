@@ -453,7 +453,8 @@ export class CalendarModel {
    * Adds a parsed invitation's event to a calendar as it is (organizer and participants kept); no scheduling message
    * is sent. An event with the same uid already there is updated instead.
    */
-  async addParsed(event: CalendarEvent, calendarId: Id = this.defaultCalendar()?.id ?? ''): Promise<Id> {
+  async addParsed(event: CalendarEvent, calendarId?: Id): Promise<Id> {
+    if (calendarId === undefined && this.state.calendars.length === 0) await this.loadCalendars()
     const props = Object.fromEntries(
       Object.entries(without(event, ['id', 'baseEventId', 'calendarIds', 'isOrigin', 'isDraft', 'method'])).filter(
         ([, v]) => v !== null && v !== undefined,
@@ -465,7 +466,8 @@ export class CalendarModel {
       await this.#after(this.#set({ update: { [existing]: rest } }))
       return existing
     }
-    const res = await this.#after(this.#set({ create: { e: { ...props, calendarIds: { [calendarId]: true } } } }))
+    const target = calendarId ?? this.defaultCalendar()?.id ?? ''
+    const res = await this.#after(this.#set({ create: { e: { ...props, calendarIds: { [target]: true } } } }))
     return String(res.created?.e?.id)
   }
 

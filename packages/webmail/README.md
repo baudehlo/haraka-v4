@@ -26,6 +26,9 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   repeat presets and custom rules, alerts, location, description, participants as a list); drag to move and resize;
   "this event / this and following / all events" for repeating events; occurrences expanded by the server; live
   updates by push; CalendarAlert notifications.
+- Contacts (RFC 9610): address books; a list sorted by name with server search; card view and editor (names,
+  emails, phones, addresses, organisation, notes, photo); "Add to contacts" from a message.
+- Invitations: a text/calendar part shows an event card with "Add to calendar" (CalendarEvent/parse, then set).
 - Settings: identities, VacationResponse, appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
   Sieve through JMAP Sieve, with a raw editor).
 - Security: DOMPurify plus a sandboxed `srcdoc` frame with its own CSP, remote images blocked until allowed, `cid:`
@@ -81,8 +84,9 @@ The UI components in `ui/` are outside the node coverage gate; Playwright tests 
 - Web Push delivery is not tested end to end (headless Chromium has no push service).
 - Rich text has no inline images or tables; no rich-text signatures.
 
-- Calendar: the display zone is the browser's; no undo, no event search; invitations are not sent (scheduling
-  waits for D6).
+- Calendar: the display zone is the browser's; no undo, no event search; invitations are not sent and
+  Accept/Decline are not offered (scheduling waits for D6).
+- Contacts: no groups, no vCard import/export.
 
 Details: [docs/webmail/STATUS.md](../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../docs/webmail/DECISIONS.md),
 calendar and contacts: [docs/d8-webcal/STATUS.md](../../docs/d8-webcal/STATUS.md),
