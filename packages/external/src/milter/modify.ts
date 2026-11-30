@@ -75,7 +75,8 @@ export async function applyModifications(
   const txn = ctx.txn
   const headers = ctx.headers
   const lead = (negotiated.protocol & Protocol.headerLeadingSpace) !== 0
-  const value = (v = '') => (lead ? v.replace(/^ /, '') : v)
+  // milters fold with bare LF, as Sendmail and Postfix send headers to them
+  const value = (v = '') => (lead ? v.replace(/^ /, '') : v).replace(/\r?\n/g, '\r\n')
   let quarantine: string | null = null
   const body: Buffer[] = []
   for (const m of mods) {

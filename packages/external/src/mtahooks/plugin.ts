@@ -131,6 +131,19 @@ function applyHeaders(headers: HeaderEditor, before: readonly Field[], after: re
   }
 }
 
+/** A scanner's whole new message (§5.5): the header block through the header edits, the body replaced. */
+function replaceMessage(ctx: TxnCtx, raw: Buffer): void {
+  const end = raw.indexOf('\r\n\r\n')
+  const fields = raw
+    .subarray(0, end)
+    .toString('utf8')
+    .split(/\r\n(?![ \t])/)
+    .map((line) => ({ name: line.slice(0, line.indexOf(':')), value: line.slice(line.indexOf(':') + 1) }))
+  const current = ctx.headers.fields().map((f) => ({ name: f.name, value: f.raw }))
+  applyHeaders(ctx.headers, current, fields)
+  ;(ctx.txn.body as MessageBody).replaceBody(raw.subarray(end + 4))
+}
+
 const address = (a: string) => new EmailAddress(`<${a}>`) as never
 
 function reply(state: HookRequest, stage: MtaHooksInboundStage): Decision | undefined {
@@ -180,6 +193,8 @@ async function apply(ctx: Ctx, stage: MtaHooksInboundStage, before: HookRequest,
   }
   if (stage === 'data' && after.message !== undefined && before.message !== undefined)
     applyHeaders((ctx as TxnCtx).headers, before.message.headers, after.message.headers)
+  if (stage === 'data' && typeof after.rawMessage === 'string' && after.rawMessage !== before.rawMessage)
+    replaceMessage(ctx as TxnCtx, Buffer.from(after.rawMessage, 'base64'))
   const delay = Math.min(after.response?.delayMs ?? 0, MAX_DELAY_MS)
   if (delay > 0 && delay !== before.response?.delayMs) await new Promise((r) => setTimeout(r, delay))
   const action = after.action as MtaHooksAction

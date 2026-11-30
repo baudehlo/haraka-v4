@@ -24,13 +24,16 @@ requests to other owners: [requests.md](requests.md).
   HTTP(S) with bearer token or client certificate, NDJSON over a unix socket, and scanners Haraka runs itself
   (`command =`, Node `--permission`, restart policy). Tested against
   `conformance/external/reference-scanner.ts` (HTTP and NDJSON; runnable).
+- End-to-end (`conformance/e2e/suite.test.ts`, "external plugins"): greylisting policy server (first RCPT 450, retry
+  250), the reference scanner run by Haraka (`command =`) adding its header, and Rspamd's milter (GTUBE 554, clean mail
+  gets X-Spamd-Bar; skipped with the reason when Docker or the image is missing). Passed 2026-11-30.
 - Interop: against the real Rspamd proxy worker in milter mode (container): clean mail queued with its X-Spamd-Bar and
   Authentication-Results headers, GTUBE refused `554 5.7.1 Gtube pattern` (2026-11-30, passed).
 
 ## Gaps
 
 - MTA Hooks: outbound stages (route, transmit, delivery, dsn), CBOR, network permission for spawned scanners,
-  body changes (`rawMessage`, `bodyValues`), EHLO `capabilities`, several subscriptions per label (DECISIONS M1–M12).
+  body changes through `bodyValues`/`bodyStructure` (`rawMessage` works), EHLO `capabilities`, several subscriptions per label (DECISIONS M1–M12).
   No third-party scanner was available to run against.
 
 - OpenDKIM not run: no maintained container image.
@@ -38,11 +41,12 @@ requests to other owners: [requests.md](requests.md).
 
 ## Numbers
 
-- 87 tests; coverage of `packages/external/src`: lines 100%, branches 99.6%, functions 100%.
+- 89 package tests + 3 e2e scenarios; coverage of `packages/external/src`: lines 100%, branches 99.6%, functions 100%.
 
 ## Re-run
 
 - `node --test packages/external/test/*.test.ts`
+- `node --test --test-name-pattern='external plugins' conformance/e2e/suite.test.ts`
 - `node conformance/external/policy-server.ts [port]` (greylisting policy server, default port 36025)
 - `node conformance/external/reference-scanner.ts` (MTA Hooks reference scanner; prints its discovery URL and token)
 - `node conformance/external/milter-blackbox.ts` (Docker; container `x-milter-rspamd-*`, removed after)

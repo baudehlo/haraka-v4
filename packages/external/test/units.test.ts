@@ -297,13 +297,17 @@ describe('end-of-message modifications', () => {
     const t = txnCtx('A: 1')
     await applyModifications(
       t.ctx,
-      [packet(reply(Response.addHeader, 'B', ' two')), packet(reply(Response.addHeader, 'C'))],
+      [
+        packet(reply(Response.addHeader, 'B', ' two')),
+        packet(reply(Response.addHeader, 'C')),
+        packet(reply(Response.addHeader, 'D', ' a\n\tb')),
+      ],
       { ...all, protocol: Protocol.headerLeadingSpace },
       t.logger,
     )
     assert.deepEqual(
       t.headers.fields().map((f) => `${f.name}:${f.raw}`),
-      ['A: 1', 'B: two', 'C: '],
+      ['A: 1', 'B: two', 'C: ', 'D: a\r\n\tb'],
     )
   })
 })

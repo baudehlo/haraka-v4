@@ -495,4 +495,17 @@ describe('MTA Hooks chains, grants and actions', () => {
     assert.ok(exits('once') >= 1)
     assert.match(s.log.text(), /mtahooks missing: cannot start \/nonexistent\/scanner/)
   })
+
+  it('replaces the whole message through rawMessage', async () => {
+    const replacement = Buffer.from(
+      'From: <a@x.test>\r\nSubject: rewritten\r\nX-Folded: a\r\n b\r\n\r\nnew body\r\n',
+    ).toString('base64')
+    const sc = await scripted((r) =>
+      r.stage === 'data' ? [{ op: 'replace', path: '/rawMessage', value: replacement }] : [],
+    )
+    const s = await server({ 'mtahooks.p': section(sc, { grant: ['/rawMessage'] }) })
+    assert.match((await send(s.port)).dot as string, /^250/)
+    const text = [...s.queue.items.values()][0]?.body.toString() ?? ''
+    assert.equal(text, 'From: <a@x.test>\r\nSubject: rewritten\r\nX-Folded: a\r\n b\r\n\r\nnew body\r\n')
+  })
 })
