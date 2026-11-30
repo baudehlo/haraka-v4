@@ -125,7 +125,11 @@ export function shareEntries(
   principals: ReadonlyMap<Id, Principal>,
 ): ShareEntry[] {
   return Object.entries(shareWith ?? {})
-    .map(([id, rights]) => ({ principalId: id, label: principalLabel(principals.get(id), id), level: levelOfJmap(kind, rights) }))
+    .map(([id, rights]) => ({
+      principalId: id,
+      label: principalLabel(principals.get(id), id),
+      level: levelOfJmap(kind, rights),
+    }))
     .sort((a, b) => a.label.localeCompare(b.label))
 }
 

@@ -303,7 +303,7 @@ export class ComposeController {
         {
           create: {
             send: {
-              identityId: identity.id,
+              identityId: submissionIdentity(identity, this.#model.state.identities),
               emailId: savedId,
               envelope: {
                 mailFrom: {
@@ -364,4 +364,13 @@ export class ComposeController {
       await this.save().catch(() => {})
     this.store.set({ status: 'closed' })
   }
+}
+
+/**
+ * Mail from another account's address is submitted in the user's own account with one of its own identities: the
+ * server checks the From address against the send right (SH12) and adds Sender for on-behalf.
+ */
+export function submissionIdentity(identity: Identity, all: readonly Identity[]): Id {
+  if (identity.accountId === undefined) return identity.id
+  return all.find((i) => i.accountId === undefined)?.id ?? identity.id
 }

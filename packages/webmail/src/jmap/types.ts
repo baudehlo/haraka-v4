@@ -137,6 +137,7 @@ export interface Email {
   readonly cc?: readonly EmailAddress[] | null
   readonly bcc?: readonly EmailAddress[] | null
   readonly replyTo?: readonly EmailAddress[] | null
+  readonly sender?: readonly EmailAddress[] | null
   readonly subject: string | null
   readonly sentAt?: UTCDate | null
   readonly hasAttachment: boolean
@@ -161,6 +162,8 @@ export interface Identity {
   readonly textSignature: string
   readonly htmlSignature: string
   readonly mayDelete: boolean
+  /** The webmail's own mark: another account's address the user may send from (its id is prefixed with it). */
+  readonly accountId?: Id
 }
 
 export interface VacationResponse {

@@ -184,9 +184,9 @@ export class MailModel {
   async start(): Promise<void> {
     try {
       await this.client.connect()
-      const identities = this.client.call<GetResponse<Identity>>('Identity/get', {}).catch(() => ({ list: [] }))
+      const identities = this.#identities().catch(() => [])
       await this.loadMailboxes()
-      this.store.set({ identities: (await identities).list })
+      this.store.set({ identities: await identities })
       await this.loadQuota().catch(() => {})
       const inbox = this.mailbox('inbox') ?? this.state.mailboxes[0]
       await this.setView({ mailboxId: inbox?.id ?? null, search: '' })
@@ -274,8 +274,28 @@ export class MailModel {
   }
 
   async loadIdentities(): Promise<void> {
-    const res = await this.client.call<GetResponse<Identity>>('Identity/get', {})
-    this.store.set({ identities: res.list })
+    this.store.set({ identities: await this.#identities() })
+  }
+
+  /**
+   * The addresses the user may send from: its own identities, then those of each other account in the session that
+   * grants a send right (the server lists them only then, SH12), marked with that account.
+   */
+  async #identities(): Promise<Identity[]> {
+    const own = await this.client.call<GetResponse<Identity>>('Identity/get', {})
+    if (this.client.accountId !== this.client.ownAccountId) return [...own.list]
+    const others = Object.entries(this.client.session.accounts).filter(
+      ([id, a]) => id !== this.client.ownAccountId && CAPABILITY.submission in a.accountCapabilities,
+    )
+    const shared = await Promise.all(
+      others.map(([accountId]) =>
+        this.client
+          .call<GetResponse<Identity>>('Identity/get', { accountId })
+          .then((r) => r.list.map((i) => ({ ...i, id: `${accountId}/${i.id}`, accountId })))
+          .catch(() => []),
+      ),
+    )
+    return [...own.list, ...shared.flat()]
   }
 
   /** The filter for a view: the folder, or the parsed search (excluding Trash and Junk unless `in:` says). */
