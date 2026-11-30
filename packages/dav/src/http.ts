@@ -165,6 +165,8 @@ export interface PropStat {
 }
 
 export function propstatResponse(href: string, propstats: readonly PropStat[]): XmlElement {
+  // RFC 4918 §14.24: a response holds a status or propstats; with no properties asked for, the member is just there
+  if (!propstats.some((p) => p.props.length)) return statusResponse(href, 200)
   const children: XmlNode[] = [x(D('href'), {}, href)]
   for (const p of propstats)
     if (p.props.length)

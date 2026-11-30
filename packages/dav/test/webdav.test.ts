@@ -15,6 +15,11 @@ describe('WebDAV core', () => {
     assert.equal(res.status, 200)
     assert.match(res.headers.get('dav') ?? '', /addressbook/)
     assert.match(res.headers.get('allow') ?? '', /PROPFIND/)
+    const allow = async (p: string) => (await f.request('OPTIONS', p, { user: null })).headers.get('allow') ?? ''
+    assert.doesNotMatch(await allow(`${AB}/`), /MKCOL|PUT/)
+    assert.match(await allow(`${AB}/default/`), /MKCOL/)
+    assert.match(await allow(`${AB}/default/x.vcf`), /PUT/)
+    assert.match(await allow('/elsewhere'), /MKCOL/)
   })
 
   it('refuses requests without credentials with the authenticator response', async () => {
@@ -195,7 +200,13 @@ describe('WebDAV core', () => {
     assert.equal(obj?.get('{DAV:}getcontentlength')?.el.children[0], String(card('a', 'Ann').length))
     const empty = await f.request('PROPFIND', `${AB}/default/`, { headers: { depth: '0' } })
     assert.equal(empty.status, 207)
-    for (const bad of ['<d:prop xmlns:d="DAV:"/>', '<d:propfind xmlns:d="DAV:"/>', '<d:propfind', '<!DOCTYPE x><x/>'])
+    for (const bad of [
+      '<d:propfind xmlns:d="DAV:"><d:allprop/><d:propname/></d:propfind>',
+      '<d:prop xmlns:d="DAV:"/>',
+      '<d:propfind xmlns:d="DAV:"/>',
+      '<d:propfind',
+      '<!DOCTYPE x><x/>',
+    ])
       assert.equal((await f.request('PROPFIND', `${AB}/`, { body: bad, headers: { depth: '0' } })).status, 400, bad)
   })
 })
@@ -233,6 +244,9 @@ describe('objects', () => {
     assert.equal(updated.status, 204)
     assert.notEqual(updated.headers.get('etag'), etag)
     assert.equal((await f.request('PUT', url, { body: changed, headers: { 'if-match': '*' } })).status, 204)
+    const otherUid = await f.request('PUT', url, { body: card('not-ann', 'Ann') })
+    assert.equal(otherUid.status, 403)
+    assert.match(await otherUid.text(), /no-uid-conflict.*ann\.vcf/)
     assert.equal(
       (await f.request('PUT', `${AB}/default/new.vcf`, { body: card('n', 'N'), headers: { 'if-match': '*' } })).status,
       412,
@@ -354,11 +368,22 @@ describe('objects', () => {
         .status,
       412,
     )
+    // a replacement must keep the UID (RFC 6352 §6.3.2.1)
+    const other = await f.request('MOVE', `${AB}/work/o.vcf`, {
+      headers: { ...dest(`${AB}/default/m.vcf`), overwrite: 'T' },
+    })
+    assert.equal(other.status, 403)
+    assert.match(await other.text(), /no-uid-conflict/)
+    await f.request('PUT', `${AB}/default/m2.vcf`, { body: card('m2', 'M2') })
+    await f.request('DELETE', `${AB}/work/m.vcf`)
+    assert.equal((await f.request('MOVE', `${AB}/default/m.vcf`, { headers: dest(`${AB}/work/m.vcf`) })).status, 201)
+    await f.request('COPY', `${AB}/work/m.vcf`, { headers: dest(`${AB}/default/m.vcf`) })
     assert.equal(
-      (await f.request('MOVE', `${AB}/work/o.vcf`, { headers: { ...dest(`${AB}/default/m.vcf`), overwrite: 'T' } }))
+      (await f.request('MOVE', `${AB}/work/m.vcf`, { headers: { ...dest(`${AB}/default/m.vcf`), overwrite: 'T' } }))
         .status,
       204,
     )
+    await f.request('COPY', `${AB}/default/m.vcf`, { headers: dest(`${AB}/work/m.vcf`) })
     assert.equal(
       (
         await f.request('MOVE', `${AB}/work/m.vcf`, {
