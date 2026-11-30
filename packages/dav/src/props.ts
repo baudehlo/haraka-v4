@@ -73,7 +73,8 @@ const principalHref = (req: DavRequest) => davHref({ type: 'principal', account:
 const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
   root: [D('collection')],
   'principal-collection': [D('collection')],
-  principal: [D('principal')],
+  // CalendarServer clients read principals as collections holding the proxy groups (SH32)
+  principal: [D('collection'), D('principal')],
   'calendar-proxy': [D('principal')],
   'calendar-home': [D('collection')],
   'addressbook-home': [D('collection')],
@@ -88,12 +89,18 @@ const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
 /** RFC 3253 §3.1.5 DAV:supported-report-set, by resource type. CalDAV adds its reports to `calendar`. */
 export const SUPPORTED_REPORTS: Partial<Record<DavResourceType, string[]>> = {
   'principal-collection': [
+    D('principal-match'),
     D('principal-property-search'),
     D('principal-search-property-set'),
     CS('calendarserver-principal-search'),
   ],
   // RFC 3253 §3.8: Apple reads delegates and their names in one request
-  principal: [D('expand-property')],
+  principal: [
+    D('expand-property'),
+    D('principal-match'),
+    D('principal-property-search'),
+    D('principal-search-property-set'),
+  ],
   'calendar-proxy': [D('expand-property')],
   calendar: [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget'), CAL('free-busy-query')],
   'schedule-inbox': [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget')],

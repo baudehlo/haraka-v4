@@ -67,11 +67,12 @@ import { expandProperty } from './expand.ts'
 import {
   calendarserverPrincipalSearch,
   type PrincipalSearch,
+  principalMatch,
   principalPropertySearch,
   principalSearchPropertySet,
 } from './principal-search.ts'
 import { mountsOf } from './mounts.ts'
-import { setProxyMembers } from './proxy.ts'
+import { proxyGroups, setProxyMembers } from './proxy.ts'
 import { shareResource } from './sharing.ts'
 import { hasPerUserData, original, ownerPart, perUserOnly, perUserOverlay, perUserRow } from './per-user.ts'
 import {
@@ -621,7 +622,10 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
           grouped(changes.map(([el, value]) => (members.some(([m]) => m === el) && value ? [el, 424] : [el, 403]))),
         ),
       ])
-    for (const [, value] of members) await setProxyMembers(r, req, value as XmlElement)
+    // RFC 4918 §9.2: an unknown or unshareable member fails the property (403), not the request
+    for (const [, value] of members)
+      if (!(await setProxyMembers(r, req, value as XmlElement)))
+        return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 403] as const)))])
     return multistatus([propstatResponse(r.href, grouped(changes.map(([el]) => [el, 200] as const)))])
   }
 
@@ -1014,7 +1018,11 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       case D('expand-property'):
         return expandProperty(req, r, body)
       case D('principal-property-search'):
+        // RFC 3744 §9.4: Depth 0 only
+        if ((req.request.headers.get('depth') ?? '0') !== '0') throw new DavError(400)
         return principalPropertySearch(req, search, body)
+      case D('principal-match'):
+        return principalMatch(req, body, () => proxyGroups(req))
       case D('principal-search-property-set'):
         return principalSearchPropertySet()
       case CS('calendarserver-principal-search'):

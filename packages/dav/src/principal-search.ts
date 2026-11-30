@@ -1,6 +1,7 @@
 import type { AccountId, Cancellable, TenantId } from '@haraka/core'
 import { CAL, CS, D, DavError, multistatus, propstatResponse, xmlResponse } from './http.ts'
 import { propRequestOf, propstats } from './props.ts'
+import { parseDavPath } from './paths.ts'
 import { type DavRequest, resolve } from './resource.ts'
 import { child, elements, textOf, type XmlElement, x, XML_NS, clark } from './xml.ts'
 
@@ -113,4 +114,22 @@ export function calendarserverPrincipalSearch(req: DavRequest, search: Principal
   const limit =
     Number.isInteger(n) && n > 0 ? Math.min(n, req.config.limits.max_results) : req.config.limits.max_results
   return answer(req, search, criteria, body.attrs.test !== 'anyof', limit, child(body, D('prop')))
+}
+
+/**
+ * RFC 3744 §9.3 principal-match with DAV:self: the user's principal and the groups it is in (its proxy groups,
+ * SH32). Matching a principal property instead of self is not implemented (501).
+ */
+export async function principalMatch(req: DavRequest, body: XmlElement, memberships: () => Promise<readonly string[]>) {
+  if (!child(body, D('self'))) throw new DavError(501)
+  const pr = propRequestOf(child(body, D('prop')))
+  const own = await resolve(req, { type: 'principal', account: req.principal.account })
+  const responses = [propstatResponse(own.href, await propstats(own, req, pr))]
+  for (const href of await memberships()) {
+    const path = parseDavPath(href)
+    if (path === null) continue
+    const r = await resolve(req, path)
+    responses.push(propstatResponse(r.href, await propstats(r, req, pr)))
+  }
+  return multistatus(responses)
 }

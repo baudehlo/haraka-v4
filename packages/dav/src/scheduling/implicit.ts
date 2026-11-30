@@ -17,7 +17,8 @@ export interface SchedulingAs {
 }
 
 /** A user's calendar user addresses (RFC 6638 §2.4.1): their e-mail addresses as `mailto:`. */
-export const myAddresses = (principal: DavPrincipal): string[] => principal.emails.map((e) => calAddress(`mailto:${e}`))
+export const myAddresses = (principal: Pick<DavPrincipal, 'emails'>): string[] =>
+  principal.emails.map((e) => calAddress(`mailto:${e}`))
 
 /** The RFC 5322 From of a user's iTIP messages: the address they take part with, else their first. */
 function fromOf(principal: DavPrincipal, plan: SchedulingPlan, ical: JCal | null): string {

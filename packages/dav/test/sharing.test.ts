@@ -36,6 +36,7 @@ describe('calendar-proxy delegation (SH32)', () => {
       [...props(ms).keys()],
       [`${P}/alice/`, `${P}/alice/calendar-proxy-read/`, `${P}/alice/calendar-proxy-write/`],
     )
+    assert.ok(find([...props(ms).values()][0]?.get('{DAV:}resourcetype')?.el as never, '{DAV:}collection'))
     assert.ok(find(ms, '{http://calendarserver.org/ns/}calendar-proxy-write'))
     const set = await x.dav('alice', 'PROPPATCH', `${P}/alice/calendar-proxy-write/`, members(`${P}/bob/`))
     assert.equal(set.status, 207)
@@ -72,6 +73,61 @@ describe('calendar-proxy delegation (SH32)', () => {
     assert.match(JSON.stringify(report), /mailto:alice@t1.example/)
     const put = await x.dav('bob', 'PUT', `${CAL}/alice/default/by-bob.ics`, ics('by-bob'), ICS)
     assert.equal(put.status, 201)
+  })
+
+  it('answers principal-match for self with the proxy groups, and lets the delegate ask free/busy as the owner', async () => {
+    const match = await x.multistatus(
+      'bob',
+      'REPORT',
+      `${P}/`,
+      `<d:principal-match ${NS}><d:self/><d:prop><d:displayname/></d:prop></d:principal-match>`,
+    )
+    assert.deepEqual([...props(match).keys()], [`${P}/bob/`, `${P}/alice/calendar-proxy-write/`])
+    assert.equal(
+      (
+        await x.dav(
+          'bob',
+          'REPORT',
+          `${P}/`,
+          `<d:principal-match ${NS}><d:principal-property><d:owner/></d:principal-property></d:principal-match>`,
+        )
+      ).status,
+      501,
+    )
+    const fb = (organizer: string) =>
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//t//EN',
+        'METHOD:REQUEST',
+        'BEGIN:VFREEBUSY',
+        'UID:fb',
+        'DTSTAMP:20260101T000000Z',
+        'DTSTART:20260601T000000Z',
+        'DTEND:20260602T000000Z',
+        `ORGANIZER:mailto:${organizer}`,
+        `ATTENDEE:mailto:${email('alice')}`,
+        'END:VFREEBUSY',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n')
+    const asOwner = await x.dav('bob', 'POST', `${CAL}/alice/outbox/`, fb(email('alice')), ICS)
+    assert.equal(asOwner.status, 200)
+    assert.match(await asOwner.text(), /2\.0;Success/)
+    assert.equal((await x.dav('bob', 'POST', `${CAL}/alice/outbox/`, fb(email('bob')), ICS)).status, 403)
+    assert.equal((await x.dav('carol', 'POST', `${CAL}/alice/outbox/`, fb(email('alice')), ICS)).status, 404)
+    assert.equal(
+      (
+        await x.dav(
+          'bob',
+          'REPORT',
+          `${P}/`,
+          `<d:principal-property-search ${NS}><d:property-search><d:prop><d:displayname/></d:prop><d:match>a</d:match></d:property-search></d:principal-property-search>`,
+          { depth: '1' },
+        )
+      ).status,
+      400,
+    )
   })
 
   it('moves a delegate between groups and removes it, keeping the other kinds of its share', async () => {
@@ -113,12 +169,11 @@ describe('calendar-proxy delegation (SH32)', () => {
     const patch = await x.dav('bob', 'PROPPATCH', `${P}/alice/calendar-proxy-write/`, members(`${P}/bob/`))
     assert.equal(patch.status, 403)
     assert.match(await patch.text(), /need-privileges/)
-    for (const who of ['mailto:nobody@t1.example', `mailto:${email('dave')}`, `${P}/alice/`])
-      assert.equal(
-        (await x.dav('alice', 'PROPPATCH', `${P}/alice/calendar-proxy-write/`, members(who))).status,
-        403,
-        who,
-      )
+    for (const who of ['mailto:nobody@t1.example', `mailto:${email('dave')}`, `${P}/alice/`, `${P}/anyone/`]) {
+      const res = await x.dav('alice', 'PROPPATCH', `${P}/alice/calendar-proxy-write/`, members(who))
+      assert.equal(res.status, 207, who)
+      assert.match(await res.text(), /403 Forbidden/, who)
+    }
     const other = await x.dav(
       'alice',
       'PROPPATCH',

@@ -26,6 +26,28 @@ export const FEATURES = [
   'implicit-scheduling',
 ] as const
 
+/** What the sharing suites need besides `FEATURES` (WP-S4): delegation, sharing and principal search. */
+export const SHARING_FEATURES = [
+  'proxy',
+  'shared-calendars',
+  'principal-property-search REPORT',
+  'principal-search-property-set REPORT',
+  'calendarserver-principal-search REPORT',
+] as const
+
+/**
+ * The sharing, delegation and ACL suites (WP-S4, `--suite sharing`). Sharing here is instant (SH31): the suites built on
+ * CalendarServer's invitations and notification collection fail by design; expected.json names each difference.
+ */
+export const SHARING_FILES = [
+  'calendaruserproxy',
+  'aclreports',
+  'sharing-calendars',
+  'sharing-peruser-data',
+  'sharing-unshare',
+  'sharing-errors',
+].map((f) => `CalDAV/${f}.xml`)
+
 /** The CalDAV suites for calendars without scheduling, sharing or CalendarServer extensions (09 §7 D5). */
 export const CALDAV_FILES = [
   'bad-ical',
@@ -90,7 +112,12 @@ export const SUBSTITUTIONS: Readonly<Record<string, string>> = {
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** CalDAVTester's own serverinfo.xml pointed at this server. */
-export function serverInfo(template: string, host: string, port: number): string {
+export function serverInfo(
+  template: string,
+  host: string,
+  port: number,
+  features: readonly string[] = FEATURES,
+): string {
   let out = template
     .replace(/<host>[^<]*<\/host>/, `<host>${host}</host>`)
     .replace(/<nonsslport>[^<]*<\/nonsslport>/, `<nonsslport>${port}</nonsslport>`)
@@ -98,7 +125,7 @@ export function serverInfo(template: string, host: string, port: number): string
     .replace(/<waitcount>[^<]*<\/waitcount>/, '<waitcount>8</waitcount>')
     .replace(
       /<features>[\s\S]*?<\/features>/,
-      `<features>${FEATURES.map((f) => `<feature>${f}</feature>`).join('')}</features>`,
+      `<features>${features.map((f) => `<feature>${f}</feature>`).join('')}</features>`,
     )
   for (const [key, value] of Object.entries(SUBSTITUTIONS)) {
     const re = new RegExp(`(<key>${escapeRegExp(key)}</key>\\s*<value>)[^<]*(</value>)`)
@@ -134,13 +161,19 @@ export async function fetchCalDavTester(dir: string, git = 'git'): Promise<{ tes
 }
 
 /** Writes serverinfo.xml and the adapted CardDAV and CalDAV tests into `<dir>/config`; returns that directory. */
-export function prepare(tester: string, dir: string, host: string, port: number): string {
+export function prepare(
+  tester: string,
+  dir: string,
+  host: string,
+  port: number,
+  features: readonly string[] = FEATURES,
+): string {
   const config = path.join(dir, 'config')
   const server = path.join(tester, 'scripts', 'server')
   fs.mkdirSync(config, { recursive: true })
   fs.writeFileSync(
     path.join(config, 'serverinfo.xml'),
-    serverInfo(fs.readFileSync(path.join(server, 'serverinfo.xml'), 'utf8'), host, port),
+    serverInfo(fs.readFileSync(path.join(server, 'serverinfo.xml'), 'utf8'), host, port, features),
   )
   fs.copyFileSync(path.join(server, 'serverinfo.dtd'), path.join(config, 'serverinfo.dtd'))
   for (const suite of ['CardDAV', 'CalDAV']) {
@@ -233,7 +266,8 @@ export async function runCalDavTester(o: CalDavTesterRun, bin = 'docker'): Promi
 }
 
 /**
- * usage: node conformance/dav/caldavtester.ts [--files CardDAV/put.xml,…] [--port N --host H] [--work dir]
+ * usage: node conformance/dav/caldavtester.ts [--suite main|sharing] [--files CardDAV/put.xml,…] [--port N --host H]
+ *   [--work dir]
  *   [--expected conformance/dav/expected.json] [--output file]
  * Without --port it starts conformance/dav/server.ts on an ephemeral port.
  */
@@ -246,6 +280,7 @@ export async function main(argv: string[], out: Writer = process.stdout, bin = '
       network: { type: 'string' },
       work: { type: 'string', default: 'conformance/work/caldavtester' },
       files: { type: 'string' },
+      suite: { type: 'string', default: 'main' },
       expected: { type: 'string', default: path.join(import.meta.dirname, 'expected.json') },
       output: { type: 'string' },
     },
@@ -254,15 +289,26 @@ export async function main(argv: string[], out: Writer = process.stdout, bin = '
   const server = values.port ? null : await startDavServer({ host: '127.0.0.1' })
   try {
     const port = server?.port ?? Number(values.port)
-    const config = prepare(tester, values.work, values.host, port)
-    const files = values.files?.split(',') ?? [
-      ...fs
-        .readdirSync(path.join(config, 'tests', 'CardDAV'))
-        .filter((f) => f.endsWith('.xml'))
-        .sort()
-        .map((f) => `CardDAV/${f}`),
-      ...CALDAV_FILES,
-    ]
+    const sharing = values.suite === 'sharing'
+    const config = prepare(
+      tester,
+      values.work,
+      values.host,
+      port,
+      sharing ? [...FEATURES, ...SHARING_FEATURES] : FEATURES,
+    )
+    const files =
+      values.files?.split(',') ??
+      (sharing
+        ? SHARING_FILES
+        : [
+            ...fs
+              .readdirSync(path.join(config, 'tests', 'CardDAV'))
+              .filter((f) => f.endsWith('.xml'))
+              .sort()
+              .map((f) => `CardDAV/${f}`),
+            ...CALDAV_FILES,
+          ])
     const text = await runCalDavTester(
       {
         tester,
