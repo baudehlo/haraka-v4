@@ -1,0 +1,63 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { createServer, type Server } from 'haraka'
+import { JmapClient } from '../../src/jmap/client.ts'
+
+export const USER = { username: 'alice@cal.test', password: 'alice-cal-password' }
+
+export interface GroupwareServer {
+  readonly url: string
+  /** A client signed in as alice with HTTP Basic, connected. */
+  client(): Promise<JmapClient>
+  close(): Promise<void>
+}
+
+const FILES: Readonly<Record<string, string>> = {
+  services: 'store\n@haraka/auth\n@haraka/jmap\n',
+  'store.ini': '[main]\ndriver=memory\nblob=memory\nsearch=none\n',
+  'http.ini': '[main]\nhost=127.0.0.1\nport=0\n',
+  'jmap.ini': '[main]\nallow_insecure=true\n',
+  'log.ini': '[main]\nlevel=warn\n',
+  me: 'mail.cal.test\n',
+  'accounts.json': JSON.stringify({
+    domains: ['cal.test'],
+    accounts: [{ login: USER.username, password: USER.password }],
+  }),
+}
+
+/**
+ * The real server with the store, @haraka/auth and @haraka/jmap (JMAP Calendars and Contacts on the in-memory
+ * groupware store), on an OS-chosen port. Its temp directory goes on close.
+ */
+export async function startGroupware(): Promise<GroupwareServer> {
+  const root = await mkdtemp(path.join(tmpdir(), 'webmail-gw-'))
+  try {
+    const dir = path.join(root, 'config')
+    await import('node:fs/promises').then((fs) => fs.mkdir(dir))
+    for (const [name, text] of Object.entries(FILES)) await writeFile(path.join(dir, name), text)
+    await writeFile(
+      path.join(dir, 'auth.ini'),
+      `[main]\nplaintext_without_tls=true\nscrypt_cost=10\n[directory]\npath=${root}/directory.sqlite\n[bootstrap]\naccounts=config/accounts.json\n`,
+    )
+    const server: Server = await createServer({ config: { dir } })
+    await server.listen()
+    const url = `http://127.0.0.1:${server.http?.port}`
+    const auth = `Basic ${Buffer.from(`${USER.username}:${USER.password}`).toString('base64')}`
+    return {
+      url,
+      client: async () => {
+        const c = new JmapClient({ sessionUrl: `${url}/.well-known/jmap`, headers: () => ({ authorization: auth }) })
+        await c.connect()
+        return c
+      },
+      close: async () => {
+        await server.close()
+        await rm(root, { recursive: true, force: true })
+      },
+    }
+  } catch (err) {
+    await rm(root, { recursive: true, force: true })
+    throw err
+  }
+}

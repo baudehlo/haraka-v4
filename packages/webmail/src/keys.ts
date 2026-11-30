@@ -26,6 +26,17 @@ export type Command =
   | 'goSent'
   | 'goArchive'
   | 'goTrash'
+  | 'goCalendar'
+  | 'goContacts'
+  | 'today'
+  | 'nextPeriod'
+  | 'prevPeriod'
+  | 'dayView'
+  | 'weekView'
+  | 'monthView'
+  | 'agendaView'
+  | 'newEvent'
+  | 'newContact'
 
 export interface KeyInput {
   readonly key: string
@@ -58,8 +69,56 @@ export const SHORTCUTS: readonly (readonly [keys: string, command: Command, labe
   ['c', 'compose', 'Compose'],
   ['Ctrl+Enter', 'send', 'Send (in compose)'],
   ['g i / g d / g s / g a / g t', 'goInbox', 'Go to Inbox, Drafts, Sent, Archive, Trash'],
+  ['g c / g p', 'goCalendar', 'Go to Calendar, Contacts'],
   ['?', 'help', 'Show shortcuts'],
 ]
+
+export const CALENDAR_SHORTCUTS: readonly (readonly [keys: string, command: Command, label: string])[] = [
+  ['t', 'today', 'Today'],
+  ['n / j / →', 'nextPeriod', 'Next day, week or month'],
+  ['p / k / ←', 'prevPeriod', 'Previous day, week or month'],
+  ['d / 1', 'dayView', 'Day view'],
+  ['w / 2', 'weekView', 'Week view'],
+  ['m / 3', 'monthView', 'Month view'],
+  ['a / 4', 'agendaView', 'Agenda'],
+  ['c', 'newEvent', 'New event'],
+]
+
+export const CONTACTS_SHORTCUTS: readonly (readonly [keys: string, command: Command, label: string])[] = [
+  ['c', 'newContact', 'New contact'],
+  ['/', 'search', 'Search contacts'],
+]
+
+/** Which screen the keys are for: each has its own single-key commands; `g` and `?` work everywhere. */
+export type KeyMode = 'mail' | 'calendar' | 'contacts'
+
+const CALENDAR: Readonly<Record<string, Command>> = {
+  t: 'today',
+  n: 'nextPeriod',
+  j: 'nextPeriod',
+  ArrowRight: 'nextPeriod',
+  p: 'prevPeriod',
+  k: 'prevPeriod',
+  ArrowLeft: 'prevPeriod',
+  d: 'dayView',
+  '1': 'dayView',
+  w: 'weekView',
+  '2': 'weekView',
+  m: 'monthView',
+  '3': 'monthView',
+  a: 'agendaView',
+  '4': 'agendaView',
+  c: 'newEvent',
+  Escape: 'back',
+  '?': 'help',
+}
+
+const CONTACTS: Readonly<Record<string, Command>> = {
+  c: 'newContact',
+  '/': 'search',
+  Escape: 'back',
+  '?': 'help',
+}
 
 const SINGLE: Readonly<Record<string, Command>> = {
   j: 'next',
@@ -95,24 +154,26 @@ const AFTER_G: Readonly<Record<string, Command>> = {
   s: 'goSent',
   a: 'goArchive',
   t: 'goTrash',
+  c: 'goCalendar',
+  p: 'goContacts',
 }
 
 /** Turns key presses into commands; holds the `g` and `*` prefixes for one following key. */
 export class KeyMap {
   #prefix: string | null = null
 
-  command(ev: KeyInput): Command | null {
-    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') return 'send'
+  command(ev: KeyInput, mode: KeyMode = 'mail'): Command | null {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') return mode === 'mail' ? 'send' : null
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return null
     if (ev.inField) return ev.key === 'Escape' ? 'back' : null
     const prefix = this.#prefix
     this.#prefix = null
     if (prefix === 'g') return AFTER_G[ev.key] ?? null
     if (prefix === '*') return ev.key === 'a' ? 'selectAll' : null
-    if (ev.key === 'g' || ev.key === '*') {
+    if (ev.key === 'g' || (ev.key === '*' && mode === 'mail')) {
       this.#prefix = ev.key
       return null
     }
-    return SINGLE[ev.key] ?? null
+    return ({ mail: SINGLE, calendar: CALENDAR, contacts: CONTACTS }[mode][ev.key] ?? null) as Command | null
   }
 }

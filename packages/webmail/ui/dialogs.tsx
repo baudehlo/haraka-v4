@@ -1,16 +1,18 @@
 import type { JSX } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { SHORTCUTS } from '../src/keys.ts'
+import { CALENDAR_SHORTCUTS, CONTACTS_SHORTCUTS, SHORTCUTS } from '../src/keys.ts'
 import { useApp, useStore } from './hooks.ts'
 
-function Dialog({
+export function Dialog({
   title,
   onClose,
   children,
+  wide = false,
 }: {
   title: string
   onClose: () => void
-  children: JSX.Element | JSX.Element[]
+  children: JSX.Element | (JSX.Element | null)[] | null
+  wide?: boolean
 }): JSX.Element {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -21,7 +23,7 @@ function Dialog({
     // biome-ignore lint/a11y/useKeyWithClickEvents: the backdrop click's keyboard equivalent is Escape, which a modal dialog handles natively
     <dialog
       ref={ref}
-      class="dialog"
+      class={`dialog${wide ? ' wide' : ''}`}
       aria-label={title}
       onClose={onClose}
       onClick={(e) => {
@@ -38,9 +40,25 @@ function Dialog({
 export function HelpDialog({ onClose }: { onClose: () => void }): JSX.Element {
   return (
     <Dialog title="Keyboard shortcuts" onClose={onClose}>
-      <table class="shortcuts">
-        <tbody>
-          {SHORTCUTS.map(([keys, , label]) => (
+      <ShortcutTable />
+    </Dialog>
+  )
+}
+
+export function ShortcutTable(): JSX.Element {
+  const sections = [
+    ['Mail', SHORTCUTS],
+    ['Calendar', CALENDAR_SHORTCUTS],
+    ['Contacts', CONTACTS_SHORTCUTS],
+  ] as const
+  return (
+    <table class="shortcuts">
+      {sections.map(([name, list]) => (
+        <tbody key={name}>
+          <tr>
+            <th colSpan={2}>{name}</th>
+          </tr>
+          {list.map(([keys, , label]) => (
             <tr key={keys}>
               <td>
                 <kbd>{keys}</kbd>
@@ -49,8 +67,8 @@ export function HelpDialog({ onClose }: { onClose: () => void }): JSX.Element {
             </tr>
           ))}
         </tbody>
-      </table>
-    </Dialog>
+      ))}
+    </table>
   )
 }
 

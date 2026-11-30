@@ -4,13 +4,56 @@ import { isDescendant } from '../src/state/mailboxes.ts'
 import { emptyDraft } from '../src/compose.ts'
 import { formatSize } from '../src/format.ts'
 import { maxDelayedSend } from '../src/state/mail.ts'
+import { CalendarList } from './calendar-sidebar.tsx'
+import { CAPABILITY } from '../src/jmap/types.ts'
 import { Icon, roleIcon } from './icons.tsx'
 import { useApp, useStore } from './hooks.ts'
 
 export const DRAG_TYPE = 'application/x-webmail-emails'
 const FOLDER_DRAG = 'application/x-webmail-folder'
 
-export function Sidebar({ onPick }: { onPick: () => void }): JSX.Element {
+export type Section = 'mail' | 'calendar' | 'contacts'
+
+/** Mail, Calendar, Contacts: the calendar and contacts only when the session offers them. */
+function AppSwitch({ section, onPick }: { section: Section; onPick: () => void }): JSX.Element | null {
+  const { model, calendar, navigate } = useApp()
+  const apps: [Section, string, string][] = [['mail', 'Mail', '#/']]
+  if (calendar.available) apps.push(['calendar', 'Calendar', '#/calendar'])
+  if (model.client.hasCapability(CAPABILITY.contacts)) apps.push(['contacts', 'Contacts', '#/contacts'])
+  if (apps.length === 1) return null
+  return (
+    <div class="apps" role="tablist" aria-label="Apps">
+      {apps.map(([s, label, hash]) => (
+        <button
+          key={s}
+          type="button"
+          role="tab"
+          aria-selected={s === section}
+          class={s === section ? 'current' : ''}
+          onClick={() => {
+            navigate(hash)
+            onPick()
+          }}
+        >
+          <Icon name={s} /> {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Sidebar({ section, onPick }: { section: Section; onPick: () => void }): JSX.Element {
+  if (section === 'calendar')
+    return (
+      <nav class="sidebar" aria-label="Calendars">
+        <AppSwitch section={section} onPick={onPick} />
+        <CalendarList />
+      </nav>
+    )
+  return <MailSidebar section={section} onPick={onPick} />
+}
+
+function MailSidebar({ section, onPick }: { section: Section; onPick: () => void }): JSX.Element {
   const { model, compose, navigate } = useApp()
   const tree = useStore(model.store, (s) => s.tree)
   const mailboxes = useStore(model.store, (s) => s.mailboxes)
@@ -39,6 +82,7 @@ export function Sidebar({ onPick }: { onPick: () => void }): JSX.Element {
 
   return (
     <nav class="sidebar" aria-label="Folders">
+      <AppSwitch section={section} onPick={onPick} />
       <button type="button" class="primary compose-btn" onClick={() => compose(emptyDraft(identities[0]))}>
         <Icon name="compose" /> Compose
       </button>

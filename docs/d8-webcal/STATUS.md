@@ -1,0 +1,39 @@
+# d8-webcal STATUS
+
+Branch `d8-webcal`. Owns `packages/webmail/**` (calendar and contacts screens, their JMAP client code) and this
+directory.
+
+## Done
+
+- Calendar (draft-ietf-jmap-calendars-35), shown when the session has `urn:ietf:params:jmap:calendars`:
+  - Mail / Calendar / Contacts switch in the sidebar; calendars list with show/hide, colour, rename, new, delete.
+  - Day, week, month and agenda views (`#/calendar/<view>/<date>`), keyboard shortcuts (W11), occurrences from the
+    server's `expandRecurrences` (W2), placed in the browser's zone.
+  - Event dialog: title, calendar, all day, start/end with time zone (or floating), location, description, repeat
+    presets and a custom rule with an end, alerts, participants as a plain list.
+  - Drag to move and resize in day/week (15-minute snap); "this event / this and following / all events" for series
+    (W3–W6), deletes with the same choice.
+  - Live updates from push (Calendar, CalendarEvent); CalendarAlert notifications (W9).
+
+## Numbers
+
+- `packages/webmail` node tests: 185 pass; coverage lines 99.8, branches 96.3, functions 96.8 (package-scoped).
+- `e2e/suite/calendar.suite.ts`: 4 Playwright tests against the real suite (create a weekly event, week/month/agenda
+  and keys, drag one occurrence, resize all, split "this and following", delete one/all, hide a calendar).
+
+## Gaps
+
+- Contacts screen and the invitation card: in progress.
+- No undo for calendar changes (mail actions have one).
+- No event search; no mini-month in the sidebar; no drag to create (click creates at the slot).
+- Display zone is the browser's (W1); no setting.
+- Accept/Decline and sending invitations wait for D6 (W10).
+
+## Re-run
+
+```sh
+node --test packages/webmail/test/cal.test.ts packages/webmail/test/calendar-model.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/webmail/src/**' 'packages/webmail/test/**/*.test.ts'
+cd packages/webmail && node src/build.ts && npx playwright test -c e2e/suite/playwright.config.ts calendar.suite.ts
+npm run ci
+```

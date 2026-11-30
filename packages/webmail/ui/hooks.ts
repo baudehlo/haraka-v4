@@ -4,6 +4,8 @@ import type { AuthClient } from '../src/auth.ts'
 import type { RuntimeConfig } from '../src/runtime-config.ts'
 import type { Draft } from '../src/compose.ts'
 import type { Sanitiser } from '../src/sanitise.ts'
+import type { Command } from '../src/keys.ts'
+import type { CalendarModel } from '../src/state/calendar.ts'
 import type { MailModel } from '../src/state/mail.ts'
 import type { Store } from '../src/state/store.ts'
 
@@ -27,6 +29,9 @@ export function useStore<S extends object, T>(store: Store<S>, select: (s: S) =>
 
 export interface AppContext {
   readonly model: MailModel
+  readonly calendar: CalendarModel
+  /** The current screen's handler for its own commands (calendar, contacts); true when it handled one. */
+  readonly screenKeys: { current: ((command: Command) => boolean) | null }
   readonly auth: AuthClient
   readonly config: RuntimeConfig
   readonly sanitise: Sanitiser
