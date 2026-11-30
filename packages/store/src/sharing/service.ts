@@ -147,7 +147,8 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
    */
   const manage = async (actor: Actor, account: AccountId, signal?: Cancellable): Promise<Ctx> => {
     const ctx = await core.context(actor, account, noMailbox(account), signal, (owner) => administers(actor, owner))
-    if (!ctx.isOwner && !administers(actor, ctx.owner)) throw new StoreError('STORE_NO_PERMISSION', `account ${account} is not yours`)
+    if (!ctx.isOwner && !administers(actor, ctx.owner))
+      throw new StoreError('STORE_NO_PERMISSION', `account ${account} is not yours`)
     // an admin writes as the owner would, without data access of its own (SH4)
     return { ...ctx, isOwner: true }
   }
