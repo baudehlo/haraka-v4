@@ -26,7 +26,7 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
 - **Notifications.** CalendarServer's notification collection from ShareEvents (`invite-notification`), and
   `CS:invite-reply` (accept subscribes, decline unsubscribes); principal-match REPORT.
 - **CalDAVTester** sharing, proxy and ACL-report suites (`--suite sharing`: calendaruserproxy, aclreports,
-  sharing-calendars, -peruser-data, -unshare, -errors): 178 tests, 88 ok, the rest listed with reasons in
+  sharing-calendars, -peruser-data, -unshare, -errors): 178 tests, 98 ok, the rest listed with reasons in
   `conformance/dav/expected.json` (CalendarServer's invitation flow and directory fixtures, SH5 404s, per-proxy dead
   properties). The main suites keep their expectations.
 - **Finding people.** principal-property-search, principal-search-property-set and calendarserver-principal-search
