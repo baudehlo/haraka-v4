@@ -71,6 +71,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(webmail): invitation card in the mail view
 - feat(webmail): Connected apps in Settings
 - feat(mcp): MCP server at /mcp with mail, calendar tools
+- feat(mcp): operator tools and haraka mcp stdio
+- feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server
 - feat(jmap): JmapServer.call for in-process requests
 - feat(search-postgres): Postgres search index driver
