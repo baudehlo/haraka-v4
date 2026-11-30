@@ -12,6 +12,7 @@ export { createJmapServer, type JmapServer, type JmapServerOptions, PATHS } from
 export {
   jmapService,
   jmapService as service,
+  jmapServerRef,
   jmapServiceFactory,
   type JmapServiceOptions,
   webAuthenticator,

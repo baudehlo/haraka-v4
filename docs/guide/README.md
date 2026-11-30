@@ -123,6 +123,12 @@ Filters are Sieve scripts (RFC 5228). Edit them in the webmail, or with any Mana
 `fileinto`, `vacation`, `redirect`, `reject`, `imap4flags` and most RFC extensions work. A vacation reply goes once per
 sender per period.
 
+## AI assistants (MCP)
+
+Assistants such as Claude, VS Code or Cursor connect to `https://<mail host>/mcp` and, after you allow them in the
+browser, read and organise mail, calendars, contacts and filters as you. Sending needs its own permission. Setup per
+client, permissions and how to disconnect: [ai-assistants.md](ai-assistants.md).
+
 ## Milters, policy servers and scanners
 
 `@haraka/external` connects Haraka to filters that run outside it. Add the plugin name to `config/plugins` and a

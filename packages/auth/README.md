@@ -26,6 +26,11 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
   EdDSA, RS256).
 - Admin API: `/api/v1/directory/*`, `/api/v1/me/*`, `/api/v1/bans/*` with operator, tenant and user scopes; every
   change is logged under `[admin]`.
+- OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint): RFC 8414 metadata at
+  `/.well-known/oauth-authorization-server`, `/oauth/authorize` (sign-in with the web session, consent page),
+  `/oauth/token` (code with PKCE S256 only, refresh tokens rotated), `/oauth/register` (RFC 7591), `/oauth/revoke`
+  (RFC 7009), client ID metadata documents, RFC 9207 `iss`. Grants (connected applications) at
+  `/api/v1/me/oauth/grants` (the user's) and `/api/v1/oauth/grants?principal=` (operators); `DELETE …/<id>` revokes.
 - Creates the ban service (`@haraka/ban`) over the chosen KV store.
 - Bootstrap: on first start with an empty directory, creates the `[bootstrap]` operator and imports an accounts file.
 - Directory CLI.
@@ -33,10 +38,12 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 ## Public API
 
 - Service: `service` / `authServiceFactory` (the `ServiceFactory`), `createAuthService(ctx, seams?)`. Provides
-  `saslServiceRef` (`auth.sasl`), `directoryServiceRef` (`auth.directory`), `webAuthServiceRef` (`auth.web`), and,
+  `saslServiceRef` (`auth.sasl`), `directoryServiceRef` (`auth.directory`), `webAuthServiceRef` (`auth.web`),
+  `oauthServiceRef` (`auth.oauth`, unless `[oauth] enabled = false`), and,
   when bans are enabled, `authFailureSinkRef` (`auth.failures`) and `banServiceRef`. Uses `kvServiceRef` when
   `[kv] backend = auto` and the server has one. HTTP mounts: `/auth`, `/api/v1/directory`, `/api/v1/me`,
-  `/api/v1/bans`. Health: `auth.directory`.
+  `/api/v1/bans`, and with OAuth `/oauth`, `/.well-known/oauth-authorization-server`, `/api/v1/me/oauth`,
+  `/api/v1/oauth`. Health: `auth.directory`.
 - Extension points: `saslMechanismsExtensionPoint`, `directoryBackendsExtensionPoint`.
 - SASL: `createSaslService`, `Authenticator`, the mechanism constructors (`plainMechanism`, `loginMechanism`,
   `scramMechanism`, `oauthBearerMechanism`, `xoauth2Mechanism`, `cramMd5Mechanism`, `externalMechanism`),
@@ -47,6 +54,8 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 - Passwords and factors: `hashPassword`, `verifyPassword`, `needsRehash`, `preparePassword`, `DEFAULT_SCRYPT`,
   `newTotpSecret`, `verifyTotp`, `totpUri`, `hotp`, `seal`/`unseal`, `verifyRegistration`, `verifyAssertion`.
 - Web: `WebAuth`, `SessionStore`, `AdminApi`, `createOidcVerifier`.
+- OAuth: `OAuthServer` (`registerResource`, `verifyAccessToken`, `listGrants`, `revokeGrant`), `canonicalResource`,
+  `validRedirectUri`; types `OAuthResource`, `OAuthGrant`, `OAuthClient`, `VerifiedToken`.
 - Config: `authConfigShape`, `authConfigSchema`.
 - CLI: `runAuthCli`, `AUTH_USAGE`:
 
@@ -67,13 +76,16 @@ node packages/auth/src/cli.ts -c <config-dir> user add alice@example.com --passw
 | `[kv]` | `backend` (`auto`, or `sql`, `memory`, `redis`), `redis_url` |
 | `[oidc]` | `issuer`, `audience`, `jwks_uri`, `username_claim` (`email`), `required_scope` |
 | `[web]` | `cookie_name` (`__Host-haraka_session`), `idle` (8h), `absolute` (30d), `allow_basic` (true), `origins`, `issuer` (`Haraka`), `min_password_length` (8), `rp_id` |
+| `[oauth]` | `enabled` (true), `issuer` (empty = each request's origin), `access_ttl` (1h), `refresh_ttl` (30d), `dynamic_registration` (true), `client_metadata_documents` (true) |
 | `[bootstrap]` | `operator`, `password`, `accounts` (JSON file imported into an empty directory) |
 
 ## Standards
 
 RFC 4422 (SASL), 4616 (PLAIN), draft-murchison-sasl-login, 5802 and 7677 (SCRAM-SHA-256), 5929 and 9266 (channel
 binding), 7628 (OAUTHBEARER), Google XOAUTH2, 2195 (CRAM-MD5), 8265 (OpaqueString), 5233 (subaddressing), 4226 and
-6238 (HOTP/TOTP), 6265bis (cookies), 9457 (problem details), 4515 (LDAP filters), W3C WebAuthn (attestation `none`).
+6238 (HOTP/TOTP), 6265bis (cookies), 9457 (problem details), 4515 (LDAP filters), W3C WebAuthn (attestation `none`),
+draft-ietf-oauth-v2-1-13, RFC 7636 (PKCE), 8414, 8707, 9207, 7591, 7009, draft-ietf-oauth-client-id-metadata-document-00,
+8252 (loopback redirects).
 
 ## Depends on / used by
 
