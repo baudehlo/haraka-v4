@@ -46,10 +46,6 @@ export class SessionAccounts {
     return this.#actor
   }
 
-  get namespaces(): SharedNamespaces {
-    return this.#ns
-  }
-
   /** Other users' and shared accounts with mail, by owner name; `fresh` re-reads the share index. */
   async others(fresh = false): Promise<readonly AccessibleAccount[]> {
     if (fresh || this.#list === null)

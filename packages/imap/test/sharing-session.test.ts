@@ -317,5 +317,12 @@ describe('across accounts', () => {
       seen.join('\n'),
     )
     assert.ok(!seen.some((l) => l.includes('secret')), seen.join('\n'))
+    for (const filter of [`mailboxes "Other Users/alice/nt-${n}"`, 'subscribed']) {
+      assert.equal(wire(await c.run(`NOTIFY SET STATUS (${filter} (MessageNew MessageExpunge))`)), 'allowed')
+      c.drain()
+      await appendVia(alice, mb, MESSAGE(`w-${n}`))
+      const line = await c.waitLine(2000)
+      assert.match(line ?? '', new RegExp(`^\\* STATUS "Other Users/alice/nt-${n}"`), filter)
+    }
   })
 })
