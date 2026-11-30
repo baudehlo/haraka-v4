@@ -2,8 +2,9 @@ import type { Grantee, PrincipalId, Rights } from '@haraka/core'
 import { hasRights, PRESETS } from '@haraka/core'
 import { GroupwareError } from '@haraka/groupware'
 import type { AclEntry, VisibleCollection } from '@haraka/store'
-import { CS, D, DavError } from './http.ts'
-import { DAV_PREFIX, type DavPath, davHref } from './paths.ts'
+import { CS, D, DavError, xmlResponse } from './http.ts'
+import { mountName } from './mounts.ts'
+import { DAV_PREFIX, type DavPath, davHref, parseDavPath } from './paths.ts'
 import { type DavResourceType, sharedPrivileges } from './privileges.ts'
 import { type DavRequest, needPrivileges, type Resource, requirePrivilege, resolve } from './resource.ts'
 import { child, elements, parseXml, textOf, XmlError, type XmlElement, x } from './xml.ts'
@@ -249,4 +250,46 @@ export async function shareResource(req: DavRequest, path: DavPath, bytes: Uint8
         throw err
       })
   return new Response(null, { status: 200 })
+}
+
+/**
+ * Apple's CS:invite-reply (caldav-sharing) POSTed to the user's calendar home. Shares are already in place (SH31), so
+ * accepting subscribes the user (the mount appears, SH30) and answers its URL in CS:shared-as; declining unsubscribes.
+ */
+export async function inviteReply(req: DavRequest, bytes: Uint8Array): Promise<Response> {
+  let body: XmlElement
+  try {
+    body = parseXml(bytes)
+  } catch (err) {
+    if (err instanceof XmlError || err instanceof TypeError) throw new DavError(400)
+    throw err
+  }
+  if (body.name !== CS('invite-reply')) throw new DavError(400)
+  const host = textOf(child(child(body, CS('hosturl')) ?? x(CS('hosturl')), D('href')) ?? x(D('href'))).trim()
+  let pathname: string
+  try {
+    pathname = new URL(host, req.url).pathname
+  } catch {
+    throw new DavError(400)
+  }
+  const path = parseDavPath(pathname)
+  if (path?.type !== 'collection' || path.account === req.principal.account) throw new DavError(403)
+  const r = await resolve(req, path)
+  if (!r.exists || !isShareable(r)) throw new DavError(404)
+  const accepted = child(body, CS('invite-accepted')) !== undefined
+  const view = await req.store(r.account as never)
+  await view.updateCollection(
+    (r.collection as VisibleCollection).id,
+    { isSubscribed: accepted },
+    req.origin,
+    req.signal,
+  )
+  if (!accepted) return new Response(null, { status: 200 })
+  const mount = davHref({
+    type: 'collection',
+    kind: path.kind,
+    account: req.principal.account,
+    name: mountName(view.owner.name, path.name),
+  })
+  return xmlResponse(200, x(CS('shared-as'), {}, x(D('href'), {}, mount)))
 }

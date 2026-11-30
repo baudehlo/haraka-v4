@@ -76,7 +76,7 @@ const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
   'principal-collection': [D('collection')],
   // CalendarServer clients read principals as collections holding the proxy groups (SH32)
   principal: [D('collection'), D('principal')],
-  'calendar-proxy': [D('principal')],
+  'calendar-proxy': [D('collection'), D('principal')],
   'calendar-home': [D('collection')],
   'addressbook-home': [D('collection')],
   calendar: [D('collection'), CAL('calendar')],
@@ -206,9 +206,10 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     value: groupMembership,
   },
   {
+    // an individual principal has no members (RFC 3744 §4.3)
     name: D('group-member-set'),
-    applies: is('calendar-proxy'),
-    value: proxyMembers,
+    applies: is('calendar-proxy', 'principal'),
+    value: (r, req) => (r.type === 'principal' ? [] : proxyMembers(r, req)),
     // PROPPATCH of a proxy group's members is the handler's (SH32): it changes account shares, not the collection
     patch: () => ({}),
   },

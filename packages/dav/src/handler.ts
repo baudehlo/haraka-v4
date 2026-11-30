@@ -74,7 +74,7 @@ import {
 import { mountsOf } from './mounts.ts'
 import { notificationPath, notificationRequest } from './notifications.ts'
 import { proxyGroups, setProxyMembers } from './proxy.ts'
-import { shareResource } from './sharing.ts'
+import { inviteReply, shareResource } from './sharing.ts'
 import { hasPerUserData, original, ownerPart, perUserOnly, perUserOverlay, perUserRow } from './per-user.ts'
 import {
   type DavPrincipal,
@@ -434,7 +434,9 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       // a collection's POST is a sharing request (SH31); the outbox's a free-busy request (RFC 6638 §5)
       path.type === 'collection' && !(path.kind === 'calendar' && path.name === SCHEDULE_OUTBOX) && isXml(req.request)
         ? shareResource(req, path, await readBody(req.request, MAX_XML_BODY))
-        : outboxPost(req, path, req.signal),
+        : path.type === 'home' && path.account === req.principal.account && isXml(req.request)
+          ? inviteReply(req, await readBody(req.request, MAX_XML_BODY))
+          : outboxPost(req, path, req.signal),
   }
 
   async function handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response> {

@@ -700,3 +700,46 @@ describe('sharing notifications (caldav-sharing notification collection)', () =>
     assert.match(await all.text(), /Notifications/)
   })
 })
+
+describe("Apple's invite-reply (caldav-sharing)", () => {
+  it('declines by unsubscribing and accepts by subscribing, answering the mount in CS:shared-as', async () => {
+    assert.equal((await x.dav('alice', 'MKCALENDAR', `${CAL}/alice/replies/`)).status, 201)
+    await x.dav('alice', 'POST', `${CAL}/alice/replies/`, shareBody(`mailto:${email('carol')}`, 'read'), SHARING)
+    const reply = (answer: string, host = `${CAL}/alice/replies/`) =>
+      x.dav(
+        'carol',
+        'POST',
+        `${CAL}/carol/`,
+        `<cs:invite-reply ${NS}><d:href>mailto:${email('carol')}</d:href><cs:${answer}/><cs:hosturl><d:href>${host}</d:href></cs:hosturl><cs:in-reply-to>x</cs:in-reply-to></cs:invite-reply>`,
+        { 'content-type': 'text/xml' },
+      )
+    assert.equal((await reply('invite-declined')).status, 200)
+    assert.equal(
+      (
+        await x.dav('carol', 'PROPFIND', `${CAL}/carol/shared-alice-replies/`, propfind('<d:displayname/>'), {
+          depth: '0',
+        })
+      ).status,
+      404,
+    )
+    const ok = await reply('invite-accepted')
+    assert.equal(ok.status, 200)
+    assert.equal(text(parseXml(await ok.text()), '{DAV:}href'), `${CAL}/carol/shared-alice-replies/`)
+    assert.equal(
+      (
+        await x.dav('carol', 'PROPFIND', `${CAL}/carol/shared-alice-replies/`, propfind('<d:displayname/>'), {
+          depth: '0',
+        })
+      ).status,
+      207,
+    )
+    assert.equal((await reply('invite-accepted', `${CAL}/carol/default/`)).status, 403)
+    assert.equal((await reply('invite-accepted', `${CAL}/alice/nothing/`)).status, 404)
+    assert.equal((await reply('invite-accepted', 'http://[x')).status, 400)
+    assert.equal((await x.dav('carol', 'POST', `${CAL}/carol/`, '<x', { 'content-type': 'text/xml' })).status, 400)
+    assert.equal(
+      (await x.dav('carol', 'POST', `${CAL}/carol/`, '<d:x xmlns:d="DAV:"/>', { 'content-type': 'text/xml' })).status,
+      400,
+    )
+  })
+})
