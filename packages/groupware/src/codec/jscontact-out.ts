@@ -1,5 +1,6 @@
 import type { JCalValue, JCard, JCardProperty, VCardDocument, VCardVersion } from '../content-line.ts'
 import type { Card } from '../jscontact.ts'
+import { pointer } from './patch.ts'
 import { basicDateTime } from './vcard.ts'
 
 type Obj = Record<string, unknown>
@@ -77,8 +78,6 @@ const KNOWN = new Set([
   ...Object.keys(PREFIX),
 ])
 
-/** RFC 6901 pointer segments: `~` and `/` escaped. */
-const pointer = (...segs: string[]) => segs.map((x) => x.replaceAll('~', '~0').replaceAll('/', '~1')).join('/')
 const keysOf = (o: unknown): string[] => (o && typeof o === 'object' ? Object.keys(o) : [])
 const list = (v: string | readonly string[] | undefined): string[] =>
   v === undefined ? [] : Array.isArray(v) ? [...v] : [v as string]

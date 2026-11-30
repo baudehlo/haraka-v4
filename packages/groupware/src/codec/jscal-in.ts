@@ -15,6 +15,7 @@ import type {
   Weekday,
 } from '../jscalendar.ts'
 import { icalValueText } from './icalendar.ts'
+import { pointer, setIfAbsent } from './patch.ts'
 import { formatDuration, uuidV5 } from './time.ts'
 import { ianaZoneFor, intlTimeZones, localMs, toLocal } from './timezones.ts'
 
@@ -603,7 +604,7 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
   put('recurrenceOverrides', overrides)
   const icalProp = ical.build()
   if (icalProp) ev.iCalendar = icalProp
-  for (const [ptr, v] of jsprops) applyNew(ev, ptr, v)
+  for (const [ptr, v] of jsprops) setIfAbsent(ev, ptr, v)
   return { event: ev, comp }
 }
 
@@ -730,7 +731,7 @@ function convertAlarms(alarms: readonly JCalComponent[]): Record<string, Alert> 
     const ic = ical.build()
     if (ic) alert.iCalendar = ic
     alert.trigger ??= { '@type': 'OffsetTrigger', offset: 'PT0S' }
-    for (const [ptr, v] of jsprops) applyNew(alert, ptr, v)
+    for (const [ptr, v] of jsprops) setIfAbsent(alert, ptr, v)
     out[keyOf(c)] = alert as unknown as Alert
   }
   return out
@@ -818,20 +819,6 @@ function convertVLocation(c: JCalComponent): [string, Location] {
   return [key, loc as unknown as Location]
 }
 
-/** JSPROP (§4.2.5): sets a property only where none exists. */
-function applyNew(target: Obj, pointer: string, value: unknown): void {
-  const path = pointer.split('/').map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'))
-  let obj = target
-  for (const seg of path.slice(0, -1)) {
-    const next = obj[seg]
-    if (next === undefined) obj[seg] = {}
-    else if (typeof next !== 'object' || next === null || Array.isArray(next)) return
-    obj = obj[seg] as Obj
-  }
-  const last = path.at(-1) as string
-  if (!(last in obj)) obj[last] = value
-}
-
 const NOT_PATCHED = new Set([
   '@type',
   'uid',
@@ -859,7 +846,7 @@ export function diffPatch(
     if (depth === 0 && NOT_PATCHED.has(k)) continue
     const a = base[k]
     const b = target[k]
-    const path = `${prefix}${k.replaceAll('~', '~0').replaceAll('/', '~1')}`
+    const path = `${prefix}${pointer(k)}`
     if (deepEqual(a, b)) continue
     if (b === undefined) out[path] = null
     else if (depth < 2 && isPlain(a) && isPlain(b)) diffPatch(a, b, `${path}/`, depth + 1, out)

@@ -14,6 +14,7 @@ import type {
 } from '../jscalendar.ts'
 import { isExclusion } from '../jscalendar.ts'
 import { invalid } from './lines.ts'
+import { applyPatch, pointer } from './patch.ts'
 import { JSCALENDAR_NS, utcOf } from './jscal-in.ts'
 import { durationParts, uuidV5 } from './time.ts'
 import { intlTimeZones, isIanaZone, localMs, toLocal } from './timezones.ts'
@@ -344,8 +345,6 @@ const EVENT_KEYS = new Set([
 const ALERT_KEYS = new Set(['@type', 'trigger', 'acknowledged', 'relatedTo', 'action', 'iCalendar'])
 const LINK_KEYS = new Set(['@type', 'href', 'contentType', 'size', 'rel', 'display', 'title', 'blobId'])
 
-const pointer = (...segs: string[]) => segs.map((x) => x.replaceAll('~', '~0').replaceAll('/', '~1')).join('/')
-
 /** Properties without an iCalendar form as JSPROP (§4.2.5), with pointers relative to the component. */
 function jsprops(w: Writer, obj: Obj, known: ReadonlySet<string>, prefix: string): void {
   for (const [k, v] of Object.entries(obj))
@@ -531,27 +530,6 @@ function overrideDates(w: Writer, ev: JSCalendarEvent, form: Form, opts: Ctx): v
 function isRdate(ev: JSCalendarEvent, rid: string, opts: Ctx): boolean {
   if (extra(ev.iCalendar, `recurrenceOverrides/${rid}`)?.name === 'rdate' || !ev.recurrenceRule) return true
   return opts.isRuleInstance ? !opts.isRuleInstance(ev, rid) : false
-}
-
-/** Applies a PatchObject (JSCalendar §1.5.9) to a copy. */
-export function applyPatch(base: JSCalendarEvent, patch: PatchObject): JSCalendarEvent {
-  const out = structuredClone(base) as unknown as Obj
-  for (const [pointer, value] of Object.entries(patch)) {
-    const path = pointer
-      .replace(/^\//, '')
-      .split('/')
-      .map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'))
-    let obj = out
-    for (const seg of path.slice(0, -1)) {
-      const next = obj[seg]
-      if (typeof next !== 'object' || next === null) throw invalid('recurrence', `patch ${pointer} has no parent`)
-      obj = next as Obj
-    }
-    const last = path.at(-1) as string
-    if (value === null) delete obj[last]
-    else obj[last] = value
-  }
-  return out as unknown as JSCalendarEvent
 }
 
 interface Ctx {

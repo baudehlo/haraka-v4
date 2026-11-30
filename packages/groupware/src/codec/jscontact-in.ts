@@ -1,5 +1,6 @@
 import type { JCalParameters, JCalValue, JCardProperty, VCardDocument } from '../content-line.ts'
 import type { Card } from '../jscontact.ts'
+import { setIfAbsent } from './patch.ts'
 import { vcardDateTime } from './vcard.ts'
 
 type Obj = Record<string, unknown>
@@ -172,7 +173,7 @@ function jscomps(
   const components: Obj[] = []
   for (const e of rest) {
     if (e.startsWith('s,')) {
-      components.push({ '@type': 'NameComponent', kind: 'separator', value: e.slice(2) })
+      components.push({ kind: 'separator', value: e.slice(2) })
       continue
     }
     const m = /^(\d+)(?:,(\d+))?$/.exec(e)
@@ -513,21 +514,6 @@ export function toJSContact(doc: VCardDocument): Card {
     if (orgs?.length === 1) title.organizationId = orgs[0]
   }
   if (b.vCardProps.length > 0) b.card.vCardProps = b.vCardProps
-  for (const [ptr, v] of jsprops) setNew(b.card, ptr, v)
+  for (const [ptr, v] of jsprops) setIfAbsent(b.card, ptr, v)
   return b.card as unknown as Card
-}
-
-function setNew(target: Obj, pointer: string, value: unknown): void {
-  const path = pointer
-    .replace(/^\//, '')
-    .split('/')
-    .map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'))
-  let obj = target
-  for (const seg of path.slice(0, -1)) {
-    const next = obj[seg]
-    if (typeof next !== 'object' || next === null || Array.isArray(next)) return
-    obj = next as Obj
-  }
-  const last = path.at(-1) as string
-  if (!(last in obj)) obj[last] = value
 }
