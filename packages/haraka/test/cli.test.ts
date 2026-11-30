@@ -114,7 +114,8 @@ describe('the haraka CLI', () => {
   it('runs the daemon in one process (nodes=0) and drains on stop', async () => {
     const before = new Set([...process.listeners('SIGHUP'), ...process.listeners('SIGUSR2')])
     const daemon = await runDaemon(path.join(root, 'config'), log, 'unused')
-    process.emit('SIGUSR2')
+    // call the handler: a real SIGUSR2 also triggers node's diagnostic report (--report-signal)
+    for (const l of process.listeners('SIGUSR2')) if (!before.has(l)) (l as () => void)()
     assert.ok(lines.some((l) => /SIGUSR2 ignored/.test(l)))
     await daemon.stop()
     for (const sig of ['SIGHUP', 'SIGUSR2'] as const)

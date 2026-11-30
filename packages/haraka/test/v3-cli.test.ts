@@ -15,14 +15,14 @@ let port: number
 const cfg = () => path.join(root, 'config')
 
 async function run(args: string[]): Promise<{ code: unknown; out: string; err: string }> {
-  let out = ''
-  let err = ''
+  const out: string[] = []
+  const err: string[] = []
   const code = await main(args, {
-    out: (t) => void (out += t),
-    err: (t) => void (err += t),
+    out: (t) => void out.push(t),
+    err: (t) => void err.push(t),
     fetch: (...a) => fetch(...a),
   })
-  return { code, out, err }
+  return { code, out: out.join(''), err: err.join('') }
 }
 
 before(async () => {
