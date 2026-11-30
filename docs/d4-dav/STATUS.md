@@ -42,6 +42,17 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
   `groupwareParser`. Tested end to end in `packages/haraka/test/dav.test.ts` (CalDAV beyond the index window, JMAP
   `expandRecurrences`, verify without problems).
 
+- Scheduling (WP-D6, RFC 6638 / 5546 / 6047): implicit scheduling on CalDAV PUT/DELETE (organizer REQUEST/CANCEL,
+  attendee REPLY, SCHEDULE-AGENT, SCHEDULE-FORCE-SEND, SCHEDULE-STATUS, Schedule-Tag rules), local delivery into the
+  attendee's calendar and scheduling inbox, iMIP out through the outbound queue (DKIM-signed), iMIP in as the native
+  `imip` plugin on `delivered_local` (alignment, `dav.ini [scheduling]` policy, `imip_*` hooks composed into
+  HarakaHooks), free-busy by outbox POST, schedule-default-calendar-URL, calendar-user-type. JMAP
+  `sendSchedulingMessages` goes through the same scheduler; applied iTIP records CalendarEventNotifications. GET
+  exports a calendar or address book. End to end: `packages/haraka/test/scheduling.test.ts` (CalDAV invite → bob's
+  calendar locally, carol by iMIP in the queue, carol's REPLY through SMTP → alice's PARTSTAT; JMAP notification and
+  JMAP-sent invitation).
+- R7(a): an object's own VTIMEZONE wins over IANA rules (`customZones`, groupware).
+
 ## Gaps
 
 - Store processes do not shut down after an account was opened (R3, store-sqlite).

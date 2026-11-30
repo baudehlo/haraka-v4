@@ -88,6 +88,8 @@ export function serverInfo(template: string, host: string, port: number): string
   let out = template
     .replace(/<host>[^<]*<\/host>/, `<host>${host}</host>`)
     .replace(/<nonsslport>[^<]*<\/nonsslport>/, `<nonsslport>${port}</nonsslport>`)
+    // scheduling here is synchronous: an inbox item is there when the PUT returns, so a missing one fails fast
+    .replace(/<waitcount>[^<]*<\/waitcount>/, '<waitcount>8</waitcount>')
     .replace(
       /<features>[\s\S]*?<\/features>/,
       `<features>${FEATURES.map((f) => `<feature>${f}</feature>`).join('')}</features>`,
