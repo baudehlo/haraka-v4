@@ -200,8 +200,14 @@ if (process.send) process.send('up')
   it('runDaemon supervises workers when nodes > 0', async () => {
     const dir = fs.mkdtempSync(path.join(work, 'nodes-'))
     fs.writeFileSync(path.join(dir, 'smtp.ini'), '[main]\nnodes=1\ndrain_timeout=100ms\n')
+    // this worker gets the daemon's own arguments (-c <dir>), so it must not write files named after them
+    const quiet = path.join(work, `quiet-${process.pid}.mjs`)
+    fs.writeFileSync(
+      quiet,
+      "process.on('SIGTERM', () => process.exit(0))\nprocess.on('SIGHUP', () => {})\nsetInterval(() => {}, 1000)\n",
+    )
     const before = new Set([...process.listeners('SIGHUP'), ...process.listeners('SIGUSR2')])
-    const daemon = await runDaemon(dir, log, script)
+    const daemon = await runDaemon(dir, log, quiet)
     await new Promise((r) => setTimeout(r, 200))
     // the handlers, called directly: a real SIGUSR2 also triggers node's diagnostic report (--report-signal)
     for (const sig of ['SIGHUP', 'SIGUSR2'] as const)
@@ -213,6 +219,7 @@ if (process.send) process.send('up')
     for (const sig of ['SIGHUP', 'SIGUSR2'] as const)
       for (const l of process.listeners(sig)) if (!before.has(l)) process.off(sig, l)
     fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(quiet, { force: true })
   })
 
   it('stop kills a worker that does not drain in time', async () => {
