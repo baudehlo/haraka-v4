@@ -440,7 +440,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       'content-length': String(body.byteLength),
     }
     if (o.scheduleTag !== null) headers['schedule-tag'] = `"${o.scheduleTag}"`
-    return new Response(head ? null : body, { status: 200, headers })
+    return new Response(head ? null : (body as Uint8Array<ArrayBuffer>), { status: 200, headers })
   }
 
   async function put(req: DavRequest, path: DavPath): Promise<Response> {
