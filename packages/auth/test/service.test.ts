@@ -51,11 +51,20 @@ test('sqlite directory by default; bootstrap operator; mounts, refs and health',
   assert.deepEqual(root?.roles, ['operator'])
   assert.deepEqual(
     svc.http.map((m) => m.prefix),
-    ['/auth', '/api/v1/directory', '/api/v1/me', '/api/v1/bans'],
+    [
+      '/auth',
+      '/api/v1/directory',
+      '/api/v1/me',
+      '/api/v1/bans',
+      '/oauth',
+      '/.well-known/oauth-authorization-server',
+      '/api/v1/me/oauth',
+      '/api/v1/oauth',
+    ],
   )
   assert.deepEqual(
     svc.provides.map((p) => p.ref.id),
-    [saslServiceRef.id, directoryServiceRef.id, webAuthServiceRef.id, 'auth.failures', banServiceRef.id],
+    [saslServiceRef.id, directoryServiceRef.id, webAuthServiceRef.id, 'auth.oauth', 'auth.failures', banServiceRef.id],
   )
   assert.deepEqual(svc.sasl.mechanisms(saslCtx()), ['SCRAM-SHA-256-PLUS', 'SCRAM-SHA-256', 'PLAIN', 'LOGIN'])
   const auth = svc.http[0] as (typeof svc.http)[number]
@@ -126,10 +135,12 @@ test('options: memory KV, shared KV service, no ban, OIDC, mechanism list', asyn
         jwks_uri: 'https://idp.example/jwks',
         required_scope: 'mail',
       },
+      oauth: { enabled: false },
     },
     ban: { main: { enabled: false } },
   })
   const svc = await createAuthService(ctx, seams)
+  assert.equal(svc.oauth, null)
   assert.deepEqual(svc.sasl.mechanisms(saslCtx()), ['PLAIN', 'CRAM-MD5', 'OAUTHBEARER', 'XOAUTH2'])
   assert.ok(records.some((r) => r.msg.includes('GSSAPI is not available')))
   assert.equal(svc.ban, null)

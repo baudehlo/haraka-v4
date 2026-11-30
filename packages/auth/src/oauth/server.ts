@@ -1,0 +1,647 @@
+import { createHash, randomBytes } from 'node:crypto'
+import type { Cancellable, KeyValueStore, Logger, PrincipalId } from '@haraka/core'
+import type { DirectoryBackend, Principal } from '../directory.ts'
+import { safeEqual } from '../directory/sql.ts'
+import { type ClientInfo, HttpError, json, noContent, readBody, stringField } from '../web/http.ts'
+import type { WebAuth } from '../web/web-auth.ts'
+import { consentPage, errorPage, loginPage, pageHeaders } from './page.ts'
+
+/** A protected resource (RFC 9728) that accepts this server's tokens: the MCP endpoint. */
+export interface OAuthResource {
+  /** Path on this server, e.g. `/mcp`; tokens are bound to `<base><path>` (RFC 8707). */
+  readonly path: string
+  readonly name: string
+  /** Scope → description shown on the consent page. */
+  readonly scopes: Readonly<Record<string, string>>
+  /** Scopes the consent page leaves unticked (sending mail, operating the server). */
+  readonly sensitive?: readonly string[]
+  /** Scopes asked for when the client names none. */
+  readonly defaultScopes: readonly string[]
+  /** May `principal` hold `scope` at all (e.g. `admin` only for operators)? Default: yes. */
+  allowScope?(principal: Principal, scope: string): boolean
+}
+
+export interface OAuthServerOptions {
+  readonly kv: KeyValueStore
+  readonly webAuth: WebAuth
+  readonly directory: DirectoryBackend
+  readonly log: Logger
+  /** Issuer identifier (RFC 8414); empty = each request's origin. */
+  readonly issuer?: string
+  readonly accessTtlSeconds: number
+  readonly refreshTtlSeconds: number
+  readonly dynamicRegistration: boolean
+  readonly clientMetadataDocuments: boolean
+  /** Seam for fetching client ID metadata documents. */
+  readonly fetch?: typeof fetch
+  readonly now?: () => number
+}
+
+export interface OAuthClient {
+  readonly client_id: string
+  readonly client_name: string
+  readonly client_uri?: string
+  readonly redirect_uris: readonly string[]
+  /** `dcr` (RFC 7591) or `cimd` (client ID metadata document). */
+  readonly kind: 'dcr' | 'cimd'
+}
+
+/** One user's authorization of one client for one resource; revoking it ends every token it issued. */
+export interface OAuthGrant {
+  readonly id: string
+  readonly principal: PrincipalId
+  readonly clientId: string
+  readonly clientName: string
+  readonly resource: string
+  readonly scopes: readonly string[]
+  readonly createdAt: number
+  readonly lastUsedAt: number
+}
+
+export interface VerifiedToken {
+  readonly principal: Principal
+  readonly grant: OAuthGrant
+  readonly scopes: readonly string[]
+}
+
+interface Pending {
+  readonly clientId: string
+  readonly redirectUri: string
+  readonly state: string | null
+  readonly challenge: string
+  readonly resource: string
+  readonly scopes: readonly string[]
+}
+
+interface CodeRecord extends Pending {
+  readonly principal: PrincipalId
+}
+
+const CODE_TTL = 60
+const PENDING_TTL = 600
+const CIMD_TTL = 3600
+const DCR_TTL = 90 * 86_400
+const MAX_GRANTS = 100
+
+const sha = (s: string) => createHash('sha256').update(s).digest('base64url')
+const token = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`
+
+/** Lower-case scheme and host, no trailing slash: how resource identifiers compare (RFC 8707 §2, MCP canonical URI). */
+export function canonicalResource(uri: string): string | null {
+  try {
+    const u = new URL(uri)
+    if (u.hash || !/^https?:$/.test(u.protocol)) return null
+    return `${u.protocol}//${u.host}${u.pathname.replace(/\/$/, '')}${u.search}`
+  } catch {
+    return null
+  }
+}
+
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/** OAuth 2.1 §2.3.1 / RFC 8252: https, http on loopback, or a private-use scheme of a native app. */
+export function validRedirectUri(uri: string): boolean {
+  let u: URL
+  try {
+    u = new URL(uri)
+  } catch {
+    return false
+  }
+  if (u.hash) return false
+  if (u.protocol === 'https:') return true
+  if (u.protocol === 'http:') return LOOPBACK.has(u.hostname)
+  return !['javascript:', 'data:', 'file:', 'vbscript:', 'blob:', 'about:', 'ws:', 'wss:'].includes(u.protocol)
+}
+
+/** RFC 8252 §7.3: a loopback redirect matches whatever port the native app listens on this time. */
+function redirectMatches(registered: readonly string[], given: string): boolean {
+  if (registered.includes(given)) return true
+  let g: URL
+  try {
+    g = new URL(given)
+  } catch {
+    return false
+  }
+  if (g.protocol !== 'http:' || !LOOPBACK.has(g.hostname)) return false
+  return registered.some((r) => {
+    const u = new URL(r)
+    return u.protocol === 'http:' && u.hostname === g.hostname && u.pathname === g.pathname && u.search === g.search
+  })
+}
+
+/** Client ID metadata documents may only come from public hosts (SSRF, MCP authorization security considerations). */
+function publicHost(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, '').toLowerCase()
+  if (LOOPBACK.has(host) || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal'))
+    return false
+  if (/^(10|127|0)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h))
+    return false
+  if (h.includes(':') && (/^(::1?|fc|fd|fe80)/.test(h) || h.startsWith('::ffff:'))) return false
+  return true
+}
+
+const oauthError = (error: string, description: string, status = 400) =>
+  json({ error, error_description: description }, status, { 'access-control-allow-origin': '*' })
+
+/**
+ * OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint, N17): RFC 8414 metadata, the code flow
+ * with PKCE S256 only, RFC 9207 `iss`, refresh tokens with rotation, RFC 7009 revocation, RFC 7591 registration and
+ * client ID metadata documents. Users sign in with the web session (`/auth/login`); tokens, codes and grants live in
+ * the auth KV store as hashes.
+ */
+export class OAuthServer {
+  readonly #o: OAuthServerOptions
+  readonly #now: () => number
+  readonly #resources = new Map<string, OAuthResource>()
+
+  constructor(options: OAuthServerOptions) {
+    this.#o = options
+    this.#now = options.now ?? Date.now
+  }
+
+  registerResource(resource: OAuthResource): void {
+    this.#resources.set(resource.path, resource)
+  }
+
+  #base(request: Request): string {
+    return new URL(request.url).origin
+  }
+
+  #issuer(request: Request): string {
+    return this.#o.issuer?.replace(/\/$/, '') || this.#base(request)
+  }
+
+  /** The registered resource a `resource` URI names (on this server), or the only one when none is given. */
+  #resource(request: Request, uri: string | undefined): { resource: OAuthResource; uri: string } | null {
+    if (uri === undefined) {
+      if (this.#resources.size !== 1) return null
+      const only = [...this.#resources.values()][0] as OAuthResource
+      return { resource: only, uri: `${this.#base(request)}${only.path}` }
+    }
+    const canonical = canonicalResource(uri)
+    if (canonical === null) return null
+    const path = new URL(canonical).pathname || '/'
+    const resource = this.#resources.get(path)
+    return resource ? { resource, uri: canonical } : null
+  }
+
+  metadata(request: Request): Response {
+    const issuer = this.#issuer(request)
+    const scopes = [...new Set([...this.#resources.values()].flatMap((r) => Object.keys(r.scopes)))]
+    return json(
+      {
+        issuer,
+        authorization_endpoint: `${issuer}/oauth/authorize`,
+        token_endpoint: `${issuer}/oauth/token`,
+        revocation_endpoint: `${issuer}/oauth/revoke`,
+        ...(this.#o.dynamicRegistration ? { registration_endpoint: `${issuer}/oauth/register` } : {}),
+        scopes_supported: scopes,
+        response_types_supported: ['code'],
+        response_modes_supported: ['query'],
+        grant_types_supported: ['authorization_code', 'refresh_token'],
+        code_challenge_methods_supported: ['S256'],
+        token_endpoint_auth_methods_supported: ['none'],
+        revocation_endpoint_auth_methods_supported: ['none'],
+        authorization_response_iss_parameter_supported: true,
+        client_id_metadata_document_supported: this.#o.clientMetadataDocuments,
+      },
+      200,
+      { 'access-control-allow-origin': '*', 'cache-control': 'max-age=3600' },
+    )
+  }
+
+  /** The `/oauth` mount and `/.well-known/oauth-authorization-server`. */
+  async handle(request: Request, signal?: Cancellable, info?: ClientInfo): Promise<Response> {
+    const path = new URL(request.url).pathname.replace(/\/$/, '')
+    try {
+      if (request.method === 'OPTIONS')
+        return new Response(null, {
+          status: 204,
+          headers: {
+            'access-control-allow-origin': '*',
+            'access-control-allow-methods': 'GET, POST',
+            'access-control-allow-headers': 'Content-Type, Authorization',
+          },
+        })
+      if (path.startsWith('/.well-known/oauth-authorization-server')) return this.metadata(request)
+      const route = `${request.method} ${path}`
+      switch (route) {
+        case 'GET /oauth/authorize':
+          return await this.#authorizeGet(request, signal, info)
+        case 'POST /oauth/authorize':
+          return await this.#authorizePost(request, signal, info)
+        case 'POST /oauth/token':
+          return await this.#token(request, signal)
+        case 'POST /oauth/register':
+          return await this.#register(request, signal)
+        case 'POST /oauth/revoke':
+          return await this.#revoke(request, signal)
+        default:
+          return json({ error: 'not_found' }, 404)
+      }
+    } catch (err) {
+      if (err instanceof HttpError) return oauthError('invalid_request', err.message)
+      if (signal?.aborted) throw err
+      this.#o.log.error(`oauth ${route(request)} failed`, err as Error)
+      return oauthError('server_error', 'temporarily unavailable', 503)
+    }
+  }
+
+  async #client(clientId: string, signal?: Cancellable): Promise<OAuthClient | null> {
+    if (clientId.startsWith('https://')) return this.#o.clientMetadataDocuments ? this.#cimd(clientId, signal) : null
+    const raw = await this.#o.kv.get(`oauth:client:${clientId}`, signal)
+    return raw ? (JSON.parse(raw) as OAuthClient) : null
+  }
+
+  /** draft-ietf-oauth-client-id-metadata-document: fetch, check `client_id` equals the URL, cache an hour. */
+  async #cimd(url: string, signal?: Cancellable): Promise<OAuthClient | null> {
+    const key = `oauth:cimd:${sha(url)}`
+    const cached = await this.#o.kv.get(key, signal)
+    if (cached) return JSON.parse(cached) as OAuthClient
+    const u = new URL(url)
+    if (u.pathname === '/' || !publicHost(u.host)) return null
+    let doc: Record<string, unknown>
+    try {
+      const res = await (this.#o.fetch ?? fetch)(url, {
+        headers: { accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      })
+      if (!res.ok) return null
+      const text = await res.text()
+      if (text.length > 64 * 1024) return null
+      doc = JSON.parse(text)
+    } catch {
+      return null
+    }
+    const uris = doc.redirect_uris
+    if (
+      doc.client_id !== url ||
+      !Array.isArray(uris) ||
+      !uris.length ||
+      !uris.every((r) => typeof r === 'string' && validRedirectUri(r)) ||
+      (doc.token_endpoint_auth_method !== undefined && doc.token_endpoint_auth_method !== 'none')
+    )
+      return null
+    const client: OAuthClient = {
+      client_id: url,
+      client_name: typeof doc.client_name === 'string' ? doc.client_name.slice(0, 200) : u.host,
+      ...(typeof doc.client_uri === 'string' ? { client_uri: doc.client_uri } : {}),
+      redirect_uris: uris as string[],
+      kind: 'cimd',
+    }
+    await this.#o.kv.set(key, JSON.stringify(client), CIMD_TTL, signal)
+    return client
+  }
+
+  /** RFC 7591. Every client is public (`none`): MCP clients are native or browser apps without a secret. */
+  async #register(request: Request, signal?: Cancellable): Promise<Response> {
+    if (!this.#o.dynamicRegistration) return oauthError('access_denied', 'dynamic registration is off', 403)
+    const body = await readBody(request)
+    const uris = body.redirect_uris
+    if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every((u) => typeof u === 'string'))
+      return oauthError('invalid_redirect_uri', 'redirect_uris must be a list of URIs')
+    if (!uris.every((u) => validRedirectUri(u as string)))
+      return oauthError('invalid_redirect_uri', 'redirect URIs must be https, http on loopback, or an app scheme')
+    const grants = body.grant_types
+    if (
+      grants !== undefined &&
+      (!Array.isArray(grants) || grants.some((g) => g !== 'authorization_code' && g !== 'refresh_token'))
+    )
+      return oauthError('invalid_client_metadata', 'grant_types: authorization_code and refresh_token only')
+    const name = typeof body.client_name === 'string' && body.client_name ? body.client_name.slice(0, 200) : 'MCP client'
+    const client: OAuthClient = {
+      client_id: `hkc_${randomBytes(16).toString('base64url')}`,
+      client_name: name,
+      ...(typeof body.client_uri === 'string' ? { client_uri: body.client_uri.slice(0, 500) } : {}),
+      redirect_uris: uris as string[],
+      kind: 'dcr',
+    }
+    await this.#o.kv.set(`oauth:client:${client.client_id}`, JSON.stringify(client), DCR_TTL, signal)
+    this.#o.log.info(`oauth client registered ${client.client_id} name=${JSON.stringify(name)}`)
+    return json(
+      {
+        client_id: client.client_id,
+        client_id_issued_at: Math.floor(this.#now() / 1000),
+        client_name: name,
+        redirect_uris: uris,
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+        ...(typeof body.application_type === 'string' ? { application_type: body.application_type } : {}),
+      },
+      201,
+      { 'access-control-allow-origin': '*' },
+    )
+  }
+
+  /** A redirect to the client with RFC 9207 `iss`. */
+  #redirect(request: Request, redirectUri: string, params: Record<string, string | null>): Response {
+    const u = new URL(redirectUri)
+    for (const [k, v] of Object.entries({ ...params, iss: this.#issuer(request) })) if (v !== null) u.searchParams.set(k, v)
+    return new Response(null, { status: 303, headers: { location: u.toString(), 'cache-control': 'no-store' } })
+  }
+
+  #page(html: (nonce: string) => string, status = 200): Response {
+    const nonce = randomBytes(16).toString('base64')
+    return new Response(html(nonce), { status, headers: pageHeaders(nonce) })
+  }
+
+  /** The signed-in cookie session's principal, or null. */
+  async #session(request: Request, info: ClientInfo | undefined, signal?: Cancellable) {
+    const headers = new Headers({ cookie: request.headers.get('cookie') ?? '' })
+    const verified = await this.#o.webAuth.verifyRequest(new Request(request.url, { headers }), info, signal)
+    return verified.ok && verified.via === 'cookie' && verified.session
+      ? { principal: verified.principal, session: verified.session }
+      : null
+  }
+
+  async #authorizeGet(request: Request, signal: Cancellable | undefined, info: ClientInfo | undefined): Promise<Response> {
+    const q = new URL(request.url).searchParams
+    const clientId = q.get('client_id') ?? ''
+    const redirectUri = q.get('redirect_uri') ?? ''
+    const client = clientId ? await this.#client(clientId, signal) : null
+    // OAuth 2.1 §4.1.2.1: without a known client and an exact redirect URI, never redirect
+    if (!client) return this.#page((n) => errorPage(n, 'Unknown client.'), 400)
+    if (!redirectMatches(client.redirect_uris, redirectUri))
+      return this.#page((n) => errorPage(n, 'The redirect URI is not registered for this client.'), 400)
+    const state = q.get('state')
+    const fail = (error: string, description: string) =>
+      this.#redirect(request, redirectUri, { error, error_description: description, state })
+    if (q.get('response_type') !== 'code') return fail('unsupported_response_type', 'response_type must be code')
+    const challenge = q.get('code_challenge')
+    if (!challenge || q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge))
+      return fail('invalid_request', 'PKCE with code_challenge_method=S256 is required')
+    const target = this.#resource(request, q.get('resource') ?? undefined)
+    if (!target) return fail('invalid_target', 'unknown resource')
+    const asked = (q.get('scope') ?? '').split(' ').filter(Boolean)
+    const scopes = asked.length ? asked : [...target.resource.defaultScopes]
+    if (scopes.some((s) => !Object.hasOwn(target.resource.scopes, s)))
+      return fail('invalid_scope', `unknown scope; supported: ${Object.keys(target.resource.scopes).join(' ')}`)
+    const session = await this.#session(request, info, signal)
+    if (!session) return this.#page((n) => loginPage(n, client.client_name))
+    const allowed = scopes.filter((s) => target.resource.allowScope?.(session.principal, s) ?? true)
+    if (!allowed.length) return fail('invalid_scope', 'none of the requested scopes is available to this user')
+    const pendingId = randomBytes(24).toString('base64url')
+    const pending: Pending = { clientId, redirectUri, state, challenge, resource: target.uri, scopes: allowed }
+    await this.#o.kv.set(`oauth:pending:${pendingId}`, JSON.stringify(pending), PENDING_TTL, signal)
+    const sensitive = new Set(target.resource.sensitive ?? [])
+    return this.#page((n) =>
+      consentPage(n, {
+        clientName: client.client_name,
+        clientUri: client.kind === 'cimd' ? client.client_id : (client.client_uri ?? null),
+        redirectHost: new URL(redirectUri).host || redirectUri,
+        user: session.principal.name,
+        resourceName: target.resource.name,
+        scopes: allowed.map((s) => ({
+          name: s,
+          description: target.resource.scopes[s] as string,
+          sensitive: sensitive.has(s),
+        })),
+        dropped: scopes.filter((s) => !allowed.includes(s)),
+        pending: pendingId,
+        csrf: session.session.csrf,
+      }),
+    )
+  }
+
+  async #authorizePost(request: Request, signal: Cancellable | undefined, info: ClientInfo | undefined): Promise<Response> {
+    const origin = request.headers.get('origin')
+    if (origin !== null && origin !== new URL(request.url).origin)
+      return this.#page((n) => errorPage(n, 'Cross-origin request refused.'), 403)
+    const text = await request.text()
+    const form = new URLSearchParams(text)
+    const session = await this.#session(request, info, signal)
+    if (!session || !safeEqual(form.get('csrf') ?? '', session.session.csrf))
+      return this.#page((n) => errorPage(n, 'Your session expired; start again from the application.'), 403)
+    const pendingId = form.get('pending') ?? ''
+    const raw = await this.#o.kv.get(`oauth:pending:${pendingId}`, signal)
+    if (!raw) return this.#page((n) => errorPage(n, 'This request expired; start again from the application.'), 400)
+    await this.#o.kv.delete(`oauth:pending:${pendingId}`, signal)
+    const pending = JSON.parse(raw) as Pending
+    if (form.get('decision') !== 'allow')
+      return this.#redirect(request, pending.redirectUri, {
+        error: 'access_denied',
+        error_description: 'the user denied access',
+        state: pending.state,
+      })
+    const ticked = form.getAll('scope').filter((s) => pending.scopes.includes(s))
+    if (!ticked.length)
+      return this.#redirect(request, pending.redirectUri, {
+        error: 'access_denied',
+        error_description: 'no scope was granted',
+        state: pending.state,
+      })
+    const code = token('hkx')
+    const record: CodeRecord = { ...pending, scopes: ticked, principal: session.principal.id }
+    await this.#o.kv.set(`oauth:code:${sha(code)}`, JSON.stringify(record), CODE_TTL, signal)
+    this.#o.log.info(
+      `oauth consent principal=${session.principal.name} client=${pending.clientId} scopes="${ticked.join(' ')}"`,
+    )
+    return this.#redirect(request, pending.redirectUri, { code, state: pending.state })
+  }
+
+  async #token(request: Request, signal?: Cancellable): Promise<Response> {
+    const body = await readBody(request)
+    const grantType = stringField(body, 'grant_type', true)
+    const clientId = stringField(body, 'client_id', true)
+    if (grantType === 'authorization_code') {
+      const code = stringField(body, 'code', true)
+      const key = `oauth:code:${sha(code)}`
+      const raw = await this.#o.kv.get(key, signal)
+      // single use: delete first, so a replayed code fails even while the first exchange runs
+      if (!raw || !(await this.#o.kv.delete(key, signal))) return oauthError('invalid_grant', 'unknown or used code')
+      const c = JSON.parse(raw) as CodeRecord
+      if (c.clientId !== clientId) return oauthError('invalid_grant', 'code issued to another client')
+      if (stringField(body, 'redirect_uri') !== undefined && body.redirect_uri !== c.redirectUri)
+        return oauthError('invalid_grant', 'redirect_uri does not match')
+      const verifier = stringField(body, 'code_verifier', true)
+      if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || sha(verifier) !== c.challenge)
+        return oauthError('invalid_grant', 'PKCE verification failed')
+      const resource = stringField(body, 'resource')
+      if (resource !== undefined && canonicalResource(resource) !== c.resource)
+        return oauthError('invalid_target', 'resource does not match the authorization')
+      const client = await this.#client(clientId, signal)
+      if (!client) return oauthError('invalid_client', 'unknown client', 401)
+      const grant = await this.#saveGrant(c.principal, client, c.resource, c.scopes, signal)
+      return this.#issue(grant, signal)
+    }
+    if (grantType === 'refresh_token') {
+      const refresh = stringField(body, 'refresh_token', true)
+      const key = `oauth:refresh:${sha(refresh)}`
+      const grantId = await this.#o.kv.get(key, signal)
+      if (!grantId || !(await this.#o.kv.delete(key, signal))) return oauthError('invalid_grant', 'unknown refresh token')
+      const grant = await this.#grant(grantId, signal)
+      if (!grant || grant.clientId !== clientId) return oauthError('invalid_grant', 'grant revoked')
+      const principal = await this.#o.directory.principal(grant.principal, signal)
+      if (!principal || principal.disabled) return oauthError('invalid_grant', 'account disabled')
+      const resource = stringField(body, 'resource')
+      if (resource !== undefined && canonicalResource(resource) !== grant.resource)
+        return oauthError('invalid_target', 'resource does not match the grant')
+      const narrowed = stringField(body, 'scope')?.split(' ').filter(Boolean)
+      if (narrowed?.some((s) => !grant.scopes.includes(s))) return oauthError('invalid_scope', 'scope beyond the grant')
+      return this.#issue(grant, signal, narrowed)
+    }
+    return oauthError('unsupported_grant_type', 'authorization_code or refresh_token')
+  }
+
+  async #issue(grant: OAuthGrant, signal?: Cancellable, scopes = grant.scopes): Promise<Response> {
+    const access = token('hka')
+    const refresh = token('hkr')
+    const ttl = this.#o.accessTtlSeconds
+    await this.#o.kv.set(
+      `oauth:access:${sha(access)}`,
+      JSON.stringify({ grant: grant.id, scopes }),
+      ttl,
+      signal,
+    )
+    await this.#o.kv.set(`oauth:refresh:${sha(refresh)}`, grant.id, this.#o.refreshTtlSeconds, signal)
+    return json(
+      { access_token: access, token_type: 'Bearer', expires_in: ttl, refresh_token: refresh, scope: scopes.join(' ') },
+      200,
+      { 'access-control-allow-origin': '*', pragma: 'no-cache' },
+    )
+  }
+
+  async #grant(id: string, signal?: Cancellable): Promise<OAuthGrant | null> {
+    const raw = await this.#o.kv.get(`oauth:grant:${id}`, signal)
+    return raw ? (JSON.parse(raw) as OAuthGrant) : null
+  }
+
+  async #index(principal: PrincipalId, signal?: Cancellable): Promise<string[]> {
+    return JSON.parse((await this.#o.kv.get(`oauth:grants:${principal}`, signal)) ?? '[]') as string[]
+  }
+
+  /** One grant per principal, client and resource: a new consent widens it (MCP step-up keeps earlier scopes). */
+  async #saveGrant(
+    principal: PrincipalId,
+    client: OAuthClient,
+    resource: string,
+    scopes: readonly string[],
+    signal?: Cancellable,
+  ): Promise<OAuthGrant> {
+    const index = await this.#index(principal, signal)
+    let existing: OAuthGrant | null = null
+    const live: string[] = []
+    for (const id of index) {
+      const g = await this.#grant(id, signal)
+      if (!g) continue
+      live.push(id)
+      if (g.clientId === client.client_id && g.resource === resource) existing = g
+    }
+    const now = this.#now()
+    const grant: OAuthGrant = existing
+      ? { ...existing, scopes: [...new Set([...existing.scopes, ...scopes])], lastUsedAt: now }
+      : {
+          id: randomBytes(16).toString('base64url'),
+          principal,
+          clientId: client.client_id,
+          clientName: client.client_name,
+          resource,
+          scopes,
+          createdAt: now,
+          lastUsedAt: now,
+        }
+    if (!existing && live.length >= MAX_GRANTS) throw new HttpError(400, 'too-many-grants', 'disconnect an application first')
+    await this.#o.kv.set(`oauth:grant:${grant.id}`, JSON.stringify(grant), this.#o.refreshTtlSeconds, signal)
+    if (!existing) live.push(grant.id)
+    await this.#o.kv.set(`oauth:grants:${principal}`, JSON.stringify(live), undefined, signal)
+    return grant
+  }
+
+  /** RFC 7009: a refresh token ends its grant; an access token ends itself. Always 200. */
+  async #revoke(request: Request, signal?: Cancellable): Promise<Response> {
+    const body = await readBody(request)
+    const value = stringField(body, 'token', true)
+    const grantId = await this.#o.kv.get(`oauth:refresh:${sha(value)}`, signal)
+    if (grantId) {
+      const grant = await this.#grant(grantId, signal)
+      if (grant) await this.revokeGrant(grant.principal, grant.id, signal)
+      await this.#o.kv.delete(`oauth:refresh:${sha(value)}`, signal)
+    } else await this.#o.kv.delete(`oauth:access:${sha(value)}`, signal)
+    return json({}, 200, { 'access-control-allow-origin': '*' })
+  }
+
+  /**
+   * An access token for `resource` (RFC 8707 audience): its live grant, the principal (not disabled) and the scopes.
+   * Null for anything else.
+   */
+  async verifyAccessToken(accessToken: string, resource: string, signal?: Cancellable): Promise<VerifiedToken | null> {
+    if (!/^hka_[A-Za-z0-9_-]{43}$/.test(accessToken)) return null
+    const raw = await this.#o.kv.get(`oauth:access:${sha(accessToken)}`, signal)
+    if (!raw) return null
+    const { grant: grantId, scopes } = JSON.parse(raw) as { grant: string; scopes: string[] }
+    const grant = await this.#grant(grantId, signal)
+    if (!grant || grant.resource !== canonicalResource(resource)) return null
+    const principal = await this.#o.directory.principal(grant.principal, signal)
+    if (!principal || principal.disabled) return null
+    const resourceDef = this.#resources.get(new URL(grant.resource).pathname || '/')
+    const live = scopes.filter((s) => grant.scopes.includes(s) && (resourceDef?.allowScope?.(principal, s) ?? true))
+    if (this.#now() - grant.lastUsedAt > 3_600_000) {
+      const touched = { ...grant, lastUsedAt: this.#now() }
+      await this.#o.kv.set(`oauth:grant:${grant.id}`, JSON.stringify(touched), this.#o.refreshTtlSeconds, signal)
+    }
+    return { principal, grant, scopes: live }
+  }
+
+  /** Connected applications of a principal, newest first. */
+  async listGrants(principal: PrincipalId, signal?: Cancellable): Promise<OAuthGrant[]> {
+    const out: OAuthGrant[] = []
+    for (const id of await this.#index(principal, signal)) {
+      const g = await this.#grant(id, signal)
+      if (g) out.push(g)
+    }
+    return out.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  /** Ends the grant: its access and refresh tokens stop working at once. False when it is not the principal's. */
+  async revokeGrant(principal: PrincipalId, grantId: string, signal?: Cancellable): Promise<boolean> {
+    const grant = await this.#grant(grantId, signal)
+    if (!grant || grant.principal !== principal) return false
+    await this.#o.kv.delete(`oauth:grant:${grantId}`, signal)
+    const index = (await this.#index(principal, signal)).filter((id) => id !== grantId)
+    await this.#o.kv.set(`oauth:grants:${principal}`, JSON.stringify(index), undefined, signal)
+    this.#o.log.info(`oauth grant revoked principal=${principal} client=${grant.clientId}`)
+    return true
+  }
+
+  /**
+   * `/api/v1/me/oauth/grants` (the signed-in user's) and `/api/v1/oauth/grants?principal=` (operators):
+   * GET lists, DELETE `/<id>` revokes.
+   */
+  async handleGrants(request: Request, signal?: Cancellable, info?: ClientInfo): Promise<Response> {
+    const auth = await this.#o.webAuth.verifyRequest(request, info, signal)
+    if (!auth.ok) return auth.response
+    const url = new URL(request.url)
+    const operatorApi = url.pathname.startsWith('/api/v1/oauth')
+    if (operatorApi && !auth.principal.roles?.includes('operator')) return json({ error: 'forbidden' }, 403)
+    const principal = operatorApi
+      ? ((url.searchParams.get('principal') ?? '') as PrincipalId)
+      : auth.principal.id
+    const m = /\/oauth\/grants(?:\/([^/]+))?\/?$/.exec(url.pathname)
+    if (!m) return json({ error: 'not found' }, 404)
+    const id = m[1]
+    if (request.method === 'GET' && !id) {
+      const grants = await this.listGrants(principal, signal)
+      return json({
+        grants: grants.map((g) => ({
+          id: g.id,
+          client: g.clientName,
+          clientId: g.clientId,
+          resource: g.resource,
+          scopes: g.scopes,
+          createdAt: new Date(g.createdAt).toISOString(),
+          lastUsedAt: new Date(g.lastUsedAt).toISOString(),
+        })),
+      })
+    }
+    if (request.method === 'DELETE' && id) {
+      return (await this.revokeGrant(principal, decodeURIComponent(id), signal))
+        ? noContent()
+        : json({ error: 'not found' }, 404)
+    }
+    return json({ error: 'not found' }, 404)
+  }
+}
+
+const route = (request: Request) => `${request.method} ${new URL(request.url).pathname}`

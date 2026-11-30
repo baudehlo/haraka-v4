@@ -11,7 +11,7 @@ describe('JmapServer.call (in-process requests)', () => {
         using: USING,
         methodCalls: [['Mailbox/get', { accountId: ALICE.accountId, properties: ['role'] }, '0']],
       })
-      const [name, args] = res.methodResponses[0] as [string, { list: { role: string | null }[]; state: string }]
+      const [name, args] = res.methodResponses[0] as unknown as [string, { list: { role: string | null }[]; state: string }]
       assert.equal(name, 'Mailbox/get')
       assert.ok(args.list.some((m) => m.role === 'inbox'))
       const [viaHttp] = await h.call([['Mailbox/get', { accountId: ALICE.accountId, ids: [] }, '0']])
