@@ -61,6 +61,7 @@ describe('groupware helpers', () => {
         'GW_OVER_QUOTA',
         'GW_LIMIT',
         'GW_FORBIDDEN',
+        'GW_NO_PERMISSION',
         'GW_PRECONDITION',
       ].map((x) => c(x as never)),
       [
@@ -72,6 +73,7 @@ describe('groupware helpers', () => {
         'tooLarge',
         'overQuota',
         'overQuota',
+        'forbidden',
         'forbidden',
         'forbidden',
       ],

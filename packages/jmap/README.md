@@ -42,6 +42,9 @@ process; the webmail is its main client.
   `principalFromDirectory`.
 - Submission routing: `defaultRoute`, `directoryRoute`.
 - `jmapConfigShape`, `JmapConfig`, `VACATION_DEFAULT`, `METADATA_ROOT`, and the protocol and error types.
+- Sharing surface (`sharing.ts`, docs/s0-share/DESIGN.md §5.2; served from WP-S3): `JMAP_SHARING_CAPABILITIES`,
+  `JMAP_SHARING_METHODS`, `PrincipalObject`, `ShareNotificationObject`, `MailboxRights`, `AddressBookRights`,
+  `jmapPrincipalId`, `granteeOfJmapId`, `principalType`.
 
 ## Configuration
 

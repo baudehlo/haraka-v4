@@ -45,6 +45,10 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 - Types: `AccountStore`, `StoreService`, `MailStoreDriver`, `AccountDriver`, `BlobStore`, `SearchIndex`,
   `Notifier`, `MailboxSet`, `ChangeBeacon`, `Change`, `ChangesResult`, `StoreHooks`.
 - `storeConfigShape`, `StoreConfig`.
+- Sharing contract (docs/s0-share/DESIGN.md §3; implemented by WP-S1): `sharingServiceRef` (`store.sharing`),
+  `SharingService`, `MailView`, `GroupwareView`, `Actor`, `AccountShare`, `ShareEvent`, `PrincipalResolver`,
+  `AccountSharingDriver`, `ShareIndexDriver`; `MailStoreDriver.open(account, signal, { perUser })`. The enforcement
+  matrix: `ENFORCEMENT_MATRIX`, `expandMatrix`, `matrixMarkdown`.
 
 ## Configuration
 

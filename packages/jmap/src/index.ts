@@ -1,5 +1,6 @@
 export * from './protocol.ts'
 export * from './errors.ts'
+export * from './sharing.ts'
 export { jmapConfigShape, type JmapConfig } from './config.ts'
 export {
   anyOf,

@@ -5,6 +5,7 @@ import type {
   MailboxId,
   MessageId,
   Modseq,
+  PrincipalId,
   ThreadId,
   Uid,
   UidValidity,
@@ -55,7 +56,7 @@ export interface MailStoreDriver {
   readonly name: string
   readonly capabilities: DriverCapabilities
   /** Opens one account; the account must exist. */
-  open(account: AccountId, signal?: Cancellable): Promise<AccountDriver>
+  open(account: AccountId, signal?: Cancellable, opts?: AccountOpenOptions): Promise<AccountDriver>
   createAccount(
     account: AccountId,
     init: { readonly mailboxes: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[] },
@@ -66,6 +67,16 @@ export interface MailStoreDriver {
   /** Upgrades the schema from any earlier version; never strands a store (07 §4.4). */
   migrate(signal?: Cancellable): Promise<{ readonly from: number; readonly to: number }>
   close(): Promise<void>
+}
+
+/**
+ * `perUser`: the account opened for a principal other than its owner (docs/s0-share/DESIGN.md §4). Then \Seen (in
+ * flags, STORE, APPEND, COPY, status counts, `firstUnseen`, search and the change log), mailbox subscriptions and
+ * `/private` metadata entries are that principal's own; each per-user change takes a MODSEQ of the account like any
+ * other. Absent: the owner's, which are the plain columns.
+ */
+export interface AccountOpenOptions {
+  readonly perUser?: PrincipalId
 }
 
 export type SearchKeyName = SearchQuery extends infer Q ? (Q extends { readonly key: infer K } ? K : never) : never

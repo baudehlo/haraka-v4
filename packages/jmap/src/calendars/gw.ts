@@ -279,6 +279,7 @@ export function gwSetError(err: unknown): SetError {
     case 'GW_LIMIT':
       return new SetError('overQuota', err.message)
     case 'GW_FORBIDDEN':
+    case 'GW_NO_PERMISSION':
     case 'GW_PRECONDITION':
       return new SetError('forbidden', err.message)
     default:

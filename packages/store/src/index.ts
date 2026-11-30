@@ -41,6 +41,8 @@ export * from './groupware/steps.ts'
 export * from './groupware/driver.ts'
 export * from './groupware/memory-tables.ts'
 export * from './groupware/service.ts'
+export * from './sharing/contract.ts'
+export * from './sharing/matrix.ts'
 
 type Factory<T> = (options: Readonly<Record<string, unknown>>) => T | Promise<T>
 

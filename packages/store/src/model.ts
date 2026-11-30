@@ -1,4 +1,4 @@
-import type { BlobId, MailboxId, MessageId, Modseq, ThreadId, Uid, UidValidity } from '@haraka/core'
+import type { BlobId, MailboxId, MessageId, Modseq, Rights, ThreadId, Uid, UidValidity } from '@haraka/core'
 import type { BodyStructure, Envelope, MessageIndex, SortKeys, ThreadKeys } from '@haraka/message-index'
 
 /** Inclusive UID range; `[n, n]` is one UID. */
@@ -165,11 +165,14 @@ export interface ThreadNode {
 export type ThreadTree = readonly ThreadNode[]
 export type ThreadAlgorithm = 'ORDEREDSUBJECT' | 'REFERENCES'
 
-/** RFC 4314 rights letters, e.g. `lrswipkxtea`. */
-export type Rights = string
+/** RFC 4314 rights letters in canonical order, e.g. `lrswipkxtea` (`@haraka/core` rights.ts). */
+export type { Rights }
 
 export interface AclEntry {
-  /** A principal name, `anyone`, or a group as `$group`; `-` prefix for negative rights. */
+  /**
+   * A `Grantee`: a PrincipalId (individual or group) or `anyone`. Protocol layers translate to and from names
+   * (`SharingService.resolveGrantee`/`granteeName`); there are no negative rights (docs/s0-share/DESIGN.md §1).
+   */
   readonly identifier: string
   readonly rights: Rights
 }
