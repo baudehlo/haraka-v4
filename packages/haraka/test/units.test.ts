@@ -53,6 +53,16 @@ describe('headers', () => {
     assert.equal(unfold(' a\r\n b '), 'a b')
     assert.equal(new Headers().first('x'), undefined)
   })
+
+  it('inserts at a position, clamped to the block', () => {
+    const changes: string[] = []
+    const h = Headers.parse('A: 1\r\nB: 2', (c) => changes.push(`${c.op}:${c.field.name}:${c.index}`))
+    h.insert(1, 'Mid', 'm')
+    h.insert(99, 'End', 'e')
+    h.insert(-1, 'Top', 't')
+    assert.equal(h.render(), 'Top: t\r\nA: 1\r\nMid: m\r\nB: 2\r\nEnd: e\r\n\r\n')
+    assert.deepEqual(changes, ['add:Mid:1', 'add:End:3', 'add:Top:0'])
+  })
 })
 
 describe('message body', () => {
@@ -76,6 +86,11 @@ describe('message body', () => {
     const tree = await b.mime()
     assert.equal(tree, await b.mime())
     assert.ok(tree.root)
+    b.replaceBody(Buffer.from('new body\r\n'))
+    assert.equal(await text(b.stream()), 'Subject: a\r\nX-New: y\r\n\r\nnew body\r\n')
+    assert.equal(await text(b.stream({ edited: false })), 'Subject: a\r\n\r\nnew body\r\n')
+    assert.equal(b.size, 'Subject: a\r\n\r\nnew body\r\n'.length)
+    assert.notEqual(await b.mime(), tree)
   })
 
   it('handles a message with no body, no headers, a bare CR and an ending newline', async () => {
@@ -192,6 +207,12 @@ describe('legacy header and message_stream views', () => {
     const all = Buffer.concat(cl)
     assert.equal(all.subarray(0, 10).toString(), 'zINSTREAM\0')
     assert.deepEqual([...all.subarray(-4)], [0, 0, 0, 0])
+    const stopped = new PassThrough()
+    ms.pipe(stopped)
+    ms.unpipe(stopped).unpipe()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(stopped.read(), null)
+    assert.equal(stopped.writableEnded, false)
     const none = new LegacyMessageStream(() => null)
     assert.equal((await new Promise<Buffer>((resolve) => none.get_data(resolve))).length, 0)
     const open = new PassThrough()
@@ -321,6 +342,22 @@ describe('metrics, dns, notes, routes, config helpers', () => {
       (await readListeners(empty)).map((l) => [l.name, l.port]),
       [['smtp', 25]],
     )
+    const v3 = (main: Record<string, string>) =>
+      readListeners(createConfigLoader({ kind: 'objects', objects: { smtp: { main } }, env: false }, log)).then((ls) =>
+        ls.map((l) => [l.name, l.host, l.port, l.tls]),
+      )
+    assert.deepEqual(await v3({ listen: '127.0.0.1:2525, [::0]:465 ,mx.example' }), [
+      ['smtp', '127.0.0.1', 2525, 'starttls'],
+      ['smtp-2', '::', 465, 'implicit'],
+      ['smtp-3', 'mx.example', 25, 'starttls'],
+    ])
+    assert.deepEqual(await v3({ port: '2526', listen_host: '[::1]', smtps_port: '2526' }), [
+      ['smtp', '::1', 2526, 'implicit'],
+    ])
+    assert.deepEqual(await v3({ port: '2527' }), [['smtp', '::', 2527, 'starttls']])
+    assert.deepEqual(await v3({ port: '2528', listen_host: '::0' }), [['smtp', '::', 2528, 'starttls']])
+    assert.deepEqual(await v3({ listen: '' }), [['smtp', '0.0.0.0', 25, 'starttls']])
+    await assert.rejects(v3({ listen: 'a:b:c' }), /cannot parse 'a:b:c'/)
   })
 
   it('admin routes without a queue answer 503; method mismatch 405', async () => {

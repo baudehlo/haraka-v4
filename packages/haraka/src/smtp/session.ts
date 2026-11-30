@@ -38,7 +38,8 @@ import { bindLegacy } from '../legacy/plugins.ts'
 import { srsReverse } from '@haraka/sieve'
 import { mapReply } from './replies.ts'
 import type { MessageBody } from './body.ts'
-import { type RecipientMeta, SmtpSession, type SmtpTransaction } from './state.ts'
+import { credentialProbe } from './credentials.ts'
+import { type RecipientMeta, remoteState, SmtpSession, type SmtpTransaction } from './state.ts'
 
 const states = constants.connection.state as Record<string, number>
 
@@ -121,6 +122,8 @@ export class SessionDriver implements CompatHost {
   /** Success with server-final data (SCRAM `v=`) sent as a 334, waiting for the client's empty line. */
   #saslDone: AuthIdentity | null = null
   #authMechanism = ''
+  /** The client's SASL responses for the exchange in progress; read once at success, then dropped. */
+  #authResponses: Uint8Array[] = []
   #closed = false
   /** The command waiting for its reply; a v3 plugin answering through `connection.respond` fills it. */
   #pending = false
@@ -691,6 +694,7 @@ export class SessionDriver implements CompatHost {
     if (exchange === null) return this.#submit(r(504, '5.5.4', 'Unrecognized authentication type'))
     this.#sasl = exchange
     this.#authMechanism = mechanism.toUpperCase()
+    this.#authResponses = []
     const data = initial === null ? null : initial === '=' ? new Uint8Array(0) : Buffer.from(initial, 'base64')
     await this.#saslStep(data)
   }
@@ -713,6 +717,7 @@ export class SessionDriver implements CompatHost {
 
   async #saslStep(data: Uint8Array | null): Promise<void> {
     const exchange = this.#sasl as SaslExchange
+    if (data !== null && data.length > 0) this.#authResponses.push(data)
     let step: Awaited<ReturnType<SaslExchange['step']>>
     try {
       step = await exchange.step(data, this.#conn.signal)
@@ -745,6 +750,8 @@ export class SessionDriver implements CompatHost {
       return this.#submit(m.reply as Reply, m.close ? 'close' : undefined)
     }
     s.auth = identity
+    s.credentials = credentialProbe(identity.username, this.#authMechanism, this.#authResponses)
+    this.#authResponses = []
     s.setRelaying(true)
     s.notes.legacy.auth_user = identity.username
     s.notes.legacy.auth_method = identity.mechanism
@@ -768,6 +775,10 @@ export class SessionDriver implements CompatHost {
       s.remote.ip = a.addr
       s.remote.host = null
       s.remote.info = null
+      // the proxy's loopback/private flags must not carry over to the client it speaks for
+      const client = remoteState(a.addr, s.remote.port)
+      s.remote.is_local = client.is_local
+      s.remote.is_private = client.is_private
     }
     if (a.port !== undefined) s.remote.port = a.port
     if (a.name !== undefined) s.remote.host = a.name

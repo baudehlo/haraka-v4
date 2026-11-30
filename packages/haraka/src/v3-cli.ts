@@ -1,0 +1,143 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { createConfigLoader } from '@haraka/config'
+import { createLogger, parsePluginsFile, resolvePlugin, textSink } from '@haraka/core'
+import { bundledPluginsDir } from '@haraka/legacy'
+import { httpSchema } from './config.ts'
+import { builtinPlugins } from './create-server.ts'
+import { loadLegacyPlugin } from './legacy/plugins.ts'
+
+/** What the v3 compat commands need from the CLI. */
+export interface V3Io {
+  readonly out: (text: string) => void
+  readonly err: (text: string) => void
+  readonly fetch: typeof fetch
+}
+
+const quiet = () => createLogger({ sinks: [textSink(() => undefined)], level: 'emerg' }, { scope: 'config' })
+const rootOf = (dir: string) => (path.basename(dir) === 'config' ? path.dirname(dir) : dir)
+
+/** One admin API call against the running server (http.ini host, port, `[admin] token`). */
+async function admin(dir: string, io: V3Io, route: string, method = 'GET'): Promise<unknown> {
+  const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quiet())
+  const http = (await loader.load('http.ini', httpSchema)).current().value
+  await loader.close()
+  const host = http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host
+  const headers: Record<string, string> = http.admin.token ? { authorization: `Bearer ${http.admin.token}` } : {}
+  const res = await io.fetch(`http://${host}:${http.main.port}/api/v1${route}`, { method, headers })
+  if (!res.ok) throw new Error(`admin API answered ${res.status}`)
+  return res.json()
+}
+
+/** An address as the admin API serialises it (`user`, `host`; empty for the null sender). */
+interface JsonAddress {
+  readonly user: string | null
+  readonly host: string | null
+}
+const addr = (a: JsonAddress) => `<${a.user ? `${a.user}@${a.host}` : ''}>`
+
+interface QueueRow {
+  readonly id: string
+  readonly destination: { readonly domain: string }
+  readonly mailFrom: JsonAddress
+  readonly rcpts: readonly { readonly address: JsonAddress }[]
+  readonly queuedAt: number
+  readonly nextAttemptAt: number
+  readonly attempts: number
+}
+
+/** `haraka --qlist`: one line per queued message, every page of the admin API. */
+export async function qlist(dir: string, io: V3Io): Promise<number> {
+  let cursor: string | null = null
+  do {
+    const page = (await admin(
+      dir,
+      io,
+      `/queue?limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+    )) as {
+      items: QueueRow[]
+      cursor: string | null
+    }
+    for (const i of page.items) {
+      const to = i.rcpts.map((r) => addr(r.address)).join(',')
+      const next = new Date(i.nextAttemptAt).toISOString()
+      io.out(`${i.id} ${i.destination.domain} ${addr(i.mailFrom)} -> ${to} attempts=${i.attempts} next=${next}\n`)
+    }
+    cursor = page.cursor
+  } while (cursor !== null)
+  return 0
+}
+
+/** `haraka --qstat`: the queue store's counters. */
+export async function qstat(dir: string, io: V3Io): Promise<number> {
+  io.out(`${JSON.stringify(await admin(dir, io, '/queue/stats'))}\n`)
+  return 0
+}
+
+/** `haraka --qunstick [domain]`: retry now, everything or one destination domain. */
+export async function qunstick(dir: string, domain: string | undefined, io: V3Io): Promise<number> {
+  const query = domain ? `?domain=${encodeURIComponent(domain)}` : ''
+  const r = (await admin(dir, io, `/queue/retry${query}`, 'POST')) as { retried: number }
+  io.out(`retried ${r.retried}\n`)
+  return 0
+}
+
+/**
+ * `haraka -o`: config/plugins in run order, where each plugin was found and the hooks it registers. Loading a v3 plugin
+ * runs its register(), as v3's `-o` did.
+ */
+export async function order(dir: string, io: V3Io): Promise<number> {
+  const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quiet())
+  const raw = (await loader.raw('plugins', 'binary')) as Buffer | null | undefined
+  await loader.close()
+  const root = rootOf(dir)
+  process.env.HARAKA ??= root
+  const builtins = builtinPlugins(dir)
+  const real = fs.realpathSync(root)
+  for (const binding of parsePluginsFile(raw ? raw.toString('utf8') : '').bindings) {
+    const source = await resolvePlugin(binding, { root, byValue: builtins, fallbackDirs: [bundledPluginsDir] })
+    const hooks =
+      source.kind === 'native'
+        ? Object.keys((source.definition as { hooks?: object }).hooks ?? {}).concat(
+            'phase' in source.definition ? [String(source.definition.phase)] : [],
+          )
+        : Object.keys(loadLegacyPlugin(binding.plugin).hooks)
+    const from =
+      source.kind === 'native'
+        ? source.from === 'value'
+          ? 'built-in'
+          : source.from
+        : path.relative(real, fs.realpathSync(source.path))
+    io.out(`${binding.plugin.padEnd(32)} ${source.kind.padEnd(7)} ${from}\n    ${hooks.join(' ')}\n`)
+  }
+  return 0
+}
+
+const jsNames = (dir: string, prefix = ''): string[] => {
+  if (!fs.existsSync(dir)) return []
+  const out: string[] = []
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) out.push(...jsNames(path.join(dir, e.name), `${prefix}${e.name}/`))
+    else if (e.name.endsWith('.js')) out.push(`${prefix}${e.name.slice(0, -3)}`)
+  }
+  return out.sort()
+}
+
+/** `haraka -l`: built-in native plugins, the v3 plugins v4 ships, the install's plugins/ and npm plugins. */
+export function list(dir: string, io: V3Io): number {
+  const root = rootOf(dir)
+  const npm = fs.existsSync(path.join(root, 'node_modules'))
+    ? fs
+        .readdirSync(path.join(root, 'node_modules'))
+        .filter((n) => n.startsWith('haraka-plugin-'))
+        .map((n) => n.slice(14))
+    : []
+  const groups: [string, string[]][] = [
+    ['built-in (native)', builtinPlugins(dir).map((d) => d.name)],
+    ['shipped v3 plugins', jsNames(bundledPluginsDir)],
+    [`${path.join(root, 'plugins')}`, jsNames(path.join(root, 'plugins'))],
+    [`${path.join(root, 'node_modules')} (haraka-plugin-*)`, npm],
+  ]
+  for (const [title, names] of groups) io.out(`${title}\n${names.map((n) => `\t${n}\n`).join('')}\n`)
+  return 0
+}

@@ -4,6 +4,7 @@ import type {
   AuthIdentity,
   ChangeLog,
   ChangeLogEntry,
+  CredentialProbe,
   DomainName,
   EnvelopeEditor,
   EsmtpParams,
@@ -111,6 +112,7 @@ export class SmtpSession implements Session {
   proxy: ProxyInfo | null
   tls: TlsInfo | null
   auth: AuthIdentity | null = null
+  credentials: CredentialProbe | null = null
   tenant: TenantId | null = null
   transaction: SmtpTransaction | null = null
 

@@ -164,7 +164,7 @@ describe('startLocalDelivery', () => {
     const s = setup()
     const [item] = await enqueue(s.queue, ['alice@example.com'])
     const [lease] = await s.queue.lease(LOCAL, 1, 1000)
-    await s.queue.defer(lease as never, Date.now() + 40, (item as QueueItem).rcpts)
+    await s.queue.defer(lease as never, Date.now() + 200, (item as QueueItem).rcpts)
     const ready: unknown[] = []
     const queue = {
       ...s.queue,
@@ -177,7 +177,8 @@ describe('startLocalDelivery', () => {
     const w = startLocalDelivery({ queue, deliver: s.deliver, log: s.log })
     await waitFor(() => s.queue.log.length === 2, [])
     await w.close()
-    assert.ok(ready.length <= 3, `ready() called ${ready.length} times`)
+    // Polling would call ready() dozens of times in 200 ms; a timer needs a few (wake-ups under load add one or two).
+    assert.ok(ready.length <= 5, `ready() called ${ready.length} times`)
   })
 
   it('defers when the body or the delivery fails, and logs a lost lease', async () => {

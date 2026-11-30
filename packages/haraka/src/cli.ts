@@ -4,6 +4,7 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { runAuthCli } from '@haraka/auth'
 import { packCli } from '@haraka/blob-pack'
+import { bundledPluginsDir } from '@haraka/legacy'
 import { createConfigLoader, type ConfigLoader } from '@haraka/config'
 import {
   createLogger,
@@ -18,6 +19,7 @@ import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from
 import { createServer } from './create-server.ts'
 import type { Server } from './server.ts'
 import { supervise } from './supervisor.ts'
+import * as v3 from './v3-cli.ts'
 
 const USAGE = `usage:
   haraka -c <dir>                 run the server (config in <dir>/config)
@@ -26,7 +28,12 @@ const USAGE = `usage:
   haraka auth -c <dir> <command>  users, domains, aliases, passwords (haraka auth help)
   haraka blob verify|repair|rebuild <dir>   the blob pack store
   haraka quickstart <domain>      write a working suite install (haraka quickstart --help)
-  haraka --version`
+  haraka --version
+v3 compatibility:
+  haraka -l [-c <dir>]            list the plugins available
+  haraka -o [-c <dir>]            config/plugins in order, with the hooks each registers
+  haraka --qlist | --qstat [-c <dir>]       the queue (admin API)
+  haraka --qunstick [domain] [-c <dir>]     retry deferred mail now`
 
 const readStdin = async (): Promise<string> => {
   const chunks: Buffer[] = []
@@ -77,7 +84,8 @@ export async function checkConfig(dir: string): Promise<string[]> {
     const raw = (await loader.raw('plugins', 'binary')) as Buffer | null | undefined
     const file = parsePluginsFile(raw ? raw.toString('utf8') : '')
     const root = path.basename(dir) === 'config' ? path.dirname(dir) : dir
-    for (const binding of file.bindings) await step(`plugin ${binding.plugin}`, () => resolvePlugin(binding, { root }))
+    for (const binding of file.bindings)
+      await step(`plugin ${binding.plugin}`, () => resolvePlugin(binding, { root, fallbackDirs: [bundledPluginsDir] }))
   })
   await loader.close()
   return problems
@@ -118,12 +126,15 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
   if (workers > 0 && process.env.HARAKA_WORKER === undefined) {
     const sup = supervise({ workers, exec: script, args: ['-c', dir], drainMs: main.drain_timeout, log })
     process.on('SIGHUP', () => sup.reload())
+    process.on('SIGUSR2', () => void sup.restart())
     return { server: null, stop: () => sup.stop() }
   }
   const server = await createServer({ config: { dir, watch: true } })
   await server.listen()
   const unguard = guardProcess(log, undefined, server.services.find(metricsServiceRef))
   process.on('SIGHUP', () => void server.reload())
+  // v3 restarted cluster workers on SIGUSR2; Node's default for it would end the process
+  process.on('SIGUSR2', () => log.notice('SIGUSR2 ignored: a graceful restart needs smtp.ini nodes > 0'))
   return {
     server,
     async stop() {
@@ -190,6 +201,12 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
       config: { type: 'string', short: 'c', default: '.' },
       version: { type: 'boolean', short: 'v' },
       help: { type: 'boolean', short: 'h' },
+      // v3 flags
+      list: { type: 'boolean', short: 'l' },
+      order: { type: 'boolean', short: 'o' },
+      qlist: { type: 'boolean' },
+      qstat: { type: 'boolean' },
+      qunstick: { type: 'boolean' },
     },
   })
   const dir = configDir(path.resolve(values.config))
@@ -202,6 +219,11 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
     return 0
   }
   const [cmd, sub, arg] = positionals
+  if (values.list) return v3.list(dir, io)
+  if (values.order) return v3.order(dir, io)
+  if (values.qlist) return v3.qlist(dir, io)
+  if (values.qstat) return v3.qstat(dir, io)
+  if (values.qunstick) return v3.qunstick(dir, cmd, io)
   if (cmd === 'config' && sub === 'check') {
     const problems = await checkConfig(dir)
     for (const p of problems) io.err(`${p}\n`)

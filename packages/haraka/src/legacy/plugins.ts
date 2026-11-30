@@ -1,5 +1,13 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 plugin objects are untyped
-import type { Action, Decision, PluginDefinition, PluginBinding, Session, Transaction } from '@haraka/core'
+import type {
+  Action,
+  Decision,
+  PluginDefinition,
+  PluginBinding,
+  RecordedDecision,
+  Session,
+  Transaction,
+} from '@haraka/core'
 import { PluginError } from '@haraka/core'
 import {
   HookRunner,
@@ -91,9 +99,38 @@ function paramsFor(hook: string, args: readonly unknown[], conn: Record<string, 
     case 'init_master':
     case 'init_child':
       return conn
+    case 'deny':
+      return denyParams(args[0] as RecordedDecision)
     default:
       return args[0]
   }
+}
+
+const {
+  deny: DENY,
+  denysoft: DENYSOFT,
+  denydisconnect: DENYDISCONNECT,
+  denysoftdisconnect: DENYSOFTDISCONNECT,
+} = constants
+
+/**
+ * v3 `deny` params (plugins.js run_next_hook): `[retval, msg, plugin, method, params, hook]`. A legacy refusal keeps
+ * its own verdict; a native one maps back to the v3 constant its action and disconnect flag stand for.
+ */
+function denyParams(denied: RecordedDecision): unknown[] {
+  const v3 = legacyVerdicts.get(denied.decision)
+  const d = denied.decision as { action: string; text?: unknown; disconnect?: boolean }
+  const retval =
+    v3?.retval ??
+    (d.action === 'reject' ? (d.disconnect ? DENYDISCONNECT : DENY) : d.disconnect ? DENYSOFTDISCONNECT : DENYSOFT)
+  return [
+    retval,
+    v3 ? v3.msg : d.text,
+    denied.decidedBy.plugin,
+    v3?.method ?? denied.decidedBy.hook,
+    null,
+    denied.decidedBy.hook,
+  ]
 }
 
 /** A receipt for v3 `queue`/`queue_outbound` OK: the plugin's msg becomes the 250 text (connection.js queue_msg). */

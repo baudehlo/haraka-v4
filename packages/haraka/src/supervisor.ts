@@ -22,6 +22,8 @@ export interface Supervisor {
   stop(): Promise<void>
   /** SIGHUP to every worker: config reload. */
   reload(): void
+  /** v3 SIGUSR2: one worker at a time drains (SIGTERM) and a fresh one replaces it as soon as it exits. */
+  restart(): Promise<void>
 }
 
 interface Child {
@@ -52,6 +54,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
   const log = opts.log.child({ scope: 'supervisor', origin: 'supervisor' })
   const children = new Map<number, Child>()
   const crashes = new Map<number, number>()
+  const restarting = new Set<number>()
   let stopping = false
   if (mode === 'cluster') {
     cluster.schedulingPolicy = cluster.SCHED_RR
@@ -68,6 +71,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     child.onExit((code, signal) => {
       children.delete(n)
       if (stopping) return
+      if (restarting.delete(n)) return start(n)
       const crashed = (crashes.get(n) ?? 0) + 1
       crashes.set(n, crashed)
       const delay = Math.min(30_000, baseDelay * 2 ** (crashed - 1))
@@ -82,6 +86,15 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     pids: () => [...children.values()].map((c) => c.pid as number),
     reload() {
       for (const c of children.values()) c.kill('SIGHUP')
+    },
+    async restart() {
+      for (const [n, c] of [...children]) {
+        const exited = new Promise<void>((resolve) => c.onExit(() => resolve()))
+        restarting.add(n)
+        log.info(`worker ${n} restarting`)
+        c.kill('SIGTERM')
+        await exited
+      }
     },
     async stop() {
       stopping = true

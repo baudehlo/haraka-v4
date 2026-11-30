@@ -1,14 +1,6 @@
-import type { Address, EsmtpParams, HeaderEditor, Logger, MessageBody, TransactionCtx } from '@haraka/core'
+import type { Address, EsmtpParams, HeaderEditor, HeaderField, Logger, MessageBody, TransactionCtx } from '@haraka/core'
 import { Address as EmailAddress } from '@haraka/email-address'
 import { Action, type Negotiated, type Packet, Protocol, ProtocolError, Response, splitCstrings } from './protocol.ts'
-
-/**
- * A body whose bytes after the header block can be replaced. `MessageBody` has no such method yet
- * (docs/x-milter/requests.md); until the server's body offers it, a milter's SMFIR_REPLBODY counts as a failure.
- */
-interface ReplaceableBody extends MessageBody {
-  replaceBody(bytes: Uint8Array): void
-}
 
 const NEEDS: Readonly<Record<string, number>> = {
   [Response.addHeader]: Action.addHeaders,
@@ -45,41 +37,28 @@ function esmtpParams(text: string | undefined): EsmtpParams {
 }
 
 /**
- * smfi_chgheader: the `index`th (1-based; 0 means 1) field named `name` gets `value`, or is deleted when `value` is
- * empty; a missing field is added. `HeaderEditor` edits by name and value, so a changed field moves to the end of
- * the block, and fields with the same name and value as the deleted one are re-added at the end.
+ * smfi_chgheader: the `index`th (1-based; 0 means 1) field named `name` gets `value` in place, or is deleted when
+ * `value` is empty; a missing field is added. `HeaderEditor.remove` matches by name and value, so fields with the
+ * same name and value as the target are put back where they were.
  */
 function changeHeader(headers: HeaderEditor, index: number, name: string, value: string): void {
   const lower = name.toLowerCase()
-  const same = headers.fields().filter((f) => f.name.toLowerCase() === lower)
-  const target = same[Math.max(index, 1) - 1]
-  if (target === undefined) {
+  const all = [...headers.fields()]
+  const positions = all.flatMap((f, i) => (f.name.toLowerCase() === lower ? [i] : []))
+  const at = positions[Math.max(index, 1) - 1]
+  if (at === undefined) {
     if (value !== '') headers.add(name, value)
     return
   }
-  const old = unfold(target.raw)
-  const twins = same.filter((f) => unfold(f.raw) === old).length
+  const old = unfold((all[at] as HeaderField).raw)
   headers.remove(name, old)
-  for (let i = 1; i < twins; i++) headers.add(target.name, old)
-  if (value !== '') headers.add(target.name, value)
-}
-
-/** A header block that can insert at a position; `HeaderEditor` gains `insert` with docs/x-milter/requests.md. */
-interface PositionalHeaders extends HeaderEditor {
-  insert(index: number, name: string, value: string): void
-}
-
-/**
- * smfi_insheader: position 0 is the top of the block and a position past the end appends. Until the server's header
- * block can insert in the middle, other positions append.
- */
-function insertHeader(headers: HeaderEditor, index: number, name: string, value: string, log: Logger) {
-  if (index === 0) return headers.prepend(name, value)
-  if (index >= headers.fields().length) return headers.add(name, value)
-  const positional = headers as PositionalHeaders
-  if (typeof positional.insert === 'function') return positional.insert(index, name, value)
-  log.debug(`milter insheader at ${index}: appended`)
-  headers.add(name, value)
+  let skipped = 0
+  for (const p of positions) {
+    const f = all[p] as HeaderField
+    if (p !== at && unfold(f.raw) !== old) continue
+    if (p === at && value === '') skipped++
+    else headers.insert(p - skipped, f.name, p === at ? value : f.raw.replace(/^ /, ''))
+  }
 }
 
 /**
@@ -96,7 +75,8 @@ export async function applyModifications(
   const txn = ctx.txn
   const headers = ctx.headers
   const lead = (negotiated.protocol & Protocol.headerLeadingSpace) !== 0
-  const value = (v = '') => (lead ? v.replace(/^ /, '') : v)
+  // milters fold with bare LF, as Sendmail and Postfix send headers to them
+  const value = (v = '') => (lead ? v.replace(/^ /, '') : v).replace(/\r?\n/g, '\r\n')
   let quarantine: string | null = null
   const body: Buffer[] = []
   for (const m of mods) {
@@ -111,7 +91,7 @@ export async function applyModifications(
         headers.add(first, value(second))
         break
       case Response.insertHeader:
-        insertHeader(headers, m.data.readUInt32BE(0), first, value(second), log)
+        headers.insert(m.data.readUInt32BE(0), first, value(second))
         break
       case Response.changeHeader:
         changeHeader(headers, m.data.readUInt32BE(0), first, value(second))
@@ -137,10 +117,6 @@ export async function applyModifications(
         quarantine = first || 'quarantined'
     }
   }
-  if (body.length) {
-    const target = txn.body as ReplaceableBody
-    if (typeof target.replaceBody !== 'function') throw new Error('this server cannot replace a message body')
-    target.replaceBody(Buffer.concat(body))
-  }
+  if (body.length) (txn.body as MessageBody).replaceBody(Buffer.concat(body))
   return quarantine
 }
