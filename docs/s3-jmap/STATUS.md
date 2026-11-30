@@ -1,0 +1,52 @@
+# s3-jmap STATUS
+
+Branch `s3-jmap`. WP-S3 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: sharing over JMAP and MCP.
+Decisions: [DECISIONS.md](DECISIONS.md).
+
+## Done
+
+- **Every account through the views** (SH14): the JMAP server opens each (user, account) through
+  `SharingService.openMail`/`openGroupware`; the user's own account too. Without a `sharing` option a mail-only
+  server makes a standalone one (S3-27); `jmapServiceFactory` takes `sharingServiceRef` and the directory.
+- **Session** (SH24/SH25): own account plus subscribed shared accounts, `isPersonal: false`, `isReadOnly`,
+  per-account capabilities (no vacation/Sieve/MDN for others), `principals`, `principals:owner`, `mail:share`,
+  Delegation; state moves with access changes; unsubscribed shares resolve and show in Principal/get `accounts`.
+- **RFC 9670**: Principal/get, /query (filters, operators, sort name/email), /changes and /queryChanges
+  (`cannotCalculateChanges`), /set (forbidden); `anyone` as "Everyone"; other tenants answer `notFound`.
+  Principal/getAvailability from `GroupwareView.freeBusy`. ShareNotification/get, /changes, /query, /queryChanges,
+  /set (destroy) over `shareEvents`/`dismissShareEvents`.
+- **shareWith / myRights / mayShare** on Mailbox, Calendar, AddressBook (create and update; whole map, entry or
+  right patches; owner refused; normalised value returned). maySubmit = `p` (SH41).
+- **Delegation/get|set** (SH27) over account shares and send rights.
+- **Send rights** (SH12/SH35): Identity in another's account (derived, with a send right), EmailSubmission checks
+  `sendAs` per From, `on-behalf` writes `Sender:`; own-account send-as.
+- **Rights in methods**: Email keywords (`s`/`w` on every mailbox), mailboxIds (`i`/`te`), destroy (`te`), import,
+  copy across accounts; CalendarEvent mayWriteAll / mayWriteOwn / mayRSVP; per-user event properties and alerts
+  (SH21); per-user calendar colours and subscriptions; ContactCard mayWrite.
+- **Push** (SH17): channels cover the session accounts through the user's views and follow `watchAccess`.
+- **MCP** (SH28): `account` argument on mail, calendar and contacts tools; `mail_list_accounts`; send-as through
+  submission.
+- **Matrix**: `packages/jmap/test/sharing-matrix.test.ts` runs all 37 `jmap` rows (every `expandMatrix` case),
+  `packages/mcp/test/sharing-matrix.test.ts` the 2 `mcp` rows, over HTTP against `createServer`: all green.
+- **Invariants** (DESIGN §6) covered in `packages/jmap/test/sharing-api.test.ts`: 1 (owner in shareWith refused),
+  2 (other tenants' principals `notFound`), 4 (per-user \Seen, alerts, colours), 7 (push of shared changes), 8
+  (ShareNotification on grant and revocation, none for groups).
+
+## Gaps
+
+- Scheduling on behalf from JMAP: a delegate's change to an owner-organized event does not write `SENT-BY` yet (DAV,
+  S4, does); JMAP `sendSchedulingMessages` uses the user's own addresses.
+- Per-user event properties per occurrence (`PerUserEvent.overrides`) are not read or written through JMAP.
+- CalendarAlert push for shared calendars; Web Push of shared accounts (S3-8).
+- Principal/getAvailability never shows event details (`showDetails`).
+- The virtual `directory` address book (SH34) is not offered over JMAP.
+- Delegation has no /changes and does not expose the seen mode (`AccountSharingSettings`); admins use the admin API.
+
+## Re-run
+
+```sh
+node --test packages/jmap/test/sharing-matrix.test.ts packages/mcp/test/sharing-matrix.test.ts
+node --test packages/jmap/test/sharing-api.test.ts
+node --test 'packages/jmap/test/**/*.test.ts' 'packages/mcp/test/*.test.ts'
+npm run ci
+```
