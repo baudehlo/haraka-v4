@@ -26,6 +26,13 @@ import { WebPush } from './push/subscription.ts'
 import type { VapidKeys } from './push/vapid.ts'
 import { CloseCode, upgradeWebSocket } from './push/websocket.ts'
 import { Groupware } from './calendars/gw.ts'
+import {
+  CALENDAR_CAPABILITIES,
+  type CalendarLimits,
+  calendarMethods,
+  calendarsAccountCapability,
+  DEFAULT_CALENDAR_LIMITS,
+} from './calendars/index.ts'
 import { contactMethods, migrateMetadataContacts } from './contacts.ts'
 import { quotaMethods } from './quota.ts'
 import {
@@ -68,6 +75,8 @@ export interface JmapServerOptions {
   readonly expander?: RecurrenceExpander
   /** JMAP Calendars (`jmap.ini [calendars] enabled`); needs `groupware`. Default on (d0-dav D16). */
   readonly calendars?: boolean
+  /** draft-35 §1.5.1 account limits; default `DEFAULT_CALENDAR_LIMITS`. */
+  readonly calendarLimits?: Partial<CalendarLimits>
   readonly now?: () => number
 }
 
@@ -183,6 +192,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         },
       })
     : null
+  const calendarsOn = groupware?.calendars === true
+  const calendarLimits: CalendarLimits = { ...DEFAULT_CALENDAR_LIMITS, ...opts.calendarLimits }
 
   const idleMs = opts.accountIdleMs ?? 600_000
   function evictIdle() {
@@ -249,6 +260,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     ...blobMethods(resolve, limits),
     ...quotaMethods(resolve),
     ...(groupware ? contactMethods(resolve, groupware) : []),
+    ...(groupware && calendarsOn ? calendarMethods(resolve, groupware, calendarLimits) : []),
     ...sieveMethods({
       scripts: sieveScripts,
       methodError: (type, description) => new MethodError(type as MethodErrorType, description),
@@ -266,7 +278,15 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   const capabilities = new Set<string>([
     ...Object.values(CAP).filter((c) => (c !== CAP.vapid || opts.vapid) && (c !== CAP.contacts || groupware)),
     JMAP_SIEVE_CAPABILITY,
+    ...(calendarsOn ? CALENDAR_CAPABILITIES : []),
   ])
+  const calendarCapabilities = (account: boolean) =>
+    calendarsOn
+      ? {
+          [CALENDAR_CAPABILITIES[0]]: account ? calendarsAccountCapability(calendarLimits) : {},
+          [CALENDAR_CAPABILITIES[1]]: {},
+        }
+      : {}
 
   function sessionObject(principal: JmapPrincipal, base: string) {
     const id = principal.accountId
@@ -304,6 +324,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       ...(groupware ? { [CAP.contacts]: { maxAddressBooksPerCard: 1, mayCreateAddressBook: true } } : {}),
       [CAP.mdn]: {},
       [JMAP_SIEVE_CAPABILITY]: sieveCaps.account,
+      ...calendarCapabilities(true),
     }
     const wsBase = base.replace(/^http/, 'ws')
     const body = {
@@ -318,6 +339,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         ...(groupware ? { [CAP.contacts]: {} } : {}),
         [CAP.mdn]: {},
         [JMAP_SIEVE_CAPABILITY]: sieveCaps.session,
+        ...calendarCapabilities(false),
         ...(opts.vapid ? { [CAP.vapid]: { applicationServerKey: toBase64url(opts.vapid.publicKey) } } : {}),
       },
       accounts: {
@@ -331,6 +353,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       primaryAccounts: Object.fromEntries(
         [CAP.mail, CAP.submission, CAP.vacation, CAP.blob, CAP.quota, CAP.contacts, CAP.mdn, JMAP_SIEVE_CAPABILITY]
           .filter((c) => c !== CAP.contacts || groupware)
+          .concat(calendarsOn ? CALENDAR_CAPABILITIES : [])
           .map((c) => [c, id]),
       ),
       username: principal.username,
