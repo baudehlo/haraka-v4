@@ -79,6 +79,8 @@ export const SUPPORTED_REPORTS: Partial<Record<DavResourceType, string[]>> = {
   calendar: [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget'), CAL('free-busy-query')],
   'schedule-inbox': [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget')],
   'calendar-object': [CAL('calendar-query'), CAL('calendar-multiget')],
+  'calendar-home': [CAL('calendar-query'), CAL('calendar-multiget'), CAL('free-busy-query')],
+  'addressbook-home': [CARD('addressbook-query'), CARD('addressbook-multiget')],
   addressbook: [D('sync-collection'), CARD('addressbook-query'), CARD('addressbook-multiget')],
   'address-object': [CARD('addressbook-query'), CARD('addressbook-multiget')],
 }

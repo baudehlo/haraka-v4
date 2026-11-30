@@ -101,6 +101,11 @@ function fakeTester(root: string): string {
     '<caldavtest><start><request>\n<method>DELETE</method>\n<ruri>$addressbookpath1:/</ruri>\n</request></start></caldavtest>',
   )
   fs.writeFileSync(path.join(tester, 'scripts', 'tests', 'CardDAV', 'caldavtest.dtd'), '<!-- dtd -->')
+  fs.mkdirSync(path.join(tester, 'scripts', 'tests', 'CalDAV'), { recursive: true })
+  fs.writeFileSync(
+    path.join(tester, 'scripts', 'tests', 'CalDAV', 'del.xml'),
+    '<caldavtest><start><request><method>DELETE</method><ruri>$calendarpath1:/</ruri></request></start></caldavtest>',
+  )
   return tester
 }
 
@@ -133,10 +138,10 @@ describe('CalDAVTester runner', () => {
       ignored: 1,
       failed: 1,
       errors: 1,
-      failures: ['put/PUT groups/1', 'sync-report'],
+      failures: ['CardDAV.put/PUT groups/1', 'CardDAV.sync-report'],
     })
-    assert.deepEqual(compare(r, { 'put/PUT groups/1': 'why', 'gone/1': 'fixed now' }), {
-      unexpected: ['sync-report'],
+    assert.deepEqual(compare(r, { 'CardDAV.put/PUT groups/1': 'why', 'gone/1': 'fixed now' }), {
+      unexpected: ['CardDAV.sync-report'],
       fixed: ['gone/1'],
     })
     assert.equal(parseResults('').ran, 0)
@@ -153,6 +158,7 @@ describe('CalDAVTester runner', () => {
     assert.match(fs.readFileSync(path.join(config, 'serverinfo.xml'), 'utf8'), /<nonsslport>99</)
     assert.match(fs.readFileSync(path.join(config, 'tests', 'CardDAV', 'sync.xml'), 'utf8'), /MKCOL/)
     assert.ok(fs.existsSync(path.join(config, 'tests', 'CardDAV', 'caldavtest.dtd')))
+    assert.match(fs.readFileSync(path.join(config, 'tests', 'CalDAV', 'del.xml'), 'utf8'), /MKCOL/)
   })
 
   it("runs the container read-only, keeping a failing run's report", async () => {
@@ -176,7 +182,7 @@ describe('CalDAVTester runner', () => {
     fakeTester(work)
     fs.mkdirSync(path.join(work, 'ccs-pycalendar'))
     const expected = path.join(dir, 'expected.json')
-    fs.writeFileSync(expected, JSON.stringify({ 'put/PUT groups/1': 'documented' }))
+    fs.writeFileSync(expected, JSON.stringify({ 'CardDAV.put/PUT groups/1': 'documented' }))
     const out: string[] = []
     const writer = { write: (s: string) => out.push(s) === 0 }
     const output = path.join(dir, 'report.txt')
@@ -194,7 +200,7 @@ describe('CalDAVTester runner', () => {
       ),
     )
     assert.equal(port, 1)
-    assert.match(out.at(-1) as string, /"unexpected": \[\n {2}"sync-report"/)
+    assert.match(out.at(-1) as string, /"unexpected": \[\n {2}"CardDAV.sync-report"/)
     const last = calls('docker').at(-1) as string[]
     assert.match(last.at(-1) as string, /CardDAV\/sync\.xml$/)
   })

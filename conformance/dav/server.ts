@@ -51,6 +51,17 @@ export async function startDavServer(
     driver: createMemoryGroupwareDriver(),
     notifier: createInProcessNotifier(),
   })
+  // CalendarServer's default calendar takes every component; CalDAVTester PUTs VFREEBUSY and VJOURNAL into it
+  for (const user of users.values()) {
+    const store = await groupware.open(user.account)
+    const calendar = await store.collectionByName('calendar', 'default')
+    if (calendar)
+      await store.updateCollection(
+        calendar.id,
+        { components: ['VEVENT', 'VTODO', 'VJOURNAL', 'VFREEBUSY'] },
+        { via: 'admin', session: null, principal: null },
+      )
+  }
   const config = (schema(davConfigShape)['~standard'].validate({}) as { value: DavConfig }).value
   const handler = createDavHandler({
     groupware: () => groupware,

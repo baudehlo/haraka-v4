@@ -2,6 +2,7 @@ import { type DirectoryBackend, directoryServiceRef, type Principal, webAuthServ
 import { schema } from '@haraka/config'
 import type { AccountId, Cancellable } from '@haraka/core'
 import {
+  createGroupwareParser,
   type GroupwareParser,
   groupwareParser,
   groupwareServiceRef,
@@ -114,8 +115,10 @@ export const davService: DavServiceFactory =
       },
       config: current,
       log: ctx.log.child({ origin: 'dav' }),
-      parser: options.parser ?? groupwareParser,
+      parser:
+        options.parser ?? (options.expander ? createGroupwareParser({ expander: options.expander }) : groupwareParser),
       vcard: vcardCodec,
+      ...(options.expander && { expander: options.expander }),
       ...(options.now && { now: options.now }),
     })
     const dav: HttpMount = {

@@ -43,6 +43,8 @@ export interface DavRequest {
   readonly now: number
   readonly parser: GroupwareParser | undefined
   readonly vcard: VCardCodec | undefined
+  /** The parser indexes every recurrence instance in its window (it has D2's expander). */
+  readonly expanded: boolean
   /** The account's store; only the user's own account is opened in this release. */
   store(account: AccountId): Promise<GroupwareStore>
   /** Another account's principal, from the directory; null when there is none or no directory can tell. */

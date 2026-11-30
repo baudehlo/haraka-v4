@@ -1,4 +1,3 @@
-import type { AccountId } from '@haraka/core'
 import {
   type CalendarComponent,
   type Collection,
@@ -7,14 +6,12 @@ import {
   type JCalComponent,
   type JCalProperty,
   type ParsedCalendar,
-  type StoredObject,
 } from '@haraka/groupware'
 import { icalText, indexOverlaps, propertyTime, timeRange, zoneOfVtimezone, zoneOffset } from './calendar-data.ts'
 import { CAL, D, DavError, multistatus, propstatResponse, statusResponse } from './http.ts'
-import { type DavPath, davHref } from './paths.ts'
 import { propstats } from './props.ts'
-import { type DavRequest, memberResource, type Resource } from './resource.ts'
-import { reportProps, scopeOf } from './reports.ts'
+import type { DavRequest, Resource } from './resource.ts'
+import { objectResource, reportProps, scopeCollections, scopeOf } from './reports.ts'
 import { textMatch } from './vcard.ts'
 import { child, elements, textOf, type XmlElement, x } from './xml.ts'
 
@@ -24,6 +21,8 @@ interface FilterCtx {
   /** The zone floating times are read in. */
   readonly zone: string | null
   readonly parsed: ParsedCalendar
+  /** The index holds every instance in its window (the parser had the expander). */
+  readonly expanded: boolean
 }
 
 type CompTest = (comp: JCalComponent, ctx: FilterCtx, depth: number) => boolean
@@ -53,7 +52,8 @@ function propFilter(el: XmlElement): (comp: JCalComponent, ctx: FilterCtx) => bo
   const name = nameOf(el)
   const notDefined = child(el, CAL('is-not-defined')) !== undefined
   const tr = child(el, CAL('time-range'))
-  const range = tr && timeRange(tr)
+  if (tr && !DATE_PROPS.has(name)) throw invalid()
+  const range = tr && filterRange(tr)
   const tm = child(el, CAL('text-match'))
   const text = tm && textMatch(tm, 'i;ascii-casemap')
   const params = elements(el, CAL('param-filter')).map(paramFilter)
@@ -77,22 +77,65 @@ function propFilter(el: XmlElement): (comp: JCalComponent, ctx: FilterCtx) => bo
  */
 function componentInRange(comp: JCalComponent, range: Range, ctx: FilterCtx, depth: number): boolean {
   const index = ctx.parsed.index
-  if (depth === 1) return indexOverlaps(index, range.start, range.end, ctx.zone)
+  if (depth === 1) return indexOverlaps(index, range.start, range.end, ctx.zone, ctx.expanded)
   if (comp[0] === 'valarm') {
+    if (index.recurrence !== null && !ctx.expanded) return true
     if (!(range.start >= index.window.start && range.end <= index.window.end)) return true
     return index.alarms.some((a) => a.at >= range.start && a.at < range.end)
   }
   return true
 }
 
-/** RFC 4791 §9.7.1 CALDAV:comp-filter, tested against one component of its name. */
-function compFilter(el: XmlElement): { name: string; notDefined: boolean; test: CompTest } {
+/** Which components may be nested in which (RFC 5545 §3.6, RFC 7953); x-components anywhere below VCALENDAR. */
+const CHILDREN: Readonly<Record<string, readonly string[]>> = {
+  '': ['vcalendar'],
+  vcalendar: ['vevent', 'vtodo', 'vjournal', 'vfreebusy', 'vtimezone', 'vavailability'],
+  vevent: ['valarm'],
+  vtodo: ['valarm'],
+  vtimezone: ['standard', 'daylight'],
+  vavailability: ['available'],
+}
+
+/** Components a time-range applies to (RFC 4791 §9.9). */
+const TIMED = new Set(['vevent', 'vtodo', 'vjournal', 'vfreebusy', 'valarm', 'vavailability', 'available'])
+
+/** Properties whose values are dates or date-times, the only ones a prop-filter time-range applies to. */
+const DATE_PROPS = new Set([
+  'dtstart',
+  'dtend',
+  'due',
+  'completed',
+  'created',
+  'dtstamp',
+  'last-modified',
+  'recurrence-id',
+  'exdate',
+  'rdate',
+  'trigger',
+])
+
+const invalid = () => new DavError(403, CAL('valid-filter'))
+
+/** A time-range of a filter: malformed is CALDAV:valid-filter, one without bounds a 400. */
+function filterRange(el: XmlElement): Range {
+  if (el.attrs.start === undefined && el.attrs.end === undefined) throw new DavError(400)
+  try {
+    return timeRange(el)
+  } catch {
+    throw invalid()
+  }
+}
+
+/** RFC 4791 §9.7.1 CALDAV:comp-filter, tested against one component of its name; `parent` checks the nesting. */
+function compFilter(el: XmlElement, parent = ''): { name: string; notDefined: boolean; test: CompTest } {
   const name = nameOf(el)
+  if (!(CHILDREN[parent]?.includes(name) || (parent !== '' && name.startsWith('x-')))) throw invalid()
   const notDefined = child(el, CAL('is-not-defined')) !== undefined
   const tr = child(el, CAL('time-range'))
-  const range = tr && timeRange(tr)
+  if (tr && !TIMED.has(name)) throw invalid()
+  const range = tr && filterRange(tr)
   const props = elements(el, CAL('prop-filter')).map(propFilter)
-  const comps = elements(el, CAL('comp-filter')).map(compFilter)
+  const comps = elements(el, CAL('comp-filter')).map((c) => compFilter(c, name))
   const test: CompTest = (comp, ctx, depth) => {
     if (range && !componentInRange(comp, range, ctx, depth)) return false
     if (!props.every((p) => p(comp, ctx))) return false
@@ -107,15 +150,16 @@ function compFilter(el: XmlElement): { name: string; notDefined: boolean; test: 
 /** RFC 4791 §9.7 CALDAV:filter: one comp-filter on VCALENDAR. */
 export function calendarFilter(el: XmlElement | undefined): (ical: JCalComponent, ctx: FilterCtx) => boolean {
   const top = el && elements(el, CAL('comp-filter'))
-  if (top?.length !== 1) throw new DavError(403, CAL('valid-filter'))
+  if (top?.length !== 1) throw invalid()
   const f = compFilter(top[0] as XmlElement)
-  if (f.name !== 'vcalendar') throw new DavError(403, CAL('valid-filter'))
-  return (ical, ctx) => (f.notDefined ? ical[0] !== 'vcalendar' : ical[0] === 'vcalendar' && f.test(ical, ctx, 0))
+  // every stored object is a VCALENDAR
+  return (ical, ctx) => !f.notDefined && f.test(ical, ctx, 0)
 }
 
 /** The top-level component and time range a filter names, to narrow the candidates through the store's index. */
 function narrowing(filter: XmlElement | undefined): { component?: CalendarComponent; timeRange?: Range } {
-  const comp = filter && child(child(filter, CAL('comp-filter')) ?? filter, CAL('comp-filter'))
+  const top = filter && child(filter, CAL('comp-filter'))
+  const comp = top && child(top, CAL('comp-filter'))
   if (!comp || comp.attrs.name === undefined || child(comp, CAL('is-not-defined'))) return {}
   const component = comp.attrs.name.toUpperCase() as CalendarComponent
   const tr = child(comp, CAL('time-range'))
@@ -137,63 +181,56 @@ function queryZone(body: XmlElement, collection: Collection): string | null {
 
 /** RFC 4791 §7.8: the calendar object resources matching CALDAV:filter. */
 export async function calendarQuery(req: DavRequest, r: Resource, body: XmlElement): Promise<Response> {
-  const collection = r.collection as Collection
-  const { book: p, only } = scopeOf(r)
+  const scope = scopeOf(r)
   const pr = reportProps(body)
   const filterEl = child(body, CAL('filter'))
   const matches = calendarFilter(filterEl)
-  const zone = queryZone(body, collection)
   const narrow = narrowing(filterEl)
-  const store = await req.store(p.account)
+  const store = await req.store(scope.account)
   const fields = { data: pr.fields.data === true, parsed: true }
   const responses: XmlElement[] = []
   let truncated = false
   const limit = req.config.limits.max_results
-  const consider = async (o: StoredObject): Promise<boolean> => {
-    const parsed = o.parsed as ParsedCalendar
-    if (!matches(parsed.ical, { zone, parsed })) return true
-    if (responses.length === limit) {
-      truncated = true
-      return false
-    }
-    const path: DavPath = {
-      type: 'object',
-      kind: p.kind,
-      account: p.account as AccountId,
-      collection: p.name,
-      name: o.name,
-    }
-    responses.push(
-      propstatResponse(davHref(path), await propstats(memberResource(r, path, collection, o), req, pr.request)),
-    )
-    return true
+  scan: for (const collection of await scopeCollections(req, r, scope)) {
+    const zone = queryZone(body, collection)
+    const pages =
+      scope.only === null && narrow.component
+        ? // the index narrows by component and (widened for floating times) time range; each hit is re-checked
+          store.query(
+            {
+              kind: 'calendar',
+              collections: [collection.id],
+              component: narrow.component,
+              // without the expander the store's index misses recurrences, so it narrows by component only
+              ...(narrow.timeRange && req.expanded && { timeRange: widened(narrow.timeRange) }),
+            },
+            fields,
+            req.signal,
+          )
+        : store.get(collection.id, scope.only === null ? null : [scope.only], fields, req.signal)
+    for await (const page of pages)
+      for (const o of [...page].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        const parsed = o.parsed as ParsedCalendar
+        if (!matches(parsed.ical, { zone, parsed, expanded: req.expanded })) continue
+        if (responses.length === limit) {
+          truncated = true
+          break scan
+        }
+        const m = objectResource(r, scope, collection, o)
+        responses.push(propstatResponse(m.href, await propstats(m, req, pr.request)))
+      }
   }
-  if (only === null && narrow.component) {
-    // the index narrows by component and (widened for floating times) time range; every hit is re-checked above
-    const widen = 14 * 3600_000
-    const range = narrow.timeRange && { start: narrow.timeRange.start - widen, end: narrow.timeRange.end + widen }
-    scan: for await (const page of store.query(
-      {
-        kind: 'calendar',
-        collections: [collection.id],
-        component: narrow.component,
-        ...(range && {
-          timeRange: {
-            start: Number.isFinite(range.start) ? range.start : null,
-            end: Number.isFinite(range.end) ? range.end : null,
-          },
-        }),
-      },
-      fields,
-      req.signal,
-    ))
-      for (const o of [...page].sort((a, b) => (a.name < b.name ? -1 : 1))) if (!(await consider(o))) break scan
-  } else
-    scan: for await (const page of store.get(collection.id, only === null ? null : [only], fields, req.signal))
-      for (const o of page) if (!(await consider(o))) break scan
   if (truncated) responses.push(statusResponse(r.href, 507, x(D('number-of-matches-within-limits'))))
   return multistatus(responses)
 }
+
+const FLOATING_SLACK = 14 * 3600_000
+
+/** A range widened by the largest UTC offset, so floating times indexed as UTC are candidates; open bounds stay open. */
+const widened = (range: Range) => ({
+  start: Number.isFinite(range.start) ? range.start - FLOATING_SLACK : null,
+  end: Number.isFinite(range.end) ? range.end + FLOATING_SLACK : null,
+})
 
 type FbType = 'BUSY' | 'BUSY-TENTATIVE' | 'BUSY-UNAVAILABLE'
 
@@ -204,35 +241,35 @@ const stamp = (t: number) => `${new Date(t).toISOString().replace(/\.\d{3}Z$/, '
  * the range, merged per type and clipped to it.
  */
 export async function freeBusyQuery(req: DavRequest, r: Resource, body: XmlElement): Promise<Response> {
-  const collection = r.collection as Collection
   const tr = child(body, CAL('time-range'))
   if (!tr) throw new DavError(400)
   const range = timeRange(tr)
   if (!Number.isFinite(range.start) || !Number.isFinite(range.end)) throw new DavError(400)
-  const zone = collection.timeZone
-  const store = await req.store(r.account as AccountId)
+  const scope = scopeOf(r)
+  const store = await req.store(scope.account)
+  // across a home, transparent calendars do not count (RFC 6638 §9.1 schedule-calendar-transp)
+  const calendars = (await scopeCollections(req, r, scope)).filter(
+    (c) => scope.collection !== null || c.includeInAvailability !== 'none',
+  )
   const busy = new Map<FbType, [number, number][]>()
-  for await (const page of store.query(
-    {
-      kind: 'calendar',
-      collections: [collection.id],
-      timeRange: { start: range.start - 14 * 3600_000, end: range.end + 14 * 3600_000 },
-    },
-    { parsed: true },
-    req.signal,
-  ))
-    for (const o of page) {
-      const index = (o.parsed as ParsedCalendar).index
-      if (index.component !== 'VEVENT' && index.component !== 'VFREEBUSY') continue
-      for (const i of index.instances) {
-        if (i.freeBusy === 'FREE') continue
-        const shift = index.floating ? zoneOffset(zone, i.start) : 0
-        const s = Math.max(i.start - shift, range.start)
-        const e = Math.min(i.end - shift, range.end)
-        if (e <= s) continue
-        busy.set(i.freeBusy, [...(busy.get(i.freeBusy) ?? []), [s, e]])
+  for (const collection of calendars)
+    for await (const page of store.query(
+      { kind: 'calendar', collections: [collection.id], timeRange: widened(range) },
+      { parsed: true },
+      req.signal,
+    ))
+      for (const o of page) {
+        const index = (o.parsed as ParsedCalendar).index
+        if (index.component !== 'VEVENT' && index.component !== 'VFREEBUSY') continue
+        for (const i of index.instances) {
+          if (i.freeBusy === 'FREE') continue
+          const shift = index.floating ? zoneOffset(collection.timeZone, i.start) : 0
+          const s = Math.max(i.start - shift, range.start)
+          const e = Math.min(i.end - shift, range.end)
+          if (e <= s) continue
+          busy.set(i.freeBusy, [...(busy.get(i.freeBusy) ?? []), [s, e]])
+        }
       }
-    }
   const props: JCalProperty[] = [
     ['dtstamp', {}, 'date-time', stamp(req.now)],
     ['dtstart', {}, 'date-time', stamp(range.start)],

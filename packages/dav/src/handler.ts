@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
 import {
   type CollectionPatch,
+  type Etag,
   type CollectionSpec,
   GroupwareError,
   type GroupwareParser,
@@ -9,6 +10,7 @@ import {
   type GroupwareStore,
   type ObjectFields,
   type ParsedObject,
+  type RecurrenceExpander,
   type Precondition,
   type StoredObject,
   UidConflictError,
@@ -80,6 +82,11 @@ export interface DavHandlerOptions {
   readonly parser?: GroupwareParser
   /** vCard 3.0 ⇄ 4.0 conversion and address-data property selection (RFC 6352 §10.4). */
   readonly vcard?: VCardCodec
+  /**
+   * D2's expander: with it, the parser's index holds every recurrence instance in the window and time ranges are
+   * exact; without it a recurring object always matches a time range.
+   */
+  readonly expander?: RecurrenceExpander
   readonly now?: () => number
   /** Opened account stores kept for reuse. */
   readonly maxOpenAccounts?: number
@@ -173,6 +180,13 @@ function grouped(results: readonly (readonly [XmlElement, number, XmlElement?])[
 }
 
 const PROTECTED = () => x(D('cannot-modify-protected-property'))
+
+/** A COPY or MOVE result: 201 names the new resource (RFC 9110 §15.3.2), 204 replaced one. */
+const copied = (result: { created: boolean; etag: Etag }, target: URL): Response =>
+  new Response(null, {
+    status: result.created ? 201 : 204,
+    headers: { etag: quoteEtag(result.etag), ...(result.created && { location: target.href }) },
+  })
 
 /**
  * RFC 4791 §5.3.2.1 / RFC 6352 §6.3.2.1 no-uid-conflict: a PUT, COPY or MOVE may not replace a resource with one of
@@ -312,6 +326,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       now: now(),
       parser: opts.parser,
       vcard: opts.vcard,
+      expanded: opts.expander !== undefined,
       store: (account) => storeOf(account, signal),
       principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
     }
@@ -319,7 +334,11 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     let response: Response
     try {
       const method = methods[request.method]
-      if (path === null) throw new DavError(404)
+      // a calendar nested in a calendar names no resource of the layout: RFC 4791 §5.3.1.2's location precondition
+      if (path === null)
+        throw request.method === 'MKCALENDAR'
+          ? new DavError(403, CAL('calendar-collection-location-ok'))
+          : new DavError(404)
       if (method === undefined) throw new DavError(405, null, { allow: ALLOW })
       response = await method(req, path)
     } catch (err) {
@@ -445,15 +464,15 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
         return types.includes(D('collection')) && types.includes(marker) && types.length === 2
       })
       if (!result.ok) {
-        const propstat = grouped(result.results)
+        const response = propstatResponse(r.href, grouped(result.results))
+        // RFC 4791 §5.3.1 answers a failed MKCALENDAR with a multistatus; RFC 5689 §3.3 a failed MKCOL with mkcol-response
+        if (calendar) return multistatus([response])
         return xmlResponse(
           403,
           x(
-            calendar ? CAL('mkcalendar-response') : D('mkcol-response'),
+            D('mkcol-response'),
             {},
-            propstatResponse(r.href, propstat).children.filter(
-              (c) => typeof c !== 'string' && c.name === D('propstat'),
-            ),
+            response.children.filter((c) => typeof c !== 'string' && c.name === D('propstat')),
           ),
         )
       }
@@ -611,7 +630,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
         },
         req.signal,
       )
-      return new Response(null, { status: result.created ? 201 : 204, headers: { etag: quoteEtag(result.etag) } })
+      return copied(result, target)
     }
     requirePrivilege(r, READ)
     if (!req.parser) throw new DavError(501)
@@ -633,7 +652,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       },
       req.signal,
     )
-    return new Response(null, { status: result.created ? 201 : 204, headers: { etag: quoteEtag(result.etag) } })
+    return copied(result, target)
   }
 
   async function report(req: DavRequest, path: DavPath): Promise<Response> {
@@ -651,7 +670,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       case CAL('calendar-query'):
         return calendarQuery(req, r, body)
       case CAL('free-busy-query'):
-        requirePrivilege(r, '{urn:ietf:params:xml:ns:caldav}read-free-busy')
+        // DAV:read, checked above, aggregates CALDAV:read-free-busy (RFC 4791 §6.1.1)
         return freeBusyQuery(req, r, body)
       default:
         return multiget(req, r, body)

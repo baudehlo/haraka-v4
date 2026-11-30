@@ -33,16 +33,16 @@ export function timeRange(el: XmlElement): { start: number; end: number } {
       +(m[6] as string),
     )
   }
+  if (el.attrs.start === undefined && el.attrs.end === undefined) throw new DavError(400)
   const start = parse(el.attrs.start, Number.NEGATIVE_INFINITY)
   const end = parse(el.attrs.end, Number.POSITIVE_INFINITY)
-  if (el.attrs.start === undefined && el.attrs.end === undefined) throw new DavError(400)
   if (end <= start) throw new DavError(400)
   return { start, end }
 }
 
 /** The UTC offset of `zone` at `utc`, 0 without a zone: floating times are read in the calendar's zone (RFC 4791 §9.9). */
 export const zoneOffset = (zone: string | null, utc: number): number =>
-  zone === null || !Number.isFinite(utc) ? 0 : (intlTimeZones.offset(zone, utc) ?? 0)
+  zone === null ? 0 : (intlTimeZones.offset(zone, utc) as number)
 
 /** `[start, end)` overlaps a span; a zero-length span at `s` overlaps when `start <= s < end` (RFC 4791 §9.9). */
 export const overlaps = (s: number, e: number, start: number, end: number): boolean =>
@@ -50,17 +50,24 @@ export const overlaps = (s: number, e: number, start: number, end: number): bool
 
 /**
  * Whether an object's instances overlap `[start, end)`, from its index (D12): the instance spans inside the index
- * window, the overall span of a non-recurring object outside it. A recurring object the window does not cover is a
- * candidate until the expander re-checks it.
+ * window, the overall span of a non-recurring object outside it. A recurring object is a candidate when the index was
+ * built without the expander, or when the window does not cover the range.
  */
-export function indexOverlaps(index: CalendarIndex, start: number, end: number, zone: string | null): boolean {
-  let s = start
-  let e = end
-  if (index.floating) {
-    s += zoneOffset(zone, start)
-    e += zoneOffset(zone, end)
-  }
+export function indexOverlaps(
+  index: CalendarIndex,
+  start: number,
+  end: number,
+  zone: string | null,
+  expanded: boolean,
+): boolean {
+  const local = (t: number) => (index.floating && Number.isFinite(t) ? t + zoneOffset(zone, t) : t)
+  const s = local(start)
+  const e = local(end)
   if (index.start === null) return true
+  // without the expander a recurring object's index holds its first instance, RDATEs and overrides only (d1 C29):
+  // anything between its first start and its last end is a candidate
+  if (index.recurrence !== null && !expanded)
+    return e > index.start && (index.recurrence.until === null || s < index.recurrence.until)
   if (s >= index.window.start && e <= index.window.end)
     return index.instances.some((i) => overlaps(i.start, i.end, s, e))
   if (index.recurrence === null) return overlaps(index.start, index.end ?? Number.POSITIVE_INFINITY, s, e)
@@ -69,24 +76,15 @@ export function indexOverlaps(index: CalendarIndex, start: number, end: number, 
 
 /** The UTC instant of a DATE or DATE-TIME property value (TZID by IANA name, floating in `zone`). */
 export function propertyTime(p: JCalProperty, zone: string | null): number | null {
-  const value = p[3]
-  if (typeof value !== 'string') return null
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(Z)?)?$/.exec(value)
+  const m = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2})(Z)?)?$/.exec(String(p[3]))
   if (!m) return null
-  const local = Date.UTC(
-    +(m[1] as string),
-    +(m[2] as string) - 1,
-    +(m[3] as string),
-    +(m[4] ?? 0),
-    +(m[5] ?? 0),
-    +(m[6] ?? 0),
-  )
-  if (m[7]) return local
+  const local = `${m[1]}T${m[2] ?? '00:00:00'}`
+  const asUtc = Date.parse(`${local}Z`)
+  if (m[3]) return asUtc
   const tzid = p[1].tzid
   const iana = typeof tzid === 'string' ? ianaZoneFor(tzid) : zone
-  if (iana === null) return local
-  const local8601 = `${value.slice(0, 10)}T${m[4] ?? '00'}:${m[5] ?? '00'}:${m[6] ?? '00'}`
-  return intlTimeZones.toUtc(iana, local8601) ?? local
+  // a zone ianaZoneFor or the request accepted always converts
+  return iana === null ? asUtc : (intlTimeZones.toUtc(iana, local) as number)
 }
 
 /** The text a CALDAV:text-match compares: values joined by `,`, structured parts by `;`. */
@@ -196,7 +194,10 @@ export function zoneOfVtimezone(text: string): string {
   let tzid: unknown
   try {
     const ical = icalendarCodec.parse(new TextEncoder().encode(text))
-    tzid = ical[2].find((c) => c[0] === 'vtimezone')?.[1].find((p) => p[0] === 'tzid')?.[3]
+    // RFC 4791 §5.2.2: a valid VCALENDAR (RFC 5545 §3.6 VERSION and PRODID) with exactly one VTIMEZONE
+    const valid = ['version', 'prodid'].every((n) => ical[1].some((p) => p[0] === n))
+    if (valid && ical[2].length === 1 && ical[2][0]?.[0] === 'vtimezone')
+      tzid = ical[2][0][1].find((p) => p[0] === 'tzid')?.[3]
   } catch {
     throw new DavError(403, CAL('valid-calendar-data'))
   }
