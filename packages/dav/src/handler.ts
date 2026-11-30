@@ -20,6 +20,7 @@ import type { HttpClient } from 'haraka'
 import { calendarQuery, freeBusyQuery } from './caldav.ts'
 import { addressbookQuery } from './carddav.ts'
 import { multiget } from './reports.ts'
+import { getCalendarObject } from './calendar-data.ts'
 import { getAddressObject, isVCardType } from './vcard.ts'
 import type { DavConfig } from './config.ts'
 import {
@@ -503,8 +504,7 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     const ifNoneMatch = parseEtagList(req.request.headers.get('if-none-match'))
     if (ifNoneMatch === '*' || ifNoneMatch?.includes(o.etag))
       return new Response(null, { status: 304, headers: { etag } })
-    const { body, contentType } =
-      r.kind === 'addressbook' ? getAddressObject(req, o) : { body: o.data as Uint8Array, contentType: o.contentType }
+    const { body, contentType } = r.kind === 'addressbook' ? getAddressObject(req, o) : getCalendarObject(req, o)
     const headers: Record<string, string> = {
       'content-type': contentType,
       etag,

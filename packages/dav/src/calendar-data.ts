@@ -13,7 +13,7 @@ import {
 import { CAL, DavError } from './http.ts'
 import type { LiveProperty } from './props.ts'
 import type { DavRequest } from './resource.ts'
-import { child, elements, type XmlElement } from './xml.ts'
+import { child, elements, type XmlElement, x } from './xml.ts'
 
 const decoder = new TextDecoder()
 export const JCAL_TYPE = 'application/calendar+json'
@@ -204,4 +204,11 @@ export function zoneOfVtimezone(text: string): string {
   const zone = typeof tzid === 'string' ? ianaZoneFor(tzid) : null
   if (zone === null) throw new DavError(403, CAL('valid-calendar-data'))
   return zone
+}
+
+/** GET of a calendar object: `Accept: application/calendar+json` gives jCal (RFC 7265); CalDAV-Timezones applies. */
+export function getCalendarObject(req: DavRequest, o: StoredObject): { body: Uint8Array; contentType: string } {
+  const json = req.request.headers.get('accept')?.includes(JCAL_TYPE) === true
+  const { text, type } = calendarBytes(req, o, json ? x(CAL('calendar-data'), { 'content-type': JCAL_TYPE }) : null)
+  return { body: type === o.contentType ? (o.data as Uint8Array) : new TextEncoder().encode(text), contentType: type }
 }
