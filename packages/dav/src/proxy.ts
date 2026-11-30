@@ -17,9 +17,9 @@ import { textOf, type XmlElement, x } from './xml.ts'
 
 const PRESET = PRESETS.calendar
 
-export function proxyLevel(rights: Rights | undefined): ProxyAccess | null {
-  if (rights !== undefined && hasRights(rights, PRESET.write)) return 'write'
-  return rights !== undefined && hasRights(rights, PRESET.read) ? 'read' : null
+export function proxyLevel(rights: Rights = ''): ProxyAccess | null {
+  if (hasRights(rights, PRESET.write)) return 'write'
+  return hasRights(rights, PRESET.read) ? 'read' : null
 }
 
 const proxyHref = (account: AccountId, access: ProxyAccess) => davHref({ type: 'proxy', account, access })

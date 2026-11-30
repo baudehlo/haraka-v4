@@ -633,6 +633,11 @@ describe('finding people (RFC 3744 §9.4, calendarserver-principal-search)', () 
       `<cs:calendarserver-principal-search ${NS}><cs:search-token>erin</cs:search-token><d:prop><d:displayname/></d:prop></cs:calendarserver-principal-search>`,
     )
     assert.deepEqual([...props(erin).keys()], [`${P}/erin/`])
+    // groups have no calendars: the pickers find people only
+    const team = await search(
+      `<cs:calendarserver-principal-search ${NS}><cs:search-token>team</cs:search-token><d:prop><d:displayname/></d:prop></cs:calendarserver-principal-search>`,
+    )
+    assert.equal(props(team).size, 0)
     assert.equal(
       (await x.dav('bob', 'REPORT', `${P}/`, `<d:principal-property-search xmlns:d="DAV:"/>`, { depth: '0' })).status,
       400,
@@ -698,6 +703,48 @@ describe('sharing notifications (caldav-sharing notification collection)', () =>
     )
     const all = await x.dav('carol', 'PROPFIND', `${CAL}/carol/notification/`, undefined, { depth: '0' })
     assert.match(await all.text(), /Notifications/)
+    // a live share of an address book: its notification names the type and, for calendars, the components
+    await x.dav(
+      'alice',
+      'POST',
+      '/dav/addressbooks/alice/default/',
+      shareBody(`mailto:${email('carol')}`, 'read'),
+      SHARING,
+    )
+    await x.dav('alice', 'POST', `${CAL}/alice/notes/`, shareBody(`mailto:${email('carol')}`, 'read'), SHARING)
+    const now = await x.multistatus(
+      'carol',
+      'PROPFIND',
+      `${CAL}/carol/notification/`,
+      propfind(
+        '<cs:notificationtype/>',
+        '<d:getcontenttype/>',
+        '<d:owner/>',
+        '<d:current-user-privilege-set/>',
+        '<d:displayname/>',
+        '<d:nonsense/>',
+      ),
+      { depth: '1' },
+    )
+    const json = JSON.stringify(now)
+    assert.match(json, /"shared-type":"addressbook"/)
+    assert.match(json, /unbind/)
+    const live = await Promise.all(
+      [...props(now).keys()].slice(1).map(async (h) => (await x.dav('carol', 'GET', h)).text()),
+    )
+    assert.ok(live.some((b) => /comp name="VEVENT"/.test(b)))
+    assert.equal((await x.dav('carol', 'HEAD', [...props(now).keys()][1] as string)).status, 200)
+    assert.equal(
+      (await x.dav('carol', 'REPORT', `${CAL}/carol/notification/`, `<c:calendar-query ${NS}/>`)).status,
+      403,
+    )
+    const synced = await x.dav(
+      'carol',
+      'REPORT',
+      `${CAL}/carol/notification/`,
+      '<d:sync-collection xmlns:d="DAV:"><d:sync-token/></d:sync-collection>',
+    )
+    assert.match(await synced.text(), /getetag/)
   })
 })
 
@@ -741,5 +788,75 @@ describe("Apple's invite-reply (caldav-sharing)", () => {
       (await x.dav('carol', 'POST', `${CAL}/carol/`, '<d:x xmlns:d="DAV:"/>', { 'content-type': 'text/xml' })).status,
       400,
     )
+  })
+})
+
+describe('sharing details', () => {
+  it("hides another principal's delegations, refuses unknown principal URLs, shows CS:invite only with `a`", async () => {
+    const theirs = await x.multistatus(
+      'bob',
+      'PROPFIND',
+      `${P}/alice/`,
+      propfind('<cs:calendar-proxy-write-for/>', '<d:group-membership/>'),
+      { depth: '0' },
+    )
+    for (const p of [...props(theirs).values()][0]?.values() ?? []) assert.deepEqual(p.el.children, [])
+    assert.equal((await x.dav('alice', 'MKCALENDAR', `${CAL}/alice/details/`)).status, 201)
+    const share = (body: string) =>
+      x.dav('alice', 'POST', `${CAL}/alice/details/`, body, { 'content-type': 'text/xml' })
+    assert.equal((await share(shareBody(`${P}/nobody/`, 'read'))).status, 403)
+    assert.equal(
+      (
+        await share(
+          `<cs:share ${NS}><cs:set><d:href>mailto:${email('carol')}</d:href><cs:read-write/></cs:set></cs:share>`,
+        )
+      ).status,
+      200,
+    )
+    assert.equal((await x.dav('carol', 'PUT', `${CAL}/alice/details/c.ics`, ics('c'), ICS)).status, 201)
+    const invite = await prop('carol', `${CAL}/alice/details/`, '{http://calendarserver.org/ns/}invite', '<cs:invite/>')
+    assert.equal(invite?.status, 403)
+    const noMatch = await x.dav(
+      'bob',
+      'REPORT',
+      `${P}/`,
+      `<d:principal-property-search ${NS}><d:property-search><d:prop><d:displayname/></d:prop></d:property-search></d:principal-property-search>`,
+      { depth: '0' },
+    )
+    assert.equal(noMatch.status, 400)
+  })
+
+  it('leaves mailbox shares out of the notifications and answers each notification alone', async () => {
+    const erin = await x.actor('erin')
+    await x.sharing.dismissShareEvents(
+      erin,
+      (await x.sharing.shareEvents(erin)).map((e) => e.id),
+    )
+    const alice = await x.actor('alice')
+    const mail = await x.sharing.openMail(alice, 'alice' as AccountId)
+    const inbox = (await mail.mailboxes()).find((m) => m.name === 'INBOX')
+    await mail.setAcl(inbox?.id as never, { identifier: 'erin', rights: 'lr' })
+    assert.ok((await x.sharing.shareEvents(await x.actor('erin'))).some((e) => e.kind === 'mailbox'))
+    const none = await x.multistatus('erin', 'PROPFIND', `${CAL}/erin/notification/`, propfind('<cs:getctag/>'), {
+      depth: '1',
+    })
+    assert.equal(props(none).size, 1)
+    assert.match(JSON.stringify(none), /harakamail\.com\/ns\/sync/)
+    await x.dav('alice', 'POST', `${CAL}/alice/details/`, shareBody(`mailto:${email('erin')}`, 'read'), SHARING)
+    const list = await x.multistatus('erin', 'PROPFIND', `${CAL}/erin/notification/`, propfind('<d:getetag/>'), {
+      depth: '1',
+    })
+    const one = [...props(list).keys()][1] as string
+    const alone = await x.multistatus('erin', 'PROPFIND', one, propfind('<d:getetag/>', '<cs:getctag/>'), {
+      depth: '0',
+    })
+    assert.deepEqual([...props(alone).keys()], [one])
+    const sync = await x.dav(
+      'erin',
+      'REPORT',
+      `${CAL}/erin/notification/`,
+      '<d:sync-collection xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:sync-collection>',
+    )
+    assert.equal(sync.status, 207)
   })
 })

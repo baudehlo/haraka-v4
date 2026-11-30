@@ -44,7 +44,8 @@ async function notices(req: DavRequest): Promise<Notice[]> {
     const owner = await req.principalOf(e.account)
     // CalendarServer writes the host URL without its trailing slash
     const host = davHref({ type: 'collection', kind: home, account: e.account, name: e.name }).replace(/\/$/, '')
-    const rights = e.newRights ?? e.oldRights ?? ''
+    // a ShareEvent changes access: one side has rights
+    const rights = (e.newRights ?? e.oldRights) as string
     // the calendar as the user sees it now, when it still may: its display name and components
     const shared = await req
       .store(e.account)

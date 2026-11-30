@@ -6,8 +6,8 @@ import { CS, D, DavError, xmlResponse } from './http.ts'
 import { mountName } from './mounts.ts'
 import { DAV_PREFIX, type DavPath, davHref, parseDavPath } from './paths.ts'
 import { type DavResourceType, sharedPrivileges } from './privileges.ts'
-import { type DavRequest, needPrivileges, type Resource, requirePrivilege, resolve } from './resource.ts'
-import { child, elements, parseXml, textOf, XmlError, type XmlElement, x } from './xml.ts'
+import { type DavRequest, type Resource, requirePrivilege, resolve } from './resource.ts'
+import { child, elements, parseXml, textOf, type XmlElement, x } from './xml.ts'
 
 /**
  * Sharing over WebDAV (docs/s0-share/DESIGN.md §5.3, SH31): draft-pot-webdav-resource-sharing-04 `DAV:share-resource`
@@ -61,7 +61,7 @@ const isShareable = (r: Resource) => (r.type === 'calendar' || r.type === 'addre
 
 /** The ACL a holder of `a` may read; null when the user may not (403 for the property). */
 const aclOf = (r: Resource): readonly AclEntry[] | null =>
-  r.privileges.has('{DAV:}read-acl') ? (r.collection?.acl ?? []) : null
+  r.privileges.has('{DAV:}read-acl') ? ((r.collection as VisibleCollection).acl as readonly AclEntry[]) : null
 
 /** RFC 3744 §5.5 DAV:acl: the owner's protected ACE, then one per grantee, its privileges from its rights. */
 export async function aclProperty(r: Resource, req: DavRequest): Promise<XmlElement[] | 'forbidden'> {
@@ -129,8 +129,7 @@ export async function csInviteProperty(r: Resource, req: DavRequest): Promise<Xm
 }
 
 /** draft-pot §5.3.1 DAV:share-access: the owner's `shared-owner` or `not-shared`, a sharee's own access. */
-export function shareAccessProperty(r: Resource): XmlElement[] | null {
-  if (!isShareable(r)) return null
+export function shareAccessProperty(r: Resource): XmlElement[] {
   const c = r.collection as VisibleCollection
   if (r.rights === null) return [x(D(c.acl?.length ? 'shared-owner' : 'not-shared'))]
   return [x(D(accessOf(r.rights)))]
@@ -155,10 +154,21 @@ export function ownerUrl(r: Resource): string | null {
   })
 }
 
+/** A request body; anything but well-formed XML (or UTF-8) is a 400. */
+function xmlOf(bytes: Uint8Array): XmlElement {
+  try {
+    return parseXml(bytes)
+  } catch {
+    throw new DavError(400)
+  }
+}
+
 interface Change {
   readonly href: string
   readonly access: ShareAccess
 }
+
+const hrefIn = (el: XmlElement) => textOf(child(el, D('href')) ?? x(D('href'))).trim()
 
 /** The sharees of a `DAV:share-resource` or `CS:share` body. */
 function changesOf(body: XmlElement): Change[] {
@@ -166,7 +176,7 @@ function changesOf(body: XmlElement): Change[] {
     return elements(body, D('sharee')).map((s) => {
       const access = elements(child(s, D('share-access')) ?? x(D('share-access')))[0]?.local
       if (access !== 'read' && access !== 'read-write' && access !== 'no-access') throw new DavError(400)
-      return { href: textOf(child(s, D('href')) ?? x(D('href'))).trim(), access }
+      return { href: hrefIn(s), access }
     })
   if (body.name === CS('share'))
     return [
@@ -209,13 +219,7 @@ export async function granteeText(req: DavRequest, href: string): Promise<string
  * foreign and unshareable sharees get one answer, 403, before anything changes.
  */
 export async function shareResource(req: DavRequest, path: DavPath, bytes: Uint8Array): Promise<Response> {
-  let body: XmlElement
-  try {
-    body = parseXml(bytes)
-  } catch (err) {
-    if (err instanceof XmlError || err instanceof TypeError) throw new DavError(400)
-    throw err
-  }
+  const body = xmlOf(bytes)
   const r = await resolve(req, path)
   if (!r.exists) throw new DavError(404)
   if (!isShareable(r)) throw new DavError(403)
@@ -239,9 +243,9 @@ export async function shareResource(req: DavRequest, path: DavPath, bytes: Uint8
     await view
       .setAcl(id, { identifier: g.grantee, rights: g.rights || null } as never, req.origin, req.signal)
       .catch((err: unknown) => {
-        if (err instanceof GroupwareError && err.code === 'GW_NO_PERMISSION')
-          throw needPrivileges(r.href, '{DAV:}share')
-        if (err instanceof GroupwareError && err.code === 'GW_FORBIDDEN') throw new DavError(403)
+        // beyond what the store lets the user grant (SH4), or the owner named as a sharee
+        if (err instanceof GroupwareError && (err.code === 'GW_NO_PERMISSION' || err.code === 'GW_FORBIDDEN'))
+          throw new DavError(403)
         throw err
       })
   return new Response(null, { status: 200 })
@@ -252,15 +256,9 @@ export async function shareResource(req: DavRequest, path: DavPath, bytes: Uint8
  * accepting subscribes the user (the mount appears, SH30) and answers its URL in CS:shared-as; declining unsubscribes.
  */
 export async function inviteReply(req: DavRequest, bytes: Uint8Array): Promise<Response> {
-  let body: XmlElement
-  try {
-    body = parseXml(bytes)
-  } catch (err) {
-    if (err instanceof XmlError || err instanceof TypeError) throw new DavError(400)
-    throw err
-  }
+  const body = xmlOf(bytes)
   if (body.name !== CS('invite-reply')) throw new DavError(400)
-  const host = textOf(child(child(body, CS('hosturl')) ?? x(CS('hosturl')), D('href')) ?? x(D('href'))).trim()
+  const host = hrefIn(child(body, CS('hosturl')) ?? body)
   let pathname: string
   try {
     pathname = new URL(host, req.url).pathname

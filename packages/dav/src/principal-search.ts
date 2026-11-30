@@ -1,7 +1,7 @@
 import type { AccountId, Cancellable, TenantId } from '@haraka/core'
 import { CAL, CS, D, DavError, multistatus, propstatResponse, xmlResponse } from './http.ts'
 import { propRequestOf, propstats } from './props.ts'
-import { parseDavPath } from './paths.ts'
+import { type DavPath, parseDavPath } from './paths.ts'
 import { type DavRequest, resolve } from './resource.ts'
 import { child, elements, textOf, type XmlElement, x, XML_NS, clark } from './xml.ts'
 
@@ -126,9 +126,7 @@ export async function principalMatch(req: DavRequest, body: XmlElement, membersh
   const own = await resolve(req, { type: 'principal', account: req.principal.account })
   const responses = [propstatResponse(own.href, await propstats(own, req, pr))]
   for (const href of await memberships()) {
-    const path = parseDavPath(href)
-    if (path === null) continue
-    const r = await resolve(req, path)
+    const r = await resolve(req, parseDavPath(href) as DavPath)
     responses.push(propstatResponse(r.href, await propstats(r, req, pr)))
   }
   return multistatus(responses)
