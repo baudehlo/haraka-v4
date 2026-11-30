@@ -9,7 +9,8 @@ export const crlf = (s: string): string => `${s.replace(/\r?\n/g, '\r\n')}${s.en
 /** RFC figures indent continuation lines for layout: one fold, no extra blanks. */
 export const unindent = (s: string): string => s.replace(/\n[ \t]+/g, '\n ')
 
-export const ical = (...lines: string[]): Uint8Array => enc(crlf(['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', ...lines, 'END:VCALENDAR'].join('\n')))
+export const ical = (...lines: string[]): Uint8Array =>
+  enc(crlf(['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN', ...lines, 'END:VCALENDAR'].join('\n')))
 
 export const vevent = (...lines: string[]): Uint8Array =>
   ical('BEGIN:VEVENT', 'UID:u1', 'DTSTAMP:20240101T000000Z', ...lines, 'END:VEVENT')

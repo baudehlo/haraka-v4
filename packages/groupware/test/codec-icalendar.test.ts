@@ -8,7 +8,9 @@ import { decodeText, foldLine, parseContentLine, unfoldBytes } from '../src/code
 import { crlf, dec, enc, ical, sameTree, vevent } from './support/codec.ts'
 
 /** RFC 5545 and RFC 7265 examples, extracted from the RFC text (fixtures/rfc-corpus.json). */
-const corpus = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures/rfc-corpus.json'), 'utf8')) as Record<string, string[]>
+const corpus = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, 'fixtures/rfc-corpus.json'), 'utf8'),
+) as Record<string, string[]>
 
 const unfold = (b: Uint8Array) => dec(b).replaceAll('\r\n ', '')
 const reparse = (j: JCal) => parseICalendar(serializeICalendar(j))
@@ -21,7 +23,21 @@ const invalid = (f: () => unknown, reason: string) =>
 describe('content lines', () => {
   it('unfolds CRLF, LF and CR folds before decoding, so a fold inside a UTF-8 sequence survives', () => {
     const euro = enc('€')
-    const bytes = new Uint8Array([...enc('A:x'), euro[0] as number, 0x0d, 0x0a, 0x20, euro[1] as number, euro[2] as number, 0x0a, 0x09, 0x79, 0x0d, 0x20, 0x7a])
+    const bytes = new Uint8Array([
+      ...enc('A:x'),
+      euro[0] as number,
+      0x0d,
+      0x0a,
+      0x20,
+      euro[1] as number,
+      euro[2] as number,
+      0x0a,
+      0x09,
+      0x79,
+      0x0d,
+      0x20,
+      0x7a,
+    ])
     assert.equal(decodeText(unfoldBytes(bytes)), 'A:x€yz')
   })
 
@@ -63,7 +79,9 @@ describe('content lines', () => {
 
 describe('iCalendar parse and serialise (RFC 5545, RFC 7265)', () => {
   it('reads RFC 7265 Appendix B.1 as its jCal', () => {
-    const src = crlf('BEGIN:VCALENDAR\nCALSCALE:GREGORIAN\nPRODID:-//Example Inc.//Example Calendar//EN\nVERSION:2.0\nBEGIN:VEVENT\nDTSTAMP:20080205T191224Z\nDTSTART:20081006\nSUMMARY:Planning meeting\nUID:4088E990AD89CB3DBB484909\nEND:VEVENT\nEND:VCALENDAR')
+    const src = crlf(
+      'BEGIN:VCALENDAR\nCALSCALE:GREGORIAN\nPRODID:-//Example Inc.//Example Calendar//EN\nVERSION:2.0\nBEGIN:VEVENT\nDTSTAMP:20080205T191224Z\nDTSTART:20081006\nSUMMARY:Planning meeting\nUID:4088E990AD89CB3DBB484909\nEND:VEVENT\nEND:VCALENDAR',
+    )
     assert.deepEqual(parseICalendar(enc(src)), [
       'vcalendar',
       [
@@ -167,13 +185,30 @@ END:VCALENDAR`
         'rrule',
         {},
         'recur',
-        { freq: 'YEARLY', bymonth: ['3L', 4], byday: ['-1SU', '2MO'], bysetpos: [1, -1], wkst: 'SU', 'x-name': 'x', until: '2024-01-01' },
+        {
+          freq: 'YEARLY',
+          bymonth: ['3L', 4],
+          byday: ['-1SU', '2MO'],
+          bysetpos: [1, -1],
+          wkst: 'SU',
+          'x-name': 'x',
+          until: '2024-01-01',
+        },
       ],
       ['freebusy', {}, 'period', ['1997-03-08T16:00:00Z', 'PT3H'], ['1997-03-08T20:00:00Z', '1997-03-08T21:00:00Z']],
       ['x-u', {}, 'unknown', 'raw\\,kept'],
     ])
     const out = unfold(serializeICalendar(parseICalendar(b)))
-    for (const l of ['DTSTART;VALUE=DATE:20240102', 'X-T;VALUE=TIME:123000Z', 'X-B;VALUE=BOOLEAN:TRUE', 'X-F;VALUE=FLOAT:-1.5', 'GEO:1.5;-2', 'TZOFFSETFROM:+013000', 'X-U:raw\\,kept', 'REQUEST-STATUS:3.7;Invalid calendar user;ATTENDEE:\\;x'])
+    for (const l of [
+      'DTSTART;VALUE=DATE:20240102',
+      'X-T;VALUE=TIME:123000Z',
+      'X-B;VALUE=BOOLEAN:TRUE',
+      'X-F;VALUE=FLOAT:-1.5',
+      'GEO:1.5;-2',
+      'TZOFFSETFROM:+013000',
+      'X-U:raw\\,kept',
+      'REQUEST-STATUS:3.7;Invalid calendar user;ATTENDEE:\\;x',
+    ])
       assert.ok(out.includes(`${l}\r\n`), l)
     assert.match(out, /RRULE:FREQ=YEARLY;BYMONTH=3L,4;BYDAY=-1SU,2MO;BYSETPOS=1,-1;WKST=SU;X-NAME=x;UNTIL=20240101/)
   })
@@ -199,7 +234,12 @@ END:VCALENDAR`
             ['description', {}, 'text', 'a\r\nb'],
             ['x-f', {}, 'float', 1e-7],
             ['priority', {}, 'integer', 2.9],
-            ['attendee', { 'delegated-to': ['mailto:a@x', 'mailto:b@x'], cn: 'Doe, J "Q"' }, 'cal-address', 'mailto:c@x'],
+            [
+              'attendee',
+              { 'delegated-to': ['mailto:a@x', 'mailto:b@x'], cn: 'Doe, J "Q"' },
+              'cal-address',
+              'mailto:c@x',
+            ],
             ['rrule', {}, 'recur', { until: '2024-01-01T00:00:00Z', freq: 'DAILY' }],
           ],
           [],
@@ -215,11 +255,25 @@ END:VCALENDAR`
   })
 
   it('tolerates client quirks: bare LF, lower-case names, no VERSION, date-only DTSTART, blank lines', () => {
-    const j = parseICalendar(enc('begin:vcalendar\nbegin:vevent\nuid:x\n\ndtstart:20240101\nexdate:20240102,20240103\nend:vevent\nend:vcalendar\n'))
+    const j = parseICalendar(
+      enc(
+        'begin:vcalendar\nbegin:vevent\nuid:x\n\ndtstart:20240101\nexdate:20240102,20240103\nend:vevent\nend:vcalendar\n',
+      ),
+    )
     assert.deepEqual(j, [
       'vcalendar',
       [],
-      [['vevent', [['uid', {}, 'text', 'x'], ['dtstart', {}, 'date', '2024-01-01'], ['exdate', {}, 'date', '2024-01-02', '2024-01-03']], []]],
+      [
+        [
+          'vevent',
+          [
+            ['uid', {}, 'text', 'x'],
+            ['dtstart', {}, 'date', '2024-01-01'],
+            ['exdate', {}, 'date', '2024-01-02', '2024-01-03'],
+          ],
+          [],
+        ],
+      ],
     ])
   })
 
@@ -230,14 +284,27 @@ END:VCALENDAR`
     assert.deepEqual(prop(vevent('X-T;VALUE=TIME:25'), 'x-t'), ['x-t', {}, 'unknown', '25'])
     assert.deepEqual(prop(vevent('GEO:1;2;3'), 'geo'), ['geo', {}, 'unknown', '1;2;3'])
     assert.deepEqual(prop(vevent('GEO:north;2'), 'geo'), ['geo', {}, 'unknown', 'north;2'])
-    assert.deepEqual(prop(vevent('X-P;VALUE=PERIOD:20240101T000000Z'), 'x-p'), ['x-p', {}, 'unknown', '20240101T000000Z'])
+    assert.deepEqual(prop(vevent('X-P;VALUE=PERIOD:20240101T000000Z'), 'x-p'), [
+      'x-p',
+      {},
+      'unknown',
+      '20240101T000000Z',
+    ])
     invalid(() => parseICalendar(vevent('DTSTART:20241301T000000')), 'date')
     invalid(() => parseICalendar(vevent('DTSTART:20240230')), 'date')
     invalid(() => parseICalendar(vevent('DTSTART:20240101T250000')), 'date')
     invalid(() => parseICalendar(vevent('DURATION:P1X')), 'date')
     invalid(() => parseICalendar(vevent('DURATION:PT')), 'date')
     invalid(() => parseICalendar(vevent('TZOFFSETTO:+1')), 'date')
-    for (const r of ['FREQ', 'COUNT=1', 'FREQ=DAILY;FREQ=DAILY', 'FREQ=DAILY;UNTIL=soon', 'FREQ=DAILY;BYDAY=XX', 'FREQ=DAILY;BYHOUR=a', 'FREQ=DAILY;COUNT=1,2'])
+    for (const r of [
+      'FREQ',
+      'COUNT=1',
+      'FREQ=DAILY;FREQ=DAILY',
+      'FREQ=DAILY;UNTIL=soon',
+      'FREQ=DAILY;BYDAY=XX',
+      'FREQ=DAILY;BYHOUR=a',
+      'FREQ=DAILY;COUNT=1,2',
+    ])
       invalid(() => parseICalendar(vevent(`RRULE:${r}`)), 'recurrence')
   })
 
@@ -260,8 +327,19 @@ END:VCALENDAR`
   })
 
   it('adds VALUE only when the type is not the default, and never for unknown', () => {
-    const j: JCal = ['vcalendar', [['x-a', {}, 'unknown', 'v'], ['url', {}, 'uri', 'http://x'], ['x-b', {}, 'text', 'q']], []]
-    assert.equal(dec(serializeICalendar(j)), 'BEGIN:VCALENDAR\r\nX-A:v\r\nURL:http://x\r\nX-B;VALUE=TEXT:q\r\nEND:VCALENDAR\r\n')
+    const j: JCal = [
+      'vcalendar',
+      [
+        ['x-a', {}, 'unknown', 'v'],
+        ['url', {}, 'uri', 'http://x'],
+        ['x-b', {}, 'text', 'q'],
+      ],
+      [],
+    ]
+    assert.equal(
+      dec(serializeICalendar(j)),
+      'BEGIN:VCALENDAR\r\nX-A:v\r\nURL:http://x\r\nX-B;VALUE=TEXT:q\r\nEND:VCALENDAR\r\n',
+    )
   })
   it('refuses the RFC 5545 RDATE example erratum', () => {
     const line = wrapped.find(errata) as string
@@ -269,7 +347,15 @@ END:VCALENDAR`
   })
 
   it('reads an absolute TRIGGER written without VALUE=DATE-TIME (RFC 5545 §4 example)', () => {
-    const b = ical('BEGIN:VTODO', 'UID:t', 'BEGIN:VALARM', 'ACTION:AUDIO', 'TRIGGER:19980403T120000Z', 'END:VALARM', 'END:VTODO')
+    const b = ical(
+      'BEGIN:VTODO',
+      'UID:t',
+      'BEGIN:VALARM',
+      'ACTION:AUDIO',
+      'TRIGGER:19980403T120000Z',
+      'END:VALARM',
+      'END:VTODO',
+    )
     const alarm = ((parseICalendar(b)[2][0] as JCal)[2][0] as JCal)[1]
     assert.deepEqual(alarm[1], ['trigger', {}, 'date-time', '1998-04-03T12:00:00Z'])
   })

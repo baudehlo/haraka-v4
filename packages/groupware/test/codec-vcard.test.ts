@@ -8,7 +8,9 @@ import { basicDateTime, vcardDate, vcardDateAndOrTime, vcardDateTime, vcardTime 
 import { crlf, dec, enc, sameTree, vcard } from './support/codec.ts'
 
 /** RFC 6350 and RFC 2426 examples, extracted from the RFC text (fixtures/rfc-corpus.json). */
-const corpus = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures/rfc-corpus.json'), 'utf8')) as Record<string, string[]>
+const corpus = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, 'fixtures/rfc-corpus.json'), 'utf8'),
+) as Record<string, string[]>
 
 const props = (doc: VCardDocument) => doc.card[1].slice(1)
 const prop = (doc: VCardDocument, name: string) => doc.card[1].find((p) => p[0] === name)
@@ -91,7 +93,15 @@ describe('vCard parse and serialise (RFC 6350, RFC 2426, RFC 7095)', () => {
 
   it('reads the RFC 7095 §3.3.1.3 structured values and groups', () => {
     const doc = parseVCard(
-      vcard('4.0', 'CONTACT.FN:Mr. John Q. Public\\, Esq.', 'ADR:;;My Street,Left Side,Second Shack;Hometown;PA;18252;U.S.A.', 'GENDER:F;grrrl', 'GENDER:M', 'ORG:ABC\\, Inc.', 'N;SORT-AS="Harten,Rene":van der Harten;Rene;J.;Sir;R.D.O.N.'),
+      vcard(
+        '4.0',
+        'CONTACT.FN:Mr. John Q. Public\\, Esq.',
+        'ADR:;;My Street,Left Side,Second Shack;Hometown;PA;18252;U.S.A.',
+        'GENDER:F;grrrl',
+        'GENDER:M',
+        'ORG:ABC\\, Inc.',
+        'N;SORT-AS="Harten,Rene":van der Harten;Rene;J.;Sir;R.D.O.N.',
+      ),
     )
     assert.deepEqual(props(doc), [
       ['fn', { group: 'contact' }, 'text', 'Mr. John Q. Public, Esq.'],
@@ -105,7 +115,18 @@ describe('vCard parse and serialise (RFC 6350, RFC 2426, RFC 7095)', () => {
   })
 
   it('keeps unknown properties raw (RFC 7095 §5.3) and types extension values it knows', () => {
-    const doc = parseVCard(vcard('4.0', 'X-COFFEE-DATA:Stenophylla;Guinea\\,Africa', 'GENDER;X-PROBABILITY=0.8:M', 'X-KARMA;VALUE=integer:95', 'X-T;VALUE=boolean:FALSE', 'X-F;VALUE=float:1.5', 'X-O;VALUE=utc-offset:-0500', 'X-D;VALUE=date:19960415'))
+    const doc = parseVCard(
+      vcard(
+        '4.0',
+        'X-COFFEE-DATA:Stenophylla;Guinea\\,Africa',
+        'GENDER;X-PROBABILITY=0.8:M',
+        'X-KARMA;VALUE=integer:95',
+        'X-T;VALUE=boolean:FALSE',
+        'X-F;VALUE=float:1.5',
+        'X-O;VALUE=utc-offset:-0500',
+        'X-D;VALUE=date:19960415',
+      ),
+    )
     assert.deepEqual(props(doc), [
       ['x-coffee-data', {}, 'unknown', 'Stenophylla;Guinea\\,Africa'],
       ['gender', { 'x-probability': '0.8' }, 'text', 'M'],
@@ -116,7 +137,14 @@ describe('vCard parse and serialise (RFC 6350, RFC 2426, RFC 7095)', () => {
       ['x-d', {}, 'date', '1996-04-15'],
     ])
     const out = unfold(serializeVCard(doc))
-    for (const l of ['X-COFFEE-DATA:Stenophylla;Guinea\\,Africa', 'X-KARMA;VALUE=integer:95', 'X-T;VALUE=boolean:FALSE', 'X-F;VALUE=float:1.5', 'X-O;VALUE=utc-offset:-0500', 'X-D;VALUE=date:19960415'])
+    for (const l of [
+      'X-COFFEE-DATA:Stenophylla;Guinea\\,Africa',
+      'X-KARMA;VALUE=integer:95',
+      'X-T;VALUE=boolean:FALSE',
+      'X-F;VALUE=float:1.5',
+      'X-O;VALUE=utc-offset:-0500',
+      'X-D;VALUE=date:19960415',
+    ])
       assert.ok(out.includes(`${l}\r\n`), l)
   })
 
@@ -198,13 +226,31 @@ describe('vCard parse and serialise (RFC 6350, RFC 2426, RFC 7095)', () => {
     ])
       assert.ok(v3.includes(`${l}\r\n`), `${l} in ${v3}`)
     const v4 = unfold(serializeVCard(doc, '4.0'))
-    for (const l of ['VERSION:4.0', 'item1.EMAIL;TYPE=internet,work;PREF=1:john@acme.com', 'BDAY:--0315', 'GEO:geo:37.386013,-122.082932', 'TZ;VALUE=utc-offset:-0500', 'PHOTO:data:image/jpeg;base64,AAEC', 'KIND:group', 'MEMBER:urn:uuid:abc', 'UID;VALUE=text:abc-123'])
+    for (const l of [
+      'VERSION:4.0',
+      'item1.EMAIL;TYPE=internet,work;PREF=1:john@acme.com',
+      'BDAY:--0315',
+      'GEO:geo:37.386013,-122.082932',
+      'TZ;VALUE=utc-offset:-0500',
+      'PHOTO:data:image/jpeg;base64,AAEC',
+      'KIND:group',
+      'MEMBER:urn:uuid:abc',
+      'UID;VALUE=text:abc-123',
+    ])
       assert.ok(v4.includes(`${l}\r\n`), `${l} in ${v4}`)
     assert.ok(sameTree(parseVCard(serializeVCard(doc)).card, doc.card))
   })
 
   it('writes 4.0-only forms for 3.0 clients: tel: URIs as text, PREF other than 1 dropped', () => {
-    const doc = parseVCard(vcard('4.0', 'TEL;VALUE=uri;PREF=2:tel:+1-555', 'EMAIL;PREF=1;TYPE=work:a@x', 'GEO:geo:1,2;crs=wgs84', 'X-T;VALUE=date-time:20240101T101010Z'))
+    const doc = parseVCard(
+      vcard(
+        '4.0',
+        'TEL;VALUE=uri;PREF=2:tel:+1-555',
+        'EMAIL;PREF=1;TYPE=work:a@x',
+        'GEO:geo:1,2;crs=wgs84',
+        'X-T;VALUE=date-time:20240101T101010Z',
+      ),
+    )
     const v3 = unfold(serializeVCard(doc, '3.0'))
     assert.ok(v3.includes('\r\nTEL:+1-555\r\n'), v3)
     assert.ok(v3.includes('\r\nEMAIL;TYPE=work,pref:a@x\r\n'), v3)
@@ -231,7 +277,13 @@ describe('vCard parse and serialise (RFC 6350, RFC 2426, RFC 7095)', () => {
   it('writes the version first, groups as prefixes and folds long lines', () => {
     const doc: VCardDocument = {
       version: '4.0',
-      card: ['vcard', [['version', {}, 'text', '4.0'], ['note', { group: 'g1', 'x-a': ['b', 'c'] }, 'text', 'n'.repeat(90)] as JCardProperty]],
+      card: [
+        'vcard',
+        [
+          ['version', {}, 'text', '4.0'],
+          ['note', { group: 'g1', 'x-a': ['b', 'c'] }, 'text', 'n'.repeat(90)] as JCardProperty,
+        ],
+      ],
     }
     const out = dec(serializeVCard(doc))
     assert.match(out, /^BEGIN:VCARD\r\nVERSION:4\.0\r\ng1\.NOTE;X-A=b,c:n+\r\n n+\r\nEND:VCARD\r\n$/)

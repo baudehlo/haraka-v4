@@ -231,9 +231,11 @@ function alarmComponent(id: string, a: Alert, zones: TimeZoneSource): JCalCompon
   if (a.acknowledged !== undefined) w.addAt('acknowledged', 'acknowledged', {}, 'date-time', a.acknowledged)
   for (const [key, rel] of Object.entries(a.relatedTo ?? {})) relatedProp(w, key, rel.relation)
   // RFC 5545 §3.6.6: DISPLAY and EMAIL alarms need a DESCRIPTION, EMAIL also a SUMMARY.
-  if (!preserved.some((q) => q[0] === 'description') && (a.action ?? 'display') !== 'audio')
+  if (!ic) {
     w.add('description', {}, 'text', 'Reminder')
-  if (a.action === 'email' && !preserved.some((q) => q[0] === 'summary')) w.add('summary', {}, 'text', 'Reminder')
+    if (a.action === 'email') w.add('summary', {}, 'text', 'Reminder')
+  }
+  jsprops(w, a as unknown as Obj, ALERT_KEYS, '')
   return ['valarm', [...w.props, ...preserved], [...(ic?.components ?? [])]]
 }
 
@@ -252,35 +254,31 @@ function locationProps(w: Writer, ev: JSCalendarEvent): JCalComponent[] {
   const comps: JCalComponent[] = []
   let haveLocation = false
   let haveGeo = false
-  const geoProp = (path: string, id: string | null, coordinates: string | undefined): boolean => {
-    const geo = /^geo:([-+]?[\d.]+),([-+]?[\d.]+)$/.exec(coordinates ?? '')
-    if (!geo || haveGeo) return false
-    haveGeo = true
-    const params: Params = id !== null && uuidV5(JSCALENDAR_NS, `${geo[1]};${geo[2]}`) !== id ? { jsid: id } : {}
-    w.addAt(path, 'geo', params, 'float', [Number(geo[1]), Number(geo[2])])
-    return true
-  }
   for (const [id, loc] of Object.entries(ev.locations ?? {})) {
-    if (!loc.iCalendar && extra(w.ic, `locations/${id}`)?.name === 'geo' && loc.name === undefined) {
-      if (geoProp(`locations/${id}`, id, loc.coordinates)) continue
-    } else if (
-      !loc.iCalendar &&
-      !haveLocation &&
-      loc.name !== undefined &&
-      (loc.coordinates === undefined || !haveGeo)
-    ) {
+    const geo = /^geo:([-+]?[\d.]+),([-+]?[\d.]+)$/.exec(loc.coordinates ?? '')
+    const geoMarked = extra(w.ic, `locations/${id}/coordinates`)?.name === 'geo'
+    const asLocation =
+      !loc.iCalendar && !haveLocation && loc.name !== undefined && (!loc.coordinates || (geo && !haveGeo))
+    const asGeo = !loc.iCalendar && loc.name === undefined && geo && geoMarked && !haveGeo
+    if (!asLocation && !asGeo) {
+      comps.push(vlocation(id, loc))
+      continue
+    }
+    if (asLocation) {
       haveLocation = true
       w.addAt(
         `locations/${id}`,
         'location',
-        uuidV5(JSCALENDAR_NS, loc.name) === id ? {} : { jsid: id },
+        uuidV5(JSCALENDAR_NS, loc.name as string) === id ? {} : { jsid: id },
         'text',
-        loc.name,
+        loc.name as string,
       )
-      if (loc.coordinates === undefined || geoProp(`locations/${id}/coordinates`, null, loc.coordinates)) continue
-      throw invalid('syntax', `location ${id}: coordinates are not a geo: URI with two numbers`)
     }
-    comps.push(vlocation(id, loc))
+    if (geo) {
+      haveGeo = true
+      const own = asGeo && uuidV5(JSCALENDAR_NS, `${geo[1]};${geo[2]}`) !== id
+      w.addAt(`locations/${id}/coordinates`, 'geo', own ? { jsid: id } : {}, 'float', [Number(geo[1]), Number(geo[2])])
+    }
   }
   return comps
 }
@@ -301,6 +299,58 @@ function vlocation(id: string, loc: Location): JCalComponent {
   }
   linkProps(w, loc.links)
   return ['vlocation', [...w.props, ...preserved], [...(ic?.components ?? [])]]
+}
+
+const EVENT_KEYS = new Set([
+  '@type',
+  'uid',
+  'version',
+  'relatedTo',
+  'prodId',
+  'created',
+  'updated',
+  'sequence',
+  'method',
+  'title',
+  'description',
+  'descriptionContentType',
+  'showWithoutTime',
+  'locations',
+  'mainLocationId',
+  'virtualLocations',
+  'links',
+  'locale',
+  'keywords',
+  'categories',
+  'color',
+  'recurrenceId',
+  'recurrenceIdTimeZone',
+  'recurrenceRule',
+  'recurrenceOverrides',
+  'priority',
+  'freeBusyStatus',
+  'privacy',
+  'organizerCalendarAddress',
+  'sentBy',
+  'participants',
+  'alerts',
+  'start',
+  'timeZone',
+  'duration',
+  'endTimeZone',
+  'status',
+  'iCalendar',
+])
+const ALERT_KEYS = new Set(['@type', 'trigger', 'acknowledged', 'relatedTo', 'action', 'iCalendar'])
+const LINK_KEYS = new Set(['@type', 'href', 'contentType', 'size', 'rel', 'display', 'title', 'blobId'])
+
+const pointer = (...segs: string[]) => segs.map((x) => x.replaceAll('~', '~0').replaceAll('/', '~1')).join('/')
+
+/** Properties without an iCalendar form as JSPROP (§4.2.5), with pointers relative to the component. */
+function jsprops(w: Writer, obj: Obj, known: ReadonlySet<string>, prefix: string): void {
+  for (const [k, v] of Object.entries(obj))
+    if (!known.has(k) && v !== undefined && v !== null)
+      w.add('jsprop', { jsptr: `${prefix}${pointer(k)}` }, 'text', JSON.stringify(v))
 }
 
 const RULE_PART: ReadonlyArray<[keyof RecurrenceRule, string]> = [
@@ -446,6 +496,9 @@ function eventComponent(
     w.addAt(`virtualLocations/${id}`, 'conference', params, 'uri', vl.uri)
   }
   linkProps(w, ev.links)
+  jsprops(w, ev as unknown as Obj, EVENT_KEYS, '')
+  for (const [id, link] of Object.entries(ev.links ?? {}))
+    jsprops(w, link as unknown as Obj, LINK_KEYS, `${pointer('links', id)}/`)
   const alarms = Object.entries(ev.alerts ?? {}).map(([id, a]) => alarmComponent(id, a, zones))
   const vtz = new Set((ic?.components ?? []).filter((c) => c[0] === 'vtimezone'))
   const comps = [...alarms, ...participantComps, ...locationComps, ...(ic?.components ?? []).filter((c) => !vtz.has(c))]

@@ -281,6 +281,7 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
   let haveDescription = false
   let haveLocation: string | null = null
   let geo: JCalProperty | null = null
+  let derivedLocation: string | null = null
   const ownerAttendee = props.some((p) => p[0] === 'attendee' && param(p[1], 'owner')?.toUpperCase() === 'TRUE')
   const styled = props.some(
     (p) => p[0] === 'styled-description' && param(p[1], 'derived')?.toUpperCase() !== 'TRUE' && styledConverts(p),
@@ -503,6 +504,7 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
       }
       case 'location':
         if (param(params, 'derived')?.toUpperCase() === 'TRUE' && subs.some((c) => c[0] === 'vlocation')) {
+          derivedLocation = String(value)
           ical.keep(prop)
           break
         }
@@ -535,16 +537,9 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
         else ical.keep(prop)
         break
       }
-      case 'jsprop': {
-        const ptr = param(params, 'jsptr')
-        try {
-          if (ptr !== undefined) jsprops.push([ptr, JSON.parse(String(value))])
-          else ical.keep(prop)
-        } catch {
-          ical.keep(prop)
-        }
+      case 'jsprop':
+        jsprop(prop, ical, jsprops)
         break
-      }
       case 'jsid':
         break
       default:
@@ -560,7 +555,7 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
     } else {
       const id = uuidKey(geo)
       locations[id] = { '@type': 'Location', coordinates: coords }
-      ical.converted_(`locations/${id}`, geo, ['jsid'], true)
+      ical.converted_(`locations/${id}/coordinates`, geo, ['jsid'], true)
     }
   }
   if (start?.isDate && !has('dtend') && !has('duration')) ev.duration = 'P1D'
@@ -589,6 +584,10 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
     if (vtz && !ical.components.includes(vtz)) ical.components.push(vtz)
   }
   if (haveLocation !== null && subs.some((c) => c[0] === 'vlocation')) ev.mainLocationId = haveLocation
+  else if (derivedLocation !== null) {
+    const main = Object.entries(locations).find(([, l]) => l.name === derivedLocation)
+    if (main) ev.mainLocationId = main[0]
+  }
 
   const put = (k: string, v: object) => {
     if (Object.keys(v).length > 0) ev[k] = v
@@ -606,6 +605,17 @@ function convertEvent(comp: JCalComponent, ctx: Ctx): EventParts {
   if (icalProp) ev.iCalendar = icalProp
   for (const [ptr, v] of jsprops) applyNew(ev, ptr, v)
   return { event: ev, comp }
+}
+
+/** JSPROP (§4.2.5): a JSCalendar property as JSON; kept as iCalendar when it does not parse. */
+function jsprop(prop: JCalProperty, ical: IcalCollector, out: [string, unknown][]): void {
+  const ptr = param(prop[1], 'jsptr')
+  try {
+    if (ptr === undefined) throw new Error('no JSPTR')
+    out.push([ptr, JSON.parse(String(prop[3]))])
+  } catch {
+    ical.keep(prop)
+  }
 }
 
 const styledConverts = (p: JCalProperty): boolean => {
@@ -684,6 +694,7 @@ function convertAlarms(alarms: readonly JCalComponent[]): Record<string, Alert> 
     const alert: Obj = { '@type': 'Alert' }
     const ical = new IcalCollector('valarm')
     const relatedTo: Record<string, Relation> = {}
+    const jsprops: [string, unknown][] = []
     for (const prop of c[1]) {
       const [name, params, type] = prop
       const value = prop[3] as JCalValue
@@ -711,13 +722,15 @@ function convertAlarms(alarms: readonly JCalComponent[]): Record<string, Alert> 
           relation: set(paramList(params, 'reltype').map((r) => r.toLowerCase())),
         } as Relation
         ical.converted_(`relatedTo/${key}`, prop, ['reltype'])
-      } else if (name !== 'jsid' && !(name === 'uid' && String(value) === keyOf(c))) ical.keep(prop)
+      } else if (name === 'jsprop') jsprop(prop, ical, jsprops)
+      else if (name !== 'jsid') ical.keep(prop)
     }
     for (const sub of c[2]) ical.components.push(sub)
     if (Object.keys(relatedTo).length > 0) alert.relatedTo = relatedTo
     const ic = ical.build()
     if (ic) alert.iCalendar = ic
     alert.trigger ??= { '@type': 'OffsetTrigger', offset: 'PT0S' }
+    for (const [ptr, v] of jsprops) applyNew(alert, ptr, v)
     out[keyOf(c)] = alert as unknown as Alert
   }
   return out
@@ -766,7 +779,7 @@ function convertParticipantComponent(
       const l = convertLink(pr, ical, '')
       if (l) links[l[0]] = l[1]
       else ical.keep(pr)
-    } else if (name !== 'jsid' && !(name === 'uid' && String(pr[3]) === key)) ical.keep(pr)
+    } else if (name !== 'jsid') ical.keep(pr)
   }
   for (const sub of c[2]) ical.components.push(sub)
   if (Object.keys(links).length > 0) p.links = links
@@ -795,13 +808,13 @@ function convertVLocation(c: JCalComponent): [string, Location] {
       const l = convertLink(pr, ical, '')
       if (l) links[l[0]] = l[1]
       else ical.keep(pr)
-    } else if (name !== 'jsid' && !(name === 'uid' && String(pr[3]) === key)) ical.keep(pr)
+    } else if (name !== 'jsid') ical.keep(pr)
   }
   for (const sub of c[2]) ical.components.push(sub)
   if (types.length > 0) loc.locationTypes = set(types)
   if (Object.keys(links).length > 0) loc.links = links
-  const ic = ical.build()
-  if (ic) loc.iCalendar = ic
+  // §3.5: the iCalendar property names the component the Location came from, even when it holds nothing else.
+  loc.iCalendar = ical.build() ?? { '@type': 'ICalComponent', name: 'vlocation' }
   return [key, loc as unknown as Location]
 }
 
