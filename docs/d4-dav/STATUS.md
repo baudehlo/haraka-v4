@@ -16,6 +16,8 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
   addressbook-query (prop-filter, param-filter, text-match with three collations, is-not-defined, anyof/allof, limit),
   addressbook-multiget, address-data with vCard 3.0/4.0 conversion and property selection, GET negotiation,
   no-uid-conflict with the existing href.
+- Groupware quota (D28) from the directory's STORAGE limit less mail usage (507 DAV:quota-not-exceeded); other users'
+  principals readable through `principalByAccount`.
 - Composition: the `store` service provides `groupwareServiceRef` on the same driver with `dav.ini` limits and names;
   `@haraka/dav` in quickstart and `examples/suite` services; `dav.ini` written by quickstart. The in-process SQLite
   driver is now closed on drain.
@@ -31,7 +33,6 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
 
 ## Gaps
 
-- No groupware quota (V14) and no other users' principals (V4): both wait for a directory lookup by account (R2).
 - Store processes do not shut down after an account was opened (R3, store-sqlite).
 - CalDAVTester differences worth closing: control characters and repeated UIDs accepted by the codec (R5).
 - No expand-property / principal-property-search REPORTs (iOS uses them for discovery niceties, not for sync).

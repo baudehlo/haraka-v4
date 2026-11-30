@@ -63,7 +63,7 @@ export interface DavFixture {
 }
 
 export function davFixture(
-  options: Partial<Pick<DavHandlerOptions, 'parser' | 'vcard' | 'now' | 'maxOpenAccounts'>> & {
+  options: Partial<Pick<DavHandlerOptions, 'parser' | 'vcard' | 'now' | 'maxOpenAccounts' | 'principalOf'>> & {
     config?: Record<string, unknown>
     groupware?: GroupwareService
     vcard?: VCardCodec
@@ -89,6 +89,7 @@ export function davFixture(
     vcard: 'vcard' in options ? options.vcard : vcardCodec,
     ...(options.now && { now: options.now }),
     ...(options.maxOpenAccounts && { maxOpenAccounts: options.maxOpenAccounts }),
+    ...(options.principalOf && { principalOf: options.principalOf }),
   })
   const request: DavFixture['request'] = (method, path, opts = {}) => {
     const user = opts.user === undefined ? 'alice' : opts.user

@@ -45,6 +45,8 @@ export interface DavRequest {
   readonly vcard: VCardCodec | undefined
   /** The account's store; only the user's own account is opened in this release. */
   store(account: AccountId): Promise<GroupwareStore>
+  /** Another account's principal, from the directory; null when there is none or no directory can tell. */
+  principalOf(account: AccountId): Promise<DavPrincipal | null>
 }
 
 export interface Resource {
@@ -61,6 +63,8 @@ export interface Resource {
   /** The collection row of a collection, or the parent collection of an object; null for the virtual outbox. */
   readonly collection: Collection | null
   readonly object: StoredObject | null
+  /** The principal a principal resource describes. */
+  readonly principal?: DavPrincipal
 }
 
 const privilegeSet = (type: DavResourceType, access: DavAccess) => new Set(currentUserPrivileges(type, access))
@@ -82,11 +86,16 @@ export async function resolve(req: DavRequest, path: DavPath, fields: ObjectFiel
       privileges: privilegeSet(type, 'authenticated'),
     }
   const access: DavAccess = path.account === req.principal.account ? 'owner' : 'authenticated'
-  // Other principals' resources are not served yet: principal lookup by account and inbox delivery come with scheduling.
-  if (access !== 'owner') throw new DavError(404)
   const privileges = privilegeSet(type, access)
   const own = { ...base, account: path.account, access, privileges }
-  if (path.type === 'principal') return { ...own, kind: null }
+  if (path.type === 'principal') {
+    // other principals are readable (attendee lookup, RFC 6638 §2.4.1); an unknown account is 404
+    const principal = access === 'owner' ? req.principal : await req.principalOf(path.account)
+    if (principal === null) throw new DavError(404)
+    return { ...own, kind: null, principal }
+  }
+  // other accounts' homes and collections: inbox delivery comes with scheduling (D6)
+  if (access !== 'owner') throw new DavError(404)
   if (path.type === 'home') return { ...own, kind: path.kind }
   const store = await req.store(path.account)
   if (path.type === 'collection') {
