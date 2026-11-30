@@ -79,7 +79,7 @@ const LOGINFO = 6
 const LOGDEBUG = 7
 
 type Failure = LegacyResult['failure']
-type HookCallback = (retval?: number, msg?: unknown, failure?: Failure) => void
+type HookCallback = (retval?: number, msg?: unknown) => void
 
 /** The remaining part of one chain: v3's `hooks_to_run`, as a cursor instead of a shifted copy. */
 interface PendingHooks {
@@ -262,7 +262,9 @@ export class HookRunner implements LegacyHookRunner {
 
     // One closure per hook call: it is next(), and with the CANCEL sentinel also the cancel function v3 kept beside it.
     let failure: Failure
-    const callback = (retval?: number, msg?: unknown, failed?: Failure): void => {
+    // Set before the runner calls next() for a crash; a plugin's own extra next() arguments never reach it.
+    let crashed: Failure
+    const callback = (retval?: number, msg?: unknown): void => {
       if (pending.active === callback) pending.active = null
       target.current_hook = null
       // current_hook is cleared on the first callback, so a cancel always arrives before any verdict.
@@ -275,7 +277,7 @@ export class HookRunner implements LegacyHookRunner {
       if (cancelled) return
       if (retval === TIMEOUT) {
         timedOut = true
-        failed = 'timeout'
+        crashed = 'timeout'
         target.logcrit(
           `Plugin ${(item as ChainItem).plugin.name} timed out on hook ${hook} - make sure it calls the callback`,
         )
@@ -300,7 +302,7 @@ export class HookRunner implements LegacyHookRunner {
         return
       }
       calledOnce = true
-      failure = failed
+      failure = crashed
       if (!retval) retval = cont
 
       this.logRunItem(item, hook, retval, target, params, msg)
@@ -346,14 +348,16 @@ export class HookRunner implements LegacyHookRunner {
       returned = (plugin[method] as (...a: unknown[]) => unknown).call(plugin, callback, target, params)
     } catch (err) {
       if (hook !== 'log') target.logcrit(`Plugin ${plugin.name} failed:`, err)
-      return callback(this.crashRetval(plugin.name, hook), undefined, 'throw')
+      crashed = 'throw'
+      return callback(this.crashRetval(plugin.name, hook))
     }
 
     if (typeof (returned as PromiseLike<unknown> | undefined)?.then === 'function') {
       ;(returned as PromiseLike<unknown>).then(undefined, (err: unknown) => {
         if (hook !== 'log') target.logcrit(`Plugin ${plugin.name} failed:`, err)
         if (calledOnce || cancelled || dropped) return
-        callback(this.crashRetval(plugin.name, hook), undefined, 'reject')
+        crashed = 'reject'
+        callback(this.crashRetval(plugin.name, hook))
       })
     }
 

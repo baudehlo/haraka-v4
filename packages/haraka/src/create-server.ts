@@ -35,7 +35,12 @@ import {
   type TlsCredentials,
   type TransactionId,
 } from '@haraka/core'
-import { logger as legacyLogger, outbound as legacyOutbound, registry as legacyRegistry } from '@haraka/legacy'
+import {
+  bundledPluginsDir,
+  logger as legacyLogger,
+  outbound as legacyOutbound,
+  registry as legacyRegistry,
+} from '@haraka/legacy'
 import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
   auth as authExtension,
@@ -70,6 +75,7 @@ import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
 import { type RunningHttp, startHttp } from './http.ts'
 import { injectConnection } from './inject.ts'
+import { bundledPlugins } from '@haraka/plugin-bundled'
 import { queueSender } from './legacy/outbound.ts'
 import { bindLegacy, legacyPluginDefinition, loadLegacyPlugin } from './legacy/plugins.ts'
 import { Registry, subscribeMetrics } from './metrics.ts'
@@ -99,6 +105,7 @@ import {
 } from '@haraka/mailauth'
 import { rspamdCheck, rspamdLearn } from '@haraka/rspamd'
 import { clamavCheck } from '@haraka/clamav'
+import { externalPlugins } from '@haraka/external'
 import type { DeliveryRules, ExplainRecord, SmtpRuntime } from './smtp/session.ts'
 import type { SmtpSession } from './smtp/state.ts'
 
@@ -238,6 +245,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const sessionOf = new WeakMap<object, SmtpSession>()
   const table = createHookTable((txn) => sessionOf.get(txn) as never)
   const pluginsText = await rawText(loader, 'plugins')
+  // v3 kept the XCLIENT peers in config/xclient.hosts (xclient plugin); the session's built-in XCLIENT honours both
+  const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
   const file = parsePluginsFile(pluginsText)
   const configOf = pluginConfig(loader)
   const loaded = await loadPlugins({
@@ -245,9 +254,10 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     root: root ?? process.cwd(),
     // built-in native plugins load only when config/plugins names them
     byValue: [...(options.plugins ?? []), ...builtinPlugins(configDir)],
+    fallbackDirs: [bundledPluginsDir],
     config: (def, binding) => configOf(def, binding),
-    legacy: async (source, binding) => {
-      const plugin = loadLegacyPlugin(path.basename(source.path, '.js'))
+    legacy: async (_source, binding) => {
+      const plugin = loadLegacyPlugin(binding.plugin)
       return legacyPluginDefinition(plugin as never, table, binding) as AnyPluginDefinition
     },
   })
@@ -396,7 +406,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         settings: {
           me,
           auth: l.auth,
-          xclient: blockList(smtpCfg.xclient.hosts),
+          xclient: blockList([...smtpCfg.xclient.hosts, ...v3XclientHosts]),
           maxMessageBytes: smtpCfg.main.max_message_bytes,
           maxReceived: smtpCfg.main.max_received,
           addReceived: smtpCfg.headers.add_received,
@@ -655,6 +665,8 @@ const builtinPlugins = (configDir: string | null): AnyPluginDefinition[] => [
   rspamdCheck,
   rspamdLearn,
   clamavCheck,
+  ...externalPlugins,
+  ...bundledPlugins(),
 ]
 
 /** `config/services` lines name packages: their `service` export (or default export) is the factory. */

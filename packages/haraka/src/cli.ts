@@ -4,6 +4,7 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { runAuthCli } from '@haraka/auth'
 import { packCli } from '@haraka/blob-pack'
+import { bundledPluginsDir } from '@haraka/legacy'
 import { createConfigLoader, type ConfigLoader } from '@haraka/config'
 import {
   createLogger,
@@ -77,7 +78,8 @@ export async function checkConfig(dir: string): Promise<string[]> {
     const raw = (await loader.raw('plugins', 'binary')) as Buffer | null | undefined
     const file = parsePluginsFile(raw ? raw.toString('utf8') : '')
     const root = path.basename(dir) === 'config' ? path.dirname(dir) : dir
-    for (const binding of file.bindings) await step(`plugin ${binding.plugin}`, () => resolvePlugin(binding, { root }))
+    for (const binding of file.bindings)
+      await step(`plugin ${binding.plugin}`, () => resolvePlugin(binding, { root, fallbackDirs: [bundledPluginsDir] }))
   })
   await loader.close()
   return problems

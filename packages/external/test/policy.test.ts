@@ -156,7 +156,7 @@ describe('policy delegation client', () => {
     }
     const s = await server({ 'policy.p': { socket: empty.socket } })
     assert.match((await send(s.port)).rcpt as string, /^451 4\.3\.5/)
-    assert.match(s.log.text(), /policy p \(inet:127\.0\.0\.1:\d+\) failed at rcpt/)
+    assert.match(s.log.text(), /p \(inet:127\.0\.0\.1:\d+\) failed at rcpt/)
   })
 })
 

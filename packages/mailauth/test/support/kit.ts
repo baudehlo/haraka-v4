@@ -21,7 +21,7 @@ export function messageBody(raw: string | Uint8Array): MessageBody & { serialize
   const bytes = Buffer.from(raw)
   const { fields: parsed, bodyStart } = parseHeaderBlock(bytes)
   let fields: HeaderField[] = parsed.map((f) => ({ name: f.name, raw: f.raw }))
-  const body = bytes.subarray(bodyStart)
+  let body = bytes.subarray(bodyStart)
   const named = (name: string) => fields.filter((f) => f.name.toLowerCase() === name.toLowerCase())
   const headers: HeaderEditor = {
     get: (name) => named(name).map((f) => f.raw.replace(/\r\n[ \t]/g, ' ').trim()),
@@ -32,6 +32,7 @@ export function messageBody(raw: string | Uint8Array): MessageBody & { serialize
     size: bodyStart,
     add: (name, value) => void fields.push({ name, raw: ` ${value}` }),
     prepend: (name, value) => void fields.unshift({ name, raw: ` ${value}` }),
+    insert: (index, name, value) => void fields.splice(index, 0, { name, raw: ` ${value}` }),
     remove(name, match) {
       const before = fields.length
       fields = fields.filter(
@@ -59,6 +60,9 @@ export function messageBody(raw: string | Uint8Array): MessageBody & { serialize
     headers,
     stream,
     bytes: async () => Buffer.concat([headerBytes(), body]),
+    replaceBody: (replacement) => {
+      body = Buffer.from(replacement)
+    },
     serialize: () => Buffer.concat([headerBytes(), body]),
   }
 }
