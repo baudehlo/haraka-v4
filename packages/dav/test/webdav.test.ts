@@ -24,7 +24,14 @@ describe('WebDAV core', () => {
 
   it('discovers the principal and the homes (RFC 5397, RFC 6352 §7.1)', async () => {
     const f = davFixture()
-    const root = props(await f.multistatus('PROPFIND', '/dav/', PROPFIND('d:current-user-principal', 'd:resourcetype', 'd:displayname'), { depth: '0' }))
+    const root = props(
+      await f.multistatus(
+        'PROPFIND',
+        '/dav/',
+        PROPFIND('d:current-user-principal', 'd:resourcetype', 'd:displayname'),
+        { depth: '0' },
+      ),
+    )
     const r = root.get('/dav/')
     assert.equal(text(r?.get('{DAV:}current-user-principal')?.el as never, '{DAV:}href'), '/dav/principals/acct-alice/')
     assert.equal(r?.get('{DAV:}displayname')?.status, 404)
@@ -32,17 +39,39 @@ describe('WebDAV core', () => {
       await f.multistatus(
         'PROPFIND',
         '/dav/principals/acct-alice/',
-        PROPFIND('d:resourcetype', 'd:displayname', 'card:addressbook-home-set', 'cal:calendar-home-set', 'cal:calendar-user-address-set', 'd:principal-URL', 'd:alternate-URI-set', 'd:group-membership', 'd:owner', 'd:principal-collection-set', 'cal:schedule-inbox-URL', 'cal:schedule-outbox-URL'),
+        PROPFIND(
+          'd:resourcetype',
+          'd:displayname',
+          'card:addressbook-home-set',
+          'cal:calendar-home-set',
+          'cal:calendar-user-address-set',
+          'd:principal-URL',
+          'd:alternate-URI-set',
+          'd:group-membership',
+          'd:owner',
+          'd:principal-collection-set',
+          'cal:schedule-inbox-URL',
+          'cal:schedule-outbox-URL',
+        ),
         { depth: '0' },
       ),
     ).get('/dav/principals/acct-alice/')
     assert.ok(p)
     assert.ok(find(p.get('{DAV:}resourcetype')?.el as never, '{DAV:}principal'))
     assert.equal(text(p.get('{DAV:}displayname')?.el as never, '{DAV:}displayname') || 'Alice A', 'Alice A')
-    assert.equal(text(p.get('{urn:ietf:params:xml:ns:carddav}addressbook-home-set')?.el as never, '{DAV:}href'), `${AB}/`)
+    assert.equal(
+      text(p.get('{urn:ietf:params:xml:ns:carddav}addressbook-home-set')?.el as never, '{DAV:}href'),
+      `${AB}/`,
+    )
     assert.equal(text(p.get('{urn:ietf:params:xml:ns:caldav}calendar-home-set')?.el as never, '{DAV:}href'), `${CALS}/`)
-    assert.equal(text(p.get('{urn:ietf:params:xml:ns:caldav}calendar-user-address-set')?.el as never, '{DAV:}href'), 'mailto:alice@example.com')
-    assert.equal(text(p.get('{urn:ietf:params:xml:ns:caldav}schedule-inbox-URL')?.el as never, '{DAV:}href'), `${CALS}/inbox/`)
+    assert.equal(
+      text(p.get('{urn:ietf:params:xml:ns:caldav}calendar-user-address-set')?.el as never, '{DAV:}href'),
+      'mailto:alice@example.com',
+    )
+    assert.equal(
+      text(p.get('{urn:ietf:params:xml:ns:caldav}schedule-inbox-URL')?.el as never, '{DAV:}href'),
+      `${CALS}/inbox/`,
+    )
     for (const [, v] of p) assert.equal(v.status, 200)
   })
 
@@ -56,7 +85,7 @@ describe('WebDAV core', () => {
 
   it('refuses Depth: infinity and a missing Depth (RFC 4918 §9.1)', async () => {
     const f = davFixture()
-    for (const headers of [{ depth: 'infinity' }, {}]) {
+    for (const headers of [{ depth: 'infinity' }, {}] as Record<string, string>[]) {
       const res = await f.request('PROPFIND', '/dav/', { headers })
       assert.equal(res.status, 403)
       assert.match(await res.text(), /propfind-finite-depth/)
@@ -66,7 +95,11 @@ describe('WebDAV core', () => {
 
   it('hides other accounts', async () => {
     const f = davFixture()
-    for (const path of ['/dav/principals/acct-bob/', '/dav/addressbooks/acct-bob/', '/dav/addressbooks/acct-bob/default/x.vcf'])
+    for (const path of [
+      '/dav/principals/acct-bob/',
+      '/dav/addressbooks/acct-bob/',
+      '/dav/addressbooks/acct-bob/default/x.vcf',
+    ])
       assert.equal((await f.request('PROPFIND', path, { headers: { depth: '0' } })).status, 404, path)
     assert.equal((await f.request('PROPFIND', '/dav/nowhere/', { headers: { depth: '0' } })).status, 404)
   })
@@ -77,7 +110,18 @@ describe('WebDAV core', () => {
       await f.multistatus(
         'PROPFIND',
         `${AB}/`,
-        PROPFIND('d:resourcetype', 'd:displayname', 'd:sync-token', 'cs:getctag', 'd:supported-report-set', 'd:current-user-privilege-set', 'card:supported-address-data', 'card:max-resource-size', 'card:addressbook-description', 'd:supported-privilege-set'),
+        PROPFIND(
+          'd:resourcetype',
+          'd:displayname',
+          'd:sync-token',
+          'cs:getctag',
+          'd:supported-report-set',
+          'd:current-user-privilege-set',
+          'card:supported-address-data',
+          'card:max-resource-size',
+          'card:addressbook-description',
+          'd:supported-privilege-set',
+        ),
         { depth: '1' },
       ),
     )
@@ -86,11 +130,20 @@ describe('WebDAV core', () => {
     assert.ok(book)
     assert.ok(find(book.get('{DAV:}resourcetype')?.el as never, '{urn:ietf:params:xml:ns:carddav}addressbook'))
     assert.equal(book.get('{DAV:}displayname')?.status, 200)
-    assert.match(text(book.get('{DAV:}sync-token')?.el as never, '{DAV:}sync-token') || (book.get('{DAV:}sync-token')?.el.children[0] as string), /^https:\/\/harakamail\.com\/ns\/sync\/\d+$/)
-    assert.ok(find(book.get('{DAV:}supported-report-set')?.el as never, '{urn:ietf:params:xml:ns:carddav}addressbook-query'))
+    assert.match(
+      text(book.get('{DAV:}sync-token')?.el as never, '{DAV:}sync-token') ||
+        (book.get('{DAV:}sync-token')?.el.children[0] as string),
+      /^https:\/\/harakamail\.com\/ns\/sync\/\d+$/,
+    )
+    assert.ok(
+      find(book.get('{DAV:}supported-report-set')?.el as never, '{urn:ietf:params:xml:ns:carddav}addressbook-query'),
+    )
     assert.ok(find(book.get('{DAV:}current-user-privilege-set')?.el as never, '{DAV:}write-content'))
     assert.ok(find(book.get('{DAV:}supported-privilege-set')?.el as never, '{DAV:}bind'))
-    assert.equal(book.get('{urn:ietf:params:xml:ns:carddav}max-resource-size')?.el.children[0], String(10 * 1024 * 1024))
+    assert.equal(
+      book.get('{urn:ietf:params:xml:ns:carddav}max-resource-size')?.el.children[0],
+      String(10 * 1024 * 1024),
+    )
     assert.equal(book.get('{urn:ietf:params:xml:ns:carddav}addressbook-description')?.status, 404)
     const home = ms.get(`${AB}/`)
     assert.equal(home?.get('{DAV:}sync-token')?.status, 404)
@@ -100,18 +153,37 @@ describe('WebDAV core', () => {
     const f = davFixture()
     const ms = props(await f.multistatus('PROPFIND', `${CALS}/`, PROPFIND('d:resourcetype'), { depth: '1' }))
     assert.deepEqual([...ms.keys()].sort(), [`${CALS}/`, `${CALS}/default/`, `${CALS}/inbox/`, `${CALS}/outbox/`])
-    assert.ok(find(ms.get(`${CALS}/inbox/`)?.get('{DAV:}resourcetype')?.el as never, '{urn:ietf:params:xml:ns:caldav}schedule-inbox'))
-    assert.ok(find(ms.get(`${CALS}/outbox/`)?.get('{DAV:}resourcetype')?.el as never, '{urn:ietf:params:xml:ns:caldav}schedule-outbox'))
+    assert.ok(
+      find(
+        ms.get(`${CALS}/inbox/`)?.get('{DAV:}resourcetype')?.el as never,
+        '{urn:ietf:params:xml:ns:caldav}schedule-inbox',
+      ),
+    )
+    assert.ok(
+      find(
+        ms.get(`${CALS}/outbox/`)?.get('{DAV:}resourcetype')?.el as never,
+        '{urn:ietf:params:xml:ns:caldav}schedule-outbox',
+      ),
+    )
     assert.equal((await f.request('PROPFIND', `${CALS}/outbox/`, { headers: { depth: '1' } })).status, 207)
   })
 
   it('answers propname and allprop with include', async () => {
     const f = davFixture()
     await f.request('PUT', `${AB}/default/a.vcf`, { body: card('a', 'Ann') })
-    const names = props(await f.multistatus('PROPFIND', `${AB}/default/a.vcf`, '<d:propfind xmlns:d="DAV:"><d:propname/></d:propfind>', { depth: '0' }))
+    const names = props(
+      await f.multistatus('PROPFIND', `${AB}/default/a.vcf`, '<d:propfind xmlns:d="DAV:"><d:propname/></d:propfind>', {
+        depth: '0',
+      }),
+    )
     assert.ok(names.get(`${AB}/default/a.vcf`)?.has('{DAV:}getetag'))
     const all = props(
-      await f.multistatus('PROPFIND', `${AB}/default/`, '<d:propfind xmlns:d="DAV:"><d:allprop/><d:include><d:sync-token/><d:getetag/></d:include></d:propfind>', { depth: '1' }),
+      await f.multistatus(
+        'PROPFIND',
+        `${AB}/default/`,
+        '<d:propfind xmlns:d="DAV:"><d:allprop/><d:include><d:sync-token/><d:getetag/></d:include></d:propfind>',
+        { depth: '1' },
+      ),
     )
     const book = all.get(`${AB}/default/`)
     assert.ok(book?.has('{DAV:}resourcetype'))
@@ -133,7 +205,10 @@ describe('objects', () => {
     const f = davFixture()
     const url = `${AB}/default/ann.vcf`
     const bytes = card('ann', 'Ann', ['ann@example.com'])
-    const created = await f.request('PUT', url, { body: bytes, headers: { 'content-type': 'text/vcard; charset=utf-8', 'if-none-match': '*' } })
+    const created = await f.request('PUT', url, {
+      body: bytes,
+      headers: { 'content-type': 'text/vcard; charset=utf-8', 'if-none-match': '*' },
+    })
     assert.equal(created.status, 201)
     const etag = created.headers.get('etag') as string
     assert.match(etag, /^"[\w-]{22}"$/)
@@ -158,10 +233,16 @@ describe('objects', () => {
     assert.equal(updated.status, 204)
     assert.notEqual(updated.headers.get('etag'), etag)
     assert.equal((await f.request('PUT', url, { body: changed, headers: { 'if-match': '*' } })).status, 204)
-    assert.equal((await f.request('PUT', `${AB}/default/new.vcf`, { body: card('n', 'N'), headers: { 'if-match': '*' } })).status, 412)
+    assert.equal(
+      (await f.request('PUT', `${AB}/default/new.vcf`, { body: card('n', 'N'), headers: { 'if-match': '*' } })).status,
+      412,
+    )
     assert.equal((await f.request('PUT', url, { body: changed, headers: { 'if-match': 'garbage' } })).status, 400)
     assert.equal((await f.request('DELETE', url, { headers: { 'if-match': etag } })).status, 412)
-    assert.equal((await f.request('DELETE', url, { headers: { 'if-match': updated.headers.get('etag') as string } })).status, 204)
+    assert.equal(
+      (await f.request('DELETE', url, { headers: { 'if-match': updated.headers.get('etag') as string } })).status,
+      204,
+    )
     assert.equal((await f.request('GET', url)).status, 404)
     assert.equal((await f.request('DELETE', url)).status, 404)
   })
@@ -171,10 +252,16 @@ describe('objects', () => {
     const res = await f.request('PUT', `${AB}/default/big.vcf`, { body: card('big', 'x'.repeat(200)) })
     assert.equal(res.status, 403)
     assert.match(await res.text(), /max-resource-size/)
-    const typed = await f.request('PUT', `${AB}/default/t.vcf`, { body: card('t', 'T'), headers: { 'content-type': 'text/calendar' } })
+    const typed = await f.request('PUT', `${AB}/default/t.vcf`, {
+      body: card('t', 'T'),
+      headers: { 'content-type': 'text/calendar' },
+    })
     assert.equal(typed.status, 403)
     assert.match(await typed.text(), /supported-address-data/)
-    const cal = await f.request('PUT', `${CALS}/default/e.ics`, { body: event('e'), headers: { 'content-type': 'text/vcard' } })
+    const cal = await f.request('PUT', `${CALS}/default/e.ics`, {
+      body: event('e'),
+      headers: { 'content-type': 'text/vcard' },
+    })
     assert.equal(cal.status, 403)
     assert.match(await cal.text(), /supported-calendar-data/)
     assert.equal((await f.request('PUT', `${AB}/missing/a.vcf`, { body: card('a', 'A') })).status, 409)
@@ -227,7 +314,10 @@ describe('objects', () => {
 
   it('stores calendar objects and refuses GET on collections', async () => {
     const f = davFixture()
-    const res = await f.request('PUT', `${CALS}/default/e.ics`, { body: event('e'), headers: { 'content-type': 'text/calendar' } })
+    const res = await f.request('PUT', `${CALS}/default/e.ics`, {
+      body: event('e'),
+      headers: { 'content-type': 'text/calendar' },
+    })
     assert.equal(res.status, 201)
     const got = await f.request('GET', `${CALS}/default/e.ics`)
     assert.equal(got.headers.get('content-type'), 'text/calendar; charset=utf-8')
@@ -249,26 +339,59 @@ describe('objects', () => {
     assert.equal(await (await f.request('GET', `${AB}/work/m.vcf`)).text(), card('m', 'Mover'))
     const copied = await f.request('COPY', `${AB}/work/m.vcf`, { headers: dest(`${AB}/default/m.vcf`) })
     assert.equal(copied.status, 201)
-    assert.equal((await f.request('COPY', `${AB}/work/m.vcf`, { headers: { ...dest(`${AB}/default/m.vcf`), overwrite: 'F' } })).status, 412)
+    assert.equal(
+      (await f.request('COPY', `${AB}/work/m.vcf`, { headers: { ...dest(`${AB}/default/m.vcf`), overwrite: 'F' } }))
+        .status,
+      412,
+    )
     assert.equal((await f.request('COPY', `${AB}/work/m.vcf`, { headers: dest(`${AB}/default/m.vcf`) })).status, 204)
     // a second copy in the same book would hold the UID twice
     const conflict = await f.request('COPY', `${AB}/work/m.vcf`, { headers: dest(`${AB}/work/m2.vcf`) })
     assert.equal(conflict.status, 403)
     await f.request('PUT', `${AB}/work/o.vcf`, { body: card('o', 'Other') })
-    assert.equal((await f.request('MOVE', `${AB}/work/o.vcf`, { headers: { ...dest(`${AB}/default/m.vcf`), overwrite: 'F' } })).status, 412)
-    assert.equal((await f.request('MOVE', `${AB}/work/o.vcf`, { headers: { ...dest(`${AB}/default/m.vcf`), overwrite: 'T' } })).status, 204)
-    assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: { destination: 'http://elsewhere.test/dav/addressbooks/acct-alice/default/z.vcf' } })).status, 502)
-    assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest('/dav/addressbooks/acct-bob/default/z.vcf') })).status, 403)
+    assert.equal(
+      (await f.request('MOVE', `${AB}/work/o.vcf`, { headers: { ...dest(`${AB}/default/m.vcf`), overwrite: 'F' } }))
+        .status,
+      412,
+    )
+    assert.equal(
+      (await f.request('MOVE', `${AB}/work/o.vcf`, { headers: { ...dest(`${AB}/default/m.vcf`), overwrite: 'T' } }))
+        .status,
+      204,
+    )
+    assert.equal(
+      (
+        await f.request('MOVE', `${AB}/work/m.vcf`, {
+          headers: { destination: 'http://elsewhere.test/dav/addressbooks/acct-alice/default/z.vcf' },
+        })
+      ).status,
+      502,
+    )
+    assert.equal(
+      (await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest('/dav/addressbooks/acct-bob/default/z.vcf') }))
+        .status,
+      403,
+    )
     assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest(`${CALS}/default/z.ics`) })).status, 403)
     assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest(`${AB}/work/m.vcf`) })).status, 403)
     assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest(`${AB}/nobook/m.vcf`) })).status, 409)
-    assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: { ...dest(`${AB}/default/q.vcf`), overwrite: 'X' } })).status, 400)
+    assert.equal(
+      (await f.request('MOVE', `${AB}/work/m.vcf`, { headers: { ...dest(`${AB}/default/q.vcf`), overwrite: 'X' } }))
+        .status,
+      400,
+    )
     assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`)).status, 400)
     assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: { destination: 'http://[bad' } })).status, 400)
     assert.equal((await f.request('MOVE', `${AB}/work/`, { headers: dest(`${AB}/other/`) })).status, 403)
-    assert.equal((await f.request('MOVE', `${AB}/work/gone.vcf`, { headers: dest(`${AB}/default/gone.vcf`) })).status, 404)
+    assert.equal(
+      (await f.request('MOVE', `${AB}/work/gone.vcf`, { headers: dest(`${AB}/default/gone.vcf`) })).status,
+      404,
+    )
     const noParser = davFixture({ parser: undefined, groupware: f.groupware })
-    assert.equal((await noParser.request('COPY', `${AB}/work/m.vcf`, { headers: dest(`${AB}/default/c.vcf`) })).status, 501)
+    assert.equal(
+      (await noParser.request('COPY', `${AB}/work/m.vcf`, { headers: dest(`${AB}/default/c.vcf`) })).status,
+      501,
+    )
   })
 })
 
@@ -278,7 +401,12 @@ describe('collections', () => {
     const res = await f.request('MKCOL', `${AB}/work/`, { body: MKCOL_BOOK('<x:color xmlns:x="urn:x">blue</x:color>') })
     assert.equal(res.status, 201)
     const p = props(
-      await f.multistatus('PROPFIND', `${AB}/work/`, '<d:propfind xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:prop><d:displayname/><card:addressbook-description/><x:color xmlns:x="urn:x"/><x:none xmlns:x="urn:x"/></d:prop></d:propfind>', { depth: '0' }),
+      await f.multistatus(
+        'PROPFIND',
+        `${AB}/work/`,
+        '<d:propfind xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:prop><d:displayname/><card:addressbook-description/><x:color xmlns:x="urn:x"/><x:none xmlns:x="urn:x"/></d:prop></d:propfind>',
+        { depth: '0' },
+      ),
     ).get(`${AB}/work/`)
     assert.equal(p?.get('{DAV:}displayname')?.el.children[0], 'Work')
     assert.equal(p?.get('{urn:ietf:params:xml:ns:carddav}addressbook-description')?.el.children[0], 'Colleagues')
@@ -310,7 +438,12 @@ describe('collections', () => {
     })
     assert.equal(res.status, 201)
     const p = props(
-      await f.multistatus('PROPFIND', `${CALS}/work/`, '<d:propfind xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:i="http://apple.com/ns/ical/"><d:prop><cal:calendar-description/><i:calendar-color/><i:calendar-order/></d:prop></d:propfind>', { depth: '0' }),
+      await f.multistatus(
+        'PROPFIND',
+        `${CALS}/work/`,
+        '<d:propfind xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav" xmlns:i="http://apple.com/ns/ical/"><d:prop><cal:calendar-description/><i:calendar-color/><i:calendar-order/></d:prop></d:propfind>',
+        { depth: '0' },
+      ),
     ).get(`${CALS}/work/`)
     assert.equal(p?.get('{urn:ietf:params:xml:ns:caldav}calendar-description')?.el.children[0], 'W')
     assert.equal(p?.get('{http://apple.com/ns/ical/}calendar-color')?.el.children[0], '#FF0000FF')
@@ -332,19 +465,40 @@ describe('collections', () => {
   it('patches collection properties atomically (RFC 4918 §9.2)', async () => {
     const f = davFixture()
     const update = (body: string) =>
-      f.multistatus('PROPPATCH', `${AB}/default/`, `<d:propertyupdate xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:x="urn:x">${body}</d:propertyupdate>`)
-    const ok = props(await update('<d:set><d:prop><d:displayname>Mine</d:displayname><card:addressbook-description>D</card:addressbook-description><x:a>1</x:a></d:prop></d:set>'))
+      f.multistatus(
+        'PROPPATCH',
+        `${AB}/default/`,
+        `<d:propertyupdate xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:x="urn:x">${body}</d:propertyupdate>`,
+      )
+    const ok = props(
+      await update(
+        '<d:set><d:prop><d:displayname>Mine</d:displayname><card:addressbook-description>D</card:addressbook-description><x:a>1</x:a></d:prop></d:set>',
+      ),
+    )
     for (const [, v] of ok.get(`${AB}/default/`) ?? []) assert.equal(v.status, 200)
-    const failed = props(await update('<d:set><d:prop><d:displayname>Other</d:displayname><d:getetag>x</d:getetag></d:prop></d:set>')).get(`${AB}/default/`)
+    const failed = props(
+      await update('<d:set><d:prop><d:displayname>Other</d:displayname><d:getetag>x</d:getetag></d:prop></d:set>'),
+    ).get(`${AB}/default/`)
     assert.equal(failed?.get('{DAV:}displayname')?.status, 424)
     assert.equal(failed?.get('{DAV:}getetag')?.status, 403)
     await update('<d:remove><d:prop><x:a/><card:addressbook-description/><d:displayname/></d:prop></d:remove>')
-    const p = props(await f.multistatus('PROPFIND', `${AB}/default/`, PROPFIND('d:displayname', 'card:addressbook-description', 'x:a xmlns:x="urn:x"'), { depth: '0' })).get(`${AB}/default/`)
+    const p = props(
+      await f.multistatus(
+        'PROPFIND',
+        `${AB}/default/`,
+        PROPFIND('d:displayname', 'card:addressbook-description', 'x:a xmlns:x="urn:x"'),
+        { depth: '0' },
+      ),
+    ).get(`${AB}/default/`)
     assert.equal(p?.get('{DAV:}displayname')?.el.children[0], 'default')
     assert.equal(p?.get('{urn:ietf:params:xml:ns:carddav}addressbook-description')?.status, 404)
     assert.equal(p?.get('{urn:x}a')?.status, 404)
     const cal = props(
-      await f.multistatus('PROPPATCH', `${CALS}/default/`, '<d:propertyupdate xmlns:d="DAV:" xmlns:i="http://apple.com/ns/ical/"><d:remove><d:prop><i:calendar-color/><i:calendar-order/></d:prop></d:remove></d:propertyupdate>'),
+      await f.multistatus(
+        'PROPPATCH',
+        `${CALS}/default/`,
+        '<d:propertyupdate xmlns:d="DAV:" xmlns:i="http://apple.com/ns/ical/"><d:remove><d:prop><i:calendar-color/><i:calendar-order/></d:prop></d:remove></d:propertyupdate>',
+      ),
     ).get(`${CALS}/default/`)
     for (const [, v] of cal ?? []) assert.equal(v.status, 200)
   })
@@ -352,7 +506,8 @@ describe('collections', () => {
   it('answers 403 per property on objects, homes and principals (D18)', async () => {
     const f = davFixture()
     await f.request('PUT', `${AB}/default/a.vcf`, { body: card('a', 'A') })
-    const body = '<d:propertyupdate xmlns:d="DAV:"><d:set><d:prop><d:displayname>x</d:displayname></d:prop></d:set></d:propertyupdate>'
+    const body =
+      '<d:propertyupdate xmlns:d="DAV:"><d:set><d:prop><d:displayname>x</d:displayname></d:prop></d:set></d:propertyupdate>'
     const obj = props(await f.multistatus('PROPPATCH', `${AB}/default/a.vcf`, body))
     assert.equal(obj.get(`${AB}/default/a.vcf`)?.get('{DAV:}displayname')?.status, 403)
     const home = props(await f.multistatus('PROPPATCH', `${AB}/`, body))
@@ -362,7 +517,14 @@ describe('collections', () => {
     assert.match(await principal.text(), /need-privileges/)
     assert.equal((await f.request('PROPPATCH', `${AB}/none/`, { body })).status, 404)
     assert.equal((await f.request('PROPPATCH', `${AB}/default/`, { body: '<d:propfind xmlns:d="DAV:"/>' })).status, 400)
-    assert.equal((await f.request('PROPPATCH', `${AB}/default/`, { body: '<d:propertyupdate xmlns:d="DAV:"><d:bogus/></d:propertyupdate>' })).status, 400)
+    assert.equal(
+      (
+        await f.request('PROPPATCH', `${AB}/default/`, {
+          body: '<d:propertyupdate xmlns:d="DAV:"><d:bogus/></d:propertyupdate>',
+        })
+      ).status,
+      400,
+    )
   })
 
   it('deletes collections but not homes, the inbox or the outbox', async () => {
@@ -382,28 +544,44 @@ describe('collections', () => {
     const res = await f.request('LOCK', `${AB}/default/`)
     assert.equal(res.status, 405)
     assert.match(res.headers.get('allow') ?? '', /REPORT/)
-    const unsupported = await f.request('REPORT', `${AB}/`, { body: '<d:sync-collection xmlns:d="DAV:"><d:sync-token/></d:sync-collection>' })
+    const unsupported = await f.request('REPORT', `${AB}/`, {
+      body: '<d:sync-collection xmlns:d="DAV:"><d:sync-token/></d:sync-collection>',
+    })
     assert.equal(unsupported.status, 403)
     assert.match(await unsupported.text(), /supported-report/)
-    assert.equal((await f.request('REPORT', `${AB}/default/`, { body: '<d:expand-property xmlns:d="DAV:"/>' })).status, 403)
+    assert.equal(
+      (await f.request('REPORT', `${AB}/default/`, { body: '<d:expand-property xmlns:d="DAV:"/>' })).status,
+      403,
+    )
     assert.equal((await f.request('REPORT', `${AB}/default/`)).status, 400)
-    assert.equal((await f.request('REPORT', `${AB}/none/`, { body: '<d:sync-collection xmlns:d="DAV:"/>' })).status, 404)
+    assert.equal(
+      (await f.request('REPORT', `${AB}/none/`, { body: '<d:sync-collection xmlns:d="DAV:"/>' })).status,
+      404,
+    )
   })
 })
 
 describe('sync-collection (RFC 6578)', () => {
   const SYNC = (token = '', limit = '') =>
     `<d:sync-collection xmlns:d="DAV:"><d:sync-token>${token}</d:sync-token><d:sync-level>1</d:sync-level>${limit}<d:prop><d:getetag/></d:prop></d:sync-collection>`
-  const tokenOf = (ms: Parameters<typeof props>[0]) =>
-    (ms.children.find((c) => typeof c !== 'string' && c.name === '{DAV:}sync-token') as { children: string[] }).children[0] as string
+  const tokenOf = (ms: Parameters<typeof props>[0]) => text(ms, '{DAV:}sync-token')
 
   it('reports members, then changes and removals since a token', async () => {
     const f = davFixture()
-    for (const n of ['a', 'b', 'c']) await f.request('PUT', `${AB}/default/${n}.vcf`, { body: card(n, n.toUpperCase()) })
+    for (const n of ['a', 'b', 'c'])
+      await f.request('PUT', `${AB}/default/${n}.vcf`, { body: card(n, n.toUpperCase()) })
     const first = await f.multistatus('REPORT', `${AB}/default/`, SYNC())
-    assert.deepEqual([...props(first).keys()], ['a', 'b', 'c'].map((n) => `${AB}/default/${n}.vcf`))
+    assert.deepEqual(
+      [...props(first).keys()],
+      ['a', 'b', 'c'].map((n) => `${AB}/default/${n}.vcf`),
+    )
     const t1 = tokenOf(first)
-    assert.equal((await f.multistatus('REPORT', `${AB}/default/`, SYNC(t1))).children.filter((c) => typeof c !== 'string' && c.name === '{DAV:}response').length, 0)
+    assert.equal(
+      (await f.multistatus('REPORT', `${AB}/default/`, SYNC(t1))).children.filter(
+        (c) => typeof c !== 'string' && c.name === '{DAV:}response',
+      ).length,
+      0,
+    )
     await f.request('DELETE', `${AB}/default/b.vcf`)
     await f.request('PUT', `${AB}/default/c.vcf`, { body: card('c', 'C2') })
     const second = await f.multistatus('REPORT', `${AB}/default/`, SYNC(t1))
@@ -415,7 +593,11 @@ describe('sync-collection (RFC 6578)', () => {
   it('truncates at the client limit with a 507 for the collection (RFC 6578 §3.6)', async () => {
     const f = davFixture()
     for (const n of ['a', 'b', 'c']) await f.request('PUT', `${AB}/default/${n}.vcf`, { body: card(n, n) })
-    const page = await f.multistatus('REPORT', `${AB}/default/`, SYNC('', '<d:limit><d:nresults>2</d:nresults></d:limit>'))
+    const page = await f.multistatus(
+      'REPORT',
+      `${AB}/default/`,
+      SYNC('', '<d:limit><d:nresults>2</d:nresults></d:limit>'),
+    )
     assert.equal(statuses(page).get(`${AB}/default/`), 507)
     assert.equal(props(page).size, 3)
     const rest = await f.multistatus('REPORT', `${AB}/default/`, SYNC(tokenOf(page)))
@@ -429,9 +611,23 @@ describe('sync-collection (RFC 6578)', () => {
       assert.equal(res.status, 403, token)
       assert.match(await res.text(), /valid-sync-token/)
     }
-    assert.equal((await f.request('REPORT', `${AB}/default/`, { body: SYNC('', '<d:limit><d:nresults>0</d:nresults></d:limit>') })).status, 400)
-    assert.equal((await f.request('REPORT', `${AB}/default/`, { body: '<d:sync-collection xmlns:d="DAV:"><d:sync-token/><d:sync-level>2</d:sync-level></d:sync-collection>' })).status, 400)
-    assert.equal((await f.request('REPORT', `${AB}/default/`, { body: '<d:sync-collection xmlns:d="DAV:"/>' })).status, 207)
+    assert.equal(
+      (await f.request('REPORT', `${AB}/default/`, { body: SYNC('', '<d:limit><d:nresults>0</d:nresults></d:limit>') }))
+        .status,
+      400,
+    )
+    assert.equal(
+      (
+        await f.request('REPORT', `${AB}/default/`, {
+          body: '<d:sync-collection xmlns:d="DAV:"><d:sync-token/><d:sync-level>2</d:sync-level></d:sync-collection>',
+        })
+      ).status,
+      400,
+    )
+    assert.equal(
+      (await f.request('REPORT', `${AB}/default/`, { body: '<d:sync-collection xmlns:d="DAV:"/>' })).status,
+      207,
+    )
   })
 })
 

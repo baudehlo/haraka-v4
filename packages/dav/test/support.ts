@@ -1,17 +1,17 @@
 import { createLogger, textSink, type AccountId, type PrincipalId } from '@haraka/core'
 import { schema } from '@haraka/config'
-import type { GroupwareParser, GroupwareService, VCardCodec } from '@haraka/groupware'
+import { type GroupwareService, groupwareParser, type VCardCodec, vcardCodec } from '@haraka/groupware'
 import { createGroupwareService, createInProcessNotifier, createMemoryGroupwareDriver } from '@haraka/store'
-import { createDavHandler, type DavConfig, davConfigShape, type DavHandlerOptions, type DavPrincipal, parseXml, textOf, type XmlElement } from '@haraka/dav'
-import { parseFixture } from '../../../conformance/store/groupware-fixture.ts'
-
-export const fixtureParser: GroupwareParser = {
-  parseObject: ((kind: 'calendar' | 'addressbook', bytes: Uint8Array, name: string, opts: { window: { start: number; end: number } }) =>
-    parseFixture(kind, bytes, name, opts.window)) as GroupwareParser['parseObject'],
-  parseItip() {
-    throw new Error('not in the fixture')
-  },
-}
+import {
+  createDavHandler,
+  type DavConfig,
+  davConfigShape,
+  type DavHandlerOptions,
+  type DavPrincipal,
+  parseXml,
+  textOf,
+  type XmlElement,
+} from '@haraka/dav'
 
 export const USERS: Readonly<Record<string, DavPrincipal>> = {
   alice: {
@@ -30,7 +30,9 @@ export function davConfig(raw: Record<string, unknown> = {}): DavConfig {
 }
 
 export const card = (uid: string, fn: string, emails: readonly string[] = []) =>
-  ['BEGIN:VCARD', 'VERSION:4.0', `FN:${fn}`, `UID:${uid}`, ...emails.map((e) => `EMAIL:${e}`), 'END:VCARD', ''].join('\r\n')
+  ['BEGIN:VCARD', 'VERSION:4.0', `FN:${fn}`, `UID:${uid}`, ...emails.map((e) => `EMAIL:${e}`), 'END:VCARD', ''].join(
+    '\r\n',
+  )
 
 export const event = (uid: string, summary = 'Meeting') =>
   [
@@ -68,7 +70,8 @@ export function davFixture(
   } = {},
 ): DavFixture {
   const groupware =
-    options.groupware ?? createGroupwareService({ driver: createMemoryGroupwareDriver(), notifier: createInProcessNotifier() })
+    options.groupware ??
+    createGroupwareService({ driver: createMemoryGroupwareDriver(), notifier: createInProcessNotifier() })
   const lines: string[] = []
   const log = createLogger({ sinks: [textSink((l) => lines.push(l))], level: 'protocol' }, { scope: 'boot' })
   const config = davConfig(options.config)
@@ -82,8 +85,8 @@ export function davFixture(
     },
     config: () => config,
     log,
-    parser: 'parser' in options ? options.parser : fixtureParser,
-    ...(options.vcard && { vcard: options.vcard }),
+    parser: 'parser' in options ? options.parser : groupwareParser,
+    vcard: 'vcard' in options ? options.vcard : vcardCodec,
     ...(options.now && { now: options.now }),
     ...(options.maxOpenAccounts && { maxOpenAccounts: options.maxOpenAccounts }),
   })
@@ -98,7 +101,9 @@ export function davFixture(
         method,
         headers,
         // bytes, so Request adds no text/plain content type of its own
-        ...(opts.body !== undefined && { body: typeof opts.body === 'string' ? new TextEncoder().encode(opts.body) : opts.body }),
+        ...(opts.body !== undefined && {
+          body: typeof opts.body === 'string' ? new TextEncoder().encode(opts.body) : opts.body,
+        }),
       }),
       undefined,
       { ip: '127.0.0.1', secure: opts.secure ?? true },

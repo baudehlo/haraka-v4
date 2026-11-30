@@ -1,7 +1,14 @@
 import { type DirectoryBackend, directoryServiceRef, type Principal, webAuthServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
 import type { AccountId, Cancellable } from '@haraka/core'
-import { type GroupwareParser, groupwareServiceRef, type ImipService, type RecurrenceExpander } from '@haraka/groupware'
+import {
+  type GroupwareParser,
+  groupwareParser,
+  groupwareServiceRef,
+  type ImipService,
+  type RecurrenceExpander,
+  vcardCodec,
+} from '@haraka/groupware'
 import type { HttpClient, HttpMount, ServiceFactory } from 'haraka'
 import { davConfigShape } from './config.ts'
 import { createDavHandler, type DavAuthenticator } from './handler.ts'
@@ -102,7 +109,8 @@ export const davService: DavServiceFactory =
       authenticate,
       config: current,
       log: ctx.log.child({ origin: 'dav' }),
-      ...(options.parser && { parser: options.parser }),
+      parser: options.parser ?? groupwareParser,
+      vcard: vcardCodec,
       ...(options.now && { now: options.now }),
     })
     const dav: HttpMount = {

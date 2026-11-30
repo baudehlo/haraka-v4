@@ -82,7 +82,10 @@ describe('serializeXml', () => {
       [x('{DAV:}x')],
     )
     const s = serializeXml(doc)
-    assert.match(s, /^<\?xml version="1.0" encoding="utf-8"\?>\n<d:multistatus xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:x0="urn:other">/)
+    assert.match(
+      s,
+      /^<\?xml version="1.0" encoding="utf-8"\?>\n<d:multistatus xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav" xmlns:x0="urn:other">/,
+    )
     assert.match(s, /a&#13;\nb &amp; &lt;c&gt;/)
     assert.match(s, /<x0:thing x0:attr="q&quot;&#10;&#9;" plain="p"\/>/)
     const back = parseXml(s)
