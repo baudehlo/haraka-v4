@@ -21,7 +21,7 @@ import {
   type SharingConfig,
   SharingCore,
 } from './core.ts'
-import { ACCOUNT_OPENS, groupwareView } from './groupware-view.ts'
+import { ACCOUNT_OPENS, collectionTarget, groupwareView } from './groupware-view.ts'
 import { mailRefusals, mailView } from './mail-view.ts'
 
 export interface SharingServiceOptions {
@@ -100,25 +100,12 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
       return
     }
     const gw = await groupware.open(ctx.account, signal)
-    const view = groupwareView(core, ctx, gw, await core.sharing(ctx.account, signal))
+    const sd = await core.sharing(ctx.account, signal)
     for (const c of await gw.collections(kind, signal)) {
+      // the scheduling inbox reads the template itself (DESIGN §2)
       if (c.role === 'inbox') continue
-      const acl = await view.getAcl(c.id, signal)
-      const before = acl.find((e) => e.identifier === grantee)?.rights ?? null
-      if (before === rights) continue
-      await view.setAcl(
-        c.id,
-        { identifier: grantee, rights: null },
-        { via: 'admin', session: null, principal: null },
-        signal,
-      )
-      if (rights !== null)
-        await view.setAcl(
-          c.id,
-          { identifier: grantee, rights },
-          { via: 'admin', session: null, principal: null },
-          signal,
-        )
+      const acl = await sd.collectionAcl(c.id, signal)
+      await core.writeEntry(ctx, collectionTarget(core, ctx, sd, c, acl), grantee, rights, true, signal)
     }
   }
 

@@ -137,10 +137,13 @@ export class Authenticator {
     return { ok: true, identity: identityOf(principal, username, mechanism, credential) }
   }
 
-  /** A login usable as a mailbox owner: found, an individual or shared principal, enabled. */
+  /**
+   * A login: found, an individual, enabled. Shared accounts (support@) never authenticate; members reach them with
+   * their own logins (SH9).
+   */
   async #principal(username: string, signal?: Cancellable): Promise<Principal | AuthFailureReason> {
     const principal = await this.directory.lookup(username, signal)
-    if (!principal || (principal.kind !== 'individual' && principal.kind !== 'shared')) return 'unknown-user'
+    if (principal?.kind !== 'individual') return 'unknown-user'
     return principal.disabled ? 'disabled' : principal
   }
 
@@ -278,7 +281,7 @@ export class Authenticator {
             : await this.directory.lookup(hit.login, signal)
         break
       }
-      if (!found) return this.fail(ctx, label, mechanism, 'bad-credentials')
+      if (found?.kind !== 'individual') return this.fail(ctx, label, mechanism, 'bad-credentials')
       if (found.disabled) return this.fail(ctx, label, mechanism, 'disabled')
       if (username !== null && !(await this.authorize(found.id, username, signal))) {
         return this.fail(ctx, label, mechanism, 'bad-credentials')

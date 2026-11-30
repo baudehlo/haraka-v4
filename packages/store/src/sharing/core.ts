@@ -43,7 +43,8 @@ export interface Ctx {
   readonly isOwner: boolean
   /** The actor's own principal, for its addresses (organizer checks, ShareEvent `changedBy`). */
   readonly self: SharingPrincipal | null
-  readonly groups: readonly PrincipalId[]
+  /** The actor's groups; `SharingCore.refresh` re-reads them once `membership_ttl` passed (SH8). */
+  groups: readonly PrincipalId[]
 }
 
 /** The refusals of one store: mail (`StoreError`) or groupware (`GroupwareError`). */
@@ -138,6 +139,11 @@ export class SharingCore {
       self: isOwner ? owner : await this.principals.principal(actor.principal, signal),
       groups: isOwner ? [] : await this.groupsOf(actor.principal, signal),
     }
+  }
+
+  /** Called before every rights decision of a view, so a membership change applies within `membership_ttl`. */
+  async refresh(ctx: Ctx, signal?: Cancellable): Promise<void> {
+    if (!ctx.isOwner) ctx.groups = await this.groupsOf(ctx.actor.principal, signal)
   }
 
   /** Rule 4: another tenant, or sharing switched off, sees nothing. */

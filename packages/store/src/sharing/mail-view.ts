@@ -53,6 +53,7 @@ export function mailView(
   const rightsOf = async (mailbox: MailboxId, signal?: Cancellable): Promise<Rights> => {
     if (isOwner) return (await inner.mailboxes(signal)).some((m) => m.id === mailbox) ? SUPPORTED_RIGHTS.mailbox : ''
     if (!core.reaches(ctx)) return ''
+    await core.refresh(ctx, signal)
     try {
       return core.rights('mailbox', await inner.getAcl(mailbox, signal), ctx)
     } catch (err) {
@@ -64,6 +65,7 @@ export function mailView(
   /** Every mailbox with the actor's rights; ACLs re-read only for mailboxes whose modseq moved. */
   const rightsMap = async (signal?: Cancellable): Promise<Map<MailboxId, { info: MailboxInfo; rights: Rights }>> => {
     const out = new Map<MailboxId, { info: MailboxInfo; rights: Rights }>()
+    await core.refresh(ctx, signal)
     for (const info of await inner.mailboxes(signal)) {
       let rights = SUPPORTED_RIGHTS.mailbox
       if (!isOwner) {
@@ -98,8 +100,10 @@ export function mailView(
 
   const keepFlags = (rights: Rights, flags: readonly Flag[]) => flags.filter((f) => mayFlag(rights, f))
 
-  const template = async (signal?: Cancellable) =>
-    core.template('mailbox', (await (await core.sharing(ctx.account, signal)).shares(signal)).shares, ctx)
+  const template = async (signal?: Cancellable) => {
+    await core.refresh(ctx, signal)
+    return core.template('mailbox', (await (await core.sharing(ctx.account, signal)).shares(signal)).shares, ctx)
+  }
 
   /** CREATE and RENAME targets: `k` on the parent, or in the account template for a top-level name. */
   const needCreate = async (name: string, signal?: Cancellable) => {

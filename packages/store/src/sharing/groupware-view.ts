@@ -51,6 +51,30 @@ function organizes(parsed: ParsedObject | undefined, emails: readonly string[]):
   return emails.some((e) => e.toLowerCase() === organizer)
 }
 
+/** A collection as a grant target: ACL writes and auto-subscription move its sync token and wake its watchers. */
+export function collectionTarget(
+  core: SharingCore,
+  ctx: Ctx,
+  sd: AccountSharingDriver,
+  c: Collection,
+  acl: readonly AclEntry[],
+): GrantTarget {
+  const publish = (token: SyncToken) =>
+    core.notifier.publish(toChangeBeacon({ account: ctx.account, token, kinds: [c.kind] }))
+  return {
+    kind: c.kind,
+    object: c.id,
+    name: c.name,
+    acl,
+    async write(entry) {
+      await publish(await sd.setCollectionAcl(c.id, entry))
+    },
+    async subscribe(grantee) {
+      await publish(await sd.setPerUserCollection(grantee, c.id, { isSubscribed: true }))
+    },
+  }
+}
+
 /** One account's calendars and address books through the actor's rights (docs/s0-share/DESIGN.md §1, §3). */
 export function groupwareView(
   core: SharingCore,
@@ -61,7 +85,10 @@ export function groupwareView(
   const refuse = groupwareRefusals
   const { isOwner } = ctx
   const principal = ctx.actor.principal
-  const shares = async (signal?: Cancellable) => (await sd.shares(signal)).shares
+  const shares = async (signal?: Cancellable) => {
+    await core.refresh(ctx, signal)
+    return (await sd.shares(signal)).shares
+  }
 
   const publish = async (token: SyncToken, kind: CollectionKind) => {
     await core.notifier.publish(toChangeBeacon({ account: ctx.account, token, kinds: [kind] }))
@@ -70,6 +97,7 @@ export function groupwareView(
 
   const rightsOf = async (c: Collection, signal?: Cancellable): Promise<Rights> => {
     if (isOwner) return SUPPORTED_RIGHTS[c.kind]
+    await core.refresh(ctx, signal)
     // the scheduling inbox is account-level: the calendar template opens it (DESIGN §2)
     if (c.role === 'inbox') return core.template('calendar', await shares(signal), ctx)
     return core.rights(c.kind, await sd.collectionAcl(c.id, signal), ctx)
@@ -102,18 +130,7 @@ export function groupwareView(
   const mine = async (signal?: Cancellable) =>
     isOwner ? new Map<CollectionId, PerUserCollection>() : await sd.perUserCollections(principal, signal)
 
-  const target = (c: Collection, acl: readonly AclEntry[]): GrantTarget => ({
-    kind: c.kind,
-    object: c.id,
-    name: c.name,
-    acl,
-    async write(entry) {
-      await publish(await sd.setCollectionAcl(c.id, entry), c.kind)
-    },
-    async subscribe(grantee) {
-      await publish(await sd.setPerUserCollection(grantee, c.id, { isSubscribed: true }), c.kind)
-    },
-  })
+  const target = (c: Collection, acl: readonly AclEntry[]) => collectionTarget(core, ctx, sd, c, acl)
 
   /** Rule 2 for account-level calls: an actor who knows nothing in the account is told it does not exist. */
   const knows = async (all: Awaited<ReturnType<typeof shares>>, signal?: Cancellable) => {

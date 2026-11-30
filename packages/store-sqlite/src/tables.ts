@@ -548,7 +548,8 @@ export class SqliteTables implements Tables {
   }
 
   setUserSubscribed(principal: PrincipalId, name: string, subscribed: boolean): void {
-    if (subscribed) this.#run('INSERT OR IGNORE INTO user_subscription (principal, name) VALUES (?, ?)', principal, name)
+    if (subscribed)
+      this.#run('INSERT OR IGNORE INTO user_subscription (principal, name) VALUES (?, ?)', principal, name)
     else this.#run('DELETE FROM user_subscription WHERE principal = ? AND name = ?', principal, name)
   }
 
