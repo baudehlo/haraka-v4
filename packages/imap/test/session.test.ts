@@ -191,7 +191,7 @@ describe('imap session: mailboxes', () => {
     assert.match(last(await c.run('DELETE Work/Old')), /OK/)
     assert.match(last(await c.run('DELETE Nope')), /NO \[NONEXISTENT\]/)
     const ns = await c.run('NAMESPACE')
-    assert.equal(ns[0], '* NAMESPACE (("" "/")) NIL NIL')
+    assert.equal(ns[0], '* NAMESPACE (("" "/")) (("Other Users/" "/")) (("Shared Folders/" "/"))')
   })
 
   it('answers STATUS with every item', async () => {

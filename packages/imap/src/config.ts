@@ -15,6 +15,11 @@ export const imapConfigShape = {
     imap: 'string=[::]:143',
     imaps: 'string=[::]:993',
   },
+  /** RFC 2342 prefixes of other users' and shared accounts (docs/s0-share/DESIGN.md SH22). */
+  namespace: {
+    other: 'string=Other Users',
+    shared: 'string=Shared Folders',
+  },
   limits: {
     max_line: 'bytes=64KB',
     max_non_sync_literal: 'bytes=4096',
