@@ -229,7 +229,7 @@ interface Selection {
   readonly rights: Rights
 }
 
-/** One text for unknown and missing mailboxes (DESIGN §6 invariant 2). */
+/** One text for unknown and missing mailboxes (DESIGN §6 invariant 2), as `storeFailure` writes it. */
 const NO_MAILBOX = 'Mailbox does not exist'
 
 const hidden = (err: unknown): boolean => err instanceof StoreError && err.code === 'STORE_NO_MAILBOX'

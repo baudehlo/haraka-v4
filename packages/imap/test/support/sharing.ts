@@ -63,11 +63,14 @@ export interface SharingServer {
   close(): Promise<void>
 }
 
-export async function startSharingServer(store: Record<string, unknown> = {}): Promise<SharingServer> {
+export async function startSharingServer(
+  store: Record<string, unknown> = {},
+  more: { readonly services?: readonly string[]; readonly config?: Record<string, unknown> } = {},
+): Promise<SharingServer> {
   const users = Object.fromEntries(PEOPLE.map((p) => [p, 'pw']))
   const started = await start(
     {
-      services: ['store', '@haraka/imap'],
+      services: ['store', '@haraka/imap', ...(more.services ?? [])],
       store: {
         main: { driver: 'memory', blob: 'memory', search: 'none' },
         sharing: { users_may_share_with_anyone: true },
@@ -78,6 +81,7 @@ export async function startSharingServer(store: Record<string, unknown> = {}): P
         listener: { imap: '127.0.0.1:0', imaps: '127.0.0.1:0' },
       },
       tls: { main: { key: tlsKey.toString(), cert: tlsCert.toString() } },
+      ...more.config,
     },
     {
       services: [

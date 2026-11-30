@@ -21,9 +21,18 @@ const CODES: Readonly<Record<StoreErrorCode, ResponseCode['code'] | null>> = {
   SEARCH_UNAVAILABLE: 'UNAVAILABLE',
 }
 
+/**
+ * Refusals answer with fixed texts: the store's name internal ids, and an unknown mailbox must read exactly as a
+ * missing one (docs/s0-share/DESIGN.md §6 invariant 2).
+ */
+const TEXTS: Partial<Record<StoreErrorCode, string>> = {
+  STORE_NO_MAILBOX: 'Mailbox does not exist',
+  STORE_NO_PERMISSION: 'Permission denied',
+}
+
 /** A store failure as the tagged NO it becomes (RFC 5530 codes; 08 §11 error policy). */
 export function storeFailure(err: unknown): { code?: ResponseCode; text: string } | null {
   if (!(err instanceof StoreError)) return null
   const code = CODES[err.code]
-  return { ...(code ? { code: { code } as ResponseCode } : {}), text: err.message }
+  return { ...(code ? { code: { code } as ResponseCode } : {}), text: TEXTS[err.code] ?? err.message }
 }
