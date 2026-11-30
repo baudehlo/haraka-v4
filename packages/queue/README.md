@@ -73,6 +73,5 @@ cross-process cases.
 - Writing the v3 format (`v3Interop`, for a downgrade) is not built.
 - No `QUEUE_FULL` limit.
 - Full rescans read the whole directory.
-- macOS fsync is `fsync(2)`, not `F_FULLFSYNC`.
 
 Format and decisions: [docs/s-server/queue.md](../../docs/s-server/queue.md).

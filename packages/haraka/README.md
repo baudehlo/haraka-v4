@@ -78,7 +78,8 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `deliver.ini` | `[main] concurrency` (4), `[srs] secret`, optional `[listener:lmtp]` |
 | `dav.ini` | groupware limits and default collection names (see `@haraka/dav`) |
 
-Every key can be overridden by `HARAKA_<FILE>__<SECTION>__<KEY>` (daemon; library mode with `env: true`).
+Keys loaded through a schema can be overridden by `HARAKA_<FILE>__<SECTION>__<KEY>` (daemon; library mode with
+`env: true`). `[listener:*]` sections and `config/services`, `plugins`, `me` are read raw.
 
 ## Standards
 
