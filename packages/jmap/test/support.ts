@@ -9,8 +9,11 @@ import {
   type AccountStore,
   createInProcessNotifier,
   createMemoryBlobStore,
+  createGroupwareService,
   createMemoryDriver,
+  createMemoryGroupwareDriver,
   createStoreService,
+  type StoreGroupwareService,
   type StoreService,
 } from '@haraka/store'
 import {
@@ -98,6 +101,7 @@ export function track(close: () => Promise<void>): () => Promise<void> {
 
 export interface Harness {
   readonly store: StoreService
+  readonly groupware: StoreGroupwareService
   readonly jmap: JmapServer
   readonly http: Server
   readonly url: string
@@ -121,6 +125,10 @@ export async function harness(
     notifier: createInProcessNotifier(),
     indexer: messageIndexer,
   })
+  const groupware = createGroupwareService({
+    driver: createMemoryGroupwareDriver(),
+    notifier: createInProcessNotifier(),
+  })
   const logs: string[] = []
   const log = createLogger({ sinks: [textSink((l) => logs.push(l))], level: 'debug' }, { scope: 'boot' })
   const queue = memoryQueue()
@@ -135,6 +143,7 @@ export async function harness(
     log,
     queue: () => queue,
     hostname: 'test.example',
+    groupware,
     ...(opts.now ? { now: opts.now } : {}),
     ...opts.server,
   })
@@ -160,6 +169,7 @@ export async function harness(
   }
   return {
     store,
+    groupware,
     jmap,
     http,
     url,
@@ -196,6 +206,7 @@ export async function harness(
       http.closeAllConnections()
       await closed
       for (const s of stores.values()) await s.close()
+      await groupware.close()
       await store.close()
     }),
   }

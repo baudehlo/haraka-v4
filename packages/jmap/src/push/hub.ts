@@ -1,5 +1,6 @@
 import type { AccountId, Logger } from '@haraka/core'
 import { JmapAccount } from '../account.ts'
+import { groupwareOf } from '../calendars/gw.ts'
 
 /** Type name → state string, for one account. */
 export type TypeState = Record<string, string>
@@ -7,14 +8,7 @@ export type TypeState = Record<string, string>
 /** RFC 8620 §7.1 StateChange `changed`: account id → changed types and their new states. */
 export type Changed = Record<string, TypeState>
 
-const OBJECT_TYPES = [
-  'Identity',
-  'EmailSubmission',
-  'VacationResponse',
-  'PushSubscription',
-  'AddressBook',
-  'ContactCard',
-] as const
+const OBJECT_TYPES = ['Identity', 'EmailSubmission', 'VacationResponse', 'PushSubscription'] as const
 
 /** Every pushable type's current state for the account (RFC 8620 §7.1). */
 export async function accountStates(account: JmapAccount): Promise<TypeState> {
@@ -27,6 +21,8 @@ export async function accountStates(account: JmapAccount): Promise<TypeState> {
     Quota: String(v.states.Email),
   }
   for (const t of OBJECT_TYPES) out[t] = JmapAccount.state(await account.objects(t))
+  const gw = groupwareOf(account)
+  if (gw) Object.assign(out, await gw.pushStates(account))
   return out
 }
 
@@ -88,15 +84,18 @@ export class PushHub {
   #watch(id: AccountId, account: JmapAccount) {
     if (this.#watches.has(id)) return
     const entry: { stop: () => void; timer: NodeJS.Timeout | null } = { stop: () => {}, timer: null }
-    const unwatch = account.store.watch({ type: 'account' }, () => {
+    const changed = () => {
       if (entry.timer) return
       entry.timer = setTimeout(() => {
         entry.timer = null
         this.#notify(id).catch((err) => this.#log.warn(`push for ${id} failed`, err as Error))
       }, this.#debounceMs)
-    })
+    }
+    const unwatch = account.store.watch({ type: 'account' }, changed)
+    const unwatchGroupware = groupwareOf(account)?.watch(account, changed)
     entry.stop = () => {
       unwatch()
+      unwatchGroupware?.()
       if (entry.timer) clearTimeout(entry.timer)
     }
     this.#watches.set(id, entry)
