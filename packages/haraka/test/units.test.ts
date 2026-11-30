@@ -342,6 +342,22 @@ describe('metrics, dns, notes, routes, config helpers', () => {
       (await readListeners(empty)).map((l) => [l.name, l.port]),
       [['smtp', 25]],
     )
+    const v3 = (main: Record<string, string>) =>
+      readListeners(createConfigLoader({ kind: 'objects', objects: { smtp: { main } }, env: false }, log)).then((ls) =>
+        ls.map((l) => [l.name, l.host, l.port, l.tls]),
+      )
+    assert.deepEqual(await v3({ listen: '127.0.0.1:2525, [::0]:465 ,mx.example' }), [
+      ['smtp', '127.0.0.1', 2525, 'starttls'],
+      ['smtp-2', '::', 465, 'implicit'],
+      ['smtp-3', 'mx.example', 25, 'starttls'],
+    ])
+    assert.deepEqual(await v3({ port: '2526', listen_host: '[::1]', smtps_port: '2526' }), [
+      ['smtp', '::1', 2526, 'implicit'],
+    ])
+    assert.deepEqual(await v3({ port: '2527' }), [['smtp', '::', 2527, 'starttls']])
+    assert.deepEqual(await v3({ port: '2528', listen_host: '::0' }), [['smtp', '::', 2528, 'starttls']])
+    assert.deepEqual(await v3({ listen: '' }), [['smtp', '0.0.0.0', 25, 'starttls']])
+    await assert.rejects(v3({ listen: 'a:b:c' }), /cannot parse 'a:b:c'/)
   })
 
   it('admin routes without a queue answer 503; method mismatch 405', async () => {

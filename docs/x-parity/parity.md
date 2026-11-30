@@ -128,19 +128,20 @@ policy (a plugin crash answers 4xx; an `init_*` crash stops the boot). All 27 bu
 | v3 feature | v4 | Notes |
 |---|---|---|
 | `haraka -c <dir>` | same | `<dir>/config` when present (v3 layout) |
+| smtp.ini `listen`, `port`, `listen_host`, `smtps_port` | same | units.test.ts: read when smtp.ini has no `[listener:*]` section; listeners `smtp`, `smtp-2`, …, implicit TLS on `smtps_port` |
 | `-v`, `-h` | same | |
 | `-i`/`--install <dir>` | native: `haraka quickstart <domain> --dir` | Writes a whole-suite install (directory, DKIM, TLS) |
 | `-f`/`--force` | `haraka quickstart --force` | |
-| `-l`/`--list` | **missing** | |
+| `-l`/`--list` | same | v3-cli.test.ts: built-in natives, the shipped v3 plugins, the install's `plugins/` and `node_modules/haraka-plugin-*` |
 | `-p`/`--plugin <name>` | **missing** | Plugin scaffold |
-| `-o`/`--order` | **missing** | `haraka config check` resolves every plugin |
+| `-o`/`--order` | same, per plugin | v3-cli.test.ts: config/plugins in order, where each was found (built-in, file, package, shipped v3) and its hooks. v3 printed per hook |
 | `-t <plugin>` (`--ip`, `--helo`, `--envfrom`, `--message`, `--dump-mime`, …) | **missing** | |
-| `--qlist`, `--qstat`, `--qunstick [domain]` | **missing** in the CLI | Admin API: `GET /api/v1/queue`, `GET /api/v1/queue/stats`, `POST /api/v1/queue/retry?domain=` |
+| `--qlist`, `--qstat`, `--qunstick [domain]` | same, through the admin API | v3-cli.test.ts against a running server (`http.ini` host, port, `[admin] token`). `--qstat` prints the v4 stats object |
 | STATUS SMTP verb | native `status` plugin | See above |
 | INTERNALCMD | **missing** (not planned) | v3 ran any master `Server` method named over SMTP. Use signals and the admin API |
 | SIGINT, SIGTERM | graceful drain | v3 drained on SIGINT, and on SIGTERM only as pid 1 |
 | SIGHUP | **changed**: reloads config | v3 flushed the temp-fail queue; v4: `POST /api/v1/queue/retry` |
-| SIGUSR2 | **missing** | v3 restarted cluster workers one by one |
+| SIGUSR2 | same with `nodes` > 0 | cli.test.ts: each worker drains and is replaced in turn. With `nodes=0` it is logged and ignored (v3 too) |
 | `http.ini` + express (`init_http`, `init_wss`, `server.http.app`) | native: the shared HTTP listener, `HttpMount`, admin routes extension point | Legacy plugins that use `server.http.app` (express) do not get one. Gap |
 | `plugin_timeout`, `<name>.timeout` | same for legacy plugins | Native plugins: `timeout_ms=` on the config/plugins line; the phase deadline is smtp.ini `plugin_timeout` |
 | Outbound queue directory | same | The FS queue store reads a v3 queue in place |
