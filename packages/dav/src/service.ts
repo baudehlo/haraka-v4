@@ -129,6 +129,8 @@ export const davService: DavServiceFactory =
     const handler = createDavHandler({
       sharing: () => ctx.services.get(sharingServiceRef),
       authenticate,
+      directoryPrincipal: async (id, signal) =>
+        (await ctx.services.find(directoryServiceRef)?.principal(id, signal)) ?? null,
       principalOf: async (account, signal) => {
         const found = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal)
         const principal = found ? davPrincipal(found) : null

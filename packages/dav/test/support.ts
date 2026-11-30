@@ -159,8 +159,10 @@ export function davFixture(
   const lines: string[] = []
   const log = createLogger({ sinks: [textSink((l) => lines.push(l))], level: 'protocol' }, { scope: 'boot' })
   const config = davConfig(options.config)
+  const principals = usersResolver()
   const handler = createDavHandler({
     sharing: () => sharing,
+    directoryPrincipal: (id) => principals.principal(id),
     authenticate: async (request) => {
       const header = request.headers.get('authorization')
       const user = header ? Buffer.from(header.slice(6), 'base64').toString().split(':')[0] : undefined

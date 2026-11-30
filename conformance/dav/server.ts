@@ -93,6 +93,7 @@ export async function startDavServer(
   } = {},
 ): Promise<DavTestServer> {
   const users = new Map((opts.users ?? caldavtesterUsers()).map((u) => [u.name, u]))
+  const principals = usersResolver([...users.values()])
   const notifier = createInProcessNotifier()
   const driver = createMemoryGroupwareDriver()
   const groupware = createGroupwareService({ driver, notifier })
@@ -109,7 +110,7 @@ export async function startDavServer(
       index: createMemoryShareIndex(),
       defaults: DEFAULT_GROUPWARE_DEFAULTS,
     }),
-    principals: usersResolver([...users.values()]),
+    principals,
     notifier,
     config: { usersMayShareWithAnyone: true },
   })
@@ -154,6 +155,7 @@ export async function startDavServer(
   })
   const handler = createDavHandler({
     sharing: () => sharing,
+    directoryPrincipal: (id) => principals.principal(id),
     authenticate: async (request) => {
       const header = request.headers.get('authorization') ?? ''
       const [login = '', password] = Buffer.from(header.replace(/^basic /i, ''), 'base64')

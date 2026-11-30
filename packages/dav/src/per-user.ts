@@ -118,6 +118,10 @@ export function perUserRow(before: JCal | null, next: JCal): PerUserEvent {
   } as PerUserEvent
 }
 
+/** A row that keeps something: alerts, a freeBusyStatus or an override. */
+export const hasPerUserData = (row: PerUserEvent): boolean =>
+  Object.keys(row.alerts ?? {}).length > 0 || row.freeBusyStatus !== undefined || row.overrides !== undefined
+
 /**
  * What a sharee's change writes into the owner's event: its content with the owner's alarms and TRANSP kept from
  * `before` (none on a new event: a sharee's alarms are its own).

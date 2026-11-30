@@ -10,7 +10,7 @@ import {
   type StoredObject,
   type VCardCodec,
 } from '@haraka/groupware'
-import type { GroupwareView, VisibleCollection } from '@haraka/store'
+import type { Actor, GroupwareView, SharingPrincipal, SharingService, VisibleCollection } from '@haraka/store'
 import type { DavConfig } from './config.ts'
 import { D, DavError } from './http.ts'
 import { type DavPath, davHref, SCHEDULE_INBOX, SCHEDULE_OUTBOX } from './paths.ts'
@@ -71,6 +71,11 @@ export interface DavRequest {
   principalOf(account: AccountId): Promise<DavPrincipal | null>
   /** The shared collections mounted in the user's own home. */
   mounts(kind: CollectionKind): Promise<readonly Mount[]>
+  /** The user as the sharing service knows it. */
+  actor(): Promise<Actor>
+  readonly sharing: SharingService
+  /** A principal of the directory by id (a grantee); null when unknown or no directory can tell. */
+  directoryPrincipal(id: PrincipalId): Promise<SharingPrincipal | null>
 }
 
 export interface Resource {
@@ -171,7 +176,8 @@ export async function resolve(req: DavRequest, path: DavPath, fields: ObjectFiel
     account: mount?.account ?? path.account,
     rights,
     privileges: privilegesOf(type, rights),
-    parentRights: own ? null : template,
+    // the home of a known collection is known (`l` of DESIGN §1 "another's home")
+    parentRights: template === null ? null : unionRights(template, collection === null ? '' : 'l'),
     collection,
     ...(mount && { mount }),
   }

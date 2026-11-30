@@ -20,7 +20,7 @@ import {
   UidConflictError,
   type VCardCodec,
 } from '@haraka/groupware'
-import type { Actor, GroupwareView, PerUserEvent, SharingService } from '@haraka/store'
+import type { Actor, GroupwareView, PerUserEvent, SharingPrincipal, SharingService } from '@haraka/store'
 import type { HttpClient } from 'haraka'
 import { calendarQuery, freeBusyQuery } from './caldav.ts'
 import { addressbookQuery } from './carddav.ts'
@@ -62,7 +62,8 @@ import {
   storeDeadProperty,
 } from './props.ts'
 import { mountsOf } from './mounts.ts'
-import { original, ownerPart, perUserOnly, perUserOverlay, perUserRow } from './per-user.ts'
+import { shareResource } from './sharing.ts'
+import { hasPerUserData, original, ownerPart, perUserOnly, perUserOverlay, perUserRow } from './per-user.ts'
 import {
   type DavPrincipal,
   type DavRequest,
@@ -110,6 +111,8 @@ export interface DavHandlerOptions {
   readonly maxOpenAccounts?: number
   /** RFC 6638 implicit scheduling and the outbox; without it calendar writes schedule nothing. */
   readonly scheduler?: Scheduler
+  /** A directory principal by id: grantees in DAV:acl and DAV:invite. */
+  readonly directoryPrincipal?: (id: PrincipalId, signal: Cancellable) => Promise<SharingPrincipal | null>
   /** Another account's principal (the directory's `principalByAccount`); without it other principals are 404. */
   readonly principalOf?: (account: AccountId, signal: Cancellable) => Promise<DavPrincipal | null>
 }
@@ -400,7 +403,11 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
     COPY: (req, path) => copyOrMove(req, path, false),
     MOVE: (req, path) => copyOrMove(req, path, true),
     REPORT: report,
-    POST: (req, path) => outboxPost(req, path, req.signal),
+    POST: async (req, path) =>
+      // a collection's POST is a sharing request (SH31); the outbox's a free-busy request (RFC 6638 §5)
+      path.type === 'collection' && !(path.kind === 'calendar' && path.name === SCHEDULE_OUTBOX)
+        ? shareResource(req, path, await readBody(req.request, MAX_XML_BODY))
+        : outboxPost(req, path, req.signal),
   }
 
   async function handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response> {
@@ -448,6 +455,9 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       store: (account) => viewOf(principal.id, actor, account, signal),
       principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
       mounts: (kind) => (mounts[kind] ??= mountsOf(req, opts.sharing(), actor, kind)),
+      actor,
+      sharing: opts.sharing(),
+      directoryPrincipal: async (id) => (await opts.directoryPrincipal?.(id, signal)) ?? null,
     }
     const started = performance.now()
     let response: Response
@@ -749,8 +759,11 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       )
       .catch(denied(r.exists ? r.href : collectionHref(path), r.exists ? '{DAV:}write-content' : '{DAV:}bind'))
     const created = result.created
-    // the sharee's own alarms; without `s` it keeps none (a write right without `s` is rare: presets tie them)
-    if (mine) await store.setPerUser(result.id, mine, req.origin, req.signal).catch(denied(r.href, '{DAV:}write'))
+    // the sharee's own alarms and TRANSP; without `s` it keeps none (the presets tie `s` to every write right)
+    if (mine && hasPerUserData(mine))
+      await store.setPerUser(result.id, mine, req.origin, req.signal).catch((err: unknown) => {
+        if (!(err instanceof GroupwareError && err.code === 'GW_NO_PERMISSION')) throw err
+      })
     let modified = mine !== null
     if (as && plan?.role && parsed.kind === 'calendar' && req.scheduler) {
       const statuses = await sendPlan(
