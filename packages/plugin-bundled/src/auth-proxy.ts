@@ -93,15 +93,10 @@ export function proxyDirectory(hostsFor: (user: string) => readonly string[], lo
   }
 }
 
-function provide(
-  env: { log: Logger; provideService: (ref: typeof saslServiceRef, s: never) => void },
-  d: DirectoryBackend,
-) {
+function provide(env: Pick<SetupEnv<unknown>, 'log' | 'provideService'>, d: DirectoryBackend) {
   const auth = new Authenticator({ directory: d, log: env.log })
-  env.provideService(
-    saslServiceRef,
-    createSaslService({ authenticator: auth, mechanisms: [plainMechanism(auth), loginMechanism(auth)] }) as never,
-  )
+  const mechanisms = [plainMechanism(auth), loginMechanism(auth)]
+  env.provideService(saslServiceRef, createSaslService({ authenticator: auth, mechanisms }))
 }
 
 type Domains = ReadonlyMap<string, readonly string[]>
@@ -129,7 +124,7 @@ export const authProxyPlugin = definePlugin<Domains>({
     const domains = env.config
     const hostsFor = (user: string) => domains.get(user.slice(user.lastIndexOf('@') + 1).toLowerCase()) ?? []
     provide(
-      env as never,
+      env,
       proxyDirectory((u) => (u.includes('@') ? hostsFor(u) : []), env.log),
     )
   },
@@ -154,7 +149,7 @@ export const authBridgePlugin = definePlugin<readonly string[]>({
   setup(env) {
     const hosts = env.config
     provide(
-      env as never,
+      env,
       proxyDirectory(() => hosts, env.log),
     )
   },
