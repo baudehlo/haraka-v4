@@ -15,6 +15,7 @@ import { changeRights, hasAnyRight, imapRights, SUPPORTED_RIGHTS } from '@haraka
 import type { DirectoryBackend, SaslContext, SaslExchange, SaslService } from '@haraka/auth'
 import type { BanService } from '@haraka/ban'
 import {
+  type AccountStore,
   type AclEntry,
   type Actor,
   type AppendInput,
@@ -59,10 +60,10 @@ import type {
   ImapState,
 } from '../session.ts'
 import { DEFAULT_NAMESPACES, namespaceResponse, type SharedNamespaces } from '../namespace.ts'
-import { findMailbox, normalName, type Place, SessionAccounts } from './accounts.ts'
+import { normalName, type Place, SessionAccounts } from './accounts.ts'
 import { storeFailure } from './errors.ts'
 import { fetchFields, fetchResponse, resolveSection, setsSeen, UnknownCte } from './fetch.ts'
-import { canonicalPattern, DELIMITER, listEntries, patternMatcher } from './list.ts'
+import { canonicalPattern, DELIMITER, type ListEntry, listEntries, patternMatcher } from './list.ts'
 import { InvalidSet, resolveSet } from './resolve.ts'
 import { compileSearch, SEARCH_CHARSETS, SearchRefused, UnsupportedKey, usesModseq } from './search.ts'
 import { fetchUrlauth, generateUrlauth, parseUrlauth, resetUrlauthKeys, URLAUTH_KEY_ENTRY } from '../urlauth.ts'
@@ -209,6 +210,26 @@ interface Found {
   readonly name: string
 }
 
+/** A LIST name with the mailbox it reports, if any; placeholders are namespace prefixes and owner roots. */
+type ListedEntry = ListEntry & { readonly placeholder: boolean; readonly found: Found | null }
+
+const placeholder = (name: string, childSubscribed: boolean): ListedEntry => ({
+  name,
+  mailbox: null,
+  hasChildren: true,
+  subscribed: false,
+  childSubscribed,
+  placeholder: true,
+  found: null,
+})
+
+/** The selected mailbox's account, its wire prefix, and the rights held when it was selected (PERMANENTFLAGS). */
+interface Selection {
+  readonly store: MailView
+  readonly prefix: string
+  readonly rights: Rights
+}
+
 /** One text for unknown and missing mailboxes (DESIGN §6 invariant 2). */
 const NO_MAILBOX = 'Mailbox does not exist'
 
@@ -273,8 +294,7 @@ export class ImapSession {
   #principal: AuthIdentity['principal'] | null = null
   #accounts: SessionAccounts | null = null
   #view: View | null = null
-  /** The selected mailbox's account and the rights the actor held when it was selected (PERMANENTFLAGS). */
-  #sel: { readonly store: MailView; readonly prefix: string; readonly rights: Rights } | null = null
+  #sel: Selection | null = null
   #unwatch: (() => void) | null = null
   #dirty = false
   #enabled = new Set<string>()
@@ -868,7 +888,7 @@ export class ImapSession {
 
   /** The selected mailbox's account. */
   get #vs(): MailView {
-    return (this.#sel as NonNullable<typeof this.#sel>).store
+    return (this.#sel as Selection).store
   }
 
   async #login(cmd: Cmd<'LOGIN'>): Promise<Reply> {
@@ -1083,7 +1103,7 @@ export class ImapSession {
    */
   async #find(name: MailboxName | string, missing: ResponseCode['code'] = 'NONEXISTENT'): Promise<Found> {
     const place = await this.#acc.resolve(typeof name === 'string' ? name : name.name)
-    const mb = typeof place === 'string' ? null : await findMailbox(place.view, place.path, this.#conn.signal)
+    const mb = typeof place === 'string' ? null : await place.view.find(place.path, this.#conn.signal)
     if (!mb) return no(NO_MAILBOX, missing)
     const p = place as Place
     return { view: p.view, prefix: p.prefix, mb, name: p.prefix + mb.name }
@@ -1307,7 +1327,7 @@ export class ImapSession {
         | undefined
       if (meta) {
         try {
-          const entries = await found.view.getMetadata(
+          const values = await found.view.getMetadata(
             found.mb.id,
             meta.entries,
             { depth: meta.depth ?? 0, ...(meta.maxSize === undefined ? {} : { maxSize: meta.maxSize }) },
@@ -1316,7 +1336,7 @@ export class ImapSession {
           out.push({
             type: 'METADATA',
             mailbox: e.name,
-            entries: hideKeys(entries).map((x) => ({ name: x.name, value: x.value })),
+            entries: hideKeys(values).map((x) => ({ name: x.name, value: x.value })),
           })
         } catch (err) {
           if (!(err instanceof StoreError)) throw err
@@ -2274,14 +2294,14 @@ export class ImapSession {
       : view.seqToUid(target === '*' ? view.exists : target)
     if (old === undefined) bad('Invalid messageset')
     const input = this.#appendInput(cmd.message, await this.#blob(cmd.message, () => this.#streamed[0]))
-    const { view: target, mb } = await this.#find(cmd.mailbox, 'TRYCREATE')
+    const { view: dest, mb } = await this.#find(cmd.mailbox, 'TRYCREATE')
     const out: Response[] = []
     let code: ResponseCode
-    if (this.#isSelected(target, mb.id)) {
-      const r = await target.replace(mb.id, old as Uid, input, this.#origin(), this.#conn.signal)
+    if (this.#isSelected(dest, mb.id)) {
+      const r = await dest.replace(mb.id, old as Uid, input, this.#origin(), this.#conn.signal)
       code = { code: 'APPENDUID', uidValidity: mb.uidValidity, uids: String(r.uid) }
     } else {
-      const r = await target.append(mb.id, [input], this.#origin(), this.#conn.signal)
+      const r = await dest.append(mb.id, [input], this.#origin(), this.#conn.signal)
       await this.#vs.store(
         view.mailbox.id,
         sortedUidSet([old as Uid]),
@@ -2464,12 +2484,13 @@ export class ImapSession {
       out.push(tagged(cmd.tag, 'OK', 'Getacl completed'))
       return { responses: out }
     }
-    const isOwner = cmd.identifier.toLowerCase() === view.owner.name.toLowerCase()
+    const identifier = (cmd as Cmd<'SETACL' | 'DELETEACL' | 'LISTRIGHTS'>).identifier
+    const isOwner = identifier.toLowerCase() === view.owner.name.toLowerCase()
     if (cmd.name === 'LISTRIGHTS') {
       out.push({
         type: 'LISTRIGHTS',
         mailbox: name,
-        identifier: cmd.identifier,
+        identifier,
         required: isOwner ? all : '',
         optional: isOwner ? [] : [...LISTRIGHTS_OPTIONAL],
       })
@@ -2477,7 +2498,7 @@ export class ImapSession {
       return { responses: out }
     }
     if (isOwner) no("The owner's rights cannot change", 'CANNOT')
-    const grantee = await sharing.resolveGrantee(this.#acc.actor, cmd.identifier, signal)
+    const grantee = await sharing.resolveGrantee(this.#acc.actor, identifier, signal)
     if (grantee === null) no('Not a share target', 'NOPERM')
     let rights: Rights | null = null
     if (cmd.name === 'SETACL') {
@@ -2779,11 +2800,6 @@ function reportedOf(uids: readonly Uid[], options: readonly SearchReturnOption[]
   if (names.has('MIN') && uids.length) out.push(uids[0] as Uid)
   if (names.has('MAX') && uids.length) out.push(uids.at(-1) as Uid)
   return out
-}
-
-/** INBOX is case-insensitive (RFC 9051 §5.1). */
-export function normalName(name: string): string {
-  return /^inbox(\/|$)/i.test(name) ? `INBOX${name.slice(5)}` : name
 }
 
 /** A UID list in its own order, ranges where consecutive (COPYUID / APPENDUID keep source and destination aligned). */

@@ -1,5 +1,5 @@
 import type { AccountId, Cancellable } from '@haraka/core'
-import { type AccessibleAccount, type Actor, type MailboxInfo, type MailView, type SharingService, StoreError } from '@haraka/store'
+import { type AccessibleAccount, type Actor, type MailView, type SharingService, StoreError } from '@haraka/store'
 import { placeOf, type SharedNamespaces } from '../namespace.ts'
 import { DELIMITER } from './list.ts'
 
@@ -114,10 +114,3 @@ export class SessionAccounts {
   }
 }
 
-/** The mailbox `path` names in `view`, when the actor knows it (rule 2). */
-export async function findMailbox(view: MailView, path: string, signal?: Cancellable): Promise<MailboxInfo | null> {
-  // until s1-store's MailView.find lands on main: listed mailboxes only
-  const find = (view as { find?: (name: string, signal?: Cancellable) => Promise<MailboxInfo | null> }).find
-  if (find) return find.call(view, path, signal)
-  return (await view.mailboxes(signal)).find((m) => m.name === path) ?? null
-}
