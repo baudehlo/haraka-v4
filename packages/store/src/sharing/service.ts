@@ -21,7 +21,7 @@ import {
   type SharingConfig,
   SharingCore,
 } from './core.ts'
-import { groupwareView } from './groupware-view.ts'
+import { ACCOUNT_OPENS, groupwareView } from './groupware-view.ts'
 import { mailRefusals, mailView } from './mail-view.ts'
 
 export interface SharingServiceOptions {
@@ -163,38 +163,38 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
       if (!core.reaches(ctx)) throw noMailbox(account)()
       const settings = await core.settings(account, ctx.owner, signal)
       const inner = await store.open(account, signal, { perUser: actor.principal, seen: settings.seen })
-      const view = mailView(core, ctx, inner, settings, () => store.open(account, signal))
-      const listed = (await view.mailboxes(signal)).length > 0
-      const known =
-        listed ||
-        hasAnyRight(
-          core.template('mailbox', (await (await core.sharing(account, signal)).shares(signal)).shares, ctx),
-          KNOWN_RIGHTS,
-        ) ||
-        (await Promise.all((await inner.mailboxes(signal)).map((m) => view.myRights(m.id, signal)))).some(
-          (r) => r !== '',
-        )
+      const { shares } = await (await core.sharing(account, signal)).shares(signal)
+      // the account opens for any known right, and for `p` alone (delivery, SH36)
+      let known = hasAnyRight(core.template('mailbox', shares, ctx), KNOWN_RIGHTS)
+      for (const m of known ? [] : await inner.mailboxes(signal))
+        known ||= hasAnyRight(core.rights('mailbox', await inner.getAcl(m.id, signal), ctx), `${KNOWN_RIGHTS}p`)
       if (!known) {
         await inner.close()
         throw noMailbox(account)()
       }
-      return view
+      return mailView(core, ctx, inner, settings, () => store.open(account, signal))
     },
 
     async openGroupware(actor, account, signal) {
       const ctx = await core.context(actor, account, noCollection(account), signal)
       if (!ctx.isOwner && !core.reaches(ctx)) throw noCollection(account)()
       const inner = await groupware.open(account, signal)
-      const view = groupwareView(core, ctx, inner, await core.sharing(account, signal))
+      const sd = await core.sharing(account, signal)
+      const view = groupwareView(core, ctx, inner, sd)
       if (ctx.isOwner) return view
-      for (const kind of ['calendar', 'addressbook'] as const)
-        if ((await view.collections(kind, signal)).length) return view
-      const { shares } = await (await core.sharing(account, signal)).shares(signal)
-      // free/busy alone (`0`) opens nothing: availability reads it through the view's rights
-      if (KINDS.some((k) => k !== 'mailbox' && hasAnyRight(core.template(k, shares, ctx), `${KNOWN_RIGHTS}0`)))
-        return view
-      await inner.close()
-      throw noCollection(account)()
+      // known collections, free/busy alone (it lists nothing but feeds `freeBusy`) and the scheduling templates
+      const { shares } = await sd.shares(signal)
+      let known = false
+      for (const kind of ['calendar', 'addressbook'] as const) {
+        known ||= hasAnyRight(core.template(kind, shares, ctx), ACCOUNT_OPENS)
+        for (const c of known ? [] : await inner.collections(kind, signal))
+          known ||= hasAnyRight(core.rights(kind, await sd.collectionAcl(c.id, signal), ctx), ACCOUNT_OPENS)
+      }
+      if (!known) {
+        await inner.close()
+        throw noCollection(account)()
+      }
+      return view
     },
 
     async accounts(actor, signal) {

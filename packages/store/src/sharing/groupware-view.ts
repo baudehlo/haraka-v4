@@ -5,6 +5,7 @@ import {
   type CollectionId,
   type CollectionKind,
   type CollectionPatch,
+  type FreeBusyType,
   GroupwareError,
   type GroupwareStore,
   type ParsedObject,
@@ -39,6 +40,9 @@ const SHAREE_DEFAULTS: PerUserCollection = {
 }
 
 const PER_USER = new Set<string>(PER_USER_COLLECTION_FIELDS)
+
+/** Rights that open another's groupware: known ones, free/busy (`0`) and RSVP as the owner (`1`). */
+export const ACCOUNT_OPENS = `${KNOWN_RIGHTS}01`
 
 /** The actor organizes the event: JMAP mayWriteOwn / the `2` right. */
 function organizes(parsed: ParsedObject | undefined, emails: readonly string[]): boolean {
@@ -111,6 +115,16 @@ export function groupwareView(
     },
   })
 
+  /** Rule 2 for account-level calls: an actor who knows nothing in the account is told it does not exist. */
+  const knows = async (all: Awaited<ReturnType<typeof shares>>, signal?: Cancellable) => {
+    for (const kind of ['calendar', 'addressbook'] as const) {
+      if (hasAnyRight(core.template(kind, all, ctx), ACCOUNT_OPENS)) return true
+      for (const c of await inner.collections(kind, signal))
+        if (hasAnyRight(await rightsOf(c, signal), ACCOUNT_OPENS)) return true
+    }
+    return false
+  }
+
   /** Readable collections among `ids`, by id. */
   const readable = async (ids: readonly CollectionId[], signal?: Cancellable) => {
     const out = new Set<CollectionId>()
@@ -147,7 +161,10 @@ export function groupwareView(
     },
     async createCollection(spec, origin, signal) {
       const all = await shares(signal)
-      if (!core.template(spec.kind, all, ctx).includes('k')) throw refuse.denied(`creating a ${spec.kind} needs k`)
+      if (!core.template(spec.kind, all, ctx).includes('k'))
+        throw (await knows(all, signal))
+          ? refuse.denied(`creating a ${spec.kind} needs k`)
+          : refuse.hidden('the account')
       const created = await inner.createCollection(spec, origin, signal)
       let acl: AclEntry[] = []
       for (const s of all) {
@@ -239,6 +256,9 @@ export function groupwareView(
     },
     token: (signal) => inner.token(signal),
     watch: (listener, signal) => inner.watch(listener, signal),
+    async accountRights(kind, signal) {
+      return core.template(kind, await shares(signal), ctx)
+    },
     async getAcl(collection, signal) {
       const { collection: c } = await need(collection, 'a', signal)
       return (await sd.collectionAcl(collection, signal)).map((e) => ({
@@ -250,6 +270,22 @@ export function groupwareView(
       const { collection: c, rights } = await need(collection, 'a', signal)
       await core.grant(ctx, target(c, await sd.collectionAcl(collection, signal)), entry, rights, refuse, signal)
       return inner.token(signal)
+    },
+    async freeBusy(range, signal) {
+      const ids: CollectionId[] = []
+      for (const c of await inner.collections('calendar', signal))
+        if (c.role !== 'inbox' && c.includeInAvailability !== 'none' && (await rightsOf(c, signal)).includes('0'))
+          ids.push(c.id)
+      if (!ids.length) return []
+      const out: { start: number; end: number; freeBusy: FreeBusyType }[] = []
+      const q = { kind: 'calendar', collections: ids, timeRange: range } as const
+      for await (const page of inner.query(q, { parsed: true }, signal))
+        for (const hit of page)
+          if (hit.parsed?.kind === 'calendar')
+            for (const i of hit.parsed.index.instances)
+              if (i.start < range.end && i.end > range.start && i.freeBusy !== 'FREE')
+                out.push({ start: i.start, end: i.end, freeBusy: i.freeBusy })
+      return out.sort((a, b) => a.start - b.start)
     },
     async perUser(ids, signal) {
       return isOwner ? new Map() : sd.perUserEvents(principal, ids, signal)

@@ -47,6 +47,8 @@ export * from './sharing/memory-index.ts'
 export * from './sharing/driver.ts'
 export { DEFAULT_SHARING_CONFIG, type SharingConfig, accessKey } from './sharing/core.ts'
 export * from './sharing/service.ts'
+export { ACCOUNT_OPENS } from './sharing/groupware-view.ts'
+export { mayFlag } from './sharing/mail-view.ts'
 
 type Factory<T> = (options: Readonly<Record<string, unknown>>) => T | Promise<T>
 

@@ -18,6 +18,7 @@ export const mailRefusals: Refusals = {
 }
 
 const ALL = { ranges: [[1, 0xffff_ffff]] } as const
+const MESSAGE_CHANGES = new Set<string>(['append', 'flags', 'expunge'])
 
 /** RFC 4314 §4: `s` sets \Seen, `t` \Deleted, `w` every other flag (the "shared flag rights"). */
 export const mayFlag = (rights: Rights, flag: Flag): boolean => {
@@ -44,7 +45,8 @@ export function mailView(
 ): MailView {
   const refuse = mailRefusals
   const { isOwner } = ctx
-  const readBlobs = new Set<BlobId>()
+  /** Blobs this view read, by a mailbox holding them; still checked against that mailbox's current rights. */
+  const readBlobs = new Map<BlobId, MailboxId>()
   /** Per mailbox: the ACL as of the mailbox's `modseq`, which every ACL change moves. */
   const acls = new Map<MailboxId, { readonly modseq: bigint; readonly acl: readonly AclEntry[] }>()
 
@@ -87,6 +89,13 @@ export function mailView(
     return rights
   }
 
+  /** `p` alone does not make a mailbox known, so it is checked before the known-ness rule. */
+  const needPost = async (mailbox: MailboxId, signal?: Cancellable) => {
+    const rights = await rightsOf(mailbox, signal)
+    if (rights.includes('p')) return rights
+    return need(mailbox, 'p', undefined, signal)
+  }
+
   const keepFlags = (rights: Rights, flags: readonly Flag[]) => flags.filter((f) => mayFlag(rights, f))
 
   const template = async (signal?: Cancellable) =>
@@ -98,7 +107,12 @@ export function mailView(
     const parent = parentName(name)
     const existing = parent === null ? undefined : (await inner.mailboxes(signal)).find((m) => m.name === parent)
     const rights = existing ? await rightsOf(existing.id, signal) : await template(signal)
-    if (!rights.includes('k')) throw refuse.denied(`creating ${name} needs k`)
+    if (rights.includes('k')) return
+    // rule 2 for the account: an actor who knows nothing in it is told it does not exist
+    const known =
+      hasAnyRight(await template(signal), KNOWN_RIGHTS) ||
+      [...(await rightsMap(signal)).values()].some((m) => hasAnyRight(m.rights, `${KNOWN_RIGHTS}p`))
+    throw known ? refuse.denied(`creating ${name} needs k`) : refuse.hidden('the account')
   }
 
   const target = (store: AccountStore, mb: MailboxInfo, acl: readonly AclEntry[]): GrantTarget => ({
@@ -204,18 +218,20 @@ export function mailView(
     async *fetchMeta(mailbox, uids, fields, opts, signal) {
       await need(mailbox, 'r', undefined, signal)
       for await (const page of inner.fetchMeta(mailbox, uids, fields, opts, signal)) {
-        for (const m of page) if (m.blob) readBlobs.add(m.blob)
+        for (const m of page) if (m.blob) readBlobs.set(m.blob, mailbox)
         yield page
       }
     },
     async openPart(range, signal) {
-      if (!isOwner && !readBlobs.has(range.blob)) {
-        // J15: a blob is readable through a readable mailbox that holds it
-        const map = await rightsMap(signal)
-        for (const [id, { rights }] of map) {
+      if (isOwner) return inner.openPart(range, signal)
+      // J15: a blob is readable through a readable mailbox that holds it
+      const via = readBlobs.get(range.blob)
+      if (via === undefined || !(await rightsOf(via, signal)).includes('r')) {
+        readBlobs.delete(range.blob)
+        for (const [id, { rights }] of await rightsMap(signal)) {
           if (!rights.includes('r')) continue
-          for (const m of await collect(inner.fetchMeta(id, ALL, ['blob'], {}, signal))) readBlobs.add(m.blob as BlobId)
-          if (readBlobs.has(range.blob)) break
+          for (const m of await collect(inner.fetchMeta(id, ALL, ['blob'], {}, signal)))
+            if (m.blob === range.blob) readBlobs.set(range.blob, id)
         }
         if (!readBlobs.has(range.blob)) throw new StoreError('BLOB_NOT_FOUND', `blob ${range.blob} is not readable`)
       }
@@ -224,7 +240,7 @@ export function mailView(
     async resolvePart(ref, signal) {
       await need(ref.mailbox, 'r', undefined, signal)
       const range = await inner.resolvePart(ref, signal)
-      readBlobs.add(range.blob)
+      readBlobs.set(range.blob, ref.mailbox)
       return range
     },
     async search(mailbox, query, signal) {
@@ -246,8 +262,14 @@ export function mailView(
       return inner.thread(mailbox, algorithm, query, signal)
     },
     blobWriter: (signal) => inner.blobWriter(signal),
+    async postTarget(name, signal) {
+      const mb = (await inner.mailboxes(signal)).find((m) => m.name === name)
+      return mb && (await rightsOf(mb.id, signal)).includes('p') ? mb.id : null
+    },
     async append(mailbox, messages, origin, signal) {
-      const rights = await need(mailbox, 'i', undefined, signal)
+      // RFC 4314 `p`: delivery (Sieve fileinto) posts; every other append inserts
+      const posting = origin.protocol === 'deliver' && !isOwner
+      const rights = posting ? await needPost(mailbox, signal) : await need(mailbox, 'i', undefined, signal)
       const kept = messages.map((m) => ({ ...m, flags: keepFlags(rights, m.flags) }))
       return inner.append(mailbox, kept, origin, signal)
     },
@@ -377,11 +399,11 @@ export function mailView(
         set,
         (beacon) => {
           if (beacon.mailbox === null) return listener(beacon)
-          const mailbox = beacon.mailbox
-          // SH17: beacons of mailboxes the actor cannot see are dropped
-          void rightsOf(mailbox).then(
+          // SH17: message changes need `r`, mailbox changes `l`; others are dropped
+          const needed = beacon.types.some((t) => MESSAGE_CHANGES.has(t)) ? 'r' : 'l'
+          void rightsOf(beacon.mailbox).then(
             (rights) => {
-              if (hasAnyRight(rights, 'lr')) listener(beacon)
+              if (rights.includes(needed)) listener(beacon)
             },
             () => listener(beacon),
           )
