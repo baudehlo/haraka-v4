@@ -192,8 +192,6 @@ describe('MKCALENDAR (RFC 4791 §5.3.1)', () => {
 
   it('patches the time zone and transparency but not the component set', async () => {
     const f = davFixture()
-    const tz = (await f.request('GET', `${CALS}/default/`, { headers: { accept: 'x' } })).status
-    assert.equal(tz, 405)
     const zoneText =
       'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:19701101T020000\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nEND:VCALENDAR\r\n'
     const ok = props(

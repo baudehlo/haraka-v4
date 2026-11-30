@@ -9,6 +9,7 @@ import {
   type GroupwareService,
   type GroupwareStore,
   icalendarCodec,
+  type JCalComponent,
   type ObjectFields,
   type ParsedCalendar,
   type ParsedObject,
@@ -117,8 +118,8 @@ function allowFor(path: DavPath | null): string {
       return 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, COPY, MOVE, REPORT'
     case 'collection':
       return path.kind === 'calendar'
-        ? 'OPTIONS, PROPFIND, PROPPATCH, DELETE, MKCOL, MKCALENDAR, REPORT'
-        : 'OPTIONS, PROPFIND, PROPPATCH, DELETE, MKCOL, REPORT'
+        ? 'OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, DELETE, MKCOL, MKCALENDAR, REPORT, POST'
+        : 'OPTIONS, GET, HEAD, PROPFIND, PROPPATCH, DELETE, MKCOL, REPORT'
     case undefined:
       return ALLOW
     default:
@@ -507,7 +508,8 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
   async function get(req: DavRequest, path: DavPath, head: boolean): Promise<Response> {
     const r = await resolve(req, path, { data: true, parsed: path.type === 'object' && path.kind === 'addressbook' })
     if (!r.exists) throw new DavError(404)
-    if (!isObject(r)) throw new DavError(405, null, { allow: 'OPTIONS, PROPFIND, PROPPATCH, DELETE, REPORT' })
+    if (isStoredCollection(r)) return exportCollection(req, r, head)
+    if (!isObject(r)) throw new DavError(405, null, { allow: 'OPTIONS, PROPFIND, PROPPATCH, REPORT' })
     requirePrivilege(r, READ)
     const o = r.object as StoredObject
     const etag = quoteEtag(o.etag)
@@ -523,6 +525,47 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
       'content-length': String(body.byteLength),
     }
     if (o.scheduleTag !== null) headers['schedule-tag'] = `"${o.scheduleTag}"`
+    return new Response(head ? null : (body as Uint8Array<ArrayBuffer>), { status: 200, headers })
+  }
+
+  /**
+   * GET on a calendar or address book: every object in one iCalendar stream (VTIMEZONEs once per TZID) or one vCard
+   * stream, for export and calendar subscription.
+   */
+  async function exportCollection(req: DavRequest, r: Resource, head: boolean): Promise<Response> {
+    requirePrivilege(r, READ)
+    const collection = r.collection as NonNullable<Resource['collection']>
+    const store = await req.store(r.account as AccountId)
+    const zones = new Map<string, JCalComponent>()
+    const comps: JCalComponent[] = []
+    const cards: Uint8Array[] = []
+    for await (const page of store.get(collection.id, null, { data: true, parsed: true }, req.signal))
+      for (const o of page) {
+        const parsed = o.parsed as ParsedObject
+        if (parsed.kind === 'addressbook') {
+          cards.push(o.data as Uint8Array)
+          continue
+        }
+        for (const c of parsed.ical[2])
+          if (c[0] !== 'vtimezone') comps.push(c)
+          else zones.set(String(c[1].find((p) => p[0] === 'tzid')?.[3]), c)
+      }
+    const body =
+      collection.kind === 'addressbook'
+        ? Buffer.concat(cards)
+        : icalendarCodec.serialize([
+            'vcalendar',
+            [
+              ['version', {}, 'text', '2.0'],
+              ['prodid', {}, 'text', '-//Haraka//DAV//EN'],
+              ['x-wr-calname', {}, 'unknown', collection.displayName],
+            ],
+            [...zones.values(), ...comps],
+          ])
+    const headers = {
+      'content-type': collection.kind === 'addressbook' ? 'text/vcard; charset=utf-8' : 'text/calendar; charset=utf-8',
+      'content-length': String(body.byteLength),
+    }
     return new Response(head ? null : (body as Uint8Array<ArrayBuffer>), { status: 200, headers })
   }
 

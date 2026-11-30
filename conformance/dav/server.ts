@@ -5,7 +5,15 @@ import { createLogger, textSink, type AccountId, type LogLevel, type PrincipalId
 import { schema } from '@haraka/config'
 import { groupwareParser, recurrenceExpander, vcardCodec } from '@haraka/groupware'
 import { createGroupwareService, createInProcessNotifier, createMemoryGroupwareDriver } from '@haraka/store'
-import { createDavHandler, davConfigShape, type DavConfig, type DavPrincipal, wellKnownMounts } from '@haraka/dav'
+import type { DirectoryBackend } from '@haraka/auth'
+import {
+  createDavHandler,
+  createScheduler,
+  davConfigShape,
+  type DavConfig,
+  type DavPrincipal,
+  wellKnownMounts,
+} from '@haraka/dav'
 
 export interface DavTestUser extends DavPrincipal {
   readonly password: string
@@ -63,6 +71,29 @@ export async function startDavServer(
       )
   }
   const config = (schema(davConfigShape)['~standard'].validate({}) as { value: DavConfig }).value
+  const byEmail = new Map([...users.values()].flatMap((u) => u.emails.map((e) => [e.toLowerCase(), u] as const)))
+  const log = createLogger(
+    { sinks: [textSink(opts.log ?? (() => undefined))], level: opts.logLevel ?? 'info' },
+    { scope: 'boot' },
+  )
+  // scheduling between the test accounts; other addresses have no route (no queue)
+  const scheduler = createScheduler({
+    groupware: () => groupware,
+    directory: () =>
+      ({
+        resolveAddress: async (address: string) => {
+          const u = byEmail.get(address.toLowerCase())
+          return u
+            ? { type: 'principal', principal: { ...u, id: u.id, account: u.account }, detail: null }
+            : { type: 'unknown' }
+        },
+      }) as unknown as DirectoryBackend,
+    queue: () => undefined,
+    parser: groupwareParser,
+    config: () => config,
+    log,
+    me: 'dav.test',
+  })
   const handler = createDavHandler({
     groupware: () => groupware,
     authenticate: async (request) => {

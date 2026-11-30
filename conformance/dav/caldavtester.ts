@@ -23,6 +23,7 @@ export const FEATURES = [
   'carddav',
   'caldav',
   'no-duplicate-uids',
+  'implicit-scheduling',
 ] as const
 
 /** The CalDAV suites for calendars without scheduling, sharing or CalendarServer extensions (09 §7 D5). */
