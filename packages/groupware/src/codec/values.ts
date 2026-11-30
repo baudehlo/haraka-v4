@@ -1,5 +1,4 @@
 import type { JCalValue } from '../content-line.ts'
-import { invalid } from './lines.ts'
 
 /** RFC 5545 §3.3.11 / RFC 6350 §3.4. An unknown escape keeps its backslash, so `C:\dir` survives. */
 export function unescapeText(s: string): string {
@@ -181,8 +180,3 @@ export const formatFloat = (n: number): string => {
 }
 
 export const formatInteger = (n: number): string => String(Math.trunc(n))
-
-export const requireValue = <T>(v: T | null, what: string, raw: string, line: number): T => {
-  if (v === null) throw invalid('date', `line ${line}: bad ${what} value '${raw}'`)
-  return v
-}

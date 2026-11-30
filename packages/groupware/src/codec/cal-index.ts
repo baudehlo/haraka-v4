@@ -259,7 +259,7 @@ export function calendarIndex(ical: JCal, opts: IndexOptions, seams: IndexSeams 
     for (const o of overrides) {
       const s = spanOf(o, kind, zones)
       if (!s) continue
-      start = Math.min(start ?? s.start, s.start)
+      start = Math.min(start as number, s.start)
       if (end !== null) end = Math.max(end, s.end)
     }
   }

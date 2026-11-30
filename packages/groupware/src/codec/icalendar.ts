@@ -189,7 +189,7 @@ function formatValues(name: string, type: string, values: readonly JCalValue[]):
     const parts = values[0] as readonly JCalValue[]
     return parts.map((p) => formatIcalValue(type, p)).join(';')
   }
-  return values.map((v) => formatIcalValue(type, v)).join(name === 'geo' ? ';' : ',')
+  return values.map((v) => formatIcalValue(type, v)).join(',')
 }
 
 /** The value as written in iCalendar, before escaping is undone: the UUIDv5 name of draft-ietf-calext-jscalendar-icalendar §2.1.4. */

@@ -69,9 +69,10 @@ export const intlTimeZones: TimeZoneSource = {
   offset,
   toUtc(zone, local) {
     const wall = localMs(local)
+    if (Number.isNaN(wall)) return null
     const before = offset(zone, wall - HOURS_14)
     const after = offset(zone, wall + HOURS_14)
-    if (before === null || after === null || Number.isNaN(wall)) return null
+    if (before === null || after === null) return null
     const fits = [before, after].map((o) => wall - o).filter((t) => offset(zone, t) === wall - t)
     // An overlap matches both offsets: the first occurrence is the earlier instant. A gap matches neither: the
     // offset from before the gap moves the time past it.

@@ -91,6 +91,15 @@ class Out {
   groups = 0
   readonly usedGroups = new Set<string>()
 
+  /** An Apple-style group name (`itemN`) no property of the card uses. */
+  newGroup(): string {
+    let group: string
+    do group = `item${++this.groups}`
+    while (this.usedGroups.has(group))
+    this.usedGroups.add(group)
+    return group
+  }
+
   push(name: string, params: Params, type: string, ...values: JCalValue[]): void {
     this.props.push([name, params, type, ...values])
   }
@@ -106,8 +115,7 @@ class Out {
     type: string,
     value: JCalValue,
   ): void {
-    const p: Params = { ...params }
-    if (id !== `${PREFIX[collection]}${n}`) p['prop-id'] = id
+    const p: Params = id === `${PREFIX[collection]}${n}` ? { ...params } : { 'prop-id': id, ...params }
     const types = [
       ...keysOf(obj.contexts).map((c) => CONTEXT_TYPES[c] ?? c),
       ...keysOf(obj.features).map((f) => FEATURE_TYPES[f] ?? f),
@@ -118,16 +126,11 @@ class Out {
     if (typeof obj.pref === 'number') p.pref = String(obj.pref)
     for (const [k, v] of Object.entries(extra)) if (k !== 'type') p[k] = v
     if (typeof obj.label === 'string') {
-      let group = typeof p.group === 'string' ? p.group : undefined
-      while (group === undefined || (this.usedGroups.has(group) && typeof p.group !== 'string'))
-        group = `item${++this.groups}`
-      this.usedGroups.add(group)
-      p.group = group
+      if (typeof p.group !== 'string') p.group = this.newGroup()
       this.push(name, p, type, value)
-      this.push('x-ablabel', { group }, 'text', obj.label)
+      this.push('x-ablabel', { group: p.group }, 'text', obj.label)
       return
     }
-    if (typeof p.group === 'string') this.usedGroups.add(p.group)
     this.push(name, p, type, value)
   }
 }
@@ -280,6 +283,12 @@ export function fromJSContact(card: Card, version: VCardVersion): VCardDocument 
   const out = new Out()
   const rest = [...((c.vCardProps ?? []) as JCardProperty[])].filter((p) => p[0] !== 'version')
   const name = c.name as Obj | undefined
+  for (const p of rest) if (typeof p[1].group === 'string') out.usedGroups.add(p[1].group)
+  for (const collection of Object.keys(PREFIX))
+    for (const obj of Object.values((c[collection] ?? {}) as Record<string, Obj>)) {
+      const group = (obj.vCardParams as Params | undefined)?.group
+      if (typeof group === 'string') out.usedGroups.add(group)
+    }
   const each = (collection: string, f: (id: string, obj: Obj, n: number) => void) => {
     let n = 0
     const target =

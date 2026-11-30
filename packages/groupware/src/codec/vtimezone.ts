@@ -5,7 +5,7 @@ const DAY = 86400_000
 const WEEK = 7 * DAY
 const DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] as const
 
-const offsetAt = (zone: string, t: number): number => intlTimeZones.offset(zone, t) ?? 0
+const offsetAt = (zone: string, t: number): number => intlTimeZones.offset(zone, t) as number
 
 interface Transition {
   /** UTC ms of the first instant with the new offset. */

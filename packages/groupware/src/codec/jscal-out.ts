@@ -110,10 +110,8 @@ class Writer {
   /** A LocalDateTime in `tz` as a DATE, UTC, floating or TZID value. */
   dateProp(path: string, name: string, local: string, tz: string | undefined, form: Form): void {
     if (form === 'date') this.addAt(path, name, {}, 'date', local.slice(0, 10))
-    else if (form === 'utc' || tz === 'Etc/UTC' || tz === 'UTC') {
-      const utc = tz === undefined ? local : toLocal(utcOf(local, tz, this.zones))
-      this.addAt(path, name, {}, 'date-time', `${utc}Z`)
-    } else if (tz === undefined) this.addAt(path, name, {}, 'date-time', local)
+    else if (form === 'utc') this.addAt(path, name, {}, 'date-time', `${toLocal(utcOf(local, tz, this.zones))}Z`)
+    else if (tz === undefined) this.addAt(path, name, {}, 'date-time', local)
     else {
       this.tzids.add(tz)
       this.addAt(path, name, { tzid: tz }, 'date-time', local)
@@ -578,7 +576,8 @@ export function fromJSCalendar(events: readonly JSCalendarEvent[], opts: FromJSC
       const periodOnly =
         extra(ev.iCalendar, `recurrenceOverrides/${rid}`)?.valueType === 'period' &&
         keys(patch).every((k) => k === 'duration')
-      if (isRdate(ev, rid, ctx) && (keys(patch).length === 0 || periodOnly)) continue
+      // An empty patch adds nothing beyond the instance itself: an RDATE, or a rule instance as it already is.
+      if (keys(patch).length === 0 || (periodOnly && isRdate(ev, rid, ctx))) continue
       const instance = applyPatch({ ...(plain as JSCalendarEvent), start: rid }, patch)
       const o = eventComponent(instance, formOf(instance), ctx, { rid, tz: ev.timeZone, form })
       comps.push(o.comp)

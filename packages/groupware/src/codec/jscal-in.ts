@@ -710,8 +710,9 @@ function convertAlarms(alarms: readonly JCalComponent[]): Record<string, Alert> 
         if (param(params, 'related')?.toUpperCase() === 'END') t.relativeTo = 'end'
         alert.trigger = t
         ical.converted_('trigger', prop, ['related'])
-      } else if (name === 'trigger' && type === 'date-time' && String(value).endsWith('Z')) {
-        alert.trigger = { '@type': 'AbsoluteTrigger', when: String(value) }
+      } else if (name === 'trigger' && type === 'date-time') {
+        // RFC 5545 §3.8.6.3 requires UTC; a floating absolute trigger is read as UTC.
+        alert.trigger = { '@type': 'AbsoluteTrigger', when: String(value).replace(/Z?$/, 'Z') }
         ical.converted_('trigger', prop, [])
       } else if (name === 'acknowledged' && type === 'date-time' && String(value).endsWith('Z')) {
         alert.acknowledged = String(value)
