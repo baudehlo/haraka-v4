@@ -21,6 +21,11 @@ exports.hook_ehlo = function (next, connection, host) {
   if (host === 'tarpit.test') connection.notes.tarpit = 1
   if (host === 'leaky.test') { connection.notes.auth_user = 'alice@test.com'; connection.notes.auth_passwd = 's3cret-Pass' }
   if (host === 'discard.test') connection.notes.discard = true
+  if (host === 'denied.test') return next(DENY, 'helo refused by parity_session')
+  next()
+}
+exports.hook_rcpt = function (next, connection, params) {
+  if (params[0].user === 'nobody') return next(DENYSOFT, 'nobody here')
   next()
 }
 `,
@@ -286,6 +291,23 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
       assert.equal(last(bad), '550 5.7.1 local copy says no')
     } finally {
       fs.rmSync(own)
+      await s.stop()
+    }
+  })
+
+  it('delay_deny holds pre-DATA refusals until rcpt_ok (the v4 deny hook)', async () => {
+    const s = await serve(['delay_deny', 'parity_session', 'rcpt_to.in_host_list', 'parity_capture'])
+    try {
+      const c = await Client.connect(s.port)
+      await c.read()
+      assert.match(await c.send('EHLO denied.test'), /^250-/)
+      assert.match(await c.send('MAIL FROM:<a@remote.test>'), /^250 /)
+      assert.equal(await c.send('RCPT TO:<user@test.com>'), '550 5.7.1 helo refused by parity_session')
+      c.close()
+      const r = await session(s.port, { to: ['nobody@test.com', 'user@test.com'] })
+      assert.equal(r[2], '450 4.7.1 nobody here')
+      assert.match(r[3] as string, /^250 /)
+    } finally {
       await s.stop()
     }
   })
