@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - feat(external): milter client (protocol v6)
 - feat(external): Postfix policy delegation client
+- feat(external): MTA Hooks client (HTTP, NDJSON)
 - feat(core): HeaderEditor.insert, MessageBody.replaceBody
 - feat(legacy): ship the v3 bundled plugins
 - feat(plugin-bundled): native toobusy and status
