@@ -520,7 +520,9 @@ describe('sharing edges', () => {
     assert.equal(res.status, 200)
     const view = await x.sharing.openGroupware(await x.actor('alice'), 'alice' as AccountId)
     assert.equal(
-      (await view.collectionByName('addressbook', 'default'))?.acl?.find((e) => e.identifier === 'bob')?.rights,
+      ((await view.collectionByName('addressbook', 'default')) as VisibleCollection | null)?.acl?.find(
+        (e) => e.identifier === 'bob',
+      )?.rights,
       'lrwite',
     )
     assert.equal(
