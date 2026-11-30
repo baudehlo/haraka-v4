@@ -55,7 +55,7 @@ import {
   smtpUtf8,
   starttls,
 } from '@haraka/smtp'
-import { createStoreService, storeServiceRef } from '@haraka/store'
+import { createStoreService, storeDriversExtensionPoint, storeServiceRef } from '@haraka/store'
 import { messageIndexer } from '@haraka/message-index'
 import { createWireDriver, type RunningListener } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
@@ -92,7 +92,7 @@ import {
 } from './server.ts'
 import type { HarakaService, HttpMount, ListenSpec, ServiceContext, ServiceFactory, TcpMount } from './service.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
-import { storeService } from './store-service.ts'
+import { storeDriverRegistry, storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
 import { dkimSignPlugin, outboundService } from '@haraka/outbound'
 import {
@@ -226,6 +226,13 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const adminRoutes: AdminRoute[] = []
   registry.publish('haraka', adminRoutesExtensionPoint, { add: (route) => void adminRoutes.push(route) })
   registry.publish('haraka', certStoresExtensionPoint, { add: (store) => void certStores.push(store) })
+  const storeDrivers = storeDriverRegistry()
+  registry.publish('haraka', storeDriversExtensionPoint, {
+    mailStore: (name, create) => void storeDrivers.mailStore.set(name, create),
+    blobStore: (name, create) => void storeDrivers.blobStore.set(name, create),
+    searchIndex: (name, create) => void storeDrivers.searchIndex.set(name, create),
+    notifier: (name, create) => void storeDrivers.notifier.set(name, create),
+  })
 
   // --- plugins
   if (root !== null) {
@@ -353,7 +360,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   let smtpDrivers = 0
   const builtin: Record<string, ServiceFactory> = {
     smtp: smtpService,
-    store: storeService,
+    store: (c) => storeService(c, storeDrivers),
     deliver: deliverService,
     outbound: outboundService(),
   }

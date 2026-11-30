@@ -127,6 +127,59 @@ Stop the server, or back up while it runs in this order:
 
 Restore by putting all four back and starting the server.
 
+## Cluster
+
+Several Haraka nodes can serve the same mailboxes. They share one PostgreSQL database (mail store, search index,
+change notifications, directory) and one S3-compatible bucket (message bodies). Mail delivered on one node shows up at
+once in IMAP IDLE, JMAP push and the webmail on every other node. Put the nodes behind a TCP load balancer or list them
+all as MX hosts.
+
+`config/store.ini` on every node:
+
+```ini
+[main]
+driver = postgres
+blob = s3
+search = postgres
+notifier = postgres
+
+[postgres]
+url = postgres://haraka:secret@db.internal:5432/mail
+; schema = haraka_store
+; pool_max = 10
+
+[search]
+; schema = haraka_search
+; ranking = bm25        ; needs the pg_textsearch extension; default tsvector
+
+[s3]
+endpoint = https://s3.eu-west-1.amazonaws.com
+region = eu-west-1
+bucket = example-mail
+prefix = blobs/
+access_key_id = AKIA...
+secret_access_key = ...
+; force_path_style = true   ; MinIO, Garage and most non-AWS servers
+```
+
+`config/auth.ini` on every node, so all nodes see the same users and web sessions:
+
+```ini
+[directory]
+backend = postgres
+url = postgres://haraka:secret@db.internal:5432/mail
+```
+
+Secrets can come from the environment instead: `url = ${env:DATABASE_URL}`, or override any key with
+`HARAKA_STORE__POSTGRES__URL`, `HARAKA_STORE__S3__SECRET_ACCESS_KEY` and so on.
+
+- Each node creates or upgrades the database schemas at start; nodes may start together.
+- Each node keeps its own `queue/` and delivers the mail it accepted. Back up the database and the bucket instead of
+  `data/`.
+- Web sessions and ban counters live in the Postgres directory (`auth.ini [kv] backend = auto`); Redis/Valkey is
+  optional.
+- Store garbage collection has no command or schedule yet; when it gets one, run it from one node at a time.
+
 ## Upgrading from Haraka v3
 
 - v3 plugins run unchanged through the legacy layer: list them in `config/plugins` as before.

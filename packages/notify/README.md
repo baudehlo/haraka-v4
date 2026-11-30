@@ -1,9 +1,9 @@
 # @haraka/notify
 
 `Notifier` drivers for `@haraka/store`. Beacons only ("account X changed up to MODSEQ m"); subscribers pull details
-with `changesSince`. IMAP and JMAP sessions subscribe through `AccountStore.watch`. It
-is a library: the server's `store` service uses the in-process notifier, so the IPC and Redis drivers are for
-embedders and multi-process setups.
+with `changesSince`. IMAP and JMAP sessions subscribe through `AccountStore.watch`. The
+server's `store` service selects `in-process` or `postgres` (store-postgres's LISTEN/NOTIFY notifier); the IPC and
+Redis drivers here are for embedders and multi-process setups.
 
 ## What it does
 
@@ -42,8 +42,8 @@ resync covers it; a publisher-only break (the hub or Redis stays up) can lose th
 
 ## Configuration
 
-None read by the package. `store.ini [main] notifier` and a `[redis]` section are reserved; the server uses only the
-in-process notifier.
+None read by the package. `store.ini [main] notifier` does not select `redis` or `ipc` (docs/x-wiring/DECISIONS.md
+W15); a plugin can register them through `storeDriversExtensionPoint`.
 
 ## Standards
 
@@ -68,6 +68,6 @@ node --test test/conformance/notifier-kit.test.ts
 - No backpressure on slow hub clients.
 - No `rediss://` (TLS), Redis Cluster or Sentinel.
 - The drivers do not log; Redis errors go to `onError`.
-- Not selectable from `store.ini` yet.
+- `redis` and `ipc` are not built-in `store.ini` choices.
 
 Details: [docs/t2-store/wp5d.md](../../docs/t2-store/wp5d.md).
