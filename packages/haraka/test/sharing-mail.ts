@@ -12,7 +12,8 @@ import {
 } from '@haraka/store'
 import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
 import { fixtureSasl } from '../../imap/test/support/fixtures.ts'
-import { castDirectory, PEOPLE, type Who } from '../../imap/test/support/sharing.ts'
+import { memoryDirectory } from '../../deliver/test/support/directory.ts'
+import { PEOPLE, type Who } from '../../imap/test/support/sharing.ts'
 import { Client, type Started, start } from './support.ts'
 
 const T1 = 't1' as TenantId
@@ -28,12 +29,12 @@ export interface MailServer {
   readonly started: Started
   readonly store: StoreService
   readonly sharing: SharingService
-  actor(who: Who | 'support'): Promise<Actor>
+  actor(who: Who | 'support' | 'full'): Promise<Actor>
   /** The owner's view of its account. */
-  own(who: Who | 'support'): Promise<MailView>
+  own(who: Who | 'support' | 'full'): Promise<MailView>
   port(listener: 'submission' | 'mx' | 'relay' | 'loose'): number
   /** Makes `source` the active Sieve script of `who`'s account. */
-  sieve(who: Who | 'support', source: string): Promise<void>
+  sieve(who: Who | 'support' | 'full', source: string): Promise<void>
   /**
    * One message over SMTP: AUTH as `as` (if given), MAIL, RCPT, DATA. Resolves with the first reply that is not 2xx/3xx,
    * else the reply to the end of DATA.
@@ -46,18 +47,38 @@ export interface MailServer {
     readonly headers: string
   }): Promise<string>
   /** The texts of the messages in `who`'s mailbox `name`, once there are `want` (or after ~3 s). */
-  messages(who: Who | 'support', name: string, want?: number): Promise<string[]>
+  messages(who: Who | 'support' | 'full', name: string, want?: number): Promise<string[]>
   close(): Promise<void>
 }
 
 export async function startMailServer(store: Record<string, unknown> = {}): Promise<MailServer> {
-  const cast = castDirectory()
+  // the cast of packages/imap/test/support/sharing.ts, with its domains local and `full`, whose mailbox is full
+  const person = (name: string, tenant: TenantId, more: Record<string, unknown> = {}) => ({
+    name,
+    emails: [`${name}@${tenant}.example`],
+    tenant,
+    ...more,
+  })
+  const memory = memoryDirectory({
+    principals: [
+      person('alice', T1, { quota: { storage: 10 * 1024 * 1024, messages: 1000, mailboxes: null } }),
+      person('bob', T1, { memberOf: ['team'] }),
+      person('carol', T1),
+      person('erin', T1),
+      person('dave', T2),
+      person('full', T1, { quota: { storage: 1, messages: null, mailboxes: null } }),
+      { name: 'team', kind: 'group', emails: [], account: null, tenant: T1, memberOf: ['staff' as PrincipalId] },
+      { name: 'staff', kind: 'group', emails: [], account: null, tenant: T1 },
+      { name: 'support', kind: 'shared', emails: ['support@t1.example'], tenant: T1 },
+    ],
+    domains: [
+      { name: 't1.example', tenant: T1 },
+      { name: 't2.example', tenant: T2 },
+    ],
+  })
   const directory = {
-    ...cast,
-    domain: async (name: string) =>
-      name === 't1.example' || name === 't2.example'
-        ? { name, kind: 'local' as const, tenant: name === 't1.example' ? T1 : T2 }
-        : null,
+    ...memory,
+    principalByAccount: async (account: AccountId) => memory.principal(account as string as PrincipalId),
   }
   const listener = (auth: string, more: Record<string, unknown> = {}) => ({
     host: '127.0.0.1',
@@ -80,7 +101,7 @@ export async function startMailServer(store: Record<string, unknown> = {}): Prom
     {
       queue: memoryQueue(),
       services: [
-        { ref: directoryServiceRef, impl: directory as never },
+        { ref: directoryServiceRef, impl: directory },
         {
           ref: saslServiceRef,
           impl: fixtureSasl(Object.fromEntries(PEOPLE.map((p) => [p, 'pw'])), { plaintext: true }),
@@ -90,17 +111,18 @@ export async function startMailServer(store: Record<string, unknown> = {}): Prom
   )
   const server = started.server
   const storeService = server.services.get(storeServiceRef)
-  for (const a of [...PEOPLE, 'support']) await storeService.ensureAccount(a as AccountId)
+  for (const a of [...PEOPLE, 'support', 'full']) await storeService.ensureAccount(a as AccountId)
   const sharing = server.services.get(sharingServiceRef)
   const scripts = metadataScriptStore(storeService)
-  const actor = (who: Who | 'support') => sharing.actor(who as string as PrincipalId)
+  const actor = (who: Who | 'support' | 'full') => sharing.actor(who as string as PrincipalId)
   const port = (name: string) => server.listeners.find((l) => l.name === name)?.port as number
 
-  async function messages(who: Who | 'support', name: string, want = 1): Promise<string[]> {
+  async function messages(who: Who | 'support' | 'full', name: string, want = 1): Promise<string[]> {
     for (let i = 0; ; i++) {
       const acc = await storeService.open(who as string as AccountId)
       try {
         const box = (await acc.mailboxes()).find((m) => m.name === name)
+        if (!box && want === 0) return []
         if (box && ((await acc.status(box.id)).messages >= want || i >= 150)) {
           const out: string[] = []
           for await (const page of acc.fetchMeta(

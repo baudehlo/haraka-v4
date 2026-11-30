@@ -27,6 +27,7 @@ import type {
 } from './index.ts'
 import { deferred, failedDsn, fromRefusal, rejected, reply } from './replies.ts'
 import { directoryFailure, Resolver } from './resolve.ts'
+import type { PostTarget, SharedFolders } from './shared.ts'
 
 /** Alias forwards and Sieve redirects leave through the outbound queue; the server supplies the enqueue. */
 export interface ForwardRequest {
@@ -47,6 +48,8 @@ export interface DeliverServiceOptions {
   readonly kernel?: HookKernel<DeliverHooks>
   /** Without one every account gets `keep`. */
   readonly sieve?: SieveRunner
+  /** Sieve `fileinto` into other accounts' mailboxes (SH36); without it such names are personal ones. */
+  readonly shared?: SharedFolders
   /** Without one, forwards and redirects defer with 451 4.3.5 (system not configured). */
   readonly forward?: (req: ForwardRequest, signal?: Cancellable) => Promise<readonly QueueId[]>
   /** The built-in classify policy when no `deliver_classify` plugin decides: a reason files the copy in Junk. */
@@ -271,6 +274,7 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
                 script,
                 {
                   account,
+                  ...(delivery.rcpt.principal && { principal: delivery.rcpt.principal.id }),
                   log: alog,
                   envelope: { from: item.mailFrom, to: delivery.rcpt.address },
                   index,
@@ -367,7 +371,7 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
             ),
           )
         }
-        if (copies.length) results.unshift(...(await storeCopies(delivery, copies, bytes, alog)))
+        if (copies.length) results.unshift(...(await storeCopies(delivery, copies, keep, bytes, alog)))
         if (results.length) return aggregate(results, delivery.rcpt.address.address)
         return { outcome: 'discarded', reason: discarded ? 'sieve discard' : 'no action' }
       }
@@ -375,18 +379,37 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
       async function storeCopies(
         delivery: LocalDelivery,
         copies: readonly { place: Place; flags: readonly Flag[] }[],
+        keep: Place,
         bytes: readonly Uint8Array[],
         alog: Logger,
       ): Promise<RecipientOutcome[]> {
         const principal = delivery.rcpt.principal as NonNullable<LocalRecipient['principal']>
         const account = delivery.rcpt.account as AccountId
+        const out: RecipientOutcome[] = []
+        const own: { place: Place; flags: readonly Flag[] }[] = []
+        for (const copy of copies) {
+          const name = copy.place.kind === 'named' ? copy.place.name : null
+          const target =
+            name !== null && opts.shared ? await opts.shared.target(principal.id, name, signal) : 'personal'
+          if (target === 'personal') {
+            own.push(copy)
+            continue
+          }
+          const filed = target && (await fileShared(delivery, target, name as string, copy.flags, bytes, alog))
+          if (filed) out.push(filed)
+          else {
+            // SH36, RFC 5228 §4.1: a fileinto that cannot be done keeps the message
+            alog.info(`fileinto ${name}: not permitted, kept`)
+            own.push({ place: keep, flags: copy.flags })
+          }
+        }
+        if (!own.length) return out
         const s = await openAccount(account, signal)
         try {
           await checkQuota(s, principal.quota)
           const blob = await writeBlob(s, delivery, principal.id, bytes)
           const done = new Set<string>()
-          const out: RecipientOutcome[] = []
-          for (const { place, flags } of copies) {
+          for (const { place, flags } of own) {
             const mailbox = await mailboxFor(s, place, alog)
             if (done.has(mailbox.id)) continue
             done.add(mailbox.id)
@@ -397,6 +420,38 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
           return out
         } finally {
           await s.close()
+        }
+      }
+
+      /**
+       * One copy into another account's mailbox through the script owner's view, which posts only with `p`; quota is
+       * the target owner's (SH10). Null when it cannot be stored there (full, refused, the store failing): the caller
+       * keeps the message instead (RFC 5228 §2.10.6).
+       */
+      async function fileShared(
+        delivery: LocalDelivery,
+        target: PostTarget,
+        name: string,
+        flags: readonly Flag[],
+        bytes: readonly Uint8Array[],
+        alog: Logger,
+      ): Promise<RecipientOutcome | null> {
+        const { view, mailbox, owner } = target
+        const account = owner.account as AccountId
+        const system = await store.open(account, signal)
+        try {
+          await checkQuota(system, owner.quota)
+          const blob = await writeBlob(view, delivery, owner.id, bytes)
+          const r = await view.append(mailbox, [{ blob, flags, internalDate: now() }], origin, signal)
+          const info = (await system.mailboxes(signal)).find((m) => m.id === mailbox) as MailboxInfo
+          alog.info(`stored in ${name} uid ${r.uids[0]}`)
+          return { outcome: 'stored', account, mailbox: info, uid: r.uids[0] as number }
+        } catch (err) {
+          signal?.throwIfAborted()
+          alog.warn(`fileinto ${name} failed`, err as Error)
+          return null
+        } finally {
+          await Promise.all([view.close(), system.close()])
         }
       }
 
