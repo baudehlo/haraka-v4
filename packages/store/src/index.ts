@@ -33,6 +33,7 @@ export * from './backup.ts'
 export { type EngineOptions, metadataName, metaOf, StoreEngine } from './core/engine.ts'
 export { engineDriver, type EngineRunner, type EngineDriverOptions } from './core/driver.ts'
 export type * from './core/tables.ts'
+export type * from './core/groupware-tables.ts'
 export { MemoryTables, INITIAL_ACCOUNT } from './memory/tables.ts'
 
 type Factory<T> = (options: Readonly<Record<string, unknown>>) => T | Promise<T>
