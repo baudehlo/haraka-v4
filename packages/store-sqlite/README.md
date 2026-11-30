@@ -1,0 +1,76 @@
+# @haraka/store-sqlite
+
+The default `MailStoreDriver` for `@haraka/store`, on `node:sqlite`: one SQLite file per account, with group commit and
+optional store processes. The server's `store` service uses it when `store.ini [main] driver = sqlite`; with
+`[processes] count > 0` the driver runs in forked store processes and the server process talks to them over a unix
+socket.
+
+## What it does
+
+- One file per account at `<dir>/<2 hex of sha256>/<hex of the name>.sqlite`, created under a temporary name and
+  renamed; WAL mode.
+- Implements the store engine's tables (`SqliteTables`), so mail semantics are `@haraka/store`'s `StoreEngine`.
+- Group commit (`GroupCommit`): one writer per file, calls run in savepoints of one transaction and resolve after
+  COMMIT; reads join the group; a group stays open up to the window while requests keep arriving.
+- Durability: default `synchronous=FULL`. With `fullfsync`, commits run `synchronous=NORMAL` and each WAL is fsynced
+  off the event loop (F_FULLFSYNC on macOS) in rounds shared by every account file (`CommitRounds`); `syncFile` puts
+  a blob-pack segment fsync into the same round.
+- Versioned migrations (`MIGRATIONS`, schema v1 → v3) with a frozen v1 fixture; v3 adds the groupware tables.
+- Calendars and contacts (`SqliteGroupwareTables`) in the same account file, committed in the same groups as mail.
+- Store processes: `startStoreProcesses` forks N processes, shards accounts by hash, restarts a dead one on the same
+  socket; `createStoreClient` is the protocol-process driver (NDJSON RPC, multiplexed, pull-based paging, reconnect,
+  `STORE_UNAVAILABLE` for calls in flight). No worker_threads.
+- `verify` runs SQLite `integrity_check` and `foreign_key_check`.
+
+## Public API
+
+- `createSqliteDriver(options)` → `SqliteDriver` (`stats()`, `syncFile(file)`, `groupware`); options `dir`,
+  `pageSize`, `groupCommitMs`, `fullfsync`, `owns`.
+- `startStoreProcesses(options)` → `StoreProcesses` (`sockets`, `children()`, `client()`, `ready()`, `close()`);
+  options `dir`, `socketDir`, `count`, `groupCommitMs`, `pageSize`, `fullfsync`, `restart`.
+- `createStoreClient`, `serveDriver`, `shardOf`, `runStoreProcess`, `parseStoreProcessArgs`.
+- `SqliteTables`, `SqliteGroupwareTables`, `GroupCommit`, `CommitRounds`, `SQLITE_CAPABILITIES`, `accountHash`,
+  `accountFile`, `migrateDb`, `MIGRATIONS`, `SCHEMA_VERSION`, and the RPC codec (`encode`, `decode`, `toWire`,
+  `fromWire`, `LineReader`).
+
+## Configuration
+
+Through `store.ini` (read by the server's `store` service):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `[main] driver` | `sqlite` | selects this driver |
+| `[sqlite] dir` | `store/accounts` | account files, relative to the install root |
+| `[sqlite] fullfsync` | `false` | durable past the drive cache (see above) |
+| `[processes] count` | `2` | store processes; `0` runs the driver in the server process |
+| `[processes] socket_dir` | `store/sockets` | unix sockets of the store processes |
+
+## Standards
+
+The mail semantics are `@haraka/store`'s; this package adds none of its own.
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`, `@haraka/store`, `@haraka/message-index`, `@haraka/groupware`.
+- Used by: `haraka` (the `store` service).
+
+## Tests
+
+```sh
+node --test 'packages/store-sqlite/test/**/*.test.ts'
+CRASH_ITERATIONS=300 node --test packages/store-sqlite/test/crash.test.ts   # npm run conformance:store-crash
+PROPERTY_RUNS=200 node --test packages/store-sqlite/test/model.test.ts
+npm run bench:store
+```
+
+The store conformance kit (`conformance/store/`) runs in-process and behind two store processes; the crash test
+kill -9s both the host and a store process under load.
+
+## Limits and gaps
+
+- Every opened account file stays open (no LRU); `verify` reads the whole change log.
+- With `nodes` > 0 each worker would start its own store processes; the supervisor does not own them yet.
+- Power loss is not tested; Linux throughput is not measured.
+
+Details: [docs/t2-store/STATUS.md](../../docs/t2-store/STATUS.md), [docs/s-blobpack/STATUS.md](../../docs/s-blobpack/STATUS.md),
+[docs/d3-gwstore/DECISIONS.md](../../docs/d3-gwstore/DECISIONS.md).
