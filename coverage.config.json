@@ -23,7 +23,9 @@
     "packages/notify/src/**",
     "packages/blob-s3/src/**",
     "packages/groupware/src/**",
-    "packages/dav/src/{paths,privileges}.ts"
+    "packages/dav/src/{paths,privileges}.ts",
+    "packages/core/src/rights.ts",
+    "packages/imap/src/namespace.ts"
   ],
   "testTimeoutMs": 300000
 }

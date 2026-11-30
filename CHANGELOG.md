@@ -79,6 +79,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(mcp): operator tools and haraka mcp stdio
 - fix(mcp): invitations need the mail:send scope
 - feat(mcp): Sieve that sends needs mail:send
+- feat(sharing): rights model and access-layer contract
+- feat(sharing): enforcement matrix and generator
 - feat(sieve): sendingCommands, includedScripts
 - feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server
