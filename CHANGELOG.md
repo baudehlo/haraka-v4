@@ -74,6 +74,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(mcp): operator tools and haraka mcp stdio
 - feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server
+- fix(auth): consent page works in real browsers
 - feat(jmap): JmapServer.call for in-process requests
 - feat(search-postgres): Postgres search index driver
 - feat(blob-pack): segment-file blob store
