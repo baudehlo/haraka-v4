@@ -25,6 +25,9 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
   in-memory and SQLite drivers implement the tables.
 - `verify` (driver and referenced blobs) and `gc` (mark, then `BlobStore.sweep` with a grace period).
 - Driver-neutral `backupAccount`/`restoreAccount` (`AccountDump`; restored mailboxes get new UIDVALIDITYs).
+- Sharing: `createSharingService` checks every call of a `MailView`/`GroupwareView` against the owner's ACLs (the
+  owner's own account too), applies account templates, writes ShareEvents and the share index, and keeps a sharee's
+  \Seen, subscriptions, `/private` metadata and calendar properties its own (docs/s0-share/DESIGN.md, WP-S1).
 - Groupware: `GroupwareEngine` and `createGroupwareService` (collections, byte-exact objects, ETags, Schedule-Tag,
   the UID rule, limits, quota, sync tokens, tombstones, index-only queries) over a `GroupwareDriver`.
 
@@ -45,9 +48,11 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 - Types: `AccountStore`, `StoreService`, `MailStoreDriver`, `AccountDriver`, `BlobStore`, `SearchIndex`,
   `Notifier`, `MailboxSet`, `ChangeBeacon`, `Change`, `ChangesResult`, `StoreHooks`.
 - `storeConfigShape`, `StoreConfig`.
-- Sharing contract (docs/s0-share/DESIGN.md §3; implemented by WP-S1): `sharingServiceRef` (`store.sharing`),
-  `SharingService`, `MailView`, `GroupwareView`, `Actor`, `AccountShare`, `ShareEvent`, `PrincipalResolver`,
-  `AccountSharingDriver`, `ShareIndexDriver`; `MailStoreDriver.open(account, signal, { perUser })`. The enforcement
+- Sharing (docs/s0-share/DESIGN.md §3): `sharingServiceRef` (`store.sharing`), `SharingService`, `MailView`,
+  `GroupwareView`, `Actor`, `AccountShare`, `ShareEvent`, `PrincipalResolver`, `AccountSharingDriver`,
+  `ShareIndexDriver`. `createSharingService({ store, groupware, driver, principals, notifier, config })` implements
+  it; `groupwareSharingDriver({ groupware, index, defaults })` keeps the sharing rows in any groupware driver;
+  `createMemoryShareIndex`. Per-user state: `StoreService.open(account, signal, { perUser, seen })`. The enforcement
   matrix: `ENFORCEMENT_MATRIX`, `expandMatrix`, `matrixMarkdown`.
 
 ## Configuration
@@ -66,6 +71,12 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 | `[limits] page_size` | `500` (driver statements and STORE pages) |
 | `[limits] group_commit_window` | `2ms` (store-sqlite) |
 | `[defaults] mailboxes` | `INBOX,Sent,Drafts,Trash,Junk,Archive` (special use by name) |
+| `[sharing] enabled` | `true` (false: own account only) |
+| `[sharing] membership_ttl` | `60s` (group memberships a session trusts) |
+| `[sharing] max_grants` | `100` (entries per ACL) |
+| `[sharing] users_may_share_with_anyone` | `false` |
+| `[sharing] freebusy` | `tenant` (new accounts: `anyone` reads free/busy) or `none` |
+| `[sharing] directory_book` | `true` (the company address book, S4) |
 
 The server's `store` service selects drivers by these names (built-in ones and those registered through
 `storeDriversExtensionPoint`); see `haraka`.
@@ -89,17 +100,19 @@ node --test 'packages/store/test/**/*.test.ts'
 PROPERTY_RUNS=200 node --test packages/store/test/memory-model.test.ts
 ```
 
-On the 100% coverage list. The conformance kit in `conformance/store/` (`contractTests`, `runStoreModel`,
+On the 100% coverage list. `conformance/sharing/` (`matrixTests`, `sharingTests`, `shareIndexTests`) and
+`conformance/store/per-user-kit.ts` (`perUserTests`) run against every driver. The conformance kit in `conformance/store/` (`contractTests`, `runStoreModel`,
 `backupTests`, `upgradeTests`, `storeCrashTest`, `blobStoreConformance`, `notifierConformance`, `groupwareTests`)
 runs against every driver.
 
 ## Limits and gaps
 
 - `quota()` reports usage with `limit: null`; limits are the directory's (`@haraka/auth`).
-- `myRights` returns the owner's rights; ACLs are stored but not checked.
+- `AccountStore.myRights` (system opens) returns the owner's rights; protocols get checked rights from the
+  sharing views. Postgres ignores `perUser` until WP-S1 milestone 2.
 - QRESYNC `seqMatch` is ignored.
 - Mail tombstones are never trimmed: nothing calls `trimTombstones` on a schedule yet.
 - Groupware: no automatic tombstone trimming; deleting a very large collection is one commit past the step budget.
 
-Details: [docs/t2-store/STATUS.md](../../docs/t2-store/STATUS.md), [docs/d3-gwstore/STATUS.md](../../docs/d3-gwstore/STATUS.md),
+Details: [docs/s1-store/STATUS.md](../../docs/s1-store/STATUS.md), [docs/t2-store/STATUS.md](../../docs/t2-store/STATUS.md), [docs/d3-gwstore/STATUS.md](../../docs/d3-gwstore/STATUS.md),
 [docs/d3-gwstore/DECISIONS.md](../../docs/d3-gwstore/DECISIONS.md).

@@ -14,8 +14,11 @@ import type {
   SharingDriver,
 } from './contract.ts'
 
-/** Row keys: `share NUL <grantee>`, `settings`, `acl NUL <collection>`, `col NUL <principal> NUL <collection>`, ... */
-const SEP = '\u0000'
+/**
+ * Row keys: `share US <grantee>`, `settings`, `acl US <collection>`, `col US <principal> US <collection>`, ... with the
+ * ASCII unit separator: SQLite's `length` and `substr` stop at NUL.
+ */
+const SEP = '\u001f'
 const key = (...parts: string[]) => parts.join(SEP)
 const SHARE = key('share', '')
 const ACL = key('acl', '')

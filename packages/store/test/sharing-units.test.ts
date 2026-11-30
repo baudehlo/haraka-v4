@@ -1,20 +1,18 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId, PrincipalId } from '@haraka/core'
-import { type CollectionId, GroupwareError, type GroupwareOrigin, type ObjectId } from '@haraka/groupware'
+import { type CollectionId, GroupwareError, type GroupwareOrigin } from '@haraka/groupware'
 import {
   type Actor,
   type ChangeBeacon,
   type ChangeOrigin,
   createMemoryGroupwareDriver,
-  createMemoryShareIndex,
-  DEFAULT_GROUPWARE_DEFAULTS,
-  groupwareSharingDriver,
   type MailView,
   MemoryTables,
   StoreError,
   uidSet,
 } from '@haraka/store'
+import { sharingRowsTests } from '../../../conformance/sharing/rows-kit.ts'
 import { CAST } from '../../../conformance/sharing/principals.ts'
 import { memorySharingHarness, openWorld, type World } from '../../../conformance/sharing/world.ts'
 import { card, event } from '../../../conformance/store/groupware-fixture.ts'
@@ -32,50 +30,7 @@ const put = (title: string, organizer?: string) =>
   event({ uid: title, summary: title, ...(organizer ? { organizer } : {}), start: Date.UTC(2026, 5, 2) })
 const PUT = (contentType = 'text/calendar') => ({ precondition: { type: 'none' }, contentType, origin: GW }) as const
 
-describe('sharing driver rows', () => {
-  it('per-user rows, forgetting and share events', async () => {
-    const groupware = createMemoryGroupwareDriver()
-    const driver = groupwareSharingDriver({
-      groupware,
-      index: createMemoryShareIndex(),
-      defaults: DEFAULT_GROUPWARE_DEFAULTS,
-    })
-    const sd = await driver.open(ALICE)
-    assert.equal(driver.name, 'memory')
-    const gw = await groupware.open(ALICE, null)
-    const [cal] = await gw.collections('calendar')
-    const id = (cal as { id: CollectionId }).id
-    await sd.setPerUserCollection(BOB, id, { color: 'red' })
-    await sd.setPerUserCollection(BOB, id, { sortOrder: 2 })
-    assert.deepEqual(Object.fromEntries(await sd.perUserCollections(BOB)), { [id]: { color: 'red', sortOrder: 2 } })
-    await sd.setPerUserCollection(BOB, id, null)
-    assert.equal((await sd.perUserCollections(BOB)).size, 0)
-    await assert.rejects(sd.setPerUserEvent(BOB, 'Onone' as ObjectId, {}), code('GW_NO_OBJECT'))
-    await sd.setCollectionAcl(id, { identifier: BOB, rights: 'lr' })
-    await sd.setCollectionAcl(id, { identifier: CAST.carol.id, rights: 'lr' })
-    const other = (await gw.collections('addressbook'))[0] as { id: CollectionId }
-    await sd.setCollectionAcl(other.id, { identifier: BOB, rights: 'lr' })
-    await sd.forget(BOB)
-    assert.deepEqual(await sd.collectionAcl(id), [{ identifier: CAST.carol.id, rights: 'lr' }])
-    assert.deepEqual(await sd.collectionAcl(other.id), [])
-    const event = (n: number, at: number) => ({
-      id: `n${n}`,
-      at,
-      changedBy: { principal: null, name: 'x', email: null },
-      kind: 'mailbox' as const,
-      account: ALICE,
-      object: '1',
-      name: 'INBOX',
-      oldRights: null,
-      newRights: 'lr',
-    })
-    await sd.putShareEvents([event(2, 5), event(1, 9), event(3, 5)], [])
-    assert.deepEqual(
-      (await sd.shareEvents()).map((e) => e.id),
-      ['n2', 'n3', 'n1'],
-    )
-  })
-
+describe('memory tables', () => {
   it('memory tables undo a per-user subscription', () => {
     const t = new MemoryTables()
     assert.throws(() =>
@@ -436,3 +391,5 @@ describe('sharing service details', () => {
     }
   })
 })
+
+sharingRowsTests('memory', async () => ({ groupware: createMemoryGroupwareDriver(), destroy: async () => {} }))

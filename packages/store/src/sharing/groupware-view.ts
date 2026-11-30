@@ -190,7 +190,8 @@ export function groupwareView(
         await core.writeEntry(ctx, target(created, acl), s.grantee, rights, false, signal)
         acl = [...acl, { identifier: s.grantee, rights }]
       }
-      return view.collection(created.id, signal)
+      // a creator holding only the template's `k` gets the collection back, though it may not see it again
+      return visible(created, await rightsOf(created, signal), await mine(signal), signal)
     },
     async updateCollection(id, patch, origin, signal) {
       if (isOwner) return inner.updateCollection(id, patch, origin, signal)

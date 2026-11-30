@@ -1,0 +1,63 @@
+# s1-store STATUS
+
+Branch `s1-store`. WP-S1 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: sharing in the store and the
+directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [requests.md](requests.md).
+
+## Milestone 1 (for S2, S3, S4): done
+
+- **SharingService** (`createSharingService`, `@haraka/store`): `MailView` and `GroupwareView` enforce DESIGN §1/§3 on
+  every call, the owner's account included; account shares (templates on every object, copied to new ones, parent
+  ACL inheritance SH45), send rights and `sendAs`, settings (seen mode), `accounts()`, `resolveGrantee`/`granteeName`,
+  ShareEvents (individual grantees, SH46), `watchAccess` over the notifier, `forgetPrincipal`, `store.ini [sharing]`
+  (`enabled`, `membership_ttl`, `max_grants`, `users_may_share_with_anyone`, `freebusy`, `directory_book`).
+- **Per-user state** (`StoreService.open(account, signal, { perUser, seen })`): \Seen, subscriptions, `/private`
+  metadata on memory, SQLite and SQLite store processes; per-user change-log entries; COPY/MOVE carry every
+  principal's \Seen.
+- **Sharing rows** in each account's groupware storage on memory, SQLite and Postgres (`gw_sharing`); collection ACL
+  and per-user changes move sync tokens.
+- **Share index**: memory, `sharing.sqlite` (SQLite installations).
+- **Directory** (`@haraka/auth`): `directoryPrincipals` (ids, accounts, logins, addresses, `$group`, transitive groups
+  depth 8, tenant search); SASL refuses shared principals (passwords, SCRAM, tokens).
+- **Composition**: the `store` service provides `sharingServiceRef` (`packages/haraka/src/store-service.ts`).
+- **Matrix**: `conformance/sharing/matrix-kit.ts` runs all 101 rows of `ENFORCEMENT_MATRIX` (825 cases of
+  `expandMatrix`) at the store level on memory: green. `conformance/sharing/invariants-kit.ts`: DESIGN §6
+  invariants 1–4 and 7–12 (5 and 6: POP3 is S2's; SASL in `packages/auth/test/sharing.test.ts`).
+
+## How S2/S3/S4 use it
+
+- `const sharing = services.get(sharingServiceRef)`; per session `actor = await sharing.actor(identity.principal)`.
+- Open every account, the own one too, with `sharing.openMail(actor, account)` / `openGroupware(actor, account)`.
+  The views are `AccountStore` / `GroupwareStore`; refusals are `STORE_NO_MAILBOX` (unknown), `STORE_NO_PERMISSION`
+  (known, right missing), `GW_NO_COLLECTION` / `GW_NO_PERMISSION`.
+- `view.myRights(id)` ('' for unknown), `view.mailboxes()` (only `l`, with `myRights`), `getAcl`/`setAcl` take
+  `Grantee` identifiers: translate with `sharing.resolveGrantee(actor, text)` and `sharing.granteeName(grantee)`.
+- IMAP (S2): selected-state commands after a revocation get `STORE_NO_MAILBOX`; answer `NO [NOPERM]` there
+  (RFC 4314 §5.1.1). Sieve `fileinto` into another's mailbox: `view.postTarget(name)` then `append` with origin
+  `{ protocol: 'deliver' }` (needs `p`). Cross-account COPY/MOVE: `target.copyFrom(source, …)`.
+- JMAP (S3): session accounts from `sharing.accounts(actor)` (`subscribed`, `send`, `mayCreate`, `readOnly`);
+  push from `watchAccess`; ShareNotification from `shareEvents`/`dismissShareEvents`; availability from
+  `GroupwareView.freeBusy(range)`; Delegation from `accountShares`/`setAccountShare`.
+- DAV (S4): `GroupwareView.accountRights('calendar')` for MKCALENDAR (`k`), the outbox (`iw`, `1`) and the inbox
+  (`r`); `collection(id).acl` is non-null only for holders of `a`; `perUser`/`setPerUser` for VALARM/TRANSP.
+  Note: the DAV "read" preset `lrs0` needs `s` from a granter that is not the owner (SH4); grant the intersection
+  with the granter's rights or the share fails.
+
+## Gaps (milestone 2, in progress)
+
+- Postgres: per-user state in the mail driver (`perUser` is ignored there today), the share index table.
+- LDAP: principal search for share dialogs; group membership already works through `memberOf`.
+- Per-user calendar merge/split helpers in `@haraka/groupware` (DAV VALARM replacement, SH21) and PUT detection of
+  per-user-only changes (today a sharee's PUT needs `w`, or `2` as organizer).
+- Admin API routes `GET/PUT/DELETE /api/v1/accounts/:id/shares/:grantee`, `/sharing-settings`.
+- Matrix and invariants on SQLite and Postgres; crash-loop cases; `haraka store verify` for the share index.
+- Orphans (S1-24): per-user mail rows of forgotten principals, ACL rows of deleted collections.
+
+## Re-run
+
+```sh
+node --test packages/store/test/sharing-memory.test.ts packages/store/test/sharing-units.test.ts \
+  packages/store/test/memory-contract.test.ts packages/store-sqlite/test/contract.test.ts \
+  packages/store-sqlite/test/processes.test.ts packages/store-sqlite/test/sharing.test.ts \
+  packages/auth/test/sharing.test.ts packages/haraka/test/sharing.test.ts
+npm run ci
+```

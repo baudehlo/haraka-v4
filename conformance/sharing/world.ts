@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import type { AccountId } from '@haraka/core'
 import type { GroupwareDriver } from '@haraka/store'
 import {
@@ -21,6 +24,7 @@ import {
   type StoreGroupwareService,
   type StoreService,
 } from '@haraka/store'
+import { createSqliteDriver, createSqliteShareIndex } from '@haraka/store-sqlite'
 import { fixtureIndexer } from '../store/fixture-index.ts'
 import { CAST, fixtureResolver } from './principals.ts'
 
@@ -47,6 +51,26 @@ export const memorySharingHarness: SharingHarness = {
       groupware: createMemoryGroupwareDriver(),
       index: createMemoryShareIndex(),
       destroy: async () => {},
+    }
+  },
+}
+
+/** store-sqlite in this process, its groupware half and `sharing.sqlite`, in a temporary directory. */
+export const sqliteSharingHarness: SharingHarness = {
+  name: 'sqlite',
+  async open() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-s1-sharing-'))
+    const driver = createSqliteDriver({ dir: path.join(dir, 'accounts') })
+    const index = createSqliteShareIndex(path.join(dir, 'sharing.sqlite'))
+    return {
+      driver,
+      blobs: createMemoryBlobStore(),
+      groupware: driver.groupware,
+      index,
+      async destroy() {
+        await driver.close()
+        fs.rmSync(dir, { recursive: true, force: true })
+      },
     }
   },
 }
