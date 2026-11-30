@@ -110,10 +110,25 @@ const APPLICABLE = [
   '/envelope/from/parameters',
   '/envelope/to',
   '/message/headers',
+  '/rawMessage',
   '/ext',
 ]
 
 const HEADER_NAME = /^[!-9;-~]+$/
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
+
+/** A replacement message: base64 of a header block, a blank line, and a body (§9.5). */
+function rawProblem(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !BASE64.test(raw)) return 'is not base64'
+  const text = Buffer.from(raw, 'base64').toString('latin1')
+  const end = text.indexOf('\r\n\r\n')
+  if (end < 0) return 'has no header block'
+  for (const line of text.slice(0, end).split(/\r\n(?![ \t])/)) {
+    const colon = line.indexOf(':')
+    if (colon <= 0 || !HEADER_NAME.test(line.slice(0, colon))) return 'has a malformed header field'
+  }
+  return null
+}
 const HEADER_VALUE = /^(?:[^\r\n]|\r\n[ \t])*$/
 const ADDRESS = /^[^\s<>@]+@[^\s<>@]+$/
 
@@ -157,7 +172,7 @@ export function invalidPatch(before: HookRequest, after: HookRequest, sub: Subsc
     if (loc[0] === 'ext' && loc[1] === 'com.harakamail' && !(loc[2] === 'findings' && loc[3] === label))
       return `${where}: a scanner writes only ext/com.harakamail/findings/${label}`
   }
-  return invalidState(before, after, stage, sub, label)
+  return invalidState(before, after, stage, sub)
 }
 
 function invalidState(
@@ -165,7 +180,6 @@ function invalidState(
   after: HookRequest,
   stage: MtaHooksInboundStage,
   sub: Subscription,
-  label: string,
 ): string | null {
   const action = after.action as MtaHooksAction
   if (!STAGE_ACTIONS[stage].includes(action)) return `action '${String(action)}' is not permitted at ${stage}`
@@ -200,7 +214,14 @@ function invalidState(
   }
   const from = after.envelope?.from.address
   if (from !== undefined && from !== null && !ADDRESS.test(from)) return 'envelope/from is not an address'
+  if (!isDeepStrictEqual(before.rawMessage, after.rawMessage)) {
+    if (!isDeepStrictEqual(before.message, after.message)) return 'a patch may change message or rawMessage, not both'
+    const why = rawProblem(after.rawMessage)
+    if (why !== null) return `rawMessage ${why}`
+  }
+  const sent = before.message?.headers ?? []
   for (const h of after.message?.headers ?? []) {
+    if (sent.some((s) => isDeepStrictEqual(s, h))) continue
     if (
       typeof h?.name !== 'string' ||
       !HEADER_NAME.test(h.name) ||
@@ -209,6 +230,5 @@ function invalidState(
     )
       return `header field '${String(h?.name)}' is malformed`
   }
-  void label
   return null
 }

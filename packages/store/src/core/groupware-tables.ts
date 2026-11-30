@@ -12,8 +12,9 @@ import type {
 
 /**
  * The groupware half of a store driver (09 §4, WP-D0): rows only, the semantics (preconditions, UID rule, tokens,
- * tombstones) live in the engine over them, as `Tables` does for mail. The memory and SQLite drivers implement
- * `GroupwareTables`; Postgres, whose storage is async, implements `GroupwareStore` itself.
+ * tombstones) live in `GroupwareEngine` over them, as `Tables` does for mail. The memory and SQLite drivers implement
+ * `GroupwareTables`; Postgres, whose storage is async, implements `AsyncGroupwareTables`, and the same engine runs over
+ * both.
  */
 export interface GroupwareAccountRow {
   /** The last token handed out. */
@@ -78,14 +79,19 @@ export interface GroupwareTables {
   /** Name order, names after `after`; `names` null = all. */
   objects(collection: CollectionId, names: readonly string[] | null, after: string, limit: number): ObjectRow[]
   objectsById(ids: readonly ObjectId[]): ObjectRow[]
+  /** Objects in `collection`, for `GroupwareLimits.maxObjectsPerCollection`. */
+  objectCount(collection: CollectionId): number
+  /** Objects of `collections` with `modseq > after`, ascending by modseq, at most `limit`: an initial sync's snapshot. */
+  objectsByModseq(collections: readonly CollectionId[], after: SyncToken, limit: number): ObjectRow[]
   /** Objects with this UID in the given collections, for the per-collection or per-account UID rule. */
   objectsByUid(collections: readonly CollectionId[], uid: string): ObjectRow[]
   /** Inserts or replaces the row for (`collection`, `name`) and its instance rows. */
   putObject(row: ObjectRow): void
   removeObject(collection: CollectionId, name: string): void
   /**
-   * One step of a query: object ids that may match `q`, ascending, after `after`, at most `limit`. A superset is
-   * allowed: the engine checks every row against the index.
+   * One step of a query: object ids that may match `q`, ascending, after `after`, at most `limit`; `last` is null once
+   * the scope is exhausted. `q.collections` is never null here: the engine resolves it. A superset is allowed: the
+   * engine checks every row against the index.
    */
   search(
     q: GroupwareQuery,
@@ -96,4 +102,11 @@ export interface GroupwareTables {
   /** Rows with `since < token <= until`, in token order, at most `limit`; `collection` null = every collection. */
   changes(since: SyncToken, until: SyncToken, collection: CollectionId | null, limit: number): GroupwareChangeRow[]
   trimChanges(before: SyncToken): number
+}
+
+/** `GroupwareTables` with async storage (Postgres). The transaction the runner opens replaces `atomic`. */
+export type AsyncGroupwareTables = {
+  readonly [K in Exclude<keyof GroupwareTables, 'atomic'>]: (
+    ...args: Parameters<GroupwareTables[K]>
+  ) => Promise<ReturnType<GroupwareTables[K]>>
 }

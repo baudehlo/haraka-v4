@@ -127,7 +127,72 @@ CREATE INDEX message_keywords ON message (mailbox, uid) WHERE ${KEYWORD_ROWS};
 CREATE INDEX message_status ON message (mailbox, seen, deleted, size, uid);
 `
 
+/**
+ * The groupware tables (WP-D3) live in the account's file, so a groupware write commits in the same group as mail
+ * and `deleteAccount` removes both. `gw_object` keeps the bytes exactly (D24) beside the parsed form; the index
+ * columns and `gw_instance` let a query step skip what cannot match.
+ */
+export const V2_TO_V3 = `
+CREATE TABLE gw_account (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  token INTEGER NOT NULL,
+  trimmed_below INTEGER NOT NULL,
+  seeded INTEGER NOT NULL,
+  storage INTEGER NOT NULL
+);
+INSERT INTO gw_account VALUES (1, 0, 1, 0, 0);
+CREATE TABLE gw_collection (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  props TEXT NOT NULL,
+  sync_token INTEGER NOT NULL,
+  created_token INTEGER NOT NULL,
+  UNIQUE (kind, name)
+);
+CREATE TABLE gw_object (
+  pk INTEGER PRIMARY KEY,
+  id TEXT NOT NULL UNIQUE,
+  collection TEXT NOT NULL REFERENCES gw_collection(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  component TEXT,
+  floating INTEGER NOT NULL,
+  span_start INTEGER,
+  window_start INTEGER,
+  window_end INTEGER,
+  etag TEXT NOT NULL,
+  schedule_tag TEXT,
+  content_type TEXT NOT NULL,
+  data BLOB NOT NULL,
+  parsed TEXT NOT NULL,
+  modseq INTEGER NOT NULL,
+  created_token INTEGER NOT NULL,
+  UNIQUE (collection, name)
+);
+CREATE INDEX gw_object_uid ON gw_object (uid);
+CREATE INDEX gw_object_modseq ON gw_object (collection, modseq);
+CREATE TABLE gw_instance (
+  object INTEGER NOT NULL REFERENCES gw_object(pk) ON DELETE CASCADE,
+  start INTEGER NOT NULL,
+  end INTEGER NOT NULL
+);
+CREATE INDEX gw_instance_object ON gw_instance (object, start);
+CREATE TABLE gw_change (
+  pos INTEGER PRIMARY KEY AUTOINCREMENT,
+  token INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  collection TEXT NOT NULL,
+  object TEXT,
+  name TEXT,
+  created_token INTEGER NOT NULL,
+  removed INTEGER NOT NULL
+);
+CREATE INDEX gw_change_token ON gw_change (token);
+CREATE INDEX gw_change_collection ON gw_change (collection, token);
+`
+
 /** `MIGRATIONS[n]` takes a store from version n to n + 1; version 0 is an empty file. */
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2]
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2, V2_TO_V3]
 
 export const SCHEMA_VERSION = MIGRATIONS.length

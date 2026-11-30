@@ -17,7 +17,7 @@
     "packages/message-index/src/**",
     "packages/store/src/**",
     "packages/wire/src/proxy.ts",
-    "packages/store-sqlite/src/{driver,tables,group-commit,schema,codec}.ts",
+    "packages/store-sqlite/src/{driver,tables,group-commit,schema,codec,groupware-tables}.ts",
     "packages/blob-fs/src/**",
     "packages/store-postgres/src/**",
     "packages/notify/src/**",
