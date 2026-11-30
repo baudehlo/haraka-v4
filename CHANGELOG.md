@@ -41,6 +41,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(dav): groupware quota and principals
 - fix(store-sqlite): stop store processes with open clients
 - fix(deliver): bounce permanent local failures
+- fix(queue): close the FS queue watch race
+- fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me
 - fix(groupware): write vCard 3.0 UID as text
 - feat(auth): add principalByAccount to directories
