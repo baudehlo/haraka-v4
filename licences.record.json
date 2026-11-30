@@ -32,6 +32,9 @@
   "@haraka/email-address": [
     "MIT"
   ],
+  "@msimerson/stun": [
+    "MIT"
+  ],
   "@nodable/entities": [
     "MIT"
   ],
@@ -95,6 +98,9 @@
   "bcp-47-match": [
     "MIT"
   ],
+  "binary-data": [
+    "MIT"
+  ],
   "commander": [
     "MIT"
   ],
@@ -128,10 +134,16 @@
   "fsevents": [
     "MIT"
   ],
+  "generate-function": [
+    "MIT"
+  ],
   "haraka-config": [
     "MIT"
   ],
   "haraka-constants": [
+    "MIT"
+  ],
+  "haraka-dsn": [
     "MIT"
   ],
   "haraka-email-message": [
@@ -140,10 +152,16 @@
   "haraka-message-stream": [
     "MIT"
   ],
+  "haraka-net-utils": [
+    "MIT"
+  ],
   "haraka-notes": [
     "MIT"
   ],
   "haraka-results": [
+    "MIT"
+  ],
+  "haraka-tld": [
     "MIT"
   ],
   "haraka-utils": [
@@ -164,6 +182,9 @@
   "imapkit": [
     "MIT"
   ],
+  "ip2buf": [
+    "MIT"
+  ],
   "ipaddr.js": [
     "MIT"
   ],
@@ -176,10 +197,19 @@
   "is-decimal": [
     "MIT"
   ],
+  "is-plain-object": [
+    "MIT"
+  ],
   "is-potential-custom-element-name": [
     "MIT"
   ],
+  "is-property": [
+    "MIT"
+  ],
   "is-unsafe": [
+    "MIT"
+  ],
+  "isobject": [
     "MIT"
   ],
   "jmap-client-ts": [
@@ -322,6 +352,9 @@
   ],
   "tslib": [
     "0BSD"
+  ],
+  "turbo-crc32": [
+    "MIT"
   ],
   "typescript": [
     "Apache-2.0"

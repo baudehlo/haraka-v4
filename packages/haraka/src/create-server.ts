@@ -246,8 +246,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     // built-in native plugins load only when config/plugins names them
     byValue: [...(options.plugins ?? []), ...builtinPlugins(configDir)],
     config: (def, binding) => configOf(def, binding),
-    legacy: async (source, binding) => {
-      const plugin = loadLegacyPlugin(path.basename(source.path, '.js'))
+    legacy: async (_source, binding) => {
+      const plugin = loadLegacyPlugin(binding.plugin)
       return legacyPluginDefinition(plugin as never, table, binding) as AnyPluginDefinition
     },
   })

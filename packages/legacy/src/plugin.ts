@@ -36,6 +36,21 @@ if (reportFile) {
 }
 
 const exists = (p: string) => fs.existsSync(p)
+
+const fromLegacy = createRequire(import.meta.url)
+
+/**
+ * A plain v3 plugin requires v3 core's own dependencies (haraka-net-utils, haraka-tld, haraka-dsn, ...) by bare name:
+ * Haraka's node_modules held them. A v4 install root may not, so this package's copies stand in.
+ */
+function requireBare(fromPlugin: NodeJS.Require, module: string): unknown {
+  try {
+    return fromPlugin(module)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw err
+    return fromLegacy(module)
+  }
+}
 const isFile = (p: string) => {
   try {
     return fs.statSync(p).isFile()
@@ -96,11 +111,15 @@ export class Plugin {
   _get_plugin_path(name = this.name) {
     this.hasPackageJson = false
     const root = projectRoot()
+    const bare = name.startsWith('haraka-plugin-') ? name.slice(14) : name
+    // plugins.js _get_plugin_path in installed mode: plain file, haraka-plugin-<name>, then <name> as a folder or package
     const paths = exists(path.join(root, 'plugins'))
       ? [
-          path.resolve(root, 'plugins', `${name}.js`),
-          path.resolve(root, 'plugins', name, 'package.json'),
-          path.resolve(root, 'node_modules', name, 'package.json'),
+          path.resolve(root, 'plugins', `${bare}.js`),
+          path.resolve(root, 'node_modules', `haraka-plugin-${bare}`, 'package.json'),
+          path.resolve(root, '..', `haraka-plugin-${bare}`, 'package.json'),
+          path.resolve(root, 'plugins', bare, 'package.json'),
+          path.resolve(root, 'node_modules', bare, 'package.json'),
         ]
       : [
           path.resolve(root, 'node_modules', name, 'package.json'),
@@ -166,7 +185,7 @@ export class Plugin {
       if (module === './config') return this.config
       // v3 bundled plugins reach core modules by relative path; v4 has the outbound shim in their place
       if (module === '../outbound' || module === './outbound') return outbound
-      if (!module.startsWith('.')) return fromPlugin(module)
+      if (!module.startsWith('.')) return requireBare(fromPlugin, module)
       for (const candidate of [`${module}.js`, module]) {
         if (exists(path.join(root, candidate))) return fromRoot(module)
       }
