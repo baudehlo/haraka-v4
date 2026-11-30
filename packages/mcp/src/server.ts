@@ -79,7 +79,14 @@ export function createMcpServer(opts: McpServerOptions): McpServer {
 
   function sealState(caller: Caller, tool: string, args: unknown, state: unknown): string {
     const payload = Buffer.from(
-      JSON.stringify({ a: caller.account, t: tool, d: digest(args), e: now() + STATE_TTL_MS, n: randomBytes(9).toString('base64url'), s: state }),
+      JSON.stringify({
+        a: caller.account,
+        t: tool,
+        d: digest(args),
+        e: now() + STATE_TTL_MS,
+        n: randomBytes(9).toString('base64url'),
+        s: state,
+      }),
     ).toString('base64url')
     return `${payload}.${createHmac('sha256', stateKey).update(payload).digest('base64url')}`
   }
@@ -105,8 +112,8 @@ export function createMcpServer(opts: McpServerOptions): McpServer {
     return p.s
   }
 
-  /** `_meta` of a 2026-07-28 request, or null for a legacy one. */
-  function era(message: JsonRpcRequest, received: Received): { modern: boolean; version: string; meta: Record<string, unknown> } {
+  /** Which era a request belongs to (2026-07-28 `_meta`, or legacy), refusing unsupported versions. */
+  function era(message: JsonRpcRequest, received: Received): { modern: boolean; meta: Record<string, unknown> } {
     const meta = isObject(message.params?._meta) ? message.params._meta : {}
     const declared = meta[META.protocolVersion]
     if (typeof declared === 'string') {
@@ -115,7 +122,7 @@ export function createMcpServer(opts: McpServerOptions): McpServer {
           supported: SUPPORTED_VERSIONS,
           requested: declared,
         })
-      return { modern: true, version: declared, meta }
+      return { modern: true, meta }
     }
     const version = received.version ?? LEGACY_VERSIONS[0]
     if (!SUPPORTED_VERSIONS.includes(version))
@@ -125,7 +132,7 @@ export function createMcpServer(opts: McpServerOptions): McpServer {
       })
     if ((MODERN_VERSIONS as readonly string[]).includes(version) && message.method !== 'initialize')
       throw new McpError(ErrorCode.headerMismatch, `_meta["${META.protocolVersion}"] is required for ${version}`)
-    return { modern: false, version, meta }
+    return { modern: false, meta }
   }
 
   const capabilities = { tools: { listChanged: false } }
@@ -217,14 +224,12 @@ export function createMcpServer(opts: McpServerOptions): McpServer {
     const id = message.id ?? null
     if (message.id === undefined) return null
     try {
-      const { modern, version, meta } = era(message, received)
+      const { modern, meta } = era(message, received)
       const params = message.params ?? {}
       const done = (result: Record<string, unknown>): JsonRpcResponse => ({
         jsonrpc: '2.0',
         id,
-        result: modern
-          ? { resultType: 'complete', ...result, _meta: { [META.serverInfo]: serverInfo } }
-          : result,
+        result: modern ? { resultType: 'complete', ...result, _meta: { [META.serverInfo]: serverInfo } } : result,
       })
       const cached = (result: Record<string, unknown>, scope: 'public' | 'private', ttlMs = LIST_TTL_MS) =>
         modern ? { ...result, ttlMs, cacheScope: scope } : result
@@ -262,7 +267,6 @@ export function createMcpServer(opts: McpServerOptions): McpServer {
                   title: t.title,
                   description: t.description,
                   inputSchema: t.inputSchema,
-                  ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}),
                   annotations: { title: t.title, ...t.annotations },
                 })),
               },

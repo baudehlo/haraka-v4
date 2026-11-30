@@ -11,11 +11,14 @@ describe('JmapServer.call (in-process requests)', () => {
         using: USING,
         methodCalls: [['Mailbox/get', { accountId: ALICE.accountId, properties: ['role'] }, '0']],
       })
-      const [name, args] = res.methodResponses[0] as unknown as [string, { list: { role: string | null }[]; state: string }]
+      const [name, args] = res.methodResponses[0] as unknown as [
+        string,
+        { list: { role: string | null }[]; state: string },
+      ]
       assert.equal(name, 'Mailbox/get')
       assert.ok(args.list.some((m) => m.role === 'inbox'))
       const [viaHttp] = await h.call([['Mailbox/get', { accountId: ALICE.accountId, ids: [] }, '0']])
-      assert.equal((viaHttp?.[1] as { state: string }).state, args.state)
+      assert.equal(((viaHttp as unknown[])[1] as { state: string }).state, args.state)
       assert.equal(typeof res.sessionState, 'string')
     } finally {
       await h.close()
@@ -29,7 +32,7 @@ describe('JmapServer.call (in-process requests)', () => {
         using: USING,
         methodCalls: [['Mailbox/get', { accountId: ALICE.accountId }, '0']],
       })
-      assert.equal((res.methodResponses[0]?.[1] as { type: string }).type, 'accountNotFound')
+      assert.equal(((res.methodResponses[0] as readonly unknown[])[1] as { type: string }).type, 'accountNotFound')
       await assert.rejects(h.jmap.call(ALICE, { using: ['urn:x'], methodCalls: [] }), RequestError)
       await assert.rejects(h.jmap.call(ALICE, { nope: true }), RequestError)
     } finally {
@@ -40,7 +43,10 @@ describe('JmapServer.call (in-process requests)', () => {
   it('counts against maxConcurrentRequests', async () => {
     const h = await harness({ server: { limits: { maxConcurrentRequests: 1 } } })
     try {
-      const slow = h.jmap.call(ALICE, { using: USING, methodCalls: [['Mailbox/get', { accountId: ALICE.accountId }, '0']] })
+      const slow = h.jmap.call(ALICE, {
+        using: USING,
+        methodCalls: [['Mailbox/get', { accountId: ALICE.accountId }, '0']],
+      })
       await assert.rejects(
         h.jmap.call(ALICE, { using: USING, methodCalls: [] }),
         (e: unknown) => e instanceof RequestError && e.type === 'limit',

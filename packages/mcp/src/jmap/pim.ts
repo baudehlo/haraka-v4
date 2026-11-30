@@ -62,7 +62,7 @@ const EVENT_PROPERTIES = [
 const eventView = (e: Record<string, unknown>) => ({
   id: e.id,
   ...(e.baseEventId ? { seriesId: e.baseEventId } : {}),
-  calendarIds: Object.keys((e.calendarIds as object) ?? {}),
+  calendarIds: Object.keys(e.calendarIds as object),
   title: e.title ?? '',
   start: e.start,
   timeZone: e.timeZone ?? null,
@@ -109,9 +109,11 @@ async function calendarIds(jmap: Jmap): Promise<{ id: string; name: string; isDe
 }
 
 async function eventsIn(jmap: Jmap, args: Record<string, unknown>, limit: number) {
-  if (typeof args.after !== 'string' || typeof args.before !== 'string') throw new ToolError('give after and before')
   const timeZone = typeof args.timeZone === 'string' ? args.timeZone : 'Etc/UTC'
-  const filter: Record<string, unknown> = { after: localDateTime(args.after), before: localDateTime(args.before) }
+  const filter: Record<string, unknown> = {
+    after: localDateTime(String(args.after)),
+    before: localDateTime(String(args.before)),
+  }
   if (typeof args.calendarId === 'string') filter.inCalendar = args.calendarId
   if (typeof args.text === 'string') filter.text = args.text
   const r = await jmap.run(USING.calendars, [
@@ -179,8 +181,8 @@ export function calendarTools(backend: JmapBackend): Tool[] {
         const busy: { start: string; end: string }[] = []
         for (const s of spans) {
           const last = busy.at(-1)
-          if (last && s.start <= last.end) last.end = s.end > last.end ? s.end : last.end
-          else busy.push({ ...s })
+          if (!last || s.start > last.end) busy.push({ ...s })
+          else if (s.end > last.end) last.end = s.end
         }
         return complete({ busy })
       },
@@ -193,7 +195,10 @@ export function calendarTools(backend: JmapBackend): Tool[] {
       annotations: write,
       inputSchema: {
         type: 'object',
-        properties: { ...EVENT_FIELDS, calendarId: str('Calendar id (default: the default calendar)', { maxLength: 255 }) },
+        properties: {
+          ...EVENT_FIELDS,
+          calendarId: str('Calendar id (default: the default calendar)', { maxLength: 255 }),
+        },
         required: ['title', 'start'],
         additionalProperties: false,
       },
@@ -206,7 +211,11 @@ export function calendarTools(backend: JmapBackend): Tool[] {
           if (!calendarId) throw new ToolError('no calendar')
         }
         const r = await jmap.run(USING.calendars, [
-          ['CalendarEvent/set', { create: { e: { calendarIds: { [calendarId]: true }, ...eventObject(args, true) } } }, 's'],
+          [
+            'CalendarEvent/set',
+            { create: { e: { calendarIds: { [calendarId]: true }, ...eventObject(args, true) } } },
+            's',
+          ],
         ])
         const created = (get(r, 's').created as Record<string, { id: string }> | undefined)?.e
         if (!created) throw new ToolError(`not created: ${setErrors(get(r, 's'))}`)
@@ -278,7 +287,8 @@ function cardObject(args: Record<string, unknown>): Record<string, unknown> {
   const keyed = (items: unknown, f: (v: string) => Record<string, unknown>, prefix: string) =>
     Object.fromEntries((items as string[]).map((v, i) => [`${prefix}${i + 1}`, f(v)]))
   if (typeof args.name === 'string') o.name = { '@type': 'Name', full: args.name }
-  if (Array.isArray(args.emails)) o.emails = keyed(args.emails, (address) => ({ '@type': 'EmailAddress', address }), 'e')
+  if (Array.isArray(args.emails))
+    o.emails = keyed(args.emails, (address) => ({ '@type': 'EmailAddress', address }), 'e')
   if (Array.isArray(args.phones)) o.phones = keyed(args.phones, (number) => ({ '@type': 'Phone', number }), 'p')
   if (typeof args.organization === 'string')
     o.organizations = args.organization ? { o1: { '@type': 'Organization', name: args.organization } } : null
@@ -316,7 +326,11 @@ export function contactTools(backend: JmapBackend): Tool[] {
         const r = await open(ctx).run(USING.contacts, [
           [
             'ContactCard/query',
-            { ...(typeof args.text === 'string' && args.text ? { filter: { text: args.text } } : {}), limit, calculateTotal: true },
+            {
+              ...(typeof args.text === 'string' && args.text ? { filter: { text: args.text } } : {}),
+              limit,
+              calculateTotal: true,
+            },
             'q',
           ],
           [
@@ -340,8 +354,10 @@ export function contactTools(backend: JmapBackend): Tool[] {
       inputSchema: { type: 'object', properties: CARD_FIELDS, required: ['name'], additionalProperties: false },
       async run(args, ctx) {
         const jmap = open(ctx)
-        const books = get(await jmap.run(USING.contacts, [['AddressBook/get', { properties: ['id', 'isDefault'] }, 'b']]), 'b')
-          .list as { id: string; isDefault?: boolean }[]
+        const books = get(
+          await jmap.run(USING.contacts, [['AddressBook/get', { properties: ['id', 'isDefault'] }, 'b']]),
+          'b',
+        ).list as { id: string; isDefault?: boolean }[]
         const book = (books.find((b) => b.isDefault) ?? books[0])?.id
         if (!book) throw new ToolError('no address book')
         const r = await jmap.run(USING.contacts, [
@@ -391,7 +407,8 @@ export function filterTools(backend: JmapBackend): Tool[] {
     {
       name: 'filters_get',
       title: 'Read mail filters',
-      description: 'The Sieve scripts (RFC 5228) that sort incoming mail, and the source of the active one (or of `name`).',
+      description:
+        'The Sieve scripts (RFC 5228) that sort incoming mail, and the source of the active one (or of `name`).',
       scope: 'filters:write',
       annotations: read,
       inputSchema: {
@@ -406,7 +423,9 @@ export function filterTools(backend: JmapBackend): Tool[] {
         if (typeof args.name === 'string' && !pick) throw new ToolError(`no script ${args.name}`)
         let source: string | null = null
         if (pick) {
-          const r = await jmap.run(USING.sieve, [['Blob/get', { ids: [pick.blobId], properties: ['data:asText'] }, 'b']])
+          const r = await jmap.run(USING.sieve, [
+            ['Blob/get', { ids: [pick.blobId], properties: ['data:asText'] }, 'b'],
+          ])
           source = (get(r, 'b').list as { 'data:asText'?: string }[])[0]?.['data:asText'] ?? null
         }
         return complete({
@@ -439,7 +458,11 @@ export function filterTools(backend: JmapBackend): Tool[] {
           typeof args.name === 'string' ? all.find((s) => s.name === args.name) : all.find((s) => s.isActive)
         const name = typeof args.name === 'string' ? args.name : (target?.name ?? 'haraka-mcp')
         const u = await jmap.run(USING.sieve, [
-          ['Blob/upload', { create: { b: { data: [{ 'data:asText': args.source }], type: 'application/sieve' } } }, 'u'],
+          [
+            'Blob/upload',
+            { create: { b: { data: [{ 'data:asText': args.source }], type: 'application/sieve' } } },
+            'u',
+          ],
         ])
         const blobId = (get(u, 'u').created as Record<string, { id: string }>).b?.id as string
         const v = await jmap.run(USING.sieve, [['SieveScript/validate', { blobId }, 'v']])

@@ -94,7 +94,10 @@ export async function world(): Promise<World> {
     notifier: createInProcessNotifier(),
     indexer: messageIndexer,
   })
-  const groupware = createGroupwareService({ driver: createMemoryGroupwareDriver(), notifier: createInProcessNotifier() })
+  const groupware = createGroupwareService({
+    driver: createMemoryGroupwareDriver(),
+    notifier: createInProcessNotifier(),
+  })
   const logs: string[] = []
   const log = createLogger({ sinks: [textSink((l) => logs.push(l))], level: 'debug' }, { scope: 'boot' })
   const queue = memoryQueue()
@@ -170,7 +173,10 @@ export function message(
 let nextId = 1
 /** tools/call through the server core, legacy era; returns the result object. */
 export async function call(server: McpServer, who: Caller, name: string, args: Record<string, unknown> = {}) {
-  const res = await server.handle({ jsonrpc: '2.0', id: nextId++, method: 'tools/call', params: { name, arguments: args } }, who)
+  const res = await server.handle(
+    { jsonrpc: '2.0', id: nextId++, method: 'tools/call', params: { name, arguments: args } },
+    who,
+  )
   if (!res || 'error' in res) throw new Error(`call failed: ${JSON.stringify(res)}`)
   return res.result as {
     content: { type: string; text: string }[]

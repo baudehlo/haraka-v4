@@ -132,9 +132,17 @@ function redirectMatches(registered: readonly string[], given: string): boolean 
 /** Client ID metadata documents may only come from public hosts (SSRF, MCP authorization security considerations). */
 function publicHost(host: string): boolean {
   const h = host.replace(/^\[|\]$/g, '').toLowerCase()
-  if (LOOPBACK.has(host) || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal'))
+  if (
+    LOOPBACK.has(host) ||
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal')
+  )
     return false
-  if (/^(10|127|0)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h))
+  if (
+    /^(10|127|0)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)
+  )
     return false
   if (h.includes(':') && (/^(::1?|fc|fd|fe80)/.test(h) || h.startsWith('::ffff:'))) return false
   return true
@@ -309,7 +317,8 @@ export class OAuthServer {
       (!Array.isArray(grants) || grants.some((g) => g !== 'authorization_code' && g !== 'refresh_token'))
     )
       return oauthError('invalid_client_metadata', 'grant_types: authorization_code and refresh_token only')
-    const name = typeof body.client_name === 'string' && body.client_name ? body.client_name.slice(0, 200) : 'MCP client'
+    const name =
+      typeof body.client_name === 'string' && body.client_name ? body.client_name.slice(0, 200) : 'MCP client'
     const client: OAuthClient = {
       client_id: `hkc_${randomBytes(16).toString('base64url')}`,
       client_name: name,
@@ -338,7 +347,8 @@ export class OAuthServer {
   /** A redirect to the client with RFC 9207 `iss`. */
   #redirect(request: Request, redirectUri: string, params: Record<string, string | null>): Response {
     const u = new URL(redirectUri)
-    for (const [k, v] of Object.entries({ ...params, iss: this.#issuer(request) })) if (v !== null) u.searchParams.set(k, v)
+    for (const [k, v] of Object.entries({ ...params, iss: this.#issuer(request) }))
+      if (v !== null) u.searchParams.set(k, v)
     return new Response(null, { status: 303, headers: { location: u.toString(), 'cache-control': 'no-store' } })
   }
 
@@ -356,7 +366,11 @@ export class OAuthServer {
       : null
   }
 
-  async #authorizeGet(request: Request, signal: Cancellable | undefined, info: ClientInfo | undefined): Promise<Response> {
+  async #authorizeGet(
+    request: Request,
+    signal: Cancellable | undefined,
+    info: ClientInfo | undefined,
+  ): Promise<Response> {
     const q = new URL(request.url).searchParams
     const clientId = q.get('client_id') ?? ''
     const redirectUri = q.get('redirect_uri') ?? ''
@@ -405,7 +419,11 @@ export class OAuthServer {
     )
   }
 
-  async #authorizePost(request: Request, signal: Cancellable | undefined, info: ClientInfo | undefined): Promise<Response> {
+  async #authorizePost(
+    request: Request,
+    signal: Cancellable | undefined,
+    info: ClientInfo | undefined,
+  ): Promise<Response> {
     const origin = request.headers.get('origin')
     if (origin !== null && origin !== new URL(request.url).origin)
       return this.#page((n) => errorPage(n, 'Cross-origin request refused.'), 403)
@@ -470,7 +488,8 @@ export class OAuthServer {
       const refresh = stringField(body, 'refresh_token', true)
       const key = `oauth:refresh:${sha(refresh)}`
       const grantId = await this.#o.kv.get(key, signal)
-      if (!grantId || !(await this.#o.kv.delete(key, signal))) return oauthError('invalid_grant', 'unknown refresh token')
+      if (!grantId || !(await this.#o.kv.delete(key, signal)))
+        return oauthError('invalid_grant', 'unknown refresh token')
       const grant = await this.#grant(grantId, signal)
       if (!grant || grant.clientId !== clientId) return oauthError('invalid_grant', 'grant revoked')
       const principal = await this.#o.directory.principal(grant.principal, signal)
@@ -489,12 +508,7 @@ export class OAuthServer {
     const access = token('hka')
     const refresh = token('hkr')
     const ttl = this.#o.accessTtlSeconds
-    await this.#o.kv.set(
-      `oauth:access:${sha(access)}`,
-      JSON.stringify({ grant: grant.id, scopes }),
-      ttl,
-      signal,
-    )
+    await this.#o.kv.set(`oauth:access:${sha(access)}`, JSON.stringify({ grant: grant.id, scopes }), ttl, signal)
     await this.#o.kv.set(`oauth:refresh:${sha(refresh)}`, grant.id, this.#o.refreshTtlSeconds, signal)
     return json(
       { access_token: access, token_type: 'Bearer', expires_in: ttl, refresh_token: refresh, scope: scopes.join(' ') },
@@ -542,7 +556,8 @@ export class OAuthServer {
           createdAt: now,
           lastUsedAt: now,
         }
-    if (!existing && live.length >= MAX_GRANTS) throw new HttpError(400, 'too-many-grants', 'disconnect an application first')
+    if (!existing && live.length >= MAX_GRANTS)
+      throw new HttpError(400, 'too-many-grants', 'disconnect an application first')
     await this.#o.kv.set(`oauth:grant:${grant.id}`, JSON.stringify(grant), this.#o.refreshTtlSeconds, signal)
     if (!existing) live.push(grant.id)
     await this.#o.kv.set(`oauth:grants:${principal}`, JSON.stringify(live), undefined, signal)
@@ -615,9 +630,7 @@ export class OAuthServer {
     const url = new URL(request.url)
     const operatorApi = url.pathname.startsWith('/api/v1/oauth')
     if (operatorApi && !auth.principal.roles?.includes('operator')) return json({ error: 'forbidden' }, 403)
-    const principal = operatorApi
-      ? ((url.searchParams.get('principal') ?? '') as PrincipalId)
-      : auth.principal.id
+    const principal = operatorApi ? ((url.searchParams.get('principal') ?? '') as PrincipalId) : auth.principal.id
     const m = /\/oauth\/grants(?:\/([^/]+))?\/?$/.exec(url.pathname)
     if (!m) return json({ error: 'not found' }, 404)
     const id = m[1]

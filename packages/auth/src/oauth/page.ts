@@ -1,6 +1,6 @@
 /** The authorization page (OAuth 2.1 §4.1.1): sign-in or consent, server-rendered, no external assets. */
 
-const escape = (s: string) =>
+const html = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
 
 const STYLE = `body{font:16px/1.45 system-ui,sans-serif;background:#f4f5f7;color:#1d2330;margin:0}
@@ -12,7 +12,7 @@ small{color:#555}`
 
 function shell(title: string, nonce: string, body: string, script = ''): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escape(title)}</title><style nonce="${nonce}">${STYLE}</style></head><body><main>${body}</main>${
+<title>${html(title)}</title><style nonce="${nonce}">${STYLE}</style></head><body><main>${body}</main>${
     script ? `<script nonce="${nonce}">${script}</script>` : ''
   }</body></html>`
 }
@@ -28,7 +28,11 @@ export function pageHeaders(nonce: string): Record<string, string> {
 }
 
 export function errorPage(nonce: string, message: string): string {
-  return shell('Authorization failed', nonce, `<h1>Cannot authorize this application</h1><p class="err">${escape(message)}</p>`)
+  return shell(
+    'Authorization failed',
+    nonce,
+    `<h1>Cannot authorize this application</h1><p class="err">${html(message)}</p>`,
+  )
 }
 
 const LOGIN_SCRIPT = `const f=document.getElementById('login'),m=document.getElementById('msg'),t=document.getElementById('totp');
@@ -43,7 +47,7 @@ export function loginPage(nonce: string, clientName: string): string {
   return shell(
     'Sign in',
     nonce,
-    `<h1>Sign in to authorize ${escape(clientName)}</h1>
+    `<h1>Sign in to authorize ${html(clientName)}</h1>
 <form id="login"><label>Email address<input type="text" name="username" autocomplete="username" required></label>
 <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
 <label id="totp" hidden>Code<input type="text" name="totp" inputmode="numeric" autocomplete="one-time-code"></label>
@@ -68,7 +72,7 @@ export function consentPage(nonce: string, v: ConsentView): string {
   const scopes = v.scopes
     .map(
       (s) =>
-        `<li><label><input type="checkbox" name="scope" value="${escape(s.name)}" ${s.sensitive ? '' : 'checked'}> ${escape(s.description)} <small>(${escape(s.name)})</small>${
+        `<li><label><input type="checkbox" name="scope" value="${html(s.name)}" ${s.sensitive ? '' : 'checked'}> ${html(s.description)} <small>(${html(s.name)})</small>${
           s.sensitive ? ' <span class="warn">— off unless you tick it</span>' : ''
         }</label></li>`,
     )
@@ -76,12 +80,12 @@ export function consentPage(nonce: string, v: ConsentView): string {
   return shell(
     'Authorize',
     nonce,
-    `<h1>${escape(v.clientName)} wants to use ${escape(v.resourceName)}</h1>
-<p>Signed in as <b>${escape(v.user)}</b>. After you allow it, the application acts as you with the access ticked below.
-It returns to <b>${escape(v.redirectHost)}</b>.${v.clientUri ? ` <small>${escape(v.clientUri)}</small>` : ''}</p>
-<form method="post" action="/oauth/authorize"><input type="hidden" name="pending" value="${escape(v.pending)}">
-<input type="hidden" name="csrf" value="${escape(v.csrf)}"><ul>${scopes}</ul>${
-      v.dropped.length ? `<p class="warn">Not available to you: ${escape(v.dropped.join(', '))}</p>` : ''
+    `<h1>${html(v.clientName)} wants to use ${html(v.resourceName)}</h1>
+<p>Signed in as <b>${html(v.user)}</b>. After you allow it, the application acts as you with the access ticked below.
+It returns to <b>${html(v.redirectHost)}</b>.${v.clientUri ? ` <small>${html(v.clientUri)}</small>` : ''}</p>
+<form method="post" action="/oauth/authorize"><input type="hidden" name="pending" value="${html(v.pending)}">
+<input type="hidden" name="csrf" value="${html(v.csrf)}"><ul>${scopes}</ul>${
+      v.dropped.length ? `<p class="warn">Not available to you: ${html(v.dropped.join(', '))}</p>` : ''
     }<p><small>You can disconnect it at any time in your settings.</small></p>
 <div class="row"><button class="deny" name="decision" value="deny">Deny</button><button class="allow" name="decision" value="allow">Allow</button></div></form>`,
   )

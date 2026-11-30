@@ -47,7 +47,7 @@ export function validate(schema: JsonSchema, value: unknown, path = 'arguments')
   if (Array.isArray(value)) {
     if (schema.maxItems !== undefined && value.length > schema.maxItems)
       out.push(`${path}: more than ${schema.maxItems} items`)
-    if (schema.items) value.forEach((v, i) => out.push(...validate(schema.items as JsonSchema, v, `${path}[${i}]`)))
+    if (schema.items) for (const [i, v] of value.entries()) out.push(...validate(schema.items, v, `${path}[${i}]`))
   }
   if (isObject(value)) {
     for (const key of schema.required ?? []) if (!(key in value)) out.push(`${path}.${key}: required`)
@@ -55,7 +55,8 @@ export function validate(schema: JsonSchema, value: unknown, path = 'arguments')
       const sub = schema.properties?.[key]
       if (sub) out.push(...validate(sub, v, `${path}.${key}`))
       else if (schema.additionalProperties === false) out.push(`${path}.${key}: unknown property`)
-      else if (isObject(schema.additionalProperties)) out.push(...validate(schema.additionalProperties, v, `${path}.${key}`))
+      else if (isObject(schema.additionalProperties))
+        out.push(...validate(schema.additionalProperties, v, `${path}.${key}`))
     }
   }
   return out

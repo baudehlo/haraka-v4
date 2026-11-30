@@ -97,7 +97,6 @@ export interface Tool {
   readonly scope: Scope
   readonly annotations: ToolAnnotations
   readonly inputSchema: JsonSchema & { readonly type: 'object' }
-  readonly outputSchema?: JsonSchema & { readonly type: 'object' }
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>
 }
 
@@ -122,5 +121,8 @@ export const UNTRUSTED = {
 
 export function untrusted(structured: Record<string, unknown>): ToolResult {
   const body = { ...UNTRUSTED, ...structured }
-  return complete(body, `${UNTRUSTED.contentNotice}\n<untrusted-data>\n${JSON.stringify(structured)}\n</untrusted-data>`)
+  return complete(
+    body,
+    `${UNTRUSTED.contentNotice}\n<untrusted-data>\n${JSON.stringify(structured)}\n</untrusted-data>`,
+  )
 }

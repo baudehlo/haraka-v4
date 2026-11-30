@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto'
 import type { JsonSchema } from '../schema.ts'
 import { complete, type Tool, type ToolContext, ToolError, untrusted } from '../tools.ts'
-import { type Call, get, type Jmap, type JmapBackend, jmapFor, setErrors, USING } from './backend.ts'
+import { get, type Jmap, type JmapBackend, jmapFor, setErrors, USING } from './backend.ts'
 
 interface Address {
   readonly name: string | null
@@ -37,9 +36,7 @@ export function parseAddress(text: string): Address {
 }
 
 const formatAddresses = (list: unknown): string[] =>
-  Array.isArray(list)
-    ? (list as Address[]).map((a) => (a.name ? `${a.name} <${a.email}>` : a.email))
-    : []
+  Array.isArray(list) ? (list as Address[]).map((a) => (a.name ? `${a.name} <${a.email}>` : a.email)) : []
 
 /** RFC 8620 UTCDate from `YYYY-MM-DD` or an RFC 3339 date-time. */
 export function utcDate(text: string): string {
@@ -58,7 +55,8 @@ export function htmlToText(html: string): string {
     .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
-      if (e[0] === '#') return String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1)))
+      if (e[0] === '#')
+        return String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1)))
       return ENTITIES[e.toLowerCase()] ?? m
     })
     .replace(/\n{3,}/g, '\n\n')
@@ -98,17 +96,29 @@ export async function resolveMailbox(jmap: Jmap, ref: string, create = true): Pr
   return created.id
 }
 
-const SUMMARY = ['id', 'threadId', 'mailboxIds', 'keywords', 'from', 'to', 'subject', 'receivedAt', 'preview', 'hasAttachment', 'size']
+const SUMMARY = [
+  'id',
+  'threadId',
+  'mailboxIds',
+  'keywords',
+  'from',
+  'to',
+  'subject',
+  'receivedAt',
+  'preview',
+  'hasAttachment',
+  'size',
+]
 
 const summary = (e: Record<string, unknown>) => ({
   id: e.id,
   threadId: e.threadId,
-  mailboxIds: Object.keys((e.mailboxIds as object) ?? {}),
+  mailboxIds: Object.keys(e.mailboxIds as object),
   unread: !(e.keywords as Record<string, boolean> | undefined)?.$seen,
   flagged: (e.keywords as Record<string, boolean> | undefined)?.$flagged === true,
   from: formatAddresses(e.from),
   to: formatAddresses(e.to),
-  subject: e.subject ?? null,
+  subject: e.subject,
   receivedAt: e.receivedAt,
   preview: e.preview,
   hasAttachment: e.hasAttachment,
@@ -116,19 +126,18 @@ const summary = (e: Record<string, unknown>) => ({
 })
 
 function bodyText(e: Record<string, unknown>, max: number) {
-  const values = (e.bodyValues ?? {}) as Record<string, { value: string }>
-  const parts = (kind: 'textBody' | 'htmlBody') => (e[kind] as { partId?: string; type?: string }[] | undefined) ?? []
-  const text = parts('textBody')
-    .filter((p) => p.type === 'text/plain' && p.partId && values[p.partId])
-    .map((p) => values[p.partId as string]?.value ?? '')
-  const html = parts('htmlBody')
-    .filter((p) => p.type === 'text/html' && p.partId && values[p.partId])
-    .map((p) => htmlToText(values[p.partId as string]?.value ?? ''))
+  const values = e.bodyValues as Record<string, { value: string }>
+  const parts = (kind: 'textBody' | 'htmlBody', type: string) =>
+    (e[kind] as { partId: string; type: string }[])
+      .filter((p) => p.type === type && values[p.partId])
+      .map((p) => (values[p.partId] as { value: string }).value)
+  const text = parts('textBody', 'text/plain')
+  const html = parts('htmlBody', 'text/html').map(htmlToText)
   return cut((text.length ? text : html).join('\n\n'), max)
 }
 
 const attachments = (e: Record<string, unknown>) =>
-  ((e.attachments as Record<string, unknown>[] | undefined) ?? []).map((a) => ({
+  (e.attachments as Record<string, unknown>[]).map((a) => ({
     name: a.name ?? null,
     type: a.type,
     size: a.size,
@@ -141,14 +150,14 @@ function full(e: Record<string, unknown>, max: number, headers: boolean) {
     ...summary(e),
     cc: formatAddresses(e.cc),
     replyTo: formatAddresses(e.replyTo),
-    sentAt: e.sentAt ?? null,
+    sentAt: e.sentAt,
     messageId: (e.messageId as string[] | null)?.[0] ?? null,
     inReplyTo: e.inReplyTo ?? null,
     body: body.text,
     bodyTruncated: body.truncated,
     attachments: attachments(e),
     ...(headers
-      ? { headers: ((e.headers as { name: string; value: string }[]) ?? []).slice(0, 200).map((h) => `${h.name}:${h.value}`) }
+      ? { headers: (e.headers as { name: string; value: string }[]).slice(0, 200).map((h) => `${h.name}:${h.value}`) }
       : {}),
   }
 }
@@ -158,7 +167,10 @@ const BODY = ['textBody', 'htmlBody', 'bodyValues', 'attachments', 'cc', 'replyT
 const read = { readOnlyHint: true, openWorldHint: false } as const
 
 /** `confirmSend`: mcp.ini `[send] confirm`, ask the user through elicitation before mail_send sends. */
-export function mailTools(backend: JmapBackend, opts: { readonly confirmSend: boolean } = { confirmSend: true }): Tool[] {
+export function mailTools(
+  backend: JmapBackend,
+  opts: { readonly confirmSend: boolean } = { confirmSend: true },
+): Tool[] {
   const open = (ctx: ToolContext) => jmapFor(backend, ctx)
 
   const search: Tool = {
@@ -342,7 +354,9 @@ export function mailTools(backend: JmapBackend, opts: { readonly confirmSend: bo
       const r = await jmap.run(USING.mail, [
         ['Email/get', { ids: [args.inReplyTo], properties: ['messageId', 'references', 'subject'] }, 'o'],
       ])
-      const orig = (get(r, 'o').list as { messageId: string[] | null; references: string[] | null; subject: string | null }[])[0]
+      const orig = (
+        get(r, 'o').list as { messageId: string[] | null; references: string[] | null; subject: string | null }[]
+      )[0]
       if (!orig) throw new ToolError(`no email ${args.inReplyTo}`)
       if (orig.messageId?.length) {
         reply.inReplyTo = orig.messageId
@@ -400,8 +414,7 @@ export function mailTools(backend: JmapBackend, opts: { readonly confirmSend: bo
   const update: Tool = {
     name: 'mail_update',
     title: 'Move or flag mail',
-    description:
-      'Move messages to a mailbox (moveTo, e.g. "archive"), and mark them read/unread or flagged/unflagged.',
+    description: 'Move messages to a mailbox (moveTo, e.g. "archive"), and mark them read/unread or flagged/unflagged.',
     scope: 'mail:write',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
@@ -461,23 +474,35 @@ export function mailTools(backend: JmapBackend, opts: { readonly confirmSend: bo
       const jmap = open(ctx)
       const composing = typeof args.draftId !== 'string'
       if (composing && !(args.to as unknown[] | undefined)?.length) throw new ToolError('give draftId, or to and body')
-      let envelope: { to: string[]; cc: string[]; bcc: string[]; subject: string }
+      const addresses = (list: unknown) => ((list as Address[] | null) ?? []).map((a) => a.email)
+      let envelope: { to: string[]; cc: string[]; bcc: string[]; subject: string; from: string | null }
       if (composing) {
-        const list = (k: string) => ((args[k] as string[] | undefined) ?? []).map((a) => parseAddress(a).email)
-        envelope = { to: list('to'), cc: list('cc'), bcc: list('bcc'), subject: String(args.subject ?? '') }
+        const list = (k: string) => ((args[k] as string[] | undefined) ?? []).map((a) => parseAddress(a))
+        envelope = {
+          to: addresses(list('to')),
+          cc: addresses(list('cc')),
+          bcc: addresses(list('bcc')),
+          subject: String(args.subject ?? ''),
+          from: null,
+        }
       } else {
         const r = await jmap.run(USING.mail, [
-          ['Email/get', { ids: [args.draftId], properties: ['to', 'cc', 'bcc', 'subject', 'keywords'] }, 'd'],
+          ['Email/get', { ids: [args.draftId], properties: ['from', 'to', 'cc', 'bcc', 'subject', 'keywords'] }, 'd'],
         ])
         const d = (get(r, 'd').list as Record<string, unknown>[])[0]
-        if (!d || !(d.keywords as Record<string, boolean>).$draft) throw new ToolError(`no draft ${String(args.draftId)}`)
-        const emails = (k: string) => ((d[k] as Address[] | null) ?? []).map((a) => a.email)
-        envelope = { to: emails('to'), cc: emails('cc'), bcc: emails('bcc'), subject: String(d.subject ?? '') }
+        if (!d || !(d.keywords as Record<string, boolean>).$draft)
+          throw new ToolError(`no draft ${String(args.draftId)}`)
+        envelope = {
+          to: addresses(d.to),
+          cc: addresses(d.cc),
+          bcc: addresses(d.bcc),
+          subject: String(d.subject ?? ''),
+          from: addresses(d.from)[0]?.toLowerCase() ?? null,
+        }
       }
-      const fingerprint = createHash('sha256').update(JSON.stringify(envelope)).digest('base64url')
+      const everyone = [...envelope.to, ...envelope.cc, ...envelope.bcc]
       if (ctx.canElicit && opts.confirmSend) {
-        if (ctx.input === null) {
-          const everyone = [...envelope.to, ...envelope.cc, ...envelope.bcc]
+        if (ctx.input === null)
           return {
             kind: 'input',
             requests: {
@@ -488,65 +513,48 @@ export function mailTools(backend: JmapBackend, opts: { readonly confirmSend: bo
                   message: `Send this email?\nTo: ${everyone.join(', ')}\nSubject: ${envelope.subject}`,
                   requestedSchema: {
                     type: 'object',
-                    properties: { send: { type: 'boolean', title: 'Send', description: 'Send it now', default: false } },
+                    properties: {
+                      send: { type: 'boolean', title: 'Send', description: 'Send it now', default: false },
+                    },
                     required: ['send'],
                   },
                 },
               },
             },
-            state: { fingerprint },
+            // the requestState binds the arguments, so the retry sends exactly what the user confirmed
+            state: null,
           }
-        }
         const answer = ctx.input.responses.confirm as { action?: string; content?: { send?: unknown } } | undefined
-        if ((ctx.input.state as { fingerprint?: string }).fingerprint !== fingerprint)
-          throw new ToolError('the message changed after it was confirmed; send again')
         if (answer?.action !== 'accept' || answer.content?.send !== true)
           throw new ToolError('the user did not confirm sending; nothing was sent')
       }
-      const calls: Call[] = []
-      let emailRef = args.draftId as string
       const draft = composing ? await draftObject(jmap, args) : null
-      if (draft) {
-        calls.push(['Email/set', { create: { d: draft.email } }, 'e'])
-        emailRef = '#d'
-      }
-      const identities = get(await jmap.run(USING.submission, [['Identity/get', {}, 'i']]), 'i').list as {
-        id: string
-        email: string
-      }[]
       let identityId = draft?.identity.id
-      if (!identityId) {
-        const r = await jmap.run(USING.mail, [['Email/get', { ids: [args.draftId], properties: ['from'] }, 'f']])
-        const from = ((get(r, 'f').list as { from: Address[] | null }[])[0]?.from?.[0]?.email ?? '').toLowerCase()
-        identityId = (identities.find((i) => i.email.toLowerCase() === from) ?? identities[0])?.id
+      if (!draft) {
+        const r = await jmap.run(USING.submission, [['Identity/get', {}, 'i']])
+        const identities = get(r, 'i').list as { id: string; email: string }[]
+        identityId = (identities.find((i) => i.email.toLowerCase() === envelope.from) ?? identities[0])?.id
       }
-      if (!identityId) throw new ToolError('no identity to send as')
       const drafts = await resolveMailbox(jmap, 'drafts')
       const sent = await resolveMailbox(jmap, 'sent')
-      calls.push([
-        'EmailSubmission/set',
-        {
-          create: { s: { identityId, emailId: emailRef } },
-          onSuccessUpdateEmail: {
-            '#s': { [`mailboxIds/${drafts}`]: null, [`mailboxIds/${sent}`]: true, 'keywords/$draft': null },
+      const r = await jmap.run(USING.submission, [
+        ...(draft ? [['Email/set', { create: { d: draft.email } }, 'e'] as const] : []),
+        [
+          'EmailSubmission/set',
+          {
+            create: { s: { identityId, emailId: draft ? '#d' : args.draftId } },
+            onSuccessUpdateEmail: {
+              '#s': { [`mailboxIds/${drafts}`]: null, [`mailboxIds/${sent}`]: true, 'keywords/$draft': null },
+            },
           },
-        },
-        's',
+          's',
+        ],
       ])
-      const r = await jmap.run(USING.submission, calls)
-      if (draft) {
-        const failed = setErrors(get(r, 'e'))
-        if (failed) throw new ToolError(`not sent: ${failed}`)
-      }
       const s = get(r, 's')
       const created = (s.created as Record<string, { id: string }> | undefined)?.s
       if (!created) throw new ToolError(`not sent: ${setErrors(s)}`)
-      const emailId = draft ? (get(r, 'e').created as Record<string, { id: string }>).d?.id : args.draftId
-      return complete({
-        submissionId: created.id,
-        emailId,
-        recipients: [...envelope.to, ...envelope.cc, ...envelope.bcc],
-      })
+      const emailId = draft ? (get(r, 'e').created as { d: { id: string } }).d.id : args.draftId
+      return complete({ submissionId: created.id, emailId, recipients: everyone })
     },
   }
 

@@ -205,7 +205,7 @@ describe('OAuth 2.1 authorization server', () => {
       scope: string
       expires_in: number
     }
-    assert.equal(tokens.scope, 'mail:read mail:send', 'a later, narrower consent keeps the grant\'s scopes')
+    assert.equal(tokens.scope, 'mail:read mail:send', "a later, narrower consent keeps the grant's scopes")
     assert.equal(tokens.expires_in, 3600)
     const reuse = await exchange(clientId, again.searchParams.get('code') as string, verifier)
     assert.equal(((await reuse.json()) as { error: string }).error, 'invalid_grant')
@@ -229,7 +229,11 @@ describe('OAuth 2.1 authorization server', () => {
     ).json()) as { access_token: string; refresh_token: string; scope: string }
     assert.equal(refreshed.scope, 'mail:read')
     assert.deepEqual((await oauth.verifyAccessToken(refreshed.access_token, RESOURCE))?.scopes, ['mail:read'])
-    const stale = await form('/oauth/token', { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId })
+    const stale = await form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token,
+      client_id: clientId,
+    })
     assert.equal(((await stale.json()) as { error: string }).error, 'invalid_grant')
     const wider = await form('/oauth/token', {
       grant_type: 'refresh_token',
@@ -252,7 +256,14 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(del.status, 204)
     assert.equal(await oauth.verifyAccessToken(tokens.access_token, RESOURCE), null)
     assert.equal(
-      (await send(new Request(`${BASE}/api/v1/me/oauth/grants/${list[0]?.id}`, { method: 'DELETE', headers: { cookie, origin: BASE, 'x-csrf-token': c.csrf } }))).status,
+      (
+        await send(
+          new Request(`${BASE}/api/v1/me/oauth/grants/${list[0]?.id}`, {
+            method: 'DELETE',
+            headers: { cookie, origin: BASE, 'x-csrf-token': c.csrf },
+          }),
+        )
+      ).status,
       404,
     )
   })
@@ -266,7 +277,10 @@ describe('OAuth 2.1 authorization server', () => {
       return { status: r.status, location: r.headers.get('location'), text: await r.text() }
     }
     assert.match((await page(authorizeUrl('hkc_unknown', challenge))).text, /Unknown client/)
-    assert.match((await page(authorizeUrl(clientId, challenge, { redirect_uri: 'https://evil.example/cb' }))).text, /redirect URI/)
+    assert.match(
+      (await page(authorizeUrl(clientId, challenge, { redirect_uri: 'https://evil.example/cb' }))).text,
+      /redirect URI/,
+    )
     const errorOf = async (extra: Record<string, string>) =>
       new URL((await page(authorizeUrl(clientId, challenge, extra))).location as string).searchParams.get('error')
     assert.equal(await errorOf({ response_type: 'token' }), 'unsupported_response_type')
@@ -274,7 +288,9 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(await errorOf({ resource: 'https://other.example/x' }), 'invalid_target')
     assert.equal(await errorOf({ scope: 'mail:read bogus' }), 'invalid_scope')
     assert.equal(await errorOf({ scope: 'admin' }), 'invalid_scope', 'admin needs the operator role')
-    const loopbackPort = await page(authorizeUrl(clientId, challenge, { redirect_uri: 'http://127.0.0.1:5999/callback' }))
+    const loopbackPort = await page(
+      authorizeUrl(clientId, challenge, { redirect_uri: 'http://127.0.0.1:5999/callback' }),
+    )
     assert.equal(loopbackPort.status, 200, 'RFC 8252: any loopback port')
     const dropped = await page(authorizeUrl(clientId, challenge, { scope: 'mail:read admin' }))
     assert.match(dropped.text, /Not available to you: admin/)
@@ -282,20 +298,56 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(noResource.status, 200, 'the only resource is the default')
 
     const c = await consent(authorizeUrl(clientId, challenge), cookie)
-    const deny = await form('/oauth/authorize', { pending: c.pending, csrf: c.csrf, decision: 'deny' }, { cookie, origin: BASE })
+    const deny = await form(
+      '/oauth/authorize',
+      { pending: c.pending, csrf: c.csrf, decision: 'deny' },
+      { cookie, origin: BASE },
+    )
     assert.equal(new URL(deny.headers.get('location') as string).searchParams.get('error'), 'access_denied')
     const c2 = await consent(authorizeUrl(clientId, challenge), cookie)
-    const none = await form('/oauth/authorize', { pending: c2.pending, csrf: c2.csrf, decision: 'allow' }, { cookie, origin: BASE })
+    const none = await form(
+      '/oauth/authorize',
+      { pending: c2.pending, csrf: c2.csrf, decision: 'allow' },
+      { cookie, origin: BASE },
+    )
     assert.equal(new URL(none.headers.get('location') as string).searchParams.get('error'), 'access_denied')
     const c3 = await consent(authorizeUrl(clientId, challenge), cookie)
-    assert.equal((await form('/oauth/authorize', { pending: c3.pending, csrf: 'wrong', decision: 'allow' }, { cookie, origin: BASE })).status, 403)
-    assert.equal((await form('/oauth/authorize', { pending: c3.pending, csrf: c3.csrf, decision: 'allow' }, { cookie, origin: 'https://evil.example' })).status, 403)
-    assert.equal((await form('/oauth/authorize', { pending: 'gone', csrf: c3.csrf, decision: 'allow' }, { cookie, origin: BASE })).status, 400)
+    assert.equal(
+      (
+        await form(
+          '/oauth/authorize',
+          { pending: c3.pending, csrf: 'wrong', decision: 'allow' },
+          { cookie, origin: BASE },
+        )
+      ).status,
+      403,
+    )
+    assert.equal(
+      (
+        await form(
+          '/oauth/authorize',
+          { pending: c3.pending, csrf: c3.csrf, decision: 'allow' },
+          { cookie, origin: 'https://evil.example' },
+        )
+      ).status,
+      403,
+    )
+    assert.equal(
+      (await form('/oauth/authorize', { pending: 'gone', csrf: c3.csrf, decision: 'allow' }, { cookie, origin: BASE }))
+        .status,
+      400,
+    )
   })
 
   it('validates registrations, token requests and revocation', async () => {
     const reg = (body: unknown) =>
-      send(new Request(`${BASE}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+      send(
+        new Request(`${BASE}/oauth/register`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      )
     assert.equal((await reg({ redirect_uris: [] })).status, 400)
     assert.equal((await reg({ redirect_uris: ['http://evil.example/cb'] })).status, 400)
     assert.equal((await reg({ redirect_uris: [REDIRECT], grant_types: ['client_credentials'] })).status, 400)
@@ -305,48 +357,89 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(await tokenError({ grant_type: 'password', client_id: 'x' }), 'unsupported_grant_type')
     assert.equal(await tokenError({ grant_type: 'authorization_code', client_id: 'x' }), 'invalid_request')
     assert.equal(await tokenError({ grant_type: 'authorization_code', client_id: 'x', code: 'nope' }), 'invalid_grant')
-    assert.equal(await tokenError({ grant_type: 'refresh_token', client_id: 'x', refresh_token: 'nope' }), 'invalid_grant')
+    assert.equal(
+      await tokenError({ grant_type: 'refresh_token', client_id: 'x', refresh_token: 'nope' }),
+      'invalid_grant',
+    )
 
     const clientId = await register()
     const { verifier, challenge } = pkce()
     const cookie = await login('alice@example.com', 'alice-password')
-    const code = async () => (await approve(clientId, cookie, challenge, ['mail:read'])).searchParams.get('code') as string
-    assert.equal(((await (await exchange('hkc_other', await code(), verifier)).json()) as { error: string }).error, 'invalid_grant')
-    assert.equal(((await (await exchange(clientId, await code(), verifier, { redirect_uri: 'http://127.0.0.1:1/x' })).json()) as { error: string }).error, 'invalid_grant')
-    assert.equal(((await (await exchange(clientId, await code(), verifier, { resource: `${BASE}/x` })).json()) as { error: string }).error, 'invalid_target')
-    const t = (await (await exchange(clientId, await code(), verifier)).json()) as { access_token: string; refresh_token: string }
+    const code = async () =>
+      (await approve(clientId, cookie, challenge, ['mail:read'])).searchParams.get('code') as string
+    assert.equal(
+      ((await (await exchange('hkc_other', await code(), verifier)).json()) as { error: string }).error,
+      'invalid_grant',
+    )
+    assert.equal(
+      (
+        (await (await exchange(clientId, await code(), verifier, { redirect_uri: 'http://127.0.0.1:1/x' })).json()) as {
+          error: string
+        }
+      ).error,
+      'invalid_grant',
+    )
+    assert.equal(
+      (
+        (await (await exchange(clientId, await code(), verifier, { resource: `${BASE}/x` })).json()) as {
+          error: string
+        }
+      ).error,
+      'invalid_target',
+    )
+    const t = (await (await exchange(clientId, await code(), verifier)).json()) as {
+      access_token: string
+      refresh_token: string
+    }
     const oauth = svc.oauth
     assert.ok(oauth)
     assert.equal((await form('/oauth/revoke', { token: t.access_token })).status, 200)
     assert.equal(await oauth.verifyAccessToken(t.access_token, RESOURCE), null)
-    const t2 = (await (await exchange(clientId, await code(), verifier)).json()) as { access_token: string; refresh_token: string }
+    const t2 = (await (await exchange(clientId, await code(), verifier)).json()) as {
+      access_token: string
+      refresh_token: string
+    }
     assert.ok(await oauth.verifyAccessToken(t2.access_token, RESOURCE))
     await form('/oauth/revoke', { token: t2.refresh_token })
-    assert.equal(await oauth.verifyAccessToken(t2.access_token, RESOURCE), null, 'revoking the refresh token ends the grant')
+    assert.equal(
+      await oauth.verifyAccessToken(t2.access_token, RESOURCE),
+      null,
+      'revoking the refresh token ends the grant',
+    )
   })
 
   it('accepts client ID metadata documents from public https hosts only', async () => {
     const url = 'https://client.example/oauth/metadata.json'
     cimd.set(url, { client_id: url, client_name: 'Doc Client', redirect_uris: [REDIRECT] })
-    cimd.set('https://client.example/wrong.json', { client_id: 'https://client.example/other', redirect_uris: [REDIRECT] })
+    cimd.set('https://client.example/wrong.json', {
+      client_id: 'https://client.example/other',
+      redirect_uris: [REDIRECT],
+    })
     const { challenge } = pkce()
     const cookie = await login('alice@example.com', 'alice-password')
     const ok = await consent(authorizeUrl(url, challenge), cookie)
     assert.match(ok.html, /Doc Client wants to use Haraka MCP/)
-    const refused = async (id: string) => (await send(new Request(authorizeUrl(id, challenge), { headers: { cookie } }))).status
+    const refused = async (id: string) =>
+      (await send(new Request(authorizeUrl(id, challenge), { headers: { cookie } }))).status
     assert.equal(await refused('https://client.example/wrong.json'), 400)
     assert.equal(await refused('https://127.0.0.1/x.json'), 400)
     assert.equal(await refused('https://client.example/missing.json'), 400)
     assert.equal(await refused('https://client.example/'), 400)
   })
 
-  it('lets operators list and revoke any principal\'s grants', async () => {
+  it("lets operators list and revoke any principal's grants", async () => {
     const root = await login('root@example.com', 'operator-password')
     const alice = await svc.directory.lookup('alice@example.com')
-    const listed = await send(new Request(`${BASE}/api/v1/oauth/grants?principal=${alice?.id}`, { headers: { cookie: root } }))
+    const listed = await send(
+      new Request(`${BASE}/api/v1/oauth/grants?principal=${alice?.id}`, { headers: { cookie: root } }),
+    )
     assert.equal(listed.status, 200)
     const user = await login('alice@example.com', 'alice-password')
-    assert.equal((await send(new Request(`${BASE}/api/v1/oauth/grants?principal=${alice?.id}`, { headers: { cookie: user } }))).status, 403)
+    assert.equal(
+      (await send(new Request(`${BASE}/api/v1/oauth/grants?principal=${alice?.id}`, { headers: { cookie: user } })))
+        .status,
+      403,
+    )
     assert.equal((await send(new Request(`${BASE}/api/v1/oauth/grants`))).status, 401)
     assert.equal((await send(new Request(`${BASE}/api/v1/me/oauth/other`, { headers: { cookie: user } }))).status, 404)
   })

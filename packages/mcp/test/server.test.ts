@@ -109,7 +109,12 @@ const meta = (caps: Record<string, unknown> = {}) => ({
 })
 let rid = 1
 /** A 2026-07-28 request with the mirrored headers. */
-async function modern(token: string, method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
+async function modern(
+  token: string,
+  method: string,
+  params: Record<string, unknown> = {},
+  headers: Record<string, string> = {},
+) {
   const res = await fetch(`${base}/mcp`, {
     method: 'POST',
     headers: {
@@ -174,10 +179,16 @@ describe('MCP over Streamable HTTP with OAuth (official SDK client)', () => {
     const challenge = r.headers.get('www-authenticate') ?? ''
     assert.match(challenge, new RegExp(`resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"`))
     assert.match(challenge, /scope="mail:read mail:write calendar:read contacts:read"/)
-    const prm = (await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json()) as Record<string, unknown>
+    const prm = (await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json()) as Record<
+      string,
+      unknown
+    >
     assert.equal(prm.resource, `${base}/mcp`)
     assert.deepEqual(prm.authorization_servers, [base])
-    const asm = (await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json()) as Record<string, unknown>
+    const asm = (await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json()) as Record<
+      string,
+      unknown
+    >
     assert.ok((asm.scopes_supported as string[]).includes('mail:send'))
     const bad = await fetch(`${base}/mcp`, { method: 'POST', headers: { authorization: 'Bearer hka_nope' } })
     assert.match(bad.headers.get('www-authenticate') ?? '', /error="invalid_token"/)
@@ -197,17 +208,24 @@ describe('MCP over Streamable HTTP with OAuth (official SDK client)', () => {
   })
 
   it('calls tools through JMAP and writes an audit line per call', async () => {
-    const r = (await client.callTool({ name: 'mail_list_mailboxes', arguments: {} })) as {
+    const r = (await client.callTool({ name: 'mail_list_mailboxes', arguments: {} })) as unknown as {
       structuredContent: { mailboxes: { role: string }[] }
     }
     assert.ok(r.structuredContent.mailboxes.some((m) => m.role === 'inbox'))
     const draft = (await client.callTool({
       name: 'mail_save_draft',
       arguments: { to: ['bob@example.net'], subject: 'From the assistant', body: 'Draft only' },
-    })) as { structuredContent: { draftId: string }; isError: boolean }
+    })) as unknown as { structuredContent: { draftId: string }; isError: boolean }
     assert.equal(draft.isError, false)
     const audit = lines.filter((l) => l.includes('mcp call tool='))
-    assert.ok(audit.some((l) => /\[mcp-[0-9a-f]{12}\].*tool=mail_list_mailboxes scope=mail:read account=alice@example.test client="SDK test client" outcome=ok/.test(l)), audit.join('\n'))
+    assert.ok(
+      audit.some((l) =>
+        /\[mcp-[0-9a-f]{12}\].*tool=mail_list_mailboxes scope=mail:read account=alice@example.test client="SDK test client" outcome=ok/.test(
+          l,
+        ),
+      ),
+      audit.join('\n'),
+    )
     assert.ok(audit.some((l) => l.includes('tool=mail_save_draft scope=mail:write') && l.includes('outcome=ok')))
   })
 
@@ -215,8 +233,17 @@ describe('MCP over Streamable HTTP with OAuth (official SDK client)', () => {
     const token = provider.saved?.access_token as string
     const r = await fetch(`${base}/mcp`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'mcp-protocol-version': '2025-11-25' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'mail_send', arguments: { to: ['x@y.z'], body: 'b' } } }),
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'mcp-protocol-version': '2025-11-25',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 9,
+        method: 'tools/call',
+        params: { name: 'mail_send', arguments: { to: ['x@y.z'], body: 'b' } },
+      }),
     })
     assert.equal(r.status, 403)
     const challenge = r.headers.get('www-authenticate') ?? ''
@@ -243,13 +270,21 @@ describe('MCP over Streamable HTTP with OAuth (official SDK client)', () => {
     const unknown = await modern(token, 'resources/list')
     assert.equal(unknown.status, 404)
     assert.equal(unknown.body.error.code, -32601)
-    const version = await modern(token, 'tools/list', { _meta: { ...meta(), 'io.modelcontextprotocol/protocolVersion': '1900-01-01' } }, { 'mcp-protocol-version': '1900-01-01' })
+    const version = await modern(
+      token,
+      'tools/list',
+      { _meta: { ...meta(), 'io.modelcontextprotocol/protocolVersion': '1900-01-01' } },
+      { 'mcp-protocol-version': '1900-01-01' },
+    )
     assert.equal(version.status, 400)
     assert.equal(version.body.error.code, -32022)
     assert.ok(version.body.error.data.supported.includes(MODERN))
     const get = await fetch(`${base}/mcp`, { headers: { authorization: `Bearer ${token}` } })
     assert.equal(get.status, 405)
-    const evil = await fetch(`${base}/mcp`, { method: 'POST', headers: { origin: 'https://evil.example', authorization: `Bearer ${token}` } })
+    const evil = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { origin: 'https://evil.example', authorization: `Bearer ${token}` },
+    })
     assert.equal(evil.status, 403)
     const note = await fetch(`${base}/mcp`, {
       method: 'POST',
@@ -279,7 +314,11 @@ describe('MCP over Streamable HTTP with OAuth (official SDK client)', () => {
     })
     assert.equal(declined.body.result.isError, true)
     const again = await modern(token, 'tools/call', params)
-    const accept = { ...params, requestState: again.body.result.requestState, inputResponses: { confirm: { action: 'accept', content: { send: true } } } }
+    const accept = {
+      ...params,
+      requestState: again.body.result.requestState,
+      inputResponses: { confirm: { action: 'accept', content: { send: true } } },
+    }
     const sent = await modern(token, 'tools/call', accept)
     assert.equal(sent.body.result.isError, false, JSON.stringify(sent.body))
     assert.deepEqual(sent.body.result.structuredContent.recipients, ['bob@example.net'])
