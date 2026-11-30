@@ -3,11 +3,17 @@ import os from 'node:os'
 import path from 'node:path'
 import type { AccountId } from '@haraka/core'
 import { StoreError } from '@haraka/store'
-import { createSqliteDriver, type SqliteDriver } from '@haraka/store-sqlite'
+import {
+  createSqliteDriver,
+  type SqliteDriver,
+  type StoreClient,
+  type StoreProcesses,
+  startStoreProcesses,
+} from '@haraka/store-sqlite'
 import type { GroupwareHarness } from './groupware-kit.ts'
 
 /** The mail account file the groupware tables live in; `StoreService.ensureAccount` in production. */
-export const ensureSqliteAccount = (driver: () => SqliteDriver) => (account: AccountId) =>
+export const ensureSqliteAccount = (driver: () => SqliteDriver | StoreClient) => (account: AccountId) =>
   driver()
     .createAccount(account, { mailboxes: [{ name: 'INBOX', specialUse: [] }] })
     .catch((err: unknown) => {
@@ -35,6 +41,44 @@ export const sqliteGroupwareHarness: GroupwareHarness = {
       async destroy() {
         await driver.close()
         fs.rmSync(dir, { recursive: true, force: true })
+      },
+    }
+  },
+}
+
+/** store-sqlite behind two store processes and the unix-socket RPC: what protocol processes see. */
+export const sqliteProcessGroupwareHarness: GroupwareHarness = {
+  name: 'sqlite store processes',
+  durable: true,
+  async open(opts = {}) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'h4g-'))
+    const start = () =>
+      startStoreProcesses({
+        dir: path.join(root, 'meta'),
+        socketDir: path.join(root, 's'),
+        count: 2,
+        ...(opts.pageSize ? { pageSize: opts.pageSize } : {}),
+      })
+    let procs: StoreProcesses = await start()
+    let client = procs.client()
+    const stop = async () => {
+      await client.close()
+      await procs.close()
+    }
+    return {
+      get driver() {
+        return client.groupware
+      },
+      ensureAccount: ensureSqliteAccount(() => client),
+      async restart() {
+        await stop()
+        procs = await start()
+        client = procs.client()
+        return client.groupware
+      },
+      async destroy() {
+        await stop()
+        fs.rmSync(root, { recursive: true, force: true })
       },
     }
   },

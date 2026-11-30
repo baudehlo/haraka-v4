@@ -1,3 +1,9 @@
+import {
+  GroupwareError,
+  type GroupwareErrorCode,
+  type InvalidDataReason,
+  UidConflictError,
+} from '@haraka/groupware'
 import { StoreError, type StoreErrorCode } from '@haraka/store'
 
 /**
@@ -35,14 +41,36 @@ export interface WireError {
   readonly code: string
   readonly message: string
   readonly temporary: boolean
+  /** GroupwareError only. */
+  readonly reason?: InvalidDataReason | null
+  /** UidConflictError only. */
+  readonly uid?: string
+  readonly existing?: UidConflictError['existing']
 }
 
 export function toWire(err: unknown): WireError {
+  if (err instanceof UidConflictError)
+    return {
+      code: err.code,
+      message: err.message,
+      temporary: false,
+      // the constructor writes `UID <uid> is already used by <name>`
+      uid: err.message.slice(4, -` is already used by ${err.existing.name}`.length),
+      existing: err.existing,
+    }
+  if (err instanceof GroupwareError)
+    return { code: err.code, message: err.message, temporary: err.temporary, reason: err.reason }
   if (err instanceof StoreError) return { code: err.code, message: err.message, temporary: err.temporary }
   return { code: 'STORE_UNAVAILABLE', message: err instanceof Error ? err.message : String(err), temporary: true }
 }
 
-export function fromWire(e: WireError): StoreError {
+export function fromWire(e: WireError): StoreError | GroupwareError {
+  if (e.existing) return new UidConflictError(e.uid as string, e.existing)
+  if (e.code.startsWith('GW_'))
+    return new GroupwareError(e.code as GroupwareErrorCode, e.message, {
+      temporary: e.temporary,
+      ...(e.reason ? { reason: e.reason } : {}),
+    })
   return new StoreError(e.code as StoreErrorCode, e.message, { temporary: e.temporary })
 }
 
