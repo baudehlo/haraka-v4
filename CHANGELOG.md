@@ -31,11 +31,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat: add @haraka/groupware and @haraka/dav contracts
 - feat(store): groupware store on all drivers
 - feat: add groupware iCalendar/vCard codec
+- feat: expand groupware recurrences and zones
 - feat(dav): WebDAV core and CardDAV
 - feat(haraka): compose the groupware store
 - feat(jmap): JMAP Contacts on the groupware store
 - feat(jmap): JMAP Calendars (draft-35)
 - feat(dav): CalDAVTester CardDAV runner
+- feat(dav): Radicale differential runner
+- feat(dav): groupware quota and principals
 - fix(store-sqlite): stop store processes with open clients
 - fix(groupware): write vCard 3.0 UID as text
 - feat(auth): add principalByAccount to directories

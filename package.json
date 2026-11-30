@@ -42,7 +42,8 @@
     "quickstart": "node packages/bundle/src/cli.ts quickstart",
     "e2e:admin": "npm run e2e -w @haraka/admin-ui",
     "conformance:milter": "node conformance/external/milter-blackbox.ts",
-    "conformance:caldavtester": "node conformance/dav/caldavtester.ts"
+    "conformance:caldavtester": "node conformance/dav/caldavtester.ts",
+    "conformance:radicale": "node conformance/dav/radicale.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

@@ -15,6 +15,7 @@
 | `service.ts` | `davService` / `service` (the `config/services` entry `@haraka/dav`), authentication |
 | `conformance/dav/server.ts` | a DAV server over the memory store with CalDAVTester's accounts (tsdav and CalDAVTester target it) |
 | `conformance/dav/caldavtester.ts`, `expected.json` | the CalDAVTester runner and its documented differences |
+| `conformance/dav/radicale.ts`, `radicale-expected.json` | the Radicale black-box differential and its documented differences |
 
 CalDAV (D5) adds its properties to `LIVE_PROPERTIES`, its reports to `SUPPORTED_REPORTS.calendar` and a branch in
 `report`; MKCALENDAR is a method entry in `createDavHandler`.

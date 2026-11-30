@@ -15,6 +15,15 @@ import {
   SUBSTITUTIONS,
   serverInfo,
 } from '../../../conformance/dav/caldavtester.ts'
+import {
+  differences,
+  main as radicaleMain,
+  normaliseMultistatus,
+  runSteps,
+  STEPS,
+  startRadicale,
+  waitFor,
+} from '../../../conformance/dav/radicale.ts'
 import { caldavtesterUsers, startDavServer } from '../../../conformance/dav/server.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-dav-conformance-'))
@@ -217,6 +226,77 @@ describe('the conformance DAV server', () => {
       assert.ok(lines.some((l) => /PROPFIND \/dav\/principals\/user02\/ 207/.test(l)))
     } finally {
       await s.close()
+    }
+  })
+})
+
+describe('Radicale differential', () => {
+  const target = (url: string, name: string) => ({
+    name,
+    origin: url,
+    root: '/dav/',
+    principal: '/dav/principals/user01/',
+    home: '/dav/addressbooks/user01/',
+  })
+
+  it('finds no differences between two of our own servers', async () => {
+    const [a, b] = await Promise.all([startDavServer(), startDavServer()])
+    try {
+      const ours = await runSteps(target(a.url, 'a'), 'user01')
+      const theirs = await runSteps(target(b.url, 'b'), 'user01')
+      assert.equal(ours.length, STEPS.length)
+      assert.deepEqual(differences(ours, theirs), [])
+      assert.equal(ours.find((r) => r.step === 'PUT stale If-Match')?.status, 412)
+      assert.ok(ours.find((r) => r.step === 'delta sync')?.body.some((l) => / 404$/.test(l)))
+    } finally {
+      await Promise.all([a.close(), b.close()])
+    }
+  })
+
+  it('marks a body that is not XML', () => {
+    const c = { t: target('http://x', 'x'), book: '/b/', etags: new Map(), token: '' }
+    assert.deepEqual(normaliseMultistatus('<oops', c), ['<not XML>'])
+  })
+
+  it('starts Radicale read-only on loopback, and gives up on a server that never answers', async () => {
+    const container = await startRadicale(path.join(dir, 'rad'), 40999, dockerBin)
+    const run = calls('docker').find((a) => a.includes('tomsquest/docker-radicale:latest')) as string[]
+    assert.ok(run.includes('127.0.0.1:40999:5232'))
+    assert.match(fs.readFileSync(path.join(dir, 'rad', 'radicale', 'config'), 'utf8'), /type = none/)
+    await container.stop()
+    await assert.rejects(waitFor('http://127.0.0.1:1/', 2, 1), /did not answer/)
+  })
+
+  it('fails on an undocumented difference and passes when all are documented', async () => {
+    const other = await startDavServer()
+    try {
+      const expected = path.join(dir, 'radicale-expected.json')
+      fs.writeFileSync(expected, '{}')
+      const out: string[] = []
+      const writer = { write: (s: string) => out.push(s) === 0 }
+      const output = path.join(dir, 'diff.json')
+      const args = [
+        '--radicale',
+        other.url,
+        '--expected',
+        expected,
+        '--output',
+        output,
+        '--start-radicale',
+        '--work',
+        path.join(dir, 'rad2'),
+      ]
+      assert.equal(await radicaleMain(args, writer, dockerBin), 1)
+      const diffs = JSON.parse(fs.readFileSync(output, 'utf8')) as { step: string }[]
+      assert.ok(diffs.length > 0)
+      fs.writeFileSync(
+        expected,
+        JSON.stringify(Object.fromEntries([...diffs.map((d) => [d.step, 'layout']), ['gone', 'now the same']])),
+      )
+      assert.equal(await radicaleMain(['--radicale', other.url, '--expected', expected], writer, dockerBin), 0)
+      assert.match(out.at(-1) as string, /"same": \[\n {2}"gone"/)
+    } finally {
+      await other.close()
     }
   })
 })
