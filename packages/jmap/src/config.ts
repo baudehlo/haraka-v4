@@ -21,6 +21,10 @@ export const jmapConfigShape = {
     /** Idle accounts are dropped from memory after this. */
     account_idle: 'duration=10m',
   },
+  /** draft-ietf-jmap-calendars-35 (d0-dav D16); needs the groupware service. */
+  calendars: {
+    enabled: 'bool=true',
+  },
   push: {
     /** Seconds between EventSource pings the server sends when the client asks for none. */
     max_ping: 'int=300',

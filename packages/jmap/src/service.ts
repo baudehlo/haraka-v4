@@ -5,6 +5,7 @@ import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
 import { queueStoreRef } from '@haraka/queue'
 import { sieveScriptStoreRef } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
+import { groupwareServiceRef } from '@haraka/groupware'
 import { anyOf, type Authenticator, directoryAuthenticator, principalFromDirectory } from './auth.ts'
 import { jmapConfigShape } from './config.ts'
 import { directoryRoute, type SubmissionRoute } from './mail/submission.ts'
@@ -56,6 +57,8 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       log,
       queue: () => ctx.services.find(queueStoreRef),
       ...(ctx.services.find(sieveScriptStoreRef) ? { sieveScripts: ctx.services.get(sieveScriptStoreRef) } : {}),
+      ...(ctx.services.find(groupwareServiceRef) ? { groupware: ctx.services.get(groupwareServiceRef) } : {}),
+      calendars: cfg.calendars.enabled,
       // The directory may be provided by a service listed after this one, so it is looked up per recipient.
       route:
         options.route ??
