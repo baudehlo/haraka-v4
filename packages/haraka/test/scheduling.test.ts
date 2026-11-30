@@ -79,7 +79,7 @@ describe('scheduling end to end: CalDAV invitation, local delivery, iMIP out and
   before(async () => {
     s = await start(
       {
-        services: ['store', 'smtp', 'deliver', '@haraka/dav'],
+        services: ['store', 'smtp', 'deliver', '@haraka/dav', '@haraka/jmap'],
         store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
         dav: { main: { allow_insecure: true }, scheduling: { require_aligned: false } },
         plugins: 'imip',
@@ -132,5 +132,66 @@ describe('scheduling end to end: CalDAV invitation, local delivery, iMIP out and
     c.close()
     const applied = await eventuallyText(() => copy('alice'), /PARTSTAT=ACCEPTED[^\r\n]*mailto:carol@remote\.test/)
     assert.match(applied, /PARTSTAT=ACCEPTED[^\r\n]*mailto:carol@remote\.test/)
+  })
+
+  const jmap = async (user: string, calls: unknown[][]) => {
+    const res = await fetch(`http://127.0.0.1:${s.http}/jmap/api`, {
+      method: 'POST',
+      headers: {
+        authorization: `Basic ${Buffer.from(`${user}@local.test:secret`).toString('base64')}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:calendars'],
+        methodCalls: calls,
+      }),
+    })
+    return ((await res.json()) as { methodResponses: [string, Record<string, unknown>, string][] }).methodResponses
+  }
+
+  it('tells bob through JMAP CalendarEventNotification, and schedules from JMAP sendSchedulingMessages', async () => {
+    const notes = await jmap('bob', [['CalendarEventNotification/query', { accountId: 'bob' }, 'n']])
+    assert.ok(((notes[0]?.[1].ids as string[]) ?? []).length >= 1, JSON.stringify(notes))
+    const cal = await jmap('bob', [['Calendar/get', { accountId: 'bob' }, 'c']])
+    const calendarId = (cal[0]?.[1].list as { id: string }[])[0]?.id as string
+    const created = await jmap('bob', [
+      [
+        'CalendarEvent/set',
+        {
+          accountId: 'bob',
+          sendSchedulingMessages: true,
+          create: {
+            e: {
+              calendarIds: { [calendarId]: true },
+              uid: 'jmap-invite',
+              title: 'Lunch',
+              start: '2026-03-03T12:00:00',
+              duration: 'PT1H',
+              timeZone: 'Etc/UTC',
+              participants: {
+                b: {
+                  '@type': 'Participant',
+                  calendarAddress: 'mailto:bob@local.test',
+                  roles: { owner: true, attendee: true },
+                },
+                a: {
+                  '@type': 'Participant',
+                  calendarAddress: 'mailto:alice@local.test',
+                  roles: { attendee: true },
+                  expectReply: true,
+                },
+              },
+            },
+          },
+        },
+        's',
+      ],
+    ])
+    assert.ok((created[0]?.[1].created as Record<string, unknown>)?.e, JSON.stringify(created))
+    const store = await s.server.services.get(groupwareServiceRef).open('alice' as AccountId)
+    let found = false
+    for await (const page of store.query({ kind: 'calendar', collections: null, uid: 'jmap-invite' }, {}))
+      found ||= page.length > 0
+    assert.ok(found)
   })
 })

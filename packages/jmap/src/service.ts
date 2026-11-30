@@ -1,17 +1,27 @@
 import { directoryServiceRef, type Principal } from '@haraka/auth'
-import { createServiceRef } from '@haraka/core'
+import { createServiceRef, type ServiceRef } from '@haraka/core'
+import { type ItipApplied, itipAppliedRef, planChange, type Scheduler, sendPlan } from '@haraka/dav'
 import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
 import { queueStoreRef } from '@haraka/queue'
 import { sieveScriptStoreRef } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
-import { groupwareServiceRef, type RecurrenceExpander, recurrenceExpander } from '@haraka/groupware'
+import {
+  groupwareParser,
+  groupwareServiceRef,
+  imipServiceRef,
+  type ParsedCalendar,
+  type RecurrenceExpander,
+  recurrenceExpander,
+} from '@haraka/groupware'
 import { anyOf, type Authenticator, directoryAuthenticator, principalFromDirectory } from './auth.ts'
 import { jmapConfigShape } from './config.ts'
 import { directoryRoute, type SubmissionRoute } from './mail/submission.ts'
 import { fromBase64url } from './push/base64url.ts'
 import { generateVapidKeys } from './push/vapid.ts'
 import { createJmapServer, PATHS } from './server.ts'
+
+const stampOf = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
 /**
  * s-auth's web session verifier (`auth.web`: session cookie with CSRF, Bearer session tokens, OIDC). Declared by its
@@ -60,6 +70,36 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       queue: () => ctx.services.find(queueStoreRef),
       ...(ctx.services.find(sieveScriptStoreRef) ? { sieveScripts: ctx.services.get(sieveScriptStoreRef) } : {}),
       ...(ctx.services.find(groupwareServiceRef) ? { groupware: ctx.services.get(groupwareServiceRef) } : {}),
+      // D6: the scheduling service (`@haraka/dav`) may be composed after JMAP, so it is looked up per change
+      schedule: async (principal, before, after, signal) => {
+        const scheduler = ctx.services.find(imipServiceRef) as Scheduler | undefined
+        if (!scheduler?.message) return
+        const plan = planChange(
+          before,
+          after,
+          principal.emails.map((e) => `mailto:${e}`),
+          stampOf(Date.now()),
+        )
+        const now = Date.now()
+        await sendPlan(
+          plan,
+          {
+            scheduler,
+            parser: groupwareParser,
+            principal: {
+              id: principal.principalId ?? (principal.username as never),
+              account: principal.accountId,
+              name: principal.username,
+              displayName: principal.name,
+              emails: principal.emails,
+            },
+            origin: { via: 'jmap', session: null, principal: principal.principalId ?? null },
+            window: { start: now - 2 * 365 * 86_400_000, end: now + 2 * 365 * 86_400_000 },
+            ...(signal && { signal }),
+          },
+          after ?? before,
+        )
+      },
       calendars: cfg.calendars.enabled,
       expander: options.expander ?? recurrenceExpander,
       // The directory may be provided by a service listed after this one, so it is looked up per recipient.
@@ -104,8 +144,28 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       () => server.close().catch((err) => log.warn('closing JMAP failed', err as Error)),
       { once: true },
     )
+    // an iTIP message applied to an account's calendar becomes a CalendarEventNotification (draft-35 §7)
+    const itipApplied = async (applied: ItipApplied) => {
+      const owner = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(applied.account)
+      const principal = owner ? principalFromDirectory(owner) : null
+      if (!principal) return
+      const from = applied.message.from
+      await server.calendarNotification(principal, {
+        changedBy: {
+          name: from.replace(/^mailto:/, ''),
+          email: from.startsWith('mailto:') ? from.slice(7) : null,
+          principalId: null,
+          calendarAddress: from,
+        },
+        comment: applied.message.comment,
+        type: applied.type,
+        calendarEventId: applied.object.id,
+        event: ((applied.object.parsed as ParsedCalendar | undefined)?.events[0] ?? {}) as Record<string, unknown>,
+      })
+    }
     const service: HarakaService & { readonly jmap: typeof server } = {
       name: 'jmap',
+      provides: [{ ref: itipAppliedRef as ServiceRef<unknown>, impl: itipApplied }],
       http: [
         mount(PATHS.wellKnown, 'user'),
         mount(PATHS.session, 'user'),
