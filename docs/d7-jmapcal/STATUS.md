@@ -21,7 +21,7 @@ directory; the groupware wiring in `packages/jmap/src/{server,service,config,err
 
 ## Numbers
 
-- `packages/jmap`: 299 tests; coverage lines 99.45, branches 95.29, functions 96.49 (package-scoped run).
+- `packages/jmap`: 305 tests; coverage lines 99.6, branches 95.4, functions 96.6 (package-scoped run).
 
 ## Gaps
 
