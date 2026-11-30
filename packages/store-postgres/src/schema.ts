@@ -84,8 +84,79 @@ CREATE TABLE metadata (
 );
 `
 
+/**
+ * The groupware tables (WP-D3), keyed by their own account row: calendars and contacts need no mail account. Bytes
+ * stay in the row exactly (D24); the index columns and `gw_instances` narrow a query in SQL.
+ */
+export const V1_TO_V2 = `
+CREATE TABLE gw_accounts (
+  gid bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name text COLLATE "C" NOT NULL UNIQUE,
+  token bigint NOT NULL DEFAULT 0,
+  trimmed_below bigint NOT NULL DEFAULT 1,
+  seeded boolean NOT NULL DEFAULT false,
+  storage bigint NOT NULL DEFAULT 0
+);
+CREATE TABLE gw_collections (
+  gid bigint NOT NULL REFERENCES gw_accounts ON DELETE CASCADE,
+  id text COLLATE "C" NOT NULL,
+  kind text NOT NULL,
+  name text COLLATE "C" NOT NULL,
+  props text NOT NULL,
+  sync_token bigint NOT NULL,
+  created_token bigint NOT NULL,
+  PRIMARY KEY (gid, id),
+  UNIQUE (gid, kind, name)
+);
+CREATE TABLE gw_objects (
+  gid bigint NOT NULL,
+  id text COLLATE "C" NOT NULL,
+  collection text COLLATE "C" NOT NULL,
+  name text COLLATE "C" NOT NULL,
+  uid text COLLATE "C" NOT NULL,
+  component text,
+  floating boolean NOT NULL,
+  span_start double precision,
+  window_start double precision,
+  window_end double precision,
+  etag text NOT NULL,
+  schedule_tag text,
+  content_type text NOT NULL,
+  data bytea NOT NULL,
+  parsed text NOT NULL,
+  modseq bigint NOT NULL,
+  created_token bigint NOT NULL,
+  PRIMARY KEY (gid, id),
+  UNIQUE (gid, collection, name),
+  FOREIGN KEY (gid, collection) REFERENCES gw_collections ON DELETE CASCADE
+);
+CREATE INDEX gw_objects_uid ON gw_objects (gid, uid);
+CREATE INDEX gw_objects_modseq ON gw_objects (gid, collection, modseq);
+CREATE TABLE gw_instances (
+  gid bigint NOT NULL,
+  object text COLLATE "C" NOT NULL,
+  start_ms double precision NOT NULL,
+  end_ms double precision NOT NULL,
+  FOREIGN KEY (gid, object) REFERENCES gw_objects ON DELETE CASCADE
+);
+CREATE INDEX gw_instances_object ON gw_instances (gid, object, start_ms);
+CREATE TABLE gw_changes (
+  gid bigint NOT NULL REFERENCES gw_accounts ON DELETE CASCADE,
+  token bigint NOT NULL,
+  seq bigint GENERATED ALWAYS AS IDENTITY,
+  kind text NOT NULL,
+  collection text COLLATE "C" NOT NULL,
+  object text COLLATE "C",
+  name text COLLATE "C",
+  created_token bigint NOT NULL,
+  removed boolean NOT NULL,
+  PRIMARY KEY (gid, token, seq)
+);
+CREATE INDEX gw_changes_collection ON gw_changes (gid, collection, token);
+`
+
 /** `MIGRATIONS[n]` takes a schema from version n to n + 1; version 0 is an empty schema. */
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1]
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
 
