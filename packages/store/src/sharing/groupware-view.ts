@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { Cancellable, Rights } from '@haraka/core'
 import { hasAnyRight, hasRights, KNOWN_RIGHTS, normalizeRights, SUPPORTED_RIGHTS } from '@haraka/core'
 import {
@@ -8,6 +9,7 @@ import {
   type FreeBusyType,
   GroupwareError,
   type GroupwareStore,
+  type ParsedCalendar,
   type ParsedObject,
   type SyncToken,
 } from '@haraka/groupware'
@@ -73,6 +75,57 @@ export function collectionTarget(
       await publish(await sd.setPerUserCollection(grantee, c.id, { isSubscribed: true }))
     },
   }
+}
+
+/** Event properties each sharee keeps for itself (jmap-calendars §5.4) and the timestamps an RSVP rewrites. */
+const PER_USER_EVENT = ['alerts', 'useDefaultAlerts', 'keywords', 'color', 'freeBusyStatus', 'updated'] as const
+/** What an attendee's reply changes on its own participant (RFC 5546 §3.2.3 REPLY: PARTSTAT, DTSTAMP). */
+const REPLY_FIELDS = ['participationStatus', 'scheduleUpdated', 'scheduleSequence', 'sentBy', 'expectReply'] as const
+
+type Json = { readonly [key: string]: unknown }
+
+const omit = (o: Json, keys: readonly string[]): Json =>
+  Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)))
+
+/** An event without what an RSVP by one of `addresses` may change: its participation fields and per-user parts. */
+function withoutReply(event: Json, addresses: ReadonlySet<string>): Json {
+  const replying = (p: unknown) =>
+    addresses.has(
+      String((p as Json).calendarAddress)
+        .replace(/^mailto:/i, '')
+        .toLowerCase(),
+    )
+  const participants = Object.fromEntries(
+    Object.entries((event.participants ?? {}) as Json).map(([id, p]) => [
+      id,
+      replying(p) ? omit(p as Json, REPLY_FIELDS) : p,
+    ]),
+  )
+  const overrides = Object.fromEntries(
+    Object.entries((event.recurrenceOverrides ?? {}) as Json).map(([rid, patch]) => [
+      rid,
+      Object.fromEntries(
+        Object.entries(patch as Json).filter(
+          ([key]) =>
+            !PER_USER_EVENT.some((k) => key === k || key.startsWith(`${k}/`)) &&
+            !REPLY_FIELDS.some((f) => key.endsWith(`/${f}`)),
+        ),
+      ),
+    ]),
+  )
+  return { ...omit(event, [...PER_USER_EVENT, 'participants', 'recurrenceOverrides']), participants, overrides }
+}
+
+/**
+ * RFC 5546 REPLY through a delegate (`1`, JMAP mayRSVP): `next` changes nothing of `before` but the participation of
+ * the attendees at `addresses` and per-user parts.
+ */
+export function onlyReplies(before: ParsedObject, next: ParsedObject, addresses: readonly string[]): boolean {
+  if (before.kind !== 'calendar' || next.kind !== 'calendar') return false
+  const who = new Set(addresses.map((a) => a.toLowerCase()))
+  const events = (p: ParsedCalendar) => p.events.map((e) => withoutReply(e as unknown as Json, who))
+  const index = (p: ParsedCalendar) => ({ ...p.index, alarms: [] })
+  return isDeepStrictEqual(events(before), events(next)) && isDeepStrictEqual(index(before), index(next))
 }
 
 /** One account's calendars and address books through the actor's rights (docs/s0-share/DESIGN.md §1, §3). */
@@ -214,12 +267,17 @@ export function groupwareView(
     },
     async put(collection, name, bytes, parsed, opts, signal) {
       if (!isOwner) {
-        const { rights } = await need(collection, '', signal)
+        const c = await inner.collection(collection, signal)
+        const rights = await rightsOf(c, signal)
+        // `1` alone lets a delegate answer invitations without seeing the calendar otherwise
+        if (!hasAnyRight(rights, `${KNOWN_RIGHTS}1`)) throw refuse.hidden(`collection ${collection}`)
         const [existing] = await first(inner.get(collection, [name], { parsed: true }, signal))
         const emails = ctx.self.emails
+        const was = existing?.parsed as ParsedObject
         const allowed = existing
           ? rights.includes('w') ||
-            (rights.includes('2') && organizes(existing.parsed as ParsedObject, emails) && organizes(parsed, emails))
+            (rights.includes('2') && organizes(was, emails) && organizes(parsed, emails)) ||
+            (rights.includes('1') && onlyReplies(was, parsed, [...ctx.owner.emails, ...emails]))
           : rights.includes('i')
         if (!allowed) throw refuse.denied(`${existing ? 'changing' : 'adding'} ${name} is not allowed`)
       }
