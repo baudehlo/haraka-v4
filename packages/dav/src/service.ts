@@ -14,6 +14,7 @@ import {
   recurrenceExpander,
   vcardCodec,
 } from '@haraka/groupware'
+import { sharingServiceRef } from '@haraka/store'
 import type { HttpClient, HttpMount, ServiceFactory } from 'haraka'
 import { davConfigShape } from './config.ts'
 import { createDavHandler, type DavAuthenticator } from './handler.ts'
@@ -126,7 +127,7 @@ export const davService: DavServiceFactory =
       ...(options.now && { now: options.now }),
     })
     const handler = createDavHandler({
-      groupware: () => ctx.services.get(groupwareServiceRef),
+      sharing: () => ctx.services.get(sharingServiceRef),
       authenticate,
       principalOf: async (account, signal) => {
         const found = await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal)
@@ -154,8 +155,8 @@ export const davService: DavServiceFactory =
       health: () => [
         {
           name: 'dav',
-          ok: ctx.services.find(groupwareServiceRef) !== undefined,
-          detail: ctx.services.find(groupwareServiceRef) ? 'groupware store' : 'no groupware store',
+          ok: ctx.services.find(sharingServiceRef) !== undefined,
+          detail: ctx.services.find(sharingServiceRef) ? 'groupware store' : 'no groupware store',
         },
       ],
     }

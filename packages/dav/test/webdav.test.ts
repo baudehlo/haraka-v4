@@ -438,7 +438,8 @@ describe('objects', () => {
     assert.equal(
       (await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest('/dav/addressbooks/acct-bob/default/z.vcf') }))
         .status,
-      403,
+      // alice knows nothing in bob's account: it is absent for her (SH5)
+      404,
     )
     assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest(`${CALS}/default/z.ics`) })).status, 403)
     assert.equal((await f.request('MOVE', `${AB}/work/m.vcf`, { headers: dest(`${AB}/work/m.vcf`) })).status, 403)
@@ -455,7 +456,7 @@ describe('objects', () => {
       (await f.request('MOVE', `${AB}/work/gone.vcf`, { headers: dest(`${AB}/default/gone.vcf`) })).status,
       404,
     )
-    const noParser = davFixture({ parser: undefined, groupware: f.groupware })
+    const noParser = davFixture({ parser: undefined, world: f.world })
     assert.equal(
       (await noParser.request('COPY', `${AB}/work/m.vcf`, { headers: dest(`${AB}/default/c.vcf`) })).status,
       501,

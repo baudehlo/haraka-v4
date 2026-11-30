@@ -11,7 +11,22 @@ import {
 } from '@haraka/groupware'
 import type { DkimKeyStore } from '@haraka/outbound'
 import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
-import { createGroupwareService, createInProcessNotifier, createMemoryGroupwareDriver } from '@haraka/store'
+import { messageIndexer } from '@haraka/message-index'
+import {
+  createGroupwareService,
+  createInProcessNotifier,
+  createMemoryBlobStore,
+  createMemoryDriver,
+  createMemoryGroupwareDriver,
+  createMemoryShareIndex,
+  createSharingService,
+  createStoreService,
+  DEFAULT_GROUPWARE_DEFAULTS,
+  groupwareSharingDriver,
+  type PrincipalResolver,
+  type SharingPrincipal,
+  type SharingService,
+} from '@haraka/store'
 import {
   createDavHandler,
   type DavConfig,
@@ -42,6 +57,55 @@ export const USERS: Readonly<Record<string, DavPrincipal>> = {
   },
 }
 
+const sharingPrincipal = (u: DavPrincipal): SharingPrincipal => ({
+  id: u.id,
+  kind: 'individual',
+  name: u.name,
+  displayName: u.displayName,
+  emails: u.emails,
+  account: u.account,
+  tenant: null,
+  disabled: false,
+})
+
+/** A `PrincipalResolver` over `USERS`. */
+export function usersResolver(): PrincipalResolver {
+  const all = Object.values(USERS).map(sharingPrincipal)
+  return {
+    principal: async (id) => all.find((p) => p.id === id) ?? null,
+    byAccount: async (account) => all.find((p) => p.account === account) ?? null,
+    lookup: async (name) =>
+      all.find((p) => p.name === name.toLowerCase() || p.emails.includes(name.toLowerCase())) ?? null,
+    groupsOf: async () => [],
+    search: async () => ({ items: all, next: null }),
+  }
+}
+
+/** The groupware store and the sharing service over it, in memory, for `USERS`. */
+export function davWorld(): { groupware: GroupwareService; sharing: SharingService } {
+  const notifier = createInProcessNotifier()
+  const driver = createMemoryGroupwareDriver()
+  const store = createStoreService({
+    driver: createMemoryDriver(),
+    blobs: createMemoryBlobStore(),
+    notifier,
+    indexer: messageIndexer,
+  })
+  const groupware = createGroupwareService({ driver, notifier })
+  const sharing = createSharingService({
+    store,
+    groupware,
+    driver: groupwareSharingDriver({
+      groupware: driver,
+      index: createMemoryShareIndex(),
+      defaults: DEFAULT_GROUPWARE_DEFAULTS,
+    }),
+    principals: usersResolver(),
+    notifier,
+  })
+  return { groupware, sharing }
+}
+
 export function davConfig(raw: Record<string, unknown> = {}): DavConfig {
   const r = schema(davConfigShape)['~standard'].validate(raw) as { value: DavConfig }
   return r.value
@@ -69,6 +133,7 @@ export const event = (uid: string, summary = 'Meeting') =>
 
 export interface DavFixture {
   readonly groupware: GroupwareService
+  readonly world: ReturnType<typeof davWorld>
   readonly lines: string[]
   /** Sends a request as `user` (Basic); `user: null` sends none. */
   request(
@@ -85,18 +150,17 @@ export function davFixture(
     Pick<DavHandlerOptions, 'parser' | 'vcard' | 'now' | 'maxOpenAccounts' | 'principalOf' | 'expander' | 'scheduler'>
   > & {
     config?: Record<string, unknown>
-    groupware?: GroupwareService
+    world?: ReturnType<typeof davWorld>
     vcard?: VCardCodec
   } = {},
 ): DavFixture {
-  const groupware =
-    options.groupware ??
-    createGroupwareService({ driver: createMemoryGroupwareDriver(), notifier: createInProcessNotifier() })
+  const world = options.world ?? davWorld()
+  const { groupware, sharing } = world
   const lines: string[] = []
   const log = createLogger({ sinks: [textSink((l) => lines.push(l))], level: 'protocol' }, { scope: 'boot' })
   const config = davConfig(options.config)
   const handler = createDavHandler({
-    groupware: () => groupware,
+    sharing: () => sharing,
     authenticate: async (request) => {
       const header = request.headers.get('authorization')
       const user = header ? Buffer.from(header.slice(6), 'base64').toString().split(':')[0] : undefined
@@ -134,6 +198,7 @@ export function davFixture(
   }
   return {
     groupware,
+    world,
     lines,
     request,
     async multistatus(method, path, body, headers = {}) {
@@ -196,21 +261,26 @@ export const PROPFIND = (...props: string[]) =>
 /** A directory over `USERS` for the scheduler: their e-mail addresses resolve to their accounts. */
 export function usersDirectory(): DirectoryBackend {
   const byEmail = new Map(Object.values(USERS).flatMap((u) => u.emails.map((e) => [e, u] as const)))
+  const principalOf = (u: DavPrincipal) => ({
+    id: u.id,
+    kind: 'individual',
+    name: u.name,
+    tenant: null,
+    account: u.account,
+    emails: u.emails,
+    disabled: false,
+  })
   return {
+    principal: async (id: string) => {
+      const u = Object.values(USERS).find((x) => x.id === id)
+      return u ? principalOf(u) : null
+    },
     resolveAddress: async (address: string) => {
       const u = byEmail.get(address.toLowerCase())
       return u
         ? {
             type: 'principal',
-            principal: {
-              id: u.id,
-              kind: 'individual',
-              name: u.name,
-              tenant: null,
-              account: u.account,
-              emails: u.emails,
-              disabled: false,
-            },
+            principal: principalOf(u),
             detail: null,
           }
         : { type: 'unknown' }
@@ -222,10 +292,8 @@ export function usersDirectory(): DirectoryBackend {
 export function schedulingFixture(
   options: { config?: Record<string, unknown>; dkim?: DkimKeyStore; kernel?: HookKernel<ImipHooks> } = {},
 ) {
-  const groupware = createGroupwareService({
-    driver: createMemoryGroupwareDriver(),
-    notifier: createInProcessNotifier(),
-  })
+  const world = davWorld()
+  const { groupware } = world
   const queue = memoryQueue()
   const applied: ItipApplied[] = []
   const lines: string[] = []
@@ -242,7 +310,7 @@ export function schedulingFixture(
     onApplied: async (a) => void applied.push(a),
   })
   const f = davFixture({
-    groupware,
+    world,
     scheduler,
     expander: recurrenceExpander,
     ...(options.config && { config: options.config }),

@@ -11,6 +11,7 @@ import {
   parseDepth,
   readBody,
 } from '@haraka/dav'
+import type { SharingService } from '@haraka/store'
 import { davFixture } from './support.ts'
 
 describe('fromGroupwareError', () => {
@@ -59,15 +60,20 @@ describe('request helpers', () => {
 
 describe('handler failures', () => {
   it('answers 500 for an unexpected error and 503 for an unavailable store', async () => {
-    const broken = (err: Error): GroupwareService =>
-      ({ open: async () => Promise.reject(err) }) as unknown as GroupwareService
-    const f = davFixture({ groupware: broken(new Error('disk on fire')) })
+    const broken = (err: Error) => ({
+      groupware: {} as GroupwareService,
+      sharing: {
+        actor: async (principal: PrincipalId) => ({ principal, account: null, tenant: null, admin: null }),
+        openGroupware: async () => Promise.reject(err),
+      } as unknown as SharingService,
+    })
+    const f = davFixture({ world: broken(new Error('disk on fire')) })
     assert.equal(
       (await f.request('PROPFIND', '/dav/addressbooks/acct-alice/default/', { headers: { depth: '0' } })).status,
       500,
     )
     assert.ok(f.lines.some((l) => /PROPFIND \S+ failed/.test(l) && /\[dav-/.test(l)))
-    const g = davFixture({ groupware: broken(new GroupwareError('GW_UNAVAILABLE', 'store away', { temporary: true })) })
+    const g = davFixture({ world: broken(new GroupwareError('GW_UNAVAILABLE', 'store away', { temporary: true })) })
     const res = await g.request('PROPFIND', '/dav/addressbooks/acct-alice/default/', { headers: { depth: '0' } })
     assert.equal(res.status, 503)
     assert.equal(res.headers.get('retry-after'), '30')

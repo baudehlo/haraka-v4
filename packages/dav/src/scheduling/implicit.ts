@@ -7,8 +7,14 @@ import {
   type JCal,
 } from '@haraka/groupware'
 import type { DavPrincipal } from '../resource.ts'
-import { calAddress, organizerOf, type SchedulingPlan } from './itip.ts'
+import { calAddress, organizerOf, type SchedulingPlan, withSentBy } from './itip.ts'
 import type { Scheduler } from './scheduler.ts'
+
+/** Who a write schedules as: the calendar's owner, and the user acting for it when that is someone else (SH33). */
+export interface SchedulingAs {
+  readonly principal: DavPrincipal
+  readonly sentBy: DavPrincipal | null
+}
 
 /** A user's calendar user addresses (RFC 6638 §2.4.1): their e-mail addresses as `mailto:`. */
 export const myAddresses = (principal: DavPrincipal): string[] => principal.emails.map((e) => calAddress(`mailto:${e}`))
@@ -37,6 +43,8 @@ export async function sendPlan(
     readonly scheduler: Scheduler
     readonly parser: GroupwareParser
     readonly principal: DavPrincipal
+    /** A delegate sending for `principal`: SENT-BY on the iTIP data, the delegate as the message's principal. */
+    readonly sentBy?: DavPrincipal | null
     readonly origin: GroupwareOrigin
     readonly window: { start: number; end: number }
     readonly signal?: Cancellable
@@ -45,14 +53,16 @@ export async function sendPlan(
 ): Promise<Map<string, string>> {
   const statuses = new Map<string, string>()
   const from = fromOf(ctx.principal, plan, object)
+  const sentBy = ctx.sentBy ? calAddress(`mailto:${ctx.sentBy.emails[0] ?? ctx.sentBy.name}`) : null
   for (const m of plan.messages) {
     let results: readonly ImipRecipientResult[]
     try {
-      const parsed = ctx.parser.parseItip(icalendarCodec.serialize(m.ical), { window: ctx.window })
+      const ical = sentBy ? withSentBy(m.ical, myAddresses(ctx.principal), sentBy) : m.ical
+      const parsed = ctx.parser.parseItip(icalendarCodec.serialize(ical), { window: ctx.window })
       results = await ctx.scheduler.send(
         {
           account: ctx.principal.account,
-          principal: ctx.principal.id,
+          principal: (ctx.sentBy ?? ctx.principal).id,
           from,
           to: m.recipients,
           message: ctx.scheduler.message(parsed, `mailto:${from}`),
