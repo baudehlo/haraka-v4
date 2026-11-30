@@ -21,7 +21,9 @@
     "packages/blob-fs/src/**",
     "packages/store-postgres/src/**",
     "packages/notify/src/**",
-    "packages/blob-s3/src/**"
+    "packages/blob-s3/src/**",
+    "packages/groupware/src/**",
+    "packages/dav/src/{paths,privileges}.ts"
   ],
   "testTimeoutMs": 300000
 }

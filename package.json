@@ -40,7 +40,8 @@
     "bench:v4": "node bench/v4-setup.ts && node bench/v4-run.ts",
     "e2e:webmail": "npm run e2e -w @haraka/webmail",
     "quickstart": "node packages/bundle/src/cli.ts quickstart",
-    "e2e:admin": "npm run e2e -w @haraka/admin-ui"
+    "e2e:admin": "npm run e2e -w @haraka/admin-ui",
+    "conformance:milter": "node conformance/external/milter-blackbox.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
