@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import { Client, memoryQueue, start } from '../../haraka/test/support.ts'
+import { assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
 import { milterPlugin } from '../src/index.ts'
 import { Action, Command, MacroStage, Protocol, Response } from '../src/milter/protocol.ts'
 import { type FakeMilter, fakeMilter, indexed, reply } from './support/milter.ts'
@@ -27,15 +31,14 @@ async function server(sections: Record<string, Record<string, unknown>>) {
 const MSG = 'From: <a@x.test>\r\nTo: <b@example.com>\r\nSubject: hello\r\n\r\nbody line\r\n'
 
 /** A command's reply, or `closed` once the server hung up. */
-const ask = (c: Client, line: string): Promise<string> =>
-  Promise.race([c.send(line), c.closed.then(() => 'closed')])
+const ask = (c: Client, line: string): Promise<string> => Promise.race([c.send(line), c.closed.then(() => 'closed')])
 
 /** One SMTP transaction; returns each reply. */
 async function send(port: number, rcpts = ['b@example.com'], msg = MSG) {
   const c = await Client.connect(port)
   const replies: Record<string, string> = { greeting: await c.read() }
   replies.ehlo = await ask(c, 'EHLO client.test')
-  replies.mail = await ask(c, 'MAIL FROM:<a@x.test> SIZE=100')
+  replies.mail = await ask(c, 'MAIL FROM:<a@x.test> SIZE=100 SMTPUTF8')
   const rcpt: string[] = []
   for (const r of rcpts) rcpt.push(await ask(c, `RCPT TO:<${r}>`))
   replies.rcpt = rcpt.join('|')
@@ -61,7 +64,7 @@ describe('milter client against a scripted milter', () => {
     const connect = seen.find((c) => c.code === Command.connect)
     assert.equal(connect?.strings[0], '[127.0.0.1]')
     const mail = seen.find((c) => c.code === Command.mail)
-    assert.deepEqual(mail?.strings, ['<a@x.test>', 'SIZE=100'])
+    assert.deepEqual(mail?.strings, ['<a@x.test>', 'SIZE=100', 'SMTPUTF8'])
     const macros = seen.filter((c) => c.code === Command.macro).map((c) => c.strings.join('|'))
     assert.ok(
       macros.some((m) => m.startsWith('Cj|mx.test')),
@@ -118,6 +121,7 @@ describe('milter client against a scripted milter', () => {
         /^550-5\.7\.1 first\n550 5\.7\.1 second/,
       ],
       [Command.bodyEnd, reply(Response.replyCode, '421 4.7.0 go away'), 'dot', /^421 4\.7\.0 go away/],
+      [Command.rcpt, reply(Response.connectionFail), 'rcpt', /^421 /],
       [Command.bodyEnd, reply(Response.replyCode, '550 4.7.0 wrong class'), 'dot', /^550 5\.7\.1 wrong class/],
     ]
     for (const [code, answer, where, want] of cases) {
@@ -290,6 +294,10 @@ describe('milter failures', () => {
       },
     ],
     ['speaks an unknown version', { version: 7 }],
+    [
+      'sends an empty reply code',
+      { script: (cmd) => (cmd.code === Command.rcpt ? [reply(Response.replyCode)] : undefined) },
+    ],
     ['wants steps not offered', { protocol: Protocol.rcptRejected }],
     ['sends an oversized packet', { negotiation: Buffer.from([0xff, 0, 0, 0, 0x4f]) }],
   ]
@@ -301,7 +309,7 @@ describe('milter failures', () => {
       const replies = Object.values(r).join('\n')
       assert.match(replies, /^4[25]1 (4\.7\.1 )?Service unavailable/m)
       assert.equal(s.queue.items.size, 0)
-      assert.match(s.log.text(), /milter test \(127\.0\.0\.1:\d+\) failed at/)
+      assert.match(s.log.text(), /milter test \(inet:127\.0\.0\.1:\d+\) failed at/)
     })
   }
 
@@ -318,5 +326,55 @@ describe('milter failures', () => {
     const c = await Client.connect(s.port)
     assert.match(await c.read(), /^421 Service unavailable/)
     c.close()
+  })
+})
+
+describe('milter sessions', () => {
+  it('serves a unix socket and a version 2 milter without DATA; lines carry session ids', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'x-milter-sock-'))
+    cleanup.push(async () => fs.rmSync(dir, { recursive: true, force: true }))
+    const m = await milter({ version: 2, path: path.join(dir, 'm.sock') })
+    const s = await server({ 'milter.old': { socket: m.socket } })
+    const c = await Client.connect(s.port)
+    await c.read()
+    await ask(c, 'HELO client.test')
+    assert.match(await ask(c, 'MAIL FROM:<a@x.test>'), /^250/)
+    await ask(c, 'RCPT TO:<b@example.com>')
+    await ask(c, 'DATA')
+    assert.match(await ask(c, `${MSG}.`), /^250/)
+    await ask(c, 'QUIT')
+    await settle()
+    assert.equal(m.trace().join(''), 'ODCHDMDRLLLLNBDEQ')
+    const src = writerSource()
+    const capture = new LogCapture([src])
+    const begun = new Set<string>()
+    for (const r of s.log.records) {
+      const { conn_id: conn, txn_id: txn } = r as { conn_id?: string; txn_id?: string }
+      if (conn && !begun.has(conn)) capture.sessionStart(conn)
+      if (conn && txn && !begun.has(txn)) capture.txnStart(conn, Number(txn.slice(conn.length + 1)))
+      for (const id of [conn, txn]) if (id) begun.add(id)
+      src.write(`${JSON.stringify(r)}\n`)
+    }
+    capture.stop()
+    assertLogIds(capture)
+  })
+
+  it('aborts a milter whose MAIL a later milter refused', async () => {
+    const a = await milter()
+    const b = await milter({
+      script: (cmd, seen) =>
+        cmd.code === Command.mail && seen.filter((x) => x.code === Command.mail).length === 1
+          ? [reply(Response.reject)]
+          : undefined,
+    })
+    const s = await server({ 'milter.a': { socket: a.socket }, 'milter.b': { socket: b.socket } })
+    const c = await Client.connect(s.port)
+    await c.read()
+    await ask(c, 'EHLO client.test')
+    assert.match(await ask(c, 'MAIL FROM:<a@x.test>'), /^550/)
+    assert.match(await ask(c, 'MAIL FROM:<a@x.test>'), /^250/)
+    c.close()
+    await settle()
+    assert.equal(a.trace().join(''), 'ODCHDMADMQ')
   })
 })

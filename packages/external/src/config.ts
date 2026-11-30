@@ -33,7 +33,7 @@ async function section<T>(
 ): Promise<T | undefined> {
   const r = await s['~standard'].validate(value)
   if (r.issues === undefined) return r.value
-  for (const i of r.issues) issues.push({ message: `[${name}] ${i.message}`, path: [name, ...(i.path ?? [])] })
+  for (const i of r.issues) issues.push({ message: `[${name}] ${i.message}`, path: [name] })
   return undefined
 }
 

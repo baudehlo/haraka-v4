@@ -89,8 +89,9 @@ export class MilterConnection {
       }
       for (const p of packets) this.#packet(p)
     })
-    this.#socket.on('error', (err) => this.#kill(err))
-    this.#socket.on('close', () => this.#kill(new Error('milter closed the connection')))
+    const end = (err: Error | boolean) =>
+      this.#kill(err instanceof Error ? err : new Error('milter closed the connection'))
+    this.#socket.on('error', end).on('close', end)
   }
 
   #packet(p: Packet) {
@@ -133,7 +134,10 @@ export class MilterConnection {
     if (this.#waiter !== null) return Promise.reject(new Error('milter command already in flight'))
     return new Promise<Packet[]>((resolve, reject) => {
       const onAbort = () => this.#kill(signal?.reason instanceof Error ? signal.reason : new Error('aborted'))
-      if (signal?.aborted) return onAbort()
+      if (signal?.aborted) {
+        onAbort()
+        return reject(this.#dead)
+      }
       signal?.addEventListener('abort', onAbort, { once: true })
       const done = () => signal?.removeEventListener('abort', onAbort)
       this.#waiter = {

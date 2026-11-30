@@ -64,13 +64,21 @@ function changeHeader(headers: HeaderEditor, index: number, name: string, value:
   if (value !== '') headers.add(target.name, value)
 }
 
+/** A header block that can insert at a position; `HeaderEditor` gains `insert` with docs/x-milter/requests.md. */
+interface PositionalHeaders extends HeaderEditor {
+  insert(index: number, name: string, value: string): void
+}
+
 /**
- * smfi_insheader: position 0 is the top of the block and a position past the end appends; `HeaderEditor` cannot
- * insert in the middle, so other positions append.
+ * smfi_insheader: position 0 is the top of the block and a position past the end appends. Until the server's header
+ * block can insert in the middle, other positions append.
  */
 function insertHeader(headers: HeaderEditor, index: number, name: string, value: string, log: Logger) {
   if (index === 0) return headers.prepend(name, value)
-  if (index < headers.fields().length) log.debug(`milter insheader at ${index}: appended`)
+  if (index >= headers.fields().length) return headers.add(name, value)
+  const positional = headers as PositionalHeaders
+  if (typeof positional.insert === 'function') return positional.insert(index, name, value)
+  log.debug(`milter insheader at ${index}: appended`)
   headers.add(name, value)
 }
 
@@ -88,7 +96,7 @@ export async function applyModifications(
   const txn = ctx.txn
   const headers = ctx.headers
   const lead = (negotiated.protocol & Protocol.headerLeadingSpace) !== 0
-  const value = (v: string | undefined) => (lead ? (v ?? '').replace(/^ /, '') : (v ?? ''))
+  const value = (v = '') => (lead ? v.replace(/^ /, '') : v)
   let quarantine: string | null = null
   const body: Buffer[] = []
   for (const m of mods) {

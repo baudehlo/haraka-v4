@@ -14,7 +14,7 @@ import {
 } from '@haraka/core'
 import type { SmtpHooks } from '@haraka/smtp'
 import { EXTERNAL_INI, type ExternalConfig, externalConfigSchema } from '../config.ts'
-import { describeTarget, parseSocket } from '../socket.ts'
+import { parseSocket } from '../socket.ts'
 import { MilterConnection } from './client.ts'
 import { applyModifications } from './modify.ts'
 import { macroValues, ptrName } from './macros.ts'
@@ -147,32 +147,20 @@ async function runStage(
       if (decision === undefined) continue
       if (stage === 'mail' || stage === 'data') st.inMessage = false
       ctx.results.add({ fail: `${st.spec.name}:${stage}` })
-      ctx.log.info(`milter ${st.spec.name} ${stage}: ${describe(decision)}`)
+      ctx.log.info(`milter ${st.spec.name} ${stage}: ${JSON.stringify(decision)}`)
       return decision
     } catch (err) {
       st.failed = true
       st.conn?.quit()
       st.conn = null
-      const where = describeSocket(st.spec.socket)
-      ctx.results.add({ err: `milter ${st.spec.name} (${where}) failed at ${stage}: ${(err as Error).message}` })
+      ctx.results.add({
+        err: `milter ${st.spec.name} (${st.spec.socket}) failed at ${stage}: ${(err as Error).message}`,
+      })
       if (st.spec.on_error === 'tempfail') return failure(stage)
     }
   }
   return undefined
 }
-
-const describeSocket = (spec: string): string => {
-  try {
-    return describeTarget(parseSocket(spec))
-  } catch {
-    return spec
-  }
-}
-
-const describe = (d: Decision): string =>
-  'code' in d && d.code !== undefined
-    ? `${d.action} ${d.code} ${'enhanced' in d ? (d.enhanced ?? '') : ''} ${'text' in d ? String(d.text ?? '') : ''}`.trim()
-    : d.action
 
 /**
  * One protocol step: the stage's macros, then the command, unless the milter negotiated the step away (`skip`).
@@ -315,10 +303,6 @@ export const milterPlugin = definePluginFor<H>()<ExternalConfig>({
     helo: (ctx, host) => hello(ctx, host) as never,
     ehlo: (ctx, host) => hello(ctx, host) as never,
     mail(ctx, from, p) {
-      for (const st of statesOf(ctx)) {
-        if (st.inMessage && st.conn?.alive) st.conn.post(Command.abort)
-        Object.assign(st, { inMessage: false, messageDone: false, discard: false })
-      }
       return runStage(ctx, 'mail', (st, conn) => {
         st.inMessage = true
         return step(
@@ -359,13 +343,13 @@ export const milterPlugin = definePluginFor<H>()<ExternalConfig>({
     },
     data_post: (ctx) => dataPost(ctx) as never,
     reset_transaction(ctx) {
-      for (const st of sessions.get(ctx.session) ?? []) {
+      for (const st of statesOf(ctx)) {
         if (st.inMessage && st.conn?.alive) st.conn.post(Command.abort)
         Object.assign(st, { inMessage: false, messageDone: false, discard: false })
       }
     },
     disconnect(ctx) {
-      for (const st of sessions.get(ctx.session) ?? []) st.conn?.quit()
+      for (const st of statesOf(ctx)) st.conn?.quit()
       sessions.delete(ctx.session)
     },
   },

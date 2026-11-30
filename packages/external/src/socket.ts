@@ -50,5 +50,3 @@ export function connectSocket(target: SocketTarget, timeoutMs: number, signal?: 
     })
   })
 }
-
-export const describeTarget = (t: SocketTarget): string => ('path' in t ? `unix:${t.path}` : `${t.host}:${t.port}`)

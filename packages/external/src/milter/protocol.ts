@@ -215,11 +215,11 @@ export function decodeOptionNegotiation(data: Buffer, offeredActions: number, of
 
 /** SMFIC_CONNECT data: host name, address family, port and address (Postfix sends `U` with no port/address for unknown). */
 export function encodeConnect(host: string, ip: string, port: number): Buffer {
-  const family = ip === '' ? 'U' : ip.includes(':') ? '6' : '4'
-  if (family === 'U') return Buffer.concat([cstrings(host), Buffer.from('U')])
+  if (ip === '') return Buffer.concat([cstrings(host), Buffer.from('U')])
+  const address = ip.replace(/^::ffff:(?=\d)/i, '')
   const p = Buffer.alloc(2)
   p.writeUInt16BE(port, 0)
-  return Buffer.concat([cstrings(host), Buffer.from(family), p, cstrings(ip.replace(/^::ffff:(?=\d)/, ''))])
+  return Buffer.concat([cstrings(host), Buffer.from(address.includes(':') ? '6' : '4'), p, cstrings(address)])
 }
 
 export function encodeMacros(command: CommandCode, values: ReadonlyMap<string, string>): Buffer {
