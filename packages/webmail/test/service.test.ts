@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -10,7 +10,7 @@ import { gunzipSync, brotliDecompressSync } from 'node:zlib'
 import { createConfigLoader } from '@haraka/config'
 import { createLogger, type LogRecord } from '@haraka/core'
 import type { HarakaService, HttpMount, ServiceContext } from 'haraka'
-import { buildUi } from '../src/build.ts'
+import { buildUi, uiIsStale } from '../src/build.ts'
 import { appCsp, runtimeConfig, webmailConfigShape } from '../src/config.ts'
 import { DEFAULT_ASSETS, webmailService } from '../src/index.ts'
 import { asset, assetName, pickEncoding } from '../src/static.ts'
@@ -147,6 +147,23 @@ describe('webmail service', () => {
     assert.equal(svc.health?.()[0]?.ok, false)
     assert.match(svc.health?.()[0]?.detail ?? '', /building it failed/)
     assert.ok(logs.some((l) => l.level === 'error'))
+  })
+
+  test('rebuilds at start when the sources are newer than the built app', async () => {
+    const out = await mkdtemp(path.join(tmpdir(), 'webmail-stale-'))
+    try {
+      await buildUi({ outDir: out, minify: false })
+      const index = path.join(out, 'index.html')
+      assert.equal(await uiIsStale(out), false)
+      await utimes(index, new Date(0), new Date(0))
+      assert.equal(await uiIsStale(out), true)
+      const { svc, logs } = await service(out, { build: true })
+      await svc.start?.()
+      assert.ok(logs.some((l) => String(l.msg).includes('building the app')))
+      assert.equal(await uiIsStale(out), false)
+    } finally {
+      await rm(out, { recursive: true, force: true })
+    }
   })
 
   test('the default assets directory is the package ui-dist', async () => {

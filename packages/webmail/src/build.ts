@@ -1,4 +1,5 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -72,4 +73,19 @@ if (import.meta.main) {
   const out = process.argv[2] ?? fileURLToPath(new URL('../ui-dist/', import.meta.url))
   const r = await buildUi({ outDir: out })
   process.stdout.write(`built ${r.script} ${r.style} (${r.bytes} bytes) into ${out}\n`)
+}
+
+/**
+ * True when a file under `ui/` or `src/` changed after `<outDir>/index.html` was written. An installed package has no
+ * `ui/` sources, so its shipped app is never stale.
+ */
+export async function uiIsStale(outDir: string): Promise<boolean> {
+  if (!existsSync(UI)) return false
+  const built = (await stat(path.join(outDir, 'index.html'))).mtimeMs
+  for (const root of [UI, fileURLToPath(new URL('./', import.meta.url))]) {
+    for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+      if (entry.isFile() && (await stat(path.join(entry.parentPath, entry.name))).mtimeMs > built) return true
+    }
+  }
+  return false
 }

@@ -12,7 +12,7 @@ export interface WebmailServiceOptions {
   /** Default `/webmail`. */
   readonly prefix?: string
   /**
-   * Build the app at start when the assets directory has no index.html. Needs esbuild (a dev dependency), so it
+   * Build the app at start when the assets directory has no index.html or is older than the app's sources. Needs esbuild (a dev dependency), so it
    * suits a repository checkout; an installed package ships the built app. Default true for the package's own
    * `ui-dist`, false for a configured directory.
    */
@@ -103,20 +103,24 @@ export function webmailService(opts: WebmailServiceOptions = {}): ServiceFactory
       name: 'webmail',
       http: [mount],
       start: async () => {
-        if (!existsSync(path.join(dir, 'index.html'))) {
-          if (!build) {
-            problem = `no index.html in ${dir}`
-            log.error(`webmail: ${problem}`)
-            return
-          }
-          log.info(`webmail: building the app into ${dir}`)
-          try {
-            const { buildUi } = await import('./build.ts')
-            await buildUi({ outDir: dir })
-          } catch (err) {
-            problem = `the app is not built and building it failed (${(err as Error).message}); run npm run build:ui -w @haraka/webmail`
-            log.error(`webmail: ${problem}`)
-            return
+        const missing = !existsSync(path.join(dir, 'index.html'))
+        if (missing && !build) {
+          problem = `no index.html in ${dir}`
+          log.error(`webmail: ${problem}`)
+          return
+        }
+        if (build) {
+          const { buildUi, uiIsStale } = await import('./build.ts')
+          // a checkout keeps ui-dist across pulls, so rebuild when the sources are newer
+          if (missing || (await uiIsStale(dir))) {
+            log.info(`webmail: building the app into ${dir}`)
+            try {
+              await buildUi({ outDir: dir })
+            } catch (err) {
+              problem = `the app is not built and building it failed (${(err as Error).message}); run npm run build:ui -w @haraka/webmail`
+              log.error(`webmail: ${problem}`)
+              return
+            }
           }
         }
         assets = await loadAssets(dir)
