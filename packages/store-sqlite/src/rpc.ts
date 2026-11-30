@@ -3,7 +3,15 @@ import fs from 'node:fs'
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { AccountId, Cancellable } from '@haraka/core'
-import { type AccountDriver, type DriverCapabilities, type MailStoreDriver, StoreError } from '@haraka/store'
+import {
+  type AccountDriver,
+  type DriverCapabilities,
+  type GroupwareAccountDriver,
+  type GroupwareDriver,
+  groupwareError,
+  type MailStoreDriver,
+  StoreError,
+} from '@haraka/store'
 import { decode, encode, fromWire, LineReader, toWire, type WireError } from './codec.ts'
 
 /** AccountDriver methods that return an AsyncIterable of pages; the rest return one value. */
@@ -37,6 +45,26 @@ const CALLS = [
   'verify',
 ] as const
 
+/** GroupwareAccountDriver methods, sent as `gw.<method>`. */
+const GW_STREAMS = new Set(['get', 'query'])
+const GW_CALLS = [
+  'collections',
+  'collection',
+  'collectionByName',
+  'createCollection',
+  'updateCollection',
+  'deleteCollection',
+  'put',
+  'getById',
+  'delete',
+  'move',
+  'changesSince',
+  'token',
+  'trimTombstones',
+  'verify',
+] as const
+const GW = 'gw.'
+
 interface Request {
   readonly id: number
   /** `null` for driver-level methods. */
@@ -60,8 +88,20 @@ export function shardOf(account: AccountId, count: number): number {
  * Serves a MailStoreDriver on a unix socket: one connection per protocol process, requests multiplexed by id.
  * Paged reads are pulled page by page (`$next`), so a slow reader never makes the store process buffer a mailbox.
  */
-export function serveDriver(driver: MailStoreDriver, socketPath: string): Promise<net.Server> {
+export function serveDriver(
+  driver: MailStoreDriver & { readonly groupware?: GroupwareDriver },
+  socketPath: string,
+): Promise<net.Server> {
   const accounts = new Map<AccountId, AccountDriver>()
+  const gwAccounts = new Map<AccountId, GroupwareAccountDriver>()
+  const groupware = async (id: AccountId, defaults: Parameters<GroupwareDriver['open']>[1] = null) => {
+    let d = gwAccounts.get(id)
+    if (!d || defaults) {
+      d = await (driver.groupware as GroupwareDriver).open(id, defaults)
+      gwAccounts.set(id, d)
+    }
+    return d
+  }
   const account = async (id: AccountId) => {
     let d = accounts.get(id)
     if (!d) {
@@ -94,6 +134,31 @@ export function serveDriver(driver: MailStoreDriver, socketPath: string): Promis
         return
       }
       try {
+        if (req.a === null && req.m.startsWith(GW)) {
+          const g = driver.groupware as GroupwareDriver
+          if (req.m === 'gw.accounts') {
+            streams.set(req.id, g.accounts()[Symbol.asyncIterator]())
+            return pull(req.id)
+          }
+          const account = req.p[0] as AccountId
+          if (req.m === 'gw.open') {
+            await groupware(account, req.p[1] as Parameters<GroupwareDriver['open']>[1])
+            return send({ id: req.id, ok: null })
+          }
+          gwAccounts.delete(account)
+          await g.deleteAccount(account)
+          return send({ id: req.id, ok: null })
+        }
+        if (req.a !== null && req.m.startsWith(GW)) {
+          const m = req.m.slice(GW.length)
+          const d = (await groupware(req.a)) as unknown as Record<string, (...a: unknown[]) => unknown>
+          const fn = d[m] as (...a: unknown[]) => unknown
+          if (GW_STREAMS.has(m)) {
+            streams.set(req.id, (fn(...req.p) as AsyncIterable<unknown>)[Symbol.asyncIterator]())
+            return pull(req.id)
+          }
+          return send({ id: req.id, ok: await fn(...req.p) })
+        }
         if (req.a === null) {
           if (req.m === 'accounts') {
             streams.set(req.id, driver.accounts()[Symbol.asyncIterator]())
@@ -245,6 +310,14 @@ async function* stream(conn: Connection, a: AccountId | null, m: string, p: read
   }
 }
 
+async function* gwStream<T>(pages: AsyncIterable<T>): AsyncGenerator<T> {
+  try {
+    yield* pages
+  } catch (err) {
+    throw groupwareError(err)
+  }
+}
+
 export interface StoreClientOptions {
   /** One socket per store process, index = shard. */
   readonly sockets: readonly string[]
@@ -257,6 +330,8 @@ export interface StoreClientOptions {
 export interface StoreClient extends MailStoreDriver {
   /** `SqliteDriver.syncFile` in a store process (chosen by the file's hash): a blob-pack `sync`. */
   syncFile(file: string): Promise<void>
+  /** `SqliteDriver.groupware` in the store process owning each account. */
+  readonly groupware: GroupwareDriver
 }
 
 /**
@@ -289,9 +364,35 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
     return d as unknown as AccountDriver
   }
 
+  const gwFailure = (err: unknown) => {
+    throw groupwareError(err)
+  }
+  const gwAccountDriver = (account: AccountId): GroupwareAccountDriver => {
+    const conn = connFor(account)
+    const d: Record<string, unknown> = { account }
+    for (const m of GW_CALLS)
+      d[m] = (...p: unknown[]) => call(conn, account, `${GW}${m}`, args(p), signalOf(p)).catch(gwFailure)
+    for (const m of GW_STREAMS)
+      d[m] = (...p: unknown[]) => gwStream(stream(conn, account, `${GW}${m}`, args(p), signalOf(p)))
+    return d as unknown as GroupwareAccountDriver
+  }
+  const groupware: GroupwareDriver = {
+    name: opts.name ?? 'sqlite',
+    async open(account, defaults, signal) {
+      await call(connFor(account), null, 'gw.open', [account, defaults], signal).catch(gwFailure)
+      return gwAccountDriver(account)
+    },
+    deleteAccount: (account, signal) =>
+      call(connFor(account), null, 'gw.deleteAccount', [account], signal).catch(gwFailure),
+    async *accounts(signal) {
+      for (const conn of conns) yield* gwStream(stream(conn, null, 'gw.accounts', [], signal))
+    },
+  }
+
   return {
     name: opts.name ?? 'sqlite',
     capabilities: opts.capabilities,
+    groupware,
     async open(account, signal) {
       await call(connFor(account), null, 'open', [account], signal)
       return accountDriver(account)

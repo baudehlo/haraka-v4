@@ -71,7 +71,8 @@ export function hostTarget(module: string, dataRef: string): CrashTarget {
   }
 }
 
-function ipcOps(child: ChildProcess): CrashOps {
+/** Calls `op` in a host child over IPC; every call rejects once the child exits. */
+export function ipcCaller(child: ChildProcess): (op: string, args: unknown[]) => Promise<never> {
   let next = 0
   const pending = new Map<number, { resolve: (v: never) => void; reject: (e: Error) => void }>()
   child.on('message', (m: { id: number; ok: boolean; result: never; error: string }) => {
@@ -84,12 +85,16 @@ function ipcOps(child: ChildProcess): CrashOps {
     for (const p of pending.values()) p.reject(new Error('host exited'))
     pending.clear()
   })
-  const call = (op: string, args: unknown[]) =>
+  return (op, args) =>
     new Promise<never>((resolve, reject) => {
       const id = ++next
       pending.set(id, { resolve, reject })
       child.send({ id, op, args }, (err) => err && reject(err))
     })
+}
+
+function ipcOps(child: ChildProcess): CrashOps {
+  const call = ipcCaller(child)
   return {
     append: (...args) => call('append', args),
     move: (...args) => call('move', args),

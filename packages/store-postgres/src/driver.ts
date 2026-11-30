@@ -13,6 +13,7 @@ import {
   hasUid,
   isWithin,
   type MailboxInfo,
+  type GroupwareDriver,
   type MailStoreDriver,
   matchesQuery,
   metadataName,
@@ -34,6 +35,7 @@ import {
   type VerifyReport,
 } from '@haraka/store'
 import pg from 'pg'
+import { postgresGroupwareDriver } from './groupware.ts'
 import { compileQuery, inSet, SQL_QUERY_KEYS } from './query.ts'
 import { MIGRATIONS, migrateSchema, SCHEMA_VERSION, SERVER_METADATA } from './schema.ts'
 import { type Db, ignore, query, row, rows, transaction, toJsonb, types } from './sql.ts'
@@ -175,7 +177,12 @@ function gaps(present: readonly number[], uidNext: number, within?: UidSet): Uid
  * CONDSTORE reader never sees a lower MODSEQ appear after a higher one. Readers run one statement or one REPEATABLE
  * READ snapshot. Runs in protocol processes: the I/O is async (08 §6.2).
  */
-export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStoreDriver {
+export interface PostgresDriver extends MailStoreDriver {
+  /** Calendars and contacts in the same schema and pool. */
+  readonly groupware: GroupwareDriver
+}
+
+export function createPostgresDriver(opts: PostgresDriverOptions = {}): PostgresDriver {
   const schema = opts.schema ?? 'haraka_store'
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) throw new StoreError('STORE_CANNOT', `invalid schema name ${schema}`)
   const pageSize = opts.pageSize ?? 500
@@ -1015,6 +1022,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): MailStor
 
   return {
     name: 'postgres',
+    groupware: postgresGroupwareDriver(pool, { pageSize, retries }),
     capabilities: { acl: true, metadata: true, queryKeys: SQL_QUERY_KEYS, sortInDriver: true, saveDate: true },
     async open(account, signal) {
       const [r] = await query<{ aid: bigint }>(pool, 'SELECT aid FROM accounts WHERE name = $1', [account], signal)
