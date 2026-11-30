@@ -387,7 +387,6 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
     async *accounts(signal) {
       for (const conn of conns) yield* gwStream(stream(conn, null, 'gw.accounts', [], signal))
     },
-    async close() {},
   }
 
   return {

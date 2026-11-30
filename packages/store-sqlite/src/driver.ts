@@ -12,7 +12,6 @@ import {
   engineGroupwareDriver,
   GroupwareEngine,
   type GroupwareDriver,
-  type GroupwareEngineOptions,
   type GroupwareRunner,
   groupwareError,
   type MailStoreDriver,
@@ -28,8 +27,6 @@ import { MIGRATIONS, SCHEMA_VERSION } from './schema.ts'
 import { SqliteTables } from './tables.ts'
 
 export interface SqliteDriverOptions extends EngineOptions {
-  /** Collection, object and Schedule-Tag ids of the groupware engine. */
-  readonly groupwareIds?: GroupwareEngineOptions['newId']
   /** One file per account under here (08 §11.2). */
   readonly dir: string
   readonly pageSize?: number
@@ -226,7 +223,7 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     }
   }
 
-  const gwEngine = new GroupwareEngine(opts.groupwareIds ? { newId: opts.groupwareIds } : {})
+  const gwEngine = new GroupwareEngine()
   const gwOpen = (account: AccountId): Open => {
     try {
       check(account)
@@ -260,7 +257,6 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
       await o.gc.run(() => o.gw.reset())
     },
     accounts: (signal) => mailDriver.accounts(signal),
-    async close() {},
   }
 
   const mailDriver: SqliteDriver = {

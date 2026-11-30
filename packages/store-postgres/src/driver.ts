@@ -14,7 +14,6 @@ import {
   isWithin,
   type MailboxInfo,
   type GroupwareDriver,
-  type GroupwareEngineOptions,
   type MailStoreDriver,
   matchesQuery,
   metadataName,
@@ -45,8 +44,6 @@ const MAX_UID = 0xffff_ffff
 const INDEX_FIELDS: readonly MetaField[] = ['envelope', 'bodyStructure', 'preview', 'sort', 'thread', 'index']
 
 export interface PostgresDriverOptions {
-  /** Collection, object and Schedule-Tag ids of the groupware engine. */
-  readonly groupwareIds?: GroupwareEngineOptions['newId']
   readonly connectionString?: string
   /** Passed to `pg.Pool`; `types` and the `search_path` option are the driver's. */
   readonly pool?: pg.PoolConfig
@@ -1025,11 +1022,7 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): Postgres
 
   return {
     name: 'postgres',
-    groupware: postgresGroupwareDriver(pool, {
-      pageSize,
-      retries,
-      ...(opts.groupwareIds ? { newId: opts.groupwareIds } : {}),
-    }),
+    groupware: postgresGroupwareDriver(pool, { pageSize, retries }),
     capabilities: { acl: true, metadata: true, queryKeys: SQL_QUERY_KEYS, sortInDriver: true, saveDate: true },
     async open(account, signal) {
       const [r] = await query<{ aid: bigint }>(pool, 'SELECT aid FROM accounts WHERE name = $1', [account], signal)

@@ -99,7 +99,6 @@ export interface GroupwareDriver {
   deleteAccount(account: AccountId, signal?: Cancellable): Promise<void>
   /** Accounts with groupware rows. */
   accounts(signal?: Cancellable): AsyncIterable<readonly AccountId[]>
-  close(): Promise<void>
 }
 
 /**
@@ -206,6 +205,5 @@ export function createMemoryGroupwareDriver(opts: MemoryGroupwareDriverOptions =
       const ids = [...accounts.keys()].sort()
       for (let i = 0; i < ids.length; i += pageSize) yield ids.slice(i, i + pageSize)
     },
-    async close() {},
   }
 }

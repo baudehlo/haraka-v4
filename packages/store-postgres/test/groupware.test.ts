@@ -32,12 +32,13 @@ it('postgres groupware: unknown accounts, account pages, and an unreachable serv
     await driver.close()
     await dropSchema(url, schema)
   }
-  const away = createPostgresDriver({
+  const unreachable = createPostgresDriver({
     connectionString: 'postgres://nobody@127.0.0.1:1/none',
     pool: { connectionTimeoutMillis: 2000 },
-  }).groupware
+  })
+  const away = unreachable.groupware
   await assert.rejects(away.open('a' as AccountId, DEFAULT_GROUPWARE_DEFAULTS), code('GW_UNAVAILABLE'))
   await assert.rejects(away.deleteAccount('a' as AccountId), code('GW_UNAVAILABLE'))
   await assert.rejects(collect(away.accounts()), code('GW_UNAVAILABLE'))
-  await away.close()
+  await unreachable.close()
 })

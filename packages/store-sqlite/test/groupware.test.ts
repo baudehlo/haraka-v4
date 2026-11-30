@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { fork } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,17 +7,13 @@ import { it } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import { GroupwareError, UidConflictError } from '@haraka/groupware'
 import { DEFAULT_GROUPWARE_DEFAULTS, StoreError } from '@haraka/store'
-import {
-  createSqliteDriver,
-  createStoreClient,
-  fromWire,
-  SQLITE_CAPABILITIES,
-  startStoreProcesses,
-  toWire,
-} from '@haraka/store-sqlite'
+import { createSqliteDriver, createStoreClient, fromWire, SQLITE_CAPABILITIES, toWire } from '@haraka/store-sqlite'
 import { groupwareTests } from '../../../conformance/store/groupware-kit.ts'
 import { sqliteGroupwareHarness, sqliteProcessGroupwareHarness } from '../../../conformance/store/groupware-sqlite.ts'
 import { collect } from '../../../conformance/store/kit.ts'
+import { killHard, withoutCoverage } from '../../../conformance/lib/spawn.ts'
+
+const PROCESS = path.join(import.meta.dirname, '..', 'src', 'process.ts')
 
 groupwareTests(sqliteGroupwareHarness)
 groupwareTests(sqliteProcessGroupwareHarness)
@@ -52,30 +49,26 @@ it('sqlite groupware: errors cross the store-process wire with their code, reaso
 
 it('sqlite groupware: over the RPC, accounts and deleteAccount; a dead store process is GW_UNAVAILABLE', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'h4g-'))
+  const socket = path.join(root, 'store.sock')
+  const child = fork(PROCESS, ['--dir', path.join(root, 'meta'), '--socket', socket], {
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    env: withoutCoverage(process.env),
+  })
   try {
-    const procs = await startStoreProcesses({
-      dir: path.join(root, 'meta'),
-      socketDir: path.join(root, 's'),
-      count: 2,
-      restart: false,
-    })
-    const client = createStoreClient({
-      sockets: procs.sockets,
-      capabilities: SQLITE_CAPABILITIES,
-      connectTimeoutMs: 50,
-    })
+    await new Promise((resolve) => child.once('message', resolve))
+    const client = createStoreClient({ sockets: [socket], capabilities: SQLITE_CAPABILITIES, connectTimeoutMs: 50 })
     await client.createAccount('a' as AccountId, { mailboxes: [] })
     await client.groupware.open('a' as AccountId, DEFAULT_GROUPWARE_DEFAULTS)
     assert.deepEqual(await collect(client.groupware.accounts()), ['a'])
     await client.groupware.deleteAccount('a' as AccountId)
     const store = await client.groupware.open('a' as AccountId, DEFAULT_GROUPWARE_DEFAULTS)
-    for (const child of procs.children()) child.kill('SIGKILL')
+    await killHard(child)
     await assert.rejects(store.token(), code('GW_UNAVAILABLE'))
     await assert.rejects(collect(store.get('C' as never, null, {})), code('GW_UNAVAILABLE'))
     await assert.rejects(client.groupware.open('a' as AccountId, null), code('GW_UNAVAILABLE'))
     await client.close()
-    await procs.close()
   } finally {
+    await killHard(child)
     fs.rmSync(root, { recursive: true, force: true })
   }
 })

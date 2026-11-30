@@ -175,7 +175,6 @@ describe('memory groupware driver', () => {
     ac.abort()
     await assert.rejects(driver.open(ALICE, null, ac.signal))
     await assert.rejects(bob.token(ac.signal))
-    await driver.close()
   })
 
   it('the service opens without ensureAccount, quota or parse, and verifies every account', async () => {

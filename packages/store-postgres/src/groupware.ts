@@ -19,7 +19,6 @@ import {
   type GroupwareAccountRow,
   type GroupwareChangeRow,
   type GroupwareDriver,
-  type GroupwareEngineOptions,
   type GroupwareRunner,
   groupwareError,
   type ObjectRow,
@@ -279,7 +278,7 @@ export class PostgresGroupwareTables implements AsyncGroupwareTables {
   }
 }
 
-export interface PostgresGroupwareOptions extends GroupwareEngineOptions {
+export interface PostgresGroupwareOptions {
   readonly pageSize: number
   readonly retries: number
 }
@@ -289,7 +288,7 @@ export interface PostgresGroupwareOptions extends GroupwareEngineOptions {
  * row, so writes of one account serialise and token order is commit order. Readers get one REPEATABLE READ snapshot.
  */
 export function postgresGroupwareDriver(pool: Db, opts: PostgresGroupwareOptions): GroupwareDriver {
-  const engine = new GroupwareEngine(opts.newId ? { newId: opts.newId } : {})
+  const engine = new GroupwareEngine()
   const runner =
     (gid: bigint): GroupwareRunner =>
     (step, mode, signal) =>
@@ -359,6 +358,5 @@ export function postgresGroupwareDriver(pool: Db, opts: PostgresGroupwareOptions
         after = (page.at(-1) as { name: AccountId }).name
       }
     },
-    async close() {},
   }
 }
