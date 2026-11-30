@@ -376,6 +376,31 @@ describe('sharing service details', () => {
     await v.close()
   })
 
+  it("a sharee's dead properties are its own, over the owner's; null removes the sharee's value", async () => {
+    const gw = await w.sharing.openGroupware(alice, ALICE)
+    const cal = await gw.createCollection(
+      {
+        kind: 'calendar',
+        name: 'dead',
+        deadProperties: { '{x:}a': '<a xmlns="x:">owner</a>', '{x:}b': '<b xmlns="x:">b</b>' },
+      },
+      GW,
+    )
+    await gw.setAcl(cal.id, { identifier: BOB, rights: 'lr' }, GW)
+    const v = await w.sharing.openGroupware(bob, ALICE)
+    await v.updateCollection(
+      cal.id,
+      { deadProperties: { '{x:}a': '<a xmlns="x:">bob</a>', '{x:}c': '<c xmlns="x:">c</c>' } },
+      GW,
+    )
+    await v.updateCollection(cal.id, { deadProperties: { '{x:}c': null } }, GW)
+    assert.deepEqual((await v.collection(cal.id)).deadProperties, {
+      '{x:}a': '<a xmlns="x:">bob</a>',
+      '{x:}b': '<b xmlns="x:">b</b>',
+    })
+    assert.equal((await gw.collection(cal.id)).deadProperties['{x:}a'], '<a xmlns="x:">owner</a>')
+  })
+
   it('find: a known mailbox by name, listed or not; nothing for an unknown or missing one', async () => {
     const parent = await owner.createMailbox('Hid', {}, ORIGIN)
     const child = await owner.createMailbox('Hid/Den', {}, ORIGIN)

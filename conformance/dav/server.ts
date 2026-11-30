@@ -156,6 +156,10 @@ export async function startDavServer(
   const handler = createDavHandler({
     sharing: () => sharing,
     directoryPrincipal: (id) => principals.principal(id),
+    principalSearch: async (_tenant, text, limit) =>
+      [...users.values()]
+        .filter((u) => [u.name, u.displayName, ...u.emails].some((v) => v.toLowerCase().includes(text.toLowerCase())))
+        .slice(0, limit),
     authenticate: async (request) => {
       const header = request.headers.get('authorization') ?? ''
       const [login = '', password] = Buffer.from(header.replace(/^basic /i, ''), 'base64')

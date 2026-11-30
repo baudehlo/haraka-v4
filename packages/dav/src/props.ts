@@ -12,6 +12,7 @@ import { davHref, SCHEDULE_INBOX, SCHEDULE_OUTBOX, syncTokenUri } from './paths.
 import { type DavResourceType, NS, type PrivilegeNode, supportedPrivileges } from './privileges.ts'
 import type { DavRequest, Resource } from './resource.ts'
 import { calendarDataProperty, JCAL_TYPE, zoneOfVtimezone } from './calendar-data.ts'
+import { NOTIFICATIONS } from './notifications.ts'
 import { groupMembership, proxyForProperty, proxyMembers, proxyTypes } from './proxy.ts'
 import {
   aclProperty,
@@ -73,8 +74,9 @@ const principalHref = (req: DavRequest) => davHref({ type: 'principal', account:
 const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
   root: [D('collection')],
   'principal-collection': [D('collection')],
-  principal: [D('principal')],
-  'calendar-proxy': [D('principal')],
+  // CalendarServer clients read principals as collections holding the proxy groups (SH32)
+  principal: [D('collection'), D('principal')],
+  'calendar-proxy': [D('collection'), D('principal')],
   'calendar-home': [D('collection')],
   'addressbook-home': [D('collection')],
   calendar: [D('collection'), CAL('calendar')],
@@ -87,8 +89,19 @@ const RESOURCE_TYPES: Readonly<Record<DavResourceType, readonly string[]>> = {
 
 /** RFC 3253 §3.1.5 DAV:supported-report-set, by resource type. CalDAV adds its reports to `calendar`. */
 export const SUPPORTED_REPORTS: Partial<Record<DavResourceType, string[]>> = {
+  'principal-collection': [
+    D('principal-match'),
+    D('principal-property-search'),
+    D('principal-search-property-set'),
+    CS('calendarserver-principal-search'),
+  ],
   // RFC 3253 §3.8: Apple reads delegates and their names in one request
-  principal: [D('expand-property')],
+  principal: [
+    D('expand-property'),
+    D('principal-match'),
+    D('principal-property-search'),
+    D('principal-search-property-set'),
+  ],
   'calendar-proxy': [D('expand-property')],
   calendar: [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget'), CAL('free-busy-query')],
   'schedule-inbox': [D('sync-collection'), CAL('calendar-query'), CAL('calendar-multiget')],
@@ -193,9 +206,10 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     value: groupMembership,
   },
   {
+    // an individual principal has no members (RFC 3744 §4.3)
     name: D('group-member-set'),
-    applies: is('calendar-proxy'),
-    value: proxyMembers,
+    applies: is('calendar-proxy', 'principal'),
+    value: (r, req) => (r.type === 'principal' ? [] : proxyMembers(r, req)),
     // PROPPATCH of a proxy group's members is the handler's (SH32): it changes account shares, not the collection
     patch: () => ({}),
   },
@@ -366,6 +380,21 @@ export const LIVE_PROPERTIES: LiveProperty[] = [
     name: CARD('supported-collation-set'),
     applies: is('addressbook'),
     value: () => ['i;ascii-casemap', 'i;octet', 'i;unicode-casemap'].map((c) => x(CARD('supported-collation'), {}, c)),
+  },
+  {
+    // CalendarServer caldav-sharing: where the user's sharing notifications are (its own principal only)
+    name: CS('notification-URL'),
+    applies: is('principal'),
+    value: (r) =>
+      r.rights === null
+        ? [href(davHref({ type: 'collection', kind: 'calendar', account: r.account as never, name: NOTIFICATIONS }))]
+        : null,
+  },
+  {
+    // CalendarServer: the addresses Apple Calendar shows and searches
+    name: CS('email-address-set'),
+    applies: is('principal'),
+    value: (r) => (r.principal?.emails ?? []).map((e) => x(CS('email-address'), {}, e)),
   },
   {
     name: CAL('calendar-user-type'),

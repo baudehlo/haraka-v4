@@ -23,10 +23,11 @@ store it reads.
   unknown objects are 404. Shared collections the user subscribed are mounted in its own home as
   `shared-<owner login>-<name>`. POST `DAV:share-resource` (draft-pot-webdav-resource-sharing-04) or Apple `CS:share`
   shares a calendar or address book instantly; `DAV:invite`, `CS:invite`, `DAV:acl` (read-only) and
-  `DAV:share-access` show it. Sharees keep their own VALARMs and TRANSP. Delegation through Apple's
+  `DAV:share-access` show it. Sharees keep their own VALARMs and TRANSP, and their own calendar properties (dead ones included). Delegation through Apple's
   `calendar-proxy-read`/`-write` group principals (PROPPATCH `group-member-set`), `calendar-proxy-*-for`, and the
-  expand-property REPORT; a delegate schedules for the owner with SENT-BY. Free/busy of other users needs their `0`
-  right. A read-only `directory` address book lists the user's tenant.
+  expand-property and principal-property-search REPORTs; a delegate schedules for the owner with SENT-BY. Free/busy of other users needs their `0`
+  right. A read-only `directory` address book lists the user's tenant. A notification collection shows sharing changes
+  as CalendarServer invite notifications; `CS:invite-reply` subscribes or unsubscribes.
 - Groupware quota: the directory's STORAGE limit less mail usage (507 `DAV:quota-not-exceeded`); other users'
   principals are readable through the directory.
 - Authentication through `@haraka/auth`'s web verifier (Basic with app passwords, Bearer, the webmail cookie), else
@@ -80,6 +81,7 @@ draft-pot-webdav-resource-sharing-04, Apple CalendarServer caldav-sharing and ca
 node --test 'packages/dav/test/**/*.test.ts' packages/haraka/test/dav.test.ts
 node --test packages/dav/test/sharing-matrix.test.ts   # the DAV rows of the sharing enforcement matrix, end to end
 npm run conformance:caldavtester    # CalDAVTester CardDAV suites in a container (Docker)
+node conformance/dav/caldavtester.ts --suite sharing   # its sharing, proxy and ACL-report suites
 npm run conformance:radicale        # black-box differential against Radicale (Docker; --start-radicale)
 node conformance/dav/server.ts --port 40080   # a DAV server for manual clients
 ```
@@ -92,8 +94,8 @@ differences are listed in `conformance/dav/expected.json`, Radicale differences 
 
 - No CalDAV REPORTs (`calendar-query`, `calendar-multiget`, `free-busy-query`) and no MKCALENDAR; no implicit
   scheduling (no iMIP service is provided).
-- No principal-property-search REPORT (Apple's delegate search); expand-property only on principals.
-- Sharing: no notification collection (sharing is instant); mount URL names are fixed; home-wide REPORTs skip mounts.
+- expand-property only on principals and proxy groups.
+- Sharing: mount URL names are fixed; home-wide REPORTs skip mounts.
 - The codec accepts control characters and repeated UIDs that CalDAVTester expects refused.
 
 Details: [docs/s4-dav/STATUS.md](../../docs/s4-dav/STATUS.md), [docs/s4-dav/DECISIONS.md](../../docs/s4-dav/DECISIONS.md),
