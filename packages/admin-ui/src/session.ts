@@ -6,6 +6,7 @@ import { type Access, accessOf } from './nav.ts'
 import { OnboardApi } from './onboard.ts'
 import type { RuntimeConfig } from './runtime-config.ts'
 import { ServerApi } from './server-api.ts'
+import { SharingApi } from './sharing.ts'
 import { Store } from './store.ts'
 import type { CredentialJson, LoginOptionsJson } from './webauthn.ts'
 
@@ -30,6 +31,7 @@ export class AdminSession {
   readonly bans: BansApi
   readonly onboard: OnboardApi
   readonly server: ServerApi
+  readonly sharing: SharingApi
   readonly store = new Store<SessionState>({
     status: 'loading',
     principal: null,
@@ -52,6 +54,7 @@ export class AdminSession {
     this.bans = new BansApi(this.api)
     this.onboard = new OnboardApi(this.api)
     this.server = new ServerApi(this.api)
+    this.sharing = new SharingApi(this.api)
   }
 
   get state(): SessionState {

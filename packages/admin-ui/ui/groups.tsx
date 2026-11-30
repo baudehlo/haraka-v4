@@ -2,6 +2,7 @@ import type { JSX } from 'preact'
 import { useState } from 'preact/hooks'
 import type { Principal, PrincipalKind } from '../src/directory.ts'
 import { formatRoute } from '../src/routes.ts'
+import { readOnlyPrincipal } from '../src/sharing.ts'
 import { emailAddress } from '../src/validate.ts'
 import { PrincipalTable } from './accounts.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
@@ -83,6 +84,7 @@ export function GroupDetail({ id }: { id: string }): JSX.Element {
   if (group.data === undefined)
     return <Page title="Group">{group.error ? <ErrorText error={group.error} /> : <Loading what="group" />}</Page>
   const { g, members } = group.data
+  const readOnly = readOnlyPrincipal(g)
   const setMembers = (ids: readonly string[], message: string) =>
     action.run(async () => {
       await session.directory.updatePrincipal(g.id, { members: ids })
@@ -123,7 +125,7 @@ export function GroupDetail({ id }: { id: string }): JSX.Element {
               <tr>
                 <th scope="col">Member</th>
                 <th scope="col">Kind</th>
-                <th scope="col">Actions</th>
+                {readOnly ? null : <th scope="col">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -131,49 +133,55 @@ export function GroupDetail({ id }: { id: string }): JSX.Element {
                 <tr key={m.id}>
                   <th scope="row">{m.name}</th>
                   <td>{m.kind ?? ''}</td>
-                  <td>
-                    <button
-                      type="button"
-                      class="small"
-                      aria-label={`Remove ${m.name}`}
-                      onClick={() =>
-                        setMembers(
-                          (g.members ?? []).filter((x) => x !== m.id),
-                          `Removed ${m.name}`,
-                        )
-                      }
-                    >
-                      Remove
-                    </button>
-                  </td>
+                  {readOnly ? null : (
+                    <td>
+                      <button
+                        type="button"
+                        class="small"
+                        aria-label={`Remove ${m.name}`}
+                        onClick={() =>
+                          setMembers(
+                            (g.members ?? []).filter((x) => x !== m.id),
+                            `Removed ${m.name}`,
+                          )
+                        }
+                      >
+                        Remove
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </Table>
         )}
-        <form class="inline" onSubmit={add}>
-          <label>
-            Add member by address
-            <input name="member" type="email" required autocomplete="off" />
-          </label>
-          <button type="submit" disabled={action.busy}>
-            Add member
-          </button>
-        </form>
+        {readOnly ? null : (
+          <form class="inline" onSubmit={add}>
+            <label>
+              Add member by address
+              <input name="member" type="email" required autocomplete="off" />
+            </label>
+            <button type="submit" disabled={action.busy}>
+              Add member
+            </button>
+          </form>
+        )}
       </Card>
-      <Card title="Delete">
-        <ConfirmButton
-          label={`Delete ${g.kind}`}
-          confirm={`Delete ${g.name}?`}
-          onConfirm={() =>
-            action.run(async () => {
-              await session.directory.deletePrincipal(g.id)
-              notify(`Deleted ${g.name}`)
-              navigate(formatRoute({ view: 'groups' }))
-            })
-          }
-        />
-      </Card>
+      {readOnly ? null : (
+        <Card title="Delete">
+          <ConfirmButton
+            label={`Delete ${g.kind}`}
+            confirm={`Delete ${g.name}?`}
+            onConfirm={() =>
+              action.run(async () => {
+                await session.directory.deletePrincipal(g.id)
+                notify(`Deleted ${g.name}`)
+                navigate(formatRoute({ view: 'groups' }))
+              })
+            }
+          />
+        </Card>
+      )}
     </Page>
   )
 }

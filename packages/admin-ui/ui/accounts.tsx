@@ -14,6 +14,7 @@ import { formatRoute } from '../src/routes.ts'
 import { addressList, emailAddress, formatBytes, passwordProblem, quotaFrom } from '../src/validate.ts'
 import { ConnectedApps } from './connected.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
+import { AccountSharingCard } from './sharing.tsx'
 import { Badge, Card, ConfirmButton, CopyButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 const ACCOUNT_KINDS: readonly { kind: PrincipalKind; label: string }[] = [
@@ -31,6 +32,7 @@ export function Accounts(): JSX.Element {
   const list = useLoad(() => session.directory.principals({ kind, search, limit: 200 }), [kind, search])
   const tenants = useLoad(() => (access.operator ? session.directory.tenants() : Promise.resolve([])), [])
   const create = useAction()
+  const [newKind, setNewKind] = useState<PrincipalKind>('individual')
   const [formError, setFormError] = useState<string | null>(null)
   const submit = (e: Event) => {
     const form = e.currentTarget as HTMLFormElement
@@ -54,6 +56,7 @@ export function Accounts(): JSX.Element {
     void create.run(async () => {
       const p = await session.directory.createPrincipal(input)
       form.reset()
+      setNewKind('individual')
       notify(`Created ${p.name}`)
       navigate(formatRoute({ view: 'accounts', id: p.id }))
     })
@@ -91,7 +94,10 @@ export function Accounts(): JSX.Element {
         <form class="form" onSubmit={submit}>
           <label>
             Kind
-            <select name="kind">
+            <select
+              name="kind"
+              onChange={(e) => setNewKind((e.currentTarget as HTMLSelectElement).value as PrincipalKind)}
+            >
               {ACCOUNT_KINDS.map((k) => (
                 <option key={k.kind} value={k.kind}>
                   {k.label}
@@ -120,14 +126,22 @@ export function Accounts(): JSX.Element {
               </select>
             </label>
           ) : null}
-          <label>
-            Password
-            <input name="password" type="password" autocomplete="new-password" />
-          </label>
-          <label>
-            Repeat password
-            <input name="confirm" type="password" autocomplete="new-password" />
-          </label>
+          {newKind === 'shared' ? (
+            <p class="muted">
+              A shared mailbox has no password (nobody signs in as it). After creating it, choose who can use it.
+            </p>
+          ) : (
+            <>
+              <label>
+                Password
+                <input name="password" type="password" autocomplete="new-password" />
+              </label>
+              <label>
+                Repeat password
+                <input name="confirm" type="password" autocomplete="new-password" />
+              </label>
+            </>
+          )}
           <QuotaFields />
           <ErrorText error={formError ?? create.error} />
           <button class="primary" type="submit" disabled={create.busy}>
@@ -311,12 +325,17 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
           </button>
         </form>
       </Card>
-      <SetPassword principal={principal} />
-      <AppPasswords
-        list={() => session.directory.credentials(principal.id)}
-        create={(label, scopes) => session.directory.createAppPassword(principal.id, { label, scopes })}
-        revoke={(c) => session.directory.revokeCredential(principal.id, c)}
-      />
+      {principal.account !== null ? <AccountSharingCard owner={principal} /> : null}
+      {principal.kind === 'shared' ? null : (
+        <>
+          <SetPassword principal={principal} />
+          <AppPasswords
+            list={() => session.directory.credentials(principal.id)}
+            create={(label, scopes) => session.directory.createAppPassword(principal.id, { label, scopes })}
+            revoke={(c) => session.directory.revokeCredential(principal.id, c)}
+          />
+        </>
+      )}
       {access.operator ? (
         <ConnectedApps
           list={() => session.directory.grants(principal.id)}

@@ -22,7 +22,10 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
 - Domains: list, create, delete; an onboarding wizard (domain → DKIM → records with copy buttons and a zone file →
   live DNS check → done); DKIM rotation; certificates and ACME orders.
 - Directory: accounts (individual, shared, resource) with password, quota, addresses, tenant, roles, enable/disable,
-  app passwords; groups and lists; aliases; tenants.
+  app passwords; groups and lists (LDAP groups read-only); aliases; tenants.
+- Sharing (docs/s0-share): on an account's page, who may use it (a shared mailbox's team, a person's delegates):
+  people, groups or everyone in the tenant, a plain-word level per kind (mail, calendars, contacts) and a send right
+  (as / on behalf); the read/unread mode (per person or shared). Shared mailboxes have no password.
 - Queue: filters, paging, retry, detail, delete, and `explain` (decisions and changes).
 - Bans: list, ban an address or CIDR for a duration, unban, unlock an account.
 - Self-service: password change, app passwords (shown once), TOTP enrolment with a locally drawn QR code, passkeys,
@@ -50,13 +53,14 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
 
 ## Standards
 
-RFC 9457 (problem details from the APIs), RFC 6238 (TOTP enrolment), RFC 1035 §5.1 (zone file output), W3C WebAuthn,
+RFC 9457 (problem details from the APIs), RFC 4314 rights (through `@haraka/core/rights` presets), RFC 6238 (TOTP enrolment), RFC 1035 §5.1 (zone file output), W3C WebAuthn,
 the Prometheus text format.
 
 ## Depends on / used by
 
 - Depends on: `@haraka/config`, `haraka` (service types); `preact`, `uqr` (bundled into the app). Its tests run the
-  real server with `@haraka/auth`, `@haraka/autoconfig`, `@haraka/onboard` and `@haraka/core`.
+  real server with `@haraka/auth`, `@haraka/autoconfig`, `@haraka/onboard` and `@haraka/core`. The
+  sharing routes are `@haraka/auth`'s (`/api/v1/accounts/:account/shares`, `/sharing-settings`).
 - Used by: loaded by `haraka` through `config/services`.
 
 ## Tests
