@@ -30,7 +30,20 @@ export * from './thread.ts'
 export * from './decode.ts'
 export * from './service.ts'
 export * from './backup.ts'
-export { type EngineOptions, metadataName, metaOf, StoreEngine, type UserScope, userScope } from './core/engine.ts'
+export {
+  changeSeenAs,
+  type EngineOptions,
+  isPrivate,
+  metadataName,
+  metaOf,
+  overlaySeen,
+  readableBy,
+  readsUserState,
+  StoreEngine,
+  type UserScope,
+  userScope,
+  withoutSeen,
+} from './core/engine.ts'
 export { engineDriver, type EngineRunner, type EngineDriverOptions } from './core/driver.ts'
 export type * from './core/tables.ts'
 export type * from './core/groupware-tables.ts'

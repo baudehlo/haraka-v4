@@ -198,7 +198,7 @@ export async function storeService(
   const closers: (() => Promise<unknown> | undefined)[] = []
   let driver: MailStoreDriver
   let groupwareDriver: GroupwareDriver
-  // the share index (SH15): sharing.sqlite beside the SQLite accounts, else in this process
+  // the share index (SH15): sharing.sqlite beside the SQLite accounts, Postgres tables, else in this process
   let shareIndex: ShareIndexDriver | undefined
   // store-sqlite runs the pack's segment fsyncs in its own commit rounds, so blob and WAL flushes never overlap
   let syncFile: ((file: string) => Promise<void>) | undefined
@@ -255,6 +255,7 @@ export async function storeService(
         await pg.migrate()
         driver = pg
         groupwareDriver = pg.groupware
+        shareIndex = pg.shareIndex
         break
       }
       default: {
