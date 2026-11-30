@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { it } from 'node:test'
 import type { AccountId } from '@haraka/core'
+import { messageIndexer } from '@haraka/message-index'
 import {
   createGroupwareService,
   createInProcessNotifier,
@@ -29,6 +30,7 @@ it('close() stops the store processes while a client still holds connections to 
       driver: client,
       blobs: createMemoryBlobStore(),
       notifier: createInProcessNotifier(),
+      indexer: messageIndexer,
     })
     const groupware = createGroupwareService({
       driver: client.groupware,
