@@ -245,7 +245,7 @@ export async function calendarQuery(req: DavRequest, r: Resource, body: XmlEleme
           break scan
         }
         const m = objectResource(r, scope, collection, o)
-        responses.push(propstatResponse(m.href, await propstats(m, req, pr.request)))
+        responses.push(propstatResponse(m.href, await propstats(m, { ...req, floatingZone: zone }, pr.request)))
       }
   }
   if (truncated) responses.push(statusResponse(r.href, 507, x(D('number-of-matches-within-limits'))))

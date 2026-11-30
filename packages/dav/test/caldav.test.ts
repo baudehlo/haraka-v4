@@ -919,6 +919,22 @@ describe('recurrences with the expander (d2-recur)', () => {
     assert.equal(kept.match(/BEGIN:VEVENT/g)?.length, 2)
   })
 
+  it('expands floating and all-day times in the query time zone', async () => {
+    const f = await cal()
+    const q = (zone: string) =>
+      `<c:calendar-query ${NS}><d:prop>${expandData('20260311T060000Z', '20260311T070000Z')}</d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:prop-filter name="SUMMARY"><c:text-match>birthday</c:text-match></c:prop-filter></c:comp-filter></c:comp-filter></c:filter>${zone}</c:calendar-query>`
+    const la = text(
+      await f.multistatus('REPORT', `${CALS}/default/`, q('<c:timezone-id>America/Los_Angeles</c:timezone-id>')),
+      '{urn:ietf:params:xml:ns:caldav}calendar-data',
+    )
+    assert.match(la, /DTSTART;VALUE=DATE:20260310/)
+    const utc = text(
+      await f.multistatus('REPORT', `${CALS}/default/`, q('')),
+      '{urn:ietf:params:xml:ns:caldav}calendar-data',
+    )
+    assert.doesNotMatch(utc, /BEGIN:VEVENT/)
+  })
+
   it('answers 403 max-instances past the limit, and keeps such objects as query candidates', async () => {
     const f = await cal({ limits: { max_instances: '2' } })
     const res = await f.request('REPORT', `${CALS}/default/`, {

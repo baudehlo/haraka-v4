@@ -44,6 +44,8 @@ export interface DavRequest {
   readonly now: number
   readonly parser: GroupwareParser | undefined
   readonly vcard: VCardCodec | undefined
+  /** A calendar-query's CALDAV:timezone(-id): floating times in its calendar-data are read in it. */
+  readonly floatingZone?: string | null
   /** D2's expander; with it the parser's index holds every recurrence instance in its window. */
   readonly expander: RecurrenceExpander | undefined
   /** The account's store; only the user's own account is opened in this release. */

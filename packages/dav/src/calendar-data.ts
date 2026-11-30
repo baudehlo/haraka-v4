@@ -357,7 +357,8 @@ export const calendarDataProperty: LiveProperty = {
   needs: { data: true, parsed: true },
   value(r, req, requested) {
     checkCalendarData(requested)
-    return [calendarBytes(req, r.object as StoredObject, requested, r.collection?.timeZone ?? null).text]
+    const zone = req.floatingZone !== undefined ? req.floatingZone : (r.collection?.timeZone ?? null)
+    return [calendarBytes(req, r.object as StoredObject, requested, zone).text]
   },
 }
 
