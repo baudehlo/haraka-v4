@@ -35,7 +35,8 @@ in the OS temp dir), `packages/plugin-bundled/test/*.test.ts` (native ports, als
 | `xclient` | native: built in | bundled.test.ts: XCLIENT from hosts in `config/xclient.hosts` or smtp.ini `[xclient] hosts` (P6) |
 | `auth/auth_base` | native: `@haraka/auth` | v4 handles AUTH in the session through the SASL service; v3 auth plugins load but are never asked |
 | `auth/flat_file` | native `auth/flat_file` | flat-file.test.ts: `[users]` log in with the `[core] methods` (PLAIN, LOGIN after TLS; CRAM-MD5), `constrain_sender`. Provides the SASL service, so it replaces `@haraka/auth` logins on that server (P14) |
-| `auth/auth_proxy`, `auth/auth_bridge` | **missing** | Need v3 core `tls_socket`/`smtp_client` |
+| `auth/auth_proxy` | native `auth/auth_proxy` | auth-proxy.test.ts: `user@domain` checked by AUTH against the hosts `auth_proxy.ini [domains]` lists, next host on a connection failure, the local part after a refusal of the full name |
+| `auth/auth_bridge` | native `auth/auth_bridge` | auth-proxy.test.ts: every login checked by AUTH against `smtp_bridge.ini` host:port |
 | `auth/auth_vpopmaild` | **missing** | |
 | `queue/deliver` | runs unchanged | parity.test.ts: through the outbound shim into the v4 queue. Redundant: v4 queues relayed mail itself |
 | `queue/discard` | runs unchanged | parity.test.ts |
@@ -128,7 +129,7 @@ policy (a plugin crash answers 4xx; an `init_*` crash stops the boot). All 27 bu
 | v3 feature | v4 | Notes |
 |---|---|---|
 | `haraka -c <dir>` | same | `<dir>/config` when present (v3 layout) |
-| Renamed plugin names (`dnsbl`, `max_unrecognized_commands`, `data.headers`, … in v3 plugins.js `deprecated`) | same | renamed.test.ts, parity.test.ts: loaded under the new name with v3's notice. `dkim_sign` stays the native v4 signer; `dkim_verify` loads the native `dkim` check |
+| Renamed plugin names (`dnsbl`, `max_unrecognized_commands`, `data.headers`, … in v3 plugins.js `deprecated`) | same | renamed.test.ts, parity.test.ts: loaded under the new name with v3's notice, unless the install has its own plugin of the old name. `dkim_sign` stays the native v4 signer; `dkim_verify` loads the native `dkim` check |
 | smtp.ini `listen`, `port`, `listen_host`, `smtps_port` | same | units.test.ts: read when smtp.ini has no `[listener:*]` section; listeners `smtp`, `smtp-2`, …, implicit TLS on `smtps_port` |
 | `-v`, `-h` | same | |
 | `-i`/`--install <dir>` | native: `haraka quickstart <domain> --dir` | Writes a whole-suite install (directory, DKIM, TLS) |

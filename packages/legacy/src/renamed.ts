@@ -38,15 +38,19 @@ export const v3Renamed: Readonly<Record<string, string>> = {
 }
 
 /**
- * Loads each renamed plugin under its new name, as v3 did, with v3's notice. Several old names that point at one plugin
- * in one scope load it once, at the first one's place.
+ * Loads each renamed plugin under its new name, as v3 did, with v3's notice; a name the install has its own plugin for
+ * (`own`) keeps it. Several old names that point at one plugin in one scope load it once, at the first one's place.
  */
-export function renameV3Plugins(file: PluginsFile, notice: (text: string) => void): PluginsFile {
+export function renameV3Plugins(
+  file: PluginsFile,
+  notice: (text: string) => void,
+  own: (name: string) => boolean = () => false,
+): PluginsFile {
   const seen = new Set<string>()
   const bindings: PluginBinding[] = []
   for (const b of file.bindings) {
     const bare = b.plugin.startsWith('haraka-plugin-') ? b.plugin.slice(14) : b.plugin
-    const renamed = v3Renamed[bare]
+    const renamed = own(bare) ? undefined : v3Renamed[bare]
     if (renamed !== undefined) notice(`${bare} has been replaced by '${renamed}'. Please update config/plugins`)
     const plugin = (renamed ?? b.plugin) as PluginBinding['plugin']
     const key = `${b.scope.kind}:${b.scope.name}:${plugin}`

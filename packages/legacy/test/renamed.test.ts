@@ -27,4 +27,15 @@ describe('v3 renamed plugins (plugins.js plugins.deprecated)', () => {
     assert.equal(notices.length, 7)
     assert.equal(v3Renamed.dkim_sign, undefined)
   })
+  it('keeps an old name the install has its own plugin for', () => {
+    const file = renameV3Plugins(
+      parsePluginsFile('relay_all\ndnsbl\n'),
+      () => undefined,
+      (n) => n === 'relay_all',
+    )
+    assert.deepEqual(
+      file.bindings.map((b) => b.plugin),
+      ['relay_all', 'dns-list'],
+    )
+  })
 })
