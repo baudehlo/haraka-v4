@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(haraka): XCLIENT recomputes local/private
 - fix(core): never resolve Node builtins as plugins
 - feat: add @haraka/groupware and @haraka/dav contracts
+- feat(store): groupware store on all drivers
+- feat(store-sqlite): groupware tables (schema v3)
+- feat(store-postgres): groupware tables (schema v2)
 - feat(onboard): DNS records and the DNS doctor
 - feat(onboard): DKIM key generation and rotation
 - feat(onboard): ACME HTTP-01 certificates
