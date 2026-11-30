@@ -79,7 +79,7 @@ export class WebPush {
     }
     if (running) return
     this.#active.set(account.id, () => {})
-    const stop = await this.#opts.hub.subscribe([account.id], null, (changed) => {
+    const stop = await this.#opts.hub.subscribe(account.access?.principal ?? account.owner, [account.id], null, (changed) => {
       this.#deliver(account, changed).catch((err) => this.#opts.log.warn('web push failed', err as Error))
     })
     this.#active.set(account.id, stop)

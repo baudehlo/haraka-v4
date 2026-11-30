@@ -38,7 +38,7 @@ describe('JMAP Contacts (RFC 9610) with JSContact cards (RFC 9553)', () => {
     assert.equal(got.list.length, 1)
     assert.equal(got.list[0].name, 'Contacts')
     assert.equal(got.list[0].isDefault, true)
-    assert.deepEqual(got.list[0].myRights, { mayRead: true, mayWrite: true, mayShare: false, mayDelete: true })
+    assert.deepEqual(got.list[0].myRights, { mayRead: true, mayWrite: true, mayShare: true, mayDelete: true })
     personal = got.list[0].id
   })
 

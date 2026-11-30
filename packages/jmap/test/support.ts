@@ -13,18 +13,58 @@ import {
   createGroupwareService,
   createMemoryDriver,
   createMemoryGroupwareDriver,
+  createMemoryShareIndex,
+  createSharingService,
   createStoreService,
+  DEFAULT_GROUPWARE_DEFAULTS,
+  type GroupwareDriver,
+  groupwareSharingDriver,
+  type Notifier,
+  type SharingService,
   type StoreGroupwareService,
   type StoreService,
 } from '@haraka/store'
 import {
+  type Authenticator,
   createJmapServer,
   type JmapPrincipal,
   type JmapServer,
   type JmapServerOptions,
   serveJmap,
   tokenAuthenticator,
+  type UsersDirectory,
+  usersDirectory,
 } from '../src/index.ts'
+
+/**
+ * The sharing service over a test's store and groupware driver, with a directory of the users the authenticator
+ * returns (each is registered as it signs in).
+ */
+export function testSharing(
+  store: StoreService,
+  groupware: StoreGroupwareService,
+  driver: GroupwareDriver,
+  notifier: Notifier,
+  authenticate: Authenticator,
+): { sharing: SharingService; directory: UsersDirectory; authenticate: Authenticator } {
+  const directory = usersDirectory()
+  const sharing = createSharingService({
+    store,
+    groupware,
+    principals: directory.principals,
+    notifier,
+    driver: groupwareSharingDriver({ groupware: driver, index: createMemoryShareIndex(), defaults: DEFAULT_GROUPWARE_DEFAULTS }),
+  })
+  return {
+    sharing,
+    directory,
+    authenticate: async (request, signal) => {
+      const p = await authenticate(request, signal)
+      if (p) directory.register(p)
+      return p
+    },
+  }
+}
 
 export const ALICE: JmapPrincipal = {
   username: 'alice@example.com',
@@ -108,6 +148,8 @@ export interface Harness {
   readonly url: string
   readonly logs: string[]
   readonly queue: ReturnType<typeof memoryQueue>
+  readonly sharing: SharingService
+  readonly directory: UsersDirectory
   /** One JMAP request as alice (or `token`); returns methodResponses. */
   call(calls: unknown[][], opts?: { token?: string; using?: string[] }): Promise<Json[]>
   fetch(path: string, init?: RequestInit & { token?: string }): Promise<Response>
@@ -126,21 +168,28 @@ export async function harness(
     notifier: createInProcessNotifier(),
     indexer: messageIndexer,
   })
-  const groupware = createGroupwareService({
-    driver: createMemoryGroupwareDriver(),
-    notifier: createInProcessNotifier(),
-  })
+  const gwDriver = createMemoryGroupwareDriver()
+  const notifier = createInProcessNotifier()
+  const groupware = createGroupwareService({ driver: gwDriver, notifier })
   const logs: string[] = []
   const log = createLogger({ sinks: [textSink((l) => logs.push(l))], level: 'debug' }, { scope: 'boot' })
   const queue = memoryQueue()
+  const shared = testSharing(
+    store,
+    groupware,
+    gwDriver,
+    notifier,
+    opts.server?.authenticate ??
+      tokenAuthenticator(
+        new Map([
+          ['alice-token', ALICE],
+          ['bob-token', BOB],
+        ]),
+      ),
+  )
+  for (const p of [ALICE, BOB]) shared.directory.register(p)
   const jmap = createJmapServer({
     store,
-    authenticate: tokenAuthenticator(
-      new Map([
-        ['alice-token', ALICE],
-        ['bob-token', BOB],
-      ]),
-    ),
     log,
     queue: () => queue,
     hostname: 'test.example',
@@ -148,6 +197,9 @@ export async function harness(
     expander: recurrenceExpander,
     ...(opts.now ? { now: opts.now } : {}),
     ...opts.server,
+    authenticate: shared.authenticate,
+    sharing: shared.sharing,
+    principals: shared.directory.principals,
   })
   const http = serveJmap(jmap)
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', r))
@@ -177,6 +229,8 @@ export async function harness(
     url,
     logs,
     queue,
+    sharing: shared.sharing,
+    directory: shared.directory,
     async call(calls, o = {}) {
       const res = await fetchJ('/jmap/api', {
         method: 'POST',
@@ -210,6 +264,7 @@ export async function harness(
       for (const s of stores.values()) await s.close()
       await groupware.close()
       await store.close()
+      await notifier.close()
     }),
   }
 }

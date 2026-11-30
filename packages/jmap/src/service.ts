@@ -1,11 +1,11 @@
-import { directoryServiceRef, type Principal } from '@haraka/auth'
+import { directoryPrincipals, directoryServiceRef, type Principal } from '@haraka/auth'
 import { createServiceRef, type ServiceRef } from '@haraka/core'
 import { type ItipApplied, itipAppliedRef, planChange, type Scheduler, sendPlan } from '@haraka/dav'
 import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
 import { queueStoreRef } from '@haraka/queue'
 import { sieveScriptStoreRef } from '@haraka/sieve'
-import { storeServiceRef } from '@haraka/store'
+import { sharingServiceRef, storeServiceRef } from '@haraka/store'
 import {
   groupwareParser,
   groupwareServiceRef,
@@ -66,8 +66,20 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       ...(options.authenticators ?? []),
       ...(web ? [webAuthenticator(web)] : directory ? [directoryAuthenticator(directory)] : []),
     )
+    const sharing = ctx.services.find(sharingServiceRef)
+    // store.ini [sharing] users_may_share_with_anyone: the Everyone principal's mayShareWith (the store validates it)
+    const storeIni = ((await ctx.config.raw('store.ini', 'ini')) ?? {}) as { sharing?: Record<string, unknown> }
+    const anyone = String(storeIni.sharing?.users_may_share_with_anyone ?? 'false').toLowerCase()
     const server = createJmapServer({
       store: ctx.services.get(storeServiceRef),
+      ...(sharing
+        ? {
+            sharing,
+            // the directory may be composed after JMAP: looked up on every call
+            principals: directoryPrincipals(() => ctx.services.find(directoryServiceRef)),
+            shareWithAnyone: ['true', 'yes', 'on', '1'].includes(anyone),
+          }
+        : {}),
       authenticate,
       log,
       queue: () => ctx.services.find(queueStoreRef),

@@ -6,6 +6,15 @@ import type { JmapAccount } from '../account.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
 import { invalidProperties, MethodError, SetError } from '../errors.ts'
 import { CAP } from '../protocol.ts'
+import {
+  myRightsOf,
+  normalisedShareWith,
+  patchedShareWith,
+  type RightsObject,
+  type ShareChange,
+  shareWithChanges,
+  shareWithOf,
+} from '../share.ts'
 import { type AccountResolver, changesArgs, checkState, getArgs, page, pick, SetResult, setArgs } from '../standard.ts'
 
 export const MAILBOX_PROPERTIES = [
@@ -20,6 +29,7 @@ export const MAILBOX_PROPERTIES = [
   'unreadThreads',
   'myRights',
   'isSubscribed',
+  'shareWith',
 ]
 
 /** RFC 8621 §2 roles are the IANA IMAP mailbox name attributes (RFC 6154, RFC 8457), lower-cased. */
@@ -37,21 +47,6 @@ const ROLES: ReadonlyMap<string, SpecialUse> = new Map(
 
 const leaf = (mb: MailboxInfo) => mb.name.slice(mb.name.lastIndexOf(mb.delimiter) + 1)
 
-/** RFC 8621 §2 MailboxRights from RFC 4314 rights letters (the mapping RFC 8621 §2 notes for IMAP servers). */
-export function mailboxRights(rights: string) {
-  const has = (letters: string) => [...letters].every((l) => rights.includes(l))
-  return {
-    mayReadItems: has('lr'),
-    mayAddItems: has('i'),
-    mayRemoveItems: has('te'),
-    maySetSeen: has('s'),
-    maySetKeywords: has('w'),
-    mayCreateChild: has('k'),
-    mayRename: has('x'),
-    mayDelete: has('x'),
-    maySubmit: has('p') || has('i'),
-  }
-}
 
 /** Value equality for patches that repeat current values; numbers and ids may come back as strings. */
 function same(a: unknown, b: unknown): boolean {
@@ -61,7 +56,16 @@ function same(a: unknown, b: unknown): boolean {
   return String(a) === String(b)
 }
 
-export function mailboxObject(account: JmapAccount, mb: MailboxInfo, rights: string) {
+/**
+ * A Mailbox as the user sees it: `myRights` from its RFC 4314 rights (SH1, maySubmit = `p` SH41), `shareWith` only for
+ * holders of `a` (SH42, draft-ietf-jmap-mail-sharing §2), the user's own subscription.
+ */
+export function mailboxObject(
+  account: JmapAccount,
+  mb: MailboxInfo,
+  rights: string,
+  shareWith: Record<string, RightsObject> | null = null,
+) {
   return {
     id: mb.id,
     name: mb.name === 'INBOX' ? 'Inbox' : leaf(mb),
@@ -69,9 +73,25 @@ export function mailboxObject(account: JmapAccount, mb: MailboxInfo, rights: str
     role: roleOf(mb),
     sortOrder: mb.sortOrder,
     ...account.view.mailboxCounts(mb.id),
-    myRights: mailboxRights(rights),
+    myRights: myRightsOf('mailbox', rights),
     isSubscribed: mb.subscribed,
+    shareWith,
   }
+}
+
+/** The mailbox's `shareWith`, read only when the user holds `a`. */
+async function shareWithFor(account: JmapAccount, mailbox: MailboxId, rights: string, ctx: MethodContext) {
+  return rights.includes('a') ? shareWithOf('mailbox', await account.store.getAcl(mailbox, ctx.signal)) : null
+}
+
+/** Writes `shareWith` changes through the view's grant rules (SH4, SH6, `max_grants`). */
+async function writeShares(account: JmapAccount, mailbox: MailboxId, changes: readonly ShareChange[], ctx: MethodContext) {
+  for (const c of changes)
+    await account.store.setAcl(
+      mailbox,
+      c.rights === null ? { identifier: c.grantee, rights: null } : { identifier: c.grantee, rights: c.rights },
+      ctx.signal,
+    )
 }
 
 export async function syncedAccount(resolve: AccountResolver, ctx: MethodContext, args: Args) {
@@ -116,7 +136,9 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
         notFound.push(id)
         continue
       }
-      list.push(pick(mailboxObject(account, mb, await account.store.myRights(mb.id, ctx.signal)), properties))
+      const rights = await account.store.myRights(mb.id, ctx.signal)
+      const shareWith = properties && !properties.includes('shareWith') ? null : await shareWithFor(account, mb.id, rights, ctx)
+      list.push(pick(mailboxObject(account, mb, rights, shareWith), properties))
     }
     return { accountId: account.id, state: String(account.view.states.Mailbox), list, notFound }
   }
@@ -251,7 +273,7 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
     for (const [cid, obj] of order)
       await result.each('create', cid, ctx, async () => {
         const unknown = Object.keys(obj).filter(
-          (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'].includes(k),
+          (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed', 'shareWith'].includes(k),
         )
         if (unknown.length)
           throw invalidProperties(
@@ -273,11 +295,20 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
         if (typeof obj.sortOrder === 'number' && obj.sortOrder !== mb.sortOrder)
           await account.store.updateMailbox(mb.id, { sortOrder: obj.sortOrder }, origin, ctx.signal)
         if (obj.isSubscribed === true) await account.store.subscribe(mb.name, true, ctx.signal)
+        const shares =
+          obj.shareWith === undefined || obj.shareWith === null
+            ? []
+            : shareWithChanges('mailbox', {}, obj.shareWith, account.owner.principalId)
+        await writeShares(account, mb.id, shares, ctx)
         await view.sync(ctx.signal)
         ctx.createdIds.set(cid, mb.id)
-        const made = view.mailboxes.get(mb.id) as MailboxInfo
-        const full2 = mailboxObject(account, made, await account.store.myRights(mb.id, ctx.signal))
+        // a sharee holding only `k` on the parent may not see what it created (RFC 4314 §5.1.1, SH45)
+        const made = view.mailboxes.get(mb.id) ?? mb
+        const rights = await account.store.myRights(mb.id, ctx.signal)
+        const full2 = mailboxObject(account, made, rights, await shareWithFor(account, mb.id, rights, ctx))
+        const normalised = normalisedShareWith('mailbox', shares, full2.shareWith)
         result.created[cid] = {
+          ...(normalised ? { shareWith: normalised } : {}),
           id: mb.id,
           sortOrder: full2.sortOrder,
           totalEmails: full2.totalEmails,
@@ -293,11 +324,20 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
       await result.each('update', rawId, ctx, async () => {
         const mb = view.mailboxes.get(id)
         if (!mb) throw new SetError('notFound')
+        const rights = await account.store.myRights(mb.id, ctx.signal)
+        const currentShares = await shareWithFor(account, mb.id, rights, ctx)
+        const sharing = Object.keys(patch).some((k) => k === 'shareWith' || k.startsWith('shareWith/'))
+        if (sharing && !rights.includes('a')) throw new SetError('forbidden', 'changing shareWith needs mayShare')
+        const shares = sharing
+          ? shareWithChanges(
+              'mailbox',
+              currentShares ?? {},
+              patchedShareWith(currentShares, patch),
+              account.owner.principalId,
+            )
+          : []
         // RFC 8620 §5.3: server-set properties may come back in a patch when they equal the current value
-        const current = mailboxObject(account, mb, await account.store.myRights(mb.id, ctx.signal)) as Record<
-          string,
-          unknown
-        >
+        const current = mailboxObject(account, mb, rights) as Record<string, unknown>
         const readOnly: string[] = []
         for (const p of ['id', 'totalEmails', 'unreadEmails', 'totalThreads', 'unreadThreads', 'myRights']) {
           if (!(p in patch)) continue
@@ -316,6 +356,7 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
           (k) => !['name', 'parentId', 'role', 'sortOrder', 'isSubscribed'].includes(k),
         )
         if (bad.length) throw invalidProperties(bad)
+        await writeShares(account, mb.id, shares, ctx)
         const mailboxPatch: { specialUse?: SpecialUse[]; sortOrder?: number } = {}
         if ('role' in patch && patch.role !== roleOf(mb)) {
           if (mb.name === 'INBOX' || patch.role === 'inbox')
@@ -353,7 +394,10 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
           await account.store.subscribe((view.mailboxes.get(id) ?? current).name, patch.isSubscribed, ctx.signal)
         }
         await view.sync(ctx.signal)
-        result.updated[rawId] = null
+        const normalised = shares.length
+          ? normalisedShareWith('mailbox', shares, await shareWithFor(account, mb.id, rights, ctx))
+          : null
+        result.updated[rawId] = normalised ? { shareWith: normalised } : null
       })
     }
     const removeEmails = optBool(args, 'onDestroyRemoveEmails', false)
@@ -364,6 +408,7 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
         const mb = view.mailboxes.get(id)
         if (!mb) throw new SetError('notFound')
         if (mb.name === 'INBOX') throw new SetError('forbidden', 'the inbox cannot be destroyed')
+        if (!(await account.store.myRights(id, ctx.signal)).includes('x')) throw new SetError('forbidden', 'needs mayDelete')
         if (childrenOf(account, id).length) throw new SetError('mailboxHasChild')
         if (view.mailboxCounts(id).totalEmails && !removeEmails) throw new SetError('mailboxHasEmail')
         await emptyMailbox(account, id, ctx)

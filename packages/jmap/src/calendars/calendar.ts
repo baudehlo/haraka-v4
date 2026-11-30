@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Collection, CollectionId, CollectionPatch } from '@haraka/groupware'
+import type { VisibleCollection } from '@haraka/store'
 import { type Args, isObject, optBool, optStr, str } from '../args.ts'
 import { setDefault } from '../contacts.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
@@ -18,6 +19,16 @@ import {
 import { CALENDARS } from './events.ts'
 import { type Groupware, gwChanges, gwState, gwTry, visibleCollections } from './gw.ts'
 import { isZone } from './time.ts'
+import {
+  isView,
+  myRightsOf,
+  normalisedShareWith,
+  patchedShareWith,
+  rightsOn,
+  shareWithChanges,
+  shareWithOf,
+  writeCollectionShares,
+} from '../share.ts'
 
 export const CALENDAR_PROPERTIES = [
   'id',
@@ -36,18 +47,7 @@ export const CALENDAR_PROPERTIES = [
   'myRights',
 ]
 
-/** The owner's rights (draft-35 §4); sharing (RFC 9670) is not offered, so `mayShare` is false. */
-const OWNER_RIGHTS = {
-  mayReadFreeBusy: true,
-  mayReadItems: true,
-  mayWriteAll: true,
-  mayWriteOwn: true,
-  mayUpdatePrivate: true,
-  mayRSVP: true,
-  mayShare: false,
-  mayDelete: true,
-}
-
+/** draft-35 §4: `myRights` from the RFC 4314 letters (SH1); `shareWith` for holders of `a` only (SH42). */
 export function calendarOf(c: Collection): Record<string, unknown> {
   return {
     id: c.id,
@@ -62,8 +62,8 @@ export function calendarOf(c: Collection): Record<string, unknown> {
     defaultAlertsWithTime: c.defaultAlertsWithTime,
     defaultAlertsWithoutTime: c.defaultAlertsWithoutTime,
     timeZone: c.timeZone,
-    shareWith: null,
-    myRights: OWNER_RIGHTS,
+    shareWith: shareWithOf('calendar', 'acl' in c ? (c as VisibleCollection).acl : null),
+    myRights: myRightsOf('calendar', rightsOn(c)),
   }
 }
 
@@ -95,7 +95,6 @@ function calendarPatch(o: Readonly<Record<string, unknown>>): CollectionPatch & 
   for (const k of ['defaultAlertsWithTime', 'defaultAlertsWithoutTime'])
     if (o[k] !== undefined && !isDefaultAlerts(o[k])) bad.push(k)
   if (o.timeZone !== undefined && o.timeZone !== null && !isZone(o.timeZone)) bad.push('timeZone')
-  if (o.shareWith !== undefined && o.shareWith !== null) bad.push('shareWith')
   for (const k of Object.keys(o)) if (!CALENDAR_PROPERTIES.includes(k)) bad.push(k)
   if (bad.length) throw invalidProperties(bad)
   return {
@@ -151,8 +150,10 @@ export function calendarMethodsOf(resolve: AccountResolver, gw: Groupware): [str
     for (const [cid, obj] of Object.entries(create))
       await result.each('create', cid, ctx, async () => {
         for (const p of SERVER_SET) if (p in obj) throw invalidProperties([p], 'server-set')
+        const { shareWith, ...props } = obj
+        const shares = shareWith === undefined || shareWith === null ? [] : shareWithChanges('calendar', {}, shareWith, account.owner.principalId)
         const { displayName, timeZone, description, color, sortOrder, includeInAvailability, ...rest } =
-          calendarPatch(obj)
+          calendarPatch(props)
         const made = await gwTry(async () => {
           const c = await store.createCollection(
             {
@@ -169,12 +170,17 @@ export function calendarMethodsOf(resolve: AccountResolver, gw: Groupware): [str
             origin,
             ctx.signal,
           )
-          return store.updateCollection(c.id, rest, origin, ctx.signal)
+          await writeCollectionShares(store, c.id, shares, origin, ctx.signal)
+          // a delegate holding only the template's `k` keeps no per-user state on what it created (SH11)
+          if (isView(store) && !store.isOwner && !rightsOn(c).includes('l')) return c
+          const updated = await store.updateCollection(c.id, rest, origin, ctx.signal)
+          return isView(store) ? store.collection(c.id, ctx.signal) : updated
         })
         calendars.set(made.id, made)
         ctx.createdIds.set(cid, made.id)
         const { name: _n, ...serverSet } = calendarOf(made)
-        result.created[cid] = serverSet
+        const normalised = normalisedShareWith('calendar', shares, serverSet.shareWith as never)
+        result.created[cid] = { ...serverSet, ...(normalised ? { shareWith: normalised } : {}) }
       })
     for (const [rawId, patch] of Object.entries(update))
       await result.each('update', rawId, ctx, async () => {
@@ -182,16 +188,38 @@ export function calendarMethodsOf(resolve: AccountResolver, gw: Groupware): [str
         const current = calendars.get(id)
         if (!current) throw new SetError('notFound')
         const before = calendarOf(current)
+        const rights = rightsOn(current)
+        const sharing = Object.keys(patch).some((k) => k === 'shareWith' || k.startsWith('shareWith/'))
+        if (sharing && !rights.includes('a')) throw new SetError('forbidden', 'changing shareWith needs mayShare')
+        const currentShares = before.shareWith as ReturnType<typeof shareWithOf>
+        const shares = sharing
+          ? shareWithChanges(
+              'calendar',
+              currentShares ?? {},
+              patchedShareWith(currentShares, patch),
+              account.owner.principalId,
+            )
+          : []
         const ro = patchedProperties(patch).filter(
           (p) => SERVER_SET.includes(p) && JSON.stringify(applyPatch(before, patch)[p]) !== JSON.stringify(before[p]),
         )
         if (ro.length) throw invalidProperties(ro, 'server-set')
-        const { id: _id, isDefault: _d, myRights: _r, ...rest } = applyPatch(before, patch)
-        const next = await gwTry(() =>
-          store.updateCollection(id as CollectionId, calendarPatch(rest), origin, ctx.signal),
-        )
+        const { id: _id, isDefault: _d, myRights: _r, shareWith: _s, ...rest } = applyPatch(before, patch)
+        // only what changed: a sharee changes its own per-user values without `x` (DESIGN §4)
+        const full = calendarPatch(rest)
+        const changed = Object.fromEntries(
+          Object.entries(full).filter(
+            ([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k === 'displayName' ? 'name' : k]),
+          ),
+        ) as CollectionPatch
+        await gwTry(() => writeCollectionShares(store, id as CollectionId, shares, origin, ctx.signal))
+        const updated = Object.keys(changed).length
+          ? await gwTry(() => store.updateCollection(id as CollectionId, changed, origin, ctx.signal))
+          : current
+        const next = isView(store) ? await store.collection(id as CollectionId, ctx.signal) : updated
         calendars.set(id, next)
-        result.updated[rawId] = null
+        const normalised = normalisedShareWith('calendar', shares, calendarOf(next).shareWith as never)
+        result.updated[rawId] = normalised ? { shareWith: normalised } : null
       })
     for (const rawId of destroy)
       await result.each('destroy', rawId, ctx, async () => {
@@ -199,6 +227,7 @@ export function calendarMethodsOf(resolve: AccountResolver, gw: Groupware): [str
         const current = calendars.get(id)
         if (!current) throw new SetError('notFound')
         if (current.role === 'default') throw new SetError('forbidden', 'the default calendar cannot be destroyed')
+        if (!rightsOn(current).includes('x')) throw new SetError('forbidden', 'needs mayDelete')
         if (!removeEvents)
           for await (const page of store.get(current.id, null, {}, ctx.signal))
             if (page.length) throw new SetError('calendarHasEvent')

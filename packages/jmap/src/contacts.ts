@@ -11,6 +11,7 @@ import {
   vcardCodec,
 } from '@haraka/groupware'
 import type { Card } from '@haraka/groupware'
+import type { VisibleCollection } from '@haraka/store'
 import { type Args, isObject, optBool, optInt, optObject, optStr, optStrList, optUint, str } from './args.ts'
 import { type JmapAccount, METADATA_ROOT } from './account.ts'
 import { blobBytes, resolveBlob } from './blob.ts'
@@ -24,6 +25,16 @@ import {
   visibleCollections,
 } from './calendars/gw.ts'
 import type { MethodContext, MethodSpec } from './dispatch.ts'
+import {
+  isView,
+  myRightsOf,
+  normalisedShareWith,
+  patchedShareWith,
+  rightsOn,
+  shareWithChanges,
+  shareWithOf,
+  writeCollectionShares,
+} from './share.ts'
 import { invalidProperties, MethodError, SetError } from './errors.ts'
 import { utcDate } from './mail/headers.ts'
 import { CAP } from './protocol.ts'
@@ -50,7 +61,6 @@ export const ADDRESS_BOOK_PROPERTIES = [
   'myRights',
 ]
 
-const OWNER_RIGHTS = { mayRead: true, mayWrite: true, mayShare: false, mayDelete: true }
 const VCARD_TYPE = 'text/vcard; charset=utf-8'
 
 /** A ContactCard as JMAP shows it: the stored vCard's JSContact view plus `id` and `addressBookIds`. */
@@ -71,8 +81,6 @@ function book(o: Readonly<Record<string, unknown>>): {
   if (!Number.isSafeInteger(sortOrder) || (sortOrder as number) < 0 || (sortOrder as number) >= 2 ** 31)
     bad.push('sortOrder')
   if (o.isSubscribed !== undefined && typeof o.isSubscribed !== 'boolean') bad.push('isSubscribed')
-  // RFC 9670 sharing is not supported: shareWith stays null
-  if (o.shareWith !== undefined && o.shareWith !== null) bad.push('shareWith')
   for (const k of Object.keys(o)) if (!ADDRESS_BOOK_PROPERTIES.includes(k)) bad.push(k)
   if (bad.length) throw invalidProperties(bad)
   return {
@@ -83,6 +91,7 @@ function book(o: Readonly<Record<string, unknown>>): {
   }
 }
 
+/** RFC 9610 §2: `myRights` from the RFC 4314 letters (SH1); `shareWith` for holders of `a` only (SH42). */
 function bookOf(c: Collection): Record<string, unknown> {
   return {
     id: c.id,
@@ -91,8 +100,8 @@ function bookOf(c: Collection): Record<string, unknown> {
     sortOrder: c.sortOrder,
     isDefault: c.role === 'default',
     isSubscribed: c.isSubscribed,
-    shareWith: null,
-    myRights: OWNER_RIGHTS,
+    shareWith: shareWithOf('addressbook', 'acl' in c ? (c as VisibleCollection).acl : null),
+    myRights: myRightsOf('addressbook', rightsOn(c)),
   }
 }
 
@@ -471,12 +480,18 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
     const result = new SetResult()
     const removeContents = optBool(args, 'onDestroyRemoveContents', false)
     const books = new Map((await visibleCollections(store, 'addressbook', ctx.signal)).map((c) => [c.id as string, c]))
+    const refetch = async (c: Collection) => (isView(store) ? store.collection(c.id, ctx.signal) : c)
     for (const [cid, obj] of Object.entries(create))
       await result.each('create', cid, ctx, async () => {
         for (const p of ['id', 'isDefault', 'myRights']) if (p in obj) throw invalidProperties([p], 'server-set')
-        const v = book(obj)
-        const c = await gwTry(() =>
-          store.createCollection(
+        const { shareWith, ...props } = obj
+        const shares =
+          shareWith === undefined || shareWith === null
+            ? []
+            : shareWithChanges('addressbook', {}, shareWith, account.owner.principalId)
+        const v = book(props)
+        const made = await gwTry(async () => {
+          const c = await store.createCollection(
             {
               kind: 'addressbook',
               name: randomUUID(),
@@ -486,35 +501,58 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
             },
             origin,
             ctx.signal,
-          ),
-        )
-        const made = v.isSubscribed
-          ? c
-          : await store.updateCollection(c.id, { isSubscribed: false }, origin, ctx.signal)
+          )
+          await writeCollectionShares(store, c.id, shares, origin, ctx.signal)
+          // a delegate holding only the template's `k` keeps no per-user state on what it created (SH11)
+          if (isView(store) && !store.isOwner && !rightsOn(c).includes('l')) return c
+          return refetch(v.isSubscribed ? c : await store.updateCollection(c.id, { isSubscribed: false }, origin, ctx.signal))
+        })
         books.set(made.id, made)
         ctx.createdIds.set(cid, made.id)
         const { name: _n, ...serverSet } = bookOf(made)
-        result.created[cid] = serverSet
+        const normalised = normalisedShareWith('addressbook', shares, serverSet.shareWith as never)
+        result.created[cid] = { ...serverSet, ...(normalised ? { shareWith: normalised } : {}) }
       })
     for (const [rawId, patch] of Object.entries(update))
       await result.each('update', rawId, ctx, async () => {
         const id = ctx.resolveId(rawId)
         const current = books.get(id)
         if (!current) throw new SetError('notFound')
+        const before = bookOf(current)
+        const sharing = Object.keys(patch).some((k) => k === 'shareWith' || k.startsWith('shareWith/'))
+        if (sharing && !rightsOn(current).includes('a'))
+          throw new SetError('forbidden', 'changing shareWith needs mayShare')
+        const currentShares = before.shareWith as ReturnType<typeof shareWithOf>
+        const shares = sharing
+          ? shareWithChanges(
+              'addressbook',
+              currentShares ?? {},
+              patchedShareWith(currentShares, patch),
+              account.owner.principalId,
+            )
+          : []
         const ro = patchedProperties(patch).filter((p) => ['id', 'isDefault', 'myRights'].includes(p))
         if (ro.length) throw invalidProperties(ro, 'server-set')
-        const { id: _id, isDefault: _d, myRights: _r, ...rest } = applyPatch(bookOf(current), patch)
+        const { id: _id, isDefault: _d, myRights: _r, shareWith: _s, ...rest } = applyPatch(before, patch)
         const v = book(rest)
-        const next = await gwTry(() =>
-          store.updateCollection(
-            id as CollectionId,
-            { displayName: v.name, description: v.description, sortOrder: v.sortOrder, isSubscribed: v.isSubscribed },
-            origin,
-            ctx.signal,
-          ),
+        // only what changed: a sharee changes its own subscription without `x` (DESIGN §4)
+        const changed = Object.fromEntries(
+          Object.entries({
+            displayName: v.name,
+            description: v.description,
+            sortOrder: v.sortOrder,
+            isSubscribed: v.isSubscribed,
+          }).filter(([k, x]) => x !== before[k === 'displayName' ? 'name' : k]),
+        )
+        await gwTry(() => writeCollectionShares(store, id as CollectionId, shares, origin, ctx.signal))
+        const next = await refetch(
+          Object.keys(changed).length
+            ? await gwTry(() => store.updateCollection(id as CollectionId, changed, origin, ctx.signal))
+            : current,
         )
         books.set(id, next)
-        result.updated[rawId] = null
+        const normalised = normalisedShareWith('addressbook', shares, bookOf(next).shareWith as never)
+        result.updated[rawId] = normalised ? { shareWith: normalised } : null
       })
     for (const rawId of destroy)
       await result.each('destroy', rawId, ctx, async () => {
@@ -522,6 +560,7 @@ export function contactMethods(resolve: AccountResolver, gw: Groupware): [string
         const current = books.get(id)
         if (!current) throw new SetError('notFound')
         if (current.role === 'default') throw new SetError('forbidden', 'the default address book cannot be destroyed')
+        if (!rightsOn(current).includes('x')) throw new SetError('forbidden', 'needs mayDelete')
         if (!removeContents)
           for await (const page of store.get(current.id, null, {}, ctx.signal))
             if (page.length) throw new SetError('addressBookHasContents')

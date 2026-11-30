@@ -105,8 +105,9 @@ export class Groupware {
     let o = this.#open.get(account)
     if (!o) {
       const store = (async () => {
-        const s = await this.service.open(account.id, signal)
-        await this.#onOpen?.(account, s, signal)
+        // the server's accounts open the actor's GroupwareView (SH14); a bare account is its owner's own
+        const s = await (account.access ? account.access.groupware(signal) : this.service.open(account.id, signal))
+        if (account.isOwn) await this.#onOpen?.(account, s, signal)
         return s
       })()
       o = { store, tokens: null }
@@ -117,8 +118,15 @@ export class Groupware {
     return o
   }
 
-  store(account: JmapAccount, signal?: Cancellable): Promise<GroupwareStore> {
-    return this.#opened(account, signal).store
+  /** The account's groupware as the user sees it; `accountNotSupportedByMethod` when it reaches none there. */
+  async store(account: JmapAccount, signal?: Cancellable): Promise<GroupwareStore> {
+    try {
+      return await this.#opened(account, signal).store
+    } catch (err) {
+      if (err instanceof GroupwareError && err.code === 'GW_NO_COLLECTION')
+        throw new MethodError('accountNotSupportedByMethod', `no calendars or address books in account ${account.id}`)
+      throw err
+    }
   }
 
   origin(ctx: Pick<MethodContext, 'principal'>): GroupwareOrigin {

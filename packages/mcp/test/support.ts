@@ -2,7 +2,14 @@ import type { AccountId, PrincipalId } from '@haraka/core'
 import { createLogger, textSink } from '@haraka/core'
 import type { Principal } from '@haraka/auth'
 import { recurrenceExpander } from '@haraka/groupware'
-import { createJmapServer, type JmapServer, type SchedulingSender, tokenAuthenticator } from '@haraka/jmap'
+import {
+  createJmapServer,
+  type JmapServer,
+  principalFromDirectory,
+  type SchedulingSender,
+  tokenAuthenticator,
+  type UsersDirectory,
+} from '@haraka/jmap'
 import { messageIndexer } from '@haraka/message-index'
 import type { EnqueueRequest, QueueItem, QueueStore } from '@haraka/queue'
 import {
@@ -13,8 +20,10 @@ import {
   createMemoryDriver,
   createMemoryGroupwareDriver,
   createStoreService,
+  type SharingService,
   type StoreService,
 } from '@haraka/store'
+import { testSharing } from '../../jmap/test/support.ts'
 import type { QueueId } from '@haraka/core'
 import { createMcpServer, type McpServer, type McpServerOptions } from '../src/server.ts'
 import { type Caller, expandScopes, type Scope, SCOPES, type Tool } from '../src/tools.ts'
@@ -77,6 +86,8 @@ export function memoryQueue(): QueueStore & { readonly items: { req: EnqueueRequ
 
 export interface World {
   readonly store: StoreService
+  readonly sharing: SharingService
+  readonly directory: UsersDirectory
   readonly jmap: JmapServer
   readonly queue: ReturnType<typeof memoryQueue>
   readonly logs: string[]
@@ -94,16 +105,19 @@ export async function world(opts: { schedule?: SchedulingSender } = {}): Promise
     notifier: createInProcessNotifier(),
     indexer: messageIndexer,
   })
-  const groupware = createGroupwareService({
-    driver: createMemoryGroupwareDriver(),
-    notifier: createInProcessNotifier(),
-  })
+  const gwDriver = createMemoryGroupwareDriver()
+  const notifier = createInProcessNotifier()
+  const groupware = createGroupwareService({ driver: gwDriver, notifier })
   const logs: string[] = []
   const log = createLogger({ sinks: [textSink((l) => logs.push(l))], level: 'debug' }, { scope: 'boot' })
   const queue = memoryQueue()
+  const shared = testSharing(store, groupware, gwDriver, notifier, tokenAuthenticator(new Map()))
+  shared.directory.register(principalFromDirectory(ALICE) as NonNullable<ReturnType<typeof principalFromDirectory>>)
   const jmap = createJmapServer({
     store,
-    authenticate: tokenAuthenticator(new Map()),
+    authenticate: shared.authenticate,
+    sharing: shared.sharing,
+    principals: shared.directory.principals,
     log,
     queue: () => queue,
     hostname: 'test.example',
@@ -114,6 +128,8 @@ export async function world(opts: { schedule?: SchedulingSender } = {}): Promise
   let account: AccountStore | null = null
   return {
     store,
+    sharing: shared.sharing,
+    directory: shared.directory,
     jmap,
     queue,
     logs,
@@ -149,6 +165,7 @@ export async function world(opts: { schedule?: SchedulingSender } = {}): Promise
       await account?.close()
       await groupware.close()
       await store.close()
+      await notifier.close()
     },
   }
 }
