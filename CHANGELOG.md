@@ -25,11 +25,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(haraka): SIGUSR2 restarts workers one by one
 - feat(legacy): load v3 renamed plugin names
 - feat(plugin-bundled): native auth_proxy and auth_bridge
+- feat(plugin-bundled): native auth_vpopmaild
+- feat(plugin-bundled): smtp_forward routes outbound mail
+- fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts
 - feat(store): groupware store on all drivers
 - feat: add groupware iCalendar/vCard codec
 - feat(dav): WebDAV core and CardDAV
 - feat(haraka): compose the groupware store
+- feat(jmap): JMAP Contacts on the groupware store
+- feat(jmap): JMAP Calendars (draft-35)
+- feat(dav): CalDAVTester CardDAV runner
+- fix(store-sqlite): stop store processes with open clients
+- fix(groupware): write vCard 3.0 UID as text
+- feat(auth): add principalByAccount to directories
 - feat(store-sqlite): groupware tables (schema v3)
 - feat(store-postgres): groupware tables (schema v2)
 - feat(onboard): DNS records and the DNS doctor
