@@ -3,22 +3,33 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { AccountId } from '@haraka/core'
+import { GroupwareError } from '@haraka/groupware'
 import {
   type AccountDriver,
   type DriverCapabilities,
   type EngineOptions,
   engineDriver,
+  engineGroupwareDriver,
+  GroupwareEngine,
+  type GroupwareDriver,
+  type GroupwareEngineOptions,
+  type GroupwareRunner,
+  groupwareError,
   type MailStoreDriver,
   normalizeMailboxName,
+  runSync,
   StoreEngine,
   StoreError,
   type VerifyReport,
 } from '@haraka/store'
 import { CommitRounds, GroupCommit, type GroupCommitStats } from './group-commit.ts'
+import { SqliteGroupwareTables } from './groupware-tables.ts'
 import { MIGRATIONS, SCHEMA_VERSION } from './schema.ts'
 import { SqliteTables } from './tables.ts'
 
 export interface SqliteDriverOptions extends EngineOptions {
+  /** Collection, object and Schedule-Tag ids of the groupware engine. */
+  readonly groupwareIds?: GroupwareEngineOptions['newId']
   /** One file per account under here (08 §11.2). */
   readonly dir: string
   readonly pageSize?: number
@@ -43,6 +54,8 @@ export interface SqliteDriver extends MailStoreDriver {
    * runs together and none overlaps a COMMIT. Resolves once the file is durable.
    */
   syncFile(file: string): Promise<void>
+  /** Calendars and contacts in the same account files, committed in the same groups as mail. */
+  readonly groupware: GroupwareDriver
 }
 
 export const SQLITE_CAPABILITIES: DriverCapabilities = {
@@ -66,6 +79,7 @@ interface Open {
   readonly db: DatabaseSync
   readonly gc: GroupCommit
   readonly engine: StoreEngine
+  readonly gw: SqliteGroupwareTables
   close(): Promise<void>
 }
 
@@ -161,6 +175,7 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
       db,
       gc,
       engine: new StoreEngine(account, new SqliteTables(db), opts),
+      gw: new SqliteGroupwareTables(db),
       async close() {
         await gc.drain()
         await wal?.close()
@@ -211,7 +226,42 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     }
   }
 
-  return {
+  const gwEngine = new GroupwareEngine(opts.groupwareIds ? { newId: opts.groupwareIds } : {})
+  const gwOpen = (account: AccountId): Open => {
+    try {
+      check(account)
+      return get(account)
+    } catch (err) {
+      if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX')
+        throw new GroupwareError('GW_NO_COLLECTION', `account ${account} does not exist`)
+      throw groupwareError(err)
+    }
+  }
+  const gwRunner =
+    (o: Open): GroupwareRunner =>
+    (step, _mode, signal) =>
+      o.gc.run(() => o.gw.atomic(() => runSync(step(), o.gw)), signal).catch((err: unknown) => {
+        throw groupwareError(err)
+      })
+  const groupware: GroupwareDriver = {
+    name: 'sqlite',
+    async open(account, defaults, signal) {
+      signal?.throwIfAborted()
+      const run = gwRunner(gwOpen(account))
+      if (defaults) await run(() => gwEngine.seed(defaults), 'write')
+      return engineGroupwareDriver(account, gwEngine, run, pageSize)
+    },
+    async deleteAccount(account, signal) {
+      signal?.throwIfAborted()
+      if (!fs.existsSync(accountFile(opts.dir, account))) return
+      const o = gwOpen(account)
+      await o.gc.run(() => o.gw.reset())
+    },
+    accounts: (signal) => mailDriver.accounts(signal),
+    async close() {},
+  }
+
+  const mailDriver: SqliteDriver = {
     name: 'sqlite',
     capabilities: SQLITE_CAPABILITIES,
     async open(account, signal) {
@@ -292,8 +342,10 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
             () => fsyncFile(file),
           )
         : fsyncFile(file),
+    groupware,
     async close() {
       for (const account of [...open.keys()]) await close(account)
     },
   }
+  return mailDriver
 }

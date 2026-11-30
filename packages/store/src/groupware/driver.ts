@@ -1,21 +1,23 @@
 import type { AccountId, Cancellable } from '@haraka/core'
-import type {
-  Collection,
-  CollectionId,
-  CollectionKind,
-  CollectionPatch,
-  CollectionSpec,
-  GroupwareChanges,
-  GroupwareQuery,
-  ObjectFields,
-  ObjectId,
-  ParsedObject,
-  Precondition,
-  PutResult,
-  QueryHit,
-  StoredObject,
-  SyncToken,
+import {
+  type Collection,
+  type CollectionId,
+  type CollectionKind,
+  type CollectionPatch,
+  type CollectionSpec,
+  type GroupwareChanges,
+  GroupwareError,
+  type GroupwareQuery,
+  type ObjectFields,
+  type ObjectId,
+  type ParsedObject,
+  type Precondition,
+  type PutResult,
+  type QueryHit,
+  type StoredObject,
+  type SyncToken,
 } from '@haraka/groupware'
+import { StoreError } from '../errors.ts'
 import {
   type EnginePutOptions,
   GroupwareEngine,
@@ -98,6 +100,18 @@ export interface GroupwareDriver {
   /** Accounts with groupware rows. */
   accounts(signal?: Cancellable): AsyncIterable<readonly AccountId[]>
   close(): Promise<void>
+}
+
+/**
+ * A storage failure as the `GroupwareError` the contract promises: a `StoreError` (commit, connection, schema, a store
+ * process away) becomes `GW_CORRUPT` or `GW_UNAVAILABLE`, temporary as it was.
+ */
+export function groupwareError(err: unknown): unknown {
+  if (!(err instanceof StoreError)) return err
+  return new GroupwareError(err.code === 'STORE_CORRUPT' ? 'GW_CORRUPT' : 'GW_UNAVAILABLE', err.message, {
+    cause: err,
+    temporary: err.temporary,
+  })
 }
 
 /** A `GroupwareAccountDriver` over a `GroupwareEngine`: paging, signals and the runner. */
