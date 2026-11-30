@@ -8,6 +8,7 @@ outbound
 @haraka/imap
 @haraka/pop3
 @haraka/jmap
+@haraka/dav
 @haraka/webmail
 @haraka/autoconfig
 @haraka/onboard

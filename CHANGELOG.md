@@ -23,9 +23,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(haraka): read v3 smtp.ini listen settings
 - feat(haraka): v3 CLI -l, -o, --qlist, --qstat, --qunstick
 - feat(haraka): SIGUSR2 restarts workers one by one
+- feat(legacy): load v3 renamed plugin names
+- feat(plugin-bundled): native auth_proxy and auth_bridge
 - feat: add @haraka/groupware and @haraka/dav contracts
 - feat(store): groupware store on all drivers
 - feat: add groupware iCalendar/vCard codec
+- feat(dav): WebDAV core and CardDAV
+- feat(haraka): compose the groupware store
 - feat(store-sqlite): groupware tables (schema v3)
 - feat(store-postgres): groupware tables (schema v2)
 - feat(onboard): DNS records and the DNS doctor

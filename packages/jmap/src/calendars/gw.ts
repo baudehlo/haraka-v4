@@ -1,0 +1,277 @@
+import type { Cancellable, Logger } from '@haraka/core'
+import {
+  type Collection,
+  type CollectionId,
+  type CollectionKind,
+  GroupwareError,
+  type GroupwareOrigin,
+  type GroupwareParser,
+  type GroupwareService,
+  type GroupwareStore,
+  indexWindow,
+  intlTimeZones,
+  type IndexOptions,
+  type ParsedCalendar,
+  type ParsedCard,
+  type RecurrenceExpander,
+  type SyncToken,
+  UidConflictError,
+} from '@haraka/groupware'
+import type { JmapAccount } from '../account.ts'
+import type { MethodContext } from '../dispatch.ts'
+import { MethodError, SetError } from '../errors.ts'
+
+/**
+ * JMAP state of the groupware types: the account's groupware token (d0-dav D3) with a `g` prefix, so a state from the
+ * metadata-backed contacts before the D29 migration (a mail MODSEQ stamp) is never read as a token.
+ */
+export const gwState = (token: SyncToken) => `g${token}`
+
+export function parseGwState(state: string): SyncToken | null {
+  return /^g(0|[1-9]\d{0,18})$/.test(state) ? BigInt(state.slice(1)) : null
+}
+
+export interface GroupwareOptions {
+  readonly service: GroupwareService
+  readonly parser: GroupwareParser
+  /** D2's expander: JMAP expandRecurrences and exact time-range checks of recurring events. */
+  readonly expander?: RecurrenceExpander
+  readonly log: Logger
+  /** JMAP Calendars is on (`jmap.ini [calendars] enabled`). */
+  readonly calendars?: boolean
+  /** Runs once per account, before its first use (the D29 contacts migration). */
+  readonly onOpen?: (account: JmapAccount, store: GroupwareStore, signal?: Cancellable) => Promise<void>
+}
+
+/** The newest token per kind for push (d0-dav D3: one counter for both kinds). */
+export interface KindTokens {
+  calendar: SyncToken
+  addressbook: SyncToken
+}
+
+interface Opened {
+  readonly store: Promise<GroupwareStore>
+  tokens: KindTokens | null
+}
+
+const attached = new WeakMap<JmapAccount, Groupware>()
+
+/** The groupware the server attached to an account; undefined when the server runs without one. */
+export const groupwareOf = (account: JmapAccount): Groupware | undefined => attached.get(account)
+
+/** One server's groupware service as JMAP uses it: per-account stores, parsing, origins, changes. */
+export class Groupware {
+  readonly service: GroupwareService
+  readonly parser: GroupwareParser
+  readonly expander: RecurrenceExpander | undefined
+  readonly log: Logger
+  readonly calendars: boolean
+  readonly #onOpen: GroupwareOptions['onOpen']
+  readonly #open = new WeakMap<JmapAccount, Opened>()
+
+  constructor(opts: GroupwareOptions) {
+    this.service = opts.service
+    this.parser = opts.parser
+    this.expander = opts.expander
+    this.log = opts.log
+    this.calendars = opts.calendars ?? false
+    this.#onOpen = opts.onOpen
+  }
+
+  attach(account: JmapAccount): void {
+    attached.set(account, this)
+  }
+
+  #opened(account: JmapAccount, signal?: Cancellable): Opened {
+    let o = this.#open.get(account)
+    if (!o) {
+      const store = (async () => {
+        const s = await this.service.open(account.id, signal)
+        await this.#onOpen?.(account, s, signal)
+        return s
+      })()
+      o = { store, tokens: null }
+      this.#open.set(account, o)
+      // a failed open (or migration) is retried by the next request
+      store.catch(() => this.#open.delete(account))
+    }
+    return o
+  }
+
+  store(account: JmapAccount, signal?: Cancellable): Promise<GroupwareStore> {
+    return this.#opened(account, signal).store
+  }
+
+  origin(ctx: Pick<MethodContext, 'principal'>): GroupwareOrigin {
+    return { via: 'jmap', session: null, principal: ctx.principal.principalId ?? null }
+  }
+
+  indexOptions(now: number): IndexOptions {
+    return { window: indexWindow(now), timeZones: intlTimeZones }
+  }
+
+  parseCard(bytes: Uint8Array, name: string, now: number): ParsedCard {
+    return this.parser.parseObject('addressbook', bytes, name, this.indexOptions(now))
+  }
+
+  parseCalendar(bytes: Uint8Array, name: string, now: number): ParsedCalendar {
+    return this.parser.parseObject('calendar', bytes, name, this.indexOptions(now))
+  }
+
+  /** Push: the newest token of each kind, moved on by the store's beacons. */
+  async kindTokens(account: JmapAccount): Promise<KindTokens> {
+    const o = this.#opened(account)
+    if (!o.tokens) {
+      const token = await (await o.store).token()
+      o.tokens ??= { calendar: token, addressbook: token }
+    }
+    return o.tokens
+  }
+
+  /** The groupware types' push states (RFC 8620 §7.1): each kind's newest token. */
+  async pushStates(account: JmapAccount): Promise<Record<string, string>> {
+    const t = await this.kindTokens(account)
+    const addressbook = gwState(t.addressbook)
+    const calendar = gwState(t.calendar)
+    return {
+      AddressBook: addressbook,
+      ContactCard: addressbook,
+      ...(this.calendars ? { Calendar: calendar, CalendarEvent: calendar } : {}),
+    }
+  }
+
+  /** Calls `changed` after each beacon of the account's groupware; returns the unsubscribe function. */
+  watch(account: JmapAccount, changed: () => void): () => void {
+    let stop: (() => void) | null = null
+    let stopped = false
+    this.store(account)
+      .then(async (s) => {
+        const tokens = await this.kindTokens(account)
+        if (stopped) return
+        stop = s.watch((beacon) => {
+          // a resync beacon (token 0) means beacons were lost: both kinds may have changed
+          if (beacon.token === 0n) {
+            s.token().then(
+              (t) => {
+                tokens.calendar = t
+                tokens.addressbook = t
+                changed()
+              },
+              () => {},
+            )
+            return
+          }
+          for (const kind of beacon.kinds) if (beacon.token > tokens[kind]) tokens[kind] = beacon.token
+          changed()
+        })
+      })
+      .catch((err) => this.log.warn(`groupware watch for ${account.id} failed`, err as Error))
+    return () => {
+      stopped = true
+      stop?.()
+    }
+  }
+}
+
+/** The account's collections of a kind that JMAP shows: never the scheduling inbox (RFC 6638). */
+export async function visibleCollections(
+  store: GroupwareStore,
+  kind: CollectionKind,
+  signal?: Cancellable,
+): Promise<Collection[]> {
+  return (await store.collections(kind, signal)).filter((c) => c.role !== 'inbox')
+}
+
+export interface GwChanges {
+  readonly oldState: string
+  readonly newState: string
+  readonly hasMoreChanges: boolean
+  readonly created: string[]
+  readonly updated: string[]
+  readonly destroyed: string[]
+}
+
+const PAGE = 1000
+
+/**
+ * RFC 8620 §5.2 /changes over the groupware log (d0-dav D25): `objects` of the kind, or its `collections`. A change
+ * created after `since` is `created` (and dropped when also removed); otherwise `updated` or `destroyed`.
+ */
+export async function gwChanges(
+  store: GroupwareStore,
+  kind: CollectionKind,
+  what: 'objects' | 'collections',
+  sinceState: string,
+  maxChanges: number | null,
+  signal?: Cancellable,
+): Promise<GwChanges> {
+  const since = parseGwState(sinceState)
+  if (since === null) throw new MethodError('cannotCalculateChanges', 'unknown state')
+  const current = await store.token(signal)
+  if (since > current) throw new MethodError('cannotCalculateChanges', 'state from the future')
+  const inbox = new Set((await store.collections(kind, signal)).filter((c) => c.role === 'inbox').map((c) => c.id))
+  const out = { created: [] as string[], updated: [] as string[], destroyed: [] as string[] }
+  const add = (c: { id: string; createdToken: SyncToken; removed: boolean }) => {
+    const isNew = c.createdToken > since
+    if (c.removed) {
+      if (!isNew) out.destroyed.push(c.id)
+    } else (isNew ? out.created : out.updated).push(c.id)
+  }
+  let from: SyncToken = since
+  let token: SyncToken = since
+  let more = false
+  for (;;) {
+    const limit = what === 'objects' ? (maxChanges ?? PAGE) : PAGE
+    const r = await store.changesSince({ kind }, from, limit, signal)
+    if (r.status === 'expired') throw new MethodError('cannotCalculateChanges', 'the change log was trimmed')
+    if (what === 'objects') {
+      for (const o of r.objects) if (!inbox.has(o.collection)) add(o)
+    } else for (const c of r.collections) if (c.kind === kind && !inbox.has(c.id as CollectionId)) add(c)
+    token = r.token
+    more = r.more
+    if (!more || what === 'objects') break
+    from = r.token
+  }
+  return {
+    oldState: sinceState,
+    newState: gwState(token),
+    hasMoreChanges: more,
+    ...out,
+  }
+}
+
+/** A groupware failure on one object of a /set: the SetError RFC 8620 §5.3 names for it. */
+export function gwSetError(err: unknown): SetError {
+  if (err instanceof UidConflictError)
+    return new SetError('alreadyExists', err.message, { existingId: err.existing.id })
+  if (!(err instanceof GroupwareError)) throw err
+  switch (err.code) {
+    case 'GW_NO_COLLECTION':
+    case 'GW_NO_OBJECT':
+      return new SetError('notFound', err.message)
+    case 'GW_EXISTS':
+      return new SetError('alreadyExists', err.message)
+    case 'GW_INVALID_DATA':
+    case 'GW_UNSUPPORTED':
+      return new SetError('invalidProperties', err.message)
+    case 'GW_TOO_BIG':
+      return new SetError('tooLarge', err.message)
+    case 'GW_OVER_QUOTA':
+    case 'GW_LIMIT':
+      return new SetError('overQuota', err.message)
+    case 'GW_FORBIDDEN':
+    case 'GW_PRECONDITION':
+      return new SetError('forbidden', err.message)
+    default:
+      throw err
+  }
+}
+
+/** Runs a groupware write for one /set entry, turning store refusals into SetErrors. */
+export async function gwTry<T>(op: () => Promise<T>): Promise<T> {
+  try {
+    return await op()
+  } catch (err) {
+    throw err instanceof SetError ? err : gwSetError(err)
+  }
+}
