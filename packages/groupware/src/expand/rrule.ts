@@ -65,15 +65,22 @@ const inRange = (values: readonly number[] | undefined, max: number): number[] |
 /**
  * The start times (local ms, ascending, unique) of a rule anchored at `start`. `start` itself always comes first and
  * counts towards COUNT (RFC 5545 §3.8.5.3; JSCalendar §4.3.3). Times before `from` are counted but not yielded; without
- * COUNT the periods before `from` are skipped.
+ * COUNT the periods before `from` are skipped. Generation stops after `to`.
  */
-export function* occurrences(start: number, rule: Rule, budget: Budget, from = start): Generator<number> {
+export function* occurrences(
+  start: number,
+  rule: Rule,
+  budget: Budget,
+  from = start,
+  to = Number.POSITIVE_INFINITY,
+): Generator<number> {
   const startDay = Math.floor(start / DAY_MS)
   const startSecond = Math.floor((start - startDay * DAY_MS) / 1000)
   const first = civil(startDay)
   const rank = RANK[rule.frequency]
   const interval = Math.max(1, Math.trunc(rule.interval) || 1)
-  const { count, until, byWeekNo, byYearDay, bySetPos, wkst } = rule
+  const { count, byWeekNo, byYearDay, bySetPos, wkst } = rule
+  const until = Math.min(rule.until ?? Number.POSITIVE_INFINITY, to)
   let { byMonth, byMonthDay, byDay } = rule
   if (!byWeekNo && !byYearDay && !byMonthDay && !byDay) {
     if (rank === 0) {
@@ -212,7 +219,7 @@ export function* occurrences(start: number, rule: Rule, budget: Budget, from = s
       const hour = Math.floor(second / 3600)
       const minute = Math.floor(second / 60) % 60
       candidates = []
-      if (periodStart < END_DAY * DAY_MS && (until === undefined || periodStart <= until)) {
+      if (periodStart < END_DAY * DAY_MS && periodStart <= until) {
         if (!dayMatches(dayNo)) skipTo(((dayNo + 1) * DAY_MS) / (seconds * 1000))
         else if (rank > 4 && byHour && !byHour.includes(hour)) skipTo(((dayNo * 24 + hour + 1) * 3600) / seconds)
         else if (rank > 5 && byMinute && !byMinute.includes(minute)) skipTo((dayNo * 1440 + hour * 60 + minute + 1) * 60)
@@ -223,12 +230,12 @@ export function* occurrences(start: number, rule: Rule, budget: Budget, from = s
           )
       }
     }
-    if (periodStart >= END_DAY * DAY_MS || (until !== undefined && periodStart > until)) return
+    if (periodStart >= END_DAY * DAY_MS || periodStart > until) return
     budget.spend(candidates.length)
     if (bySetPos) candidates = setPositions(candidates, bySetPos)
     for (const c of candidates) {
       if (c <= last) continue
-      if (until !== undefined && c > until) return
+      if (c > until) return
       last = c
       n++
       if (c >= from) yield c

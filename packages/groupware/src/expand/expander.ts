@@ -231,7 +231,8 @@ function* expandEvent(
   // Wall time and UTC differ by less than a day; a gap moves a time by at most a day.
   const from = (fixed ? zone.toLocal(range.start) : range.start - 3 * DAY_MS) - maxShift - longest
   const rules = rulesOf(master, zone)
-  const ids = rules.length > 0 ? merge(rules.map((r) => occurrences(start, r, budget, from))) : [start].values()
+  const to = (fixed ? zone.toLocal(range.end) : range.end + DAY_MS) - minShift
+  const ids = rules.length > 0 ? merge(rules.map((r) => occurrences(start, r, budget, from, to))) : [start].values()
   for (const rid of ids) {
     if (excluded.has(rid) || patches.has(rid)) continue
     const lowest = (fixed ? zone.toUtc(rid) : rid - DAY_MS) + minShift
