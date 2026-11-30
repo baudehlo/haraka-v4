@@ -1,7 +1,7 @@
 import { type CompiledScript, compile, includedScripts, sendingCommands } from '@haraka/sieve'
 import type { JsonSchema } from '../schema.ts'
 import { complete, type Tool, type ToolContext, ToolError, untrusted } from '../tools.ts'
-import { get, type Jmap, type JmapBackend, jmapFor, setErrors, USING } from './backend.ts'
+import { get, type Jmap, type JmapBackend, jmapFor, setErrors, USING, withAccount } from './backend.ts'
 
 const str = (description: string, extra: Partial<JsonSchema> = {}): JsonSchema => ({
   type: 'string',
@@ -168,8 +168,8 @@ async function setScheduled(
 }
 
 export function calendarTools(backend: JmapBackend): Tool[] {
-  const open = (ctx: ToolContext) => jmapFor(backend, ctx)
-  return [
+  const open = (ctx: ToolContext, args: Record<string, unknown>) => jmapFor(backend, ctx, args.account)
+  return withAccount([
     {
       name: 'calendar_list_calendars',
       title: 'List calendars',
@@ -177,8 +177,8 @@ export function calendarTools(backend: JmapBackend): Tool[] {
       scope: 'calendar:read',
       annotations: read,
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      async run(_args, ctx) {
-        return complete({ calendars: await calendarIds(open(ctx)) })
+      async run(args, ctx) {
+        return complete({ calendars: await calendarIds(open(ctx, args)) })
       },
     },
     {
@@ -201,7 +201,7 @@ export function calendarTools(backend: JmapBackend): Tool[] {
       },
       async run(args, ctx) {
         const limit = Math.min(Number(args.limit ?? ctx.limits.maxResults), ctx.limits.maxResults)
-        const { total, events } = await eventsIn(open(ctx), args, limit)
+        const { total, events } = await eventsIn(open(ctx, args), args, limit)
         return untrusted({ total, events: events.map(eventView) })
       },
     },
@@ -213,7 +213,7 @@ export function calendarTools(backend: JmapBackend): Tool[] {
       annotations: read,
       inputSchema: { type: 'object', properties: RANGE, required: ['after', 'before'], additionalProperties: false },
       async run(args, ctx) {
-        const { events } = await eventsIn(open(ctx), args, 10_000)
+        const { events } = await eventsIn(open(ctx, args), args, 10_000)
         const spans = events
           .filter((e) => e.freeBusyStatus !== 'free' && e.status !== 'cancelled')
           .map((e) => ({ start: String(e.utcStart), end: String(e.utcEnd) }))
@@ -243,7 +243,7 @@ export function calendarTools(backend: JmapBackend): Tool[] {
         additionalProperties: false,
       },
       async run(args, ctx) {
-        const jmap = open(ctx)
+        const jmap = open(ctx, args)
         let calendarId = args.calendarId as string | undefined
         if (!calendarId) {
           const cals = await calendarIds(jmap)
@@ -283,7 +283,7 @@ export function calendarTools(backend: JmapBackend): Tool[] {
         const patch = eventObject(args, false)
         if (!Object.keys(patch).length) throw new ToolError('nothing to change')
         const id = args.eventId as string
-        const { result, scheduling } = await setScheduled(open(ctx), ctx, id, { update: { [id]: patch } })
+        const { result, scheduling } = await setScheduled(open(ctx, args), ctx, id, { update: { [id]: patch } })
         const failed = setErrors(result)
         if (failed) throw new ToolError(`not updated: ${failed}`)
         return complete({ eventId: id, updated: true, ...scheduling })
@@ -304,13 +304,13 @@ export function calendarTools(backend: JmapBackend): Tool[] {
       },
       async run(args, ctx) {
         const id = args.eventId as string
-        const { result, scheduling } = await setScheduled(open(ctx), ctx, id, { destroy: [id] })
+        const { result, scheduling } = await setScheduled(open(ctx, args), ctx, id, { destroy: [id] })
         const failed = setErrors(result)
         if (failed) throw new ToolError(`not deleted: ${failed}`)
         return complete({ eventId: id, deleted: true, ...scheduling })
       },
     },
-  ]
+  ])
 }
 
 const CARD_PROPERTIES = ['id', 'name', 'emails', 'phones', 'organizations', 'notes']
@@ -351,8 +351,8 @@ const CARD_FIELDS = {
 } satisfies Record<string, JsonSchema>
 
 export function contactTools(backend: JmapBackend): Tool[] {
-  const open = (ctx: ToolContext) => jmapFor(backend, ctx)
-  return [
+  const open = (ctx: ToolContext, args: Record<string, unknown>) => jmapFor(backend, ctx, args.account)
+  return withAccount([
     {
       name: 'contacts_search',
       title: 'Search contacts',
@@ -369,7 +369,7 @@ export function contactTools(backend: JmapBackend): Tool[] {
       },
       async run(args, ctx) {
         const limit = Math.min(Number(args.limit ?? ctx.limits.maxResults), ctx.limits.maxResults)
-        const r = await open(ctx).run(USING.contacts, [
+        const r = await open(ctx, args).run(USING.contacts, [
           [
             'ContactCard/query',
             {
@@ -399,7 +399,7 @@ export function contactTools(backend: JmapBackend): Tool[] {
       annotations: write,
       inputSchema: { type: 'object', properties: CARD_FIELDS, required: ['name'], additionalProperties: false },
       async run(args, ctx) {
-        const jmap = open(ctx)
+        const jmap = open(ctx, args)
         const books = get(
           await jmap.run(USING.contacts, [['AddressBook/get', { properties: ['id', 'isDefault'] }, 'b']]),
           'b',
@@ -429,7 +429,7 @@ export function contactTools(backend: JmapBackend): Tool[] {
       async run(args, ctx) {
         const patch = cardObject(args)
         if (!Object.keys(patch).length) throw new ToolError('nothing to change')
-        const r = await open(ctx).run(USING.contacts, [
+        const r = await open(ctx, args).run(USING.contacts, [
           ['ContactCard/set', { update: { [args.contactId as string]: patch } }, 's'],
         ])
         const failed = setErrors(get(r, 's'))
@@ -437,7 +437,7 @@ export function contactTools(backend: JmapBackend): Tool[] {
         return complete({ contactId: args.contactId, updated: true })
       },
     },
-  ]
+  ])
 }
 
 type StoredScript = { id: string; name: string; blobId: string; isActive: boolean }

@@ -37,7 +37,8 @@ export interface DispatchOptions {
   readonly principal: JmapPrincipal
   readonly log: Logger
   readonly signal: Cancellable
-  readonly sessionState: () => string
+  /** Read after the calls ran, so a request that changed the user's accounts reports the new state. */
+  readonly sessionState: () => string | Promise<string>
 }
 
 /** RFC 8620 §3.3 validation of the Request object; throws the request-level error. */
@@ -184,6 +185,6 @@ export async function dispatch(request: JmapRequest, opts: DispatchOptions): Pro
   return {
     methodResponses: responses,
     ...(request.createdIds !== undefined ? { createdIds: Object.fromEntries(createdIds) } : {}),
-    sessionState: opts.sessionState(),
+    sessionState: await opts.sessionState(),
   }
 }

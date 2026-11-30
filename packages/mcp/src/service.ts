@@ -40,6 +40,11 @@ export function mcpServiceFactory(options: McpServiceOptions = {}): ServiceFacto
         if (!server) throw new ToolError('JMAP is not running on this server')
         return server.call(principal, request, signal)
       },
+      session(principal, signal) {
+        const server = ctx.services.find(jmapServerRef)
+        if (!server) throw new ToolError('JMAP is not running on this server')
+        return server.session(principal, signal)
+      },
     }
     /** The admin API in process, as the caller: a bearer session for the call, so the API's own role checks apply. */
     const admin: AdminFetch = async (path, init, toolCtx) => {

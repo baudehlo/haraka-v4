@@ -3,9 +3,22 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
 import type { QueueStore } from '@haraka/queue'
-import type { StoreService } from '@haraka/store'
+import {
+  type AccessibleAccount,
+  type Actor,
+  type PrincipalResolver,
+  type SharingPrincipal,
+  type SharingService,
+  StoreError,
+  type StoreService,
+} from '@haraka/store'
 import { createGroupwareParser, type GroupwareService, type RecurrenceExpander } from '@haraka/groupware'
 import { JmapAccount } from './account.ts'
+import { DELEGATION_CAPABILITY, delegationMethods } from './delegation.ts'
+import { AVAILABILITY_CAPABILITY, MAX_AVAILABILITY_DAYS, principalMethods } from './principals.ts'
+import { shareNotificationMethods, shareNotificationStates } from './share-notification.ts'
+import { JMAP_SHARING_CAPABILITIES, jmapPrincipalId } from './sharing.ts'
+import { principalIdOf, standaloneSharing } from './standalone.ts'
 import type { Authenticator } from './auth.ts'
 import { blobBytes, blobMethods, resolveBlob, storeUpload, UploadTooLarge } from './blob.ts'
 import { dispatch, type MethodContext, type MethodSpec, parseRequest } from './dispatch.ts'
@@ -19,8 +32,15 @@ import { COLLATIONS, queryMethods } from './mail/query.ts'
 import { defaultRoute, MAX_DELAYED_SEND, type SubmissionRoute, submissionMethods } from './mail/submission.ts'
 import { snippetMethods, threadMethods } from './mail/thread.ts'
 import { vacationMethods } from './mail/vacation.ts'
-import { CAP, type CoreLimits, DEFAULT_LIMITS, type JmapPrincipal, type JmapResponse } from './protocol.ts'
-import { type Changed, PushHub, type TypeState } from './push/hub.ts'
+import {
+  CAP,
+  type CoreLimits,
+  DEFAULT_LIMITS,
+  type JmapPrincipal,
+  type JmapResponse,
+  type SessionObject,
+} from './protocol.ts'
+import { type Changed, PushHub, type TypeState, viewKey } from './push/hub.ts'
 import { toBase64url } from './push/base64url.ts'
 import { WebPush } from './push/subscription.ts'
 import type { VapidKeys } from './push/vapid.ts'
@@ -81,8 +101,41 @@ export interface JmapServerOptions {
   readonly calendars?: boolean
   /** draft-35 §1.5.1 account limits; default `DEFAULT_CALENDAR_LIMITS`. */
   readonly calendarLimits?: Partial<CalendarLimits>
+  /**
+   * The access layer (docs/s0-share/DESIGN.md §3): every account, the user's own included, opens through it. A
+   * mail-only server may leave it out: it then makes a standalone one whose directory is the authenticated users
+   * (`standaloneSharing`). Required with `groupware`.
+   */
+  readonly sharing?: SharingService
+  /** The directory for Principal/get and /query (RFC 9670); required with `sharing`. */
+  readonly principals?: PrincipalResolver
+  /** `store.ini [sharing] users_may_share_with_anyone`: the `anyone` principal's `mayShareWith`. */
+  readonly shareWithAnyone?: boolean
   readonly now?: () => number
 }
+
+/** How long a user's account list is trusted when no access change was announced (group memberships, SH8). */
+const ACCOUNTS_TTL_MS = 10_000
+
+/** One authenticated user: its sharing actor and the accounts it reaches, refreshed by `watchAccess`. */
+interface UserState {
+  readonly actor: Actor
+  accounts: readonly AccessibleAccount[] | null
+  at: number
+  generation: number
+  lastUsed: number
+  readonly onAccess: Set<() => void>
+  stop: () => void
+}
+
+/** A directory principal as a JMAP user (the owner of a shared account). */
+export const jmapUserOf = (p: SharingPrincipal): JmapPrincipal => ({
+  username: p.name,
+  accountId: p.account as AccountId,
+  principalId: p.id,
+  name: p.displayName ?? p.name,
+  emails: p.emails,
+})
 
 export const PATHS = {
   wellKnown: '/.well-known/jmap',
@@ -160,6 +213,8 @@ export interface JmapServer {
    * state and push (the MCP tools use it). Throws the RequestError of a malformed request or a full slot.
    */
   call(principal: JmapPrincipal, request: unknown, signal?: Cancellable): Promise<JmapResponse>
+  /** The RFC 8620 session object for `principal`, as GET /jmap/session answers it (URLs from `publicUrl`). */
+  session(principal: JmapPrincipal, signal?: Cancellable): Promise<SessionObject>
   /** RFC 8887: the `upgrade` event of a node:http server for `/jmap/ws`. */
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>
   /** Open accounts and live push channels. */
@@ -172,15 +227,25 @@ export interface JmapServer {
 export function createJmapServer(opts: JmapServerOptions): JmapServer {
   const limits: CoreLimits = { ...DEFAULT_LIMITS, ...opts.limits }
   const now = opts.now ?? Date.now
-  const accounts = new Map<AccountId, JmapAccount>()
-  const opening = new Map<AccountId, Promise<JmapAccount>>()
+  /** Open accounts by `viewKey(user, account)`: each user sees an account through its own sharing views. */
+  const accounts = new Map<string, JmapAccount>()
+  const opening = new Map<string, Promise<JmapAccount>>()
   const inFlight = new Map<string, number>()
   const uploadsInFlight = new Map<string, number>()
   const channels = new Set<() => void>()
-  const owners = new Map<AccountId, JmapPrincipal>()
   let closed = false
-  // every account a channel subscribes to was opened first, so its owner is known
-  const hub = new PushHub((id) => openAccount(owners.get(id) as JmapPrincipal), opts.log)
+  // calendar and address-book ACLs live in the groupware store's own sharing rows: those need the real service
+  if (opts.sharing ? !opts.principals : opts.groupware)
+    throw new Error('createJmapServer: groupware needs sharing, and sharing needs principals')
+  const standalone = opts.sharing ? null : standaloneSharing(opts.store)
+  const sharing = opts.sharing ?? (standalone as NonNullable<typeof standalone>).sharing
+  const principals = opts.principals ?? (standalone as NonNullable<typeof standalone>).principals
+  const hub = new PushHub(
+    (user, id) => openAccount(user, id),
+    opts.log,
+    20,
+    (account) => shareNotificationStates(account, sharing),
+  )
   const webPush = new WebPush({
     hub,
     log: opts.log,
@@ -208,43 +273,150 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   const alerts = groupware && calendarsOn ? new CalendarAlerts(groupware, now) : null
   const calendarLimits: CalendarLimits = { ...DEFAULT_CALENDAR_LIMITS, ...opts.calendarLimits }
 
-  const idleMs = opts.accountIdleMs ?? 600_000
-  function evictIdle() {
-    const before = now() - idleMs
-    for (const [id, account] of accounts)
-      if (account.lastUsed < before && !hub.watching(id)) {
-        accounts.delete(id)
-        account.store.close().catch((err) => opts.log.warn(`closing idle account ${id} failed`, err as Error))
-      }
-  }
+  const users = new Map<string, Promise<UserState>>()
 
-  async function openAccount(principal: JmapPrincipal): Promise<JmapAccount> {
-    evictIdle()
-    const id = principal.accountId
-    const found = accounts.get(id)
-    if (found) {
-      found.lastUsed = now()
-      return found
-    }
-    let pending = opening.get(id)
+  /** The user's sharing actor, watching its access channel (grants to it, its groups, anyone) from the first use. */
+  function userState(principal: JmapPrincipal, signal?: Cancellable): Promise<UserState> {
+    let pending = users.get(principal.username)
     if (!pending) {
       pending = (async () => {
-        await opts.store.ensureAccount(id)
-        const account = new JmapAccount(await opts.store.open(id), principal, now)
-        groupware?.attach(account)
-        accounts.set(id, account)
-        owners.set(id, principal)
-        webPush.refresh(account).catch((err) => opts.log.warn(`web push for ${id} failed`, err as Error))
-        return account
-      })().finally(() => opening.delete(id))
-      opening.set(id, pending)
+        standalone?.register(principal)
+        const actor = await sharing.actor(principalIdOf(principal), signal)
+        const state: UserState = {
+          actor,
+          accounts: null,
+          at: 0,
+          generation: 0,
+          lastUsed: now(),
+          onAccess: new Set(),
+          stop: () => {},
+        }
+        state.stop = sharing.watchAccess(actor, () => accessChanged(state))
+        return state
+      })()
+      users.set(principal.username, pending)
+      pending.catch(() => users.delete(principal.username))
     }
     return pending
   }
 
+  function accessChanged(state: UserState) {
+    state.accounts = null
+    state.generation++
+    for (const f of state.onAccess) f()
+  }
+
+  /** `SharingService.accounts` for the user: its own account first, then every account it knows something in. */
+  async function accessible(principal: JmapPrincipal, signal?: Cancellable): Promise<readonly AccessibleAccount[]> {
+    const state = await userState(principal, signal)
+    state.lastUsed = now()
+    if (state.accounts && now() - state.at < ACCOUNTS_TTL_MS) return state.accounts
+    const generation = state.generation
+    const list = await sharing.accounts(state.actor, signal)
+    if (generation === state.generation) {
+      state.accounts = list
+      state.at = now()
+    }
+    return list
+  }
+
+  const idleMs = opts.accountIdleMs ?? 600_000
+  function drop(key: string, account: JmapAccount) {
+    accounts.delete(key)
+    if (account.hasMail)
+      account.store.close().catch((err) => opts.log.warn(`closing idle account ${account.id} failed`, err as Error))
+  }
+  function evictIdle() {
+    const before = now() - idleMs
+    for (const [key, account] of accounts) if (account.lastUsed < before && !hub.watching(key)) drop(key, account)
+    for (const [name, pending] of users)
+      void pending.then(
+        (u) => {
+          if (u.lastUsed < before && !u.onAccess.size && users.get(name) === pending) {
+            users.delete(name)
+            u.stop()
+          }
+        },
+        () => {},
+      )
+  }
+
+  /**
+   * The user's view of an account: its own, or one `accessible` lists (subscribed or not, RFC 9670 §1.4). Mail and
+   * groupware open through the sharing views; an account without mail for the user has no mail store.
+   */
+  async function openAccount(principal: JmapPrincipal, id: AccountId = principal.accountId): Promise<JmapAccount> {
+    evictIdle()
+    const key = viewKey(principal, id)
+    const found = accounts.get(key)
+    if (found) {
+      found.lastUsed = now()
+      return found
+    }
+    let pending = opening.get(key)
+    if (!pending) {
+      pending = (async () => {
+        const own = id === principal.accountId
+        if (own) await opts.store.ensureAccount(id)
+        const { actor } = await userState(principal)
+        const listed = (await accessible(principal)).find((a) => a.account === id)
+        if (!listed) throw new MethodError('accountNotFound', `no account ${id}`)
+        const mail = await sharing.openMail(actor, id).catch((err) => {
+          if (!own && err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return null
+          throw err
+        })
+        const account = new JmapAccount(
+          mail,
+          own ? principal : jmapUserOf(listed.owner),
+          now,
+          {
+            principal,
+            actor,
+            listed,
+            groupware: (signal) => sharing.openGroupware(actor, id, signal),
+            subscriptionsChanged: () => void userState(principal).then(accessChanged),
+          },
+          id,
+        )
+        groupware?.attach(account)
+        accounts.set(key, account)
+        if (own) webPush.refresh(account).catch((err) => opts.log.warn(`web push for ${id} failed`, err as Error))
+        return account
+      })().finally(() => opening.delete(key))
+      opening.set(key, pending)
+    }
+    return pending
+  }
+
+  /** RFC 8620 §3.6.2: an account the user knows nothing in is `accountNotFound`, as if it did not exist (SH5). */
   const resolve: AccountResolver = async (ctx: MethodContext, accountId: string) => {
-    if (accountId !== ctx.principal.accountId) throw new MethodError('accountNotFound', `no account ${accountId}`)
-    return openAccount(ctx.principal)
+    const id = accountId as AccountId
+    if (
+      id !== ctx.principal.accountId &&
+      !(await accessible(ctx.principal, ctx.signal)).some((a) => a.account === id)
+    ) {
+      const key = viewKey(ctx.principal, id)
+      const stale = accounts.get(key)
+      if (stale && !hub.watching(key)) drop(key, stale)
+      throw new MethodError('accountNotFound', `no account ${accountId}`)
+    }
+    return openAccount(ctx.principal, id)
+  }
+
+  /** The user's own account, where Principal, ShareNotification and Delegation live (RFC 9670 §1.5.1). */
+  const own = async (ctx: MethodContext, accountId: string) => {
+    const account = await resolve(ctx, accountId)
+    if (!account.isOwn) throw new MethodError('accountNotSupportedByMethod', 'use your own account')
+    return account
+  }
+  const shared = {
+    sharing,
+    actor: async (ctx: MethodContext) => (await userState(ctx.principal, ctx.signal)).actor,
+    accessible: (ctx: MethodContext) => accessible(ctx.principal, ctx.signal),
+    own,
+    principals,
+    shareWithAnyone: opts.shareWithAnyone ?? false,
+    sessionAccount: (account: AccessibleAccount, self: JmapPrincipal) => sessionAccount(account, self),
   }
 
   const sieveScripts = opts.sieveScripts ?? metadataScriptStore(opts.store)
@@ -266,10 +438,10 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     ['Email/parse', { capability: CAP.mail, handler: sets.parse }],
     ...threadMethods(resolve),
     ...snippetMethods(resolve),
-    ...identityMethods(resolve),
-    ...submissionMethods(resolve, submission),
-    ...mdnMethods(resolve, submission),
-    ...vacationMethods(resolve),
+    ...identityMethods(resolve, shared),
+    ...submissionMethods(resolve, { ...submission, shared }),
+    ...mdnMethods(own, { ...submission, shared }),
+    ...vacationMethods(own),
     ...blobMethods(resolve, limits),
     ...quotaMethods(resolve),
     ...(groupware ? contactMethods(resolve, groupware) : []),
@@ -287,11 +459,17 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       },
     }),
     ...webPush.methods((ctx) => openAccount(ctx.principal)),
+    ...principalMethods(shared, groupware && calendarsOn ? groupware : null),
+    ...shareNotificationMethods(shared),
+    ...delegationMethods(shared),
   ])
   const capabilities = new Set<string>([
     ...Object.values(CAP).filter((c) => (c !== CAP.vapid || opts.vapid) && (c !== CAP.contacts || groupware)),
     JMAP_SIEVE_CAPABILITY,
-    ...(calendarsOn ? CALENDAR_CAPABILITIES : []),
+    ...(calendarsOn ? [...CALENDAR_CAPABILITIES, AVAILABILITY_CAPABILITY] : []),
+    JMAP_SHARING_CAPABILITIES.principals,
+    JMAP_SHARING_CAPABILITIES.mailShare,
+    DELEGATION_CAPABILITY,
   ])
   const calendarCapabilities = (account: boolean) =>
     calendarsOn
@@ -301,44 +479,92 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         }
       : {}
 
-  function sessionObject(principal: JmapPrincipal, base: string) {
-    const id = principal.accountId
-    const accountCapabilities = {
-      [CAP.mail]: {
-        maxMailboxesPerEmail: null,
-        maxMailboxDepth: null,
-        maxSizeMailboxName: 1024,
-        maxSizeAttachmentsPerEmail: limits.maxSizeUpload,
-        emailQuerySortOptions: [
-          'receivedAt',
-          'size',
-          'from',
-          'to',
-          'subject',
-          'sentAt',
-          'hasKeyword',
-          'allInThreadHaveKeyword',
-          'someInThreadHaveKeyword',
-        ],
-        mayCreateTopLevelMailbox: true,
+  const MAIL_ACCOUNT = {
+    maxMailboxesPerEmail: null,
+    maxMailboxDepth: null,
+    maxSizeMailboxName: 1024,
+    maxSizeAttachmentsPerEmail: limits.maxSizeUpload,
+    emailQuerySortOptions: [
+      'receivedAt',
+      'size',
+      'from',
+      'to',
+      'subject',
+      'sentAt',
+      'hasKeyword',
+      'allInThreadHaveKeyword',
+      'someInThreadHaveKeyword',
+    ],
+  }
+  const SUBMISSION_ACCOUNT = {
+    maxDelayedSend: MAX_DELAYED_SEND,
+    submissionExtensions: { FUTURERELEASE: [String(MAX_DELAYED_SEND)] },
+  }
+  const BLOB_ACCOUNT = {
+    maxSizeBlobSet: limits.maxSizeUpload,
+    maxDataSources: 64,
+    supportedTypeNames: ['Email', 'Thread', 'Mailbox'],
+    supportedDigestAlgorithms: ['sha', 'sha-256'],
+  }
+
+  /**
+   * RFC 8620 §2 Account for one accessible account (SH24): the own account has everything; another's has mail,
+   * submission, contacts and calendars only for what the user reaches there, quota read-only, never vacation or Sieve.
+   * Every account names its owner (RFC 9670 §1.5.2) for Principal/get in the user's own account.
+   */
+  function sessionAccount(a: AccessibleAccount, self: JmapPrincipal) {
+    const isOwn = a.namespace === 'personal'
+    const mail = isOwn || a.kinds.includes('mailbox') || a.mayCreate.mailbox
+    const contacts = groupware !== null && (isOwn || a.kinds.includes('addressbook') || a.mayCreate.addressbook)
+    const calendars = calendarsOn && (isOwn || a.kinds.includes('calendar') || a.mayCreate.calendar)
+    const accountCapabilities: Record<string, unknown> = {
+      ...(mail
+        ? {
+            [CAP.mail]: { ...MAIL_ACCOUNT, mayCreateTopLevelMailbox: isOwn || a.mayCreate.mailbox },
+            [JMAP_SHARING_CAPABILITIES.mailShare]: {},
+            [CAP.blob]: BLOB_ACCOUNT,
+            [CAP.quota]: {},
+          }
+        : {}),
+      ...(isOwn || a.send ? { [CAP.submission]: SUBMISSION_ACCOUNT } : {}),
+      ...(isOwn ? { [CAP.vacation]: {}, [CAP.mdn]: {}, [JMAP_SIEVE_CAPABILITY]: sieveCaps.account } : {}),
+      ...(contacts
+        ? { [CAP.contacts]: { maxAddressBooksPerCard: 1, mayCreateAddressBook: isOwn || a.mayCreate.addressbook } }
+        : {}),
+      ...(calendars
+        ? {
+            [CALENDAR_CAPABILITIES[0]]: {
+              ...calendarsAccountCapability(calendarLimits),
+              mayCreateCalendar: isOwn || a.mayCreate.calendar,
+            },
+            [CALENDAR_CAPABILITIES[1]]: {},
+          }
+        : {}),
+      ...(isOwn
+        ? {
+            [JMAP_SHARING_CAPABILITIES.principals]: { currentUserPrincipalId: jmapPrincipalId(principalIdOf(self)) },
+            [DELEGATION_CAPABILITY]: {},
+            ...(calendarsOn
+              ? { [AVAILABILITY_CAPABILITY]: { maxAvailabilityDuration: MAX_AVAILABILITY_DAYS * 86_400 } }
+              : {}),
+          }
+        : {}),
+      [JMAP_SHARING_CAPABILITIES.owner]: {
+        accountIdForPrincipal: self.accountId,
+        principalId: jmapPrincipalId(isOwn ? principalIdOf(self) : a.owner.id),
       },
-      [CAP.submission]: {
-        maxDelayedSend: MAX_DELAYED_SEND,
-        submissionExtensions: { FUTURERELEASE: [String(MAX_DELAYED_SEND)] },
-      },
-      [CAP.vacation]: {},
-      [CAP.blob]: {
-        maxSizeBlobSet: limits.maxSizeUpload,
-        maxDataSources: 64,
-        supportedTypeNames: ['Email', 'Thread', 'Mailbox'],
-        supportedDigestAlgorithms: ['sha', 'sha-256'],
-      },
-      [CAP.quota]: {},
-      ...(groupware ? { [CAP.contacts]: { maxAddressBooksPerCard: 1, mayCreateAddressBook: true } } : {}),
-      [CAP.mdn]: {},
-      [JMAP_SIEVE_CAPABILITY]: sieveCaps.account,
-      ...calendarCapabilities(true),
     }
+    return {
+      name: isOwn ? (self.emails[0] ?? self.username) : (a.owner.emails[0] ?? a.owner.name),
+      isPersonal: isOwn,
+      isReadOnly: !isOwn && a.readOnly,
+      accountCapabilities,
+    }
+  }
+
+  async function sessionObject(principal: JmapPrincipal, base: string, signal?: Cancellable): Promise<SessionObject> {
+    const id = principal.accountId
+    const listed = (await accessible(principal, signal)).filter((a) => a.namespace === 'personal' || a.subscribed)
     const wsBase = base.replace(/^http/, 'ws')
     const body = {
       capabilities: {
@@ -354,19 +580,28 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         [JMAP_SIEVE_CAPABILITY]: sieveCaps.session,
         ...calendarCapabilities(false),
         ...(opts.vapid ? { [CAP.vapid]: { applicationServerKey: toBase64url(opts.vapid.publicKey) } } : {}),
+        [JMAP_SHARING_CAPABILITIES.principals]: {},
+        [JMAP_SHARING_CAPABILITIES.mailShare]: {},
+        [DELEGATION_CAPABILITY]: {},
+        ...(calendarsOn ? { [AVAILABILITY_CAPABILITY]: {} } : {}),
       },
-      accounts: {
-        [id]: {
-          name: principal.emails[0] ?? principal.username,
-          isPersonal: true,
-          isReadOnly: false,
-          accountCapabilities,
-        },
-      },
+      accounts: Object.fromEntries(listed.map((a) => [a.account, sessionAccount(a, principal)])),
       primaryAccounts: Object.fromEntries(
-        [CAP.mail, CAP.submission, CAP.vacation, CAP.blob, CAP.quota, CAP.contacts, CAP.mdn, JMAP_SIEVE_CAPABILITY]
+        [
+          CAP.mail,
+          CAP.submission,
+          CAP.vacation,
+          CAP.blob,
+          CAP.quota,
+          CAP.contacts,
+          CAP.mdn,
+          JMAP_SIEVE_CAPABILITY,
+          JMAP_SHARING_CAPABILITIES.principals,
+          JMAP_SHARING_CAPABILITIES.mailShare,
+          DELEGATION_CAPABILITY,
+        ]
           .filter((c) => c !== CAP.contacts || groupware)
-          .concat(calendarsOn ? CALENDAR_CAPABILITIES : [])
+          .concat(calendarsOn ? [...CALENDAR_CAPABILITIES, AVAILABILITY_CAPABILITY] : [])
           .map((c) => [c, id]),
       ),
       username: principal.username,
@@ -411,7 +646,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         const e = err as RequestError
         return problem(e.status, `urn:ietf:params:jmap:error:${e.type}`, e.message, { ...e.extra })
       }
-      const session = sessionObject(principal, baseOf(request))
+      const base = baseOf(request)
       const response = await dispatch(req, {
         methods,
         capabilities,
@@ -419,7 +654,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         principal,
         log,
         signal,
-        sessionState: () => session.state,
+        sessionState: async () => (await sessionObject(principal, base, signal)).state,
       })
       return json(response)
     } finally {
@@ -432,7 +667,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     if (!release) throw new RequestError('limit', 'too many concurrent requests', { limit: 'maxConcurrentRequests' })
     try {
       const req = parseRequest(body, limits, capabilities)
-      const state = sessionObject(principal, opts.publicUrl?.replace(/\/$/, '') ?? '').state
+      const base = opts.publicUrl?.replace(/\/$/, '') ?? ''
       return await dispatch(req, {
         methods,
         capabilities,
@@ -440,23 +675,74 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         principal,
         log: requestLog(principal),
         signal,
-        sessionState: () => state,
+        sessionState: async () => (await sessionObject(principal, base, signal)).state,
       })
     } finally {
       release()
     }
   }
 
+  /** An account the user reaches mail in, for the upload and download endpoints; null answers 404. */
+  async function mailAccount(principal: JmapPrincipal, accountId: string, signal?: Cancellable) {
+    const id = accountId as AccountId
+    if (id !== principal.accountId && !(await accessible(principal, signal)).some((a) => a.account === id)) return null
+    const account = await openAccount(principal, id)
+    return account.hasMail ? account : null
+  }
+
+  /**
+   * Push for every account of the user's session (RFC 8620 §7). When the user's access changes (`watchAccess`) the
+   * channel follows: an account that appears sends all its states; the own account its new ShareNotification state.
+   */
+  async function subscribeUser(
+    principal: JmapPrincipal,
+    types: readonly string[] | null,
+    send: (changed: Changed) => void,
+    initial?: Readonly<Record<string, TypeState>>,
+  ): Promise<() => void> {
+    const ids = async () =>
+      (await accessible(principal)).filter((a) => a.namespace === 'personal' || a.subscribed).map((a) => a.account)
+    let current = await ids()
+    let sub = await hub.subscribe(principal, current, types, send, initial)
+    const state = await userState(principal)
+    let queue = Promise.resolve()
+    let stopped = false
+    const follow = () => {
+      queue = queue
+        .then(async () => {
+          if (stopped) return
+          const next = await ids()
+          const known = Object.fromEntries(sub.last)
+          sub()
+          current = next
+          sub = await hub.subscribe(
+            principal,
+            next,
+            types,
+            send,
+            Object.fromEntries(next.map((id) => [id, known[id] ?? {}])),
+          )
+        })
+        .catch((err) => opts.log.warn('following an access change failed', err as Error))
+    }
+    state.onAccess.add(follow)
+    return () => {
+      stopped = true
+      state.onAccess.delete(follow)
+      sub()
+    }
+  }
+
   async function upload(request: Request, principal: JmapPrincipal, accountId: string, signal: Cancellable) {
     if (request.method !== 'POST') return problem(405, 'about:blank', 'POST only')
-    if (accountId !== principal.accountId) return problem(404, 'about:blank', 'no such account')
+    const account = await mailAccount(principal, accountId, signal)
+    if (!account) return problem(404, 'about:blank', 'no such account')
     const release = acquire(uploadsInFlight, principal.username, limits.maxConcurrentUpload)
     if (!release)
       return problem(400, 'urn:ietf:params:jmap:error:limit', 'too many concurrent uploads', {
         limit: 'maxConcurrentUpload',
       })
     try {
-      const account = await openAccount(principal)
       const type = request.headers.get('content-type') ?? 'application/octet-stream'
       const body = (request.body ?? []) as AsyncIterable<Uint8Array>
       const result = await storeUpload(account, body, type, limits.maxSizeUpload, signal)
@@ -472,8 +758,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
 
   async function download(request: Request, principal: JmapPrincipal, rest: string[], signal: Cancellable) {
     const [accountId, blobId, name] = rest.map((s) => decodeURIComponent(s))
-    if (!accountId || !blobId || accountId !== principal.accountId) return problem(404, 'about:blank', 'not found')
-    const account = await openAccount(principal)
+    const account = accountId && blobId ? await mailAccount(principal, accountId, signal) : null
+    if (!account || !blobId) return problem(404, 'about:blank', 'not found')
     await account.view.sync(signal)
     const blob = await resolveBlob(account, blobId, { signal })
     if (!blob) return problem(404, 'about:blank', 'not found')
@@ -509,7 +795,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
           stop()
           controller.close()
         }
-        const unsubscribe = await hub.subscribe([principal.accountId], types, (changed: Changed) => {
+        const unsubscribe = await subscribeUser(principal, types, (changed: Changed) => {
           write('state', { '@type': 'StateChange', changed })
           if (closeAfter) end()
         })
@@ -556,7 +842,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       const path = url.pathname
       if (path === PATHS.wellKnown || path === `${PATHS.wellKnown}/` || path === PATHS.session) {
         if (request.method !== 'GET') return problem(405, 'about:blank', 'GET only')
-        return json(sessionObject(principal, baseOf(request)))
+        return json(await sessionObject(principal, baseOf(request), signal))
       }
       if (path === PATHS.api || path === `${PATHS.api}/`) {
         if (request.method !== 'POST') return problem(405, 'about:blank', 'POST only')
@@ -625,7 +911,6 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         if (msg['@type'] === 'Request') {
           try {
             const req = parseRequest(msg, limits, capabilities)
-            const session = sessionObject(principal, base)
             const response = await dispatch(req, {
               methods,
               capabilities,
@@ -633,7 +918,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
               principal,
               log,
               signal: undefined,
-              sessionState: () => session.state,
+              sessionState: async () => (await sessionObject(principal, base)).state,
             })
             send({ '@type': 'Response', ...(requestId ? { requestId } : {}), ...response })
           } catch (err) {
@@ -646,8 +931,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
           const types = Array.isArray(msg.dataTypes) ? (msg.dataTypes as string[]) : null
           const initial = typeof msg.pushState === 'string' ? known.get(msg.pushState) : undefined
           const all: Record<string, TypeState> = { ...(initial ?? {}) }
-          unsubscribe = await hub.subscribe(
-            [principal.accountId],
+          unsubscribe = await subscribeUser(
+            principal,
             types,
             (changed) => {
               for (const [id, s] of Object.entries(changed)) all[id] = { ...(all[id] ?? {}), ...s }
@@ -683,6 +968,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     capabilities,
     handle,
     call,
+    session: (principal, signal) => sessionObject(principal, opts.publicUrl?.replace(/\/$/, '') ?? '', signal),
     upgrade,
     stats: () => ({ accounts: accounts.size, channels: channels.size }),
     calendarNotification: async (principal, n) => recordCalendarEventNotification(await openAccount(principal), n),
@@ -692,8 +978,11 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       for (const end of [...channels]) end()
       webPush.close()
       hub.close()
-      for (const a of accounts.values()) await a.store.close()
+      for (const a of accounts.values()) if (a.hasMail) await a.store.close()
       accounts.clear()
+      for (const pending of users.values()) (await pending.catch(() => null))?.stop()
+      users.clear()
+      await standalone?.close()
     },
   }
 }

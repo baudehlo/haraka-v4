@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { AccountId, Cancellable, MessageId, SessionId } from '@haraka/core'
-import type { AccountStore, ChangeOrigin } from '@haraka/store'
+import type { GroupwareStore } from '@haraka/groupware'
+import type { AccessibleAccount, AccountStore, Actor, ChangeOrigin } from '@haraka/store'
 import { MethodError } from './errors.ts'
 import type { JmapPrincipal } from './protocol.ts'
 import { AccountView } from './view.ts'
@@ -38,12 +39,31 @@ export interface ObjectChanges {
   readonly destroyed: string[]
 }
 
-/** One JMAP account: the store account, its view, and the objects kept in its metadata. */
+/** Who opened an account and how: the session user, its sharing actor and what it may reach there. */
+export interface AccountAccess {
+  /** The session user; the account's `owner` when it is the user's own account. */
+  readonly principal: JmapPrincipal
+  readonly actor: Actor
+  /** The account as `SharingService.accounts` lists it for the actor. */
+  readonly listed: AccessibleAccount
+  /** The actor's `GroupwareView` of the account (rejects when the actor knows no calendar or address book there). */
+  readonly groupware: (signal?: Cancellable) => Promise<GroupwareStore>
+  /** The user subscribed to or unsubscribed from something here: its session's account list may change (SH24). */
+  readonly subscriptionsChanged: () => void
+}
+
+/**
+ * One JMAP account as one user sees it: the store account (a sharing `MailView` for the server's accounts), its view,
+ * and the objects kept in its metadata. The server opens one per (user, account); another user's account is opened
+ * through the same views as the user's own (SH14).
+ */
 export class JmapAccount {
   readonly id: AccountId
-  readonly store: AccountStore
-  readonly view: AccountView
+  readonly #store: AccountStore | null
+  #view: AccountView | null = null
+  /** The account's owner. */
   readonly owner: JmapPrincipal
+  readonly access: AccountAccess | null
   lastUsed: number
   /** hasAttachment per email, filled the first time a query filters on it; emails never change content. */
   readonly attachments = new Map<MessageId, boolean>()
@@ -53,13 +73,40 @@ export class JmapAccount {
   /** The server's clock (injectable in tests). */
   readonly now: () => number
 
-  constructor(store: AccountStore, owner: JmapPrincipal, now: () => number = Date.now) {
-    this.id = store.account
-    this.store = store
-    this.view = new AccountView(store)
+  /** `store` null: the user reaches no mail in this account (a calendar share, a send right). */
+  constructor(
+    store: AccountStore | null,
+    owner: JmapPrincipal,
+    now: () => number = Date.now,
+    access: AccountAccess | null = null,
+    id: AccountId = store?.account ?? owner.accountId,
+  ) {
+    this.id = id
+    this.#store = store
     this.owner = owner
+    this.access = access
     this.now = now
     this.lastUsed = now()
+  }
+
+  /** The session user's own account (always, without sharing). */
+  get isOwn(): boolean {
+    return this.access === null || this.access.principal.accountId === this.id
+  }
+
+  get hasMail(): boolean {
+    return this.#store !== null
+  }
+
+  /** The mail store; RFC 8620 §3.6.2 `accountNotSupportedByMethod` when the user reaches no mail here. */
+  get store(): AccountStore {
+    if (!this.#store) throw new MethodError('accountNotSupportedByMethod', `no mail in account ${this.id}`)
+    return this.#store
+  }
+
+  get view(): AccountView {
+    this.#view ??= new AccountView(this.store)
+    return this.#view
   }
 
   origin(session: SessionId | null): ChangeOrigin {

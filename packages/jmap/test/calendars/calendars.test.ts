@@ -62,7 +62,10 @@ describe('JMAP Calendars (draft-ietf-jmap-calendars-35)', () => {
     const def = got.list[0]
     assert.equal(def.isDefault, true)
     assert.equal(def.myRights.mayWriteAll, true)
-    assert.equal(def.shareWith, null)
+    // SH13: free/busy for everyone in the tenant, the default template
+    assert.deepEqual(Object.keys(def.shareWith), ['anyone'])
+    assert.equal(def.shareWith.anyone.mayReadFreeBusy, true)
+    assert.equal(def.shareWith.anyone.mayReadItems, false)
     const r = await one('Calendar/set', {
       create: {
         work: {
@@ -85,7 +88,7 @@ describe('JMAP Calendars (draft-ietf-jmap-calendars-35)', () => {
           defaultAlertsWithoutTime: { a: { trigger: { '@type': 'AbsoluteTrigger', when: '2020-01-01T00:00:00Z' } } },
         },
         ro: { name: 'x', isDefault: true },
-        shared: { name: 'x', shareWith: {} },
+        shared: { name: 'x', shareWith: { nobody: { mayReadItems: true } } },
       },
       onSuccessSetIsDefault: '#work',
     })

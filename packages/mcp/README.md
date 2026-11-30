@@ -18,7 +18,7 @@ and Sieve filters, and operators run the server, through MCP tools. The `mcp` se
 
   | Scope | Tools |
   | --- | --- |
-  | `mail:read` | `mail_search`, `mail_get_email`, `mail_get_thread`, `mail_list_mailboxes` |
+  | `mail:read` | `mail_list_accounts`, `mail_search`, `mail_get_email`, `mail_get_thread`, `mail_list_mailboxes` |
   | `mail:write` | `mail_save_draft`, `mail_update` (move, archive, read, flag), `mail_trash` |
   | `mail:send` | `mail_send` (a draft or new content; asks the user to confirm recipients and subject by elicitation when the client supports it) |
   | `calendar:read` | `calendar_list_calendars`, `calendar_list_events` (recurrences expanded), `calendar_free_busy` |
@@ -27,6 +27,10 @@ and Sieve filters, and operators run the server, through MCP tools. The `mcp` se
   | `filters:write` | `filters_get`, `filters_update` (validated, then activated; a script that can send mail (`redirect`, `vacation`, mailto `notify`, `reject`, `ereject`, also in included personal scripts) also needs `mail:send`) |
 
   `x:write` implies `x:read`. `mail:send` is separate and unticked on the consent page.
+- Sharing (SH28, docs/s3-jmap): the mail, calendar and contacts tools take an optional `account` (an id from
+  `mail_list_accounts`: the user's own account and the shared or delegated ones in its JMAP session); JMAP's sharing
+  views decide what the user sees and may do there. `mail_save_draft`/`mail_send` accept any `from`: sending as
+  another account's address needs `mail:send` and a send right for it (`forbiddenFrom` otherwise).
 - Operator tools (`admin` scope, granted only to principals with the operator role) over the admin HTTP API, so the
   API's own role checks and audit lines apply: `queue_stats`, `queue_list`, `queue_inspect`, `queue_retry`,
   `queue_discard`, `server_health` (readiness and key counters), `dns_doctor`, `account_list`, `account_create`,
