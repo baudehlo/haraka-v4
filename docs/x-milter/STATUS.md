@@ -21,14 +21,15 @@ requests to other owners: [requests.md](requests.md).
   connect/ehlo/mail/rcpt/data as one chain per stage, filters, property projection, JSON Patch with §6.2 validation
   (grants with values/max/relax, most-specific grant, stricter-only actions, immutable fields, recipients, header and
   address checks), actions → decisions, header edits in place, recipients, sender, ext/findings, delayMs, onFailure;
-  HTTP(S) with bearer token or client certificate, and NDJSON over a unix socket. Tested against
+  HTTP(S) with bearer token or client certificate, NDJSON over a unix socket, and scanners Haraka runs itself
+  (`command =`, Node `--permission`, restart policy). Tested against
   `conformance/external/reference-scanner.ts` (HTTP and NDJSON; runnable).
 - Interop: against the real Rspamd proxy worker in milter mode (container): clean mail queued with its X-Spamd-Bar and
   Authentication-Results headers, GTUBE refused `554 5.7.1 Gtube pattern` (2026-11-30, passed).
 
 ## Gaps
 
-- MTA Hooks: outbound stages (route, transmit, delivery, dsn), the `spawn` transport (external plugin runner), CBOR,
+- MTA Hooks: outbound stages (route, transmit, delivery, dsn), CBOR, network permission for spawned scanners,
   body changes (`rawMessage`, `bodyValues`), EHLO `capabilities`, several subscriptions per label (DECISIONS M1–M12).
   No third-party scanner was available to run against.
 
@@ -37,7 +38,7 @@ requests to other owners: [requests.md](requests.md).
 
 ## Numbers
 
-- 84 tests; coverage of `packages/external/src`: lines 100%, branches 99.6%, functions 100%.
+- 87 tests; coverage of `packages/external/src`: lines 100%, branches 99.6%, functions 100%.
 
 ## Re-run
 

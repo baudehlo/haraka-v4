@@ -73,7 +73,7 @@ describe('MTA Hooks client against the reference scanner', () => {
     assert.ok(reg)
     const data = sc.hooks.find((h) => h.request.stage === 'data')
     assert.equal(data?.registration, reg.id)
-    assert.equal(data?.context.length ? true : false, true)
+    assert.ok((data?.context.length ?? 0) > 0)
     assert.equal(data?.request.action, 'accept')
     assert.equal(data?.request.decidedBy, 'mta')
     assert.deepEqual(data?.request.envelope?.from, { address: 'a@x.test', parameters: { BODY: '8BITMIME' } })
@@ -462,5 +462,37 @@ describe('MTA Hooks chains, grants and actions', () => {
     ])
     const s3 = await server({ 'mtahooks.p': section(no, { stages: 'mail' }) })
     assert.match((await send(s3.port)).mail as string, /^553 5\.7\.1 Rejected/)
+  })
+
+  it('runs a scanner itself under the permission model and talks NDJSON to it', async () => {
+    const root = path.resolve(import.meta.dirname, '../../..')
+    const s = await server({
+      'mtahooks.child': {
+        command: `node ${path.join(root, 'conformance/external/reference-scanner.ts')}`,
+        allow_fs_read: root,
+        stages: 'data',
+        properties: '/rawMessage',
+        grant: ['/action', '/response', '/message/headers', '/ext/org.example.reference'],
+        timeout_ms: 2000,
+      },
+    })
+    assert.match((await send(s.port, { body: GTUBE })).dot as string, /^550 5\.7\.1 Spam detected/)
+    assert.match((await send(s.port)).dot as string, /^250/)
+    assert.match([...s.queue.items.values()][0]?.body.toString() ?? '', /^X-Reference-Scanner: clean/)
+    assert.match(s.log.text(), /mtahooks child: \[boot\] MTA Hooks reference scanner on unix:/)
+  })
+
+  it('restarts a scanner that exits, as `restart` says', async () => {
+    const s = await server({
+      'mtahooks.crash': { command: 'node -e process.exit(1)', restart: 'on-failure' },
+      'mtahooks.once': { command: 'node -e process.exit(0)', restart: 'on-failure' },
+      'mtahooks.missing': { command: '/nonexistent/scanner', restart: 'never' },
+    })
+    await new Promise((r) => setTimeout(r, 900))
+    const exits = (label: string) =>
+      s.log.records.filter((r) => r.msg.startsWith(`mtahooks ${label}: scanner exited`)).length
+    assert.ok(exits('crash') >= 2, s.log.text())
+    assert.equal(exits('once'), 1)
+    assert.match(s.log.text(), /mtahooks missing: cannot start \/nonexistent\/scanner/)
   })
 })
