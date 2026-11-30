@@ -121,11 +121,11 @@ export function engineGroupwareDriver(
   run: GroupwareRunner,
   pageSize: number,
 ): GroupwareAccountDriver {
-  const read = <T>(step: () => Step<T>, signal?: Cancellable) => {
+  const read = async <T>(step: () => Step<T>, signal?: Cancellable) => {
     signal?.throwIfAborted()
     return run(step, 'read', signal)
   }
-  const write = <T>(step: () => Step<T>, signal?: Cancellable) => {
+  const write = async <T>(step: () => Step<T>, signal?: Cancellable) => {
     signal?.throwIfAborted()
     return run(step, 'write', signal)
   }

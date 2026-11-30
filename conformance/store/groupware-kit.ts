@@ -410,10 +410,9 @@ export function groupwareTests(h: GroupwareHarness): void {
       const pages: number[] = []
       for await (const page of c.store.get(c.calendar.id, null, {})) pages.push(page.length)
       assert.deepEqual(pages, [2, 2])
-      const byId = await c.store.getById(
-        [all[2]?.id, 'O-missing', all[0]?.id, all[2]?.id] as ObjectId[],
-        { data: true },
-      )
+      const byId = await c.store.getById([all[2]?.id, 'O-missing', all[0]?.id, all[2]?.id] as ObjectId[], {
+        data: true,
+      })
       assert.deepEqual(
         byId.map((o) => o.name),
         ['n1.ics', 'lunch.ics'],
@@ -520,7 +519,10 @@ export function groupwareTests(h: GroupwareHarness): void {
         code('GW_PRECONDITION'),
       )
       await assert.rejects(c.store.move(work.id, 'moved.ics', work.id, 'a/b', opts), code('GW_FORBIDDEN'))
-      const todos = await c.store.createCollection({ kind: 'calendar', name: 'todos', components: ['VTODO'] }, GW_ORIGIN)
+      const todos = await c.store.createCollection(
+        { kind: 'calendar', name: 'todos', components: ['VTODO'] },
+        GW_ORIGIN,
+      )
       await assert.rejects(c.store.move(work.id, 'moved.ics', todos.id, 'm.ics', opts), code('GW_UNSUPPORTED'))
       const storage = await usage(c)
       const over = await c.store.move(work.id, 'moved.ics', work.id, 'other.ics', { ...opts, overwrite: true })
@@ -594,12 +596,17 @@ export function groupwareTests(h: GroupwareHarness): void {
       assert.deepEqual(await q({ kind: 'addressbook', collections: null }), ['bob.vcf', 'eve.vcf'])
       assert.deepEqual(await q({ kind: 'addressbook', collections: null, component: 'VEVENT' }), [])
       assert.deepEqual(await q({ kind: 'calendar', collections: [other.id] }), ['e3.ics', 't1.ics'])
-      await assert.rejects(collect(c.store.query({ kind: 'calendar', collections: [c.book.id] }, {})), code('GW_NO_COLLECTION'))
+      await assert.rejects(
+        collect(c.store.query({ kind: 'calendar', collections: [c.book.id] }, {})),
+        code('GW_NO_COLLECTION'),
+      )
       await assert.rejects(
         collect(c.store.query({ kind: 'calendar', collections: ['nope' as CollectionId] }, {})),
         code('GW_NO_COLLECTION'),
       )
-      const [hit] = await collect(c.store.query({ kind: 'calendar', collections: null, uid: 'e1' }, { data: true, parsed: true }))
+      const [hit] = await collect(
+        c.store.query({ kind: 'calendar', collections: null, uid: 'e1' }, { data: true, parsed: true }),
+      )
       assert.ok(hit?.data && hit.parsed && hit.exact)
     })
 
@@ -624,7 +631,11 @@ export function groupwareTests(h: GroupwareHarness): void {
         'beyond the window: the open-ended rule and the far event are candidates',
       )
       assert.deepEqual(
-        await q({ kind: 'calendar', collections: null, timeRange: { start: Date.UTC(2032, 0, 1), end: Date.UTC(2033, 0, 1) } }),
+        await q({
+          kind: 'calendar',
+          collections: null,
+          timeRange: { start: Date.UTC(2032, 0, 1), end: Date.UTC(2033, 0, 1) },
+        }),
         ['e3.ics?', 't1.ics?'],
       )
       assert.deepEqual(
@@ -855,7 +866,7 @@ export function groupwareTests(h: GroupwareHarness): void {
 
     it('verify re-derives every index; deleteAccount empties the account; accounts lists it', async () => {
       const inst = await h.open()
-      let parse: (typeof parseFixture) = parseFixture
+      let parse: typeof parseFixture = parseFixture
       const svc = groupwareService(inst, { parse: (...a) => parse(...a) })
       try {
         const store = await svc.open(ALICE)

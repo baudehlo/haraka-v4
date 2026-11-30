@@ -28,7 +28,11 @@ export interface GroupwareCrashOps {
 export interface GroupwareCrashTarget {
   start(): Promise<{ child: import('node:child_process').ChildProcess; ops: GroupwareCrashOps; stop(): Promise<void> }>
   /** After the kill: the same data opened in this process. */
-  inspect(): Promise<{ groupware: GroupwareDriver; ensureAccount(account: AccountId): Promise<void>; close(): Promise<void> }>
+  inspect(): Promise<{
+    groupware: GroupwareDriver
+    ensureAccount(account: AccountId): Promise<void>
+    close(): Promise<void>
+  }>
 }
 
 const bytesOf = (name: string, version: number) => event({ uid: name, summary: `${name} v${version}` })
@@ -207,7 +211,13 @@ async function check(target: GroupwareCrashTarget, ledger: GroupwareLedger, i: n
       found.set(name, version)
     }
     const report = await gw.verify(ALICE)
-    failures.push(...ledger.reconcile(found, await store.token(), report.problems.map((p) => p.problem)))
+    failures.push(
+      ...ledger.reconcile(
+        found,
+        await store.token(),
+        report.problems.map((p) => p.problem),
+      ),
+    )
     return failures.map((f) => `iteration ${i}: ${f}`)
   } finally {
     await parts.close()

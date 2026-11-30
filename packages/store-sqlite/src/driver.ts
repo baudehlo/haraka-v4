@@ -240,9 +240,11 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   const gwRunner =
     (o: Open): GroupwareRunner =>
     (step, _mode, signal) =>
-      o.gc.run(() => o.gw.atomic(() => runSync(step(), o.gw)), signal).catch((err: unknown) => {
-        throw groupwareError(err)
-      })
+      o.gc
+        .run(() => o.gw.atomic(() => runSync(step(), o.gw)), signal)
+        .catch((err: unknown) => {
+          throw groupwareError(err)
+        })
   const groupware: GroupwareDriver = {
     name: 'sqlite',
     async open(account, defaults, signal) {

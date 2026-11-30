@@ -12,9 +12,9 @@ export async function serveHost(module: string, dataRef: string, mode = 'mail'):
   const parts = await mod.openParts(dataRef)
   const svc = service(parts)
   await svc.ensureAccount(ALICE)
-  const ops = (
-    mode === 'groupware' ? await groupwareHostOps(parts.driver, svc) : storeOps(await svc.open(ALICE))
-  ) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
+  const ops = (mode === 'groupware'
+    ? await groupwareHostOps(parts.driver, svc)
+    : storeOps(await svc.open(ALICE))) as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
   process.on('message', async (m: { id: number; op: keyof CrashOps; args: unknown[] }) => {
     try {
       process.send?.({

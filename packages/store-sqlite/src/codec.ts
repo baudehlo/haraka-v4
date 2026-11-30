@@ -1,9 +1,4 @@
-import {
-  GroupwareError,
-  type GroupwareErrorCode,
-  type InvalidDataReason,
-  UidConflictError,
-} from '@haraka/groupware'
+import { GroupwareError, type GroupwareErrorCode, type InvalidDataReason, UidConflictError } from '@haraka/groupware'
 import { StoreError, type StoreErrorCode } from '@haraka/store'
 
 /**

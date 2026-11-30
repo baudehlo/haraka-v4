@@ -122,7 +122,9 @@ function checkPrecondition(
 ): void {
   const ok =
     pre.type === 'none' ||
-    (pre.type === 'absent' ? !existing : existing !== undefined && (pre.type === 'exists' || existing.etag === pre.etag))
+    (pre.type === 'absent'
+      ? !existing
+      : existing !== undefined && (pre.type === 'exists' || existing.etag === pre.etag))
   if (!ok) throw fail('GW_PRECONDITION', `precondition ${pre.type} failed`)
   if (ifScheduleTagMatch !== undefined && existing?.scheduleTag !== ifScheduleTagMatch)
     throw fail('GW_PRECONDITION', 'Schedule-Tag does not match')
@@ -145,8 +147,7 @@ export function storedObject(row: ObjectRow, fields: ObjectFields): StoredObject
   }
 }
 
-const byOrder = (a: CollectionRow, b: CollectionRow) =>
-  a.sortOrder - b.sortOrder || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+const byOrder = (a: CollectionRow, b: CollectionRow) => a.sortOrder - b.sortOrder || (a.name < b.name ? -1 : 1)
 
 /**
  * The groupware store semantics (09 §4, D2–D28) as steps over `GroupwareTables`: one account, every write one atomic
@@ -238,7 +239,11 @@ export class GroupwareEngine {
         'default',
         token,
       ),
-      this.#newCollection({ kind: 'addressbook', name: 'default', displayName: defaults.addressBookName }, 'default', token),
+      this.#newCollection(
+        { kind: 'addressbook', name: 'default', displayName: defaults.addressBookName },
+        'default',
+        token,
+      ),
       this.#newCollection(
         {
           kind: 'calendar',
@@ -252,7 +257,6 @@ export class GroupwareEngine {
       ),
     ]
     for (const row of rows) {
-      if (yield* t.collectionByName(row.kind, row.name)) continue
       yield* t.putCollection(row)
       yield* this.#logCollection(row, token, false)
     }
@@ -511,8 +515,7 @@ export class GroupwareEngine {
 
   /** The query's scope: its collections (each must exist and be of its kind), or every one of the kind but the inbox. */
   *#scope(q: GroupwareQuery): Step<CollectionId[]> {
-    if (q.collections === null)
-      return (yield* t.collections(q.kind)).filter((c) => c.role !== 'inbox').map((c) => c.id)
+    if (q.collections === null) return (yield* t.collections(q.kind)).filter((c) => c.role !== 'inbox').map((c) => c.id)
     for (const id of q.collections) {
       const c = yield* this.#collection(id)
       if (c.kind !== q.kind) throw fail('GW_NO_COLLECTION', `collection ${id} is not a ${q.kind}`)
@@ -520,7 +523,12 @@ export class GroupwareEngine {
     return [...new Set(q.collections)]
   }
 
-  *queryPage(q: GroupwareQuery, fields: ObjectFields, after: ObjectId | '', limit: number): Step<Page<QueryHit, ObjectId>> {
+  *queryPage(
+    q: GroupwareQuery,
+    fields: ObjectFields,
+    after: ObjectId | '',
+    limit: number,
+  ): Step<Page<QueryHit, ObjectId>> {
     const scope = yield* this.#scope(q)
     const lowered: GroupwareQuery = {
       ...q,
@@ -557,9 +565,7 @@ export class GroupwareEngine {
     const collections = new Map<CollectionId, CollectionChange>()
     const accept = (group: readonly GroupwareChangeRow[]) => {
       const relevant = group.filter((r) => r.kind === kind && (coll === null || r.object !== null))
-      const added = new Set(
-        relevant.filter((r) => r.object !== null).map((r) => `${r.collection}\u0000${r.name}`),
-      )
+      const added = new Set(relevant.filter((r) => r.object !== null).map((r) => `${r.collection}\u0000${r.name}`))
       for (const key of objects.keys()) added.delete(key)
       if (objects.size && objects.size + added.size > limit) return false
       for (const r of relevant) {
@@ -617,7 +623,12 @@ export class GroupwareEngine {
   }
 
   /** An initial sync: what exists now, oldest change first; a later page continues from the log. */
-  *#snapshot(kind: CollectionKind, coll: CollectionRow | null, limit: number, token: SyncToken): Step<GroupwareChanges> {
+  *#snapshot(
+    kind: CollectionKind,
+    coll: CollectionRow | null,
+    limit: number,
+    token: SyncToken,
+  ): Step<GroupwareChanges> {
     const colls = coll ? [coll] : yield* t.collections(kind)
     const rows = yield* t.objectsByModseq(
       colls.map((c) => c.id),
@@ -638,7 +649,13 @@ export class GroupwareEngine {
       })),
       collections: coll
         ? []
-        : colls.map((c) => ({ id: c.id, kind: c.kind, modseq: c.syncToken, createdToken: c.createdToken, removed: false })),
+        : colls.map((c) => ({
+            id: c.id,
+            kind: c.kind,
+            modseq: c.syncToken,
+            createdToken: c.createdToken,
+            removed: false,
+          })),
       token: more ? (page.at(-1) as ObjectRow).modseq : token,
       more,
     }
@@ -656,12 +673,6 @@ export class GroupwareEngine {
     const n = yield* t.trimChanges(bound)
     yield* t.setAccount({ ...acc, trimmedBelow: bound })
     return n
-  }
-
-  /** Every object row, for verify and re-indexing. */
-  *objectPage(collection: CollectionId, after: string, limit: number): Step<Page<ObjectRow, string>> {
-    const rows = yield* t.objects(collection, null, after, limit)
-    return { items: rows, last: rows.length < limit ? null : (rows.at(-1) as ObjectRow).name }
   }
 
   /** The invariants the rows can show: tokens, ETags, the UID rule, the quota counter, the log, the defaults. */

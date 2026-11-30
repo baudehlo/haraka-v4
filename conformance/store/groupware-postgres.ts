@@ -11,7 +11,11 @@ export function postgresGroupwareHarness(url: () => Promise<string>): GroupwareH
       const server = await url()
       const schema = freshSchema()
       const make = () =>
-        createPostgresDriver({ connectionString: server, schema, ...(opts.pageSize ? { pageSize: opts.pageSize } : {}) })
+        createPostgresDriver({
+          connectionString: server,
+          schema,
+          ...(opts.pageSize ? { pageSize: opts.pageSize } : {}),
+        })
       let driver: PostgresDriver = make()
       await driver.migrate()
       return {

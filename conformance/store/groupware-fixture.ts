@@ -40,11 +40,21 @@ export interface CardSpec {
 export const WINDOW: Span = { start: Date.UTC(2025, 0, 1), end: Date.UTC(2028, 0, 1) }
 
 const stamp = (t: number, floating = false) =>
-  `${new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, '')}${floating ? '' : 'Z'}`
+  `${new Date(t)
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}Z$/, '')}${floating ? '' : 'Z'}`
 
 function epoch(value: string): number {
   const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z?$/.exec(value) as RegExpExecArray
-  return Date.UTC(+(m[1] as string), +(m[2] as string) - 1, +(m[3] as string), +(m[4] as string), +(m[5] as string), +(m[6] as string))
+  return Date.UTC(
+    +(m[1] as string),
+    +(m[2] as string) - 1,
+    +(m[3] as string),
+    +(m[4] as string),
+    +(m[5] as string),
+    +(m[6] as string),
+  )
 }
 
 export function eventText(e: EventSpec): string {

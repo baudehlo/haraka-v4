@@ -38,7 +38,11 @@ it(`groupware: kill -9 of a store process under a protocol process: ${ITERATIONS
     (dir) =>
       groupwareProcessTarget(dir, async () => {
         const driver = createSqliteDriver({ dir: path.join(dir, 'meta') })
-        return { groupware: driver.groupware, ensureAccount: ensureSqliteAccount(() => driver), close: () => driver.close() }
+        return {
+          groupware: driver.groupware,
+          ensureAccount: ensureSqliteAccount(() => driver),
+          close: () => driver.close(),
+        }
       }),
     'h4gc-',
   ))

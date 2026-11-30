@@ -10,13 +10,7 @@ import type {
   ScheduleTag,
   SyncToken,
 } from '@haraka/groupware'
-import type {
-  CollectionRow,
-  GroupwareAccountRow,
-  GroupwareChangeRow,
-  GroupwareTables,
-  ObjectRow,
-} from '@haraka/store'
+import type { CollectionRow, GroupwareAccountRow, GroupwareChangeRow, GroupwareTables, ObjectRow } from '@haraka/store'
 
 type Row = Record<string, unknown>
 

@@ -31,8 +31,7 @@ import { type Db, query, row, rows, transaction } from './sql.ts'
 type Row = Record<string, unknown>
 type CollectionProps = Omit<Collection, 'id' | 'kind' | 'name' | 'syncToken' | 'createdToken'>
 
-const OBJECT =
-  'id, collection, name, uid, etag, schedule_tag, content_type, data, parsed, modseq, created_token'
+const OBJECT = 'id, collection, name, uid, etag, schedule_tag, content_type, data, parsed, modseq, created_token'
 
 function toCollection(r: Row): CollectionRow {
   return {
@@ -92,11 +91,9 @@ export class PostgresGroupwareTables implements AsyncGroupwareTables {
   }
 
   async account(): Promise<GroupwareAccountRow> {
-    const r = (await row<Row>(
-      this.tx,
-      'SELECT token, trimmed_below, seeded, storage FROM gw_accounts WHERE gid = $1',
-      [this.gid],
-    )) as Row
+    const r = (await row<Row>(this.tx, 'SELECT token, trimmed_below, seeded, storage FROM gw_accounts WHERE gid = $1', [
+      this.gid,
+    ])) as Row
     return {
       token: r.token as bigint,
       trimmedBelow: r.trimmed_below as bigint,
@@ -106,12 +103,10 @@ export class PostgresGroupwareTables implements AsyncGroupwareTables {
   }
 
   async setAccount(a: GroupwareAccountRow): Promise<void> {
-    await this.#rows('UPDATE gw_accounts SET token = $2, trimmed_below = $3, seeded = $4, storage = $5 WHERE gid = $1', [
-      a.token,
-      a.trimmedBelow,
-      a.seeded,
-      a.storage,
-    ])
+    await this.#rows(
+      'UPDATE gw_accounts SET token = $2, trimmed_below = $3, seeded = $4, storage = $5 WHERE gid = $1',
+      [a.token, a.trimmedBelow, a.seeded, a.storage],
+    )
   }
 
   async collections(kind: CollectionKind): Promise<CollectionRow[]> {
@@ -124,7 +119,10 @@ export class PostgresGroupwareTables implements AsyncGroupwareTables {
   }
 
   async collectionByName(kind: CollectionKind, name: string): Promise<CollectionRow | undefined> {
-    const [r] = await this.#rows('SELECT * FROM gw_collections WHERE gid = $1 AND kind = $2 AND name = $3', [kind, name])
+    const [r] = await this.#rows('SELECT * FROM gw_collections WHERE gid = $1 AND kind = $2 AND name = $3', [
+      kind,
+      name,
+    ])
     return r && toCollection(r)
   }
 
@@ -326,19 +324,18 @@ export function postgresGroupwareDriver(pool: Db, opts: PostgresGroupwareOptions
       return engineGroupwareDriver(account, engine, run, opts.pageSize)
     },
     async deleteAccount(account, signal) {
-      const gid = await gidOf(account, false, signal)
-      if (gid === null) return
       await transaction(
         pool,
         { retries: opts.retries },
         async (tx) => {
-          await tx.query('SELECT 1 FROM gw_accounts WHERE gid = $1 FOR UPDATE', [gid])
-          await tx.query('DELETE FROM gw_changes WHERE gid = $1', [gid])
-          await tx.query('DELETE FROM gw_collections WHERE gid = $1', [gid])
+          const r = await row<{ gid: bigint }>(tx, 'SELECT gid FROM gw_accounts WHERE name = $1 FOR UPDATE', [account])
+          if (!r) return
+          await tx.query('DELETE FROM gw_changes WHERE gid = $1', [r.gid])
+          await tx.query('DELETE FROM gw_collections WHERE gid = $1', [r.gid])
           // the counter moves past every token handed out, so they all expire
           await tx.query(
             'UPDATE gw_accounts SET token = token + 1, trimmed_below = token + 2, seeded = false, storage = 0 WHERE gid = $1',
-            [gid],
+            [r.gid],
           )
         },
         signal,

@@ -1,10 +1,4 @@
-import type {
-  CollectionId,
-  CollectionKind,
-  GroupwareQuery,
-  ObjectId,
-  SyncToken,
-} from '@haraka/groupware'
+import type { CollectionId, CollectionKind, GroupwareQuery, ObjectId, SyncToken } from '@haraka/groupware'
 import type {
   CollectionRow,
   GroupwareAccountRow,
@@ -15,7 +9,7 @@ import type {
 
 export const INITIAL_GROUPWARE_ACCOUNT: GroupwareAccountRow = { token: 0n, trimmedBelow: 1n, seeded: false, storage: 0 }
 
-const byName = (a: ObjectRow, b: ObjectRow) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+const byName = (a: ObjectRow, b: ObjectRow) => (a.name < b.name ? -1 : 1)
 
 /**
  * `GroupwareTables` in plain maps, with the undo journal of `MemoryTables`: every write records its inverse and a
@@ -140,7 +134,7 @@ export class MemoryGroupwareTables implements GroupwareTables {
   }
 
   search(q: GroupwareQuery, after: ObjectId | '', limit: number) {
-    const ids = this.objectsByModseq(q.collections ?? [], -1n, Number.MAX_SAFE_INTEGER)
+    const ids = this.objectsByModseq(q.collections as CollectionId[], -1n, Number.MAX_SAFE_INTEGER)
       .map((r) => r.id)
       .filter((id) => id > after)
       .sort()

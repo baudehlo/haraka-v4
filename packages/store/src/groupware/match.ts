@@ -15,10 +15,7 @@ const covers = (window: Span, start: number, end: number) => start >= window.sta
  * `true`: the object matches. `false`: it may match, and the caller re-checks it with the expander (outside the index
  * window, floating times, no time at all). `null`: it does not match.
  */
-export function timeRangeMatch(
-  index: CalendarIndex,
-  range: NonNullable<GroupwareQuery['timeRange']>,
-): boolean | null {
+export function timeRangeMatch(index: CalendarIndex, range: NonNullable<GroupwareQuery['timeRange']>): boolean | null {
   if (index.start === null) return false
   const start = range.start ?? Number.NEGATIVE_INFINITY
   const end = range.end ?? Number.POSITIVE_INFINITY
@@ -45,7 +42,7 @@ export function matchObject(
   collections: ReadonlySet<CollectionId>,
 ): { readonly exact: boolean } | null {
   const index = row.parsed.index
-  if (!collections.has(row.collection) || index.kind !== q.kind) return null
+  if (!collections.has(row.collection)) return null
   if (q.uid !== undefined && row.uid !== q.uid) return null
   if (q.text && !q.text.every((term) => index.text.includes(term))) return null
   if (index.kind === 'addressbook') {
