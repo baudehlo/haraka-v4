@@ -20,7 +20,8 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `:matches` run on RE2 (`re2js`) in linear time.
 - Delivery (`createSieveRunner`): the account's active script, vacation (RFC 5230 checks, `<>` sender, NOTIFY=NEVER,
   per handle and sender tracking), mailto notifications, duplicate tracking, the JMAP VacationResponse, a redirect
-  loop guard; spam and virus scores from the check findings.
+  loop guard; spam and virus scores from the check findings. With `shared`, `mailboxexists` on another account's
+  mailbox is true where the script owner holds `p` (SH36, RFC 5490 §3.1).
 - Forwarding: redirects and vacation replies go to the outbound queue (`local` class for our own domains, `remote`
   otherwise), with SRS0/SRS1 rewriting of the sender when an SRS secret is set; `srsReverse` maps bounces back.
 - Script storage in account METADATA under `/private/vendor/haraka/sieve`, with RFC 5804 response codes as error

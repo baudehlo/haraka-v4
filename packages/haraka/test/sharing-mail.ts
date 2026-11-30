@@ -90,7 +90,11 @@ export async function startMailServer(store: Record<string, unknown> = {}): Prom
   const started = await start(
     {
       services: ['store', 'smtp', 'deliver'],
-      store: { main: { driver: 'memory', blob: 'memory', search: 'none' }, ...store },
+      store: {
+        main: { driver: 'memory', blob: 'memory', search: 'none' },
+        sharing: { users_may_share_with_anyone: true },
+        ...store,
+      },
       smtp: {
         'listener:submission': listener('required'),
         'listener:mx': listener('optional'),
