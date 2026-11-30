@@ -7,7 +7,7 @@ import path from 'node:path'
  * Differential run of npm plugins: the same install root, config and SMTP session through Haraka v3.4.2 (bench/v3)
  * and through the v4 CLI. Results land in results.json; docs/x-parity/parity.md quotes them.
  *
- *   node docs/x-parity/harness/run.ts <npm-root> [plugin ...]
+ *   node docs/x-parity/harness/run.ts <npm-root> [plugin ...] && npx biome format --write docs/x-parity/harness
  */
 
 const repo = path.resolve(import.meta.dirname, '..', '..', '..')
@@ -193,6 +193,6 @@ if (import.meta.main) {
     const same = JSON.stringify(codes(v3.replies)) === JSON.stringify(codes(v4.replies))
     results[name] = { group, same, v3, v4 }
     process.stdout.write(`${same ? 'SAME' : 'DIFF'} ${name}\n`)
-    fs.writeFileSync(out, `${JSON.stringify(results, null, 1)}\n`)
+    fs.writeFileSync(out, `${JSON.stringify(results, null, 2)}\n`)
   }
 }
