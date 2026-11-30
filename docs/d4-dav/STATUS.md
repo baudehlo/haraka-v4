@@ -38,7 +38,7 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
   free-busy-query, VTODO, calendar-data partial retrieval, expand, limit-recurrence-set, limit-freebusy-set, jCal,
   RFC 7809 time zones by reference (calendar-timezone-id, CalDAV-Timezones), queries across the home. Recurrences
   through D2's expander (index inside its window, expansion beyond it).
-- Composition: `@haraka/dav` and `@haraka/jmap` get `recurrenceExpander`; the store's verify parses with
+- Composition: `@haraka/dav` gets `recurrenceExpander` (JMAP defaults to it); the store's verify parses with
   `groupwareParser`. Tested end to end in `packages/haraka/test/dav.test.ts` (CalDAV beyond the index window, JMAP
   `expandRecurrences`, verify without problems).
 
