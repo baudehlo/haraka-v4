@@ -85,6 +85,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(store): share index and sharing rows
 - feat(auth): directory principals for sharing
 - fix(auth): shared accounts never authenticate
+- feat(imap): sharing: namespaces, ACL, shared mailboxes
+- feat(imap): NOTIFY and MULTISEARCH across accounts
 - feat(sieve): sendingCommands, includedScripts
 - feat(admin-ui): Connected apps
 - feat(auth): OAuth 2.1 authorization server

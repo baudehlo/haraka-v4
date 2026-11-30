@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AccountId, Cancellable, Grantee, PrincipalId, Rights, ShareKind } from '@haraka/core'
-import { hasAnyRight, hasRights, KNOWN_RIGHTS, normalizeRights } from '@haraka/core'
+import { hasAnyRight, hasRights, KNOWN_RIGHTS, normalizeRights, unionRights } from '@haraka/core'
 import { GroupwareError, type GroupwareService } from '@haraka/groupware'
 import type { StoreService } from '../account-store.ts'
 import { StoreError } from '../errors.ts'
@@ -10,6 +10,8 @@ import type {
   AccountShare,
   AccountSharingSettings,
   Actor,
+  IndexReport,
+  ShareIndexEntry,
   PrincipalResolver,
   SharingDriver,
   SharingService,
@@ -359,6 +361,83 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
         for (const s of stops) s()
       }
       return stop
+    },
+
+    async verifyIndex(accounts, repair, signal) {
+      const problems: IndexReport['problems'][number][] = []
+      for (const account of accounts) {
+        const owner = await principals.byAccount(account, signal)
+        const tenant = owner?.tenant ?? null
+        const truth = new Map<string, { kind: ShareIndexEntry['kind']; object: string; rows: string[] }>()
+        const add = (
+          kind: ShareIndexEntry['kind'],
+          object: string,
+          rows: readonly { grantee: string; rights: string }[],
+        ) => {
+          if (rows.length)
+            truth.set(`${kind}\u0000${object}`, {
+              kind,
+              object,
+              rows: rows.map((r) => `${r.grantee}\u0000${r.rights}`).sort(),
+            })
+        }
+        const mail = await store.open(account, signal)
+        try {
+          for (const mb of await mail.mailboxes(signal))
+            add(
+              'mailbox',
+              mb.id,
+              (await mail.getAcl(mb.id, signal)).map((e) => ({
+                grantee: e.identifier,
+                rights: normalizeRights('mailbox', e.rights),
+              })),
+            )
+        } finally {
+          await mail.close()
+        }
+        const sd = await core.sharing(account, signal)
+        const gw = await groupware.open(account, signal)
+        for (const kind of ['calendar', 'addressbook'] as const)
+          for (const c of await gw.collections(kind, signal))
+            add(
+              kind,
+              c.id,
+              (await sd.collectionAcl(c.id, signal)).map((e) => ({
+                grantee: e.identifier,
+                rights: normalizeRights(kind, e.rights),
+              })),
+            )
+        const { shares } = await sd.shares(signal)
+        add(
+          'account',
+          '',
+          shares.map((s) => ({ grantee: s.grantee, rights: unionRights(...Object.values(s.rights)) })),
+        )
+        const indexed = Map.groupBy(await core.index.entriesOf(account, signal), (r) => `${r.kind}\u0000${r.object}`)
+        for (const [key, { kind, object, rows }] of truth) {
+          const have = (indexed.get(key) ?? []).map((r) => `${r.grantee}\u0000${r.rights}`).sort()
+          if (have.join('\u0001') === rows.join('\u0001')) continue
+          problems.push({ account, kind, object, detail: have.length ? 'rights' : 'missing' })
+          if (repair)
+            await core.index.replace(
+              account,
+              kind,
+              object,
+              rows.map((r) => {
+                const [grantee, rights] = r.split('\u0000') as [Grantee, string]
+                return { grantee, tenant, rights }
+              }),
+              signal,
+            )
+        }
+        for (const [key, [first]] of indexed) {
+          if (truth.has(key)) continue
+          const { kind, object } = first as ShareIndexEntry
+          problems.push({ account, kind, object, detail: 'stale' })
+          if (repair) await core.index.replace(account, kind, object, [], signal)
+        }
+      }
+      return { problems, repaired: repair }
     },
 
     async forgetPrincipal(principal, signal) {

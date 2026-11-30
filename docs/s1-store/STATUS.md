@@ -23,6 +23,9 @@ directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [reque
 - **Admin API** (`@haraka/auth`): `GET /api/v1/accounts/:account/shares`, `PUT`/`DELETE …/shares/:grantee`
   (body `{ rights: { mailbox?, calendar?, addressbook? }, send: 'as' | 'on-behalf' | null }`; grantee = id, login,
   address, `$group` or `anyone`), `GET`/`PUT …/sharing-settings` (`{ seen }`).
+- **Index verify/repair**: `SharingService.verifyIndex(accounts, repair)` (SH15); crash loop
+  `packages/store-sqlite/test/sharing-crash.test.ts` (kill -9 while granting: acknowledged grants survive, index
+  repairs to clean).
 - **Composition**: the `store` service provides `sharingServiceRef` (`packages/haraka/src/store-service.ts`).
 - **Matrix**: `conformance/sharing/matrix-kit.ts` runs all 101 rows of `ENFORCEMENT_MATRIX` (825 cases of
   `expandMatrix`) at the store level on memory, SQLite and Postgres: green. `conformance/sharing/invariants-kit.ts`: DESIGN §6
@@ -50,9 +53,9 @@ directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [reque
 ## Gaps (milestone 2, in progress)
 
 - LDAP: principal search for share dialogs; group membership already works through `memberOf`.
-- Per-user calendar merge/split helpers in `@haraka/groupware` (DAV VALARM replacement, SH21) and PUT detection of
-  per-user-only changes (today a sharee's PUT needs `w`, or `2` as organizer).
-- Matrix and invariants on SQLite and Postgres; crash-loop cases; `haraka store verify` for the share index.
+- Per-user calendar merge/split: S4 built them in `packages/dav/src/per-user.ts` (DAV VALARM overlay); a sharee's PUT
+  needs `w`, `2` as organizer, or `1` for an RSVP (S1-27).
+- `haraka store verify` CLI wiring of `SharingService.verifyIndex` (packages/haraka is s-server's; see requests.md).
 - Orphans (S1-24): per-user mail rows of forgotten principals, ACL rows of deleted collections.
 
 ## Re-run

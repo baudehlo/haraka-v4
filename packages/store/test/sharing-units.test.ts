@@ -470,6 +470,19 @@ describe('sharing service details', () => {
       onlyReplies(parse(series('NEEDS-ACTION', '-PT5M')), parse(series('ACCEPTED', '-PT15M')), ['alice@t1.example']),
       true,
     )
+    // two PUTs parse with windows a moment apart (dav.ini past/future around now): only content counts
+    const later = (b: Uint8Array) =>
+      groupwareParser.parseObject('calendar', b, 'series.ics', {
+        window: { start: Date.UTC(2025, 0, 1) + 1, end: Date.UTC(2027, 6, 1) },
+      })
+    assert.equal(
+      onlyReplies(parse(series('NEEDS-ACTION', '-PT5M')), later(series('ACCEPTED', '-PT5M')), ['alice@t1.example']),
+      true,
+    )
+    assert.equal(
+      onlyReplies(parse(series('NEEDS-ACTION', '-PT5M')), later(series('ACCEPTED', '-PT5M').map((x) => x)), []),
+      false,
+    )
     await v.close()
   })
 
@@ -489,6 +502,12 @@ describe('sharing service details', () => {
     })
     await assert.rejects(sharing.openMail(bob, ALICE), code('STORE_UNAVAILABLE'))
     await assert.rejects(w.sharing.openMail(bob, 'gina' as AccountId), code('STORE_NO_MAILBOX'))
+    w.principals.remove(CAST.carol.id)
+    try {
+      assert.deepEqual((await w.sharing.verifyIndex(['carol' as AccountId], false)).problems, [])
+    } finally {
+      w.principals.set(CAST.carol)
+    }
   })
 
   it('switched off: only the own account, and no sharee opens anything', async () => {

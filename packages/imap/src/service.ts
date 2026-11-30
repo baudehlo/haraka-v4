@@ -2,7 +2,7 @@ import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
 import { banServiceRef } from '@haraka/ban'
 import type { HookKernel } from '@haraka/core'
 import { schema } from '@haraka/config'
-import { storeServiceRef } from '@haraka/store'
+import { sharingServiceRef, storeServiceRef } from '@haraka/store'
 import type { HarakaService, ListenSpec, ServiceFactory } from 'haraka'
 import { type ImapConfig, imapConfigShape } from './config.ts'
 import { createImapHandler } from './handler.ts'
@@ -34,6 +34,7 @@ export function settingsFromConfig(c: ImapConfig, starttls: boolean, hostname: s
     urlauth: x.urlauth,
     multisearch: x.multisearch,
     // CATENATE and UIDBATCHES have no session switch of their own: off means not advertised
+    namespaces: { other: c.namespace.other, shared: c.namespace.shared },
     disabled: [...x.disabled, ...(x.catenate ? [] : ['CATENATE']), ...(x.uidbatches ? [] : ['UIDBATCHES'])],
   }
 }
@@ -57,6 +58,8 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
   const ban = ctx.services.find(banServiceRef)
   const common = {
     store: ctx.services.get(storeServiceRef),
+    // without a directory there are no principals to share with: the handler's solo sharing service
+    ...(directory ? { sharing: ctx.services.get(sharingServiceRef) } : {}),
     sasl: ctx.services.get(saslServiceRef),
     shared,
     // HarakaHooks includes ImapHooks; the kernel is generic over the whole map
