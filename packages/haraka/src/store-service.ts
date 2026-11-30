@@ -4,11 +4,16 @@ import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-
 import { schema } from '@haraka/config'
 import { HarakaError } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
+import { davConfigShape } from '@haraka/dav'
+import { groupwareServiceRef } from '@haraka/groupware'
 import {
+  createGroupwareService,
   createInProcessNotifier,
   createMemoryBlobStore,
   createMemoryDriver,
+  createMemoryGroupwareDriver,
   createStoreService,
+  type GroupwareDriver,
   type MailStoreDriver,
   type SearchIndex,
   type StoreEvent,
@@ -44,9 +49,27 @@ function searchIndex(kind: string, dir: string): (SearchIndex & { close(): Promi
   }
 }
 
+/** `dav.ini` limits and default collection names for the groupware store, read once at start. */
+async function groupwareSettings(ctx: ServiceContext) {
+  const dav = (await ctx.config.load('dav.ini', schema(davConfigShape))).current().value
+  return {
+    limits: {
+      maxResourceSize: dav.limits.max_resource_size,
+      maxCollections: dav.limits.max_collections,
+      maxObjectsPerCollection: dav.limits.max_objects_per_collection,
+    },
+    defaults: {
+      calendarName: dav.calendar.default_name,
+      addressBookName: dav.addressbook.default_name,
+      timeZone: dav.calendar.default_timezone === '' ? null : dav.calendar.default_timezone,
+    },
+  }
+}
+
 /**
  * The built-in `store` service (08 §3): store.ini picks the mail store (`sqlite`, `memory`) and the blob store (`fs`,
- * `memory`); the notifier is in-process. Relative dirs are under the install root (the working directory in library
+ * `memory`); the notifier is in-process. It also provides the groupware store (calendars and contacts) on the same
+driver, with a notifier of its own. Relative dirs are under the install root (the working directory in library
  * mode). With `[processes] count > 0` the SQLite driver runs in store processes this process starts, which suits
  * `nodes=0`; with several workers each would start its own (a gap until the supervisor owns store processes).
  */
@@ -56,18 +79,22 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
   const dir = (d: string) => path.resolve(base, d)
   let stop: () => Promise<void> = async () => undefined
   let driver: MailStoreDriver
+  let groupwareDriver: GroupwareDriver
   // store-sqlite runs the pack's segment fsyncs in its own commit rounds, so blob and WAL flushes never overlap
   let syncFile: ((file: string) => Promise<void>) | undefined
   switch (cfg.main.driver) {
     case 'memory':
       driver = createMemoryDriver()
+      groupwareDriver = createMemoryGroupwareDriver()
       break
     case 'sqlite':
       if (cfg.processes.count === 0) {
         {
           const sqlite = createSqliteDriver({ dir: dir(cfg.sqlite.dir), fullfsync: cfg.sqlite.fullfsync })
           driver = sqlite
+          groupwareDriver = sqlite.groupware
           syncFile = (file) => sqlite.syncFile(file)
+          stop = () => sqlite.close()
         }
         break
       }
@@ -80,6 +107,7 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
         })
         const client = procs.client()
         driver = client
+        groupwareDriver = client.groupware
         syncFile = (file) => client.syncFile(file)
         stop = () => procs.close()
       }
@@ -103,9 +131,18 @@ export async function storeService(ctx: ServiceContext): Promise<HarakaService> 
     ...(search === null ? {} : { search }),
     onEvent: (e: StoreEvent) => ctx.kernel.observe(e.hook, e.event as never, ...(e.args as [never, never, never])),
   })
+  const groupware = createGroupwareService({
+    driver: groupwareDriver,
+    notifier: createInProcessNotifier(),
+    ensureAccount: (account, signal) => service.ensureAccount(account, signal),
+    ...(await groupwareSettings(ctx)),
+  })
   return {
     name: 'store',
-    provides: [{ ref: storeServiceRef, impl: service }],
+    provides: [
+      { ref: storeServiceRef, impl: service },
+      { ref: groupwareServiceRef, impl: groupware },
+    ],
     async drain() {
       await stop()
       await search?.close()
