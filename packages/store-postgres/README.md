@@ -13,7 +13,7 @@ share one store. The server's `store` service selects it with `store.ini [main] 
 - Compiles the non-text search keys to SQL (`compileQuery`, `SQL_QUERY_KEYS`); text and header keys are evaluated in
   JavaScript.
 - Keeps the change log as `jsonb`.
-- Versioned migrations (schema v1 → v2) under an advisory lock, in a configurable schema, with a frozen v1 fixture.
+- Versioned migrations (schema v1 → v3; v3 adds the sharing tables) under an advisory lock, in a configurable schema, with a frozen v1 fixture.
 - Calendars and contacts (`PostgresGroupwareTables`, `postgresGroupwareDriver`).
 - Notifier: `pg_notify` on one channel for every account; one LISTEN connection fans out with `beaconMatches` and sends
   each subscriber a resync beacon on every (re)connect.
@@ -60,5 +60,7 @@ MODEL_RUNS=200 node --test packages/store-postgres/test/contract.test.ts
 - Text columns cannot hold NUL (`STORE_CANNOT`); a lone surrogate becomes U+FFFD.
 - An aborted signal stops between statements; a running statement is not cancelled.
 - Writes to one account are serialised on the account row.
+- Sharing: the account's sharing rows (`gw_sharing`) work; `open(…, { perUser })` is ignored and there is no share
+  index table yet (WP-S1 milestone 2, docs/s1-store/STATUS.md).
 
 Details: [docs/t2-store/wp5c.md](../../docs/t2-store/wp5c.md), [docs/d3-gwstore/DECISIONS.md](../../docs/d3-gwstore/DECISIONS.md).

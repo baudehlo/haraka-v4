@@ -15,11 +15,14 @@ socket.
 - Durability: default `synchronous=FULL`. With `fullfsync`, commits run `synchronous=NORMAL` and each WAL is fsynced
   off the event loop (F_FULLFSYNC on macOS) in rounds shared by every account file (`CommitRounds`); `syncFile` puts
   a blob-pack segment fsync into the same round.
-- Versioned migrations (`MIGRATIONS`, schema v1 → v3) with a frozen v1 fixture; v3 adds the groupware tables.
+- Versioned migrations (`MIGRATIONS`, schema v1 → v4) with a frozen v1 fixture; v3 adds the groupware tables, v4
+  sharing: a sharee's own \Seen, subscriptions and `/private` metadata (`open(account, signal, { perUser })`) and the
+  account's sharing rows (`gw_sharing`).
+- The share index (`createSqliteShareIndex`): `sharing.sqlite` beside the account files, opened by every process.
 - Calendars and contacts (`SqliteGroupwareTables`) in the same account file, committed in the same groups as mail.
 - Store processes: `startStoreProcesses` forks N processes, shards accounts by hash, restarts a dead one on the same
   socket; `createStoreClient` is the protocol-process driver (NDJSON RPC, multiplexed, pull-based paging, reconnect,
-  `STORE_UNAVAILABLE` for calls in flight). No worker_threads.
+  `STORE_UNAVAILABLE` for calls in flight); a per-user open travels as its own account key. No worker_threads.
 - `verify` runs SQLite `integrity_check` and `foreign_key_check`.
 
 ## Public API

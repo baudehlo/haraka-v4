@@ -11,7 +11,7 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
   v3 plain and npm plugins through `@haraka/legacy`), native `setup()`, the kernel over `HarakaHooks`,
   `init_master`/`init_child`, then the services listed in `config/services`, in order.
 - Built-in services: `smtp` (the SMTP listeners), `store` (`store.ini`: mail store, blob store, search index,
-  change notifier, groupware store; Postgres + S3 for a cluster), `deliver` (the local delivery step, optional LMTP-in) and `outbound` (`@haraka/outbound`). Any other
+  change notifier, groupware store and the sharing service `sharingServiceRef` with `store.ini [sharing]`, its share index in `sharing.sqlite` on SQLite; Postgres + S3 for a cluster), `deliver` (the local delivery step, optional LMTP-in) and `outbound` (`@haraka/outbound`). Any other
   `config/services` line names a package whose `service` (or default) export is a `ServiceFactory`.
 - SMTP session over `@haraka/smtp`, `@haraka/wire` and the kernel: connect_init → lookup_rdns → connect → banner,
   HELO/EHLO and `capabilities`, MAIL, RCPT, rcpt_ok, DATA/BDAT, data_post, `queue`/`queue_outbound` (default: enqueue
