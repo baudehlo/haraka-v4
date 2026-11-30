@@ -5,7 +5,7 @@ import { fromJSCalendar, GroupwareError, parseICalendar, serializeICalendar, toJ
 import { applyPatch } from '../src/codec/patch.ts'
 import { durationParts, formatDuration } from '../src/codec/time.ts'
 import { ianaZoneFor, intlTimeZones, localMs } from '../src/codec/timezones.ts'
-import { contains, dec, ical, vevent } from './support/codec.ts'
+import { contains, dec, deepEqual, ical, vevent } from './support/codec.ts'
 
 const convert = (b: Uint8Array) => toJSCalendar(parseICalendar(b)).events
 const back = (events: readonly JSCalendarEvent[], opts = {}) => fromJSCalendar(events, opts)
@@ -20,9 +20,8 @@ const withoutAlarmUids = (e: unknown): unknown =>
 /** JSCalendar → iCalendar → JSCalendar keeps the first conversion, and a second round changes nothing. */
 const stable = (events: readonly JSCalendarEvent[]) => {
   const again = roundTrip(events)
-  events.forEach((e, i) =>
-    assert.equal(contains(withoutAlarmUids(e), withoutAlarmUids(again[i])), null, JSON.stringify(again[i])),
-  )
+  for (const [i, e] of events.entries())
+    assert.equal(contains(withoutAlarmUids(e), withoutAlarmUids(again[i])), null, JSON.stringify(again[i]))
   assert.deepEqual(roundTrip(again), again)
 }
 
@@ -804,5 +803,124 @@ describe('time helpers', () => {
       fixed,
     ).events
     assert.equal(ev?.duration, 'PT2H')
+  })
+})
+
+describe('conversion edge cases', () => {
+  const base = {
+    '@type': 'Event',
+    uid: 'e',
+    updated: '2024-01-01T00:00:00Z',
+    start: '2024-06-01T00:00:00',
+  } as JSCalendarEvent
+
+  it('compares deeply, arrays against objects included', () => {
+    assert.equal(deepEqual([1], { 0: 1 }), false)
+    assert.equal(deepEqual({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] }), true)
+    assert.equal(deepEqual({ a: 1 }, { a: 1, b: 2 }), false)
+  })
+
+  it('reads EXDATE in another zone, SENT-BY that is no address, overrides of a main with preserved properties', () => {
+    const events = convert(
+      ical(
+        'BEGIN:VEVENT',
+        'UID:z',
+        'DTSTART:20240601T100000Z',
+        'RRULE:FREQ=DAILY',
+        'EXDATE;TZID=Europe/Berlin:20240602T120000',
+        'ORGANIZER;SENT-BY="mailto:noat":mailto:o@x',
+        'X-KEEP:1',
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        'UID:z',
+        'RECURRENCE-ID:20240603T100000Z',
+        'DTSTART:20240603T110000Z',
+        'X-KEEP:1',
+        'END:VEVENT',
+      ),
+    )
+    const ev = events[0] as JSCalendarEvent
+    assert.deepEqual(ev.recurrenceOverrides?.['2024-06-02T10:00:00'], { excluded: true })
+    assert.equal(ev.sentBy, undefined)
+    assert.deepEqual(ev.recurrenceOverrides?.['2024-06-03T10:00:00'], {
+      start: '2024-06-03T11:00:00',
+      organizerCalendarAddress: null,
+      participants: null,
+      'iCalendar/convertedProperties': null,
+    })
+    const [only] = convert(
+      ical(
+        'BEGIN:VEVENT',
+        'UID:y',
+        'DTSTART:20240601T100000Z',
+        'RRULE:FREQ=DAILY',
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        'UID:y',
+        'RECURRENCE-ID:20240602T100000Z',
+        'DTSTART:20240602T100000Z',
+        'END:VEVENT',
+      ),
+    )
+    assert.deepEqual(only?.recurrenceOverrides, { '2024-06-02T10:00:00': {} })
+    const [kept] = convert(
+      ical(
+        'BEGIN:VEVENT',
+        'UID:w',
+        'DTSTART:20240601T100000Z',
+        'RRULE:FREQ=DAILY',
+        'X-A:1',
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        'UID:w',
+        'RECURRENCE-ID:20240605T100000Z',
+        'DTSTART:20240605T100000Z',
+        'END:VEVENT',
+      ),
+    )
+    assert.deepEqual(kept?.recurrenceOverrides?.['2024-06-05T10:00:00'], { iCalendar: null })
+  })
+
+  it('writes a date form only when every time is midnight, and tolerates odd durations', () => {
+    const date = text(back([{ ...base, showWithoutTime: true, duration: 'P1X' } as JSCalendarEvent]))
+    assert.match(date, /DTSTART:20240601T000000\r\n/)
+    const viaEnd = back([
+      { ...base, timeZone: 'Europe/Berlin', endTimeZone: 'Asia/Tokyo', duration: 'bad' } as JSCalendarEvent,
+    ])
+    assert.match(text(viaEnd), /DTEND;TZID=Asia\/Tokyo:20240601T070000/)
+    const negative = back([
+      { ...base, timeZone: 'Europe/Berlin', endTimeZone: 'Asia/Tokyo', duration: '-P1DT1H' } as JSCalendarEvent,
+    ])
+    assert.match(text(negative), /DTEND;TZID=Asia\/Tokyo:20240531T060000/)
+  })
+
+  it('writes STYLED-DESCRIPTION when the event came from one', () => {
+    const styled = {
+      '@type': 'ICalComponent',
+      name: 'vevent',
+      convertedProperties: { description: { '@type': 'ICalProperty', name: 'styled-description' } },
+    }
+    assert.match(
+      text(back([{ ...base, description: 'd', iCalendar: styled } as unknown as JSCalendarEvent])),
+      /STYLED-DESCRIPTION;FMTTYPE=text\/plain:d/,
+    )
+  })
+
+  it('keeps a VLOCATION UID apart from its id', () => {
+    const out = text(
+      back([
+        {
+          ...base,
+          locations: {
+            k: {
+              '@type': 'Location',
+              name: 'Hall',
+              iCalendar: { '@type': 'ICalComponent', name: 'vlocation', properties: [['uid', {}, 'text', 'u9']] },
+            },
+          },
+        } as unknown as JSCalendarEvent,
+      ]),
+    )
+    assert.match(out, /BEGIN:VLOCATION\r\nJSID:k\r\nNAME:Hall\r\nUID:u9\r\nEND:VLOCATION/)
   })
 })

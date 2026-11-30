@@ -158,7 +158,8 @@ describe('vCard → JSContact → vCard (RFC 9555), property by property', () =>
     assert.deepEqual(c.members, { 'urn:uuid:9': true })
     assert.deepEqual(c.keywords, { q: true })
     assert.deepEqual(c['example.com:x'], { a: 1 })
-    assert.equal((c.phones?.phone1 as Record<string, unknown>)['example.com:y'], true)
+    const phone = c.phones?.phone1 as unknown as Record<string, unknown> | undefined
+    assert.equal(phone?.['example.com:y'], true)
     assert.equal(c.name?.full, 'Jane')
     assert.equal(c.personalInfo?.info1?.level, 'x-odd')
     const kept = (c.vCardProps ?? []).map((p) => p[0]).sort()
@@ -330,5 +331,109 @@ describe('vCard → JSContact → vCard (RFC 9555), property by property', () =>
     )
     const c = toJSContact(parseVCard(vcard('3.0', 'FN:x', 'item1.EMAIL:a@b', 'item1.X-ABLabel:Work')))
     assert.equal(contains({ emails: { email1: { address: 'a@b', label: 'Work' } } }, c), null)
+  })
+})
+
+describe('JSContact edge cases', () => {
+  const doc = (...props: unknown[]): VCardDocument =>
+    ({ version: '4.0', card: ['vcard', [['version', {}, 'text', '4.0'], ...props]] }) as unknown as VCardDocument
+
+  it('reads hand-built jCard values and invalid JSCOMPS', () => {
+    const c = toJSContact(
+      doc(
+        ['n', { jscomps: 'x;0' }, 'text', 'Single'],
+        ['adr', { jscomps: ';9' }, 'text', 'Street only'],
+        ['adr', { jscomps: ';0,5' }, 'text', ['Box']],
+        ['adr', { jscomps: ';q' }, 'text', ['Box']],
+        ['bday', {}, 'timestamp', '2024-01-01T00:00:00'],
+        ['tel', { type: ['work', 'home'] }, 'text', '+1'],
+        ['email', { type: ['x-a', 'x-b'] }, 'text', 'a@b'],
+      ),
+    )
+    assert.deepEqual(c.emails?.email1?.vCardParams, { type: ['x-a', 'x-b'] })
+    assert.deepEqual(c.name?.components, [{ '@type': 'NameComponent', kind: 'surname', value: 'Single' }])
+    assert.deepEqual(
+      Object.values(c.addresses ?? {}).map((a) => a.components),
+      [
+        [{ '@type': 'AddressComponent', kind: 'postOfficeBox', value: 'Street only' }],
+        [{ '@type': 'AddressComponent', kind: 'postOfficeBox', value: 'Box' }],
+        [{ '@type': 'AddressComponent', kind: 'postOfficeBox', value: 'Box' }],
+      ],
+    )
+    assert.deepEqual(c.phones?.phone1?.contexts, { work: true, private: true })
+    assert.deepEqual(
+      (c.vCardProps ?? []).map((p) => p[0]),
+      ['bday'],
+    )
+  })
+
+  it('writes what JMAP clients may send: unknown contexts and features, partial objects', () => {
+    const out = text(
+      fromJSContact(
+        {
+          '@type': 'Card',
+          version: '2.0',
+          name: { '@type': 'Name', sortAs: { surname: 'Lee' } },
+          phones: { phone1: { '@type': 'Phone', number: '+1', contexts: { x: true }, features: { y: true } } },
+          organizations: {
+            org1: { '@type': 'Organization', units: [{ name: 'Unit' }] },
+            org2: { '@type': 'Organization' },
+          },
+          directories: {
+            dir1: { '@type': 'Directory', kind: 'directory', uri: 'ldap://d', mediaType: 'text/directory' },
+          },
+          cryptoKeys: { key1: { '@type': 'CryptoKey', uri: 'https://k', mediaType: 'application/pgp-keys' } },
+          addresses: { addr1: { '@type': 'Address', isOrdered: true } },
+          anniversaries: {
+            anniv1: {
+              '@type': 'Anniversary',
+              kind: 'birth',
+              date: { '@type': 'Timestamp', utc: '1980-01-01T00:00:00Z' },
+              place: { full: 'Town' },
+            },
+            anniv2: { '@type': 'Anniversary', kind: 'wedding' },
+            anniv3: { '@type': 'Anniversary', kind: 'death', date: { year: 2050 }, place: { full: 'Moon' } },
+          },
+          links: { link1: { '@type': 'Link', uri: 'https://x', mediaType: 'text/html' } },
+          media: { media1: { '@type': 'Media', kind: 'logo', uri: 'https://x/l' } },
+        } as unknown as Card,
+        '4.0',
+      ),
+    )
+    for (const l of [
+      'N;SORT-AS=Lee:;;;;',
+      'TEL;TYPE=x,y:+1',
+      'ORG:;Unit',
+      'ADR;JSCOMPS=:;;;;;;',
+      'BDAY;VALUE=timestamp:19800101T000000Z',
+      'BIRTHPLACE:Town',
+      'DEATHPLACE:Moon',
+      'ORG:',
+      'KEY;MEDIATYPE=application/pgp-keys:https://k',
+      'ORG-DIRECTORY;MEDIATYPE=text/directory:ldap://d',
+      'URL;MEDIATYPE=text/html:https://x',
+      'LOGO:https://x/l',
+    ])
+      assert.ok(out.includes(`${l}\r\n`), `${l} in ${out}`)
+    assert.doesNotMatch(out, /ANNIVERSARY/)
+    const twice = text(
+      fromJSContact(
+        {
+          '@type': 'Card',
+          version: '2.0',
+          name: {
+            '@type': 'Name',
+            isOrdered: true,
+            components: [
+              { kind: 'given', value: 'A' },
+              { kind: 'given', value: 'A' },
+              { kind: 'x-odd', value: 'B' },
+            ],
+          },
+        } as unknown as Card,
+        '4.0',
+      ),
+    )
+    assert.match(twice, /N;JSCOMPS=";1;1,1":;A,A;;;\r\n/)
   })
 })

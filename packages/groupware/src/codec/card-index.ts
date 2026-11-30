@@ -10,9 +10,7 @@ export function cardIndex(doc: VCardDocument, name: string): CardIndex {
   const values = (n: string) => props.filter((p) => p[0] === n).flatMap((p) => p.slice(3).flatMap(flat))
   const first = (n: string) => values(n)[0]
   const nParts = props.find((p) => p[0] === 'n')?.[3]
-  const nName = Array.isArray(nParts)
-    ? [...flat(nParts[3] ?? ''), ...flat(nParts[1] ?? ''), ...flat(nParts[2] ?? ''), ...flat(nParts[0] ?? '')].join(' ')
-    : ''
+  const nName = Array.isArray(nParts) ? [3, 1, 2, 0].flatMap((i) => flat(nParts[i] ?? '')).join(' ') : ''
   const emails = values('email').map((e) => e.toLowerCase())
   const fullName = first('fn') || nName || first('org') || emails[0] || ''
   const text = ['fn', 'n', 'nickname', 'org', 'title', 'email', 'tel', 'adr', 'note', 'categories']

@@ -48,7 +48,6 @@ const asList = (v: string | readonly string[] | undefined): string[] =>
   v === undefined ? [] : Array.isArray(v) ? [...v] : [v as string]
 const one = (v: readonly string[]): string | readonly string[] => (v.length === 1 ? (v[0] as string) : v)
 const setOf = (vs: readonly string[]): Record<string, true> => Object.fromEntries(vs.map((v) => [v, true as const]))
-const keysOf = (o: unknown): string[] => (o && typeof o === 'object' ? Object.keys(o) : [])
 const componentValues = (c: JCalValue | undefined): string[] =>
   c === undefined ? [] : Array.isArray(c) ? c.map(String).filter((v) => v !== '') : String(c) === '' ? [] : [String(c)]
 
@@ -259,7 +258,7 @@ export function toJSContact(doc: VCardDocument): Card {
   const props = doc.card[1].filter((p) => p[0] !== 'version')
   const fns = props.filter((p) => p[0] === 'fn' && p[1].language === undefined)
   const mainFn = fns.reduce<JCardProperty | undefined>(
-    (best, p) => (!best || keysOf(p[1]).length < keysOf(best[1]).length ? p : best),
+    (best, p) => (!best || Object.keys(p[1]).length < Object.keys(best[1]).length ? p : best),
     undefined,
   )
   const labels: JCardProperty[] = []
@@ -291,7 +290,7 @@ export function toJSContact(doc: VCardDocument): Card {
           b.card.name ??= { '@type': 'Name' }
           const nm = b.card.name as Obj
           nm.full = text
-          if (keysOf(params).length > 0) keep()
+          if (Object.keys(params).length > 0) keep()
         } else keep()
         break
       case 'n':
@@ -344,7 +343,11 @@ export function toJSContact(doc: VCardDocument): Card {
         const an = Object.values((b.card.anniversaries ?? {}) as Record<string, Obj>).find(
           (a) => a.kind === kind && a.place === undefined,
         )
-        if (!an || (type !== 'text' && !(type === 'uri' && text.startsWith('geo:'))) || keysOf(params).length > 0) {
+        if (
+          !an ||
+          (type !== 'text' && !(type === 'uri' && text.startsWith('geo:'))) ||
+          Object.keys(params).length > 0
+        ) {
           keep()
           break
         }
@@ -409,7 +412,7 @@ export function toJSContact(doc: VCardDocument): Card {
       }
       case 'member':
         b.card.members = { ...((b.card.members as Obj | undefined) ?? {}), [text]: true }
-        if (keysOf(params).length > 0) keep()
+        if (Object.keys(params).length > 0) keep()
         break
       case 'related': {
         b.card.relatedTo ??= {}
@@ -419,7 +422,7 @@ export function toJSContact(doc: VCardDocument): Card {
       }
       case 'categories':
         b.card.keywords = { ...((b.card.keywords as Obj | undefined) ?? {}), ...setOf(prop.slice(3).map(String)) }
-        if (keysOf(params).length > 0) keep()
+        if (Object.keys(params).length > 0) keep()
         break
       case 'note': {
         const note: Obj = { '@type': 'Note', note: text }
@@ -439,13 +442,13 @@ export function toJSContact(doc: VCardDocument): Card {
         break
       case 'rev':
       case 'created':
-        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(text) && keysOf(params).length === 0)
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(text) && Object.keys(params).length === 0)
           b.card[name === 'rev' ? 'updated' : 'created'] = text
         else keep()
         break
       case 'uid':
         b.card.uid = text
-        if (type !== 'uri' || keysOf(params).length > 0) keep()
+        if (type !== 'uri' || Object.keys(params).length > 0) keep()
         break
       case 'url':
       case 'contact-uri':
@@ -506,7 +509,7 @@ export function toJSContact(doc: VCardDocument): Card {
   }
   for (const prop of labels) {
     const target = typeof prop[1].group === 'string' ? b.byGroup.get(prop[1].group) : undefined
-    if (target && target.label === undefined && keysOf(prop[1]).length === 1) target.label = String(prop[3])
+    if (target && target.label === undefined && Object.keys(prop[1]).length === 1) target.label = String(prop[3])
     else b.vCardProps.push(prop)
   }
   for (const [title, group] of titlesByGroup) {

@@ -65,7 +65,7 @@ type Form = 'date' | 'utc' | 'floating' | 'zoned'
 
 function formOf(ev: JSCalendarEvent): Form {
   const zeroTime = (v: string | undefined) => v === undefined || v.endsWith('T00:00:00')
-  const zeroDuration = (d: string | undefined) => d === undefined || (durationParts(d)?.seconds ?? 1) === 0
+  const zeroDuration = (d: string | undefined) => d === undefined || durationParts(d)?.seconds === 0
   if (
     ev.showWithoutTime === true &&
     ev.timeZone === undefined &&

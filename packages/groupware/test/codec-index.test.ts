@@ -449,3 +449,152 @@ describe('GroupwareParser (RFC 4791 §4.1, RFC 6352 §5.1)', () => {
     assert.equal(ix('4.0', 'X-ADDRESSBOOKSERVER-KIND:group').cardKind, 'group')
   })
 })
+
+describe('calendar index edge cases', () => {
+  it('indexes an empty calendar, odd alarms, RDATE periods with zones, VTODO rules, floating UNTIL', () => {
+    const empty = index(ical())
+    assert.deepEqual(
+      [empty.uid, empty.component, empty.start, empty.end, empty.organizer, empty.sequence, empty.status],
+      ['', 'VEVENT', null, null, null, 0, null],
+    )
+    const ev = index(
+      vevent(
+        'DTSTART;TZID=Europe/Berlin:20240601T100000',
+        'DURATION:PT1H',
+        'RRULE:FREQ=DAILY;UNTIL=20240605T100000',
+        'RDATE;TZID=Europe/Berlin;VALUE=PERIOD:20240610T100000/20240610T130000',
+        'BEGIN:VALARM',
+        'TRIGGER;VALUE=DATE:20240601',
+        'ACTION:DISPLAY',
+        'END:VALARM',
+        'BEGIN:VALARM',
+        'TRIGGER:-PT5M',
+        'END:VALARM',
+        'BEGIN:VLOCATION',
+        'NAME:x',
+        'END:VLOCATION',
+      ),
+    )
+    assert.deepEqual(
+      ev.alarms.map((a) => a.action),
+      ['display', 'display'],
+    )
+    const rdate = ev.instances.find((i) => i.recurrenceId === '2024-06-10T10:00:00')
+    assert.equal(rdate ? rdate.end - rdate.start : null, 3 * 3600_000)
+    const todo = index(
+      ical('BEGIN:VTODO', 'UID:t', 'DTSTART:20240601T100000Z', 'RRULE:FREQ=WEEKLY;COUNT=2', 'END:VTODO'),
+    )
+    assert.equal(todo.component, 'VTODO')
+    assert.equal(todo.instances.length, 1)
+    const plain = index(
+      ical(
+        'BEGIN:VEVENT',
+        'UID:p',
+        'DTSTART:20240601T100000Z',
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        'UID:p',
+        'RECURRENCE-ID:20240602T100000Z',
+        'DTSTART:20240602T120000Z',
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        'UID:p',
+        'RECURRENCE-ID:20240603T100000Z',
+        'END:VEVENT',
+      ),
+    )
+    assert.deepEqual(
+      plain.instances.map((i) => [i.recurrenceId, i.overridden]),
+      [
+        [null, false],
+        ['2024-06-02T10:00:00', true],
+      ],
+    )
+    const notimes = index(
+      ical(
+        'BEGIN:VEVENT',
+        'UID:q',
+        'DTSTART:20240601T100000Z',
+        'RRULE:FREQ=DAILY;COUNT=2',
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        'UID:q',
+        'RECURRENCE-ID:20240602T100000Z',
+        'END:VEVENT',
+      ),
+    )
+    assert.equal(notimes.instances.length, 1)
+  })
+
+  it('maps expander instances without a recurrence id and with excluded or empty patches', () => {
+    const everything: RecurrenceExpander = {
+      *expand(event: JSCalendarEvent): Iterable<ExpandedInstance> {
+        const t = Date.parse(`${event.start}Z`)
+        yield { recurrenceId: null, utcStart: t, utcEnd: t + 1, event }
+        for (const rid of Object.keys(event.recurrenceOverrides ?? {})) {
+          const u = Date.parse(`${rid}Z`)
+          yield { recurrenceId: rid, utcStart: u, utcEnd: u + 1, event }
+        }
+      },
+    }
+    const codec = createICalendarCodec({ expander: everything })
+    const b = ical(
+      'BEGIN:VEVENT',
+      'UID:r',
+      'DTSTART:20240601T100000Z',
+      'RRULE:FREQ=DAILY',
+      'EXDATE:20240602T100000Z',
+      'RDATE:20240605T100000Z',
+      'END:VEVENT',
+    )
+    const ix = codec.index(codec.parse(b), opts)
+    assert.deepEqual(
+      ix.instances.map((i) => [i.recurrenceId, i.overridden]),
+      [
+        [null, false],
+        ['2024-06-02T10:00:00', false],
+        ['2024-06-05T10:00:00', false],
+      ],
+    )
+    assert.equal(codec.fromJSCalendar(codec.toJSCalendar(codec.parse(b)).events)[0], 'vcalendar')
+  })
+})
+
+describe('codec odds and ends', () => {
+  it('covers the remaining value and index shapes', () => {
+    assert.deepEqual(icalendarCodec.parse(vevent('X-P;VALUE=PERIOD:bad/PT1H'))[2][0]?.[1].at(-1), [
+      'x-p',
+      {},
+      'unknown',
+      'bad/PT1H',
+    ])
+    assert.deepEqual(vcardCodec.parse(vcard('4.0', 'X-T;VALUE=time:1022')).card[1][1], ['x-t', {}, 'time', '10:22'])
+    const todo = index(ical('BEGIN:VTODO', 'UID:t', 'DUE:20240601T100000Z', 'RRULE:FREQ=DAILY;COUNT=2', 'END:VTODO'))
+    assert.equal(todo.instances[0]?.recurrenceId, null)
+    assert.equal(index(ical('BEGIN:VEVENT', 'DTSTART:20240601T100000Z', 'END:VEVENT')).uid, '')
+    assert.equal(vcardCodec.index(vcardCodec.parse(vcard('4.0', 'N:Doe;Jane')), 'x').fullName, 'Jane Doe')
+    assert.equal(icalendarCodec.fromJSCalendar([])[0], 'vcalendar')
+    rejects(
+      () =>
+        groupwareParser.parseObject(
+          'calendar',
+          ical(
+            'BEGIN:VEVENT',
+            'UID:a',
+            'RECURRENCE-ID:20240101T000000Z',
+            'DTSTART:20240101T000000Z',
+            'END:VEVENT',
+            'BEGIN:VEVENT',
+            'UID:a',
+            'RECURRENCE-ID:20240101T000000Z',
+            'DTSTART:20240101T000000Z',
+            'END:VEVENT',
+          ),
+          'x.ics',
+          opts,
+        ),
+      'GW_INVALID_DATA',
+      'recurrence',
+    )
+  })
+})

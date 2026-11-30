@@ -182,7 +182,9 @@ function jscompsOf(
       continue
     }
     const i = kinds.lastIndexOf(kind)
-    const values = parts[i] ?? []
+    // A kind without a slot in the structured value (RFC 9555 Tables 1 and 2) cannot be pointed at.
+    if (i < 0) continue
+    const values = parts[i] as string[]
     let n = values.indexOf(String(c.value))
     while (used.has(`${i},${n}`)) n = values.indexOf(String(c.value), n + 1)
     used.add(`${i},${n}`)
