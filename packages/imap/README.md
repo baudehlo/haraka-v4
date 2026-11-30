@@ -21,6 +21,12 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
   (UNCHANGEDSINCE) COPY MOVE SORT (SORT=DISPLAY, ESORT, CONTEXT=SORT) THREAD (ORDEREDSUBJECT, REFERENCES) GETQUOTA
   GETQUOTAROOT (limits from the directory) ACL commands GETMETADATA SETMETADATA REPLACE GETJMAPACCESS UIDBATCHES
   CANCELUPDATE, NOTIFY, MULTISEARCH, URLAUTH (off by default).
+- Sharing (docs/s0-share/DESIGN.md §5.1, WP-S2): every account, the own one too, opens through `SharingService`
+  (`sharingServiceRef`), which checks every right. Other users' mailboxes are `Other Users/<login>/...`, shared
+  accounts' `Shared Folders/<name>/...` (NAMESPACE, LIST placeholders); SELECT/EXAMINE/STATUS/APPEND/COPY/MOVE across
+  accounts (COPY/MOVE keep the blob); RFC 4314 ACL commands with logins, `$group` and `anyone` as identifiers;
+  READ-ONLY and PERMANENTFLAGS from the rights; per-user \Seen, subscriptions and /private metadata; a revoked
+  selected mailbox answers `NO [NOPERM]`; IDLE, NOTIFY and MULTISEARCH reach shared mailboxes; quota roots of the owner.
 - Limits: line, literal, literals per command, nesting, ranges, SEARCH keys, APPENDLIMIT, sessions per IP and per
   account, three auth failures per connection, LOGINDISABLED before TLS.
 - A banned IP gets `* BYE` at connect; SASL records failures.
@@ -31,7 +37,10 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 ## Public API
 
 - Service: `service` / `createImapService` (the `ServiceFactory`). Needs `storeServiceRef` and `saslServiceRef`;
-  uses `directoryServiceRef` (quota limits) and `banServiceRef` when present. Health: `imap` with the session count.
+  uses `directoryServiceRef` (quota limits) and `banServiceRef` when present; with a directory it uses the store's
+  `sharingServiceRef`, without one `soloSharing`.
+- `soloSharing(store)`: the sharing service of a setup without a directory (each principal is the account of its id;
+  nothing is shared). `createImapHandler` uses it when given no `sharing`. Health: `imap` with the session count.
 - `createImapHandler`, `settingsFromConfig`, `listenSpec`, `ImapSession`, `ImapShared`, `defaultSettings`.
 - Engine: `createImapEngine`, `createFramer`, `defaultFramerLimits`, `createParser`, `grammarModules`, `REV2_BASE`,
   `createEncoder`, `imapDateTime`, `verbOf`.
@@ -50,13 +59,14 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 | --- | --- |
 | `[main]` | `rev2` (true), `login_requires_tls` (true), `greeting` (`Haraka IMAP ready`), `jmap_url` (unset hides JMAPACCESS) |
 | `[listener]` | `imap` (`[::]:143`), `imaps` (`[::]:993`) |
+| `[namespace]` | `other` (`Other Users`), `shared` (`Shared Folders`): RFC 2342 prefixes of other users' and shared accounts |
 | `[limits]` | `max_line` (64KB), `max_non_sync_literal` (4096), `append_limit` (50MB), `max_literals` (64), `max_nesting` (32), `max_sequence_ranges` (10000), `max_search_keys` (1000), `sessions_per_account` (50), `sessions_per_ip` (20), `step_budget` (5ms), `stream_threshold` (256KB) |
 | `[timeouts]` | `pre_auth` (60s), `auth_idle` (30m, never below 30 minutes), `idle` (30m) |
 | `[extensions]` | `compress`, `condstore`, `qresync`, `sort`, `thread`, `acl`, `metadata`, `notify`, `catenate`, `multisearch`, `uidbatches` (all true); `urlauth` (false, decision N16), `uidonly` (false); `disabled` (list of capabilities to hide) |
 
 ## Standards
 
-RFC 9051 (IMAP4rev2) and 3501 (rev1), 2177 (IDLE), 2342 (NAMESPACE), 2971 (ID), 3502 (MULTIAPPEND), 3516 (BINARY),
+RFC 9051 (IMAP4rev2) and 3501 (rev1), 2177 (IDLE), 2342 (NAMESPACE, with other users' and shared namespaces), 2971 (ID), 3502 (MULTIAPPEND), 3516 (BINARY),
 4314 (ACL), 4315 (UIDPLUS), 4466, 4467 (URLAUTH), 4469 (CATENATE), 4731 (ESEARCH), 4959 (SASL-IR), 4978 (COMPRESS),
 5032 (WITHIN), 5161 (ENABLE), 5182 (SEARCHRES), 5256 (SORT/THREAD), 5258 (LIST-EXTENDED), 5267 (CONTEXT), 5465
 (NOTIFY), 5464 (METADATA), 5819 (LIST-STATUS), 5957 (SORT=DISPLAY), 6154 (SPECIAL-USE), 6851 (MOVE), 7162
@@ -81,17 +91,21 @@ npm run conformance:imap-fuzz
 npm run conformance:imap-accept   # parser acceptance against Dovecot
 ```
 
-The framer, parser and encoder are on the 100% coverage list. `rfc-corpus.test.ts` checks the examples harvested from
+`sharing-matrix.test.ts` runs every IMAP case of the sharing enforcement matrix (`expandMatrix`) through createServer;
+`sharing-session.test.ts` covers namespaces, ACL commands and the sharing invariants. The framer, parser and encoder are
+on the 100% coverage list. `rfc-corpus.test.ts` checks the examples harvested from
 the RFCs.
 
 ## Limits and gaps
 
 - imaptest: base protocol 0 failures; 7 extension failures, all `uidbatches`, where imaptest disagrees with RFC 10022.
 - SORT and `STORE 1:*` load every UID of the mailbox.
+- Sharing: NOTIFY follows the accounts visible at NOTIFY SET; a share granted later needs a new NOTIFY SET.
 - Not done: XAPPLEPUSHSERVICE, URLAUTH=BINARY, UIDONLY's UIDFETCH. NOTIFY sends EXISTS/STATUS only for MessageNew and
   has no AnnotationChange.
 - SETQUOTA answers NO; `\Recent`, session caps and the recent map are per process.
 - The real-client matrix (08 §8) is not run.
 
+Sharing: [docs/s2-imap/STATUS.md](../../docs/s2-imap/STATUS.md), [docs/s2-imap/DECISIONS.md](../../docs/s2-imap/DECISIONS.md).
 Details: [docs/s-imap/STATUS.md](../../docs/s-imap/STATUS.md), [docs/s-imap/DECISIONS.md](../../docs/s-imap/DECISIONS.md),
 [docs/s-imap/conformance.md](../../docs/s-imap/conformance.md), [docs/t2-imap/imap-wire.md](../../docs/t2-imap/imap-wire.md).

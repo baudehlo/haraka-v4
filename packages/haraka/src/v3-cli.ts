@@ -18,7 +18,8 @@ const quiet = () => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config
 const rootOf = (dir: string) => (path.basename(dir) === 'config' ? path.dirname(dir) : dir)
 
 /** One admin API call against the running server (http.ini host, port, `[admin] token`). */
-async function admin(dir: string, io: V3Io, route: string, method = 'GET'): Promise<unknown> {
+/** One admin API call to the running server named by `<dir>/http.ini` (address and admin token). */
+export async function admin(dir: string, io: V3Io, route: string, method = 'GET'): Promise<unknown> {
   const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quiet())
   const http = (await loader.load('http.ini', httpSchema)).current().value
   await loader.close()

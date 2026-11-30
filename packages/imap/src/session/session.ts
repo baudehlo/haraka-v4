@@ -3,23 +3,30 @@ import type {
   AuthIdentity,
   CommandId,
   Decision,
+  Grantee,
   HookKernel,
   Logger,
   MailboxId,
   Modseq,
+  Rights,
   Uid,
 } from '@haraka/core'
+import { changeRights, hasAnyRight, imapRights, SUPPORTED_RIGHTS } from '@haraka/core'
 import type { DirectoryBackend, SaslContext, SaslExchange, SaslService } from '@haraka/auth'
 import type { BanService } from '@haraka/ban'
 import {
   type AccountStore,
+  type AclEntry,
   type AppendInput,
   type BlobWriter,
   type BlobWriteResult,
   type ChangeOrigin,
   type Flag,
   type MailboxInfo,
+  type MailView,
+  mayFlag,
   type MessageMeta,
+  type SharingService,
   type StoreService,
   StoreError,
   uidsOf,
@@ -51,9 +58,11 @@ import type {
   ImapSessionState,
   ImapState,
 } from '../session.ts'
+import { DEFAULT_NAMESPACES, namespaceResponse, type SharedNamespaces } from '../namespace.ts'
+import { normalName, type Place, SessionAccounts } from './accounts.ts'
 import { storeFailure } from './errors.ts'
 import { fetchFields, fetchResponse, resolveSection, setsSeen, UnknownCte } from './fetch.ts'
-import { canonicalPattern, DELIMITER, listEntries, patternMatcher } from './list.ts'
+import { canonicalPattern, DELIMITER, type ListEntry, listEntries, patternMatcher } from './list.ts'
 import { InvalidSet, resolveSet } from './resolve.ts'
 import { compileSearch, SEARCH_CHARSETS, SearchRefused, UnsupportedKey, usesModseq } from './search.ts'
 import { fetchUrlauth, generateUrlauth, parseUrlauth, resetUrlauthKeys, URLAUTH_KEY_ENTRY } from '../urlauth.ts'
@@ -87,6 +96,8 @@ export interface ImapSettings {
   readonly jmapUrl: string | null
   /** Pages of messages a FETCH or SEARCH result is sent in (08 §7 "one page" per turn). */
   readonly pageSize: number
+  /** RFC 2342 prefixes of other users' and shared accounts (`imap.ini [namespace]`, SH22). */
+  readonly namespaces: SharedNamespaces
 }
 
 export const defaultSettings: ImapSettings = {
@@ -113,6 +124,7 @@ export const defaultSettings: ImapSettings = {
   disabled: [],
   jmapUrl: null,
   pageSize: 500,
+  namespaces: DEFAULT_NAMESPACES,
 }
 
 /** Process-wide state shared by the sessions of one listener set. */
@@ -153,6 +165,8 @@ export class ImapShared {
 
 export interface SessionDeps {
   readonly store: StoreService
+  /** Every account, the own one too, opens through it (docs/s0-share/DESIGN.md SH14). */
+  readonly sharing: SharingService
   readonly sasl: SaslService
   readonly settings: ImapSettings
   readonly shared: ImapShared
@@ -183,7 +197,73 @@ const SPECIAL_USE = new Set([
   '\\Trash',
   '\\Important',
 ])
+/** RFC 4314 §3.7 / DESIGN §5.1: no right is tied to another. */
+const LISTRIGHTS_OPTIONAL = ['l', 'r', 's', 'w', 'i', 'p', 'k', 'x', 't', 'e', 'a', 'c', 'd']
 const NO_EXPUNGE = new Set<CommandName>(['FETCH', 'STORE', 'SEARCH', 'SORT', 'THREAD'])
+
+/** A resolved mailbox: its account's view, the mailbox as that account names it, and its wire name. */
+interface Found {
+  readonly view: MailView
+  readonly prefix: string
+  readonly mb: MailboxInfo
+  readonly name: string
+}
+
+/** A LIST name with the mailbox it reports, if any; placeholders are namespace prefixes and owner roots. */
+type ListedEntry = ListEntry & { readonly placeholder: boolean; readonly found: Found | null }
+
+const placeholder = (name: string, childSubscribed: boolean): ListedEntry => ({
+  name,
+  mailbox: null,
+  hasChildren: true,
+  subscribed: false,
+  childSubscribed,
+  placeholder: true,
+  found: null,
+})
+
+/** The selected mailbox's account, its wire prefix, and the rights held when it was selected (PERMANENTFLAGS). */
+interface Selection {
+  readonly store: MailView
+  readonly prefix: string
+  readonly rights: Rights
+}
+
+/** One text for unknown and missing mailboxes (DESIGN §6 invariant 2), as `storeFailure` writes it. */
+const NO_MAILBOX = 'Mailbox does not exist'
+
+const hidden = (err: unknown): boolean => err instanceof StoreError && err.code === 'STORE_NO_MAILBOX'
+
+/** Commands on the selected mailbox (RFC 9051 §6.4 and extensions). */
+const SELECTED_STATE = new Set<CommandName>([
+  'CLOSE',
+  'UNSELECT',
+  'EXPUNGE',
+  'SEARCH',
+  'FETCH',
+  'STORE',
+  'COPY',
+  'MOVE',
+  'SORT',
+  'THREAD',
+  'REPLACE',
+  'UIDBATCHES',
+])
+
+const refusal = (err: unknown): boolean =>
+  err instanceof StoreError && (err.code === 'STORE_NO_PERMISSION' || err.code === 'STORE_NO_MAILBOX')
+
+/** A refused store call that the command answers OK without its effect. */
+const unlessRefused = (err: unknown): undefined => {
+  if (!refusal(err)) throw err
+  return undefined
+}
+
+/** Where a missing mailbox and a missing right are one refusal (CREATE). */
+const asNoPerm = (err: unknown): never => {
+  if (refusal(err)) no('Permission denied', 'NOPERM')
+  throw err
+}
 
 const tagged = (tag: string, status: Tagged['status'], text: string, code?: ResponseCode): Tagged =>
   code ? { type: 'tagged', tag, status, code, text } : { type: 'tagged', tag, status, text }
@@ -229,8 +309,9 @@ export class ImapSession {
   #compressed = false
   #account: AccountId | null = null
   #principal: AuthIdentity['principal'] | null = null
-  #store: AccountStore | null = null
+  #accounts: SessionAccounts | null = null
   #view: View | null = null
+  #sel: Selection | null = null
   #unwatch: (() => void) | null = null
   #dirty = false
   #enabled = new Set<string>()
@@ -325,15 +406,19 @@ export class ImapSession {
     return out ?? responses
   }
 
+  /** PERMANENTFLAGS lists the flags the actor's rights let it set (RFC 4314 §4: `s` \Seen, `t` \Deleted, `w` the rest). */
   #flagsResponses(view: View): Response[] {
     const flags = [...SYSTEM_FLAGS, ...view.keywords.values()]
+    const rights = view.readOnly ? '' : (this.#sel?.rights ?? '')
+    const permitted = flags.filter((f) => mayFlag(rights, f as Flag))
+    if (rights.includes('w')) permitted.push('\\*')
     return [
       { type: 'FLAGS', flags },
       {
         type: 'status',
         status: 'OK',
-        code: { code: 'PERMANENTFLAGS', flags: view.readOnly ? [] : [...flags, '\\*'] },
-        text: view.readOnly ? 'No permanent flags permitted' : 'Flags permitted',
+        code: { code: 'PERMANENTFLAGS', flags: permitted },
+        text: permitted.length ? 'Flags permitted' : 'No permanent flags permitted',
       },
     ]
   }
@@ -498,7 +583,7 @@ export class ImapSession {
   }
 
   async close(): Promise<void> {
-    this.#notify?.unwatch()
+    this.#notifyOff()
     if (!this.#closed || this.#ipCounted) this.#deps.kernel?.observe('imap_disconnect', this.#target())
     this.#closed = true
     this.#unwatch?.()
@@ -512,9 +597,9 @@ export class ImapSession {
     this.#ipCounted = false
     if (this.#counted && this.#account) ImapShared.count(shared.perAccount, this.#account, -1)
     this.#counted = false
-    const store = this.#store
-    this.#store = null
-    await store?.close()
+    const accounts = this.#accounts
+    this.#accounts = null
+    await accounts?.close()
   }
 
   // literals
@@ -543,12 +628,12 @@ export class ImapSession {
       }
     }
     if (e.streamed) {
-      if (!message || !this.#store) {
+      if (!message || !this.#accounts) {
         refuse('Literal too large', 'LIMIT')
         return
       }
       this.#streaming = {
-        writer: this.#store.blobWriter(this.#conn.signal),
+        writer: this.#accounts.own.blobWriter(this.#conn.signal),
         binary: e.binary,
         nul: false,
         failed: null,
@@ -587,7 +672,13 @@ export class ImapSession {
     try {
       reply = (await this.#commandHook(cmd)) ?? (await this.#dispatch(cmd))
     } catch (err) {
-      reply = { responses: [this.#failure(cmd.tag, err)] }
+      // SH16, RFC 4314 §5.1.1: the selected mailbox no longer known (access revoked) is a refusal, not a disappearance
+      const revoked = this.#state === 'selected' && SELECTED_STATE.has(cmd.name) && hidden(err)
+      reply = {
+        responses: [
+          revoked ? tagged(cmd.tag, 'NO', 'Permission denied', { code: 'NOPERM' }) : this.#failure(cmd.tag, err),
+        ],
+      }
     } finally {
       this.#streamed = []
     }
@@ -721,7 +812,7 @@ export class ImapSession {
       case 'NAMESPACE':
         return {
           responses: [
-            { type: 'NAMESPACE', personal: [{ prefix: '', delimiter: DELIMITER }], other: null, shared: null },
+            { type: 'NAMESPACE', ...namespaceResponse(DELIMITER, this.#s.namespaces) },
             tagged(cmd.tag, 'OK', 'Namespace completed'),
           ],
         }
@@ -809,8 +900,18 @@ export class ImapSession {
 
   // authentication (RFC 9051 §6.2)
 
-  get #st(): AccountStore {
-    return this.#store as AccountStore
+  /** The own account. */
+  get #st(): MailView {
+    return (this.#accounts as SessionAccounts).own
+  }
+
+  get #acc(): SessionAccounts {
+    return this.#accounts as SessionAccounts
+  }
+
+  /** The selected mailbox's account. */
+  get #vs(): MailView {
+    return (this.#sel as Selection).store
   }
 
   async #login(cmd: Cmd<'LOGIN'>): Promise<Reply> {
@@ -923,7 +1024,10 @@ export class ImapSession {
     this.#counted = true
     this.#account = account
     try {
-      this.#store = await this.#openAccount(account)
+      const actor = await this.#deps.sharing.actor(identity.principal, this.#conn.signal)
+      // the owner's first open creates an account the directory knows and the store has not seen
+      const own = await this.#deps.sharing.openMail(actor, account, this.#conn.signal)
+      this.#accounts = new SessionAccounts(this.#deps.sharing, actor, own, this.#s.namespaces, this.#conn.signal)
     } catch (err) {
       ImapShared.count(shared.perAccount, account, -1)
       this.#account = null
@@ -1003,25 +1107,18 @@ export class ImapSession {
     return this.#enabled.has('IMAP4rev2')
   }
 
-  /** An account the directory knows but the store has not seen yet is created on first login. */
-  async #openAccount(account: AccountId): Promise<AccountStore> {
-    const service = this.#deps.store
-    try {
-      return await service.open(account, this.#conn.signal)
-    } catch (err) {
-      if (!(err instanceof StoreError) || err.code !== 'STORE_NO_MAILBOX') throw err
-      await service.ensureAccount(account, this.#conn.signal)
-      return service.open(account, this.#conn.signal)
-    }
-  }
-
   // mailboxes (RFC 9051 §6.3)
 
-  async #find(name: MailboxName | string, missing: ResponseCode['code'] = 'NONEXISTENT'): Promise<MailboxInfo> {
-    const wanted = normalName(typeof name === 'string' ? name : name.name)
-    const found = (await this.#st.mailboxes(this.#conn.signal)).find((m) => m.name === wanted)
-    if (!found) no('Mailbox does not exist', missing)
-    return found as MailboxInfo
+  /**
+   * A mailbox by wire name, in whichever account holds it. Unknown and missing are one answer (SH5): an owner the
+   * actor sees nothing of, a namespace placeholder and a mailbox without a known right all say it does not exist.
+   */
+  async #find(name: MailboxName | string, missing: ResponseCode['code'] = 'NONEXISTENT'): Promise<Found> {
+    const place = await this.#acc.resolve(typeof name === 'string' ? name : name.name)
+    const mb = typeof place === 'string' ? null : await place.view.find(place.path, this.#conn.signal)
+    if (!mb) return no(NO_MAILBOX, missing)
+    const p = place as Place
+    return { view: p.view, prefix: p.prefix, mb, name: p.prefix + mb.name }
   }
 
   #deselect(): void {
@@ -1029,6 +1126,7 @@ export class ImapSession {
     this.#unwatch?.()
     this.#unwatch = null
     this.#view = null
+    this.#sel = null
     this.#dirty = false
   }
 
@@ -1052,15 +1150,18 @@ export class ImapSession {
     const q = cmd.params.qresync
     if (q && !this.#qresync) bad('QRESYNC is not enabled')
     if (cmd.params.condstore && this.#s.condstore && !this.#condstore) this.#enabled.add('CONDSTORE')
-    const mb = await this.#find(cmd.mailbox)
+    const found = await this.#find(cmd.mailbox)
+    const { mb, view: store } = found
     if (!mb.selectable) no('Mailbox is not selectable', 'CANNOT')
     const readOnly = cmd.name === 'EXAMINE'
-    const sel = await this.#st.select(mb.id, q ? { qresync: this.#qresyncParams(q) } : {}, this.#conn.signal)
+    const sel = await store.select(mb.id, q ? { qresync: this.#qresyncParams(q) } : {}, this.#conn.signal)
+    const rights = await store.myRights(mb.id, this.#conn.signal)
     const info = sel.info
     const view = new View(mb, readOnly, sel.uids, info.uidNext, info.highestModseq)
     view.recentTo = sel.uids[sel.uids.length - 1] ?? 0
-    view.recentAbove = this.#deps.shared.claimRecentAbove(this.#account as AccountId, mb.id, view.recentTo, !readOnly)
+    view.recentAbove = this.#deps.shared.claimRecentAbove(store.account, mb.id, view.recentTo, !readOnly)
     for (const k of info.keywords) view.keywords.set(k.toLowerCase(), k)
+    this.#sel = { store, prefix: found.prefix, rights }
     out.push(...this.#flagsResponses(view))
     out.push({ type: 'EXISTS', count: view.exists })
     if (!this.#rev2) {
@@ -1102,8 +1203,9 @@ export class ImapSession {
     this.#view = view
     this.#state = 'selected'
     this.#conn.submit({ type: 'state', state: 'selected' })
-    this.#unwatch = this.#st.watch({ type: 'selected', mailbox: mb.id }, () => this.#beacon(), this.#conn.signal)
-    out.push(tagged(cmd.tag, 'OK', `${cmd.name} completed`, { code: readOnly ? 'READ-ONLY' : 'READ-WRITE' }))
+    this.#unwatch = store.watch({ type: 'selected', mailbox: mb.id }, () => this.#beacon(), this.#conn.signal)
+    const writes = !readOnly && hasAnyRight(rights, store.settings.seen === 'shared' ? 'iewts' : 'iewt')
+    out.push(tagged(cmd.tag, 'OK', `${cmd.name} completed`, { code: writes ? 'READ-WRITE' : 'READ-ONLY' }))
     return { responses: out }
   }
 
@@ -1120,28 +1222,34 @@ export class ImapSession {
     return { uidValidity: q.uidValidity, modseq: q.modseq, ...known }
   }
 
+  /** Where CREATE and RENAME put a new name: never a namespace prefix or an owner's root (SH22). */
+  async #newPlace(wire: string): Promise<Place> {
+    const place = await this.#acc.resolve(wire.replace(/\/+$/, ''))
+    if (place === 'root') no('Cannot create a mailbox at a namespace root', 'CANNOT')
+    // DESIGN §6 imap.create.top: an account the actor sees nothing of refuses as one it may not create in
+    if (place === 'unknown') no('Permission denied', 'NOPERM')
+    return place as Place
+  }
+
   async #create(cmd: Cmd<'CREATE'>): Promise<Reply> {
-    const name = normalName(cmd.mailbox.name.replace(/\/+$/, ''))
-    if (name === 'INBOX') no('INBOX already exists', 'ALREADYEXISTS')
+    const { view, path } = await this.#newPlace(cmd.mailbox.name)
+    if (path === 'INBOX') no('INBOX already exists', 'ALREADYEXISTS')
     const use = cmd.use.map((u) => [...SPECIAL_USE].find((s) => s.toLowerCase() === u.toLowerCase()) ?? u)
     if (use.some((u) => !SPECIAL_USE.has(u))) no('Unsupported special-use attribute', 'USEATTR')
-    await this.#st.createMailbox(
-      name,
-      use.length ? { specialUse: use as never } : {},
-      this.#origin(),
-      this.#conn.signal,
-    )
+    await view
+      .createMailbox(path, use.length ? { specialUse: use as never } : {}, this.#origin(), this.#conn.signal)
+      .catch(asNoPerm)
     return { responses: [tagged(cmd.tag, 'OK', 'Create completed')] }
   }
 
   async #delete(cmd: Cmd<'DELETE'>): Promise<Reply> {
-    const mb = await this.#find(cmd.mailbox)
+    const { view, mb } = await this.#find(cmd.mailbox)
     if (mb.name === 'INBOX') no('INBOX cannot be deleted', 'CANNOT')
     // RFC 9051 §6.3.5: the store keeps hierarchy names, so a parent is refused while it has children
-    const all = await this.#st.mailboxes(this.#conn.signal)
+    const all = await view.mailboxes(this.#conn.signal)
     if (all.some((m) => m.name.startsWith(`${mb.name}${DELIMITER}`))) no('Mailbox has children', 'HASCHILDREN')
-    await this.#st.deleteMailbox(mb.id, this.#origin(), this.#conn.signal)
-    if (this.#view?.mailbox.id === mb.id) {
+    await view.deleteMailbox(mb.id, this.#origin(), this.#conn.signal)
+    if (this.#sel?.store === view && this.#view?.mailbox.id === mb.id) {
       this.#deselect()
       this.#state = 'authenticated'
       this.#conn.submit({ type: 'state', state: 'authenticated' })
@@ -1150,17 +1258,24 @@ export class ImapSession {
   }
 
   async #rename(cmd: Cmd<'RENAME'>): Promise<Reply> {
-    const mb = await this.#find(cmd.from)
-    const to = normalName(cmd.to.name.replace(/\/+$/, ''))
-    if (to === 'INBOX') no('Target mailbox already exists', 'ALREADYEXISTS')
-    await this.#st.renameMailbox(mb.id, to, this.#origin(), this.#conn.signal)
+    const { view, mb } = await this.#find(cmd.from)
+    const to = await this.#newPlace(cmd.to.name)
+    if (to.view !== view) no('Cannot rename a mailbox into another account', 'CANNOT')
+    if (to.path === 'INBOX') no('Target mailbox already exists', 'ALREADYEXISTS')
+    await view.renameMailbox(mb.id, to.path, this.#origin(), this.#conn.signal)
     return { responses: [tagged(cmd.tag, 'OK', 'Rename completed')] }
   }
 
+  /** Subscriptions are the actor's own in every account (RFC 8621 §2, SH19); UNSUBSCRIBE needs no right. */
   async #subscribe(cmd: Cmd<'SUBSCRIBE' | 'UNSUBSCRIBE'>): Promise<Reply> {
-    const name = normalName(cmd.mailbox.name)
-    if (cmd.name === 'SUBSCRIBE') await this.#find(name)
-    await this.#st.subscribe(name, cmd.name === 'SUBSCRIBE', this.#conn.signal)
+    const on = cmd.name === 'SUBSCRIBE'
+    if (on) {
+      const { view, mb } = await this.#find(cmd.mailbox)
+      await view.subscribe(mb.name, true, this.#conn.signal)
+    } else {
+      const place = await this.#acc.resolve(cmd.mailbox.name)
+      if (typeof place !== 'string') await place.view.subscribe(place.path, false, this.#conn.signal)
+    }
     return { responses: [tagged(cmd.tag, 'OK', `${cmd.name} completed`)] }
   }
 
@@ -1180,11 +1295,7 @@ export class ImapSession {
     const specialOnly = cmd.select.includes('SPECIAL-USE')
     const showSubscribed = subscribedOnly || ret.has('SUBSCRIBED')
     const matchers = cmd.patterns.map((p) => patternMatcher(canonicalPattern(reference, p.name)))
-    const [mailboxes, subscriptions] = await Promise.all([
-      this.#st.mailboxes(this.#conn.signal),
-      this.#st.subscriptions(this.#conn.signal),
-    ])
-    const entries = listEntries(mailboxes, subscriptions)
+    const { entries, subscriptions } = await this.#listing()
     const matched = (name: string) => matchers.some((m) => m(name))
     for (const e of entries) {
       if (!matched(e.name)) continue
@@ -1195,7 +1306,7 @@ export class ImapSession {
       if (subscribedOnly && !e.subscribed && !childInfo) continue
       if (!e.mailbox && !e.hasChildren && !subscribedOnly) continue
       if (specialOnly && !e.mailbox?.specialUse.length) continue
-      if (!e.mailbox) attrs.push(extended ? '\\NonExistent' : '\\Noselect')
+      if (!e.mailbox) attrs.push(extended && !e.placeholder ? '\\NonExistent' : '\\Noselect')
       else if (!e.mailbox.selectable) attrs.push('\\Noselect')
       if (e.mailbox || e.hasChildren) attrs.push(e.hasChildren ? '\\HasChildren' : '\\HasNoChildren')
       if (showSubscribed && e.subscribed) attrs.push('\\Subscribed')
@@ -1207,34 +1318,41 @@ export class ImapSession {
         ...(childInfo ? { childInfo: ['SUBSCRIBED' as const] } : {}),
       }
       out.push({ type: 'LIST', data })
-      if (statusItems && e.mailbox?.selectable) {
+      const found = e.found
+      if (!found) continue
+      // a mailbox listed (`l`) but not readable (`r`) gets no STATUS (RFC 5819 §2) or METADATA
+      if (statusItems && found.mb.selectable) {
         try {
-          out.push(await this.#statusResponse(e.mailbox, statusItems))
+          out.push(await this.#statusResponse(found, statusItems))
         } catch (err) {
           if (!(err instanceof StoreError)) throw err
         }
       }
-      if (ret.has('MYRIGHTS') && e.mailbox)
+      if (ret.has('MYRIGHTS'))
         out.push({
           type: 'MYRIGHTS',
           mailbox: e.name,
-          rights: await this.#st.myRights(e.mailbox.id, this.#conn.signal),
+          rights: imapRights(await found.view.myRights(found.mb.id, this.#conn.signal)),
         })
       const meta = cmd.return.find((r) => r.option === 'METADATA') as
         | Extract<ListReturnOption, { option: 'METADATA' }>
         | undefined
-      if (meta && e.mailbox) {
-        const entries = await this.#st.getMetadata(
-          e.mailbox.id,
-          meta.entries,
-          { depth: meta.depth ?? 0, ...(meta.maxSize === undefined ? {} : { maxSize: meta.maxSize }) },
-          this.#conn.signal,
-        )
-        out.push({
-          type: 'METADATA',
-          mailbox: e.name,
-          entries: hideKeys(entries).map((x) => ({ name: x.name, value: x.value })),
-        })
+      if (meta) {
+        try {
+          const values = await found.view.getMetadata(
+            found.mb.id,
+            meta.entries,
+            { depth: meta.depth ?? 0, ...(meta.maxSize === undefined ? {} : { maxSize: meta.maxSize }) },
+            this.#conn.signal,
+          )
+          out.push({
+            type: 'METADATA',
+            mailbox: e.name,
+            entries: hideKeys(values).map((x) => ({ name: x.name, value: x.value })),
+          })
+        } catch (err) {
+          if (!(err instanceof StoreError)) throw err
+        }
       }
     }
     out.push(tagged(cmd.tag, 'OK', 'List completed'))
@@ -1244,11 +1362,7 @@ export class ImapSession {
   async #lsub(cmd: Cmd<'LSUB'>): Promise<Reply> {
     const out: Response[] = []
     const match = patternMatcher(canonicalPattern(cmd.reference.name, cmd.pattern.name))
-    const [mailboxes, subscriptions] = await Promise.all([
-      this.#st.mailboxes(this.#conn.signal),
-      this.#st.subscriptions(this.#conn.signal),
-    ])
-    for (const e of listEntries(mailboxes, subscriptions)) {
+    for (const e of (await this.#listing()).entries) {
       if (!match(e.name)) continue
       if (!e.subscribed && !e.childSubscribed) continue
       if (!e.subscribed && !cmd.pattern.name.endsWith('%')) continue
@@ -1259,8 +1373,40 @@ export class ImapSession {
     return { responses: out }
   }
 
-  async #statusResponse(mb: MailboxInfo, items: readonly StatusItem[]): Promise<Response> {
-    const st = await this.#st.status(mb.id, this.#conn.signal)
+  /**
+   * Every name LIST reports, in every account: the own mailboxes, then per other account its namespace prefix and
+   * owner root (`\Noselect` placeholders) and the mailboxes the actor may list. LIST never answers NO (RFC 4314 §4).
+   */
+  async #listing(): Promise<{ entries: ListedEntry[]; subscriptions: string[] }> {
+    const signal = this.#conn.signal
+    const entries: ListedEntry[] = []
+    const subscriptions: string[] = []
+    const roots = new Set<string>()
+    for (const { view, prefix, account } of await this.#acc.all()) {
+      const mailboxes = await view.mailboxes(signal)
+      const subs = account ? mailboxes.filter((m) => m.subscribed).map((m) => m.name) : await view.subscriptions(signal)
+      subscriptions.push(...subs.map((s) => prefix + s))
+      if (account) {
+        const ns = this.#s.namespaces[account.namespace as 'other' | 'shared']
+        const childSubscribed = subs.length > 0
+        if (!roots.has(ns)) entries.push(placeholder(ns, childSubscribed))
+        roots.add(ns)
+        if (mailboxes.length) entries.push(placeholder(prefix.slice(0, -DELIMITER.length), childSubscribed))
+      }
+      for (const e of listEntries(mailboxes, subs))
+        entries.push({
+          ...e,
+          name: prefix + e.name,
+          placeholder: false,
+          found: e.mailbox ? { view, prefix, mb: e.mailbox, name: prefix + e.mailbox.name } : null,
+        })
+    }
+    return { entries, subscriptions }
+  }
+
+  async #statusResponse(found: Found, items: readonly StatusItem[]): Promise<Response> {
+    const { view, mb } = found
+    const st = await view.status(mb.id, this.#conn.signal)
     const values = new Map<StatusItem, number | bigint | string>()
     for (const item of items) {
       switch (item) {
@@ -1292,40 +1438,36 @@ export class ImapSession {
           values.set(item, mb.id)
           break
         case 'RECENT': {
-          const key = `${this.#account}\0${mb.id}`
+          const key = `${view.account}\0${mb.id}`
           const claimed = this.#deps.shared.recent.get(key) ?? 0
-          values.set(item, Math.max(0, st.uidNext - 1 > claimed ? await this.#countAbove(mb.id, claimed) : 0))
+          values.set(item, Math.max(0, st.uidNext - 1 > claimed ? await this.#countAbove(view, mb.id, claimed) : 0))
           break
         }
         case 'DELETED-STORAGE':
-          values.set(item, await this.#deletedStorage(mb.id))
+          values.set(item, await this.#deletedStorage(view, mb.id))
           break
       }
     }
-    return { type: 'STATUS', mailbox: mb.name, items: values }
+    return { type: 'STATUS', mailbox: found.name, items: values }
   }
 
-  async #countAbove(mailbox: MailboxId, uid: Uid): Promise<number> {
-    const set = await this.#st.search(
-      mailbox,
-      { key: 'uid', set: { ranges: [[uid + 1, 0xffff_ffff]] } },
-      this.#conn.signal,
-    )
+  async #countAbove(view: MailView, mailbox: MailboxId, uid: Uid): Promise<number> {
+    const set = await view.search(mailbox, { key: 'uid', set: { ranges: [[uid + 1, 0xffff_ffff]] } }, this.#conn.signal)
     return set.ranges.reduce((n, [a, b]) => n + b - a + 1, 0)
   }
 
-  async #deletedStorage(mailbox: MailboxId): Promise<number> {
-    const set = await this.#st.search(mailbox, { key: 'flag', flag: '\\Deleted', present: true }, this.#conn.signal)
+  async #deletedStorage(view: MailView, mailbox: MailboxId): Promise<number> {
+    const set = await view.search(mailbox, { key: 'flag', flag: '\\Deleted', present: true }, this.#conn.signal)
     let bytes = 0
-    for await (const page of this.#st.fetchMeta(mailbox, set, ['size'], {}, this.#conn.signal))
+    for await (const page of view.fetchMeta(mailbox, set, ['size'], {}, this.#conn.signal))
       for (const m of page) bytes += m.size ?? 0
     return Math.ceil(bytes / 1024)
   }
 
   async #statusCmd(cmd: Cmd<'STATUS'>): Promise<Reply> {
-    const mb = await this.#find(cmd.mailbox)
-    if (!mb.selectable) no('Mailbox is not selectable', 'CANNOT')
-    return { responses: [await this.#statusResponse(mb, cmd.items), tagged(cmd.tag, 'OK', 'Status completed')] }
+    const found = await this.#find(cmd.mailbox)
+    if (!found.mb.selectable) no('Mailbox is not selectable', 'CANNOT')
+    return { responses: [await this.#statusResponse(found, cmd.items), tagged(cmd.tag, 'OK', 'Status completed')] }
   }
 
   // the view and untagged updates (RFC 9051 §7.5.1)
@@ -1338,26 +1480,28 @@ export class ImapSession {
 
   // NOTIFY (RFC 5465)
 
-  /** The group that governs a mailbox: the first that names it (§6); the selected mailbox matches `selected`. */
-  #groupOf(mailbox: MailboxId): NotifyGroup | null {
+  /**
+   * The group that governs a mailbox: the first that names it (§6); the selected mailbox matches `selected`.
+   * `personal` and `inboxes` are the own account's (RFC 5465 §6.1); the other filters reach shared mailboxes too.
+   */
+  #groupOf(a: NotifyAccount, mailbox: MailboxId): NotifyGroup | null {
     const n = this.#notify
     if (!n) return null
-    const selected = this.#view?.mailbox.id === mailbox
+    const selected = this.#isSelected(a.view, mailbox)
     for (const g of n.spec.groups) {
       const f = g.mailboxes.filter
       if (f === 'selected' || f === 'selected-delayed') {
         if (selected) return g
         continue
       }
-      if (notifyMatches(n, g, mailbox)) return g
+      if (notifyMatches(a, a.view === this.#st, g, mailbox)) return g
     }
     return null
   }
 
   async #notifyCmd(cmd: Cmd<'NOTIFY'>): Promise<Reply> {
     if (!this.#s.notify || this.#s.disabled.includes('NOTIFY')) bad('NOTIFY is not available')
-    this.#notify?.unwatch()
-    this.#notify = null
+    this.#notifyOff()
     if (cmd.spec === 'NONE') return { responses: [tagged(cmd.tag, 'OK', 'Notify off')] }
     const spec = cmd.spec
     for (const g of spec.groups) {
@@ -1369,40 +1513,54 @@ export class ImapSession {
         no('MessageNew and MessageExpunge go together', 'BADEVENT')
       if (g.events.includes('AnnotationChange')) no('AnnotationChange is not supported', 'BADEVENT')
     }
-    const [all, subscriptions, head] = await Promise.all([
-      this.#st.mailboxes(this.#conn.signal),
-      this.#st.subscriptions(this.#conn.signal),
-      this.#st.changesSince(2n ** 62n, 0, this.#conn.signal),
-    ])
-    const unwatch = this.#st.watch({ type: 'account' }, () => this.#notifyBeacon(), this.#conn.signal)
-    this.#notify = {
-      spec,
-      cursor: head.highest,
-      names: new Map(all.map((m) => [m.id, m.name])),
-      subscribed: new Set(subscriptions),
-      unwatch,
+    const signal = this.#conn.signal
+    const accounts: NotifyAccount[] = []
+    // SH17: another account's changes arrive through its view, which drops what the actor may not see
+    for (const { view, prefix, account } of await this.#acc.all()) {
+      const [all, head] = await Promise.all([view.mailboxes(signal), view.changesSince(2n ** 62n, 0, signal)])
+      const subscriptions = account
+        ? all.filter((m) => m.subscribed).map((m) => m.name)
+        : await view.subscriptions(signal)
+      accounts.push({
+        view,
+        prefix,
+        cursor: head.highest,
+        names: new Map(all.map((m) => [m.id, m.name])),
+        subscribed: new Set(subscriptions),
+        unwatch: view.watch({ type: 'account' }, () => this.#notifyBeacon(), signal),
+        selectable: all.filter((m) => m.selectable).map((m) => m.id),
+      })
     }
+    this.#notify = { spec, accounts }
     const out: Response[] = []
     if (spec.status) {
-      for (const mb of all) {
-        if (!mb.selectable || this.#view?.mailbox.id === mb.id) continue
-        const g = this.#groupOf(mb.id)
-        if (g && g.events !== 'NONE' && g.events.includes('MessageNew')) out.push(await this.#notifyStatus(mb.id, g))
-      }
+      for (const a of accounts)
+        for (const id of a.selectable) {
+          if (this.#isSelected(a.view, id)) continue
+          const g = this.#groupOf(a, id)
+          if (!g || g.events === 'NONE' || !g.events.includes('MessageNew')) continue
+          const status = await this.#notifyStatus(a, id, g).catch(unlessRefused)
+          if (status) out.push(status)
+        }
     }
     out.push(tagged(cmd.tag, 'OK', 'Notify set'))
     return { responses: out }
   }
 
-  async #notifyStatus(mailbox: MailboxId, g: NotifyGroup): Promise<Response> {
-    const st = await this.#st.status(mailbox, this.#conn.signal)
+  #notifyOff(): void {
+    for (const a of this.#notify?.accounts ?? []) a.unwatch()
+    this.#notify = null
+  }
+
+  async #notifyStatus(a: NotifyAccount, mailbox: MailboxId, g: NotifyGroup): Promise<Response> {
+    const st = await a.view.status(mailbox, this.#conn.signal)
     const items = new Map<StatusItem, number | bigint | string>([
       ['MESSAGES', st.messages],
       ['UIDNEXT', st.uidNext],
       ['UIDVALIDITY', st.uidValidity],
     ])
     if (g.events !== 'NONE' && g.events.includes('FlagChange')) items.set('HIGHESTMODSEQ', st.highestModseq)
-    return { type: 'STATUS', mailbox: this.#notify?.names.get(mailbox) ?? '', items }
+    return { type: 'STATUS', mailbox: a.prefix + (a.names.get(mailbox) ?? ''), items }
   }
 
   /** A beacon while NOTIFY is on: notify now unless a command runs (then at its end). */
@@ -1422,32 +1580,45 @@ export class ImapSession {
     })
   }
 
-  /** Changes since the notify cursor as STATUS, LIST and METADATA responses for the other mailboxes (§5). */
+  /** Changes since each account's notify cursor as STATUS, LIST and METADATA responses for the other mailboxes (§5). */
   async #notifications(): Promise<Response[]> {
     const n = this.#notify
     if (!n || !this.#notifyDirty) return []
     this.#notifyDirty = false
+    const out: Response[] = []
+    for (const a of n.accounts) out.push(...(await this.#accountNotifications(n, a)))
+    return out
+  }
+
+  async #accountNotifications(n: NotifyState, a: NotifyAccount): Promise<Response[]> {
     const status = new Map<MailboxId, NotifyGroup>()
     const out: Response[] = []
+    const own = a.view === this.#st
     const wants = (mailbox: MailboxId, event: NotifyEvent) => {
-      const g = this.#groupOf(mailbox)
+      const g = this.#groupOf(a, mailbox)
       return g !== null && g.events !== 'NONE' && g.events.includes(event) ? g : null
     }
     const anyWants = (mailbox: MailboxId | null, event: NotifyEvent) =>
       (mailbox !== null && wants(mailbox, event) !== null) ||
-      n.spec.groups.some((g) => g.mailboxes.filter === 'personal' && g.events !== 'NONE' && g.events.includes(event))
+      (own &&
+        n.spec.groups.some((g) => g.mailboxes.filter === 'personal' && g.events !== 'NONE' && g.events.includes(event)))
     const list = (mailbox: string, attributes: string[], oldName?: string): Response => ({
       type: 'LIST',
-      data: { attributes, delimiter: DELIMITER, mailbox, ...(oldName === undefined ? {} : { oldName }) },
+      data: {
+        attributes,
+        delimiter: DELIMITER,
+        mailbox: a.prefix + mailbox,
+        ...(oldName === undefined ? {} : { oldName: a.prefix + oldName }),
+      },
     })
     for (;;) {
-      const r = await this.#st.changesSince(n.cursor, 1000, this.#conn.signal)
+      const r = await a.view.changesSince(a.cursor, 1000, this.#conn.signal)
       if (r.status === 'expired') {
-        n.cursor = r.highest
+        a.cursor = r.highest
         break
       }
       for (const c of r.changes) {
-        const selected = c.mailbox !== null && this.#view?.mailbox.id === c.mailbox
+        const selected = c.mailbox !== null && this.#isSelected(a.view, c.mailbox)
         switch (c.type) {
           case 'append':
           case 'expunge':
@@ -1458,24 +1629,32 @@ export class ImapSession {
             break
           }
           case 'mailbox-create':
-            n.names.set(c.mailbox, c.name)
+            a.names.set(c.mailbox, c.name)
             if (anyWants(c.mailbox, 'MailboxName')) out.push(list(c.name, []))
             break
           case 'mailbox-rename':
-            n.names.set(c.mailbox, c.to)
+            a.names.set(c.mailbox, c.to)
             if (anyWants(c.mailbox, 'MailboxName')) out.push(list(c.to, [], c.from))
             break
           case 'mailbox-delete': {
-            const name = n.names.get(c.mailbox)
+            const name = a.names.get(c.mailbox)
             if (name !== undefined && anyWants(c.mailbox, 'MailboxName')) out.push(list(name, ['\\NonExistent']))
-            n.names.delete(c.mailbox)
+            a.names.delete(c.mailbox)
             break
           }
           case 'mailbox-update': {
-            const name = n.names.get(c.mailbox)
-            if (c.subscribed === undefined || name === undefined) break
-            if (c.subscribed) n.subscribed.add(name)
-            else n.subscribed.delete(name)
+            const name = a.names.get(c.mailbox)
+            if (name === undefined) {
+              // an ACL change made the mailbox listable: it appears to the actor as a new mailbox
+              const found = (await a.view.mailboxes(this.#conn.signal)).find((m) => m.id === c.mailbox)
+              if (!found) break
+              a.names.set(found.id, found.name)
+              if (anyWants(found.id, 'MailboxName')) out.push(list(found.name, []))
+              break
+            }
+            if (c.subscribed === undefined) break
+            if (c.subscribed) a.subscribed.add(name)
+            else a.subscribed.delete(name)
             if (anyWants(c.mailbox, 'SubscriptionChange')) out.push(list(name, c.subscribed ? ['\\Subscribed'] : []))
             break
           }
@@ -1485,7 +1664,7 @@ export class ImapSession {
             if (anyWants(c.mailbox, event))
               out.push({
                 type: 'METADATA',
-                mailbox: c.mailbox === null ? '' : (n.names.get(c.mailbox) ?? ''),
+                mailbox: c.mailbox === null ? '' : a.prefix + (a.names.get(c.mailbox) ?? ''),
                 entries: [c.name],
               })
             break
@@ -1493,10 +1672,14 @@ export class ImapSession {
         }
       }
       const lastChange = r.changes.at(-1)
-      n.cursor = r.more && lastChange ? lastChange.modseq : r.highest
+      a.cursor = r.more && lastChange ? lastChange.modseq : r.highest
       if (!r.more) break
     }
-    for (const [mailbox, g] of status) if (n.names.has(mailbox)) out.push(await this.#notifyStatus(mailbox, g))
+    for (const [mailbox, g] of status)
+      if (a.names.has(mailbox)) {
+        const s = await this.#notifyStatus(a, mailbox, g).catch(unlessRefused)
+        if (s) out.push(s)
+      }
     return out
   }
 
@@ -1514,7 +1697,7 @@ export class ImapSession {
   async #pull(view: View): Promise<void> {
     const id = view.mailbox.id
     for (;;) {
-      const r = await this.#st.changesSince(view.cursor, 1000, this.#conn.signal)
+      const r = await this.#vs.changesSince(view.cursor, 1000, this.#conn.signal)
       if (r.status === 'expired') {
         await this.#resync(view)
         view.cursor = r.highest
@@ -1542,7 +1725,9 @@ export class ImapSession {
             }
             break
           case 'mailbox-delete':
-            view.deleted = true
+            // in another's account this is also a revoked `l` (the view cannot tell them apart): the session stays
+            // selected and its commands answer NO [NOPERM] (SH16); the own mailbox gone ends the session
+            if (this.#sel?.store === this.#st) view.deleted = true
             break
           case 'mailbox-rename':
             view.mailbox = { ...view.mailbox, name: c.to }
@@ -1557,7 +1742,7 @@ export class ImapSession {
 
   /** The change log no longer reaches back to the view: compare the UID lists instead (RFC 7162 allows it). */
   async #resync(view: View): Promise<void> {
-    const sel = await this.#st.select(view.mailbox.id, {}, this.#conn.signal)
+    const sel = await this.#vs.select(view.mailbox.id, {}, this.#conn.signal)
     const now = new Set(sel.uids)
     for (const uid of view.uids) if (!now.has(uid)) view.expunged.add(uid)
     const max = view.maxUid
@@ -1573,12 +1758,7 @@ export class ImapSession {
       const arrived = view.arrived.splice(0)
       view.append(arrived)
       out.push({ type: 'EXISTS', count: view.exists })
-      for (const uid of this.#deps.shared.claimRecent(
-        this.#account as AccountId,
-        view.mailbox.id,
-        arrived,
-        !view.readOnly,
-      ))
+      for (const uid of this.#deps.shared.claimRecent(this.#vs.account, view.mailbox.id, arrived, !view.readOnly))
         view.recent.add(uid)
       if (!this.#rev2) out.push({ type: 'RECENT', count: view.recentCount })
     }
@@ -1586,7 +1766,7 @@ export class ImapSession {
       const uids = [...view.changed].filter((u) => !view.expunged.has(u)).sort((a, b) => a - b)
       view.changed.clear()
       if (uids.length) {
-        for await (const page of this.#st.fetchMeta(
+        for await (const page of this.#vs.fetchMeta(
           view.mailbox.id,
           sortedUidSet(uids),
           ['flags', 'modseq'],
@@ -1675,6 +1855,10 @@ export class ImapSession {
     return items
   }
 
+  #isSelected(view: MailView, mailbox: MailboxId): boolean {
+    return this.#sel?.store === view && this.#view?.mailbox.id === mailbox
+  }
+
   get #v(): View {
     return this.#view as View
   }
@@ -1725,8 +1909,9 @@ export class ImapSession {
 
   async #close(cmd: Cmd<'CLOSE' | 'UNSELECT'>): Promise<Reply> {
     const view = this.#v
+    // RFC 4314 §4: CLOSE without `e` (or after a revocation) closes without expunging
     if (cmd.name === 'CLOSE' && !view.readOnly)
-      await this.#st.expunge(view.mailbox.id, null, this.#origin(), this.#conn.signal)
+      await this.#vs.expunge(view.mailbox.id, null, this.#origin(), this.#conn.signal).catch(unlessRefused)
     this.#deselect()
     this.#state = 'authenticated'
     this.#conn.submit({ type: 'state', state: 'authenticated' })
@@ -1743,7 +1928,7 @@ export class ImapSession {
     const view = this.#writable()
     const set = cmd.uids ? sortedUidSet(resolveSet(cmd.uids, true, view, this.#saved, false)) : null
     if (set && !set.ranges.length) return { responses: [tagged(cmd.tag, 'OK', 'Expunge completed')] }
-    const r = await this.#st.expunge(view.mailbox.id, set, this.#origin(), this.#conn.signal)
+    const r = await this.#vs.expunge(view.mailbox.id, set, this.#origin(), this.#conn.signal)
     for (const uid of uidsOf(r.expunged)) if (view.has(uid)) view.expunged.add(uid)
     this.#dirty = true
     this.#contextDirty = true
@@ -1764,7 +1949,7 @@ export class ImapSession {
   async #matches(keys: SearchKey): Promise<Uid[]> {
     const view = this.#v
     const query = compileSearch(keys, { view, saved: this.#saved })
-    const set = await this.#st.search(view.mailbox.id, query, this.#conn.signal)
+    const set = await this.#vs.search(view.mailbox.id, query, this.#conn.signal)
     const out: Uid[] = []
     for (const [a, b] of set.ranges) {
       const [from, to] = view.span(a, b)
@@ -1776,7 +1961,7 @@ export class ImapSession {
   async #maxModseq(uids: readonly Uid[]): Promise<Modseq | undefined> {
     if (!uids.length) return undefined
     let max = 0n
-    for await (const page of this.#st.fetchMeta(
+    for await (const page of this.#vs.fetchMeta(
       this.#v.mailbox.id,
       sortedUidSet(uids),
       ['modseq'],
@@ -1871,22 +2056,18 @@ export class ImapSession {
     if (!fields.includes('modseq')) fields.push('modseq')
     let marked = new Set<Uid>()
     if (seen && uids.length) {
-      const r = await this.#st.store(
-        mailbox,
-        sortedUidSet(uids),
-        { op: 'add', flags: ['\\Seen'] },
-        null,
-        this.#origin(),
-        this.#conn.signal,
-      )
-      marked = new Set(uidsOf(r.modified))
+      // RFC 4314 §4: without `s` the FETCH succeeds and \\Seen stays as it is
+      const r = await this.#vs
+        .store(mailbox, sortedUidSet(uids), { op: 'add', flags: ['\\Seen'] }, null, this.#origin(), this.#conn.signal)
+        .catch(unlessRefused)
+      marked = new Set(r ? uidsOf(r.modified) : [])
       if (marked.size) this.#dirty = true
       this.#contextDirty = true
     }
     let found = 0
     const page = this.#s.pageSize
     const pending: Response[] = out
-    const metas = this.#st.fetchMeta(
+    const metas = this.#vs.fetchMeta(
       mailbox,
       sortedUidSet(uids),
       fields,
@@ -1937,7 +2118,7 @@ export class ImapSession {
     const out = new Set<Uid>()
     let cursor = since
     for (;;) {
-      const r = await this.#st.changesSince(cursor, 1000, this.#conn.signal)
+      const r = await this.#vs.changesSince(cursor, 1000, this.#conn.signal)
       if (r.status === 'expired') return []
       for (const c of r.changes)
         if (c.type === 'expunge' && c.mailbox === mailbox)
@@ -1957,7 +2138,7 @@ export class ImapSession {
     if (!uids.length) return { responses: [tagged(cmd.tag, 'OK', 'Store completed')] }
     const op = cmd.op === '+' ? 'add' : cmd.op === '-' ? 'remove' : 'replace'
     const set = sortedUidSet(uids)
-    const r = await this.#st.store(
+    const r = await this.#vs.store(
       view.mailbox.id,
       set,
       { op, flags: cmd.flags as Flag[] },
@@ -1970,7 +2151,7 @@ export class ImapSession {
     const failed = new Set(uidsOf(r.failed))
     const modified = new Set(uidsOf(r.modified))
     // the client knows the result of its own STORE: record the MODSEQs so the change log does not repeat them
-    for await (const page of this.#st.fetchMeta(view.mailbox.id, set, ['flags', 'modseq'], {}, this.#conn.signal)) {
+    for await (const page of this.#vs.fetchMeta(view.mailbox.id, set, ['flags', 'modseq'], {}, this.#conn.signal)) {
       for (const m of page) {
         if (failed.has(m.uid)) continue
         const seq = view.uidToSeq(m.uid)
@@ -1998,7 +2179,13 @@ export class ImapSession {
     const to = await this.#find(cmd.mailbox, 'TRYCREATE')
     if (!uids.length) return { responses: [tagged(cmd.tag, 'OK', `${cmd.name} completed`)] }
     const move = cmd.name === 'MOVE'
-    const r = await this.#st.copy(view.mailbox.id, sortedUidSet(uids), to.id, move, this.#origin(), this.#conn.signal)
+    const source = this.#vs
+    const set = sortedUidSet(uids)
+    // SH18: across accounts the target account copies the blobs; a move expunges here after the target commits
+    const r =
+      to.view === source
+        ? await source.copy(view.mailbox.id, set, to.mb.id, move, this.#origin(), this.#conn.signal)
+        : await to.view.copyFrom(source, view.mailbox.id, set, to.mb.id, move, this.#origin(), this.#conn.signal)
     this.#dirty = true
     this.#contextDirty = true
     const out: Response[] = []
@@ -2095,13 +2282,14 @@ export class ImapSession {
         url,
       )
     if (!m) return no('Invalid URL')
-    const name = m[1] === undefined ? this.#view?.mailbox.name : decodeURIComponent(m[1])
-    if (name === undefined) return no('Relative URL without a selected mailbox')
-    const mb = await this.#find(name)
+    const name =
+      m[1] === undefined ? this.#view && (this.#sel?.prefix ?? '') + this.#view.mailbox.name : decodeURIComponent(m[1])
+    if (!name) return no('Relative URL without a selected mailbox')
+    const { view, mb } = await this.#find(name)
     if (m[2] !== undefined && Number(m[2]) !== mb.uidValidity) no('UIDVALIDITY changed')
     const uid = Number(m[3])
     let meta: MessageMeta | undefined
-    for await (const page of this.#st.fetchMeta(mb.id, sortedUidSet([uid]), ['index', 'blob'], {}, this.#conn.signal))
+    for await (const page of view.fetchMeta(mb.id, sortedUidSet([uid]), ['index', 'blob'], {}, this.#conn.signal))
       meta ??= page.find((x) => x.uid === uid)
     if (!meta?.index || !meta.blob) return no('No such message')
     const section = parseSection(m[4] ?? '')
@@ -2110,7 +2298,7 @@ export class ImapSession {
     const offset = m[5] === undefined ? 0 : Number(m[5])
     const start = Math.min(range.end, range.start + offset)
     const end = m[6] === undefined ? range.end : Math.min(range.end, start + Number(m[6]))
-    return this.#st.openPart({ blob: meta.blob, start, end }, this.#conn.signal)
+    return view.openPart({ blob: meta.blob, start, end }, this.#conn.signal)
   }
 
   #appendInput(m: AppendMessage, blob: BlobWriteResult): AppendInput {
@@ -2127,11 +2315,11 @@ export class ImapSession {
     const streamed = this.#streamed
     let next = 0
     const take = () => streamed[next++]
-    const mb = await this.#find(cmd.mailbox, 'TRYCREATE')
+    const { view, mb } = await this.#find(cmd.mailbox, 'TRYCREATE')
     const inputs: AppendInput[] = []
     for (const m of cmd.messages) inputs.push(this.#appendInput(m, await this.#blob(m, take)))
-    const r = await this.#st.append(mb.id, inputs, this.#origin(), this.#conn.signal)
-    if (this.#view?.mailbox.id === mb.id) this.#dirty = true
+    const r = await view.append(mb.id, inputs, this.#origin(), this.#conn.signal)
+    if (this.#isSelected(view, mb.id)) this.#dirty = true
     this.#contextDirty = true
     return {
       responses: [
@@ -2156,15 +2344,15 @@ export class ImapSession {
       : view.seqToUid(target === '*' ? view.exists : target)
     if (old === undefined) bad('Invalid messageset')
     const input = this.#appendInput(cmd.message, await this.#blob(cmd.message, () => this.#streamed[0]))
-    const mb = await this.#find(cmd.mailbox, 'TRYCREATE')
+    const { view: dest, mb } = await this.#find(cmd.mailbox, 'TRYCREATE')
     const out: Response[] = []
     let code: ResponseCode
-    if (mb.id === view.mailbox.id) {
-      const r = await this.#st.replace(mb.id, old as Uid, input, this.#origin(), this.#conn.signal)
+    if (this.#isSelected(dest, mb.id)) {
+      const r = await dest.replace(mb.id, old as Uid, input, this.#origin(), this.#conn.signal)
       code = { code: 'APPENDUID', uidValidity: mb.uidValidity, uids: String(r.uid) }
     } else {
-      const r = await this.#st.append(mb.id, [input], this.#origin(), this.#conn.signal)
-      await this.#st.store(
+      const r = await dest.append(mb.id, [input], this.#origin(), this.#conn.signal)
+      await this.#vs.store(
         view.mailbox.id,
         sortedUidSet([old as Uid]),
         { op: 'add', flags: ['\\Deleted'] },
@@ -2172,7 +2360,7 @@ export class ImapSession {
         this.#origin(),
         this.#conn.signal,
       )
-      await this.#st.expunge(view.mailbox.id, sortedUidSet([old as Uid]), this.#origin(), this.#conn.signal)
+      await this.#vs.expunge(view.mailbox.id, sortedUidSet([old as Uid]), this.#origin(), this.#conn.signal)
       code = { code: 'APPENDUID', uidValidity: r.uidValidity, uids: formatList(r.uids) }
     }
     this.#dirty = true
@@ -2189,7 +2377,7 @@ export class ImapSession {
     const view = this.#v
     const query = compileSearch(cmd.keys, { view, saved: this.#saved })
     const keys = cmd.criteria.map((c) => ({ key: SORT_KEYS[c.key], reverse: c.reverse }))
-    const sorted = await this.#st.sort(view.mailbox.id, keys, query, this.#conn.signal)
+    const sorted = await this.#vs.sort(view.mailbox.id, keys, query, this.#conn.signal)
     const uids = [...sorted].filter((u) => view.has(u))
     const numbers = cmd.uid ? uids : uids.map((u) => view.uidToSeq(u) as number)
     const out: Response[] = []
@@ -2235,7 +2423,7 @@ export class ImapSession {
     if (algorithm !== 'ORDEREDSUBJECT' && algorithm !== 'REFERENCES') bad('Unknown thread algorithm')
     const view = this.#v
     const query = compileSearch(cmd.keys, { view, saved: this.#saved })
-    const tree = await this.#st.thread(
+    const tree = await this.#vs.thread(
       view.mailbox.id,
       algorithm as 'ORDEREDSUBJECT' | 'REFERENCES',
       query,
@@ -2249,10 +2437,29 @@ export class ImapSession {
     return { responses: [{ type: 'THREAD', threads: tree.map(map) }, tagged(cmd.tag, 'OK', 'Thread completed')] }
   }
 
+  /**
+   * RFC 9208 over the account holding the mailbox: a shared mailbox reports its owner's quota and limits (SH10), its
+   * root named by the owner's prefix (`Other Users/alice`). GETQUOTAROOT needs `r` (DESIGN §6 imap.quotaroot).
+   */
   async #quota(cmd: Cmd<'GETQUOTA' | 'GETQUOTAROOT' | 'SETQUOTA'>): Promise<Reply> {
     if (cmd.name === 'SETQUOTA') no('Quota is set by the administrator', 'NOPERM')
-    const roots = await this.#st.quota(this.#conn.signal)
-    const principal = this.#principal && (await this.#deps.directory?.principal(this.#principal, this.#conn.signal))
+    const signal = this.#conn.signal
+    let view: MailView
+    let prefix: string
+    let found: Found | null = null
+    if (cmd.name === 'GETQUOTAROOT') {
+      found = await this.#find(cmd.mailbox)
+      ;({ view, prefix } = found)
+      await view.status(found.mb.id, signal)
+    } else {
+      const account = await this.#quotaAccount(cmd.root)
+      if (!account) return no('No such quota root', 'NONEXISTENT')
+      ;({ view, prefix } = account)
+    }
+    const rootName = (name: string) =>
+      prefix ? [prefix.slice(0, -DELIMITER.length), name].filter(Boolean).join(DELIMITER) : name
+    const roots = await view.quota(signal)
+    const principal = await this.#deps.directory?.principal(view.owner.id, signal)
     const limits: Record<string, number | null | undefined> = {
       STORAGE: principal?.quota?.storage,
       MESSAGE: principal?.quota?.messages,
@@ -2262,7 +2469,7 @@ export class ImapSession {
     // RFC 9208 §5.1: STORAGE is in units of 1024 octets; a resource without a limit is not listed
     const quota = (root: (typeof roots)[number]): Response => ({
       type: 'QUOTA',
-      root: root.name,
+      root: rootName(root.name),
       resources: [...root.resources].flatMap(([name, r]) => {
         const limit = r.limit ?? limits[name] ?? null
         if (limit === null) return []
@@ -2275,12 +2482,11 @@ export class ImapSession {
         ]
       }),
     })
-    if (cmd.name === 'GETQUOTAROOT') {
-      const mb = await this.#find(cmd.mailbox)
-      out.push({ type: 'QUOTAROOT', mailbox: mb.name, roots: roots.map((r) => r.name) })
+    if (found) {
+      out.push({ type: 'QUOTAROOT', mailbox: found.name, roots: roots.map((r) => rootName(r.name)) })
       for (const root of roots) out.push(quota(root))
     } else {
-      const root = roots.find((r) => r.name === cmd.root)
+      const root = roots.find((r) => rootName(r.name) === (cmd as Cmd<'GETQUOTA'>).root)
       if (!root) no('No such quota root', 'NONEXISTENT')
       out.push(quota(root as (typeof roots)[number]))
     }
@@ -2288,65 +2494,93 @@ export class ImapSession {
     return { responses: out }
   }
 
-  async #acl(cmd: Cmd<'GETACL' | 'SETACL' | 'DELETEACL' | 'LISTRIGHTS' | 'MYRIGHTS'>): Promise<Reply> {
-    const mb = await this.#find(cmd.mailbox)
-    const out: Response[] = []
-    switch (cmd.name) {
-      case 'GETACL':
-        out.push({ type: 'ACL', mailbox: mb.name, entries: await this.#st.getAcl(mb.id, this.#conn.signal) })
-        break
-      case 'MYRIGHTS':
-        out.push({ type: 'MYRIGHTS', mailbox: mb.name, rights: await this.#st.myRights(mb.id, this.#conn.signal) })
-        break
-      case 'LISTRIGHTS':
-        out.push({
-          type: 'LISTRIGHTS',
-          mailbox: mb.name,
-          identifier: cmd.identifier,
-          required: '',
-          optional: ['l', 'r', 's', 'w', 'i', 'p', 'k', 'x', 't', 'e', 'a'],
-        })
-        break
-      case 'SETACL': {
-        const mod = cmd.rights[0]
-        const letters = mod === '+' || mod === '-' ? cmd.rights.slice(1) : cmd.rights
-        if (!/^[lrswipkxteacd0-9]*$/.test(letters)) bad('Invalid rights')
-        let rights = letters
-        if (mod === '+' || mod === '-') {
-          const current =
-            (await this.#st.getAcl(mb.id, this.#conn.signal)).find((e) => e.identifier === cmd.identifier)?.rights ?? ''
-          rights = mod === '+' ? current + letters : [...current].filter((c) => !letters.includes(c)).join('')
-        }
-        await this.#st.setAcl(mb.id, { identifier: cmd.identifier, rights }, this.#conn.signal)
-        break
-      }
-      case 'DELETEACL':
-        await this.#st.setAcl(mb.id, { identifier: cmd.identifier, rights: null }, this.#conn.signal)
-        break
+  /** The account a quota root names: the own one, or one whose prefix starts the root. */
+  async #quotaAccount(root: string): Promise<{ view: MailView; prefix: string } | null> {
+    for (const a of await this.#acc.others()) {
+      const prefix = this.#acc.prefixOf(a)
+      if (root !== prefix.slice(0, -DELIMITER.length) && !root.startsWith(prefix)) continue
+      const view = await this.#acc.view(a.account)
+      return view && { view, prefix }
     }
-    out.push(tagged(cmd.tag, 'OK', `${cmd.name} completed`))
+    return { view: this.#st, prefix: '' }
+  }
+
+  /**
+   * RFC 4314 through the view (SH2, SH4): identifiers are logins, `$group` and `anyone` on the wire and principal ids
+   * in the store. GETACL, LISTRIGHTS, SETACL and DELETEACL need `a`, checked by `getAcl` before the identifier is
+   * looked at, so an unknown mailbox and an unknown identifier never answer differently for the wrong reason.
+   */
+  async #acl(cmd: Cmd<'GETACL' | 'SETACL' | 'DELETEACL' | 'LISTRIGHTS' | 'MYRIGHTS'>): Promise<Reply> {
+    const signal = this.#conn.signal
+    const sharing = this.#deps.sharing
+    const { view, mb, name } = await this.#find(cmd.mailbox)
+    const out: Response[] = []
+    const all = imapRights(SUPPORTED_RIGHTS.mailbox)
+    if (cmd.name === 'MYRIGHTS') {
+      const rights = await view.myRights(mb.id, signal)
+      if (!rights) no(NO_MAILBOX, 'NONEXISTENT')
+      out.push({ type: 'MYRIGHTS', mailbox: name, rights: imapRights(rights) })
+      out.push(tagged(cmd.tag, 'OK', 'Myrights completed'))
+      return { responses: out }
+    }
+    const acl = await view.getAcl(mb.id, signal)
+    if (cmd.name === 'GETACL') {
+      // the owner holds every right and is never stored in the ACL (SH4); clients expect to see it
+      const entries = [{ identifier: view.owner.name, rights: all }]
+      for (const e of acl) {
+        const identifier = await sharing.granteeName(e.identifier as Grantee, signal)
+        if (identifier !== null) entries.push({ identifier, rights: imapRights(e.rights) })
+      }
+      out.push({ type: 'ACL', mailbox: name, entries })
+      out.push(tagged(cmd.tag, 'OK', 'Getacl completed'))
+      return { responses: out }
+    }
+    const identifier = (cmd as Cmd<'SETACL' | 'DELETEACL' | 'LISTRIGHTS'>).identifier
+    const isOwner = identifier.toLowerCase() === view.owner.name.toLowerCase()
+    if (cmd.name === 'LISTRIGHTS') {
+      out.push({
+        type: 'LISTRIGHTS',
+        mailbox: name,
+        identifier,
+        required: isOwner ? all : '',
+        optional: isOwner ? [] : [...LISTRIGHTS_OPTIONAL],
+      })
+      out.push(tagged(cmd.tag, 'OK', 'Listrights completed'))
+      return { responses: out }
+    }
+    if (isOwner) no("The owner's rights cannot change", 'CANNOT')
+    const grantee = await sharing.resolveGrantee(this.#acc.actor, identifier, signal)
+    if (grantee === null) no('Not a share target', 'NOPERM')
+    let rights: Rights | null = null
+    if (cmd.name === 'SETACL') {
+      const current = acl.find((e) => e.identifier === grantee)?.rights ?? ''
+      rights = changeRights('mailbox', current, cmd.rights)
+      if (rights === null) bad('Invalid rights')
+    }
+    await view.setAcl(mb.id, { identifier: grantee as Grantee, rights } as AclEntry, signal)
+    out.push(tagged(cmd.tag, 'OK', `${cmd.name === 'SETACL' ? 'Setacl' : 'Deleteacl'} completed`))
     return { responses: out }
   }
 
   async #metadata(cmd: Cmd<'GETMETADATA' | 'SETMETADATA'>): Promise<Reply> {
-    const mb = cmd.mailbox && cmd.mailbox.name !== '' ? await this.#find(cmd.mailbox) : null
+    const found = cmd.mailbox && cmd.mailbox.name !== '' ? await this.#find(cmd.mailbox) : null
+    const view = found?.view ?? this.#st
+    const mailbox = found?.mb.id ?? null
     if (cmd.name === 'SETMETADATA') {
-      await this.#st.setMetadata(mb?.id ?? null, cmd.entries, this.#conn.signal)
+      await view.setMetadata(mailbox, cmd.entries, this.#conn.signal)
       return { responses: [tagged(cmd.tag, 'OK', 'Setmetadata completed')] }
     }
     const opts = {
       depth: cmd.options.depth ?? 0,
       ...(cmd.options.maxSize === undefined ? {} : { maxSize: cmd.options.maxSize }),
     }
-    const all = hideKeys(
-      await this.#st.getMetadata(mb?.id ?? null, cmd.entries, { depth: opts.depth }, this.#conn.signal),
-    )
+    const all = hideKeys(await view.getMetadata(mailbox, cmd.entries, { depth: opts.depth }, this.#conn.signal))
     const fits = all.filter((e) => opts.maxSize === undefined || (e.value?.length ?? 0) <= opts.maxSize)
     const out: Response[] = []
     if (fits.length)
       out.push({
         type: 'METADATA',
-        mailbox: mb?.name ?? '',
+        mailbox: found?.name ?? '',
         entries: fits.map((e) => ({ name: e.name, value: e.value })),
       })
     const longest = Math.max(0, ...all.filter((e) => !fits.includes(e)).map((e) => e.value?.length ?? 0))
@@ -2404,70 +2638,83 @@ export class ImapSession {
   }
 
   /** The URL owner's store, by login: the directory maps it; without one the login is the account (tests, dev). */
+  /**
+   * The URL owner's account (RFC 4467 §7: the URL's token carries its owner's authority), opened through sharing as
+   * that owner; owners are logins of the actor's tenant.
+   */
   async #openOwner(owner: string): Promise<AccountStore | null> {
-    const me = this.#identity as AuthIdentity
-    if (owner.toLowerCase() === me.username.toLowerCase()) return this.#deps.store.open(this.#account as AccountId)
-    const directory = this.#deps.directory
-    const account = directory ? (await directory.lookup(owner, this.#conn.signal))?.account : (owner as AccountId)
-    return account ? this.#deps.store.open(account, this.#conn.signal).catch(() => null) : null
+    const { sharing } = this.#deps
+    const signal = this.#conn.signal
+    const id = await sharing.resolveGrantee(this.#acc.actor, owner, signal)
+    if (id === null || id === 'anyone') return null
+    const actor = await sharing.actor(id, signal)
+    return actor.account ? sharing.openMail(actor, actor.account, signal).catch(() => null) : null
   }
 
   async #resetkey(cmd: Cmd<'RESETKEY'>): Promise<Reply> {
     this.#urlauthOn()
     if (cmd.mechanisms.some((m) => m !== 'INTERNAL')) bad('Only the INTERNAL mechanism is supported')
-    const mb = cmd.mailbox ? await this.#find(cmd.mailbox) : null
-    await resetUrlauthKeys(this.#st, mb?.id ?? null, this.#conn.signal)
+    const found = cmd.mailbox ? await this.#find(cmd.mailbox) : null
+    await resetUrlauthKeys(found?.view ?? this.#st, found?.mb.id ?? null, this.#conn.signal)
     return {
       responses: [
-        mb
+        found
           ? tagged(cmd.tag, 'OK', 'Key reset', { code: 'URLMECH', mechanisms: ['INTERNAL'] })
           : tagged(cmd.tag, 'OK', 'All keys removed'),
       ],
     }
   }
 
-  /** The mailboxes a NOTIFY or MULTISEARCH source names (RFC 5465 §6, RFC 7377 §2), selectable ones only. */
-  async #sourceMailboxes(sources: readonly SearchSource[]): Promise<MailboxInfo[]> {
-    const [all, subscribed] = await Promise.all([
-      this.#st.mailboxes(this.#conn.signal),
-      this.#st.subscriptions(this.#conn.signal),
-    ])
-    const out = new Map<MailboxId, MailboxInfo>()
-    const add = (m: MailboxInfo | undefined) => {
-      if (m?.selectable) out.set(m.id, m)
+  /**
+   * The mailboxes a MULTISEARCH source names (RFC 7377 §2), selectable ones only: `personal` and `inboxes` are the own
+   * account's, the others reach every account the actor lists.
+   */
+  async #sourceMailboxes(sources: readonly SearchSource[]): Promise<Found[]> {
+    const signal = this.#conn.signal
+    const all: Found[] = []
+    for (const { view, prefix, account } of await this.#acc.all()) {
+      const subscribed = new Set(account ? [] : await view.subscriptions(signal))
+      for (const mb of await view.mailboxes(signal))
+        if (mb.selectable)
+          all.push({
+            view,
+            prefix,
+            mb: account || !subscribed.has(mb.name) ? mb : { ...mb, subscribed: true },
+            name: prefix + mb.name,
+          })
     }
+    const out = new Map<string, Found>()
+    const add = (f: Found | undefined) => {
+      if (f) out.set(f.name, f)
+    }
+    const own = (f: Found) => f.view === this.#st
     for (const src of sources) {
       const names = (src.mailboxes ?? []).map((n) => normalName(n.name))
+      const under = (f: Found, n: string) => f.name.startsWith(`${n}${DELIMITER}`)
       switch (src.filter) {
         case 'selected':
         case 'selected-delayed':
-          add(this.#view ? all.find((m) => m.id === this.#view?.mailbox.id) : undefined)
+          add(all.find((f) => this.#isSelected(f.view, f.mb.id)))
           break
         case 'inboxes':
-          add(all.find((m) => m.name === 'INBOX'))
+          add(all.find((f) => own(f) && f.name === 'INBOX'))
           break
         case 'personal':
-          for (const m of all) add(m)
+          for (const f of all) if (own(f)) add(f)
           break
         case 'subscribed':
-          for (const m of all) if (subscribed.includes(m.name)) add(m)
+          for (const f of all) if (f.mb.subscribed) add(f)
           break
         case 'mailboxes':
-          for (const m of all) if (names.includes(m.name)) add(m)
+          for (const f of all) if (names.includes(f.name)) add(f)
           break
         case 'subtree':
-          for (const m of all) if (names.some((n) => m.name === n || m.name.startsWith(`${n}${DELIMITER}`))) add(m)
+          for (const f of all) if (names.some((n) => f.name === n || under(f, n))) add(f)
           break
         case 'subtree-one':
-          for (const m of all)
-            if (
-              names.some(
-                (n) =>
-                  m.name === n ||
-                  (m.name.startsWith(`${n}${DELIMITER}`) && !m.name.slice(n.length + 1).includes(DELIMITER)),
-              )
-            )
-              add(m)
+          for (const f of all)
+            if (names.some((n) => f.name === n || (under(f, n) && !f.name.slice(n.length + 1).includes(DELIMITER))))
+              add(f)
           break
       }
     }
@@ -2484,25 +2731,28 @@ export class ImapSession {
     const mailboxes = await this.#sourceMailboxes(cmd.sources)
     if (mailboxes.length > MULTISEARCH_MAILBOXES) no(`At most ${MULTISEARCH_MAILBOXES} mailboxes per search`, 'LIMIT')
     const out: Response[] = []
-    for (const mb of mailboxes) {
-      const selected = this.#view?.mailbox.id === mb.id ? this.#view : null
+    for (const { view, mb, name } of mailboxes) {
+      const selected = this.#isSelected(view, mb.id) ? this.#view : null
       const query = compileSearch(cmd.keys, { view: selected, saved: selected ? this.#saved : null })
-      const set = await this.#st.search(mb.id, query, this.#conn.signal)
+      // a listed mailbox the actor may not read has no results (RFC 7377 §2: sources are what the client may see)
+      const set = await view.search(mb.id, query, this.#conn.signal).catch(unlessRefused)
+      if (!set) continue
       const uids = selected ? [...uidsOf(set)].filter((u) => selected.has(u)) : [...uidsOf(set)]
       if (!uids.length && !names.has('COUNT')) continue
-      const modseq = usesModseq(cmd.keys) ? await this.#maxModseqIn(mb.id, reportedOf(uids, cmd.return)) : undefined
+      const modseq = usesModseq(cmd.keys)
+        ? await this.#maxModseqIn(view, mb.id, reportedOf(uids, cmd.return))
+        : undefined
       const data = this.#esearch(cmd.tag, true, uids, cmd.return, modseq, uids)
-      if (data)
-        out.push({ type: 'ESEARCH', data: { ...data, mailbox: { name: mb.name, uidValidity: mb.uidValidity } } })
+      if (data) out.push({ type: 'ESEARCH', data: { ...data, mailbox: { name, uidValidity: mb.uidValidity } } })
     }
     out.push(tagged(cmd.tag, 'OK', 'Esearch completed'))
     return { responses: out }
   }
 
-  async #maxModseqIn(mailbox: MailboxId, uids: readonly Uid[]): Promise<Modseq | undefined> {
+  async #maxModseqIn(view: MailView, mailbox: MailboxId, uids: readonly Uid[]): Promise<Modseq | undefined> {
     if (!uids.length) return undefined
     let max = 0n
-    for await (const page of this.#st.fetchMeta(mailbox, sortedUidSet(uids), ['modseq'], {}, this.#conn.signal))
+    for await (const page of view.fetchMeta(mailbox, sortedUidSet(uids), ['modseq'], {}, this.#conn.signal))
       for (const m of page) if (m.modseq !== undefined && m.modseq > max) max = m.modseq
     return max
   }
@@ -2527,33 +2777,43 @@ export class ImapSession {
 type NotifyGroup = NotifySpec['groups'][number]
 type NotifyEvent = Exclude<NotifyGroup['events'], 'NONE'>[number]
 
-interface NotifyState {
-  readonly spec: NotifySpec
+/** One account NOTIFY follows: its change-log cursor and the names the actor knows there. */
+interface NotifyAccount {
+  readonly view: MailView
+  readonly prefix: string
   cursor: Modseq
+  /** Mailbox names as the account has them; the wire name adds `prefix`. */
   readonly names: Map<MailboxId, string>
   readonly subscribed: Set<string>
+  readonly selectable: readonly MailboxId[]
   readonly unwatch: () => void
+}
+
+interface NotifyState {
+  readonly spec: NotifySpec
+  readonly accounts: readonly NotifyAccount[]
 }
 
 const MESSAGE_EVENTS = new Set<NotifyEvent>(['MessageNew', 'MessageExpunge', 'FlagChange', 'AnnotationChange'])
 
 /** Whether a group's mailbox filter (other than `selected`) names the mailbox (RFC 5465 §6.1). */
-function notifyMatches(n: NotifyState, g: NotifyGroup, mailbox: MailboxId): boolean {
-  const name = n.names.get(mailbox)
+function notifyMatches(a: NotifyAccount, own: boolean, g: NotifyGroup, mailbox: MailboxId): boolean {
+  const name = a.names.get(mailbox)
   if (name === undefined) return false
+  const wire = a.prefix + name
   const src = g.mailboxes as SearchSource
   const listed = (src.mailboxes ?? []).map((m) => normalName(m.name))
   switch (src.filter) {
     case 'inboxes':
-      return name === 'INBOX'
+      return own && name === 'INBOX'
     case 'personal':
-      return true
+      return own
     case 'subscribed':
-      return n.subscribed.has(name)
+      return a.subscribed.has(name)
     case 'mailboxes':
-      return listed.includes(name)
+      return listed.includes(wire)
     default:
-      return listed.some((l) => name === l || name.startsWith(`${l}${DELIMITER}`))
+      return listed.some((l) => wire === l || wire.startsWith(`${l}${DELIMITER}`))
   }
 }
 
@@ -2608,11 +2868,6 @@ function reportedOf(uids: readonly Uid[], options: readonly SearchReturnOption[]
   if (names.has('MIN') && uids.length) out.push(uids[0] as Uid)
   if (names.has('MAX') && uids.length) out.push(uids.at(-1) as Uid)
   return out
-}
-
-/** INBOX is case-insensitive (RFC 9051 §5.1). */
-export function normalName(name: string): string {
-  return /^inbox(\/|$)/i.test(name) ? `INBOX${name.slice(5)}` : name
 }
 
 /** A UID list in its own order, ranges where consecutive (COPYUID / APPENDUID keep source and destination aligned). */
