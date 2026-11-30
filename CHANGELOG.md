@@ -40,6 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(dav): Radicale differential runner
 - feat(dav): groupware quota and principals
 - fix(store-sqlite): stop store processes with open clients
+- fix(deliver): bounce permanent local failures
+- fix(outbound): default me to config/me
 - fix(groupware): write vCard 3.0 UID as text
 - feat(auth): add principalByAccount to directories
 - feat(store-sqlite): groupware tables (schema v3)
