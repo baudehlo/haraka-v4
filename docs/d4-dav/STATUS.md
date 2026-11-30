@@ -52,6 +52,7 @@ Branch `d4-dav`. Owns `packages/dav`, `conformance/dav`, the groupware compositi
   exports a calendar or address book. End to end: `packages/haraka/test/scheduling.test.ts` (CalDAV invite → bob's
   calendar locally, carol by iMIP in the queue, carol's REPLY through SMTP → alice's PARTSTAT; JMAP notification and
   JMAP-sent invitation).
+- MCP calendar tools tell participants only with `mail:send` (V43; `packages/mcp/test/pim.test.ts`).
 - R7(a): an object's own VTIMEZONE wins over IANA rules (`customZones`, groupware).
 
 ## Gaps

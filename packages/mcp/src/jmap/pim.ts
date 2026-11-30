@@ -127,6 +127,45 @@ async function eventsIn(jmap: Jmap, args: Record<string, unknown>, limit: number
   return { total: get(r, 'q').total as number, events: get(r, 'g').list as Record<string, unknown>[] }
 }
 
+/**
+ * Changing or deleting an event with other participants sends them iTIP mail (D6) as the user, so it needs `mail:send`
+ * as `mail_send` does. Without it the change is made with `sendSchedulingMessages: false` and the result says so.
+ */
+async function setScheduled(
+  jmap: Jmap,
+  ctx: ToolContext,
+  eventId: string,
+  change: Record<string, unknown>,
+): Promise<{ result: Record<string, unknown>; scheduling: Record<string, string> }> {
+  const got = await jmap.run(USING.calendars, [
+    ['CalendarEvent/get', { ids: [eventId], properties: ['participants'] }, 'g'],
+  ])
+  const participants = (
+    get(got, 'g').list as { participants?: Record<string, { calendarAddress?: string }> | null }[]
+  )[0]?.participants
+  const mine = new Set((ctx.caller.principal?.emails ?? []).map((e) => `mailto:${e.toLowerCase()}`))
+  const others = Object.values(participants ?? {}).some(
+    (p) => typeof p.calendarAddress === 'string' && !mine.has(p.calendarAddress.toLowerCase()),
+  )
+  const run = async (send: boolean) =>
+    get(await jmap.run(USING.calendars, [['CalendarEvent/set', { ...change, sendSchedulingMessages: send }, 's']]), 's')
+  if (!others) return { result: await run(false), scheduling: {} }
+  if (!ctx.caller.scopes.has('mail:send'))
+    return {
+      result: await run(false),
+      scheduling: { schedulingMessages: 'not sent: telling the participants needs the mail:send scope' },
+    }
+  const sent = await run(true)
+  const refused = Object.values({ ...(sent.notUpdated as object), ...(sent.notDestroyed as object) }).some(
+    (e) => (e as { type?: string }).type === 'noSupportedScheduleMethods',
+  )
+  if (!refused) return { result: sent, scheduling: { schedulingMessages: 'sent' } }
+  return {
+    result: await run(false),
+    scheduling: { schedulingMessages: 'not sent: this server has no scheduling service' },
+  }
+}
+
 export function calendarTools(backend: JmapBackend): Tool[] {
   const open = (ctx: ToolContext) => jmapFor(backend, ctx)
   return [
@@ -213,7 +252,11 @@ export function calendarTools(backend: JmapBackend): Tool[] {
         const r = await jmap.run(USING.calendars, [
           [
             'CalendarEvent/set',
-            { create: { e: { calendarIds: { [calendarId]: true }, ...eventObject(args, true) } } },
+            // no participants: nothing to send, and never by default (D6 scheduling needs mail:send)
+            {
+              create: { e: { calendarIds: { [calendarId]: true }, ...eventObject(args, true) } },
+              sendSchedulingMessages: false,
+            },
             's',
           ],
         ])
@@ -225,7 +268,8 @@ export function calendarTools(backend: JmapBackend): Tool[] {
     {
       name: 'calendar_update_event',
       title: 'Change an event',
-      description: 'Change fields of an event (or of one occurrence, by its occurrence id).',
+      description:
+        'Change fields of an event (or of one occurrence, by its occurrence id). Participants are told only with the mail:send scope.',
       scope: 'calendar:write',
       annotations: { ...write, idempotentHint: true },
       inputSchema: {
@@ -237,18 +281,18 @@ export function calendarTools(backend: JmapBackend): Tool[] {
       async run(args, ctx) {
         const patch = eventObject(args, false)
         if (!Object.keys(patch).length) throw new ToolError('nothing to change')
-        const r = await open(ctx).run(USING.calendars, [
-          ['CalendarEvent/set', { update: { [args.eventId as string]: patch } }, 's'],
-        ])
-        const failed = setErrors(get(r, 's'))
+        const id = args.eventId as string
+        const { result, scheduling } = await setScheduled(open(ctx), ctx, id, { update: { [id]: patch } })
+        const failed = setErrors(result)
         if (failed) throw new ToolError(`not updated: ${failed}`)
-        return complete({ eventId: args.eventId, updated: true })
+        return complete({ eventId: id, updated: true, ...scheduling })
       },
     },
     {
       name: 'calendar_delete_event',
       title: 'Delete an event',
-      description: 'Delete an event, or one occurrence of a recurring event by its occurrence id.',
+      description:
+        'Delete an event, or one occurrence of a recurring event by its occurrence id. Participants are told only with the mail:send scope.',
       scope: 'calendar:write',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       inputSchema: {
@@ -258,10 +302,11 @@ export function calendarTools(backend: JmapBackend): Tool[] {
         additionalProperties: false,
       },
       async run(args, ctx) {
-        const r = await open(ctx).run(USING.calendars, [['CalendarEvent/set', { destroy: [args.eventId] }, 's']])
-        const failed = setErrors(get(r, 's'))
+        const id = args.eventId as string
+        const { result, scheduling } = await setScheduled(open(ctx), ctx, id, { destroy: [id] })
+        const failed = setErrors(result)
         if (failed) throw new ToolError(`not deleted: ${failed}`)
-        return complete({ eventId: args.eventId, deleted: true })
+        return complete({ eventId: id, deleted: true, ...scheduling })
       },
     },
   ]
