@@ -60,7 +60,7 @@ describe('sharing enforcement matrix: MCP rows end to end', () => {
     const r = await tool(server, CAST.bob, 'contacts_search', { text: 'carol' })
     assert.equal(r.isError, false, r.content[0]?.text)
     assert.deepEqual(
-      (r.structuredContent?.contacts as { emails?: string[] }[]).map((c) => c.emails),
+      (r.structuredContent?.contacts as { emails?: string[] }[] | undefined)?.map((c) => c.emails),
       [[CAST.carol.emails[0]]],
     )
   })
