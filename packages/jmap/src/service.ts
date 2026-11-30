@@ -11,7 +11,7 @@ import { jmapConfigShape } from './config.ts'
 import { directoryRoute, type SubmissionRoute } from './mail/submission.ts'
 import { fromBase64url } from './push/base64url.ts'
 import { generateVapidKeys } from './push/vapid.ts'
-import { createJmapServer, PATHS } from './server.ts'
+import { createJmapServer, type JmapServer, PATHS } from './server.ts'
 
 /**
  * s-auth's web session verifier (`auth.web`: session cookie with CSRF, Bearer session tokens, OIDC). Declared by its
@@ -23,6 +23,9 @@ interface WebAuthLike {
   ): Promise<{ readonly ok: true; readonly principal: Principal } | { readonly ok: false }>
 }
 export const webAuthRef = createServiceRef<WebAuthLike>('auth.web')
+
+/** The JMAP server for in-process callers (`JmapServer.call`): the MCP tools run their method calls through it. */
+export const jmapServerRef = createServiceRef<JmapServer>('jmap.server')
 
 export function webAuthenticator(web: WebAuthLike): Authenticator {
   return async (request) => {
@@ -121,6 +124,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
           },
         },
       ],
+      provides: [{ ref: jmapServerRef, impl: server }],
       async drain() {
         await server.close()
       },
