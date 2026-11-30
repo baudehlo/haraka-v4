@@ -425,6 +425,25 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(await refused('https://127.0.0.1/x.json'), 400)
     assert.equal(await refused('https://client.example/missing.json'), 400)
     assert.equal(await refused('https://client.example/'), 400)
+    cimd.set('https://client.example/secret.json', {
+      client_id: 'https://client.example/secret.json',
+      redirect_uris: [REDIRECT],
+      token_endpoint_auth_method: 'private_key_jwt',
+    })
+    assert.equal(await refused('https://client.example/secret.json'), 400)
+    cimd.set('https://client.example/huge.json', {
+      client_id: 'https://client.example/huge.json',
+      redirect_uris: [REDIRECT],
+      pad: 'x'.repeat(70_000),
+    })
+    assert.equal(await refused('https://client.example/huge.json'), 400)
+    cimd.set('https://client.example/throws.json', 'not json')
+    assert.equal(await refused('https://client.example/throws.json'), 400)
+    for (const host of ['10.0.0.1', '[fd00::1]', 'printer.local', '[::ffff:7f00:1]'])
+      assert.equal(await refused(`https://${host}/c.json`), 400, host)
+    cimd.delete(url)
+    const cached = await consent(authorizeUrl(url, challenge), cookie)
+    assert.match(cached.html, /Doc Client/, 'served from the cache')
   })
 
   it("lets operators list and revoke any principal's grants", async () => {
@@ -444,6 +463,51 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal((await send(new Request(`${BASE}/api/v1/me/oauth/other`, { headers: { cookie: user } }))).status, 404)
   })
 
+  it('ends tokens of disabled accounts, touches grants hourly, and maps bad bodies', async () => {
+    const clientId = await register()
+    const { verifier, challenge } = pkce()
+    const cookie = await login('alice@example.com', 'alice-password')
+    const redirect = await approve(clientId, cookie, challenge, ['mail:read'])
+    const t = (await (await exchange(clientId, redirect.searchParams.get('code') as string, verifier)).json()) as {
+      access_token: string
+      refresh_token: string
+    }
+    const oauth = svc.oauth
+    assert.ok(oauth)
+    now += 2 * 3_600_000
+    const touched = await oauth.verifyAccessToken(t.access_token, RESOURCE)
+    assert.equal(touched?.grant.lastUsedAt, touched?.grant.createdAt, 'the returned grant is the one read')
+    const mismatch = await form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: t.refresh_token,
+      client_id: clientId,
+      resource: `${BASE}/other`,
+    })
+    assert.equal(((await mismatch.json()) as { error: string }).error, 'invalid_target')
+    const r2 = await approve(clientId, cookie, challenge, ['mail:read'])
+    const t2 = (await (await exchange(clientId, r2.searchParams.get('code') as string, verifier)).json()) as {
+      access_token: string
+      refresh_token: string
+    }
+    const alice = await svc.directory.lookup('alice@example.com')
+    assert.ok(alice)
+    await svc.directory.admin?.upsertPrincipal({ ...alice, disabled: true })
+    assert.equal(await oauth.verifyAccessToken(t2.access_token, RESOURCE), null)
+    const refused = await form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: t2.refresh_token,
+      client_id: clientId,
+    })
+    assert.equal(((await refused.json()) as { error: string }).error, 'invalid_grant')
+    await svc.directory.admin?.upsertPrincipal({ ...alice, disabled: false })
+    const text = await send(
+      new Request(`${BASE}/oauth/token`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'x' }),
+    )
+    assert.equal(((await text.json()) as { error: string }).error, 'invalid_request')
+    const noClient = await send(new Request(`${BASE}/oauth/authorize?response_type=code`))
+    assert.equal(noClient.status, 400)
+  })
+
   it('checks redirect URIs and canonical resources', () => {
     assert.equal(validRedirectUri('https://claude.ai/api/mcp/auth_callback'), true)
     assert.equal(validRedirectUri('http://localhost:6274/oauth/callback'), true)
@@ -457,5 +521,50 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(canonicalResource('ftp://x/y'), null)
     assert.equal(canonicalResource('nope'), null)
     now += 1
+  })
+})
+
+describe('OAuth server options', () => {
+  it('honours issuer, and turns registration and client ID metadata documents off', async () => {
+    const { log } = testLog()
+    const dir = fs.mkdtempSync(path.join(tmp, 'opts-'))
+    const config = createConfigLoader(
+      {
+        kind: 'objects',
+        objects: {
+          auth: {
+            main: { scrypt_cost: 10, scram_iterations: 4096 },
+            oauth: { issuer: 'https://id.example.com/', dynamic_registration: false, client_metadata_documents: false },
+          },
+        },
+        env: false,
+      },
+      log,
+    )
+    const svc = await createAuthService({ config, log, services: new ServiceRegistry() }, { cwd: dir })
+    try {
+      const oauth = svc.oauth
+      assert.ok(oauth)
+      const meta = (await oauth
+        .metadata(new Request(`${BASE}/.well-known/oauth-authorization-server`))
+        .json()) as Record<string, unknown>
+      assert.equal(meta.issuer, 'https://id.example.com')
+      assert.equal(meta.registration_endpoint, undefined)
+      assert.equal(meta.client_id_metadata_document_supported, false)
+      const reg = await oauth.handle(
+        new Request(`${BASE}/oauth/register`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{"redirect_uris":["https://a.example/cb"]}',
+        }),
+      )
+      assert.equal(reg.status, 403)
+      const doc = await oauth.handle(
+        new Request(`${BASE}/oauth/authorize?client_id=${encodeURIComponent('https://c.example/x.json')}`),
+      )
+      assert.equal(doc.status, 400)
+    } finally {
+      await svc.close()
+    }
   })
 })
