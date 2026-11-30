@@ -285,11 +285,12 @@ export async function inviteReply(req: DavRequest, bytes: Uint8Array): Promise<R
     req.signal,
   )
   if (!accepted) return new Response(null, { status: 200 })
+  // as CalendarServer answers it: no trailing slash, clients add their own
   const mount = davHref({
     type: 'collection',
     kind: path.kind,
     account: req.principal.account,
     name: mountName(view.owner.name, path.name),
-  })
+  }).replace(/\/$/, '')
   return xmlResponse(200, x(CS('shared-as'), {}, x(D('href'), {}, mount)))
 }

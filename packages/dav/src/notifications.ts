@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { ShareEvent } from '@haraka/store'
-import { CS, D, DavError, multistatus, propstatResponse } from './http.ts'
+import { CAL, CS, D, DavError, multistatus, propstatResponse } from './http.ts'
 import { type DavPath, davHref, parseSyncToken, syncTokenUri } from './paths.ts'
 import { propRequestIn, type PropRequest } from './props.ts'
 import type { DavRequest } from './resource.ts'
@@ -42,8 +42,14 @@ async function notices(req: DavRequest): Promise<Notice[]> {
     if (e.kind === 'mailbox') continue
     const home = e.kind === 'calendar' ? 'calendar' : 'addressbook'
     const owner = await req.principalOf(e.account)
-    const host = davHref({ type: 'collection', kind: home, account: e.account, name: e.name })
+    // CalendarServer writes the host URL without its trailing slash
+    const host = davHref({ type: 'collection', kind: home, account: e.account, name: e.name }).replace(/\/$/, '')
     const rights = e.newRights ?? e.oldRights ?? ''
+    // the calendar as the user sees it now, when it still may: its display name and components
+    const shared = await req
+      .store(e.account)
+      .then((v) => v.collection(e.object as never, req.signal))
+      .catch(() => null)
     const body = serializeXml(
       x(
         CS('notification'),
@@ -55,6 +61,7 @@ async function notices(req: DavRequest): Promise<Notice[]> {
           x(CS('uid'), {}, e.id),
           x(D('href'), {}, `mailto:${req.principal.emails[0] ?? req.principal.name}`),
           x(CS(e.newRights ? 'invite-accepted' : 'invite-deleted')),
+          x(CS('access'), {}, x(CS(accessOf(rights) === 'read-write' ? 'read-write' : 'read'))),
           x(CS('hosturl'), {}, x(D('href'), {}, host)),
           x(
             CS('organizer'),
@@ -62,8 +69,13 @@ async function notices(req: DavRequest): Promise<Notice[]> {
             x(D('href'), {}, davHref({ type: 'principal', account: e.account })),
             x(CS('common-name'), {}, owner?.displayName ?? e.changedBy.name),
           ),
-          x(CS('access'), {}, x(CS(accessOf(rights) === 'read-write' ? 'read-write' : 'read'))),
-          x(CS('summary'), {}, e.name),
+          x(CS('summary'), {}, shared?.displayName ?? e.name),
+          shared?.kind === 'calendar' &&
+            x(
+              CAL('supported-calendar-component-set'),
+              {},
+              shared.components.map((name) => x(CAL('comp'), { name })),
+            ),
         ),
       ),
     )

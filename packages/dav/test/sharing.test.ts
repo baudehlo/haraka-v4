@@ -672,7 +672,7 @@ describe('sharing notifications (caldav-sharing notification collection)', () =>
     const bodies = await Promise.all(hrefs.slice(1).map(async (h) => (await x.dav('carol', 'GET', h)).text()))
     assert.ok(
       bodies.some(
-        (b) => /invite-accepted/.test(b) && /read-write/.test(b) && /\/dav\/calendars\/alice\/notes\//.test(b),
+        (b) => /invite-accepted/.test(b) && /read-write/.test(b) && /\/dav\/calendars\/alice\/notes</.test(b),
       ),
     )
     assert.ok(bodies.some((b) => /invite-deleted/.test(b)))
@@ -724,7 +724,7 @@ describe("Apple's invite-reply (caldav-sharing)", () => {
     )
     const ok = await reply('invite-accepted')
     assert.equal(ok.status, 200)
-    assert.equal(text(parseXml(await ok.text()), '{DAV:}href'), `${CAL}/carol/shared-alice-replies/`)
+    assert.equal(text(parseXml(await ok.text()), '{DAV:}href'), `${CAL}/carol/shared-alice-replies`)
     assert.equal(
       (
         await x.dav('carol', 'PROPFIND', `${CAL}/carol/shared-alice-replies/`, propfind('<d:displayname/>'), {
