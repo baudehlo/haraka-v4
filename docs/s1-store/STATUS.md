@@ -52,7 +52,7 @@ directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [reque
   Note: the DAV "read" preset `lrs0` needs `s` from a granter that is not the owner (SH4); grant the intersection
   with the granter's rights or the share fails.
 
-## Gaps (milestone 2, in progress)
+## Milestone 2: done (see the bullets above); remaining gaps
 
 - A routed directory (internal + LDAP by domain) searches only the internal one (`admin.listPrincipals`).
 - Per-user calendar merge/split: S4 built them in `packages/dav/src/per-user.ts` (DAV VALARM overlay); a sharee's PUT
