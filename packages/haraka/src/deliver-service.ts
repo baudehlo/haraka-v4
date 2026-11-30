@@ -1,6 +1,7 @@
 import { directoryServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
 import { createDeliverService, createLmtpHandler, startLocalDelivery } from '@haraka/deliver'
+import { dsnReporterRef } from '@haraka/outbound'
 import { sieveDeliverySeams } from '@haraka/sieve'
 import { queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
@@ -20,7 +21,8 @@ const deliverSchema = schema({
 /**
  * The built-in `deliver` service (07 §4.2): the local delivery step behind the `local` queue class, and LMTP-in for
  * an external MTA when deliver.ini has a `[listener:lmtp]` section. The directory and the store come from the services
- * listed before it in config/services; the queue store from `queueStoreRef`.
+ * listed before it in config/services; the queue store from `queueStoreRef`. Bounces and SUCCESS notices go through
+ * the outbound service's DSN reporter (RFC 5321 §6.1), so outbound must be composed too.
  */
 export async function deliverService(ctx: ServiceContext): Promise<HarakaService> {
   const all = (await ctx.config.load('deliver.ini', deliverSchema)).current().value
@@ -50,8 +52,16 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     name: 'deliver',
     tcp,
     async start() {
-      if (queue !== undefined)
-        worker = startLocalDelivery({ queue, deliver, log: ctx.log, concurrency: cfg.concurrency })
+      if (queue === undefined) return
+      const dsn = ctx.services.find(dsnReporterRef)
+      if (dsn === undefined) ctx.log.warn('no outbound service: local delivery failures send no DSN')
+      worker = startLocalDelivery({
+        queue,
+        deliver,
+        log: ctx.log,
+        concurrency: cfg.concurrency,
+        ...(dsn && { report: (item, rcpts) => dsn.final(item, rcpts) }),
+      })
     },
     async drain(deadlineMs) {
       await worker?.drain(deadlineMs)

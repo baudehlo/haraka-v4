@@ -1,12 +1,11 @@
 import { directoryServiceRef, type Principal } from '@haraka/auth'
 import { createServiceRef } from '@haraka/core'
-import type { RecurrenceExpander } from '@haraka/groupware'
 import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
 import { queueStoreRef } from '@haraka/queue'
 import { sieveScriptStoreRef } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
-import { groupwareServiceRef } from '@haraka/groupware'
+import { groupwareServiceRef, type RecurrenceExpander, recurrenceExpander } from '@haraka/groupware'
 import { anyOf, type Authenticator, directoryAuthenticator, principalFromDirectory } from './auth.ts'
 import { jmapConfigShape } from './config.ts'
 import { directoryRoute, type SubmissionRoute } from './mail/submission.ts'
@@ -36,7 +35,7 @@ export interface JmapServiceOptions {
   /** Extra authenticators tried before the directory (s-auth's request verifier, test tokens). */
   readonly authenticators?: readonly Authenticator[]
   readonly route?: SubmissionRoute
-  /** D2's recurrence expander for JMAP Calendars (`expandRecurrences`, time ranges of recurring events). */
+  /** Recurrence expansion for JMAP Calendars; default D2's `recurrenceExpander`. */
   readonly expander?: RecurrenceExpander
 }
 
@@ -62,7 +61,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       ...(ctx.services.find(sieveScriptStoreRef) ? { sieveScripts: ctx.services.get(sieveScriptStoreRef) } : {}),
       ...(ctx.services.find(groupwareServiceRef) ? { groupware: ctx.services.get(groupwareServiceRef) } : {}),
       calendars: cfg.calendars.enabled,
-      ...(options.expander ? { expander: options.expander } : {}),
+      expander: options.expander ?? recurrenceExpander,
       // The directory may be provided by a service listed after this one, so it is looked up per recipient.
       route:
         options.route ??

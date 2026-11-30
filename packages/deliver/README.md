@@ -21,6 +21,8 @@ the server process and, when configured, an LMTP listener for an external MTA.
   appends one blob per account. Store errors map to 552 5.2.2, 552 5.3.4 or 550 5.7.1; anything else defers 451 4.3.0.
 - Worker (`startLocalDelivery`): leases `local` destinations, wakes on `onReady` and one timer (never polls), maps
   outcomes to `delivered`/`bounced`/`deferred`, retries on `LOCAL_RETRY_SCHEDULE`, bounces 550 5.4.7 past it.
+  `report` gets the attempt's final recipients before the queue records them; the server's `deliver` service passes
+  the outbound DSN reporter, so bounces (and NOTIFY=SUCCESS notices) reach the sender (RFC 5321 §6.1, RFC 3464).
 - LMTP-in (`createLmtpHandler`): an RFC 2033 listener straight into the delivery step, one reply per recipient,
   nothing queued.
 - LMTP-out (`createLmtpStoreTransport`): an `OutboundTransport` handing mail to an external store over LMTP.
@@ -31,7 +33,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
 
 - `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`); options include `directory`,
   `store`, `log`, `kernel`, `sieve`, `forward`, `junk`.
-- `startLocalDelivery({ queue, deliver, log, concurrency?, leaseMs?, retrySchedule?, classes?, onAttemptEnd? })`,
+- `startLocalDelivery({ queue, deliver, log, concurrency?, leaseMs?, retrySchedule?, classes?, report?, onAttemptEnd? })`,
   `LOCAL_RETRY_SCHEDULE`.
 - `createLmtpHandler({ deliver, me, maxMessageBytes?, checkRcpt? })`, `createLmtpStoreTransport({ target, me, name? })`.
 - `deliverHookTable`, `localDeliveryContext`, `deliveryLogContext`, `toAddress`, `splitDetail`, `junkReason`.
@@ -70,8 +72,9 @@ node --test 'packages/deliver/test/**/*.test.ts'
 ## Limits and gaps
 
 - Any deferred branch defers the whole queue recipient (at-least-once).
-- No DSN is sent for a local bounce: outbound skips the `local` class and the server's `deliver` service passes no
-  `onAttemptEnd`.
+- Local DSNs need the `outbound` service in config/services; without it the `deliver` service warns at start and
+  sends none. No delay notices for local deferrals.
+- An attempt whose outcome cannot be recorded is retried on the next wake-up after its lease expires (no timer).
 - LMTP-out has no TLS and no connection reuse; LMTP-in has no STARTTLS or AUTH (run it on a private socket).
 
 Details: [docs/s-server/deliver.md](../../docs/s-server/deliver.md), [docs/s-sieve/STATUS.md](../../docs/s-sieve/STATUS.md).

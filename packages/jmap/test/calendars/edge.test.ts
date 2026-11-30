@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { type CollectionId, groupwareParser, indexWindow } from '@haraka/groupware'
 import { JmapAccount, METADATA_ROOT } from '../../src/account.ts'
+import { GroupwareError, type RecurrenceExpander } from '@haraka/groupware'
 import { inRange, occurrence } from '../../src/calendars/event.ts'
 import { Groupware } from '../../src/calendars/gw.ts'
 import { migrateMetadataContacts } from '../../src/contacts.ts'
@@ -55,6 +56,18 @@ describe('calendar time helpers', () => {
     assert.equal(inRange(e, at('2027-01-01T00:00:00Z', '2027-01-02T00:00:00Z'), 'Etc/UTC', undefined), true)
     assert.equal(inRange(e, at('2025-01-01T00:00:00Z', '2025-01-02T00:00:00Z'), 'Etc/UTC', undefined), false)
     // a patch that does not fit the event is ignored when reading
+    // the expander's GW_LIMIT is the method's cannotCalculateOccurrences; other failures pass through
+    const failing = (err: Error): RecurrenceExpander => ({
+      expand: () => {
+        throw err
+      },
+    })
+    const range = at('2027-01-01T00:00:00Z', '2027-01-02T00:00:00Z')
+    assert.throws(
+      () => inRange(e, range, 'Etc/UTC', failing(new GroupwareError('GW_LIMIT', 'too many'))),
+      (err: Error & { type?: string }) => err.type === 'cannotCalculateOccurrences',
+    )
+    assert.throws(() => inRange(e, range, 'Etc/UTC', failing(new Error('broken'))), /broken/)
     const odd = occurrence(
       { ...e, recurrenceOverrides: { '2026-01-12T09:00:00': { 'nope/x': 1 } } },
       '2026-01-12T09:00:00',

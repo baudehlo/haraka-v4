@@ -19,8 +19,9 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - Retries: replies classified (greylist, throttle, dns, connection, timeout, tls, protocol, transient, permanent);
   schedule with `*n` repeats, jitter and class minimums; past `max_age` it bounces 5.4.7 with the last error.
 - DSNs: RFC 3464 multipart/report, RET FULL/HDRS, ENVID, ORCPT, NOTIFY; one delay DSN per recipient after
-  `delay_notice`; `relayed` DSNs; null-sender mail never bounced; DSNs queued as class `dsn` and DKIM-signed when a
-  key store is present.
+  `delay_notice`; `relayed` DSNs; null-sender mail never bounced; DSNs queued as class `dsn` (class `local` for a
+  sender with a mailbox here) and DKIM-signed when a key store is present. The same builder reports the delivery
+  step's bounces and `delivered` notices (`dsnReporterRef`).
 - TLS policy, strictest wins: opportunistic (with cleartext fallback), verify, MTA-STS (discovery, HTTPS fetch,
   cache in KV or memory, enforce filters MX, testing only reports), DANE (TLSA DANE-EE/DANE-TA against a validating
   resolver), REQUIRETLS (5.7.30), `TLS-Required: No` waiver.
@@ -38,9 +39,11 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 
 - Service: `outboundService(options?)` → `ServiceFactory` (options `transports`, `dialer`, `stsFetch`, `ca`,
   `hostname`). Needs `queueStoreRef` and `dnsServiceRef`; uses `kvServiceRef`, `clockServiceRef`,
-  `metricsServiceRef`, `directoryServiceRef` and `dkimKeyStoreRef` when present. Provides `tlsReportsServiceRef`.
+  `metricsServiceRef`, `directoryServiceRef` and `dkimKeyStoreRef` when present. Provides `tlsReportsServiceRef` and
+  `dsnReporterRef` (DSNs for the delivery step's final outcomes). `main.me` defaults to the server's name (config/me).
 - `dkimSignPlugin(options?)`, `dkimKeyStoreRef`, `dkimSignConfigShape`, `fileKeyStore`, `memoryKeyStore`,
   `signMessage`, `signHeaders`, `BodyHasher`.
+- `queueDsn`, `notifies`, `dsnReporter`, `dsnReporterRef`, `DsnReporter`.
 - Building blocks: `OutboundRunner`, `SmtpTransport`, `ConnectionPool`, `StsResolver`, `httpsStsFetch`,
   `TlsReportCollector`, `sendTlsReports`, `stubResolver`, `matchTlsa`, the MX resolver, the DSN builder, the reply
   classifier, `outboundHookTable`, `deliveryContext`.

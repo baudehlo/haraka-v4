@@ -25,6 +25,7 @@ import { toBase64url } from './push/base64url.ts'
 import { WebPush } from './push/subscription.ts'
 import type { VapidKeys } from './push/vapid.ts'
 import { CloseCode, upgradeWebSocket } from './push/websocket.ts'
+import { CalendarAlerts } from './calendars/alerts.ts'
 import { Groupware } from './calendars/gw.ts'
 import {
   CALENDAR_CAPABILITIES,
@@ -193,6 +194,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       })
     : null
   const calendarsOn = groupware?.calendars === true
+  const alerts = groupware && calendarsOn ? new CalendarAlerts(groupware, now) : null
   const calendarLimits: CalendarLimits = { ...DEFAULT_CALENDAR_LIMITS, ...opts.calendarLimits }
 
   const idleMs = opts.accountIdleMs ?? 600_000
@@ -457,12 +459,12 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   }
 
   /** RFC 8620 §7.3 EventSource. */
-  async function eventSource(request: Request, principal: JmapPrincipal, signal: Cancellable) {
+  async function eventSource(request: Request, principal: JmapPrincipal, log: Logger, signal: Cancellable) {
     const params = new URL(request.url).searchParams
     const types = (params.get('types') || '*').split(',')
     const closeAfter = params.get('closeafter') === 'state'
     const ping = Math.min(Number(params.get('ping') ?? 0) || 0, opts.maxPingSeconds ?? 300)
-    await openAccount(principal)
+    const account = await openAccount(principal)
     const encoder = new TextEncoder()
     let open = true
     let stop = () => {}
@@ -481,9 +483,19 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
           if (closeAfter) end()
         })
         const timer = ping > 0 ? setInterval(() => write('ping', { interval: ping }), ping * 1000) : undefined
+        // draft-ietf-jmap-calendars §6.4: the CalendarAlert pseudo-type, sent as the `calendarAlert` event
+        const stopAlerts =
+          alerts && (types.includes('*') || types.includes('CalendarAlert'))
+            ? alerts.watch(
+                account,
+                (a) => write('calendarAlert', a),
+                (err) => log.warn('calendar alerts failed', err),
+              )
+            : () => {}
         stop = () => {
           open = false
           unsubscribe()
+          stopAlerts()
           clearInterval(timer)
           channels.delete(end)
         }
@@ -529,7 +541,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       if (path.startsWith(`${PATHS.download}/`))
         return await download(request, principal, path.slice(PATHS.download.length + 1).split('/'), signal)
       if (path === PATHS.eventSource || path === `${PATHS.eventSource}/`)
-        return await eventSource(request, principal, signal)
+        return await eventSource(request, principal, log, signal)
       if (path === PATHS.ws) return problem(426, 'about:blank', 'WebSocket upgrade required', {})
       return problem(404, 'about:blank', 'not found')
     } catch (err) {

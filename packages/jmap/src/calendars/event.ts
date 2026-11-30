@@ -3,7 +3,7 @@ import { isObject } from '../args.ts'
 import { terms } from '../contacts.ts'
 import { MethodError } from '../errors.ts'
 import { applyPatch } from '../standard.ts'
-import { LOCAL_DATE_TIME, span } from './time.ts'
+import { LOCAL_DATE_TIME, span, zonedToUtc } from './time.ts'
 
 /** A CalendarEvent or JSCalendar Event as JSON. */
 export type EventJson = Record<string, unknown>
@@ -132,9 +132,14 @@ function knownOccurrences(event: EventJson, range: { start: number; end: number 
   return out
 }
 
+const DAY = 86_400_000
+
+const limitError = (err: unknown) =>
+  err instanceof GroupwareError && err.code === 'GW_LIMIT' ? new MethodError('cannotCalculateOccurrences') : err
+
 /**
  * The occurrences of an event overlapping `range` (UTC ms), ascending; floating times are read in `floating`. A
- * recurring event needs the expander; past `limit` instances, or without one, `cannotCalculateOccurrences`.
+ * recurring event needs the expander (D2); past `limit` instances, or without one, `cannotCalculateOccurrences`.
  */
 export function occurrences(
   event: EventJson,
@@ -143,7 +148,7 @@ export function occurrences(
   expander: RecurrenceExpander | undefined,
   limit: number,
 ): Occurrence[] {
-  if (!isObject(event.recurrenceRule))
+  if (!isRecurring(event) || (!expander && !isObject(event.recurrenceRule)))
     return knownOccurrences(event, range, floating).toSorted((a, b) => a.start - b.start)
   if (!expander) throw new MethodError('cannotCalculateOccurrences', 'recurrence expansion is not available')
   try {
@@ -156,14 +161,14 @@ export function occurrences(
       event: { ...(i.event as unknown as EventJson), recurrenceRule: null, recurrenceOverrides: null },
     }))
   } catch (err) {
-    if (err instanceof GroupwareError && err.code === 'GW_LIMIT') throw new MethodError('cannotCalculateOccurrences')
-    throw err
+    throw limitError(err)
   }
 }
 
 /**
- * Whether any occurrence overlaps `range` (draft-35 §5.11.1 `after`/`before`). Without the expander a rule's own
- * instances are unknown: then the event matches when it starts before the range ends.
+ * Whether any occurrence overlaps `range` (draft-35 §5.11.1 `after`/`before`). The expander is lazy, so the first
+ * instance answers. Without it a rule's own instances are unknown: then the event matches when a known instance
+ * overlaps or it starts before the range ends.
  */
 export function inRange(
   event: EventJson,
@@ -171,12 +176,60 @@ export function inRange(
   floating: string,
   expander: RecurrenceExpander | undefined,
 ): boolean {
-  if (isObject(event.recurrenceRule) && !expander) {
+  if (!isRecurring(event)) return knownOccurrences(event, range, floating).length > 0
+  if (!expander) {
     if (knownOccurrences(event, range, floating).length) return true
     const zone = typeof event.timeZone === 'string' ? event.timeZone : floating
-    return span(String(event.start), zone, event.duration).start < range.end
+    return isObject(event.recurrenceRule) && span(String(event.start), zone, event.duration).start < range.end
   }
-  return occurrences(event, range, floating, expander, 100_000).length > 0
+  try {
+    for (const _ of expander.expand(event as never, range, {
+      floatingTimeZone: floating,
+      limit: 100_000,
+      timeZones: intlTimeZones,
+    }))
+      return true
+    return false
+  } catch (err) {
+    throw limitError(err)
+  }
+}
+
+/** Whether the event's rule (not an RDATE or override) produces `rid`; true without the expander when it has a rule. */
+export function isRuleInstance(event: EventJson, rid: string, expander: RecurrenceExpander | undefined): boolean {
+  if (!isObject(event.recurrenceRule)) return false
+  if (!expander) return true
+  const { recurrenceOverrides: _o, ...rule } = event
+  return instanceAt(rule, rid, expander) !== null
+}
+
+function instanceAt(event: EventJson, rid: string, expander: RecurrenceExpander): EventJson | null {
+  // the instance at its own recurrence id; floating ids read the same in any zone, so UTC serves
+  const zone = typeof event.timeZone === 'string' ? event.timeZone : 'Etc/UTC'
+  const t = zonedToUtc(rid, zone)
+  for (const i of expander.expand(
+    event as never,
+    { start: t - DAY, end: t + DAY },
+    {
+      floatingTimeZone: zone,
+      limit: 10_000,
+      timeZones: intlTimeZones,
+    },
+  ))
+    if (i.recurrenceId === rid) return i.event as unknown as EventJson
+  return null
+}
+
+/**
+ * The occurrence an instance id names (draft-35 §5.7). An overridden one comes from its override; otherwise the
+ * expander must produce `rid` (so a made-up id is not found) and its instance is shown, THISANDFUTURE changes
+ * included. Without the expander any `rid` of a rule is believed.
+ */
+export function occurrenceOf(base: EventJson, rid: string, expander: RecurrenceExpander | undefined): EventJson | null {
+  const overridden = isObject(base.recurrenceOverrides) && rid in base.recurrenceOverrides
+  if (overridden || !expander) return occurrence(base, rid)
+  const inst = instanceAt(base, rid, expander)
+  return inst ? { ...inst, recurrenceId: rid, recurrenceRule: null, recurrenceOverrides: null } : null
 }
 
 const strings = (v: unknown, keys: readonly string[] | null): string[] => {

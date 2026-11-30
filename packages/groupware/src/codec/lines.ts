@@ -81,7 +81,12 @@ export const decodeCaret = (s: string): string =>
 export const encodeCaret = (s: string): string =>
   s.replace(/[\^\n"]/g, (c) => (c === '^' ? '^^' : c === '\n' ? '^n' : "^'"))
 
+// RFC 5545 §3.1 CONTROL and RFC 6350 §3.3 VALUE-CHAR: every control character but HTAB is outside both grammars
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+const CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/
+
 export function parseContentLine(raw: string, line: number): ContentLine {
+  if (CONTROL.test(raw)) throw invalid('syntax', `line ${line}: control character`)
   const m = NAME.exec(raw)
   if (!m) throw invalid('syntax', `line ${line}: no property name`)
   const group = m[1] ?? null
