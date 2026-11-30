@@ -20,7 +20,7 @@
 
 ## Numbers
 
-- mcp tests: 50 (protocol, tools, service, SDK end-to-end over `createServer`, operator tools, stdio); coverage
+- mcp tests: 55 (5 for the Sieve send check, M25; plus 4 in `packages/sieve/test/sending.test.ts`) (protocol, tools, service, SDK end-to-end over `createServer`, operator tools, stdio); coverage
   lines 99.8 %, branches 96.6 %, functions 98.5 %.
 - The consent flow was checked once in Chromium (Playwright): sign-in script, Secure cookie on http://127.0.0.1,
   consent, 303 to the client with `code`, `state`, `iss`. It found two bugs, now fixed and tested: `Referrer-Policy:
