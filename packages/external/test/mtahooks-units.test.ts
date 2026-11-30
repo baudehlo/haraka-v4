@@ -10,7 +10,7 @@ import { startReferenceScanner } from '../../../conformance/external/reference-s
 import { externalConfigSchema } from '../src/config.ts'
 import { matches } from '../src/mtahooks/filter.ts'
 import { applyPatch, parsePointer } from '../src/mtahooks/patch.ts'
-import { permissionArgs, spawnScanner } from '../src/mtahooks/runner.ts'
+import { permissionArgs, shouldRestart, spawnScanner } from '../src/mtahooks/runner.ts'
 import { checkConfirmed, Scanner } from '../src/mtahooks/scanner.ts'
 import { buildState, project } from '../src/mtahooks/state.ts'
 import { httpTransport, ndjsonTransport } from '../src/mtahooks/transport.ts'
@@ -722,6 +722,19 @@ describe('scanner runner', () => {
       '--allow-fs-read=/s',
       '--allow-fs-write=/s',
     ])
+  })
+
+  it('restarts by policy', () => {
+    assert.deepEqual(
+      [
+        shouldRestart('never', 1),
+        shouldRestart('on-failure', 0),
+        shouldRestart('on-failure', 1),
+        shouldRestart('on-failure', null),
+        shouldRestart('always', 0),
+      ],
+      [false, false, true, true, true],
+    )
   })
 
   it('times out waiting for a socket that never appears', async () => {

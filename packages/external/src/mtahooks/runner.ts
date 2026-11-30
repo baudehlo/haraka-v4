@@ -28,6 +28,10 @@ export function permissionArgs(spec: SpawnSpec, socketDir: string): string[] {
   ]
 }
 
+/** `on-failure` restarts after a non-zero exit or a signal; `always` after any exit. */
+export const shouldRestart = (policy: SpawnSpec['restart'], code: number | null): boolean =>
+  policy === 'always' || (policy === 'on-failure' && code !== 0)
+
 export interface RunningScanner {
   /** The unix socket the scanner listens on (`HARAKA_MTAHOOKS_SOCKET` in its environment). */
   readonly socket: string
@@ -75,9 +79,8 @@ export function spawnScanner(spec: SpawnSpec, label: string, log: Logger): Runni
     c.on('exit', (code, signal) => {
       child = null
       if (stopping) return
-      log.warn(`mtahooks ${label}: scanner exited (${signal ?? code})`)
-      const again = spec.restart === 'always' || (spec.restart === 'on-failure' && code !== 0)
-      if (!again) return
+      log.warn(`mtahooks ${label}: scanner ${c.pid} exited (${signal ?? code})`)
+      if (!shouldRestart(spec.restart, code)) return
       timer = setTimeout(start, backoff)
       backoff = Math.min(backoff * 2, 30_000)
     })
