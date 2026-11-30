@@ -3,7 +3,7 @@ import { after, before, describe, it } from 'node:test'
 import { type AccountId, type MailboxId, type PrincipalId, SUPPORTED_RIGHTS } from '@haraka/core'
 import { GroupwareError, type GroupwareOrigin } from '@haraka/groupware'
 import { type Actor, type ChangeBeacon, type ChangeOrigin, type MailView, StoreError, uidSet } from '@haraka/store'
-import { card, event } from '../store/groupware-fixture.ts'
+import { event } from '../store/groupware-fixture.ts'
 import { collect, input, message } from '../store/kit.ts'
 import { CAST } from './principals.ts'
 import { openWorld, type SharingHarness, type World } from './world.ts'
@@ -14,7 +14,6 @@ const code = (c: string) => (err: unknown) =>
   (err instanceof StoreError || err instanceof GroupwareError) && err.code === c
 const ALICE = 'alice' as AccountId
 const BOB = CAST.bob.id
-const ALL = { ranges: [[1, 0xffff_ffff]] } as const
 const tick = () => new Promise((r) => setTimeout(r, 5))
 
 interface Cast {
