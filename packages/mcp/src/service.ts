@@ -1,12 +1,13 @@
-import { oauthServiceRef, type Principal } from '@haraka/auth'
+import { oauthServiceRef, type Principal, webAuthServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
 import { jmapServerRef } from '@haraka/jmap'
-import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
+import { type HarakaService, type HttpMount, httpDispatchRef, type ServiceFactory } from 'haraka'
 import { mcpConfigShape } from './config.ts'
 import { createMcpHttp, MCP_PATH, RESOURCE_METADATA_PATH } from './http.ts'
 import type { JmapBackend } from './jmap/backend.ts'
 import { mailTools } from './jmap/mail.ts'
 import { calendarTools, contactTools, filterTools } from './jmap/pim.ts'
+import { type AdminFetch, operatorTools } from './operator.ts'
 import { createMcpServer } from './server.ts'
 import { expandScopes, isScope, type Scope, SCOPES, type Tool, ToolError } from './tools.ts'
 import { VERSION } from './version.ts'
@@ -19,7 +20,7 @@ export const allowScope = (principal: Principal, scope: string): boolean =>
   scope !== 'admin' || (principal.roles?.includes('operator') ?? false)
 
 export interface McpServiceOptions {
-  /** Extra tools (the operator tools compose here). */
+  /** Extra tools. */
   readonly tools?: readonly Tool[]
 }
 
@@ -40,6 +41,25 @@ export function mcpServiceFactory(options: McpServiceOptions = {}): ServiceFacto
         return server.call(principal, request, signal)
       },
     }
+    /** The admin API in process, as the caller: a bearer session for the call, so the API's own role checks apply. */
+    const admin: AdminFetch = async (path, init, toolCtx) => {
+      const dispatch = ctx.services.find(httpDispatchRef)
+      const web = ctx.services.find(webAuthServiceRef)
+      const principal = toolCtx.caller.principal
+      if (!dispatch || !web || !principal) throw new ToolError('the admin API is not available here')
+      const { token } = await web.sessions.create(
+        { principal: principal.id, username: principal.name, credential: 'token', mechanism: 'MCP' },
+        'bearer',
+        toolCtx.signal,
+      )
+      try {
+        const headers = new Headers(init.headers)
+        headers.set('authorization', `Bearer ${token}`)
+        return await dispatch(new Request(`http://in-process/api/v1${path}`, { ...init, headers }), toolCtx.signal)
+      } finally {
+        await web.sessions.revoke(token)
+      }
+    }
     const server = createMcpServer({
       name: 'haraka',
       version: VERSION,
@@ -49,6 +69,7 @@ export function mcpServiceFactory(options: McpServiceOptions = {}): ServiceFacto
         ...calendarTools(jmap),
         ...contactTools(jmap),
         ...filterTools(jmap),
+        ...operatorTools(admin),
         ...(options.tools ?? []),
       ],
       scopes: offered,
