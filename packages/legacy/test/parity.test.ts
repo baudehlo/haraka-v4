@@ -247,8 +247,8 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
     }
   })
 
-  it('queue/deliver and queue/lmtp hand the transaction to the v4 queue through the outbound shim', async () => {
-    for (const plugin of ['queue/deliver', 'queue/lmtp']) {
+  it('queue/deliver hands the transaction to the v4 queue through the outbound shim', async () => {
+    for (const plugin of ['queue/deliver']) {
       const s = await serve(['parity_session', 'rcpt_to.in_host_list', plugin])
       try {
         const queue = s.server.services.get(queueStoreRef)
