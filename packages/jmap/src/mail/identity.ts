@@ -1,10 +1,21 @@
+import { createHash } from 'node:crypto'
 import { JmapAccount, newObjectId } from '../account.ts'
 import type { Args } from '../args.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
-import { invalidProperties, SetError } from '../errors.ts'
+import { invalidProperties, MethodError, SetError } from '../errors.ts'
 import { objectChanges, objectGet, visible } from '../objects.ts'
 import { CAP } from '../protocol.ts'
-import { type AccountResolver, applyPatch, checkState, SetResult, setArgs } from '../standard.ts'
+import type { SharingContext } from '../share.ts'
+import {
+  type AccountResolver,
+  applyPatch,
+  changesArgs,
+  checkState,
+  getArgs,
+  pick,
+  SetResult,
+  setArgs,
+} from '../standard.ts'
 
 export const IDENTITY_PROPERTIES = [
   'id',
@@ -18,7 +29,7 @@ export const IDENTITY_PROPERTIES = [
 ]
 
 /** May the account's owner send as `email`? Exact address, or `*@domain` granted in the directory. */
-export function maySendAs(account: JmapAccount, email: string): boolean {
+export function maySendAs(account: Pick<JmapAccount, 'owner'>, email: string): boolean {
   const lower = email.toLowerCase()
   return account.owner.emails.some((e) => {
     const allowed = e.toLowerCase()
@@ -58,11 +69,103 @@ function seed(account: JmapAccount) {
   return out
 }
 
-export function identityMethods(resolve: AccountResolver): [string, MethodSpec][] {
-  const get = objectGet('Identity', resolve, IDENTITY_PROPERTIES, seed)
+/**
+ * How the user may send with `email` as From in `account` (SH12): `own` for its own addresses in its own account,
+ * else the send right of the address's account (`SharingService.sendAs`); in another's account only that account's
+ * addresses. Null: not at all.
+ */
+export async function sendRight(
+  account: JmapAccount,
+  email: string,
+  shared: SharingContext,
+  ctx: MethodContext,
+): Promise<'own' | 'as' | 'on-behalf' | null> {
+  if (account.isOwn && maySendAs(account, email)) return 'own'
+  const r = await shared.sharing.sendAs(await shared.actor(ctx), email, ctx.signal)
+  if (!r.allowed || r.mode === 'own') return null
+  return account.isOwn || r.account === account.id ? r.mode : null
+}
+
+/**
+ * Identities in another's account: one per owner address, read-only, and only while the user holds a send right
+ * there (DESIGN §5.2). They are derived, not stored: the owner's own Identity objects are its private metadata.
+ */
+async function sharedIdentities(account: JmapAccount, shared: SharingContext, ctx: MethodContext) {
+  const listed = (await shared.accessible(ctx)).find((a) => a.account === account.id)
+  if (!listed?.send) return []
+  return account.owner.emails
+    .filter((e) => !e.startsWith('*@'))
+    .map((email) => ({
+      id: `i${createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 20)}`,
+      ...identity({ name: account.owner.name, email }),
+      mayDelete: false,
+    }))
+}
+
+const listState = (list: readonly unknown[]) =>
+  `s${createHash('sha256').update(JSON.stringify(list)).digest('hex').slice(0, 16)}`
+
+/** The identities a submission in `account` may name. */
+export async function identitiesOf(account: JmapAccount, shared: SharingContext, ctx: MethodContext) {
+  if (account.isOwn)
+    return new Map([...(await account.live('Identity', ctx.signal))].map(([id, o]) => [id, visible(o)]))
+  return new Map((await sharedIdentities(account, shared, ctx)).map((i) => [i.id, i as Record<string, unknown>]))
+}
+
+export function identityMethods(resolve: AccountResolver, shared: SharingContext): [string, MethodSpec][] {
+  const getOwn = objectGet('Identity', resolve, IDENTITY_PROPERTIES, seed)
+
+  async function get(args: Args, ctx: MethodContext) {
+    const { account, ids, properties } = await getArgs(args, ctx, resolve, {
+      allowAll: true,
+      properties: IDENTITY_PROPERTIES,
+    })
+    if (account.isOwn) return getOwn(args, ctx)
+    const all = await sharedIdentities(account, shared, ctx)
+    const byId = new Map(all.map((i) => [i.id, i]))
+    const wanted = ids ?? [...byId.keys()]
+    return {
+      accountId: account.id,
+      state: listState(all),
+      list: wanted.flatMap((id) => {
+        const i = byId.get(id)
+        return i ? [pick(i, properties)] : []
+      }),
+      notFound: wanted.filter((id) => !byId.has(id)),
+    }
+  }
+
+  const changesOwn = objectChanges('Identity', resolve)
+  async function changes(args: Args, ctx: MethodContext) {
+    const { account } = await changesArgs(args, ctx, resolve)
+    if (account.isOwn) return changesOwn(args, ctx)
+    const state = listState(await sharedIdentities(account, shared, ctx))
+    if (args.sinceState !== state) throw new MethodError('cannotCalculateChanges', 'get the identities again')
+    return {
+      accountId: account.id,
+      oldState: state,
+      newState: state,
+      hasMoreChanges: false,
+      created: [],
+      updated: [],
+      destroyed: [],
+    }
+  }
 
   async function set(args: Args, ctx: MethodContext) {
     const { account, ifInState, create, update, destroy } = await setArgs(args, ctx, resolve)
+    if (!account.isOwn) {
+      const state = listState(await sharedIdentities(account, shared, ctx))
+      checkState(ifInState, state)
+      const result = new SetResult()
+      const refuse = async () => {
+        throw new SetError('forbidden', "another account's identities come from its owner")
+      }
+      for (const id of Object.keys(create)) await result.each('create', id, ctx, refuse)
+      for (const id of Object.keys(update)) await result.each('update', id, ctx, refuse)
+      for (const id of destroy) await result.each('destroy', id, ctx, refuse)
+      return result.toJSON(account.id, state, state)
+    }
     if (!(await account.objects('Identity', ctx.signal)).size) await get({ accountId: account.id }, ctx)
     const before = await account.objects('Identity', ctx.signal)
     const oldState = JmapAccount.state(before)
@@ -78,7 +181,8 @@ export function identityMethods(resolve: AccountResolver): [string, MethodSpec][
             for (const p of Object.keys(obj))
               if (!IDENTITY_PROPERTIES.includes(p) || p === 'id' || p === 'mayDelete') throw invalidProperties([p])
             const value = identity(obj)
-            if (!maySendAs(account, value.email as string)) throw new SetError('forbiddenFrom', 'not your address')
+            if (!(await sendRight(account, value.email as string, shared, ctx)))
+              throw new SetError('forbiddenFrom', 'not an address you may send as')
             const id = newObjectId('i')
             out.set(id, value)
             created.set(cid, id)
@@ -116,7 +220,7 @@ export function identityMethods(resolve: AccountResolver): [string, MethodSpec][
 
   return [
     ['Identity/get', { capability: CAP.submission, handler: get }],
-    ['Identity/changes', { capability: CAP.submission, handler: objectChanges('Identity', resolve) }],
+    ['Identity/changes', { capability: CAP.submission, handler: changes }],
     ['Identity/set', { capability: CAP.submission, handler: set }],
   ]
 }

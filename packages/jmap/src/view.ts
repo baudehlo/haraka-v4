@@ -47,6 +47,9 @@ export const COUNT_PROPERTIES = ['totalEmails', 'unreadEmails', 'totalThreads', 
 
 const key = (mailbox: MailboxId, uid: Uid) => `${mailbox}\u0000${uid}`
 
+/** A mailbox whose emails the user may read: a sharing view lists mailboxes with `l` and their `myRights`. */
+const readable = (mb: MailboxInfo) => !('myRights' in mb) || String(mb.myRights).includes('r')
+
 interface Tomb {
   readonly email: MessageId
   readonly thread: ThreadId | null
@@ -70,6 +73,8 @@ export class AccountView {
   #syncing: Promise<void> | null = null
   #built = false
   #builtAt = 0n
+  /** The last change that made a mailbox's emails readable or unreadable (an ACL change, SH16). */
+  #accessChangedAt = 0n
 
   constructor(store: AccountStore) {
     this.store = store
@@ -140,13 +145,13 @@ export class AccountView {
   async #build(signal?: Cancellable): Promise<void> {
     let start = 0n
     for (const mb of await this.store.mailboxes(signal)) {
-      const status = await this.store.status(mb.id, signal)
-      for (const m of [mb.modseq, status.highestModseq]) if (m > start) start = m
+      const status = readable(mb) ? await this.store.status(mb.id, signal) : null
+      for (const m of [mb.modseq, status?.highestModseq ?? 0n]) if (m > start) start = m
     }
     this.modseq = start
     for (const mb of await this.store.mailboxes(signal)) {
       this.mailboxes.set(mb.id, mb)
-      await this.#load(mb.id, null, signal)
+      if (readable(mb)) await this.#load(mb.id, null, signal)
     }
     for (const t of Object.keys(this.states) as ViewType[]) this.states[t] = this.modseq
     this.#builtAt = this.modseq
@@ -251,10 +256,46 @@ export class AccountView {
           mark(['Mailbox'], c.modseq)
       }
     }
-    if (mailboxesChanged) this.mailboxes = new Map((await this.store.mailboxes(signal)).map((m) => [m.id, m]))
+    if (mailboxesChanged) {
+      const of = (type: Change['type']) => new Set(changes.flatMap((c) => (c.type === type ? [c.mailbox] : [])))
+      await this.#reloadMailboxes(
+        changes.at(-1)?.modseq ?? this.modseq,
+        of('mailbox-create'),
+        of('mailbox-delete'),
+        signal,
+      )
+    }
     for (const [mailbox, uids] of refetch) {
-      if (!this.mailboxes.has(mailbox)) continue
-      await this.#load(mailbox, uids, signal)
+      const mb = this.mailboxes.get(mailbox)
+      if (mb && readable(mb)) await this.#load(mailbox, uids, signal)
+    }
+  }
+
+  /**
+   * Re-reads the mailbox list. A shared mailbox can become readable or unreadable without a message change (a grant or
+   * revocation): its copies are loaded or dropped, and Email/Thread changes across that point cannot be calculated.
+   */
+  async #reloadMailboxes(
+    modseq: Modseq,
+    created: ReadonlySet<MailboxId | null>,
+    deleted: ReadonlySet<MailboxId | null>,
+    signal?: Cancellable,
+  ): Promise<void> {
+    const before = this.mailboxes
+    this.mailboxes = new Map((await this.store.mailboxes(signal)).map((m) => [m.id, m]))
+    for (const [id, old] of before) {
+      const now = this.mailboxes.get(id)
+      if (deleted.has(id) || !readable(old) || (now && readable(now))) continue
+      for (const k of [...this.byCopy.keys()])
+        if (k.startsWith(`${id}\u0000`)) this.#remove(id, Number(k.slice(k.indexOf('\u0000') + 1)), modseq)
+      this.#accessChangedAt = modseq
+    }
+    for (const [id, mb] of this.mailboxes) {
+      const old = before.get(id)
+      // new mailboxes fill through their appends; one that became readable brings emails the log never announced
+      if (created.has(id) || (old && readable(old)) || !readable(mb)) continue
+      await this.#load(id, null, signal)
+      this.#accessChangedAt = modseq
     }
   }
 
@@ -430,6 +471,8 @@ export class AccountView {
   /** RFC 8620 §5.2 for Email and Thread. */
   async changes(type: 'Email' | 'Thread', sinceState: Modseq | null, max: number | null, signal?: Cancellable) {
     const since = this.#checkSince(sinceState)
+    if (this.#accessChangedAt > since)
+      throw new MethodError('cannotCalculateChanges', 'access to a mailbox changed; get the emails again')
     const empty = { created: [] as string[], updated: [] as string[], destroyed: [] as string[] }
     if (since >= this.states[type])
       return { oldState: String(since), newState: String(since), hasMoreChanges: false, ...empty }

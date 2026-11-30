@@ -13,7 +13,8 @@ import { readAll } from './body.ts'
 import { indexes } from './email.ts'
 import { asAddresses, utcDate } from './headers.ts'
 import { autosaveRecipients } from '../contacts.ts'
-import { maySendAs } from './identity.ts'
+import type { SharingContext } from '../share.ts'
+import { identitiesOf, maySendAs, sendRight } from './identity.ts'
 
 export const SUBMISSION_PROPERTIES = [
   'id',
@@ -115,7 +116,22 @@ export function withoutBcc(message: Uint8Array): Uint8Array {
   return new Uint8Array(Buffer.from(out + (end < 0 ? '' : text.slice(end)), 'latin1'))
 }
 
-/** Hands one message to the outbound queue as the account's owner; returns its trace id. */
+/**
+ * RFC 5322 §3.6.2: a message sent on behalf of the From address names the actual sender. Any Sender field the client
+ * wrote is replaced, so the header always names the authenticated user.
+ */
+export function withSender(message: Uint8Array, sender: string): Uint8Array {
+  const text = Buffer.from(message).toString('latin1')
+  const end = text.search(/\r?\n\r?\n/)
+  const head = end < 0 ? text : text.slice(0, end)
+  const kept = head
+    .split(/(?=\r?\n(?![ \t]))/)
+    .filter((field, i) => !/^sender[ \t]*:/i.test(i === 0 ? field : field.replace(/^\r?\n/, '')))
+  const out = `Sender: ${sender}\r\n${kept.join('').replace(/^\r?\n/, '')}`
+  return new Uint8Array(Buffer.from(out + (end < 0 ? '' : text.slice(end)), 'latin1'))
+}
+
+/** Hands one message to the outbound queue as the authenticated user; returns its trace id. */
 export async function enqueueMessage(
   queue: QueueStore,
   route: SubmissionRoute,
@@ -127,7 +143,8 @@ export async function enqueueMessage(
   holdUntil?: number,
 ): Promise<{ readonly traceId: TraceId; readonly queueIds: string[] }> {
   const traceId = randomBytes(8).toString('hex') as TraceId
-  const owner = account.owner
+  // the user who sent it, also in another's account (audit; the From may be the account owner's)
+  const owner = ctx.principal
   const items = await queue.enqueue(
     {
       ...(holdUntil === undefined ? {} : { holdUntil }),
@@ -209,6 +226,7 @@ export interface SubmissionOptions {
   readonly queue: () => QueueStore | undefined
   readonly route: SubmissionRoute
   readonly now: () => number
+  readonly shared: SharingContext
 }
 
 export function submissionMethods(resolve: AccountResolver, opts: SubmissionOptions): [string, MethodSpec][] {
@@ -227,7 +245,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
   ): Promise<Record<string, unknown>> {
     const queue = opts.queue()
     if (!queue) throw new SetError('forbiddenToSend', 'no outbound queue is configured')
-    const identities = await account.live('Identity', ctx.signal)
+    const identities = await identitiesOf(account, opts.shared, ctx)
     const identity = identities.get(ctx.resolveId(String(obj.identityId)))
     if (!identity) throw invalidProperties(['identityId'], 'no such identity')
     const rec = account.view.emails.get(ctx.resolveId(String(obj.emailId)) as MessageId)
@@ -236,28 +254,34 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
     const header = (name: string) =>
       index.jmap.bodyStructure.headers.filter((h) => h.name.toLowerCase() === name).flatMap((h) => asAddresses(h.value))
     const from = header('from')
-    if (!from.length || !from.every((a) => maySendAs(account, a.email)))
-      throw new SetError('forbiddenFrom', 'From is not an address of this account')
+    const rights = await Promise.all(from.map((a) => sendRight(account, a.email, opts.shared, ctx)))
+    if (!from.length || rights.includes(null))
+      throw new SetError('forbiddenFrom', 'From is not an address you may send as')
+    // SH12: sending on behalf names the user as Sender
+    const sender = rights.includes('on-behalf') ? (ctx.principal.emails.find((e) => !e.startsWith('*@')) ?? null) : null
     let envelope = envelopeArg(obj.envelope)
     if (!envelope) {
-      const sender = header('sender')[0] ?? from[0]
+      const returnPath = sender ?? header('sender')[0]?.email ?? (from[0] as { email: string }).email
       const rcpts = [...new Set([...header('to'), ...header('cc'), ...header('bcc')].map((a) => a.email))]
       envelope = {
-        mailFrom: { email: (sender as { email: string }).email, parameters: null },
+        mailFrom: { email: returnPath, parameters: null },
         rcptTo: rcpts.map((email) => ({ email, parameters: null })),
       }
     }
-    if (!maySendAs(account, envelope.mailFrom.email))
-      throw new SetError('forbiddenMailFrom', `cannot send as ${envelope.mailFrom.email}`)
+    const mailFrom = envelope.mailFrom.email
+    const fromChecked = from.some((a) => a.email.toLowerCase() === mailFrom.toLowerCase())
+    if (!fromChecked && !maySendAs(account, mailFrom) && !maySendAs({ owner: ctx.principal }, mailFrom))
+      throw new SetError('forbiddenMailFrom', `cannot send as ${mailFrom}`)
     if (!envelope.rcptTo.length) throw new SetError('noRecipients')
     if (envelope.rcptTo.length > MAX_RECIPIENTS) throw new SetError('tooManyRecipients', `at most ${MAX_RECIPIENTS}`)
     const invalid = envelope.rcptTo.filter((r) => !EMAIL_RE.test(r.email)).map((r) => r.email)
     if (invalid.length) throw new SetError('invalidRecipients', 'bad recipient address', { invalidRecipients: invalid })
-    const bytes = withoutBcc(
+    const stored = withoutBcc(
       new Uint8Array(
         await readAll(await account.store.openPart({ blob: rec.blobId, start: 0, end: rec.size }, ctx.signal)),
       ),
     )
+    const bytes = sender ? withSender(stored, sender) : stored
     const holdUntil = holdUntilOf(envelope.mailFrom.parameters, opts.now())
     const { traceId, queueIds } = await enqueueMessage(
       queue,
@@ -354,7 +378,7 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
     )
     for (const [cid, id] of createdIds) ctx.createdIds.set(cid, id)
     // after the submission write: object writes of one account are serialised
-    if (sent.length)
+    if (sent.length && account.isOwn)
       await autosaveRecipients(account, sent, ctx.signal).catch((err) =>
         ctx.log.warn('autosaving recipients failed', err as Error),
       )

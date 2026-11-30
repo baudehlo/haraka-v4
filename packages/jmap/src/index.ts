@@ -19,6 +19,8 @@ export {
   webAuthenticator,
   webAuthRef,
 } from './service.ts'
+export { principalIdOf, type UsersDirectory, usersDirectory } from './standalone.ts'
+export { jmapUserOf } from './server.ts'
 export { serveJmap, toRequest, writeResponse } from './node.ts'
 export { defaultRoute, directoryRoute, type DomainLookup, type SubmissionRoute } from './mail/submission.ts'
 export { VACATION_DEFAULT } from './mail/vacation.ts'
