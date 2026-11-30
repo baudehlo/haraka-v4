@@ -14,7 +14,8 @@ export interface GroupwareServer {
 }
 
 const FILES: Readonly<Record<string, string>> = {
-  services: 'store\n@haraka/auth\n@haraka/jmap\n',
+  services: 'store\n@haraka/auth\n@haraka/jmap\n@haraka/mcp\n',
+  'mcp.ini': '[main]\nenabled=true\n',
   'store.ini': '[main]\ndriver=memory\nblob=memory\nsearch=none\n',
   'http.ini': '[main]\nhost=127.0.0.1\nport=0\n',
   'jmap.ini': '[main]\nallow_insecure=true\n',
@@ -27,8 +28,8 @@ const FILES: Readonly<Record<string, string>> = {
 }
 
 /**
- * The real server with the store, @haraka/auth and @haraka/jmap (JMAP Calendars and Contacts on the in-memory
- * groupware store), on an OS-chosen port. Its temp directory goes on close.
+ * The real server with the store, @haraka/auth, @haraka/jmap (JMAP Calendars and Contacts on the in-memory
+ * groupware store) and @haraka/mcp (an OAuth resource, so apps can be connected), on an OS-chosen port. Its temp directory goes on close.
  */
 export async function startGroupware(): Promise<GroupwareServer> {
   const root = await mkdtemp(path.join(tmpdir(), 'webmail-gw-'))
