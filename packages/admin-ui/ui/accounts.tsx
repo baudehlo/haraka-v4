@@ -12,6 +12,7 @@ import type {
 import { formatTime } from '../src/format.ts'
 import { formatRoute } from '../src/routes.ts'
 import { addressList, emailAddress, formatBytes, passwordProblem, quotaFrom } from '../src/validate.ts'
+import { ConnectedApps } from './connected.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
 import { Badge, Card, ConfirmButton, CopyButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
@@ -316,6 +317,12 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
         create={(label, scopes) => session.directory.createAppPassword(principal.id, { label, scopes })}
         revoke={(c) => session.directory.revokeCredential(principal.id, c)}
       />
+      {access.operator ? (
+        <ConnectedApps
+          list={() => session.directory.grants(principal.id)}
+          revoke={(g) => session.directory.revokeGrant(principal.id, g)}
+        />
+      ) : null}
       <Card title="Delete">
         <ErrorText error={del.error} />
         <ConfirmButton

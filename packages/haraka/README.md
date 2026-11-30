@@ -45,6 +45,8 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
   bare shape or any Standard Schema), `schema`, and everything from `@haraka/core` re-exported.
 - Service contract (`service.ts`): `ServiceFactory`, `ServiceContext`, `HarakaService`, `TcpMount`, `ListenSpec`,
   `HttpMount`, `HttpClient`, `ServiceHealth`.
+- `httpDispatchRef` (`haraka.http`, `HttpDispatch`): a request through the shared listener's routing and credential
+  checks without a socket (the MCP operator tools call the admin API with it).
 - `adminRoutesExtensionPoint`, `AdminRoute`; the server publishes `storeDriversExtensionPoint` (`@haraka/store`) for
   plugins (`extends: ['haraka']`) adding store drivers; `systemResolver`, and the types `CreateServerOptions`, `Server`,
   `HealthReport`, `Explanation`, `InjectedConnection`, `HarakaHooks`, `HarakaNeeds`.
@@ -54,6 +56,7 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 haraka -c <dir>                 run the server (config in <dir>/config, else <dir>)
 haraka config check [-c <dir>]  validate the configuration
 haraka explain <id> [-c <dir>]  every decision and change for a transaction or queue id
+haraka mcp [-c <dir>]           MCP operator tools over stdio (HARAKA_TOKEN, or HARAKA_USER/HARAKA_PASSWORD)
 haraka auth -c <dir> <command>  users, domains, aliases, passwords
 haraka blob verify|repair|rebuild <dir>
 haraka quickstart <domain>      write a working suite install (@haraka/bundle)

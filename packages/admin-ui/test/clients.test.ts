@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { createHash, randomBytes } from 'node:crypto'
+import { oauthServiceRef } from '@haraka/auth'
 import { reverseName } from '@haraka/onboard'
 import { ApiClient, type ApiError } from '../src/api.ts'
 import { describeError } from '../src/format.ts'
@@ -472,4 +474,87 @@ test('readyz while not ready answers the report; other errors propagate', async 
   )
   await assert.rejects(broken.server.readyz(), (e: ApiError) => e.status === 500)
   await assert.rejects(broken.auth.session(), (e: ApiError) => e.status === 500)
+})
+
+describe('connected apps (OAuth grants)', () => {
+  test('a user lists and disconnects their apps; an operator sees and revokes them too', async () => {
+    const oauth = suite.server.services.get(oauthServiceRef)
+    oauth.registerResource({
+      path: '/mcp',
+      name: 'MCP',
+      scopes: { 'mail:read': 'Read mail' },
+      defaultScopes: ['mail:read'],
+    })
+    const op = await signedIn()
+    const user = unique('apps')
+    const name = `${user}@${ME}`
+    const created = await op.directory.createPrincipal({
+      kind: 'individual',
+      name,
+      emails: [],
+      password: 'apps-password-1',
+    })
+    const s = await signedIn(name, 'apps-password-1')
+    assert.deepEqual(await s.me.grants(), [])
+
+    // the OAuth code flow a client runs, with this user's browser session
+    const redirect = 'http://127.0.0.1:1/cb'
+    const reg = await fetch(`${suite.url}/oauth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Test Assistant', redirect_uris: [redirect] }),
+    })
+    const { client_id } = (await reg.json()) as { client_id: string }
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const browser = cookieFetch(suite.url)
+    await browser('/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: suite.url },
+      body: JSON.stringify({ username: name, password: 'apps-password-1' }),
+    })
+    const q = new URLSearchParams({
+      response_type: 'code',
+      client_id,
+      redirect_uri: redirect,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      resource: `${suite.url}/mcp`,
+    })
+    const page = await (await browser(`/oauth/authorize?${q}`)).text()
+    const field = (f: string) => new RegExp(`name="${f}" value="([^"]+)"`).exec(page)?.[1] ?? ''
+    const consent = await browser('/oauth/authorize', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: suite.url },
+      body: new URLSearchParams({
+        pending: field('pending'),
+        csrf: field('csrf'),
+        decision: 'allow',
+        scope: 'mail:read',
+      }),
+      redirect: 'manual',
+    })
+    const code = new URL(consent.headers.get('location') ?? '').searchParams.get('code') ?? ''
+    const token = await fetch(`${suite.url}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id }),
+    })
+    assert.equal(token.status, 200)
+
+    const mine = await s.me.grants()
+    assert.deepEqual(
+      mine.map((g) => [g.client, g.scopes]),
+      [['Test Assistant', ['mail:read']]],
+    )
+    const seen = await op.directory.grants(created.id)
+    assert.deepEqual(
+      seen.map((g) => g.id),
+      [mine[0]?.id],
+    )
+    await op.directory.revokeGrant(created.id, mine[0]?.id ?? '')
+    assert.deepEqual(await s.me.grants(), [])
+    await assert.rejects(s.me.revokeGrant('nope'), (e: ApiError) => e.status === 404)
+    await assert.rejects(s.directory.grants(created.id), (e: ApiError) => e.status === 403)
+  })
 })

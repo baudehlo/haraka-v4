@@ -25,7 +25,8 @@ Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/on
   app passwords; groups and lists; aliases; tenants.
 - Queue: filters, paging, retry, detail, delete, and `explain` (decisions and changes).
 - Bans: list, ban an address or CIDR for a duration, unban, unlock an account.
-- Self-service: password change, app passwords (shown once), TOTP enrolment with a locally drawn QR code, passkeys.
+- Self-service: password change, app passwords (shown once), TOTP enrolment with a locally drawn QR code, passkeys,
+  connected apps (OAuth/MCP grants) with Disconnect; operators see and revoke any account's connected apps.
 - Accessibility: labelled controls, focus management, skip link, live status region; mobile layout.
 
 ## Public API

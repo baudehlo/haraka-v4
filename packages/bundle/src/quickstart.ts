@@ -69,6 +69,7 @@ const SERVICES = [
   '@haraka/imap',
   '@haraka/pop3',
   '@haraka/jmap',
+  '@haraka/mcp',
   '@haraka/dav',
   '@haraka/webmail',
   '@haraka/autoconfig',
@@ -175,6 +176,7 @@ export function quickstartFiles(o: Required<Pick<QuickstartOptions, 'domain' | '
     'config/imap.ini': ini({ listener: { imap: `${ip6}:${ports.imap}`, imaps: `${ip6}:${ports.imaps}` } }),
     'config/pop3.ini': ini({ listener: { pop3: `${ip6}:${ports.pop3}`, pop3s: `${ip6}:${ports.pop3s}` } }),
     'config/jmap.ini': ini({ main: { hostname: o.host, public_url: url } }),
+    'config/mcp.ini': ini({ main: { enabled: true, public_url: url } }),
     'config/dav.ini': ini({ main: { allow_insecure: false } }),
     'config/webmail.ini': ini({ main: { title: `${o.domain} mail` } }),
     'config/autoconfig.ini': ini(autoconfigSections(o.domain, o.host, o.ports)),
@@ -273,7 +275,7 @@ export async function quickstart(options: QuickstartOptions, seams: QuickstartSe
   )
   const ports = portsOf(options.ports ?? 'standard')
   const web = `https://${host}${ports.http === 443 ? '' : `:${ports.http}`}`
-  out(`  admin UI:  ${web}/admin/\n  webmail:   ${web}/webmail/\n`)
+  out(`  admin UI:  ${web}/admin/\n  webmail:   ${web}/webmail/\n  MCP:       ${web}/mcp  (AI assistants)\n`)
   if (client.dav)
     out(
       `  CalDAV:    ${client.dav.url}  (calendars)\n  CardDAV:   ${client.dav.url}  (contacts)\n` +

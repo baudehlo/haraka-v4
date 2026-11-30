@@ -57,6 +57,22 @@ Each connected assistant is listed at `GET /api/v1/me/oauth/grants` (webmail and
 list); `DELETE /api/v1/me/oauth/grants/<id>` ends its access at once. Operators list and revoke any user's grants at
 `/api/v1/oauth/grants?principal=<id>`. Disabling an account ends all its assistants' access.
 
+## Operators
+
+An operator's assistant can also run the server: queue statistics, listing, inspecting, retrying and discarding
+queued mail, health and key counters, the DNS doctor, account list/create/disable, app-password reset, and delivery
+results by queue or transaction id. Over `/mcp` this needs the **Operate the server** (`admin`) permission, which the
+consent page offers only to accounts with the operator role.
+
+On the mail host itself, `haraka mcp` serves the same tools over stdio for local clients:
+
+```sh
+claude mcp add haraka-ops --env HARAKA_USER=admin@example.com --env HARAKA_PASSWORD=… -- haraka mcp -c /srv/haraka
+```
+
+`HARAKA_TOKEN` (a session token from `POST /auth/token`) can replace the user and password; without either, the
+http.ini admin token reaches only the queue, health and explain routes.
+
 ## Limits
 
 `mcp.ini [limits]`: 60 tool calls per minute per assistant, 50 results per list, message bodies cut at 20,000

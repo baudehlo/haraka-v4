@@ -8,8 +8,8 @@ dispatches `haraka quickstart` to it.
 
 - `quickstart` writes an install root for one domain:
   - `config/services`: `@haraka/auth`, `store`, `smtp`, `@haraka/managesieve`, `deliver`, `outbound`,
-    `@haraka/imap`, `@haraka/pop3`, `@haraka/jmap`, `@haraka/dav`, `@haraka/webmail`, `@haraka/autoconfig`,
-    `@haraka/onboard`, `@haraka/admin-ui`.
+    `@haraka/imap`, `@haraka/pop3`, `@haraka/jmap`, `@haraka/mcp`, `@haraka/dav`, `@haraka/webmail`,
+    `@haraka/autoconfig`, `@haraka/onboard`, `@haraka/admin-ui`; `mcp.ini` turns the MCP endpoint (`/mcp`) on.
   - `config/plugins`: `spf`, `dkim`, `arc`, `dmarc`, `auth_results`, `junk`, `junk_classify`, `dkim_sign`.
   - Listeners: MX 25 (STARTTLS, no AUTH), submission 587 (STARTTLS, AUTH required), submissions 465 (implicit TLS,
     AUTH required), IMAP 143/993, POP3 110/995, ManageSieve 4190, HTTPS 443.
