@@ -6,6 +6,7 @@ import type { AccountId } from '@haraka/core'
 import { GroupwareError } from '@haraka/groupware'
 import {
   type AccountDriver,
+  type AccountOpenOptions,
   type DriverCapabilities,
   type EngineOptions,
   engineDriver,
@@ -19,6 +20,7 @@ import {
   runSync,
   StoreEngine,
   StoreError,
+  userScope,
   type VerifyReport,
 } from '@haraka/store'
 import { CommitRounds, GroupCommit, type GroupCommitStats } from './group-commit.ts'
@@ -183,8 +185,8 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     return entry
   }
 
-  const accountDriver = (account: AccountId, o: Open): AccountDriver => {
-    const base = engineDriver(o.engine, { run: (fn, signal) => o.gc.run(fn, signal), pageSize })
+  const accountDriver = (account: AccountId, o: Open, scope?: AccountOpenOptions): AccountDriver => {
+    const base = engineDriver(o.engine, { run: (fn, signal) => o.gc.run(fn, signal), pageSize, ...userScope(scope) })
     return {
       ...base,
       async verify(signal) {
@@ -262,10 +264,10 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   const mailDriver: SqliteDriver = {
     name: 'sqlite',
     capabilities: SQLITE_CAPABILITIES,
-    async open(account, signal) {
+    async open(account, signal, scope) {
       signal?.throwIfAborted()
       check(account)
-      return accountDriver(account, get(account))
+      return accountDriver(account, get(account), scope)
     },
     async createAccount(account, init, signal) {
       signal?.throwIfAborted()

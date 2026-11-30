@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { AccountId, Cancellable } from '@haraka/core'
+import type { AccountId, Cancellable, PrincipalId } from '@haraka/core'
 import {
   type AccountDriver,
+  type AccountOpenOptions,
   type DriverCapabilities,
   type GroupwareAccountDriver,
   type GroupwareDriver,
@@ -79,6 +80,18 @@ type Reply =
   | { readonly id: number; readonly end: true }
   | { readonly id: number; readonly err: WireError }
 
+/**
+ * An account opened for a sharee travels as one key, `account NUL principal NUL seen`, so each scope has its own
+ * driver in the store process. Account names never hold NUL.
+ */
+export const scopeKey = (account: AccountId, o: AccountOpenOptions | undefined): AccountId =>
+  (o?.perUser ? `${account}\u0000${o.perUser}\u0000${o.seen ?? 'per-user'}` : account) as AccountId
+
+export function scopeOf(key: AccountId): { readonly account: AccountId; readonly opts?: AccountOpenOptions } {
+  const [account, perUser, seen] = key.split('\u0000') as [AccountId, PrincipalId | undefined, 'per-user' | 'shared']
+  return perUser ? { account, opts: { perUser, seen } } : { account }
+}
+
 /** Shard of an account among `count` store processes (08 §6.2: by account hash). */
 export function shardOf(account: AccountId, count: number): number {
   return createHash('sha256').update(account).digest().readUInt32BE(0) % count
@@ -102,11 +115,12 @@ export function serveDriver(
     }
     return d
   }
-  const account = async (id: AccountId) => {
-    let d = accounts.get(id)
+  const account = async (key: AccountId) => {
+    let d = accounts.get(key)
     if (!d) {
-      d = await driver.open(id)
-      accounts.set(id, d)
+      const { account: id, opts } = scopeOf(key)
+      d = await driver.open(id, undefined, opts)
+      accounts.set(key, d)
     }
     return d
   }
@@ -169,7 +183,8 @@ export function serveDriver(
             return send({ id: req.id, ok: null })
           }
           const fn = (driver as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[req.m]
-          if (req.m === 'deleteAccount') accounts.delete(req.p[0] as AccountId)
+          if (req.m === 'deleteAccount')
+            for (const key of accounts.keys()) if (scopeOf(key).account === req.p[0]) accounts.delete(key)
           return send({
             id: req.id,
             ok: await (fn as (...a: unknown[]) => Promise<unknown>).apply(driver, req.p as unknown[]),
@@ -356,11 +371,11 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
     p.length && (p.at(-1) === undefined || p.at(-1) instanceof AbortSignal) ? p.slice(0, -1) : p
   const signalOf = (p: readonly unknown[]) => (p.at(-1) instanceof AbortSignal ? (p.at(-1) as AbortSignal) : undefined)
 
-  const accountDriver = (account: AccountId): AccountDriver => {
+  const accountDriver = (account: AccountId, key: AccountId): AccountDriver => {
     const conn = connFor(account)
     const d: Record<string, unknown> = { account, close: async () => {} }
-    for (const m of CALLS) d[m] = (...p: unknown[]) => call(conn, account, m, args(p), signalOf(p))
-    for (const m of STREAMS) d[m] = (...p: unknown[]) => stream(conn, account, m, args(p), signalOf(p))
+    for (const m of CALLS) d[m] = (...p: unknown[]) => call(conn, key, m, args(p), signalOf(p))
+    for (const m of STREAMS) d[m] = (...p: unknown[]) => stream(conn, key, m, args(p), signalOf(p))
     return d as unknown as AccountDriver
   }
 
@@ -393,9 +408,10 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
     name: opts.name ?? 'sqlite',
     capabilities: opts.capabilities,
     groupware,
-    async open(account, signal) {
-      await call(connFor(account), null, 'open', [account], signal)
-      return accountDriver(account)
+    async open(account, signal, o) {
+      const key = scopeKey(account, o)
+      await call(connFor(account), null, 'open', [key], signal)
+      return accountDriver(account, key)
     },
     createAccount: (account, init, signal) => call(connFor(account), null, 'createAccount', [account, init], signal),
     deleteAccount: (account, signal) => call(connFor(account), null, 'deleteAccount', [account], signal),
