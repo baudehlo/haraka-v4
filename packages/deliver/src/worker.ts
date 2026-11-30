@@ -21,7 +21,13 @@ export interface LocalDeliveryOptions {
   readonly retrySchedule?: readonly number[]
   /** Traffic classes this worker takes. Default `['local']`. */
   readonly classes?: readonly TrafficClass[]
-  /** Terminal events of each attempt (AttemptEnd), for bounces, counters and `delivered` hooks. */
+  /**
+   * Called with the recipients an attempt bounced or delivered, before the attempt is recorded (the queue drops the
+   * message once every recipient is final), to queue their DSNs. A rejection leaves the attempt unrecorded: the lease
+   * expires and the item is tried again.
+   */
+  readonly report?: (item: QueueItem, rcpts: readonly QueueRecipient[]) => Promise<void>
+  /** Terminal events of each attempt (AttemptEnd), for counters and `delivered` hooks. */
   readonly onAttemptEnd?: (item: QueueItem, ends: readonly AttemptEnd[]) => void
   /** Counts loop failures (`local_delivery_errors_total`). */
   readonly metrics?: Metrics
@@ -151,6 +157,8 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
     const later = pick('deferred')
     const delayMs = failure?.enhanced === '4.3.2' ? 0 : (schedule[item.attempts] ?? 0) * 1000
     try {
+      const final = attempted.filter((r) => r.status !== 'deferred')
+      if (final.length) await opts.report?.(item, final)
       if (later.length) await queue.defer(lease, now() + delayMs, updated)
       else await queue.complete(lease, updated)
     } catch (err) {

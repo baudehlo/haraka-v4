@@ -348,3 +348,55 @@ describe('startLocalDelivery contains its own failures (00 §1.3)', () => {
     await h2.close()
   })
 })
+
+describe('startLocalDelivery report (DSNs before the attempt is recorded)', () => {
+  it('reports final recipients, including expiry after the retry schedule, before recording them', async () => {
+    const s = setup()
+    s.directory.failing.add('carol@example.com')
+    const reported: { status: string; enhanced: string | undefined; recorded: number }[] = []
+    const w = startLocalDelivery({
+      queue: s.queue,
+      deliver: s.deliver,
+      log: s.log,
+      retrySchedule: [],
+      report: async (_item, rcpts) => {
+        for (const r of rcpts)
+          reported.push({ status: r.status, enhanced: r.lastReply?.enhanced, recorded: s.queue.log.length })
+      },
+    })
+    await enqueue(s.queue, ['alice@example.com', 'carol@example.com', 'nobody@example.com'])
+    await waitFor(() => s.queue.log.length === 1, [])
+    await w.close()
+    assert.deepEqual(reported, [
+      { status: 'delivered', enhanced: '2.0.0', recorded: 0 },
+      { status: 'bounced', enhanced: '5.4.7', recorded: 0 },
+      { status: 'bounced', enhanced: '5.1.1', recorded: 0 },
+    ])
+  })
+
+  it('leaves the attempt unrecorded when reporting fails, so the lease expires and the item is tried again', async () => {
+    const s = setup()
+    let calls = 0
+    const w = startLocalDelivery({
+      queue: s.queue,
+      deliver: s.deliver,
+      log: s.log,
+      leaseMs: 20,
+      report: async () => {
+        if (++calls === 1) throw new Error('queue full')
+      },
+    })
+    const [item] = await enqueue(s.queue, ['nobody@example.com'])
+    await waitFor(() => calls === 1, [])
+    await new Promise((r) => setTimeout(r, 30))
+    // the next wake-up finds the expired lease
+    await enqueue(s.queue, ['alice@example.com'])
+    await waitFor(() => s.queue.log.filter((l) => l.op === 'complete').length === 2, [])
+    await w.close()
+    assert.deepEqual(
+      s.queue.log.filter((l) => l.id === item?.id).map((l) => l.op),
+      ['expired', 'complete'],
+    )
+    assert.ok(s.lines.some((l) => l.includes('could not record the attempt')))
+  })
+})

@@ -9,6 +9,7 @@ import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
 import { dkimKeyStoreRef } from './dkim/plugin.ts'
 import { signMessage } from './dkim/sign.ts'
+import { dsnReporter, dsnReporterRef } from './dsn-queue.ts'
 import { httpsStsFetch, kvStsCache, memoryStsCache, type StsFetch, StsResolver } from './mta-sts.ts'
 import { ConnectionPool } from './pool.ts'
 import { OutboundRunner } from './runner.ts'
@@ -23,23 +24,24 @@ export interface OutboundServiceOptions {
   readonly stsFetch?: StsFetch
   /** Extra trusted CAs for SMTP and MTA-STS certificates, next to `tls.ca`. */
   readonly ca?: readonly (string | Uint8Array)[]
-  /** For `main.me` when unset; the OS host name by default. */
+  /** For `main.me` when unset; the server's name (config/me) by default. */
   readonly hostname?: string
 }
 
 /**
  * The outbound delivery service (docs/decisions N3): it reads `outbound.ini`, takes the queue store, DNS and
- * optionally KV and clock services by ref, and provides the TLS-RPT collector (`tlsReportsServiceRef`). Pool and
+ * optionally KV and clock services by ref, and provides the TLS-RPT collector (`tlsReportsServiceRef`) and the DSN
+ * reporter for the delivery step's final outcomes (`dsnReporterRef`). Pool and
  * timeout settings apply at start; scheduling, retry, DSN and TLS settings follow config reloads.
  */
 export function outboundService(opts: OutboundServiceOptions = {}): ServiceFactory {
   return async (ctx): Promise<HarakaService> => {
     const log = ctx.log.child({ origin: 'outbound' })
     const handle = await ctx.config.load('outbound.ini', schema(outboundConfigShape))
-    let settings: ServiceSettings = toSettings(handle.current().value, opts.hostname)
+    let settings: ServiceSettings = toSettings(handle.current().value, opts.hostname ?? ctx.me)
     handle.subscribe((next) => {
       try {
-        settings = toSettings(next.value, opts.hostname)
+        settings = toSettings(next.value, opts.hostname ?? ctx.me)
       } catch (err) {
         log.error(`outbound.ini reload ignored: ${(err as Error).message}`)
       }
@@ -95,6 +97,10 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
           return Buffer.concat([Buffer.from(sigs.map((s) => `DKIM-Signature:${s}\r\n`).join('')), message])
         }
       : undefined
+    const localDomain = async (domain: string) => {
+      const info = await ctx.services.find(directoryServiceRef)?.domain(domain)
+      return ['local', 'alias'].includes(String(info?.kind))
+    }
     const runner = new OutboundRunner({
       store,
       // HarakaHooks extends OutboundHooks: the composed kernel serves every outbound hook
@@ -108,10 +114,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       ...(clock && { clock }),
       ...(signDsn && { signDsn }),
       ...(ctx.services.find(metricsServiceRef) && { metrics: ctx.services.find(metricsServiceRef) }),
-      localDomain: async (domain) => {
-        const info = await ctx.services.find(directoryServiceRef)?.domain(domain)
-        return ['local', 'alias'].includes(String(info?.kind))
-      },
+      localDomain,
     })
     let reportTimer: NodeJS.Timeout | undefined
     const sendReports = async () => {
@@ -138,7 +141,20 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
     }
     return {
       name: 'outbound',
-      provides: [{ ref: tlsReportsServiceRef, impl: reports }],
+      provides: [
+        { ref: tlsReportsServiceRef, impl: reports },
+        {
+          ref: dsnReporterRef,
+          impl: dsnReporter({
+            store,
+            settings: () => settings,
+            log,
+            localDomain,
+            ...(signDsn && { signDsn }),
+            ...(clock && { now: () => clock.now() }),
+          }),
+        },
+      ],
       async start() {
         scheduleReports()
         if (settings.enabled) runner.start()

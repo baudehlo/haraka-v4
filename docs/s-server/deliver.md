@@ -93,7 +93,8 @@ the transaction id (`<conn>.<n>`), so its lines carry `conn`-derived `txn_id` an
   `ContextView` (`view.extra`), or a `ctx.target`. Until then handlers use their args (`deliver_resolve` gets the
   address, `deliver_encrypt` the principal).
 - Sieve `vacation`, `notify` are ignored (s-sieve). `redirect` copies use the `forward` seam; no SRS here.
-- DSN messages for bounces are not generated here; `onAttemptEnd` hands the `bounce` events to whoever does (outbound).
+- DSN messages for bounces are not built here: the `report` option hands final recipients, before the attempt is
+  recorded, to the outbound DSN reporter (`dsnReporterRef`, docs/x-wiring/DECISIONS.md W1–W6).
 - LMTP-out has no TLS (creating a transport with `tls: true` throws) and no connection reuse. LMTP-in has no STARTTLS
   or AUTH; run it on a private socket.
 - The tests use an in-memory `QueueStore` (`test/support/memory-queue.ts`); the FS store is not wired in yet.

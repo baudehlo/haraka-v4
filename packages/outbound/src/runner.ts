@@ -15,7 +15,6 @@ import type {
   DeliveryAttempt,
   DeliveryReport,
   Destination,
-  EnqueueRequest,
   Lease,
   MxHost,
   OutboundHooks,
@@ -27,12 +26,11 @@ import type {
   TlsAttempt,
   TlsPolicy,
 } from '@haraka/queue'
-import { recipientDsn } from '@haraka/smtp'
-import { domainOf, envelopeAddress } from './address.ts'
 import { readHeaderBlock, tlsRequiredNo } from './headers.ts'
-import { classify, type ClassRule, defaultClassRules, permanentStatus, planRetry } from './classify.ts'
+import { classify, type ClassRule, defaultClassRules, planRetry } from './classify.ts'
 import { isLocal, localReply } from './client.ts'
-import { buildDsn, type DsnAction, type DsnRecipient } from './dsn.ts'
+import type { DsnAction } from './dsn.ts'
+import { type DsnSubject, notifies, queueDsn } from './dsn-queue.ts'
 import type { StsResolver } from './mta-sts.ts'
 import { resolveMx, type RouteFailure } from './mx.ts'
 import { basePolicy, filterMx, type TlsSettings } from './tls-policy.ts'
@@ -121,20 +119,6 @@ const replyOf = (d: { code: number; enhanced: EnhancedStatus; text: string | rea
   enhanced: d.enhanced,
   lines: typeof d.text === 'string' ? [d.text] : d.text,
 })
-
-const bytesOf = async (stream: ReadableStream<Uint8Array>): Promise<Uint8Array> => {
-  const chunks: Uint8Array[] = []
-  for await (const c of stream) chunks.push(c)
-  return Buffer.concat(chunks)
-}
-
-const streamOf = (bytes: Uint8Array) =>
-  new ReadableStream<Uint8Array>({
-    start(c) {
-      c.enqueue(bytes)
-      c.close()
-    },
-  })
 
 /**
  * The outbound scheduler: leases ready items per destination within the concurrency limits, runs each attempt through
@@ -600,64 +584,17 @@ export class OutboundRunner {
     else if (this.#limits.has(key)) this.#limits.set(key, cur + 1)
   }
 
-  async #notify(item: QueueItem, action: DsnAction, ended: readonly Ended[], now: number) {
-    if (ended.length === 0 || item.mailFrom.isNull()) return
-    const s = this.#o.settings()
-    const recipients: DsnRecipient[] = ended.map((e) => {
-      const orcpt = recipientDsn(e.rcpt.params).orcpt
+  #notify(item: QueueItem, action: DsnAction, ended: readonly Ended[], now: number): Promise<void> {
+    const subjects = ended.map((e): DsnSubject => {
       const remote = !isLocal(e.reply) && e.host !== undefined
       return {
-        address: e.rcpt.address.address,
-        ...(orcpt && { orcpt }),
-        action,
-        status:
-          action === 'failed'
-            ? permanentStatus(e.reply.enhanced, '5.0.0')
-            : action === 'delayed'
-              ? ((e.reply.enhanced ?? '4.0.0') as EnhancedStatus)
-              : '2.0.0',
+        rcpt: e.rcpt,
+        reply: e.reply,
         ...(remote && { remoteMta: e.host }),
         ...(remote && !ok(e.reply) && { diagnostic: e.reply }),
-        lastAttemptAt: now,
-        ...(action === 'delayed' && { willRetryUntil: item.queuedAt + s.maxAgeMs }),
       }
     })
-    const original = await bytesOf(await this.#o.store.body(item.id))
-    const bytes = buildDsn({
-      reportingMta: s.me,
-      to: item.mailFrom.address,
-      ...(item.dsn.envid && { envid: item.dsn.envid }),
-      arrivalAt: item.queuedAt,
-      recipients,
-      ret: item.dsn.ret ?? s.dsnRet,
-      original,
-      now,
-      maxFullBytes: s.dsnMaxFullBytes,
-    })
-    const req: EnqueueRequest = {
-      traceId: item.traceId,
-      tenant: item.tenant,
-      mailFrom: envelopeAddress(''),
-      mailParams: {},
-      rcpts: [
-        {
-          address: item.mailFrom,
-          params: {},
-          destination: (await this.#o.localDomain?.(domainOf(item.mailFrom)))
-            ? { class: 'local', domain: domainOf(item.mailFrom), transport: 'store', relay: null }
-            : { class: 'dsn', domain: domainOf(item.mailFrom), transport: 'smtp', relay: null },
-        },
-      ],
-      notes: {},
-      origin: { session: null, txn: item.origin.txn, remoteIp: null, auth: null },
-      dsn: {},
-      priority: item.priority,
-      body: streamOf(this.#o.signDsn ? await this.#o.signDsn(bytes) : bytes),
-    }
-    const queued = await this.#o.store.enqueue(req)
-    this.#o.log
-      .child({ queue_id: item.id, trace_id: item.traceId, origin: 'outbound' })
-      .info(`${action} DSN for ${recipients.length} recipient(s) queued as ${queued.map((q) => q.id).join(',')}`)
+    return queueDsn(this.#o, item, action, subjects, now)
   }
 
   /** Stops leasing, lets attempts finish until the deadline, then aborts the rest (they defer). */
@@ -675,13 +612,6 @@ export class OutboundRunner {
     this.#abort.abort()
     await Promise.allSettled([...this.#inflight])
   }
-}
-
-/** RFC 3461 §4.1: no NOTIFY means FAILURE (and, at the MTA's choice, DELAY: Haraka sends delay notices). */
-function notifies(rcpt: QueueRecipient, kind: 'SUCCESS' | 'FAILURE' | 'DELAY'): boolean {
-  const notify = recipientDsn(rcpt.params).notify
-  if (!notify) return kind !== 'SUCCESS'
-  return notify.includes(kind)
 }
 
 const expired = (last: Reply): Reply => ({
