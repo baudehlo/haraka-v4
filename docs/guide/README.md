@@ -96,6 +96,20 @@ Filters are Sieve scripts (RFC 5228). Edit them in the webmail, or with any Mana
 `fileinto`, `vacation`, `redirect`, `reject`, `imap4flags` and most RFC extensions work. A vacation reply goes once per
 sender per period.
 
+## Milters, policy servers and scanners
+
+`@haraka/external` connects Haraka to filters that run outside it. Add the plugin name to `config/plugins` and a
+section to `config/external.ini`; [packages/external/README.md](../../packages/external/README.md) lists every key.
+
+- **Milter** (Rspamd, OpenDKIM, clamav-milter, …): `milter` in `config/plugins`, then
+  `[milter.rspamd]` with `socket = inet:127.0.0.1:11332`. A dead milter tempfails mail unless `on_error = continue`.
+- **Policy server** (postgrey, policyd-spf, …): `policy`, then `[policy.postgrey]` with `socket = unix:/run/postgrey.sock`
+  (checked at RCPT; `stage = mail` or `data` for the other points).
+- **MTA Hooks scanner** (HTTP/JSON, draft-degennaro-mta-hooks-02): `mtahooks`, then `[mtahooks.<label>]` with
+  `discovery = https://…/.well-known/mta-hooks` and `token = …`, `socket = unix:/…` for a local scanner, or
+  `command = node /opt/scanner/index.js` to have Haraka run it under Node's permission model. Each `grant[] = /path`
+  line allows one kind of change; without `relax` a scanner can only make a verdict stricter.
+
 ## Admin
 
 The admin UI also shows the queue (retry, suspend, delete), bans, certificates and server health. The same actions are

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -14,6 +14,8 @@ import { selfSignedCertificate } from '@haraka/onboard'
 import { dkimKey, signMessage } from '@haraka/outbound'
 import { createServer, type Server } from 'haraka'
 import { dkimVerify } from 'mailauth/lib/dkim/verify.js'
+import { GTUBE, type MilterBox, startRspamdMilter } from '../external/milter-blackbox.ts'
+import { greylist, startPolicyServer } from '../external/policy-server.ts'
 import { type Zone, zoneResolver } from '../outbound/fake-dns.ts'
 import { type Sink, startSink } from '../outbound/sink.ts'
 
@@ -728,5 +730,102 @@ describe('the quickstart install, end to end', () => {
     await bootServer()
     const uids = await imapFind(ADMIN, 'INBOX', 'SUBJECT "e2e during drain"')
     assert.equal(uids.length, 1)
+  })
+})
+
+/** Rspamd's milter runs as a container; without Docker or the image the scenario is skipped with the reason. */
+const rspamdSkip = ((): string | false => {
+  const r = spawnSync('docker', ['image', 'inspect', 'rspamd/rspamd:latest'], { stdio: 'ignore' })
+  if (r.error) return 'docker is not installed'
+  return r.status === 0 ? false : 'the rspamd/rspamd:latest image is not available (docker pull rspamd/rspamd)'
+})()
+
+describe('external plugins (@haraka/external): milter, policy delegation, MTA Hooks', () => {
+  const GREY = `postmaster@${DOMAIN}`
+  let policy: Awaited<ReturnType<typeof startPolicyServer>>
+  let milter: MilterBox | null = null
+  const files = ['plugins', 'external.ini'].map((f) => path.join(root, 'config', f))
+  const saved = new Map<string, string | null>()
+
+  before(async () => {
+    const greylisting = greylist(0)
+    policy = await startPolicyServer((r) => (r.recipient === GREY ? greylisting(r) : 'DUNNO'))
+    if (rspamdSkip === false) {
+      milter = await startRspamdMilter()
+      await milter.ready()
+    }
+    for (const f of files) saved.set(f, fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null)
+    const repo = path.resolve(import.meta.dirname, '..', '..')
+    fs.appendFileSync(files[0] as string, `policy\n${milter ? 'milter\n' : ''}mtahooks\n`)
+    fs.writeFileSync(
+      files[1] as string,
+      [
+        '[policy.grey]',
+        `socket = ${policy.socket}`,
+        '[mtahooks.reference]',
+        `command = node ${path.join(repo, 'conformance', 'external', 'reference-scanner.ts')}`,
+        `allow_fs_read = ${repo}`,
+        'stages = data',
+        'properties = /rawMessage',
+        'grant[] = /action',
+        'grant[] = /response',
+        'grant[] = /message/headers',
+        'grant[] = /ext/org.example.reference',
+        'timeout_ms = 5000',
+        ...(milter ? ['[milter.rspamd]', `socket = ${milter.socket}`, 'timeout_ms = 30000'] : []),
+        '',
+      ].join('\n'),
+    )
+    await server.close()
+    await bootServer()
+  })
+
+  after(async () => {
+    await server.close()
+    for (const [f, text] of saved) {
+      if (text === null) fs.rmSync(f, { force: true })
+      else fs.writeFileSync(f, text)
+    }
+    await bootServer()
+    await policy?.close()
+    await milter?.stop()
+  })
+
+  test('policy delegation: the greylisting server defers the first RCPT (450), the retry is accepted', async () => {
+    const attempt = async () => {
+      const c = await LineClient.connect(port('mx'))
+      try {
+        await c.smtp(null)
+        await c.smtp('EHLO client.test')
+        assert.match(await c.smtp(`MAIL FROM:<friend3@${SENDER}>`), /^250 /m)
+        return await c.smtp(`RCPT TO:<${GREY}>`)
+      } finally {
+        c.close()
+      }
+    }
+    assert.match(await attempt(), /^450 4\.2\.0 Greylisted/m)
+    assert.match(await attempt(), /^250 /m)
+    assert.equal(policy.requests.filter((r) => r.recipient === GREY).length, 2)
+  })
+
+  test('MTA Hooks: the reference scanner, run by Haraka over NDJSON, adds its header', async () => {
+    const mail = { from: `friend4@${SENDER}`, to: [ADMIN.user], subject: 'e2e mta hooks' }
+    assert.match(await smtpSend('mx', mail), /^250 /m)
+    const [uid] = await imapFind(ADMIN, 'INBOX', 'SUBJECT "e2e mta hooks"')
+    assert.match(await imapFetch(ADMIN, 'INBOX', uid as number), /^X-Reference-Scanner: clean\r\n/m)
+  })
+
+  test('milter: Rspamd refuses GTUBE and adds its headers to clean mail', { skip: rspamdSkip }, async () => {
+    const spam = await smtpSend('mx', {
+      from: `friend5@${SENDER}`,
+      to: [ADMIN.user],
+      subject: 'e2e gtube',
+      body: GTUBE,
+    })
+    assert.match(spam, /^554 5\.7\.1 Gtube pattern/m)
+    const mail = { from: `friend5@${SENDER}`, to: [ADMIN.user], subject: 'e2e milter clean' }
+    assert.match(await smtpSend('mx', mail), /^250 /m)
+    const [uid] = await imapFind(ADMIN, 'INBOX', 'SUBJECT "e2e milter clean"')
+    assert.match(await imapFetch(ADMIN, 'INBOX', uid as number), /^X-Spamd-Bar: /m)
   })
 })

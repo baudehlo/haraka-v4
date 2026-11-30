@@ -172,7 +172,7 @@ export function invalidPatch(before: HookRequest, after: HookRequest, sub: Subsc
     if (loc[0] === 'ext' && loc[1] === 'com.harakamail' && !(loc[2] === 'findings' && loc[3] === label))
       return `${where}: a scanner writes only ext/com.harakamail/findings/${label}`
   }
-  return invalidState(before, after, stage, sub, label)
+  return invalidState(before, after, stage, sub)
 }
 
 function invalidState(
@@ -180,7 +180,6 @@ function invalidState(
   after: HookRequest,
   stage: MtaHooksInboundStage,
   sub: Subscription,
-  label: string,
 ): string | null {
   const action = after.action as MtaHooksAction
   if (!STAGE_ACTIONS[stage].includes(action)) return `action '${String(action)}' is not permitted at ${stage}`
@@ -220,7 +219,9 @@ function invalidState(
     const why = rawProblem(after.rawMessage)
     if (why !== null) return `rawMessage ${why}`
   }
+  const sent = before.message?.headers ?? []
   for (const h of after.message?.headers ?? []) {
+    if (sent.some((s) => isDeepStrictEqual(s, h))) continue
     if (
       typeof h?.name !== 'string' ||
       !HEADER_NAME.test(h.name) ||
@@ -229,6 +230,5 @@ function invalidState(
     )
       return `header field '${String(h?.name)}' is malformed`
   }
-  void label
   return null
 }

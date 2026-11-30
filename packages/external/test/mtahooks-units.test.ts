@@ -101,6 +101,14 @@ describe('patch validation (§6.2)', () => {
 
   it('accepts granted, well-formed changes', () => {
     assert.equal(check([{ op: 'replace', path: '/action', value: 'reject' }]), null)
+    const lf = {
+      ...base(),
+      message: { size: 1, headers: [{ name: 'X-Lf', value: ' a\n\tb' }] },
+    } as unknown as HookRequest
+    assert.equal(
+      invalidPatch(lf, applyPatch(lf, [{ op: 'replace', path: '/action', value: 'reject' }]), sub(), 'spam'),
+      null,
+    )
     assert.equal(check([{ op: 'add', path: '/message/headers/0', value: { name: 'X', value: ' a\r\n b' } }]), null)
     assert.equal(
       check(
