@@ -67,6 +67,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(bundle): Dockerfile and Compose example
 - feat(webmail): Sieve filter editor
 - feat(webmail): calendar views and event editor
+- feat(webmail): contacts screen
+- feat(webmail): invitation card in the mail view
 - feat(search-postgres): Postgres search index driver
 - feat(blob-pack): segment-file blob store
 - feat(sieve): Sieve interpreter and delivery runner
