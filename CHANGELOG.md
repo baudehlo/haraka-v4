@@ -92,6 +92,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(dav): share-resource, CS:share, mounts
 - feat(dav): calendar-proxy delegation, SENT-BY
 - feat(dav): per-user alarms, directory book
+- feat(dav): share notifications and principal search
+- feat(dav): per-user properties on shared calendars
 - feat(haraka): store verify repairs the share index
 - feat(auth): LDAP principal search
 - feat(admin-ui): shared mailboxes, account shares, delegation

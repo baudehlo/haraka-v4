@@ -113,4 +113,43 @@ describe('tsdav client', () => {
     assert.equal((await client.deleteCalendarObject({ calendarObject: fresh })).status, 204)
     assert.equal((await client.fetchCalendarObjects({ calendar: work })).length, 1)
   })
+  it('sees a calendar shared with it in its own home, writes there, and the owner sees the event (SH30)', async () => {
+    const auth = (u: string) => ({ authorization: `Basic ${Buffer.from(`${u}:${u}`).toString('base64')}` })
+    assert.equal(
+      (await fetch(`${base}/dav/calendars/user03/team/`, { method: 'MKCALENDAR', headers: auth('user03') })).status,
+      201,
+    )
+    const share = await fetch(`${base}/dav/calendars/user03/team/`, {
+      method: 'POST',
+      headers: { ...auth('user03'), 'content-type': 'application/davsharing+xml' },
+      body: '<d:share-resource xmlns:d="DAV:"><d:sharee><d:href>mailto:user04@example.com</d:href><d:share-access><d:read-write/></d:share-access></d:sharee></d:share-resource>',
+    })
+    assert.equal(share.status, 200)
+    const client = await createDAVClient({
+      serverUrl: `${base}/`,
+      credentials: { username: 'user04', password: 'user04' },
+      authMethod: 'Basic',
+      defaultAccountType: 'caldav',
+    })
+    const shared = (await client.fetchCalendars()).find((c) => c.url.endsWith('/shared-user03-team/'))
+    assert.ok(shared)
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//t//EN',
+      'BEGIN:VEVENT',
+      'UID:ts-shared',
+      'DTSTAMP:20260101T000000Z',
+      'DTSTART:20260601T100000Z',
+      'DTEND:20260601T110000Z',
+      'SUMMARY:From user04',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n')
+    const created = await client.createCalendarObject({ calendar: shared, filename: 'ts.ics', iCalString: ics })
+    assert.equal(created.status, 201)
+    const owner = await fetch(`${base}/dav/calendars/user03/team/ts.ics`, { headers: auth('user03') })
+    assert.match(await owner.text(), /SUMMARY:From user04/)
+  })
 })
