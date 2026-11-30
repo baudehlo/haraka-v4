@@ -231,6 +231,33 @@ describe('the conformance DAV server', () => {
       const redirect = await fetch(`${s.url}/.well-known/carddav/`, { redirect: 'manual' })
       assert.equal(redirect.status, 301)
       assert.ok(lines.some((l) => /PROPFIND \/dav\/principals\/user02\/ 207/.test(l)))
+      // scheduling between the test accounts: user01 invites user02 and an unknown address
+      const invite = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:x',
+        'BEGIN:VEVENT',
+        'UID:c1',
+        'DTSTAMP:20260101T000000Z',
+        'DTSTART:20260302T090000Z',
+        'ORGANIZER:mailto:user01@example.com',
+        'ATTENDEE:mailto:user02@example.com',
+        'ATTENDEE:mailto:x@nowhere.test',
+        'END:VEVENT',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n')
+      const put = await fetch(`${s.url}/dav/calendars/user01/default/c1.ics`, {
+        method: 'PUT',
+        body: invite,
+        headers: { authorization: auth('user01', 'user01'), 'content-type': 'text/calendar' },
+      })
+      assert.equal(put.status, 201)
+      const inbox = await fetch(`${s.url}/dav/calendars/user02/inbox/`, {
+        method: 'PROPFIND',
+        headers: { depth: '1', authorization: auth('user02', 'user02') },
+      })
+      assert.match(await inbox.text(), /inbox\/[^<]+\.ics/)
     } finally {
       await s.close()
     }

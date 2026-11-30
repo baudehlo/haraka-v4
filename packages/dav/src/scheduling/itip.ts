@@ -144,7 +144,7 @@ export function cancelFor(ical: JCal, recipients: readonly string[], now: string
 
 /** RFC 5546 §3.2.3 REPLY: each component with `me` as its only attendee. */
 export function replyFor(ical: JCal, me: string, now: string, partstat?: string): JCal {
-  const keep = ['uid', 'organizer', 'sequence', 'recurrence-id', 'dtstart', 'summary']
+  const keep = ['uid', 'organizer', 'sequence', 'recurrence-id', 'dtstart', 'dtend', 'duration', 'due', 'summary']
   const comps: JCalComponent[] = []
   for (const c of scheduledComponents(ical)) {
     const mine = props(c, 'attendee').find((a) => calAddress(a[3]) === me)

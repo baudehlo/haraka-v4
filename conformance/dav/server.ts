@@ -109,11 +109,9 @@ export async function startDavServer(
       }
     },
     config: () => config,
-    log: createLogger(
-      { sinks: [textSink(opts.log ?? (() => undefined))], level: opts.logLevel ?? 'info' },
-      { scope: 'boot' },
-    ),
+    log,
     parser: groupwareParser,
+    scheduler,
     vcard: vcardCodec,
     expander: recurrenceExpander,
   })

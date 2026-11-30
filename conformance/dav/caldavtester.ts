@@ -55,6 +55,12 @@ export const CALDAV_FILES = [
   'timezones',
   'vtodos',
   'well-known',
+  // scheduling (RFC 6638) between the test accounts
+  'schedulepost',
+  'scheduleprops',
+  'implicitscenario1',
+  'implicitreschedule',
+  'implicitcancels',
 ].map((f) => `CalDAV/${f}.xml`)
 
 /**
