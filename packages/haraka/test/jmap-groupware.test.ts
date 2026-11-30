@@ -53,8 +53,9 @@ describe('jmap composition: JMAP Contacts over the groupware store the dav servi
       body: VCARD,
     })
     assert.equal(put.status, 201)
-    const [[, got]] = await jmap([['ContactCard/get', { accountId: 'acct-alice' }, 'g']])
-    const list = (got as { list: { uid: string; name: { full: string } }[] }).list
+    const responses = await jmap([['ContactCard/get', { accountId: 'acct-alice' }, 'g']])
+    const list = ((responses[0] as [string, unknown, string])[1] as { list: { uid: string; name: { full: string } }[] })
+      .list
     assert.deepEqual(
       list.map((c) => [c.uid, c.name.full]),
       [['c1', 'Carol Dav']],
