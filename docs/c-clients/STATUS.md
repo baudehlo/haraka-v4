@@ -46,6 +46,11 @@ iOS asks for attendees' free/busy with a VFREEBUSY POST to the outbox and names 
 him look busy at its own time. Now the outbox leaves that UID out of everyone's busy time
 (`packages/dav/test/scheduling.test.ts`, the iOS request shape); outbox request bodies are traced at protocol level.
 
+### Webmail: answering an invitation needed the Edit dialog (2026-12-01)
+
+The event popover and the event's right-click menu now offer Yes / Maybe / No when the user is an invited
+attendee (`isOrigin` false), through the existing RSVP code (`packages/webmail/e2e/suite/scheduling.suite.ts`).
+
 ## Gaps
 
 - With the pf redirect on, this Mac's own connections to a redirect target (58993) time out while 993 works (`standard-ports.sh test`); the mechanism is unknown (no sudo here to experiment). Local clients use the standard ports.

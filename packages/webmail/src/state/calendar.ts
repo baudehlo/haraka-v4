@@ -61,6 +61,8 @@ export const LIST_PROPERTIES = [
   'locations',
   'participants',
   'status',
+  // an invited user (not the organiser) answers Yes / Maybe / No from the event's popover and menu
+  'isOrigin',
 ]
 
 /** Not copied from a series to the series split off it (draft-35 §5.6.1). */
