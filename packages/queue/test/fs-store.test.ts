@@ -9,6 +9,7 @@ import { createLogger, type LogRecord, type QueueId } from '@haraka/core'
 import { delivered, deferred, EventLog, readBody, remote, request } from '../../../conformance/server/queue/kit.ts'
 import { hostOps, serveQueueHost, type HostChannel } from '../../../conformance/server/queue/host.ts'
 import { createFsQueueStore, type FsQueueStore, type FsQueueStoreOptions, type QueueItem } from '../src/index.ts'
+import { firstN } from '../src/fs-store.ts'
 import { encodeHeader, formatNative, formatTmp, parseName } from '../src/qfile.ts'
 import { makeV3Queue, SAMPLE_MESSAGE, v3Address, writeV3File } from './fixtures/make-v3-queue.ts'
 
@@ -506,3 +507,26 @@ test('close() before the directory is indexed leaves no watcher or rescan timer'
   assert.ok(!handles.some((h) => h.constructor.name === 'FSWatcher'))
   await fs.rm(dir, { recursive: true, force: true })
 })
+
+test('firstN: the first n in order, without sorting the rest', () => {
+  const order = (a: number, b: number) => a - b
+  assert.deepEqual(firstN([5, 1, 4, 2, 3, 1], 3, order), [1, 1, 2])
+  assert.deepEqual(firstN([3, 1, 2], 5, order), [1, 2, 3])
+  assert.deepEqual(firstN([3, 1, 2], 0, order), [])
+})
+
+test('a lease smaller than the backlog takes the highest priority, then the oldest', () =>
+  withDir(async ({ open }) => {
+    const store = await open()
+    const ids: string[] = []
+    for (const priority of [0, 3, 0, 9, 3]) {
+      const [item] = await store.enqueue(request({ rcpts: [`r${ids.length}@x.example`], priority }))
+      ids.push(item?.id as string)
+    }
+    const leases = await store.lease(remote('x.example'), 3, 60_000)
+    assert.deepEqual(
+      leases.map((l) => l.item.id),
+      [ids[3], ids[1], ids[4]],
+    )
+    assert.equal((await store.ready())[0]?.count, 2)
+  }))
