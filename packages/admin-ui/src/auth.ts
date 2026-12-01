@@ -27,7 +27,7 @@ export interface TotpEnrolment {
 
 /**
  * s-auth's web sign-in (`/auth`): an HttpOnly session cookie plus a CSRF token that lives only in this object, never
- * in storage. A reload gets it back from `GET /auth/session`. A password change replaces the session (and the token).
+ * in storage. A reload gets it back from `GET /auth/session`. A password change keeps this session and ends the others.
  */
 export class AuthClient {
   readonly #base: string
@@ -94,9 +94,15 @@ export class AuthClient {
     }
   }
 
-  /** Every other session of the account ends; this one continues under a new cookie and CSRF token. */
+  /** Every other session of the account ends; this one continues. */
   async changePassword(current: string, next: string): Promise<void> {
     this.#session = (await (await this.#call('/password', 'POST', { current, new: next })).json()) as AuthSession
+  }
+
+  /** Ends every session of the account (this one too), its OAuth grants and app passwords. */
+  async signOutEverywhere(): Promise<void> {
+    await this.#call('/sign-out-everywhere', 'POST')
+    this.#session = null
   }
 
   async totpSetup(): Promise<TotpEnrolment> {

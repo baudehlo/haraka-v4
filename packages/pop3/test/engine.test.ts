@@ -119,12 +119,7 @@ describe('Pop3Engine framing', () => {
     assert.deepEqual(engine.push(Buffer.from('NOOP\r\n')), [])
     assert.equal(engine.buffered, 6)
     const actions = engine.submit(GREETING).map(show)
-    assert.deepEqual(actions, [
-      'W +OK ready\r\n',
-      'T pre-auth 1000',
-      'C pre-auth',
-      'E {"type":"command","command":{"name":"NOOP"}}',
-    ])
+    assert.deepEqual(actions, ['W +OK ready\r\n', 'T pre-auth 1000', 'E {"type":"command","command":{"name":"NOOP"}}'])
     assert.equal(engine.buffered, 0)
   })
 })
@@ -133,18 +128,28 @@ describe('Pop3Engine modes', () => {
   it('STLS drops bytes pipelined in the clear and resumes after the handshake (RFC 2595 §4)', () => {
     const engine = new Pop3Engine(OPTS)
     engine.submit(GREETING)
-    const [, ev] = engine.push(Buffer.from('STLS\r\nUSER evil\r\n'))
+    const [ev] = engine.push(Buffer.from('STLS\r\nUSER evil\r\n'))
     assert.deepEqual(ev && show(ev), 'E {"type":"command","command":{"name":"STLS"}}')
     const actions = engine.submit({ type: 'starttls', reply: { ok: true, text: 'go' } }).map(show)
-    assert.deepEqual(actions, ['W +OK go\r\n', 'C pre-auth', 'starttls'])
+    // the pre-auth deadline runs on through the handshake and every later command: it is set once
+    assert.deepEqual(actions, ['W +OK go\r\n', 'starttls'])
     assert.equal(engine.buffered, 0)
     assert.deepEqual(engine.push(Buffer.from('USER evil2\r\n')), [])
     const after = engine.transport({ type: 'tls-established', tls: TLS }).map(show)
-    assert.deepEqual(after, ['E {"type":"tls","tls":{"version":"TLSv1.3"}}', 'T pre-auth 1000'])
-    assert.deepEqual(engine.push(Buffer.from('CAPA\r\n')).map(show), [
-      'C pre-auth',
-      'E {"type":"command","command":{"name":"CAPA"}}',
-    ])
+    assert.deepEqual(after, ['E {"type":"tls","tls":{"version":"TLSv1.3"}}'])
+    assert.deepEqual(engine.push(Buffer.from('CAPA\r\n')).map(show), ['E {"type":"command","command":{"name":"CAPA"}}'])
+    assert.deepEqual(engine.submit({ type: 'reply', reply: { ok: true, text: 'caps' } }).map(show), ['W +OK caps\r\n'])
+  })
+
+  it('commands do not extend the pre-auth deadline: it is armed once, at the greeting', () => {
+    const engine = new Pop3Engine(OPTS)
+    assert.deepEqual(engine.submit(GREETING).map(show), ['W +OK ready\r\n', 'T pre-auth 1000'])
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(engine.push(Buffer.from('NOOP\r\n')).map(show), [
+        'E {"type":"command","command":{"name":"NOOP"}}',
+      ])
+      assert.deepEqual(engine.submit({ type: 'reply', reply: { ok: true, text: 'n' } }).map(show), ['W +OK n\r\n'])
+    }
   })
 
   it('authenticated swaps to the autologout timer (RFC 1939 §3)', () => {
@@ -186,6 +191,7 @@ describe('Pop3Engine modes', () => {
   it('message input writes the status line, then the dot-stuffed stream', async () => {
     const engine = new Pop3Engine(OPTS)
     engine.submit(GREETING)
+    engine.submit({ type: 'authenticated' })
     engine.push(Buffer.from('RETR 1\r\n'))
     const source = () =>
       new ReadableStream<Uint8Array>({

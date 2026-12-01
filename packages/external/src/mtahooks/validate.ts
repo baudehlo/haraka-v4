@@ -13,9 +13,25 @@ import { parsePointer } from './patch.ts'
 type Json = unknown
 type Tokens = readonly string[]
 
-/** `*` in a grant path or a `values` entry matches any one reference token or any run of characters. */
-export const wildcard = (pattern: string, value: string): boolean =>
-  new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 's').test(value)
+/**
+ * `*` in a grant path or a `values` entry matches any one reference token or any run of characters. Greedy
+ * left-to-right search of the literal pieces: a regex of `.*` runs backtracks exponentially on a hostile value.
+ */
+export function wildcard(pattern: string, value: string): boolean {
+  const pieces = pattern.split('*')
+  const first = pieces[0] as string
+  if (pieces.length === 1) return value === first
+  const last = pieces.at(-1) as string
+  const end = value.length - last.length
+  if (end < first.length || !value.startsWith(first) || !value.endsWith(last)) return false
+  let at = first.length
+  for (const piece of pieces.slice(1, -1)) {
+    const found = value.indexOf(piece, at)
+    if (found < 0 || found + piece.length > end) return false
+    at = found + piece.length
+  }
+  return true
+}
 
 const tokenMatch = (grant: string, token: string) => grant === '*' || grant === token
 

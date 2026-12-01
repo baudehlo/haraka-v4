@@ -141,6 +141,12 @@ export class AdminSession {
     this.#signedOut()
   }
 
+  /** `AuthClient.signOutEverywhere`, then the sign-in screen. */
+  async signOutEverywhere(): Promise<void> {
+    await this.auth.signOutEverywhere()
+    this.#signedOut()
+  }
+
   /** Re-reads the principal (after a self-service change). */
   async refresh(): Promise<void> {
     try {

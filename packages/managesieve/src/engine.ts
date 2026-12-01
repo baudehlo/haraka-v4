@@ -35,6 +35,8 @@ export interface EngineOptions {
   readonly maxLiteralBytes: number
   /** Inactivity after authentication (RFC 5804 §1.2: at least 30 minutes). */
   readonly authIdleMs: number
+  /** From the greeting to a successful AUTHENTICATE; commands do not extend it. */
+  readonly preAuthMs: number
   /** Unanswered commands before parsing stops; the driver then stops reading. */
   readonly maxPipelined: number
 }
@@ -43,10 +45,12 @@ export const DEFAULT_ENGINE_OPTIONS: EngineOptions = {
   maxLineBytes: 8192,
   maxLiteralBytes: 256 * 1024 + 1024,
   authIdleMs: 30 * 60_000,
+  preAuthMs: 60_000,
   maxPipelined: 64,
 }
 
 export const AUTH_IDLE_TIMER = 'auth-idle'
+export const PRE_AUTH_TIMER = 'pre-auth'
 
 const EMPTY = Buffer.alloc(0)
 const MAX_NUMBER = 4_294_967_295
@@ -129,6 +133,7 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
   #done = false
   #closed = false
   #authenticated = false
+  #started = false
   readonly #pending: string[] = []
   #tokens: Arg[] = []
   #lineBytes = 0
@@ -153,6 +158,10 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
 
   submit(input: ManageSieveInput): readonly EngineAction<ManageSieveEvent>[] {
     if (this.#closed) return []
+    if (!this.#started) {
+      this.#started = true
+      return [{ type: 'set-timer', name: PRE_AUTH_TIMER, ms: this.#opts.preAuthMs }, ...this.submit(input)]
+    }
     if (input.type === 'challenge') {
       this.#mode = 'sasl'
       this.#hold = false
@@ -176,7 +185,10 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
         this.#hold = false
         if (ok) {
           this.#authenticated = true
-          out.push({ type: 'set-timer', name: AUTH_IDLE_TIMER, ms: this.#opts.authIdleMs })
+          out.push(
+            { type: 'clear-timer', name: PRE_AUTH_TIMER },
+            { type: 'set-timer', name: AUTH_IDLE_TIMER, ms: this.#opts.authIdleMs },
+          )
         }
         break
       case 'UNAUTHENTICATE':

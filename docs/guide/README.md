@@ -123,6 +123,21 @@ Filters are Sieve scripts (RFC 5228). Edit them in the webmail, or with any Mana
 `fileinto`, `vacation`, `redirect`, `reject`, `imap4flags` and most RFC extensions work. A vacation reply goes once per
 sender per period.
 
+## Bounces and auto-replies
+
+Mail from the internet can carry a forged envelope sender. Haraka sends nothing to that sender after accepting the
+message unless the sender was verified: an authenticated or trusted client, an SPF `pass`, or a passing DKIM
+signature of the sender's domain (or a parent domain). Enable the `spf` and `dkim` checks in `config/plugins`;
+without them no internet sender counts as verified.
+
+- Refused before the 250: unknown and disabled mailboxes and full mailboxes at RCPT; a one-recipient message that does
+  not fit the quota or that the recipient's filter rejects, at the end of DATA.
+- Not sent to an unverified sender: bounces and delay notices, vacation replies, and bounces of forwarded mail (SRS
+  addresses). Each skipped bounce is logged with its queue id. Success notices (`NOTIFY=SUCCESS`) are never sent to an
+  unverified sender, and bounces to one carry only the headers.
+- `outbound.ini [dsn] unverified = send` sends bounces, delay notices, vacation replies and SRS bounces to unverified
+  senders again (headers only).
+
 ## AI assistants (MCP)
 
 Assistants such as Claude, VS Code or Cursor connect to `https://<mail host>/mcp` and, after you allow them in the
@@ -154,6 +169,13 @@ when that is empty, the one the server writes to `<install dir>/admin.token` at 
 server's user). The `haraka` CLI reads it; scripts on the server can too. No address is trusted without a token, not
 even localhost: a reverse proxy on the same host makes every visitor look local. Delete the file and restart to
 change it.
+
+Behind a reverse proxy, set `http.ini [main] trusted_proxies` to the proxy's address (and `proxy_header = forwarded`
+if it sends RFC 7239 `Forwarded`); otherwise bans and rate limits see every visitor as the proxy.
+
+"Sign out everywhere" ends every web session, OAuth grant and app password of an account: in webmail Settings, in the
+admin UI (My account, or an account's page for operators), or `haraka-auth user sign-out-everywhere`. A password change
+does the same except for the current session and app passwords.
 
 ## Backups
 

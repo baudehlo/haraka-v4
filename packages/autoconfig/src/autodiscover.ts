@@ -9,9 +9,22 @@ export interface PoxRequest {
   readonly schema: string | null
 }
 
-const tag = (body: string, name: string): string | null => {
-  const m = new RegExp(`<(?:\\w+:)?${name}>\\s*([^<]*?)\\s*</(?:\\w+:)?${name}>`).exec(body)
-  return m ? (m[1] as string) : null
+/**
+ * The trimmed text of the first `<name>` (any prefix) whose next tag is its end tag. A scan from each start tag to
+ * the next `<`: one regex for the whole element was cubic on a run of white space (the body is unauthenticated).
+ */
+function tag(body: string, name: string): string | null {
+  const open = new RegExp(`<(?:\\w+:)?${name}>`, 'g')
+  const close = new RegExp(`</(?:\\w+:)?${name}>`, 'y')
+  for (let m = open.exec(body); m !== null; m = open.exec(body)) {
+    const start = m.index + m[0].length
+    const lt = body.indexOf('<', start)
+    if (lt < 0) return null
+    close.lastIndex = lt
+    if (close.test(body)) return body.slice(start, lt).trim()
+    open.lastIndex = lt
+  }
+  return null
 }
 
 /** The two fields of an Autodiscover POX request this server reads ([MS-OXDSCLI] 2.2.3). */

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import dgram from 'node:dgram'
+import { Resolver } from 'node:dns/promises'
 import { PassThrough, Writable } from 'node:stream'
 import { describe, it } from 'node:test'
 import { createConfigLoader } from '@haraka/config'
@@ -346,7 +348,7 @@ describe('metrics, dns, notes, routes, config helpers', () => {
     const mid = new AbortController()
     const pending = slow.resolve('x', 'A', mid.signal)
     mid.abort()
-    await assert.rejects(pending, (e: { temporary: boolean }) => e.temporary)
+    await assert.rejects(pending, { name: 'AbortError' })
     const live = new AbortController()
     assert.equal((await dns.resolve('x', 'A', live.signal)).authenticated, false)
     const plain = systemResolver(
@@ -357,6 +359,26 @@ describe('metrics, dns, notes, routes, config helpers', () => {
       }) as never,
     )
     await assert.rejects(plain.resolve('x', 'A'), /DNS_FAILED|A x/)
+  })
+
+  it('an aborted lookup leaves the other queries of the shared resolver running', async () => {
+    // a DNS server that never answers: each query ends by the resolver's own timeout
+    const silent = dgram.createSocket('udp4')
+    await new Promise<void>((r) => silent.bind(0, '127.0.0.1', r))
+    try {
+      const resolver = new Resolver({ timeout: 300, tries: 1 })
+      resolver.setServers([`127.0.0.1:${silent.address().port}`])
+      const dns = systemResolver(resolver)
+      const gone = new AbortController()
+      const mine = dns.resolve('a.example', 'A', gone.signal)
+      const theirs = dns.resolve('b.example', 'A', new AbortController().signal)
+      gone.abort()
+      await assert.rejects(mine, { name: 'AbortError' })
+      // before: resolver.cancel() ended this one too, as ECANCELLED
+      await assert.rejects(theirs, { code: 'DNS_ETIMEOUT' })
+    } finally {
+      silent.close()
+    }
   })
 
   it('notes keep JSON only; hook table defaults; mount matching', () => {

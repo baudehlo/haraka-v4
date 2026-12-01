@@ -78,6 +78,7 @@ import {
 import { systemResolver } from './dns.ts'
 import { createHookTable } from './hook-table.ts'
 import type { HarakaHooks } from './hooks.ts'
+import { proxyTrust } from './client-address.ts'
 import { matchMount, type RunningHttp, startHttp } from './http.ts'
 import { injectConnection } from './inject.ts'
 import { bundledPlugins } from '@haraka/plugin-bundled'
@@ -99,6 +100,7 @@ import {
   DEFAULT_MAX_CONNECTIONS,
   DEFAULT_MAX_CONNECTIONS_PER_IP,
   type HarakaService,
+  type HttpClient,
   type HttpMount,
   type ListenSpec,
   type ServiceContext,
@@ -473,7 +475,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
           maxDataLine: 992,
           maxMessageBytes: smtpCfg.main.max_message_bytes,
           maxErrors: smtpCfg.main.max_errors,
-          limits: {},
+          limits: smtpCfg.main.max_recipients > 0 ? { RCPTMAX: smtpCfg.main.max_recipients } : {},
           bareLineEndings: smtpCfg.main.bare_lf,
           earlyTalkerDelayMs: smtpCfg.main.early_talker_delay,
         },
@@ -508,7 +510,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   const adminToken =
     httpCfg.admin.token || (root === null ? randomBytes(32).toString('base64url') : ensureAdminToken(root))
   const forbidden = () => new Response('operator role required\n', { status: 403 })
-  const authorize = async (mount: HttpMount, request: Request, peer: string): Promise<Response | null> => {
+  const authorize = async (mount: HttpMount, request: Request, client: HttpClient): Promise<Response | null> => {
     if (mount.auth !== 'operator') return null
     const p = new URL(request.url).pathname
     if (PROBES.has(p)) return null
@@ -517,20 +519,17 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     // an s-auth web session (cookie with CSRF, or a session Bearer token) of a principal with the operator role
     const web = registry.find(webAuthServiceRef)
     if (web) {
-      const verified = await web.verifyRequest(request, { ip: peer })
+      const verified = await web.verifyRequest(request, client)
       if (verified.ok) return verified.principal.roles?.includes('operator') ? null : forbidden()
       if (verified.response.status !== 401) return verified.response
     }
     return new Response('operator credentials required\n', { status: 401, headers: { 'www-authenticate': 'Bearer' } })
   }
-  const IN_PROCESS = 'in-process'
+  const IN_PROCESS: HttpClient = { ip: 'in-process', secure: true }
   registry.provide(httpDispatchRef, async (request, signal) => {
     const mount = matchMount(mounts(), new URL(request.url).pathname)
     if (mount === undefined) return new Response('not found\n', { status: 404 })
-    return (
-      (await authorize(mount, request, IN_PROCESS)) ??
-      mount.handle(request, signal ?? drain.signal, { ip: IN_PROCESS, secure: true })
-    )
+    return (await authorize(mount, request, IN_PROCESS)) ?? mount.handle(request, signal ?? drain.signal, IN_PROCESS)
   })
 
   // --- the Server
@@ -668,6 +667,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
           accessLog: httpCfg.main.access_log,
           maxConnections: httpCfg.main.max_connections,
           maxConnectionsPerIp: httpCfg.main.max_connections_per_ip,
+          proxies: proxyTrust(httpCfg.main.trusted_proxies, httpCfg.main.proxy_header),
         })
       }
       state = 'listening'

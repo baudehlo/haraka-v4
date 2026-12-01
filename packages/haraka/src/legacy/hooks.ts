@@ -1,0 +1,154 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects are untyped
+import { type Decision, discard, type RecordedDecision, reject, tempfail } from '@haraka/core'
+import {
+  type AddressShape,
+  bounceParams,
+  deferredParams,
+  deliveredParams,
+  type HMailItem,
+  type LegacyResult,
+  mxHosts,
+  toShape,
+} from '@haraka/legacy'
+import type { MxHost } from '@haraka/queue'
+import constants from 'haraka-constants'
+
+const { cont, ok, deny, denysoft, delay, denydisconnect, denysoftdisconnect } = constants
+
+/** The compat object v3 passes as a hook's second argument; the hook's context must carry it. */
+export type V3Target = 'connection' | 'server' | 'hmail'
+
+/**
+ * One v3 hook's call: `plugin[method](next, <on>, params)` (plugins.js run_next_hook), and, where the hook's
+ * `<hook>_respond` in v3 differs from the generic verdict mapping, how v3 read the verdict.
+ */
+export interface V3Signature {
+  readonly on: V3Target
+  /** v3's positional params, from the v4 hook arguments and the compat object. */
+  readonly params: (args: readonly unknown[], on: any, shape: AddressShape) => unknown
+  /** The decision (or provided value) v3's `<hook>_respond` acted on; undefined continues. */
+  readonly answer?: (r: LegacyResult, args: readonly unknown[]) => Decision | readonly MxHost[] | undefined
+}
+
+const v3Params = (params: Readonly<Record<string, string | true>>) => {
+  const out: Record<string, string | null> = {}
+  for (const [k, v] of Object.entries(params)) out[k] = v === true ? null : v
+  return out
+}
+
+/**
+ * v3 `deny` params (plugins.js run_next_hook): `[retval, msg, plugin, method, params, hook]`. A legacy refusal keeps
+ * its own verdict; a native one maps back to the v3 constant its action and disconnect flag stand for.
+ */
+function denyParams(denied: RecordedDecision, verdicts: WeakMap<object, LegacyResult>): unknown[] {
+  const v3 = verdicts.get(denied.decision)
+  const d = denied.decision as { action: string; text?: unknown; disconnect?: boolean }
+  const retval =
+    v3?.retval ??
+    (d.action === 'reject' ? (d.disconnect ? denydisconnect : deny) : d.disconnect ? denysoftdisconnect : denysoft)
+  return [
+    retval,
+    v3 ? v3.msg : d.text,
+    denied.decidedBy.plugin,
+    v3?.method ?? denied.decidedBy.hook,
+    null,
+    denied.decidedBy.hook,
+  ]
+}
+
+const seconds = (msg: unknown): number | undefined => {
+  const n = Number.parseInt(String(msg), 10)
+  return Number.isNaN(n) || n < 0 ? undefined : n
+}
+
+const lastRcpt = (txn: any) => txn.rcpt_to[txn.rcpt_to.length - 1]
+
+/**
+ * Every hook v3.4.2 runs (`run_hooks` in connection.js, server.js, logger.js, plugins.js and outbound/), with v3's
+ * call shape. A v3 plugin's hook outside this table never ran in v3 and is not wrapped. Compat objects are built from
+ * the v4 hook context: a session's Connection, the server, or an HMailItem over the delivery attempt.
+ */
+export function v3Hooks(verdicts: WeakMap<object, LegacyResult>): Readonly<Record<string, V3Signature>> {
+  const first = (args: readonly unknown[]) => args[0]
+  const none = () => undefined
+  const conn = (params: V3Signature['params'] = first): V3Signature => ({ on: 'connection', params })
+  const server = (params: V3Signature['params'] = first): V3Signature => ({ on: 'server', params })
+  return {
+    init_master: server((_args, s) => s),
+    init_child: server((_args, s) => s),
+    init_http: server(),
+    init_wss: server(),
+    // v3 passes the logger; v4 never runs `log` for v3 plugins (they log through the v3 logger)
+    log: server(),
+    connect_init: conn(),
+    lookup_rdns: conn(),
+    connect: conn(),
+    capabilities: conn(),
+    unrecognized_command: conn((args) => [args[0], args[1]]),
+    helo: conn(),
+    ehlo: conn(),
+    vrfy: conn(),
+    noop: conn(),
+    rset: conn(),
+    quit: conn(),
+    mail: conn((args, c, shape) => [
+      toShape(c.transaction.mail_from, shape),
+      v3Params(args[1] as Record<string, string | true>),
+    ]),
+    rcpt: conn((args, c, shape) => [
+      toShape(lastRcpt(c.transaction), shape),
+      v3Params((args[0] as { params: Record<string, string | true> }).params),
+    ]),
+    rcpt_ok: conn((_args, c, shape) => toShape(lastRcpt(c.transaction), shape)),
+    data: conn(),
+    data_post: conn(),
+    max_data_exceeded: conn(),
+    queue: conn(),
+    queue_outbound: conn(),
+    queue_ok: conn((args) => (args[0] as { text?: string } | undefined)?.text),
+    reset_transaction: conn(),
+    disconnect: conn(),
+    deny: conn((args) => denyParams(args[0] as RecordedDecision, verdicts)),
+    // v3 ran it on `{ transaction }` (outbound/index.js send_trans_email); the session's Connection carries the same
+    pre_send_trans_email: conn(none),
+    send_email: {
+      on: 'hmail',
+      params: none,
+      // hmail.js send_email_respond: only DELAY changes anything; every other verdict goes on to get_mx
+      answer: (r) =>
+        r.retval === delay
+          ? tempfail(451, '4.4.7', `delayed by ${r.plugin}`, { retryAfter: seconds(r.msg) ?? 0 })
+          : undefined,
+    },
+    get_mx: {
+      on: 'hmail',
+      params: first,
+      // hmail.js get_mx_respond
+      answer: (r, args) => {
+        const domain = args[0] as string
+        if (r.retval === ok) return mxHosts(r.msg, domain)
+        if (r.retval === deny) return reject(550, '5.1.2', `No MX for ${domain}`)
+        if (r.retval === denysoft) return tempfail(450, '4.1.2', `Temporary MX lookup error for ${domain}`)
+        return undefined
+      },
+    },
+    deferred: {
+      on: 'hmail',
+      params: (args, h: HMailItem) => deferredParams(h, args[0] as { delayMs: number; error: string }),
+      // hmail.js deferred_respond: CONT keeps the delay, DENYSOFT <seconds> replaces it, any other verdict drops the mail
+      answer: (r) => {
+        if (r.retval === cont) return undefined
+        if (r.retval !== denysoft) return discard(`deferred: ${r.plugin} answered ${constants.translate(r.retval)}`)
+        const s = seconds(r.msg)
+        return s === undefined ? undefined : tempfail(451, '4.4.7', `retry in ${s}s`, { retryAfter: s })
+      },
+    },
+    bounce: {
+      on: 'hmail',
+      params: (args, h: HMailItem, shape) => bounceParams(h, args[0] as never, args[1] as never, shape),
+      // hmail.js bounce_respond: any verdict but CONT sends no bounce
+      answer: (r) => (r.retval === cont ? undefined : discard(`bounce: ${r.plugin} suppressed the DSN`)),
+    },
+    delivered: { on: 'hmail', params: (args, h: HMailItem, shape) => deliveredParams(h, args[0] as never, shape) },
+  }
+}

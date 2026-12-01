@@ -9,11 +9,12 @@ import type {
   PrincipalKind,
   PrincipalRole,
   Quota,
+  StoredCredential,
 } from '../directory.ts'
 import { DirectoryError } from '../directory/errors.ts'
 import type { ClientInfo } from './http.ts'
 import { HttpError, json, noContent, problem, readBody } from './http.ts'
-import type { SessionStore } from './sessions.ts'
+import type { CredentialChange, Credentials } from '../credentials.ts'
 import type { VerifiedRequest, WebAuth } from './web-auth.ts'
 import { sharingRoutes } from './sharing-admin.ts'
 
@@ -32,6 +33,8 @@ interface Caller {
   readonly operator: boolean
   /** The tenant a tenant-admin manages. */
   readonly tenant: TenantId | null
+  /** The caller's session token: a change to its own credentials keeps that session. */
+  readonly token: string | null
 }
 
 interface RouteContext {
@@ -52,8 +55,8 @@ export interface DirectoryRoute {
 
 export interface AdminApiOptions {
   readonly directory: DirectoryBackend
+  /** Its `credentials` take every credential change the API makes. */
   readonly webAuth: WebAuth
-  readonly sessions: SessionStore
   readonly bans?: BanAdmin
   readonly minPasswordLength?: number
   /** Every change made through the API is logged here (an audit trail): who, what, the result. */
@@ -137,7 +140,7 @@ export class AdminApi {
   readonly routes: readonly DirectoryRoute[]
   readonly #dir: DirectoryBackend
   readonly #web: WebAuth
-  readonly #sessions: SessionStore
+  readonly #changes: Credentials
   readonly #bans: BanAdmin | undefined
   readonly #minPassword: number
   readonly #log: Logger | undefined
@@ -148,7 +151,7 @@ export class AdminApi {
     this.#sharing = options.sharing
     this.#dir = options.directory
     this.#web = options.webAuth
-    this.#sessions = options.sessions
+    this.#changes = options.webAuth.credentials
     this.#bans = options.bans
     this.#minPassword = options.minPasswordLength ?? 8
     this.routes = this.#build()
@@ -206,9 +209,21 @@ export class AdminApi {
     return password
   }
 
-  async #setPassword(id: PrincipalId, body: Record<string, unknown>, signal: Cancellable) {
-    await this.#admin.setPassword(id, this.#password(body), signal)
-    await this.#sessions.revokeAll(id, signal)
+  /** `Credentials.changed` for `id`; the caller's own session stays when it changed its own credentials. */
+  #changed(caller: Caller, id: PrincipalId, change: CredentialChange, signal: Cancellable): Promise<void> {
+    const keep = caller.principal.id === id ? caller.token : null
+    return this.#changes.changed(id, change, { keep, signal })
+  }
+
+  async #revokeCredential(caller: Caller, id: PrincipalId, credential: StoredCredential, signal: Cancellable) {
+    await this.#admin.revokeCredential(id, credential.id, signal)
+    const change =
+      credential.kind === 'app-password'
+        ? 'app-password'
+        : credential.kind === 'totp' || credential.kind === 'webauthn'
+          ? 'second-factor'
+          : 'password'
+    await this.#changed(caller, id, change, signal)
   }
 
   async #appPassword(id: PrincipalId, body: Record<string, unknown>, signal: Cancellable): Promise<Response> {
@@ -322,18 +337,24 @@ export class AdminApi {
           ctx.signal,
         )
         const updated = await this.#admin.upsertPrincipal({ ...input, id: base.id }, ctx.signal)
-        if (updated.disabled && !base.disabled) await this.#sessions.revokeAll(base.id, ctx.signal)
+        if (updated.disabled && !base.disabled) await this.#changed(ctx.caller, base.id, 'disabled', ctx.signal)
         return json(updated)
       }),
       route('DELETE', 'directory/principals/:id', 'tenant', async (ctx) => {
         const p = await this.#managed(ctx.caller, ctx.params.id as string, ctx.signal)
         await this.#admin.deletePrincipal(p.id, ctx.signal)
-        await this.#sessions.revokeAll(p.id, ctx.signal)
+        await this.#changed(ctx.caller, p.id, 'deleted', ctx.signal)
         return noContent()
       }),
       route('PUT', 'directory/principals/:id/password', 'tenant', async (ctx) => {
         const p = await this.#managed(ctx.caller, ctx.params.id as string, ctx.signal)
-        await this.#setPassword(p.id, await body(ctx), ctx.signal)
+        await this.#admin.setPassword(p.id, this.#password(await body(ctx)), ctx.signal)
+        await this.#changed(ctx.caller, p.id, 'password', ctx.signal)
+        return noContent()
+      }),
+      route('POST', 'directory/principals/:id/sign-out-everywhere', 'tenant', async (ctx) => {
+        const p = await this.#managed(ctx.caller, ctx.params.id as string, ctx.signal)
+        await this.#changed(ctx.caller, p.id, 'sign-out-everywhere', ctx.signal)
         return noContent()
       }),
       route('GET', 'directory/principals/:id/credentials', 'tenant', async ({ caller, params, signal }) =>
@@ -345,7 +366,10 @@ export class AdminApi {
       }),
       route('DELETE', 'directory/principals/:id/credentials/:credential', 'tenant', async (ctx) => {
         const p = await this.#managed(ctx.caller, ctx.params.id as string, ctx.signal)
-        await this.#admin.revokeCredential(p.id, ctx.params.credential as string, ctx.signal)
+        const own = (await this.#dir.credentials?.(p.id, ctx.signal)) ?? []
+        const target = own.find((c) => c.id === ctx.params.credential)
+        if (!target) throw notFound()
+        await this.#revokeCredential(ctx.caller, p.id, target, ctx.signal)
         return noContent()
       }),
       route('GET', 'directory/aliases', 'tenant', async ({ caller, query, signal }) => {
@@ -394,7 +418,7 @@ export class AdminApi {
         const target = own.find((c) => c.id === ctx.params.credential)
         // Password and TOTP have their own flows under /auth; here app passwords and passkeys are revoked.
         if (target?.kind !== 'app-password' && target?.kind !== 'webauthn') throw notFound()
-        await this.#admin.revokeCredential(ctx.caller.principal.id, target.id, ctx.signal)
+        await this.#revokeCredential(ctx.caller, ctx.caller.principal.id, target, ctx.signal)
         return noContent()
       }),
       route('GET', 'bans', 'operator', async () => json({ items: await this.#banService().list() })),
@@ -459,6 +483,7 @@ export class AdminApi {
       principal: auth.principal,
       operator: roles.includes('operator'),
       tenant: roles.includes('tenant-admin') ? auth.principal.tenant : null,
+      token: auth.session ? auth.token : null,
     }
   }
 

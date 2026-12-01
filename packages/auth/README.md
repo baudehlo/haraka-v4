@@ -26,14 +26,24 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
   (`routedDirectory`).
 - OIDC: verifies JWTs from one issuer (discovery, JWKS, `iss`/`aud`/`exp`, scope) for OAUTHBEARER, XOAUTH2 and
   Bearer requests.
-- Web sessions at `/auth` (`login`, `token`, `logout`, `session`, `password`, `totp/*`, `webauthn/*`): cookie, Bearer
-  and Basic, CSRF checks (also on cookie WebSocket handshakes), idle and absolute lifetimes. Basic needs the client's
-  IP and TLS, or a loopback peer.
+- Web sessions at `/auth` (`login`, `token`, `logout`, `session`, `password`, `sign-out-everywhere`, `totp/*`,
+  `webauthn/*`): cookie, Bearer and Basic, CSRF checks (also on cookie WebSocket handshakes), idle and absolute
+  lifetimes. Basic needs the client's IP and TLS, or a loopback peer.
+- Credential changes: every one (password set or reset, TOTP enrolled or removed, passkey or app password revoked,
+  account disabled or deleted, sign out everywhere; admin API, `/auth` and CLI) goes through
+  `Credentials.changed(principal, change, { keep })`. It starts a new credential generation: web sessions (except the
+  one that made the change), OAuth grants and password or token logins made before end; app passwords stay, and
+  revoking one ends only what it opened; sign out everywhere also revokes every app password.
+  `Authenticator.current(identity)` / `SaslService.holds(identity)` tell whether a login still holds; IMAP and JMAP
+  push channels ask on each change (`credentialEventsRef`, in process) and every 60 s.
+- LDAP: an unknown login makes the LDAP server do what a wrong password does (the same searches, then a bind on a
+  fresh connection for a non-existent DN).
 - `WebAuth.verifyRequest(request, info, signal, { appPasswords })`: app passwords, and tokens made from them, are
   accepted only with `appPasswords: true` (JMAP, DAV); every other route refuses them (403 `app-password-not-allowed`).
 - Passkeys (WebAuthn): registration (discoverable credentials) and passwordless sign-in without a username;
   CBOR/COSE/assertion checks on `node:crypto` (ES256, EdDSA, RS256).
-- Admin API: `/api/v1/directory/*`, `/api/v1/me/*`, `/api/v1/bans/*` with operator, tenant and user scopes; every
+- Admin API: `/api/v1/directory/*` (incl. `POST principals/:id/sign-out-everywhere`), `/api/v1/me/*`,
+  `/api/v1/bans/*` with operator, tenant and user scopes; every
   change is logged under `[admin]`. A tenant admin writes only its tenant's addresses (incl. `*@domain`), logins in
   address form and members. The directory refuses a login equal to another principal's address and the reverse.
 - OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint): RFC 8414 metadata at
@@ -51,6 +61,7 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 
 - Service: `service` / `authServiceFactory` (the `ServiceFactory`), `createAuthService(ctx, seams?)`. Provides
   `saslServiceRef` (`auth.sasl`), `directoryServiceRef` (`auth.directory`), `webAuthServiceRef` (`auth.web`),
+  `credentialEventsRef` (`auth.credentials`),
   `oauthServiceRef` (`auth.oauth`, unless `[oauth] enabled = false`), and,
   when bans are enabled, `authFailureSinkRef` (`auth.failures`) and `banServiceRef`. Uses `kvServiceRef` when
   `[kv] backend = auto` and the server has one. HTTP mounts: `/auth`, `/api/v1/directory`, `/api/v1/me`,
@@ -73,7 +84,8 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 
 ```sh
 node packages/auth/src/cli.ts -c <config-dir> user add alice@example.com --password-stdin
-# user passwd|enable|disable|del|list, domain add|list, alias add|del, app-password, resolve
+# user passwd|enable|disable|del|sign-out-everywhere|list, domain add|list, alias add|del, app-password, resolve
+# (passwd, disable, del and sign-out-everywhere end the running server's sessions through the shared KV)
 ```
 
 ## Configuration

@@ -139,11 +139,12 @@ export interface OutboundHooks {
   /** NEW: computes the per-message TLS policy for this attempt. */
   tls_policy: TransformSpec<DeliveryContext, TlsPolicy>
   /**
-   * v3 deleted the mail on anything but CONT/DENYSOFT (01 §10 C2). Native: `discard` must be explicit; any other
-   * return keeps the deferral.
+   * v3 deleted the mail on anything but CONT/DENYSOFT (01 §10 C2). Native: `discard` must be explicit; `tempfail` with
+   * `retryAfter` replaces the retry delay (v3 DENYSOFT <seconds>); any other return keeps the deferral.
    */
-  deferred: DecideSpec<DeliveryContext, [info: DeferInfo], 'discard'>
-  bounce: ObserveSpec<DeliveryContext, [error: Reply, rcpts: readonly QueueRecipient[]]>
+  deferred: DecideSpec<DeliveryContext, [info: DeferInfo], 'discard' | 'tempfail'>
+  /** Runs before the DSN is queued; `discard` sends none (v3: any verdict but CONT). */
+  bounce: DecideSpec<DeliveryContext, [error: Reply, rcpts: readonly QueueRecipient[]], 'discard'>
   delivered: ObserveSpec<DeliveryContext, [report: DeliveryReport]>
   /** NEW: the attempt ended in a `send_email` DELAY. */
   delayed: ObserveSpec<DeliveryContext, [info: DelayInfo]>

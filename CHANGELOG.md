@@ -26,6 +26,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(legacy): load v3 renamed plugin names
 - feat(plugin-bundled): native auth_proxy and auth_bridge
 - feat(plugin-bundled): native auth_vpopmaild
+- fix(legacy): run v3 outbound hooks on an HMailItem
+- feat(outbound): bounce hook can suppress the DSN
+- feat(outbound): deferred tempfail sets the retry delay
+- fix(outbound): deliver to an lmtp MX with LMTP
+- fix(haraka): run pre_send_trans_email on relayed mail
 - fix(vpopmaild): refuse CR/LF and spaces in logins
 - fix(auth): refuse control characters in credentials
 - feat(core): add assertLineSafe and assertHeaderField
@@ -57,6 +62,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(auth): cap and cache client metadata fetches
 - fix(auth): replayed OAuth tokens end the grant
 - fix(jmap,dav): directory Basic through the Authenticator
+- fix(auth): credential changes end old sessions
+- feat(auth): sign out everywhere
+- feat(haraka): add http.ini trusted_proxies
+- fix(auth): LDAP decoy bind for unknown logins
 - fix(security): guard server-side fetches (SSRF)
 - fix(security): inert types for JMAP downloads
 - fix(security): nosniff and DENY on every response
@@ -76,6 +85,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(outbound): at most 10 MX addresses per attempt
 - feat(http): connection caps for the HTTP listener
 - fix(external): cap milter modifications, linear reader
+- fix(groupware): linear iCalendar/vCard parameter parsing
+- fix(dns): an aborted lookup cancels only itself
+- fix(pop3,managesieve): pre-auth deadline set once
+- feat(smtp): max_recipients per transaction (452 4.5.3)
+- fix(autoconfig): no regex over Autodiscover bodies
+- fix(imap): LIST patterns through RE2
+- fix(external): linear MTA Hooks glob matching
+- feat(outbound): [dsn] unverified, no backscatter DSNs
+- feat(haraka): refuse known failures at RCPT and DATA
+- feat(sieve): no vacation to unverified senders
+- feat(sieve): refuse bounces to unverified SRS senders
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts

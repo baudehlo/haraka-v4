@@ -26,17 +26,24 @@ import {
 
 /** jCal parameters from raw ones: VALUE is taken out (RFC 7265 §3.5.1), repeated names merge, lists become arrays. */
 export function jcalParams(raw: readonly RawParam[]): { params: JCalParameters; valueType: string | null } {
-  const params: Record<string, string | string[]> = {}
   let valueType: string | null = null
+  // one list per name, appended in place: copying it per repeat was quadratic in a hostile line
+  const lists = new Map<string, string[]>()
   for (const p of raw) {
     if (p.name === 'value') {
       valueType = (p.values[0] ?? '').toLowerCase()
       continue
     }
-    const prev = params[p.name]
-    const values = prev === undefined ? [...p.values] : [...(Array.isArray(prev) ? prev : [prev]), ...p.values]
-    params[p.name] = values.length === 1 ? (values[0] as string) : values.length === 0 ? '' : values
+    let list = lists.get(p.name)
+    if (list === undefined) {
+      list = []
+      lists.set(p.name, list)
+    }
+    for (const v of p.values) list.push(v)
   }
+  const params: Record<string, string | string[]> = {}
+  for (const [name, values] of lists)
+    params[name] = values.length === 1 ? (values[0] as string) : values.length === 0 ? '' : values
   return { params, valueType }
 }
 

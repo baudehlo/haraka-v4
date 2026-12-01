@@ -15,7 +15,7 @@ describe('admin API: account shares and sharing settings', () => {
     f = await fixture()
     w = await openWorld(memorySharingHarness)
     sharing = w.sharing
-    api = new AdminApi({ directory: f.dir, webAuth: {} as never, sessions: {} as never, sharing: () => sharing })
+    api = new AdminApi({ directory: f.dir, webAuth: {} as never, sharing: () => sharing })
   })
   after(async () => {
     await w.close()
@@ -35,6 +35,7 @@ describe('admin API: account shares and sharing settings', () => {
       principal,
       operator: roles.includes('operator'),
       tenant: roles.includes('tenant-admin') ? principal.tenant : null,
+      token: null,
     }
     const res = await api.run(found.route, found.params, request, caller, undefined)
     return {

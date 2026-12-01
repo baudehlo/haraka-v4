@@ -1,6 +1,6 @@
 # Haraka v4: state (updated 2026-11-30)
 
-`main` at the latest commit passes `npm run ci`: 5,616 tests and the full coverage gate (≥95% per package, 100% on the
+`main` at the latest commit passes `npm run ci`: 5,880 tests and the full coverage gate (≥95% per package, 100% on the
 pure packages). Key decisions and how to change them: `docs/decisions/README.md` (N1–N17, plus one decision file per
 area).
 
@@ -75,3 +75,11 @@ Verified by hand this morning:
 - **Q3 (repo layout)** is still open with Matt Simerson. The code is in one local repo with no remote.
 - **Process lesson:** 10 agents and their sub-agents overloaded the Mac and then hit the provider rate limit at 22:45.
   Run about 5 at a time (N12).
+
+## Security review (2026-12-01)
+
+Four reviewers (auth, access, input, web) plus follow-ups; every finding fixed for its class at one choke point, with
+tests that failed first. Findings, sound areas and residual risks: `docs/sec-auth/`, `docs/sec-auth2/`,
+`docs/sec-access/`, `docs/sec-input/`, `docs/sec-web/`, `docs/x-crlf/AUDIT.md`, `docs/x-backscatter/`. Shared guards:
+`@haraka/core` `assertLineSafe`/`assertHeaderField`/`public-net` (SSRF), the ReDoS gate (`tools/redos/`), the store's
+SharingService views, `Credentials.changed`, the client-address function, connection caps and body/memory budgets.

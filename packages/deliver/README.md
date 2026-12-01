@@ -26,6 +26,15 @@ the server process and, when configured, an LMTP listener for an external MTA.
   outcomes to `delivered`/`bounced`/`deferred`, retries on `LOCAL_RETRY_SCHEDULE`, bounces 550 5.4.7 past it.
   `report` gets the attempt's final recipients before the queue records them; the server's `deliver` service passes
   the outbound DSN reporter, so bounces (and NOTIFY=SUCCESS notices) reach the sender (RFC 5321 §6.1, RFC 3464).
+- Refusal before acceptance (`DeliverService.refusal`, provided to the SMTP session as `recipientCheckRef`): what
+  delivery would certainly refuse, found without side effects. At RCPT (no message): a disabled mailbox, an alias
+  loop, a mailbox at its message limit or with no byte left (552 5.2.2). At end of DATA (with the message): the size
+  against the quota and the account's Sieve `reject`/`ereject` (550 5.7.1 with the reason when it is printable ASCII,
+  RFC 5429 §2.1.1). An address reaching several accounts is refused only when all refuse; forwards, unknown branches
+  and `deliver_resolve` plugins (they need a queue item) mean no refusal.
+- Unverified senders (docs/x-backscatter): `senderAuth`, `senderVerified` and `mayReply` decide from the queue item's
+  `sender_auth` note; with `unverified = drop` (the option, default) the Sieve run gets `autoReply: false`, so no
+  vacation response goes to an unverified sender.
 - LMTP-in (`createLmtpHandler`): an RFC 2033 listener straight into the delivery step, one reply per recipient,
   nothing queued.
 - LMTP-out (`createLmtpStoreTransport`): an `OutboundTransport` handing mail to an external store over LMTP.
@@ -34,8 +43,12 @@ the server process and, when configured, an LMTP listener for an external MTA.
 
 ## Public API
 
-- `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`); options include `directory`,
-  `store`, `log`, `kernel`, `sieve`, `forward`, `junk`, `shared`.
+- `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`, `refusal({ rcpt, message, log,
+  signal })`); options include `directory`, `store`, `log`, `kernel`, `sieve`, `forward`, `junk`, `shared`,
+  `unverified` (`() => 'drop' | 'send'`, default `drop`).
+- `recipientCheckRef` (service ref for `refusal`), `PendingMessage`.
+- Sender verdict: `SENDER_AUTH_NOTE` (`sender_auth`), `SenderAuth`, `senderAuth`, `senderVerified`, `mayReply`,
+  `dkimAligned`, `unverifiedReason`, `UnverifiedPolicy`.
 - `sharedFolders({ sharing, directory, namespaces? })` → `SharedFolders` (`target(principal, name)`: a `PostTarget`,
   `personal`, or null).
 - `startLocalDelivery({ queue, deliver, log, concurrency?, leaseMs?, retrySchedule?, classes?, report?, onAttemptEnd? })`,
@@ -80,6 +93,8 @@ node --test 'packages/deliver/test/**/*.test.ts'
 - Local DSNs need the `outbound` service in config/services; without it the `deliver` service warns at start and
   sends none. No delay notices for local deferrals.
 - An attempt whose outcome cannot be recorded is retried on the next wake-up after its lease expires (no timer).
+- The check before acceptance skips `deliver_resolve`, `deliver_sieve` and `deliver_classify` plugins: delivery may
+  still refuse what the check accepted (its DSN then follows the backscatter rule).
 - LMTP-out has no TLS and no connection reuse; LMTP-in has no STARTTLS or AUTH (run it on a private socket).
 
 Details: [docs/s-server/deliver.md](../../docs/s-server/deliver.md), [docs/s-sieve/STATUS.md](../../docs/s-sieve/STATUS.md).

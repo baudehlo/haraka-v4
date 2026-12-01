@@ -69,6 +69,11 @@ export interface SaslService {
   start(mechanism: MechanismName, ctx: SaslContext): SaslExchange | null
   /** IMAP LOGIN and POP3 USER/PASS: a PLAIN exchange without the framing. */
   verifyPassword(username: string, password: string, ctx: SaslContext, signal?: Cancellable): Promise<AuthResult>
+  /**
+   * Whether the login that gave `identity` still holds (`Authenticator.current`): long sessions ask again after a
+   * credential change. Absent: a login holds until the session ends.
+   */
+  holds?(identity: AuthIdentity, signal?: Cancellable): Promise<boolean>
 }
 
 export type AuthResult =

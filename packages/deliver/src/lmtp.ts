@@ -18,6 +18,7 @@ import type { DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { toAddress } from './address.ts'
 import type { DeliverService, RecipientOutcome } from './index.ts'
 import { reply } from './replies.ts'
+import { SENDER_AUTH_NOTE } from './sender.ts'
 
 export interface LmtpHandlerOptions {
   readonly deliver: DeliverService
@@ -84,7 +85,8 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
       mailFrom: txn.from,
       mailParams: txn.params,
       rcpts: txn.rcpts.map((r) => ({ address: r.address, params: r.params, status: 'pending', attempts: 0 })),
-      notes: {},
+      // the front MTA is a trusted relay: it accepted the mail and owns the backscatter policy (docs/x-backscatter D8)
+      notes: { [SENDER_AUTH_NOTE]: { verified: true, by: 'relay', spf: null } },
       origin: { session: conn.id, txn: txn.id, remoteIp: conn.info.remote.ip, auth: null },
       size: txn.chunks.reduce((n, c) => n + c.byteLength, 0),
       queuedAt: now(),

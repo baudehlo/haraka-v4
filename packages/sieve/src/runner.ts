@@ -105,7 +105,7 @@ const clampPeriod = (seconds: number | null, p: PeriodLimits) =>
  * message, then the side effects the delivery step does not do itself (vacation, notify, duplicate tracking). The
  * returned actions are those the step executes: keep, fileinto, redirect, discard, reject.
  */
-export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
+export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunner> & {
   /** Runs a source against one message: what `run` does, for tests and the admin "try a script" view. */
   evaluate(source: string, input: SieveInput, signal?: Cancellable): Promise<readonly SieveAction[]>
 } {
@@ -182,12 +182,9 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
     }
   }
 
-  async function execute(
-    source: string | null,
-    input: SieveInput,
-    signal?: Cancellable,
-  ): Promise<readonly SieveAction[]> {
-    const { account, log } = input
+  /** Runs the script without side effects: what it would do, and what the side effects need. */
+  async function interpret(source: string | null, input: SieveInput, signal?: Cancellable) {
+    const { account } = input
     const bytes = await readAll(input.body(signal))
     const message = new SieveMessage(bytes, input.index)
     const envelope: SieveEnvelope = { from: input.envelope.from.address, to: input.envelope.to.address }
@@ -242,6 +239,16 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
       // RFC 5228 §2.10.6: deliver turns this into the implicit keep and logs it
       if (result.error) throw result.error
     }
+    return { result, message, envelope, own }
+  }
+
+  async function execute(
+    source: string | null,
+    input: SieveInput,
+    signal?: Cancellable,
+  ): Promise<readonly SieveAction[]> {
+    const { account, log } = input
+    const { result, message, envelope, own } = await interpret(source, input, signal)
     const actions: SieveResultAction[] =
       source === null ? [{ action: 'keep', flags: [], implicit: true }] : [...result.actions]
     const rejected = actions.some((a) => a.action === 'reject' || a.action === 'ereject')
@@ -259,6 +266,10 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
     const reply = { owner: own[0] ?? envelope.to, own, me: opts.me, now: t }
     for (const a of actions) {
       if (a.action === 'vacation') {
+        if (input.autoReply === false) {
+          log.info(`vacation: no response to ${envelope.from || '<>'} (sender not verified)`)
+          continue
+        }
         const refusal = vacationRefusal(message, envelope, [...own, ...a.addresses])
         if (refusal) {
           log.info(`vacation: no response to ${envelope.from || '<>'} (${refusal})`)
@@ -310,6 +321,14 @@ export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
     },
     evaluate(source, input, signal) {
       return execute(source, input, signal)
+    },
+    async refusal(script, input, signal) {
+      const { result } = await interpret(script.id === '' ? null : script.source, input, signal)
+      const r = result.actions.find(
+        (a): a is Extract<SieveResultAction, { action: 'reject' | 'ereject' }> =>
+          a.action === 'reject' || a.action === 'ereject',
+      )
+      return r ? { action: r.action, reason: r.reason } : null
     },
   }
 }

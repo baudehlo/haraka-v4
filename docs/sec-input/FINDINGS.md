@@ -23,6 +23,11 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-7 | Medium (5.3) | SMTP header block re-read per chunk (quadratic in the head up to 1 MiB) | Fixed: scan only the new chunk and 3 bytes before it |
 | SI-8 | Medium (5.8) | Outbound tried every MX host and address the recipient domain's DNS listed | Fixed: `mx_address_limit` (RFC 5321 §5.1) |
 | SI-9 | Low (3.7) | Milter modifications collected without a bound; packets re-joined per chunk | Fixed: 64 MiB per reply; linear packet reader |
+| SI-10 | High (7.5) | Quadratic parsing of repeated iCalendar/vCard parameters and of XML attributes (iMIP from anyone) | Fixed: append in place, sticky parameter regex, Set of attribute names |
+| SI-11 | High (7.5) | Regexes compiled at runtime from untrusted or templated patterns: Autodiscover (cubic, unauthenticated), IMAP LIST (exponential), MTA Hooks grants | Fixed: string scan, RE2, greedy glob; the gate now reads `new RegExp` templates |
+| SI-12 | Medium (6.5) | One client hanging up cancelled every DNS query of the process | Fixed: an abort stops waiting for its own query only |
+| SI-13 | Low (3.7) | POP3 pre-auth timer restarted by every command; ManageSieve had none | Fixed: armed once at the greeting (POP3, ManageSieve 60 s) |
+| SI-14 | Medium (5.3) | No limit on recipients per SMTP transaction | Fixed: `max_recipients` 1000, then 452 4.5.3 |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -247,3 +252,109 @@ covers every site. Findings stay in this repo (no public issues).
   is destroyed), MTA-STS policies (64 KiB, text/plain only), outbound SMTP replies (4096-octet lines, a line count
   limit, per-stage deadlines). **Residual:** rspamd, ClamAV and OIDC discovery responses are read whole, bounded only
   by their timeouts; all three are operator-configured backends.
+
+## SI-10 Quadratic work per repeated token in the iCalendar, vCard and DAV XML parsers — High
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H = 7.5 for iCalendar (an iMIP invitation from any sender is parsed
+  at delivery); the DAV XML part needs a DAV login (PR:L, 6.5).
+- **Class:** a loop over the tokens of one line or tag that does work proportional to what it already read.
+  - Content lines: each parameter's name was matched on `raw.slice(i)` (a copy of the rest of the line), and
+    `jcalParams` merged a repeated parameter name by copying its whole list. Measured: one 1 MB line of `;P=1`
+    repeated took 98 s to parse as iCalendar and 68 s as vCard; it now takes 74 ms and 94 ms.
+  - DAV XML: each attribute was checked against every earlier one of its tag; 40,000 attributes (390 KB of a 4 MiB
+    body) took 5.4 s.
+- **Fix:** a sticky regex matched at the cursor; one list per parameter name, appended in place; a Set of the tag's
+  attribute names.
+- **Tests:** `packages/groupware/test/codec-icalendar.test.ts` `reads a line with 100,000 parameters in linear time`;
+  `packages/dav/test/xml.test.ts` `checks duplicate attributes in linear time`.
+- **Checked and sound:** folded lines, nested components (20,000 deep), 50,000 components, long escapes and lists,
+  unterminated quotes; DAV XML refuses DOCTYPE and every entity but the predefined five and character references (no
+  XXE, no expansion bombs), caps nesting at 64 and bodies at 4 MiB. The RRULE engine bounds each expansion (2,000,000
+  steps, a 100,000 instance limit, impossible rules skipped); the worst object found costs about 1.5 s
+  (`FREQ=SECONDLY` with 300 overrides, or every BYxxx list at its maximum).
+- **Residual risk:** that 1.5 s per object is CPU one iMIP message can still ask for; a per-message budget across the
+  parse (instead of per expansion) would lower it.
+
+## SI-11 Regular expressions built at runtime — High
+
+- **CVSS 3.1:** Autodiscover AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H = 7.5; IMAP LIST AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H
+  = 6.5; MTA Hooks AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L = 3.7 (the hook server is operator-configured).
+- **Class:** `new RegExp(...)` patterns, which the SI-1 gate did not see.
+  - `POST /autodiscover/autodiscover.xml` (no login) matched each field with
+    `<(?:\w+:)?NAME>\s*([^<]*?)\s*</(?:\w+:)?NAME>`: cubic in a run of white space. Measured 1.4 s for 2,000 tabs and
+    11 s for 4,000; the 64 KiB body allows about 64,000, i.e. hours of a blocked event loop per request.
+  - IMAP `LIST`/`LSUB` turned the client's pattern into a backtracking regex (`*` → `.*`): `*a*a…*a*b` (40 stars)
+    against a mailbox the same user named with 200 `a`s needs about 10^50 steps.
+  - MTA Hooks grant and `values` wildcards (`*` → `.*`) had the same shape.
+- **Fix:** Autodiscover reads each element by a scan from the start tag to the next `<`; IMAP matches LIST patterns
+  with RE2 (`re2js`, MIT, already used by Sieve; linear time; a pattern RE2 refuses as too large matches nothing);
+  the MTA Hooks wildcard is a greedy left-to-right search of its literal pieces.
+- **Gate extended:** `tools/redos/extract.ts` now also reads `new RegExp('…')` and `` new RegExp(`…`) `` patterns,
+  each `${…}` read as `x`, so a templated pattern like the Autodiscover one is checked by recheck too. Patterns built
+  piece by piece in code (as IMAP's was) stay outside it.
+- **Tests:** `packages/autoconfig/test/formats.test.ts` `POX requests…` (60,000 tabs); `packages/imap/test/session.test.ts`
+  `matches LIST patterns in linear time`; `packages/external/test/mtahooks-units.test.ts` (hostile wildcard);
+  `test/tools/redos.test.ts` (templated patterns are extracted).
+
+## SI-12 One aborted DNS lookup cancelled every lookup of the process — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L = 6.5.
+- **Class:** cancellation scoped wider than its owner. The default DNS service (`packages/haraka/src/dns.ts`) is one
+  `node:dns` `Resolver` for the whole server; a lookup given an `AbortSignal` (every session passes its own, which fires
+  when the client disconnects) called `resolver.cancel()` on abort, which ends *all* outstanding queries of that
+  resolver with `ECANCELLED`. A client that connects and hangs up while its rDNS or DNSBL lookups run fails the
+  concurrent DNS checks of every other session: legitimate mail is tempfailed, and checks that treat a DNS failure as
+  "not listed" (DNSBL, SPF temperror) are skipped for a spammer's session that another connection keeps cancelling.
+- **Fix:** an abort rejects that lookup's promise (with the signal's reason) and leaves the query to end by the
+  resolver's own timeout; no other query is touched.
+- **Tests:** `packages/haraka/test/units.test.ts` `an aborted lookup leaves the other queries of the shared resolver
+  running` (a real `Resolver` against a silent UDP server: the other lookup ends `DNS_ETIMEOUT`, not `ECANCELLED`;
+  fails on the old code).
+- **Checked and sound:** TXT answers are joined per record and parsed by the SPF/DKIM/DMARC libraries with their own
+  lookup limits (RFC 7208 §4.6.4: 10 DNS-querying terms); CNAME chains are followed by the system resolver, not by
+  Haraka; MX answers are now bounded per attempt (SI-8).
+
+## Areas checked and found sound
+
+- **MIME parser (message-index):** depth 64, 5,000 parts, 1 MiB header per part, decoded text kept up to 256 KiB per
+  part and 1 MiB per message. Measured on hostile 1 MB inputs: 131,072 header lines 0.5 s, one header folded 262,144
+  times 0.37 s, 70,000 encoded words 0.22 s, 200,000 addresses 0.27 s, 200,000 nested comments 16 ms, 64 nested
+  multiparts with 100,000 boundary lines 0.1 s, 6,000 parts 0.1 s, 50,000 RFC 2231 continuations 63 ms, garbage
+  base64 and quoted-printable a few ms. All linear. **Residual:** about 0.5 s per MiB of header fields, since every
+  part's header is parsed.
+- **PROXY protocol:** only from trusted CIDRs (others are closed before any byte is read), a 30 s header timeout, v1
+  at most 107 bytes, v2 at most 16 + 65,535 bytes; the connection caps count the real client from the header.
+- **XCLIENT:** only from `[xclient] hosts`; a second XCLIENT is checked against the address the first one set (no
+  chaining); NAME, HELO and LOGIN lose control characters; the transaction is reset.
+- **Path traversal:** blob-fs refuses any id but 64 hex digits; blob-pack and the queue map ids through their
+  catalogs; static assets (webmail, admin UI) are read into a map at start and requested names with `..`, `.`, `\`
+  or NUL are refused; DKIM keys are read from a directory listing; config and plugin names come from operator files.
+- **Sieve:** 250,000 steps, 8 nested includes, 4 redirects, 64 actions, 64 KiB variables, `:regex` and `:matches`
+  on RE2 with a 4 KiB pattern cap, vacation skips auto-submitted, list and bulk mail and robot senders.
+
+## SI-13 POP3 pre-auth deadline restarted by every command — Low
+
+- **CVSS 3.1:** AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L = 3.7 (bounded by the connection caps).
+- **Class:** the lifetime of an unauthenticated session. IMAP arms its 60 s pre-auth timer once; POP3 cleared it on
+  every command line and set it again after each reply, so `CAPA` every 50 s kept an unauthenticated session (and its
+  slot under `sessions_per_ip` and the listener caps) open forever.
+- **Fix:** the POP3 engine arms `pre-auth` once at the greeting; commands and STLS no longer clear or restart it
+  (the handshake runs inside the deadline); `authenticated` swaps to the autologout timer as before.
+- ManageSieve had no pre-auth deadline at all (only the listener's per-read idle timer): its engine now arms
+  `pre-auth` (60 s, `EngineOptions.preAuthMs`) with the greeting and clears it on a successful AUTHENTICATE; the
+  session answers the timeout with BYE.
+- **Tests:** `packages/pop3/test/engine.test.ts` `commands do not extend the pre-auth deadline` and the STLS test;
+  `packages/managesieve/test/engine.test.ts` `arms the pre-auth deadline once`.
+- **Residual:** SMTP (an MX takes mail without login) relies on its per-read idle timer (5 min); the per-address
+  connection caps bound what one client holds.
+
+## SI-14 Unbounded recipients per SMTP transaction — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L = 5.3.
+- **Class:** per-transaction state an unauthenticated client grows. The SMTP engine supports RFC 9422 `RCPTMAX`, but
+  the server passed no limits, so one transaction could pipeline any number of `RCPT TO` (each a directory lookup and
+  per-recipient state, then a queue item and delivery fan-out of that size).
+- **Fix:** `smtp.ini [main] max_recipients` (default 1000, as Postfix's `smtpd_recipient_limit`; RFC 5321
+  §4.5.3.1.8 asks for at least 100) feeds the engine's `RCPTMAX`: past it, `452 4.5.3 Too many recipients`
+  (RFC 5321 §4.5.3.1.10), and the client sends the rest in another transaction.
+- **Tests:** `packages/haraka/test/connection-caps.test.ts` `recipients per transaction`.

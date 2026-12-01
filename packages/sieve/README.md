@@ -23,7 +23,12 @@ runner executes in the server process inside the local delivery step; ManageSiev
   loop guard; spam and virus scores from the check findings. With `shared`, `mailboxexists` on another account's
   mailbox is true where the script owner holds `p` (SH36, RFC 5490 §3.1).
 - Forwarding: redirects and vacation replies go to the outbound queue (`local` class for our own domains, `remote`
-  otherwise), with SRS0/SRS1 rewriting of the sender when an SRS secret is set; `srsReverse` maps bounces back.
+  otherwise), with SRS0/SRS1 rewriting of the sender when an SRS secret is set; `srsReverse` maps bounces back. The
+  sender of a message whose envelope sender was not verified gets an SRS address under a derived key (same format);
+  `srsLookup` tells it apart, so the SMTP session can refuse bounces to it (docs/x-backscatter D7).
+- Before acceptance: the runner's `refusal(script, input)` reports the script's `reject`/`ereject` without side
+  effects (no vacation, notify or duplicate tracking); `SieveInput.autoReply: false` sends no vacation response (an
+  unverified sender).
 - Script storage in account METADATA under `/private/vendor/haraka/sieve`, with RFC 5804 response codes as error
   codes and quotas (scripts, bytes, name length).
 - JMAP Sieve: `SieveScript/get`, `/set` (activate/deactivate on success), `/query`, `/validate`.

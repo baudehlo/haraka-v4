@@ -76,16 +76,20 @@ differ by design (enhanced status codes, no queue id in the 250). Re-run: `node 
 | `helo.checks` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same |  |
 | `karma` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same |  |
 | `known-senders` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same | fixed here: `next(null, null, x)` was taken as a crash |
-| `limit` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same |  |
+| `limit` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same | outbound hooks (`send_email` DELAY, decrements) checked through outbound: docs/x-outhooks |
 | `mail_from.is_resolvable` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same |  |
 | `messagesniffer` | legacy | 220 250 250 250 354 <cl <cl | 220 250 250 250 354 <cl <cl | same | no SNF server: an uncaught exception ends the process in v3 and v4 alike |
-| `qmail-deliverable` | legacy | 220 250 250 450 221 | 220 250 250 450 221 | same | no qmail-deliverabled: both answer 450 |
-| `relay` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same |  |
+| `qmail-deliverable` | legacy | 220 250 250 450 221 | 220 250 250 450 221 | same | no qmail-deliverabled: both answer 450; with a qmail-deliverabled stand-in, its LMTP `get_mx` route delivers through outbound: docs/x-outhooks |
+| `relay` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same | `force_routing` (`get_mx`) delivers through outbound: docs/x-outhooks |
 | `rspamd` | native rspamd | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same | v4 runs native `rspamd` |
 | `spamassassin` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same | fixed here: `message_stream.unpipe` was missing and killed the process |
 | `spf` | native spf | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same | v4 runs native `spf` (findings + policy) |
 | `syslog` | legacy | — | — | same (fails in both) | native addon (`modern-syslog`) not built (`--ignore-scripts`); fails to load in both |
 | `uribl` | legacy | 220 250 250 250 354 250 221 | 220 250 250 250 354 250 221 | same |  |
+
+Outbound-hook plugins (`relay`, `recipient-routes`, `qmail-deliverable`, `limit`, `outbound-rate-limit`, `vmta`,
+`elasticsearch`) delivered end to end through v4 outbound: [docs/x-outhooks/STATUS.md](../x-outhooks/STATUS.md). All
+but `elasticsearch` behave as in v3; it registers its hooks after `register()` returns, which v4 does not see.
 
 `on_error=continue` on the config/plugins line gives a v3 plugin v3's crash behaviour back: checked for `dcc` (250) and
 for `accounting-files`, whose `init_master` crash then no longer stops the boot.

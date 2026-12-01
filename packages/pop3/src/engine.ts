@@ -70,6 +70,8 @@ export class Pop3Engine implements Engine<Pop3Input, Pop3Event> {
   #mode: Mode = 'greeting'
   #discarding = false
   #timer: TimerName = PRE_AUTH
+  /** The pre-auth timer runs once from the greeting: commands do not extend an unauthenticated session. */
+  #preAuthArmed = false
   /** `closed` reaches the session exactly once, also after QUIT or a timeout closed the engine. */
   #eof = false
 
@@ -115,6 +117,8 @@ export class Pop3Engine implements Engine<Pop3Input, Pop3Event> {
         // RFC 2595 §4 / RFC 3207 §6 STARTTLS injection: bytes pipelined after STLS were sent in the clear; drop them
         this.#buf = EMPTY
         this.#mode = 'tls'
+        // the pre-auth deadline keeps running through the handshake
+        if (this.#timer === PRE_AUTH) return [write(encodeReply(input.reply)), { type: 'starttls' }]
         return [write(encodeReply(input.reply)), { type: 'clear-timer', name: this.#timer }, { type: 'starttls' }]
       case 'close':
         this.#mode = 'closed'
@@ -156,8 +160,12 @@ export class Pop3Engine implements Engine<Pop3Input, Pop3Event> {
 
   #await(mode: 'command' | 'auth'): EngineAction<Pop3Event>[] {
     this.#mode = mode
-    const ms = this.#timer === PRE_AUTH ? this.#opts.preAuthMs : this.#opts.idleMs
-    return [{ type: 'set-timer', name: this.#timer, ms }, ...this.#parse()]
+    if (this.#timer === PRE_AUTH) {
+      if (this.#preAuthArmed) return this.#parse()
+      this.#preAuthArmed = true
+      return [{ type: 'set-timer', name: PRE_AUTH, ms: this.#opts.preAuthMs }, ...this.#parse()]
+    }
+    return [{ type: 'set-timer', name: this.#timer, ms: this.#opts.idleMs }, ...this.#parse()]
   }
 
   #parse(): EngineAction<Pop3Event>[] {
@@ -183,6 +191,7 @@ export class Pop3Engine implements Engine<Pop3Input, Pop3Event> {
       }
     }
     this.#mode = 'busy'
+    if (this.#timer === PRE_AUTH) return [event(ev)]
     return [{ type: 'clear-timer', name: this.#timer }, event(ev)]
   }
 }

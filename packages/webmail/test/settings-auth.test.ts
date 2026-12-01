@@ -118,6 +118,26 @@ test('AuthClient: session, login, CSRF header, logout', async () => {
   }
 })
 
+test('AuthClient.signOutEverywhere posts with the session headers and forgets the session', async () => {
+  const calls: { url: string; method: string; csrf: string | null }[] = []
+  const auth = new AuthClient('/auth', {
+    fetch: async (url, init) => {
+      calls.push({
+        url: String(url),
+        method: init?.method ?? 'GET',
+        csrf: new Headers(init?.headers).get('x-csrf-token'),
+      })
+      if (String(url).endsWith('/login')) return Response.json({ username: 'ann@x.org', csrfToken: 'c1' })
+      return new Response(null, { status: calls.length > 2 ? 403 : 204 })
+    },
+  })
+  await auth.login('ann@x.org', 'pw')
+  await auth.signOutEverywhere()
+  assert.equal(auth.current, null)
+  assert.deepEqual(calls[1], { url: '/auth/sign-out-everywhere', method: 'POST', csrf: 'c1' })
+  await assert.rejects(auth.signOutEverywhere(), /Signing out everywhere failed \(403\)/)
+})
+
 test('AuthClient error statuses', async () => {
   const at = (status: number) => new AuthClient('/auth', { fetch: async () => new Response('{}', { status }) })
   await assert.rejects(at(429).login('a', 'b'), /Too many attempts/)

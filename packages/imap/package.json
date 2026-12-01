@@ -19,7 +19,8 @@
     "@haraka/core": "*",
     "@haraka/message-index": "*",
     "@haraka/store": "*",
-    "@haraka/wire": "*"
+    "@haraka/wire": "*",
+    "re2js": "^2.10.0"
   },
   "devDependencies": {
     "imapkit": "^5.3.2",

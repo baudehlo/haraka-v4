@@ -28,6 +28,36 @@ const KEYWORDS = new Set([
 
 const isWord = (c: string) => /[\w$]/.test(c)
 
+const ESCAPES: Readonly<Record<string, string>> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0' }
+
+/** A JavaScript string body's value (the escapes a pattern string uses). */
+const cooked = (body: string): string => body.replace(/\\(.)/gs, (_, c: string) => ESCAPES[c] ?? c)
+
+/**
+ * The pattern a `new RegExp(\`…\`)` template builds, each `${…}` read as `x` (most substitutions are a name or a
+ * fixed sub-pattern); null for a template with a nested template inside a substitution.
+ */
+function templateSource(code: string, from: number): string | null {
+  let out = ''
+  for (let i = from; i < code.length; i++) {
+    const c = code[i] as string
+    if (c === '`') return cooked(out)
+    if (c === '\\') {
+      out += c + (code[i + 1] ?? '')
+      i++
+    } else if (c === '$' && code[i + 1] === '{') {
+      let depth = 0
+      for (i += 2; i < code.length && (code[i] !== '}' || depth > 0); i++) {
+        if (code[i] === '`') return null
+        if (code[i] === '{') depth++
+        else if (code[i] === '}') depth--
+      }
+      out += 'x'
+    } else out += c
+  }
+  return null
+}
+
 /**
  * The regular expression literals in TypeScript or JavaScript source. A small tokenizer: it skips comments, strings
  * and template text (with `${}` nesting) and decides `/` by the previous token. A `/` after `)` or `}` is read as
@@ -39,6 +69,12 @@ export function regexLiterals(code: string, file = ''): RegexLiteral[] {
   const templates: number[] = []
   let depth = 0
   let prev = ''
+  /** The token before `prev`: `RegExp` then `(` arms the capture of a pattern given as a string or template. */
+  let before = ''
+  const token = (t: string) => {
+    before = prev
+    prev = t
+  }
   let line = 1
   let i = code.startsWith('#!') ? code.indexOf('\n') : 0
   const n = code.length
@@ -51,12 +87,12 @@ export function regexLiterals(code: string, file = ''): RegexLiteral[] {
       if (c === '\\') i++
       else if (c === '`') {
         i++
-        prev = 'x'
+        token('x')
         return
       } else if (c === '$' && code[i + 1] === '{') {
         i += 2
         templates.push(depth)
-        prev = '('
+        token('(')
         return
       }
     }
@@ -77,17 +113,24 @@ export function regexLiterals(code: string, file = ''): RegexLiteral[] {
       for (let j = i; j < stop; j++) if (code[j] === '\n') line++
       i = stop
     } else if (c === '"' || c === "'") {
+      const start = i
       for (i++; i < n && code[i] !== c; i++) if (code[i] === '\\') i++
       i++
-      prev = 'x'
+      if (prev === '(' && before === 'RegExp')
+        out.push({ file, line, source: cooked(code.slice(start + 1, i - 1)), flags: '' })
+      token('x')
     } else if (c === '`') {
+      if (prev === '(' && before === 'RegExp') {
+        const source = templateSource(code, i + 1)
+        if (source !== null) out.push({ file, line, source, flags: '' })
+      }
       i++
       template()
     } else if (c === '/') {
       const regexStart = prev === '' || (!isWord(prev.at(-1) as string) && !')]}'.includes(prev)) || KEYWORDS.has(prev)
       if (!regexStart) {
         i++
-        prev = '/'
+        token('/')
         continue
       }
       let j = i + 1
@@ -105,11 +148,11 @@ export function regexLiterals(code: string, file = ''): RegexLiteral[] {
       while (k < n && /[a-z]/.test(code[k] as string)) k++
       out.push({ file, line, source, flags: code.slice(j + 1, k) })
       i = k
-      prev = 'x'
+      token('x')
     } else if (isWord(c)) {
       let j = i
       while (j < n && isWord(code[j] as string)) j++
-      prev = code.slice(i, j)
+      token(code.slice(i, j))
       i = j
     } else {
       if (c === '{') depth++
@@ -122,7 +165,7 @@ export function regexLiterals(code: string, file = ''): RegexLiteral[] {
         }
         depth--
       }
-      prev = c
+      token(c)
       i++
     }
   }

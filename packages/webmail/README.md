@@ -48,7 +48,7 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   groups, plain-word levels); share notifications with a link that subscribes; Settings > Delegation (Mail,
   Calendars, Contacts levels and send as / on behalf); the From picker offers addresses the user may send from; the
   company directory as a read-only, searchable address book.
-- Settings: identities, VacationResponse, connected apps (OAuth/MCP clients, with Disconnect), appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
+- Settings: identities, VacationResponse, connected apps (OAuth/MCP clients, with Disconnect), sign out everywhere (every session, connected app and app password), appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
   Sieve through JMAP Sieve, with a raw editor).
 - Security: DOMPurify plus a sandboxed `srcdoc` frame with its own CSP, remote images blocked until allowed, `cid:`
   images, noopener links; cookie sign-in with an in-memory CSRF token; nothing secret in storage.
