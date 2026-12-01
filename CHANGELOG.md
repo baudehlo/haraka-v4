@@ -81,6 +81,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(outbound): at most 10 MX addresses per attempt
 - feat(http): connection caps for the HTTP listener
 - fix(external): cap milter modifications, linear reader
+- fix(groupware): linear iCalendar/vCard parameter parsing
+- fix(autoconfig): no regex over Autodiscover bodies
+- fix(imap): LIST patterns through RE2
+- fix(external): linear MTA Hooks glob matching
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts
