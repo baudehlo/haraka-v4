@@ -566,6 +566,31 @@ export class MailModel {
     }
   }
 
+  /**
+   * The latest message of `rep`'s thread that is not a draft, with its bodies: a reply or forward from the list
+   * without opening the thread.
+   */
+  async latestMessage(rep: Id): Promise<Email | undefined> {
+    const threadId = this.emails.get(rep)?.threadId
+    if (threadId === undefined) return undefined
+    const b = this.client.batch()
+    const t = b.call<GetResponse<Thread>>('Thread/get', { ids: [threadId] })
+    const e = b.call<GetResponse<Email>>('Email/get', {
+      '#ids': t.ref('/list/*/emailIds'),
+      properties: READ_PROPERTIES,
+      fetchTextBodyValues: true,
+      fetchHTMLBodyValues: true,
+      maxBodyValueBytes: 1_000_000,
+    })
+    await b.send()
+    const [tr, er] = await Promise.all([t.result, e.result])
+    this.#cache(er, tr.list)
+    return (tr.list[0]?.emailIds ?? [])
+      .map((id) => this.emails.get(id))
+      .filter((m) => m !== undefined && m.keywords.$draft !== true)
+      .at(-1)
+  }
+
   /** The open thread once its bodies are loaded (a reply right after opening must wait for them). */
   threadReady(): Promise<OpenThread | null> {
     const ready = (): boolean => this.state.open === null || !this.state.open.loading

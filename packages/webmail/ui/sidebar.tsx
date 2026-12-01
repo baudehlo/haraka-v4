@@ -8,7 +8,9 @@ import { CalendarList } from './calendar-sidebar.tsx'
 import { AddressBookList } from './contacts.tsx'
 import { Icon, roleIcon } from './icons.tsx'
 import { useApp, useStore } from './hooks.ts'
-import { ShareButton, SharedAddressBooks, SharedCalendars, SharedFolders } from './sharing.tsx'
+import { folderMenu } from './mail-menus.tsx'
+import { contextMenu, copyText, openInNewTab } from './menu.tsx'
+import { openShare, ShareButton, SharedAddressBooks, SharedCalendars, SharedFolders } from './sharing.tsx'
 import type { Route } from '../src/routes.ts'
 
 export const DRAG_TYPE = 'application/x-webmail-emails'
@@ -18,7 +20,7 @@ export type Section = 'mail' | 'calendar' | 'contacts'
 
 /** Mail, Calendar, Contacts: the calendar and contacts only when the session offers them. */
 function AppSwitch({ section, onPick }: { section: Section; onPick: () => void }): JSX.Element | null {
-  const { calendar, contacts, navigate } = useApp()
+  const { calendar, contacts, navigate, own } = useApp()
   const apps: [Section, string, string][] = [['mail', 'Mail', '#/']]
   if (calendar.available) apps.push(['calendar', 'Calendar', '#/calendar'])
   if (contacts.available) apps.push(['contacts', 'Contacts', '#/contacts'])
@@ -36,6 +38,14 @@ function AppSwitch({ section, onPick }: { section: Section; onPick: () => void }
             navigate(hash)
             onPick()
           }}
+          onContextMenu={contextMenu(label, () => [
+            { label: `Open ${label}`, icon: s, run: () => navigate(hash) },
+            { label: 'Open in new tab', run: () => openInNewTab(hash) },
+            {
+              label: 'Copy link',
+              run: () => copyText(new URL(hash, location.href).href, own.notify.bind(own), 'Link'),
+            },
+          ])}
         >
           <Icon name={s} /> {label}
         </button>
@@ -83,7 +93,8 @@ function OwnLink({ section }: { section: 'calendar' | 'contacts' }): JSX.Element
 }
 
 function MailSidebar({ route, section, onPick }: { route: Route; section: Section; onPick: () => void }): JSX.Element {
-  const { model, compose, navigate } = useApp()
+  const ctx = useApp()
+  const { model, compose, navigate } = ctx
   const tree = useStore(model.store, (s) => s.tree)
   const mailboxes = useStore(model.store, (s) => s.mailboxes)
   const shownHere = useStore(model.store, (s) => (s.view.search === '' ? s.view.mailboxId : null))
@@ -105,9 +116,9 @@ function MailSidebar({ route, section, onPick }: { route: Route; section: Sectio
         model.updateMailbox(folder, { parentId: id }).catch(() => {})
     }
 
-  const newFolder = async (): Promise<void> => {
+  const newFolder = async (parentId: string | null = null): Promise<void> => {
     const name = window.prompt('New folder name')?.trim()
-    if (name) await model.createMailbox(name)
+    if (name) await model.createMailbox(name, parentId)
   }
 
   return (
@@ -135,6 +146,19 @@ function MailSidebar({ route, section, onPick }: { route: Route; section: Sectio
             }}
             onDragLeave={() => setOver((o) => (o === m.id ? null : o))}
             onDrop={drop(m.id)}
+            onContextMenu={contextMenu(m.name, () =>
+              editing === m.id
+                ? null
+                : folderMenu(ctx, m, {
+                    onRename: () => setEditing(m.id),
+                    onShare: m.myRights?.mayShare
+                      ? () => openShare({ kind: 'mailbox', accountId: model.client.accountId, id: m.id, name: m.name })
+                      : null,
+                    onNewFolder: (parentId) => {
+                      newFolder(parentId).catch(() => {})
+                    },
+                  }),
+            )}
           >
             {editing === m.id ? (
               <input
@@ -204,7 +228,7 @@ function MailSidebar({ route, section, onPick }: { route: Route; section: Sectio
           <Icon name="sent" /> Scheduled
         </button>
       ) : null}
-      <button type="button" class="link new-folder" onClick={newFolder}>
+      <button type="button" class="link new-folder" onClick={() => newFolder()}>
         <Icon name="plus" /> New folder
       </button>
       {quota !== null ? (

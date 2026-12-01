@@ -17,7 +17,8 @@
     "e2e": "node src/build.ts && playwright test -c e2e/playwright.config.ts",
     "dev": "node src/build.ts && node test/support/dev-server.ts --port 26080",
     "e2e:suite": "node src/build.ts && playwright test -c e2e/suite/playwright.config.ts",
-    "e2e:filters": "node src/build.ts && playwright test -c e2e/filters/playwright.config.ts"
+    "e2e:filters": "node src/build.ts && playwright test -c e2e/filters/playwright.config.ts",
+    "shots": "node src/build.ts && playwright test -c e2e/shots/playwright.config.ts"
   },
   "dependencies": {
     "@haraka/config": "*",

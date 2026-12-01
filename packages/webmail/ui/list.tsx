@@ -5,6 +5,8 @@ import { formatRoute } from '../src/routes.ts'
 import { PAGE, type Row } from '../src/state/mail.ts'
 import { useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
+import { rowMenu } from './mail-menus.tsx'
+import { contextMenu } from './menu.tsx'
 import { DRAG_TYPE } from './sidebar.tsx'
 
 export const ROW_HEIGHT = 64
@@ -15,7 +17,8 @@ const OVERSCAN = 8
  * spacer as tall as the whole list, so 10k conversations scroll like 30.
  */
 export function MessageList(): JSX.Element {
-  const { model, navigate, editDraft } = useApp()
+  const ctx = useApp()
+  const { model, navigate, editDraft } = ctx
   const total = useStore(model.store, (s) => s.list.total)
   const loaded = useStore(model.store, (s) => s.list.loaded)
   const key = useStore(model.store, (s) => s.list.key)
@@ -108,6 +111,15 @@ export function MessageList(): JSX.Element {
         style={style}
         tabIndex={-1}
         draggable
+        data-menu-default={cursor === id ? '' : undefined}
+        onContextMenu={contextMenu('Conversation', () => {
+          // a right-click on a row outside the selection acts on that row alone
+          if (!selected.has(id)) {
+            model.clearSelection()
+            model.setCursor(id)
+          }
+          return rowMenu(ctx, row)
+        })}
         onKeyDown={(e) => {
           if (e.key === ' ') {
             e.preventDefault()

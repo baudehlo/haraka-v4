@@ -115,6 +115,18 @@ describe('MailModel', () => {
     assert.equal(m.state.open, null)
   })
 
+  test('latestMessage: the newest non-draft of a thread with its bodies, without opening or marking it read', async () => {
+    await m.ensureRange(0, m.state.list.total)
+    const i = m.state.list.ids.findIndex((_, n) => (m.row(n)?.count ?? 0) > 1 && m.row(n)?.unread)
+    const rep = m.state.list.ids[i] as string
+    const last = await m.latestMessage(rep)
+    assert.ok(last !== undefined && last.bodyValues !== undefined)
+    assert.equal(last.threadId, m.emails.get(rep)?.threadId)
+    assert.equal(m.state.open, null)
+    assert.equal(m.row(i)?.unread, true)
+    assert.equal(await m.latestMessage('nope'), undefined)
+  })
+
   test('opening an uncached or vanished message', async () => {
     const e = f.fake.deliver('alice@example.com', incoming('Deep link'))
     await m.openThread(e.id)

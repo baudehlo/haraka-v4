@@ -19,6 +19,10 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 - Compose: autosaved drafts, attachments (picker and drop), identity switch with signature swap, rich text, address
   suggestions from mail and JMAP Contacts, send with an undo window (server-side HOLDFOR when the server offers
   `maxDelayedSend`, else in the client), send later, `$answered`/`$forwarded`, Sent move.
+- Context menus: our own menu on every object (conversation rows, folders, the app switcher, people in a message,
+  calendars, events, contacts, address books, shared items); text fields keep the browser's. Keyboard: the
+  context-menu key or Shift+F10, arrows, type-ahead, Enter, Escape; submenus (Move to, Colour); acts on the selection;
+  hides what `myRights` forbid.
 - Search: free text and `from: to: cc: bcc: subject: body: in: has: is: before: after: larger: smaller:`, quotes,
   `-`, `OR`, parentheses; matches highlighted from SearchSnippet/get as text.
 - Calendar (draft-ietf-jmap-calendars-35, when the session offers it): day, week, month and agenda views with
@@ -48,7 +52,7 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 - Service: `service` (`webmailService()`), `webmailService({ prefix?, build? })`. Needs no service refs. HTTP mount:
   `/webmail` (`auth: none`). Health: `webmail` (fails when the app is not built).
 - `webmailConfigShape`, `WebmailConfig`, `RuntimeConfig`, `DEFAULT_ASSETS`.
-- Scripts: `npm run build:ui|typecheck:ui|dev|e2e|e2e:suite|e2e:filters -w @haraka/webmail`.
+- Scripts: `npm run build:ui|typecheck:ui|dev|e2e|e2e:suite|e2e:filters|shots -w @haraka/webmail`.
 
 ## Configuration
 
@@ -83,6 +87,7 @@ node --test 'packages/webmail/test/**/*.test.ts'
 npm run e2e -w @haraka/webmail          # Playwright (Chromium) against an in-memory JMAP server
 npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root), calendar included
 npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite
+npm run shots -w @haraka/webmail        # screenshots against the suite into docs/u-webmail/shots/
 npm run dev -w @haraka/webmail          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password
 ```
 
