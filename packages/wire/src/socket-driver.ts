@@ -208,6 +208,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   }
 
   #attach(socket: net.Socket): void {
+    socket.once('end', this.#onEnd)
     socket.on('data', this.#onData)
     socket.on('drain', this.#onDrain)
     socket.on('error', this.#onError)
@@ -215,6 +216,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   }
 
   #detach(socket: net.Socket): void {
+    socket.off('end', this.#onEnd)
     socket.off('data', this.#onData)
     socket.off('drain', this.#onDrain)
     socket.off('error', this.#onError)
@@ -249,6 +251,12 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.log.debug(`socket error: ${err.message}`)
   }
 
+  /** The peer ended its side (TLS close_notify and FIN, or a plain FIN): it, not we, closed the connection. */
+  #peerEnded = false
+  readonly #onEnd = () => {
+    this.#peerEnded = true
+  }
+
   readonly #onClose = () => {
     this.#closed = true
     for (const t of this.#timers.values()) clearTimeout(t)
@@ -258,7 +266,12 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.#deflate?.destroy()
     this.#abort.abort(new AbortError('ABORT_DISCONNECT', 'connection closed'))
     this.#perform(this.#engine.transport(this.#error ? { type: 'eof', error: this.#error } : { type: 'eof' }))
-    this.log.debug('closed')
+    const by = this.#error
+      ? `on error: ${this.#error.message}`
+      : this.#peerEnded && !this.#closing
+        ? 'by the peer'
+        : 'by us'
+    this.log.debug(`closed ${by}`)
     this.#settle(this.#handler.onClose?.(this, this.#error), () => this.#resolveClosed())
   }
 
