@@ -10,3 +10,16 @@ Made directly (each is small and needed for `npm run ci` to pass on this branch)
 - `packages/haraka` (s-server's): `http.ts`, `service.ts`, `create-server.ts`, `config.ts`, `dns.ts`, `smtp/body.ts`,
   `smtp/session.ts`, `smtp/handler.ts`, `smtp/headers.ts`: the shared choke points for body limits, connection caps,
   the message memory budget and DNS cancellation. Contract changes are rows in docs/wp0/changes.md.
+
+## CHANGELOG lines (for the parent)
+
+- fix(security): linear rewrites of 43 super-linear regexes; ReDoS gate
+- fix(security): bound HTTP request bodies per mount (413)
+- fix(security): connection caps per listener and per address
+- fix(security): memory budget for SMTP message bodies
+- fix(security): 8 KiB literal budget before authentication
+- fix(security): linear iCalendar/vCard and DAV XML parsing
+- fix(security): Autodiscover, IMAP LIST, MTA Hooks without backtracking
+- fix(security): per-lookup DNS abort
+- fix(security): outbound mx_address_limit, smtp max_recipients
+- fix(security): pre-auth deadlines for POP3 and ManageSieve
