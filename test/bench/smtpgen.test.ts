@@ -135,6 +135,14 @@ describe('load generator', () => {
     assert.equal(two.opt.procs, 2)
   })
 
+  it('stops at an exact total over every process', async () => {
+    const f = await server()
+    const one = await runLoad({ ...defaults, port: f.port, conns: 3, msgs: 2, duration: 30, total: 7 })
+    assert.equal(one.msgs, 7)
+    const two = await runLoad({ ...defaults, port: f.port, conns: 4, msgs: 2, duration: 30, procs: 2, total: 5 })
+    assert.equal(two.msgs, 5)
+  })
+
   it('writes the JSON result from the CLI', async () => {
     const f = await server()
     const file = path.join(tmpDir('gen'), 'out.json')
