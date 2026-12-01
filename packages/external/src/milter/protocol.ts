@@ -156,19 +156,34 @@ export function splitCstrings(data: Uint8Array): string[] {
 
 export class ProtocolError extends Error {}
 
-/** Reassembles packets from a byte stream. */
+/**
+ * Reassembles packets from a byte stream. Chunks are joined only once a whole packet (or a length) has arrived, so a
+ * large packet sent in small pieces costs linear time.
+ */
 export class PacketReader {
-  #buf: Buffer = Buffer.alloc(0)
+  #parts: Buffer[] = []
+  #size = 0
+  /** Bytes needed before the next packet can be read. */
+  #need = 4
 
   push(chunk: Uint8Array): Packet[] {
-    this.#buf = this.#buf.length === 0 ? Buffer.from(chunk) : Buffer.concat([this.#buf, chunk])
+    this.#parts.push(Buffer.from(chunk))
+    this.#size += chunk.length
     const out: Packet[] = []
-    while (this.#buf.length >= 4) {
-      const len = this.#buf.readUInt32BE(0)
+    while (this.#size >= this.#need) {
+      const buf = this.#parts.length === 1 ? (this.#parts[0] as Buffer) : Buffer.concat(this.#parts)
+      const len = buf.readUInt32BE(0)
       if (len === 0 || len > MAX_PACKET) throw new ProtocolError(`bad packet length ${len}`)
-      if (this.#buf.length < 4 + len) break
-      out.push({ code: String.fromCharCode(this.#buf[4] as number), data: this.#buf.subarray(5, 4 + len) })
-      this.#buf = this.#buf.subarray(4 + len)
+      if (buf.length < 4 + len) {
+        this.#parts = [buf]
+        this.#need = 4 + len
+        break
+      }
+      out.push({ code: String.fromCharCode(buf[4] as number), data: buf.subarray(5, 4 + len) })
+      const rest = buf.subarray(4 + len)
+      this.#parts = rest.length ? [rest] : []
+      this.#size = rest.length
+      this.#need = 4
     }
     return out
   }

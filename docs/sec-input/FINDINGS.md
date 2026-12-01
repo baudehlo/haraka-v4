@@ -22,6 +22,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-6 | High (7.5) | Unbounded literal bytes before authentication (ManageSieve), 16 MB per command (IMAP) | Fixed: one literal budget per command, 8 KiB before authentication |
 | SI-7 | Medium (5.3) | SMTP header block re-read per chunk (quadratic in the head up to 1 MiB) | Fixed: scan only the new chunk and 3 bytes before it |
 | SI-8 | Medium (5.8) | Outbound tried every MX host and address the recipient domain's DNS listed | Fixed: `mx_address_limit` (RFC 5321 §5.1) |
+| SI-9 | Low (3.7) | Milter modifications collected without a bound; packets re-joined per chunk | Fixed: 64 MiB per reply; linear packet reader |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -228,3 +229,21 @@ covers every site. Findings stay in this repo (no public issues).
 - **Checked and sound:** the SMTP client caps reply lines (4096 octets) and lines per reply, and each stage has an
   absolute deadline (greeting, command, end of data), so a slow malicious MX cannot hold a connection; MTA-STS
   policies are read up to 64 KiB with a content-type check; MX answers that are Null MX or NXDOMAIN fail fast.
+
+## SI-9 Replies from a malicious milter held without a bound — Low
+
+- **CVSS 3.1:** AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L = 3.7 (the milter is configured by the operator; the attacker
+  must control or impersonate it).
+- **Class:** bytes a remote server's reply makes the client hold. The milter client collected end-of-message
+  modifications (each packet up to 1 MiB) with no limit on their number, each one re-arming the reply timer; and
+  `PacketReader` re-joined the whole buffer on every chunk, so one 1 MiB packet in small pieces cost quadratic copying.
+- **Fix:** at most 64 MiB of modification data per end-of-message reply (`MAX_MODIFICATION_BYTES`), past it the
+  connection is dropped (the message gets the milter's `on_error` outcome, a 4xx by default); the reader joins chunks
+  only once a whole packet has arrived.
+- **Tests:** `packages/external/test/milter.test.ts` `drops a milter whose modifications pass 64 MiB`;
+  `packages/external/test/units.test.ts` `frames and reassembles packets across chunks` (a 512 KiB packet in 1 KiB
+  pieces).
+- **Checked and sound (same class):** Postfix policy replies (64 KiB), MTA Hooks responses (16 MiB, then the request
+  is destroyed), MTA-STS policies (64 KiB, text/plain only), outbound SMTP replies (4096-octet lines, a line count
+  limit, per-stage deadlines). **Residual:** rspamd, ClamAV and OIDC discovery responses are read whole, bounded only
+  by their timeouts; all three are operator-configured backends.
