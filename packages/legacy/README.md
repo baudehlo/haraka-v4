@@ -12,7 +12,11 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
   `config/plugins` order; `legacyDecision` maps `{retval, msg}` to a decision with v3's default codes (DENY 550, 554 at
   connect and data; DENYSOFT 450, 451 from DATA on).
 - Compat surfaces: `Connection` and `Transaction` with v3's fields, `notes`, `results`, `message_stream` (including
-  `unpipe`), v3 address shapes (`LegacyAddress`), and an `outbound` shim whose `send_email` reaches the v4 queue.
+  `unpipe`), v3 address shapes (`LegacyAddress`), and an `outbound` shim whose `send_email` reaches the v4 queue
+  (`send_trans_email` keeps the transaction notes).
+- `HMailItem`: v3's hmail for outbound hooks over one delivery attempt (`todo.domain`, `mail_from`, `rcpt_to`,
+  haraka-notes `notes`, `queue_time`, `uuid`; `num_failures`, `filename`; `path` is null), with the v3 params of
+  `deferred`, `bounce` and `delivered`, and `mxHosts` for `get_mx` answers (through haraka-net-utils `HarakaMx`).
 - Plugin loader: plain v3 files and npm packages (`require`), subdirectory and scoped names, `this.config` from the
   real `haraka-config` package resolved from the install (else this package's), v3 core modules available to plain
   plugins.
@@ -30,6 +34,7 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
 - `Connection`, `createConnection`, `projectConfig`, `Transaction`, `createTransaction`.
 - `Plugin`, `loadAndCompile`, `registry`, `newGlobals`, `bundledPluginsDir`.
 - `logger`, `pluginConsole`, `LegacyAddress`, `detectShape`, `toShape`, `outbound`.
+- `HMailItem`, `hmailFor`, `mxHosts`, `deferredParams`, `bounceParams`, `deliveredParams`.
 - `renameV3Plugins`, `v3Renamed`.
 
 ## Configuration
@@ -62,7 +67,7 @@ on the 100% coverage list.
 - Not ported by design: `queue/smtp_bridge` (needs the client's password), vpopmaild's `sysadmin` CRAM-MD5,
   INTERNALCMD.
 - Not built: LMTP to a unix socket (`lmtp.ini path=`), `haraka -t` and `-p`, `server.http.app` (express) for v3
-  plugins.
+  plugins, `hmail.path`, hooks registered after `register()` returns.
 - v4 behaviour changes for v3 operators: [packages/haraka/v3-to-v4.md](../haraka/v3-to-v4.md).
 
 Details: [docs/x-parity/STATUS.md](../../docs/x-parity/STATUS.md), [docs/x-parity/parity.md](../../docs/x-parity/parity.md),

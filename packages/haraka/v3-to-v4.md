@@ -31,6 +31,8 @@ ports under the same names. This page lists what changes. The per-feature table,
 | `queue/smtp_bridge` | Not available: it reused the client's password, which v4 does not keep. Use outbound.ini `[relay]` with fixed credentials |
 | An old name v3 redirected (`dnsbl`, `rate_limit`, `data.headers`, `max_unrecognized_commands`, …) | Redirected the same way, with v3's notice. `dkim_sign` is the native v4 signer |
 | A plugin using `server.http.app` (express) | Not available. Native plugins add routes through the admin API extension point |
+| A plugin on outbound hooks (`get_mx`, `send_email`, `deferred`, `bounce`, `delivered`, `pre_send_trans_email`) | Runs with v3's arguments (`hmail.todo`, `num_failures`) and verdicts. `hmail.path` is null; `bind_helo` is ignored; `pre_send_trans_email` runs for relayed SMTP mail only. Checked: relay, recipient-routes, qmail-deliverable, limit, outbound-rate-limit (docs/x-outhooks/STATUS.md) |
+| A plugin that calls `register_hook` after `register()` returns (`elasticsearch`) | Those hooks never run: v4 reads a plugin's hooks at load. Fix in the plugin, which also works on v3: register every hook in `register()` and have the hook return `next()` until its backend is ready. A native v4 plugin awaits its backend in `setup()`, which runs before the server listens |
 
 ## Behaviour changes
 

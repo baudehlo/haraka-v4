@@ -81,6 +81,11 @@ export interface Server {
   readonly listeners: readonly ListenerInfo[]
   /** The shared HTTP listener once `listen()` opened it; null when http.ini disables it. */
   readonly http: { readonly host: string; readonly port: number } | null
+  /**
+   * The bearer token of `operator` routes: http.ini `[admin] token`, else `<root>/admin.token` (created at first
+   * start), else (library mode) one made for this process.
+   */
+  readonly adminToken: string
   /** The shared services (store, directory, queue store, ...), for embedders and the test kit. */
   readonly services: Services
   inject(listener: string, remote?: { readonly ip: string; readonly port: number }): InjectedConnection

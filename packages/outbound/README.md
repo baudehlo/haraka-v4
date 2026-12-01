@@ -28,7 +28,9 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 - TLS-RPT: collects RFC 8460 results and, when enabled, sends daily reports by HTTPS POST or mail (gzip).
 - Smarthost (`[relay]`): host, port, AUTH, LMTP, implicit TLS.
 - Hooks: `send_email`, `route`, `get_mx`, `tls_policy`, `deferred`, `bounce`, `delivered`, `delayed`, with one
-  terminal event per recipient per attempt.
+  terminal event per recipient per attempt. `deferred` may `discard`, or `tempfail` with `retryAfter` to set the next
+  attempt; `bounce` runs before the DSN is queued and `discard` sends none. An MX with `lmtp` is delivered by the
+  `lmtp` transport.
 - DKIM signing: the native `dkim_sign` plugin on `queue_outbound` signs for the From domain (else the envelope
   sender's) with every key of that domain: RSA-SHA256 and Ed25519-SHA256, simple/relaxed, oversigning, `x=`; keys from
   `dkimKeyStoreRef` or `config/dkim/<domain>/<selector>.pem`.
@@ -56,7 +58,7 @@ apply at start):
 
 | Section | Keys (defaults) |
 | --- | --- |
-| `[main]` | `enabled` (true), `me` (host name), `max_connections` (100), `max_per_destination` (10), `address_preference` (`prefer-ipv4`; `prefer-ipv6`, `ipv4`, `ipv6`), `local_mx_ok` (false), `lease` (10m), `poll` (5s) |
+| `[main]` | `enabled` (true), `me` (host name), `max_connections` (100), `max_per_destination` (10), `address_preference` (`prefer-ipv4`; `prefer-ipv6`, `ipv4`, `ipv6`), `local_mx_ok` (false), `mx_address_limit` (10: MX hosts looked up and addresses tried per attempt; 0 no limit), `lease` (10m), `poll` (5s) |
 | `[classes]` | `dsn` (2), `report` (2) |
 | `[pool]` | `max_messages` (100), `idle` (30s) |
 | `[timeouts]` | `connect` (30s), `greeting` (5m), `command` (5m), `data_end` (10m) |

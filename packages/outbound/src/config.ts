@@ -15,6 +15,11 @@ export const outboundConfigShape = {
     address_preference: 'enum:prefer-ipv4|prefer-ipv6|ipv4|ipv6=prefer-ipv4',
     /** Deliver to MX hosts on loopback/link-local addresses (tests, a local relay). */
     local_mx_ok: 'bool=false',
+    /**
+     * MX hosts looked up and addresses tried per delivery attempt (RFC 5321 §5.1: a configurable limit, at least two);
+     * the recipient domain's DNS chooses how many there are. 0: no limit.
+     */
+    mx_address_limit: 'int=10',
     lease: 'duration=10m',
     poll: 'duration=5s',
   },
@@ -93,6 +98,7 @@ export interface ServiceSettings extends RunnerSettings {
   readonly enabled: boolean
   readonly preference: AddressPreference
   readonly localMxOk: boolean
+  readonly mxAddressLimit: number
   readonly pool: { readonly maxMessages: number; readonly idleMs: number }
   readonly timeouts: { connectMs: number; greetingMs: number; commandMs: number; dataEndMs: number }
   readonly caFile: string | null
@@ -142,6 +148,7 @@ export function toSettings(c: OutboundConfig, hostname: string = os.hostname()):
       : null,
     preference: c.main.address_preference,
     localMxOk: c.main.local_mx_ok,
+    mxAddressLimit: c.main.mx_address_limit,
     pool: { maxMessages: c.pool.max_messages, idleMs: c.pool.idle },
     timeouts: {
       connectMs: c.timeouts.connect,

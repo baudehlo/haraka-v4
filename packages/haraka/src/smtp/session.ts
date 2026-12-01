@@ -42,7 +42,7 @@ import { dsnReporterRef } from '@haraka/outbound'
 import { jsonNotes } from '../queue-default.ts'
 import { recordSenderAuth, refusalDecision } from './backscatter.ts'
 import { mapReply } from './replies.ts'
-import type { MessageBody } from './body.ts'
+import type { BodyBudget, MessageBody } from './body.ts'
 import { credentialProbe } from './credentials.ts'
 import { checkHeaders, checkMailFrom, type Submitter, submitter } from './sender-check.ts'
 import { type RecipientMeta, remoteState, SmtpSession, type SmtpTransaction } from './state.ts'
@@ -99,6 +99,8 @@ export interface SmtpRuntime {
   readonly explained: (id: string, record: ExplainRecord) => void
   /** deliver.ini `[srs]`: bounces to rewritten senders in this domain are sent back to the original sender. */
   readonly srs: { readonly secret: string; readonly domain: string } | null
+  /** smtp.ini `max_message_memory`, shared by every SMTP listener of the process. */
+  readonly bodies: BodyBudget
 }
 
 const channels = {
@@ -138,6 +140,10 @@ export class SessionDriver implements CompatHost {
   #legacyReplied = false
   /** The authenticated principal's send rules, read once per AUTH. */
   #submitter: Promise<Submitter> | null = null
+  /** Body bytes of this transaction counted in `rt.bodies`. */
+  #held = 0
+  /** The budget refused a chunk: the transaction ends with 452. */
+  #noRoom = false
 
   constructor(rt: SmtpRuntime, conn: DriverConnection<SmtpServerInput>) {
     this.#rt = rt
@@ -415,6 +421,9 @@ export class SessionDriver implements CompatHost {
 
   #endTransaction(outcome: 'queued' | 'rejected' | 'tempfailed' | 'reset' | 'aborted'): void {
     const txn = this.session.transaction as SmtpTransaction
+    this.#rt.bodies.release(this.#held)
+    this.#held = 0
+    this.#noRoom = false
     this.#rt.explained(txn.id, { decisions: txn.decisions, changes: txn.changes.entries })
     channels.txnEnd.publish({ txn: txn.id, outcome })
     this.session.end()
@@ -612,7 +621,16 @@ export class SessionDriver implements CompatHost {
   async #data(bytes: Uint8Array, last: boolean): Promise<void> {
     const txn = this.session.transaction as SmtpTransaction
     if (!last) {
-      if (!txn.tooLarge) (txn.body as MessageBody).push(bytes)
+      if (txn.tooLarge || this.#noRoom) return
+      if (!this.#rt.bodies.take(bytes.length)) {
+        this.#noRoom = true
+        this.#log.warn(
+          `message memory full (${this.#rt.bodies.used} of ${this.#rt.bodies.max} bytes): 452 at end of data`,
+        )
+        return
+      }
+      this.#held += bytes.length
+      ;(txn.body as MessageBody).push(bytes)
       return
     }
     this.#pending = true
@@ -623,6 +641,10 @@ export class SessionDriver implements CompatHost {
     const s = this.session
     const { kernel, settings } = this.#rt
     txn.legacy.data_bytes = (txn.body as MessageBody).size
+    if (this.#noRoom) {
+      this.#submit(r(452, '4.3.1', 'Insufficient system storage, try again later'))
+      return this.#finish('tempfailed')
+    }
     if (txn.tooLarge) {
       this.#log.notice(`Incoming message exceeded max size of ${settings.maxMessageBytes}`)
       const out = await kernel.decide('max_data_exceeded', txn)
@@ -685,6 +707,14 @@ export class SessionDriver implements CompatHost {
       if (enqueue === null) {
         this.#answer('queue', undefined, null)
         return this.#finish('tempfailed')
+      }
+      // v3 ran it in outbound.send_trans_email, which only relayed mail reached
+      if (hook === 'queue_outbound') {
+        const pre = await kernel.lifecycle('pre_send_trans_email', txn, txn)
+        if (pre.decision) {
+          const m = this.#answer(hook, pre.decision, pre.decidedBy)
+          return this.#finish(m.reply !== null && m.reply.code < 500 ? 'tempfailed' : 'rejected')
+        }
       }
       try {
         receipt = await enqueue(this.session, txn, this.#conn.signal)

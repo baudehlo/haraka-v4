@@ -35,9 +35,12 @@ integrity.
 | A3 | High | Credential strength: an app password manages the account and opens the admin API | Fixed |
 | A4 | Medium | HTTP password checks without the client's IP or TLS state | Fixed |
 | A5 | Medium | Cross-site WebSocket hijacking of the cookie session | Fixed |
-| A6 | High (behind a same-host proxy) / Low | Network position as an operator credential | Fixed (heuristic; see residual) |
+| A6 | High (behind a same-host proxy) / Low | Network position as an operator credential | Fixed |
 | A7 | High (with OIDC configured) | OIDC tokens accepted for any audience | Fixed |
 | A8 | Medium | Account oracles: timing, `disabled` before the password, passkey lists by username | Fixed |
+| A9 | Medium | SSRF through client ID metadata document fetches | Fixed |
+| A10 | Medium | OAuth single-use credentials: replays undetected; consent not bound to its session; unbounded registration | Fixed |
+| A11 | Low (latent) | Login paths outside the `Authenticator` (JMAP/DAV directory fallbacks) | Fixed |
 
 ### A1. A tenant admin could claim another tenant's addresses and logins (High)
 
@@ -137,13 +140,16 @@ integrity.
   retry, suspend, explain; `/api/v1/store`) allowed any loopback peer. A reverse proxy on the same host (the guide
   mentions running behind one) connects from 127.0.0.1 for every internet client: anyone could delete queued mail and
   read envelopes. The admin token was compared with `===` (timing). AV:N/PR:N when proxied, C:L/I:H.
-- **Fix.** The loopback exemption no longer applies to a request carrying reverse-proxy headers (`Forwarded`,
-  `X-Forwarded-For/Host/Proto`, `X-Real-IP`, `Via`); the token is compared in constant time; the `http.ini` comment
-  says to set a token behind a proxy that adds none of them.
-- **Tests.** `http-auth-paths.test.ts` "operator routes without an admin token".
-- **Residual.** A proxy configured to add none of these headers still looks local. The complete fix is a credential
-  for local access too (a generated token file the CLI reads); that changes the CLI contract, so it is left to the
-  owner (docs/sec-auth/requests.md).
+- **Fix (class: an address is not a credential).** Operator routes always need a token. With `[admin] token` empty,
+  the daemon creates `<root>/admin.token` at first start (random 256 bits, mode 0600, written under a private name and
+  linked into place so workers starting together agree) and the CLI (`haraka --explain`, v3 queue commands, `haraka
+  mcp`) reads it; library mode makes one per process (`Server.adminToken`). The loopback rule is gone (also its
+  interim proxy-header and loopback-Host refinements from batch 1 and sec-web). The token is compared in constant time.
+- **Tests.** `packages/haraka/test/admin.test.ts` "operator routes need the admin token from every address";
+  `packages/haraka/test/admin-token.test.ts` (0600, reuse, four racing processes agree, CLI lookup);
+  `http-auth-paths.test.ts` "a loopback peer needs the admin token like any other".
+- **Residual.** Whoever can read the install directory as the server's user is an operator (as with the config and
+  the DKIM keys).
 
 ### A7. OIDC bearer tokens were accepted for any audience (High when `[oidc] issuer` is set)
 
@@ -177,6 +183,57 @@ integrity.
   A passkey registered before this change with `residentKey: preferred` on an authenticator that made it
   non-discoverable can no longer sign in; register it again.
 
+### A9. SSRF through client ID metadata documents (Medium)
+
+- **Attack.** `GET /oauth/authorize?client_id=https://<anything>/x.json` (no sign-in needed) makes the server fetch
+  that URL. The check was on the host *name* only (`10.x`, `localhost`, `.local` …): a public-looking name that
+  resolves to 127.0.0.1, 169.254.169.254 (cloud metadata) or an internal service passed, and DNS rebinding could
+  answer the check and the connection differently. The body was read whole before the 64 KiB check (memory), and
+  failures were not cached (one fetch per request). Blind GET only; reaches loopback-only services such as the operator
+  API without a token (A6). AV:N/PR:N, C:L/I:L.
+- **Fix (class: a server-side fetch of a URL an untrusted party chose).** The class fix is sec-web's
+  `publicFetch` in `@haraka/core/public-net` (RFC 6890 ranges, IPv4-embedding IPv6 forms, checked in the socket's
+  `lookup` so rebinding cannot pass, no redirects), which every such site uses (OAuth client metadata, Web Push,
+  TLS-RPT, MTA-STS). sec-auth's part at this site: the body is read as it arrives and dropped past 64 KiB, and a miss
+  is cached for 5 minutes so an unauthenticated request cannot make the server fetch on every hit.
+- **Tests.** `oauth.test.ts`: the default fetcher refuses a loopback client id; a 70 KB document is refused; the miss
+  cache. Address and pinning tests are core's (sec-web).
+
+### A10. OAuth single-use credentials and consent binding (Medium)
+
+- **Attack.** (1) A stolen refresh token (public clients have no secret) used after the client had rotated it
+  failed, but nothing else happened: whoever refreshed first kept the grant. Same for an authorization code used
+  twice (OAuth 2.1 §4.1.3 says to revoke what it issued). (2) The consent page's `pending` id was not bound to the
+  session that saw it: anyone holding a session and its CSRF token could answer another user's pending request.
+  (3) `POST /oauth/register` is unauthenticated and each client is stored for 90 days: unbounded storage growth.
+  AV:N/PR:N (stolen token), I:L/A:L.
+- **Fix (class: a single-use credential presented twice).** One pair in `OAuthServer`: `#used` remembers each spent
+  code and refresh token (hashed, for its lifetime), `#replayed` ends the grant when one comes back (RFC 9700
+  §4.14.2), so the thief's and the client's tokens both stop. The pending record carries the principal it was shown
+  to; registration has a per-address budget (20/hour) and redirect URIs are capped at 2000 characters.
+- **Tests.** `oauth.test.ts` "a replayed code or refresh token ends the grant", "a consent request answers only to the
+  session it was shown to", "limits unauthenticated registrations per address".
+- **Residual.** A legitimate client that retries a refresh after a lost response ends its own grant (the RFC 9700
+  trade-off); the user connects it again.
+
+### A11. Login paths outside the `Authenticator` (Low, latent)
+
+- **Attack.** JMAP (`directoryAuthenticator`) and DAV (`directoryDavAuthenticator`), when composed with a directory
+  but without `@haraka/auth`'s web verifier, checked Basic with `directory.lookup` + `verifyPassword` directly: shared
+  accounts could log in, a TOTP-enrolled account's password worked, app-password scopes, disabled-after-password,
+  control-character refusal, decoy timing and auto-ban were skipped. Not reachable in the composed server (the auth
+  service provides both refs), reachable for embedders and other directory providers.
+- **Fix (class: every credential check through the `Authenticator`, s-auth D32).** `directoryBasic(directory, log)`
+  in `@haraka/auth` runs `Authenticator.password` with the A4 peer rule; both fallbacks use it.
+- **Tests.** `directory-basic.test.ts`; the JMAP and DAV fallback tests.
+
+### Secrets in logs (checked, sound)
+
+`secrets-in-logs.test.ts` logs in over SMTP (PLAIN, LOGIN), IMAP (LOGIN, AUTHENTICATE PLAIN), POP3 (USER/PASS),
+ManageSieve (AUTHENTICATE PLAIN) and HTTP (login, token, Basic with password and app password, bearer) with right and
+wrong secrets at level `protocol` with the access log on, and finds no password, app password, token, or base64 form
+of them in any line. Protocol logging writes only server output (`S:`); usernames are logged by design.
+
 ## Checked and found sound
 
 | Area | Why it holds |
@@ -194,3 +251,7 @@ integrity.
 | MCP scopes | `tools/list` and `tools/call` filter by the token's scopes; `admin` re-checked by the admin API through an in-process bearer session |
 | IMAP URLAUTH | token is an HMAC with a per-mailbox key, compared in constant time; owner must be the logged-in user at GENURLAUTH |
 | Admin API tenant scoping (reads) | other tenants' ids answer 404; operator principals unmanageable by tenant admins |
+| Password change and admin reset | End every web session (generation bump). App passwords and OAuth grants stay: they are separate, listed credentials the user revokes under Settings (`/api/v1/me/credentials`, connected apps). Ending them too on a password change (Google's behaviour for app passwords) is a product choice left open |
+| Passkeys | rpIdHash, user presence and verification (UV required), challenge single use, origin in the allowed set, signature, non-rising sign counter refused; a credential id registered twice is refused |
+| TOTP guessing | every wrong code is an auth failure: auto-ban per IP and the per-account lock bound guesses |
+| Login CSRF | `/auth/login` and passkey sign-in need a same-origin Origin; `/auth/token` returns its token in the body only (no CORS) |

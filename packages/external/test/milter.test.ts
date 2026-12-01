@@ -106,6 +106,20 @@ describe('milter client against a scripted milter', () => {
     assert.equal(String(queued?.item.mailFrom), '<bounce@x.test>')
   })
 
+  it('drops a milter whose modifications pass 64 MiB, and tempfails the message', async () => {
+    // each packet is legal (512 KiB, under the 1 MiB packet limit); their sum is not
+    const header = reply(Response.addHeader, 'X-Big', 'y'.repeat(1 << 19))
+    const m = await milter({
+      script: (cmd) =>
+        cmd.code === Command.bodyEnd ? [...Array(129).fill(header), reply(Response.accept)] : undefined,
+    })
+    const s = await server({ 'milter.test': { socket: m.socket } })
+    const r = await send(s.port)
+    assert.match(r.dot as string, /^4/)
+    assert.equal(s.queue.items.size, 0)
+    assert.match(s.log.text(), /modifications over 67108864 bytes/)
+  })
+
   it('maps refusals at each stage to replies', async () => {
     const cases: [string, Buffer, keyof Awaited<ReturnType<typeof send>>, RegExp][] = [
       [Command.connect, reply(Response.reject), 'greeting', /^554 Command rejected/],

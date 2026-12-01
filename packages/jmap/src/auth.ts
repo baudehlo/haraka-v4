@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
-import type { AccountId, Cancellable } from '@haraka/core'
-import type { DirectoryBackend, Principal } from '@haraka/auth'
+import type { AccountId, Cancellable, Logger } from '@haraka/core'
+import { type DirectoryBackend, directoryBasic, type Principal } from '@haraka/auth'
 import type { JmapPrincipal } from './protocol.ts'
 
 /** The HTTP peer (haraka's `HttpClient`): auto-ban counts by `ip`; passwords need `secure`. */
@@ -53,20 +53,16 @@ export function principalFromDirectory(p: Principal): JmapPrincipal | null {
 }
 
 /**
- * HTTP Basic (RFC 7617) against the directory's passwords and app passwords, and Bearer tokens through the
- * directory's `verifyToken` (OAUTHBEARER tokens).
+ * For a server without `@haraka/auth`'s web verifier: HTTP Basic through its `directoryBasic` (the same login rules
+ * and auto-ban peer rule as every protocol), and Bearer tokens through the directory's `verifyToken`.
  */
-export function directoryAuthenticator(directory: DirectoryBackend): Authenticator {
-  return async (request, signal) => {
+export function directoryAuthenticator(directory: DirectoryBackend, log: Logger): Authenticator {
+  const basic = directoryBasic(directory, log)
+  return async (request, signal, client) => {
     const c = credentials(request)
     if (c?.scheme === 'basic') {
-      const decoded = Buffer.from(c.value, 'base64').toString('utf8')
-      const colon = decoded.indexOf(':')
-      if (colon < 0) return null
-      const principal = await directory.lookup(decoded.slice(0, colon), signal)
-      if (!principal) return null
-      const { ok } = await directory.verifyPassword(principal.id, decoded.slice(colon + 1), signal)
-      return ok ? principalFromDirectory(principal) : null
+      const principal = await basic(request.headers.get('authorization'), client, signal)
+      return principal ? principalFromDirectory(principal) : null
     }
     if (c?.scheme === 'bearer' && directory.verifyToken) {
       const id = await directory.verifyToken(c.value, 'oauthbearer', signal)

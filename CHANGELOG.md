@@ -26,6 +26,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(legacy): load v3 renamed plugin names
 - feat(plugin-bundled): native auth_proxy and auth_bridge
 - feat(plugin-bundled): native auth_vpopmaild
+- fix(legacy): run v3 outbound hooks on an HMailItem
+- feat(outbound): bounce hook can suppress the DSN
+- feat(outbound): deferred tempfail sets the retry delay
+- fix(outbound): deliver to an lmtp MX with LMTP
+- fix(haraka): run pre_send_trans_email on relayed mail
 - fix(vpopmaild): refuse CR/LF and spaces in logins
 - fix(auth): refuse control characters in credentials
 - feat(core): add assertLineSafe and assertHeaderField
@@ -51,9 +56,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(auth): app passwords cannot manage the account
 - fix(auth): count JMAP Basic failures by client IP
 - fix(auth): refuse cross-origin cookie WebSockets
-- fix(haraka): proxied loopback is not an operator
+- fix(haraka): operator routes always need a token
 - fix(auth): require an OIDC audience
 - fix(auth): no account oracles in auth answers
+- fix(auth): cap and cache client metadata fetches
+- fix(auth): replayed OAuth tokens end the grant
+- fix(jmap,dav): directory Basic through the Authenticator
 - fix(security): guard server-side fetches (SSRF)
 - fix(security): inert types for JMAP downloads
 - fix(security): nosniff and DENY on every response
@@ -61,13 +69,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(mailauth): parse authserv-id when removing
 - fix(smtp): STARTTLS drops AUTH relaying
 - fix(oauth): no redirect on authorize errors
-- fix(http): loopback trust needs a loopback Host
 - fix(http): HTTPS listener honours tls.ini min_version
 - fix(autoconfig): 404 for malformed autodiscover paths
 - fix(security): ReDoS gate over every regex, linear rewrites
 - fix(http): request body limit per mount (413)
 - fix(jmap): object limits enforced in dispatch
 - feat(haraka): connection caps per listener and per address
+- fix(smtp): server-wide message memory budget (452)
+- fix(imap,managesieve): pre-auth literal budget
+- fix(smtp): linear header-separator scan
+- fix(outbound): at most 10 MX addresses per attempt
+- feat(http): connection caps for the HTTP listener
+- fix(external): cap milter modifications, linear reader
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts
