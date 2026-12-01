@@ -149,6 +149,12 @@ The admin UI also shows the queue (retry, suspend, delete), bans, certificates a
 on the HTTP API under `/api/v1` (operator credentials). Repeated failed logins ban the client IP for a while
 (`ban.ini`); unban under Bans.
 
+The queue, health and explain routes take `Authorization: Bearer <token>`. The token is `http.ini [admin] token`, or
+when that is empty, the one the server writes to `<install dir>/admin.token` at first start (readable only by the
+server's user). The `haraka` CLI reads it; scripts on the server can too. No address is trusted without a token, not
+even localhost: a reverse proxy on the same host makes every visitor look local. Delete the file and restart to
+change it.
+
 ## Backups
 
 Stop the server, or back up while it runs in this order:

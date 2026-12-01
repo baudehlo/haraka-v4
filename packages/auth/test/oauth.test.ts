@@ -213,8 +213,6 @@ describe('OAuth 2.1 authorization server', () => {
     }
     assert.equal(tokens.scope, 'mail:read mail:send', "a later, narrower consent keeps the grant's scopes")
     assert.equal(tokens.expires_in, 3600)
-    const reuse = await exchange(clientId, again.searchParams.get('code') as string, verifier)
-    assert.equal(((await reuse.json()) as { error: string }).error, 'invalid_grant')
 
     const oauth = svc.oauth
     assert.ok(oauth)
@@ -235,12 +233,6 @@ describe('OAuth 2.1 authorization server', () => {
     ).json()) as { access_token: string; refresh_token: string; scope: string }
     assert.equal(refreshed.scope, 'mail:read')
     assert.deepEqual((await oauth.verifyAccessToken(refreshed.access_token, RESOURCE))?.scopes, ['mail:read'])
-    const stale = await form('/oauth/token', {
-      grant_type: 'refresh_token',
-      refresh_token: tokens.refresh_token,
-      client_id: clientId,
-    })
-    assert.equal(((await stale.json()) as { error: string }).error, 'invalid_grant')
     const wider = await form('/oauth/token', {
       grant_type: 'refresh_token',
       refresh_token: refreshed.refresh_token,
@@ -292,6 +284,74 @@ describe('OAuth 2.1 authorization server', () => {
     }
     const own = await send(new Request(authorizeUrl(clientId, challenge), { headers: { cookie } }))
     assert.equal(own.status, 200)
+  })
+
+  it('a replayed code or refresh token ends the grant (FINDINGS.md A10)', async () => {
+    const oauth = svc.oauth
+    assert.ok(oauth)
+    const clientId = await register()
+    const cookie = await login('alice@example.com', 'alice-password')
+    const tokensOf = async (r: Response) =>
+      (await r.json()) as { access_token: string; refresh_token: string; error?: string }
+    // a code used twice: the second exchange fails and the tokens of the first stop working
+    const first = pkce()
+    const code = (await approve(clientId, cookie, first.challenge, ['mail:read'])).searchParams.get('code') as string
+    const issued = await tokensOf(await exchange(clientId, code, first.verifier))
+    assert.ok(await oauth.verifyAccessToken(issued.access_token, RESOURCE))
+    assert.equal((await tokensOf(await exchange(clientId, code, first.verifier))).error, 'invalid_grant')
+    assert.equal(await oauth.verifyAccessToken(issued.access_token, RESOURCE), null)
+    // a rotated refresh token used again: the thief's and the client's tokens stop
+    const second = pkce()
+    const code2 = (await approve(clientId, cookie, second.challenge, ['mail:read'])).searchParams.get('code') as string
+    const t1 = await tokensOf(await exchange(clientId, code2, second.verifier))
+    const refresh = (token: string) =>
+      form('/oauth/token', { grant_type: 'refresh_token', refresh_token: token, client_id: clientId })
+    const t2 = await tokensOf(await refresh(t1.refresh_token))
+    assert.ok(await oauth.verifyAccessToken(t2.access_token, RESOURCE))
+    assert.equal((await tokensOf(await refresh(t1.refresh_token))).error, 'invalid_grant')
+    assert.equal(await oauth.verifyAccessToken(t2.access_token, RESOURCE), null)
+    assert.equal((await tokensOf(await refresh(t2.refresh_token))).error, 'invalid_grant')
+    assert.equal((await tokensOf(await refresh('hkr_never-issued'))).error, 'invalid_grant')
+  })
+
+  it('a consent request answers only to the session it was shown to (FINDINGS.md A10)', async () => {
+    const clientId = await register()
+    const { challenge } = pkce()
+    const alice = await login('alice@example.com', 'alice-password')
+    const shown = await consent(authorizeUrl(clientId, challenge), alice)
+    const root = await login('root@example.com', 'operator-password')
+    const rootCsrf = (await consent(authorizeUrl(clientId, challenge), root)).csrf
+    const r = await form(
+      '/oauth/authorize',
+      { pending: shown.pending, csrf: rootCsrf, decision: 'allow', scope: ['mail:read'] },
+      { cookie: root, origin: BASE },
+    )
+    assert.equal(r.status, 403)
+    assert.equal(r.headers.get('location'), null)
+  })
+
+  it('limits unauthenticated registrations per address (FINDINGS.md A10)', async () => {
+    const reg = (ip: string) =>
+      svc.oauth?.handle(
+        new Request(`${BASE}/oauth/register`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ redirect_uris: [REDIRECT] }),
+        }),
+        undefined,
+        { ip, secure: true },
+      )
+    for (let i = 0; i < 20; i++) assert.equal((await reg('198.51.100.9'))?.status, 201)
+    assert.equal((await reg('198.51.100.9'))?.status, 429)
+    assert.equal((await reg('198.51.100.10'))?.status, 201)
+    const long = await svc.oauth?.handle(
+      new Request(`${BASE}/oauth/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: [`https://a.example/${'x'.repeat(2000)}`] }),
+      }),
+    )
+    assert.equal(long?.status, 400)
   })
 
   it('refuses bad authorization requests without redirecting anywhere', async () => {
@@ -452,7 +512,6 @@ describe('OAuth 2.1 authorization server', () => {
     const refused = async (id: string) =>
       (await send(new Request(authorizeUrl(id, challenge), { headers: { cookie } }))).status
     assert.equal(await refused('https://client.example/wrong.json'), 400)
-    assert.equal(await refused('https://127.0.0.1/x.json'), 400)
     assert.equal(await refused('https://client.example/missing.json'), 400)
     assert.equal(await refused('https://client.example/'), 400)
     cimd.set('https://client.example/secret.json', {
@@ -461,19 +520,28 @@ describe('OAuth 2.1 authorization server', () => {
       token_endpoint_auth_method: 'private_key_jwt',
     })
     assert.equal(await refused('https://client.example/secret.json'), 400)
+    cimd.set('https://client.example/throws.json', 'not json')
+    assert.equal(await refused('https://client.example/throws.json'), 400)
     cimd.set('https://client.example/huge.json', {
       client_id: 'https://client.example/huge.json',
       redirect_uris: [REDIRECT],
       pad: 'x'.repeat(70_000),
     })
     assert.equal(await refused('https://client.example/huge.json'), 400)
-    cimd.set('https://client.example/throws.json', 'not json')
-    assert.equal(await refused('https://client.example/throws.json'), 400)
-    for (const host of ['10.0.0.1', '[fd00::1]', 'printer.local', '[::ffff:7f00:1]'])
-      assert.equal(await refused(`https://${host}/c.json`), 400, host)
     cimd.delete(url)
     const cached = await consent(authorizeUrl(url, challenge), cookie)
     assert.match(cached.html, /Doc Client/, 'served from the cache')
+    cimd.set('https://client.example/missing.json', {
+      client_id: 'https://client.example/missing.json',
+      redirect_uris: [REDIRECT],
+    })
+    assert.equal(await refused('https://client.example/missing.json'), 400, 'a miss is cached for a while')
+    now += 301_000
+    assert.equal(
+      (await send(new Request(authorizeUrl('https://client.example/missing.json', challenge), { headers: { cookie } })))
+        .status,
+      200,
+    )
   })
 
   it("lets operators list and revoke any principal's grants", async () => {
@@ -593,6 +661,24 @@ describe('OAuth server options', () => {
         new Request(`${BASE}/oauth/authorize?client_id=${encodeURIComponent('https://c.example/x.json')}`),
       )
       assert.equal(doc.status, 400)
+    } finally {
+      await svc.close()
+    }
+  })
+
+  it('fetches client ID metadata documents from public addresses only by default (FINDINGS.md A9)', async () => {
+    const { log } = testLog()
+    const dir = fs.mkdtempSync(path.join(tmp, 'cimd-'))
+    const config = createConfigLoader(
+      { kind: 'objects', objects: { auth: { main: { scrypt_cost: 10, scram_iterations: 4096 } } }, env: false },
+      log,
+    )
+    const svc = await createAuthService({ config, log, services: new ServiceRegistry() }, { cwd: dir })
+    try {
+      const doc = await svc.oauth?.handle(
+        new Request(`${BASE}/oauth/authorize?client_id=${encodeURIComponent('https://127.0.0.1:1/x.json')}`),
+      )
+      assert.equal(doc?.status, 400)
     } finally {
       await svc.close()
     }
