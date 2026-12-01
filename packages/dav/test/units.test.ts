@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { DirectoryBackend, Principal } from '@haraka/auth'
-import type { AccountId, PrincipalId } from '@haraka/core'
+import { type AccountId, createLogger, type PrincipalId } from '@haraka/core'
 import { GroupwareError, type GroupwareErrorCode, type GroupwareService } from '@haraka/groupware'
 import {
   DavError,
@@ -115,17 +115,18 @@ describe('authentication', () => {
   })
 
   it('checks Basic against the directory, over TLS unless allowed', async () => {
+    const noMailbox = principal({ id: 'p2' as PrincipalId, account: null })
     const directory = {
-      lookup: async (login: string) =>
-        login === 'alice' ? principal() : login === 'nomail' ? principal({ account: null }) : null,
+      lookup: async (login: string) => (login === 'alice' ? principal() : login === 'nomail' ? noMailbox : null),
+      principal: async (id: PrincipalId) => (id === 'p1' ? principal() : id === 'p2' ? noMailbox : null),
       verifyPassword: async (_id: PrincipalId, pw: string) => ({ ok: pw === 'pw' }),
     } as unknown as DirectoryBackend
     let insecure = false
-    const auth = directoryDavAuthenticator(directory, () => insecure)
+    const auth = directoryDavAuthenticator(directory, () => insecure, createLogger({ sinks: [] }, { scope: 'boot' }))
     const basic = (cred: string) =>
       new Request('http://x/', { headers: { authorization: `Basic ${Buffer.from(cred).toString('base64')}` } })
-    const secure = { ip: '1', secure: true }
-    const plain = { ip: '1', secure: false }
+    const secure = { ip: '192.0.2.1', secure: true }
+    const plain = { ip: '192.0.2.1', secure: false }
     assert.equal((await auth(basic('alice:pw'), secure, undefined)).ok, true)
     assert.equal((await auth(basic('alice:no'), secure, undefined)).ok, false)
     assert.equal((await auth(basic('bob:pw'), secure, undefined)).ok, false)

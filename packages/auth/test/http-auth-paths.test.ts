@@ -121,11 +121,12 @@ describe('JMAP over WebSocket with the session cookie (A5)', () => {
   })
 })
 
-describe('operator routes without an admin token (A6)', () => {
-  test('a loopback peer is local only without reverse-proxy headers', async () => {
-    assert.equal((await request('GET', '/api/v1/explain/nothing')).status, 404, 'allowed, and nothing to explain')
-    for (const header of ['X-Forwarded-For', 'Forwarded', 'X-Real-IP', 'Via', 'X-Forwarded-Host', 'X-Forwarded-Proto'])
-      assert.equal((await request('GET', '/api/v1/explain/nothing', { [header]: '203.0.113.9' })).status, 401, header)
+describe('operator routes (A6)', () => {
+  test('a loopback peer needs the admin token like any other', async () => {
+    for (const headers of [{}, { 'X-Forwarded-For': '203.0.113.9' }] as Record<string, string>[])
+      assert.equal((await request('GET', '/api/v1/explain/nothing', headers)).status, 401)
+    const auth = { authorization: `Bearer ${server.adminToken}` }
+    assert.equal((await request('GET', '/api/v1/explain/nothing', auth)).status, 404, 'allowed, nothing to explain')
   })
 })
 

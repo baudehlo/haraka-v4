@@ -53,7 +53,8 @@ process; the webmail is its main client.
   Options `sharing` (the `SharingService`; required with `groupware`, else a standalone one over the authenticated
   users), `principals` (the directory for Principal/*; required with `sharing`), `shareWithAnyone`, `directoryBook`.
 - `usersDirectory`, `principalIdOf`, `jmapUserOf`: the standalone directory of authenticated users and id helpers.
-- Authenticators: `anyOf`, `directoryAuthenticator`, `tokenAuthenticator`, `webAuthenticator`,
+- Authenticators: `anyOf`, `directoryAuthenticator(directory, log)` (Basic through `@haraka/auth`'s `directoryBasic`),
+  `tokenAuthenticator`, `webAuthenticator`,
   `principalFromDirectory`.
 - Submission routing: `defaultRoute`, `directoryRoute`.
 - `jmapConfigShape`, `JmapConfig`, `VACATION_DEFAULT`, `METADATA_ROOT`, and the protocol and error types.

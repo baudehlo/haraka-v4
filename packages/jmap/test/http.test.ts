@@ -56,19 +56,22 @@ const basic = (u: string, p: string) => `Basic ${Buffer.from(`${u}:${p}`).toStri
 
 describe('authentication', () => {
   const req = (authorization?: string) => new Request('http://x/', authorization ? { headers: { authorization } } : {})
+  const log = createLogger({ sinks: [] }, { scope: 'boot' })
+  const peer = { ip: '192.0.2.1', secure: true }
 
   it('maps directory principals', async () => {
-    const auth = directoryAuthenticator(directory)
-    assert.equal((await auth(req(basic('carol', 'secret'))))?.accountId, 'acc-carol')
-    assert.equal(await auth(req(basic('carol', 'wrong'))), null)
-    assert.equal(await auth(req(basic('nobody', 'secret'))), null)
-    assert.equal(await auth(req('Basic bm9jb2xvbg==')), null)
+    const auth = directoryAuthenticator(directory, log)
+    assert.equal((await auth(req(basic('carol', 'secret')), undefined, peer))?.accountId, 'acc-carol')
+    assert.equal(await auth(req(basic('carol', 'secret'))), null, 'a password needs a known peer')
+    assert.equal(await auth(req(basic('carol', 'wrong')), undefined, peer), null)
+    assert.equal(await auth(req(basic('nobody', 'secret')), undefined, peer), null)
+    assert.equal(await auth(req('Basic bm9jb2xvbg=='), undefined, peer), null)
     assert.equal((await auth(req('Bearer oauth-carol')))?.username, 'carol')
     assert.equal(await auth(req('Bearer nope')), null)
     assert.equal(await auth(req('Digest x')), null)
     assert.equal(await auth(req('garbage')), null)
     assert.equal(await auth(req()), null)
-    const noTokens = directoryAuthenticator({ ...directory, verifyToken: undefined } as DirectoryBackend)
+    const noTokens = directoryAuthenticator({ ...directory, verifyToken: undefined } as DirectoryBackend, log)
     assert.equal(await noTokens(req('Bearer oauth-carol')), null)
     assert.equal(principalFromDirectory({ ...carol, disabled: true }), null)
     assert.equal(principalFromDirectory({ ...carol, account: null }), null)
@@ -78,9 +81,9 @@ describe('authentication', () => {
   })
 
   it('tries authenticators in order', async () => {
-    const auth = anyOf(tokenAuthenticator(new Map([['t', ALICE]])), directoryAuthenticator(directory))
+    const auth = anyOf(tokenAuthenticator(new Map([['t', ALICE]])), directoryAuthenticator(directory, log))
     assert.equal((await auth(req('Bearer t')))?.username, ALICE.username)
-    assert.equal((await auth(req(basic('carol', 'secret'))))?.username, 'carol')
+    assert.equal((await auth(req(basic('carol', 'secret')), undefined, peer))?.username, 'carol')
     assert.equal(await auth(req('Bearer x')), null)
     assert.equal(await tokenAuthenticator(new Map([['t', ALICE]]))(req(basic('a', 'b'))), null)
   })
@@ -190,6 +193,7 @@ describe('jmap service factory', () => {
     const res = await service.http?.[0]?.handle(
       new Request('http://internal/.well-known/jmap', { headers: { authorization: basic('carol', 'secret') } }),
       undefined,
+      { ip: '192.0.2.1', secure: true },
     )
     const session = (await res?.json()) as Json
     assert.equal(session.capabilities['urn:ietf:params:jmap:webpush-vapid'].applicationServerKey, push.vapid_public_key)
@@ -238,6 +242,7 @@ describe('jmap service factory', () => {
     const res = await mount?.handle(
       new Request('http://internal/.well-known/jmap', { headers: { authorization: basic('carol', 'secret') } }),
       undefined,
+      { ip: '192.0.2.1', secure: true },
     )
     const session = (await res?.json()) as Json
     assert.equal(session.apiUrl, 'https://mail.example.com/jmap/api')
