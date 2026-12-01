@@ -16,8 +16,11 @@ import { zoneResolver } from '../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../conformance/outbound/memory-queue.ts'
 
 export interface V4Run {
-  /** `fs`: the durable FS queue (fsync on); `memory`: the in-memory test store, to separate queue cost from delivery. */
-  readonly queue?: 'fs' | 'memory'
+  /**
+   * `fs`: the durable FS queue (fsync on); `fs-nofsync`: the same without fsync, like for like with v3's queue (which
+   * never fsyncs); `memory`: the in-memory test store, to separate queue cost from delivery.
+   */
+  readonly queue?: 'fs' | 'fs-nofsync' | 'memory'
   readonly port: number
   readonly messages: number
   readonly size: number
@@ -38,7 +41,10 @@ export async function runV4(o: V4Run): Promise<{ ms: number; cpuMs: number; rssM
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-outbound-v4-'))
   try {
     const log = createLogger({ sinks: [], level: 'warn' }, { scope: 'worker:0' })
-    const store = o.queue === 'memory' ? memoryQueue() : createFsQueueStore({ dir, log, exclusive: true, watch: false })
+    const store =
+      o.queue === 'memory'
+        ? memoryQueue()
+        : createFsQueueStore({ dir, log, exclusive: true, watch: false, fsync: o.queue !== 'fs-nofsync' })
     for (let i = 0; i < o.messages; i++) {
       await store.enqueue({
         traceId: `b${i}` as TraceId,

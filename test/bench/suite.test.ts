@@ -137,11 +137,12 @@ describe('bench suite: areas', () => {
       return [{ target: 'v4', messages: 10, ms: 10, msgPerSec: 1000, cpuMsPerMsg: 0.2, connections: 1 }]
     })
     const out = await runner.run(ctx(tmpDir('suite-out')), 0)
-    assert.equal(seen.length, 3)
+    assert.equal(seen.length, 4)
     assert.deepEqual(
       out.map((s) => [s.scenario, s.target, s.metrics.msgs_per_s, s.error]),
       [
         ['fs-queue', 'v4', 1000, undefined],
+        ['fs-queue-nofsync', 'v4', 1000, undefined],
         ['memory-queue', 'v4', undefined, 'sink down'],
       ],
     )
@@ -167,7 +168,9 @@ describe('bench suite: areas', () => {
       out.map((s) => [s.scenario, s.metrics.delivered_msgs_per_s, s.error]),
       [
         ['1-account', 10, undefined],
+        ['1-account-queue-nofsync', 10, undefined],
         ['8-account', undefined, 'store down'],
+        ['8-account-queue-nofsync', undefined, 'store down'],
       ],
     )
   })
