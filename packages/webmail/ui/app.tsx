@@ -243,15 +243,26 @@ export function App({
   }, [route, status, model])
 
   const view = useStore(model.store, (s) => s.view)
-  const openRep = useStore(model.store, (s) => (s.open === null ? null : s.cursor))
-  // The model moves the reading pane by itself (j/k, after an archive); keep the address in step without a new
-  // history entry, so a reload shows the same thread.
+  // The model moves the open conversation by itself (j/k, after an archive); keep the address in step without a new
+  // history entry, so a reload shows the same thread. This runs in the store change itself: an effect runs after
+  // paint, and one that ran after a navigation (u) would write the old conversation back over it.
   useEffect(() => {
-    const here = parseRoute(location.hash)
-    if (status !== 'ready' || here.kind !== 'mail' || here.account !== undefined) return
-    const hash = formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: openRep })
-    if (location.hash !== hash && (location.hash !== '' || openRep !== null)) history.replaceState(null, '', hash)
-  }, [openRep, view, status])
+    let last = ''
+    const sync = (): void => {
+      const s = model.state
+      const openRep = s.open === null ? null : s.cursor
+      const key = JSON.stringify([s.status, openRep, s.view])
+      if (key === last) return
+      last = key
+      const here = parseRoute(location.hash)
+      if (s.status !== 'ready' || here.kind !== 'mail' || here.account !== undefined) return
+      const hash = formatRoute({ kind: 'mail', mailboxId: s.view.mailboxId, search: s.view.search, thread: openRep })
+      if (location.hash !== hash && (location.hash !== '' || openRep !== null)) history.replaceState(null, '', hash)
+    }
+    sync()
+    return model.store.subscribe(sync)
+  }, [model])
+
   const backToList = useCallback(() => {
     navigate(formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: null }))
   }, [navigate, view])

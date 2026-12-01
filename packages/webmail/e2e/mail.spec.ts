@@ -83,6 +83,27 @@ test('keyboard: j/k, o, u, s, e with undo, ?, /, g-prefix', async ({ page, reque
   expect(state.emails.some((e) => e.keywords.$flagged)).toBe(true)
 })
 
+test('u right after j: going back is not undone by the address catching up with j', async ({ page }) => {
+  // Frames that never come: effects then run on Preact's 100 ms fallback timer, as on a busy machine, after the next
+  // key press.
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 0
+  })
+  await login(page)
+  await page.keyboard.press('j')
+  await page.keyboard.press('o')
+  await expect(page.locator('.thread-subject')).toHaveText(
+    (await rows(page).nth(0).locator('.subject').textContent()) as string,
+  )
+  await page.keyboard.press('j')
+  await expect(page.locator('.thread-subject')).toHaveText(
+    (await rows(page).nth(1).locator('.subject').textContent()) as string,
+  )
+  await page.keyboard.press('u')
+  await expect(page.locator('.thread-subject')).toHaveCount(0)
+  await expect(page).not.toHaveURL(/\/thread\//)
+})
+
 test('search as you type with operators', async ({ page }) => {
   await login(page)
   const search = page.getByLabel('Search mail')

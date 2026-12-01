@@ -114,7 +114,8 @@ export class CalendarModel {
   readonly store: Store<CalendarState>
   readonly client: JmapClient
   readonly zone: string
-  readonly firstDay: number
+  /** The first day of the week, 0 = Sunday. */
+  firstDay: number
   readonly #now: () => number
   readonly #notify: (message: string, error?: boolean) => void
   #seq = 0
@@ -189,6 +190,11 @@ export class CalendarModel {
       .call<GetResponse<ParticipantIdentity>>('ParticipantIdentity/get', { ids: null })
       .catch(() => ({ list: [] as ParticipantIdentity[] }))
     this.store.set({ identities: res.list })
+  }
+
+  async setFirstDay(day: number): Promise<void> {
+    this.firstDay = day
+    await this.load()
   }
 
   async setView(view: CalendarView, anchor = this.state.anchor): Promise<void> {

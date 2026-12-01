@@ -65,10 +65,16 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 - node: list options and `canUndo` in `test/mail.test.ts`; VIPs in `test/contacts-model.test.ts`; `relativeAge`.
 - node: `latestMessage` in `test/mail.test.ts`; `search` in `test/calendar-model.test.ts`.
 
-## Known
+## Fixed: the keyboard e2e flake
 
-- `e2e/mail.spec.ts` keyboard test failed once in a full run (`u` after `j` in the reading view left the
-  conversation open) and passed 6 of 6 when repeated; not reproduced.
+`u` right after `j` in the reading view could leave the conversation open. The address sync (keeps `#…/thread/<id>`
+in step when `j`/`k` move the open conversation) was a Preact effect, which runs after paint; when it ran after the
+`u` key it wrote the old conversation back over the navigation, and the hashchange then reopened it. It now runs
+inside the store change (`ui/app.tsx`), and only when the open conversation, the view or the status changes. A second
+race of the same shape: `moveCursor` decided to open the next thread from the state before its await, so a thread
+closed meanwhile reopened (`src/state/mail.ts`). Tests: `e2e/mail.spec.ts` "u right after j" (frames stubbed so
+effects run on Preact's 100 ms fallback; failed 1 of 3 on the old code, passes 10 of 10 with the keyboard test),
+the node `moveCursor` test (fails on the old code).
 
 ## Re-run
 

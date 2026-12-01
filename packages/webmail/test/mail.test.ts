@@ -93,6 +93,12 @@ describe('MailModel', () => {
     await m.moveCursor(1)
     const second = m.state.list.ids[1] as string
     assert.equal(m.state.open?.threadId, m.emails.get(second)?.threadId)
+    // u right after j: the closed thread stays closed
+    const moving = m.moveCursor(1)
+    m.closeThread()
+    await moving
+    assert.equal(m.state.open, null)
+    assert.equal(m.state.cursor, m.state.list.ids[2])
   })
 
   test('opening a thread loads bodies and marks it read on the server', async () => {

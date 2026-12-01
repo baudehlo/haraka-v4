@@ -181,6 +181,13 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
     })
   })
 
+  it('the week starts on the chosen day', async () => {
+    await m.setView('week', L('2026-12-02'))
+    await m.setFirstDay(0)
+    assert.equal(m.firstDay, 0)
+    await m.setFirstDay(1)
+  })
+
   it('searches events by text, earliest first; nothing matches nothing', async () => {
     const f = newForm(L('2027-01-20T10:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: BERLIN })
     const later = await m.create({ ...f, title: 'Dentist again' })

@@ -660,10 +660,6 @@ button:focus-visible {
   outline: none;
 }
 
-.reader > .message {
-  max-width: 960px;
-}
-
 .reader-head {
   display: flex;
   align-items: center;
@@ -2337,6 +2333,7 @@ kbd {
 }
 
 .message {
+  max-width: 960px;
   border-radius: 12px;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
 }
