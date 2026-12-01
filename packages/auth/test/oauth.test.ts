@@ -445,7 +445,6 @@ describe('OAuth 2.1 authorization server', () => {
     const refused = async (id: string) =>
       (await send(new Request(authorizeUrl(id, challenge), { headers: { cookie } }))).status
     assert.equal(await refused('https://client.example/wrong.json'), 400)
-    assert.equal(await refused('https://127.0.0.1/x.json'), 400)
     assert.equal(await refused('https://client.example/missing.json'), 400)
     assert.equal(await refused('https://client.example/'), 400)
     cimd.set('https://client.example/secret.json', {
@@ -454,19 +453,23 @@ describe('OAuth 2.1 authorization server', () => {
       token_endpoint_auth_method: 'private_key_jwt',
     })
     assert.equal(await refused('https://client.example/secret.json'), 400)
-    cimd.set('https://client.example/huge.json', {
-      client_id: 'https://client.example/huge.json',
-      redirect_uris: [REDIRECT],
-      pad: 'x'.repeat(70_000),
-    })
-    assert.equal(await refused('https://client.example/huge.json'), 400)
     cimd.set('https://client.example/throws.json', 'not json')
     assert.equal(await refused('https://client.example/throws.json'), 400)
-    for (const host of ['10.0.0.1', '[fd00::1]', 'printer.local', '[::ffff:7f00:1]'])
-      assert.equal(await refused(`https://${host}/c.json`), 400, host)
+    // addresses, size and time limits are publicFetch's (public-fetch.test.ts)
     cimd.delete(url)
     const cached = await consent(authorizeUrl(url, challenge), cookie)
     assert.match(cached.html, /Doc Client/, 'served from the cache')
+    cimd.set('https://client.example/missing.json', {
+      client_id: 'https://client.example/missing.json',
+      redirect_uris: [REDIRECT],
+    })
+    assert.equal(await refused('https://client.example/missing.json'), 400, 'a miss is cached for a while')
+    now += 301_000
+    assert.equal(
+      (await send(new Request(authorizeUrl('https://client.example/missing.json', challenge), { headers: { cookie } })))
+        .status,
+      200,
+    )
   })
 
   it("lets operators list and revoke any principal's grants", async () => {
@@ -586,6 +589,24 @@ describe('OAuth server options', () => {
         new Request(`${BASE}/oauth/authorize?client_id=${encodeURIComponent('https://c.example/x.json')}`),
       )
       assert.equal(doc.status, 400)
+    } finally {
+      await svc.close()
+    }
+  })
+
+  it('fetches client ID metadata documents from public addresses only by default (FINDINGS.md A9)', async () => {
+    const { log } = testLog()
+    const dir = fs.mkdtempSync(path.join(tmp, 'cimd-'))
+    const config = createConfigLoader(
+      { kind: 'objects', objects: { auth: { main: { scrypt_cost: 10, scram_iterations: 4096 } } }, env: false },
+      log,
+    )
+    const svc = await createAuthService({ config, log, services: new ServiceRegistry() }, { cwd: dir })
+    try {
+      const doc = await svc.oauth?.handle(
+        new Request(`${BASE}/oauth/authorize?client_id=${encodeURIComponent('https://127.0.0.1:1/x.json')}`),
+      )
+      assert.equal(doc?.status, 400)
     } finally {
       await svc.close()
     }

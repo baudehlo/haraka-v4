@@ -5,6 +5,7 @@ import { safeEqual } from '../directory/sql.ts'
 import { type ClientInfo, HttpError, json, noContent, readBody, stringField } from '../web/http.ts'
 import type { WebAuth } from '../web/web-auth.ts'
 import { consentPage, errorPage, loginPage, pageHeaders } from './page.ts'
+import { publicFetch } from './public-fetch.ts'
 
 /** A protected resource (RFC 9728) that accepts this server's tokens: the MCP endpoint. */
 export interface OAuthResource {
@@ -32,8 +33,8 @@ export interface OAuthServerOptions {
   readonly refreshTtlSeconds: number
   readonly dynamicRegistration: boolean
   readonly clientMetadataDocuments: boolean
-  /** Seam for fetching client ID metadata documents. */
-  readonly fetch?: typeof fetch
+  /** Fetches client ID metadata documents; default `publicFetch` (public addresses only, 64 KiB, 5 s). */
+  readonly fetch?: MetadataFetch
   readonly now?: () => number
 }
 
@@ -77,7 +78,14 @@ interface CodeRecord extends Pending {
   readonly principal: PrincipalId
 }
 
+/** GET of a client ID metadata document URL; resolves with the answer, rejects when it cannot be fetched. */
+export type MetadataFetch = (url: string) => Promise<Response>
+
+const fetchMetadata: MetadataFetch = (url) => publicFetch(url, { maxBytes: 64 * 1024, timeoutMs: 5000 })
+
 const CODE_TTL = 60
+/** A client ID metadata document that could not be used is not fetched again for this long. */
+const CIMD_MISS_TTL = 300
 const PENDING_TTL = 600
 const CIMD_TTL = 3600
 const DCR_TTL = 90 * 86_400
@@ -127,25 +135,6 @@ function redirectMatches(registered: readonly string[], given: string): boolean 
     const u = new URL(r)
     return u.protocol === 'http:' && u.hostname === g.hostname && u.pathname === g.pathname && u.search === g.search
   })
-}
-
-/** Client ID metadata documents may only come from public hosts (SSRF, MCP authorization security considerations). */
-function publicHost(host: string): boolean {
-  const h = host.replace(/^\[|\]$/g, '').toLowerCase()
-  if (
-    LOOPBACK.has(host) ||
-    h === 'localhost' ||
-    h.endsWith('.localhost') ||
-    h.endsWith('.local') ||
-    h.endsWith('.internal')
-  )
-    return false
-  if (
-    /^(10|127|0)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)
-  )
-    return false
-  if (h.includes(':') && (/^(::1?|fc|fd|fe80)/.test(h) || h.startsWith('::ffff:'))) return false
-  return true
 }
 
 const oauthError = (error: string, description: string, status = 400) =>
@@ -272,24 +261,25 @@ export class OAuthServer {
   async #cimd(url: string, signal?: Cancellable): Promise<OAuthClient | null> {
     const key = `oauth:cimd:${sha(url)}`
     const cached = await this.#o.kv.get(key, signal)
-    if (cached) return JSON.parse(cached) as OAuthClient
+    if (cached) return JSON.parse(cached) as OAuthClient | null
+    const client = await this.#fetchClient(url)
+    // a miss is remembered too: an unauthenticated authorize request must not make this server fetch on every hit
+    await this.#o.kv.set(key, JSON.stringify(client), client ? CIMD_TTL : CIMD_MISS_TTL, signal)
+    return client
+  }
+
+  async #fetchClient(url: string): Promise<OAuthClient | null> {
     const u = new URL(url)
-    if (u.pathname === '/' || !publicHost(u.host)) return null
+    if (u.pathname === '/') return null
     let doc: Record<string, unknown>
     try {
-      const res = await (this.#o.fetch ?? fetch)(url, {
-        headers: { accept: 'application/json' },
-        redirect: 'error',
-        signal: AbortSignal.timeout(5000),
-      })
+      const res = await (this.#o.fetch ?? fetchMetadata)(url)
       if (!res.ok) return null
-      const text = await res.text()
-      if (text.length > 64 * 1024) return null
-      doc = JSON.parse(text)
+      doc = JSON.parse(await res.text())
     } catch {
       return null
     }
-    const uris = doc.redirect_uris
+    const uris = doc?.redirect_uris
     if (
       doc.client_id !== url ||
       !Array.isArray(uris) ||
@@ -305,7 +295,6 @@ export class OAuthServer {
       redirect_uris: uris as string[],
       kind: 'cimd',
     }
-    await this.#o.kv.set(key, JSON.stringify(client), CIMD_TTL, signal)
     return client
   }
 

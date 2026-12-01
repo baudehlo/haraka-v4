@@ -32,7 +32,7 @@ import type { SqlDb } from './directory/sql-db.ts'
 import { SqlKeyValueStore } from './directory/sql-kv.ts'
 import { migrate, SqlDirectory } from './directory/sql.ts'
 import { openSqliteDb } from './directory/sqlite.ts'
-import { OAuthServer } from './oauth/server.ts'
+import { type MetadataFetch, OAuthServer } from './oauth/server.ts'
 import { createOidcVerifier } from './oidc.ts'
 import { Authenticator } from './sasl/authenticator.ts'
 import {
@@ -100,7 +100,7 @@ export interface AuthServiceSeams {
   /** A directory backend for `backend = ldap` (or any other), built from auth.ini. */
   readonly directory?: (config: AuthConfig, log: Logger) => Promise<DirectoryBackend & { close?(): Promise<void> }>
   /** Fetches OAuth client ID metadata documents. */
-  readonly fetch?: typeof fetch
+  readonly fetch?: MetadataFetch
 }
 
 const HEALTH_INTERVAL_MS = 30_000
