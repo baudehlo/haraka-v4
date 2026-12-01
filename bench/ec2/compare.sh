@@ -22,7 +22,7 @@ CONNS=${CONNS:-50}
 PROCS=${PROCS:-4}
 SINK_PORT=${SINK_PORT:-2600}
 SINK_CONTROL=${SINK_CONTROL:-2601}
-SERVERS=(${SERVERS:-haraka-v3 haraka-v4 postfix kumomta stalwart dovecot})
+SERVERS=(${SERVERS:-haraka-v3 haraka-v4 haraka-v4-nofsync postfix kumomta stalwart dovecot})
 ROWS=(${ROWS:-relay-2k-c50 relay-2k-1msg-starttls-c50 outbound-drain mailbox-1 mailbox-8 imap-stress})
 WORK="${WORK:-$(dirname "$OUT")/compare-work}"
 IMAPTEST_IMAGE=dovecot/imaptest:latest@sha256:34e3a745a033e16faccf03e68309b97311cd2a42d0c377b5d983bd2b88dbf918
@@ -51,6 +51,7 @@ supports() {
   case "$1:$2" in
     haraka-v3:relay-* | haraka-v3:outbound-drain) ;;
     haraka-v4:*) ;;
+    haraka-v4-nofsync:relay-* | haraka-v4-nofsync:outbound-drain) ;;
     postfix:relay-* | postfix:outbound-drain | kumomta:relay-* | kumomta:outbound-drain) ;;
     stalwart:*) ;;
     dovecot:imap-*) ;;
@@ -132,7 +133,7 @@ server_start() {
     stalwart:mailbox-* | stalwart:imap-*) env+=(MODE=mailbox) ;;
     haraka-v4:mailbox-*) env+=(MODE=mailbox) ;;
     haraka-v4:imap-*) env+=(MODE=imap) ;;
-    haraka-v4:outbound-drain) env+=(PREFILL="$DRAIN_MESSAGES" PREFILL_SIZE=4096) ;;
+    haraka-v4:outbound-drain | haraka-v4-nofsync:outbound-drain) env+=(PREFILL="$DRAIN_MESSAGES" PREFILL_SIZE=4096) ;;
   esac
   wipe "$server"
   env ${env[@]+"${env[@]}"} "$EC2_DIR/$server/run.sh" start "$WORK/$server" >"$RUN_DIR/start.json"
@@ -221,7 +222,7 @@ relay_row() { # <msgs per session> <starttls 0|1>
 
 drain_row() { # <server>
   local cpu0 accepted delivered cpu1 mem
-  if [[ "$1" == haraka-v4 ]]; then
+  if [[ "$1" == haraka-v4* ]]; then
     # the queue was filled before the start (server_start); the sink was reset before it
     accepted=$DRAIN_MESSAGES
     echo '{"msgs_per_s":null}' >"$RUN_DIR/inject.json"
@@ -343,10 +344,17 @@ summary() {
     const samples = fs.readFileSync('$OUT/samples.jsonl', 'utf8').trim().split('\n').map((l) => JSON.parse(l))
       .map((s) => ({ area: 'compare', scenario: s.row, target: s.server, rep: s.rep, metrics: s.metrics, error: s.error }))
     const text = formatSummary(summarise(samples), samples, [machineInfo()])
-    fs.writeFileSync('$OUT/summary.md', text.replace('# Bench suite', '# Competitor comparison'))"
+    const notes = [
+      '',
+      '- haraka-v4-nofsync: non-durable (queue.ini fsync=false), like for like with v3, whose queue never fsyncs; not a product setting.',
+      '- haraka-v3: its queue cannot fsync; every other server syncs accepted mail before 250 except Stalwart (see COMPETITORS.md).',
+      '- haraka-v4 mailbox rows run nodes=0 (one SMTP/deliver process and 2 store processes); the other servers use all cores.',
+      '',
+    ]
+    fs.writeFileSync('$OUT/summary.md', text.replace('# Bench suite', '# Competitor comparison') + notes.join('\\n'))"
 }
 
-ALL_SERVERS=(haraka-v3 haraka-v4 postfix kumomta stalwart dovecot)
+ALL_SERVERS=(haraka-v3 haraka-v4 haraka-v4-nofsync postfix kumomta stalwart dovecot)
 
 # Every server container goes, so none holds a port the next one needs.
 stop_all() {

@@ -8,7 +8,9 @@
 # users userN@example.com, LMTP on $LMTP_PORT; it always binds 0.0.0.0.
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 
-NAME="$NAME_PREFIX-haraka-v4"
+# haraka-v4-nofsync/run.sh runs this script as that server, with QUEUE_FSYNC=false
+SERVER="${SERVER:-haraka-v4}"
+NAME="$NAME_PREFIX-$SERVER"
 CLI="$REPO/packages/haraka/src/cli.ts"
 MODE="${MODE:-relay}"
 NODES="${HARAKA_NODES:-cpus}"
@@ -25,7 +27,7 @@ relay_instance() {
   printf '[main]\nlevel=warn\nformat=text\n' >"$cfg/log.ini"
   printf '[main]\nnodes=%s\nidle_timeout=600s\n[listener:smtp]\nhost=%s\nport=%s\ntls=starttls\nauth=none\nmax_connections=0\nmax_connections_per_ip=0\n' \
     "$NODES" "$BIND" "$SMTP_PORT" >"$cfg/smtp.ini"
-  printf '[main]\ndir=data/queue\nfsync=true\n' >"$cfg/queue.ini"
+  printf '[main]\ndir=data/queue\nfsync=%s\n' "${QUEUE_FSYNC:-true}" >"$cfg/queue.ini"
   printf '[main]\nmax_connections=%s\nmax_per_destination=%s\nlocal_mx_ok=true\n[tls]\nmta_sts=false\n[relay]\nhost=%s\nport=%s\n' \
     "${OUTBOUND_CONCURRENCY:-50}" "${OUTBOUND_CONCURRENCY:-50}" "$SINK_HOST" "$SINK_PORT" >"$cfg/outbound.ini"
   printf '[main]\nenabled=false\n' >"$cfg/http.ini"
@@ -35,7 +37,7 @@ relay_instance() {
   [[ -n "${PREFILL:-}" ]] && prefill "$inst/data/queue" "$PREFILL" "${PREFILL_SIZE:-4096}"
   run_node "$inst" -- "$CLI" -c "$inst"
   wait_port "$SMTP_PORT" 60
-  printf '{"server":"haraka-v4","mode":"relay","smtp":%d}\n' "$SMTP_PORT"
+  printf '{"server":"%s","mode":"relay","smtp":%d}\n' "$SERVER" "$SMTP_PORT"
 }
 
 # N queue items as bench/outbound/v4.ts writes them: class remote, one recipient each, the durable FS queue.
