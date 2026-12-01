@@ -135,6 +135,25 @@ describe('submission, AUTH, STARTTLS, XCLIENT, relay rules', () => {
     c.close()
   })
 
+  it('no open relay through source routes, percent hacks, quoting, literals or a trailing dot', async () => {
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO c.test')
+    await c.send('MAIL FROM:<a@b.test>')
+    for (const rcpt of [
+      '<@local.test:x@far.test>',
+      '<x%far.test@local.test>',
+      '<"x@far.test"@local.test>',
+      '<x@far.test@local.test>',
+      '<x@[127.0.0.1]>',
+      '<x@far.test.>',
+      '<x@LOCAL.TEST.far.test>',
+      '<x!far.test@local.test>',
+    ])
+      assert.match(await c.send(`RCPT TO:${rcpt}`), /^5\d\d /, rcpt)
+    c.close()
+  })
+
   it('submission: STARTTLS, then AUTH, then relaying anywhere', async () => {
     const c = await Client.connect(submission())
     await c.read()
@@ -167,6 +186,20 @@ describe('submission, AUTH, STARTTLS, XCLIENT, relay rules', () => {
     assert.equal(out?.item.destination.class, 'remote')
     assert.equal(out?.item.origin.auth?.username, 'final')
     assert.match(out?.body.toString() ?? '', /with ESMTPSA id/)
+    c.close()
+  })
+
+  it('STARTTLS discards relaying that AUTH granted before it (RFC 3207 §4.2)', async () => {
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO c.test')
+    assert.equal(await c.send('AUTH FINAL'), `334 ${b64('v=server-final')}`)
+    assert.equal(await c.send(''), '235 2.7.0 Authentication successful')
+    assert.equal(await c.send('STARTTLS'), '220 2.0.0 Go ahead.')
+    await c.starttls()
+    await c.send('EHLO c.test')
+    await c.send('MAIL FROM:<a@b.test>')
+    assert.equal(await c.send('RCPT TO:<x@far.test>'), '550 5.7.1 I cannot deliver mail for <x@far.test>')
     c.close()
   })
 

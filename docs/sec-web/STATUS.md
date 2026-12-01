@@ -1,0 +1,23 @@
+# sec-web status
+
+Security review of the web and outbound-facing surfaces. Findings: `FINDINGS.md`; decisions: `DECISIONS.md`.
+
+## Done
+
+- F1 SSRF guard (`@haraka/core/public-net`) on OAuth CIMD, Web Push, TLS-RPT, MTA-STS, DNS doctor.
+- F2 downloads never a script or a page of the origin; listener `nosniff`/`DENY` baseline; webmail `inertType`.
+- F3 webmail `safeDecode` and remote-URL classification.
+- F4 mailauth authserv-id parsing for RFC 8601 §5 removal.
+- F5 STARTTLS discards AUTH-granted relaying.
+
+## Gaps / next
+
+- TLS settings review (outbound cert validation, DANE, ciphers), backscatter/DSN abuse, admin UI rendering pass.
+
+## Re-run
+
+    node --test packages/core/test/public-net.test.ts packages/auth/test/oauth.test.ts packages/jmap/test/push.test.ts \
+      packages/jmap/test/push/webpush.test.ts packages/jmap/test/blob.test.ts packages/outbound/test/tls-rpt-send.test.ts \
+      packages/outbound/test/mta-sts.test.ts packages/onboard/test/doctor.test.ts packages/webmail/test/sanitise.test.ts \
+      packages/webmail/test/client.test.ts packages/mailauth/test/mailauth.test.ts packages/haraka/test/session.test.ts \
+      packages/haraka/test/admin.test.ts
