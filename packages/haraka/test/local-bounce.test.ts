@@ -6,7 +6,14 @@ import type { QueueItem } from '@haraka/queue'
 import { type AccountStore, storeServiceRef, uidRange } from '@haraka/store'
 import { memoryDirectory } from '../../deliver/test/support/directory.ts'
 import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
+import { definePlugin } from '../src/define.ts'
 import { Client, type Started, start } from './support.ts'
+
+/**
+ * A trusted (relaying) client: its senders count as verified, so the backscatter rule (docs/x-backscatter) leaves the
+ * RFC 3461 reports alone and nothing is refused before the 250. backscatter.test.ts covers unverified senders.
+ */
+const trusted = definePlugin({ name: 'trusted', hooks: { connect: (ctx) => void ctx.session.setRelaying(true) } })
 
 async function texts(acc: AccountStore, mailbox: Parameters<AccountStore['status']>[0]): Promise<string[]> {
   const out: string[] = []
@@ -36,8 +43,9 @@ describe('local delivery failures bounce to the sender', () => {
         services: ['store', 'smtp', 'deliver', 'outbound'],
         store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
         outbound: { main: { poll: '50ms' } },
+        plugins: 'trusted',
       },
-      { queue, services: [{ ref: directoryServiceRef, impl: directory }] },
+      { queue, plugins: [trusted], services: [{ ref: directoryServiceRef, impl: directory }] },
     )
   })
   after(() => s.stop())
@@ -107,8 +115,9 @@ describe('DSN options of local delivery outcomes (RFC 3461), reports held in the
         services: ['store', 'smtp', 'deliver', 'outbound'],
         store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
         outbound: { main: { enabled: false } },
+        plugins: 'trusted',
       },
-      { queue, services: [{ ref: directoryServiceRef, impl: directory }] },
+      { queue, plugins: [trusted], services: [{ ref: directoryServiceRef, impl: directory }] },
     )
   })
   after(() => s.stop())

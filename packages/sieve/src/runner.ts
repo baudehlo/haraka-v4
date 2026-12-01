@@ -105,7 +105,7 @@ const clampPeriod = (seconds: number | null, p: PeriodLimits) =>
  * message, then the side effects the delivery step does not do itself (vacation, notify, duplicate tracking). The
  * returned actions are those the step executes: keep, fileinto, redirect, discard, reject.
  */
-export function createSieveRunner(opts: SieveRunnerOptions): SieveRunner & {
+export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunner> & {
   /** Runs a source against one message: what `run` does, for tests and the admin "try a script" view. */
   evaluate(source: string, input: SieveInput, signal?: Cancellable): Promise<readonly SieveAction[]>
 } {
