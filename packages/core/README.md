@@ -43,6 +43,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Runtime: `createLogger`, `createScopedLogger`, `logScope`, `textSink`, `jsonSink`, `logfmtSink`, `createNotes`,
   `defineNote`, `createResultStore`, `bindResults`.
 - Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`.
+- Line safety (`line-safe.ts`): `hasControl`, `assertLineSafe` (untrusted text in a line protocol) and
+  `assertHeaderField` (a header field stays one field: folding only); both throw `UNSAFE_VALUE`.
 - External plugin types: MTA Hooks request, response, registration and discovery objects, `MilterSpec`,
   `PolicyDelegationSpec`, `HARAKA_EXT` (`com.harakamail`).
 - Sharing rights (`rights.ts`, docs/s0-share/DESIGN.md §1): `Right`, `Rights`, `ShareKind`, `Grantee`,

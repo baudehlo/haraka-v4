@@ -9,19 +9,34 @@ import { createServer, type Server } from 'haraka'
 import { Client, recordSink } from '../../haraka/test/support.ts'
 import { vpopmaildDirectory, vpopmaildLogin, vpopmaildSchema } from '../src/index.ts'
 
-/** A stand-in vpopmaild: `+OK` greeting, `slogin user password` against `users`. */
-async function vpopmaild(users: Record<string, string>, greeting = '+OK \r\n'): Promise<net.Server> {
+/**
+ * A stand-in vpopmaild: `+OK` greeting, then one answer per line: `slogin user password` against `users`, `+OK` to
+ * any other command. Every line received is kept in `received`.
+ */
+async function vpopmaild(
+  users: Record<string, string>,
+  greeting = '+OK \r\n',
+): Promise<net.Server & { received: string[] }> {
+  const received: string[] = []
   const server = net.createServer((s) => {
+    let buf = ''
     s.setEncoding('utf8')
     s.write(greeting)
     s.on('data', (d: string) => {
-      const [cmd, user = '', pass] = d.trim().split(' ')
-      if (cmd === 'slogin') s.write(users[user] === pass ? '+OK\r\n' : '-ERR bad login\r\n')
-      if (cmd === 'quit') s.end()
+      buf += d
+      for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+        const line = buf.slice(0, nl).replace(/\r$/, '')
+        buf = buf.slice(nl + 1)
+        received.push(line)
+        const [cmd, user = '', pass] = line.split(' ')
+        if (cmd === 'quit') return s.end()
+        if (cmd === 'slogin') s.write(users[user] === pass ? '+OK\r\n' : '-ERR bad login\r\n')
+        else s.write('+OK\r\n')
+      }
     })
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-  return server
+  return Object.assign(server, { received })
 }
 const portOf = (s: net.Server) => (s.address() as net.AddressInfo).port
 
@@ -29,12 +44,13 @@ let root: string
 let server: Server
 let port: number
 const peers: net.Server[] = []
+let main: Awaited<ReturnType<typeof vpopmaild>>
 const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
 const b64 = (s: string) => Buffer.from(s).toString('base64')
 const log = createLogger({ sinks: [], level: 'emerg' }, { scope: 'boot' })
 
 before(async () => {
-  const main = await vpopmaild({ 'alice@example.com': 'pw-a' })
+  main = await vpopmaild({ 'alice@example.com': 'pw-a', 'carol@example.com': 'two words' })
   const other = await vpopmaild({ 'bob@example.net': 'pw-b' })
   peers.push(main, other)
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-x-parity-vpop-'))
@@ -83,6 +99,46 @@ describe('auth/auth_vpopmaild', () => {
     bad.close()
   })
 
+  it('never writes a credential with a control character or a space in the login to vpopmaild', async () => {
+    const target = { host: '127.0.0.1', port: portOf(main) }
+    main.received.length = 0
+    for (const [user, pass] of [
+      ['alice@example.com', 'x\r\nadd_user mallory@example.com pw'],
+      ['alice@example.com', 'x\nmod_user alice@example.com -C pw'],
+      ['alice@example.com', 'pw-a\0'],
+      ['alice@example.com\r\nquit', 'pw-a'],
+      ['alice@example.com\tx', 'pw-a'],
+      ['alice@example.com pw-a', 'pw-a'],
+    ] as const) {
+      assert.equal(await vpopmaildLogin(target, user, pass, log), false, JSON.stringify([user, pass]))
+    }
+    assert.deepEqual(main.received, [])
+  })
+
+  it('refuses a password with a space without asking vpopmaild', async () => {
+    main.received.length = 0
+    assert.equal(
+      await vpopmaildLogin({ host: '127.0.0.1', port: portOf(main) }, 'carol@example.com', 'two words', log),
+      false,
+    )
+    assert.deepEqual(main.received, [])
+  })
+
+  it('SMTP AUTH LOGIN with CR/LF in the password reaches no vpopmaild command', async () => {
+    main.received.length = 0
+    const c = await Client.connect(port)
+    await c.read()
+    await c.send('EHLO client.test')
+    await c.send('STARTTLS')
+    await c.starttls()
+    await c.send('EHLO client.test')
+    assert.match(await c.send('AUTH LOGIN'), /^334 /)
+    assert.match(await c.send(b64('alice@example.com')), /^334 /)
+    assert.match(await c.send(b64('pw-a\r\nadd_user mallory@example.com pw')), /^535 /)
+    c.close()
+    assert.deepEqual(main.received, [])
+  })
+
   it('constrain_sender=false lets a login send as any domain', async () => {
     const ini = path.join(root, 'config', 'auth_vpopmaild.ini')
     fs.writeFileSync(ini, `${fs.readFileSync(ini, 'utf8').replace('[main]', '[main]\nconstrain_sender=false')}`)
@@ -124,6 +180,8 @@ describe('auth/auth_vpopmaild', () => {
   it('the directory takes any login and knows nothing else', async () => {
     const d = vpopmaildDirectory(() => ({ host: '127.0.0.1', port: 1 }), log)
     assert.equal((await d.lookup('x@y'))?.id, 'vpopmaild:x@y')
+    assert.equal(await d.lookup('x@y\r\nquit'), null)
+    assert.equal(await d.lookup('x@y pw'), null)
     assert.equal(await d.principal('vpopmaild:x@y' as never), null)
     assert.deepEqual(await d.resolveAddress('x@y'), { type: 'unknown' })
     assert.equal(await d.domain('y'), null)

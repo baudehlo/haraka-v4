@@ -7,7 +7,7 @@ import {
   plainMechanism,
   saslServiceRef,
 } from '@haraka/auth'
-import type { Logger, PrincipalId, StandardSchemaV1 } from '@haraka/core'
+import { hasControl, type Logger, type PrincipalId, type StandardSchemaV1 } from '@haraka/core'
 import { definePlugin } from './define.ts'
 import { constrainSender, tldReady } from './flat-file.ts'
 
@@ -45,8 +45,15 @@ export const vpopmaildSchema: StandardSchemaV1<unknown, VpopmaildConfig> = {
 }
 
 /**
+ * vpopmaild reads one command per line and splits it on spaces: a line break in a credential would start a second
+ * command in the session, a space would shift `slogin`'s arguments.
+ */
+const unsafe = (s: string) => hasControl(s) || s.includes(' ')
+
+/**
  * vpopmaild's `slogin user password` (v3 check_plain_passwd): true on `+OK` after the `+OK` greeting. Any other
- * answer, a closed connection or 30 s without one is a failed login.
+ * answer, a closed connection or 30 s without one is a failed login, as is a credential with a control character or a
+ * space, which is refused before connecting.
  */
 export function vpopmaildLogin(
   target: VpopmaildTarget,
@@ -55,6 +62,7 @@ export function vpopmaildLogin(
   log: Logger,
   timeoutMs = 30_000,
 ): Promise<boolean> {
+  if (unsafe(user) || unsafe(password)) return Promise.resolve(false)
   return new Promise((resolve) => {
     const socket = net.connect(target.port, target.host)
     let buf = ''
@@ -90,21 +98,24 @@ export function vpopmaildLogin(
   })
 }
 
-/** Any login is a principal; its password is checked with vpopmaild at `targetOf(login)`. */
+/** Any login vpopmaild can be sent is a principal; its password is checked with vpopmaild at `targetOf(login)`. */
 export function vpopmaildDirectory(targetOf: (login: string) => VpopmaildTarget, log: Logger): DirectoryBackend {
   return {
     name: 'vpopmaild',
     capabilities: { write: false, scram: false, appPasswords: false, groups: false },
     principal: async () => null,
-    lookup: async (login) => ({
-      id: `vpopmaild:${login}` as PrincipalId,
-      kind: 'individual',
-      name: login,
-      tenant: null,
-      account: null,
-      emails: [],
-      disabled: false,
-    }),
+    lookup: async (login) =>
+      unsafe(login)
+        ? null
+        : {
+            id: `vpopmaild:${login}` as PrincipalId,
+            kind: 'individual',
+            name: login,
+            tenant: null,
+            account: null,
+            emails: [],
+            disabled: false,
+          },
     resolveAddress: async () => ({ type: 'unknown' }),
     domain: async () => null,
     async verifyPassword(p, password) {

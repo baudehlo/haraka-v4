@@ -16,7 +16,7 @@ the SMTP session when `config/plugins` names them; an install's own plugin file 
 | `auth/flat_file` | `auth_flat_file.ini` | AUTH against a user/password list, with optional sender constraint |
 | `auth/auth_proxy` | `auth_proxy.ini` | AUTH by trying the credentials on a downstream SMTP server |
 | `auth/auth_bridge` | `smtp_bridge.ini` | AUTH through the downstream host of `smtp_bridge` |
-| `auth/auth_vpopmaild` | `auth_vpopmaild.ini` (default `127.0.0.1:89`) | AUTH against vpopmaild |
+| `auth/auth_vpopmaild` | `auth_vpopmaild.ini` (default `127.0.0.1:89`) | AUTH against vpopmaild; a login or password with a control character or a space fails without contacting vpopmaild |
 | `prevent_credential_leaks` | none | rejects mail that contains the session's own AUTH credentials |
 | `tls`, `xclient`, `reseed_rng`, `profile` | none | log where the feature lives now in v4 and do nothing else |
 
