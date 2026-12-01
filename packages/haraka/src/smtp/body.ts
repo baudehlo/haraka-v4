@@ -7,6 +7,34 @@ const SEPARATOR = Buffer.from('\r\n\r\n')
 const MAX_HEADER_BYTES = 1 << 20
 
 /**
+ * Bytes of message bodies held in memory by all SMTP sessions of one process. A transaction that cannot take more is
+ * answered 452 at end of data: without it, concurrent DATA of maximum-size messages exhausts the process memory.
+ */
+export class BodyBudget {
+  readonly max: number
+  #used = 0
+
+  /** `max` 0: no limit. */
+  constructor(max: number) {
+    this.max = max
+  }
+
+  get used(): number {
+    return this.#used
+  }
+
+  take(n: number): boolean {
+    if (this.max > 0 && this.#used + n > this.max) return false
+    this.#used += n
+    return true
+  }
+
+  release(n: number): void {
+    this.#used -= n
+  }
+}
+
+/**
  * The message during and after DATA (00 §3.2.3): the chunks the engine handed over, kept as received (dot-unstuffed,
  * CRLF), headers parsed once when the blank line arrives. Every `stream()` is an independent reader.
  */

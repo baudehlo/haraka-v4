@@ -11,6 +11,8 @@ export const smtpShape = {
     /** Graceful drain on SIGTERM: sessions get this long to finish. */
     drain_timeout: 'duration=30s',
     max_message_bytes: 'bytes=25MB',
+    /** Message bodies held in memory by all SMTP sessions of a process; past it, 452 at end of data (0: no limit). */
+    max_message_memory: 'bytes=512MB',
     max_received: 'int=100',
     banner: 'string=ESMTP Haraka v4 ready',
     /** v3 `rcpt_to.in_host_list` without the plugin: domains accepted when no directory service is installed. */

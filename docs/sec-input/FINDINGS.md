@@ -18,6 +18,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-1 | High (7.5) | Super-linear regular expressions on untrusted input (ReDoS) | Fixed: 43 sites rewritten; gate `test/tools/redos.test.ts` checks every literal |
 | SI-2 | High (7.5) | HTTP request bodies read without a bound | Fixed: listener-enforced `HttpMount.maxBodyBytes` |
 | SI-4 | High (7.5) | No connection caps on SMTP, LMTP, ManageSieve listeners; IMAP/POP3 per-IP caps bypassed over IPv6 | Fixed: per-listener and per-address caps in the wire driver |
+| SI-5 | High (7.5) | SMTP message bodies held in memory without a process-wide bound | Fixed: `max_message_memory` budget, 452 4.3.1 past it |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -145,3 +146,20 @@ covers every site. Findings stay in this repo (no public issues).
 - **Residual risk:** an attacker with many /64s (or IPv4 addresses) can still fill a listener's total cap; slowloris
   (one byte per idle period) keeps a slot until the idle timeout (SMTP 5 min, IMAP pre-auth 60 s); per-address caps
   bound what one client holds. Memory per SMTP connection is bounded separately (SI-5, next).
+
+## SI-5 SMTP message bodies in memory without a process-wide bound — High
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H = 7.5.
+- **Class:** memory held per connection for message content. `MessageBody` keeps DATA/BDAT chunks in memory until
+  the transaction ends (spooling to disk is not built; v3 spooled). `max_message_bytes` (25 MB) bounds one message,
+  nothing bounded the sum: a client streaming maximum-size messages on many connections (from many addresses, SI-4
+  residual) grows the process by 25 MB per connection until it is killed, taking every session of the process down.
+- **Fix:** `BodyBudget` (`packages/haraka/src/smtp/body.ts`), one per process, shared by every SMTP listener
+  (`smtp.ini [main] max_message_memory`, default 512 MB). Each DATA/BDAT chunk takes from it before it is kept;
+  a chunk that does not fit stops keeping the body and the transaction ends with `452 4.3.1 Insufficient system
+  storage` (RFC 3463: a temporary failure; the sender retries). The bytes are given back in `#endTransaction`, the one
+  place every transaction ends (queued, refused, reset, connection lost).
+- **Tests:** `packages/haraka/test/connection-caps.test.ts` `message memory budget` (452 over the budget; the refused,
+  the accepted and the dropped-mid-DATA transactions all give their bytes back).
+- **Residual risk:** the budget counts kept body bytes, not the copies plugins make (`bytes()`, legacy
+  `parse_body`); spooling to disk above a threshold remains the long-term fix (recorded in `MessageBody`).
