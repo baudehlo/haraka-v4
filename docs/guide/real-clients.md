@@ -84,6 +84,13 @@ timestamp and the connection id in the second bracket:
 4. Fails: `grep 'mobileconfig' …` for the download; `auth failed` for a wrong password; for "Cannot verify
    server identity" check the certificate is the Tailscale one (`.work/clients/tls/`).
 
+**A stuck iPhone account.** After SSL failures, iOS Mail can quietly fall back to plain text on the IMAPS port
+and keep doing so, even while Settings still shows "Use SSL: Yes". The log then shows only
+`refused <phone ip>: TLS handshake timeout: the client sent nothing …` for 58993, while its CalDAV/CardDAV requests on
+58443 work. Fix: delete the account (Settings → Apps → Mail → Mail Accounts) and reinstall the profile.
+iOS 27.2.1 Mail also closes the connection right after `OK DEFLATE active`, so `examples/clients` advertises no
+COMPRESS (`imap.ini [extensions] compress=false`).
+
 ### Mac (Apple Mail, Calendar, Contacts)
 
 Same profile: open the URL in Safari, then System Settings → Privacy & Security → Profiles (or "Profile Downloaded"

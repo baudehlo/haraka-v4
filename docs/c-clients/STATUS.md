@@ -18,6 +18,15 @@ Branch `c-clients`. Owns `examples/clients/**`, `docs/guide/real-clients.md`, th
   (`packages/auth/test/log-ids.test.ts`), IMAP IDLE logged (`packages/imap/test/session-multi.test.ts`).
 - Guide: `docs/guide/real-clients.md` (setup per client, checklist, where to look in logs).
 
+## Client findings
+
+- iOS 27.2.1 Mail (iPhone, 2026-12-01): after `3 OK DEFLATE active` it closes the connection within 7 ms to 1.5 s,
+  sending nothing compressed (protocol trace, session 1E380AA7). COMPRESS is off in `examples/clients` until the cause
+  is known. Afterwards iOS silently fell back to plain text on 58993 although Settings still showed SSL on: the packet
+  capture showed a completed TCP handshake and no ClientHello. Reinstalling the profile clears it (guide).
+- Server bugs found on the way, fixed with tests: a ClientHello arriving while the certificate loads was dropped
+  (implicit TLS and STARTTLS); compressed bytes sent in the same read as `COMPRESS` were parsed as plain text.
+
 ## Gaps
 
 - Standard ports (993/465/443) are not used (DECISIONS C1).
