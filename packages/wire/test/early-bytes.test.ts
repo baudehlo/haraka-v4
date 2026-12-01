@@ -89,3 +89,31 @@ describe('bytes that arrive before the next layer is attached', () => {
     await listener.drain(100)
   })
 })
+
+describe('protocol trace', () => {
+  it('logs client lines with credentials masked, and compressed input as hex then inflated', async () => {
+    const { log, lines } = captureLog('protocol')
+    const listener = await createWireDriver().listen(
+      { options: { ...driverOptions(), logProtocol: true }, handler: handler(), reusePort: false, backlog: 16 },
+      log,
+    )
+    const c = await Client.connect(listener.info.port)
+    await c.until('HELLO')
+    c.socket.write('a LOGIN alice secret-pw\r\nPASS other-secret\r\n\x01\x02\r\n')
+    await c.until('echo PASS')
+    c.socket.write('COMPRESS 1\r\n')
+    await c.until('DEFLATE')
+    c.socket.write(zlib.deflateRawSync('zipped\r\n', { finishFlush: zlib.constants.Z_SYNC_FLUSH }))
+    for (let i = 0; i < 100 && !lines.some((l) => l.includes('C: zipped')); i++)
+      await new Promise((r) => setTimeout(r, 10))
+    const client = lines.filter((l) => l.includes(' C: ')).join('\n')
+    assert.match(client, /C: a LOGIN \*\*\*/)
+    assert.match(client, /C: PASS \*\*\*/)
+    assert.doesNotMatch(client, /secret/)
+    assert.match(client, /C: \[binary\] 0102/)
+    assert.match(client, /C: \[deflate \d+ bytes\] [0-9a-f]+/)
+    assert.match(client, /C: zipped/)
+    c.socket.destroy()
+    await listener.drain(100)
+  })
+})

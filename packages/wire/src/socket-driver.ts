@@ -24,6 +24,9 @@ const EMPTY = Buffer.alloc(0)
 type Queued = Uint8Array | ReadableStream<Uint8Array> | (() => void)
 
 /** `::ffff:192.0.2.1` → `192.0.2.1`. */
+
+/** A line whose arguments are secrets (IMAP LOGIN/AUTHENTICATE, SMTP AUTH, POP3 PASS): traced up to the verb. */
+const CREDENTIALS = /^((?:\S+ )?(?:LOGIN|AUTHENTICATE|AUTH|PASS)) .*/i
 export const normaliseIp = (ip: string | undefined): string => (ip ?? '').replace(/^::ffff:(?=\d+\.)/, '')
 
 const endpoint = (ip: string | undefined, port: number | undefined) => ({ ip: normaliseIp(ip), port: port ?? 0 })
@@ -215,6 +218,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
 
   readonly #onData = (chunk: Buffer) => {
     const inflate = this.#inflate
+    if (this.#tracing) this.#traceIn(chunk, inflate !== null)
     if (!inflate) {
       this.#perform(this.#engine.push(chunk))
       this.#readPressure()
@@ -407,8 +411,33 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     else this.#send(bytes)
   }
 
+  get #tracing(): boolean {
+    return this.#opts.logProtocol && this.log.isLevelEnabled('protocol')
+  }
+
+  /**
+   * Client bytes at the protocol level: text lines as `C:` (credentials masked), compressed input as hex. The
+   * inflated text is traced as it comes out of the inflater.
+   */
+  #traceIn(bytes: Uint8Array, compressed: boolean): void {
+    const buf = Buffer.from(bytes)
+    if (compressed) {
+      this.log.protocol(
+        `C: [deflate ${buf.length} bytes] ${buf.subarray(0, 256).toString('hex')}${buf.length > 256 ? '…' : ''}`,
+      )
+      return
+    }
+    for (const line of buf.toString('utf8').split(/\r?\n/)) {
+      if (line === '') continue
+      // binary (compressed bytes a client sent behind COMPRESS) as hex
+      if (/[\x00-\x08\x0e-\x1f\ufffd]/.test(line))
+        this.log.protocol(`C: [binary] ${Buffer.from(line, 'utf8').subarray(0, 256).toString('hex')}`)
+      else this.log.protocol(`C: ${line.replace(CREDENTIALS, '$1 ***')}`)
+    }
+  }
+
   #send(bytes: Uint8Array): void {
-    if (this.#opts.logProtocol && this.log.isLevelEnabled('protocol')) {
+    if (this.#tracing) {
       for (const line of Buffer.from(bytes).toString('utf8').split('\r\n').slice(0, -1)) this.log.protocol(`S: ${line}`)
     }
     if (this.#opts.backpressure.corkPerTurn && !this.#corked && !this.#deflate) {
@@ -534,6 +563,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     const inflate = zlib.createInflateRaw()
     this.#inflate = inflate
     inflate.on('data', (chunk: Buffer) => {
+      if (this.#tracing) this.#traceIn(chunk, false)
       this.#perform(this.#engine.push(chunk))
       this.#readPressure()
     })
@@ -541,7 +571,10 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
       this.log.info(`inflate failed: ${err.message}`)
       this.#socket.destroy()
     })
-    if (pending) inflate.write(pending)
+    if (pending) {
+      if (this.#tracing) this.#traceIn(pending, true)
+      inflate.write(pending)
+    }
     this.#whenFlushed(() => {
       const deflate = zlib.createDeflateRaw()
       this.#socket.off('drain', this.#onDrain)
