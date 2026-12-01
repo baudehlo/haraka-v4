@@ -630,6 +630,14 @@ export class SessionDriver implements CompatHost {
         this.#answer('queue', undefined, null)
         return this.#finish('tempfailed')
       }
+      // v3 ran it in outbound.send_trans_email, which only relayed mail reached
+      if (hook === 'queue_outbound') {
+        const pre = await kernel.lifecycle('pre_send_trans_email', txn, txn)
+        if (pre.decision) {
+          const m = this.#answer(hook, pre.decision, pre.decidedBy)
+          return this.#finish(m.reply !== null && m.reply.code < 500 ? 'tempfailed' : 'rejected')
+        }
+      }
       try {
         receipt = await enqueue(this.session, txn, this.#conn.signal)
       } catch (err) {

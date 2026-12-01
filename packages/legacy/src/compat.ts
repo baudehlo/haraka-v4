@@ -156,19 +156,23 @@ export interface LegacyOutbound {
   send_trans_email(txn: LegacyTransaction, cb?: (code: number, msg: string) => void): void
 }
 
-/** The HMailItem view outbound hooks get: `todo` over the v4 QueueItem, v3 positional params unchanged. */
+/** The HMailItem view outbound hooks get (`HMailItem` in hmail.ts): `todo` over one attempt of the v4 QueueItem. */
 export interface LegacyHMailItem extends LegacyLogMethods {
   readonly item: QueueItem
   readonly todo: {
     mail_from: unknown
     rcpt_to: unknown[]
-    notes: Record<string, unknown>
+    notes: object
     uuid: string
     domain: string
     queue_time: number
+    force_tls: boolean
   }
-  readonly num_failures: number
-  readonly file: string
+  num_failures: number
+  readonly path: null
+  readonly filename: string
+  readonly notes: object
+  bounce_error: Error | null
 }
 
 /** `server`: per process; `notes.redis` stays the haraka-plugin-redis client (02 §5.6). */
