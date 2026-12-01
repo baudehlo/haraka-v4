@@ -112,6 +112,7 @@ export const USING = [
   'urn:ietf:params:jmap:core',
   'urn:ietf:params:jmap:mail',
   'urn:ietf:params:jmap:submission',
+  'urn:ietf:params:jmap:mdn',
   'urn:ietf:params:jmap:vacationresponse',
   'urn:ietf:params:jmap:contacts',
   'urn:ietf:params:jmap:calendars',

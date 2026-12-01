@@ -34,7 +34,8 @@ process; the webmail is its main client.
   /changes, /queryChanges, /set (forbidden), Principal/getAvailability; ShareNotification/get, /changes, /query,
   /queryChanges, /set (destroy); `shareWith` and `myRights.mayShare` on Mailbox, Calendar and AddressBook; the vendor
   `Delegation/get|set` (`https://harakamail.com/jmap/delegation`) for account shares and send rights; send-as and
-  on-behalf in EmailSubmission (`Sender:` added); per-user \Seen, calendar colours, event alerts and keywords; push
+  on-behalf in EmailSubmission (`Sender:` added; a client-written Sender must be an address the user may send as;
+  MDN/send checks its identity the same way at send time); per-user \Seen, calendar colours, event alerts and keywords; push
   (EventSource, WebSocket, Web Push, CalendarAlert) of shared accounts to every user who sees them; the company
   directory as a read-only `directory` address book (SH34, `store.ini [sharing] directory_book`).
 
