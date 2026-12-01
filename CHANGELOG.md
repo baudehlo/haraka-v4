@@ -29,6 +29,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(vpopmaild): refuse CR/LF and spaces in logins
 - fix(auth): refuse control characters in credentials
 - feat(core): add assertLineSafe and assertHeaderField
+- fix(legacy): drop vendored v3 auth_vpopmaild
+- fix(jmap): validate EmailSubmission envelope
+- fix(smtp): refuse control chars in client commands
+- fix(haraka): HeaderEditor allows folding only
+- fix(external): milter NUL cannot split fields
+- fix(message-index): decoded words stay one line
+- fix(sieve): drop addresses with control chars
+- fix(groupware): refuse controls in content lines
+- fix(dav): refuse iMIP addresses with controls
+- fix(core): log line breaks keep the id
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts
