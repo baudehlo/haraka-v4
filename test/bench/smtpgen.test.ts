@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { makeMessage } from '../../bench/smtpgen/message.ts'
+import { ID_LENGTH, makeMessage, withMessageId } from '../../bench/smtpgen/message.ts'
 import { mergeStats, newStats, percentile, summarise } from '../../bench/smtpgen/stats.ts'
 import { runSession, type LoadOptions } from '../../bench/smtpgen/session.ts'
 import { defaults, parseLoadArgs, runLoad } from '../../bench/smtpgen/generate.ts'
@@ -133,6 +133,15 @@ describe('load generator', () => {
     const two = await runLoad({ ...defaults, port: f.port, conns: 2, msgs: 3, duration: 0.3, procs: 2 })
     assert.ok(two.msgs > 0)
     assert.equal(two.opt.procs, 2)
+  })
+
+  it('gives each message its own Message-ID of the same width', () => {
+    const msg = makeMessage(2048, 'a'.repeat(ID_LENGTH))
+    const a = Buffer.concat(withMessageId(msg))
+    const b = Buffer.concat(withMessageId(msg))
+    assert.equal(a.length, msg.length)
+    assert.notEqual(a.toString(), b.toString())
+    assert.match(a.toString(), /^Message-ID: <0+[\w.]+@example\.net>\r$/m)
   })
 
   it('stops at an exact total over every process', async () => {

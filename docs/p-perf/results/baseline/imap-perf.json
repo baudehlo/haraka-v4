@@ -1,0 +1,1258 @@
+{
+  "machine": {
+    "cpu": "Apple M4 Pro",
+    "cores": 12,
+    "memoryGiB": 24,
+    "platform": "darwin 27.2.0",
+    "node": "v24.22.1",
+    "loadavg": "4.5 6.4 6.8"
+  },
+  "options": {
+    "messages": 100000,
+    "store": "sqlite",
+    "data": "/Users/matt/Dev/haraka-v4-p-perf/.work/imap-100k",
+    "keep": true,
+    "port": 40600,
+    "repeat": 5,
+    "idleSessions": 1000,
+    "selectedSessions": 10,
+    "profile": null,
+    "client": "fork",
+    "search": "fts5"
+  },
+  "build": {
+    "messages": 100000,
+    "ms": 0,
+    "msgPerSec": 0,
+    "bytes": 0,
+    "reused": true,
+    "catchUpMs": 8
+  },
+  "commands": [
+    {
+      "name": "select",
+      "command": "SELECT INBOX",
+      "head": [
+        "* FLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft $Forwarded)",
+        "* OK [PERMANENTFLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft $Forwarded \\*)] Flags permitted",
+        "* 100000 EXISTS"
+      ],
+      "runs": [
+        {
+          "ms": 13.767790999999988,
+          "cpuMs": 13.826,
+          "lines": 11,
+          "bytes": 436,
+          "tagged": "T3 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 8.724479,
+            "eldP99Ms": 8.724479,
+            "lagMaxMs": 7.702583000000004,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.15,
+            "watch": 0,
+            "select": 13.2
+          }
+        },
+        {
+          "ms": 12.233334000000013,
+          "cpuMs": 12.114,
+          "lines": 11,
+          "bytes": 431,
+          "tagged": "T5 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 4.325375,
+            "eldP99Ms": 4.325375,
+            "lagMaxMs": 6.607124999999996,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.12,
+            "watch": 0,
+            "select": 11.76
+          }
+        },
+        {
+          "ms": 12.477583999999979,
+          "cpuMs": 12.476,
+          "lines": 11,
+          "bytes": 431,
+          "tagged": "T7 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 7.618559,
+            "eldP99Ms": 7.618559,
+            "lagMaxMs": 6.6141249999999445,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.1,
+            "watch": 0,
+            "select": 12.07
+          }
+        },
+        {
+          "ms": 12.364582999999982,
+          "cpuMs": 12.269,
+          "lines": 11,
+          "bytes": 431,
+          "tagged": "T9 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 4.497407,
+            "eldP99Ms": 4.497407,
+            "lagMaxMs": 6.609915999999998,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.1,
+            "watch": 0,
+            "select": 11.99
+          }
+        },
+        {
+          "ms": 12.302791999999954,
+          "cpuMs": 12.426,
+          "lines": 11,
+          "bytes": 432,
+          "tagged": "T11 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 4.395007,
+            "eldP99Ms": 4.395007,
+            "lagMaxMs": 6.621374999999944,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.1,
+            "watch": 0,
+            "select": 11.87
+          }
+        }
+      ],
+      "medianMs": 12.364582999999982,
+      "medianCpuMs": 12.426,
+      "maxBlockMs": 8.724479
+    },
+    {
+      "name": "select-rev2",
+      "command": "SELECT INBOX",
+      "head": [
+        "* FLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft $Forwarded)",
+        "* OK [PERMANENTFLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft $Forwarded \\*)] Flags permitted",
+        "* 100000 EXISTS"
+      ],
+      "runs": [
+        {
+          "ms": 12.057957999999985,
+          "cpuMs": 11.922,
+          "lines": 9,
+          "bytes": 389,
+          "tagged": "T4 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 4.349951,
+            "eldP99Ms": 4.349951,
+            "lagMaxMs": 6.461458999999991,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.1,
+            "watch": 0,
+            "select": 11.68
+          }
+        },
+        {
+          "ms": 12.057957999999985,
+          "cpuMs": 12.015,
+          "lines": 9,
+          "bytes": 389,
+          "tagged": "T6 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 4.444159,
+            "eldP99Ms": 4.444159,
+            "lagMaxMs": 6.402708999999959,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.1,
+            "watch": 0,
+            "select": 11.72
+          }
+        },
+        {
+          "ms": 12.201000000000022,
+          "cpuMs": 12.294,
+          "lines": 9,
+          "bytes": 389,
+          "tagged": "T8 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 4.313087,
+            "eldP99Ms": 4.313087,
+            "lagMaxMs": 6.620541000000003,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.12,
+            "watch": 0,
+            "select": 11.84
+          }
+        },
+        {
+          "ms": 12.973790999999949,
+          "cpuMs": 12.842,
+          "lines": 9,
+          "bytes": 390,
+          "tagged": "T10 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 4.685823,
+            "eldP99Ms": 4.685823,
+            "lagMaxMs": 6.98337499999991,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.11,
+            "watch": 0,
+            "select": 12.55
+          }
+        },
+        {
+          "ms": 12.698458000000016,
+          "cpuMs": 12.738,
+          "lines": 9,
+          "bytes": 390,
+          "tagged": "T12 OK [READ-WRITE] SELECT completed",
+          "loop": {
+            "eldMaxMs": 4.501503,
+            "eldP99Ms": 4.501503,
+            "lagMaxMs": 6.951790999999957,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.1,
+            "watch": 0,
+            "select": 12.31
+          }
+        }
+      ],
+      "medianMs": 12.201000000000022,
+      "medianCpuMs": 12.294,
+      "maxBlockMs": 6.98337499999991
+    },
+    {
+      "name": "examine",
+      "command": "EXAMINE INBOX",
+      "head": [
+        "* FLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft $Forwarded)",
+        "* OK [PERMANENTFLAGS ()] No permanent flags permitted",
+        "* 100000 EXISTS"
+      ],
+      "runs": [
+        {
+          "ms": 12.506040999999982,
+          "cpuMs": 12.523,
+          "lines": 11,
+          "bytes": 391,
+          "tagged": "T13 OK [READ-ONLY] EXAMINE completed",
+          "loop": {
+            "eldMaxMs": 4.517887,
+            "eldP99Ms": 4.517887,
+            "lagMaxMs": 6.748082999999951,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.1,
+            "watch": 0,
+            "select": 12.1
+          }
+        },
+        {
+          "ms": 12.147667000000013,
+          "cpuMs": 12.033,
+          "lines": 11,
+          "bytes": 391,
+          "tagged": "T15 OK [READ-ONLY] EXAMINE completed",
+          "loop": {
+            "eldMaxMs": 4.366335,
+            "eldP99Ms": 4.366335,
+            "lagMaxMs": 6.573958999999945,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.11,
+            "watch": 0,
+            "select": 11.78
+          }
+        },
+        {
+          "ms": 14.552292000000023,
+          "cpuMs": 14.373,
+          "lines": 11,
+          "bytes": 391,
+          "tagged": "T17 OK [READ-ONLY] EXAMINE completed",
+          "loop": {
+            "eldMaxMs": 5.435391,
+            "eldP99Ms": 5.435391,
+            "lagMaxMs": 7.674750000000017,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.15,
+            "watch": 0,
+            "select": 13.99
+          }
+        },
+        {
+          "ms": 13.643624999999929,
+          "cpuMs": 13.465,
+          "lines": 11,
+          "bytes": 391,
+          "tagged": "T19 OK [READ-ONLY] EXAMINE completed",
+          "loop": {
+            "eldMaxMs": 4.669439,
+            "eldP99Ms": 4.669439,
+            "lagMaxMs": 7.619832999999971,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.16,
+            "watch": 0.01,
+            "select": 13.09
+          }
+        },
+        {
+          "ms": 13.735083999999915,
+          "cpuMs": 13.617,
+          "lines": 11,
+          "bytes": 391,
+          "tagged": "T21 OK [READ-ONLY] EXAMINE completed",
+          "loop": {
+            "eldMaxMs": 4.632575,
+            "eldP99Ms": 4.632575,
+            "lagMaxMs": 7.845375000000104,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.12,
+            "watch": 0,
+            "select": 13.33
+          }
+        }
+      ],
+      "medianMs": 13.643624999999929,
+      "medianCpuMs": 13.465,
+      "maxBlockMs": 7.845375000000104
+    },
+    {
+      "name": "status",
+      "command": "STATUS INBOX (MESSAGES UNSEEN UIDNEXT)",
+      "head": ["* STATUS INBOX (MESSAGES 100000 UNSEEN 19890 UIDNEXT 100001)", "T26 OK Status completed"],
+      "runs": [
+        {
+          "ms": 8.1667920000001,
+          "cpuMs": 8.195,
+          "lines": 2,
+          "bytes": 87,
+          "tagged": "T22 OK Status completed",
+          "loop": {
+            "eldMaxMs": 0,
+            "eldP99Ms": 0.000511,
+            "lagMaxMs": 6.9211669999999685,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.05,
+            "status": 7.53
+          }
+        },
+        {
+          "ms": 7.6195829999999205,
+          "cpuMs": 7.602,
+          "lines": 2,
+          "bytes": 87,
+          "tagged": "T23 OK Status completed",
+          "loop": {
+            "eldMaxMs": 0.127487,
+            "eldP99Ms": 0.127487,
+            "lagMaxMs": 6.461708000000044,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.06,
+            "status": 7.3
+          }
+        },
+        {
+          "ms": 7.722041999999988,
+          "cpuMs": 7.695,
+          "lines": 2,
+          "bytes": 87,
+          "tagged": "T24 OK Status completed",
+          "loop": {
+            "eldMaxMs": 0,
+            "eldP99Ms": 0.000511,
+            "lagMaxMs": 6.561333000000104,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.05,
+            "status": 7.42
+          }
+        },
+        {
+          "ms": 7.854792000000089,
+          "cpuMs": 8.071,
+          "lines": 2,
+          "bytes": 87,
+          "tagged": "T25 OK Status completed",
+          "loop": {
+            "eldMaxMs": 7.507967,
+            "eldP99Ms": 7.507967,
+            "lagMaxMs": 6.511457999999948,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.09,
+            "status": 7.49
+          }
+        },
+        {
+          "ms": 7.589790999999991,
+          "cpuMs": 7.485,
+          "lines": 2,
+          "bytes": 87,
+          "tagged": "T26 OK Status completed",
+          "loop": {
+            "eldMaxMs": 7.282687,
+            "eldP99Ms": 7.282687,
+            "lagMaxMs": 6.280375000000049,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "mailboxes": 0.06,
+            "status": 7.27
+          }
+        }
+      ],
+      "medianMs": 7.722041999999988,
+      "medianCpuMs": 7.695,
+      "maxBlockMs": 7.507967
+    },
+    {
+      "name": "fetch-flags",
+      "command": "UID FETCH 1:* (FLAGS)",
+      "head": [
+        "* 1 FETCH (UID 1 FLAGS (\\Seen \\Flagged))",
+        "* 2 FETCH (UID 2 FLAGS (\\Seen))",
+        "* 3 FETCH (UID 3 FLAGS (\\Seen))"
+      ],
+      "runs": [
+        {
+          "ms": 463.03366600000004,
+          "cpuMs": 293.064,
+          "lines": 100001,
+          "bytes": 4044004,
+          "tagged": "T28 OK Fetch completed",
+          "loop": {
+            "eldMaxMs": 3.180543,
+            "eldP99Ms": 2.822143,
+            "lagMaxMs": 5.744707999999946,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "fetchMeta": 460.66
+          }
+        },
+        {
+          "ms": 203.30662499999994,
+          "cpuMs": 243.175,
+          "lines": 100001,
+          "bytes": 4044004,
+          "tagged": "T29 OK Fetch completed",
+          "loop": {
+            "eldMaxMs": 1.917951,
+            "eldP99Ms": 1.590271,
+            "lagMaxMs": 1.90949999999998,
+            "blocksOver5ms": 0
+          },
+          "storeMs": {
+            "fetchMeta": 200.95
+          }
+        },
+        {
+          "ms": 203.10691699999984,
+          "cpuMs": 216.864,
+          "lines": 100001,
+          "bytes": 4044004,
+          "tagged": "T30 OK Fetch completed",
+          "loop": {
+            "eldMaxMs": 2.010111,
+            "eldP99Ms": 1.662975,
+            "lagMaxMs": 2.724999999999909,
+            "blocksOver5ms": 0
+          },
+          "storeMs": {
+            "fetchMeta": 199.91
+          }
+        },
+        {
+          "ms": 198.98587500000008,
+          "cpuMs": 222.596,
+          "lines": 100001,
+          "bytes": 4044004,
+          "tagged": "T31 OK Fetch completed",
+          "loop": {
+            "eldMaxMs": 1.835007,
+            "eldP99Ms": 1.624063,
+            "lagMaxMs": 0.8345000000001619,
+            "blocksOver5ms": 0
+          },
+          "storeMs": {
+            "fetchMeta": 198.05
+          }
+        },
+        {
+          "ms": 201.41045899999995,
+          "cpuMs": 211.08,
+          "lines": 100001,
+          "bytes": 4044004,
+          "tagged": "T32 OK Fetch completed",
+          "loop": {
+            "eldMaxMs": 2.625535,
+            "eldP99Ms": 1.659903,
+            "lagMaxMs": 1.6233750000001237,
+            "blocksOver5ms": 0
+          },
+          "storeMs": {
+            "fetchMeta": 199.36
+          }
+        }
+      ],
+      "medianMs": 203.10691699999984,
+      "medianCpuMs": 222.596,
+      "maxBlockMs": 5.744707999999946
+    },
+    {
+      "name": "search-subject",
+      "command": "UID SEARCH SUBJECT quarterly",
+      "head": [
+        "* SEARCH 5 7 23 29 36 40 58 67 69 74 91 110 118 143 159 163 170 203 206 249 265 266 267 274 276 282 283 286 291 292 305 309 312 316 318 326 333 341 381 409 410 414 421 431 435 436 449 470 490 494 502 ",
+        "T37 OK Search completed"
+      ],
+      "runs": [
+        {
+          "ms": 230.2393750000001,
+          "cpuMs": 33.694,
+          "lines": 2,
+          "bytes": 45421,
+          "tagged": "T33 OK Search completed",
+          "loop": {
+            "eldMaxMs": 15.990783,
+            "eldP99Ms": 1.186815,
+            "lagMaxMs": 14.984792000000198,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 227.49
+          }
+        },
+        {
+          "ms": 44.64633300000014,
+          "cpuMs": 40.398,
+          "lines": 2,
+          "bytes": 45421,
+          "tagged": "T34 OK Search completed",
+          "loop": {
+            "eldMaxMs": 16.941055,
+            "eldP99Ms": 16.941055,
+            "lagMaxMs": 15.931082999999944,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 42.54
+          }
+        },
+        {
+          "ms": 43.30866699999979,
+          "cpuMs": 22.877,
+          "lines": 2,
+          "bytes": 45421,
+          "tagged": "T35 OK Search completed",
+          "loop": {
+            "eldMaxMs": 14.458879,
+            "eldP99Ms": 14.458879,
+            "lagMaxMs": 13.455124999999953,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 41.3
+          }
+        },
+        {
+          "ms": 44.53304200000002,
+          "cpuMs": 22.681,
+          "lines": 2,
+          "bytes": 45421,
+          "tagged": "T36 OK Search completed",
+          "loop": {
+            "eldMaxMs": 14.450687,
+            "eldP99Ms": 14.450687,
+            "lagMaxMs": 13.441333000000213,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 42.42
+          }
+        },
+        {
+          "ms": 49.97699999999986,
+          "cpuMs": 26.587,
+          "lines": 2,
+          "bytes": 45421,
+          "tagged": "T37 OK Search completed",
+          "loop": {
+            "eldMaxMs": 19.120127,
+            "eldP99Ms": 19.120127,
+            "lagMaxMs": 18.110499999999774,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 47.83
+          }
+        }
+      ],
+      "medianMs": 44.64633300000014,
+      "medianCpuMs": 26.587,
+      "maxBlockMs": 19.120127
+    },
+    {
+      "name": "search-from",
+      "command": "UID SEARCH FROM Okafor",
+      "head": [
+        "* SEARCH 9 13 46 61 66 86 125 148 196 202 230 249 250 346 376 389 394 424 438 451 467 479 486 517 527 535 546 568 608 618 629 668 699 765 800 806 847 852 853 868 884 906 921 933 941 964 975 985 987 98",
+        "T42 OK Search completed"
+      ],
+      "runs": [
+        {
+          "ms": 42.84112499999992,
+          "cpuMs": 25.383,
+          "lines": 2,
+          "bytes": 29836,
+          "tagged": "T38 OK Search completed",
+          "loop": {
+            "eldMaxMs": 16.015359,
+            "eldP99Ms": 16.015359,
+            "lagMaxMs": 15.012125000000196,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 41.16
+          }
+        },
+        {
+          "ms": 24.096792000000278,
+          "cpuMs": 19.809,
+          "lines": 2,
+          "bytes": 29836,
+          "tagged": "T39 OK Search completed",
+          "loop": {
+            "eldMaxMs": 14.540799,
+            "eldP99Ms": 14.540799,
+            "lagMaxMs": 13.536875000000236,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 22.49
+          }
+        },
+        {
+          "ms": 23.874416999999994,
+          "cpuMs": 19.341,
+          "lines": 2,
+          "bytes": 29836,
+          "tagged": "T40 OK Search completed",
+          "loop": {
+            "eldMaxMs": 14.352383,
+            "eldP99Ms": 14.352383,
+            "lagMaxMs": 13.343624999999975,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 22.37
+          }
+        },
+        {
+          "ms": 23.615125000000262,
+          "cpuMs": 19.389,
+          "lines": 2,
+          "bytes": 29836,
+          "tagged": "T41 OK Search completed",
+          "loop": {
+            "eldMaxMs": 13.205503,
+            "eldP99Ms": 13.205503,
+            "lagMaxMs": 12.194083000000319,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 22.08
+          }
+        },
+        {
+          "ms": 24.108624999999847,
+          "cpuMs": 19.686,
+          "lines": 2,
+          "bytes": 29836,
+          "tagged": "T42 OK Search completed",
+          "loop": {
+            "eldMaxMs": 14.467071,
+            "eldP99Ms": 14.467071,
+            "lagMaxMs": 13.461166000000048,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 22.59
+          }
+        }
+      ],
+      "medianMs": 24.096792000000278,
+      "medianCpuMs": 19.686,
+      "maxBlockMs": 16.015359
+    },
+    {
+      "name": "search-message-id",
+      "command": "UID SEARCH HEADER Message-ID <50000.perf@example.test>",
+      "head": ["* SEARCH 50000", "T47 OK Search completed"],
+      "runs": [
+        {
+          "ms": 52.96704200000022,
+          "cpuMs": 8.804,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T43 OK Search completed",
+          "loop": {
+            "eldMaxMs": 9.027583,
+            "eldP99Ms": 9.027583,
+            "lagMaxMs": 8.019166999999925,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 52.67
+          }
+        },
+        {
+          "ms": 9.530040999999983,
+          "cpuMs": 8.237,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T44 OK Search completed",
+          "loop": {
+            "eldMaxMs": 7.843839,
+            "eldP99Ms": 7.843839,
+            "lagMaxMs": 6.839332999999897,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 9.21
+          }
+        },
+        {
+          "ms": 10.476250000000164,
+          "cpuMs": 8.905,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T45 OK Search completed",
+          "loop": {
+            "eldMaxMs": 8.847359,
+            "eldP99Ms": 8.847359,
+            "lagMaxMs": 7.84133299999985,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 10.2
+          }
+        },
+        {
+          "ms": 9.277458999999908,
+          "cpuMs": 8.633,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T46 OK Search completed",
+          "loop": {
+            "eldMaxMs": 7.626751,
+            "eldP99Ms": 7.626751,
+            "lagMaxMs": 6.623708000000079,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 8.99
+          }
+        },
+        {
+          "ms": 10.131417000000056,
+          "cpuMs": 9.249,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T47 OK Search completed",
+          "loop": {
+            "eldMaxMs": 8.445951,
+            "eldP99Ms": 8.445951,
+            "lagMaxMs": 7.421083000000181,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 9.83
+          }
+        }
+      ],
+      "medianMs": 10.131417000000056,
+      "medianCpuMs": 8.804,
+      "maxBlockMs": 9.027583
+    },
+    {
+      "name": "search-unseen",
+      "command": "UID SEARCH UNSEEN",
+      "head": [
+        "* SEARCH 9 22 25 32 37 38 46 52 59 64 70 74 78 80 82 95 96 97 99 100 107 111 113 115 119 122 124 129 136 144 162 167 180 181 189 190 191 197 222 239 256 261 262 264 276 280 290 291 294 295 302 305 309",
+        "T52 OK Search completed"
+      ],
+      "runs": [
+        {
+          "ms": 58.70937499999991,
+          "cpuMs": 58.244,
+          "lines": 2,
+          "bytes": 117125,
+          "tagged": "T48 OK Search completed",
+          "loop": {
+            "eldMaxMs": 4.898815,
+            "eldP99Ms": 4.898815,
+            "lagMaxMs": 3.8967499999998836,
+            "blocksOver5ms": 0
+          },
+          "storeMs": {
+            "search": 54.66
+          }
+        },
+        {
+          "ms": 49.97574999999961,
+          "cpuMs": 50.962,
+          "lines": 2,
+          "bytes": 117125,
+          "tagged": "T49 OK Search completed",
+          "loop": {
+            "eldMaxMs": 4.280319,
+            "eldP99Ms": 4.280319,
+            "lagMaxMs": 3.2758749999998145,
+            "blocksOver5ms": 0
+          },
+          "storeMs": {
+            "search": 46.37
+          }
+        },
+        {
+          "ms": 51.05462499999976,
+          "cpuMs": 64.268,
+          "lines": 2,
+          "bytes": 117125,
+          "tagged": "T50 OK Search completed",
+          "loop": {
+            "eldMaxMs": 4.968447,
+            "eldP99Ms": 4.968447,
+            "lagMaxMs": 3.9678749999998217,
+            "blocksOver5ms": 0
+          },
+          "storeMs": {
+            "search": 46.81
+          }
+        },
+        {
+          "ms": 49.28929199999993,
+          "cpuMs": 50.673,
+          "lines": 2,
+          "bytes": 117125,
+          "tagged": "T51 OK Search completed",
+          "loop": {
+            "eldMaxMs": 5.242879,
+            "eldP99Ms": 5.242879,
+            "lagMaxMs": 4.2405830000002425,
+            "blocksOver5ms": 0
+          },
+          "storeMs": {
+            "search": 44.7
+          }
+        },
+        {
+          "ms": 52.352750000000015,
+          "cpuMs": 63.472,
+          "lines": 2,
+          "bytes": 117125,
+          "tagged": "T52 OK Search completed",
+          "loop": {
+            "eldMaxMs": 5.808127,
+            "eldP99Ms": 5.808127,
+            "lagMaxMs": 4.806417000000238,
+            "blocksOver5ms": 0
+          },
+          "storeMs": {
+            "search": 47.39
+          }
+        }
+      ],
+      "medianMs": 51.05462499999976,
+      "medianCpuMs": 58.244,
+      "maxBlockMs": 5.808127
+    },
+    {
+      "name": "search-body-rare",
+      "command": "UID SEARCH BODY TK50000X",
+      "head": ["* SEARCH 50000", "T57 OK Search completed"],
+      "runs": [
+        {
+          "ms": 21.54058299999997,
+          "cpuMs": 18.413,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T53 OK Search completed",
+          "loop": {
+            "eldMaxMs": 12.853247,
+            "eldP99Ms": 12.853247,
+            "lagMaxMs": 11.85208399999965,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 21.21
+          }
+        },
+        {
+          "ms": 15.614500000000135,
+          "cpuMs": 15.322,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T54 OK Search completed",
+          "loop": {
+            "eldMaxMs": 3.627007,
+            "eldP99Ms": 3.627007,
+            "lagMaxMs": 10.896916000000147,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 15.28
+          }
+        },
+        {
+          "ms": 15.58633299999974,
+          "cpuMs": 15.21,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T55 OK Search completed",
+          "loop": {
+            "eldMaxMs": 3.739647,
+            "eldP99Ms": 3.739647,
+            "lagMaxMs": 10.799665999999888,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 15.3
+          }
+        },
+        {
+          "ms": 15.737667000000329,
+          "cpuMs": 15.397,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T56 OK Search completed",
+          "loop": {
+            "eldMaxMs": 3.708927,
+            "eldP99Ms": 3.708927,
+            "lagMaxMs": 10.986041000000114,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 15.48
+          }
+        },
+        {
+          "ms": 15.703750000000127,
+          "cpuMs": 15.306,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T57 OK Search completed",
+          "loop": {
+            "eldMaxMs": 11.821055,
+            "eldP99Ms": 11.821055,
+            "lagMaxMs": 10.81854199999998,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 15.44
+          }
+        }
+      ],
+      "medianMs": 15.703750000000127,
+      "medianCpuMs": 15.322,
+      "maxBlockMs": 12.853247
+    },
+    {
+      "name": "search-text-rare",
+      "command": "UID SEARCH TEXT TK50000X",
+      "head": ["* SEARCH 50000", "T62 OK Search completed"],
+      "runs": [
+        {
+          "ms": 15.913000000000011,
+          "cpuMs": 15.51,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T58 OK Search completed",
+          "loop": {
+            "eldMaxMs": 3.784703,
+            "eldP99Ms": 3.784703,
+            "lagMaxMs": 11.082750000000033,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 15.65
+          }
+        },
+        {
+          "ms": 16.463792000000012,
+          "cpuMs": 15.999,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T59 OK Search completed",
+          "loop": {
+            "eldMaxMs": 3.766271,
+            "eldP99Ms": 3.766271,
+            "lagMaxMs": 11.640292000000045,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 16.19
+          }
+        },
+        {
+          "ms": 16.059792000000016,
+          "cpuMs": 15.628,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T60 OK Search completed",
+          "loop": {
+            "eldMaxMs": 3.715071,
+            "eldP99Ms": 3.715071,
+            "lagMaxMs": 11.300333000000137,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 15.79
+          }
+        },
+        {
+          "ms": 16.183042000000114,
+          "cpuMs": 15.771,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T61 OK Search completed",
+          "loop": {
+            "eldMaxMs": 3.713023,
+            "eldP99Ms": 3.713023,
+            "lagMaxMs": 11.425874999999905,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 15.9
+          }
+        },
+        {
+          "ms": 16.096708000000035,
+          "cpuMs": 15.595,
+          "lines": 2,
+          "bytes": 41,
+          "tagged": "T62 OK Search completed",
+          "loop": {
+            "eldMaxMs": 12.066815,
+            "eldP99Ms": 12.066815,
+            "lagMaxMs": 11.060249999999996,
+            "blocksOver5ms": 1
+          },
+          "storeMs": {
+            "search": 15.83
+          }
+        }
+      ],
+      "medianMs": 16.096708000000035,
+      "medianCpuMs": 15.628,
+      "maxBlockMs": 12.066815
+    },
+    {
+      "name": "search-body-common",
+      "command": "UID SEARCH BODY quarterly",
+      "head": [
+        "* SEARCH 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 63 64 66 67 68 69 70 71",
+        "T67 OK Search completed"
+      ],
+      "runs": [
+        {
+          "ms": 194.31287500000008,
+          "cpuMs": 66.723,
+          "lines": 2,
+          "bytes": 552165,
+          "tagged": "T63 OK Search completed",
+          "loop": {
+            "eldMaxMs": 36.536319,
+            "eldP99Ms": 20.103167,
+            "lagMaxMs": 35.51274999999987,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 187.18
+          }
+        },
+        {
+          "ms": 195.22245900000007,
+          "cpuMs": 80.351,
+          "lines": 2,
+          "bytes": 552165,
+          "tagged": "T64 OK Search completed",
+          "loop": {
+            "eldMaxMs": 35.520511,
+            "eldP99Ms": 23.330815,
+            "lagMaxMs": 34.507624999999734,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 185.06
+          }
+        },
+        {
+          "ms": 185.0875000000001,
+          "cpuMs": 61.168,
+          "lines": 2,
+          "bytes": 552165,
+          "tagged": "T65 OK Search completed",
+          "loop": {
+            "eldMaxMs": 35.061759,
+            "eldP99Ms": 20.185087,
+            "lagMaxMs": 34.05362500000001,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 177.47
+          }
+        },
+        {
+          "ms": 179.6247910000002,
+          "cpuMs": 54.286,
+          "lines": 2,
+          "bytes": 552165,
+          "tagged": "T66 OK Search completed",
+          "loop": {
+            "eldMaxMs": 34.013183,
+            "eldP99Ms": 18.939903,
+            "lagMaxMs": 33.00333299999966,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 172.76
+          }
+        },
+        {
+          "ms": 185.97270900000012,
+          "cpuMs": 61.024,
+          "lines": 2,
+          "bytes": 552165,
+          "tagged": "T67 OK Search completed",
+          "loop": {
+            "eldMaxMs": 36.863999,
+            "eldP99Ms": 20.840447,
+            "lagMaxMs": 35.85120800000004,
+            "blocksOver5ms": 2
+          },
+          "storeMs": {
+            "search": 178.83
+          }
+        }
+      ],
+      "medianMs": 185.97270900000012,
+      "medianCpuMs": 61.168,
+      "maxBlockMs": 36.863999
+    }
+  ],
+  "memory": {
+    "examineFirstPerSession": {
+      "sessions": 10,
+      "rssBytes": 517734,
+      "heapBytes": 26172,
+      "externalBytes": 400004
+    },
+    "idlePerSession": {
+      "sessions": 1000,
+      "rssBytes": 10519,
+      "heapBytes": 25411,
+      "externalBytes": 0
+    },
+    "selectedPerSession": {
+      "sessions": 10,
+      "rssBytes": 4915,
+      "heapBytes": -2720,
+      "externalBytes": 400000
+    },
+    "selectedAfterFetchPerSession": {
+      "sessions": 10,
+      "rssBytes": 2859008,
+      "heapBytes": 8266,
+      "externalBytes": 400000
+    }
+  },
+  "budgets": [
+    {
+      "name": "select",
+      "limit": "<= 50 ms",
+      "measured": "12.4 ms",
+      "pass": true
+    },
+    {
+      "name": "select-rev2",
+      "limit": "<= 50 ms",
+      "measured": "12.2 ms",
+      "pass": true
+    },
+    {
+      "name": "fetch-flags event-loop block",
+      "limit": "<= 5 ms",
+      "measured": "2.6 ms (median of runs; worst 5.7 ms)",
+      "pass": true
+    },
+    {
+      "name": "search-subject",
+      "limit": "<= 200 ms",
+      "measured": "44.6 ms",
+      "pass": true
+    },
+    {
+      "name": "search-from",
+      "limit": "<= 200 ms",
+      "measured": "24.1 ms",
+      "pass": true
+    },
+    {
+      "name": "search-message-id",
+      "limit": "<= 200 ms",
+      "measured": "10.1 ms",
+      "pass": true
+    },
+    {
+      "name": "search-body-rare",
+      "limit": "<= 200 ms",
+      "measured": "15.7 ms",
+      "pass": true
+    },
+    {
+      "name": "search-text-rare",
+      "limit": "<= 200 ms",
+      "measured": "16.1 ms",
+      "pass": true
+    },
+    {
+      "name": "RSS per idle authenticated session",
+      "limit": "<= 20 KB",
+      "measured": "10.3 KB (heap 24.8 KB)",
+      "pass": true
+    }
+  ]
+}

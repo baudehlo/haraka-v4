@@ -1,5 +1,6 @@
 import net from 'node:net'
 import tls from 'node:tls'
+import { withMessageId } from './message.ts'
 import { count, type RawStats } from './stats.ts'
 
 export interface LoadOptions {
@@ -176,7 +177,7 @@ export function runSession(
         return
       }
       phase = 'dot'
-      write(msg)
+      for (const part of withMessageId(msg)) write(part)
       write('.\r\n')
     }
     function onData(d: Buffer) {
