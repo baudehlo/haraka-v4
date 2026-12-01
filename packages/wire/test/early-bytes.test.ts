@@ -146,3 +146,26 @@ describe('protocol trace', () => {
     await listener.drain(100)
   })
 })
+
+describe('handshake timeouts say what arrived', () => {
+  it('names a silent client and counts the bytes of a stalled ClientHello', async () => {
+    const opts = driverOptions({}, 'implicit')
+    const { log, lines } = captureLog()
+    const listener = await createWireDriver().listen(
+      {
+        options: { ...opts, tls: { ...opts.tls, handshakeTimeoutMs: 100 } },
+        handler: handler(),
+        reusePort: false,
+        backlog: 8,
+      },
+      log,
+    )
+    const silent = await Client.connect(listener.info.port)
+    const partial = await Client.connect(listener.info.port)
+    partial.socket.write(Buffer.from([0x16, 0x03, 0x01]))
+    await Promise.all([silent.closed, partial.closed])
+    assert.ok(lines.some((l) => l.includes('the client sent nothing')))
+    assert.ok(lines.some((l) => l.includes('TLS handshake timeout (read 3 bytes, wrote 0)')))
+    await listener.drain(100)
+  })
+})

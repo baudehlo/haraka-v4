@@ -688,8 +688,14 @@ export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       secure.destroy()
-      // read 0: the ClientHello never arrived; read > 0 and wrote 0: the server never answered it
-      reject(new Error(`TLS handshake timeout (read ${raw.bytesRead} bytes, wrote ${raw.bytesWritten})`))
+      // read > 0 and wrote 0: the server never answered the ClientHello
+      reject(
+        new Error(
+          raw.bytesRead === 0
+            ? 'TLS handshake timeout: the client sent nothing (it expects a greeting: set up for STARTTLS or plain text, or iOS Mail on an implicit-TLS port other than 993)'
+            : `TLS handshake timeout (read ${raw.bytesRead} bytes, wrote ${raw.bytesWritten})`,
+        ),
+      )
     }, handshakeTimeoutMs)
     const onError = (err: Error) => {
       clearTimeout(timer)

@@ -18,6 +18,7 @@ import {
   target,
   trustLocalCert,
   USERS,
+  advertisedPorts,
 } from './lib.ts'
 
 const run = promisify(execFile)
@@ -134,11 +135,12 @@ async function mailpitBanner(): Promise<string> {
 }
 
 /** The server as `haraka -c <dir>`; its output goes to the terminal and to the log file. */
-function startServer(t: Target): Promise<ReturnType<typeof spawn>> {
+function startServer(t: Target, env: Record<string, string>): Promise<ReturnType<typeof spawn>> {
   fs.mkdirSync(t.work, { recursive: true })
   const log = fs.createWriteStream(t.logFile, { flags: 'a' })
   const child = spawn(process.execPath, [path.join(repo, 'packages/haraka/src/cli.ts'), '-c', t.configDir], {
     cwd: repo,
+    env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   return new Promise((resolve, reject) => {
@@ -332,7 +334,7 @@ async function seed(t: Target): Promise<void> {
   say('delivered two messages to alice (one also to support@)')
 }
 
-function urls(t: Target): string {
+function urls(t: Target, mail: ReturnType<typeof advertisedPorts>): string {
   const b = t.base
   const lines = [
     '',
@@ -345,15 +347,19 @@ function urls(t: Target): string {
     `  CalDAV/CardDAV  ${b}/dav/          (DAVx5: "Login with URL and user name")`,
     `  JMAP session    ${b}/.well-known/jmap`,
     `  Thunderbird     ${b}/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=alice@suite.test`,
-    `  IMAP            ${host}:${ports.imaps}  SSL/TLS, normal password, login = full address`,
-    `  SMTP            ${host}:${ports.submissions} SSL/TLS, or :${ports.submission} STARTTLS; same login`,
-    `  POP3            ${host}:${ports.pop3s}  SSL/TLS`,
-    `  ManageSieve     ${host}:${ports.managesieve}  STARTTLS`,
+    `  IMAP            ${host}:${mail.imaps}  SSL/TLS, normal password, login = full address`,
+    `  SMTP            ${host}:${mail.submissions} SSL/TLS, or :${mail.submission} STARTTLS; same login`,
+    `  POP3            ${host}:${mail.pop3s}  SSL/TLS`,
+    `  ManageSieve     ${host}:${mail.managesieve}  STARTTLS`,
     `  Shared account  support@suite.test (alice and bob; the webmail From menu, IMAP "Other Users")`,
     `  Mailpit         http://127.0.0.1:${MAILPIT.ui}/   (every message to another domain)`,
     `  Inject inbound  swaks --server 127.0.0.1:${ports.mx} --from you@example.test --to alice@suite.test`,
     `  Log file        ${path.relative(process.cwd(), t.logFile)}`,
     '  Checklist       docs/guide/real-clients.md',
+    '',
+    mail.imaps === 993
+      ? 'Standard ports are on (pf redirect to the 58xxx listeners; examples/clients/standard-ports.sh off undoes it).'
+      : 'iOS Mail syncs IMAPS only on port 993: run examples/clients/standard-ports.sh on (sudo), restart this, reinstall the profile.',
     '',
   ]
   return lines.join('\n')
@@ -368,13 +374,21 @@ async function main(): Promise<void> {
   if (t.mode === 'local') localConfig(t)
   else await tailscaleCert(t)
   if (!values['no-mailpit']) await mailpit()
-  const child = await startServer(t).catch((err: Error) => fail(err.message))
+  const mail = advertisedPorts(t)
+  // the Apple profile and Thunderbird's file carry these (autoconfig.ini through HARAKA_* overrides)
+  const env: Record<string, string> = {
+    HARAKA_AUTOCONFIG__IMAP__PORT: String(mail.imaps),
+    HARAKA_AUTOCONFIG__SUBMISSION__PORT: String(mail.submissions),
+    HARAKA_AUTOCONFIG__SUBMISSION_STARTTLS__PORT: String(mail.submission),
+    HARAKA_AUTOCONFIG__POP3__PORT: String(mail.pop3s),
+  }
+  const child = await startServer(t, env).catch((err: Error) => fail(err.message))
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal))
   child.removeAllListeners('exit')
   child.once('exit', (code) => process.exit(code ?? 0))
   trustLocalCert(t)
   await seed(t).catch((err: Error) => say(`seeding failed: ${err.message}`))
-  process.stdout.write(urls(t))
+  process.stdout.write(urls(t, mail))
 }
 
 if (import.meta.main) await main()
