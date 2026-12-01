@@ -89,3 +89,60 @@ describe('bytes that arrive before the next layer is attached', () => {
     await listener.drain(100)
   })
 })
+
+describe('protocol trace', () => {
+  it('logs client lines with credentials masked, and compressed input as hex then inflated', async () => {
+    const { log, lines } = captureLog('protocol')
+    const listener = await createWireDriver().listen(
+      {
+        options: { ...driverOptions(), logProtocol: true },
+        handler: {
+          ...handler(),
+          onEvent: (ev, conn) => {
+            if (!('line' in ev)) return
+            if (ev.line === 'AUTH LOGIN') conn.submit('334 UGFzc3dvcmQ6')
+            else if (ev.line === 'c2VjcmV0') conn.submit('235 ok')
+            else conn.submit(`echo ${ev.line}`)
+          },
+        },
+        reusePort: false,
+        backlog: 16,
+      },
+      log,
+    )
+    const c = await Client.connect(listener.info.port)
+    await c.until('HELLO')
+    c.socket.write('a LOGIN alice secret-pw\r\nPASS other-secret\r\n\x01\x02\r\n')
+    await c.until('echo PASS')
+    // a SASL exchange: the responses until the server's final reply are secrets
+    c.socket.write('AUTH LOGIN\r\n')
+    await c.until('334 ')
+    c.socket.write('c2VjcmV0\r\n')
+    await c.until('235 ')
+    c.socket.write('QUIT\r\n')
+    await c.until('echo QUIT')
+    c.socket.write('COMPRESS 1\r\n')
+    await c.until('DEFLATE')
+    c.socket.write(zlib.deflateRawSync('zipped\r\n', { finishFlush: zlib.constants.Z_SYNC_FLUSH }))
+    for (let i = 0; i < 100 && !lines.some((l) => l.includes('C: zipped')); i++)
+      await new Promise((r) => setTimeout(r, 10))
+    const client = lines.filter((l) => l.includes(' C: ')).join('\n')
+    assert.match(client, /C: a LOGIN \*\*\*/)
+    assert.match(client, /C: PASS \*\*\*/)
+    assert.doesNotMatch(client, /secret|c2VjcmV0/)
+    assert.match(client, /C: AUTH \*\*\*\n.*C: \*\*\*\n.*C: QUIT/)
+    assert.match(client, /C: \[binary\] 0102/)
+    assert.match(client, /C: \[deflate \d+ bytes\] [0-9a-f]+/)
+    assert.match(client, /C: zipped/)
+    c.socket.end()
+    const ours = await Client.connect(listener.info.port)
+    await ours.until('HELLO')
+    ours.socket.write('CLOSE\r\n')
+    await ours.closed
+    for (let i = 0; i < 100 && lines.filter((l) => / closed /.test(l)).length < 2; i++)
+      await new Promise((r) => setTimeout(r, 10))
+    assert.ok(lines.some((l) => l.endsWith('closed by the peer')))
+    assert.ok(lines.some((l) => l.endsWith('closed by us')))
+    await listener.drain(100)
+  })
+})

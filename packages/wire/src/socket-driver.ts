@@ -24,6 +24,14 @@ const EMPTY = Buffer.alloc(0)
 type Queued = Uint8Array | ReadableStream<Uint8Array> | (() => void)
 
 /** `::ffff:192.0.2.1` → `192.0.2.1`. */
+
+/** Between a SASL command and the server's final reply, client lines are SASL responses (secrets): traced as `***`. */
+const SASL_START = /^(?:\S+ )?(?:AUTHENTICATE|AUTH) /i
+const SASL_RESPONSE = /^"?[A-Za-z0-9+/=*]*"?$/
+/** IMAP `+`, SMTP `334`, ManageSieve's quoted challenge. */
+const SASL_CHALLENGE = /^(?:\+|334)(?: |$)|^"/
+/** A line whose arguments are secrets (IMAP LOGIN/AUTHENTICATE, SMTP AUTH, POP3 PASS): traced up to the verb. */
+const CREDENTIALS = /^((?:\S+ )?(?:LOGIN|AUTHENTICATE|AUTH|PASS)) .*/i
 export const normaliseIp = (ip: string | undefined): string => (ip ?? '').replace(/^::ffff:(?=\d+\.)/, '')
 
 const endpoint = (ip: string | undefined, port: number | undefined) => ({ ip: normaliseIp(ip), port: port ?? 0 })
@@ -200,6 +208,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   }
 
   #attach(socket: net.Socket): void {
+    socket.once('end', this.#onEnd)
     socket.on('data', this.#onData)
     socket.on('drain', this.#onDrain)
     socket.on('error', this.#onError)
@@ -207,6 +216,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   }
 
   #detach(socket: net.Socket): void {
+    socket.off('end', this.#onEnd)
     socket.off('data', this.#onData)
     socket.off('drain', this.#onDrain)
     socket.off('error', this.#onError)
@@ -215,6 +225,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
 
   readonly #onData = (chunk: Buffer) => {
     const inflate = this.#inflate
+    if (this.#tracing) this.#traceIn(chunk, inflate !== null)
     if (!inflate) {
       this.#perform(this.#engine.push(chunk))
       this.#readPressure()
@@ -240,6 +251,12 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.log.debug(`socket error: ${err.message}`)
   }
 
+  /** The peer ended its side (TLS close_notify and FIN, or a plain FIN): it, not we, closed the connection. */
+  #peerEnded = false
+  readonly #onEnd = () => {
+    this.#peerEnded = true
+  }
+
   readonly #onClose = () => {
     this.#closed = true
     for (const t of this.#timers.values()) clearTimeout(t)
@@ -249,7 +266,12 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.#deflate?.destroy()
     this.#abort.abort(new AbortError('ABORT_DISCONNECT', 'connection closed'))
     this.#perform(this.#engine.transport(this.#error ? { type: 'eof', error: this.#error } : { type: 'eof' }))
-    this.log.debug('closed')
+    const by = this.#error
+      ? `on error: ${this.#error.message}`
+      : this.#peerEnded && !this.#closing
+        ? 'by the peer'
+        : 'by us'
+    this.log.debug(`closed ${by}`)
     this.#settle(this.#handler.onClose?.(this, this.#error), () => this.#resolveClosed())
   }
 
@@ -407,9 +429,49 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     else this.#send(bytes)
   }
 
+  /** Inside a SASL exchange: client responses are secrets. */
+  #saslTrace = false
+
+  get #tracing(): boolean {
+    return this.#opts.logProtocol && this.log.isLevelEnabled('protocol')
+  }
+
+  /**
+   * Client bytes at the protocol level: text lines as `C:` (credentials masked), compressed input as hex. The
+   * inflated text is traced as it comes out of the inflater.
+   */
+  #traceIn(bytes: Uint8Array, compressed: boolean): void {
+    const buf = Buffer.from(bytes)
+    if (compressed) {
+      this.log.protocol(
+        `C: [deflate ${buf.length} bytes] ${buf.subarray(0, 256).toString('hex')}${buf.length > 256 ? '…' : ''}`,
+      )
+      return
+    }
+    for (let start = 0; start < buf.length; ) {
+      const lf = buf.indexOf(0x0a, start)
+      const end = lf < 0 ? buf.length : lf
+      const raw = buf.subarray(start, buf[end - 1] === 0x0d ? end - 1 : end)
+      start = end + 1
+      if (raw.length === 0) continue
+      const text = raw.toString('utf8')
+      // binary (compressed bytes a client sent behind COMPRESS) as hex
+      if (raw.some((b) => b < 0x09 || (b > 0x0d && b < 0x20)) || !Buffer.from(text).equals(raw))
+        this.log.protocol(`C: [binary] ${raw.subarray(0, 256).toString('hex')}`)
+      else if (this.#saslTrace && SASL_RESPONSE.test(text)) this.log.protocol('C: ***')
+      else {
+        if (SASL_START.test(text)) this.#saslTrace = true
+        this.log.protocol(`C: ${text.replace(CREDENTIALS, '$1 ***')}`)
+      }
+    }
+  }
+
   #send(bytes: Uint8Array): void {
-    if (this.#opts.logProtocol && this.log.isLevelEnabled('protocol')) {
-      for (const line of Buffer.from(bytes).toString('utf8').split('\r\n').slice(0, -1)) this.log.protocol(`S: ${line}`)
+    if (this.#tracing) {
+      for (const line of Buffer.from(bytes).toString('utf8').split('\r\n').slice(0, -1)) {
+        if (!SASL_CHALLENGE.test(line)) this.#saslTrace = false
+        this.log.protocol(`S: ${line}`)
+      }
     }
     if (this.#opts.backpressure.corkPerTurn && !this.#corked && !this.#deflate) {
       this.#corked = true
@@ -534,6 +596,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     const inflate = zlib.createInflateRaw()
     this.#inflate = inflate
     inflate.on('data', (chunk: Buffer) => {
+      if (this.#tracing) this.#traceIn(chunk, false)
       this.#perform(this.#engine.push(chunk))
       this.#readPressure()
     })
@@ -541,7 +604,10 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
       this.log.info(`inflate failed: ${err.message}`)
       this.#socket.destroy()
     })
-    if (pending) inflate.write(pending)
+    if (pending) {
+      if (this.#tracing) this.#traceIn(pending, true)
+      inflate.write(pending)
+    }
     this.#whenFlushed(() => {
       const deflate = zlib.createDeflateRaw()
       this.#socket.off('drain', this.#onDrain)
