@@ -158,17 +158,23 @@ const streamOf = (chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> =>
 
 type Quota = NonNullable<LocalRecipient['principal']>['quota']
 
-/** True when `size` more bytes, or one more message, would pass the account's quota. */
-async function overQuota(s: AccountStore, quota: Quota, size: number, signal?: Cancellable): Promise<boolean> {
-  if (!quota || (quota.storage === null && quota.messages === null)) return false
+const NO_USAGE = { storage: 0, messages: 0 }
+
+async function usageOf(s: AccountStore, signal?: Cancellable): Promise<{ storage: number; messages: number }> {
   const root = (await s.quota(signal))[0]
-  const storage = root?.resources.get('STORAGE')?.usage ?? 0
-  const messages = root?.resources.get('MESSAGE')?.usage ?? 0
-  return (
-    (quota.storage !== null && storage + size > quota.storage) ||
-    (quota.messages !== null && messages >= quota.messages)
-  )
+  return {
+    storage: root?.resources.get('STORAGE')?.usage ?? 0,
+    messages: root?.resources.get('MESSAGE')?.usage ?? 0,
+  }
 }
+
+/** True when `size` more bytes, or one more message, would pass the quota. */
+const exceeds = (quota: Quota, usage: { storage: number; messages: number }, size: number): boolean =>
+  !!quota &&
+  ((quota.storage !== null && usage.storage + size > quota.storage) ||
+    (quota.messages !== null && usage.messages >= quota.messages))
+
+const hasQuota = (quota: Quota) => !!quota && (quota.storage !== null || quota.messages !== null)
 
 function indexOf(chunks: readonly Uint8Array[], internalDate: number) {
   const hash = createHash('sha256')
@@ -229,18 +235,20 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
   ): Promise<Reply | null> {
     const account = local.account as AccountId
     const principal = local.principal as NonNullable<LocalRecipient['principal']>
-    let s: AccountStore | null = null
-    try {
-      s = await store.open(account, signal)
-    } catch (err) {
-      if (!(err instanceof StoreError && err.code === 'STORE_NO_MAILBOX')) throw err
-    }
-    if (s !== null) {
+    if (hasQuota(principal.quota)) {
+      let usage = NO_USAGE
       try {
-        if (await overQuota(s, principal.quota, size, signal)) return MAILBOX_FULL
-      } finally {
-        await s.close()
+        const s = await store.open(account, signal)
+        try {
+          usage = await usageOf(s, signal)
+        } finally {
+          await s.close()
+        }
+      } catch (err) {
+        // no account yet: delivery creates it empty
+        if (!(err instanceof StoreError && err.code === 'STORE_NO_MAILBOX')) throw err
       }
+      if (exceeds(principal.quota, usage, size)) return MAILBOX_FULL
     }
     if (message === null || !sieve?.refusal) return null
     const script = await sieve.script(account, signal)
@@ -284,6 +292,8 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         if (r === null) return null
         refusals.push(r)
       }
+      // nothing reached and nothing failed: delivery calls that an alias loop (`aggregate`)
+      if (x.locals.size === 0 && refusals.length === 0) return reply(550, '5.4.6', `<${rcpt.address}>: alias loop`)
       return refusals[0] ?? null
     },
 
@@ -557,7 +567,8 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
       }
 
       async function checkQuota(s: AccountStore, quota: NonNullable<LocalRecipient['principal']>['quota']) {
-        if (await overQuota(s, quota, size, signal)) throw new Refusal(rejected(552, '5.2.2', 'Mailbox full'))
+        if (hasQuota(quota) && exceeds(quota, await usageOf(s, signal), size))
+          throw new Refusal(rejected(552, '5.2.2', 'Mailbox full'))
       }
 
       async function writeBlob(

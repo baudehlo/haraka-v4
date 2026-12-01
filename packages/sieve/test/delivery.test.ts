@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: Sieve scripts write variables as ${name}
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { AccountId, QueueId } from '@haraka/core'
+import type { AccountId, JsonValue, QueueId } from '@haraka/core'
 import { createDeliverService, type RecipientOutcome } from '@haraka/deliver'
 import type { QueueItem } from '@haraka/queue'
 import { memoryDirectory } from '../../deliver/test/support/directory.ts'
@@ -13,6 +13,7 @@ import {
   createSieveRunner,
   JMAP_VACATION_ENTRY,
   metadataScriptStore,
+  srsLookup,
   srsReverse,
 } from '../src/index.ts'
 
@@ -49,8 +50,13 @@ function setup(extra: Partial<Parameters<typeof createSieveRunner>[0]> = {}) {
     forward: createQueueForward({ queue: () => queue, srs: { ...SRS, now, local: (d) => d === 'example.com' } }),
     now,
   })
-  const deliver = async (text: string, rcpt = 'alice@example.com', from = 'sender@remote.example') => {
-    const out = await deliverer.deliver(makeItem([rcpt], { from }), body(text))
+  const deliver = async (
+    text: string,
+    rcpt = 'alice@example.com',
+    from = 'sender@remote.example',
+    notes?: Record<string, JsonValue>,
+  ) => {
+    const out = await deliverer.deliver(makeItem([rcpt], { from, ...(notes && { notes }) }), body(text))
     return out.get(rcpt) as RecipientOutcome
   }
   const queued = async () => {
@@ -281,5 +287,31 @@ if header :matches "subject" "*?" { addflag "\\\\Flagged"; fileinto :create "Foo
     await s.deliver(mail())
     assert.equal(await stored(s.store, 'alice', 'INBOX'), mail())
     assert.equal(typeof ('Q' as QueueId), 'string')
+  })
+})
+
+describe('backscatter: unverified envelope senders', () => {
+  const UNVERIFIED = { sender_auth: { verified: false, by: null, spf: 'softfail' } }
+
+  it('no vacation response goes to an unverified sender, and none is tracked', async () => {
+    const s = setup()
+    await s.activate('require "vacation"; vacation "Away.";')
+    assert.equal((await s.deliver(mail(), undefined, undefined, UNVERIFIED)).outcome, 'stored')
+    assert.deepEqual(await s.queued(), [])
+    assert.ok(s.lines.some((l) => l.includes('vacation: no response to sender@remote.example (sender not verified)')))
+    // the same sender, verified later, still gets the response: the suppressed one was not tracked
+    await s.deliver(mail({ 'Message-ID': '<m2@remote.example>' }))
+    assert.equal((await s.queued()).length, 1)
+  })
+
+  it('a redirect of mail from an unverified sender gets an SRS address bounces to it are refused for', async () => {
+    const s = setup()
+    await s.activate('redirect "alice@elsewhere.example";')
+    assert.equal((await s.deliver(mail(), undefined, undefined, UNVERIFIED)).outcome, 'forwarded')
+    const [q] = await s.queued()
+    const sender = q?.item.mailFrom.address ?? ''
+    assert.match(sender, /^SRS0=.{4}=..=remote\.example=sender@example\.com$/)
+    assert.deepEqual(srsLookup(sender, SRS), { address: 'sender@remote.example', verified: false })
+    assert.deepEqual(q?.item.notes.sender_auth, UNVERIFIED.sender_auth)
   })
 })
