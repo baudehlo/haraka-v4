@@ -83,9 +83,15 @@ export function toRequest(
   return new Request(url, { method, headers, body, signal, ...(body && { duplex: 'half' }) } as RequestInit)
 }
 
+/**
+ * Every mount answers on one origin with the webmail and the admin UI, so no response may be sniffed into another
+ * type or framed by another site; a mount that sets either header keeps its own.
+ */
+const BASELINE: Readonly<Record<string, string>> = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY' }
+
 /** WHATWG Response → node:http response, streaming the body. */
 export async function sendResponse(res: http.ServerResponse, response: Response): Promise<void> {
-  const headers: Record<string, string | string[]> = {}
+  const headers: Record<string, string | string[]> = { ...BASELINE }
   response.headers.forEach((value, name) => {
     if (name === 'set-cookie') return
     headers[name] = value
@@ -188,7 +194,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
       }
       log.error(`${req.method} ${req.url} failed: ${(err as Error).message}`, err as Error)
       if (!res.headersSent) {
-        res.writeHead(500, { 'content-type': 'text/plain' })
+        res.writeHead(500, { ...BASELINE, 'content-type': 'text/plain' })
         res.end('internal error\n')
       } else res.destroy()
     })

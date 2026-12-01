@@ -72,6 +72,12 @@
     "why": "Lines of the operator-written config/plugins file."
   },
   {
+    "file": "packages/core/src/public-net.ts",
+    "source": "(\\d+)\\.(\\d+)\\.(\\d+)\\.(\\d+)$",
+    "flags": "",
+    "why": "Only an address net.isIPv6 accepted reaches it (at most 45 characters)."
+  },
+  {
     "file": "packages/groupware/src/codec/values.ts",
     "source": "\\.?0+$",
     "flags": "",

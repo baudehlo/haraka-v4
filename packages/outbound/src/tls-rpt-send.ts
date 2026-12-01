@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import type { Cancellable, DnsResolver, TraceId } from '@haraka/core'
+import { publicFetch } from '@haraka/core/public-net'
 import type { QueueStore } from '@haraka/queue'
 import { domainOf, envelopeAddress } from './address.ts'
 import { rfc5322Date } from './dsn.ts'
@@ -99,7 +100,8 @@ export async function sendTlsReports(
   signal?: Cancellable,
 ): Promise<SendResult[]> {
   const results: SendResult[] = []
-  const doFetch = o.fetch ?? fetch
+  // the URI comes from the remote domain's DNS: public addresses only, redirects not followed
+  const doFetch = o.fetch ?? publicFetch
   for (const domain of collector.domains()) {
     let uris: string[] | null = null
     try {

@@ -82,6 +82,22 @@ describe('blobs over HTTP (RFC 8620 §6)', () => {
     assert.equal(((await untyped.json()) as Json).type, 'application/octet-stream')
   })
 
+  it('never serves blob bytes as a script or an active document of this origin', async () => {
+    const up = await upload('alert(document.cookie)', 'text/javascript')
+    for (const type of ['text/javascript', 'application/javascript;charset=utf-8', 'TEXT/ECMASCRIPT', 'text/jscript']) {
+      const res = await h.fetch(`/jmap/download/${A}/${up.blobId}/x.js?accept=${encodeURIComponent(type)}`)
+      assert.equal(res.headers.get('content-type'), 'application/octet-stream', type)
+    }
+    assert.equal(
+      (await h.fetch(`/jmap/download/${A}/${up.blobId}/x`)).headers.get('content-type'),
+      'application/octet-stream',
+    )
+    const page = await h.fetch(`/jmap/download/${A}/${up.blobId}/x.html?accept=text/html`)
+    assert.equal(page.headers.get('content-type'), 'text/html')
+    assert.equal(page.headers.get('content-security-policy'), "default-src 'none'; sandbox")
+    assert.equal(page.headers.get('x-content-type-options'), 'nosniff')
+  })
+
   it('refuses wrong methods and other accounts', async () => {
     assert.equal((await h.fetch(`/jmap/upload/${A}/`)).status, 405)
     assert.equal((await h.fetch(`/jmap/upload/${BOB.accountId}/`, { method: 'POST', body: 'x' })).status, 404)

@@ -1,3 +1,4 @@
+import { inertType } from '../preview.ts'
 import { SseParser } from './sse.ts'
 import {
   CAPABILITY,
@@ -300,13 +301,15 @@ export class JmapClient {
     return (await res.json()) as UploadResponse
   }
 
+  /** `type` is asked for as `inertType(type)`: message bytes never come back as a page or a script. */
   downloadUrl(blobId: Id, name: string, type: string): string {
-    return expandTemplate(this.session.downloadUrl, { accountId: this.accountId, blobId, name, type })
+    return expandTemplate(this.session.downloadUrl, { accountId: this.accountId, blobId, name, type: inertType(type) })
   }
 
   async download(blobId: Id, name: string, type: string, signal?: AbortSignal): Promise<Blob> {
     const res = await this.#http(this.downloadUrl(blobId, name, type), { method: 'GET', signal })
-    return res.blob()
+    // typed here too: the server may not honour the asked-for type
+    return new Blob([await res.blob()], { type: inertType(type) })
   }
 
   /**

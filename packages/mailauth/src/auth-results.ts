@@ -14,7 +14,15 @@ export const authResultsConfigShape = {
 
 export type AuthResultsConfig = Infer<typeof authResultsConfigShape>
 
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** The authserv-id of an Authentication-Results value (RFC 8601 §2.2): comments, CFWS, a version and quotes dropped. */
+export function authservId(value: string): string {
+  let v = value
+  for (let prev = ''; prev !== v; ) {
+    prev = v
+    v = v.replace(/\([^()]*\)/g, ' ')
+  }
+  return (v.trim().split(/[\s;]/)[0] as string).replace(/^"(.*)"$/, '$1').toLowerCase()
+}
 const oneLine = (s: string) => s.replace(/(?<!\s)\s*\r?\n\s*/g, ' ').trim()
 
 /**
@@ -37,7 +45,8 @@ export const authResultsPolicy = definePolicyFor<SmtpHooks<MessageBody>>()<AuthR
     const dmarcResult = dmarc?.result
     if (dmarcResult) parts.push(oneLine(dmarcResult.info))
     else if (dmarc) parts.push(`dmarc=permerror (${dmarc.reason ?? 'not evaluated'})`)
-    ctx.headers.remove('Authentication-Results', new RegExp(`^\\s*${escapeRegExp(id)}\\s*;`, 'i'))
+    for (const value of ctx.headers.get('Authentication-Results'))
+      if (authservId(value) === id.toLowerCase()) ctx.headers.remove('Authentication-Results', value)
     if (spf && ctx.config.main.received_spf) {
       ctx.headers.remove('Received-SPF')
       ctx.headers.prepend('Received-SPF', oneLine(spf.header.replace(/^Received-SPF:\s*/i, '')))

@@ -1,6 +1,7 @@
 import { isIP } from 'node:net'
 import type { Cancellable, DnsAnswer, DnsRecordMap, DnsRecordType, DnsResolver } from '@haraka/core'
 import type { DnsRecord } from './records.ts'
+import { publicFetch } from '@haraka/core/public-net'
 
 export type CheckStatus = 'ok' | 'missing' | 'wrong' | 'warn' | 'error'
 
@@ -76,9 +77,10 @@ export function reverseName(ip: string): string {
   return `${[...groups.map((g) => g.padStart(4, '0')).join('')].reverse().join('.')}.ip6.arpa`
 }
 
+/** The host is `mta-sts.<domain>` for a domain the request names: public addresses only, no redirects. */
 export const defaultFetchPolicy: PolicyFetcher = async (url, signal) => {
   try {
-    const res = await fetch(url, { redirect: 'error', signal: signal as AbortSignal })
+    const res = await publicFetch(url, { signal: signal as AbortSignal })
     return { status: res.status, body: (await res.text()).slice(0, 65_536) }
   } catch {
     return null
