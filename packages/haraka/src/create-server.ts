@@ -475,7 +475,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
           maxDataLine: 992,
           maxMessageBytes: smtpCfg.main.max_message_bytes,
           maxErrors: smtpCfg.main.max_errors,
-          limits: {},
+          limits: smtpCfg.main.max_recipients > 0 ? { RCPTMAX: smtpCfg.main.max_recipients } : {},
           bareLineEndings: smtpCfg.main.bare_lf,
           earlyTalkerDelayMs: smtpCfg.main.early_talker_delay,
         },

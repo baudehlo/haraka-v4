@@ -40,11 +40,21 @@ export function systemResolver(resolver = new Resolver()): DnsResolver {
   return {
     async resolve<K extends DnsRecordType>(name: string, type: K, signal?: AbortSignal) {
       signal?.throwIfAborted()
-      const onAbort = () => resolver.cancel()
+      // an abort stops waiting for this query only: `resolver.cancel()` cancels every query of the shared resolver,
+      // so one client hanging up failed the DNS checks of every other session
+      const query = lookup(name, type)
+      let onAbort = () => {}
+      const aborted = new Promise<never>((_resolve, reject) => {
+        onAbort = () => {
+          query.catch(() => {})
+          reject(signal?.reason)
+        }
+      })
       signal?.addEventListener('abort', onAbort, { once: true })
       try {
-        return answer((await lookup(name, type)) as DnsRecordMap[K][])
+        return answer((await (signal ? Promise.race([query, aborted]) : query)) as DnsRecordMap[K][])
       } catch (err) {
+        if (signal?.aborted) throw err
         const code = (err as { code?: string }).code ?? ''
         if (NXDOMAIN.has(code)) return answer([], true)
         if (EMPTY.has(code)) return answer([])

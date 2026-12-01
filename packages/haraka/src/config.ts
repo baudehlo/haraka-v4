@@ -14,6 +14,8 @@ export const smtpShape = {
     /** Message bodies held in memory by all SMTP sessions of a process; past it, 452 at end of data (0: no limit). */
     max_message_memory: 'bytes=512MB',
     max_received: 'int=100',
+    /** Accepted recipients per transaction, then 452 4.5.3 (RFC 5321 §4.5.3.1.10; at least 100); 0 no limit. */
+    max_recipients: 'int=1000',
     banner: 'string=ESMTP Haraka v4 ready',
     /** v3 `rcpt_to.in_host_list` without the plugin: domains accepted when no directory service is installed. */
     host_list: 'list=',

@@ -25,6 +25,9 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-9 | Low (3.7) | Milter modifications collected without a bound; packets re-joined per chunk | Fixed: 64 MiB per reply; linear packet reader |
 | SI-10 | High (7.5) | Quadratic parsing of repeated iCalendar/vCard parameters and of XML attributes (iMIP from anyone) | Fixed: append in place, sticky parameter regex, Set of attribute names |
 | SI-11 | High (7.5) | Regexes compiled at runtime from untrusted or templated patterns: Autodiscover (cubic, unauthenticated), IMAP LIST (exponential), MTA Hooks grants | Fixed: string scan, RE2, greedy glob; the gate now reads `new RegExp` templates |
+| SI-12 | Medium (6.5) | One client hanging up cancelled every DNS query of the process | Fixed: an abort stops waiting for its own query only |
+| SI-13 | Low (3.7) | POP3 pre-auth timer restarted by every command; ManageSieve had none | Fixed: armed once at the greeting (POP3, ManageSieve 60 s) |
+| SI-14 | Medium (5.3) | No limit on recipients per SMTP transaction | Fixed: `max_recipients` 1000, then 452 4.5.3 |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -292,3 +295,66 @@ covers every site. Findings stay in this repo (no public issues).
 - **Tests:** `packages/autoconfig/test/formats.test.ts` `POX requests…` (60,000 tabs); `packages/imap/test/session.test.ts`
   `matches LIST patterns in linear time`; `packages/external/test/mtahooks-units.test.ts` (hostile wildcard);
   `test/tools/redos.test.ts` (templated patterns are extracted).
+
+## SI-12 One aborted DNS lookup cancelled every lookup of the process — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L = 6.5.
+- **Class:** cancellation scoped wider than its owner. The default DNS service (`packages/haraka/src/dns.ts`) is one
+  `node:dns` `Resolver` for the whole server; a lookup given an `AbortSignal` (every session passes its own, which fires
+  when the client disconnects) called `resolver.cancel()` on abort, which ends *all* outstanding queries of that
+  resolver with `ECANCELLED`. A client that connects and hangs up while its rDNS or DNSBL lookups run fails the
+  concurrent DNS checks of every other session: legitimate mail is tempfailed, and checks that treat a DNS failure as
+  "not listed" (DNSBL, SPF temperror) are skipped for a spammer's session that another connection keeps cancelling.
+- **Fix:** an abort rejects that lookup's promise (with the signal's reason) and leaves the query to end by the
+  resolver's own timeout; no other query is touched.
+- **Tests:** `packages/haraka/test/units.test.ts` `an aborted lookup leaves the other queries of the shared resolver
+  running` (a real `Resolver` against a silent UDP server: the other lookup ends `DNS_ETIMEOUT`, not `ECANCELLED`;
+  fails on the old code).
+- **Checked and sound:** TXT answers are joined per record and parsed by the SPF/DKIM/DMARC libraries with their own
+  lookup limits (RFC 7208 §4.6.4: 10 DNS-querying terms); CNAME chains are followed by the system resolver, not by
+  Haraka; MX answers are now bounded per attempt (SI-8).
+
+## Areas checked and found sound
+
+- **MIME parser (message-index):** depth 64, 5,000 parts, 1 MiB header per part, decoded text kept up to 256 KiB per
+  part and 1 MiB per message. Measured on hostile 1 MB inputs: 131,072 header lines 0.5 s, one header folded 262,144
+  times 0.37 s, 70,000 encoded words 0.22 s, 200,000 addresses 0.27 s, 200,000 nested comments 16 ms, 64 nested
+  multiparts with 100,000 boundary lines 0.1 s, 6,000 parts 0.1 s, 50,000 RFC 2231 continuations 63 ms, garbage
+  base64 and quoted-printable a few ms. All linear. **Residual:** about 0.5 s per MiB of header fields, since every
+  part's header is parsed.
+- **PROXY protocol:** only from trusted CIDRs (others are closed before any byte is read), a 30 s header timeout, v1
+  at most 107 bytes, v2 at most 16 + 65,535 bytes; the connection caps count the real client from the header.
+- **XCLIENT:** only from `[xclient] hosts`; a second XCLIENT is checked against the address the first one set (no
+  chaining); NAME, HELO and LOGIN lose control characters; the transaction is reset.
+- **Path traversal:** blob-fs refuses any id but 64 hex digits; blob-pack and the queue map ids through their
+  catalogs; static assets (webmail, admin UI) are read into a map at start and requested names with `..`, `.`, `\`
+  or NUL are refused; DKIM keys are read from a directory listing; config and plugin names come from operator files.
+- **Sieve:** 250,000 steps, 8 nested includes, 4 redirects, 64 actions, 64 KiB variables, `:regex` and `:matches`
+  on RE2 with a 4 KiB pattern cap, vacation skips auto-submitted, list and bulk mail and robot senders.
+
+## SI-13 POP3 pre-auth deadline restarted by every command — Low
+
+- **CVSS 3.1:** AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L = 3.7 (bounded by the connection caps).
+- **Class:** the lifetime of an unauthenticated session. IMAP arms its 60 s pre-auth timer once; POP3 cleared it on
+  every command line and set it again after each reply, so `CAPA` every 50 s kept an unauthenticated session (and its
+  slot under `sessions_per_ip` and the listener caps) open forever.
+- **Fix:** the POP3 engine arms `pre-auth` once at the greeting; commands and STLS no longer clear or restart it
+  (the handshake runs inside the deadline); `authenticated` swaps to the autologout timer as before.
+- ManageSieve had no pre-auth deadline at all (only the listener's per-read idle timer): its engine now arms
+  `pre-auth` (60 s, `EngineOptions.preAuthMs`) with the greeting and clears it on a successful AUTHENTICATE; the
+  session answers the timeout with BYE.
+- **Tests:** `packages/pop3/test/engine.test.ts` `commands do not extend the pre-auth deadline` and the STLS test;
+  `packages/managesieve/test/engine.test.ts` `arms the pre-auth deadline once`.
+- **Residual:** SMTP (an MX takes mail without login) relies on its per-read idle timer (5 min); the per-address
+  connection caps bound what one client holds.
+
+## SI-14 Unbounded recipients per SMTP transaction — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L = 5.3.
+- **Class:** per-transaction state an unauthenticated client grows. The SMTP engine supports RFC 9422 `RCPTMAX`, but
+  the server passed no limits, so one transaction could pipeline any number of `RCPT TO` (each a directory lookup and
+  per-recipient state, then a queue item and delivery fan-out of that size).
+- **Fix:** `smtp.ini [main] max_recipients` (default 1000, as Postfix's `smtpd_recipient_limit`; RFC 5321
+  §4.5.3.1.8 asks for at least 100) feeds the engine's `RCPTMAX`: past it, `452 4.5.3 Too many recipients`
+  (RFC 5321 §4.5.3.1.10), and the client sends the rest in another transaction.
+- **Tests:** `packages/haraka/test/connection-caps.test.ts` `recipients per transaction`.
