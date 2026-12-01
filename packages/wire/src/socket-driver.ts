@@ -556,6 +556,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     if (this.#closed) return
     const raw = this.#socket
     this.#detach(raw)
+    raw.pause()
     raw.setTimeout(0)
     const fail = (error: Error) => {
       this.log.info(`TLS handshake failed: ${error.message}`)
@@ -579,7 +580,11 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   }
 }
 
-/** Wraps `raw` in TLS as server or client and resolves after the handshake. */
+/**
+ * Wraps `raw` in TLS as server or client and resolves after the handshake. `raw` must be paused: a flowing socket
+ * without a 'data' listener drops what arrives while the certificate loads (a ClientHello), and the handshake times
+ * out. Bytes a paused socket buffered are handed to the TLS layer when it starts reading.
+ */
 export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 10_000): Promise<tls.TLSSocket> {
   const opts = side.tls
   const alpn = opts.alpn ? { ALPNProtocols: [...opts.alpn] } : {}
@@ -616,7 +621,8 @@ export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       secure.destroy()
-      reject(new Error('TLS handshake timeout'))
+      // read 0: the ClientHello never arrived; read > 0 and wrote 0: the server never answered it
+      reject(new Error(`TLS handshake timeout (read ${raw.bytesRead} bytes, wrote ${raw.bytesWritten})`))
     }, handshakeTimeoutMs)
     const onError = (err: Error) => {
       clearTimeout(timer)
@@ -774,7 +780,7 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
           let s: net.Socket = socket
           let tlsState: TlsInfo | null = null
           if (options.tls.mode === 'implicit') {
-            socket.resume()
+            // still paused: the ClientHello waits for the TLS layer (see upgrade)
             const secure = await upgrade(socket, side, options.tls.handshakeTimeoutMs)
             tlsState = tlsInfo(secure)
             s = secure
