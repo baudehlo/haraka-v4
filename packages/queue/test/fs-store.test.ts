@@ -9,7 +9,7 @@ import { createLogger, type LogRecord, type QueueId } from '@haraka/core'
 import { delivered, deferred, EventLog, readBody, remote, request } from '../../../conformance/server/queue/kit.ts'
 import { hostOps, serveQueueHost, type HostChannel } from '../../../conformance/server/queue/host.ts'
 import { createFsQueueStore, type FsQueueStore, type FsQueueStoreOptions, type QueueItem } from '../src/index.ts'
-import { firstN } from '../src/fs-store.ts'
+import { Heap } from '../src/fs-store.ts'
 import { encodeHeader, formatNative, formatTmp, parseName } from '../src/qfile.ts'
 import { makeV3Queue, SAMPLE_MESSAGE, v3Address, writeV3File } from './fixtures/make-v3-queue.ts'
 
@@ -508,11 +508,17 @@ test('close() before the directory is indexed leaves no watcher or rescan timer'
   await fs.rm(dir, { recursive: true, force: true })
 })
 
-test('firstN: the first n in order, without sorting the rest', () => {
-  const order = (a: number, b: number) => a - b
-  assert.deepEqual(firstN([5, 1, 4, 2, 3, 1], 3, order), [1, 1, 2])
-  assert.deepEqual(firstN([3, 1, 2], 5, order), [1, 2, 3])
-  assert.deepEqual(firstN([3, 1, 2], 0, order), [])
+test('Heap: smallest first, in any push order', () => {
+  const h = new Heap<number>((a, b) => a < b)
+  for (const n of [5, 1, 4, 2, 3, 1]) h.push(n)
+  assert.equal(h.peek(), 1)
+  const out: number[] = []
+  while (h.size) out.push(h.pop() as number)
+  assert.deepEqual(out, [1, 1, 2, 3, 4, 5])
+  assert.equal(h.pop(), undefined)
+  h.push(7)
+  h.clear()
+  assert.equal(h.size, 0)
 })
 
 test('a lease smaller than the backlog takes the highest priority, then the oldest', () =>
@@ -529,4 +535,19 @@ test('a lease smaller than the backlog takes the highest priority, then the olde
       [ids[3], ids[1], ids[4]],
     )
     assert.equal((await store.ready())[0]?.count, 2)
+  }))
+
+test('the lease index rebuilds when re-indexed entries pile up stale slots', () =>
+  withDir(async ({ open }) => {
+    const store = await open()
+    const [item] = await store.enqueue(request({ rcpts: ['r@x.example'] }))
+    const id = item?.id as QueueId
+    // each defer leaves a slot behind in the not-yet-due heap once retryNow makes the item due again
+    for (let i = 0; i < 70; i++) {
+      const [lease] = await store.lease(remote('x.example'), 1, 60_000)
+      assert.equal(lease?.item.id, id)
+      await store.defer(lease as never, Date.now() + 3_600_000, [deferred(lease?.item.rcpts[0] as never)])
+      assert.equal(await store.retryNow({}), 1)
+    }
+    assert.equal((await store.lease(remote('x.example'), 5, 60_000)).length, 1)
   }))
