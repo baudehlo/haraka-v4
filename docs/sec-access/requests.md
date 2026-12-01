@@ -9,5 +9,6 @@ CHANGELOG.md entries:
 - fix(dav): parse Authentication-Results for iMIP
 - fix(store): enforce the quota on every write
 - fix(sieve): vacation :from must be one own address
+- fix(auth): WebSocket cookie handshakes need same origin
 
 `packages/haraka/src/store-service.ts`: one option added (`quota` from the directory), for SA4.

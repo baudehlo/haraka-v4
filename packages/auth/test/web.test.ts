@@ -95,6 +95,21 @@ describe('cookie sessions', () => {
     assert.equal((await post({ 'x-csrf-token': csrf })).ok, true)
   })
 
+  test('a WebSocket handshake with the cookie must come from the same origin (RFC 6455 §10.2)', async () => {
+    const { web } = setup({ origins: ['https://webmail.example.com'] })
+    const { cookie } = await login(web)
+    // a handshake is a GET that cannot carry X-CSRF-Token; browsers always send Origin and no CORS applies
+    const ws = (headers: Record<string, string>) =>
+      web.verifyRequest(
+        req('GET', '/jmap/ws', { headers: { cookie, upgrade: 'websocket', connection: 'Upgrade', ...headers } }),
+      )
+    const evil = await ws({ origin: 'https://evil.example' })
+    assert.equal(!evil.ok && evil.response.status, 403)
+    assert.equal((await ws({ origin: 'https://sibling.example.com' })).ok, false)
+    assert.equal((await ws({ origin: ORIGIN })).ok, true)
+    assert.equal((await ws({ origin: 'https://webmail.example.com' })).ok, true)
+  })
+
   test('cross-origin login is refused; form bodies work', async () => {
     const { web } = setup()
     const evil = await web.handle(

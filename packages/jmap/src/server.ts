@@ -928,7 +928,9 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     const headers = new Headers()
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v)
-    const base = opts.publicUrl ?? `http://${req.headers.host ?? 'localhost'}`
+    // the request's origin is compared with the handshake's Origin (cookie sessions)
+    const scheme = (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http'
+    const base = opts.publicUrl ?? `${scheme}://${req.headers.host ?? 'localhost'}`
     const principal = await opts.authenticate(new Request(`${base}${req.url ?? '/'}`, { headers }))
     if (!principal) {
       socket.end(
