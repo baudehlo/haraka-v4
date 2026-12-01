@@ -2,11 +2,12 @@ import type { JSX } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { displayName, hue, initials, listDate, snippetSegments } from '../src/format.ts'
 import { formatRoute } from '../src/routes.ts'
-import { PAGE, type Row } from '../src/state/mail.ts'
+import { errorText, PAGE, type Row, type Sort, type Tab } from '../src/state/mail.ts'
 import { useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
 import { rowMenu } from './mail-menus.tsx'
 import { contextMenu } from './menu.tsx'
+import { dropdown } from './shell.tsx'
 import { DRAG_TYPE } from './sidebar.tsx'
 
 export const ROW_HEIGHT = 64
@@ -31,6 +32,8 @@ export function MessageList(): JSX.Element {
   const errors = useStore(model.store, (s) => s.list.errors)
   const ref = useRef<HTMLDivElement>(null)
   const [range, setRange] = useState({ start: 0, end: 30 })
+  const [scroll, setScroll] = useState({ top: 0, height: 0 })
+  const options = useStore(model.store, (s) => s.options)
   const frame = useRef(0)
 
   const measure = useCallback(() => {
@@ -39,6 +42,9 @@ export function MessageList(): JSX.Element {
     const start = Math.max(0, Math.floor(el.scrollTop / ROW_HEIGHT) - OVERSCAN)
     const end = Math.ceil((el.scrollTop + el.clientHeight) / ROW_HEIGHT) + OVERSCAN
     setRange((r) => (r.start === start && r.end === end ? r : { start, end }))
+    setScroll((s) =>
+      s.top === el.scrollTop && s.height === el.clientHeight ? s : { top: el.scrollTop, height: el.clientHeight },
+    )
   }, [])
 
   useLayoutEffect(() => {
@@ -173,21 +179,136 @@ export function MessageList(): JSX.Element {
     )
   }
 
+  const first = Math.min(total, Math.floor(scroll.top / ROW_HEIGHT) + 1)
+  const last = Math.min(total, Math.ceil((scroll.top + scroll.height) / ROW_HEIGHT))
+  const tab = options.tab
   return (
-    <section class="list-pane" aria-label="Conversations">
+    <section class="list-pane" aria-label={options.threads ? 'Conversations' : 'Messages'}>
+      <ListHeader />
       {errors.length ? <div class="search-errors">{errors.join('; ')}</div> : null}
       <div class="list" ref={ref} onScroll={onScroll} role="listbox" aria-multiselectable="true" tabIndex={-1}>
         <div class="spacer" style={{ height: `${total * ROW_HEIGHT}px` }}>
           {rows}
         </div>
         {loaded && total === 0 ? (
-          <div class="empty">{view.search ? 'No messages match your search' : 'No messages'}</div>
+          <div class="empty">
+            {view.search
+              ? 'No messages match your search'
+              : tab === 'unread'
+                ? 'No unread messages'
+                : tab === 'flagged'
+                  ? 'No flagged messages'
+                  : tab === 'vip'
+                    ? 'No messages from your VIPs. Mark a contact as a VIP from its menu.'
+                    : 'No messages'}
+          </div>
         ) : null}
       </div>
+      {total > 0 && last > 0 ? (
+        <div class="count-pill">
+          {first.toLocaleString()}–{last.toLocaleString()} of {total.toLocaleString()}
+        </div>
+      ) : null}
     </section>
   )
 }
 
 function Marked({ snippet }: { snippet: string }): JSX.Element {
   return <>{snippetSegments(snippet).map((s, i) => (s.mark ? <mark key={i}>{s.text}</mark> : s.text))}</>
+}
+
+const TABS: readonly (readonly [Tab, string])[] = [
+  ['all', 'All'],
+  ['unread', 'Unread'],
+  ['flagged', 'Flagged'],
+  ['vip', 'VIPs'],
+]
+
+const SORT_LABELS: Readonly<Record<Sort, string>> = {
+  newest: 'Newest first',
+  oldest: 'Oldest first',
+  sender: 'Sender',
+  subject: 'Subject',
+  largest: 'Largest first',
+}
+
+/** Above the list: select all, the tabs, the Actions menu (sort, grouping, undo) and the reading pane toggle. */
+function ListHeader(): JSX.Element {
+  const { model, contacts, pane, setPane } = useApp()
+  const options = useStore(model.store, (s) => s.options)
+  const canUndo = useStore(model.store, (s) => s.canUndo)
+  const selected = useStore(model.store, (s) => s.selected.size)
+  const loaded = useStore(model.store, (s) => s.list.ids.filter((x) => x !== undefined).length)
+  const report = (p: Promise<unknown>): void => {
+    p.catch((err) => model.notify(errorText(err), true))
+  }
+  const pick = async (tab: Tab): Promise<void> => {
+    const vips = tab === 'vip' ? await contacts.vipAddresses() : options.vips
+    await model.setOptions({ tab, vips })
+  }
+  const tabs = TABS.filter(([t]) => t !== 'vip' || contacts.available)
+  return (
+    <div class="list-head">
+      <input
+        type="checkbox"
+        class="select-all"
+        aria-label="Select all"
+        checked={loaded > 0 && selected >= loaded}
+        onChange={(e) => (e.currentTarget.checked ? model.selectAll() : model.clearSelection())}
+      />
+      <div class="tabs" role="tablist" aria-label="Show">
+        {tabs.map(([t, label]) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={options.tab === t}
+            class={`tab${options.tab === t ? ' current' : ''}`}
+            onClick={() => report(pick(t))}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        class="tool push-right"
+        aria-haspopup="menu"
+        onClick={(e) =>
+          dropdown(e, 'Actions', [
+            {
+              label: 'Sort',
+              items: (Object.keys(SORT_LABELS) as Sort[]).map((sort) => ({
+                label: SORT_LABELS[sort],
+                checked: options.sort === sort,
+                run: () => report(model.setOptions({ sort })),
+              })),
+            },
+            {
+              label: 'Group into conversations',
+              checked: options.threads,
+              run: () => report(model.setOptions({ threads: !options.threads })),
+            },
+            '-',
+            { label: 'Undo', icon: 'back', hint: 'z', disabled: !canUndo, run: () => report(model.undo()) },
+            { label: 'Select all', hint: '* a', run: () => model.selectAll() },
+            '-',
+            { label: 'Reading pane', icon: 'pane', checked: pane, run: () => setPane(!pane) },
+          ])
+        }
+      >
+        <Icon name="more" />
+        <span class="tool-label">Actions</span>
+      </button>
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label={pane ? 'Hide the reading pane' : 'Show the reading pane'}
+        title={pane ? 'Hide the reading pane' : 'Show the reading pane'}
+        onClick={() => setPane(!pane)}
+      >
+        <Icon name="pane" />
+      </button>
+    </div>
+  )
 }

@@ -11,10 +11,22 @@ import {
   linkify,
   listDate,
   quoteBlocks,
+  relativeAge,
 } from '../src/format.ts'
 
 const now = new Date('2026-11-29T15:00:00Z')
 const o = { now, locale: 'en-GB', timeZone: 'UTC' }
+
+test('relativeAge: the largest whole unit, now under a minute', () => {
+  assert.equal(relativeAge('2026-11-29T14:59:30Z', o), 'now')
+  assert.equal(relativeAge('2026-11-29T14:55:00Z', o), '5 minutes ago')
+  assert.equal(relativeAge('2026-11-29T12:00:00Z', o), '3 hours ago')
+  assert.equal(relativeAge('2026-11-28T12:00:00Z', o), 'yesterday')
+  assert.equal(relativeAge('2026-11-15T12:00:00Z', o), '2 weeks ago')
+  assert.equal(relativeAge('2026-08-01T12:00:00Z', o), '4 months ago')
+  assert.equal(relativeAge('2024-11-01T12:00:00Z', o), '2 years ago')
+  assert.equal(relativeAge(new Date().toISOString(), { locale: 'en-GB' }), 'now')
+})
 
 test('listDate: time today, day this year, full date before', () => {
   assert.equal(listDate('2026-11-29T09:05:00Z', o), '9:05')

@@ -1,7 +1,17 @@
 import { Fragment, type JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { emptyDraft, forwardDraft, parseAddresses, replyDraft } from '../src/compose.ts'
-import { displayName, formatSize, fullDate, hue, initials, linkify, quoteBlocks } from '../src/format.ts'
+import {
+  displayName,
+  formatSize,
+  fullDate,
+  hue,
+  initials,
+  linkify,
+  listDate,
+  quoteBlocks,
+  relativeAge,
+} from '../src/format.ts'
 import type { Email, EmailAddress, EmailBodyPart } from '../src/jmap/types.ts'
 import { previewKind } from '../src/preview.ts'
 import { FRAME_SANDBOX } from '../src/sanitise.ts'
@@ -12,13 +22,32 @@ import { Icon } from './icons.tsx'
 import { InviteCards } from './invite.tsx'
 import { addressMenu, emlName, moveItems } from './mail-menus.tsx'
 import { dropdown } from './shell.tsx'
-import { contextMenu } from './menu.tsx'
+import { contextMenu, openInNewTab } from './menu.tsx'
 
 export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
+  const { model } = useApp()
+  const count = useStore(model.store, (s) => s.selected.size)
+  return (
+    <div class="toolbar" role="toolbar" aria-label="Actions">
+      {count > 0 ? <span class="sel-count">{count} selected</span> : null}
+      <ActionButtons onMove={onMove} />
+      {count > 0 ? (
+        <button type="button" class="link" onClick={() => model.clearSelection()}>
+          Clear
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+/** Archive, Delete, Spam, Move to, Flag, Mark read: on the selection, else the cursor or open conversation. */
+function ActionButtons({ onMove }: { onMove: () => void }): JSX.Element {
   const ctx = useApp()
   const { model } = ctx
-  const role = useStore(model.store, (s) => s.mailboxes.find((m) => m.id === s.view.mailboxId)?.role ?? null)
-  const count = useStore(model.store, (s) => s.selected.size)
+  const role = useStore(model.store, (s) =>
+    s.view.search === '' ? (s.mailboxes.find((m) => m.id === s.view.mailboxId)?.role ?? null) : null,
+  )
+  useStore(model.store, (s) => s.selected)
   useStore(model.store, (s) => s.cursor)
   useStore(model.store, (s) => s.version)
   // a shared folder: only what the owner allows (RFC 8621 §2 myRights)
@@ -28,11 +57,12 @@ export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
   }
   const anyUnread = model.targets().some((id) => model.row(model.indexOf(id))?.unread)
   return (
-    <div class="toolbar" role="toolbar" aria-label="Actions">
-      {count > 0 ? <span class="sel-count">{count} selected</span> : null}
+    <>
       {rights.mayRemoveItems ? (
         <>
-          <ToolButton icon="archive" label="Archive" keys="e" onClick={act(() => model.archive())} />
+          {role !== 'archive' ? (
+            <ToolButton icon="archive" label="Archive" keys="e" onClick={act(() => model.archive())} />
+          ) : null}
           <ToolButton icon="trash" label="Delete" keys="#" onClick={act(() => model.remove())} />
           {role !== 'junk' ? (
             <ToolButton icon="spam" label="Spam" keys="!" onClick={act(() => model.markSpam())} />
@@ -68,16 +98,11 @@ export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
           onClick={act(() => model.toggleRead())}
         />
       ) : null}
-      {count > 0 ? (
-        <button type="button" class="link" onClick={() => model.clearSelection()}>
-          Clear
-        </button>
-      ) : null}
-    </div>
+    </>
   )
 }
 
-/** A toolbar button with its icon and its name; the name hides on narrow screens. */
+/** A toolbar button with its icon and its name; the name hides in a narrow pane. */
 function ToolButton({
   icon,
   label,
@@ -97,11 +122,18 @@ function ToolButton({
   )
 }
 
-export function Reader({ onBack }: { onBack: () => void }): JSX.Element | null {
-  const { model, compose } = useApp()
+/**
+ * The open conversation: Back, the actions and "n of N" above; the subject; one card per message, the unread ones
+ * and the last open; Reply, Reply all and Forward below.
+ */
+export function Reader({ onBack, onMove }: { onBack: () => void; onMove: () => void }): JSX.Element | null {
+  const { model, compose, pane } = useApp()
   const open = useStore(model.store, (s) => s.open)
   useStore(model.store, (s) => s.version)
   const identities = useStore(model.store, (s) => s.identities)
+  const total = useStore(model.store, (s) => s.list.total)
+  const index = useStore(model.store, (s) => (s.cursor === null ? -1 : s.list.ids.indexOf(s.cursor)))
+  const view = useStore(model.store, (s) => s.view)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const threadId = open?.threadId
   const loaded = open !== null && !open.loading
@@ -110,18 +142,59 @@ export function Reader({ onBack }: { onBack: () => void }): JSX.Element | null {
     if (!loaded || open === null) return
     setExpanded(new Set(open.emailIds.filter((id) => !model.emails.get(id)?.keywords.$seen)))
   }, [threadId, loaded])
-  if (open === null) return <div class="reader empty-reader">Select a conversation to read it</div>
+  // in place of the list, the conversation takes the focus the list (or the search box) had
+  const article = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!pane && threadId !== undefined) article.current?.focus({ preventScroll: true })
+  }, [threadId, pane])
+  if (open === null) return pane ? <div class="reader empty-reader">Select a conversation to read it</div> : null
   const emails = open.emailIds.flatMap((id) => model.emails.get(id) ?? [])
   const subject = emails[0]?.subject || '(no subject)'
   const last = emails.at(-1)
   const opts = { identities }
+  const step = (delta: number) => () => {
+    model.moveCursor(delta).catch(() => {})
+  }
+  const link = formatRoute({ kind: 'mail', mailboxId: view.mailboxId, search: view.search, thread: model.state.cursor })
   return (
-    <article class="reader" aria-label="Conversation">
-      <header class="reader-head">
-        <button type="button" class="icon-btn back" title="Back (u)" onClick={onBack}>
-          <Icon name="back" label="Back" />
+    <article class="reader" aria-label="Conversation" ref={article} tabIndex={-1}>
+      <div class="toolbar reader-bar" role="toolbar" aria-label="Conversation actions">
+        <button type="button" class="tool back-btn" title="Back to the list (Esc)" onClick={onBack}>
+          <Icon name="back" />
+          <span class="tool-label">Back</span>
         </button>
+        {pane ? null : <ActionButtons onMove={onMove} />}
+        {index >= 0 ? (
+          <span class="thread-nav">
+            <button
+              type="button"
+              class="icon-btn nav-up"
+              title="Previous conversation (k)"
+              disabled={index === 0}
+              onClick={step(-1)}
+            >
+              <Icon name="back" label="Previous conversation" />
+            </button>
+            <span>
+              {(index + 1).toLocaleString()} of {total.toLocaleString()}
+            </span>
+            <button
+              type="button"
+              class="icon-btn nav-down"
+              title="Next conversation (j)"
+              disabled={index >= total - 1}
+              onClick={step(1)}
+            >
+              <Icon name="back" label="Next conversation" />
+            </button>
+          </span>
+        ) : null}
+      </div>
+      <header class="reader-head">
         <h1 class="thread-subject">{subject}</h1>
+        <button type="button" class="icon-btn" title="Open in a new tab" onClick={() => openInNewTab(link)}>
+          <Icon name="external" label="Open in a new tab" />
+        </button>
       </header>
       {open.loading && emails.every((e) => e.bodyValues === undefined) ? <div class="loading">Loading…</div> : null}
       {emails.map((e) => {
@@ -159,6 +232,7 @@ export function Reader({ onBack }: { onBack: () => void }): JSX.Element | null {
   )
 }
 
+/** One message as a card: who and when, its folders, its own actions; the body when expanded. */
 function MessageView({
   email,
   expanded,
@@ -171,28 +245,101 @@ function MessageView({
   const ctx = useApp()
   const { model, contacts, compose, editDraft, navigate } = ctx
   const identities = useStore(model.store, (s) => s.identities)
+  const mailboxes = useStore(model.store, (s) => s.mailboxes)
+  const [details, setDetails] = useState(false)
   const from = email.from?.[0] ?? { name: null, email: '' }
   const isDraft = email.keywords.$draft === true
+  const flagged = email.keywords.$flagged === true
+  const when = email.sentAt ?? email.receivedAt
+  const folders = Object.keys(email.mailboxIds).flatMap((id) => mailboxes.find((m) => m.id === id) ?? [])
+  const report = (p: Promise<unknown>): void => {
+    p.catch((err) => model.notify(errorText(err), true))
+  }
+  const actions = (e: MouseEvent): void =>
+    dropdown(e, 'Message actions', [
+      !isDraft && { label: 'Reply', icon: 'reply', run: () => compose(replyDraft(email, false, { identities })) },
+      !isDraft && { label: 'Reply all', icon: 'replyAll', run: () => compose(replyDraft(email, true, { identities })) },
+      !isDraft && { label: 'Forward', icon: 'forward', run: () => compose(forwardDraft(email, { identities })) },
+      '-',
+      {
+        label: 'Mark unread',
+        icon: 'unread',
+        run: () => report(model.setKeyword([email.id], '$seen', false, { thread: false })),
+      },
+      {
+        label: flagged ? 'Unflag' : 'Flag',
+        icon: 'flag',
+        run: () => report(model.setKeyword([email.id], '$flagged', !flagged, { thread: false })),
+      },
+      contacts.available &&
+        !!from.email &&
+        !isDraft && {
+          label: 'Add to contacts',
+          icon: 'contacts',
+          run: () =>
+            contacts.addSender(from).then(
+              ({ id, created }) => {
+                model.notify(created ? `Added ${displayName(from)} to contacts` : 'Already in your contacts')
+                navigate(formatRoute({ kind: 'contacts', card: id }))
+              },
+              (err) => model.notify(errorText(err), true),
+            ),
+        },
+      '-',
+      {
+        label: 'Download original',
+        run: () => report(saveBlob(model, email.blobId, emlName(email.subject), 'message/rfc822')),
+      },
+    ])
   return (
     <section class={`message${expanded ? ' expanded' : ''}`} data-email={email.id}>
-      <button
-        type="button"
-        class="message-head"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        onContextMenu={contextMenu(displayName(from), () => (from.email ? addressMenu(ctx, from) : null))}
-      >
-        <span class="avatar" style={{ '--h': hue(from.email) }}>
-          {initials(from)}
-        </span>
-        <span class="message-meta">
-          <span class="line">
-            <strong class="sender">{displayName(from)}</strong> <span class="addr">&lt;{from.email}&gt;</span>
+      <div class="message-top">
+        <button
+          type="button"
+          class="message-head"
+          aria-expanded={expanded}
+          onClick={onToggle}
+          onContextMenu={contextMenu(displayName(from), () => (from.email ? addressMenu(ctx, from) : null))}
+        >
+          <span class="avatar" style={{ '--h': hue(from.email) }}>
+            {initials(from)}
           </span>
-          {expanded ? null : <span class="line preview">{email.preview}</span>}
-        </span>
-        <time dateTime={email.receivedAt}>{fullDate(email.sentAt ?? email.receivedAt)}</time>
-      </button>
+          <span class="message-meta">
+            <span class="line">
+              <strong class="sender">{displayName(from)}</strong> <span class="addr">&lt;{from.email}&gt;</span>
+            </span>
+            {expanded ? null : <span class="line preview">{email.preview}</span>}
+          </span>
+          <time dateTime={when} title={fullDate(when)}>
+            {listDate(when)} <span class="age">({relativeAge(when)})</span>
+          </time>
+        </button>
+        {expanded && email.bodyValues !== undefined ? (
+          <span class="card-tools">
+            <button
+              type="button"
+              class={`icon-btn${flagged ? ' on' : ''}`}
+              aria-pressed={flagged}
+              title={flagged ? 'Unflag this message' : 'Flag this message'}
+              onClick={() => report(model.setKeyword([email.id], '$flagged', !flagged, { thread: false }))}
+            >
+              <Icon name="flag" label="Flag" />
+            </button>
+            {isDraft ? (
+              <button type="button" class="tool" onClick={() => editDraft(email.id)}>
+                <Icon name="drafts" /> Edit draft
+              </button>
+            ) : (
+              <button type="button" class="tool" onClick={() => compose(replyDraft(email, false, { identities }))}>
+                <Icon name="reply" /> Reply
+              </button>
+            )}
+            <button type="button" class="tool" aria-haspopup="menu" onClick={actions}>
+              Actions <Icon name="down" />
+            </button>
+          </span>
+        ) : null}
+      </div>
       {expanded ? (
         <div class="recipients">
           to <People list={email.to} />
@@ -201,67 +348,50 @@ function MessageView({
               , cc <People list={email.cc} />
             </>
           ) : null}
+          <button type="button" class="link small" aria-expanded={details} onClick={() => setDetails((d) => !d)}>
+            {details ? 'Hide details' : 'Details'}
+          </button>
+          {folders.map((m) => (
+            <span key={m.id} class="chip" data-role={m.role ?? undefined}>
+              {m.name}
+            </span>
+          ))}
         </div>
+      ) : null}
+      {expanded && details ? (
+        <dl class="details">
+          <dt>From</dt>
+          <dd>
+            <People list={email.from} />
+          </dd>
+          <dt>To</dt>
+          <dd>
+            <People list={email.to} />
+          </dd>
+          {email.cc?.length ? (
+            <>
+              <dt>Cc</dt>
+              <dd>
+                <People list={email.cc} />
+              </dd>
+            </>
+          ) : null}
+          {email.bcc?.length ? (
+            <>
+              <dt>Bcc</dt>
+              <dd>
+                <People list={email.bcc} />
+              </dd>
+            </>
+          ) : null}
+          <dt>Date</dt>
+          <dd>{fullDate(when)}</dd>
+          <dt>Size</dt>
+          <dd>{formatSize(email.size)}</dd>
+        </dl>
       ) : null}
       {expanded && email.bodyValues !== undefined ? (
         <>
-          <div class="message-actions">
-            {isDraft ? (
-              <button type="button" class="link" onClick={() => editDraft(email.id)}>
-                Edit draft
-              </button>
-            ) : (
-              <>
-                <button type="button" class="link" onClick={() => compose(replyDraft(email, false, { identities }))}>
-                  Reply
-                </button>
-                <button type="button" class="link" onClick={() => compose(replyDraft(email, true, { identities }))}>
-                  Reply all
-                </button>
-                <button type="button" class="link" onClick={() => compose(forwardDraft(email, { identities }))}>
-                  Forward
-                </button>
-              </>
-            )}
-            {contacts.available && from.email && !isDraft ? (
-              <button
-                type="button"
-                class="link"
-                title={`Add ${from.email} to contacts`}
-                onClick={() =>
-                  contacts.addSender(from).then(
-                    ({ id, created }) => {
-                      model.notify(created ? `Added ${displayName(from)} to contacts` : 'Already in your contacts')
-                      navigate(formatRoute({ kind: 'contacts', card: id }))
-                    },
-                    (err) => model.notify(errorText(err), true),
-                  )
-                }
-              >
-                Add to contacts
-              </button>
-            ) : null}
-            <button
-              type="button"
-              class="link"
-              title="Mark this message unread"
-              onClick={() => model.setKeyword([email.id], '$seen', false, { thread: false })}
-            >
-              Mark unread
-            </button>
-            <button
-              type="button"
-              class="link"
-              title="Download the original message (.eml)"
-              onClick={() =>
-                saveBlob(model, email.blobId, emlName(email.subject), 'message/rfc822').catch((err) =>
-                  model.notify(String(err), true),
-                )
-              }
-            >
-              Download
-            </button>
-          </div>
           <Body email={email} />
           <InviteCards email={email} />
           <Attachments email={email} />

@@ -85,3 +85,32 @@ focuses it in every app. Escape clears it in calendar and contacts. Alternative:
 
 **UW15. The sidebar toggle is remembered** in `localStorage` (`webmail.sidebar`), written only when the user hides
 the sidebar, like the theme. Under 1000 px the rail and sidebar become one drawer behind the Folders button.
+
+## Mail (step 3)
+
+**UW16. The list is full width; the reading pane is an option.** A conversation opens in place of the list, with Back,
+the actions and "n of N" (↑/↓, also `j`/`k`) above it; Escape or `u` goes back. The toggle (list header, and the
+Actions menu) is remembered in `localStorage` (`webmail.pane`), written only when turned on. Opening a conversation
+in place moves focus to it. Why: Fastmail's default; a wide list shows more of each row. Alternative: keep the
+three-pane split as the default (one switch: `readingPane()` in `ui/theme.ts`).
+
+**UW17. Tabs: All, Unread, Flagged, VIPs.** The server has no pinned keyword, so the third tab is Flagged (`$flagged`,
+RFC 8621 §4.1.1; Fastmail's "pin" is the same flag). The tab is ANDed with the folder or search filter
+(`MailModel.setOptions`). VIPs: a contact is a VIP when its card has the JSContact keyword `VIP` (RFC 9553 `keywords`,
+vCard CATEGORIES:VIP, so CardDAV clients see it); "Add to VIPs" is in the contact's menu; the VIPs tab lists mail
+from the VIPs' addresses. Tabs are per session, not stored. Alternative: a VIP address book or group.
+
+**UW18. Actions menu: sort, grouping, undo.** Sort by newest, oldest, sender, subject or size (RFC 8621 §4.4.2
+properties the server lists in `emailQuerySortOptions`); "Group into conversations" switches `collapseThreads`, and
+with it off every action applies to the message rows alone; Undo is the same `z` undo, disabled when there is
+nothing to undo. Redo and "Customize view" are left out (no redo stack, no view settings).
+
+**UW19. The count pill** shows the rows in view, "1–33 of 1,444", in the list's corner.
+
+**UW20. Message cards.** Each message is a card: avatar, sender (with the people menu), the date with its age, flag
+toggle, Reply (Edit draft for a draft), Actions ▾ (reply all, forward, mark unread, flag, add to contacts, download
+original), "to …" with Details (from, to, cc, bcc, date, size) and the message's folders as chips. Private memos and
+"pin" per message are not offered (no server support). Print and "full width" are left out.
+
+**UW21. Split Send button.** Send, with the send-later choices behind its arrow (shown only when the server holds
+messages, `maxDelayedSend`). Compose opens in the main pane (in place of the list).

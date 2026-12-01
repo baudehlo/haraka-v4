@@ -115,6 +115,53 @@ describe('MailModel', () => {
     assert.equal(m.state.open, null)
   })
 
+  test('list options: tabs, sort and grouping reload the list; actions follow the grouping', async () => {
+    await m.setOptions({ tab: 'unread' })
+    await m.ensureRange(0, m.state.list.total)
+    assert.ok(m.state.list.total > 0)
+    for (let i = 0; i < m.state.list.total; i++) assert.equal(m.row(i)?.unread, true)
+    await m.setOptions({ tab: 'flagged' })
+    const flagged = m.state.list.total
+    await m.setOptions({ tab: 'all' })
+    await m.toggleFlag([m.state.list.ids[0] as string])
+    await m.setOptions({ tab: 'flagged' })
+    assert.equal(m.state.list.total, flagged + 1)
+    const sender = m.row(0)?.email.from?.[0]?.email as string
+    await m.setOptions({ tab: 'vip', vips: [sender] })
+    await m.ensureRange(0, m.state.list.total)
+    for (let i = 0; i < m.state.list.total; i++) assert.equal(m.row(i)?.email.from?.[0]?.email, sender)
+    await m.setOptions({ vips: [] })
+    assert.equal(m.state.list.total, 0)
+
+    await m.setOptions({ tab: 'all', sort: 'oldest' })
+    const first = m.row(0)?.email.receivedAt as string
+    await m.setOptions({ sort: 'newest' })
+    assert.ok((m.row(0)?.email.receivedAt as string) > first)
+    for (const sort of ['sender', 'subject', 'largest'] as const) {
+      await m.setOptions({ sort })
+      assert.ok(m.row(0) !== undefined)
+    }
+    await m.setOptions({ sort: 'newest' })
+
+    const grouped = m.state.list.total
+    await m.setOptions({ threads: false })
+    assert.ok(m.state.list.total > grouped)
+    await m.ensureRange(0, m.state.list.total)
+    const i = m.state.list.ids.findIndex(
+      (id) => (m.threads.get(m.emails.get(id as string)?.threadId ?? '')?.length ?? 0) > 1,
+    )
+    const rep = m.state.list.ids[i] as string
+    assert.equal(m.row(i)?.count, 1)
+    assert.deepEqual(m.threadEmails([rep]), [rep])
+    await m.archive([rep])
+    assert.equal(m.state.canUndo, true)
+    assert.deepEqual(Object.keys(f.fake.account().emails.get(rep)?.mailboxIds ?? {}), [box('archive')])
+    const sibling = (m.threads.get(m.emails.get(rep)?.threadId ?? '') ?? []).find((x) => x !== rep) as string
+    assert.notDeepEqual(Object.keys(f.fake.account().emails.get(sibling)?.mailboxIds ?? {}), [box('archive')])
+    await m.undo()
+    assert.equal(m.state.canUndo, false)
+  })
+
   test('latestMessage: the newest non-draft of a thread with its bodies, without opening or marking it read', async () => {
     await m.ensureRange(0, m.state.list.total)
     const i = m.state.list.ids.findIndex((_, n) => (m.row(n)?.count ?? 0) > 1 && m.row(n)?.unread)

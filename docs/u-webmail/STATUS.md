@@ -7,8 +7,7 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 
 1. Context menus everywhere: **done** (see below).
 2. App shell: **done** (see below).
-3. Mail: list full width with a reading-pane toggle, tabs, count, Actions menu, reading in place, cards, compose in
-   the main pane.
+3. Mail: **done** (see below).
 4. Calendar: week start, working hours, off-hours shading, now label, mini month, event popover.
 5. Contacts: three panes, detail card with recent mail and events.
 6. Polish.
@@ -35,6 +34,19 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 - Contacts search moved to the top bar; `/` focuses the search in every app.
 - Under 1000 px the rail and sidebar are one drawer behind the Folders button.
 
+## Step 3: mail
+
+- The list is full width; a conversation opens in its place (Back, actions, "n of N" with ↑/↓, Escape back); the
+  reading pane is a remembered option (list header button, Actions menu).
+- List header: select all, tabs All / Unread / Flagged / VIPs (no pinned keyword on the server, so Flagged), the
+  Actions menu (sort: newest, oldest, sender, subject, largest; group into conversations; undo; select all; reading
+  pane), a "1–12 of 34" pill.
+- VIPs: the JSContact keyword `VIP` (`ContactsModel.setVip`, `vipAddresses`), "Add to VIPs" in the contact menu, a
+  star on VIP rows.
+- Message cards: sender with age, flag toggle, Reply / Edit draft, Actions ▾, recipients with Details, folder chips.
+- Compose in the main pane with a split Send button (send later behind the arrow).
+- Model: `MailModel.setOptions` (tab, sort, grouping; actions follow the grouping), `canUndo`.
+
 ## Tests
 
 - Playwright, fake server (`e2e/menus.spec.ts`, 5 tests): row menu by mouse and on a selection, by Shift+F10 and the
@@ -47,7 +59,16 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
   remembered over a reload, labelled toolbar, appearance from the account menu; sign-out through the account menu
   (`e2e/mail.spec.ts`).
 - Playwright, real suite: calendar search, delete from the results' menu, Escape back to the grid.
+- Playwright, fake server (`e2e/mail.spec.ts`): list full width, n of N, card details and chip, reading pane
+  remembered; tabs, sort, grouping, undo from the Actions menu.
+- Playwright, real suite: VIPs from the contact menu to the VIPs tab.
+- node: list options and `canUndo` in `test/mail.test.ts`; VIPs in `test/contacts-model.test.ts`; `relativeAge`.
 - node: `latestMessage` in `test/mail.test.ts`; `search` in `test/calendar-model.test.ts`.
+
+## Known
+
+- `e2e/mail.spec.ts` keyboard test failed once in a full run (`u` after `j` in the reading view left the
+  conversation open) and passed 6 of 6 when repeated; not reproduced.
 
 ## Re-run
 

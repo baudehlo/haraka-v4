@@ -1,4 +1,4 @@
-import { type AddressBook, type Card, type CardForm, cardProps, senderForm, sortKey } from '../card.ts'
+import { type AddressBook, type Card, type CardForm, cardProps, senderForm, sortKey, VIP } from '../card.ts'
 import { diff } from '../cal/event-form.ts'
 import { type JmapClient, JmapError } from '../jmap/client.ts'
 import {
@@ -22,7 +22,7 @@ export interface ContactsState {
 }
 
 /** What the list shows of each card. */
-export const LIST_PROPERTIES = ['addressBookIds', 'name', 'emails', 'organizations', 'media', 'kind']
+export const LIST_PROPERTIES = ['addressBookIds', 'name', 'emails', 'organizations', 'media', 'kind', 'keywords']
 
 function setError(res: SetResponse<unknown>): JmapError | null {
   const err = [
@@ -158,6 +158,26 @@ export class ContactsModel {
     if (!file.type.startsWith('image/')) throw new JmapError('invalidProperties', 'A photo must be an image')
     const up = await this.client.upload(file)
     return { blobId: up.blobId, type: up.type || file.type }
+  }
+
+  /** VIP is the JSContact keyword `VIP` (RFC 9553 §2.8.3; CATEGORIES:VIP for CardDAV clients). */
+  async setVip(id: Id, on: boolean): Promise<void> {
+    const before = await this.card(id)
+    const keywords: Record<string, true> = { ...before.keywords }
+    if (on) keywords[VIP] = true
+    else delete keywords[VIP]
+    await this.#set({ update: { [id]: { keywords: Object.keys(keywords).length ? keywords : null } } })
+  }
+
+  /** The addresses of the VIP contacts in every address book, lower case. */
+  async vipAddresses(): Promise<string[]> {
+    const res = await this.client.call<GetResponse<Card>>('ContactCard/get', {
+      ids: null,
+      properties: ['emails', 'keywords'],
+    })
+    return res.list
+      .filter((c) => c.keywords?.[VIP] === true)
+      .flatMap((c) => Object.values(c.emails ?? {}).map((e) => e.address.toLowerCase()))
   }
 
   /** The card with this address, if any. */

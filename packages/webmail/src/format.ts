@@ -29,6 +29,23 @@ export function fullDate(iso: string, opts: DateFormatOptions = {}): string {
   }).format(new Date(iso))
 }
 
+const AGES: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] = [
+  ['year', 365 * 86_400_000],
+  ['month', 30 * 86_400_000],
+  ['week', 7 * 86_400_000],
+  ['day', 86_400_000],
+  ['hour', 3_600_000],
+  ['minute', 60_000],
+]
+
+/** How long ago, in the largest whole unit ("3 days ago", "yesterday"); under a minute is "now". */
+export function relativeAge(iso: string, opts: DateFormatOptions = {}): string {
+  const ms = (opts.now ?? new Date()).getTime() - new Date(iso).getTime()
+  const rtf = new Intl.RelativeTimeFormat(opts.locale, { numeric: 'auto' })
+  for (const [unit, size] of AGES) if (Math.abs(ms) >= size) return rtf.format(-Math.trunc(ms / size), unit)
+  return rtf.format(0, 'second')
+}
+
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   const units = ['KB', 'MB', 'GB']
