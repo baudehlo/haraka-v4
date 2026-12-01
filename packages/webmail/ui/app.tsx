@@ -30,20 +30,11 @@ import { Settings } from './settings.tsx'
 import { ShareHost } from './sharing.tsx'
 import { Rail, sectionOf, TopBar } from './shell.tsx'
 import { Sidebar } from './sidebar.tsx'
-import { composeMode, readingPane, setReadingPane, setSidebarHidden, sidebarHidden } from './theme.ts'
+import { composeMode, firstDayOfWeek, readingPane, setReadingPane, setSidebarHidden, sidebarHidden } from './theme.ts'
 
 const sanitise = createSanitiser(DOMPurify)
 const composeKeys = new WeakMap<ComposeController, number>()
 let composeSeq = 0
-
-/** The locale's first day of the week (0 = Sunday), Monday when the browser does not say. */
-function firstDayOfWeek(): number {
-  const locale = new Intl.Locale(navigator.language) as Intl.Locale & {
-    getWeekInfo?: () => { firstDay: number }
-    weekInfo?: { firstDay: number }
-  }
-  return ((locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 1) % 7
-}
 
 /** Commands every screen understands; the rest belong to the screen's own key mode. */
 const GLOBAL_COMMANDS: readonly Command[] = [

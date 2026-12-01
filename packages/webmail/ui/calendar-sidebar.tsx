@@ -1,4 +1,8 @@
 import type { JSX } from 'preact'
+import { useEffect, useState } from 'preact/hooks'
+import { viewRange } from '../src/cal/layout.ts'
+import { addMonths, DAY_MS, localMs, startOfMonth, toDate } from '../src/cal/time.ts'
+import { formatRoute, type Route } from '../src/routes.ts'
 import type { Calendar } from '../src/cal/types.ts'
 import { errorText } from '../src/state/mail.ts'
 import { colourOf, newEventFor } from './calendar.tsx'
@@ -110,5 +114,68 @@ export function CalendarList(): JSX.Element {
       </button>
       <p class="muted small tz-note">Times shown in {calendar.zone}</p>
     </div>
+  )
+}
+
+const monthFmt = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'long', year: 'numeric' })
+const narrowDay = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'narrow' })
+const longDay = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', dateStyle: 'full' })
+
+/** A month to jump around in: the days the view shows are marked, a click shows that day in the same view. */
+export function MiniMonth({ route }: { route: Route }): JSX.Element {
+  const { calendar, navigate } = useApp()
+  useStore(calendar.store, (s) => s.occurrences)
+  const view = route.kind === 'calendar' ? route.view : 'week'
+  const anchor = route.kind === 'calendar' && route.date ? localMs(route.date) : calendar.today()
+  const [month, setMonth] = useState(startOfMonth(anchor))
+  useEffect(() => setMonth(startOfMonth(anchor)), [anchor])
+  const first = month - ((new Date(month).getUTCDay() - calendar.firstDay + 7) % 7) * DAY_MS
+  const days = Array.from({ length: 42 }, (_, i) => first + i * DAY_MS)
+  const shown = viewRange(view, anchor, calendar.firstDay)
+  const today = calendar.today()
+  const go = (d: number): void =>
+    navigate(formatRoute({ kind: 'calendar', view, date: toDate(d), account: route.account }))
+  return (
+    <section class="mini-month" aria-label="Month">
+      <div class="mini-head">
+        <span class="mini-title">{monthFmt.format(month)}</span>
+        <button type="button" class="icon-btn" title="Previous month" onClick={() => setMonth(addMonths(month, -1))}>
+          <Icon name="back" label="Previous month" />
+        </button>
+        <button type="button" class="icon-btn flip" title="Next month" onClick={() => setMonth(addMonths(month, 1))}>
+          <Icon name="back" label="Next month" />
+        </button>
+      </div>
+      <table class="mini-grid">
+        <thead>
+          <tr>
+            {days.slice(0, 7).map((d) => (
+              <th key={d} scope="col" class="muted" abbr={longDay.format(d).split(',')[0]}>
+                {narrowDay.format(d)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {[0, 1, 2, 3, 4, 5].map((w) => (
+            <tr key={w}>
+              {days.slice(w * 7, w * 7 + 7).map((d) => (
+                <td key={d}>
+                  <button
+                    type="button"
+                    aria-label={longDay.format(d)}
+                    aria-current={d === today ? 'date' : undefined}
+                    class={`mini-day${d >= shown.start && d < shown.end ? ' in-view' : ''}${d === today ? ' today' : ''}${new Date(d).getUTCMonth() === new Date(month).getUTCMonth() ? '' : ' other'}`}
+                    onClick={() => go(d)}
+                  >
+                    {new Date(d).getUTCDate()}
+                  </button>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   )
 }

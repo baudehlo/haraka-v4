@@ -37,6 +37,7 @@ test('alice invites bob; bob answers in his calendar; alice sees the reply (RFC 
   const copy = bob.locator('.event-box[data-event="Design review"]')
   await expect(copy).toHaveAttribute('aria-label', /11:00 to 12:00/)
   await copy.click()
+  await bob.locator('.event-popover').getByRole('button', { name: 'Edit' }).click()
   const edit = bob.getByRole('dialog', { name: 'Edit event' })
   await expect(edit).toContainText(/Organiser: .*alice@suite\.test/)
   await expect(edit.getByLabel('Send invitations and updates to participants')).toHaveCount(0)
