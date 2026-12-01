@@ -445,6 +445,13 @@ class SqlDirectoryAdmin implements DirectoryAdmin {
         ? (await tx.all('SELECT * FROM principals WHERE id = $1', [input.id], signal))[0]
         : undefined
       const id = (input.id ?? this.#newId('p')) as PrincipalId
+      // `lookup` tries names before addresses, so a name that is another principal's address would take its logins
+      const nameTaken = await tx.all('SELECT 1 FROM emails WHERE address = $1 AND principal <> $2', [name, id], signal)
+      if (nameTaken.length) throw new DirectoryError('DIRECTORY_CONFLICT', `${name} is another principal's address`)
+      for (const email of emails) {
+        if ((await tx.all('SELECT 1 FROM principals WHERE name = $1 AND id <> $2', [email, id], signal)).length)
+          throw new DirectoryError('DIRECTORY_CONFLICT', `${email} is another principal's login name`)
+      }
       const account = WITH_ACCOUNT.includes(input.kind)
         ? (input.account ?? (existing?.account as AccountId | null | undefined) ?? (this.#newId('a') as AccountId))
         : null

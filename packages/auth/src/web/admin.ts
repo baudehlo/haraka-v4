@@ -174,9 +174,27 @@ export class AdminApi {
     return p
   }
 
-  #checkPrincipalInput(caller: Caller, input: Omit<Principal, 'id'>): Omit<Principal, 'id'> {
+  /**
+   * A tenant admin's principal stays inside its tenant: no operator role, and every address, login name with a domain
+   * and member it adds belongs to the tenant (an address elsewhere would take another tenant's mail and logins).
+   */
+  async #checkPrincipalInput(
+    caller: Caller,
+    input: Omit<Principal, 'id'>,
+    base: Principal | null,
+    signal: Cancellable,
+  ): Promise<Omit<Principal, 'id'>> {
     if (caller.operator) return input
     if (input.roles?.includes('operator')) throw forbidden()
+    const addresses = [...input.emails, ...(input.name.includes('@') ? [input.name] : [])]
+    const kept = new Set([...(base?.emails ?? []), ...(base ? [base.name] : [])].map((a) => a.toLowerCase()))
+    for (const address of addresses)
+      if (!kept.has(address.toLowerCase())) await this.#domainFor(caller, address, signal)
+    for (const member of input.members ?? []) {
+      if (base?.members?.includes(member)) continue
+      const p = await this.#dir.principal(member, signal)
+      if (p?.tenant !== caller.tenant) throw notFound()
+    }
     return { ...input, tenant: caller.tenant }
   }
 
@@ -285,7 +303,7 @@ export class AdminApi {
       }),
       route('POST', 'directory/principals', 'tenant', async (ctx) => {
         const b = await body(ctx)
-        const input = this.#checkPrincipalInput(ctx.caller, principalInput(b))
+        const input = await this.#checkPrincipalInput(ctx.caller, principalInput(b), null, ctx.signal)
         const password = b.password === undefined ? null : this.#password(b)
         const created = await this.#admin.upsertPrincipal(input, ctx.signal)
         if (password !== null) await this.#admin.setPassword(created.id, password, ctx.signal)
@@ -296,7 +314,12 @@ export class AdminApi {
       ),
       route('PATCH', 'directory/principals/:id', 'tenant', async (ctx) => {
         const base = await this.#managed(ctx.caller, ctx.params.id as string, ctx.signal)
-        const input = this.#checkPrincipalInput(ctx.caller, principalInput(await body(ctx), base))
+        const input = await this.#checkPrincipalInput(
+          ctx.caller,
+          principalInput(await body(ctx), base),
+          base,
+          ctx.signal,
+        )
         const updated = await this.#admin.upsertPrincipal({ ...input, id: base.id }, ctx.signal)
         if (updated.disabled && !base.disabled) await this.#sessions.revokeAll(base.id, ctx.signal)
         return json(updated)
