@@ -303,7 +303,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
           if (this.#inflate) {
             this.log.warn(`${a.type} on a compressed connection; closing`)
             this.#socket.destroy()
-          } else if (a.type === 'compress') this.#compress()
+          } else if (a.type === 'compress') this.#compress(a.pending)
           else this.#whenFlushed(() => this.#starttls())
           break
         case 'pause-reading':
@@ -529,8 +529,8 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     })
   }
 
-  /** Inflate starts now: the client sends compressed bytes only after it reads the OK that precedes this action. */
-  #compress(): void {
+  /** Inflate starts now, with the compressed bytes the engine already read behind the command. */
+  #compress(pending: Uint8Array | undefined): void {
     const inflate = zlib.createInflateRaw()
     this.#inflate = inflate
     inflate.on('data', (chunk: Buffer) => {
@@ -541,6 +541,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
       this.log.info(`inflate failed: ${err.message}`)
       this.#socket.destroy()
     })
+    if (pending) inflate.write(pending)
     this.#whenFlushed(() => {
       const deflate = zlib.createDeflateRaw()
       this.#socket.off('drain', this.#onDrain)

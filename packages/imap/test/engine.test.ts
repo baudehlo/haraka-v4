@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import zlib from 'node:zlib'
 import { describe, it } from 'node:test'
 import type { SessionId } from '@haraka/core'
 import type { EngineAction } from '@haraka/wire'
@@ -125,11 +126,15 @@ describe('imap engine', () => {
     e.push(enc('a STARTTLS\r\n'))
     e.submit({ type: 'responses', responses: [{ type: 'tagged', tag: 'a', status: 'BAD', text: 'no' }] })
     e.submit({ type: 'state', state: 'authenticated' })
-    events(e.push(enc('b COMPRESS DEFLATE\r\nc NOOP\r\n')))
+    // the client compressed what it sent behind COMPRESS: those bytes go to the inflater, not the framer
+    const behind = zlib.deflateRawSync('c NOOP\r\n', { finishFlush: zlib.constants.Z_SYNC_FLUSH })
+    events(e.push(Buffer.concat([enc('b COMPRESS DEFLATE\r\n'), behind.subarray(0, 3)])))
+    e.push(behind.subarray(3))
     assert.deepEqual(events(e.submit(ok('b'))), [])
     const swap = e.submit({ type: 'compress' })
-    assert.equal(swap[0]?.type, 'compress')
-    assert.equal(events(swap)[0]?.type, 'command')
+    assert.deepEqual(swap, [{ type: 'compress', algorithm: 'deflate', pending: behind }])
+    assert.equal(e.buffered, 0)
+    assert.deepEqual(events(e.push(enc('d NOOP\r\n')))[0]?.type, 'command')
   })
 
   it('closes on logout, autologout and eof; writes nothing after', () => {

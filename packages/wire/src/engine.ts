@@ -14,8 +14,11 @@ export type EngineAction<Ev> =
   | { readonly type: 'write-stream'; readonly source: ReadableStream<Uint8Array> }
   /** Upgrade after the queued writes are flushed (STARTTLS reply first, then the handshake). */
   | { readonly type: 'starttls' }
-  /** RFC 4978 COMPRESS=DEFLATE: swap the stream after the queued writes. */
-  | { readonly type: 'compress'; readonly algorithm: 'deflate' }
+  /**
+   * RFC 4978 COMPRESS=DEFLATE: swap the stream after the queued writes. `pending`: bytes the engine read behind the
+   * command, already compressed; the inflater gets them first.
+   */
+  | { readonly type: 'compress'; readonly algorithm: 'deflate'; readonly pending?: Uint8Array }
   /** Stop delivering bytes to `push` (DATA spool backpressure, a pending literal decision). */
   | { readonly type: 'pause-reading' }
   | { readonly type: 'resume-reading' }

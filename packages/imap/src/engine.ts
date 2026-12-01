@@ -150,10 +150,16 @@ class Engine implements BindableImapEngine {
         out.push({ type: 'starttls' })
         if (this.#waiting === 'hold') this.#waiting = null
         return out
-      case 'compress':
-        out.push({ type: 'compress', algorithm: 'deflate' })
+      case 'compress': {
+        // RFC 4978 §3: after the OK the client's bytes are compressed. A client that sent its next command behind
+        // COMPRESS without waiting (iOS Mail) compressed it too: those bytes go to the inflater, never the framer.
+        const pending = Buffer.concat([this.#framer.take(), ...this.#input])
+        this.#input = []
+        this.#inputBytes = 0
+        out.push({ type: 'compress', algorithm: 'deflate', ...(pending.length > 0 && { pending }) })
         if (this.#waiting === 'hold') this.#waiting = null
         return this.#run(out)
+      }
       case 'logout':
         this.#closed = true
         out.push({ type: 'close' })
