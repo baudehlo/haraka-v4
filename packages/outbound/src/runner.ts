@@ -351,13 +351,17 @@ export class OutboundRunner {
         log,
       )
 
-    const transport = this.#o.transports.get(dest.transport)
+    // an MX marked lmtp (a get_mx answer, an lmtp relay) is spoken to in LMTP, whatever the destination's transport
+    const lmtp = dest.transport === 'smtp' && tls.hosts[0]?.lmtp === true
+    const transportName = lmtp ? 'lmtp' : dest.transport
+    const hosts = lmtp ? tls.hosts.filter((h) => h.lmtp) : tls.hosts
+    const transport = this.#o.transports.get(transportName)
     if (!transport) {
-      const reply = localReply(451, '4.3.5', `no outbound transport '${dest.transport}'`)
+      const reply = localReply(451, '4.3.5', `no outbound transport '${transportName}'`)
       return this.#finish(lease, attempt, all('deferred', reply), null, log)
     }
     const body = await this.#o.store.body(item.id, signal)
-    const result = await transport.deliver(item, tls.hosts, tls.policy, body, log, signal)
+    const result = await transport.deliver(item, hosts, tls.policy, body, log, signal)
     const extra = result as Partial<{
       tlsAttempts: readonly TlsAttempt[]
       peerDsn: boolean
@@ -464,8 +468,9 @@ export class OutboundRunner {
   }
 
   /**
-   * Records the attempt: DSNs are enqueued first, then the item's state, then the terminal hooks fire, so a crash in
-   * between can repeat a DSN but never lose one.
+   * Records the attempt: the `deferred` and `bounce` decide hooks run first (they may drop mail or its DSN), then DSNs
+   * are enqueued, then the item's state, then `delivered` fires, so a crash in between can repeat a DSN or a hook but
+   * never lose a DSN.
    */
   async #finish(
     lease: Lease,
@@ -503,14 +508,34 @@ export class OutboundRunner {
       } else {
         deferInfo = { delayMs: nextAt - now, error: first.lines.join(' '), rcpts: deferred.map((e) => e.rcpt) }
         const verdict = await this.#o.kernel.decide('deferred', attempt, deferInfo)
-        if (verdict.decision?.action === 'discard') {
+        const vd = verdict.decision
+        if (vd?.action === 'discard') {
           log.info(`deferred recipients discarded by ${verdict.decidedBy?.plugin}`)
           bounced = [...bounced, ...deferred.map((e) => ({ ...e, outcome: 'bounced' as const, discarded: true }))]
           deferred = []
           nextAt = null
+        } else if (vd?.action === 'tempfail' && vd.retryAfter !== undefined) {
+          nextAt = now + vd.retryAfter * 1000
+          deferInfo = { ...deferInfo, delayMs: nextAt - now }
         }
       }
     } else if (delivered.length) this.#adapt(item.destination, false)
+
+    // the bounce hook runs before the DSN is queued, so it can suppress it (v3 bounce_respond)
+    const real = bounced.filter((e) => !e.discarded)
+    let suppressed = false
+    if (real.length) {
+      const verdict = await this.#o.kernel.decide(
+        'bounce',
+        attempt,
+        (real[0] as Ended).reply,
+        real.map((e) => e.rcpt),
+      )
+      if (verdict.decision?.action === 'discard') {
+        log.info(`bounce message suppressed by ${verdict.decidedBy?.plugin}`)
+        suppressed = true
+      }
+    }
 
     const delayNotice =
       s.delayNoticeMs > 0 && now - item.queuedAt >= s.delayNoticeMs
@@ -533,12 +558,7 @@ export class OutboundRunner {
       return { ...r, status: o.status, attempts: r.attempts + 1, lastReply: o.reply, ...delayedDsn }
     })
 
-    await this.#notify(
-      item,
-      'failed',
-      bounced.filter((e) => !e.discarded && notifies(e.rcpt, 'FAILURE')),
-      now,
-    )
+    await this.#notify(item, 'failed', suppressed ? [] : real.filter((e) => notifies(e.rcpt, 'FAILURE')), now)
     await this.#notify(item, 'delayed', delayNotice, now)
     if (!peerDsn)
       await this.#notify(
@@ -557,16 +577,9 @@ export class OutboundRunner {
       log.info(`delivered ${delivered.length} recipient(s)${report ? ` to ${report.host}[${report.ip}]` : ''}`)
       k.observe('delivered', attempt, report ?? pluginReport(delivered, now - item.queuedAt))
     }
-    const real = bounced.filter((e) => !e.discarded)
     if (real.length) {
       this.#terminal(attempt, 'bounced', real.length)
       log.info(`bounced ${real.length} recipient(s): ${(real[0] as Ended).reply.lines[0]}`)
-      k.observe(
-        'bounce',
-        attempt,
-        (real[0] as Ended).reply,
-        real.map((e) => e.rcpt),
-      )
     }
     if (deferInfo && deferred.length) {
       this.#terminal(attempt, 'deferred', deferred.length)

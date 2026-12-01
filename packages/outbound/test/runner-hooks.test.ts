@@ -182,6 +182,53 @@ describe('routing', () => {
     )
   })
 
+  it('a get_mx host marked lmtp is delivered with LMTP', async () => {
+    const s = await sink({ mode: 'lmtp' })
+    const mxPlugin = definePlugin({
+      name: 'mx',
+      hooks: { get_mx: () => [{ exchange: 'relay.test', priority: 0, port: s.port, lmtp: true, fromDns: false }] },
+    })
+    const rec = recorder()
+    await run({ sink: s, plugins: [mxPlugin, rec.plugin], ports: {} }, async (h) => {
+      await enqueue(h.store, { to: ['a@anything.test'] })
+      h.runner.start()
+      await until(() => rec.events.length >= 1, 5000, 'events')
+      assert.deepEqual(rec.events, ['delivered:a@anything.test'])
+      assert.ok(s.commands.some((c) => / LHLO /.test(c)))
+    })
+  })
+
+  it('bounce discard suppresses the DSN; deferred tempfail with retryAfter replaces the retry delay', async () => {
+    const s = await sink({
+      onRcpt: (to) =>
+        to.startsWith('bad')
+          ? { code: 550, enhanced: '5.1.1', lines: ['no'] }
+          : to.startsWith('later')
+            ? { code: 451, enhanced: '4.3.0', lines: ['later'] }
+            : undefined,
+    })
+    const hooks = definePlugin({
+      name: 'v3like',
+      hooks: {
+        bounce: () => discard('no DSN'),
+        deferred: () => tempfail(451, '4.4.7', 'retry', { retryAfter: 3600 }),
+      },
+    })
+    await run({ sink: s, plugins: [hooks], settings: { retryScheduleMs: [60_000] } }, async (h) => {
+      const before = Date.now()
+      await enqueue(h.store, { to: ['bad@example.test', 'later@example.test'] })
+      h.runner.start()
+      await until(() => h.runner.counts.deferred + h.runner.counts.bounced >= 2, 5000, 'two outcomes')
+      const items = (await h.store.list({}, { limit: 10 })).items
+      assert.deepEqual(
+        items.map((i) => i.destination.class),
+        ['remote'],
+        'no DSN item was queued',
+      )
+      assert.ok((items[0]?.nextAttemptAt ?? 0) >= before + 3_500_000, 'the deferred hook set the delay')
+    })
+  })
+
   it('route sends a destination to a relay; the configured smarthost authenticates', async () => {
     const s = await sink({ auth: { user: 'u', pass: 'p' } })
     const rec = recorder()

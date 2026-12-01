@@ -3,6 +3,7 @@ import { Address } from '@haraka/email-address'
 import type { Address as CoreAddress, TraceId } from '@haraka/core'
 import type { outbound } from '@haraka/legacy'
 import type { QueueStore } from '@haraka/queue'
+import { jsonNotes } from '../queue-default.ts'
 import type { DeliveryRules } from '../smtp/session.ts'
 
 const address = (a: unknown): CoreAddress => {
@@ -20,7 +21,7 @@ async function bytesOf(contents: unknown): Promise<Uint8Array> {
 
 /** v3 `outbound.send_email` into the v4 queue: local recipients to the delivery step, the rest to outbound. */
 export function queueSender(queue: QueueStore, rules: Pick<DeliveryRules, 'domain'>): outbound.OutboundSender {
-  return async ({ from, to, contents }) => {
+  return async ({ from, to, contents, options }) => {
     const signal = AbortSignal.timeout(30_000)
     const rcpts = []
     for (const t of Array.isArray(to) ? to : [to]) {
@@ -43,7 +44,9 @@ export function queueSender(queue: QueueStore, rules: Pick<DeliveryRules, 'domai
         mailFrom: address(from),
         mailParams: {},
         rcpts,
-        notes: {},
+        notes: jsonNotes(
+          ((options as { notes?: Record<string, unknown> } | undefined)?.notes ?? {}) as Record<string, unknown>,
+        ),
         origin: { session: null, txn: null, remoteIp: null, auth: null },
         dsn: {},
         body: new ReadableStream<Uint8Array>({
