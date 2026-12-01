@@ -174,9 +174,22 @@ export class AdminApi {
     return p
   }
 
-  #checkPrincipalInput(caller: Caller, input: Omit<Principal, 'id'>): Omit<Principal, 'id'> {
+  /**
+   * A tenant-admin writes only its own tenant's identifiers: addresses (each is a send right and a delivery target),
+   * logins in address form (`lookup` reads logins first) and members.
+   */
+  async #checkPrincipalInput(
+    caller: Caller,
+    input: Omit<Principal, 'id'>,
+    signal: Cancellable,
+  ): Promise<Omit<Principal, 'id'>> {
     if (caller.operator) return input
     if (input.roles?.includes('operator')) throw forbidden()
+    for (const address of [...input.emails, ...(input.name.includes('@') ? [input.name] : [])]) {
+      const domain = await this.#dir.domain(address.slice(address.lastIndexOf('@') + 1), signal)
+      if (domain?.tenant !== caller.tenant) throw forbidden()
+    }
+    for (const member of input.members ?? []) await this.#managed(caller, member, signal)
     return { ...input, tenant: caller.tenant }
   }
 
@@ -285,7 +298,7 @@ export class AdminApi {
       }),
       route('POST', 'directory/principals', 'tenant', async (ctx) => {
         const b = await body(ctx)
-        const input = this.#checkPrincipalInput(ctx.caller, principalInput(b))
+        const input = await this.#checkPrincipalInput(ctx.caller, principalInput(b), ctx.signal)
         const password = b.password === undefined ? null : this.#password(b)
         const created = await this.#admin.upsertPrincipal(input, ctx.signal)
         if (password !== null) await this.#admin.setPassword(created.id, password, ctx.signal)
@@ -296,7 +309,7 @@ export class AdminApi {
       ),
       route('PATCH', 'directory/principals/:id', 'tenant', async (ctx) => {
         const base = await this.#managed(ctx.caller, ctx.params.id as string, ctx.signal)
-        const input = this.#checkPrincipalInput(ctx.caller, principalInput(await body(ctx), base))
+        const input = await this.#checkPrincipalInput(ctx.caller, principalInput(await body(ctx), base), ctx.signal)
         const updated = await this.#admin.upsertPrincipal({ ...input, id: base.id }, ctx.signal)
         if (updated.disabled && !base.disabled) await this.#sessions.revokeAll(base.id, ctx.signal)
         return json(updated)
