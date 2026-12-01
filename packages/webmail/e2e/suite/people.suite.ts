@@ -18,7 +18,7 @@ test('contacts: letters, the VIPs group, a card with actions, recent mail and up
   for (const [given, surname, email] of [
     ['Carol', 'Danvers', 'carol@example.org'],
     ['Ann', 'Archer', 'ann@example.org'],
-  ]) {
+  ] as const) {
     await page.keyboard.press('c')
     const form = page.getByRole('form', { name: 'Edit contact' })
     await form.getByLabel('First name').fill(given)

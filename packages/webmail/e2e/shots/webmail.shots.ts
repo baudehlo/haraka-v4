@@ -109,7 +109,7 @@ test('contacts', async ({ page }) => {
     ['Carol', 'Danvers', 'carol@example.org', '+44 20 7946 0002'],
     ['Dave', 'Lister', 'dave@example.net', ''],
     ['Ann', 'Archer', 'ann@example.org', ''],
-  ]) {
+  ] as const) {
     await page.keyboard.press('c')
     const form = page.getByRole('form', { name: 'Edit contact' })
     await form.getByLabel('First name').fill(given)
