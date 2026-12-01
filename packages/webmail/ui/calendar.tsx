@@ -1,6 +1,6 @@
 import type { JSX } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { type EventForm, formOf, newForm } from '../src/cal/event-form.ts'
+import { type EventForm, formOf, newForm, participantEmail } from '../src/cal/event-form.ts'
 import {
   agendaDays,
   type CalendarView,
@@ -24,12 +24,18 @@ import { statusWords } from '../src/cal/rsvp.ts'
 import { EventDialog, ScopeDialog } from './event-dialog.tsx'
 import { type AppContext, useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
-import { contextMenu } from './menu.tsx'
+import { contextMenu, type MenuItem } from './menu.tsx'
+import { dropdown } from './shell.tsx'
+import { firstDayOfWeek, setWeekStartChoice, weekendDays, weekStartChoice } from './theme.ts'
 import { Store } from '../src/state/store.ts'
 
 /** Pixels per hour in the day and week grids. */
 const HOUR_PX = 48
 const PX_PER_MIN = HOUR_PX / 60
+const VIEW_KEYS: Readonly<Record<CalendarView, string>> = { day: 'd', week: 'w', month: 'm', agenda: 'a' }
+/** Working hours: shaded outside, and the day and week views open at the hour before they start. */
+const WORK_START = 9
+const WORK_END = 17
 const VIEW_LABELS: Readonly<Record<CalendarView, string>> = {
   day: 'Day',
   week: 'Week',
@@ -86,6 +92,8 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
   const anchor = date ? localMs(date) : calendar.today()
   const [editing, setEditing] = useState<Editing | null>(null)
   const [drop, setDrop] = useState<PendingDrop | null>(null)
+  const [peek, setPeek] = useState<{ occ: Occurrence; el: HTMLElement } | null>(null)
+  const show = useCallback((occ: Occurrence, el: HTMLElement) => setPeek({ occ, el }), [])
 
   useEffect(() => {
     calendar.start().catch((err) => model.notify(errorText(err), true))
@@ -196,6 +204,10 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
         agendaView: () => go('agenda', at),
         newEvent: () => create(at + 9 * 3_600_000),
       }
+      if (command === 'back' && peek !== null) {
+        setPeek(null)
+        return true
+      }
       const f = run[command]
       if (f === undefined || editing !== null || drop !== null) return false
       f()
@@ -204,7 +216,7 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
     return () => {
       screenKeys.current = null
     }
-  }, [screenKeys, go, view, calendar, create, editing, drop])
+  }, [screenKeys, go, view, calendar, create, editing, drop, peek])
 
   const q = useStore(calendarQuery, (s) => s.q)
   const [found, setFound] = useState<readonly Occurrence[] | null>(null)
@@ -226,25 +238,6 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
   return (
     <section class="calendar" aria-label="Calendar" data-status={status}>
       <div class="cal-toolbar">
-        <button type="button" onClick={() => go(view, calendar.today())} title="Today (t)">
-          Today
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
-          title="Previous (p)"
-          onClick={() => go(view, stepAnchor(view, anchor, -1))}
-        >
-          <Icon name="back" label="Previous" />
-        </button>
-        <button
-          type="button"
-          class="icon-btn flip"
-          title="Next (n)"
-          onClick={() => go(view, stepAnchor(view, anchor, 1))}
-        >
-          <Icon name="back" label="Next" />
-        </button>
         <h2 class="cal-title" aria-live="polite">
           {viewTitle(view, anchor, calendar.firstDay)}
         </h2>
@@ -254,6 +247,8 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
               key={v}
               type="button"
               aria-pressed={v === view}
+              aria-keyshortcuts={VIEW_KEYS[v]}
+              title={`${VIEW_LABELS[v]} (${VIEW_KEYS[v]})`}
               class={v === view ? 'current' : ''}
               onClick={() => go(v, anchor)}
             >
@@ -261,18 +256,70 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
             </button>
           ))}
         </fieldset>
-        {writable.length > 0 ? (
-          <button type="button" class="primary" onClick={() => create(anchor + 9 * 3_600_000)} title="New event (c)">
-            <Icon name="plus" /> New event
+        <button
+          type="button"
+          class="tool"
+          aria-haspopup="menu"
+          onClick={(e) => {
+            const choice = weekStartChoice()
+            const start = (label: string, day: number | null): MenuItem => ({
+              label,
+              checked: choice === day,
+              run: () => {
+                setWeekStartChoice(day)
+                calendar.setFirstDay(firstDayOfWeek()).catch((err) => model.notify(errorText(err), true))
+              },
+            })
+            dropdown(e, 'Calendar options', [
+              writable.length > 0 && {
+                label: 'New event',
+                icon: 'plus',
+                hint: 'c',
+                run: () => create(anchor + 9 * 3_600_000),
+              },
+              {
+                label: 'Week starts on',
+                items: [
+                  start('Your region’s default', null),
+                  start('Monday', 1),
+                  start('Sunday', 0),
+                  start('Saturday', 6),
+                ],
+              },
+            ])
+          }}
+        >
+          <Icon name="more" />
+          <span class="tool-label">Options</span>
+        </button>
+        <span class="cal-nav">
+          <button
+            type="button"
+            class="icon-btn"
+            title="Previous (p)"
+            onClick={() => go(view, stepAnchor(view, anchor, -1))}
+          >
+            <Icon name="back" label="Previous" />
           </button>
-        ) : null}
+          <button type="button" onClick={() => go(view, calendar.today())} title="Today (t)">
+            Today
+          </button>
+          <button
+            type="button"
+            class="icon-btn flip"
+            title="Next (n)"
+            onClick={() => go(view, stepAnchor(view, anchor, 1))}
+          >
+            <Icon name="back" label="Next" />
+          </button>
+        </span>
       </div>
       {q !== '' ? (
         <SearchResults
           q={q}
           found={found}
           colour={(o) => colourOf(byId.get(o.calendarId))}
-          onOpen={open}
+          onOpen={show}
           onMenu={eventMenu}
         />
       ) : null}
@@ -282,7 +329,7 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           occs={shown}
           today={calendar.today()}
           colour={(o) => colourOf(byId.get(o.calendarId))}
-          onOpen={open}
+          onOpen={show}
           onMenu={eventMenu}
           onCreate={create}
           onDayClick={(d) => go('day', d)}
@@ -297,7 +344,7 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           occs={shown}
           today={calendar.today()}
           colour={(o) => colourOf(byId.get(o.calendarId))}
-          onOpen={open}
+          onOpen={show}
           onMenu={eventMenu}
           onCreate={(d) => create(d + 9 * 3_600_000)}
           onDayClick={(d) => go('day', d)}
@@ -309,8 +356,27 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           start={start}
           end={end}
           colour={(o) => colourOf(byId.get(o.calendarId))}
-          onOpen={open}
+          onOpen={show}
           onMenu={eventMenu}
+        />
+      ) : null}
+      {peek !== null ? (
+        <EventPopover
+          key={peek.occ.id}
+          occ={peek.occ}
+          anchor={peek.el}
+          calendarName={byId.get(peek.occ.calendarId)?.name ?? ''}
+          colour={colourOf(byId.get(peek.occ.calendarId))}
+          mayWrite={mayWrite(peek.occ.calendarId)}
+          onEdit={() => {
+            setPeek(null)
+            open(peek.occ)
+          }}
+          onDelete={() => {
+            setPeek(null)
+            remove(peek.occ)
+          }}
+          onClose={() => setPeek(null)}
         />
       ) : null}
       {editing !== null ? (
@@ -393,7 +459,7 @@ function TimeGrid({
   occs: readonly Occurrence[]
   today: number
   colour: (o: Occurrence) => string
-  onOpen: (o: Occurrence) => void
+  onOpen: (o: Occurrence, el: HTMLElement) => void
   onMenu: EventMenu
   onCreate: (start: number, allDay?: boolean) => void
   onDayClick: (day: number) => void
@@ -404,9 +470,10 @@ function TimeGrid({
   const columns = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
   useEffect(() => {
-    // open at 07:00, as a working day starts
-    if (scroller.current) scroller.current.scrollTop = 7 * HOUR_PX
+    if (scroller.current) scroller.current.scrollTop = (WORK_START - 1) * HOUR_PX
   }, [])
+  const { calendar } = useApp()
+  const weekend = weekendDays()
   const rows = layoutRow(occs, days)
   const lanes = Math.max(0, ...rows.map((r) => r.lane + 1))
 
@@ -425,12 +492,12 @@ function TimeGrid({
     if (minutes !== drag.minutes || dayDelta !== drag.days || moved !== drag.moved)
       setDrag({ ...drag, minutes, days: dayDelta, moved })
   }
-  const finish = (): void => {
+  const finish = (e: PointerEvent): void => {
     if (drag === null) return
     setDrag(null)
     const { occ, minutes, mode } = drag
     const delta = minutes * 60_000 + drag.days * DAY_MS
-    if (!drag.moved) onOpen(occ)
+    if (!drag.moved) onOpen(occ, (e.currentTarget as HTMLElement).closest('.event-box') as HTMLElement)
     else if (delta !== 0 && mode === 'move') onMove(occ, occ.start + delta)
     else if (delta !== 0) onResize(occ, occ.end + delta)
   }
@@ -444,9 +511,18 @@ function TimeGrid({
   const placed = occs.map((o) => ({ ...o, ...shift(o) }))
 
   return (
-    <div class="cal-grid" style={{ '--days': days.length }}>
+    <div
+      class="cal-grid"
+      style={{
+        '--days': days.length,
+        '--work-start': `${WORK_START * HOUR_PX}px`,
+        '--work-end': `${WORK_END * HOUR_PX}px`,
+      }}
+    >
       <div class="cal-head">
-        <div class="gutter" />
+        <div class="gutter zone muted small" title={calendar.zone}>
+          {zoneName(calendar.zone)}
+        </div>
         {days.map((d) => (
           <button
             key={d}
@@ -478,7 +554,7 @@ function TimeGrid({
             class="event-bar"
             style={{ gridColumn: `${r.first + 2} / span ${r.span}`, gridRow: r.lane + 1, '--c': colour(r.occ) }}
             aria-label={occLabel(r.occ)}
-            onClick={() => onOpen(r.occ)}
+            onClick={(e) => onOpen(r.occ, e.currentTarget)}
             onContextMenu={onMenu(r.occ)}
           >
             {r.occ.event.title || '(No title)'}
@@ -493,13 +569,14 @@ function TimeGrid({
                 {h === 0 ? '' : hourFmt.format(Date.UTC(2000, 0, 1, h))}
               </span>
             ))}
+            {days.includes(today) ? <NowLine label /> : null}
           </div>
           <div class="cal-columns" ref={columns}>
             {days.map((d) => (
               // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: the keyboard creates events with `c` and the New event button
               <div
                 key={d}
-                class={`cal-col${d === today ? ' today' : ''}`}
+                class={`cal-col${d === today ? ' today' : ''}${weekend.includes(new Date(d).getUTCDay()) ? ' off' : ''}`}
                 data-day={toDate(d)}
                 onClick={(e) => {
                   if (e.target !== e.currentTarget) return
@@ -531,12 +608,15 @@ function TimeGrid({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
-                          onOpen(o)
+                          onOpen(o, e.currentTarget)
                         }
                       }}
                     >
                       <span class="event-time">{timeFmt.format(b.occ.start)}</span>
                       <span class="event-title">{o.event.title || '(No title)'}</span>
+                      {b.height >= 60 && Object.values(o.event.locations ?? {})[0]?.name ? (
+                        <span class="event-where">{Object.values(o.event.locations ?? {})[0]?.name}</span>
+                      ) : null}
                       <span
                         class="resize"
                         aria-hidden="true"
@@ -557,7 +637,129 @@ function TimeGrid({
   )
 }
 
-function NowLine(): JSX.Element {
+/** "1 hour 30 minutes", "2 days": an event's length in words. */
+function lengthWords(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  const mins = minutes % 60
+  const part = (n: number, unit: string): string => (n ? `${n} ${unit}${n === 1 ? '' : 's'}` : '')
+  return [part(days, 'day'), part(hours, 'hour'), part(mins, 'minute')].filter(Boolean).join(' ')
+}
+
+function whenWords(o: Occurrence): string {
+  if (inAllDayRow(o) && o.allDay) {
+    const last = o.end - DAY_MS
+    return last > o.start
+      ? `${dayFullFmt.format(o.start)} – ${dayFullFmt.format(last)}`
+      : `${dayFullFmt.format(o.start)}, all day`
+  }
+  const sameDay = Math.floor(o.start / DAY_MS) === Math.floor((o.end - 1) / DAY_MS)
+  const end = sameDay ? timeFmt.format(o.end) : `${dayFullFmt.format(o.end)} ${timeFmt.format(o.end)}`
+  return `${dayFullFmt.format(o.start)}, ${timeFmt.format(o.start)} – ${end} (${lengthWords(o.end - o.start)})`
+}
+
+/** Clicking an event: its details beside it, with Edit and Delete; Escape or a click elsewhere closes it. */
+function EventPopover({
+  occ,
+  anchor,
+  calendarName,
+  colour,
+  mayWrite,
+  onEdit,
+  onDelete,
+  onClose,
+}: {
+  occ: Occurrence
+  anchor: HTMLElement
+  calendarName: string
+  colour: string
+  mayWrite: boolean
+  onEdit: () => void
+  onDelete: () => void
+  onClose: () => void
+}): JSX.Element {
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  const e = occ.event
+  const location = Object.values(e.locations ?? {})[0]?.name
+  const people = Object.values(e.participants ?? {})
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el === null) return
+    const r = anchor.getBoundingClientRect()
+    const vw = document.documentElement.clientWidth
+    const vh = document.documentElement.clientHeight
+    let left = r.right + 8
+    if (left + el.offsetWidth > vw - 8) left = r.left - el.offsetWidth - 8
+    if (left < 8) left = Math.max(8, Math.min(vw - el.offsetWidth - 8, r.left))
+    const top = Math.max(8, Math.min(vh - el.offsetHeight - 8, r.top))
+    setPos({ left, top })
+  }, [anchor])
+  useEffect(() => {
+    if (pos === null) return
+    ref.current?.querySelector<HTMLElement>('button.primary')?.focus()
+  }, [pos === null])
+  useEffect(() => {
+    const outside = (ev: PointerEvent): void => {
+      const t = ev.target as Node
+      if (!ref.current?.contains(t) && !anchor.contains(t)) onClose()
+    }
+    addEventListener('pointerdown', outside, true)
+    return () => {
+      removeEventListener('pointerdown', outside, true)
+      if (anchor.isConnected) anchor.focus({ preventScroll: true })
+    }
+  }, [anchor, onClose])
+  return (
+    <div
+      ref={ref}
+      class="event-popover"
+      role="dialog"
+      aria-label={e.title || '(No title)'}
+      style={pos === null ? { visibility: 'hidden', left: 0, top: 0 } : { left: `${pos.left}px`, top: `${pos.top}px` }}
+      onKeyDown={(ev) => {
+        if (ev.key !== 'Escape') return
+        ev.stopPropagation()
+        onClose()
+      }}
+    >
+      <div class="popover-head">
+        <span class="dot" style={{ background: colour }} aria-hidden="true" />
+        <span class="muted small">{calendarName}</span>
+        <button type="button" class="icon-btn push-right" title="Close (Esc)" onClick={onClose}>
+          <Icon name="close" label="Close" />
+        </button>
+      </div>
+      <h3>{e.title || '(No title)'}</h3>
+      <p class="popover-when">{whenWords(occ)}</p>
+      {location ? <p class="muted">{location}</p> : null}
+      {occ.recurring || e.recurrenceRule ? <p class="muted small">Repeats</p> : null}
+      {people.length ? (
+        <ul class="participants" aria-label="Replies">
+          {people.map((p, i) => (
+            <li key={i}>
+              {p.name || participantEmail(p)} <span class="muted">· {statusWords(p.participationStatus)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div class="popover-actions">
+        <button type="button" class="primary" onClick={onEdit}>
+          {mayWrite ? 'Edit' : 'Open'}
+        </button>
+        {mayWrite ? (
+          <button type="button" class="danger" onClick={onDelete}>
+            Delete
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/** The current time across today's column, or (`label`) as a time in the hours gutter. */
+function NowLine({ label = false }: { label?: boolean }): JSX.Element {
   const { calendar } = useApp()
   const [, tick] = useState(0)
   useEffect(() => {
@@ -565,7 +767,22 @@ function NowLine(): JSX.Element {
     return () => clearInterval(t)
   }, [])
   const minutes = nowMinutes(calendar.zone)
-  return <div class="now-line" style={{ top: `${minutes * PX_PER_MIN}px` }} aria-hidden="true" />
+  const top = `${minutes * PX_PER_MIN}px`
+  if (label)
+    return (
+      <span class="now-label" style={{ top }}>
+        {timeFmt.format(Date.UTC(2000, 0, 1, Math.floor(minutes / 60), minutes % 60))}
+      </span>
+    )
+  return <div class="now-line" style={{ top }} aria-hidden="true" />
+}
+
+/** The zone's short name for the time column ("GMT", "CET"); the IANA name when there is none. */
+function zoneName(zone: string): string {
+  const part = new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: 'short' })
+    .formatToParts(Date.now())
+    .find((p) => p.type === 'timeZoneName')
+  return part?.value ?? zone
 }
 
 function nowMinutes(zone: string): number {
@@ -597,7 +814,7 @@ function MonthGrid({
   occs: readonly Occurrence[]
   today: number
   colour: (o: Occurrence) => string
-  onOpen: (o: Occurrence) => void
+  onOpen: (o: Occurrence, el: HTMLElement) => void
   onMenu: EventMenu
   onCreate: (day: number) => void
   onDayClick: (day: number) => void
@@ -631,7 +848,7 @@ function MonthGrid({
                 class={`month-event${inAllDayRow(o) ? ' allday' : ''}`}
                 style={{ '--c': colour(o) }}
                 aria-label={occLabel(o)}
-                onClick={() => onOpen(o)}
+                onClick={(e) => onOpen(o, e.currentTarget)}
                 onContextMenu={onMenu(o)}
               >
                 {inAllDayRow(o) ? null : <span class="event-time">{timeFmt.format(o.start)}</span>}{' '}
@@ -662,7 +879,7 @@ function SearchResults({
   q: string
   found: readonly Occurrence[] | null
   colour: (o: Occurrence) => string
-  onOpen: (o: Occurrence) => void
+  onOpen: (o: Occurrence, el: HTMLElement) => void
   onMenu: EventMenu
 }): JSX.Element {
   return (
@@ -681,7 +898,7 @@ function SearchResults({
               type="button"
               class="agenda-event"
               style={{ '--c': colour(o) }}
-              onClick={() => onOpen(o)}
+              onClick={(e) => onOpen(o, e.currentTarget)}
               onContextMenu={onMenu(o)}
             >
               <span class="dot" aria-hidden="true" />
@@ -714,7 +931,7 @@ function Agenda({
   start: number
   end: number
   colour: (o: Occurrence) => string
-  onOpen: (o: Occurrence) => void
+  onOpen: (o: Occurrence, el: HTMLElement) => void
   onMenu: EventMenu
 }): JSX.Element {
   const list = agendaDays(occs, start, end)
@@ -731,7 +948,7 @@ function Agenda({
                   type="button"
                   class="agenda-event"
                   style={{ '--c': colour(o) }}
-                  onClick={() => onOpen(o)}
+                  onClick={(e) => onOpen(o, e.currentTarget)}
                   onContextMenu={onMenu(o)}
                 >
                   <span class="dot" aria-hidden="true" />

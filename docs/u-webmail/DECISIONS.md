@@ -114,3 +114,30 @@ original), "to …" with Details (from, to, cc, bcc, date, size) and the message
 
 **UW21. Split Send button.** Send, with the send-later choices behind its arrow (shown only when the server holds
 messages, `maxDelayedSend`). Compose opens in the main pane (in place of the list).
+
+## Calendar (step 4)
+
+**UW22. Week start.** The locale's first day (`Intl.Locale` week info: Monday in en-GB, Sunday in en-US), unless
+the user picks one in the calendar's Options menu (Monday, Sunday, Saturday, or the region's default), kept in
+`localStorage` (`webmail.weekStart`). Matt saw Sunday because the browser's language decides; the choice fixes
+that. Weekend columns follow the locale's weekend. Change: `firstDayOfWeek`/`weekendDays` in `ui/theme.ts`.
+
+**UW23. Working hours 9:00–17:00, fixed.** The day and week views open scrolled to 8:00; hours outside 9–17 and the
+weekend are shaded. Why: no server or settings field holds working hours yet. Change: `WORK_START`/`WORK_END` in
+`ui/calendar.tsx`; a setting can feed them later.
+
+**UW24. Now and zone labels.** Today's column has the red now line with a dot; the hours gutter shows the current time
+at that line; the head of the time column shows the zone's short name (the full IANA name on hover).
+
+**UW25. Mini month and New event in the sidebar.** A month above the calendars list (‹ ›, today filled, the days the
+view shows marked; a click shows that day in the same view). "New event" moved from the toolbar to the top of the
+sidebar, like Compose. The toolbar reads: title, Day/Week/Month/Agenda, Options, ‹ Today ›. Fastmail's "3 days" view
+is not added.
+
+**UW26. Event popover.** A click (or Enter) on an event shows its details beside it (calendar, title, when with
+length, location, repeats, replies) with Edit (Open when read-only) and Delete; Escape or a click elsewhere closes it
+and focus returns to the event. The event's context menu still offers Edit directly. Alternative: open the editor on
+click as before (one line in `CalendarScreen`: `onOpen={show}` → `open`).
+
+**UW27. New event in another account's calendars** is in the Options menu (and `c`), shown only when the owner
+allows writing; the sidebar button is for the user's own calendars.

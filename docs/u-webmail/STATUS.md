@@ -8,7 +8,7 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 1. Context menus everywhere: **done** (see below).
 2. App shell: **done** (see below).
 3. Mail: **done** (see below).
-4. Calendar: week start, working hours, off-hours shading, now label, mini month, event popover.
+4. Calendar: **done** (see below).
 5. Contacts: three panes, detail card with recent mail and events.
 6. Polish.
 
@@ -62,13 +62,32 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 - Playwright, fake server (`e2e/mail.spec.ts`): list full width, n of N, card details and chip, reading pane
   remembered; tabs, sort, grouping, undo from the Actions menu.
 - Playwright, real suite: VIPs from the contact menu to the VIPs tab.
+- Playwright, real suite (`e2e/suite/calview.suite.ts`): Monday start, shading, scroll to working hours, zone and
+  now labels, week start choice; mini month and view keys; the popover (details, focus, Edit, Delete).
 - node: list options and `canUndo` in `test/mail.test.ts`; VIPs in `test/contacts-model.test.ts`; `relativeAge`.
 - node: `latestMessage` in `test/mail.test.ts`; `search` in `test/calendar-model.test.ts`.
 
-## Known
+## Step 4: calendar
 
-- `e2e/mail.spec.ts` keyboard test failed once in a full run (`u` after `j` in the reading view left the
-  conversation open) and passed 6 of 6 when repeated; not reproduced.
+- Week start by locale (Monday in en-GB) or the Options menu's choice (`CalendarModel.setFirstDay`); weekend columns
+  by locale.
+- Day and week views open at 8:00; hours outside 9–17 and weekends shaded; the zone's short name over the time
+  column; the now line with a dot and its time in the gutter.
+- Sidebar: New event (moved from the toolbar) and a mini month (‹ ›, today, the days in view; a click shows that
+  day). Toolbar: title, views, Options, ‹ Today ›.
+- Event popover on click or Enter: calendar, title, when with length, location, repeats, replies; Edit/Open, Delete;
+  Escape returns focus to the event.
+
+## Fixed: the keyboard e2e flake
+
+`u` right after `j` in the reading view could leave the conversation open. The address sync (keeps `#…/thread/<id>`
+in step when `j`/`k` move the open conversation) was a Preact effect, which runs after paint; when it ran after the
+`u` key it wrote the old conversation back over the navigation, and the hashchange then reopened it. It now runs
+inside the store change (`ui/app.tsx`), and only when the open conversation, the view or the status changes. A second
+race of the same shape: `moveCursor` decided to open the next thread from the state before its await, so a thread
+closed meanwhile reopened (`src/state/mail.ts`). Tests: `e2e/mail.spec.ts` "u right after j" (frames stubbed so
+effects run on Preact's 100 ms fallback; failed 1 of 3 on the old code, passes 10 of 10 with the keyboard test),
+the node `moveCursor` test (fails on the old code).
 
 ## Re-run
 

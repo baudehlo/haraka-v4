@@ -31,7 +31,8 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 - Search: free text and `from: to: cc: bcc: subject: body: in: has: is: before: after: larger: smaller:`, quotes,
   `-`, `OR`, parentheses; matches highlighted from SearchSnippet/get as text.
 - Calendar (draft-ietf-jmap-calendars-35, when the session offers it): day, week, month and agenda views with
-  keyboard shortcuts; event search; calendars with colours, show/hide, rename, new, delete; an event editor (all day, time zones,
+  keyboard shortcuts; the week starts by locale or by choice; working hours (9–17) shaded, the views open at 8:00;
+  a now line with its time; a mini month; an event popover (details, Edit, Delete); event search; calendars with colours, show/hide, rename, new, delete; an event editor (all day, time zones,
   repeat presets and custom rules, alerts, location, description, participants as a list); drag to move and resize;
   "this event / this and following / all events" for repeating events; occurrences expanded by the server; live
   updates by push; CalendarAlert notifications.

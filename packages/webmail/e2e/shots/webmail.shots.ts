@@ -76,3 +76,27 @@ test('mail', async ({ page }) => {
   await shot(page, 'step3-compose')
   await page.keyboard.press('Escape')
 })
+
+test('calendar', async ({ page }) => {
+  await login(page, '#/calendar')
+  await expect(page.locator('.calendar[data-status=ready]')).toBeVisible()
+  for (const [title, hour] of [
+    ['Design review', '10:00'],
+    ['Lunch with Carol', '12:30'],
+  ] as const) {
+    await page.getByRole('button', { name: 'New event' }).click()
+    const dialog = page.getByRole('dialog', { name: 'New event' })
+    await dialog.getByLabel('Title').fill(title)
+    await dialog.getByLabel('Start time').fill(hour)
+    await dialog.getByLabel('End time').fill(hour.replace(/^(\d+)/, (h) => String(Number(h) + 1)))
+    await dialog.getByLabel('Location').fill('Room 4')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(dialog).toBeHidden()
+  }
+  await shot(page, 'step4-week')
+  await page.locator('.event-box[data-event="Design review"]').click()
+  await shot(page, 'step4-popover')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('m')
+  await shot(page, 'step4-month')
+})

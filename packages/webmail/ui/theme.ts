@@ -53,3 +53,40 @@ export function setReadingPane(on: boolean): void {
   if (on) localStorage.setItem(PANE_KEY, 'right')
   else localStorage.removeItem(PANE_KEY)
 }
+
+interface WeekInfo {
+  readonly firstDay: number
+  readonly weekend: readonly number[]
+}
+
+/** The locale's week (Intl.Locale weekInfo; ISO days, 7 = Sunday), Monday-first with a Saturday–Sunday weekend when the browser does not say. */
+function localeWeek(): WeekInfo {
+  const locale = new Intl.Locale(navigator.language) as Intl.Locale & {
+    getWeekInfo?: () => WeekInfo
+    weekInfo?: WeekInfo
+  }
+  return locale.getWeekInfo?.() ?? locale.weekInfo ?? { firstDay: 1, weekend: [6, 7] }
+}
+
+const WEEK_KEY = 'webmail.weekStart'
+
+/** The chosen first day of the week (0 = Sunday), or null for the locale's. */
+export function weekStartChoice(): number | null {
+  const v = localStorage.getItem(WEEK_KEY)
+  return v === null ? null : Number(v) % 7
+}
+
+export function setWeekStartChoice(day: number | null): void {
+  if (day === null) localStorage.removeItem(WEEK_KEY)
+  else localStorage.setItem(WEEK_KEY, String(day))
+}
+
+/** The first day of the week, 0 = Sunday: the user's choice, else the locale's. */
+export function firstDayOfWeek(): number {
+  return weekStartChoice() ?? localeWeek().firstDay % 7
+}
+
+/** The locale's weekend days, 0 = Sunday. */
+export function weekendDays(): readonly number[] {
+  return localeWeek().weekend.map((d) => d % 7)
+}

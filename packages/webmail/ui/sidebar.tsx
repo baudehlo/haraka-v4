@@ -4,7 +4,8 @@ import { isDescendant } from '../src/state/mailboxes.ts'
 import { emptyDraft } from '../src/compose.ts'
 import { formatSize } from '../src/format.ts'
 import { maxDelayedSend } from '../src/state/mail.ts'
-import { CalendarList } from './calendar-sidebar.tsx'
+import { newEventFor } from './calendar.tsx'
+import { CalendarList, MiniMonth } from './calendar-sidebar.tsx'
 import { AddressBookList } from './contacts.tsx'
 import { Icon, roleIcon } from './icons.tsx'
 import { useApp, useStore } from './hooks.ts'
@@ -29,6 +30,8 @@ export function Sidebar({
   if (section === 'calendar')
     return (
       <nav class="sidebar" aria-label="Calendars">
+        {route.account === undefined ? <NewEventButton /> : null}
+        <MiniMonth route={route} />
         {route.account === undefined ? <CalendarList /> : <OwnLink section={section} />}
         <SharedCalendars route={route} />
       </nav>
@@ -41,6 +44,18 @@ export function Sidebar({
       </nav>
     )
   return <MailSidebar route={route} onPick={onPick} />
+}
+
+/** The user's own calendars; in another account's, New event is in the Options menu when the owner allows it. */
+function NewEventButton(): JSX.Element | null {
+  const ctx = useApp()
+  const writable = useStore(ctx.calendar.store, (s) => s.calendars.some((c) => c.myRights?.mayWriteAll !== false))
+  if (!writable) return null
+  return (
+    <button type="button" class="primary compose-btn" title="New event (c)" onClick={() => newEventFor(ctx, {})}>
+      <Icon name="plus" /> New event
+    </button>
+  )
 }
 
 /** Back to the user's own calendars or contacts from another account's. */

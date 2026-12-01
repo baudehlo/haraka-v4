@@ -518,7 +518,8 @@ export class MailModel {
     const id = this.state.list.ids[next]
     if (id === undefined) return
     this.store.set({ cursor: id, anchor: id })
-    if (s.open !== null) await this.openThread(id)
+    // the state after the wait: a thread closed meanwhile (u right after j) stays closed
+    if (this.state.open !== null) await this.openThread(id)
   }
 
   #openRep(): Id | null {
