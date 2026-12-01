@@ -115,8 +115,8 @@ export function legacyPluginDefinition(
           : hook === 'unrecognized_command' && r.retval === ok
             ? ({ action: 'reply', reply: { code: 0, lines: [] } } as Decision)
             : legacyDecision(hook, r)
-      if (answer === undefined || Array.isArray(answer) || !('action' in (answer as object))) return answer
-      const decision = answer as Decision
+      if (!isDecision(answer)) return answer
+      const decision = answer
       // A verdict the hook cannot carry natively (`OK` on noop) keeps the chain going; the table gives it no reply of its own.
       if (!allowed.has(decision.action)) return undefined
       legacyVerdicts.set(decision, r)
@@ -135,6 +135,9 @@ export function legacyPluginDefinition(
   }
   return { kind: 'plugin', name: plugin.name, hooks: hooks as never }
 }
+
+const isDecision = (v: unknown): v is Decision =>
+  typeof v === 'object' && v !== null && typeof (v as { action?: unknown }).action === 'string'
 
 /** What a v3 `provide` hook's OK gives: a queue receipt, or the rDNS name. */
 function provided(hook: string, on: Record<string, any>, msg: unknown): unknown {
