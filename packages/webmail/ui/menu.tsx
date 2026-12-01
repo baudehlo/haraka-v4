@@ -337,9 +337,9 @@ function MenuList({
               </span>
               <span class="ctx-label">{item.label}</span>
               {item.hint ? (
-                <kbd class="ctx-hint" aria-hidden="true">
+                <span class="ctx-hint" aria-hidden="true">
                   {item.hint}
-                </kbd>
+                </span>
               ) : null}
               {item.items ? <span class="ctx-more" aria-hidden="true" /> : null}
             </>

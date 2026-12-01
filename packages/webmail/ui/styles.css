@@ -556,11 +556,6 @@ button:focus-visible {
   display: block;
 }
 
-.message > .recipients {
-  margin-top: -0.4rem;
-  padding: 0 0.8rem 0.4rem calc(0.8rem + 34px + 0.6rem);
-}
-
 .person {
   border: 0;
   background: none;
@@ -582,6 +577,11 @@ button:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.message > .recipients {
+  margin-top: -0.4rem;
+  padding: 0 0.8rem 0.4rem calc(0.8rem + 34px + 0.6rem);
 }
 
 .addr {
