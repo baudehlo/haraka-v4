@@ -215,6 +215,16 @@ describe('SPF, DKIM and DMARC (RFC 7208, 6376, 9989) through the kernel', () => 
     assert.match(ars[1] as string, /^other\.test;/)
   })
 
+  it('removes ours however the authserv-id is spelled: version, comments, case, quotes (RFC 8601 §2.2)', async () => {
+    const k = kit(zone, all)
+    const spellings = ['mx.test 1;', ' (forged) MX.TEST (x (y)) ;', '"mx.test";', 'mx.test\r\n\t1 ;']
+    const forged = spellings.map((s) => `Authentication-Results: ${s} dmarc=pass header.from=example.test\r\n`).join('')
+    const r = await deliver(k, { ip: '198.51.100.7', from: 'x@none.test', raw: `${forged}${message('a@none.test')}` })
+    const ars = r.body.headers.get('Authentication-Results')
+    assert.equal(ars.length, 1, JSON.stringify(ars))
+    assert.doesNotMatch(ars[0] as string, /dmarc=pass/)
+  })
+
   it('applies junk rules on any finding value, array elements included, and skips malformed rules', async () => {
     const rules = ['nonsense', 'dkim.pass=example.test']
     const k = kit(zone, [
