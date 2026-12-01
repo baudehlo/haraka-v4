@@ -1207,14 +1207,6 @@ kbd {
   background: var(--accent-soft);
 }
 
-.message-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  padding: 0 0.6rem;
-  font-size: 13px;
-}
-
 .quota {
   margin-top: 1.5rem;
   padding: 0 0.6rem;
@@ -1524,7 +1516,7 @@ kbd {
 }
 
 .cal-col {
-  --off: color-mix(in srgb, var(--fg) 4%, transparent);
+  --off: color-mix(in srgb, var(--fg) 6%, transparent);
   position: relative;
   border-left: 1px solid var(--line);
   /* outside working hours, shaded */
@@ -1824,14 +1816,6 @@ kbd {
   border-bottom: 1px solid var(--line);
 }
 
-.contacts-search {
-  flex: 1;
-  padding: 0.35rem 0.5rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-}
-
 .card-list {
   list-style: none;
   margin: 0;
@@ -1874,7 +1858,25 @@ kbd {
 }
 
 .empty {
-  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 4rem 1.5rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.empty .icon {
+  width: 40px;
+  height: 40px;
+  stroke-width: 1.2;
+  opacity: 0.6;
+}
+
+.empty p {
+  margin: 0;
+  max-width: 26rem;
 }
 
 .contact-pane {
@@ -2672,4 +2674,17 @@ a.button:hover {
 .contact-fields a {
   color: var(--accent);
   text-decoration: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail,
+  .sidebar {
+    transition: none;
+  }
+}
+
+.folder-find {
+  margin: 0 0 0.5rem;
+  padding: 0.3rem 0.6rem;
+  font-size: 13px;
 }

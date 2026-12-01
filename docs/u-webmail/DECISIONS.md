@@ -156,3 +156,10 @@ loaded cards; `vipAddresses()` reads every card's emails and keywords for the ma
 
 **UW30. Upcoming events per address.** The server expands repeating events only for one condition with `after`
 and `before`, so `upcomingWith` runs one query per address (`participant` condition) and merges them.
+
+## Polish (step 6)
+
+**UW31. Empty states** carry an icon and one plain sentence (the list per tab or search, the reading pane, the
+contacts list and card pane). **Rows** show a reply arrow for answered mail. **A "Find a folder" box** filters the
+folder list once there are more than eight folders (a short list needs none). Weekend and off-hours shading is a
+little stronger so it shows in dark mode. The drawer does not slide for users who ask for reduced motion.

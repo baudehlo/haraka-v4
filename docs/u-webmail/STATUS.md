@@ -10,7 +10,8 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 3. Mail: **done** (see below).
 4. Calendar: **done** (see below).
 5. Contacts: **done** (see below).
-6. Polish.
+6. Polish: **done**: empty states with icons, answered arrow on rows, folder filter, dark-mode shading, reduced
+   motion; checked in light, dark and at 390 px (shots `step6-*`).
 
 ## Step 1: context menus
 

@@ -156,6 +156,7 @@ export function MessageList(): JSX.Element {
             <span class="from">{displayName(from)}</span>
             {row.count > 1 ? <span class="thread-count">{row.count}</span> : null}
             <span class="row-icons">
+              {row.email.keywords.$answered ? <Icon name="reply" label="Replied" /> : null}
               {row.email.hasAttachment ? <Icon name="attach" label="Has attachment" /> : null}
               {row.flagged ? (
                 <span class="flag" title="Flagged">
@@ -192,15 +193,18 @@ export function MessageList(): JSX.Element {
         </div>
         {loaded && total === 0 ? (
           <div class="empty">
-            {view.search
-              ? 'No messages match your search'
-              : tab === 'unread'
-                ? 'No unread messages'
-                : tab === 'flagged'
-                  ? 'No flagged messages'
-                  : tab === 'vip'
-                    ? 'No messages from your VIPs. Mark a contact as a VIP from its menu.'
-                    : 'No messages'}
+            <Icon name={view.search ? 'search' : tab === 'vip' ? 'star' : tab === 'flagged' ? 'flag' : 'inbox'} />
+            <p>
+              {view.search
+                ? 'No messages match your search'
+                : tab === 'unread'
+                  ? 'No unread messages'
+                  : tab === 'flagged'
+                    ? 'No flagged messages'
+                    : tab === 'vip'
+                      ? 'No messages from your VIPs. Mark a contact as a VIP from its menu.'
+                      : 'No messages'}
+            </p>
           </div>
         ) : null}
       </div>

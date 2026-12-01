@@ -214,7 +214,10 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
           ))}
         </section>
         {status === 'ready' && cards.length === 0 ? (
-          <p class="muted empty">{search ? 'No contacts match.' : 'No contacts yet.'}</p>
+          <div class="empty">
+            <Icon name="contacts" />
+            <p>{search ? 'No contacts match.' : 'No contacts yet.'}</p>
+          </div>
         ) : null}
       </div>
       <div class="reader-col contact-pane">
@@ -241,7 +244,10 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
             onDeleted={() => open(null)}
           />
         ) : (
-          <p class="muted empty">Choose a contact, or press c for a new one.</p>
+          <div class="empty">
+            <Icon name="contacts" />
+            <p>Choose a contact, or press c for a new one.</p>
+          </div>
         )}
       </div>
     </>
