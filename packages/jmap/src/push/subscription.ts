@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import type { BlockList } from 'node:net'
 import type { AccountId, Logger } from '@haraka/core'
 import { type Args, isObject, optStrList } from '../args.ts'
 import { JmapAccount, newObjectId, type StoredObject } from '../account.ts'
@@ -26,8 +27,9 @@ export interface WebPushOptions {
   readonly maxAgeMs: number
   readonly allowHttp: boolean
   readonly now: () => number
-  /** Seam for the push service HTTP call; default `fetch`. */
+  /** Seam for the push service HTTP call; default: public addresses and `allow` only. */
   readonly fetch?: typeof fetch
+  readonly allow?: BlockList
 }
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
@@ -60,6 +62,7 @@ export class WebPush {
     return sendPush(target, JSON.stringify(body), {
       ...(this.#opts.vapid ? { vapid: this.#opts.vapid } : {}),
       ...(this.#opts.fetch ? { fetch: this.#opts.fetch } : {}),
+      ...(this.#opts.allow ? { allow: this.#opts.allow } : {}),
       now: this.#opts.now,
     })
   }
@@ -227,7 +230,9 @@ export class WebPush {
           .then((r) => {
             if (!r.ok) this.#opts.log.warn(`push verification to ${new URL(v.target.url).host} got ${r.status}`)
           })
-          .catch((err) => this.#opts.log.warn('push verification failed', err as Error))
+          .catch((err) =>
+            this.#opts.log.warn(`push verification to ${new URL(v.target.url).host} failed: ${(err as Error).message}`),
+          )
       await this.refresh(account)
       const out = result.toJSON(account.id, '', '')
       const { accountId: _a, oldState: _o, newState: _n, ...rest } = out

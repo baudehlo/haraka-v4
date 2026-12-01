@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -570,6 +571,39 @@ describe('OAuth server options', () => {
       assert.equal(doc.status, 400)
     } finally {
       await svc.close()
+    }
+  })
+})
+
+describe('OAuth client ID metadata documents and SSRF', () => {
+  it('never connects to a non-public address, whatever the URL spells', async () => {
+    const { log } = testLog()
+    const dir = fs.mkdtempSync(path.join(tmp, 'ssrf-'))
+    const config = createConfigLoader(
+      { kind: 'objects', objects: { auth: { main: { scrypt_cost: 10, scram_iterations: 4096 } } }, env: false },
+      log,
+    )
+    let connections = 0
+    const listener = net.createServer((s) => {
+      connections += 1
+      s.destroy()
+    })
+    await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve))
+    const port = (listener.address() as net.AddressInfo).port
+    const svc = await createAuthService({ config, log, services: new ServiceRegistry() }, { cwd: dir })
+    try {
+      const oauth = svc.oauth
+      assert.ok(oauth)
+      // a trailing dot, a NAT64 or 6to4 spelling of 127.0.0.1, and a name: none is a public host
+      for (const host of ['localhost.', '[64:ff9b::7f00:1]', '[2002:7f00:1::1]', 'localhost.localdomain']) {
+        const id = `https://${host}:${port}/client.json`
+        const r = await oauth.handle(new Request(`${BASE}/oauth/authorize?client_id=${encodeURIComponent(id)}`))
+        assert.equal(r.status, 400, host)
+      }
+      assert.equal(connections, 0)
+    } finally {
+      await svc.close()
+      listener.close()
     }
   })
 })

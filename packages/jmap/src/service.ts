@@ -155,6 +155,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
         subject: cfg.push.vapid_subject,
       },
       allowHttpPush: cfg.push.allow_http_push,
+      pushAllow: cfg.push.allow,
       accountIdleMs: cfg.limits.account_idle,
       limits: {
         maxSizeUpload: cfg.limits.max_size_upload,

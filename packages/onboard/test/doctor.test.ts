@@ -16,6 +16,7 @@ import {
   runDoctor,
   tags,
 } from '../src/index.ts'
+import { defaultFetchPolicy } from '../src/doctor.ts'
 import { client, onboardConfig, zoneOf } from './support.ts'
 
 const pub = (alg: 'rsa' | 'ed25519') =>
@@ -294,4 +295,20 @@ test('tag lists and reverse names', () => {
   assert.equal(reverseName('2001:db8::1'), '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa')
   assert.equal(reverseName('2001:db8:0:0:0:0:0:1'), reverseName('2001:db8::1'))
   assert.equal(reverseName('::1').startsWith('1.0.0.0'), true)
+})
+
+test("the default policy fetcher reaches only public addresses (the domain is the request's)", async (t) => {
+  const http = await import('node:http')
+  let asked = 0
+  const server = http.createServer((_req, res) => {
+    asked += 1
+    res.writeHead(200, { 'content-type': 'text/plain' }).end('version: STSv1')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const { port } = server.address() as { port: number }
+  const signal = AbortSignal.timeout(5000)
+  for (const url of [`http://127.0.0.1:${port}/x`, `http://localhost:${port}/x`, 'https://169.254.169.254/x'])
+    assert.equal(await defaultFetchPolicy(url, signal), null, url)
+  assert.equal(asked, 0)
 })

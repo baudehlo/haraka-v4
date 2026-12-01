@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Cancellable, KeyValueStore, Logger, PrincipalId } from '@haraka/core'
+import { publicFetch } from '@haraka/core/public-net'
 import type { DirectoryBackend, Principal } from '../directory.ts'
 import { safeEqual } from '../directory/sql.ts'
 import { type ClientInfo, HttpError, json, noContent, readBody, stringField } from '../web/http.ts'
@@ -129,25 +130,6 @@ function redirectMatches(registered: readonly string[], given: string): boolean 
   })
 }
 
-/** Client ID metadata documents may only come from public hosts (SSRF, MCP authorization security considerations). */
-function publicHost(host: string): boolean {
-  const h = host.replace(/^\[|\]$/g, '').toLowerCase()
-  if (
-    LOOPBACK.has(host) ||
-    h === 'localhost' ||
-    h.endsWith('.localhost') ||
-    h.endsWith('.local') ||
-    h.endsWith('.internal')
-  )
-    return false
-  if (
-    /^(10|127|0)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)
-  )
-    return false
-  if (h.includes(':') && (/^(::1?|fc|fd|fe80)/.test(h) || h.startsWith('::ffff:'))) return false
-  return true
-}
-
 const oauthError = (error: string, description: string, status = 400) =>
   json({ error, error_description: description }, status, { 'access-control-allow-origin': '*' })
 
@@ -267,12 +249,12 @@ export class OAuthServer {
     const cached = await this.#o.kv.get(key, signal)
     if (cached) return JSON.parse(cached) as OAuthClient
     const u = new URL(url)
-    if (u.pathname === '/' || !publicHost(u.host)) return null
+    if (u.pathname === '/') return null
     let doc: Record<string, unknown>
     try {
-      const res = await (this.#o.fetch ?? fetch)(url, {
+      // only public hosts (SSRF, MCP authorization security considerations); a redirect is not followed
+      const res = await (this.#o.fetch ?? publicFetch)(url, {
         headers: { accept: 'application/json' },
-        redirect: 'error',
         signal: AbortSignal.timeout(5000),
       })
       if (!res.ok) return null

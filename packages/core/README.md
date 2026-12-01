@@ -45,6 +45,10 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`.
 - Line safety (`line-safe.ts`): `hasControl`, `assertLineSafe` (untrusted text in a line protocol) and
   `assertHeaderField` (a header field stays one field: folding only); both throw `UNSAFE_VALUE`.
+- Outbound requests to URLs others chose (`@haraka/core/public-net`): `publicFetch` (http(s) to public addresses only,
+  checked on the address the socket connects to, so DNS rebinding cannot pass; redirects returned, never followed),
+  `publicLookup`, `publicOnly`, `isPublicAddress` (IANA special-purpose blocks, embedded IPv4 included) and
+  `addressList` (CIDRs an operator opens); refusals throw `NON_PUBLIC_ADDRESS`.
 - External plugin types: MTA Hooks request, response, registration and discovery objects, `MilterSpec`,
   `PolicyDelegationSpec`, `HARAKA_EXT` (`com.harakamail`).
 - Sharing rights (`rights.ts`, docs/s0-share/DESIGN.md §1): `Right`, `Rights`, `ShareKind`, `Grantee`,

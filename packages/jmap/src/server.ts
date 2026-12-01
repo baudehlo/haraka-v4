@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
+import { addressList } from '@haraka/core/public-net'
 import type { QueueStore } from '@haraka/queue'
 import {
   type AccessibleAccount,
@@ -96,6 +97,8 @@ export interface JmapServerOptions {
   readonly allowHttpPush?: boolean
   /** Seam for Web Push HTTP calls. */
   readonly pushFetch?: typeof fetch
+  /** CIDRs a push endpoint may resolve to although not public (`jmap.ini [push] allow`); others must be public. */
+  readonly pushAllow?: readonly string[]
   /** Sieve scripts for RFC 9661 (s-sieve's store); default: scripts in account metadata, as s-sieve's delivery reads them. */
   readonly sieveScripts?: ScriptStore
   /** Calendars and contacts (d0-dav); without it JMAP Contacts and Calendars are not offered. */
@@ -263,6 +266,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     allowHttp: opts.allowHttpPush ?? false,
     now,
     ...(opts.pushFetch ? { fetch: opts.pushFetch } : {}),
+    ...(opts.pushAllow?.length ? { allow: addressList(opts.pushAllow) } : {}),
   })
 
   const groupware: Groupware | null = opts.groupware
