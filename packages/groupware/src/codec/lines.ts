@@ -73,6 +73,8 @@ export function contentLines(bytes: Uint8Array): ContentLine[] {
 }
 
 const NAME = /^(?:([A-Za-z0-9-]+)\.)?([A-Za-z0-9-]+)/
+/** Sticky: matched at `lastIndex`, so a line with many parameters is read without copying its rest per parameter. */
+const PARAM_NAME = /[A-Za-z0-9-]+/y
 
 /** RFC 6868: ^n newline, ^' DQUOTE, ^^ caret; any other ^ stays. */
 export const decodeCaret = (s: string): string =>
@@ -95,7 +97,8 @@ export function parseContentLine(raw: string, line: number): ContentLine {
   let i = m[0].length
   while (raw[i] === ';') {
     i++
-    const pm = /^[A-Za-z0-9-]+/.exec(raw.slice(i))
+    PARAM_NAME.lastIndex = i
+    const pm = PARAM_NAME.exec(raw)
     if (!pm) throw invalid('syntax', `line ${line}: bad parameter in ${name}`)
     const pname = pm[0].toLowerCase()
     i += pm[0].length

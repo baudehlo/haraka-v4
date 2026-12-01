@@ -227,6 +227,11 @@ describe('patch validation (§6.2)', () => {
     assert.equal(grantFor(grants, ['action']), undefined)
     assert.ok(wildcard('vpn-*', 'vpn-partner'))
     assert.ok(!wildcard('a.b', 'aXb'))
+    assert.ok(wildcard('*', '') && wildcard('a*b*c', 'aXbYbc') && wildcard('a**', 'a') && wildcard('x', 'x'))
+    assert.ok(!wildcard('a*a', 'a') && !wildcard('*b', 'ba') && !wildcard('a*b*c', 'acb') && !wildcard('x', 'y'))
+    assert.ok(wildcard('*.example', 'line\nbreak.example'))
+    // exponential before (a regex of `.*` runs): now one pass of indexOf
+    assert.ok(!wildcard(`${'*a'.repeat(30)}*b`, 'a'.repeat(100_000)))
     assert.deepEqual(changedLocations({ a: new Uint8Array([1]) }, { a: new Uint8Array([2]) }), [['a']])
     assert.deepEqual(changedLocations([1, { x: 1 }], [1, { x: 2 }, 3]), [['1', 'x'], ['2']])
     assert.equal(
