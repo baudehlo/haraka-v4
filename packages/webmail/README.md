@@ -19,6 +19,9 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 - Compose: autosaved drafts, attachments (picker and drop), identity switch with signature swap, rich text, address
   suggestions from mail and JMAP Contacts, send with an undo window (server-side HOLDFOR when the server offers
   `maxDelayedSend`, else in the client), send later, `$answered`/`$forwarded`, Sent move.
+- Shell: an app rail (Mail, Calendar, Contacts; a sidebar toggle), a top bar with one search box scoped to the app
+  (mail, calendar events, contacts), keyboard shortcuts, share notices, settings and an account menu (appearance,
+  sign out); panels on a grey page; labelled toolbar buttons.
 - Context menus: our own menu on every object (conversation rows, folders, the app switcher, people in a message,
   calendars, events, contacts, address books, shared items); text fields keep the browser's. Keyboard: the
   context-menu key or Shift+F10, arrows, type-ahead, Enter, Escape; submenus (Move to, Colour); acts on the selection;
@@ -26,7 +29,7 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 - Search: free text and `from: to: cc: bcc: subject: body: in: has: is: before: after: larger: smaller:`, quotes,
   `-`, `OR`, parentheses; matches highlighted from SearchSnippet/get as text.
 - Calendar (draft-ietf-jmap-calendars-35, when the session offers it): day, week, month and agenda views with
-  keyboard shortcuts; calendars with colours, show/hide, rename, new, delete; an event editor (all day, time zones,
+  keyboard shortcuts; event search; calendars with colours, show/hide, rename, new, delete; an event editor (all day, time zones,
   repeat presets and custom rules, alerts, location, description, participants as a list); drag to move and resize;
   "this event / this and following / all events" for repeating events; occurrences expanded by the server; live
   updates by push; CalendarAlert notifications.

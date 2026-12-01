@@ -21,16 +21,16 @@ import { ContactsScreen } from './contacts.tsx'
 import { HelpDialog, MoveDialog, ToastView } from './dialogs.tsx'
 import { type AppContext, Ctx, useStore } from './hooks.ts'
 import { errorText } from '../src/state/mail.ts'
-import { Icon } from './icons.tsx'
 import { MessageList } from './list.tsx'
 import { type ReplyMode, replyTo } from './mail-menus.tsx'
 import { MenuHost } from './menu.tsx'
 import { Reader, Toolbar } from './reader.tsx'
 import { ScheduledView } from './scheduled.tsx'
 import { Settings } from './settings.tsx'
-import { ShareHost, ShareNotifications } from './sharing.tsx'
+import { ShareHost } from './sharing.tsx'
+import { Rail, sectionOf, TopBar } from './shell.tsx'
 import { Sidebar } from './sidebar.tsx'
-import { composeMode } from './theme.ts'
+import { composeMode, setSidebarHidden, sidebarHidden } from './theme.ts'
 
 const sanitise = createSanitiser(DOMPurify)
 const composeKeys = new WeakMap<ComposeController, number>()
@@ -48,6 +48,7 @@ function firstDayOfWeek(): number {
 /** Commands every screen understands; the rest belong to the screen's own key mode. */
 const GLOBAL_COMMANDS: readonly Command[] = [
   'help',
+  'search',
   'goInbox',
   'goDrafts',
   'goSent',
@@ -75,6 +76,7 @@ export function App({
   const [compose, setCompose] = useState<ComposeController | null>(null)
   const [dialog, setDialog] = useState<'help' | 'move' | null>(null)
   const [navOpen, setNavOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(sidebarHidden)
   const status = useStore(model.store, (s) => s.status)
   const open = useStore(model.store, (s) => s.open !== null)
   const search = useRef<HTMLInputElement>(null)
@@ -345,63 +347,41 @@ export function App({
     return () => removeEventListener('keydown', onKey)
   }, [dialog, compose, keys, model, navigate, reply, openCompose, backToList, route, screenKeys, calendar])
 
-  const [query, setQuery] = useState(view.search)
-  useEffect(() => setQuery(view.search), [view.search])
-  const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const onSearch = (q: string): void => {
-    setQuery(q)
-    clearTimeout(typing.current)
-    // Search as you type: each pause runs the query; replaceState keeps one history entry per search.
-    typing.current = setTimeout(() => {
-      const hash = formatRoute({ kind: 'mail', mailboxId: model.state.view.mailboxId, search: q.trim(), thread: null })
-      history.replaceState(null, '', hash)
-      setRoute(parseRoute(hash))
-    }, 200)
-  }
-
   const closeCompose = useCallback(() => setCompose(null), [])
+  const section = sectionOf(route)
+  const shownContacts = route.account === undefined ? contacts : scopedFor(route.account).contacts
+  const contactsSearch = useStore(shownContacts.store, (s) => s.search)
 
   return (
     <Ctx.Provider value={ctx}>
       <div
-        class={`app${(route.kind === 'contacts' ? route.card !== null : open || compose) ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}`}
+        class={`app${(route.kind === 'contacts' ? route.card !== null : open || compose) ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}${collapsed ? ' side-hidden' : ''}`}
         data-status={status}
       >
-        <header class="topbar">
-          <button type="button" class="icon-btn menu" title="Folders" onClick={() => setNavOpen((v) => !v)}>
-            <Icon name="menu" label="Folders" />
-          </button>
-          <span class="brand">{config.title}</span>
-          <form class="search" onSubmit={(e) => e.preventDefault()}>
-            <Icon name="search" />
-            <input
-              ref={search}
-              type="search"
-              aria-label="Search mail"
-              placeholder="Search (from: to: subject: has:attachment before: after: in:)"
-              value={query}
-              onInput={(e) => onSearch(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') onSearch(e.currentTarget.value)
-              }}
-            />
-          </form>
-          <button type="button" class="icon-btn" title="Keyboard shortcuts (?)" onClick={() => setDialog('help')}>
-            ?
-          </button>
-          <ShareNotifications />
-          <button type="button" class="icon-btn" title="Settings" onClick={() => navigate('#/settings')}>
-            <Icon name="settings" label="Settings" />
-          </button>
-          <button type="button" class="icon-btn" title={`Sign out ${auth.current?.username ?? ''}`} onClick={onSignOut}>
-            <Icon name="logout" label="Sign out" />
-          </button>
-        </header>
-        <Sidebar
-          route={route}
-          section={route.kind === 'calendar' || route.kind === 'contacts' ? route.kind : 'mail'}
+        <Rail
+          section={section}
           onPick={() => setNavOpen(false)}
+          collapsed={collapsed}
+          onCollapse={() => {
+            setSidebarHidden(!collapsed)
+            setCollapsed(!collapsed)
+          }}
         />
+        <TopBar
+          route={route}
+          section={section}
+          search={search}
+          onHelp={() => setDialog('help')}
+          onSignOut={onSignOut}
+          onNav={() => setNavOpen((v) => !v)}
+          contactsStore={{
+            search: contactsSearch,
+            show: (q) => {
+              shownContacts.show({ search: q }).catch((err) => model.notify(errorText(err), true))
+            },
+          }}
+        />
+        <Sidebar route={route} section={section} onPick={() => setNavOpen(false)} />
         <button type="button" class="scrim" aria-label="Close folders" onClick={() => setNavOpen(false)} />
         {route.account !== undefined && route.kind !== 'settings' && route.kind !== 'scheduled' ? (
           <SharedScreen

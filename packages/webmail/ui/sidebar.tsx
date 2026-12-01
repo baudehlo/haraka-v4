@@ -9,50 +9,13 @@ import { AddressBookList } from './contacts.tsx'
 import { Icon, roleIcon } from './icons.tsx'
 import { useApp, useStore } from './hooks.ts'
 import { folderMenu } from './mail-menus.tsx'
-import { contextMenu, copyText, openInNewTab } from './menu.tsx'
+import { contextMenu } from './menu.tsx'
 import { openShare, ShareButton, SharedAddressBooks, SharedCalendars, SharedFolders } from './sharing.tsx'
 import type { Route } from '../src/routes.ts'
+import type { Section } from './shell.tsx'
 
 export const DRAG_TYPE = 'application/x-webmail-emails'
 const FOLDER_DRAG = 'application/x-webmail-folder'
-
-export type Section = 'mail' | 'calendar' | 'contacts'
-
-/** Mail, Calendar, Contacts: the calendar and contacts only when the session offers them. */
-function AppSwitch({ section, onPick }: { section: Section; onPick: () => void }): JSX.Element | null {
-  const { calendar, contacts, navigate, own } = useApp()
-  const apps: [Section, string, string][] = [['mail', 'Mail', '#/']]
-  if (calendar.available) apps.push(['calendar', 'Calendar', '#/calendar'])
-  if (contacts.available) apps.push(['contacts', 'Contacts', '#/contacts'])
-  if (apps.length === 1) return null
-  return (
-    <div class="apps" role="tablist" aria-label="Apps">
-      {apps.map(([s, label, hash]) => (
-        <button
-          key={s}
-          type="button"
-          role="tab"
-          aria-selected={s === section}
-          class={s === section ? 'current' : ''}
-          onClick={() => {
-            navigate(hash)
-            onPick()
-          }}
-          onContextMenu={contextMenu(label, () => [
-            { label: `Open ${label}`, icon: s, run: () => navigate(hash) },
-            { label: 'Open in new tab', run: () => openInNewTab(hash) },
-            {
-              label: 'Copy link',
-              run: () => copyText(new URL(hash, location.href).href, own.notify.bind(own), 'Link'),
-            },
-          ])}
-        >
-          <Icon name={s} /> {label}
-        </button>
-      ))}
-    </div>
-  )
-}
 
 export function Sidebar({
   route,
@@ -66,7 +29,6 @@ export function Sidebar({
   if (section === 'calendar')
     return (
       <nav class="sidebar" aria-label="Calendars">
-        <AppSwitch section={section} onPick={onPick} />
         {route.account === undefined ? <CalendarList /> : <OwnLink section={section} />}
         <SharedCalendars route={route} />
       </nav>
@@ -74,12 +36,11 @@ export function Sidebar({
   if (section === 'contacts')
     return (
       <nav class="sidebar" aria-label="Address books">
-        <AppSwitch section={section} onPick={onPick} />
         {route.account === undefined ? <AddressBookList /> : <OwnLink section={section} />}
         <SharedAddressBooks route={route} />
       </nav>
     )
-  return <MailSidebar route={route} section={section} onPick={onPick} />
+  return <MailSidebar route={route} onPick={onPick} />
 }
 
 /** Back to the user's own calendars or contacts from another account's. */
@@ -92,7 +53,7 @@ function OwnLink({ section }: { section: 'calendar' | 'contacts' }): JSX.Element
   )
 }
 
-function MailSidebar({ route, section, onPick }: { route: Route; section: Section; onPick: () => void }): JSX.Element {
+function MailSidebar({ route, onPick }: { route: Route; onPick: () => void }): JSX.Element {
   const ctx = useApp()
   const { model, compose, navigate } = ctx
   const tree = useStore(model.store, (s) => s.tree)
@@ -123,7 +84,6 @@ function MailSidebar({ route, section, onPick }: { route: Route; section: Sectio
 
   return (
     <nav class="sidebar" aria-label="Folders">
-      <AppSwitch section={section} onPick={onPick} />
       <button type="button" class="primary compose-btn" onClick={() => compose(emptyDraft(identities[0]))}>
         <Icon name="compose" /> Compose
       </button>

@@ -60,3 +60,28 @@ Change: the guard at the top of the key handler in `ui/app.tsx`.
 **UW10. Share dialog and new event from anywhere.** `openShare(target)` (`ui/sharing.tsx`) and `newEventFor(ctx, …)`
 (`ui/calendar.tsx`) hold one pending request in a small store that a host renders. Why: a menu item is gone by the
 time its dialog shows, and the calendar screen owns the event dialog. Alternative: state lifted into `App`.
+
+## App shell (step 2)
+
+**UW11. Rail, top bar, panels.** `ui/shell.tsx`: an icon rail at the left (the apps, a sidebar toggle at the bottom,
+the app's icon at the top), a top bar over the sidebar and content (the app's name as a switcher menu, search in the
+middle, then keyboard shortcuts, share notices, settings and an account button). The page is grey (`--page`); the
+list, reader, calendar, contacts and settings are white rounded panels. Toolbar buttons carry their names (the names
+become visually hidden, still announced, under 1000 px). Why: Fastmail's layout pattern; labelled buttons need no
+guessing. Alternative: keep the app tabs in the sidebar. Change: `shell.tsx` and the layout block at the top of
+`styles.css`.
+
+**UW12. The rail keeps tab semantics.** The apps are `role="tab"` buttons with `aria-selected`, as the old app tabs
+were, so screen readers and tests keep their names. Alternative: links with `aria-current`.
+
+**UW13. Account menu.** Sign out, settings, keyboard shortcuts and appearance (system, light, dark) moved into the
+account button's menu. Why: one place for the user's own things; the top bar keeps three icons. Change: `TopBar` in
+`shell.tsx`.
+
+**UW14. Search per app.** One box, scoped to the app on screen: "Search mail" (as before), "Search contacts" (moved
+from the contacts list; the server's text filter), "Search calendar" (new: `CalendarModel.search`, the server's
+`CalendarEvent/query` text filter; matching events replace the grid, earliest first, a repeating event once). `/`
+focuses it in every app. Escape clears it in calendar and contacts. Alternative: a search box in each screen.
+
+**UW15. The sidebar toggle is remembered** in `localStorage` (`webmail.sidebar`), written only when the user hides
+the sidebar, like the theme. Under 1000 px the rail and sidebar become one drawer behind the Folders button.

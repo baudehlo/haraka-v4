@@ -10,48 +10,63 @@ import { formatRoute } from '../src/routes.ts'
 import { saveBlob, useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
 import { InviteCards } from './invite.tsx'
-import { addressMenu, emlName } from './mail-menus.tsx'
+import { addressMenu, emlName, moveItems } from './mail-menus.tsx'
+import { dropdown } from './shell.tsx'
 import { contextMenu } from './menu.tsx'
 
 export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
-  const { model } = useApp()
+  const ctx = useApp()
+  const { model } = ctx
   const role = useStore(model.store, (s) => s.mailboxes.find((m) => m.id === s.view.mailboxId)?.role ?? null)
   const count = useStore(model.store, (s) => s.selected.size)
+  useStore(model.store, (s) => s.cursor)
+  useStore(model.store, (s) => s.version)
   // a shared folder: only what the owner allows (RFC 8621 §2 myRights)
   const rights = useStore(model.store, () => model.rights)
   const act = (fn: () => Promise<void>) => () => {
     fn().catch(() => {})
   }
+  const anyUnread = model.targets().some((id) => model.row(model.indexOf(id))?.unread)
   return (
     <div class="toolbar" role="toolbar" aria-label="Actions">
       {count > 0 ? <span class="sel-count">{count} selected</span> : null}
       {rights.mayRemoveItems ? (
         <>
-          <button type="button" class="icon-btn" title="Archive (e)" onClick={act(() => model.archive())}>
-            <Icon name="archive" label="Archive" />
-          </button>
-          <button type="button" class="icon-btn" title="Delete (#)" onClick={act(() => model.remove())}>
-            <Icon name="trash" label="Delete" />
-          </button>
+          <ToolButton icon="archive" label="Archive" keys="e" onClick={act(() => model.archive())} />
+          <ToolButton icon="trash" label="Delete" keys="#" onClick={act(() => model.remove())} />
           {role !== 'junk' ? (
-            <button type="button" class="icon-btn" title="Spam (!)" onClick={act(() => model.markSpam())}>
-              <Icon name="spam" label="Spam" />
-            </button>
+            <ToolButton icon="spam" label="Spam" keys="!" onClick={act(() => model.markSpam())} />
           ) : null}
-          <button type="button" class="icon-btn" title="Move (m)" onClick={onMove}>
-            <Icon name="move" label="Move" />
+          <button
+            type="button"
+            class="tool"
+            title="Move to (m)"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              if (model.targets().length === 0) return
+              dropdown(e, 'Move to', [
+                ...moveItems(ctx, model.targets()),
+                '-',
+                { label: 'Choose a folder…', hint: 'm', run: onMove },
+              ])
+            }}
+          >
+            <Icon name="move" />
+            <span class="tool-label">Move to</span>
+            <Icon name="down" />
           </button>
         </>
       ) : null}
       {rights.maySetKeywords ? (
-        <button type="button" class="icon-btn" title="Flag (s)" onClick={act(() => model.toggleFlag())}>
-          <Icon name="flag" label="Flag" />
-        </button>
+        <ToolButton icon="flag" label="Flag" keys="s" onClick={act(() => model.toggleFlag())} />
       ) : null}
       {rights.maySetSeen ? (
-        <button type="button" class="icon-btn" title="Read / unread" onClick={act(() => model.toggleRead())}>
-          <Icon name="unread" label="Toggle read" />
-        </button>
+        <ToolButton
+          icon="unread"
+          label={anyUnread ? 'Mark read' : 'Mark unread'}
+          keys={anyUnread ? 'Shift+I' : 'Shift+U'}
+          onClick={act(() => model.toggleRead())}
+        />
       ) : null}
       {count > 0 ? (
         <button type="button" class="link" onClick={() => model.clearSelection()}>
@@ -59,6 +74,26 @@ export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
         </button>
       ) : null}
     </div>
+  )
+}
+
+/** A toolbar button with its icon and its name; the name hides on narrow screens. */
+function ToolButton({
+  icon,
+  label,
+  keys,
+  onClick,
+}: {
+  icon: string
+  label: string
+  keys: string
+  onClick: () => void
+}): JSX.Element {
+  return (
+    <button type="button" class="tool" title={`${label} (${keys})`} aria-keyshortcuts={keys} onClick={onClick}>
+      <Icon name={icon} />
+      <span class="tool-label">{label}</span>
+    </button>
   )
 }
 

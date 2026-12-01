@@ -141,6 +141,16 @@ export function MenuHost(): JSX.Element | null {
       if (!(e.target instanceof Element && e.target.closest('.ctx-menu'))) closeMenu()
     }
     const close = (): void => closeMenu()
+    // keys before the menu takes focus (it is placed first) must not reach the app underneath
+    const keys = (e: KeyboardEvent): void => {
+      // the effect's cleanup runs after paint: a key right after the menu closed belongs to the app
+      if (menus.get().open === null) return
+      if (e.target instanceof Element && e.target.closest('.ctx-menu')) return
+      e.stopPropagation()
+      e.preventDefault()
+      if (e.key === 'Escape') closeMenu()
+    }
+    addEventListener('keydown', keys, true)
     addEventListener('pointerdown', outside, true)
     // wheel, not scroll: the list scrolls by itself to keep the row the menu is for in view
     addEventListener('wheel', outside, true)
@@ -148,6 +158,7 @@ export function MenuHost(): JSX.Element | null {
     addEventListener('blur', close)
     addEventListener('hashchange', close)
     return () => {
+      removeEventListener('keydown', keys, true)
       removeEventListener('pointerdown', outside, true)
       removeEventListener('wheel', outside, true)
       removeEventListener('resize', close)

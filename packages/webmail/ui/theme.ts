@@ -29,3 +29,15 @@ export function composeMode(): 'rich' | 'plain' {
 export function setComposeMode(mode: 'rich' | 'plain'): void {
   localStorage.setItem(COMPOSE_KEY, mode)
 }
+
+/** Whether the sidebar is hidden (the rail's toggle); kept only once the user hides it. */
+const SIDEBAR_KEY = 'webmail.sidebar'
+
+export function sidebarHidden(): boolean {
+  return localStorage.getItem(SIDEBAR_KEY) === 'hidden'
+}
+
+export function setSidebarHidden(hidden: boolean): void {
+  if (hidden) localStorage.setItem(SIDEBAR_KEY, 'hidden')
+  else localStorage.removeItem(SIDEBAR_KEY)
+}

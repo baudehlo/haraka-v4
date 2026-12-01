@@ -216,6 +216,22 @@ export class CalendarModel {
     return (await Promise.all(chunks)).flatMap((r) => r.list.map((e) => occurrenceOf(e, this.zone)))
   }
 
+  /** Events whose text matches `text` (the server's text filter), each at its first start, earliest first. */
+  async search(text: string): Promise<Occurrence[]> {
+    const q = await this.client.call<QueryResponse>('CalendarEvent/query', {
+      filter: { text },
+      sort: [{ property: 'start' }],
+      timeZone: this.zone,
+    })
+    if (q.ids.length === 0) return []
+    const res = await this.client.call<GetResponse<CalendarEvent>>('CalendarEvent/get', {
+      ids: q.ids.slice(0, Math.max(1, this.client.core.maxObjectsInGet)),
+      properties: LIST_PROPERTIES,
+      timeZone: this.zone,
+    })
+    return res.list.map((e) => occurrenceOf(e, this.zone)).toSorted((a, b) => a.start - b.start)
+  }
+
   /** Reloads the visible range; an older load finishing late is dropped. */
   async load(): Promise<void> {
     const seq = ++this.#seq

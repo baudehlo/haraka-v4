@@ -19,7 +19,8 @@ test('sign-in: a wrong password is refused, the right one shows the inbox with u
   // Sign-in survives a reload (HttpOnly cookie), and sign-out ends it.
   await page.reload()
   await expect(rows(page).first()).toBeVisible()
-  await page.getByRole('button', { name: /Sign out/ }).click()
+  await page.getByRole('button', { name: /^Account alice@example\.com/ }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()

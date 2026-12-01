@@ -82,6 +82,7 @@ export const CALENDAR_SHORTCUTS: readonly (readonly [keys: string, command: Comm
   ['m / 3', 'monthView', 'Month view'],
   ['a / 4', 'agendaView', 'Agenda'],
   ['c', 'newEvent', 'New event'],
+  ['/', 'search', 'Search calendar'],
 ]
 
 export const CONTACTS_SHORTCUTS: readonly (readonly [keys: string, command: Command, label: string])[] = [
@@ -109,6 +110,7 @@ const CALENDAR: Readonly<Record<string, Command>> = {
   a: 'agendaView',
   '4': 'agendaView',
   c: 'newEvent',
+  '/': 'search',
   Escape: 'back',
   '?': 'help',
 }

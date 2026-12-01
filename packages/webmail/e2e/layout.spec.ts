@@ -35,3 +35,41 @@ test('mobile: one pane at a time, folders in a drawer', async ({ page }) => {
   await page.getByRole('button', { name: 'Back' }).click()
   await expect(page.locator('.list')).toBeVisible()
 })
+
+test('shell: app rail, search scoped to the app, the sidebar toggle is remembered, labelled toolbar', async ({
+  page,
+}) => {
+  await login(page)
+  const apps = page.getByRole('navigation', { name: 'Apps' })
+  await expect(apps.getByRole('tab', { name: 'Mail' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('searchbox', { name: 'Search mail' })).toBeVisible()
+  await expect(page.getByRole('toolbar').getByRole('button', { name: 'Archive' })).toBeVisible()
+  await expect(page.getByRole('toolbar').getByText('Archive')).toBeVisible()
+  await apps.getByRole('tab', { name: 'Contacts' }).click()
+  await expect(page.getByRole('searchbox', { name: 'Search contacts' })).toBeVisible()
+  await page.keyboard.press('/')
+  await expect(page.getByRole('searchbox', { name: 'Search contacts' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  // the app name is a switcher
+  await page.getByRole('button', { name: 'Contacts', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Mail' }).click()
+  await expect(page.getByRole('searchbox', { name: 'Search mail' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Hide the sidebar' }).click()
+  await expect(page.locator('.sidebar')).toBeHidden()
+  await page.reload()
+  await expect(page.locator('.row:not(.placeholder)').first()).toBeVisible()
+  await expect(page.locator('.sidebar')).toBeHidden()
+  await page.getByRole('button', { name: 'Show the sidebar' }).click()
+  await expect(page.locator('[data-role=inbox]')).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('webmail.sidebar'))).toBe(null)
+
+  // appearance from the account menu
+  await page.getByRole('button', { name: /^Account / }).click()
+  await page.getByRole('menuitem', { name: 'Appearance' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Dark' }).click()
+  expect(await bg(page)).toBe('rgb(23, 25, 28)')
+  await page.getByRole('button', { name: /^Account / }).click()
+  await page.getByRole('menuitem', { name: 'Appearance' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Match the system' }).click()
+})
