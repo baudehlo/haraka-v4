@@ -283,6 +283,40 @@ describe('response messages', () => {
     )
     assert.equal(vacationRefusal(msg('To: alice@example.com\r\nAuto-Submitted: no\r\n\r\n'), env, own.own), null)
   })
+  it('a line break from the message or a mailto URI never adds a header to a response', () => {
+    const evil = msg(
+      'Subject: =?UTF-8?Q?x=0D=0ABcc:_v@evil.example?=\r\nMessage-ID: <=?UTF-8?Q?m=0D=0AX-Inj:_1?=@x>\r\nReferences: <r@x>\r\n\r\n',
+    )
+    const head = (bytes: Uint8Array) => {
+      const text = new TextDecoder().decode(bytes)
+      return text.slice(0, text.indexOf('\r\n\r\n'))
+    }
+    const vacation = head(
+      vacationReply(
+        { ...action, subject: null, from: 'Alias <alias@example.com>\r\nBcc: v@evil.example' },
+        evil,
+        env,
+        own,
+      ).bytes,
+    )
+    const n = notifyMessage(
+      {
+        action: 'notify',
+        method: 'mailto:a@b.example?cc=%22c%0D%0ABcc:%20v%22@evil.example,d@e.example',
+        from: null,
+        importance: '2',
+        options: [],
+        message: null,
+      },
+      evil,
+      env,
+      own,
+    )
+    assert.deepEqual(n.to, ['a@b.example', 'd@e.example'])
+    for (const h of [vacation, head(n.bytes)])
+      for (const line of h.split('\r\n')) assert.match(line, /^([!-9;-~]+: |[ \t])/, line)
+  })
+
   it('builds a notification with cc, importance and the original subject', () => {
     const n = notifyMessage(
       {

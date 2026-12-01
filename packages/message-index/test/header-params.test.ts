@@ -66,6 +66,9 @@ describe('charsets and encoded words', () => {
 
   it('decodes RFC 2047 words, joining adjacent ones (§6.2)', () => {
     assert.equal(decodeWords('plain'), 'plain')
+    // a decoded value stays one line: CR, LF and NUL from a word become spaces
+    assert.equal(decodeWords('<=?UTF-8?Q?a=0D=0ABcc:x?=@y>'), '<a  Bcc:x@y>')
+    assert.equal(decodeWords('=?UTF-8?B?YQBi?='), 'a b')
     assert.equal(decodeWords('=?utf-8?q?J=C3=B6rg_x?= <a@b>'), 'Jörg x <a@b>')
     assert.equal(decodeWords('=?UTF-8?B?w6TDtsO8?= mixed'), 'äöü mixed')
     assert.equal(decodeWords('=?utf-8?q?=C3?= \r\n =?utf-8?q?=A4?='), 'ä')

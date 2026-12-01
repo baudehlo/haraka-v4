@@ -27,7 +27,8 @@ export function decodeWords(text: string): string {
   let pending: { charset: string; bytes: Uint8Array[] } | null = null
   const flush = () => {
     if (!pending) return
-    out += decodeCharset(Buffer.concat(pending.bytes), pending.charset)
+    // a header value is one line: a decoded CR, LF or NUL would end it early wherever it is written again
+    out += decodeCharset(Buffer.concat(pending.bytes), pending.charset).replace(/[\r\n\0]/g, ' ')
     pending = null
   }
   for (const m of text.matchAll(WORD)) {

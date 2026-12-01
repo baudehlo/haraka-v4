@@ -1,3 +1,4 @@
+import { hasControl } from '@haraka/core'
 import { decodeWords, type MessageIndex, type MimePart, messageIndexer, parseAddresses } from '@haraka/message-index'
 
 /** One header field as it appears in the message; `raw` is the whole field (name, colon, value, folds), no CRLF. */
@@ -55,7 +56,7 @@ export function parseHeaderFields(text: string): HeaderField[] {
 
 /** RFC 5228 §5.7: unfolded, RFC 2047-decoded, leading and trailing whitespace removed. */
 export function fieldValue(field: HeaderField): string {
-  const value = field.raw.slice(field.raw.indexOf(':') + 1).replace(/\r?\n/g, '')
+  const value = field.raw.slice(field.raw.indexOf(':') + 1).replace(/[\r\n]/g, '')
   return decodeWords(value).trim()
 }
 
@@ -89,6 +90,8 @@ export function addressesOf(value: string): ParsedAddress[] {
   for (const a of parseAddresses(value)) {
     if (a.mailbox === null || a.host === null) continue
     if (a.mailbox === 'MISSING_MAILBOX' || a.mailbox === 'SYNTAX_ERROR') continue
+    // a quoted local part may hold a line break; such an address would break any header or command it reaches
+    if (hasControl(a.mailbox)) continue
     const domain = a.host === 'MISSING_DOMAIN' || a.host === '' ? null : a.host
     out.push({ address: domain === null ? a.mailbox : `${a.mailbox}@${domain}`, localpart: a.mailbox, domain })
   }
