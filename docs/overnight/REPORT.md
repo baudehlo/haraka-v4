@@ -59,10 +59,12 @@ Verified by hand this morning:
 - **Performance:** blob-pack with many accounts per store process; a 30-minute IMAP soak was started this
   morning (results in docs/s-imap/STATUS.md).
 - **Not built:**
-  - CalDAV/CardDAV and JMAP Calendars;
   - Sieve `mime`/`foreverypart` and imapsieve;
-  - JMAP Contacts sharing;
   - BURL: rejected (N16, security); IMAP URLAUTH is off by default.
+- **Real clients (2026-12-01, `docs/c-clients/`):** macOS Mail/Calendar/Contacts and iOS Mail/Calendar/Contacts pass
+  the checklist. iOS Mail needs IMAPS on 993 (`examples/clients/standard-ports.sh`). Fixed on the way: TLS hello lost
+  while the certificate loaded, bytes pipelined behind COMPRESS, free/busy ignoring `X-CALENDARSERVER-MASK-UID`,
+  webmail RSVP needing Edit. Android, Thunderbird and K-9 are left to the community.
 - **Done since the first draft of this report:**
   - server-side Undo Send (JMAP FUTURERELEASE on queue holdUntil);
   - webmail rich-text compose and address-book autocomplete;
