@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import type { ConnectionOptions } from 'node:tls'
 import type { AccountId, Cancellable, DomainName, PrincipalId } from '@haraka/core'
 import { Client, type Entry, FilterParser, ResultCodeError } from 'ldapts'
@@ -153,6 +153,8 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
   readonly #accountOwners = new Map<AccountId, PrincipalId>()
   #client: Client | undefined
   #binding: Promise<Client> | undefined
+  /** RFC 4514 attribute value of the decoy entry's DN: random, so no real entry has it. */
+  readonly #decoyName = `haraka-decoy-${randomBytes(8).toString('hex')}`
 
   constructor(options: LdapDirectoryOptions) {
     this.#o = options
@@ -428,19 +430,49 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
     if (!password) return { ok: false }
     const entry = await this.#entryById(principal, signal)
     if (!entry || this.#memberDns(entry).length) return { ok: false }
+    return { ok: await this.#bindAs(entry.dn, password, signal), credential: 'password' }
+  }
+
+  /** A fresh connection bound as `dn`: true on success, false for invalidCredentials. */
+  async #bindAs(dn: string, password: string, signal?: Cancellable): Promise<boolean> {
     if (signal?.aborted) throw signal.reason
     const client = await this.#connect().catch((err) => {
       throw unavailable(err)
     })
     try {
-      await client.bind(entry.dn, password)
+      await client.bind(dn, password)
     } catch (err) {
       await release(client)
-      if (resultCode(err) === INVALID_CREDENTIALS) return { ok: false }
+      if (resultCode(err) === INVALID_CREDENTIALS) return false
       throw unavailable(err)
     }
     await release(client)
-    return { ok: true, credential: 'password' }
+    return true
+  }
+
+  /**
+   * An unusable login does the LDAP work a known one does after its user search: the searches of `#toPrincipal` and
+   * `#entryById` (cached per login, as theirs are), then a bind on a fresh connection, all for an entry that does not
+   * exist. The server answers invalidCredentials for a DN it does not hold (RFC 4513 §6.3.1).
+   */
+  async decoyPassword(login: string, password: string, signal?: Cancellable): Promise<void> {
+    const dn = `cn=${this.#decoyName},${this.#o.baseDn}`
+    const key = normalizeLogin(login)
+    await this.#cached(`decoy:${key}`, async () => {
+      const disabledFilter = this.#filters.disabled
+      await Promise.all([
+        disabledFilter ? this.#search(dn, 'base', disabledFilter, ['1.1'], signal) : null,
+        this.#search(this.#o.baseDn, 'sub', fill(this.#filters.group, 'dn', dn), this.#idAttributes, signal),
+      ])
+    })
+    if (!password) return
+    await this.#cached(`decoy-entry:${key}`, async () => {
+      const id = this.#attrs.id
+      if (!id) return this.#search(dn, 'base', this.#filters.principal, this.#entryAttributes, signal)
+      const filter = `(&${this.#filters.principal}(${id}=${escapeFilterValue(this.#decoyName)}))`
+      return this.#search(this.#o.baseDn, 'sub', filter, this.#entryAttributes, signal)
+    })
+    await this.#bindAs(dn, password, signal)
   }
 
   async close(): Promise<void> {

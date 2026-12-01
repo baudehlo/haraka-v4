@@ -179,7 +179,7 @@ export class Authenticator {
       if (refused) return refused
       const principal = await this.#principal(username, signal)
       if (typeof principal === 'string') {
-        await this.directory.decoyPassword?.(password, signal)
+        await this.directory.decoyPassword?.(username, password, signal)
         return this.fail(ctx, username, mechanism, principal)
       }
       const check = await this.directory.verifyPassword(principal.id, password, signal)
