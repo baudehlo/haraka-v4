@@ -79,16 +79,29 @@ export interface Envelope {
   readonly rcptTo: readonly { readonly email: string; readonly parameters: Record<string, string | null> | null }[]
 }
 
-const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+$/
+// biome-ignore lint/suspicious/noControlCharactersInRegex: an address becomes an SMTP command line (RFC 5321 §4.1.2)
+const EMAIL_RE = /^[^\s@<>\x00-\x1f\x7f]+@[^\s@<>\x00-\x1f\x7f]+$/
+/** RFC 5321 §4.1.2 esmtp-keyword and esmtp-value (UTF-8 allowed, RFC 6531 §3.3). */
+const PARAM_KEY = /^[A-Za-z0-9][A-Za-z0-9-]*$/
+// biome-ignore lint/suspicious/noControlCharactersInRegex: an esmtp-value excludes controls, space and `=`
+const PARAM_VALUE = /^[^\s=\x00-\x1f\x7f]+$/
+
+const validParams = (p: Record<string, unknown> | null) =>
+  Object.entries(p ?? {}).every(
+    ([k, v]) => PARAM_KEY.test(k) && (v === null || (typeof v === 'string' && PARAM_VALUE.test(v))),
+  )
 
 function envelopeArg(v: unknown): Envelope | null {
   if (v === undefined || v === null) return null
   const addr = (a: unknown) =>
     isObject(a) &&
     typeof a.email === 'string' &&
-    (a.parameters === undefined || a.parameters === null || isObject(a.parameters))
+    (a.parameters === undefined || a.parameters === null || (isObject(a.parameters) && validParams(a.parameters)))
   if (!isObject(v) || !addr(v.mailFrom) || !Array.isArray(v.rcptTo) || !v.rcptTo.every(addr))
     throw invalidProperties(['envelope'])
+  const from = (v.mailFrom as { email: string }).email
+  // the null reverse-path is the empty address
+  if (from !== '' && !EMAIL_RE.test(from)) throw invalidProperties(['envelope'], 'bad mailFrom address')
   const norm = (a: { email: string; parameters?: Record<string, string | null> | null }) => ({
     email: a.email,
     parameters: a.parameters ?? null,

@@ -178,6 +178,30 @@ describe('the scheduler edges', () => {
     assert.match(mail('PUBLISH', 'News'), /Subject: PUBLISH: News/)
   })
 
+  it('refuses an address with a line break, and keeps a summary with one on its Subject line', () => {
+    const mail = (o: { from?: string; to?: string; sender?: string; summary?: string }) =>
+      new TextDecoder().decode(
+        imipMail({
+          from: 'a@x',
+          to: 'b@y',
+          method: 'REQUEST',
+          summary: 's',
+          ical: new Uint8Array(),
+          messageId: '<m@x>',
+          date: 0,
+          ...o,
+        }),
+      )
+    for (const bad of [{ to: 'b@y>\r\nBcc: <eve@evil.example' }, { from: 'a@x\n' }, { sender: 'd@x\0' }])
+      assert.throws(
+        () => mail(bad),
+        (e: { code?: string }) => e.code === 'UNSAFE_VALUE',
+        JSON.stringify(bad),
+      )
+    assert.match(mail({ summary: 'x\r\nBcc: eve@evil.example' }), /^Subject: Invitation: x Bcc: eve@evil\.example\r$/m)
+    assert.match(mail({ summary: 'x\0y' }), /^Subject: =\?utf-8\?b\?/m)
+  })
+
   it('runs the imip_send and imip_receive hooks, and reports failures per recipient', async () => {
     const decisions: Record<string, string | undefined> = { send: 'discard', receive: 'discard' }
     const observed: string[] = []

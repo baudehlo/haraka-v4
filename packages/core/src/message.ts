@@ -20,7 +20,11 @@ export interface HeaderView {
   readonly size: number
 }
 
-/** Header edits; each records a change-log entry. Output always uses the live list (01 §10 C3). */
+/**
+ * Header edits; each records a change-log entry. Output always uses the live list (01 §10 C3). `add`, `prepend` and
+ * `insert` throw `UNSAFE_VALUE` (`assertHeaderField`) for a name that is not a field name or a value with a line
+ * break that is not folding, or another control character.
+ */
 export interface HeaderEditor extends HeaderView {
   /** Append at the end of the header block. */
   add(name: string, value: string): void

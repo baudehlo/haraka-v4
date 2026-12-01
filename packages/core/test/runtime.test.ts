@@ -45,6 +45,19 @@ describe('logger', () => {
     assert.equal(c.lines.at(-1), '[CRIT] [C1] [smtp] flat Error: flat')
   })
 
+  it('a CR, LF or CRLF in a message, an error message or a field never starts a line without the id', () => {
+    const c = capture()
+    const l = capture()
+    const log = createLogger({ sinks: [textSink(c.write), logfmtSink(l.write)] }, { conn_id: 'C3' as never })
+    log.info('user=a\r[INFO] [boot] [core] forged', { f: 'x\ry' })
+    const noStack = new Error('bad\n[CRIT] [boot] [core] forged')
+    noStack.stack = undefined
+    log.error('failed', noStack)
+    for (const line of c.lines) assert.match(line, /^\[(INFO|ERROR)\] \[C3\] \[core\] /, line)
+    assert.equal(c.lines.length, 4)
+    for (const line of [...c.lines, ...l.lines]) assert.doesNotMatch(line, /[\r\n]/)
+  })
+
   it('levels: threshold, isLevelEnabled, setLevel shared with children', () => {
     const records: LogRecord[] = []
     const log = createLogger({ sinks: [{ format: 'json', write: (r) => records.push(r) }] }, { scope: 'boot' })

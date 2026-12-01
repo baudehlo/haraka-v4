@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { DirectoryBackend } from '@haraka/auth'
-import { createServiceRef } from '@haraka/core'
+import { assertLineSafe, createServiceRef } from '@haraka/core'
 import type { AccountId, Cancellable, DomainName, HookKernel, Logger, PrincipalId, TraceId } from '@haraka/core'
 import {
   type Collection,
@@ -88,6 +88,7 @@ export function imipMail(o: {
   messageId: string
   date: number
 }): Uint8Array {
+  for (const address of [o.from, o.to, o.sender ?? '']) assertLineSafe(address, 'iMIP address')
   const boundary = `=_${randomBytes(12).toString('hex')}`
   const b64 = Buffer.from(o.ical).toString('base64').replace(/.{76}/g, '$&\r\n')
   const subject = `${SUBJECT[o.method] ?? o.method}: ${o.summary}`.replace(/[\r\n]+/g, ' ')

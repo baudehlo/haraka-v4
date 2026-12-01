@@ -136,8 +136,13 @@ export const formatParamValue = (v: string): string => {
 
 const encoder = new TextEncoder()
 
-/** Folds at 75 octets without splitting a UTF-8 sequence; every line ends in CRLF. */
+/**
+ * Folds at 75 octets without splitting a UTF-8 sequence; every line ends in CRLF. Every content line is written
+ * through here, so a line break or control character that escaped encoding (a URI, a parameter, an unknown value)
+ * is refused: it would start a property of its own.
+ */
 export function foldLine(line: string): string {
+  if (CONTROL.test(line)) throw invalid('syntax', 'control character in a content line')
   const bytes = encoder.encode(line)
   if (bytes.length <= 75) return `${line}\r\n`
   const parts: string[] = []

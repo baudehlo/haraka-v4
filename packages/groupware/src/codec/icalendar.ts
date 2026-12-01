@@ -204,10 +204,10 @@ export function formatIcalProperty(prop: JCalProperty): string {
 
 function formatComponent(comp: JCalComponent, out: string[]): void {
   const [name, props, comps] = comp
-  out.push(`BEGIN:${name.toUpperCase()}\r\n`)
+  out.push(foldLine(`BEGIN:${name.toUpperCase()}`))
   for (const p of props) out.push(formatIcalProperty(p))
   for (const c of comps) formatComponent(c, out)
-  out.push(`END:${name.toUpperCase()}\r\n`)
+  out.push(foldLine(`END:${name.toUpperCase()}`))
 }
 
 /** CRLF line ends, folding at 75 octets, UTF-8 (RFC 5545 §3.1). */

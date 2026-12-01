@@ -62,6 +62,16 @@ describe('Email/set create (RFC 8621 §4.6)', () => {
       .split('\r\n')
       .map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1)])
 
+  it('a control character in a Subject or display name goes out as an encoded word', async () => {
+    const { created } = await create({ from: [{ name: 'Eve\x01', email: 'eve@example.org' }], subject: 'a\0b' })
+    const text = await raw(created?.blobId)
+    const head = text.split('\r\n\r\n')[0] as string
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the assertion is about control characters
+    assert.doesNotMatch(head, /[\x00-\x08\x0b\x0c\x0e-\x1f]/)
+    assert.match(head, /^Subject: =\?UTF-8\?B\?YQBi\?=$/m)
+    assert.match(head, /^From: =\?UTF-8\?B\?RXZlAQ==\?= <eve@example\.org>$/m)
+  })
+
   it('round-trips the convenience properties', async () => {
     const email = {
       from: [{ name: 'Doe, John', email: 'john@example.org' }],

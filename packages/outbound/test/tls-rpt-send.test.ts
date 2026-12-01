@@ -33,6 +33,39 @@ describe('TLS-RPT sending (RFC 8460 §5)', () => {
     assert.equal(parseTlsRptRecord(['v=spf1 -all']), null)
   })
 
+  it("never mails a report to a mailto address with a line break (the TXT record is the remote domain's)", async () => {
+    const collector = new TlsReportCollector(Date.UTC(2026, 10, 28))
+    collector.record({ domain: 'evil.test', policy: null, attempt: attempt('success') })
+    const store = memoryQueue()
+    const dns = zoneResolver({
+      '_smtp._tls.evil.test': {
+        TXT: [
+          'v=TLSRPTv1; rua=mailto:a%40evil.test%3E%0D%0ASubject:%20signed%20by%20you%0D%0A%0D%0Ahi%0D%0A.%0D%0AX:%20%3Cb%40evil.test,mailto:%22a%0D%0AX:%20y%22%40evil.test',
+        ],
+      },
+    })
+    const results = await sendTlsReports(
+      collector,
+      {
+        dns,
+        store,
+        org: { name: 'H', contact: 'p@out.test' },
+        from: 'tlsrpt@out.test',
+        me: 'out.test',
+        sign: async (m) => m,
+      },
+      Date.UTC(2026, 10, 29),
+    )
+    assert.deepEqual(
+      results.map((r) => [r.ok, /^Invalid RFC-5321 address/.test(r.detail)]),
+      [
+        [false, true],
+        [false, true],
+      ],
+    )
+    assert.equal((await store.list({ class: 'report' }, { limit: 5 })).items.length, 0)
+  })
+
   it('POSTs gzipped JSON to https URIs and mails it to mailto URIs; skips domains without a record', async () => {
     const posted: { type: string; json: unknown }[] = []
     const server = http.createServer((req, res) => {

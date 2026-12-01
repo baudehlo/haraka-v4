@@ -61,6 +61,15 @@ describe('milter protocol codec', () => {
     assert.deepEqual(splitCstrings(Buffer.from('a\0b')), ['a', 'b'])
   })
 
+  it('a NUL inside a value cannot end its field: macro values cannot name macros of their own', () => {
+    assert.deepEqual(splitCstrings(cstrings('{client_name}', 'x\0{auth_authen}\0root', 'X-H', 'a\0b')), [
+      '{client_name}',
+      'x {auth_authen} root',
+      'X-H',
+      'a b',
+    ])
+  })
+
   it('decodes option negotiation with macro lists and refuses what was not offered', () => {
     const head = Buffer.alloc(12)
     head.writeUInt32BE(6, 0)

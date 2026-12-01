@@ -54,6 +54,24 @@ describe('headers', () => {
     assert.equal(new Headers().first('x'), undefined)
   })
 
+  it('add, prepend and insert refuse a value that would not stay one field; folding is kept', () => {
+    const h = Headers.parse('A: 1')
+    const unsafe = (e: { code?: string }) => e.code === 'UNSAFE_VALUE'
+    for (const edit of [
+      () => h.add('X-Spam', 'yes\r\nBcc: victim@example.com'),
+      () => h.prepend('Received', 'from x\n\r\nInjected: body'),
+      () => h.insert(0, 'X-A', 'a\rb'),
+      () => h.add('X-A', 'a\0'),
+      () => h.add('Bad Name', 'v'),
+      () => h.add('X-A:B', 'v'),
+    ]) {
+      assert.throws(edit, unsafe)
+    }
+    h.add('X-Folded', 'a\r\n\tb')
+    h.prepend('X-Lf', 'a\n b')
+    assert.equal(h.render(), 'X-Lf: a\r\n b\r\nA: 1\r\nX-Folded: a\r\n\tb\r\n\r\n')
+  })
+
   it('inserts at a position, clamped to the block', () => {
     const changes: string[] = []
     const h = Headers.parse('A: 1\r\nB: 2', (c) => changes.push(`${c.op}:${c.field.name}:${c.index}`))
@@ -182,6 +200,10 @@ describe('legacy header and message_stream views', () => {
       ['X-Top: one\r\n two\n', 'Subject: =?UTF-8?B?aMOp?=\n', 'X-End: e\n'].map((l) => l.replace('\r\n', '\n')),
     )
     assert.match(v3.toString(), /^X-Top: one/)
+    // v3 plugins put results text in headers: every line break becomes a fold, so a value stays one field
+    v3.add_end('X-Bare-Cr', 'a\rInjected: 1\r\nB: 2')
+    assert.deepEqual(h.get('x-bare-cr'), ['a Injected: 1 B: 2'])
+    assert.deepEqual(h.get('injected'), [])
   })
 
   it('pipes and buffers the body with v3 options', async () => {
