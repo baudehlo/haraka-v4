@@ -1,5 +1,6 @@
 import type { EnhancedStatus, Logger, Reply } from '@haraka/core'
 import { createServiceRef } from '@haraka/core'
+import { senderVerified, type UnverifiedPolicy, unverifiedReason } from '@haraka/deliver'
 import type { EnqueueRequest, QueueItem, QueueRecipient, QueueStore } from '@haraka/queue'
 import { recipientDsn } from '@haraka/smtp'
 import { domainOf, envelopeAddress } from './address.ts'
@@ -13,6 +14,7 @@ export interface DsnQueueOptions {
     readonly dsnRet: 'FULL' | 'HDRS'
     readonly dsnMaxFullBytes: number
     readonly maxAgeMs: number
+    readonly dsnUnverified?: UnverifiedPolicy
   }
   readonly log: Logger
   /** Signs a DSN before it is queued (DKIM for `me`, so the report passes DMARC at the sender's provider). */
@@ -54,6 +56,10 @@ const streamOf = (bytes: Uint8Array) =>
 /**
  * Queues one RFC 3464 report of `action` for `subjects` to the item's envelope sender, with its RET and ENVID. A null
  * sender never gets one (RFC 5321 §6.1). The report has a null sender, so it cannot bounce in turn.
+ *
+ * Every DSN this server makes passes here, so the backscatter rule (docs/x-backscatter/DECISIONS.md) lives here too:
+ * an unverified sender never gets a success report, gets failure and delay reports only with `[dsn] unverified =
+ * send`, and then only the headers.
  */
 export async function queueDsn(
   o: DsnQueueOptions,
@@ -64,6 +70,15 @@ export async function queueDsn(
 ): Promise<void> {
   if (subjects.length === 0 || item.mailFrom.isNull()) return
   const s = o.settings()
+  const verified = senderVerified(item)
+  if (!verified && (s.dsnUnverified !== 'send' || action === 'delivered' || action === 'relayed')) {
+    o.log
+      .child({ queue_id: item.id, trace_id: item.traceId, origin: 'outbound' })
+      .notice(
+        `${action} DSN for ${subjects.map((e) => e.rcpt.address.address).join(', ')} to <${item.mailFrom.address}> not sent: ${unverifiedReason(item)}`,
+      )
+    return
+  }
   const recipients: DsnRecipient[] = subjects.map((e) => {
     const orcpt = recipientDsn(e.rcpt.params).orcpt
     return {
@@ -89,7 +104,7 @@ export async function queueDsn(
     ...(item.dsn.envid && { envid: item.dsn.envid }),
     arrivalAt: item.queuedAt,
     recipients,
-    ret: item.dsn.ret ?? s.dsnRet,
+    ret: verified ? (item.dsn.ret ?? s.dsnRet) : 'HDRS',
     original,
     now,
     maxFullBytes: s.dsnMaxFullBytes,
@@ -130,6 +145,8 @@ export interface DsnReporter {
    * that asked for SUCCESS. Call it before recording the outcomes: the queue removes the original once it is final.
    */
   final(item: QueueItem, rcpts: readonly QueueRecipient[]): Promise<void>
+  /** `outbound.ini [dsn] unverified`, for the other automatic replies: vacation responses and relayed SRS bounces. */
+  readonly unverified: UnverifiedPolicy
 }
 
 export const dsnReporterRef = createServiceRef<DsnReporter>('outbound.dsn')
@@ -142,6 +159,9 @@ export function dsnReporter(o: DsnQueueOptions & { readonly now?: () => number }
     return { rcpt: r, reply, diagnostic: reply }
   }
   return {
+    get unverified() {
+      return o.settings().dsnUnverified ?? 'drop'
+    },
     async final(item, rcpts) {
       const at = now()
       const failed = rcpts.filter((r) => r.status === 'bounced' && notifies(r, 'FAILURE'))

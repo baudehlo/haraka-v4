@@ -16,6 +16,7 @@ import {
   type OutgoingMessage,
   SieveMessage,
   srsForward,
+  srsLookup,
   srsReverse,
   vacationReply,
 } from '../src/index.ts'
@@ -63,6 +64,25 @@ function runner(extra: Partial<Parameters<typeof createSieveRunner>[0]> = {}) {
   })
   return { r, store, lines: LINES, sent }
 }
+
+describe('refusal: the Sieve check before acceptance', () => {
+  const script = (source: string) => ({ id: 'main', source })
+  it('finds reject and ereject without sending or tracking anything', async () => {
+    const { r, sent, store } = runner()
+    await store.ensureAccount(ALICE)
+    // RFC 7352 duplicate tracking is a side effect too: a second check sees the message as new again
+    const once = 'require ["reject", "duplicate"]; if not duplicate { reject "Go away."; }'
+    assert.deepEqual(await r.refusal(script(once), input(MAIL)), { action: 'reject', reason: 'Go away.' })
+    assert.deepEqual(await r.refusal(script(once), input(MAIL)), { action: 'reject', reason: 'Go away.' })
+    assert.deepEqual(await r.refusal(script('require "ereject"; ereject "No.";'), input(MAIL)), {
+      action: 'ereject',
+      reason: 'No.',
+    })
+    assert.equal(await r.refusal(script('keep;'), input(MAIL)), null)
+    assert.equal(await r.refusal({ id: '', source: '' }, input(MAIL)), null)
+    assert.deepEqual(sent, [])
+  })
+})
 
 describe('scanner findings', () => {
   it('maps spam notes to a likelihood', () => {
@@ -224,6 +244,17 @@ describe('SRS', () => {
     assert.equal(srsReverse(second, opts), first)
     const third = srsForward(second.replace('@fwd.example', '@hop2.example'), opts)
     assert.match(third, /^SRS1=.{4}=hop1\.example==/)
+  })
+  it('marks the senders of unverified mail with a derived key', () => {
+    const verified = srsForward('user@orig.example', opts)
+    const unverified = srsForward('user@orig.example', opts, false)
+    assert.notEqual(unverified, verified)
+    assert.deepEqual(srsLookup(verified, opts), { address: 'user@orig.example', verified: true })
+    assert.deepEqual(srsLookup(unverified, opts), { address: 'user@orig.example', verified: false })
+    assert.equal(srsReverse(unverified, opts), 'user@orig.example')
+    const s1 = srsForward(srsForward('u@o.example', { ...opts, domain: 'h.example' }), opts, false)
+    assert.equal(srsLookup(s1, opts)?.verified, false)
+    assert.equal(srsLookup(s1, { ...opts, secret: 'other' }), null)
   })
   it('refuses forged, foreign and expired addresses', () => {
     const a = srsForward('user@orig.example', opts)

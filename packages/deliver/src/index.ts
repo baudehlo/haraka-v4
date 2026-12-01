@@ -15,6 +15,7 @@ import type {
   TransformSpec,
   Uid,
 } from '@haraka/core'
+import { createServiceRef } from '@haraka/core'
 import type { AddressResolution, Principal } from '@haraka/auth'
 import type { MessageIndex } from '@haraka/message-index'
 import type { QueueItem } from '@haraka/queue'
@@ -71,6 +72,15 @@ export interface SieveRunner {
     input: SieveInput,
     signal?: Cancellable,
   ): Promise<readonly SieveAction[]>
+  /**
+   * The script's `reject` or `ereject` for this message, found without side effects (no responses sent, nothing
+   * tracked), so the SMTP session can refuse before it accepts (RFC 5429 §2.1.1). Null: the script does not refuse.
+   */
+  refusal?(
+    script: { readonly id: string; readonly source: string },
+    input: SieveInput,
+    signal?: Cancellable,
+  ): Promise<{ readonly action: 'reject' | 'ereject'; readonly reason: string } | null>
 }
 
 export interface SieveInput {
@@ -84,6 +94,8 @@ export interface SieveInput {
   readonly index: MessageIndex
   readonly body: (signal?: Cancellable) => ReadableStream<Uint8Array>
   readonly findings: Readonly<Record<string, unknown>>
+  /** False: automatic replies to the envelope sender are off (unverified sender); vacation sends nothing. */
+  readonly autoReply?: boolean
 }
 
 /** Findings → Inbox | Junk | quarantine | reject (07 §4.1): the delivery-time policy. */
@@ -119,13 +131,35 @@ export interface LmtpStoreTarget {
   readonly pipelining: boolean
 }
 
+/** A message the SMTP session has received but not yet accepted. */
+export interface PendingMessage {
+  readonly mailFrom: Address
+  readonly chunks: readonly Uint8Array[]
+  /** The transaction notes, as the queue item will carry them (Sieve `spamtest` reads them). */
+  readonly notes: Readonly<Record<string, unknown>>
+}
+
 export interface DeliverService {
   deliver(
     item: QueueItem,
     body: ReadableStream<Uint8Array>,
     signal?: Cancellable,
   ): Promise<ReadonlyMap<string, RecipientOutcome>>
+  /**
+   * The refusal delivery would certainly give `rcpt`, found before the SMTP session accepts it: a disabled mailbox
+   * or an alias loop, a full mailbox, and with the message also its size against the quota and the account's Sieve
+   * `reject`/`ereject`. Null when delivery may succeed; unknown addresses are the RCPT check's business.
+   */
+  refusal?(req: {
+    readonly rcpt: Address
+    readonly message: PendingMessage | null
+    readonly log: Logger
+    readonly signal?: Cancellable
+  }): Promise<Reply | null>
 }
+
+/** The delivery step's pre-acceptance check for the SMTP session (provided by the server's `deliver` service). */
+export const recipientCheckRef = createServiceRef<Required<Pick<DeliverService, 'refusal'>>>('deliver.check')
 
 export interface LocalDeliveryContext extends ContextKind<LocalDeliveryCtx<unknown>, LocalDelivery> {}
 
@@ -143,6 +177,16 @@ export interface DeliverHooks {
 
 export { toAddress, splitDetail } from './address.ts'
 export { junkReason } from './classify.ts'
+export {
+  dkimAligned,
+  mayReply,
+  SENDER_AUTH_NOTE,
+  type SenderAuth,
+  senderAuth,
+  senderVerified,
+  type UnverifiedPolicy,
+  unverifiedReason,
+} from './sender.ts'
 export { deliverHookTable, deliveryLogContext, localDeliveryContext } from './hooks.ts'
 export {
   createDeliverService,

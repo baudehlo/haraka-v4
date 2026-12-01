@@ -129,6 +129,9 @@ export interface Mail {
   readonly destination?: Partial<Destination>
   readonly txn?: string
   readonly tenant?: string
+  readonly notes?: QueueItem['notes']
+  /** Set for mail received over SMTP; null (the default) for mail made here. */
+  readonly remoteIp?: string
 }
 
 export const message = (subject = 'hello') =>
@@ -155,8 +158,13 @@ export async function enqueue(store: ReturnType<typeof memoryQueue>, mail: Mail)
         },
       }
     }),
-    notes: {},
-    origin: { session: null, txn: (mail.txn ?? null) as QueueItem['origin']['txn'], remoteIp: null, auth: null },
+    notes: mail.notes ?? {},
+    origin: {
+      session: null,
+      txn: (mail.txn ?? null) as QueueItem['origin']['txn'],
+      remoteIp: mail.remoteIp ?? null,
+      auth: null,
+    },
     dsn: mail.dsn ?? {},
     body: new ReadableStream({
       start(c) {

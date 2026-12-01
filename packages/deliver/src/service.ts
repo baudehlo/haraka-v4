@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto'
 import diagnostics_channel from 'node:diagnostics_channel'
-import type { AccountId, BlobId, Cancellable, Decision, HookKernel, Logger, PrincipalId, QueueId } from '@haraka/core'
+import type {
+  AccountId,
+  BlobId,
+  Cancellable,
+  Decision,
+  HookKernel,
+  Logger,
+  PrincipalId,
+  QueueId,
+  Reply,
+} from '@haraka/core'
 import type { DirectoryBackend } from '@haraka/auth'
 import { messageIndexer } from '@haraka/message-index'
 import type { QueueItem } from '@haraka/queue'
@@ -20,13 +30,15 @@ import type {
   DeliverHooks,
   DeliverService,
   LocalDelivery,
+  PendingMessage,
   LocalRecipient,
   RecipientOutcome,
   SieveAction,
   SieveRunner,
 } from './index.ts'
-import { deferred, failedDsn, fromRefusal, rejected, reply } from './replies.ts'
+import { deferred, failedDsn, fromRefusal, rejected, reply, smtpRefusal } from './replies.ts'
 import { directoryFailure, Resolver } from './resolve.ts'
+import { mayReply, type UnverifiedPolicy } from './sender.ts'
 import type { PostTarget, SharedFolders } from './shared.ts'
 
 /** Alias forwards and Sieve redirects leave through the outbound queue; the server supplies the enqueue. */
@@ -60,6 +72,8 @@ export interface DeliverServiceOptions {
   readonly maxDepth?: number
   /** Name of the Junk mailbox created when an account has no `\Junk` mailbox. Default `Junk`. */
   readonly junkMailbox?: string
+  /** `outbound.ini [dsn] unverified`: with `drop` (the default), vacation sends nothing to an unverified sender. */
+  readonly unverified?: () => UnverifiedPolicy
   readonly now?: () => number
 }
 
@@ -142,7 +156,39 @@ const streamOf = (chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> =>
     },
   })
 
-export function createDeliverService(opts: DeliverServiceOptions): DeliverService {
+type Quota = NonNullable<LocalRecipient['principal']>['quota']
+
+const NO_USAGE = { storage: 0, messages: 0 }
+
+async function usageOf(s: AccountStore, signal?: Cancellable): Promise<{ storage: number; messages: number }> {
+  const root = (await s.quota(signal))[0]
+  return {
+    storage: root?.resources.get('STORAGE')?.usage ?? 0,
+    messages: root?.resources.get('MESSAGE')?.usage ?? 0,
+  }
+}
+
+/** True when `size` more bytes, or one more message, would pass the quota. */
+const exceeds = (quota: Quota, usage: { storage: number; messages: number }, size: number): boolean =>
+  !!quota &&
+  ((quota.storage !== null && usage.storage + size > quota.storage) ||
+    (quota.messages !== null && usage.messages >= quota.messages))
+
+const hasQuota = (quota: Quota) => !!quota && (quota.storage !== null || quota.messages !== null)
+
+function indexOf(chunks: readonly Uint8Array[], internalDate: number) {
+  const hash = createHash('sha256')
+  const builder = messageIndexer.builder()
+  for (const c of chunks) {
+    hash.update(c)
+    builder.push(c)
+  }
+  return builder.end({ blob: hash.digest('hex') as BlobId, internalDate })
+}
+
+const MAILBOX_FULL = reply(552, '5.2.2', 'Mailbox full')
+
+export function createDeliverService(opts: DeliverServiceOptions): Required<DeliverService> {
   const { directory, store, kernel, sieve } = opts
   const now = opts.now ?? Date.now
   const junkName = opts.junkMailbox ?? 'Junk'
@@ -180,19 +226,83 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
     }
   }
 
+  async function refusalOf(
+    local: LocalRecipient,
+    message: PendingMessage | null,
+    size: number,
+    log: Logger,
+    signal?: Cancellable,
+  ): Promise<Reply | null> {
+    const account = local.account as AccountId
+    const principal = local.principal as NonNullable<LocalRecipient['principal']>
+    if (hasQuota(principal.quota)) {
+      let usage = NO_USAGE
+      try {
+        const s = await store.open(account, signal)
+        try {
+          usage = await usageOf(s, signal)
+        } finally {
+          await s.close()
+        }
+      } catch (err) {
+        // no account yet: delivery creates it empty
+        if (!(err instanceof StoreError && err.code === 'STORE_NO_MAILBOX')) throw err
+      }
+      if (exceeds(principal.quota, usage, size)) return MAILBOX_FULL
+    }
+    if (message === null || !sieve?.refusal) return null
+    const script = await sieve.script(account, signal)
+    if (!script) return null
+    try {
+      const r = await sieve.refusal(
+        script,
+        {
+          account,
+          principal: principal.id,
+          log,
+          envelope: { from: message.mailFrom, to: local.address },
+          index: indexOf(message.chunks, now()),
+          body: () => streamOf(message.chunks),
+          findings: message.notes,
+          autoReply: false,
+        },
+        signal,
+      )
+      return r && smtpRefusal(r.reason)
+    } catch (err) {
+      // RFC 5228 §2.10.6: a run-time error means implicit keep, so delivery will not refuse
+      log.info(`sieve check failed, accepting: ${(err as Error).message}`)
+      return null
+    }
+  }
+
   return {
+    async refusal({ rcpt, message, log, signal }) {
+      const x = await new Resolver(resolveOptions, log, null, signal ?? new AbortController().signal).expand(rcpt)
+      if (x.forwards.size) return null
+      const refusals: Reply[] = []
+      for (const o of x.failures) {
+        // an unknown branch may still resolve through a deliver_resolve plugin at delivery time
+        if (o.outcome !== 'rejected' || o.reply.enhanced === '5.1.1') return null
+        refusals.push(o.reply)
+      }
+      const size = message?.chunks.reduce((n, c) => n + c.byteLength, 0) ?? 1
+      for (const local of x.locals.values()) {
+        const r = await refusalOf(local, message, size, log, signal)
+        if (r === null) return null
+        refusals.push(r)
+      }
+      // nothing reached and nothing failed: delivery calls that an alias loop (`aggregate`)
+      if (x.locals.size === 0 && refusals.length === 0) return reply(550, '5.4.6', `<${rcpt.address}>: alias loop`)
+      return refusals[0] ?? null
+    },
+
     async deliver(item, body, signal) {
       const log = opts.log.child({ ...deliveryLogContext(item), origin: 'deliver' })
       if (startChannel.hasSubscribers) startChannel.publish({ queue: item.id })
       const chunks = await readAll(body, signal)
       const size = chunks.reduce((n, c) => n + c.byteLength, 0)
-      const hash = createHash('sha256')
-      const builder = messageIndexer.builder()
-      for (const c of chunks) {
-        hash.update(c)
-        builder.push(c)
-      }
-      const index = builder.end({ blob: hash.digest('hex') as BlobId, internalDate: now() })
+      const index = indexOf(chunks, now())
       const origin: ChangeOrigin = { protocol: 'deliver', session: item.origin.session }
       const target = (rcpt: LocalRecipient): LocalDelivery => ({ item, rcpt, index })
       const resolver = new Resolver(resolveOptions, log, target, signal)
@@ -280,6 +390,7 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
                   index,
                   body: () => streamOf(chunks),
                   findings: item.notes,
+                  autoReply: mayReply(item, opts.unverified?.() ?? 'drop'),
                 },
                 signal,
               )
@@ -456,14 +567,7 @@ export function createDeliverService(opts: DeliverServiceOptions): DeliverServic
       }
 
       async function checkQuota(s: AccountStore, quota: NonNullable<LocalRecipient['principal']>['quota']) {
-        if (!quota || (quota.storage === null && quota.messages === null)) return
-        const root = (await s.quota(signal))[0]
-        const storage = root?.resources.get('STORAGE')?.usage ?? 0
-        const messages = root?.resources.get('MESSAGE')?.usage ?? 0
-        if (
-          (quota.storage !== null && storage + size > quota.storage) ||
-          (quota.messages !== null && messages >= quota.messages)
-        )
+        if (hasQuota(quota) && exceeds(quota, await usageOf(s, signal), size))
           throw new Refusal(rejected(552, '5.2.2', 'Mailbox full'))
       }
 

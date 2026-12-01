@@ -51,6 +51,11 @@ export const outboundConfigShape = {
     /** RFC 3461 RET when the sender gave none. */
     ret: 'enum:FULL|HDRS=HDRS',
     max_full: 'bytes=10MB',
+    /**
+     * Automatic mail to an unverified envelope sender (received unauthenticated, no SPF pass, no aligned DKIM pass):
+     * `drop` logs it instead of sending failure and delay DSNs, vacation responses and relayed SRS bounces.
+     */
+    unverified: 'enum:drop|send=drop',
   },
   tls: {
     mode: 'enum:none|opportunistic|verify=opportunistic',
@@ -123,6 +128,7 @@ export function toSettings(c: OutboundConfig, hostname: string = os.hostname()):
     quarantineAfterCrashes: c.retry.quarantine_after_crashes,
     dsnRet: c.dsn.ret,
     dsnMaxFullBytes: c.dsn.max_full,
+    dsnUnverified: c.dsn.unverified,
     tls: {
       mode: c.tls.mode,
       verifyDomains: c.tls.verify_domains.map((d) => d.toLowerCase()),
