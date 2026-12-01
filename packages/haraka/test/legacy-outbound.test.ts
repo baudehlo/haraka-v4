@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects and plugin params are untyped
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -9,6 +10,7 @@ import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
 import { type MemoryQueue, memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
 import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
 import { createServer } from '../src/create-server.ts'
+import { queueSender } from '../src/legacy/outbound.ts'
 import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
 
@@ -134,5 +136,24 @@ describe('v3 outbound hooks through the real server and outbound runner', () => 
     await send(['slow@far2.test'], 'slow')
     await until(() => (notes.delivered as string[]).includes('slow@far2.test'), 'delivered after the delay')
     assert.equal(notes.delayed, 'far2.test')
+  })
+})
+
+describe('outbound.send_trans_email keeps the transaction notes (v3 todo.js)', () => {
+  it('the queued item carries them as JSON, so outbound hooks read hmail.todo.notes', async () => {
+    const queue = memoryQueue()
+    const send = queueSender(queue, { domain: async () => null })
+    await send({
+      from: 'a@src.test',
+      to: ['b@far.test'],
+      contents: 'Subject: x\n\nbody\n',
+      options: { notes: { queue: { wants: 'lmtp' }, fn: () => 1 } },
+    })
+    await send({ from: 'a@src.test', to: 'c@far.test', contents: 'Subject: y\n\nbody\n', options: undefined })
+    const items = (await queue.list({}, { limit: 10 })).items
+    assert.deepEqual(
+      items.map((i) => i.notes),
+      [{ queue: { wants: 'lmtp' } }, {}],
+    )
   })
 })

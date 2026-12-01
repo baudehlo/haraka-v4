@@ -351,13 +351,17 @@ export class OutboundRunner {
         log,
       )
 
-    const transport = this.#o.transports.get(dest.transport)
+    // an MX marked lmtp (a get_mx answer, an lmtp relay) is spoken to in LMTP, whatever the destination's transport
+    const lmtp = dest.transport === 'smtp' && tls.hosts[0]?.lmtp === true
+    const transportName = lmtp ? 'lmtp' : dest.transport
+    const hosts = lmtp ? tls.hosts.filter((h) => h.lmtp) : tls.hosts
+    const transport = this.#o.transports.get(transportName)
     if (!transport) {
-      const reply = localReply(451, '4.3.5', `no outbound transport '${dest.transport}'`)
+      const reply = localReply(451, '4.3.5', `no outbound transport '${transportName}'`)
       return this.#finish(lease, attempt, all('deferred', reply), null, log)
     }
     const body = await this.#o.store.body(item.id, signal)
-    const result = await transport.deliver(item, tls.hosts, tls.policy, body, log, signal)
+    const result = await transport.deliver(item, hosts, tls.policy, body, log, signal)
     const extra = result as Partial<{
       tlsAttempts: readonly TlsAttempt[]
       peerDsn: boolean
@@ -554,12 +558,7 @@ export class OutboundRunner {
       return { ...r, status: o.status, attempts: r.attempts + 1, lastReply: o.reply, ...delayedDsn }
     })
 
-    await this.#notify(
-      item,
-      'failed',
-      suppressed ? [] : real.filter((e) => notifies(e.rcpt, 'FAILURE')),
-      now,
-    )
+    await this.#notify(item, 'failed', suppressed ? [] : real.filter((e) => notifies(e.rcpt, 'FAILURE')), now)
     await this.#notify(item, 'delayed', delayNotice, now)
     if (!peerDsn)
       await this.#notify(

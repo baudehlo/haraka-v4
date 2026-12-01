@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects and plugin params are untyped
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { Address } from '@haraka/email-address'
@@ -24,7 +25,13 @@ const C = constants as unknown as Record<string, number>
 type Next = (rc?: number, msg?: unknown) => void
 type Method = (this: unknown, next: Next, on: Record<string, any>, params: unknown) => unknown
 
-const binding = { plugin: 'old' as PluginName, scope: { kind: 'server', name: '*' }, args: {}, position: 0, legacy: true }
+const binding = {
+  plugin: 'old' as PluginName,
+  scope: { kind: 'server', name: '*' },
+  args: {},
+  position: 0,
+  legacy: true,
+}
 
 /** A v3 plugin with one method per hook, as loadLegacyPlugin leaves it. */
 const v3 = (methods: Record<string, Method>, shape: 'modern' | 'rfc2821' = 'modern') => ({
@@ -233,7 +240,9 @@ describe('v3 outbound hooks on the HMailItem (hmail.js semantics)', () => {
     const got: unknown[] = []
     for (const [rc, msg] of answers) {
       const { kernel, attempt } = rig({ send_email: (next) => next(rc, msg) })
-      const d = (await kernel.decide('send_email', attempt)).decision as (Decision & { retryAfter?: number }) | undefined
+      const d = (await kernel.decide('send_email', attempt)).decision as
+        | (Decision & { retryAfter?: number })
+        | undefined
       got.push(d && [d.action, d.retryAfter])
     }
     assert.deepEqual(got, [['tempfail', 30], undefined, undefined])
@@ -246,7 +255,10 @@ describe('v3 outbound hooks on the HMailItem (hmail.js semantics)', () => {
       ['[192.0.2.9]', [{ exchange: '192.0.2.9', port: 25 }]],
       ['lmtp://u:p@store.test', [{ exchange: 'store.test', port: 24, lmtp: true, auth: { user: 'u', pass: 'p' } }]],
       [
-        [{ exchange: 'a.test', using_lmtp: true, port: 24, auth_user: 'u', auth_pass: 'p', auth_type: 'plain' }, 'b.test'],
+        [
+          { exchange: 'a.test', using_lmtp: true, port: 24, auth_user: 'u', auth_pass: 'p', auth_type: 'plain' },
+          'b.test',
+        ],
         [
           { exchange: 'a.test', lmtp: true, auth: { user: 'u', pass: 'p', mechanism: 'PLAIN' } },
           { exchange: 'b.test', port: 25 },
@@ -264,7 +276,8 @@ describe('v3 outbound hooks on the HMailItem (hmail.js semantics)', () => {
       const out = await kernel.provide('get_mx', attempt, 'example.test')
       assert.equal(out.value?.length, want.length, JSON.stringify(answer))
       want.forEach((w, i) => {
-        for (const [k, v] of Object.entries(w)) assert.deepEqual((out.value?.[i] as any)[k], v, `${JSON.stringify(answer)} ${k}`)
+        for (const [k, v] of Object.entries(w))
+          assert.deepEqual((out.value as any)[i][k], v, `${JSON.stringify(answer)} ${k}`)
       })
     }
     const deny = rig({ get_mx: (next) => next(C.deny) })
@@ -321,9 +334,10 @@ describe('v3 outbound hooks on the HMailItem (hmail.js semantics)', () => {
     const d = (await kernel.decide('bounce', attempt, reply, attempt.item.rcpts.slice(0, 1))).decision
     assert.equal(d?.action, 'discard')
     assert.ok(err instanceof Error)
+    const bounced = (err as Error & { bounced_rcpt: Address[] }).bounced_rcpt
     assert.equal(err.message, '550 5.1.1 no such user')
     assert.deepEqual(
-      err.bounced_rcpt.map((a: Address) => a.address),
+      bounced.map((a) => a.address),
       ['a@example.test'],
     )
     const cont = rig({ bounce: (next) => next() })
@@ -341,15 +355,10 @@ describe('v3 outbound hooks on the HMailItem (hmail.js semantics)', () => {
     kernel.observe('delivered', attempt, report)
     await new Promise((resolve) => setImmediate(resolve))
     const [host, ip, response, delay, port, mode, ok, secured, authenticated] = params
-    assert.deepEqual([host, ip, response, port, mode, secured, authenticated], [
-      'mx.example.test',
-      '192.0.2.5',
-      'Ok: queued as X1',
-      25,
-      'SMTP',
-      true,
-      false,
-    ])
+    assert.deepEqual(
+      [host, ip, response, port, mode, secured, authenticated],
+      ['mx.example.test', '192.0.2.5', 'Ok: queued as X1', 25, 'SMTP', true, false],
+    )
     assert.ok(delay >= 5 && delay < 60)
     assert.deepEqual(
       ok.map((a: Address) => a.address),
@@ -365,13 +374,17 @@ describe('v3 outbound hooks on the HMailItem (hmail.js semantics)', () => {
         next(C.deny, 'ignored')
       },
     })
-    const out = await kernel.lifecycle('pre_send_trans_email', targetFor('pre_send_trans_email') as never, null as never)
+    const out = await kernel.lifecycle(
+      'pre_send_trans_email',
+      targetFor('pre_send_trans_email') as never,
+      null as never,
+    )
     assert.equal(txn, conn.transaction)
     assert.equal(out.decision, undefined)
   })
 
   it('a v3 hook outside v3.4.2 is not wrapped', () => {
     const { def } = rig({ frobnicate: (next) => next(), tls_cert: (next) => next() })
-    assert.deepEqual(Object.keys(def.hooks), [])
+    assert.deepEqual(Object.keys(def.hooks ?? {}), [])
   })
 })

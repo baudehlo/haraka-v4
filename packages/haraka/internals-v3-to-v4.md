@@ -154,12 +154,12 @@ kinds with typed decisions (`packages/core/src/hooks.ts`, `decision.ts`; WP0 REA
 
 | Kind | Semantics | v3 hooks that became it |
 | --- | --- | --- |
-| `decide` | series; first decision wins | `connect`, `helo`, `ehlo`, `mail`, `rcpt`, `rcpt_ok`, `data`, `data_post`, `vrfy`, `noop`, `unrecognized_command`, `deny`, outbound `send_email`, `deferred` |
+| `decide` | series; first decision wins | `connect`, `helo`, `ehlo`, `mail`, `rcpt`, `rcpt_ok`, `data`, `data_post`, `vrfy`, `noop`, `unrecognized_command`, `deny`, outbound `send_email`, `deferred`, `bounce` |
 | `provide` | series; first value or refusal wins | `lookup_rdns`, `queue`, `queue_outbound`, `get_mx` |
 | `transform` | each handler gets the previous value | `capabilities`; new: `rcpt_rewrite`, `body_filter`, outbound `route`, `tls_policy` |
 | `check` | parallel inside a decide phase; returns findings, policy decides | new (`defineCheck`) |
 | `lifecycle` | every handler, in order, awaited, no verdict | `connect_init`, `rset`, `quit`, `reset_transaction`, `init_master`, `init_child`, `pre_send_trans_email` |
-| `observe` | after the reply is written; never delays the protocol | `queue_ok`, `disconnect`, `log`, outbound `bounce`, `delivered`; new `delayed` |
+| `observe` | after the reply is written; never delays the protocol | `queue_ok`, `disconnect`, `log`, outbound `delivered`; new `delayed` |
 
 | v3 `next(…)` | v4 return |
 | --- | --- |
@@ -210,7 +210,10 @@ kinds with typed decisions (`packages/core/src/hooks.ts`, `decision.ts`; WP0 REA
   a port of `run_hooks`/`run_next_hook`, differential-tested against v3's own `plugins.js`) runs that plugin's methods
   with v3's `next()` semantics on the compat `Connection`. The verdict travels beside the decision, so the reply comes
   from v3's `*_respond` matrix (`legacyReplyTable`, oddities included, S7).
-- `paramsFor` rebuilds v3's positional hook params; address objects are reshaped per plugin (`modern` or `rfc2821`).
+- `v3Hooks` (`packages/haraka/src/legacy/hooks.ts`) is one table of every hook v3.4.2 runs: the compat object v3
+  passed (`connection`, `server`, or an `HMailItem`), its positional params, and how v3's `<hook>_respond` read the
+  verdict where that differs from the generic mapping. A v3 hook outside it is not wrapped. Address objects are
+  reshaped per plugin (`modern` or `rfc2821`). `legacy-hooks.test.ts` runs a plugin on every row.
 - The compat `Connection` (`packages/haraka/src/legacy/compat.ts`, a subclass of `packages/legacy/src/connection.ts`)
   and `Transaction` are views: prototype accessors (`stateAccessors` in `packages/legacy/src/state.ts`) read the v4
   session's state. `transaction.header` and `message_stream` are adapters over the one v4 header list and body
@@ -222,11 +225,13 @@ kinds with typed decisions (`packages/core/src/hooks.ts`, `decision.ts`; WP0 REA
 - `server.notes`, `server.cluster` and the v3 logger are provided per process (`legacyRegistry.server`).
 - Not wired for v3 plugins: parsed `transaction.body`, attachment hooks, `add_body_filter`, `set_banner`, the
   `transaction.parse_body` path.
-- Not built: the v3 `HMailItem` view for outbound hooks. `LegacyHMailItem` is only a type
-  (`packages/legacy/src/compat.ts`), and a delivery context has no compat object, so a v3 plugin's `get_mx`,
-  `send_email`, `deferred`, `bounce` or `delivered` handler throws inside the legacy wrapper. On `get_mx`/`send_email`
-  that is a plugin crash, so every attempt defers (451). On `bounce`/`delivered` it is only logged. The native
-  `queue/smtp_forward` port implements `get_mx` (P26).
+- Outbound hooks (`send_email`, `get_mx`, `deferred`, `bounce`, `delivered`) run on `HMailItem`
+  (`packages/legacy/src/hmail.ts`), one per delivery attempt: `todo` (`domain`, `mail_from`, `rcpt_to`, haraka-notes
+  `notes` from the queued item, `queue_time`, `uuid` = queue id), `num_failures`, `filename` = queue id; `path` is
+  null. `get_mx` answers go through v3's `HarakaMx`. v3 verdicts: `send_email` DELAY only; `deferred` OK drops,
+  DENYSOFT `<s>` reschedules; `bounce` anything but CONT sends no DSN (docs/x-outhooks/DECISIONS.md X1–X8).
+- A plugin that calls `register_hook` after `register()` returns (elasticsearch, after its ES ping) is not seen: the
+  hooks are read once at load.
 
 Parity per bundled plugin, with the test behind each row: [docs/x-parity/parity.md](../../docs/x-parity/parity.md).
 The test kit `haraka-test-fixtures` is reimplemented over the compat objects in `packages/testing`.
@@ -311,7 +316,7 @@ Every attempt ends in terminal events that cover each recipient once (below). A 
 | `flush_queue:302` (SIGHUP, `--qunstick`) | `QueueStore.retryNow` via `POST /api/v1/queue/retry` | |
 | `list_queue:111`, `stat_queue:119` (`--qlist`, `--qstat` read the directory) | `QueueStore.list`/`stats`/`get` via `GET /api/v1/queue`, `/queue/stats`, `/queue/:id` | Paged list with filters (`class`, `domain`, `from`, `rcpt`, `state`, `older_than`); `DELETE /queue/:id`; `POST /queue/suspend` per destination (new) |
 | `send:182`, `send_email_respond:205` (DELAY) | `send_email` decide in `#run`; `#delay` | DELAY is `tempfail` with `retryAfter`: recipients untouched, one `delayed` event (O20) |
-| `get_mx:219`, `get_mx_respond:224`, `get_mx_error:273`, haraka-net-utils `get_mx` | `#route` in `runner.ts`; `resolveMx`, `resolveHost`, `sortMx` in `mx.ts` | NXDOMAIN and Null MX bounce; every other DNS error defers, even a throwing resolver (O2, v3 #3516). Null MX only when every record is `.` (O3). Implicit MX (O4). DNS goes through `dnsServiceRef` |
+| `get_mx:219`, `get_mx_respond:224`, `get_mx_error:273`, haraka-net-utils `get_mx` | `#route` in `runner.ts`; `resolveMx`, `resolveHost`, `sortMx` in `mx.ts`; v3 answers: `mxHosts` (`packages/legacy/src/hmail.ts`) | NXDOMAIN and Null MX bounce; every other DNS error defers, even a throwing resolver (O2, v3 #3516). Null MX only when every record is `.` (O3). Implicit MX (O4). DNS goes through `dnsServiceRef` |
 | `found_mx:290` (`resolve_mx_hosts`, `inet_prefer`) | `resolveHost`, `address_preference` | Default `prefer-ipv4` (O5); every address of every MX is tried |
 | `try_deliver:324` (`local_mx_ok`, next MX on connect failure) | `SmtpTransport.deliver` (`transport.ts`) | Loopback/link-local MX skipped (O6). Connection, greeting, EHLO and TLS failures move to the next address; MAIL/RCPT/DATA replies are final for the attempt (O7). After a partly sent body the attempt defers and the next MX waits for the next attempt (O8) |
 | `try_deliver_host_on_socket:382` (580 lines: an inline client state machine) | `SmtpClient` (`packages/outbound/src/client.ts`) over `SmtpClientEngineImpl` (`packages/smtp/src/client-engine.ts`) | The engine is sans-IO like the server's. EHLO→HELO fallback, LHLO, STARTTLS + re-EHLO, AUTH PLAIN/LOGIN, PIPELINING groups MAIL+RCPT*+DATA when offered (O11; v3 sent one command at a time), SIZE/8BITMIME/SMTPUTF8/DSN/REQUIRETLS only where offered, RFC 5321 §4.5.3.2 timeouts. DATA, not BDAT (O12). Dot-stuffing turns bare CR/LF into CRLF so no relay forwards a smuggled terminator |
@@ -321,14 +326,14 @@ Every attempt ends in terminal events that cover each recipient once (below). A 
 | `temp_fail:1358`, `deferred_respond:1372` | `#finish`: `classify` + `planRetry` (`classify.ts`), `deferred` decide hook | Replies classified (greylist, throttle, dns, connection, timeout, tls, protocol, transient, permanent); greylist waits at least 5 min, throttle 10 min; ±10% jitter (O15). A throttle reply halves the destination's limit, each success gives one slot back (O14). `deferred` must return `discard` to drop mail; v3 deleted on any non-CONT/DENYSOFT (#17, O21) |
 | `convert_temp_failed_to_bounce:1348` (past `temp_fail_intervals`) | expiry in `#finish` | Past `retry.schedule` or `retry.max_age` (5 d) the recipient bounces 5.4.7 with the last error |
 | `bounce:1253`, `bounce_respond:1275`, `populate_bounce_message:977`, `double_bounce:1311` | `bounce` observe hook; `queueDsn` (`dsn-queue.ts`), `buildDsn` (`dsn.ts`) | RFC 3464 in RFC 6522 multipart/report; RFC 6533 for UTF-8 recipients; `Auto-Submitted: auto-replied`; RET absent → `dsn.ret` (HDRS); FULL capped at `dsn.max_full` (O23). NOTIFY honoured, one delay DSN after `retry.delay_notice` (4 h), `relayed` DSNs (O24). DSNs are queue items of class `dsn` (class `local` when the sender has a mailbox here, S22), DKIM-signed for `main.me` when keys exist (O33a). Null-sender mail is never bounced (O25); v3's `double_bounce` only logged and unlinked |
-| `bounce_message`, `bounce_message_html`, `bounce_message_image` templates | none | Fixed text. A `bounce` hook cannot suppress the DSN in v4 (it is `observe`) |
+| `bounce_message`, `bounce_message_html`, `bounce_message_image` templates | none | Fixed text. A `bounce` hook suppresses the DSN with `discard` (v3: any verdict but CONT); it runs before the DSN is queued |
 | `get_force_tls:1414`, `tls.js` `get_tls_options:39`, `[outbound]` in tls.ini, `no_tls_hosts`/`force_tls_hosts` | `basePolicy`, `filterMx` (`tls-policy.ts`), `tls_policy` hook, `planTls` (`packages/smtp/src/client-policy.ts`) | Strictest wins: `[tls] mode` (`none`, `opportunistic`, `verify`), `verify_domains`, `no_tls_domains`, MTA-STS, DANE, REQUIRETLS (O26) |
 | `check_tls_nogo:52`, `mark_tls_nogo:67` (Redis: skip TLS for a failing host for 7 days) | cleartext fallback on a new connection, per attempt (O27) | No memory of TLS failures; a policy that requires TLS never falls back |
 | none in v3.4.2 core or bundled plugins | MTA-STS (`mta-sts.ts`, RFC 8461, O28), DANE (`dane.ts`, `stubResolver` in `packages/outbound/src/dns/`, RFC 7672, O37–O39), REQUIRETLS (RFC 8689, O29), `TLS-Required: No` (O41), TLS-RPT collection and daily sending (`tls-rpt.ts`, `tls-rpt-send.ts`, O30, O42) | MTA-STS policies cached in KV when a KV service exists |
 | `get_mx` OK with `auth_user`/`auth_pass`, `smtp_forward` for outbound | `outbound.ini [relay]` (`host`, `port`, `user`, `pass`, `lmtp`, `implicit_tls`) for all non-local mail; `route` hook per destination; `get_mx` returning `MxHost.auth` (O32) | A refused AUTH to a relay defers, never bounces (O17). AUTH CRAM-MD5 is not offered |
-| `mx.using_lmtp`, `queue/lmtp` | transport `lmtp` (built-in `SmtpTransport` in LMTP mode); native `queue/lmtp` queues with that transport (P17) | Per-recipient LMTP replies. Unix-socket `path` targets are not supported |
+| `mx.using_lmtp`, `queue/lmtp` | transport `lmtp` (built-in `SmtpTransport` in LMTP mode), also for an MX with `lmtp` (a `get_mx` answer); native `queue/lmtp` queues with that transport (P17) | Per-recipient LMTP replies. Unix-socket `path` targets are not supported |
 | `queue/lmtp` or `smtp_forward` to a separate mailbox server | class `local` → `startLocalDelivery` (`packages/deliver/src/worker.ts`) → `DeliverService` (`service.ts`) → `AccountStore.append` | Built-in `deliver` service (`packages/haraka/src/deliver-service.ts`). Resolve (aliases, lists, forwards, catch-all), Sieve, classify (Junk), quota, store. Local bounces go through outbound's DSN builder (`dsnReporterRef`, W1–W5). An external store over LMTP: `createLmtpStoreTransport` (`lmtp-out.ts`) |
-| `pre_send_trans_email` | declared (`lifecycle`) in the hook table | Not run yet: the core default enqueues without calling it |
+| `pre_send_trans_email` | `lifecycle` in `SessionDriver.#queue` | Runs on relayed mail before the core enqueue, verdicts ignored as in v3. Not for mail plugins send with `outbound.send_email`, nor DSNs |
 | `received_header` (`Received: (Haraka outbound)` on relayed mail) | none | The inbound `Received` field already names the submission |
 | `notes.outbound_helo`, `mx.bind_helo` | `[main] me` for every connection | Per-MX HELO is not built; `MxHost.bindIp` sets the source address |
 | `cfg.disabled` | `[main] enabled` | |
@@ -354,13 +359,13 @@ Every attempt ends in terminal events that cover each recipient once (below). A 
 
 | v3 hook (on `HMailItem`) | v4 hook (`OutboundHooks` in `packages/queue/src/outbound.ts`) | Kind |
 | --- | --- | --- |
-| `pre_send_trans_email` | `pre_send_trans_email` | lifecycle (not run yet) |
+| `pre_send_trans_email` | `pre_send_trans_email` | lifecycle |
 | `send_email` | `send_email` | decide: `accept`, `tempfail` (with `retryAfter` = DELAY) |
 | none | `route` | transform `Destination` (relay, transport, class) |
 | `get_mx` | `get_mx` | provide `MxHost[]`, or `reject`/`tempfail` |
 | none | `tls_policy` | transform `TlsPolicy` |
-| `deferred` | `deferred` | decide: only `discard` drops |
-| `bounce` | `bounce` | observe |
+| `deferred` | `deferred` | decide: `discard` drops; `tempfail` with `retryAfter` sets the next attempt |
+| `bounce` | `bounce` | decide: `discard` sends no DSN; runs before the DSN is queued |
 | `delivered` | `delivered` | observe |
 | none | `delayed` | observe |
 
@@ -379,8 +384,9 @@ Contract (TSDoc on `AttemptEnd` and `QueueStore`, checked by `conformance/server
 4. No event fires twice for one attempt and recipient, so a counter raised at attempt start (limit's outbound
    concurrency, postshiba-08) can be lowered on these events and never leaks. v3 had no such rule.
 
-Order inside `#finish` (O18): DSNs enqueued → `complete`/`defer` durable → `delivered`/`bounce` hooks. `deferred` runs
-before the state is written, because `discard` changes it. A crash between steps may repeat a DSN, never lose one.
+Order inside `#finish` (O18): `deferred` and `bounce` decide hooks → DSNs enqueued → `complete`/`defer` durable →
+`delivered` hook. `deferred` and `bounce` run before the state is written, because their verdicts change it. A crash
+between steps may repeat a DSN or one of those hooks, never lose a DSN.
 Gap: outbound does not fire the `deferred` hook for a lease the store expired after a crash (the store records it).
 
 ### Queue store internals (`packages/queue/src/fs-store.ts`)
@@ -446,12 +452,13 @@ side by side.
   or a service's `http` mounts.
 - Parsed `transaction.body`, attachment hooks, body filters and banners for v3 plugins; the native `body_filter` and
   `rcpt_rewrite` hooks are declared but not run yet. `tls_cert` is declared and not run.
-- The v3 `HMailItem` view for v3 outbound hook plugins (see "How v3 plugins still run").
+- `hmail.path` (no file per message), late `register_hook` calls, and `pre_send_trans_email` for plugin-sent mail
+  and DSNs (see "How v3 plugins still run").
 - Spooling bodies to disk (`spool_after`); v3's default never spooled either.
 - `config/tls/` per-host certificate scan, OCSP stapling, dhparam: certificates come from `CertStore`s.
 - TLS NO-GO memory in Redis (`mark_tls_nogo`): opportunistic TLS falls back per connection.
 - Outbound AUTH CRAM-MD5, per-MX HELO (`bind_helo`, `notes.outbound_helo`), `always_split`, the outbound
-  `Received` header, bounce message templates, suppressing a bounce from the `bounce` hook.
+  `Received` header, bounce message templates.
 - `queue/smtp_bridge` and vpopmaild CRAM-MD5: both need the client's password after the session (P15, P24).
 - AUTH PLAIN/LOGIN without TLS on private networks.
 - `notes.auth_passwd` (P15).

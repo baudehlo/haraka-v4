@@ -1,11 +1,5 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 compat objects are untyped
-import {
-  type Decision,
-  discard,
-  type RecordedDecision,
-  reject,
-  tempfail,
-} from '@haraka/core'
+import { type Decision, discard, type RecordedDecision, reject, tempfail } from '@haraka/core'
 import {
   type AddressShape,
   bounceParams,

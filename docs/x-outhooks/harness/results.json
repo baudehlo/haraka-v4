@@ -1,0 +1,102 @@
+[
+  {
+    "plugin": "relay",
+    "hooks": "get_mx (force_routing)",
+    "ok": true,
+    "smtp": "220 250 250 250 354 250 221",
+    "delivered": 1,
+    "problems": [],
+    "errors": [],
+    "outbound": [
+      "[INFO] [boot] [relay] registered hook get_mx to relay.force_routing priority 0",
+      "delivered 1 recipient(s) to 127.0.0.1[127.0.0.1]"
+    ]
+  },
+  {
+    "plugin": "recipient-routes",
+    "hooks": "get_mx (file routes, smtp:// URL)",
+    "ok": true,
+    "smtp": "220 250 250 250 354 250 221",
+    "delivered": 1,
+    "problems": [],
+    "errors": [],
+    "outbound": ["delivered 1 recipient(s) to 127.0.0.1[127.0.0.1]"]
+  },
+  {
+    "plugin": "recipient-routes (lmtp)",
+    "hooks": "get_mx (per-address lmtp:// route)",
+    "ok": true,
+    "smtp": "220 250 250 250 354 250 221",
+    "delivered": 1,
+    "problems": [],
+    "errors": [],
+    "outbound": ["delivered 1 recipient(s) to 127.0.0.1[127.0.0.1]"]
+  },
+  {
+    "plugin": "qmail-deliverable",
+    "hooks": "get_mx (hmail.todo.notes queue.wants=lmtp, next_hop) after rcpt + queue through outbound.send_trans_email",
+    "ok": true,
+    "smtp": "220 250 250 250 354 250 221",
+    "delivered": 1,
+    "problems": [],
+    "errors": [],
+    "outbound": ["delivered 1 recipient(s) to 127.0.0.1[127.0.0.1]"]
+  },
+  {
+    "plugin": "limit",
+    "hooks": "send_email (DELAY over the outbound limit), delivered/deferred/bounce (decrement)",
+    "ok": true,
+    "smtp": "220 250 250 250 354 250 221 220 250 250 250 354 250 221 220 250 250 250 354 250 221",
+    "delivered": 3,
+    "problems": [],
+    "errors": [],
+    "outbound": [
+      "[INFO] [boot] [limit] registered hook delivered to limit.outbound_decrement priority 0",
+      "[INFO] [boot] [limit] registered hook deferred to limit.outbound_decrement priority 0",
+      "delivered 1 recipient(s) to 127.0.0.1[127.0.0.1]",
+      "delayed 1s by send_email",
+      "delivered 1 recipient(s) to 127.0.0.1[127.0.0.1]"
+    ]
+  },
+  {
+    "plugin": "outbound-rate-limit",
+    "hooks": "send_email, delivered/deferred/bounce",
+    "ok": true,
+    "smtp": "220 250 250 250 354 250 221",
+    "delivered": 1,
+    "problems": [],
+    "errors": [],
+    "outbound": [
+      "[INFO] [boot] [outbound-rate-limit] registered hook delivered to outbound-rate-limit.decrement_limit priority 0",
+      "[INFO] [boot] [outbound-rate-limit] registered hook deferred to outbound-rate-limit.decrement_limit priority 0",
+      "delivered 1 recipient(s) to 127.0.0.1[127.0.0.1]"
+    ]
+  },
+  {
+    "plugin": "elasticsearch",
+    "hooks": "delivered, deferred, bounce (log_delivery, log_delay, log_bounce)",
+    "ok": false,
+    "smtp": "220 250 250 250 354 250 221",
+    "delivered": 1,
+    "problems": ["no Delivered document indexed (0 requests)"],
+    "errors": [],
+    "outbound": [
+      "[INFO] [boot] [elasticsearch] registered hook delivered to elasticsearch.log_delivery priority 0",
+      "[INFO] [boot] [elasticsearch] registered hook deferred to elasticsearch.log_delay priority 0",
+      "delivered 1 recipient(s) to 127.0.0.1[127.0.0.1]"
+    ]
+  },
+  {
+    "plugin": "vmta",
+    "hooks": "pre_send_trans_email (before_send), queue_outbound",
+    "ok": true,
+    "smtp": "220 250 250 250 354 250 221",
+    "delivered": 1,
+    "problems": [],
+    "errors": [
+      "plugin vmta throw in hook queue_outbound (on_error=continue)",
+      "plugin vmta throw in hook pre_send_trans_email (on_error=continue)"
+    ],
+    "outbound": ["delivered 1 recipient(s) to 127.0.0.1[127.0.0.1]"]
+  }
+]

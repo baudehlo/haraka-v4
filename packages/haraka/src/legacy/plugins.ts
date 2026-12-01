@@ -1,12 +1,5 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 plugin objects are untyped
-import type {
-  Action,
-  Decision,
-  PluginDefinition,
-  PluginBinding,
-  Session,
-  Transaction,
-} from '@haraka/core'
+import type { Action, Decision, PluginDefinition, PluginBinding, Session, Transaction } from '@haraka/core'
 import { PluginError } from '@haraka/core'
 import {
   type AddressShape,

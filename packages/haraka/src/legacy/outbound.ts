@@ -44,7 +44,9 @@ export function queueSender(queue: QueueStore, rules: Pick<DeliveryRules, 'domai
         mailFrom: address(from),
         mailParams: {},
         rcpts,
-        notes: jsonNotes(((options as { notes?: Record<string, unknown> } | undefined)?.notes ?? {}) as Record<string, unknown>),
+        notes: jsonNotes(
+          ((options as { notes?: Record<string, unknown> } | undefined)?.notes ?? {}) as Record<string, unknown>,
+        ),
         origin: { session: null, txn: null, remoteIp: null, auth: null },
         dsn: {},
         body: new ReadableStream<Uint8Array>({

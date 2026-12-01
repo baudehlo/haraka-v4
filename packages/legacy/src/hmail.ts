@@ -15,9 +15,9 @@ const address = (a: { readonly address: string }, shape: AddressShape) =>
  * HMailItem: plugins and loggers identify it by constructor name. The queue item is immutable, so `todo.notes` edits
  * last for this attempt only.
  */
-// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: the log methods are installed on the prototype below
+// The log methods are installed on the prototype below.
 export interface HMailItem extends LegacyLogMethods {}
-// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: see the interface
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: the interface declares the prototype's log methods
 export class HMailItem implements LegacyHMailItem {
   readonly item: QueueItem
   readonly todo: LegacyHMailItem['todo']
@@ -40,7 +40,9 @@ export class HMailItem implements LegacyHMailItem {
       queue_time: item.queuedAt,
       domain: item.destination.domain,
       mail_from: address(item.mailFrom, shape),
-      rcpt_to: item.rcpts.filter((r) => r.status === 'pending' || r.status === 'deferred').map((r) => address(r.address, shape)),
+      rcpt_to: item.rcpts
+        .filter((r) => r.status === 'pending' || r.status === 'deferred')
+        .map((r) => address(r.address, shape)),
       notes: this.notes,
       uuid: item.id,
       force_tls: false,
@@ -53,10 +55,10 @@ const hmails = new WeakMap<DeliveryAttempt, Map<AddressShape, HMailItem>>()
 
 /** One HMailItem per attempt and address shape, so a plugin's `todo.notes` edits reach its later hooks. */
 export function hmailFor(attempt: DeliveryAttempt, shape: AddressShape): HMailItem {
-  let byShape = hmails.get(attempt)
-  if (byShape === undefined) hmails.set(attempt, (byShape = new Map()))
-  let hmail = byShape.get(shape)
-  if (hmail === undefined) byShape.set(shape, (hmail = new HMailItem(attempt, shape)))
+  const byShape = hmails.get(attempt) ?? new Map<AddressShape, HMailItem>()
+  hmails.set(attempt, byShape)
+  const hmail = byShape.get(shape) ?? new HMailItem(attempt, shape)
+  byShape.set(shape, hmail)
   return hmail
 }
 
