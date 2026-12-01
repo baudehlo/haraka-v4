@@ -20,6 +20,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-4 | High (7.5) | No connection caps on SMTP, LMTP, ManageSieve listeners; IMAP/POP3 per-IP caps bypassed over IPv6 | Fixed: per-listener and per-address caps in the wire driver |
 | SI-5 | High (7.5) | SMTP message bodies held in memory without a process-wide bound | Fixed: `max_message_memory` budget, 452 4.3.1 past it |
 | SI-6 | High (7.5) | Unbounded literal bytes before authentication (ManageSieve), 16 MB per command (IMAP) | Fixed: one literal budget per command, 8 KiB before authentication |
+| SI-7 | Medium (5.3) | SMTP header block re-read per chunk (quadratic in the head up to 1 MiB) | Fixed: scan only the new chunk and 3 bytes before it |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -185,3 +186,19 @@ covers every site. Findings stay in this repo (no public issues).
 - **Checked and sound:** POP3 has no literals and caps lines (`max_line`, `max_auth_line`); SMTP caps command lines
   (512) and SASL lines (12288, RFC 4954); the IMAP framer caps lines (64 KiB), literals per command (64) and refuses
   non-synchronizing literals over 4096 bytes under LITERAL-.
+
+## SI-7 SMTP header block re-scanned on every chunk — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L = 5.3 (CPU per connection; an unauthenticated client).
+- **Class:** incremental parsing that re-reads what it already read. Until the blank line after the header block
+  arrives, `MessageBody.push` concatenated every chunk so far (up to 1 MiB) and searched it again, so a header block
+  sent in small TCP segments cost the square of its size: 1 MiB in 64-byte chunks is about 8 GB of copying.
+- **Fix:** `#findSeparator` searches only the new chunk plus the 3 bytes kept from the previous one (a CRLFCRLF can
+  span chunks); the head is joined once, when the separator is found.
+- **Tests:** `packages/haraka/test/units.test.ts` `finds the blank line one byte at a time, and scans a long header
+  block in linear time` (byte-by-byte, a separator split across chunks, 1 MiB of 64-byte chunks, a blank line past
+  the 1 MiB limit).
+- **Checked and sound:** the SMTP engine's DATA scanner (one pass per chunk, carries at most a CR or a line-start dot),
+  dot-unstuffing and the end-of-data terminator, the bare-LF rule (`\n.\r\n` cannot end DATA: smuggling regression
+  tests in `packages/smtp/test`), BDAT chunk accounting, 8 KiB cap on bytes pipelined after end of data, early
+  talkers, the 512-octet command line and 12288-octet SASL line limits.

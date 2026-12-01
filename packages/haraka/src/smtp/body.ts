@@ -3,6 +3,7 @@ import { type MimeBody, type MimeTree, messageIndexer } from '@haraka/message-in
 import { type HeaderChange, Headers } from './headers.ts'
 
 const SEPARATOR = Buffer.from('\r\n\r\n')
+const EMPTY_TAIL = Buffer.alloc(0)
 /** v3 `headers.max_lines` × a generous line: a header block longer than this is treated as body. */
 const MAX_HEADER_BYTES = 1 << 20
 
@@ -45,6 +46,8 @@ export class MessageBody implements MimeBody {
   /** Offset of the first body byte, after the blank line; 0 until the header block is parsed. */
   #bodyStart = 0
   #parsed = false
+  /** The last bytes scanned for the blank line: it may start in one chunk and end in the next. */
+  #tail: Buffer = EMPTY_TAIL
   #headers: Headers | null = null
   #tree: Promise<MimeTree> | null = null
   readonly #onChange: ((change: HeaderChange) => void) | undefined
@@ -82,7 +85,7 @@ export class MessageBody implements MimeBody {
     const before = this.#size
     this.#chunks.push(buf)
     this.#size += buf.length
-    if (!this.#parsed && before < MAX_HEADER_BYTES) this.#findSeparator(before)
+    if (!this.#parsed && before < MAX_HEADER_BYTES) this.#findSeparator(before, buf)
   }
 
   end(): void {
@@ -90,15 +93,23 @@ export class MessageBody implements MimeBody {
     if (!this.#parsed) this.#parseHeaders(this.#size, this.#size)
   }
 
-  #findSeparator(from: number): void {
-    const start = Math.max(0, from - 3)
-    const head = this.#slice(0, Math.min(this.#size, MAX_HEADER_BYTES))
-    if (head.length >= 2 && head[0] === 0x0d && head[1] === 0x0a) {
+  /**
+   * Looks for the blank line in the new chunk and the 3 bytes before it only, so a header block that arrives in many
+   * small chunks costs linear time (re-reading the whole head per chunk was quadratic up to MAX_HEADER_BYTES).
+   */
+  #findSeparator(from: number, chunk: Buffer): void {
+    const probe = this.#tail.length ? Buffer.concat([this.#tail, chunk]) : chunk
+    const base = from - this.#tail.length
+    if (base === 0 && probe.length >= 2 && probe[0] === 0x0d && probe[1] === 0x0a) {
       this.#parseHeaders(0, 2)
       return
     }
-    const at = head.indexOf(SEPARATOR, start)
-    if (at >= 0) this.#parseHeaders(at, at + 4)
+    const at = probe.indexOf(SEPARATOR)
+    if (at >= 0 && base + at + 4 <= MAX_HEADER_BYTES) {
+      this.#parseHeaders(base + at, base + at + 4)
+      return
+    }
+    this.#tail = Buffer.from(probe.subarray(Math.max(0, probe.length - 3)))
   }
 
   #parseHeaders(end: number, bodyStart: number): void {
