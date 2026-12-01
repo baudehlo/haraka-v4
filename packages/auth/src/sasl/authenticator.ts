@@ -148,13 +148,12 @@ export class Authenticator {
   }
 
   /**
-   * A login: found, an individual, enabled. Shared accounts (support@) never authenticate; members reach them with
-   * their own logins (SH9).
+   * A login: found and an individual. Shared accounts (support@) never authenticate; members reach them with their own
+   * logins (SH9). Callers say `disabled` only after the credential checked out, so only its holder learns it.
    */
-  async #principal(username: string, signal?: Cancellable): Promise<Principal | AuthFailureReason> {
+  async #principal(username: string, signal?: Cancellable): Promise<Principal | 'unknown-user'> {
     const principal = await this.directory.lookup(username, signal)
-    if (principal?.kind !== 'individual') return 'unknown-user'
-    return principal.disabled ? 'disabled' : principal
+    return principal?.kind === 'individual' ? principal : 'unknown-user'
   }
 
   /** RFC 4616 §2: an authzid naming another identity is refused unless it resolves to the same principal. */
@@ -179,9 +178,13 @@ export class Authenticator {
       const refused = await this.throttled(ctx, username, signal)
       if (refused) return refused
       const principal = await this.#principal(username, signal)
-      if (typeof principal === 'string') return this.fail(ctx, username, mechanism, principal)
+      if (typeof principal === 'string') {
+        await this.directory.decoyPassword?.(password, signal)
+        return this.fail(ctx, username, mechanism, principal)
+      }
       const check = await this.directory.verifyPassword(principal.id, password, signal)
       if (!check.ok) return this.fail(ctx, username, mechanism, 'bad-credentials')
+      if (principal.disabled) return this.fail(ctx, username, mechanism, 'disabled')
       const credential = check.credential ?? 'password'
       if (credential === 'app-password') {
         const scopes = check.scopes ?? []
@@ -232,6 +235,7 @@ export class Authenticator {
       if (!ok || (this.policy.totpBlocksPasswords && (await this.hasTotp(principal.id, signal)))) {
         return this.fail(ctx, username, 'CRAM-MD5', 'bad-credentials')
       }
+      if (principal.disabled) return this.fail(ctx, username, 'CRAM-MD5', 'disabled')
       return this.succeed(ctx, principal, username, 'CRAM-MD5', 'password')
     } catch (err) {
       return this.#error(ctx, username, 'CRAM-MD5', err)
@@ -254,6 +258,7 @@ export class Authenticator {
       if (refused) return refused
       const principal = await this.#principal(login, signal)
       if (typeof principal === 'string') return this.fail(ctx, login, 'EXTERNAL', principal)
+      if (principal.disabled) return this.fail(ctx, login, 'EXTERNAL', 'disabled')
       if (!(await this.authorize(principal.id, authzid, signal)))
         return this.fail(ctx, login, 'EXTERNAL', 'bad-credentials')
       const ok = this.succeed(ctx, principal, login, 'EXTERNAL', 'certificate')
@@ -263,7 +268,10 @@ export class Authenticator {
     }
   }
 
-  /** SCRAM key material, or null for an unknown or unusable login; the mechanism then runs on decoy secrets. */
+  /**
+   * SCRAM key material, or a reason for an unknown or unusable login; the mechanism then runs on decoy secrets. A
+   * disabled principal gets its real secrets: the mechanism says `disabled` only after a valid proof.
+   */
   async scram(
     username: string,
     signal?: Cancellable,

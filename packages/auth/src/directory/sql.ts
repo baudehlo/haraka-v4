@@ -292,6 +292,13 @@ export class SqlDirectory implements DirectoryBackend, ResolveSource {
     return { ok: true, credential: 'password' }
   }
 
+  #decoyHash: Promise<string> | undefined
+
+  async decoyPassword(password: string): Promise<void> {
+    this.#decoyHash ??= hashPassword(randomBytes(16).toString('base64'), this.#scrypt)
+    await verifyPassword(password, await this.#decoyHash)
+  }
+
   async scramSecrets(
     principal: PrincipalId,
     _mechanism: 'SCRAM-SHA-256',

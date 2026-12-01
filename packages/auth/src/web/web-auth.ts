@@ -493,18 +493,17 @@ export class WebAuth {
     const ctx = this.#ctx(request, info, 'http')
     if (path === '/webauthn/login/options') {
       if (!this.#sameOrigin(request)) return problem(403, 'csrf', 'cross-origin login')
-      const body = await readBody(request)
-      const username = stringField(body, 'username')
+      await readBody(request)
       const challenge = randomBytes(32).toString('base64url')
       await this.#kv.set(`auth:webauthn:login:${challenge}`, '1', WEBAUTHN_CHALLENGE_SECONDS, signal)
-      const principal = username ? await this.#auth.directory.lookup(username, signal) : null
-      const allow = principal ? await store.list(principal.id, signal) : []
+      // Never by username: a list for a name would tell anyone which accounts exist and have passkeys. Passkeys are
+      // registered as discoverable credentials, so the authenticator finds its own.
       return json({
         challenge,
         rpId,
         timeout: WEBAUTHN_CHALLENGE_SECONDS * 1000,
         userVerification: 'required',
-        allowCredentials: allow.map((c) => ({ type: 'public-key', id: c.id })),
+        allowCredentials: [],
       })
     }
     if (path === '/webauthn/login') {
@@ -569,7 +568,7 @@ export class WebAuth {
         pubKeyCredParams: [-7, -8, -257].map((alg) => ({ type: 'public-key', alg })),
         timeout: WEBAUTHN_CHALLENGE_SECONDS * 1000,
         attestation: 'none',
-        authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+        authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
         excludeCredentials: existing.map((c) => ({ type: 'public-key', id: c.id })),
       })
     }
