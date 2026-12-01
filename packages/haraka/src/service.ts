@@ -59,10 +59,13 @@ export interface TcpMount {
   // biome-ignore-end lint/suspicious/noExplicitAny: see above
 }
 
-/** The peer of an HTTP request: auto-ban counts by `ip`; `secure` refuses passwords over plain HTTP. */
+/**
+ * The client of an HTTP request (`clientAddress`: the peer, or what a trusted proxy reports): auto-ban, rate limits
+ * and logs count by `ip`; `secure` refuses passwords over plain HTTP.
+ */
 export interface HttpClient {
   readonly ip: string
-  /** The request arrived over TLS. */
+  /** The client's connection used TLS (to this server, or to the trusted proxy that met it). */
   readonly secure: boolean
 }
 
@@ -86,7 +89,7 @@ export interface HttpMount {
    * An HTTP upgrade (RFC 8887 JMAP over WebSocket) on this prefix: the raw node:http request and socket, which a WHATWG
    * Request cannot carry. The mount checks credentials itself; without `upgrade` the server refuses the upgrade.
    */
-  upgrade?(request: IncomingMessage, socket: Duplex, head: Buffer): void
+  upgrade?(request: IncomingMessage, socket: Duplex, head: Buffer, client?: HttpClient): void
 }
 
 export interface ServiceHealth {

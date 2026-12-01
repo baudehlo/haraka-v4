@@ -5,10 +5,11 @@ import tls from 'node:tls'
 import type { AddressInfo } from 'node:net'
 import { type Duplex, Readable } from 'node:stream'
 import type { CertStore, Logger, SessionId } from '@haraka/core'
-import type { HttpMount } from './service.ts'
+import { clientAddress, type ProxyTrust } from './client-address.ts'
+import type { HttpClient, HttpMount } from './service.ts'
 
 /** Checks the credentials an `operator` or `user` mount needs; null = allowed, else the refusal to send. */
-export type HttpAuthCheck = (mount: HttpMount, request: Request, peer: string) => Promise<Response | null>
+export type HttpAuthCheck = (mount: HttpMount, request: Request, client: HttpClient) => Promise<Response | null>
 
 export interface HttpListenerOptions {
   readonly host: string
@@ -24,8 +25,10 @@ export interface HttpListenerOptions {
   readonly mounts: () => readonly HttpMount[]
   readonly authorize: HttpAuthCheck
   readonly log: Logger
-  /** One line per request: method, path (no query), status, time, Basic user and peer, by connection id. */
+  /** One line per request: method, path (no query), status, time, Basic user and client, by connection id. */
   readonly accessLog?: boolean
+  /** http.ini `trusted_proxies`: whose forwarding header names the client (`clientAddress`). */
+  readonly proxies?: ProxyTrust | null
 }
 
 export interface RunningHttp {
@@ -171,12 +174,13 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     const controller = new AbortController()
     const started = performance.now()
     const socket = req.socket
+    const client = clientAddress(socket.remoteAddress ?? '', secure, req.headersDistinct, opts.proxies ?? null)
     res.once('close', () => {
       controller.abort()
       if (!opts.accessLog) return
       const user = basicUser(req.headers.authorization)
       connLog(req.socket).info(
-        `${req.method} ${(req.url ?? '').split('?')[0]} ${res.writableFinished ? res.statusCode : 'aborted'} ms=${(performance.now() - started).toFixed(1)}${user === null ? '' : ` user=${JSON.stringify(user)}`} ip=${req.socket.remoteAddress}`,
+        `${req.method} ${(req.url ?? '').split('?')[0]} ${res.writableFinished ? res.statusCode : 'aborted'} ms=${(performance.now() - started).toFixed(1)}${user === null ? '' : ` user=${JSON.stringify(user)}`} ip=${client.ip}`,
       )
     })
     const run = async () => {
@@ -187,13 +191,10 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
         res.shouldKeepAlive = false
         return sendResponse(res, text(413, 'request body too large\n'))
       }
-      const request = toRequest(req, secure, controller.signal, maxBody)
-      const refused = await opts.authorize(mount, request, req.socket.remoteAddress as string)
+      const request = toRequest(req, client.secure, controller.signal, maxBody)
+      const refused = await opts.authorize(mount, request, client)
       if (refused !== null) return sendResponse(res, refused)
-      return sendResponse(
-        res,
-        await mount.handle(request, controller.signal, { ip: req.socket.remoteAddress as string, secure }),
-      )
+      return sendResponse(res, await mount.handle(request, controller.signal, client))
     }
     run().catch((err: unknown) => {
       if (err instanceof BodyTooLarge || (err as Error).cause instanceof BodyTooLarge) {
@@ -226,7 +227,8 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     const server = create()
     server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
       const mount = matchMount(opts.mounts(), new URL(req.url as string, 'http://x').pathname)
-      if (mount?.upgrade) mount.upgrade(req, socket, head)
+      const client = clientAddress(req.socket.remoteAddress ?? '', secure, req.headersDistinct, opts.proxies ?? null)
+      if (mount?.upgrade) mount.upgrade(req, socket, head, client)
       else socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
     })
     await new Promise<void>((resolve, reject) => {

@@ -245,7 +245,7 @@ export interface JmapServer {
   /** The RFC 8620 session object for `principal`, as GET /jmap/session answers it (URLs from `publicUrl`). */
   session(principal: JmapPrincipal, signal?: Cancellable): Promise<SessionObject>
   /** RFC 8887: the `upgrade` event of a node:http server for `/jmap/ws`. */
-  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>
+  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, client?: JmapClient): Promise<void>
   /** Open accounts and live push channels. */
   stats(): { accounts: number; channels: number }
   /** Records a draft-35 §7 CalendarEventNotification for `principal`'s account (an applied iTIP message, D6). */
@@ -946,13 +946,16 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   }
 
   /** RFC 8887 JMAP over WebSocket. */
-  async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+  async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, from?: JmapClient): Promise<void> {
     const headers = new Headers()
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v)
-    const secure = (req.socket as { encrypted?: boolean }).encrypted === true
-    const client = { ip: req.socket.remoteAddress ?? '', secure }
+    // the shared listener passes the client it resolved (trusted proxies); a standalone server has only the socket
+    const client = from ?? {
+      ip: req.socket.remoteAddress ?? '',
+      secure: (req.socket as { encrypted?: boolean }).encrypted === true,
+    }
     // the scheme the browser used, so a cookie handshake's Origin can match the request's own origin
-    const base = opts.publicUrl ?? `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`
+    const base = opts.publicUrl ?? `${client.secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`
     const principal = await opts.authenticate(new Request(`${base}${req.url ?? '/'}`, { headers }), undefined, client)
     if (!principal) {
       socket.end(
