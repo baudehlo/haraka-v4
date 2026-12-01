@@ -78,8 +78,6 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `smtp.ini [headers]` | `add_received` (true), `clean_auth_results` (true) |
 | `smtp.ini [xclient]` | `hosts` (CIDRs); also v3's `config/xclient.hosts` |
 | `tls.ini [main]` | `key` (`tls_key.pem`), `cert` (`tls_cert.pem`), `min_version` (`TLSv1.2`) |
-| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id); `[admin] token` (empty: operator routes for loopback peers without reverse-proxy headers only) |
-| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id); `[admin] token` (empty: operator routes only for a loopback peer that names a loopback Host, against DNS rebinding); every response carries `nosniff` and `X-Frame-Options: DENY` unless the mount sets its own |
 | `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id); `[admin] token` (empty: operator routes only for a loopback peer that names a loopback Host, against DNS rebinding, and sends no reverse-proxy headers); every response carries `nosniff` and `X-Frame-Options: DENY` unless the mount sets its own |
 | `queue.ini [main]` | `dir` (`queue`), `fsync` (true) |
 | `log.ini [main]` | `level` (`info`), `format` (`text`; `json`, `logfmt`), `timestamps` (false; text lines start with the ISO time) |
