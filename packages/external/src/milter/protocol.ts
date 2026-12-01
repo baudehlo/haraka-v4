@@ -138,9 +138,13 @@ export function encodePacket(code: string, data: Uint8Array = Buffer.alloc(0)): 
   return Buffer.concat([head, data])
 }
 
-/** NUL-terminated strings, as every string field of the protocol is sent. */
+/**
+ * NUL-terminated strings, as every string field of the protocol is sent. A NUL inside a value (a header of the
+ * message may hold one) becomes a space: kept, it would end the field early and shift the next ones, so a macro value
+ * could name a macro of its own.
+ */
 export const cstrings = (...values: readonly string[]): Buffer =>
-  Buffer.concat(values.map((v) => Buffer.from(`${v}\0`, 'utf8')))
+  Buffer.concat(values.map((v) => Buffer.from(`${v.replaceAll('\0', ' ')}\0`, 'utf8')))
 
 /** Splits NUL-terminated strings; a trailing unterminated piece is kept. */
 export function splitCstrings(data: Uint8Array): string[] {

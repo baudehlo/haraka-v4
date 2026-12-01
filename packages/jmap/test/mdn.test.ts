@@ -95,6 +95,23 @@ describe('MDN (RFC 9007)', () => {
     assert.deepEqual([parsed2.notParsable, parsed2.notFound, parsed2.parsed], [[blobOf], ['nope'], null])
   })
 
+  it('a decoded Subject or display name with a line break cannot add a header to the report', async () => {
+    const raw = message({ subject: '=?UTF-8?Q?hi=0D=0ABcc:_victim@evil.example?=', id: 'inj@example.org' }).replace(
+      'MIME-Version: 1.0',
+      'Disposition-Notification-To: =?UTF-8?Q?Eve=0D=0AReply-To=3A_eve=40evil.example?= <eve@example.org>\nMIME-Version: 1.0',
+    )
+    await h.deliver(raw)
+    const q = only(
+      await call([['Email/query', { accountId: A, filter: { header: ['Message-ID', 'inj@example.org'] } }, 'q']]),
+    )
+    const res = await sendFor(q.ids[0])
+    assert.ok(res[0][1].sent.k, JSON.stringify(res[0][1]))
+    const text = Buffer.from(h.queue.items.at(-1)?.body as Uint8Array).toString()
+    const head = text.slice(0, text.indexOf('\r\n\r\n'))
+    assert.doesNotMatch(head, /^(Bcc|Reply-To):/im)
+    for (const line of head.split('\r\n')) assert.match(line, /^([!-9;-~]+:|[ \t])/, line)
+  })
+
   it('refuses bad requests', async () => {
     const errs = await call([
       ['MDN/send', { accountId: A, identityId: 'nope', send: {} }, 'a'],

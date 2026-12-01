@@ -26,9 +26,9 @@ export function encodeWords(text: string): string {
   return words.map((w) => `=?UTF-8?B?${Buffer.from(w).toString('base64')}?=`).join(' ')
 }
 
-/** Unstructured text (Subject, Comments): plain when ASCII, else encoded words. */
+/** Unstructured text (Subject, Comments): plain when printable ASCII, else encoded words, which cannot hold a line break. */
 export function encodeText(text: string): string {
-  return isAscii(text) && !/=\?/.test(text) ? text : encodeWords(text)
+  return isAscii(text) && !hasControl(text) && !/=\?/.test(text) ? text : encodeWords(text)
 }
 
 const ATEXT = /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ ]+$/
@@ -36,7 +36,7 @@ const ATEXT = /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ ]+$/
 /** A display name as an RFC 5322 phrase: atoms, a quoted string, or encoded words. */
 export function encodePhrase(name: string): string {
   // ASCII that looks like an encoded word is encoded too, so a reader cannot decode it into something else
-  if (!isAscii(name) || /=\?/.test(name)) return encodeWords(name)
+  if (!isAscii(name) || hasControl(name) || /=\?/.test(name)) return encodeWords(name)
   if (ATEXT.test(name) && !/^ | $| {2}/.test(name)) return name
   return `"${name.replace(/(["\\])/g, '\\$1')}"`
 }
