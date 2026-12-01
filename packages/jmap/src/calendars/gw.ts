@@ -200,6 +200,18 @@ export class Groupware {
           for (const kind of beacon.kinds) if (beacon.token > tokens[kind]) tokens[kind] = beacon.token
           changed()
         })
+        // the tokens were read before the watch was in place: a kind changed in between moves to the newest token
+        const newest = await s.token()
+        let moved = false
+        for (const kind of ['calendar', 'addressbook'] as const) {
+          const r = await s.changesSince({ kind }, tokens[kind], 1)
+          const missed = r.status === 'expired' || r.objects.length > 0 || r.collections.length > 0
+          if (missed && newest > tokens[kind]) {
+            tokens[kind] = newest
+            moved = true
+          }
+        }
+        if (moved) changed()
       })
       .catch((err) => this.log.warn(`groupware watch for ${account.id} failed`, err as Error))
     return () => {

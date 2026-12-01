@@ -76,7 +76,7 @@ export class PushHub {
 
   /**
    * Starts pushing `user`'s accounts; `initial` are the states the client already has (WebSocket pushState, or the
-   * states before the user's accounts changed), else the current ones.
+   * states before the user's accounts changed), else the states when the channel starts.
    */
   async subscribe(
     user: JmapPrincipal,
@@ -99,7 +99,8 @@ export class PushHub {
       this.#watch(user, id, account)
     }
     this.#listeners.add(listener)
-    if (initial) for (const id of accounts) await this.#notify(user, id)
+    // the states above were read before the watch and the listener were in place: send what changed since
+    for (const id of accounts) await this.#notify(user, id)
     const stop = () => {
       this.#listeners.delete(listener)
       for (const id of accounts) {

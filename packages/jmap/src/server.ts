@@ -204,6 +204,9 @@ async function readBody(request: Request, limit: number): Promise<Uint8Array | n
 }
 
 /** Takes one of `limit` slots for `key`; null when all are taken. */
+const sameAccounts = (a: readonly AccountId[], b: readonly AccountId[]) =>
+  a.length === b.length && a.every((id) => b.includes(id))
+
 function acquire(counts: Map<string, number>, key: string, limit: number): (() => void) | null {
   const n = counts.get(key) ?? 0
   if (n >= limit) return null
@@ -770,6 +773,8 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         .catch((err) => opts.log.warn('following an access change failed', err as Error))
     }
     state.onAccess.add(follow)
+    // an access change before `follow` was added went unseen
+    if (!sameAccounts(await ids(), current)) follow()
     return () => {
       stopped = true
       state.onAccess.delete(follow)
@@ -850,10 +855,20 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
           )
       }
     }
-    await follow()
     const state = await userState(principal)
-    const onAccess = () => void follow().catch((err) => log.warn('following calendar alerts failed', err as Error))
+    const first = follow()
+    let queue = first.catch(() => {})
+    const onAccess = () => {
+      queue = queue.then(follow).catch((err) => log.warn('following calendar alerts failed', err as Error))
+    }
+    // added before the first read ends: an access change meanwhile runs `follow` again, after it
     state.onAccess.add(onAccess)
+    try {
+      await first
+    } catch (err) {
+      state.onAccess.delete(onAccess)
+      throw err
+    }
     return () => {
       stopped = true
       state.onAccess.delete(onAccess)
