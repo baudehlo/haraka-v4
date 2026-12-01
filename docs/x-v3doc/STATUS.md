@@ -26,5 +26,5 @@ Branch `x-v3doc`. Owns `packages/haraka/internals-v3-to-v4.md`, `packages/haraka
 ## Re-check
 
 ```sh
-git grep -n 'upgrading-from-v3'      # expect nothing
+git grep -n 'upgrading-from-v3'      # expect only docs/x-v3doc
 ```

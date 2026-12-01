@@ -23,7 +23,7 @@ code for a developer who knows Haraka v3.4.2 from the inside.
 | `connection.js` (bytes, framing) | 1946 | `packages/smtp/src/server-engine.ts`, `parser.ts`, `registry.ts`, `reply.ts` | 849, 152, 126, 26 |
 | `connection.js` (`*_respond` reply matrix) | | `packages/smtp/src/legacy-replies.ts`, `reply-table.ts`; `packages/haraka/src/smtp/replies.ts` | 190, 79, 107 |
 | `connection.js` (session, hooks, AUTH) | | `packages/haraka/src/smtp/session.ts` (`SessionDriver`), `state.ts`, `handler.ts`, `sender-check.ts`, `credentials.ts` | 831, 355, 50, 82, 21 |
-| `transaction.js`, haraka-message-stream | 281 | `packages/haraka/src/smtp/state.ts` (`SmtpTransaction`), `body.ts` (`MessageBody`), `headers.ts` | 201, 120 |
+| `transaction.js`, haraka-message-stream | 281 | `packages/haraka/src/smtp/body.ts` (`MessageBody`), `headers.ts`; `SmtpTransaction` in `state.ts` | 201, 120 |
 | `plugins.js` (loader, hook loop) | 606 | `packages/core/src/kernel/` (`index.ts`, `phase.ts`, `plan.ts`, `policy.ts`, `scope.ts`, `context.ts`), `packages/core/src/loader/` | 381, 635, 145, 88, 44, 222 |
 | `plugins.js` for v3 plugins | | `packages/legacy/src/runner.ts` (`HookRunner`), `plugin.ts`; `packages/haraka/src/legacy/plugins.ts` | 428, 284, 194 |
 | `Connection`/`Transaction` as plugins see them | | `packages/legacy/src/connection.ts`, `transaction.ts`, `state.ts`, `bridge.ts`; `packages/haraka/src/legacy/compat.ts` | 367, 204, 129, 94, 235 |
@@ -247,7 +247,7 @@ The test kit `haraka-test-fixtures` is reimplemented over the compat objects in 
 | v3 | v4 | Notes |
 | --- | --- | --- |
 | `transaction.add_data:137`, `end_data:171`, haraka-message-stream (optional spool via `connection.ini [main] spool_after`) | `MessageBody` (`packages/haraka/src/smtp/body.ts`) | Chunks kept as received (dot-unstuffed, CRLF); the header block is parsed once when the blank line arrives; every `stream()` is an independent reader. Never spooled to disk (S19; v3's default was also never) |
-| `transaction.header` (haraka-email-message) | `Headers` (`headers.ts`), `txn.headers` / `ctx.headers` | One header list; edits before DATA go on top of the received block. Values unfold on read; `decoded()` for RFC 2047 |
+| `transaction.header` (haraka-email-message) | `Headers` (`headers.ts`), `txn.headers` / `ctx.headers` | One header list; edits before DATA go on top of the received block; `decoded()` for RFC 2047 |
 | `transaction.body` (parsed MIME, `parse_body`) | `MessageBody.mime()` → lazy `MimeTree` from `@haraka/message-index` | Parsed only when a check asks for it |
 | `connection.ini [max] bytes` (25 MB), checked in `accumulate_data:1601` | `smtp.ini [main] max_message_bytes` (25 MB) → SIZE and the engine's limit | Over the limit the engine stops buffering; `max_data_exceeded` runs at the end |
 
@@ -309,7 +309,7 @@ Every attempt ends in terminal events that cover each recipient once (below). A 
 | `qfile.js` names `<arrival>_<next>_<attempts>_<pid>_<uniq>_<counter>_<host>` | `q4_<fmt>_<id>_<rev>_<state>_<nextAttemptAt>_<attempts>_<expires>_<token>` (`formatNative`, `parseName`) | State `R`/`L`/`C`/`Q` in the name. v3 files are indexed in place (id `v3.<queueTime>.<pid>.<uniq>.<counter>`) and rewritten natively on their first change (Q13). v3 ignores v4 names. Writing v3 format for a downgrade is not built |
 | `__tmp__.` files, `error.` prefix, `delete_dot_files` | the same prefixes; stale temp files removed at open (Q11) | |
 | `flush_queue:302` (SIGHUP, `--qunstick`) | `QueueStore.retryNow` via `POST /api/v1/queue/retry` | |
-| `list_queue:111`, `stat_queue:119` (`--qlist`, `--qstat` read the directory) | `QueueStore.list`/`stats`/`get` via `GET /api/v1/queue`, `/queue/stats`, `/queue/:id` | Paged list with filters (`class`, `domain`, `from`, `rcpt`, `state`, `olderThan`); `DELETE /queue/:id`; `POST /queue/suspend` per destination (new) |
+| `list_queue:111`, `stat_queue:119` (`--qlist`, `--qstat` read the directory) | `QueueStore.list`/`stats`/`get` via `GET /api/v1/queue`, `/queue/stats`, `/queue/:id` | Paged list with filters (`class`, `domain`, `from`, `rcpt`, `state`, `older_than`); `DELETE /queue/:id`; `POST /queue/suspend` per destination (new) |
 | `send:182`, `send_email_respond:205` (DELAY) | `send_email` decide in `#run`; `#delay` | DELAY is `tempfail` with `retryAfter`: recipients untouched, one `delayed` event (O20) |
 | `get_mx:219`, `get_mx_respond:224`, `get_mx_error:273`, haraka-net-utils `get_mx` | `#route` in `runner.ts`; `resolveMx`, `resolveHost`, `sortMx` in `mx.ts` | NXDOMAIN and Null MX bounce; every other DNS error defers, even a throwing resolver (O2, v3 #3516). Null MX only when every record is `.` (O3). Implicit MX (O4). DNS goes through `dnsServiceRef` |
 | `found_mx:290` (`resolve_mx_hosts`, `inet_prefer`) | `resolveHost`, `address_preference` | Default `prefer-ipv4` (O5); every address of every MX is tried |
