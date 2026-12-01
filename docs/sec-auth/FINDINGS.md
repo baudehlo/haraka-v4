@@ -251,3 +251,7 @@ of them in any line. Protocol logging writes only server output (`S:`); username
 | MCP scopes | `tools/list` and `tools/call` filter by the token's scopes; `admin` re-checked by the admin API through an in-process bearer session |
 | IMAP URLAUTH | token is an HMAC with a per-mailbox key, compared in constant time; owner must be the logged-in user at GENURLAUTH |
 | Admin API tenant scoping (reads) | other tenants' ids answer 404; operator principals unmanageable by tenant admins |
+| Password change and admin reset | End every web session (generation bump). App passwords and OAuth grants stay: they are separate, listed credentials the user revokes under Settings (`/api/v1/me/credentials`, connected apps). Ending them too on a password change (Google's behaviour for app passwords) is a product choice left open |
+| Passkeys | rpIdHash, user presence and verification (UV required), challenge single use, origin in the allowed set, signature, non-rising sign counter refused; a credential id registered twice is refused |
+| TOTP guessing | every wrong code is an auth failure: auto-ban per IP and the per-account lock bound guesses |
+| Login CSRF | `/auth/login` and passkey sign-in need a same-origin Origin; `/auth/token` returns its token in the body only (no CORS) |
