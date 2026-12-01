@@ -109,7 +109,9 @@ runs against every driver.
 
 ## Limits and gaps
 
-- `quota()` reports usage with `limit: null`; limits are the directory's (`@haraka/auth`).
+- `quota()` reports usage with `limit: null`; limits are the directory's (`@haraka/auth`). `StoreServiceOptions.quota`
+  (the directory's STORAGE and MESSAGE limits) is enforced on append, copy and replace (`STORE_OVER_QUOTA`), for every
+  caller; JMAP uploads not yet in a message are not counted.
 - `AccountStore.myRights` (system opens) returns the owner's rights; protocols get checked rights from the
   sharing views. Postgres ignores `perUser` until WP-S1 milestone 2.
 - QRESYNC `seqMatch` is ignored.

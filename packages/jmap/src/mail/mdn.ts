@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { BlobId, MessageId } from '@haraka/core'
 import { type JmapBodyPart, messageIndexer } from '@haraka/message-index'
-import { uidsOf } from '@haraka/store'
+import { submissionRight, uidsOf } from '@haraka/store'
 import { type Args, isObject, optStrList, str } from '../args.ts'
 import { blobBytes } from '../blob.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
@@ -12,7 +12,7 @@ import { decodeTransfer, jmapParts, mimePart, readAll } from './body.ts'
 import { encodeText, fold, formatAddress, rfc5322Date } from './compose.ts'
 import { indexes, keywordsObject } from './email.ts'
 import { asAddresses, asMessageIds, asText } from './headers.ts'
-import { maySendAs } from './identity.ts'
+import { maySendAs, usableIn } from './identity.ts'
 import { enqueueMessage, type SubmissionOptions } from './submission.ts'
 
 const ACTION = ['manual-action', 'automatic-action']
@@ -59,6 +59,17 @@ export function mdnMethods(resolve: AccountResolver, opts: SubmissionOptions): [
     await account.view.sync(ctx.signal)
     const identity = (await account.live('Identity', ctx.signal)).get(ctx.resolveId(str(args, 'identityId')))
     if (!identity) throw new MethodError('invalidArguments', 'no such identity')
+    // an identity outlives the right it was made with (a revoked send right, a removed address): checked per send
+    const fromAllowed = usableIn(
+      account,
+      await submissionRight(
+        opts.shared.sharing,
+        await opts.shared.actor(ctx),
+        ctx.principal.emails,
+        identity.email as string,
+        ctx.signal,
+      ),
+    )
     if (!isObject(args.send) || !Object.values(args.send).every(isObject))
       throw new MethodError('invalidArguments', 'send must map creation ids to MDN objects')
     const toSend = args.send as Record<string, Record<string, unknown>>
@@ -120,6 +131,7 @@ export function mdnMethods(resolve: AccountResolver, opts: SubmissionOptions): [
         const finalRecipient = (mdn.finalRecipient as string | undefined) ?? `rfc822; ${identity.email as string}`
         const finalAddress = finalRecipient.replace(/^rfc822;\s*/i, '')
         if (!maySendAs(account, finalAddress)) throw new SetError('forbiddenFrom', `cannot report as ${finalAddress}`)
+        if (!fromAllowed) throw new SetError('forbiddenFrom', `cannot send as ${identity.email as string}`)
         if (!queue) throw new SetError('forbidden', 'no outbound queue is configured')
         const originalMessageId = asMessageIds(header(root, 'message-id') ?? '')?.[0]
         const origRcpt = header(root, 'original-recipient')

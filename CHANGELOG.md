@@ -39,6 +39,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(groupware): refuse controls in content lines
 - fix(dav): refuse iMIP addresses with controls
 - fix(core): log line breaks keep the id
+- fix(auth): tenant admins write only own-tenant ids
+- fix(auth): a login cannot equal another's address
+- fix(jmap): check a client Sender on submission
+- fix(jmap): MDN/send checks its From per send
+- fix(dav): parse Authentication-Results for iMIP
+- fix(store): enforce the quota on every write
+- fix(sieve): vacation :from must be one own address
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts
