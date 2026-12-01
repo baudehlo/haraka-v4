@@ -12,7 +12,7 @@ import {
   tokenize,
   validScriptName,
 } from '../src/index.ts'
-import { datePart, originalZone, zoneMinutes, zoneString } from '../src/date.ts'
+import { datePart, zoneMinutes, zoneString } from '../src/date.ts'
 import { applyModifiers, mailtoRecipients, splitFlags, validNotifyMethod } from '../src/interpreter.ts'
 import { compileRegex, globToRegex, PatternError } from '../src/match.ts'
 import {
@@ -259,10 +259,6 @@ describe('dates', () => {
     assert.equal(zoneMinutes('-0130'), -90)
     assert.equal(zoneMinutes('bad'), null)
     assert.equal(zoneString(-90), '-0130')
-    assert.equal(originalZone('Tue, 1 Apr 1997 09:06:31 -0800 (PST)'), -480)
-    assert.equal(originalZone('Tue, 1 Apr 1997 09:06:31 EST'), -300)
-    assert.equal(originalZone('Tue, 1 Apr 1997 09:06:31 XYZ'), null)
-    assert.equal(originalZone('1997'), null)
   })
   it('formats every date part', () => {
     const t = Date.UTC(2008, 9, 22, 17, 42, 12)

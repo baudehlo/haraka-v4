@@ -112,7 +112,7 @@ export function decodeQp(input: Uint8Array): Uint8Array {
   const out: number[] = []
   for (const raw of text.split(/(?<=\n)/)) {
     const eol = raw.endsWith('\r\n') ? 2 : raw.endsWith('\n') ? 1 : 0
-    const line = raw.slice(0, raw.length - eol).replace(/[ \t]+$/, '')
+    const line = raw.slice(0, raw.length - eol).replace(/(?<![ \t])[ \t]+$/, '')
     const soft = line.endsWith('=')
     const body = soft ? line.slice(0, -1) : line
     for (let i = 0; i < body.length; i++) {

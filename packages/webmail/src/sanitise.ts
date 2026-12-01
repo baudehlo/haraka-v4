@@ -53,7 +53,7 @@ const CONFIG: Config = {
 }
 
 const REMOTE = /^\s*(?:https?:)?\/\//i
-const CSS_URL = /url\(\s*(['"]?)(.*?)\1\s*\)/gi
+const CSS_URL = /url\(\s*(?=\S)(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^"'()\s]*))\s*\)/gi
 const CSS_IMPORT = /@import\b[^;]*;?/gi
 
 export function frameCsp(allowRemote: boolean): string {
@@ -86,8 +86,8 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
         p.blocked += 1
         return ''
       })
-      .replace(CSS_URL, (whole, _q: string, url: string) => {
-        if (p.opts.allowRemote || !REMOTE.test(url)) return whole
+      .replace(CSS_URL, (whole, dq?: string, sq?: string, bare?: string) => {
+        if (p.opts.allowRemote || !REMOTE.test(dq ?? sq ?? bare ?? '')) return whole
         p.blocked += 1
         return 'none'
       })

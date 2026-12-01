@@ -25,9 +25,18 @@ export function alignedFrom(header: string, fromDomain: string): boolean {
   const field = /^Authentication-Results:([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im.exec(header)?.[1] ?? ''
   const text = field.replace(/\r?\n[ \t]+/g, ' ')
   if (/\bdmarc=pass\b/i.test(text)) return true
-  return [...text.matchAll(/\bdkim=pass\b[^;]*?header\.d=([^\s;]+)/gi)].some(
-    (m) => (m[1] as string).toLowerCase() === fromDomain,
-  )
+  // each `dkim=pass` pairs with the next `header.d=` in its result (before `;`); one forward scan
+  for (const part of text.split(';')) {
+    let pass = false
+    for (const m of part.matchAll(/\bdkim=pass\b|\bheader\.d=([^\s;]+)/gi)) {
+      if (m[1] === undefined) pass = true
+      else if (pass) {
+        if (m[1].toLowerCase() === fromDomain) return true
+        pass = false
+      }
+    }
+  }
+  return false
 }
 
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {

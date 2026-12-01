@@ -49,7 +49,7 @@ export function signatureBlock(identity: Identity | undefined): string {
   return sig ? `\n\n-- \n${sig}` : ''
 }
 
-const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/
+const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:.]+(?:\.[^\s@<>()",;:.]+)+$/
 
 export const isEmail = (s: string): boolean => EMAIL_RE.test(s)
 
@@ -73,14 +73,17 @@ export function parseAddresses(input: string): EmailAddress[] {
   for (const raw of parts) {
     const part = raw.trim()
     if (part === '') continue
-    const m = /^(.*?)<([^>]*)>?\s*$/.exec(part)
-    if (m === null) out.push({ name: null, email: part })
+    // `name <email>`: the `<` after any earlier `>`, the email up to a final `>` (string steps keep this linear)
+    const end = part.endsWith('>') ? part.length - 1 : part.length
+    const lt = part.indexOf('<', part.lastIndexOf('>', end - 1) + 1)
+    if (lt < 0) out.push({ name: null, email: part })
     else {
-      const name = (m[1] as string)
+      const name = part
+        .slice(0, lt)
         .trim()
         .replace(/^"(.*)"$/, '$1')
         .replace(/\\(.)/g, '$1')
-      out.push({ name: name || null, email: (m[2] as string).trim() })
+      out.push({ name: name || null, email: part.slice(lt + 1, end).trim() })
     }
   }
   return out
@@ -125,7 +128,7 @@ export function bodyText(email: Email): string {
 
 const quote = (text: string): string =>
   text
-    .replace(/\s+$/, '')
+    .trimEnd()
     .split('\n')
     .map((l) => (l.startsWith('>') ? `>${l}` : `> ${l}`))
     .join('\n')
@@ -297,7 +300,7 @@ export function textToHtml(text: string): string {
   let depth = 0
   let out = ''
   for (const [i, raw] of lines.entries()) {
-    const m = /^((?:>\s?)*)(.*)$/.exec(raw) as RegExpExecArray
+    const m = /^((?:>[ \t]?)*)([\s\S]*)$/.exec(raw) as RegExpExecArray
     const level = ((m[1] as string).match(/>/g) ?? []).length
     while (depth < level) {
       out += '<blockquote type="cite">'

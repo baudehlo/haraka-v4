@@ -1224,7 +1224,7 @@ export class ImapSession {
 
   /** Where CREATE and RENAME put a new name: never a namespace prefix or an owner's root (SH22). */
   async #newPlace(wire: string): Promise<Place> {
-    const place = await this.#acc.resolve(wire.replace(/\/+$/, ''))
+    const place = await this.#acc.resolve(wire.replace(/(?<!\/)\/+$/, ''))
     if (place === 'root') no('Cannot create a mailbox at a namespace root', 'CANNOT')
     // DESIGN §6 imap.create.top: an account the actor sees nothing of refuses as one it may not create in
     if (place === 'unknown') no('Permission denied', 'NOPERM')

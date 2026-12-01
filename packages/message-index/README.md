@@ -26,7 +26,8 @@ it, and the server process uses the lazy MIME tree for plugins.
 - `MESSAGE_INDEX_VERSION`, `DEFAULT_LIMITS` (depth 64, 5000 parts, 1 MiB header per part), `TEXT_LIMITS` (256 KiB
   decoded text per part, 1 MiB per message).
 - `sectionRange`, `parseAddresses` (with `MISSING_MAILBOX`, `MISSING_DOMAIN`, `SYNTAX_ERROR`), `baseSubject`,
-  `casemap`, `asciiCasemap`, `decodeWords`, `parseDate`, `messageIds`.
+  `casemap`, `asciiCasemap`, `decodeWords`, `parseDate`, `dateZone` (the zone a Date header was written in),
+  `messageIds`, `htmlToText` (HTML to search/preview text in one forward scan).
 - Types: `MessageIndex`, `MimePart`, `Envelope`, `BodyStructure`, `SortKeys`, `ThreadKeys`, `IndexedText`,
   `MimeParseProblem`, `MimeBody`, `MimeNeeds`, `MimeTree`.
 

@@ -38,7 +38,7 @@ export class HttpError extends HarakaError<'HTTP_ERROR'> {
   }
 }
 
-const MAX_BODY = 64 * 1024
+export const MAX_BODY = 64 * 1024
 
 /** A JSON or form body as a flat object; anything else, or more than 64 KiB, is a 400/413. */
 export async function readBody(request: Request): Promise<Record<string, unknown>> {

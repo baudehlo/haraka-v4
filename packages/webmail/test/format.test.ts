@@ -97,6 +97,18 @@ test('htmlToText', () => {
     'One & two\n\n• a\nx\ny AB &bogus; &#99999999;',
   )
   assert.equal(htmlToText('a<div>b</div>\n\n\n\nc'), 'a\nb\n\nc')
+  assert.equal(htmlToText('<script>x<b>y</b> <i'), 'xy <i')
+  assert.equal(htmlToText('<header>a</header><x-li>b'), 'ab')
+  // quadratic before: each unclosed '<' was scanned to the end of the message
+  assert.equal(htmlToText('<p<t'.repeat(1 << 16)), '<p<t'.repeat(1 << 16))
+})
+
+test('linkify and quoteBlocks stay linear on hostile text', () => {
+  const dots = 'a.'.repeat(1 << 16)
+  assert.deepEqual(linkify(dots), [{ text: dots }])
+  assert.deepEqual(linkify('x.y+z@ex.org!!'), [{ url: 'mailto:x.y+z@ex.org', text: 'x.y+z@ex.org' }, { text: '!!' }])
+  assert.deepEqual(quoteBlocks('> \u2028a'), [{ level: 1, text: '\u2028a' }])
+  assert.equal(quoteBlocks(`${'> '.repeat(1 << 16)}\u2028`)[0]?.level, 1 << 16)
 })
 
 test('snippetSegments reads escaped text and marks only', async () => {

@@ -89,6 +89,13 @@ describe('addresses', () => {
       ],
     )
     assert.deepEqual(parseAddresses('Half <typed'), [{ name: 'Half', email: 'typed' }])
+    assert.deepEqual(parseAddresses('a <b> <c>'), [{ name: 'a <b>', email: 'c' }])
+    assert.deepEqual(parseAddresses('x> <y'), [{ name: 'x>', email: 'y' }])
+    assert.deepEqual(parseAddresses('<>'), [{ name: null, email: '' }])
+    const lts = '<'.repeat(1 << 16)
+    const [hostile] = parseAddresses(`${lts}\u2028>`)
+    assert.equal(hostile?.name, null)
+    assert.equal(hostile?.email.length, lts.length - 1)
   })
 
   test('format, validate, recipients', () => {
@@ -99,6 +106,8 @@ describe('addresses', () => {
     assert.equal(formatAddresses(null), '')
     assert.equal(isEmail('a@b.co'), true)
     assert.equal(isEmail('a@b'), false)
+    assert.equal(isEmail('a@b..co'), false)
+    assert.equal(isEmail(`a@${'.b'.repeat(1 << 16)}`), false)
     assert.deepEqual(invalidAddresses('ok@x.org, bad, Name <also bad>'), ['bad', 'also bad'])
     const d = { ...emptyDraft(), to: 'a@x.org, A@x.org', cc: 'b@x.org', bcc: 'c@x.org, b@x.org' }
     assert.deepEqual(recipients(d), ['a@x.org', 'b@x.org', 'c@x.org'])

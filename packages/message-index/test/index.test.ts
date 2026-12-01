@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
 import { messageIndexer, sectionRange, TEXT_LIMITS } from '../src/index.ts'
 import type { ByteRange, MimePart } from '../src/index.ts'
+import { dateZone, parseDate } from '../src/date.ts'
 import { decodeText, htmlToText, preview } from '../src/text.ts'
 import { bytes, index, slice } from './support.ts'
 
@@ -139,6 +140,36 @@ describe('text helpers', () => {
     assert.equal(decodeText(Buffer.from([0xe4]), 'ISO-8859-1'), 'ä')
     assert.equal(htmlToText('<script>x</script>a&amp;b&#99999999;<br>c'), ' a&b&#99999999;\nc')
     assert.equal(preview('  a \n\t b  '), 'a b')
+  })
+
+  it('reads HTML in one forward scan: unclosed tags, comments and hidden elements', () => {
+    assert.equal(htmlToText('a<!-- x -->b<!-- open'), 'a b ')
+    assert.equal(htmlToText('<HEAD><title>t</title></head ><P class=x>p<H1>h</h1><h10>q<br/>x'), ' \np\nh\n q\nx')
+    assert.equal(htmlToText('<style>never closed <b>x</b>'), ' ')
+    assert.equal(htmlToText('<script>a</scriptx></script\t>b'), ' b')
+    assert.equal(htmlToText('a < b <i>c'), 'a  c')
+    assert.equal(htmlToText('x <unclosed'), 'x <unclosed')
+    // quadratic before (each '<' scanned to the end): minutes for a 1 MiB text part
+    const big = '<p '.repeat(1 << 18)
+    assert.equal(htmlToText(big), big)
+    assert.equal(htmlToText(`<${'<'.repeat(1 << 20)}>`), ' ')
+  })
+})
+
+describe('dates', () => {
+  it('reads the zone a date was written in', () => {
+    assert.equal(dateZone('Tue, 1 Apr 1997 09:06:31 -0800 (PST)'), -480)
+    assert.equal(dateZone('Tue, 1 Apr 1997 09:06:31 EST'), -300)
+    assert.equal(dateZone('Sat, 24 Mar 2007 23:00:00 GMT'), 0)
+    assert.equal(dateZone('Tue, 1 Apr 1997 09:06:31 XYZ'), null)
+    assert.equal(dateZone('Tue, 1 Apr 1997 09:06:31'), null)
+    assert.equal(dateZone('1997'), null)
+  })
+
+  it('folds whitespace runs before matching, so long runs cost linear time', () => {
+    const ws = ' \t'.repeat(1 << 16)
+    assert.equal(parseDate(`Tue,${ws}1${ws}Apr${ws}1997${ws}09${ws}:${ws}06 +0000`), Date.UTC(1997, 3, 1, 9, 6))
+    assert.equal(parseDate(`1${ws}${ws}x`), null)
   })
 })
 

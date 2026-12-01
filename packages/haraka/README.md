@@ -47,7 +47,8 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Plugin authoring: `definePlugin`, `defineCheck`, `definePolicy` bound to `HarakaHooks`/`HarakaNeeds` (config as a
   bare shape or any Standard Schema), `schema`, and everything from `@haraka/core` re-exported.
 - Service contract (`service.ts`): `ServiceFactory`, `ServiceContext`, `HarakaService`, `TcpMount`, `ListenSpec`,
-  `HttpMount`, `HttpClient`, `ServiceHealth`.
+  `HttpMount`, `HttpClient`, `ServiceHealth`. The shared HTTP listener bounds every request body: `HttpMount.maxBodyBytes`
+  (default 1 MiB, `DEFAULT_MAX_BODY` in `http.ts`); above it the client gets 413.
 - `httpDispatchRef` (`haraka.http`, `HttpDispatch`): a request through the shared listener's routing and credential
   checks without a socket (the MCP operator tools call the admin API with it).
 - `adminRoutesExtensionPoint`, `AdminRoute`; the server publishes `storeDriversExtensionPoint` (`@haraka/store`) for

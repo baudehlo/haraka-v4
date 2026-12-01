@@ -15,7 +15,7 @@ export const authResultsConfigShape = {
 export type AuthResultsConfig = Infer<typeof authResultsConfigShape>
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-const oneLine = (s: string) => s.replace(/\s*\r?\n\s*/g, ' ').trim()
+const oneLine = (s: string) => s.replace(/(?<!\s)\s*\r?\n\s*/g, ' ').trim()
 
 /**
  * Writes one Authentication-Results field (RFC 8601) from the SPF, DKIM, ARC and DMARC results of the transaction,

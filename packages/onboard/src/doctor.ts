@@ -98,7 +98,7 @@ export const defaultFetchRedirect: RedirectFetcher = async (url, signal) => {
 const normPolicy = (p: string) =>
   p
     .split(/\r?\n/)
-    .map((l) => l.trim().replace(/\s*:\s*/, ': '))
+    .map((l) => l.trim().replace(/(?<!\s)\s*:\s*/, ': '))
     .filter(Boolean)
     .sort()
     .join('\n')

@@ -103,7 +103,12 @@ export function mcpServiceFactory(options: McpServiceOptions = {}): ServiceFacto
       },
     })
     const mounts: HttpMount[] = [
-      { prefix: MCP_PATH, auth: 'none', handle: (request, signal) => http.handle(request, signal) },
+      {
+        prefix: MCP_PATH,
+        auth: 'none',
+        maxBodyBytes: cfg.limits.max_request,
+        handle: (request, signal) => http.handle(request, signal),
+      },
       { prefix: RESOURCE_METADATA_PATH, auth: 'none', handle: async (request) => http.metadata(request) },
     ]
     let registered = false
