@@ -9,7 +9,9 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 - SASL mechanisms PLAIN, LOGIN, SCRAM-SHA-256, SCRAM-SHA-256-PLUS (`tls-exporter`, `tls-server-end-point`),
   OAUTHBEARER, XOAUTH2, CRAM-MD5 (off unless `cram_md5`), EXTERNAL (verified TLS client certificates only).
 - One `Authenticator` for every protocol: ban throttle, disabled principals, app-password scopes, the TOTP rule
-  (accounts with TOTP use app passwords for IMAP/SMTP/POP3), authzid (same principal only), failure sinks.
+  (accounts with TOTP use app passwords for IMAP/SMTP/POP3), authzid (same principal only), failure sinks. A login,
+  password or authzid with a control character (RFC 4013 §2.3: C0, DEL, C1) fails as `malformed` with every
+  mechanism and protocol, counted against the IP.
   Plaintext mechanisms need TLS unless `plaintext_without_tls`.
 - Passwords: scrypt PHC strings (`$scrypt$ln=15,r=8,p=1$…`), OpaqueString normalisation, rehash on new parameters;
   setting a password also stores SCRAM-SHA-256 keys.

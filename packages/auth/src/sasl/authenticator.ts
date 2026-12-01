@@ -4,6 +4,7 @@ import {
   type Cancellable,
   type DomainName,
   HarakaError,
+  hasControl,
   type Logger,
   type PrincipalId,
   type SessionId,
@@ -115,6 +116,15 @@ export class Authenticator {
     return { ok: false, reason: 'too-many-attempts' }
   }
 
+  /**
+   * RFC 4013 §2.3: a login, password or authzid with a control character is malformed for every mechanism and
+   * protocol, so a CR/LF never reaches a directory backend's wire protocol or a log line. The failure counts against
+   * the IP only: the login is not one an account can have.
+   */
+  refuseControls(ctx: SaslContext, mechanism: string, ...values: (string | null)[]): AuthResult | null {
+    return values.some((v) => v !== null && hasControl(v)) ? this.fail(ctx, '', mechanism, 'malformed') : null
+  }
+
   /** Reports the failure to the ban service and every sink, then returns it. */
   fail(ctx: SaslContext, username: string, mechanism: string, reason: AuthFailureReason): AuthResult {
     if (reason !== 'aborted' && reason !== 'temporary' && reason !== 'too-many-attempts') {
@@ -163,6 +173,8 @@ export class Authenticator {
     options: PasswordOptions = {},
     signal?: Cancellable,
   ): Promise<AuthResult> {
+    const malformed = this.refuseControls(ctx, mechanism, username, password, authzid)
+    if (malformed) return malformed
     try {
       const refused = await this.throttled(ctx, username, signal)
       if (refused) return refused
@@ -206,6 +218,8 @@ export class Authenticator {
     digest: string,
     signal?: Cancellable,
   ): Promise<AuthResult> {
+    const malformed = this.refuseControls(ctx, 'CRAM-MD5', username)
+    if (malformed) return malformed
     try {
       const refused = await this.throttled(ctx, username, signal)
       if (refused) return refused
@@ -232,6 +246,8 @@ export class Authenticator {
     const peer = ctx.tls?.verified ? ctx.tls.peer : null
     const login = peer ? certificateLogin(peer.subject) : null
     const label = login ?? ''
+    const malformed = this.refuseControls(ctx, 'EXTERNAL', authzid)
+    if (malformed) return malformed
     if (!login) return this.fail(ctx, label, 'EXTERNAL', 'bad-credentials')
     try {
       const refused = await this.throttled(ctx, login, signal)
@@ -268,6 +284,8 @@ export class Authenticator {
     signal?: Cancellable,
   ): Promise<AuthResult> {
     const label = username ?? ''
+    const malformed = this.refuseControls(ctx, mechanism, username)
+    if (malformed) return malformed
     try {
       const refused = await this.throttled(ctx, label, signal)
       if (refused) return refused

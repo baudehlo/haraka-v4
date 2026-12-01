@@ -666,3 +666,40 @@ describe('EXTERNAL (RFC 4422 Appendix A) over a verified client certificate', ()
     assert.equal(certificateLogin('O=x'), null)
   })
 })
+
+describe('control characters (RFC 4013 §2.3)', () => {
+  const verifier: TokenVerifier = { name: 'test', verify: async () => ({ login: 'alice' }) }
+
+  test('every mechanism fails a login, password or authzid with one as malformed, counted for the IP only', async () => {
+    const { auth, failures } = authenticator(f.dir, { tokens: [verifier] })
+    const certCtx = ctx({ tls: { ...tlsInfo(), verified: true, peer: { subject: 'CN=alice', fingerprint256: 'AA' } } })
+    const exchanges: [ReturnType<typeof plainMechanism>, ReturnType<typeof ctx>, string | null, string[]][] = [
+      [plainMechanism(auth), ctx(), '\0alice\0pencil\r\nx', []],
+      [plainMechanism(auth), ctx(), '\0alice\r\n\0pencil', []],
+      [plainMechanism(auth), ctx(), 'alice\n\0alice\0pencil', []],
+      [loginMechanism(auth), ctx(), null, ['alice\0', 'pencil']],
+      [loginMechanism(auth), ctx(), null, ['alice', 'pencil\x1b']],
+      [cramMd5Mechanism(auth), ctx(), null, [`alice\r\n ${'0'.repeat(32)}`]],
+      // the token mechanisms send their error challenge first (RFC 7628 §3.2.3)
+      [xoauth2Mechanism(auth), ctx(), 'user=alice\r\n\x01auth=Bearer t\x01\x01', ['']],
+      [oauthBearerMechanism(auth), ctx(), 'n,a=alice\r\n,\x01auth=Bearer t\x01\x01', ['\x01']],
+      [externalMechanism(auth), certCtx, 'alice\x7f', []],
+    ]
+    for (const [m, c, initial, responses] of exchanges) {
+      assert.deepEqual(last(await drive(m.start(c), initial, responses)), { type: 'failure', reason: 'malformed' })
+    }
+    for (const [user, gs2] of [
+      ['alice\r\n', 'n,,'],
+      ['alice', 'n,a=al\x00ice,'],
+    ] as const) {
+      const ex = scramMechanism(auth, { serverSecret: secret }).start(ctx())
+      const step = await ex.step(new TextEncoder().encode(scramClient(user, 'pencil', gs2).first))
+      assert.deepEqual(step.type === 'failure' && [step.reason, text(step.data)], [
+        'malformed',
+        'e=invalid-username-encoding',
+      ])
+    }
+    assert.deepEqual(new Set(failures.map((e) => `${e.username}|${e.reason}`)), new Set(['|malformed']))
+    assert.equal(failures.length, exchanges.length + 2)
+  })
+})
