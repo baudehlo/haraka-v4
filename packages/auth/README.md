@@ -31,7 +31,8 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 - Passkeys (WebAuthn): registration and passwordless sign-in; CBOR/COSE/assertion checks on `node:crypto` (ES256,
   EdDSA, RS256).
 - Admin API: `/api/v1/directory/*`, `/api/v1/me/*`, `/api/v1/bans/*` with operator, tenant and user scopes; every
-  change is logged under `[admin]`.
+  change is logged under `[admin]`. A tenant admin writes only its tenant's addresses (incl. `*@domain`), logins in
+  address form and members. The directory refuses a login equal to another principal's address and the reverse.
 - OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint): RFC 8414 metadata at
   `/.well-known/oauth-authorization-server`, `/oauth/authorize` (sign-in with the web session, consent page),
   `/oauth/token` (code with PKCE S256 only, refresh tokens rotated), `/oauth/register` (RFC 7591), `/oauth/revoke`
