@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { parseAddresses } from '@haraka/message-index'
 import { datePart } from './date.ts'
 import type { SieveEnvelope, SieveResultAction } from './interpreter.ts'
 import { addressesOf, fieldValue, type SieveMessage } from './message.ts'
@@ -70,10 +71,15 @@ export interface ReplyOptions {
   readonly now: number
 }
 
-/** `:from` when it names one of the owner's addresses; otherwise the owner. Anything else would let a script forge senders. */
+/**
+ * `:from` when it is one mailbox, one of the owner's addresses; otherwise the owner. Anything else would let a script
+ * forge senders, also as a second address beside an own one.
+ */
 export function ownFrom(from: string | null, opts: Pick<ReplyOptions, 'owner' | 'own'>): string {
-  const address = from ? addressesOf(from)[0]?.address : undefined
-  return address && opts.own.some((o) => lower(o) === lower(address)) ? (from as string) : opts.owner
+  const [address, ...more] = from && parseAddresses(from).length === 1 ? addressesOf(from) : []
+  return address && !more.length && opts.own.some((o) => lower(o) === lower(address.address))
+    ? (from as string)
+    : opts.owner
 }
 
 const crlf = (s: string) => s.replace(/\r?\n/g, '\r\n')

@@ -480,9 +480,16 @@ class SqlDirectoryAdmin implements DirectoryAdmin {
           signal,
         )
       }
+      // `lookup` reads logins before addresses: a login equal to another principal's address would take it over
+      if ((await tx.all('SELECT 1 FROM emails WHERE address = $1 AND principal <> $2', [name, id], signal)).length) {
+        throw new DirectoryError('DIRECTORY_CONFLICT', `${name} is another principal's address`)
+      }
       for (const [position, email] of emails.entries()) {
         if ((await tx.all('SELECT 1 FROM aliases WHERE address = $1', [email], signal)).length) {
           throw new DirectoryError('DIRECTORY_CONFLICT', `${email} is an alias`)
+        }
+        if ((await tx.all('SELECT 1 FROM principals WHERE name = $1 AND id <> $2', [email, id], signal)).length) {
+          throw new DirectoryError('DIRECTORY_CONFLICT', `${email} is another principal's login`)
         }
         await tx.run(
           'INSERT INTO emails (address, principal, position) VALUES ($1, $2, $3)',
