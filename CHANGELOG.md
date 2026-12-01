@@ -26,6 +26,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(legacy): load v3 renamed plugin names
 - feat(plugin-bundled): native auth_proxy and auth_bridge
 - feat(plugin-bundled): native auth_vpopmaild
+- fix(legacy): run v3 outbound hooks on an HMailItem
+- feat(outbound): bounce hook can suppress the DSN
+- feat(outbound): deferred tempfail sets the retry delay
+- fix(outbound): deliver to an lmtp MX with LMTP
+- fix(haraka): run pre_send_trans_email on relayed mail
 - fix(vpopmaild): refuse CR/LF and spaces in logins
 - fix(auth): refuse control characters in credentials
 - feat(core): add assertLineSafe and assertHeaderField
