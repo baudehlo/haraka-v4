@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import tls from 'node:tls'
 import { after, before, describe, it } from 'node:test'
 import { clockServiceRef, createServiceRef, definePlugin } from 'haraka'
 import { adminRoutesExtensionPoint } from '../src/server.ts'
-import { Client, memoryQueue, type Started, start } from './support.ts'
+import { Client, memoryQueue, type Started, start, tlsCert, tlsKey } from './support.ts'
 
 const queue = memoryQueue()
 const shutdown: Record<string, unknown> = {}
@@ -39,7 +40,12 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
     await tokened.stop()
     assert.deepEqual(shutdown, { clock: true, done: 'here' })
   })
-  const get = (path: string, init?: RequestInit, port = s.http) => fetch(`http://127.0.0.1:${port}${path}`, init)
+  /** As an operator tool: with the server's admin token. */
+  const get = (path: string, init?: RequestInit, port = s.http) =>
+    fetch(`http://127.0.0.1:${port}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${s.server.adminToken}`, ...(init?.headers as Record<string, string>) },
+    })
 
   it('probes, metrics and 404/405', async () => {
     assert.deepEqual(await (await get('/api/v1/livez')).json(), { live: true })
@@ -52,23 +58,48 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
     assert.equal(await (await get('/api/v1/hello/world')).text(), 'hello world')
   })
 
-  it('loopback trust needs a loopback Host: a DNS-rebound page on this machine is no operator', async () => {
-    const status = (host: string) =>
+  it('operator routes need the admin token from every address, loopback included (sec-auth A6)', async () => {
+    const status = (headers: Record<string, string>) =>
       new Promise<number>((resolve, reject) => {
-        const req = http.request(
-          { host: '127.0.0.1', port: s.http, path: '/api/v1/queue/stats', headers: { host } },
-          (res) => {
-            res.resume()
-            resolve(res.statusCode as number)
-          },
-        )
+        const req = http.request({ host: '127.0.0.1', port: s.http, path: '/api/v1/queue/stats', headers }, (res) => {
+          res.resume()
+          resolve(res.statusCode as number)
+        })
         req.once('error', reject)
         req.end()
       })
-    assert.equal(await status('rebound.attacker.example'), 401)
-    assert.equal(await status(`rebound.attacker.example:${s.http}`), 401)
-    for (const host of [`127.0.0.1:${s.http}`, `localhost:${s.http}`, 'localhost', `[::1]:${s.http}`])
-      assert.equal(await status(host), 200, host)
+    // a same-host reverse proxy, a DNS-rebound page and a local process all connect from loopback
+    for (const headers of [
+      {},
+      { host: 'localhost' },
+      { 'x-forwarded-for': '203.0.113.9' },
+      { host: 'rebound.example' },
+    ] as Record<string, string>[])
+      assert.equal(await status(headers), 401, JSON.stringify(headers))
+    assert.equal(await status({ authorization: 'Bearer wrong' }), 401)
+    assert.equal(await status({ authorization: `Bearer ${s.server.adminToken}` }), 200)
+    assert.match(s.server.adminToken, /^[\w-]{43}$/, 'library mode makes a token per process')
+  })
+
+  it('the HTTPS listener honours tls.ini min_version, as the TCP listeners do', async () => {
+    const t = await start({
+      http: { main: { port: 0, tls: true } },
+      tls: { main: { key: tlsKey.toString(), cert: tlsCert.toString(), min_version: 'TLSv1.3' } },
+    })
+    try {
+      const version = (maxVersion: tls.SecureVersion) =>
+        new Promise<string>((resolve) => {
+          const sock = tls.connect({ host: '127.0.0.1', port: t.http, rejectUnauthorized: false, maxVersion }, () => {
+            resolve(sock.getProtocol() as string)
+            sock.destroy()
+          })
+          sock.once('error', () => resolve('refused'))
+        })
+      assert.equal(await version('TLSv1.2'), 'refused')
+      assert.equal(await version('TLSv1.3'), 'TLSv1.3')
+    } finally {
+      await t.stop()
+    }
   })
 
   it('every response is unsniffable and unframeable unless the mount says otherwise', async () => {
@@ -126,6 +157,7 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
 
   it('operator routes need the token when one is set; probes never do', async () => {
     const p = tokened.http
+    assert.equal(tokened.server.adminToken, 'sekrit')
     assert.equal((await get('/api/v1/livez', undefined, p)).status, 200)
     assert.equal((await get('/api/v1/queue', undefined, p)).status, 401)
     const ok = await get('/api/v1/queue', { headers: { authorization: 'Bearer sekrit' } }, p)

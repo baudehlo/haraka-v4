@@ -19,6 +19,8 @@ export interface HttpListenerOptions {
     readonly key: string | Uint8Array
     readonly cert: string | Uint8Array
     readonly certStore?: CertStore
+    /** `tls.ini [main] min_version`, as the TCP listeners use it. */
+    readonly minVersion?: 'TLSv1.2' | 'TLSv1.3'
   }
   readonly mounts: () => readonly HttpMount[]
   readonly authorize: HttpAuthCheck
@@ -118,7 +120,11 @@ const text = (status: number, body: string) =>
   new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
 
 /** SNI → SecureContext from the cert store; undefined keeps the listener's default certificate. */
-function sniCallback(store: CertStore, log: Logger): tls.TlsOptions['SNICallback'] {
+function sniCallback(
+  store: CertStore,
+  log: Logger,
+  minVersion: tls.SecureVersion | undefined,
+): tls.TlsOptions['SNICallback'] {
   const cache = new Map<string, Promise<tls.SecureContext | undefined>>()
   store.watch?.(() => cache.clear())
   const pem = (v: string | Uint8Array) => (typeof v === 'string' ? v : Buffer.from(v))
@@ -128,7 +134,11 @@ function sniCallback(store: CertStore, log: Logger): tls.TlsOptions['SNICallback
     if (ctx === undefined) {
       ctx = store
         .lookup(name)
-        .then((c) => (c ? tls.createSecureContext({ key: pem(c.key), cert: pem(c.cert) }) : undefined))
+        .then((c) =>
+          c
+            ? tls.createSecureContext({ key: pem(c.key), cert: pem(c.cert), ...(minVersion && { minVersion }) })
+            : undefined,
+        )
         .catch((err: unknown) => {
           cache.delete(name)
           log.warn(`certificate for ${name}: ${(err as Error).message}`)
@@ -205,10 +215,14 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     })
   }
   const pem = (v: string | Uint8Array) => (typeof v === 'string' ? v : Buffer.from(v))
-  const sni = opts.tls?.certStore ? { SNICallback: sniCallback(opts.tls.certStore, log) } : {}
+  const minVersion = opts.tls?.minVersion
+  const sni = opts.tls?.certStore ? { SNICallback: sniCallback(opts.tls.certStore, log, minVersion) } : {}
   const create = () =>
     opts.tls
-      ? https.createServer({ key: pem(opts.tls.key), cert: pem(opts.tls.cert), ...sni }, handler)
+      ? https.createServer(
+          { key: pem(opts.tls.key), cert: pem(opts.tls.cert), ...(minVersion && { minVersion }), ...sni },
+          handler,
+        )
       : http.createServer(handler)
   const servers: http.Server[] = []
   // per address across every bound host, so one client cannot hold all of them

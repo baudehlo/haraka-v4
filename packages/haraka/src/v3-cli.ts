@@ -3,6 +3,7 @@ import path from 'node:path'
 import { createConfigLoader } from '@haraka/config'
 import { createLogger, parsePluginsFile, resolvePlugin } from '@haraka/core'
 import { bundledPluginsDir, renameV3Plugins } from '@haraka/legacy'
+import { readAdminToken } from './admin-token.ts'
 import { httpSchema } from './config.ts'
 import { builtinPlugins } from './create-server.ts'
 import { loadLegacyPlugin } from './legacy/plugins.ts'
@@ -24,7 +25,8 @@ export async function admin(dir: string, io: V3Io, route: string, method = 'GET'
   const http = (await loader.load('http.ini', httpSchema)).current().value
   await loader.close()
   const host = http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host
-  const headers: Record<string, string> = http.admin.token ? { authorization: `Bearer ${http.admin.token}` } : {}
+  const token = http.admin.token || readAdminToken(rootOf(dir))
+  const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
   const res = await io.fetch(`http://${host}:${http.main.port}/api/v1${route}`, { method, headers })
   if (!res.ok) throw new Error(`admin API answered ${res.status}`)
   return res.json()

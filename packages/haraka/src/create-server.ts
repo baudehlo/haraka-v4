@@ -1,5 +1,5 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 server/plugin objects are untyped
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { BlockList, isIPv6 } from 'node:net'
@@ -62,6 +62,7 @@ import { createStoreService, storeDriversExtensionPoint, storeServiceRef } from 
 import { messageIndexer } from '@haraka/message-index'
 import { createWireDriver, type RunningListener } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
+import { ensureAdminToken } from './admin-token.ts'
 import { layeredCertStore } from './cert-stores.ts'
 import {
   httpSchema,
@@ -158,17 +159,6 @@ function blockList(cidrs: readonly string[]): BlockList | null {
   }
   return list
 }
-
-const isLoopback = (ip: string) => /^(::ffff:)?127\.|^::1$/.test(ip)
-/**
- * Loopback trust also needs a loopback Host: a web page on this machine can rebind its own name to 127.0.0.1 (DNS
- * rebinding), and its requests then come from loopback with the page's host name.
- */
-const loopbackRequest = (peer: string, request: Request) =>
-  isLoopback(peer) && /^(?:localhost|.*\.localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(new URL(request.url).hostname)
-
-/** What reverse proxies add (RFC 7239, the X-Forwarded-* convention, RFC 9110 Via). */
-const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'via']
 
 const digest = (s: string) => createHash('sha256').update(s).digest()
 const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected))
@@ -513,16 +503,17 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   }
   const routes = () => [...adminCoreRoutes(core), ...adminRoutes]
   const mounts = (): HttpMount[] => [adminMount(routes), ...services.flatMap((s) => s.http ?? [])]
-  const adminToken = httpCfg.admin.token
+  // Operator access always needs a credential: a peer's address says nothing (a same-host proxy, DNS rebinding).
+  // Local tools read the install's token file; library mode makes one per process (`Server.adminToken`).
+  const adminToken =
+    httpCfg.admin.token || (root === null ? randomBytes(32).toString('base64url') : ensureAdminToken(root))
   const forbidden = () => new Response('operator role required\n', { status: 403 })
   const authorize = async (mount: HttpMount, request: Request, peer: string): Promise<Response | null> => {
     if (mount.auth !== 'operator') return null
     const p = new URL(request.url).pathname
     if (PROBES.has(p)) return null
     const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? ''
-    // a same-host reverse proxy connects from loopback for every internet client: its requests are not local
-    const local = loopbackRequest(peer, request) && !PROXY_HEADERS.some((h) => request.headers.has(h))
-    if (adminToken ? sameSecret(given, adminToken) : local) return null
+    if (sameSecret(given, adminToken)) return null
     // an s-auth web session (cookie with CSRF, or a session Bearer token) of a principal with the operator role
     const web = registry.find(webAuthServiceRef)
     if (web) {
@@ -668,7 +659,9 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         http = await startHttp({
           host: httpCfg.main.host,
           port: httpCfg.main.port,
-          ...(httpCfg.main.tls && creds ? { tls: { key: creds.key, cert: creds.cert, certStore } } : {}),
+          ...(httpCfg.main.tls && creds
+            ? { tls: { key: creds.key, cert: creds.cert, certStore, minVersion: tlsCfg.min_version } }
+            : {}),
           mounts,
           authorize,
           log,
@@ -686,6 +679,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     get http() {
       return http
     },
+    adminToken,
     services: registry,
     inject(listenerName: string, remote = { ip: '127.0.0.1', port: 40000 }): InjectedConnection {
       for (const service of services) {

@@ -10,6 +10,8 @@
 - fix(smtp): STARTTLS drops AUTH relaying
 - fix(oauth): no redirect on authorize errors
 - fix(http): loopback trust needs a loopback Host
+- fix(http): HTTPS honours tls.ini min_version
+- fix(autoconfig): 404 on malformed JSON path
 
 ## Shared files touched (minimal)
 
