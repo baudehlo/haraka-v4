@@ -54,5 +54,6 @@ export function createSaslService(options: SaslServiceOptions): SaslServiceImpl 
       if (!ctx.tls && !auth.policy.plaintextWithoutTls) return { ok: false, reason: 'mechanism-unavailable' }
       return auth.password(ctx, 'PLAIN', username, password, null, {}, signal)
     },
+    holds: async (identity, signal) => (await auth.current(identity, signal)) !== null,
   }
 }

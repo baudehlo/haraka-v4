@@ -1,4 +1,4 @@
-import { directoryPrincipals, directoryServiceRef, type Principal } from '@haraka/auth'
+import { credentialEventsRef, directoryPrincipals, directoryServiceRef, type Principal } from '@haraka/auth'
 import { type Cancellable, createServiceRef, type ServiceRef } from '@haraka/core'
 import { type ItipApplied, itipAppliedRef, planChange, type Scheduler, sendPlan } from '@haraka/dav'
 import { schema } from '@haraka/config'
@@ -108,6 +108,8 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
         : {}),
       authenticate,
       log,
+      // auth may be composed after JMAP: looked up when a channel opens
+      credentialEvents: { subscribe: (l) => ctx.services.find(credentialEventsRef)?.subscribe(l) ?? (() => {}) },
       queue: () => ctx.services.find(queueStoreRef),
       ...(ctx.services.find(sieveScriptStoreRef) ? { sieveScripts: ctx.services.get(sieveScriptStoreRef) } : {}),
       ...(ctx.services.find(groupwareServiceRef) ? { groupware: ctx.services.get(groupwareServiceRef) } : {}),

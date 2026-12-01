@@ -177,6 +177,10 @@ export interface SessionDeps {
   /** The IMAP hooks (08 §3); without a kernel the session runs with no plugins. */
   readonly kernel?: HookKernel<ImapHooks>
   readonly now?: () => number
+  /** Credential changes in this process: the session re-checks its login (`SaslService.holds`) at once. */
+  readonly credentialEvents?: { subscribe(listener: (principal: string) => void): () => void }
+  /** How often a logged-in session re-checks its login, for changes in other processes; default 60 s. */
+  readonly recheckMs?: number
 }
 
 type Conn = DriverConnection<ImapEngineInput>
@@ -333,6 +337,9 @@ export class ImapSession {
   #notify: NotifyState | null = null
   #notifyDirty = false
   #busy = false
+  /** The login no longer holds: BYE once the running command has answered. */
+  #expired = false
+  #releaseLogin: (() => void) | null = null
   #notifyWork: Promise<void> = Promise.resolve()
 
   constructor(conn: Conn, deps: SessionDeps) {
@@ -586,6 +593,8 @@ export class ImapSession {
     this.#notifyOff()
     if (!this.#closed || this.#ipCounted) this.#deps.kernel?.observe('imap_disconnect', this.#target())
     this.#closed = true
+    this.#releaseLogin?.()
+    this.#releaseLogin = null
     this.#unwatch?.()
     this.#unwatch = null
     this.#sasl?.exchange.abort()
@@ -708,6 +717,7 @@ export class ImapSession {
       this.#log.info(`${cmd.name} tag=${cmd.tag} ${status} ms=${(performance.now() - started).toFixed(1)}`)
     }
     this.#busy = false
+    if (this.#expired) return this.#expire()
     if (this.#notifyDirty && !this.#idle) this.#notifyBeacon()
   }
 
@@ -1040,7 +1050,54 @@ export class ImapSession {
     this.#log = this.#conn.log
     this.#conn.submit({ type: 'state', state: 'authenticated' })
     this.#log.info(`login user=${JSON.stringify(identity.username)} mechanism=${identity.mechanism}`)
+    this.#holdLogin(identity)
     return { responses: [tagged(tag, 'OK', 'Logged in', { code: 'CAPABILITY', capabilities: this.capabilities() })] }
+  }
+
+  /**
+   * The session lasts while its login holds (`SaslService.holds`: password not changed, app password or token not
+   * revoked, account enabled): checked on every credential change in this process and every `recheckMs`.
+   */
+  #holdLogin(identity: AuthIdentity): void {
+    const holds = this.#deps.sasl.holds?.bind(this.#deps.sasl)
+    if (!holds) return
+    let checking = false
+    const check = async () => {
+      if (checking || this.#closed || this.#expired) return
+      checking = true
+      try {
+        if (await holds(identity, this.#conn.signal)) return
+        this.#expired = true
+        if (!this.#busy) this.#expire()
+      } catch (err) {
+        this.#log.warn(`re-checking the login failed: ${(err as Error).message}`)
+      } finally {
+        checking = false
+      }
+    }
+    const timer = setInterval(() => void check(), this.#deps.recheckMs ?? 60_000)
+    timer.unref()
+    const unsubscribe =
+      this.#deps.credentialEvents?.subscribe((principal) => {
+        if (principal === identity.principal) void check()
+      }) ?? (() => {})
+    this.#releaseLogin = () => {
+      clearInterval(timer)
+      unsubscribe()
+    }
+  }
+
+  /** RFC 5530 EXPIRED: access is no longer permitted with the credentials this session logged in with. */
+  #expire(): void {
+    if (this.#closed) return
+    this.#log.notice('credentials changed: logging out')
+    this.#send([
+      { type: 'status', status: 'BYE', code: { code: 'EXPIRED' }, text: 'Credentials changed; log in again' },
+    ])
+    this.#conn.submit({ type: 'logout' })
+    this.#closed = true
+    this.#releaseLogin?.()
+    this.#releaseLogin = null
   }
 
   #enable(cmd: Cmd<'ENABLE'>): Reply {

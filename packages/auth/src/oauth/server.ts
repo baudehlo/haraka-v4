@@ -57,6 +57,8 @@ export interface OAuthGrant {
   readonly scopes: readonly string[]
   readonly createdAt: number
   readonly lastUsedAt: number
+  /** The principal's credential generation at consent: a credential change ends the grant (`Credentials`). */
+  readonly generation?: number
 }
 
 export interface VerifiedToken {
@@ -586,9 +588,14 @@ export class OAuthServer {
     )
   }
 
+  /** A live grant: every use (token, refresh, list, revoke) reads it here, so a credential change ends it everywhere. */
   async #grant(id: string, signal?: Cancellable): Promise<OAuthGrant | null> {
     const raw = await this.#o.kv.get(`oauth:grant:${id}`, signal)
-    return raw ? (JSON.parse(raw) as OAuthGrant) : null
+    if (!raw) return null
+    const grant = JSON.parse(raw) as OAuthGrant
+    if ((grant.generation ?? 0) >= (await this.#o.webAuth.sessions.generation(grant.principal, signal))) return grant
+    await this.#o.kv.delete(`oauth:grant:${id}`, signal)
+    return null
   }
 
   async #index(principal: PrincipalId, signal?: Cancellable): Promise<string[]> {
@@ -613,9 +620,11 @@ export class OAuthServer {
       if (g.clientId === client.client_id && g.resource === resource) existing = g
     }
     const now = this.#now()
+    const generation = await this.#o.webAuth.sessions.generation(principal, signal)
     const grant: OAuthGrant = existing
-      ? { ...existing, scopes: [...new Set([...existing.scopes, ...scopes])], lastUsedAt: now }
+      ? { ...existing, scopes: [...new Set([...existing.scopes, ...scopes])], lastUsedAt: now, generation }
       : {
+          generation,
           id: randomBytes(16).toString('base64url'),
           principal,
           clientId: client.client_id,

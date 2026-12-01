@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { AuthIdentity, Cancellable, KeyValueStore, Logger, PrincipalId } from '@haraka/core'
+import { Credentials } from '../credentials.ts'
 import type { DirectoryBackend, Principal } from '../directory.ts'
 import { safeEqual } from '../directory/sql.ts'
 import { Authenticator, identityOf } from '../sasl/authenticator.ts'
@@ -22,6 +23,8 @@ import type { SessionStore, WebSession } from './sessions.ts'
 export interface WebAuthOptions {
   readonly authenticator: Authenticator
   readonly sessions: SessionStore
+  /** Password and second-factor changes, and sign out everywhere, go through it. Default: one over `sessions`. */
+  readonly credentials?: Credentials
   /** Holds TOTP enrolments awaiting their first code. */
   readonly kv: KeyValueStore
   /** `__Host-` keeps the cookie on this exact origin over HTTPS (RFC 6265bis §4.1.3.2). */
@@ -117,6 +120,7 @@ const statusOf = (result: AuthResult & { ok: false }): Response => {
 export class WebAuth {
   readonly #auth: Authenticator
   readonly #sessions: SessionStore
+  readonly #credentials: Credentials
   readonly #kv: KeyValueStore
   readonly #cookie: string
   readonly #maxAge: number
@@ -126,11 +130,18 @@ export class WebAuth {
   readonly #minPassword: number
   readonly #rpId: string | undefined
   readonly #now: () => number
-  readonly #basicCache = new Map<string, { principal: PrincipalId; identity: AuthIdentity; until: number }>()
+  readonly #basicCache = new Map<string, { identity: AuthIdentity; until: number }>()
 
   constructor(options: WebAuthOptions) {
     this.#auth = options.authenticator
     this.#sessions = options.sessions
+    this.#credentials =
+      options.credentials ??
+      new Credentials({
+        sessions: options.sessions,
+        directory: options.authenticator.directory,
+        log: options.authenticator.log(),
+      })
     this.#kv = options.kv
     this.#cookie = options.cookieName ?? '__Host-haraka_session'
     this.#maxAge = options.cookieMaxAgeSeconds
@@ -144,6 +155,10 @@ export class WebAuth {
 
   get sessions(): SessionStore {
     return this.#sessions
+  }
+
+  get credentials(): Credentials {
+    return this.#credentials
   }
 
   #ctx(request: Request, info: ClientInfo | undefined, service: string): SaslContext {
@@ -178,6 +193,11 @@ export class WebAuth {
   ): Promise<VerifiedRequest> {
     const principal = await this.#auth.directory.principal(session.principal, signal)
     if (!principal || principal.disabled) return { ok: false, response: this.#unauthenticated() }
+    if (session.credentialId) {
+      const credentials = (await this.#auth.directory.credentials?.(principal.id, signal)) ?? []
+      if (!credentials.some((c) => c.id === session.credentialId))
+        return { ok: false, response: this.#unauthenticated() }
+    }
     const identity = identityOf(principal, session.username, session.mechanism, session.credential)
     return { ok: true, identity, principal, via, session, token }
   }
@@ -259,8 +279,8 @@ export class WebAuth {
       const key = createHash('sha256').update(decoded).digest('base64')
       const cached = this.#basicCache.get(key)
       if (cached && cached.until > this.#now()) {
-        const principal = await this.#auth.directory.principal(cached.principal, signal)
-        if (principal && !principal.disabled)
+        const principal = await this.#auth.current(cached.identity, signal)
+        if (principal)
           return { ok: true, identity: cached.identity, principal, via: 'basic', session: null, token: null }
       }
       const username = decoded.slice(0, colon)
@@ -277,7 +297,6 @@ export class WebAuth {
       if (verified.ok) {
         if (this.#basicCache.size >= BASIC_CACHE_MAX) this.#basicCache.clear()
         this.#basicCache.set(key, {
-          principal: verified.principal.id,
           identity: verified.identity,
           until: this.#now() + BASIC_CACHE_MS,
         })
@@ -372,7 +391,12 @@ export class WebAuth {
           const isToken = route === 'POST /token'
           const identity = await this.#login(request, body, info, isToken, signal)
           if (identity instanceof Response) return identity
-          const { token, session } = await this.#sessions.create(identity, isToken ? 'bearer' : 'cookie', signal)
+          const { token, session } = await this.#sessions.create(
+            identity,
+            isToken ? 'bearer' : 'cookie',
+            signal,
+            this.#auth.credentialId(identity),
+          )
           if (isToken) {
             return json({
               access_token: token,
@@ -396,6 +420,12 @@ export class WebAuth {
         }
         case 'POST /password':
           return await this.#changePassword(request, info, signal)
+        case 'POST /sign-out-everywhere': {
+          const signed = await this.#signedIn(request, info, signal, false)
+          if (signed instanceof Response) return signed
+          await this.#credentials.changed(signed.auth.principal.id, 'sign-out-everywhere', { signal })
+          return noContent(signed.auth.via === 'cookie' ? { 'set-cookie': this.#clearCookie() } : {})
+        }
         case 'POST /webauthn/register/options':
         case 'POST /webauthn/register':
         case 'POST /webauthn/login/options':
@@ -416,12 +446,25 @@ export class WebAuth {
     }
   }
 
-  async #signedIn(request: Request, info: ClientInfo | undefined, signal?: Cancellable) {
+  /** A signed-in request that may manage the account; `writable`: the directory must take changes. */
+  async #signedIn(request: Request, info: ClientInfo | undefined, signal?: Cancellable, writable = true) {
     const auth = await this.verifyRequest(request, info, signal)
     if (!auth.ok) return auth.response
     const admin = this.#auth.directory.admin
-    if (!admin) throw new HttpError(405, 'read-only-directory')
-    return { auth, admin }
+    if (!admin && writable) throw new HttpError(405, 'read-only-directory')
+    return { auth, admin: admin as NonNullable<typeof admin> }
+  }
+
+  /** The session the request came with keeps working; a request without one gets a new bearer token. */
+  async #afterChange(auth: VerifiedRequest & { ok: true }, signal?: Cancellable): Promise<Response> {
+    if (auth.session && auth.token) {
+      const describe = this.#describe(auth.identity, auth.session)
+      if (auth.via === 'cookie') return json(describe, 200, { 'set-cookie': this.#setCookie(auth.token) })
+      return json({ ...describe, access_token: auth.token, token_type: 'Bearer', expires_in: this.#maxAge })
+    }
+    const { token, session } = await this.#sessions.create(auth.identity, 'bearer', signal)
+    const describe = this.#describe(auth.identity, session)
+    return json({ ...describe, access_token: token, token_type: 'Bearer', expires_in: this.#maxAge })
   }
 
   async #changePassword(request: Request, info: ClientInfo | undefined, signal?: Cancellable): Promise<Response> {
@@ -446,15 +489,8 @@ export class WebAuth {
     )
     if (!check.ok) return statusOf(check)
     await admin.setPassword(auth.principal.id, next, signal)
-    await this.#sessions.revokeAll(auth.principal.id, signal)
-    const { token, session } = await this.#sessions.create(
-      auth.identity,
-      auth.via === 'cookie' ? 'cookie' : 'bearer',
-      signal,
-    )
-    const describe = this.#describe(auth.identity, session)
-    if (auth.via === 'cookie') return json(describe, 200, { 'set-cookie': this.#setCookie(token) })
-    return json({ ...describe, access_token: token, token_type: 'Bearer', expires_in: this.#maxAge })
+    await this.#credentials.changed(auth.principal.id, 'password', { keep: auth.token, signal })
+    return this.#afterChange(auth, signal)
   }
 
   async #totp(request: Request, path: string, info: ClientInfo | undefined, signal?: Cancellable): Promise<Response> {
@@ -483,6 +519,7 @@ export class WebAuth {
       await admin.setTotp(auth.principal.id, pending, signal)
       await totp.consume(auth.principal.id, step, signal)
       await this.#kv.delete(pendingKey, signal)
+      await this.#credentials.changed(auth.principal.id, 'second-factor', { keep: auth.token, signal })
       return noContent()
     }
     const secret = await totp.secret(auth.principal.id, signal)
@@ -494,6 +531,7 @@ export class WebAuth {
       )
     }
     await admin.setTotp(auth.principal.id, null, signal)
+    await this.#credentials.changed(auth.principal.id, 'second-factor', { keep: auth.token, signal })
     return noContent()
   }
 

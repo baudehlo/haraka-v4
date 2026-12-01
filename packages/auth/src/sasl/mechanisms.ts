@@ -114,12 +114,10 @@ export function scramMechanism(auth: Authenticator, options: ScramOptions, plus 
         if (found.principal.disabled) return fail('disabled', 'other-error')
         if (!(await auth.authorize(found.principal.id, first.gs2.authzid, signal())))
           return fail('bad-credentials', 'invalid-proof')
-        const result = auth.succeed(ctx, found.principal, first.username, name, 'password')
-        const identity =
-          result.ok && first.gs2.authzid
-            ? { ...result, identity: { ...result.identity, authzid: first.gs2.authzid } }
-            : result
-        return fromResult(identity, utf8(`v=${signature.toString('base64')}`))
+        const result = auth.succeed(ctx, found.principal, first.username, name, 'password', {
+          authzid: first.gs2.authzid,
+        })
+        return fromResult(result, utf8(`v=${signature.toString('base64')}`))
       }),
   }
 }

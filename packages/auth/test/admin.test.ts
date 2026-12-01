@@ -23,7 +23,7 @@ before(async () => {
   sessions = new SessionStore({ kv, idleMs: 3_600_000, absoluteMs: 86_400_000 })
   const { auth } = authenticator(f.dir, { tokens: [sessions.verifier()] })
   const webAuth = new WebAuth({ authenticator: auth, sessions, kv, cookieMaxAgeSeconds: 3600 })
-  api = new AdminApi({ directory: f.dir, webAuth, sessions, bans: banAdmin })
+  api = new AdminApi({ directory: f.dir, webAuth, bans: banAdmin })
   const admin = f.dir.admin
   await admin.upsertTenant({ id: 'acme' as TenantId, name: 'Acme' })
   await admin.upsertTenant({ id: 'other' as TenantId, name: 'Other' })
@@ -263,7 +263,7 @@ describe('operator', () => {
     const kv = new SqlKeyValueStore(f.db)
     const { auth } = authenticator(f.dir, { tokens: [sessions.verifier()] })
     const webAuth = new WebAuth({ authenticator: auth, sessions, kv, cookieMaxAgeSeconds: 3600 })
-    const logged = new AdminApi({ directory: f.dir, webAuth, sessions, log })
+    const logged = new AdminApi({ directory: f.dir, webAuth, log })
     const h = { authorization: `Bearer ${tokens.root}`, 'content-type': 'application/json' }
     await logged.handle(
       new Request(`${ORIGIN}/api/v1/directory/tenants/audit`, { method: 'PUT', headers: h, body: '{}' }),
@@ -399,7 +399,7 @@ describe('without a writable directory or a ban service', () => {
     const ro = view(f.dir, { admin: undefined, credentials: undefined })
     const { auth } = authenticator(ro, { tokens: [sessions.verifier()] })
     const webAuth = new WebAuth({ authenticator: auth, sessions, kv, cookieMaxAgeSeconds: 3600 })
-    const bare = new AdminApi({ directory: ro, webAuth, sessions })
+    const bare = new AdminApi({ directory: ro, webAuth })
     const h = { authorization: `Bearer ${tokens.root}` }
     const res = await bare.handle(new Request(`${ORIGIN}/api/v1/directory/tenants`, { headers: h }))
     assert.equal(res.status, 405)
@@ -427,7 +427,7 @@ describe('without a writable directory or a ban service', () => {
     const kv = new SqlKeyValueStore(f.db)
     const { auth } = authenticator(boom, { tokens: [sessions.verifier()] })
     const webAuth = new WebAuth({ authenticator: auth, sessions, kv, cookieMaxAgeSeconds: 3600 })
-    const a = new AdminApi({ directory: boom, webAuth, sessions })
+    const a = new AdminApi({ directory: boom, webAuth })
     await assert.rejects(
       a.handle(
         new Request(`${ORIGIN}/api/v1/directory/domains/x.example`, {

@@ -226,5 +226,12 @@ export interface TokenVerifier {
   verify(
     token: string,
     signal?: Cancellable,
-  ): Promise<{ readonly principal: PrincipalId } | { readonly login: string } | null>
+  ): Promise<
+    ({ readonly principal: PrincipalId } & TokenLiveness) | ({ readonly login: string } & TokenLiveness) | null
+  >
+}
+
+export interface TokenLiveness {
+  /** Whether the token still holds, for a long session it opened (`Authenticator.current`); absent: the generation. */
+  readonly live?: (signal?: Cancellable) => Promise<boolean>
 }

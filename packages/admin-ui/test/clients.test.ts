@@ -148,7 +148,7 @@ describe('session', () => {
     assert.match(s.state.error ?? '', /Wrong/)
   })
 
-  test('password change keeps this session under a new token and ends the others', async () => {
+  test('password change keeps this session and ends the others; sign out everywhere ends all (sec-auth2)', async () => {
     const op = await signedIn()
     const name = `${unique('pw')}@admin.test`
     await op.directory.createPrincipal({ name, emails: [name], password: 'first-password' })
@@ -157,11 +157,18 @@ describe('session', () => {
     const before = a.auth.csrf()
     await assert.rejects(a.auth.changePassword('wrong', 'second-password'), /invalid-credentials/)
     await a.auth.changePassword('first-password', 'second-password')
-    assert.notEqual(a.auth.csrf(), before)
+    assert.equal(a.auth.csrf(), before, 'the session that changed it continues')
     assert.equal((await a.me.me()).name, name)
     await assert.rejects(b.me.me(), /unauthenticated/)
     assert.equal(b.state.status, 'signed-out')
-    await signedIn(name, 'second-password')
+    const c = await signedIn(name, 'second-password')
+    await op.directory.signOutEverywhere((await c.me.me()).id)
+    await assert.rejects(c.me.me(), /unauthenticated/)
+    const d = await signedIn(name, 'second-password')
+    const e = await signedIn(name, 'second-password')
+    await d.signOutEverywhere()
+    assert.equal(d.state.status, 'signed-out')
+    await assert.rejects(e.me.me(), /unauthenticated/)
   })
 })
 

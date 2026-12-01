@@ -7,6 +7,7 @@ import {
   type AuthServiceSeams,
   authServiceFactory,
   createAuthService,
+  credentialEventsRef,
   directoryServiceRef,
   migrate,
   openSqliteDb,
@@ -65,7 +66,15 @@ test('sqlite directory by default; bootstrap operator; mounts, refs and health',
   )
   assert.deepEqual(
     svc.provides.map((p) => p.ref.id),
-    [saslServiceRef.id, directoryServiceRef.id, webAuthServiceRef.id, 'auth.oauth', 'auth.failures', banServiceRef.id],
+    [
+      saslServiceRef.id,
+      directoryServiceRef.id,
+      webAuthServiceRef.id,
+      credentialEventsRef.id,
+      'auth.oauth',
+      'auth.failures',
+      banServiceRef.id,
+    ],
   )
   assert.deepEqual(svc.sasl.mechanisms(saslCtx()), ['SCRAM-SHA-256-PLUS', 'SCRAM-SHA-256', 'PLAIN', 'LOGIN'])
   const auth = svc.http[0] as (typeof svc.http)[number]
@@ -145,7 +154,7 @@ test('options: memory KV, shared KV service, no ban, OIDC, mechanism list', asyn
   assert.deepEqual(svc.sasl.mechanisms(saslCtx()), ['PLAIN', 'CRAM-MD5', 'OAUTHBEARER', 'XOAUTH2'])
   assert.ok(records.some((r) => r.msg.includes('GSSAPI is not available')))
   assert.equal(svc.ban, null)
-  assert.equal(svc.provides.length, 3)
+  assert.equal(svc.provides.length, 4)
   await svc.close()
 
   const noAudience = context({ auth: { kv: { backend: 'memory' }, oidc: { issuer: 'https://idp.example/realm' } } })

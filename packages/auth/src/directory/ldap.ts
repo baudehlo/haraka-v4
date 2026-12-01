@@ -430,7 +430,7 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
     if (!password) return { ok: false }
     const entry = await this.#entryById(principal, signal)
     if (!entry || this.#memberDns(entry).length) return { ok: false }
-    return { ok: await this.#bindAs(entry.dn, password, signal), credential: 'password' }
+    return (await this.#bindAs(entry.dn, password, signal)) ? { ok: true, credential: 'password' } : { ok: false }
   }
 
   /** A fresh connection bound as `dn`: true on success, false for invalidCredentials. */
