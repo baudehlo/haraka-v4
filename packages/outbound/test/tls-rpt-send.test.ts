@@ -153,4 +153,36 @@ describe('TLS-RPT sending (RFC 8460 §5)', () => {
     assert.equal(untilUtcMidnight(Date.UTC(2026, 10, 29, 23, 59, 59)), 1000)
     assert.equal(untilUtcMidnight(Date.UTC(2026, 10, 29)), 86_400_000)
   })
+
+  it("never POSTs to a non-public address (the report URI is the remote domain's)", async () => {
+    let asked = 0
+    const server = http.createServer((_req, res) => {
+      asked += 1
+      res.writeHead(201).end()
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    servers.push(server)
+    const port = (server.address() as net.AddressInfo).port
+    const collector = new TlsReportCollector(Date.UTC(2026, 10, 28))
+    collector.record({ domain: 'evil.test', policy: null, attempt: attempt('success') })
+    const dns = zoneResolver({
+      '_smtp._tls.evil.test': {
+        TXT: [`v=TLSRPTv1; rua=https://127.0.0.1:${port}/a,https://localhost:${port}/b,https://169.254.169.254/c`],
+      },
+    })
+    const results = await sendTlsReports(
+      collector,
+      { dns, store: memoryQueue(), org: { name: 'H', contact: 'p@out.test' }, from: 'tlsrpt@out.test', me: 'out.test' },
+      Date.UTC(2026, 10, 29),
+    )
+    assert.deepEqual(
+      results.map((r) => [r.ok, /not a public address/.test(r.detail)]),
+      [
+        [false, true],
+        [false, true],
+        [false, true],
+      ],
+    )
+    assert.equal(asked, 0)
+  })
 })

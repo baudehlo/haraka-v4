@@ -16,6 +16,9 @@ import { dnsServiceRef } from '@haraka/core'
 
 type H = SmtpHooks<MessageBody>
 
+/** As the server's HeaderEditor: `get` returns this, and `remove(name, string)` compares it. */
+const unfold = (raw: string) => raw.replace(/\r\n[ \t]/g, ' ').trim()
+
 /** A received message in the core header/body shapes, with a working `remove` and `prepend`. */
 export function messageBody(raw: string | Uint8Array): MessageBody & { serialize(): Buffer } {
   const bytes = Buffer.from(raw)
@@ -24,7 +27,7 @@ export function messageBody(raw: string | Uint8Array): MessageBody & { serialize
   let body = bytes.subarray(bodyStart)
   const named = (name: string) => fields.filter((f) => f.name.toLowerCase() === name.toLowerCase())
   const headers: HeaderEditor = {
-    get: (name) => named(name).map((f) => f.raw.replace(/\r\n[ \t]/g, ' ').trim()),
+    get: (name) => named(name).map((f) => unfold(f.raw)),
     first: (name) => headers.get(name)[0],
     decoded: (name) => headers.get(name),
     has: (name) => named(name).length > 0,
@@ -38,7 +41,7 @@ export function messageBody(raw: string | Uint8Array): MessageBody & { serialize
       fields = fields.filter(
         (f) =>
           f.name.toLowerCase() !== name.toLowerCase() ||
-          (match !== undefined && !(typeof match === 'string' ? f.raw.includes(match) : match.test(f.raw))),
+          (match !== undefined && !(typeof match === 'string' ? unfold(f.raw) === match : match.test(f.raw))),
       )
       return before - fields.length
     },

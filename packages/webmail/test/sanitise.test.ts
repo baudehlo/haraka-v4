@@ -111,3 +111,17 @@ test('cleanComposeHtml keeps formatting and drops active content, styles sheets,
     '<b>bold</b><a>j</a><a href="https://ex.com">ok</a><ul><li style="color:red">i</li></ul>',
   )
 })
+
+test('anything that is not data: or blob: counts as remote, however it is spelled', () => {
+  const html =
+    '<img src="http:t.example/a.gif"><img src="\\\\t.example/b.gif"><img src="/jmap/download/x"><img src="data:image/gif;base64,R0lGOD"><p style="background:url(http:t.example/c.png)">x</p>'
+  const r = sanitise(html, { allowRemote: false })
+  assert.equal(r.remoteBlocked, 4)
+  assert.doesNotMatch(body(r.document), /\ssrc="(?!data:)|url\(http/)
+  assert.match(body(r.document), /src="data:image\/gif/)
+})
+
+test('malformed percent-encoding in a cid: URL never breaks rendering', () => {
+  const r = sanitise('<img src="cid:%E0%A4%A"><img src="cid:a%40b">', { allowRemote: false, cid: () => undefined })
+  assert.deepEqual(r.missingCids, ['%E0%A4%A', 'a@b'])
+})

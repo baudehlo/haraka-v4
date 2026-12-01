@@ -53,7 +53,7 @@ describe('JMAP push', () => {
   const vapid = { ...generateVapidKeys(), subject: 'mailto:ops@example.com' }
   before(async () => {
     push = await PushService.start()
-    h = await harness({ server: { vapid, allowHttpPush: true, maxPingSeconds: 1 } })
+    h = await harness({ server: { vapid, allowHttpPush: true, pushAllow: ['127.0.0.0/8'], maxPingSeconds: 1 } })
   })
   after(async () => {
     await h.close()
@@ -268,5 +268,37 @@ describe('JMAP push', () => {
       await h.call([['PushSubscription/get', { ids: [made.id], properties: ['verificationCode'] }, 'g']]),
     )
     assert.deepEqual(all.list, [{ id: made.id, verificationCode: null }])
+  })
+})
+
+describe('push endpoints and SSRF', () => {
+  it('never sends to a non-public address unless push.allow lists it', async () => {
+    const push = await PushService.start()
+    const h = await harness({ server: { allowHttpPush: true } })
+    try {
+      const sub = push.subscribe('/sub/ssrf')
+      const url = new URL(sub.url)
+      for (const host of [url.host, `localhost:${url.port}`, `[::ffff:127.0.0.1]:${url.port}`]) {
+        const created = only(
+          await h.call([
+            ['PushSubscription/set', { create: { p: { deviceClientId: 'x', url: `http://${host}/sub/ssrf` } } }, 'p'],
+          ]),
+        )
+        assert.ok(created.created.p.id, host)
+      }
+      await new Promise((r) => setTimeout(r, 200))
+      assert.equal(push.received.length, 0)
+      assert.ok(h.logs.some((l) => /push verification to .* failed: .*not a public address/.test(l)))
+      const allowed = await harness({ server: { allowHttpPush: true, pushAllow: ['127.0.0.1'] } })
+      try {
+        await allowed.call([['PushSubscription/set', { create: { p: { deviceClientId: 'x', url: sub.url } } }, 'p']])
+        await until(() => push.received[0])
+      } finally {
+        await allowed.close()
+      }
+    } finally {
+      await h.close()
+      await push.close()
+    }
   })
 })

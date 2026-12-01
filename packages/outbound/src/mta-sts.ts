@@ -2,6 +2,7 @@ import https from 'node:https'
 import type net from 'node:net'
 import tls from 'node:tls'
 import type { Cancellable, Clock, DnsResolver, KeyValueStore } from '@haraka/core'
+import { publicOnly } from '@haraka/core/public-net'
 import type { TlsFailureType } from '@haraka/queue'
 
 /** RFC 8461 §3.2. `mx` patterns are lower-case; `*.` matches exactly one leftmost label. */
@@ -73,6 +74,8 @@ export interface HttpsFetchOptions {
   readonly ca?: readonly (string | Uint8Array)[]
   /** Only for tests: RFC 8461 fixes 443. */
   readonly port?: number
+  /** Non-public addresses the policy host may have (tests); others are refused: the domain is the recipient's. */
+  readonly allow?: net.BlockList
   readonly maxBytes?: number
 }
 
@@ -97,7 +100,15 @@ export function httpsStsFetch(opts: HttpsFetchOptions): StsFetch {
     ]).then(([v4, v6]) => {
       const all = [...v4, ...v6]
       if (all.length === 0) cb(Object.assign(new Error(`no address for ${hostname}`), { code: 'ENOTFOUND' }), '', 4)
-      else (cb as unknown as (e: null, a: typeof all) => void)(null, all)
+      else {
+        let usable: typeof all
+        try {
+          usable = publicOnly(hostname, all, opts.allow)
+        } catch (err) {
+          return cb(err as Error, '', 4)
+        }
+        ;(cb as unknown as (e: null, a: typeof all) => void)(null, usable)
+      }
     })
   }
   return (domain, signal) =>
