@@ -14,6 +14,14 @@ export const USERS = {
 } as const
 export type Login = { readonly user: string; readonly pass: string }
 
+/** The standard ports `standard-ports.sh on` redirects to the 58xxx listeners (iOS Mail syncs IMAPS only on 993). */
+const STANDARD = { imaps: 993, submissions: 465, submission: 587, pop3s: 995, managesieve: 4190 } as const
+
+/** The mail ports clients are told about: the standard ones once `standard-ports.sh on` marked the work dir. */
+export function advertisedPorts(t: Target): typeof ports | (typeof ports & typeof STANDARD) {
+  return t.mode === 'tailnet' && fs.existsSync(path.join(t.work, 'standard-ports')) ? { ...ports, ...STANDARD } : ports
+}
+
 export const MAILPIT = { container: 'c-clients-mailpit', smtp: 58525, ui: 58825 } as const
 
 const ini = (file: string, section: string, key: string): string => {

@@ -20,12 +20,24 @@ Branch `c-clients`. Owns `examples/clients/**`, `docs/guide/real-clients.md`, th
 
 ## Client findings
 
-- iOS 27.2.1 Mail (iPhone, 2026-12-01): after `3 OK DEFLATE active` it closes the connection within 7 ms to 1.5 s,
-  sending nothing compressed (protocol trace, session 1E380AA7). COMPRESS is off in `examples/clients` until the cause
-  is known. Afterwards iOS silently fell back to plain text on 58993 although Settings still showed SSL on: the packet
-  capture showed a completed TCP handshake and no ClientHello. Reinstalling the profile clears it (guide).
-- Server bugs found on the way, fixed with tests: a ClientHello arriving while the certificate loads was dropped
-  (implicit TLS and STARTTLS); compressed bytes sent in the same read as `COMPRESS` were parsed as plain text.
+### iOS 27.2.1 Mail needs IMAPS on 993 (2026-12-01)
+
+- Symptom: Mail spins. The first session after a profile install logs in, sends ID (and COMPRESS when offered) and
+  closes; every later connection to 58993 is `TLS handshake timeout … read 0 bytes`.
+- Investigation, in order:
+  - A lost ClientHello (socket flowing before the TLS layer attached) and compressed bytes parsed as plain text were
+    real server bugs, fixed with tests, but not this one.
+  - COMPRESS was a red herring: with it off, the session closed right after ID. The close is iOS's verification probe
+    ending after its second command.
+  - Capabilities: a byte-for-byte replay of iOS's sequence against Dovecot 2.3.21 (black box, same certificate)
+    showed identical TLS. A Dovecot-shaped capability list changed nothing.
+  - A packet capture on utun7 (parent): the phone completes the TCP handshake to 58993 and sends nothing. TFO is not
+    involved. Dovecot on 58996 behaves the same, so the server is not the cause.
+  - With a pf redirect 993 → 58993 and a profile on 993, Mail syncs: sessions 3D540BBC (AUTHENTICATE, ID,
+    SELECT/SEARCH/FETCH across mailboxes) and 5BDC3E9C (LOGIN, ID, LIST, NAMESPACE, CREATE, SUBSCRIBE, SELECT, SEARCH).
+- Result: iOS Mail's sync connections send no ClientHello to an implicit-TLS port other than 993. `standard-ports.sh`
+  and the guide cover it. The handshake-timeout line names a silent client, and every session's close line says who
+  closed. The full capability list and COMPRESS are back on.
 
 ## Gaps
 

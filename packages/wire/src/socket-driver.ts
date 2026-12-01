@@ -692,7 +692,7 @@ export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 
       reject(
         new Error(
           raw.bytesRead === 0
-            ? 'TLS handshake timeout: the client sent nothing (a client set up for plain text or STARTTLS on this implicit-TLS port waits for a greeting)'
+            ? 'TLS handshake timeout: the client sent nothing (it expects a greeting: set up for STARTTLS or plain text, or iOS Mail on an implicit-TLS port other than 993)'
             : `TLS handshake timeout (read ${raw.bytesRead} bytes, wrote ${raw.bytesWritten})`,
         ),
       )

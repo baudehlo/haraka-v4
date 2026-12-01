@@ -6,6 +6,7 @@ import { parseArgs, promisify } from 'node:util'
 import plist from 'plist'
 import { createDAVClient } from 'tsdav'
 import {
+  advertisedPorts,
   basic,
   expectCode,
   host,
@@ -239,8 +240,9 @@ async function main(): Promise<void> {
     const caldav = byType('com.apple.caldav.account')
     const carddav = byType('com.apple.carddav.account')
     assert(mail && caldav && carddav, `payloads ${payloads.map((p) => p.PayloadType)}`)
-    assert(mail.IncomingMailServerHostName === host && mail.IncomingMailServerPortNumber === ports.imaps, 'IMAP')
-    assert(mail.OutgoingMailServerPortNumber === ports.submissions, 'SMTP port')
+    const advertised = advertisedPorts(t)
+    assert(mail.IncomingMailServerHostName === host && mail.IncomingMailServerPortNumber === advertised.imaps, 'IMAP')
+    assert(mail.OutgoingMailServerPortNumber === advertised.submissions, 'SMTP port')
     assert(caldav.CalDAVHostName === host && caldav.CalDAVPort === ports.https && caldav.CalDAVUseSSL, 'CalDAV')
     assert(carddav.CardDAVHostName === host && carddav.CardDAVPort === ports.https, 'CardDAV')
     return `${res.headers.get('content-type')}, plutil -lint OK`
@@ -251,10 +253,11 @@ async function main(): Promise<void> {
       `${t.base}/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=${encodeURIComponent(USERS.bob.user)}`,
     )
     const xml = await res.text()
+    const advertised = advertisedPorts(t)
     for (const want of [
       `<hostname>${host}</hostname>`,
-      `<port>${ports.imaps}</port>`,
-      `<port>${ports.submissions}</port>`,
+      `<port>${advertised.imaps}</port>`,
+      `<port>${advertised.submissions}</port>`,
     ])
       assert(xml.includes(want), `missing ${want}`)
     assert(xml.includes(`https://${host}:${ports.https}/dav/`), 'missing the DAV URL')

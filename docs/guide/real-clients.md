@@ -27,6 +27,20 @@ macOS lets an unprivileged process bind ports below 1024 only on the wildcard ad
 on every interface. Every listener therefore binds the Tailscale addresses (`100.94.218.127` and
 `fd7a:115c:a1e0::1d36:da7f`) on a 58xxx port. The Apple profile and Thunderbird's autoconfig file carry these ports.
 
+**iOS Mail needs IMAPS on 993.** iOS 27.2.1 Mail verifies an account on another implicit-TLS port (login, ID, close),
+but its sync connections to that port open TCP and never send a TLS ClientHello. Dovecot on a non-standard port gets
+the same. The log shows `TLS handshake timeout: the client sent nothing …` for every phone connection. Turn on the
+standard ports (a pf redirect on the Tailscale addresses and loopback, needs sudo), then restart and reinstall the
+profile:
+
+```sh
+examples/clients/standard-ports.sh on      # 993 465 587 995 4190 443 → 58993 58465 58587 58995 58190 58443
+npm run dev:clients                        # now hands out 993/465/587/995 in the profile and autoconfig
+examples/clients/standard-ports.sh off     # undo; status shows the rules
+```
+
+The 58xxx ports keep working beside the standard ones. The web URLs stay on 58443.
+
 | Service | Host | Port | Security |
 | --- | --- | --- | --- |
 | IMAP | `matts-macbook-pro.tail4aab45.ts.net` | 58993 | SSL/TLS |
@@ -84,12 +98,10 @@ timestamp and the connection id in the second bracket:
 4. Fails: `grep 'mobileconfig' …` for the download; `auth failed` for a wrong password; for "Cannot verify
    server identity" check the certificate is the Tailscale one (`.work/clients/tls/`).
 
-**A stuck iPhone account.** After SSL failures, iOS Mail can quietly fall back to plain text on the IMAPS port
-and keep doing so, even while Settings still shows "Use SSL: Yes". The log then shows only
-`refused <phone ip>: TLS handshake timeout: the client sent nothing …` for 58993, while its CalDAV/CardDAV requests on
-58443 work. Fix: delete the account (Settings → Apps → Mail → Mail Accounts) and reinstall the profile.
-iOS 27.2.1 Mail also closes the connection right after `OK DEFLATE active`, so `examples/clients` advertises no
-COMPRESS (`imap.ini [extensions] compress=false`).
+**iPhone Mail spins and the log shows only `TLS handshake timeout: the client sent nothing`** for the phone's
+address: the account uses a non-standard IMAPS port. Turn on the standard ports (above), restart `dev:clients`, delete
+the account (Settings → Apps → Mail → Mail Accounts) and reinstall the profile. A verification session that logs in,
+sends ID and closes is normal: iOS checks the account that way.
 
 ### Mac (Apple Mail, Calendar, Contacts)
 
