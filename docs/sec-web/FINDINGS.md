@@ -103,6 +103,18 @@ Severity is CVSS-style reasoning: who can reach it, what they gain, what they ne
 - **Tests:** auth/test/oauth.test.ts `refuses bad authorization requests without redirecting anywhere` (asserts no
   Location for each error; failed before).
 
+## F7 DNS rebinding reaches the token-less operator API from a browser on the server — medium
+
+- **Class:** trust granted to a loopback peer over HTTP.
+- **Root cause:** with no `http.ini [admin] token` (the default), `/api/v1` operator routes (queue list, explain, remove,
+  metrics) trusted any request whose peer was 127.0.0.1/::1. A web page open in a browser on the server host (a
+  desktop or `haraka quickstart` install) can rebind its own name to 127.0.0.1 and call those routes from loopback,
+  with its own name in `Host`.
+- **Fix:** `loopbackRequest` in haraka/src/create-server.ts (the one place loopback trust is granted) also requires a
+  loopback Host (`localhost`, `*.localhost`, `127.x.y.z`, `[::1]`). The CLI already connects by IP.
+- **Tests:** haraka/test/admin.test.ts `loopback trust needs a loopback Host` (failed before: 200 for a foreign Host).
+- **Residual:** a local process (not a browser) on the host is trusted as before; set a token on shared hosts.
+
 ## Checked and sound
 
 | Area | Why it holds | Evidence |
@@ -113,6 +125,10 @@ Severity is CVSS-style reasoning: who can reach it, what they gain, what they ne
 | Clickjacking | webmail, admin UI, OAuth pages: `frame-ancestors 'none'` + `X-Frame-Options: DENY`; now the listener default too | config.ts, page.ts |
 | CSRF | `__Host-` cookie, SameSite=Strict, `X-CSRF-Token` and Origin check on unsafe methods | auth/src/web/web-auth.ts |
 | Service worker | scope `/webmail/`, caches only GETs under it (static app files, `config.json`); JMAP and `/auth` are outside the scope | ui/sw.ts |
+| STARTTLS command injection (server) | plaintext pipelined after STARTTLS is discarded (RFC 3207 §4.2) | smtp/src/server-engine.ts |
+| Outbound TLS | enforcing modes (verify, enforced MTA-STS, DANE, REQUIRETLS) never fall back to cleartext; DANE needs STARTTLS and a TLSA match; certificate name = MX name | outbound/src/transport.ts, smtp/src/client-policy.ts |
+| CORS | JMAP and OAuth answer `*` without credentials; MCP reflects only listed origins | jmap/src/server.ts, mcp/src/http.ts |
+| Autoconfig | addresses match a strict pattern before use; XML and plist values escaped | autoconfig/src/config.ts `parseAddress`, xml.ts |
 | Open relay | only AUTH sets relaying natively; source routes, percent hacks, quoted locals, literals, trailing dots refused on port 25 | haraka/test/session.test.ts `no open relay through…` |
 | XCLIENT / PROXY | XCLIENT only from `[xclient] hosts`, checked against the current peer (a client cannot repeat it); LOGIN= never grants relaying; PROXY only from `proxy_trusted` | session.ts `#xclient`, wire socket-driver |
 | Plaintext AUTH | PLAIN/LOGIN refused without TLS in `start()`, not only hidden (`plaintext_without_tls=false`) | auth/src/sasl/service.ts |

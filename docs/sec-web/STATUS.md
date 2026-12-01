@@ -10,6 +10,7 @@ Security review of the web and outbound-facing surfaces. Findings: `FINDINGS.md`
 - F4 mailauth authserv-id parsing for RFC 8601 §5 removal.
 - F5 STARTTLS discards AUTH-granted relaying.
 - F6 OAuth authorize errors are pages, not redirects.
+- F7 loopback operator trust needs a loopback Host (DNS rebinding).
 
 ## Gaps / next
 

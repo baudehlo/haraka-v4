@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import { after, before, describe, it } from 'node:test'
 import { clockServiceRef, createServiceRef, definePlugin } from 'haraka'
 import { adminRoutesExtensionPoint } from '../src/server.ts'
@@ -49,6 +50,25 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
     assert.equal((await get('/api/v1/nope')).status, 404)
     assert.equal((await get('/api/v1/livez', { method: 'POST' })).status, 405)
     assert.equal(await (await get('/api/v1/hello/world')).text(), 'hello world')
+  })
+
+  it('loopback trust needs a loopback Host: a DNS-rebound page on this machine is no operator', async () => {
+    const status = (host: string) =>
+      new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          { host: '127.0.0.1', port: s.http, path: '/api/v1/queue/stats', headers: { host } },
+          (res) => {
+            res.resume()
+            resolve(res.statusCode as number)
+          },
+        )
+        req.once('error', reject)
+        req.end()
+      })
+    assert.equal(await status('rebound.attacker.example'), 401)
+    assert.equal(await status(`rebound.attacker.example:${s.http}`), 401)
+    for (const host of [`127.0.0.1:${s.http}`, `localhost:${s.http}`, 'localhost', `[::1]:${s.http}`])
+      assert.equal(await status(host), 200, host)
   })
 
   it('every response is unsniffable and unframeable unless the mount says otherwise', async () => {

@@ -149,6 +149,12 @@ function blockList(cidrs: readonly string[]): BlockList | null {
 }
 
 const isLoopback = (ip: string) => /^(::ffff:)?127\.|^::1$/.test(ip)
+/**
+ * Loopback trust also needs a loopback Host: a web page on this machine can rebind its own name to 127.0.0.1 (DNS
+ * rebinding), and its requests then come from loopback with the page's host name.
+ */
+const loopbackRequest = (peer: string, request: Request) =>
+  isLoopback(peer) && /^(?:localhost|.*\.localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(new URL(request.url).hostname)
 
 /**
  * Library mode and the daemon's core (00 §3.2.11): the same server the `haraka` CLI runs. Boot order: config, log,
@@ -493,7 +499,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     const p = new URL(request.url).pathname
     if (PROBES.has(p)) return null
     const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
-    if (adminToken ? given === adminToken : isLoopback(peer)) return null
+    if (adminToken ? given === adminToken : loopbackRequest(peer, request)) return null
     // an s-auth web session (cookie with CSRF, or a session Bearer token) of a principal with the operator role
     const web = registry.find(webAuthServiceRef)
     if (web) {
