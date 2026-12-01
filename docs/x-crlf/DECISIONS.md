@@ -46,3 +46,61 @@ vpopmaild commands). In triage: nothing about it leaves this repo.
   `lockAccount` log line; the IP counter still counts the attempt (tested: `ip_threshold` probes ban the IP).
 - **Alternative:** check in each mechanism. Rejected: IMAP LOGIN, POP3 and the web login bypass the mechanisms.
 - **Change it:** `refuseControls` in `packages/auth/src/sasl/authenticator.ts`.
+
+## D5. Remove the vendored v3 `auth/auth_vpopmaild.js`
+
+- **Decision:** delete `packages/legacy/plugins/auth/auth_vpopmaild.js`.
+- **Why:** the native port shadows the name, but the plugin loader searches the v3 copies last, by path:
+  `auth/./auth_vpopmaild`, `./auth/auth_vpopmaild`, `auth//auth_vpopmaild` and (on a case-insensitive file system)
+  `Auth/auth_vpopmaild` all loaded the v3 file. It was never asked for AUTH (the session handles AUTH itself and answers
+  504 without a SASL service), but it advertised `AUTH PLAIN LOGIN` and kept the unvalidated `slogin` code reachable.
+  A file that is not shipped cannot load. Such a name now fails boot with `PLUGIN_NOT_FOUND`.
+- **Alternative:** canonicalise plugin names in `resolvePlugin` (normalise the path, match case). More code, and every
+  other vendored v3 copy with a native port keeps the same spelling problem, which is harmless for them.
+- **Change it:** restore the file from git history (v3.4.2 commit c142f7d5).
+
+## D6. Refuse at the writer, sanitise only where refusing would break mail flow
+
+- **Decision:** line protocols and generated headers refuse (throw `UNSAFE_VALUE` / `GW_INVALID_DATA`, or fail the
+  login). Values read from received mail are made safe instead: `decodeWords` turns a decoded CR/LF/NUL into a space,
+  Sieve's `addressesOf` drops addresses with controls, milter `cstrings` turns NUL into a space, the v3
+  `add_header` shim folds every line break.
+- **Why:** a refusal driven by a received message would let any sender make delivery fail (a Sieve vacation that
+  throws fails the delivery); a refusal driven by a client or a plugin is that client's error.
+- **Alternative:** refuse everywhere (fail closed). Rejected for the received-mail paths above.
+- **Change it:** per site, see AUDIT.md.
+
+## D7. JMAP EmailSubmission envelope validation
+
+- **Decision:** `mailFrom.email` must be an address without whitespace, controls or `<>` (or empty: the null
+  reverse-path); `rcptTo` emails exclude controls too (`invalidRecipients`); parameter names must be RFC 5321
+  esmtp-keywords and values esmtp-values. Bad ones are `invalidProperties` on `envelope`.
+- **Why:** an owner of a `*@domain` address passed `maySendAs` with `x\r\nRSET\r\nMAIL FROM:<ceo@…>\r\nz@domain`,
+  and it was queued. The SMTP client guard (D8) would stop it at delivery, but a submission should fail when made.
+- **Change it:** `EMAIL_RE`, `PARAM_KEY`, `PARAM_VALUE` in `packages/jmap/src/mail/submission.ts`.
+
+## D8. SMTP client commands are checked before the engine changes state
+
+- **Decision:** `formatCommand` throws `UNSAFE_VALUE` for a control character in the command line; `submit` formats
+  every command of a `send` first, and checks an AUTH response, so a refusal leaves the engine as it was.
+- **Why:** one choke point for outbound, smtp_forward, smtp_proxy, LMTP and auth_proxy, whatever the source of the
+  address (queue files, v3 plugins, Sieve, JMAP).
+- **Change it:** `packages/smtp/src/client-engine.ts`.
+
+## D9. HeaderEditor refuses; folding is the only line break
+
+- **Decision:** `Headers.add/prepend/insert` call `assertHeaderField`. A plugin that adds a bad value crashes, and the
+  error policy turns that into DENYSOFT.
+- **Why:** `render()` turned a bare LF into CRLF, so `yes\nBcc: x` became a second field. Refusing makes the plugin
+  bug visible; silently folding would hide it. The v3 shim keeps v3's lenient folding (D6).
+- **Change it:** `packages/haraka/src/smtp/headers.ts`.
+
+## D10. Text log lines: every line break starts a new line with the id
+
+- **Decision:** the text sink splits a message and an error message on CR, LF and CRLF, and writes each piece with the
+  `[LEVEL] [id] [origin]` head; logfmt escapes `\r` as it escaped `\n`.
+- **Why:** 00 §3.2.14.5 already repeats the id on each line; a bare CR or an error message with LF slipped past it,
+  so attacker text could forge a line for another connection.
+- **Alternative:** escape line breaks in the text sink. Rejected: multi-line messages and stacks are meant to read as
+  lines.
+- **Change it:** `lines()` in `packages/core/src/runtime/logger.ts`.

@@ -55,7 +55,6 @@ describe('logger', () => {
     log.error('failed', noStack)
     for (const line of c.lines) assert.match(line, /^\[(INFO|ERROR)\] \[C3\] \[core\] /, line)
     assert.equal(c.lines.length, 4)
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: the assertion is about control characters
     for (const line of [...c.lines, ...l.lines]) assert.doesNotMatch(line, /[\r\n]/)
   })
 
