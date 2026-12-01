@@ -1,8 +1,8 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { parseArgs } from 'node:util'
+import { parseArgs, promisify } from 'node:util'
 import { docker, runDetached } from '../conformance/lib/docker.ts'
 import { fetchTests, imaptestArgs, stressClasses } from '../conformance/imaptest/run.ts'
 import type { Writer } from '../tools/lib/process.ts'
@@ -131,6 +131,7 @@ export function machineInfo(exec: Exec = execText): Record<string, unknown> {
     .map((l) => l.trim())
     .filter(Boolean)
     .slice(0, 8)
+    .map((l) => l.replace(/ \/.*\//, ' '))
   const containers = exec('docker', ['ps', '--format', '{{.Names}}']).split('\n').filter(Boolean)
   return { ...machine(), at: new Date().toISOString(), top, containers }
 }
@@ -363,7 +364,7 @@ export const dockerStress = async (port: number, secs: number): Promise<string> 
     port,
     user: 'imaptest',
     pass: 'pass',
-    testsDir: path.dirname(path.dirname(tests)),
+    testsDir: tests,
     mode: 'stress',
     clients: 10,
     secs,
@@ -371,7 +372,9 @@ export const dockerStress = async (port: number, secs: number): Promise<string> 
   const c = await runDetached('p-perf-imaptest', args)
   try {
     await docker(['wait', c.name])
-    return await docker(['logs', c.name])
+    // imaptest reports on stdout and its error lines on stderr
+    const { stdout, stderr } = await promisify(execFile)('docker', ['logs', c.name], { maxBuffer: 64 * 2 ** 20 })
+    return `${stdout}${stderr}`
   } finally {
     await c.stop()
   }

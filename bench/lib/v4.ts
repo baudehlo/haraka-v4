@@ -30,7 +30,7 @@ export function writeV4Instance(inst: Instance, root = v4Root, v3Modules = path.
   const list = inst.plugins.filter((p) => !NATIVE.has(p))
   const files: Record<string, string> = {
     'log.ini': '[main]\nlevel=warn\nformat=text\n',
-    'smtp.ini': `[main]\nnodes=0\nidle_timeout=600s\n[listener:smtp]\nhost=127.0.0.1\nport=${v4Port(inst)}\ntls=${inst.tls ? 'starttls' : 'none'}\nauth=none\n`,
+    'smtp.ini': `[main]\nnodes=0\nidle_timeout=600s\n[listener:smtp]\nhost=127.0.0.1\nport=${v4Port(inst)}\ntls=${inst.tls ? 'starttls' : 'none'}\nauth=none\nmax_connections=0\nmax_connections_per_ip=0\n`,
     'http.ini': '[main]\nenabled=false\n',
     me: 'bench.local\n',
     host_list: 'example.com\n',

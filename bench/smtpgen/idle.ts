@@ -35,11 +35,14 @@ export async function holdIdle(
           resolve()
         }
       })
-      s.on('error', () => {
+      const fail = () => {
         if (state < 2) result.failed++
         state = 3
         resolve()
-      })
+      }
+      // a server over its connection cap answers 421 and closes without a socket error
+      s.on('error', fail)
+      s.on('close', fail)
     })
   const pending: Promise<void>[] = []
   for (let i = 0; i < n; i++) {
