@@ -38,6 +38,14 @@ export interface BackpressureOptions {
   readonly corkPerTurn: boolean
 }
 
+/** Caps on open connections; 0 is no cap. Over a cap the handler's `refuse` bytes are written and the socket closed. */
+export interface ConnectionLimits {
+  /** On the listener, counting connections still in PROXY or TLS setup. */
+  readonly max: number
+  /** From one client address (after PROXY); IPv6 addresses count by their /64, the usual allocation to one host. */
+  readonly perIp: number
+}
+
 export interface DriverOptions {
   readonly listener: ListenerInfo
   readonly tls: TlsOptions
@@ -46,6 +54,8 @@ export interface DriverOptions {
   readonly backpressure: BackpressureOptions
   /** Protocol-level byte logging at level `protocol`, with secrets (AUTH, LOGIN) redacted by the engine's events. */
   readonly logProtocol: boolean
+  /** Unset: no caps (outbound `connect`, tests). */
+  readonly connections?: ConnectionLimits
 }
 
 /** The live connection as the protocol session sees it. */
@@ -72,6 +82,8 @@ export interface ProtocolHandler<In, Ev> {
   onOpen?(conn: DriverConnection<In>): MaybePromise<void>
   onEvent(event: Ev, conn: DriverConnection<In>): MaybePromise<void>
   onClose?(conn: DriverConnection<In>, error?: Error): MaybePromise<void>
+  /** The protocol's refusal of a connection over a `ConnectionLimits` cap (SMTP 421, IMAP BYE), sent in plaintext. */
+  refuse?(): Uint8Array
 }
 
 export interface ListenerSpec<In, Ev> {

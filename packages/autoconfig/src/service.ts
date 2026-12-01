@@ -36,6 +36,15 @@ const text = (body: string, type: string, status = 200, extra: Record<string, st
     status,
     headers: { 'content-type': type, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', ...extra },
   })
+/** Malformed percent-encoding is an address that matches nothing (404), not a thrown 500. */
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return ''
+  }
+}
+
 const notFound = () => text('not found\n', 'text/plain; charset=utf-8', 404)
 const XML = 'application/xml; charset=utf-8'
 
@@ -79,7 +88,7 @@ export function autoconfigMounts(settings: () => ClientSettings, opts: Autoconfi
     const url = new URL(request.url)
     const path = url.pathname.toLowerCase()
     if (path.startsWith('/autodiscover/autodiscover.json')) {
-      const email = decodeURIComponent(path.split('/')[4] ?? '') || url.searchParams.get('Email')
+      const email = safeDecode(path.split('/')[4] ?? '') || url.searchParams.get('Email')
       const address = parseAddress(email)
       if (!address || !(await known(address.domain, signal))) return notFound()
       const proto = url.searchParams.get('Protocol') ?? ''

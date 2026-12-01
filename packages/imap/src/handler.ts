@@ -44,6 +44,7 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
   const live = new Set<ImapSession>()
   return {
     sessions: live,
+    refuse: () => Buffer.from('* BYE [UNAVAILABLE] Too many connections\r\n'),
     createEngine(info) {
       const settings = current()
       const framer: FramerLimits = {

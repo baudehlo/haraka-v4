@@ -85,7 +85,7 @@ export function hue(email: string): number {
 
 export type TextSegment = { readonly text: string } | { readonly url: string; readonly text: string }
 
-const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"']+|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/gi
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"']+|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/gi
 
 /** Splits plain text into text and link segments; trailing punctuation stays outside a link. */
 /** `decodeURIComponent` for text from a message or a link: malformed percent-encoding stays as it is, never throws. */
@@ -102,7 +102,7 @@ export function linkify(text: string): TextSegment[] {
   let last = 0
   for (const m of text.matchAll(URL_RE)) {
     let raw = m[0]
-    const trail = /[.,;:!?)\]}]+$/.exec(raw)
+    const trail = /(?<![.,;:!?)\]}])[.,;:!?)\]}]+$/.exec(raw)
     if (trail !== null && !(trail[0].startsWith(')') && raw.includes('('))) raw = raw.slice(0, -trail[0].length)
     const start = m.index
     if (start > last) out.push({ text: text.slice(last, start) })
@@ -124,7 +124,7 @@ export interface QuoteBlock {
 export function quoteBlocks(text: string): QuoteBlock[] {
   const blocks: { level: number; lines: string[] }[] = []
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    const m = /^((?:>\s?)*)(.*)$/.exec(line) as RegExpExecArray
+    const m = /^((?:>[ \t]?)*)([\s\S]*)$/.exec(line) as RegExpExecArray
     const level = ((m[1] as string).match(/>/g) ?? []).length
     const last = blocks.at(-1)
     if (last?.level === level) last.lines.push(m[2] as string)
@@ -135,15 +135,43 @@ export function quoteBlocks(text: string): QuoteBlock[] {
 
 const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
 
-/** A plain-text rendering of HTML for quoting and previews; not a sanitiser. */
+const HIDDEN = new Set(['script', 'style', 'head'])
+const BREAK_OPEN = /^(?:br|p|div|tr|h[1-6]|blockquote|ul|ol)$/
+const BREAK_CLOSE = /^(?:p|div|tr|h[1-6]|li|blockquote)$/
+
+/** What a tag becomes in text. */
+function tagText(name: string, closing: boolean): string {
+  if (closing) return BREAK_CLOSE.test(name) ? '\n' : ''
+  if (name === 'li') return '• '
+  return BREAK_OPEN.test(name) ? '\n' : ''
+}
+
+/**
+ * A plain-text rendering of HTML for quoting and previews; not a sanitiser. One forward scan, so unclosed tags in a
+ * hostile message cost linear time.
+ */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<(p|div|tr|h[1-6]|blockquote|ul|ol)\b[^>]*>/gi, '\n')
-    .replace(/<\/(p|div|tr|h[1-6]|li|blockquote)>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
+  // ASCII only, so offsets in `lower` are offsets in `html`
+  const lower = html.replace(/[A-Z]+/g, (s) => s.toLowerCase())
+  let out = ''
+  let i = 0
+  while (i < html.length) {
+    const lt = html.indexOf('<', i)
+    const gt = lt < 0 ? -1 : html.indexOf('>', lt + 1)
+    if (gt < 0) break
+    out += html.slice(i, lt)
+    const closing = html[lt + 1] === '/'
+    const name = /^[a-z][a-z0-9]*/.exec(lower.slice(lt + (closing ? 2 : 1), Math.min(gt, lt + 16)))?.[0] ?? ''
+    i = gt + 1
+    if (!closing && HIDDEN.has(name)) {
+      const end = lower.indexOf(`</${name}>`, i)
+      if (end >= 0) i = end + name.length + 3
+      continue
+    }
+    out += tagText(name, closing)
+  }
+  out += html.slice(i)
+  return out
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, e: string) => {
       if (e[0] === '#') {
         const code = e[1] === 'x' || e[1] === 'X' ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1))
@@ -151,7 +179,7 @@ export function htmlToText(html: string): string {
       }
       return ENTITIES[e.toLowerCase()] ?? whole
     })
-    .replace(/[ \t]+\n/g, '\n')
+    .replace(/(?<![ \t])[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }

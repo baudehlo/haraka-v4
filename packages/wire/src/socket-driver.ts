@@ -42,6 +42,20 @@ export function listenOptions(
   }
 }
 
+/** The key one client's connections count under: the IPv4 address, or the /64 of an IPv6 address. */
+export function addressKey(ip: string): string {
+  if (!net.isIPv6(ip)) return ip
+  const [head = '', tail] = ip.replace(/%.*/, '').split('::')
+  const left = head === '' ? [] : head.split(':')
+  const right = tail === undefined || tail === '' ? [] : tail.split(':')
+  const missing = 8 - left.length - right.length - (right.at(-1)?.includes('.') ? 1 : 0)
+  const groups = [...left, ...Array<string>(tail === undefined ? 0 : missing).fill('0'), ...right]
+  return `${groups
+    .slice(0, 4)
+    .map((g) => Number.parseInt(g, 16).toString(16))
+    .join(':')}::/64`
+}
+
 /** CIDR list (`10.0.0.0/8`, `::1`, `192.0.2.7`) as a matcher. */
 export function cidrMatcher(cidrs: readonly string[]): (ip: string) => boolean {
   const list = new net.BlockList()
@@ -670,10 +684,14 @@ export function readProxyHeader(socket: net.Socket, opts: DriverOptions['proxy']
   })
 }
 
+/** A connection over a `ConnectionLimits` cap. */
+class OverLimit extends Error {}
+
 class Listener<In, Ev> implements RunningListener {
   readonly info: ListenerInfo
   readonly #server: net.Server
   readonly #sessions = new Set<SocketConnection<In, Ev>>()
+  readonly #perAddress = new Map<string, number>()
   #pending = 0
 
   constructor(server: net.Server, info: ListenerInfo) {
@@ -685,13 +703,30 @@ class Listener<In, Ev> implements RunningListener {
     return this.#sessions.size + this.#pending
   }
 
-  track(conn: SocketConnection<In, Ev>): void {
+  /** `key`: the address `admit` counted the connection under. */
+  track(conn: SocketConnection<In, Ev>, key: string): void {
     this.#sessions.add(conn)
-    conn.closed.then(() => this.#sessions.delete(conn))
+    conn.closed.then(() => {
+      this.#sessions.delete(conn)
+      this.release(key)
+    })
   }
 
   accepting(delta: number): void {
     this.#pending += delta
+  }
+
+  /** Counts one more connection from `key`; throws `OverLimit` (counting nothing) past `max` (0: no cap). */
+  admit(key: string, max: number): void {
+    const n = (this.#perAddress.get(key) ?? 0) + 1
+    if (max > 0 && n > max) throw new OverLimit(`${n - 1} connections from ${key} (max ${max})`)
+    this.#perAddress.set(key, n)
+  }
+
+  release(key: string): void {
+    const n = (this.#perAddress.get(key) ?? 1) - 1
+    if (n > 0) this.#perAddress.set(key, n)
+    else this.#perAddress.delete(key)
   }
 
   async drain(deadlineMs: number): Promise<void> {
@@ -731,37 +766,70 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
           socket.resume()
           accepted = await readProxyHeader(socket, options.proxy)
         }
-        let s: net.Socket = socket
-        let tlsState: TlsInfo | null = null
-        if (options.tls.mode === 'implicit') {
-          socket.resume()
-          const secure = await upgrade(socket, side, options.tls.handshakeTimeoutMs)
-          tlsState = tlsInfo(secure)
-          s = secure
+        // counted before the TLS handshake, the costly part of a flood
+        const key = addressKey(accepted.remote.ip)
+        listener.admit(key, options.connections?.perIp ?? 0)
+        let tracked = false
+        try {
+          let s: net.Socket = socket
+          let tlsState: TlsInfo | null = null
+          if (options.tls.mode === 'implicit') {
+            socket.resume()
+            const secure = await upgrade(socket, side, options.tls.handshakeTimeoutMs)
+            tlsState = tlsInfo(secure)
+            s = secure
+          }
+          const info: ConnectionInfo = {
+            remote: accepted.remote,
+            local: accepted.local,
+            proxy: accepted.proxy,
+            tls: tlsState,
+          }
+          const id = newId()
+          const conn = new SocketConnection(s, info, handler, options, side, log, id)
+          listener.track(conn, key)
+          tracked = true
+          conn.log.info(
+            `connect ip=${info.remote.ip} port=${info.remote.port} local=${info.local.ip}:${info.local.port}`,
+          )
+          await conn.open()
+          s.resume()
+        } catch (err) {
+          if (!tracked) listener.release(key)
+          throw err
         }
-        const info: ConnectionInfo = {
-          remote: accepted.remote,
-          local: accepted.local,
-          proxy: accepted.proxy,
-          tls: tlsState,
+      }
+
+      /** Over a cap: the protocol's refusal in plaintext (implicit TLS has no plaintext), then close. */
+      const refuse = (socket: net.Socket, why: string) => {
+        log.info(`refused ${normaliseIp(socket.remoteAddress)}: ${why}`)
+        if (options.tls.mode === 'implicit' || !handler.refuse) {
+          socket.destroy()
+          return
         }
-        const id = newId()
-        const conn = new SocketConnection(s, info, handler, options, side, log, id)
-        listener.track(conn)
-        conn.log.info(`connect ip=${info.remote.ip} port=${info.remote.port} local=${info.local.ip}:${info.local.port}`)
-        await conn.open()
-        s.resume()
+        // reading lets the peer's FIN through, so the socket closes as soon as both sides ended
+        socket.resume()
+        socket.end(handler.refuse())
+        setTimeout(() => socket.destroy(), options.timeouts.writeStallMs).unref()
       }
 
       server.on('connection', (socket) => {
-        listener.accepting(1)
         socket.on('error', () => {})
+        const max = options.connections?.max ?? 0
+        if (max > 0 && listener.connections >= max) {
+          refuse(socket, `${listener.connections} connections on the listener (max ${max})`)
+          return
+        }
+        listener.accepting(1)
         accept(socket).then(
           () => listener.accepting(-1),
           (err: Error) => {
             listener.accepting(-1)
-            log.info(`refused ${normaliseIp(socket.remoteAddress)}: ${err.message}`)
-            socket.destroy()
+            if (err instanceof OverLimit) refuse(socket, err.message)
+            else {
+              log.info(`refused ${normaliseIp(socket.remoteAddress)}: ${err.message}`)
+              socket.destroy()
+            }
           },
         )
       })

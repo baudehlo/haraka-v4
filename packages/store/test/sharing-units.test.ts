@@ -76,6 +76,17 @@ describe('sharing service details', () => {
     await w.close()
   })
 
+  it('resolves a grantee from a principal href (last segment), mailto: or a name; empty segments are names', async () => {
+    const id = async (text: string) => w.sharing.resolveGrantee(alice, text)
+    assert.equal(await id('/dav/principals/users/bob/'), BOB)
+    assert.equal(await id('https://x.test/dav/principals/bob'), BOB)
+    assert.equal(await id('mailto:bob'), BOB)
+    assert.equal(await id('anyone'), 'anyone')
+    assert.equal(await id('/principals//bob'), null)
+    // quadratic before (a lazy repeat over `x/` tried at every `/principals/`): now one split
+    assert.equal(await id(`${'c/principals/'.repeat(1 << 14)}/p`), null)
+  })
+
   it('caps an ACL at max_grants; an individual without an account gets no ShareEvent', async () => {
     const box = await owner.createMailbox('Capped', {}, ORIGIN)
     await owner.setAcl(box.id, { identifier: CAST.ops.id, rights: 'lr' })

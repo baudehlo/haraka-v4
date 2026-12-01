@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import tls from 'node:tls'
 import { after, before, describe, it } from 'node:test'
 import { clockServiceRef, createServiceRef, definePlugin } from 'haraka'
 import { adminRoutesExtensionPoint } from '../src/server.ts'
-import { Client, memoryQueue, type Started, start } from './support.ts'
+import { Client, memoryQueue, type Started, start, tlsCert, tlsKey } from './support.ts'
 
 const queue = memoryQueue()
 const shutdown: Record<string, unknown> = {}
@@ -69,6 +70,27 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
     assert.equal(await status(`rebound.attacker.example:${s.http}`), 401)
     for (const host of [`127.0.0.1:${s.http}`, `localhost:${s.http}`, 'localhost', `[::1]:${s.http}`])
       assert.equal(await status(host), 200, host)
+  })
+
+  it('the HTTPS listener honours tls.ini min_version, as the TCP listeners do', async () => {
+    const t = await start({
+      http: { main: { port: 0, tls: true } },
+      tls: { main: { key: tlsKey.toString(), cert: tlsCert.toString(), min_version: 'TLSv1.3' } },
+    })
+    try {
+      const version = (maxVersion: tls.SecureVersion) =>
+        new Promise<string>((resolve) => {
+          const sock = tls.connect({ host: '127.0.0.1', port: t.http, rejectUnauthorized: false, maxVersion }, () => {
+            resolve(sock.getProtocol() as string)
+            sock.destroy()
+          })
+          sock.once('error', () => resolve('refused'))
+        })
+      assert.equal(await version('TLSv1.2'), 'refused')
+      assert.equal(await version('TLSv1.3'), 'TLSv1.3')
+    } finally {
+      await t.stop()
+    }
   })
 
   it('every response is unsniffable and unframeable unless the mount says otherwise', async () => {

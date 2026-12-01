@@ -34,7 +34,7 @@ listener, default `127.0.0.1:4190` with STARTTLS.
 
 | Key | Default |
 | --- | --- |
-| `[listener:managesieve]` | `host`, `port`, `tls`, `proxy_trusted` (read by the server); default `127.0.0.1:4190`, `starttls` |
+| `[listener:managesieve]` | `host`, `port`, `tls`, `proxy_trusted`, `max_connections` (2000), `max_connections_per_ip` (100; over it `BYE (TRYLATER)`) (read by the server); default `127.0.0.1:4190`, `starttls` |
 | `[main] implementation` | `Haraka` |
 | `[main] max_line` | `8KB` |
 | `[main] max_auth_failures` | `3` |

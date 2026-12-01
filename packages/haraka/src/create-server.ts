@@ -94,7 +94,16 @@ import {
   type InjectedConnection,
   type Server,
 } from './server.ts'
-import type { HarakaService, HttpMount, ListenSpec, ServiceContext, ServiceFactory, TcpMount } from './service.ts'
+import {
+  DEFAULT_MAX_CONNECTIONS,
+  DEFAULT_MAX_CONNECTIONS_PER_IP,
+  type HarakaService,
+  type HttpMount,
+  type ListenSpec,
+  type ServiceContext,
+  type ServiceFactory,
+  type TcpMount,
+} from './service.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
 import { storeDriverRegistry, storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
@@ -484,6 +493,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         tls: tlsMode,
         ...(l.proxy ? { proxyTrusted: l.proxy_trusted } : {}),
         idleMs: smtpCfg.main.idle_timeout,
+        maxConnections: l.max_connections,
+        maxConnectionsPerIp: l.max_connections_per_ip,
       }
       return { listener: l.name, listen, handler }
     })
@@ -546,6 +557,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       tls: 'enum:none|starttls|implicit=none',
       proxy_trusted: 'list=',
       protocol: 'string?',
+      max_connections: `int=${DEFAULT_MAX_CONNECTIONS}`,
+      max_connections_per_ip: `int=${DEFAULT_MAX_CONNECTIONS_PER_IP}`,
     })['~standard'].validate(section)) as {
       value?: {
         host: string
@@ -553,6 +566,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         tls: 'none' | 'starttls' | 'implicit'
         proxy_trusted: string[]
         protocol: string | null
+        max_connections: number
+        max_connections_per_ip: number
       }
       issues?: unknown
     }
@@ -564,6 +579,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       protocol: (v.value.protocol ?? service.name) as ListenSpec['protocol'],
       tls: v.value.tls,
       proxyTrusted: v.value.proxy_trusted.filter(Boolean),
+      maxConnections: v.value.max_connections,
+      maxConnectionsPerIp: v.value.max_connections_per_ip,
     }
   }
 
@@ -627,6 +644,10 @@ export async function createServer(options: CreateServerOptions): Promise<Server
                   timeouts: { idleMs: spec.idleMs ?? 300_000, writeStallMs: 30_000 },
                   backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
                   logProtocol: log.isLevelEnabled('protocol'),
+                  connections: {
+                    max: spec.maxConnections ?? DEFAULT_MAX_CONNECTIONS,
+                    perIp: spec.maxConnectionsPerIp ?? DEFAULT_MAX_CONNECTIONS_PER_IP,
+                  },
                 },
                 handler: mount.handler,
                 reusePort: process.env.HARAKA_REUSEPORT === '1',
@@ -644,7 +665,9 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         http = await startHttp({
           host: httpCfg.main.host,
           port: httpCfg.main.port,
-          ...(httpCfg.main.tls && creds ? { tls: { key: creds.key, cert: creds.cert, certStore } } : {}),
+          ...(httpCfg.main.tls && creds
+            ? { tls: { key: creds.key, cert: creds.cert, certStore, minVersion: tlsCfg.min_version } }
+            : {}),
           mounts,
           authorize,
           log,

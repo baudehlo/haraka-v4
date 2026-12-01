@@ -11,10 +11,12 @@ Security review of the web and outbound-facing surfaces. Findings: `FINDINGS.md`
 - F5 STARTTLS discards AUTH-granted relaying.
 - F6 OAuth authorize errors are pages, not redirects.
 - F7 loopback operator trust needs a loopback Host (DNS rebinding).
+- F8 HTTPS listener honours `tls.ini min_version`; F9 autodiscover malformed path → 404.
 
 ## Gaps / next
 
-- TLS settings review (outbound cert validation, DANE, ciphers), backscatter/DSN abuse, admin UI rendering pass.
+- Backscatter (O1 in FINDINGS.md) needs a product decision.
+- Not yet probed: admin UI rendering pass beyond grep, MCP resource rendering.
 
 ## Re-run
 

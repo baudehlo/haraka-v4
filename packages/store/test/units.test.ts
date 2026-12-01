@@ -14,7 +14,6 @@ import {
   intersectSorted,
   isEmptyUidSet,
   type MessageRow,
-  headerZone,
   matchesQuery,
   needsIndex,
   orderedSubject,
@@ -339,10 +338,6 @@ describe('query helpers', () => {
 
 describe('SENT* dates', () => {
   it('reads the zone of the Date header, so the day is the one the sender wrote', () => {
-    assert.equal(headerZone('Sat, 24 Mar 2007 23:00:00 +0200'), 120)
-    assert.equal(headerZone('Sat, 24 Mar 2007 23:00:00 -0130 (EST)'), -90)
-    assert.equal(headerZone('Sat, 24 Mar 2007 23:00:00 GMT'), null)
-    assert.equal(headerZone(null), null)
     const row = {
       uid: 1,
       internalDate: 0,

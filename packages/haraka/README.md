@@ -47,7 +47,8 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Plugin authoring: `definePlugin`, `defineCheck`, `definePolicy` bound to `HarakaHooks`/`HarakaNeeds` (config as a
   bare shape or any Standard Schema), `schema`, and everything from `@haraka/core` re-exported.
 - Service contract (`service.ts`): `ServiceFactory`, `ServiceContext`, `HarakaService`, `TcpMount`, `ListenSpec`,
-  `HttpMount`, `HttpClient`, `ServiceHealth`.
+  `HttpMount`, `HttpClient`, `ServiceHealth`. The shared HTTP listener bounds every request body: `HttpMount.maxBodyBytes`
+  (default 1 MiB, `DEFAULT_MAX_BODY` in `http.ts`); above it the client gets 413.
 - `httpDispatchRef` (`haraka.http`, `HttpDispatch`): a request through the shared listener's routing and credential
   checks without a socket (the MCP operator tools call the admin API with it).
 - `adminRoutesExtensionPoint`, `AdminRoute`; the server publishes `storeDriversExtensionPoint` (`@haraka/store`) for
@@ -74,12 +75,11 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `config/plugins` | plugin list with scopes (see `@haraka/core`) |
 | `config/me` | server name; default the host name |
 | `smtp.ini [main]` | `nodes` (`0`; N or `cpus`), `drain_timeout` (30s), `max_message_bytes` (25MB), `max_received` (100), `banner`, `host_list`, `plugin_timeout` (30s), `bare_lf` (`reject`; `normalise`), `max_errors` (10), `early_talker_delay` (0ms), `idle_timeout` (5m), `explain_keep` (10000); v3's `listen`, `port`, `listen_host`, `smtps_port` when no listener section exists |
-| `smtp.ini [listener:<name>]` | `host` (`0.0.0.0`; a comma-separated list binds each address on one port), `port`, `tls` (`starttls`; `none`, `implicit`), `auth` (`optional`; `none`, `required`), `sender_check` (unset: on when `auth = required`), `proxy` (false), `proxy_trusted`; default one `smtp` listener on 25 |
+| `smtp.ini [listener:<name>]` | `host` (`0.0.0.0`; a comma-separated list binds each address on one port), `port`, `tls` (`starttls`; `none`, `implicit`), `auth` (`optional`; `none`, `required`), `sender_check` (unset: on when `auth = required`), `proxy` (false), `proxy_trusted`, `max_connections` (2000; 0 no cap), `max_connections_per_ip` (100, IPv6 by /64; 0 no cap; over it: 421); default one `smtp` listener on 25 |
 | `smtp.ini [headers]` | `add_received` (true), `clean_auth_results` (true) |
 | `smtp.ini [xclient]` | `hosts` (CIDRs); also v3's `config/xclient.hosts` |
 | `tls.ini [main]` | `key` (`tls_key.pem`), `cert` (`tls_cert.pem`), `min_version` (`TLSv1.2`) |
-| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id); `[admin] token` (empty: operator routes for loopback peers without reverse-proxy headers only) |
-| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id); `[admin] token` (empty: operator routes only for a loopback peer that names a loopback Host, against DNS rebinding); every response carries `nosniff` and `X-Frame-Options: DENY` unless the mount sets its own |
+| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id); `[admin] token` (empty: operator routes only for a loopback peer that names a loopback Host, against DNS rebinding, and sends no reverse-proxy headers); every response carries `nosniff` and `X-Frame-Options: DENY` unless the mount sets its own |
 | `queue.ini [main]` | `dir` (`queue`), `fsync` (true) |
 | `log.ini [main]` | `level` (`info`), `format` (`text`; `json`, `logfmt`), `timestamps` (false; text lines start with the ISO time) |
 | `store.ini [main]` | see `@haraka/store`. `driver`: `sqlite`, `postgres`, `memory`; `blob`: `fs`, `pack`, `s3`, `memory`; `search`: `fts5`, `fts5-inline`, `postgres`, `none`; `notifier`: `in-process`, `postgres`; any other name: a driver a plugin registered through `storeDriversExtensionPoint`, given its own `[<name>]` section |
@@ -88,7 +88,9 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `dav.ini` | groupware limits and default collection names (see `@haraka/dav`) |
 
 Keys loaded through a schema can be overridden by `HARAKA_<FILE>__<SECTION>__<KEY>` (daemon; library mode with
-`env: true`). `[listener:*]` sections and `config/services`, `plugins`, `me` are read raw.
+`env: true`). `[listener:*]` sections and `config/services`, `plugins`, `me` are read raw. Every service's
+`[listener:<name>]` (imap, pop3, managesieve, lmtp, ...) takes `host`, `port`, `tls`, `proxy_trusted`, `protocol`,
+`max_connections` (2000) and `max_connections_per_ip` (100, IPv6 by /64); over a cap the protocol's refusal is sent.
 
 ## Standards
 

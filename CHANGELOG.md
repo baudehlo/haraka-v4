@@ -62,6 +62,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(smtp): STARTTLS drops AUTH relaying
 - fix(oauth): no redirect on authorize errors
 - fix(http): loopback trust needs a loopback Host
+- fix(http): HTTPS listener honours tls.ini min_version
+- fix(autoconfig): 404 for malformed autodiscover paths
+- fix(security): ReDoS gate over every regex, linear rewrites
+- fix(http): request body limit per mount (413)
+- fix(jmap): object limits enforced in dispatch
+- feat(haraka): connection caps per listener and per address
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts
