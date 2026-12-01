@@ -211,6 +211,23 @@ function acquire(counts: Map<string, number>, key: string, limit: number): (() =
   }
 }
 
+/** WHATWG MIME Sniffing §4.6 JavaScript MIME type essences. */
+const JAVASCRIPT_TYPE = /^(?:application|text)\/(?:x-)?(?:ecma|java)script(?:1\.[0-5])?$|^text\/(?:jscript|livescript)$/
+
+/**
+ * Downloads are message and upload bytes on this origin, the webmail's and the admin UI's. Under `nosniff` a script
+ * runs only with a JavaScript type, which `script-src 'self'` would let in: such a type is served as octet-stream. The
+ * sandbox CSP keeps an HTML or SVG download that is opened as a page from running scripts or reaching this origin.
+ */
+function downloadHeaders(type: string): Record<string, string> {
+  const essence = (type.split(';')[0] as string).trim().toLowerCase()
+  return {
+    'content-type': JAVASCRIPT_TYPE.test(essence) ? 'application/octet-stream' : type,
+    'content-security-policy': "default-src 'none'; sandbox",
+    'x-content-type-options': 'nosniff',
+  }
+}
+
 /** RFC 6266 filename for Content-Disposition. */
 const disposition = (name: string) =>
   `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`
@@ -789,7 +806,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     const accept = new URL(request.url).searchParams.get('accept') || blob.type
     return new Response(await blob.open(signal), {
       headers: {
-        'content-type': accept,
+        ...downloadHeaders(accept),
         'content-length': String(blob.size),
         'content-disposition': disposition(name ?? 'download'),
         'cache-control': 'private, immutable, max-age=31536000',

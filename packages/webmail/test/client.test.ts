@@ -69,6 +69,17 @@ describe('JmapClient against the fake server', () => {
     assert.match(f.client.downloadUrl(up.blobId, 'a b.txt', 'text/plain'), /a%20b\.txt\?type=text%2Fplain$/)
   })
 
+  test('a downloaded blob never carries a type that renders as a page or runs as a script', async () => {
+    const up = await f.client.upload(new Blob(['<script>alert(1)</script>'], { type: 'text/html' }))
+    for (const type of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'text/javascript', '']) {
+      const blob = await f.client.download(up.blobId, 'x', type)
+      assert.equal(blob.type, 'application/octet-stream', type)
+      assert.match(f.client.downloadUrl(up.blobId, 'x', type), /type=application%2Foctet-stream$/)
+    }
+    for (const type of ['image/png', 'application/pdf', 'text/plain'])
+      assert.equal((await f.client.download(up.blobId, 'x', `${type}; name=x`)).type, type)
+  })
+
   test('push delivers a StateChange after a change and stops on abort', async () => {
     const ac = new AbortController()
     const seen: StateChange[] = []

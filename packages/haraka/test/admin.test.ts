@@ -51,6 +51,14 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
     assert.equal(await (await get('/api/v1/hello/world')).text(), 'hello world')
   })
 
+  it('every response is unsniffable and unframeable unless the mount says otherwise', async () => {
+    for (const path of ['/api/v1/livez', '/nope', '/api/v1/hello/world']) {
+      const res = await get(path)
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff', path)
+      assert.equal(res.headers.get('x-frame-options'), 'DENY', path)
+    }
+  })
+
   it('queues, lists, explains and removes a message', async () => {
     const c = await Client.connect(s.port)
     await c.read()
