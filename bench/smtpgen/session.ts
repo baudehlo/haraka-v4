@@ -33,8 +33,9 @@ type Phase = 'banner' | 'ehlo' | 'starttls' | 'mail' | 'rcpt' | 'data' | 'pipe' 
 export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadline: number): Promise<void> {
   return new Promise((resolve) => {
     const t0 = performance.now()
-    let sock: net.Socket = net.connect({ host: opt.host, port: opt.port })
-    sock.setNoDelay(true)
+    const raw = net.connect({ host: opt.host, port: opt.port })
+    raw.setNoDelay(true)
+    let sock: net.Socket = raw
     let buf = ''
     let sent = 0
     let txStart = 0
@@ -152,7 +153,10 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
           stats.sessions++
           stats.sessLat.push(performance.now() - t0)
           ended = true
-          sock.end()
+          // An RST leaves no TIME_WAIT on either side. With a clean close, a one-message-per-session run on macOS
+          // (16k ephemeral ports, 2 × 15 s MSL) runs out of ports at about 550 sessions/s and then measures SYN retries.
+          sock.removeAllListeners('close')
+          raw.resetAndDestroy()
           resolve()
       }
     }
