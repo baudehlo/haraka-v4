@@ -273,8 +273,8 @@ async function seed(t: Target): Promise<void> {
   const book = books.find((b) => !b.url.endsWith('/directory/'))
   if (book) {
     for (const [uid, fn, n, email, tel] of [
-      ['carol@clients.test', 'Carol Danvers', 'Danvers;Carol;;;', 'carol@example.org', '+1 555 0100'],
-      ['dave@clients.test', 'Dave Lister', 'Lister;Dave;;;', 'dave@example.net', '+44 20 7946 0000'],
+      ['carol@clients.test', 'Carol Danvers', 'Danvers;Carol;;;', 'carol@example.test', '+1 555 0100'],
+      ['dave@clients.test', 'Dave Lister', 'Lister;Dave;;;', 'dave@example.test', '+44 20 7946 0000'],
     ] as const) {
       await carddav.createVCard({
         addressBook: book,
@@ -319,11 +319,11 @@ async function seed(t: Target): Promise<void> {
     }),
   })
   await sendMail(t, {
-    from: 'carol@example.org',
+    from: 'carol@example.test',
     to: [USERS.alice.user, 'support@suite.test'],
     port: ports.mx,
     raw: message({
-      from: 'Carol Danvers <carol@example.org>',
+      from: 'Carol Danvers <carol@example.test>',
       to: 'Support <support@suite.test>',
       subject: 'My printer is on fire',
       body: 'Please help. A reply goes out to Mailpit.',
@@ -351,7 +351,7 @@ function urls(t: Target): string {
     `  ManageSieve     ${host}:${ports.managesieve}  STARTTLS`,
     `  Shared account  support@suite.test (alice and bob; the webmail From menu, IMAP "Other Users")`,
     `  Mailpit         http://127.0.0.1:${MAILPIT.ui}/   (every message to another domain)`,
-    `  Inject inbound  swaks --server 127.0.0.1:${ports.mx} --from you@example.org --to alice@suite.test`,
+    `  Inject inbound  swaks --server 127.0.0.1:${ports.mx} --from you@example.test --to alice@suite.test`,
     `  Log file        ${path.relative(process.cwd(), t.logFile)}`,
     '  Checklist       docs/guide/real-clients.md',
     '',

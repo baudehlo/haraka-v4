@@ -49,7 +49,9 @@ Logins are the full address with the normal password. Plaintext PLAIN/LOGIN is o
 | `admin@suite.test` | `admin-dev-password` | operator, for `https://matts-macbook-pro.tail4aab45.ts.net:58443/admin/` |
 
 Mail to any other domain goes to Mailpit (<http://127.0.0.1:58825/>). Simulate mail from outside:
-`swaks --server 127.0.0.1:58025 --from carol@example.org --to alice@suite.test`.
+`swaks --server 127.0.0.1:58025 --from carol@example.test --to alice@suite.test`.
+Pick a sender domain without a DMARC reject policy: `example.org` and `example.com` publish `p=reject`, so the MX
+refuses mail claiming to be from them (550 5.7.1).
 
 ### Logs
 
