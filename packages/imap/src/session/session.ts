@@ -69,6 +69,9 @@ import { fetchUrlauth, generateUrlauth, parseUrlauth, resetUrlauthKeys, URLAUTH_
 import { formatSet, sortedUidSet, View } from './view.ts'
 
 /** Resolved `imap.ini` values a session needs (08 §7). */
+/** The largest literal a client may send before it authenticates (a long password, a SASL token). */
+export const PRE_AUTH_LITERAL_MAX = 8192
+
 export interface ImapSettings {
   readonly hostname: string
   readonly greeting: string
@@ -615,6 +618,11 @@ export class ImapSession {
       })
     if (message && e.size > this.#s.appendLimit) {
       refuse('Message too large', 'TOOBIG')
+      return
+    }
+    // an unauthenticated client needs literals only for LOGIN, AUTHENTICATE and ID: no reason to buffer more
+    if (this.#state === 'not-authenticated' && e.size > PRE_AUTH_LITERAL_MAX) {
+      refuse('Literal too large before authentication', 'LIMIT')
       return
     }
     const kernel = this.#deps.kernel

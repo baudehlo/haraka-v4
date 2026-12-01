@@ -105,6 +105,7 @@ import {
   type ServiceFactory,
   type TcpMount,
 } from './service.ts'
+import { BodyBudget } from './smtp/body.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
 import { storeDriverRegistry, storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
@@ -396,6 +397,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   }
 
   function smtpService(): HarakaService {
+    const bodies = new BodyBudget(smtpCfg.main.max_message_memory)
     const tcp: TcpMount[] = listenerConfigs.map((l) => {
       const tlsMode = l.tls === 'starttls' && creds === null ? 'none' : l.tls
       if (l.tls === 'starttls' && creds === null)
@@ -460,6 +462,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         sessionOf,
         explained: recordExplain,
         srs,
+        bodies,
       }
       const handler = createSmtpHandler(
         rt,
@@ -663,6 +666,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
           authorize,
           log,
           accessLog: httpCfg.main.access_log,
+          maxConnections: httpCfg.main.max_connections,
+          maxConnectionsPerIp: httpCfg.main.max_connections_per_ip,
         })
       }
       state = 'listening'

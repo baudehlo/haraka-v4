@@ -65,6 +65,8 @@ SRS redirects end to end.
 
 ## Limits and gaps
 
+- All literals of one command share one budget: a script's worth once authenticated, 8 KiB before
+  (`PRE_AUTH_LITERAL_MAX`).
 - No SASL security layers; SCRAM-SHA-1 (the RFC 5804 MUST) is offered only if `@haraka/auth` registers it.
 - STARTTLS is advertised from the listener setting without checking that a certificate loads.
 - No WARNINGS, REFERRAL or LANGUAGE; `max_redirects` must match the delivery runner by hand.

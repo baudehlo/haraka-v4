@@ -30,9 +30,14 @@ const MODIFICATIONS = new Set<string>([
   Response.quarantine,
 ])
 
+/** Modification bytes one end-of-message reply may carry: a replaced body of a large message, and headers. */
+export const MAX_MODIFICATION_BYTES = 64 << 20
+
 interface Waiter {
   readonly collect: boolean
   readonly packets: Packet[]
+  /** Data bytes of the modifications collected so far. */
+  bytes: number
   resolve(p: Packet[]): void
   reject(err: Error): void
 }
@@ -99,6 +104,9 @@ export class MilterConnection {
     if (w === null) return this.#kill(new ProtocolError(`unexpected reply '${p.code}'`))
     if (p.code === Response.progress) return this.#arm()
     if (w.collect && MODIFICATIONS.has(p.code)) {
+      w.bytes += p.data.length
+      if (w.bytes > MAX_MODIFICATION_BYTES)
+        return this.#kill(new ProtocolError(`modifications over ${MAX_MODIFICATION_BYTES} bytes`))
       w.packets.push(p)
       return this.#arm()
     }
@@ -143,6 +151,7 @@ export class MilterConnection {
       this.#waiter = {
         collect,
         packets: [],
+        bytes: 0,
         resolve: (p) => {
           done()
           resolve(p)

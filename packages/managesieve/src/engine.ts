@@ -111,6 +111,9 @@ const trailingLiteral = (seg: Buffer) => {
   return m ? Number(m[1]) : null
 }
 
+/** Literal octets one command may carry before the client has authenticated. */
+export const PRE_AUTH_LITERAL_MAX = 8192
+
 /**
  * The sans-IO ManageSieve engine (RFC 5804): CRLF lines with `{n+}` literals (also `{n}`: no continuation exists in
  * ManageSieve, so both are read the same), commands out as events, responses in. It pairs each final response with
@@ -129,6 +132,8 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
   readonly #pending: string[] = []
   #tokens: Arg[] = []
   #lineBytes = 0
+  /** Literal octets of the command being read: they count against one budget, not one literal each. */
+  #literalBytes = 0
   #error: { error: ProtocolError; message: string } | null = null
   #literal: { size: number; skip: boolean } | null = null
 
@@ -269,13 +274,22 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
         this.#tokens.push(t)
         continue
       }
-      if (t.size > this.#opts.maxLiteralBytes) {
+      // an unauthenticated client sends only SASL data: a few KiB, not scripts
+      const max = this.#authenticated
+        ? this.#opts.maxLiteralBytes
+        : Math.min(this.#opts.maxLiteralBytes, PRE_AUTH_LITERAL_MAX)
+      if (this.#literalBytes + t.size > max) {
         this.#error = {
           error: 'literal-too-large',
-          message: `literal of ${t.size} octets is larger than ${this.#opts.maxLiteralBytes}`,
+          message: this.#literalBytes
+            ? `literals of ${this.#literalBytes + t.size} octets in one command are more than ${max}`
+            : `literal of ${t.size} octets is larger than ${max}`,
         }
         this.#literal = { size: t.size, skip: true }
-      } else this.#literal = { size: t.size, skip: false }
+      } else {
+        this.#literalBytes += t.size
+        this.#literal = { size: t.size, skip: false }
+      }
     }
   }
 
@@ -285,6 +299,7 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
     this.#tokens = []
     this.#error = null
     this.#lineBytes = 0
+    this.#literalBytes = 0
     if (this.#mode === 'sasl') {
       this.#hold = true
       if (error) out.push({ type: 'event', event: { type: 'protocol-error', ...error } })

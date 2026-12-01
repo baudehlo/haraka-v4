@@ -18,6 +18,11 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-1 | High (7.5) | Super-linear regular expressions on untrusted input (ReDoS) | Fixed: 43 sites rewritten; gate `test/tools/redos.test.ts` checks every literal |
 | SI-2 | High (7.5) | HTTP request bodies read without a bound | Fixed: listener-enforced `HttpMount.maxBodyBytes` |
 | SI-4 | High (7.5) | No connection caps on SMTP, LMTP, ManageSieve listeners; IMAP/POP3 per-IP caps bypassed over IPv6 | Fixed: per-listener and per-address caps in the wire driver |
+| SI-5 | High (7.5) | SMTP message bodies held in memory without a process-wide bound | Fixed: `max_message_memory` budget, 452 4.3.1 past it |
+| SI-6 | High (7.5) | Unbounded literal bytes before authentication (ManageSieve), 16 MB per command (IMAP) | Fixed: one literal budget per command, 8 KiB before authentication |
+| SI-7 | Medium (5.3) | SMTP header block re-read per chunk (quadratic in the head up to 1 MiB) | Fixed: scan only the new chunk and 3 bytes before it |
+| SI-8 | Medium (5.8) | Outbound tried every MX host and address the recipient domain's DNS listed | Fixed: `mx_address_limit` (RFC 5321 §5.1) |
+| SI-9 | Low (3.7) | Milter modifications collected without a bound; packets re-joined per chunk | Fixed: 64 MiB per reply; linear packet reader |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -136,12 +141,109 @@ covers every site. Findings stay in this repo (no public issues).
   socket closed (SMTP/LMTP `421 4.7.0`, IMAP `* BYE [UNAVAILABLE]`, POP3 `-ERR [SYS/TEMP]`, ManageSieve
   `BYE (TRYLATER)`); implicit TLS listeners close silently. Every service listener (`[listener:*]` in smtp.ini and
   the other services' ini files) takes `max_connections` (default 2000) and `max_connections_per_ip` (default 100).
-  The IMAP and POP3 `sessions_per_ip` policies stay as finer, protocol-level limits.
+  The IMAP and POP3 `sessions_per_ip` policies stay as finer, protocol-level limits. The shared HTTP listener gets
+  the same caps (`http.ini [main] max_connections` 2000, `max_connections_per_ip` 500, IPv6 by /64; over it the
+  socket is closed before TLS); Node's own `headersTimeout` (60 s) and `requestTimeout` (300 s) bound slow headers
+  and bodies there.
 - **Tests:** `packages/wire/test/driver.test.ts` `connection caps` (per address with refusal and release, listener
   cap counting setup, PROXY clients by their own address, IPv6 /64, release after a failed TLS handshake,
   `addressKey`); `packages/haraka/test/connection-caps.test.ts` (SMTP 421 end to end from `smtp.ini`);
   `packages/managesieve/test/service.test.ts` (TRYLATER through createServer and managesieve.ini);
-  `packages/imap/test/session.test.ts` (BYE before a session starts); `packages/pop3/test/service.test.ts`.
+  `packages/imap/test/session.test.ts` (BYE before a session starts); `packages/pop3/test/service.test.ts`;
+  `packages/haraka/test/http-limits.test.ts` `HTTP connection caps`.
 - **Residual risk:** an attacker with many /64s (or IPv4 addresses) can still fill a listener's total cap; slowloris
   (one byte per idle period) keeps a slot until the idle timeout (SMTP 5 min, IMAP pre-auth 60 s); per-address caps
   bound what one client holds. Memory per SMTP connection is bounded separately (SI-5, next).
+
+## SI-5 SMTP message bodies in memory without a process-wide bound — High
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H = 7.5.
+- **Class:** memory held per connection for message content. `MessageBody` keeps DATA/BDAT chunks in memory until
+  the transaction ends (spooling to disk is not built; v3 spooled). `max_message_bytes` (25 MB) bounds one message,
+  nothing bounded the sum: a client streaming maximum-size messages on many connections (from many addresses, SI-4
+  residual) grows the process by 25 MB per connection until it is killed, taking every session of the process down.
+- **Fix:** `BodyBudget` (`packages/haraka/src/smtp/body.ts`), one per process, shared by every SMTP listener
+  (`smtp.ini [main] max_message_memory`, default 512 MB). Each DATA/BDAT chunk takes from it before it is kept;
+  a chunk that does not fit stops keeping the body and the transaction ends with `452 4.3.1 Insufficient system
+  storage` (RFC 3463: a temporary failure; the sender retries). The bytes are given back in `#endTransaction`, the one
+  place every transaction ends (queued, refused, reset, connection lost).
+- **Tests:** `packages/haraka/test/connection-caps.test.ts` `message memory budget` (452 over the budget; the refused,
+  the accepted and the dropped-mid-DATA transactions all give their bytes back).
+- **Residual risk:** the budget counts kept body bytes, not the copies plugins make (`bytes()`, legacy
+  `parse_body`); spooling to disk above a threshold remains the long-term fix (recorded in `MessageBody`).
+
+## SI-6 Literal bytes buffered before authentication — High (ManageSieve), Medium (IMAP)
+
+- **CVSS 3.1:** ManageSieve AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H = 7.5 where port 4190 is reachable (the default
+  listener is loopback); IMAP AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L = 5.3.
+- **Class:** the bytes a client can make a line protocol hold for one command through literals (`{n}`, `{n+}`),
+  before it has authenticated.
+  - ManageSieve checked each literal against `maxLiteralBytes` (257 KiB) but not their sum: a command may carry as many
+    literals as its 8 KiB of line text can announce, about 900. Measured: one unauthenticated `AUTHENTICATE` with 400
+    literals held 100 MB, while `buffered` (the wire driver's backpressure signal) stayed 0.
+  - IMAP buffered up to 64 literals of 256 KiB each (16 MB) for any command, also before LOGIN.
+- **Fix:** both engines count all literals of a command against one budget, and before authentication that budget is
+  8 KiB (`PRE_AUTH_LITERAL_MAX`, enough for a password or a SASL response): ManageSieve in its engine
+  (`literal-too-large`, answered `NO (QUOTA/MAXSIZE)`, the bytes skipped unread), IMAP in the session's literal
+  decision (`NO [LIMIT]`, the sync literal never invited). Authenticated, ManageSieve allows one script's worth per
+  command; IMAP keeps its framer limits (64 literals, APPENDLIMIT, streaming above 256 KiB).
+- **Tests:** `packages/managesieve/test/engine.test.ts` `counts every literal of a command against one budget`;
+  `packages/imap/test/session.test.ts` `refuses a literal over 8 KiB before authentication`.
+- **Also checked, sound:** COMPRESS=DEFLATE bombs: 512 MB inflated from about 0.5 MB on one authenticated IMAP
+  connection grew the process by about 100 MB (client included) and was answered `line-too-long`; the inflater pauses
+  with the engine's read high-water mark and the IMAP framer skips an overlong line without keeping it.
+- **Checked and sound:** POP3 has no literals and caps lines (`max_line`, `max_auth_line`); SMTP caps command lines
+  (512) and SASL lines (12288, RFC 4954); the IMAP framer caps lines (64 KiB), literals per command (64) and refuses
+  non-synchronizing literals over 4096 bytes under LITERAL-.
+
+## SI-7 SMTP header block re-scanned on every chunk — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L = 5.3 (CPU per connection; an unauthenticated client).
+- **Class:** incremental parsing that re-reads what it already read. Until the blank line after the header block
+  arrives, `MessageBody.push` concatenated every chunk so far (up to 1 MiB) and searched it again, so a header block
+  sent in small TCP segments cost the square of its size: 1 MiB in 64-byte chunks is about 8 GB of copying.
+- **Fix:** `#findSeparator` searches only the new chunk plus the 3 bytes kept from the previous one (a CRLFCRLF can
+  span chunks); the head is joined once, when the separator is found.
+- **Tests:** `packages/haraka/test/units.test.ts` `finds the blank line one byte at a time, and scans a long header
+  block in linear time` (byte-by-byte, a separator split across chunks, 1 MiB of 64-byte chunks, a blank line past
+  the 1 MiB limit).
+- **Checked and sound:** the SMTP engine's DATA scanner (one pass per chunk, carries at most a CR or a line-start dot),
+  dot-unstuffing and the end-of-data terminator, the bare-LF rule (`\n.\r\n` cannot end DATA: smuggling regression
+  tests in `packages/smtp/test`), BDAT chunk accounting, 8 KiB cap on bytes pipelined after end of data, early
+  talkers, the 512-octet command line and 12288-octet SASL line limits.
+
+## SI-8 Outbound delivery driven without a bound by the recipient domain's DNS — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:L = 5.8. Anyone who can make the server send to a domain they
+  control (a user, a Sieve redirect or vacation reply, a bounce) chooses the MX list.
+- **Class:** work whose size a remote DNS zone decides. The SMTP transport looked up every MX host of the
+  destination (A and AAAA each) and dialled every address of each, in one attempt, and again on every retry for five
+  days. A zone with hundreds of MX names and dozens of addresses each turned one queued message into thousands of DNS
+  queries and port-25 connections to addresses the attacker picked (third parties included), each holding a delivery
+  slot for up to the 30 s connect timeout. Loopback, private and link-local addresses were already filtered.
+- **Fix:** `outbound.ini [main] mx_address_limit` (default 10; RFC 5321 §5.1 asks for a configurable limit and at
+  least two addresses): the transport looks up at most that many MX hosts and dials at most that many addresses per
+  attempt, then defers.
+- **Tests:** `packages/outbound/test/transport.test.ts` `stops after mx_address_limit hosts and addresses` (31 MX
+  hosts: 3 dials with the limit, all 31 and delivery without).
+- **Checked and sound:** the SMTP client caps reply lines (4096 octets) and lines per reply, and each stage has an
+  absolute deadline (greeting, command, end of data), so a slow malicious MX cannot hold a connection; MTA-STS
+  policies are read up to 64 KiB with a content-type check; MX answers that are Null MX or NXDOMAIN fail fast.
+
+## SI-9 Replies from a malicious milter held without a bound — Low
+
+- **CVSS 3.1:** AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L = 3.7 (the milter is configured by the operator; the attacker
+  must control or impersonate it).
+- **Class:** bytes a remote server's reply makes the client hold. The milter client collected end-of-message
+  modifications (each packet up to 1 MiB) with no limit on their number, each one re-arming the reply timer; and
+  `PacketReader` re-joined the whole buffer on every chunk, so one 1 MiB packet in small pieces cost quadratic copying.
+- **Fix:** at most 64 MiB of modification data per end-of-message reply (`MAX_MODIFICATION_BYTES`), past it the
+  connection is dropped (the message gets the milter's `on_error` outcome, a 4xx by default); the reader joins chunks
+  only once a whole packet has arrived.
+- **Tests:** `packages/external/test/milter.test.ts` `drops a milter whose modifications pass 64 MiB`;
+  `packages/external/test/units.test.ts` `frames and reassembles packets across chunks` (a 512 KiB packet in 1 KiB
+  pieces).
+- **Checked and sound (same class):** Postfix policy replies (64 KiB), MTA Hooks responses (16 MiB, then the request
+  is destroyed), MTA-STS policies (64 KiB, text/plain only), outbound SMTP replies (4096-octet lines, a line count
+  limit, per-stage deadlines). **Residual:** rspamd, ClamAV and OIDC discovery responses are read whole, bounded only
+  by their timeouts; all three are operator-configured backends.

@@ -55,6 +55,12 @@ describe('milter protocol codec', () => {
       ],
     )
     assert.throws(() => new PacketReader().push(Buffer.alloc(5)), /bad packet length 0/)
+    // a large packet in small pieces is joined once it is whole (re-joining per piece was quadratic)
+    const big = encodePacket('b', Buffer.alloc(1 << 19, 0x61))
+    const pieces = new PacketReader()
+    for (let at = 0; at < big.length - 1024; at += 1024) assert.deepEqual(pieces.push(big.subarray(at, at + 1024)), [])
+    const [whole] = pieces.push(big.subarray(big.length - (big.length % 1024 || 1024)))
+    assert.equal(whole?.data.length, 1 << 19)
   })
 
   it('splits strings, keeping an unterminated tail', () => {

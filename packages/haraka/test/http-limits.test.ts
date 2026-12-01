@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import net from 'node:net'
 import { after, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
 import { DEFAULT_MAX_BODY, type RunningHttp, startHttp } from '../src/http.ts'
@@ -87,5 +88,35 @@ describe('HTTP request body limits (every mount)', () => {
       'read 10\n',
     )
     assert.ok(lines.some((l) => /request body over \d+ bytes/.test(l)))
+  })
+})
+
+describe('HTTP connection caps', () => {
+  it('closes a connection over max_connections_per_ip, and accepts again once one closes', async () => {
+    const server = await startHttp({
+      host: '127.0.0.1',
+      port: 0,
+      mounts: () => [reader('/r')],
+      authorize: async () => null,
+      log,
+      maxConnectionsPerIp: 2,
+      maxConnections: 100,
+    })
+    const open = () =>
+      new Promise<net.Socket>((resolve) => {
+        const s = net.connect(server.port, '127.0.0.1', () => resolve(s))
+      })
+    const closed = (s: net.Socket) => new Promise((r) => s.once('close', r))
+    const a = await open()
+    const b = await open()
+    const c = await open()
+    await closed(c)
+    assert.ok(lines.some((l) => l.includes('refused 127.0.0.1: 2 connections from 127.0.0.1 (max 2)')))
+    a.destroy()
+    await closed(a)
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal((await post(server.port, '/r', [Buffer.from('ok')], false)).body, 'read 2\n')
+    b.destroy()
+    await server.close()
   })
 })
