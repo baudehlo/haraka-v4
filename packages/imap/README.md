@@ -98,6 +98,7 @@ the RFCs.
 
 ## Limits and gaps
 
+- Before authentication a literal may be at most 8 KiB (`PRE_AUTH_LITERAL_MAX`, `NO [LIMIT]`).
 - imaptest: base protocol 0 failures; 7 extension failures, all `uidbatches`, where imaptest disagrees with RFC 10022.
 - SORT and `STORE 1:*` load every UID of the mailbox.
 - Not done: XAPPLEPUSHSERVICE, URLAUTH=BINARY, UIDONLY's UIDFETCH. NOTIFY sends EXISTS/STATUS only for MessageNew and

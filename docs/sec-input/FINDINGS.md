@@ -19,6 +19,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-2 | High (7.5) | HTTP request bodies read without a bound | Fixed: listener-enforced `HttpMount.maxBodyBytes` |
 | SI-4 | High (7.5) | No connection caps on SMTP, LMTP, ManageSieve listeners; IMAP/POP3 per-IP caps bypassed over IPv6 | Fixed: per-listener and per-address caps in the wire driver |
 | SI-5 | High (7.5) | SMTP message bodies held in memory without a process-wide bound | Fixed: `max_message_memory` budget, 452 4.3.1 past it |
+| SI-6 | High (7.5) | Unbounded literal bytes before authentication (ManageSieve), 16 MB per command (IMAP) | Fixed: one literal budget per command, 8 KiB before authentication |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -163,3 +164,24 @@ covers every site. Findings stay in this repo (no public issues).
   the accepted and the dropped-mid-DATA transactions all give their bytes back).
 - **Residual risk:** the budget counts kept body bytes, not the copies plugins make (`bytes()`, legacy
   `parse_body`); spooling to disk above a threshold remains the long-term fix (recorded in `MessageBody`).
+
+## SI-6 Literal bytes buffered before authentication — High (ManageSieve), Medium (IMAP)
+
+- **CVSS 3.1:** ManageSieve AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H = 7.5 where port 4190 is reachable (the default
+  listener is loopback); IMAP AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L = 5.3.
+- **Class:** the bytes a client can make a line protocol hold for one command through literals (`{n}`, `{n+}`),
+  before it has authenticated.
+  - ManageSieve checked each literal against `maxLiteralBytes` (257 KiB) but not their sum: a command may carry as many
+    literals as its 8 KiB of line text can announce, about 900. Measured: one unauthenticated `AUTHENTICATE` with 400
+    literals held 100 MB, while `buffered` (the wire driver's backpressure signal) stayed 0.
+  - IMAP buffered up to 64 literals of 256 KiB each (16 MB) for any command, also before LOGIN.
+- **Fix:** both engines count all literals of a command against one budget, and before authentication that budget is
+  8 KiB (`PRE_AUTH_LITERAL_MAX`, enough for a password or a SASL response): ManageSieve in its engine
+  (`literal-too-large`, answered `NO (QUOTA/MAXSIZE)`, the bytes skipped unread), IMAP in the session's literal
+  decision (`NO [LIMIT]`, the sync literal never invited). Authenticated, ManageSieve allows one script's worth per
+  command; IMAP keeps its framer limits (64 literals, APPENDLIMIT, streaming above 256 KiB).
+- **Tests:** `packages/managesieve/test/engine.test.ts` `counts every literal of a command against one budget`;
+  `packages/imap/test/session.test.ts` `refuses a literal over 8 KiB before authentication`.
+- **Checked and sound:** POP3 has no literals and caps lines (`max_line`, `max_auth_line`); SMTP caps command lines
+  (512) and SASL lines (12288, RFC 4954); the IMAP framer caps lines (64 KiB), literals per command (64) and refuses
+  non-synchronizing literals over 4096 bytes under LITERAL-.
