@@ -41,6 +41,8 @@ Branch `c-clients`. Owns `examples/clients/**`, `docs/guide/real-clients.md`, th
 
 ## Gaps
 
+- With the pf redirect on, this Mac's own connections to a redirect target (58993) time out while 993 works (`standard-ports.sh test`); the mechanism is unknown (no sudo here to experiment). Local clients use the standard ports.
+
 - Standard ports (993/465/443) are not used (DECISIONS C1).
 - No real device was driven here; the checklist is for Matt.
 - tls.ini is read at start: a renewed Tailscale cert needs a restart of `dev:clients`.

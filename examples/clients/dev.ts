@@ -320,6 +320,8 @@ async function seed(t: Target): Promise<void> {
       ].join('\r\n'),
     }),
   })
+  // distinct arrival times: clients break INTERNALDATE ties in different orders
+  await new Promise((resolve) => setTimeout(resolve, 2000))
   await sendMail(t, {
     from: 'carol@example.test',
     to: [USERS.alice.user, 'support@suite.test'],
