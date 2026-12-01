@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import type { AuthIdentity, Cancellable, KeyValueStore, Logger, PrincipalId } from '@haraka/core'
+import type { AuthIdentity, Cancellable, KeyValueStore, Logger } from '@haraka/core'
 import { Credentials } from '../credentials.ts'
 import type { DirectoryBackend, Principal } from '../directory.ts'
 import { safeEqual } from '../directory/sql.ts'
