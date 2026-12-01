@@ -25,6 +25,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-9 | Low (3.7) | Milter modifications collected without a bound; packets re-joined per chunk | Fixed: 64 MiB per reply; linear packet reader |
 | SI-10 | High (7.5) | Quadratic parsing of repeated iCalendar/vCard parameters and of XML attributes (iMIP from anyone) | Fixed: append in place, sticky parameter regex, Set of attribute names |
 | SI-11 | High (7.5) | Regexes compiled at runtime from untrusted or templated patterns: Autodiscover (cubic, unauthenticated), IMAP LIST (exponential), MTA Hooks grants | Fixed: string scan, RE2, greedy glob; the gate now reads `new RegExp` templates |
+| SI-12 | Medium (6.5) | One client hanging up cancelled every DNS query of the process | Fixed: an abort stops waiting for its own query only |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -292,3 +293,21 @@ covers every site. Findings stay in this repo (no public issues).
 - **Tests:** `packages/autoconfig/test/formats.test.ts` `POX requests…` (60,000 tabs); `packages/imap/test/session.test.ts`
   `matches LIST patterns in linear time`; `packages/external/test/mtahooks-units.test.ts` (hostile wildcard);
   `test/tools/redos.test.ts` (templated patterns are extracted).
+
+## SI-12 One aborted DNS lookup cancelled every lookup of the process — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L = 6.5.
+- **Class:** cancellation scoped wider than its owner. The default DNS service (`packages/haraka/src/dns.ts`) is one
+  `node:dns` `Resolver` for the whole server; a lookup given an `AbortSignal` (every session passes its own, which fires
+  when the client disconnects) called `resolver.cancel()` on abort, which ends *all* outstanding queries of that
+  resolver with `ECANCELLED`. A client that connects and hangs up while its rDNS or DNSBL lookups run fails the
+  concurrent DNS checks of every other session: legitimate mail is tempfailed, and checks that treat a DNS failure as
+  "not listed" (DNSBL, SPF temperror) are skipped for a spammer's session that another connection keeps cancelling.
+- **Fix:** an abort rejects that lookup's promise (with the signal's reason) and leaves the query to end by the
+  resolver's own timeout; no other query is touched.
+- **Tests:** `packages/haraka/test/units.test.ts` `an aborted lookup leaves the other queries of the shared resolver
+  running` (a real `Resolver` against a silent UDP server: the other lookup ends `DNS_ETIMEOUT`, not `ECANCELLED`;
+  fails on the old code).
+- **Checked and sound:** TXT answers are joined per record and parsed by the SPF/DKIM/DMARC libraries with their own
+  lookup limits (RFC 7208 §4.6.4: 10 DNS-querying terms); CNAME chains are followed by the system resolver, not by
+  Haraka; MX answers are now bounded per attempt (SI-8).
