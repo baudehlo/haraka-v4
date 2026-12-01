@@ -271,20 +271,35 @@ describe('bearer tokens and Basic', () => {
     assert.equal(v.ok && v.via, 'basic')
     const again = await web.verifyRequest(req('GET', '/', { headers: basic('alice', 'pencil') }), info)
     assert.equal(again.ok, true)
-    assert.equal((await web.verifyRequest(req('GET', '/', { headers: basic('alice', 'nope') }))).ok, false)
-    assert.equal((await web.verifyRequest(req('GET', '/', { headers: basic('', 'x') }))).ok, false)
-    assert.equal(
-      (await web.verifyRequest(req('GET', '/', { headers: basic('alice', 'pencil') }), { secure: false })).ok,
-      false,
-    )
+    assert.equal((await web.verifyRequest(req('GET', '/', { headers: basic('alice', 'nope') }), info)).ok, false)
+    assert.equal((await web.verifyRequest(req('GET', '/', { headers: basic('', 'x') }), info)).ok, false)
+    // FINDINGS.md A4: a password needs TLS and a known peer (auto-ban counts by IP), so an unknown peer is refused too
+    for (const peer of [
+      { ip: info.ip, secure: false },
+      { ip: info.ip },
+      { secure: true },
+      { ip: '', secure: true },
+      undefined,
+    ]) {
+      const fresh = setup()
+      const refused = await fresh.web.verifyRequest(req('GET', '/', { headers: basic('alice', 'pencil') }), peer)
+      assert.equal(refused.ok, false, JSON.stringify(peer))
+    }
+    for (const ip of ['127.0.0.1', '::1', '::ffff:127.0.0.2']) {
+      const local = await setup().web.verifyRequest(req('GET', '/', { headers: basic('alice', 'pencil') }), {
+        ip,
+        secure: false,
+      })
+      assert.equal(local.ok, true, `plain HTTP from loopback ${ip}`)
+    }
     const off = setup({ allowBasic: false })
-    assert.equal((await off.web.verifyRequest(req('GET', '/', { headers: basic('alice', 'pencil') }))).ok, false)
+    assert.equal((await off.web.verifyRequest(req('GET', '/', { headers: basic('alice', 'pencil') }), info)).ok, false)
     const none = await off.web.verifyRequest(req('GET', '/'))
     assert.equal(!none.ok && none.response.headers.get('www-authenticate'), 'Bearer realm="haraka"')
     const { blocked } = setup()
     const t = setup()
     t.blocked.add('bob')
-    const throttled = await t.web.verifyRequest(req('GET', '/', { headers: basic('bob', 'x') }))
+    const throttled = await t.web.verifyRequest(req('GET', '/', { headers: basic('bob', 'x') }), info)
     assert.equal(!throttled.ok && throttled.response.status, 429)
     assert.equal(blocked.size, 0)
   })

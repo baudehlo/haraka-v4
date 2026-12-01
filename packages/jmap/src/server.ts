@@ -25,7 +25,7 @@ import { AVAILABILITY_CAPABILITY, MAX_AVAILABILITY_DAYS, principalMethods } from
 import { shareNotificationMethods, shareNotificationStates } from './share-notification.ts'
 import { JMAP_SHARING_CAPABILITIES, jmapPrincipalId } from './sharing.ts'
 import { principalIdOf, standaloneSharing } from './standalone.ts'
-import type { Authenticator } from './auth.ts'
+import type { Authenticator, JmapClient } from './auth.ts'
 import { blobBytes, blobMethods, resolveBlob, storeUpload, UploadTooLarge } from './blob.ts'
 import { dispatch, type MethodContext, type MethodSpec, parseRequest } from './dispatch.ts'
 import { MethodError, type MethodErrorType, RequestError } from './errors.ts'
@@ -216,7 +216,7 @@ export interface JmapServer {
   readonly methods: ReadonlyMap<string, MethodSpec>
   readonly capabilities: ReadonlySet<string>
   /** Every HTTP route under the JMAP prefixes. */
-  handle(request: Request, signal?: Cancellable): Promise<Response>
+  handle(request: Request, signal?: Cancellable, client?: JmapClient): Promise<Response>
   /**
    * Runs a Request object for `principal` in process, as POST /jmap/api does: the same methods, limits, access checks,
    * state and push (the MCP tools use it). Throws the RequestError of a malformed request or a full slot.
@@ -888,10 +888,10 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     })
   }
 
-  async function handle(request: Request, signal?: Cancellable): Promise<Response> {
+  async function handle(request: Request, signal?: Cancellable, client?: JmapClient): Promise<Response> {
     const url = new URL(request.url)
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
-    const principal = await opts.authenticate(request, signal)
+    const principal = await opts.authenticate(request, signal, client)
     const log = requestLog(principal)
     try {
       if (!principal) return unauthorized()
@@ -928,8 +928,11 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     const headers = new Headers()
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v)
-    const base = opts.publicUrl ?? `http://${req.headers.host ?? 'localhost'}`
-    const principal = await opts.authenticate(new Request(`${base}${req.url ?? '/'}`, { headers }))
+    const secure = (req.socket as { encrypted?: boolean }).encrypted === true
+    const client = { ip: req.socket.remoteAddress ?? '', secure }
+    // the scheme the browser used, so a cookie handshake's Origin can match the request's own origin
+    const base = opts.publicUrl ?? `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`
+    const principal = await opts.authenticate(new Request(`${base}${req.url ?? '/'}`, { headers }), undefined, client)
     if (!principal) {
       socket.end(
         'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="jmap", Bearer\r\nContent-Length: 0\r\n\r\n',

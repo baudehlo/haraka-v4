@@ -40,7 +40,7 @@ export function serveJmap(jmap: JmapServer): Server {
     res.on('close', () => ac.abort())
     const base = `http://${req.headers.host ?? 'localhost'}`
     jmap
-      .handle(toRequest(req, base, ac.signal), ac.signal)
+      .handle(toRequest(req, base, ac.signal), ac.signal, { ip: req.socket.remoteAddress ?? '', secure: false })
       .then((response) => writeResponse(res, response))
       .catch(() => {
         if (!res.headersSent) res.writeHead(500)

@@ -82,6 +82,11 @@ export interface DirectoryBackend {
   /** CRAM-MD5 (RFC 2195): the HMAC-MD5 inner and outer states (`cramMd5Contexts`), when the backend keeps them. */
   cramMd5?(principal: PrincipalId, signal?: Cancellable): Promise<string | null>
   verifyToken?(token: string, kind: 'oauthbearer' | 'xoauth2', signal?: Cancellable): Promise<PrincipalId | null>
+  /**
+   * Spends what `verifyPassword` spends, for a login that cannot succeed (unknown, disabled, not an individual), so
+   * the time of an answer does not tell whether an account exists (RFC 4422 §9, RFC 5802 §9).
+   */
+  decoyPassword?(password: string, signal?: Cancellable): Promise<void>
   credentials?(principal: PrincipalId, signal?: Cancellable): Promise<readonly StoredCredential[]>
   /** TOTP second factor for web logins (RFC 6238); `consume` refuses a time step at or below the last one used. */
   totp?: {

@@ -111,7 +111,8 @@ export class SessionStore {
       name: 'web-session',
       verify: async (token, signal) => {
         const session = await this.get(token, signal)
-        return session ? { principal: session.principal } : null
+        // an app password's token would escape the app password's protocol scopes
+        return session && session.credential !== 'app-password' ? { principal: session.principal } : null
       },
     }
   }

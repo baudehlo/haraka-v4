@@ -6,8 +6,11 @@ import { DirectoryError } from './directory/errors.ts'
 export interface OidcOptions {
   /** The `iss` every accepted token carries; discovery reads `<issuer>/.well-known/openid-configuration`. */
   readonly issuer: string
-  /** Accepted `aud` values; absent = any audience (not recommended). */
-  readonly audience?: string | readonly string[]
+  /**
+   * Accepted `aud` values, required: without it a token the issuer made for any other application (a third-party app
+   * the user signs in to with the same IdP) would open the mailbox.
+   */
+  readonly audience: string | readonly string[]
   /** Skips discovery. */
   readonly jwksUri?: string
   /** The claim naming the directory login. Default `email` (then `email_verified` must not be false). */
@@ -29,6 +32,9 @@ const ALGORITHMS = ['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512', 'ES256
  */
 export function createOidcVerifier(options: OidcOptions): TokenVerifier {
   const issuer = options.issuer.replace(/\/$/, '')
+  const audience = [options.audience].flat()
+  if (audience.length === 0 || audience.some((a) => !a))
+    throw new DirectoryError('DIRECTORY_INVALID', `OIDC issuer ${issuer}: an audience is required`)
   const doFetch = options.fetch ?? fetch
   const timeoutMs = options.timeoutMs ?? 5000
   let keys: Promise<JWTVerifyGetKey> | undefined
@@ -60,7 +66,7 @@ export function createOidcVerifier(options: OidcOptions): TokenVerifier {
       try {
         const verified = await jwtVerify(token, await jwks(), {
           issuer,
-          ...(options.audience ? { audience: options.audience as string | string[] } : {}),
+          audience,
           algorithms: ALGORITHMS,
           clockTolerance: options.clockToleranceSeconds ?? 30,
         })

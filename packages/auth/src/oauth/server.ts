@@ -188,9 +188,16 @@ export class OAuthServer {
     }
     const canonical = canonicalResource(uri)
     if (canonical === null) return null
-    const path = new URL(canonical).pathname || '/'
-    const resource = this.#resources.get(path)
+    const u = new URL(canonical)
+    // RFC 8707 audience: a token for another origin's resource would be replayed here by that origin (MCP token
+    // passthrough), with its own name in the Host header
+    if (u.origin !== this.#base(request) && u.origin !== this.#issuerOrigin()) return null
+    const resource = this.#resources.get(u.pathname || '/')
     return resource ? { resource, uri: canonical } : null
+  }
+
+  #issuerOrigin(): string | null {
+    return this.#o.issuer ? new URL(this.#o.issuer).origin : null
   }
 
   metadata(request: Request): Response {
