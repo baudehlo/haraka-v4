@@ -78,7 +78,10 @@ export const httpShape = {
     access_log: 'bool=false',
   },
   admin: {
-    /** Bearer token for `operator` routes (/api/v1). Empty: operator routes answer only on loopback. */
+    /**
+     * Bearer token for `operator` routes (/api/v1). Empty: they answer only loopback peers without proxy headers
+     * (Forwarded, X-Forwarded-*, X-Real-IP, Via); set a token when a reverse proxy on this host omits them.
+     */
     token: 'secret?',
   },
 } as const

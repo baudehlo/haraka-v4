@@ -17,6 +17,7 @@ a tenant admin attacking other tenants; malicious message content; a malicious r
 | SA3 | Medium | Reading our own Authentication-Results (iMIP alignment) | Fixed |
 | SA4 | Medium | Quota enforcement point | Fixed |
 | SA5 | Low | Script-chosen From on server-generated mail (Sieve) | Fixed |
+| SA6 | Low | Cookie sessions on WebSocket handshakes (JMAP push and API) | Fixed |
 
 ### SA1: a tenant admin claims another tenant's addresses and logins (High)
 
@@ -109,6 +110,22 @@ a tenant admin attacking other tenants; malicious message content; a malicious r
   the whole value into From.
 - **Fix.** `ownFrom` accepts `:from` only as exactly one mailbox that is one of the owner's addresses.
 - **Tests.** `packages/sieve/test/runner.test.ts` "builds a quoted-printable vacation with the allowed :from".
+
+### SA6: a same-site page could drive the JMAP WebSocket with the user's cookie (Low)
+
+- **Attack.** A page on another origin of the same site (`*.example.com`: a user page, an XSS on a sibling host) opens
+  `wss://mail.example.com/jmap/ws`. The browser sends the `SameSite=Strict` session cookie (same site), and the
+  handshake is a GET, so `WebAuth` skipped its Origin and CSRF checks; WebSocket has no CORS. The page then runs any
+  JMAP request (read, send, delete) as the user (RFC 6455 §10.2 asks servers to check Origin).
+- **Fix.** `WebAuth` (the one cookie check every HTTP surface uses) treats a request with `Upgrade` like an unsafe
+  method: same origin (or a configured `origins` entry) required; the token cannot be sent on a handshake, so only the
+  origin is checked. The JMAP upgrade builds the request URL with `https` on TLS sockets, so a same-origin handshake
+  without `publicUrl` still matches.
+- **Sites.** The JMAP WebSocket is the only `upgrade` mount; EventSource and downloads are GETs whose cross-origin
+  responses CORS (`*`, no credentials) keeps unreadable.
+- **Tests.** `packages/auth/test/web.test.ts` "a WebSocket handshake with the cookie must come from the same origin".
+- **Residual.** A WebSocket stays open after its session is revoked or the principal disabled (checked at the
+  handshake only).
 
 ## Checked and sound
 

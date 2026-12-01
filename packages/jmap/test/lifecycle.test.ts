@@ -116,7 +116,7 @@ describe('push channel lifecycle', () => {
   let push: PushService
   before(async () => {
     push = await PushService.start()
-    h = await harness({ server: { allowHttpPush: true } })
+    h = await harness({ server: { allowHttpPush: true, pushAllow: ['127.0.0.0/8'] } })
   })
   after(async () => {
     await push.close()

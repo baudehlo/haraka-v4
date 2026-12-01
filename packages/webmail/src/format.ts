@@ -88,6 +88,15 @@ export type TextSegment = { readonly text: string } | { readonly url: string; re
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"']+|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/gi
 
 /** Splits plain text into text and link segments; trailing punctuation stays outside a link. */
+/** `decodeURIComponent` for text from a message or a link: malformed percent-encoding stays as it is, never throws. */
+export function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
 export function linkify(text: string): TextSegment[] {
   const out: TextSegment[] = []
   let last = 0

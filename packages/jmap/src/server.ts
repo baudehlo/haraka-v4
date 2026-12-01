@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { AccountId, Cancellable, Logger, SessionId } from '@haraka/core'
+import { addressList } from '@haraka/core/public-net'
 import type { QueueStore } from '@haraka/queue'
 import {
   type AccessibleAccount,
@@ -25,7 +26,7 @@ import { AVAILABILITY_CAPABILITY, MAX_AVAILABILITY_DAYS, principalMethods } from
 import { shareNotificationMethods, shareNotificationStates } from './share-notification.ts'
 import { JMAP_SHARING_CAPABILITIES, jmapPrincipalId } from './sharing.ts'
 import { principalIdOf, standaloneSharing } from './standalone.ts'
-import type { Authenticator } from './auth.ts'
+import type { Authenticator, JmapClient } from './auth.ts'
 import { blobBytes, blobMethods, resolveBlob, storeUpload, UploadTooLarge } from './blob.ts'
 import { dispatch, type MethodContext, type MethodSpec, parseRequest } from './dispatch.ts'
 import { MethodError, type MethodErrorType, RequestError } from './errors.ts'
@@ -96,6 +97,8 @@ export interface JmapServerOptions {
   readonly allowHttpPush?: boolean
   /** Seam for Web Push HTTP calls. */
   readonly pushFetch?: typeof fetch
+  /** CIDRs a push endpoint may resolve to although not public (`jmap.ini [push] allow`); others must be public. */
+  readonly pushAllow?: readonly string[]
   /** Sieve scripts for RFC 9661 (s-sieve's store); default: scripts in account metadata, as s-sieve's delivery reads them. */
   readonly sieveScripts?: ScriptStore
   /** Calendars and contacts (d0-dav); without it JMAP Contacts and Calendars are not offered. */
@@ -208,6 +211,23 @@ function acquire(counts: Map<string, number>, key: string, limit: number): (() =
   }
 }
 
+/** WHATWG MIME Sniffing §4.6 JavaScript MIME type essences. */
+const JAVASCRIPT_TYPE = /^(?:application|text)\/(?:x-)?(?:ecma|java)script(?:1\.[0-5])?$|^text\/(?:jscript|livescript)$/
+
+/**
+ * Downloads are message and upload bytes on this origin, the webmail's and the admin UI's. Under `nosniff` a script
+ * runs only with a JavaScript type, which `script-src 'self'` would let in: such a type is served as octet-stream. The
+ * sandbox CSP keeps an HTML or SVG download that is opened as a page from running scripts or reaching this origin.
+ */
+function downloadHeaders(type: string): Record<string, string> {
+  const essence = (type.split(';')[0] as string).trim().toLowerCase()
+  return {
+    'content-type': JAVASCRIPT_TYPE.test(essence) ? 'application/octet-stream' : type,
+    'content-security-policy': "default-src 'none'; sandbox",
+    'x-content-type-options': 'nosniff',
+  }
+}
+
 /** RFC 6266 filename for Content-Disposition. */
 const disposition = (name: string) =>
   `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`
@@ -216,7 +236,7 @@ export interface JmapServer {
   readonly methods: ReadonlyMap<string, MethodSpec>
   readonly capabilities: ReadonlySet<string>
   /** Every HTTP route under the JMAP prefixes. */
-  handle(request: Request, signal?: Cancellable): Promise<Response>
+  handle(request: Request, signal?: Cancellable, client?: JmapClient): Promise<Response>
   /**
    * Runs a Request object for `principal` in process, as POST /jmap/api does: the same methods, limits, access checks,
    * state and push (the MCP tools use it). Throws the RequestError of a malformed request or a full slot.
@@ -263,6 +283,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     allowHttp: opts.allowHttpPush ?? false,
     now,
     ...(opts.pushFetch ? { fetch: opts.pushFetch } : {}),
+    ...(opts.pushAllow?.length ? { allow: addressList(opts.pushAllow) } : {}),
   })
 
   const groupware: Groupware | null = opts.groupware
@@ -785,7 +806,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     const accept = new URL(request.url).searchParams.get('accept') || blob.type
     return new Response(await blob.open(signal), {
       headers: {
-        'content-type': accept,
+        ...downloadHeaders(accept),
         'content-length': String(blob.size),
         'content-disposition': disposition(name ?? 'download'),
         'cache-control': 'private, immutable, max-age=31536000',
@@ -888,10 +909,10 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     })
   }
 
-  async function handle(request: Request, signal?: Cancellable): Promise<Response> {
+  async function handle(request: Request, signal?: Cancellable, client?: JmapClient): Promise<Response> {
     const url = new URL(request.url)
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
-    const principal = await opts.authenticate(request, signal)
+    const principal = await opts.authenticate(request, signal, client)
     const log = requestLog(principal)
     try {
       if (!principal) return unauthorized()
@@ -928,8 +949,11 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     const headers = new Headers()
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v)
-    const base = opts.publicUrl ?? `http://${req.headers.host ?? 'localhost'}`
-    const principal = await opts.authenticate(new Request(`${base}${req.url ?? '/'}`, { headers }))
+    const secure = (req.socket as { encrypted?: boolean }).encrypted === true
+    const client = { ip: req.socket.remoteAddress ?? '', secure }
+    // the scheme the browser used, so a cookie handshake's Origin can match the request's own origin
+    const base = opts.publicUrl ?? `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`
+    const principal = await opts.authenticate(new Request(`${base}${req.url ?? '/'}`, { headers }), undefined, client)
     if (!principal) {
       socket.end(
         'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="jmap", Bearer\r\nContent-Length: 0\r\n\r\n',

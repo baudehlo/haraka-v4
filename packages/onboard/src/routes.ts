@@ -1,4 +1,4 @@
-import type { DirectoryBackend, VerifiedRequest } from '@haraka/auth'
+import type { ClientInfo, DirectoryBackend, VerifiedRequest } from '@haraka/auth'
 import { HttpError, json, noContent, problem, readBody } from '@haraka/auth'
 import type { Cancellable, Logger } from '@haraka/core'
 import type { HttpMount } from 'haraka'
@@ -21,7 +21,8 @@ export interface Onboarding {
 
 export interface OnboardRoutesOptions {
   readonly onboarding: Onboarding
-  readonly verify: (request: Request, signal: Cancellable) => Promise<VerifiedRequest>
+  /** `client` is the HTTP peer the listener passes: auto-ban and the TLS rule for passwords need it. */
+  readonly verify: (request: Request, signal: Cancellable, client?: ClientInfo) => Promise<VerifiedRequest>
   readonly directory?: DirectoryBackend
   readonly acme?: AcmeManagerLike
   /** Request-time lines, under the `[admin]` scope. */
@@ -189,7 +190,7 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
   return {
     prefix: '/api/v1/onboard',
     auth: 'none',
-    async handle(request, signal) {
+    async handle(request, signal, client) {
       const path = new URL(request.url).pathname.slice('/api/v1/onboard'.length) || '/'
       let methodMismatch = false
       for (const r of routes) {
@@ -202,7 +203,7 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
         const params = Object.fromEntries(
           r.names.map((n, i) => [n, decodeURIComponent(m[i + 1] as string).toLowerCase()]),
         )
-        const verified = await opts.verify(request, signal)
+        const verified = await opts.verify(request, signal, client)
         if (!verified.ok) return verified.response
         const caller = callerOf(verified)
         if (!caller.operator) {

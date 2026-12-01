@@ -1,5 +1,5 @@
 import { directoryPrincipals, directoryServiceRef, type Principal } from '@haraka/auth'
-import { createServiceRef, type ServiceRef } from '@haraka/core'
+import { type Cancellable, createServiceRef, type ServiceRef } from '@haraka/core'
 import { type ItipApplied, itipAppliedRef, planChange, type Scheduler, sendPlan } from '@haraka/dav'
 import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
@@ -14,7 +14,7 @@ import {
   type RecurrenceExpander,
   recurrenceExpander,
 } from '@haraka/groupware'
-import { anyOf, type Authenticator, directoryAuthenticator, principalFromDirectory } from './auth.ts'
+import { anyOf, type Authenticator, directoryAuthenticator, type JmapClient, principalFromDirectory } from './auth.ts'
 import { jmapConfigShape } from './config.ts'
 import type { JmapPrincipal } from './protocol.ts'
 import { directoryRoute, type SubmissionRoute } from './mail/submission.ts'
@@ -40,6 +40,9 @@ const stampOf = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z
 interface WebAuthLike {
   verifyRequest(
     request: Request,
+    info: JmapClient | undefined,
+    signal: Cancellable | undefined,
+    options: { readonly appPasswords: true },
   ): Promise<{ readonly ok: true; readonly principal: Principal } | { readonly ok: false }>
 }
 export const webAuthRef = createServiceRef<WebAuthLike>('auth.web')
@@ -48,8 +51,9 @@ export const webAuthRef = createServiceRef<WebAuthLike>('auth.web')
 export const jmapServerRef = createServiceRef<JmapServer>('jmap.server')
 
 export function webAuthenticator(web: WebAuthLike): Authenticator {
-  return async (request) => {
-    const r = await web.verifyRequest(request)
+  return async (request, signal, client) => {
+    // JMAP is a data service: app passwords (scoped `http`) are its clients' credentials
+    const r = await web.verifyRequest(request, client, signal, { appPasswords: true })
     return r.ok ? principalFromDirectory(r.principal) : null
   }
 }
@@ -155,6 +159,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
         subject: cfg.push.vapid_subject,
       },
       allowHttpPush: cfg.push.allow_http_push,
+      pushAllow: cfg.push.allow,
       accountIdleMs: cfg.limits.account_idle,
       limits: {
         maxSizeUpload: cfg.limits.max_size_upload,
@@ -169,7 +174,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
     const mount = (prefix: string, auth: HttpMount['auth']): HttpMount => ({
       prefix,
       auth,
-      handle: (request, signal) => server.handle(request, signal),
+      handle: (request, signal, client) => server.handle(request, signal, client),
     })
     ctx.signal?.addEventListener(
       'abort',

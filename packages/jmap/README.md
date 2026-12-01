@@ -25,8 +25,9 @@ process; the webmail is its main client.
 - Calendars (draft-ietf-jmap-calendars-35, `[calendars] enabled`): Calendar, CalendarEvent (get, changes, set, copy,
   query, queryChanges, parse), ParticipantIdentity, CalendarEventNotification; events are stored as iCalendar, shared
   with CalDAV.
-- Authentication: `@haraka/auth`'s web session verifier (cookie, Bearer, OIDC) when present, else directory Basic and
-  Bearer.
+- Authentication: `@haraka/auth`'s web session verifier (cookie, Bearer, OIDC, Basic with app passwords) when
+  present, else directory Basic and Bearer. `Authenticator(request, signal, client)` gets the HTTP peer (`ip`,
+  `secure`) for auto-ban and the TLS rule.
 - Sharing (docs/s0-share/DESIGN.md §5.2, docs/s3-jmap): every account, the user's own included, opens through
   `SharingService` views, so every right is checked by the store. The session lists the own account and each shared
   account with a subscribed object (`isPersonal: false`, `isReadOnly`, per-account capabilities, never vacation or
@@ -69,7 +70,7 @@ process; the webmail is its main client.
 | `[main]` | `public_url` (empty: from each request), `hostname` (`localhost`, for generated Message-IDs), `allow_insecure` (false) |
 | `[limits]` | `max_size_upload` (50MB), `max_concurrent_upload` (4), `max_size_request` (10MB), `max_concurrent_requests` (4), `max_calls_in_request` (32), `max_objects_in_get` (500), `max_objects_in_set` (500), `account_idle` (10m) |
 | `[calendars]` | `enabled` (true; needs the groupware service) |
-| `[push]` | `max_ping` (300 s), `max_subscription_age` (7d), `vapid_public_key`, `vapid_private_key` (empty: a new pair at every start), `vapid_subject` (`mailto:postmaster@localhost`), `allow_http_push` (false) |
+| `[push]` | `max_ping` (300 s), `max_subscription_age` (7d), `vapid_public_key`, `vapid_private_key` (empty: a new pair at every start), `vapid_subject` (`mailto:postmaster@localhost`), `allow_http_push` (false), `allow` (CIDRs a push endpoint may resolve to although not public; empty: public addresses only) |
 
 ## Standards
 

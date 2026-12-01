@@ -10,6 +10,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./rights": "./src/rights.ts"
+    "./rights": "./src/rights.ts",
+    "./public-net": "./src/public-net.ts"
   }
 }

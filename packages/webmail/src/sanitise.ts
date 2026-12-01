@@ -1,4 +1,5 @@
 import type { Config, DOMPurify } from 'dompurify'
+import { safeDecode } from './format.ts'
 
 /**
  * Hostile-mail rendering (07 §8). The message HTML is sanitised with DOMPurify, then shown in an iframe with
@@ -52,7 +53,11 @@ const CONFIG: Config = {
   ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|cid):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
 }
 
-const REMOTE = /^\s*(?:https?:)?\/\//i
+/**
+ * Everything but `data:` and `blob:` (a resolved `cid:`) is fetched from a server: a remote URL. A pattern for
+ * `https://` misses spellings browsers still load (`http:host/x`, `\\host/x`, a relative URL of this origin).
+ */
+const isRemote = (url: string): boolean => !/^\s*(?:data|blob):/i.test(url)
 const CSS_URL = /url\(\s*(['"]?)(.*?)\1\s*\)/gi
 const CSS_IMPORT = /@import\b[^;]*;?/gi
 
@@ -87,7 +92,7 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
         return ''
       })
       .replace(CSS_URL, (whole, _q: string, url: string) => {
-        if (p.opts.allowRemote || !REMOTE.test(url)) return whole
+        if (p.opts.allowRemote || !isRemote(url)) return whole
         p.blocked += 1
         return 'none'
       })
@@ -104,13 +109,13 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
       const value = node.getAttribute(attr)
       if (value === null) continue
       if (/^cid:/i.test(value)) {
-        const id = decodeURIComponent(value.slice(4)).replace(/^<|>$/g, '')
+        const id = safeDecode(value.slice(4)).replace(/^<|>$/g, '')
         const url = p.opts.cid?.(id)
         if (url === undefined) {
           node.removeAttribute(attr)
           p.missing.push(id)
         } else node.setAttribute(attr, url)
-      } else if (REMOTE.test(value) && !p.opts.allowRemote) {
+      } else if (isRemote(value) && !p.opts.allowRemote) {
         node.removeAttribute(attr)
         node.setAttribute(`data-remote-${attr}`, value)
         p.blocked += 1

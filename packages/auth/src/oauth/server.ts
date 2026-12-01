@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Cancellable, KeyValueStore, Logger, PrincipalId } from '@haraka/core'
+import { publicFetch } from '@haraka/core/public-net'
 import type { DirectoryBackend, Principal } from '../directory.ts'
 import { safeEqual } from '../directory/sql.ts'
 import { type ClientInfo, HttpError, json, noContent, readBody, stringField } from '../web/http.ts'
@@ -129,25 +130,6 @@ function redirectMatches(registered: readonly string[], given: string): boolean 
   })
 }
 
-/** Client ID metadata documents may only come from public hosts (SSRF, MCP authorization security considerations). */
-function publicHost(host: string): boolean {
-  const h = host.replace(/^\[|\]$/g, '').toLowerCase()
-  if (
-    LOOPBACK.has(host) ||
-    h === 'localhost' ||
-    h.endsWith('.localhost') ||
-    h.endsWith('.local') ||
-    h.endsWith('.internal')
-  )
-    return false
-  if (
-    /^(10|127|0)\.|^169\.254\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)
-  )
-    return false
-  if (h.includes(':') && (/^(::1?|fc|fd|fe80)/.test(h) || h.startsWith('::ffff:'))) return false
-  return true
-}
-
 const oauthError = (error: string, description: string, status = 400) =>
   json({ error, error_description: description }, status, { 'access-control-allow-origin': '*' })
 
@@ -188,9 +170,16 @@ export class OAuthServer {
     }
     const canonical = canonicalResource(uri)
     if (canonical === null) return null
-    const path = new URL(canonical).pathname || '/'
-    const resource = this.#resources.get(path)
+    const u = new URL(canonical)
+    // RFC 8707 audience: a token for another origin's resource would be replayed here by that origin (MCP token
+    // passthrough), with its own name in the Host header
+    if (u.origin !== this.#base(request) && u.origin !== this.#issuerOrigin()) return null
+    const resource = this.#resources.get(u.pathname || '/')
     return resource ? { resource, uri: canonical } : null
+  }
+
+  #issuerOrigin(): string | null {
+    return this.#o.issuer ? new URL(this.#o.issuer).origin : null
   }
 
   metadata(request: Request): Response {
@@ -267,12 +256,12 @@ export class OAuthServer {
     const cached = await this.#o.kv.get(key, signal)
     if (cached) return JSON.parse(cached) as OAuthClient
     const u = new URL(url)
-    if (u.pathname === '/' || !publicHost(u.host)) return null
+    if (u.pathname === '/') return null
     let doc: Record<string, unknown>
     try {
-      const res = await (this.#o.fetch ?? fetch)(url, {
+      // only public hosts (SSRF, MCP authorization security considerations); a redirect is not followed
+      const res = await (this.#o.fetch ?? publicFetch)(url, {
         headers: { accept: 'application/json' },
-        redirect: 'error',
         signal: AbortSignal.timeout(5000),
       })
       if (!res.ok) return null
@@ -380,8 +369,10 @@ export class OAuthServer {
     if (!redirectMatches(client.redirect_uris, redirectUri))
       return this.#page((n) => errorPage(n, 'The redirect URI is not registered for this client.'), 400)
     const state = q.get('state')
+    // RFC 9700 §4.11.2: an error before the user acted is a page, never a redirect: anyone can register a client (DCR,
+    // CIMD) with any redirect URI, which would make this an open redirector
     const fail = (error: string, description: string) =>
-      this.#redirect(request, redirectUri, { error, error_description: description, state })
+      this.#page((n) => errorPage(n, `${description} (${error})`), 400)
     if (q.get('response_type') !== 'code') return fail('unsupported_response_type', 'response_type must be code')
     const challenge = q.get('code_challenge')
     if (!challenge || q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge))
