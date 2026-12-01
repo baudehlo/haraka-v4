@@ -20,6 +20,7 @@ sites, tests and residual risk: [FINDINGS.md](FINDINGS.md). Decisions: [DECISION
 | SI-11 | High | Runtime regexes: Autodiscover (cubic, unauthenticated), IMAP LIST (exponential, now RE2), MTA Hooks globs |
 | SI-12 | Medium | An aborted DNS lookup cancelled every query of the shared resolver |
 | SI-13 | Low | POP3 pre-auth deadline restarted by every command |
+| SI-14 | Medium | `max_recipients` (1000 per SMTP transaction) |
 
 Checked and sound (reasons in FINDINGS.md): SMTP engine (DATA scanner, smuggling, BDAT, line limits, post-DATA
 flood), PROXY v1/v2, XCLIENT trust, COMPRESS=DEFLATE bombs, DAV XML (no DOCTYPE/entities, depth 64), RRULE budgets,

@@ -27,6 +27,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-11 | High (7.5) | Regexes compiled at runtime from untrusted or templated patterns: Autodiscover (cubic, unauthenticated), IMAP LIST (exponential), MTA Hooks grants | Fixed: string scan, RE2, greedy glob; the gate now reads `new RegExp` templates |
 | SI-12 | Medium (6.5) | One client hanging up cancelled every DNS query of the process | Fixed: an abort stops waiting for its own query only |
 | SI-13 | Low (3.7) | POP3 pre-auth timer restarted by every command | Fixed: armed once at the greeting |
+| SI-14 | Medium (5.3) | No limit on recipients per SMTP transaction | Fixed: `max_recipients` 1000, then 452 4.5.3 |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -342,3 +343,14 @@ covers every site. Findings stay in this repo (no public issues).
 - **Tests:** `packages/pop3/test/engine.test.ts` `commands do not extend the pre-auth deadline` and the STLS test.
 - **Residual:** SMTP (an MX takes mail without login) and ManageSieve rely on per-read idle timers (SMTP 5 min);
   the per-address connection caps bound what one client holds.
+
+## SI-14 Unbounded recipients per SMTP transaction — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L = 5.3.
+- **Class:** per-transaction state an unauthenticated client grows. The SMTP engine supports RFC 9422 `RCPTMAX`, but
+  the server passed no limits, so one transaction could pipeline any number of `RCPT TO` (each a directory lookup and
+  per-recipient state, then a queue item and delivery fan-out of that size).
+- **Fix:** `smtp.ini [main] max_recipients` (default 1000, as Postfix's `smtpd_recipient_limit`; RFC 5321
+  §4.5.3.1.8 asks for at least 100) feeds the engine's `RCPTMAX`: past it, `452 4.5.3 Too many recipients`
+  (RFC 5321 §4.5.3.1.10), and the client sends the rest in another transaction.
+- **Tests:** `packages/haraka/test/connection-caps.test.ts` `recipients per transaction`.

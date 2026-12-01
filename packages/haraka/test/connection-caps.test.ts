@@ -65,3 +65,18 @@ describe('message memory budget (smtp.ini max_message_memory)', () => {
     await s.stop()
   })
 })
+
+describe('recipients per transaction (smtp.ini max_recipients)', () => {
+  it('answers 452 4.5.3 past the limit, so one transaction cannot fan out without bound', async () => {
+    const s = await start({ smtp: { main: { host_list: 'example.com', max_recipients: 2 } } })
+    const c = await Client.connect(s.port)
+    await c.read()
+    await c.send('EHLO a.test')
+    await c.send('MAIL FROM:<a@b.test>')
+    assert.match(await c.send('RCPT TO:<x@example.com>'), /^250/)
+    assert.match(await c.send('RCPT TO:<y@example.com>'), /^250/)
+    assert.equal(await c.send('RCPT TO:<z@example.com>'), '452 4.5.3 Too many recipients')
+    c.close()
+    await s.stop()
+  })
+})
