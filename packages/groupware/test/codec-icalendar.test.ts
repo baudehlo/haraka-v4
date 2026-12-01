@@ -74,6 +74,16 @@ describe('content lines', () => {
     assert.equal(parseContentLine('NOTE:a\tb\u0085c', 1).value, 'a\tb\u0085c')
   })
 
+  it('refuses to write a content line with a line break or control: a value cannot start a property', () => {
+    const cal = (prop: unknown[], name = 'vevent') =>
+      serializeICalendar(['vcalendar', [], [[name, [prop as never], []]]] as unknown as JCal)
+    invalid(() => cal(['url', {}, 'uri', 'https://x.example/\r\nATTENDEE:mailto:eve@evil.example']), 'syntax')
+    invalid(() => cal(['x-thing', {}, 'unknown', 'a\nb']), 'syntax')
+    invalid(() => cal(['attendee', { cn: 'Eve\rX' }, 'cal-address', 'mailto:eve@x.example']), 'syntax')
+    invalid(() => cal(['summary', {}, 'text', 'ok'], 'vevent\r\nMETHOD:CANCEL'), 'syntax')
+    assert.match(dec(cal(['summary', {}, 'text', 'two\r\nlines'])), /^SUMMARY:two\\nlines\r$/m)
+  })
+
   it('folds at 75 octets without splitting a UTF-8 sequence', () => {
     const line = `SUMMARY:${'é'.repeat(80)}`
     const folded = foldLine(line)
