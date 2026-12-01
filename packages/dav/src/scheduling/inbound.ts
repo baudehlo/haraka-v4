@@ -91,22 +91,6 @@ export function resinfos(value: string): ResInfo[] {
  */
 export function alignedFrom(header: string, fromDomain: string): boolean {
   const field = /^Authentication-Results:([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im.exec(header)?.[1] ?? ''
-<<<<<<< HEAD
-  const text = field.replace(/\r?\n[ \t]+/g, ' ')
-  if (/\bdmarc=pass\b/i.test(text)) return true
-  // each `dkim=pass` pairs with the next `header.d=` in its result (before `;`); one forward scan
-  for (const part of text.split(';')) {
-    let pass = false
-    for (const m of part.matchAll(/\bdkim=pass\b|\bheader\.d=([^\s;]+)/gi)) {
-      if (m[1] === undefined) pass = true
-      else if (pass) {
-        if (m[1].toLowerCase() === fromDomain) return true
-        pass = false
-      }
-    }
-  }
-  return false
-=======
   const domain = fromDomain.toLowerCase()
   return resinfos(field.replace(/\r?\n[ \t]+/g, ' ')).some(
     (r) =>
@@ -114,7 +98,6 @@ export function alignedFrom(header: string, fromDomain: string): boolean {
       ((r.method === 'dmarc' && r.props.get('header.from')?.toLowerCase() === domain) ||
         (r.method === 'dkim' && r.props.get('header.d')?.toLowerCase() === domain)),
   )
->>>>>>> main
 }
 
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {

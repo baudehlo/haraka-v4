@@ -65,7 +65,7 @@ covers every site. Findings stay in this repo (no public issues).
 | sieve `interpreter.ts` htmlText (2) | text/html body (`body :text`) | `<[^>]*>` | message-index `htmlToText` | sieve tests |
 | store `query.ts` headerZone | Date header (SENT* search) | trailing `\s*(\(.*\))?\s*$` | `dateZone` | store tests |
 | store `sharing/service.ts` resolveGrantee | DAV/JMAP grantee href | `(?:[^/]+\/)*?` | split on `/` | store sharing tests |
-| dav `scheduling/inbound.ts` alignedFrom | Authentication-Results of inbound iMIP | `\bdkim=pass\b[^;]*?header\.d=` | token scan per result | dav/test/itip.test.ts |
+| dav `scheduling/inbound.ts` alignedFrom | Authentication-Results of inbound iMIP | `\bdkim=pass\b[^;]*?header\.d=` | main replaced it meanwhile with an RFC 8601 resinfo reader (linear per the gate) | dav/test/itip.test.ts (hostile input) |
 | outbound `dkim/plugin.ts` domainOfHeader | From/Sender of outgoing mail | trailing comment pattern at every `@` | string steps | outbound dkim tests |
 | external `milter/modify.ts`, `mtahooks/plugin.ts` | header values from a milter / MTA Hooks server | `[ \t]+$` | lookbehind | gate |
 | groupware `codec/values.ts` parseFloatValue | iCalendar/vCard FLOAT (GEO) from invitations | `\d+\.?\d*` | `\d+(?:\.\d*)?` | gate |
