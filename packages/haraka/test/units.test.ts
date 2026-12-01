@@ -200,6 +200,10 @@ describe('legacy header and message_stream views', () => {
       ['X-Top: one\r\n two\n', 'Subject: =?UTF-8?B?aMOp?=\n', 'X-End: e\n'].map((l) => l.replace('\r\n', '\n')),
     )
     assert.match(v3.toString(), /^X-Top: one/)
+    // v3 plugins put results text in headers: every line break becomes a fold, so a value stays one field
+    v3.add_end('X-Bare-Cr', 'a\rInjected: 1\r\nB: 2')
+    assert.deepEqual(h.get('x-bare-cr'), ['a Injected: 1 B: 2'])
+    assert.deepEqual(h.get('injected'), [])
   })
 
   it('pipes and buffers the body with v3 options', async () => {

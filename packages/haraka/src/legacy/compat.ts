@@ -6,6 +6,9 @@ import { Connection as LegacyConnection, Transaction } from '@haraka/legacy'
 import type { MessageBody } from '../smtp/body.ts'
 import { type Headers, unfold } from '../smtp/headers.ts'
 
+/** A v3 value as one field: what is left of its line breaks (CR, LF or CRLF) after unfolding becomes a fold. */
+const foldBreaks = (value: string) => unfold(value).replace(/\r\n|\r|\n/g, '\r\n ')
+
 /** v3 header values keep their line ending: plugins `.trim()` them (haraka-email-message). */
 const v3Value = (raw: string) => `${raw.replace(/^[ \t]+/, '').replace(/\r\n/g, '\n')}\n`
 
@@ -65,11 +68,11 @@ export class LegacyHeader {
   }
 
   add(key: string, value: string): void {
-    this.#headers().prepend(key, unfold(value).replace(/\r?\n(?![ \t])/g, '\r\n '))
+    this.#headers().prepend(key, foldBreaks(value))
   }
 
   add_end(key: string, value: string): void {
-    this.#headers().add(key, unfold(value).replace(/\r?\n(?![ \t])/g, '\r\n '))
+    this.#headers().add(key, foldBreaks(value))
   }
 
   remove(key: string): void {

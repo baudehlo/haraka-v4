@@ -124,9 +124,10 @@ export async function sendTlsReports(
           continue
         }
         for (const to of decodeURIComponent(uri.slice('mailto:'.length).split('?')[0] as string).split(',')) {
+          // parsed first: an address the RFC 5321 parser takes holds no line break for the To field below
+          const rcpt = envelopeAddress(to)
           const message = reportMessage(report, domain, gz, { from: o.from, to, me: o.me, now })
           const body = o.sign ? await o.sign(message) : message
-          const rcpt = envelopeAddress(to)
           const [item] = await o.store.enqueue(
             {
               traceId: `tlsrpt-${report['report-id']}` as TraceId,

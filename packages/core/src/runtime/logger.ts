@@ -168,12 +168,24 @@ export function createScopedLogger(options: LoggerOptions, context: LogContext =
 }
 
 const quoteLogfmt = (s: string): string =>
-  /^[^\s="\\]+$/.test(s) ? s : `"${s.replace(/["\\]/g, (c) => `\\${c}`).replace(/\n/g, '\\n')}"`
+  /^[^\s="\\]+$/.test(s)
+    ? s
+    : `"${s
+        .replace(/["\\]/g, (c) => `\\${c}`)
+        .replace(/\n/g, '\\n')
+        .replace(/\r/g, '\\r')}"`
+
+/** Any line break: a bare CR ends a line for many log readers too. */
+const BREAK = /\r\n|\r|\n/
 
 function lines(record: LogRecord): string[] {
-  const out = record.msg.split(/\r?\n/)
-  if (record.err?.stack !== undefined) out.push(...record.err.stack.split('\n').slice(1))
-  else if (record.err !== undefined) out[0] = `${out[0]} ${record.err.name}: ${record.err.message}`
+  const out = record.msg.split(BREAK)
+  if (record.err?.stack !== undefined) out.push(...record.err.stack.split(BREAK).slice(1))
+  else if (record.err !== undefined) {
+    const [first, ...more] = `${record.err.name}: ${record.err.message}`.split(BREAK)
+    out[0] = `${out[0]} ${first}`
+    out.push(...more)
+  }
   return out
 }
 
