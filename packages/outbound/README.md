@@ -63,10 +63,17 @@ apply at start):
 | `[pool]` | `max_messages` (100), `idle` (30s) |
 | `[timeouts]` | `connect` (30s), `greeting` (5m), `command` (5m), `data_end` (10m) |
 | `[retry]` | `schedule` (`1m,5m,10m,20m,40m,1h*2,2h*2,4h*4,8h*12`), `max_age` (5d), `delay_notice` (4h), `quarantine_after_crashes` (5) |
-| `[dsn]` | `ret` (`HDRS`), `max_full` (10MB) |
+| `[dsn]` | `ret` (`HDRS`), `max_full` (10MB), `unverified` (`drop`; `send`): automatic mail to an unverified envelope sender, see below |
 | `[tls]` | `mode` (`opportunistic`; `none`, `verify`), `verify_domains`, `no_tls_domains`, `mta_sts` (true), `dane` (false), `dane_resolver`, `min_version` (`TLSv1.2`), `ca` |
 | `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
 | `[relay]` | `host`, `port` (25), `user`, `pass`, `lmtp` (false), `implicit_tls` (false) |
+
+**Backscatter rule** ([docs/x-backscatter/DECISIONS.md](../../docs/x-backscatter/DECISIONS.md)). `queueDsn` makes
+every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not
+verified (received unauthenticated, no SPF pass, no aligned DKIM pass: the `sender_auth` note, `senderVerified` in
+`@haraka/deliver`), it sends no `delivered`/`relayed` report, sends `failed`/`delayed` reports only with
+`[dsn] unverified = send` and then headers only, and otherwise logs `… DSN for … not sent: sender not verified …`
+with the item's `queue_id`. `DsnReporter.unverified` gives the setting to the vacation and SRS paths.
 
 `dkim_sign.ini [main]`: `canonicalization` (`relaxed/relaxed`), `headers`, `oversign`, `expire` (0 = no `x=`),
 `keys_dir` (`dkim`, relative to the config directory). Add `dkim_sign` to `config/plugins` to sign.
@@ -79,7 +86,7 @@ RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/queue`, `@haraka/smtp`, `@haraka/wire`, `@haraka/auth`,
+- Depends on: `@haraka/core`, `@haraka/config`, `@haraka/deliver` (sender verdict), `@haraka/queue`, `@haraka/smtp`, `@haraka/wire`, `@haraka/auth`,
   `haraka` (service types).
 - Used by: `haraka` (built-in `outbound` service and `dkim_sign` plugin), `onboard` (DKIM keys), `plugin-bundled`.
 
