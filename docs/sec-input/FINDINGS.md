@@ -21,6 +21,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-5 | High (7.5) | SMTP message bodies held in memory without a process-wide bound | Fixed: `max_message_memory` budget, 452 4.3.1 past it |
 | SI-6 | High (7.5) | Unbounded literal bytes before authentication (ManageSieve), 16 MB per command (IMAP) | Fixed: one literal budget per command, 8 KiB before authentication |
 | SI-7 | Medium (5.3) | SMTP header block re-read per chunk (quadratic in the head up to 1 MiB) | Fixed: scan only the new chunk and 3 bytes before it |
+| SI-8 | Medium (5.8) | Outbound tried every MX host and address the recipient domain's DNS listed | Fixed: `mx_address_limit` (RFC 5321 §5.1) |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -202,3 +203,21 @@ covers every site. Findings stay in this repo (no public issues).
   dot-unstuffing and the end-of-data terminator, the bare-LF rule (`\n.\r\n` cannot end DATA: smuggling regression
   tests in `packages/smtp/test`), BDAT chunk accounting, 8 KiB cap on bytes pipelined after end of data, early
   talkers, the 512-octet command line and 12288-octet SASL line limits.
+
+## SI-8 Outbound delivery driven without a bound by the recipient domain's DNS — Medium
+
+- **CVSS 3.1:** AV:N/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:L = 5.8. Anyone who can make the server send to a domain they
+  control (a user, a Sieve redirect or vacation reply, a bounce) chooses the MX list.
+- **Class:** work whose size a remote DNS zone decides. The SMTP transport looked up every MX host of the
+  destination (A and AAAA each) and dialled every address of each, in one attempt, and again on every retry for five
+  days. A zone with hundreds of MX names and dozens of addresses each turned one queued message into thousands of DNS
+  queries and port-25 connections to addresses the attacker picked (third parties included), each holding a delivery
+  slot for up to the 30 s connect timeout. Loopback, private and link-local addresses were already filtered.
+- **Fix:** `outbound.ini [main] mx_address_limit` (default 10; RFC 5321 §5.1 asks for a configurable limit and at
+  least two addresses): the transport looks up at most that many MX hosts and dials at most that many addresses per
+  attempt, then defers.
+- **Tests:** `packages/outbound/test/transport.test.ts` `stops after mx_address_limit hosts and addresses` (31 MX
+  hosts: 3 dials with the limit, all 31 and delivery without).
+- **Checked and sound:** the SMTP client caps reply lines (4096 octets) and lines per reply, and each stage has an
+  absolute deadline (greeting, command, end of data), so a slow malicious MX cannot hold a connection; MTA-STS
+  policies are read up to 64 KiB with a content-type check; MX answers that are Null MX or NXDOMAIN fail fast.

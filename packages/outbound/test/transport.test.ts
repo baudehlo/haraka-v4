@@ -271,6 +271,35 @@ describe('SmtpTransport: hosts and failures', () => {
     assert.deepEqual(outcomes(await send({}, [])), ['b@example.test:deferred:451'])
   })
 
+  it('stops after mx_address_limit hosts and addresses: the recipient domain cannot make it try thousands', async () => {
+    const s = await sink()
+    const closed = await rawPeer(() => null)
+    servers.at(-1)?.close()
+    const many = Array.from({ length: 30 }, () => mx('mx.example.test'))
+    const hosts = [...many, mx('backup.example.test', { priority: 20 })]
+    const ports = { 'mx.example.test': closed, 'backup.example.test': s.port }
+    let dialled = 0
+    const counting = {
+      dialer: ((target, handler, l, signal) => {
+        dialled++
+        return socketDialer(
+          { ...target, port: ports[target.servername as keyof typeof ports] ?? target.port },
+          handler,
+          l,
+          signal,
+        )
+      }) as ConstructorParameters<typeof SmtpTransport>[0]['dialer'],
+    }
+    const capped = await send(ports, hosts, null, {}, { mxAddressLimit: 3, ...counting })
+    assert.equal(capped.results[0]?.outcome, 'deferred')
+    assert.equal(dialled, 3)
+    assert.ok(lines.some((l) => l.includes('stop after 3 MX hosts and 3 addresses (mx_address_limit 3)')))
+    dialled = 0
+    const unlimited = await send(ports, hosts, null, {}, counting)
+    assert.deepEqual(outcomes(unlimited), ['b@example.test:delivered:250'])
+    assert.equal(dialled, 31)
+  })
+
   it('reaches an IPv6-only MX', async () => {
     const s = await sink({ host: '::1' })
     const r = await send({ 'v6only.test': s.port }, [mx('v6only.test')], null, {}, { preference: 'prefer-ipv6' })
