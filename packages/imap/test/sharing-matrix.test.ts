@@ -41,6 +41,8 @@ interface Env {
   readonly name: string
   readonly n: number
   selected: boolean
+  /** The results the matrix accepts for this run of the operation. */
+  accepts: readonly string[]
 }
 
 interface Op {
@@ -193,14 +195,20 @@ const OPS: Readonly<Record<string, Op>> = {
       const before = (await x.owner.status(x.mailbox)).messages
       x.c.drain()
       x.c.socket.write('I IDLE\r\n')
-      assert.match((await x.c.waitLine(2000)) ?? '', /^\+ /)
+      assert.match((await x.c.waitLine(10_000)) ?? '', /^\+ /)
       await appendVia(x.owner, x.mailbox, MESSAGE(`${x.n}-idle-${before}`))
+      // an expected update may take seconds on a loaded host (Postgres: NOTIFY, then reads); an unexpected one is
+      // looked for during one quiet second
+      const until = performance.now() + (x.accepts.includes('allowed') ? 10_000 : 1000)
       let seen = false
-      for (let line = await x.c.waitLine(1000); line !== null; line = await x.c.waitLine(300))
-        if (/^\* \d+ EXISTS$/.test(line)) seen = true
+      for (let left = until - performance.now(); !seen && left > 0; left = until - performance.now()) {
+        const line = await x.c.waitLine(left)
+        if (line === null) break
+        seen = /^\* \d+ EXISTS$/.test(line)
+      }
       x.c.socket.write('DONE\r\n')
-      for (let line = await x.c.waitLine(2000); line !== null && !line.startsWith('I '); )
-        line = await x.c.waitLine(2000)
+      for (let line = await x.c.waitLine(10_000); line !== null && !line.startsWith('I '); )
+        line = await x.c.waitLine(10_000)
       return seen ? 'allowed' : 'no update'
     },
   },
@@ -279,13 +287,17 @@ async function runCase(s: SharingServer, c: MatrixCase, op: Op): Promise<string>
     name: who === ownerWho ? local : `${OTHER}/${ownerWho}/${local}`,
     n,
     selected: false,
+    accepts: acceptable(c, op.selects === true),
   }
   try {
     if (c.actor !== 'revoked') return await op.run(x)
+    const accepts = x.accepts
+    x.accepts = ['allowed']
     const first = await op.run(x)
     assert.equal(first, 'allowed', `${c.row.id}: allowed before the revocation`)
     await grant(null)
     x.uid = x.spare
+    x.accepts = accepts
     return await op.run(x)
   } finally {
     conn.close()

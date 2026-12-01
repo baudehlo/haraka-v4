@@ -38,7 +38,7 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Admin API core under `/api/v1`: `livez`, `readyz`, `metrics` (Prometheus), `explain/:id`, `queue`, `queue/stats`,
   `queue/:id` (get, delete), `queue/retry`, `queue/suspend`; more routes through `adminRoutesExtensionPoint`.
 - Supervisor for `nodes` > 0: SO_REUSEPORT workers on Linux, cluster round-robin elsewhere, restart with backoff,
-  SIGTERM drain, SIGHUP reload, SIGUSR2 rolling restart.
+  SIGTERM drain, SIGHUP reload (held for a starting worker until it reports ready), SIGUSR2 rolling restart.
 - Crash containment: a plugin crash is a 4xx; an unhandled rejection is logged at crit and counted
   (`haraka_unhandled_rejections_total`); an uncaught exception exits for the supervisor to restart.
 - Drain order: protocol services drain beside their listeners (SMTP 421, IMAP/ManageSieve BYE), the rest in reverse

@@ -7,13 +7,14 @@ export interface LagMeter {
   stop(): void
 }
 
-export function lagMeter(intervalMs = 500): LagMeter {
+/** `now`: a test's clock, so a tick's lateness does not depend on how loaded the host is. */
+export function lagMeter(intervalMs = 500, now = () => performance.now()): LagMeter {
   let smoothed = 0
-  let expected = performance.now() + intervalMs
+  let expected = now() + intervalMs
   const timer = setInterval(() => {
-    const now = performance.now()
-    const late = Math.max(0, now - expected)
-    expected = now + intervalMs
+    const at = now()
+    const late = Math.max(0, at - expected)
+    expected = at + intervalMs
     // toobusy-js dampens with a factor of 1/3
     smoothed = (late + smoothed * 2) / 3
   }, intervalMs)

@@ -19,7 +19,7 @@ import { readAdminToken } from './admin-token.ts'
 import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
 import { createServer } from './create-server.ts'
 import type { Server } from './server.ts'
-import { supervise } from './supervisor.ts'
+import { supervise, WORKER_READY } from './supervisor.ts'
 import * as v3 from './v3-cli.ts'
 
 const USAGE = `usage:
@@ -192,6 +192,7 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
   await server.listen()
   const unguard = guardProcess(log, undefined, server.services.find(metricsServiceRef))
   process.on('SIGHUP', () => void server.reload())
+  process.send?.(WORKER_READY)
   // v3 restarted cluster workers on SIGUSR2; Node's default for it would end the process
   process.on('SIGUSR2', () => log.notice('SIGUSR2 ignored: a graceful restart needs smtp.ini nodes > 0'))
   return {

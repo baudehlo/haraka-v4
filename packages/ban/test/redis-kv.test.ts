@@ -54,6 +54,17 @@ after(async () => {
   for (const kv of open) await kv.close()
 })
 
+/**
+ * `key` was set to expire `seconds` after `since` (`performance.now()` before the command). TTL rounds the remaining
+ * time to the nearest second, and `docker exec` takes seconds on a loaded host: the lower bound allows for that.
+ */
+async function assertTtl(key: string, seconds: number, since: number): Promise<void> {
+  const ttl = Number(await valkeyCli('TTL', key))
+  const passed = Math.ceil((performance.now() - since) / 1000)
+  const ok = ttl === -2 ? passed >= seconds : ttl >= seconds - passed && ttl <= seconds
+  assert.ok(ok, `TTL ${key} is ${ttl}: set to ${seconds} s, ${passed} s ago`)
+}
+
 const until = async (check: () => Promise<boolean>, what: string) => {
   for (let i = 0; i < 500; i++) {
     if (await check().catch(() => false)) return
@@ -69,11 +80,13 @@ describe('redis kv against Valkey', () => {
     await kv.set('t:a', 'é one')
     assert.equal(await kv.get('t:a'), 'é one')
     assert.equal(await valkeyCli('TTL', 't:a'), '-1')
+    let since = performance.now()
     await kv.set('t:b', 'x', 100)
-    assert.ok(Number(await valkeyCli('TTL', 't:b')) > 98)
+    await assertTtl('t:b', 100, since)
+    since = performance.now()
     await kv.set('t:c', 'x', 0.2)
-    // a fractional TTL rounds up to EX 1; under load the key may already have expired by the time the CLI runs
-    assert.ok(['1', '-2'].includes(await valkeyCli('TTL', 't:c')))
+    // a fractional TTL rounds up to EX 1
+    await assertTtl('t:c', 1, since)
     await until(async () => (await kv.get('t:c')) === null, 't:c to expire')
     assert.equal(await kv.delete('t:a'), true)
     assert.equal(await kv.delete('t:a'), false)
@@ -84,11 +97,13 @@ describe('redis kv against Valkey', () => {
     assert.equal(await kv.incr('t:n'), 1)
     assert.equal(await kv.incr('t:n', 4), 5)
     assert.equal(await valkeyCli('TTL', 't:n'), '-1')
+    let since = performance.now()
     assert.equal(await kv.incr('t:w', 1, 100), 1)
-    assert.ok(Number(await valkeyCli('TTL', 't:w')) > 98)
+    await assertTtl('t:w', 100, since)
+    since = performance.now()
     await valkeyCli('EXPIRE', 't:w', '500')
     assert.equal(await kv.incr('t:w', 1, 100), 2)
-    assert.ok(Number(await valkeyCli('TTL', 't:w')) > 400)
+    await assertTtl('t:w', 500, since)
   })
 
   test('a command error is KV_COMMAND and the connection stays usable', async () => {
@@ -150,6 +165,7 @@ describe('redis kv against Valkey', () => {
     const a = createBanService({ kv: connect().kv, log, config: { main: { key_prefix: `${name}:` } } })
     const b = createBanService({ kv: connect().kv, log, config: { main: { key_prefix: `${name}:` } } })
     const event = { ip: '2001:db8:7::1', username: 'dave', protocol: 'imap', reason: 'bad password', at: Date.now() }
+    const since = performance.now()
     await Promise.all(Array.from({ length: 10 }, (_, i) => (i % 2 ? a : b).record(event)))
     assert.equal((await b.isBanned('2001:db8:7::ffff')).banned, true)
     assert.deepEqual(
@@ -157,7 +173,8 @@ describe('redis kv against Valkey', () => {
       ['2001:db8:7::/64'],
     )
     assert.equal(capture.lines.filter((l) => l.includes('ban: banned')).length, 1)
-    assert.ok(Number(await valkeyCli('TTL', `${name}:ip:2001:db8:7::/64`)) > 890)
+    // a first ban lasts 15 minutes
+    await assertTtl(`${name}:ip:2001:db8:7::/64`, 900, since)
     assert.equal(await a.unban('2001:db8:7::/64'), true)
     assert.equal((await b.isBanned('2001:db8:7::1')).banned, false)
   })

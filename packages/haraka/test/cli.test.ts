@@ -4,7 +4,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
 import { checkConfig, configDir, guardProcess, main, runDaemon, stopOnSignals } from '../src/cli.ts'
-import { supervise } from '../src/supervisor.ts'
+import { supervise, WORKER_READY } from '../src/supervisor.ts'
 import { Client } from './support.ts'
 
 const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
@@ -130,6 +130,12 @@ describe('the haraka CLI', () => {
   })
 })
 
+/** Polls until `done` holds or 30 s pass; the assertion after it reports a timeout. */
+const until = async (done: () => boolean) => {
+  for (const end = Date.now() + 30_000; !done() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20))
+}
+const isReady = (pid: number) => lines.some((l) => l.includes(`ready pid=${pid}`))
+
 describe('the supervisor (00 §3.2.6)', () => {
   let script: string
   let flag: string
@@ -148,7 +154,7 @@ if (process.env.HARAKA_WORKER === '1' && (!fs.existsSync(flag) || fs.readFileSyn
 process.on('SIGHUP', () => fs.appendFileSync(flag + '.hup', process.env.HARAKA_WORKER + (process.env.HARAKA_REUSEPORT ?? '')))
 process.on('SIGTERM', () => process.exit(0))
 setInterval(() => {}, 1000)
-if (process.send) process.send('up')
+process.send(${JSON.stringify(WORKER_READY)})
 `,
     )
   })
@@ -172,19 +178,13 @@ if (process.send) process.send('up')
       })
       // a failed assertion must still stop the workers: they inherit the test's stdout and would hold the runner open
       try {
-        for (
-          let i = 0;
-          i < 200 && !(fs.existsSync(flag) && fs.readFileSync(flag, 'utf8').length >= 2 && sup.pids().length === 2);
-          i++
-        )
-          await new Promise((r) => setTimeout(r, 20))
-        await new Promise((r) => setTimeout(r, 300))
-        assert.equal(sup.pids().length, 2)
+        // worker 1 crashed twice; then both run and handle SIGHUP
+        await until(() => sup.pids().length === 2 && sup.pids().every(isReady))
+        assert.equal(fs.readFileSync(flag, 'utf8'), 'xx')
         sup.reload()
         // each worker appends its id, and in reuseport mode HARAKA_REUSEPORT too
         const hupLength = mode === 'reuseport' ? 4 : 2
-        for (let i = 0; i < 100 && fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length < hupLength; i++)
-          await new Promise((r) => setTimeout(r, 20))
+        await until(() => fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length >= hupLength)
         const hup = fs.readFileSync(`${flag}.hup`, 'utf8')
         assert.match(hup, /1/)
         assert.match(hup, /2/)
@@ -202,6 +202,22 @@ if (process.send) process.send('up')
       assert.ok(lines.some((l) => /\[supervisor\].*worker 1 exited code=3/.test(l)))
     })
   }
+
+  it('holds a reload for a starting worker until it is ready', async () => {
+    fs.writeFileSync(flag, 'xx')
+    fs.rmSync(`${flag}.hup`, { force: true })
+    const sup = supervise({ workers: 2, exec: script, args: [flag], drainMs: 100, log, mode: 'cluster' })
+    try {
+      const pids = sup.pids()
+      // the workers are still starting: SIGHUP now would end them (its default action)
+      sup.reload()
+      await until(() => fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length >= 2)
+      assert.deepEqual([...fs.readFileSync(`${flag}.hup`, 'utf8')].sort(), ['1', '2'])
+      assert.deepEqual(sup.pids(), pids)
+    } finally {
+      await sup.stop()
+    }
+  })
 
   it('runDaemon supervises workers when nodes > 0', async () => {
     const dir = fs.mkdtempSync(path.join(work, 'nodes-'))

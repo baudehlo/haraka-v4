@@ -60,11 +60,24 @@ describe('toobusy', () => {
     }
   })
 
-  it('measures a quiet loop as no lag', async () => {
-    const meter = lagMeter(20)
-    await new Promise((r) => setTimeout(r, 120))
-    assert.ok(meter.lag() < 20)
-    meter.stop()
+  /** A meter whose clock reads each tick `lateBy` ms after its schedule; resolves with the lag after `ticks` ticks. */
+  const lagAfter = (lateBy: number, ticks: number) =>
+    new Promise<number>((resolve) => {
+      let calls = 0
+      const meter = lagMeter(5, () => {
+        // the meter updates its lag after reading the clock; the resolved promise reads it after this tick
+        if (calls === ticks) {
+          resolve(Promise.resolve().then(() => meter.lag()))
+          meter.stop()
+        }
+        return calls++ * (5 + lateBy)
+      })
+    })
+
+  it('measures timers that fire on schedule as no lag, and late ones dampened by 1/3', async () => {
+    assert.equal(await lagAfter(0, 4), 0)
+    assert.equal(await lagAfter(30, 1), 10)
+    assert.ok(Math.abs((await lagAfter(30, 3)) - 30 * (1 - (2 / 3) ** 3)) < 1e-9)
   })
 })
 
