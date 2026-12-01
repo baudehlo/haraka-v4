@@ -105,7 +105,9 @@ export const davService: DavServiceFactory =
       const web = ctx.services.find(webAuthServiceRef)
       if (web) {
         const secure = client?.secure !== false || current().main.allow_insecure
-        const verified = await web.verifyRequest(request, { ...(client && { ip: client.ip }), secure }, signal)
+        const verified = await web.verifyRequest(request, { ...(client && { ip: client.ip }), secure }, signal, {
+          appPasswords: true,
+        })
         return verified.ok ? fromPrincipal(verified.principal) : verified
       }
       const directory = ctx.services.find(directoryServiceRef)

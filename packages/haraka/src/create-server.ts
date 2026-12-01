@@ -1,4 +1,5 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 server/plugin objects are untyped
+import { createHash, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { BlockList, isIPv6 } from 'node:net'
@@ -149,6 +150,12 @@ function blockList(cidrs: readonly string[]): BlockList | null {
 }
 
 const isLoopback = (ip: string) => /^(::ffff:)?127\.|^::1$/.test(ip)
+
+/** What reverse proxies add (RFC 7239, the X-Forwarded-* convention, RFC 9110 Via). */
+const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'via']
+
+const digest = (s: string) => createHash('sha256').update(s).digest()
+const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected))
 
 /**
  * Library mode and the daemon's core (00 §3.2.11): the same server the `haraka` CLI runs. Boot order: config, log,
@@ -492,8 +499,10 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     if (mount.auth !== 'operator') return null
     const p = new URL(request.url).pathname
     if (PROBES.has(p)) return null
-    const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
-    if (adminToken ? given === adminToken : isLoopback(peer)) return null
+    const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? ''
+    // a same-host reverse proxy connects from loopback for every internet client: its requests are not local
+    const local = isLoopback(peer) && !PROXY_HEADERS.some((h) => request.headers.has(h))
+    if (adminToken ? sameSecret(given, adminToken) : local) return null
     // an s-auth web session (cookie with CSRF, or a session Bearer token) of a principal with the operator role
     const web = registry.find(webAuthServiceRef)
     if (web) {

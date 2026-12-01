@@ -3,8 +3,18 @@ import type { AccountId, Cancellable } from '@haraka/core'
 import type { DirectoryBackend, Principal } from '@haraka/auth'
 import type { JmapPrincipal } from './protocol.ts'
 
+/** The HTTP peer (haraka's `HttpClient`): auto-ban counts by `ip`; passwords need `secure`. */
+export interface JmapClient {
+  readonly ip: string
+  readonly secure: boolean
+}
+
 /** Who a request runs as, or null for no or bad credentials (the caller answers 401). */
-export type Authenticator = (request: Request, signal?: Cancellable) => Promise<JmapPrincipal | null>
+export type Authenticator = (
+  request: Request,
+  signal?: Cancellable,
+  client?: JmapClient,
+) => Promise<JmapPrincipal | null>
 
 function credentials(request: Request): { scheme: string; value: string } | null {
   const header = request.headers.get('authorization')
@@ -69,9 +79,9 @@ export function directoryAuthenticator(directory: DirectoryBackend): Authenticat
 
 /** Tries each authenticator in turn. */
 export function anyOf(...authenticators: readonly Authenticator[]): Authenticator {
-  return async (request, signal) => {
+  return async (request, signal, client) => {
     for (const a of authenticators) {
-      const p = await a(request, signal)
+      const p = await a(request, signal, client)
       if (p) return p
     }
     return null

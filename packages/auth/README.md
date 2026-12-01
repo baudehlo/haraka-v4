@@ -27,11 +27,15 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 - OIDC: verifies JWTs from one issuer (discovery, JWKS, `iss`/`aud`/`exp`, scope) for OAUTHBEARER, XOAUTH2 and
   Bearer requests.
 - Web sessions at `/auth` (`login`, `token`, `logout`, `session`, `password`, `totp/*`, `webauthn/*`): cookie, Bearer
-  and Basic, CSRF checks, idle and absolute lifetimes.
-- Passkeys (WebAuthn): registration and passwordless sign-in; CBOR/COSE/assertion checks on `node:crypto` (ES256,
-  EdDSA, RS256).
+  and Basic, CSRF checks (also on cookie WebSocket handshakes), idle and absolute lifetimes. Basic needs the client's
+  IP and TLS, or a loopback peer.
+- `WebAuth.verifyRequest(request, info, signal, { appPasswords })`: app passwords, and tokens made from them, are
+  accepted only with `appPasswords: true` (JMAP, DAV); every other route refuses them (403 `app-password-not-allowed`).
+- Passkeys (WebAuthn): registration (discoverable credentials) and passwordless sign-in without a username;
+  CBOR/COSE/assertion checks on `node:crypto` (ES256, EdDSA, RS256).
 - Admin API: `/api/v1/directory/*`, `/api/v1/me/*`, `/api/v1/bans/*` with operator, tenant and user scopes; every
-  change is logged under `[admin]`.
+  change is logged under `[admin]`. A tenant admin writes only its tenant's addresses (incl. `*@domain`), logins in
+  address form and members. The directory refuses a login equal to another principal's address and the reverse.
 - OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint): RFC 8414 metadata at
   `/.well-known/oauth-authorization-server`, `/oauth/authorize` (sign-in with the web session, consent page),
   `/oauth/token` (code with PKCE S256 only, refresh tokens rotated), `/oauth/register` (RFC 7591), `/oauth/revoke`
@@ -80,7 +84,7 @@ node packages/auth/src/cli.ts -c <config-dir> user add alice@example.com --passw
 | `[directory]` | `backend` (`sqlite`, or `postgres`, `ldap`), `path` (`data/directory.sqlite`), `url`, `schema` (`haraka_directory`) |
 | `[ldap]` | `url`, `start_tls` (false), `ca`, `bind_dn`, `bind_password`, `base_dn`, `domains`, `user_filter`, `address_filter`, `group_filter`, `principal_filter`, `disabled_filter`, `email_attributes`, `timeout` (5s), `cache_ttl` (60s) |
 | `[kv]` | `backend` (`auto`, or `sql`, `memory`, `redis`), `redis_url` |
-| `[oidc]` | `issuer`, `audience`, `jwks_uri`, `username_claim` (`email`), `required_scope` |
+| `[oidc]` | `issuer`, `audience` (required with an issuer), `jwks_uri`, `username_claim` (`email`), `required_scope` |
 | `[web]` | `cookie_name` (`__Host-haraka_session`), `idle` (8h), `absolute` (30d), `allow_basic` (true), `origins`, `issuer` (`Haraka`), `min_password_length` (8), `rp_id` |
 | `[oauth]` | `enabled` (true), `issuer` (empty = each request's origin), `access_ttl` (1h), `refresh_ttl` (30d), `dynamic_registration` (true), `client_metadata_documents` (true) |
 | `[bootstrap]` | `operator`, `password`, `accounts` (JSON file imported into an empty directory) |
@@ -113,7 +117,7 @@ on SQLite and Postgres; `server.test.ts` composes the real server.
 - TOTP secrets are sealed only when `[main] secret_key` is set; passkey attestation statements are not verified.
 - No impersonation; the admin audit trail is log lines only.
 - `auth.ini` changes need a restart.
-- Web login over plain HTTP is not refused (only Basic is, when the listener says so).
+- Web login over plain HTTP is not refused (Basic is, except from a loopback peer).
 
 Details: [docs/s-auth/STATUS.md](../../docs/s-auth/STATUS.md), [docs/s-auth/DECISIONS.md](../../docs/s-auth/DECISIONS.md),
 [docs/s-auth/api.md](../../docs/s-auth/api.md), [docs/s-auth/ldap.md](../../docs/s-auth/ldap.md).

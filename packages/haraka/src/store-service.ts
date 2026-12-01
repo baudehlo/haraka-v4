@@ -298,6 +298,9 @@ export async function storeService(
       indexer: messageIndexer,
       maxMessageSize: cfg.main.max_message_size,
       pageSize,
+      // the directory may be composed after the store: looked up per write
+      quota: async (account, signal) =>
+        (await ctx.services.find(directoryServiceRef)?.principalByAccount?.(account, signal))?.quota ?? null,
       defaultMailboxes: cfg.defaults.mailboxes.map((name) => ({
         name,
         specialUse: specialUse.get(name.toLowerCase()) ?? [],

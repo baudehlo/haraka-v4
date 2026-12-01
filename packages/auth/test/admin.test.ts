@@ -350,6 +350,27 @@ describe('tenant admin', () => {
     assert.ok((await call('ta', 'GET', 'directory/aliases')).json?.items?.every((a) => a.tenant === 'acme'))
     assert.equal((await call('ta', 'DELETE', 'directory/aliases/info@acme.example')).status, 204)
   })
+
+  test("cannot claim another tenant's addresses, logins or members", async () => {
+    const stranger = (await f.dir.lookup('stranger'))?.id as string
+    const post = (body: Record<string, unknown>) => call('ta', 'POST', 'directory/principals', body)
+    // an address or a *@domain entry is a send right (ownsAddress) and a delivery target
+    assert.equal((await post({ name: 'm1', emails: ['boss@other.example'] })).status, 403)
+    assert.equal((await post({ name: 'm2', emails: ['*@other.example'] })).status, 403)
+    // a login in address form wins over the address in lookup (SASL, sendAs, grantees)
+    assert.equal((await post({ name: 'stranger2@other.example' })).status, 403)
+    assert.equal((await post({ name: 'someone@nowhere.example' })).status, 403)
+    assert.equal((await post({ name: 'm3', kind: 'group', members: [stranger] })).status, 404)
+    const erin = (await f.dir.lookup('erin'))?.id as string
+    assert.equal(
+      (await call('ta', 'PATCH', `directory/principals/${erin}`, { emails: ['erin@acme.example', '*@other.example'] }))
+        .status,
+      403,
+    )
+    assert.deepEqual((await f.dir.principal(erin as PrincipalId))?.emails, ['erin@acme.example'])
+    assert.equal((await post({ name: 'ok@acme.example', emails: ['ok@acme.example', '*@acme.example'] })).status, 201)
+    assert.equal((await post({ name: 'team', kind: 'group', members: [erin] })).status, 201)
+  })
 })
 
 describe('self-service /me', () => {

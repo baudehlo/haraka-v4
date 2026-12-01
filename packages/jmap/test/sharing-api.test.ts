@@ -731,6 +731,46 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     assert.ok(res[2][1].created.boss.id)
     // without the right, no identities and no send-as identity
     one(await w.call(o, [['Delegation/set', { accountId: account, destroy: [pid(bob)] }, 's']]))
+    // and the identity made with it no longer sends: MDN/send checks From per send like EmailSubmission
+    const inbox = one(await w.call(bob, [['Mailbox/get', { accountId: bob.account }, 'm']])).list.find(
+      (m: Json) => m.role === 'inbox',
+    ).id
+    const mdn = await w.call(bob, [
+      [
+        'Email/set',
+        {
+          accountId: bob.account,
+          create: {
+            e: {
+              mailboxIds: { [inbox]: true },
+              from: [{ email: 'x@elsewhere.example' }],
+              'header:Disposition-Notification-To:asAddresses': [{ email: 'x@elsewhere.example' }],
+              subject: 'read?',
+              bodyStructure: { type: 'text/plain', partId: 'b' },
+              bodyValues: { b: { value: 'hi' } },
+            },
+          },
+        },
+        'e',
+      ],
+      [
+        'MDN/send',
+        {
+          accountId: bob.account,
+          identityId: res[2][1].created.boss.id,
+          send: {
+            m: {
+              forEmailId: '#e',
+              finalRecipient: `rfc822; ${bob.emails[0]}`,
+              disposition: { actionMode: 'manual-action', sendingMode: 'mdn-sent-manually', type: 'displayed' },
+            },
+          },
+          onSuccessUpdateEmail: { '#m': { 'keywords/$mdnsent': true } },
+        },
+        'n',
+      ],
+    ])
+    assert.equal(mdn[1][1].notSent?.m?.type, 'forbiddenFrom', JSON.stringify(mdn[1]))
     const { o: other } = await owner()
     const none = await w.call(bob, [
       ['Identity/set', { accountId: bob.account, create: { x: { email: other.emails[0] } } }, 's'],

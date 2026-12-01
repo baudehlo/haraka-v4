@@ -1,9 +1,11 @@
 # Upgrading from Haraka v3
 
+For developers: how the v3 code maps to v4 is in [internals-v3-to-v4.md](internals-v3-to-v4.md).
+
 v4 runs a v3 install directory: `haraka -c /path/to/haraka` reads `config/`, loads `plugins/` and `node_modules/`, and
 delivers the v3 queue directory in place. Most v3 plugins run unchanged on the legacy stage; the rest have native
 ports under the same names. This page lists what changes. The per-feature table, with the test behind each row, is
-[docs/x-parity/parity.md](../x-parity/parity.md).
+[docs/x-parity/parity.md](../../docs/x-parity/parity.md).
 
 ## Before you switch
 

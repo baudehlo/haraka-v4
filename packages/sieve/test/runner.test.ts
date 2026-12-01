@@ -266,6 +266,16 @@ describe('response messages', () => {
     )
     assert.match(noSubject, /^From: alice@example\.com\r\n/)
     assert.match(noSubject, /Subject: Automated reply\r\n/)
+    // every address of :from must be the owner's; one own address does not carry a forged one
+    for (const from of [
+      'alias@example.com, ceo@bank.example',
+      'Alias <alias@example.com>, ceo@bank.example',
+      'alias@example.com, <',
+      'staff: alias@example.com, ceo@bank.example;',
+    ]) {
+      const out = new TextDecoder().decode(vacationReply({ ...action, from }, msg('X: y\r\n\r\n'), env, own).bytes)
+      assert.match(out, /^From: alice@example\.com\r\n/, from)
+    }
   })
   it('quoted-printable encodes trailing space and long lines', () => {
     assert.equal(quotedPrintable('a \r\nb'), 'a=20\r\nb')

@@ -8,7 +8,7 @@ What a v3.4.2 operator gets in v4, feature by feature. Each row says one of:
 
 v4 ships the v3.4.2 bundled plugins unmodified (`packages/legacy/plugins`), so an unchanged config/plugins finds them.
 Native ports under the same names take precedence over the shipped files; a file in the install's own `plugins/` takes
-precedence over both (decisions P1–P3). Upgrade notes: [the guide](../guide/upgrading-from-v3.md).
+precedence over both (decisions P1–P3). Upgrade notes: [the guide](../../packages/haraka/v3-to-v4.md).
 
 Tests: `packages/legacy/test/parity.test.ts` (bundled plugins, TCP sessions against `createServer` with an install root
 in the OS temp dir), `packages/plugin-bundled/test/*.test.ts` (native ports, also through `createServer`), `docs/x-parity/harness/run.ts`

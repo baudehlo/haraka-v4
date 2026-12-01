@@ -142,13 +142,14 @@ describe('auth/auth_vpopmaild', () => {
   it('no spelling of the name loads the v3 copy: the native port is the only auth_vpopmaild', async () => {
     // a v3 auth plugin is never asked for AUTH (the session answers it), but it loaded and advertised AUTH in EHLO;
     // these spellings missed the native port's name and found v3.4.2's file in @haraka/legacy, which v4 no longer ships
-    for (const name of [
+    for (const [i, name] of [
       'auth/./auth_vpopmaild',
       './auth/auth_vpopmaild',
       'auth//auth_vpopmaild',
       'Auth/auth_vpopmaild',
-    ]) {
-      const dir = path.join(root, 'spelling')
+    ].entries()) {
+      // a dir per spelling, removed with `root`: a refused start may still be writing into its config dir
+      const dir = path.join(root, `spelling-${i}`)
       fs.cpSync(path.join(root, 'config'), dir, { recursive: true })
       fs.writeFileSync(path.join(dir, 'plugins'), `${name}\n`)
       await assert.rejects(
@@ -156,7 +157,6 @@ describe('auth/auth_vpopmaild', () => {
         (e: { code?: string }) => e.code === 'PLUGIN_NOT_FOUND',
         name,
       )
-      fs.rmSync(dir, { recursive: true })
     }
   })
 

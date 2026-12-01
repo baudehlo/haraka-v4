@@ -133,11 +133,11 @@ export function onboardService(opts: OnboardServiceOptions = {}): ServiceFactory
 
     const mount = onboardMount({
       onboarding,
-      verify: async (request, signal) => {
+      verify: async (request, signal, client) => {
         const web = ctx.services.find(webAuthServiceRef)
         if (!web)
           return { ok: false, response: problem(503, 'no-web-auth', 'list @haraka/auth before @haraka/onboard') }
-        return web.verifyRequest(request, undefined, signal)
+        return web.verifyRequest(request, client, signal)
       },
       log,
       ...(acme ? { acme } : {}),

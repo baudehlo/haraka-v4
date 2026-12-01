@@ -70,6 +70,54 @@ describe('EmailSubmission envelope', () => {
     assert.equal(queue.items.length, before)
   })
 
+  it('refuses a Sender the user may not send as, however the header was written (RFC 5322 §3.6.2)', async () => {
+    const before = queue.items.length
+    for (const field of [
+      { sender: [{ email: 'ceo@bank.example' }] },
+      { 'header:Sender:asAddresses': [{ email: 'ceo@bank.example' }] },
+      { 'header:Sender': ' ceo@bank.example' },
+      { 'header:Sender:asAddresses:all': [[{ email: 'alice@example.com' }], [{ email: 'ceo@bank.example' }]] },
+      { 'header:Sender': ' not an address' },
+    ]) {
+      const [, sub] = await h.call([
+        [
+          'Email/set',
+          {
+            accountId: A,
+            create: {
+              d: {
+                mailboxIds: { [drafts]: true },
+                from: [{ email: 'alice@example.com' }],
+                to: [{ email: 'dave@remote.example' }],
+                ...field,
+                subject: 'x',
+                textBody: [{ partId: 't' }],
+                bodyValues: { t: { value: 'x' } },
+              },
+            },
+          },
+          'e',
+        ],
+        [
+          'EmailSubmission/set',
+          {
+            accountId: A,
+            create: {
+              s: {
+                identityId: identity,
+                emailId: '#d',
+                envelope: { mailFrom: { email: 'alice@example.com', parameters: null }, rcptTo: rcpt },
+              },
+            },
+          },
+          's',
+        ],
+      ])
+      assert.equal(sub[1].notCreated?.s?.type, 'forbiddenFrom', JSON.stringify(field))
+    }
+    assert.equal(queue.items.length, before)
+  })
+
   it('accepts a catch-all address and valid parameters', async () => {
     const r = await submit({
       mailFrom: { email: 'z@alias.example.com', parameters: { BODY: '8BITMIME', ENVID: 'a+2Bb' } },

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { AccountId, BlobId, MailboxId, MessageId, ThreadId } from '@haraka/core'
+import type { AccountId, BlobId, MailboxId, MessageId, ThreadId, Uid } from '@haraka/core'
 import {
   backupAccount,
   createMemoryBlobStore,
@@ -147,6 +147,29 @@ describe('createStoreService', () => {
     const store = await svc.open(ALICE)
     return { blobs, svc, store, inbox: await boxId(store, 'INBOX') }
   }
+
+  it('enforces the account quota on every write that adds messages (RFC 9208 §4.2)', async () => {
+    const limits = { storage: null as number | null, messages: 2 as number | null }
+    const { store, inbox } = await setup(createMemoryDriver(), { quota: async () => limits })
+    const drafts = await boxId(store, 'Drafts')
+    await store.append(inbox, [await input(store, message(1))], ORIGIN)
+    const over = code('STORE_OVER_QUOTA')
+    await assert.rejects(
+      store.append(inbox, [await input(store, message(2)), await input(store, message(3))], ORIGIN),
+      over,
+    )
+    await store.copy(inbox, uidSet([1]), drafts, false, ORIGIN)
+    await assert.rejects(store.copy(inbox, uidSet([1]), drafts, false, ORIGIN), over)
+    // a move and a replace of the same size add nothing
+    await store.copy(drafts, uidSet([1]), inbox, true, ORIGIN)
+    const size = (await store.quota())[0]?.resources.get('STORAGE')?.usage as number
+    Object.assign(limits, { storage: size, messages: 1 })
+    await store.replace(inbox, 1 as Uid, await input(store, message(1)), ORIGIN)
+    await assert.rejects(store.replace(inbox, 2 as Uid, await input(store, message(10)), ORIGIN), over)
+    await assert.rejects(store.append(inbox, [await input(store, message(4))], ORIGIN), over)
+    Object.assign(limits, { storage: null, messages: null })
+    await store.append(inbox, [await input(store, message(4))], ORIGIN)
+  })
 
   it('evaluates keys the driver does not, and sorts when the driver cannot', async () => {
     const base = createMemoryDriver({ pageSize: 2 })

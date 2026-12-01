@@ -326,6 +326,30 @@ describe('iMIP inbound', () => {
     assert.equal(alignedFrom('Subject: none\r\n', 'x.test'), false)
   })
 
+  it('reads only method results and properties, never comments or quoted values (RFC 8601 §2.2)', () => {
+    const ar = (resinfo: string) => `Authentication-Results: mx.test;\r\n\t${resinfo}\r\n`
+    // mailauth quotes a DKIM selector it cannot write as a token: a sender's `s=dmarc=pass` failed signature
+    for (const forged of [
+      'dkim=fail (bad signature) header.i=@evil.test header.s="dmarc=pass" header.a=rsa-sha256',
+      'dkim=pass header.i=@evil.test header.s="x header.d=x.test y" header.d=evil.test',
+      'dkim=pass header.d=evil.test (dmarc=pass header.from=x.test)',
+      'dkim=fail (dkim=pass header.d=x.test) header.d=x.test',
+      'dmarc=fail (p=none dmarc=pass) header.from=x.test',
+      'dmarc=pass header.from=evil.test',
+      'dmarc=pass header.from="x.test"x',
+      'spf=pass smtp.mailfrom="a;dmarc=pass header.from=x.test"',
+      'dkim=pass (a \\) (dmarc=pass) header.d=x.test) header.d=evil.test',
+      'dkim=pass header.d=evil.test (unterminated; dmarc=pass header.from=x.test',
+      'dkim=pass header.s="unterminated; dmarc=pass header.from=x.test',
+      '=pass header.d=x.test',
+    ])
+      assert.equal(alignedFrom(ar(forged), 'x.test'), false, forged)
+    assert.equal(alignedFrom(ar('dmarc=pass (p=NONE sp=NONE arc=none) header.from=X.test'), 'x.test'), true)
+    assert.equal(alignedFrom(ar('dkim=pass (2048-bit) header.d=x.test header.s="a b"; spf=fail'), 'x.test'), true)
+    assert.equal(alignedFrom(ar('dkim/1=pass header.d="x\\.test" header.b=a=='), 'x.test'), true)
+    assert.equal(alignedFrom('Authentication-Results: mx.test; none\r\n', 'x.test'), false)
+  })
+
   it('leaves deliveries without an iTIP part, a stored copy or a scheduler alone, and logs failures', async () => {
     const lines: string[] = []
     const log = {

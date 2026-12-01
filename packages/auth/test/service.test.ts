@@ -148,6 +148,9 @@ test('options: memory KV, shared KV service, no ban, OIDC, mechanism list', asyn
   assert.equal(svc.provides.length, 3)
   await svc.close()
 
+  const noAudience = context({ auth: { kv: { backend: 'memory' }, oidc: { issuer: 'https://idp.example/realm' } } })
+  await assert.rejects(createAuthService(noAudience.ctx, seams), /\[oidc\] audience is required/)
+
   const shared = createMemoryKv()
   const services = new ServiceRegistry()
   services.provide(kvServiceRef, shared)

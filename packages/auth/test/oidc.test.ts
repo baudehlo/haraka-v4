@@ -72,6 +72,7 @@ test('refused: wrong issuer, audience, signature, expiry, unverified email, miss
 test('username claim and required scope', async () => {
   const v = createOidcVerifier({
     issuer,
+    audience: 'haraka',
     jwksUri: `${issuer}/jwks`,
     usernameClaim: 'preferred_username',
     requiredScope: 'mail',
@@ -89,15 +90,16 @@ test('username claim and required scope', async () => {
 
 test('an unreachable issuer is temporary; discovery is retried after a failure', async () => {
   discovery = false
-  const v = createOidcVerifier({ issuer })
+  const v = createOidcVerifier({ issuer, audience: 'haraka' })
   const token = await sign({ email: 'a@x' })
   await assert.rejects(v.verify(token), (e: unknown) => e instanceof DirectoryError && e.temporary)
   discovery = true
   assert.deepEqual(await v.verify(token), { login: 'a@x' })
-  const empty = createOidcVerifier({ issuer: issuer.replace('/realm', '/empty') })
+  const empty = createOidcVerifier({ issuer: issuer.replace('/realm', '/empty'), audience: 'haraka' })
   await assert.rejects(empty.verify(token), DirectoryError)
   const down = createOidcVerifier({
     issuer: 'http://127.0.0.1:1/x',
+    audience: 'haraka',
     jwksUri: 'http://127.0.0.1:1/jwks',
     timeoutMs: 500,
   })
@@ -109,4 +111,12 @@ test('an unreachable issuer is temporary; discovery is retried after a failure',
   ac.abort(new Error('stop'))
   await assert.rejects(v.verify(token, ac.signal), /stop/)
   assert.ok(jwksHits >= 1)
+})
+
+// FINDINGS.md A7: a token the IdP issued to another application must not open the mailbox
+test('an audience is required', async () => {
+  for (const audience of [[], '', ['haraka', '']])
+    assert.throws(() => createOidcVerifier({ issuer, audience }), { code: 'DIRECTORY_INVALID' })
+  const v = createOidcVerifier({ issuer, audience: 'haraka' })
+  assert.equal(await v.verify(await sign({ email: 'a@x' }, { aud: 'some-other-app' })), null)
 })
