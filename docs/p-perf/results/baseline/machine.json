@@ -1,0 +1,77 @@
+[
+  {
+    "platform": "darwin",
+    "release": "27.2.0",
+    "arch": "arm64",
+    "nproc": 12,
+    "cpu": "Apple M4 Pro",
+    "mem_gb": 24,
+    "node": "v24.22.1",
+    "loadavg": [5.5, 5.9, 5.44],
+    "at": "2026-12-01T22:11:38.858Z",
+    "top": [
+      "75.7 node",
+      "11.1 OrbStack Helper",
+      "9.9 io.tailscale.ipn.macsys.network-extension",
+      "6.8 Code Helper (Renderer)",
+      "6.0 WindowServer",
+      "4.6 plugin-container",
+      "4.3 prime-agent",
+      "3.6 prime-agent"
+    ],
+    "containers": [
+      "quirky_bouman",
+      "quirky_goldwasser",
+      "p-perf-ec2-stal",
+      "haraka-v4-s-auth-ldap-haraka-v4-47157-6ca722",
+      "c-clients-mailpit",
+      "supabase_db_DealSync",
+      "supabase_storage_DealSync",
+      "supabase_rest_DealSync",
+      "supabase_inbucket_DealSync",
+      "supabase_auth_DealSync",
+      "supabase_kong_DealSync",
+      "api-postgres-1",
+      "logto",
+      "postgres",
+      "thirsty_pare"
+    ]
+  },
+  {
+    "platform": "darwin",
+    "release": "27.2.0",
+    "arch": "arm64",
+    "nproc": 12,
+    "cpu": "Apple M4 Pro",
+    "mem_gb": 24,
+    "node": "v24.22.1",
+    "loadavg": [14.63, 10.59, 8.44],
+    "at": "2026-12-01T22:44:16.809Z",
+    "top": [
+      "78.5 OrbStack Helper",
+      "29.0 WindowServer",
+      "12.0 fseventsd",
+      "6.5 OrbStack",
+      "5.8 com.apple.WebKit.WebContent",
+      "5.4 Terminal",
+      "5.2 Activity Monitor",
+      "4.1 Firefox GPU Helper"
+    ],
+    "containers": [
+      "quirky_bouman",
+      "quirky_goldwasser",
+      "haraka-v4-s-auth-ldap-haraka-v4-47157-6ca722",
+      "c-clients-mailpit",
+      "supabase_db_DealSync",
+      "supabase_storage_DealSync",
+      "supabase_rest_DealSync",
+      "supabase_inbucket_DealSync",
+      "supabase_auth_DealSync",
+      "supabase_kong_DealSync",
+      "api-postgres-1",
+      "logto",
+      "postgres",
+      "thirsty_pare"
+    ]
+  }
+]
