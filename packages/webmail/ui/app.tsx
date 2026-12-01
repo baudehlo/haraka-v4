@@ -23,10 +23,12 @@ import { type AppContext, Ctx, useStore } from './hooks.ts'
 import { errorText } from '../src/state/mail.ts'
 import { Icon } from './icons.tsx'
 import { MessageList } from './list.tsx'
+import { type ReplyMode, replyTo } from './mail-menus.tsx'
+import { MenuHost } from './menu.tsx'
 import { Reader, Toolbar } from './reader.tsx'
 import { ScheduledView } from './scheduled.tsx'
 import { Settings } from './settings.tsx'
-import { ShareNotifications } from './sharing.tsx'
+import { ShareHost, ShareNotifications } from './sharing.tsx'
 import { Sidebar } from './sidebar.tsx'
 import { composeMode } from './theme.ts'
 
@@ -247,12 +249,14 @@ export function App({
   }, [navigate, view])
 
   const reply = useCallback(
-    async (mode: 'reply' | 'all' | 'forward') => {
+    async (mode: ReplyMode) => {
       const s = model.state
-      if (s.open === null && s.cursor !== null) await model.openThread(s.cursor)
+      if (s.open === null) {
+        if (s.cursor !== null) await replyTo(ctx, s.cursor, mode)
+        return
+      }
       const open = await model.threadReady()
-      const ids = open?.emailIds ?? []
-      const last = ids
+      const last = (open?.emailIds ?? [])
         .map((id) => model.emails.get(id))
         .filter((e) => e !== undefined && !e.keywords.$draft)
         .at(-1)
@@ -260,7 +264,7 @@ export function App({
       const opts = { identities: model.state.identities }
       openCompose(mode === 'forward' ? forwardDraft(last, opts) : replyDraft(last, mode === 'all', opts))
     },
-    [model, openCompose],
+    [model, openCompose, ctx],
   )
 
   // A layout effect, so the shortcuts work from the first paint.
@@ -270,6 +274,9 @@ export function App({
         if (e.key === 'Escape') setDialog(null)
         return
       }
+      // Enter and Space on a focused button or link press it
+      if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof Element && e.target.closest('button, a[href]'))
+        return
       const mode = route.kind === 'calendar' || route.kind === 'contacts' ? route.kind : 'mail'
       const command = keys.command(
         { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, inField: inField(e.target) },
@@ -433,6 +440,8 @@ export function App({
         {dialog === 'help' ? <HelpDialog onClose={() => setDialog(null)} /> : null}
         {dialog === 'move' ? <MoveDialog onClose={() => setDialog(null)} /> : null}
         <CalendarAlerts />
+        <ShareHost />
+        <MenuHost />
         <ToastView />
       </div>
     </Ctx.Provider>

@@ -2,6 +2,7 @@ import type { JSX } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import {
   type AddressForm,
+  type AddressBook,
   type Card,
   type CardForm,
   cardErrors,
@@ -17,8 +18,10 @@ import type { Command } from '../src/keys.ts'
 import { formatRoute } from '../src/routes.ts'
 import { errorText } from '../src/state/mail.ts'
 import { useApp, useStore } from './hooks.ts'
+import { newEventFor } from './calendar.tsx'
 import { Icon } from './icons.tsx'
-import { ShareButton } from './sharing.tsx'
+import { contextMenu, copyText, openInNewTab } from './menu.tsx'
+import { openShare, ShareButton } from './sharing.tsx'
 
 const LABELS: Readonly<Record<string, string>> = { '': 'Other', work: 'Work', private: 'Home', mobile: 'Mobile' }
 const EMPTY_ADDRESS: AddressForm = { street: '', locality: '', region: '', postcode: '', country: '' }
@@ -58,7 +61,8 @@ export function Avatar({ card, size = 36 }: { card: Card; size?: number }): JSX.
 }
 
 export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
-  const { contacts, model, navigate, screenKeys } = useApp()
+  const ctx = useApp()
+  const { contacts, model, navigate, screenKeys, compose, calendar } = ctx
   const status = useStore(contacts.store, (s) => s.status)
   const cards = useStore(contacts.store, (s) => s.cards)
   const search = useStore(contacts.store, (s) => s.search)
@@ -71,7 +75,15 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
   useEffect(() => {
     contacts.start().catch((err) => model.notify(errorText(err), true))
   }, [contacts, model])
-  useEffect(() => setEditing(null), [card])
+  // "Edit" in a row's menu opens that card in the editor
+  const editNext = useRef<string | null>(null)
+  useEffect(() => {
+    setEditing(editNext.current !== null && editNext.current === card ? 'edit' : null)
+    editNext.current = null
+  }, [card])
+  const books = useStore(contacts.store, (s) => s.books)
+  const mayWriteCard = (c: Card): boolean =>
+    Object.keys(c.addressBookIds ?? {}).every((b) => books.find((x) => x.id === b)?.myRights?.mayWrite !== false)
   useLayoutEffect(() => {
     screenKeys.current = (command: Command): boolean => {
       if (editing !== null) return false
@@ -86,6 +98,57 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
   }, [screenKeys, editing, mayCreate])
 
   const open = (id: string | null): void => navigate(formatRoute({ kind: 'contacts', card: id }))
+  const cardMenu = (c: Card) =>
+    contextMenu(displayName(c), () => {
+      const hash = formatRoute({ kind: 'contacts', card: c.id })
+      const email = Object.values(c.emails ?? {})[0]?.address
+      const full = email ? formatAddress({ name: displayName(c), email }) : ''
+      return [
+        { label: 'Open', icon: 'contacts', run: () => open(c.id) },
+        { label: 'Open in new tab', run: () => openInNewTab(hash) },
+        {
+          label: 'Copy link',
+          run: () => copyText(new URL(hash, location.href).href, model.notify.bind(model), 'Link'),
+        },
+        '-',
+        !!email && {
+          label: 'Write to',
+          icon: 'compose',
+          run: () => compose({ ...emptyDraft(ctx.own.state.identities[0]), to: `${full}, ` }),
+        },
+        !!email &&
+          calendar.available && {
+            label: 'Invite to an event',
+            icon: 'calendar',
+            run: () => newEventFor(ctx, { participants: full }),
+          },
+        !!email && { label: 'Copy address', run: () => copyText(email, model.notify.bind(model), 'Address') },
+        mayWriteCard(c) && '-',
+        mayWriteCard(c) && {
+          label: 'Edit',
+          icon: 'drafts',
+          run: () => {
+            if (c.id === card) setEditing('edit')
+            else {
+              editNext.current = c.id
+              open(c.id)
+            }
+          },
+        },
+        mayWriteCard(c) && {
+          label: 'Delete…',
+          icon: 'trash',
+          danger: true,
+          run: () => {
+            if (!window.confirm(`Delete ${displayName(c)}?`)) return
+            contacts.remove(c.id).then(
+              () => c.id === card && open(null),
+              (err) => model.notify(errorText(err), true),
+            )
+          },
+        },
+      ]
+    })
   const onSearch = (q: string): void => {
     setQuery(q)
     clearTimeout(typing.current)
@@ -121,6 +184,7 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
                 class={`card-row${c.id === card ? ' selected' : ''}`}
                 aria-current={c.id === card ? 'true' : undefined}
                 onClick={() => open(c.id)}
+                onContextMenu={cardMenu(c)}
               >
                 <Avatar card={c} />
                 <span class="card-row-text">
@@ -507,6 +571,26 @@ export function AddressBookList(): JSX.Element {
   const report = (p: Promise<unknown>): void => {
     p.catch((err) => model.notify(errorText(err), true))
   }
+  const rename = (b: AddressBook): void => {
+    const name = window.prompt('Address book name', b.name)?.trim()
+    if (name && name !== b.name) report(contacts.renameBook(b.id, name))
+  }
+  const remove = (b: AddressBook): void => {
+    if (window.confirm(`Delete the address book "${b.name}" and its contacts?`)) report(contacts.destroyBook(b.id))
+  }
+  const menu = (b: AddressBook) =>
+    contextMenu(b.name, () => [
+      { label: 'Show', icon: 'folder', run: () => report(contacts.show({ bookId: b.id })) },
+      b.myRights?.mayDelete !== false && '-',
+      b.myRights?.mayDelete !== false && { label: 'Rename…', icon: 'drafts', run: () => rename(b) },
+      b.myRights?.mayShare && {
+        label: 'Share…',
+        icon: 'share',
+        run: () => openShare({ kind: 'addressbook', accountId: contacts.client.accountId, id: b.id, name: b.name }),
+      },
+      b.myRights?.mayDelete !== false &&
+        !b.isDefault && { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(b) },
+    ])
   return (
     <div class="calendar-list">
       <h3 class="side-head">Address books</h3>
@@ -522,7 +606,12 @@ export function AddressBookList(): JSX.Element {
           </button>
         </li>
         {books.map((b) => (
-          <li key={b.id} class={`folder${current === b.id ? ' current' : ''}`} data-book={b.name}>
+          <li
+            key={b.id}
+            class={`folder${current === b.id ? ' current' : ''}`}
+            data-book={b.name}
+            onContextMenu={menu(b)}
+          >
             <button
               type="button"
               class="folder-link"
@@ -542,10 +631,7 @@ export function AddressBookList(): JSX.Element {
                   type="button"
                   class="icon-btn folder-delete"
                   title={`Rename ${b.name}`}
-                  onClick={() => {
-                    const name = window.prompt('Address book name', b.name)?.trim()
-                    if (name && name !== b.name) report(contacts.renameBook(b.id, name))
-                  }}
+                  onClick={() => rename(b)}
                 >
                   <Icon name="drafts" label={`Rename ${b.name}`} />
                 </button>
@@ -554,10 +640,7 @@ export function AddressBookList(): JSX.Element {
                     type="button"
                     class="icon-btn folder-delete"
                     title={`Delete ${b.name}`}
-                    onClick={() => {
-                      if (window.confirm(`Delete the address book "${b.name}" and its contacts?`))
-                        report(contacts.destroyBook(b.id))
-                    }}
+                    onClick={() => remove(b)}
                   >
                     <Icon name="close" label={`Delete ${b.name}`} />
                   </button>

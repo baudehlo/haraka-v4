@@ -14,7 +14,7 @@ import {
   viewRange,
   viewTitle,
 } from '../src/cal/layout.ts'
-import { DAY_MS, localMs, toDate } from '../src/cal/time.ts'
+import { DAY_MS, localMs, toDate, wallOf } from '../src/cal/time.ts'
 import type { CalendarEvent } from '../src/cal/types.ts'
 import type { Command } from '../src/keys.ts'
 import { formatRoute, parseRoute } from '../src/routes.ts'
@@ -22,8 +22,10 @@ import type { Scope } from '../src/state/calendar.ts'
 import { errorText } from '../src/state/mail.ts'
 import { statusWords } from '../src/cal/rsvp.ts'
 import { EventDialog, ScopeDialog } from './event-dialog.tsx'
-import { useApp, useStore } from './hooks.ts'
+import { type AppContext, useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
+import { contextMenu } from './menu.tsx'
+import { Store } from '../src/state/store.ts'
 
 /** Pixels per hour in the day and week grids. */
 const HOUR_PX = 48
@@ -42,6 +44,22 @@ const dayNameFmt = fmt({ weekday: 'short' })
 const dayFullFmt = fmt({ weekday: 'long', day: 'numeric', month: 'long' })
 const hourFmt = fmt({ hour: 'numeric' })
 
+interface NewEvent {
+  readonly participants?: string
+  readonly calendarId?: string
+}
+
+/** The next new event, asked for outside the calendar screen: "Invite to an event", a calendar's "New event". */
+const asked = new Store<{ next: NewEvent | null }>({ next: null })
+
+const nextHour = (zone: string): number => Math.ceil(wallOf(Date.now(), zone) / 3_600_000) * 3_600_000
+
+export function newEventFor(ctx: AppContext, next: NewEvent): void {
+  asked.set({ next })
+  if (parseRoute(location.hash).kind !== 'calendar')
+    ctx.navigate(formatRoute({ kind: 'calendar', view: 'week', date: '' }))
+}
+
 export const colourOf = (c: { color?: string | null } | undefined): string => c?.color || 'var(--accent)'
 
 interface Editing {
@@ -50,8 +68,10 @@ interface Editing {
   readonly event: CalendarEvent | null
 }
 
+/** A change to an occurrence of a series waits for "this / following / all". */
 interface PendingDrop {
   readonly occ: Occurrence
+  readonly verb: 'move' | 'delete'
   readonly apply: (scope: Scope) => Promise<void>
 }
 
@@ -86,17 +106,23 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
   const mayWrite = (calendarId: string): boolean => byId.get(calendarId)?.myRights?.mayWriteAll !== false
 
   const create = useCallback(
-    (start: number, allDay = false) => {
-      const cal = writable.find((c) => c.isDefault) ?? writable[0]
+    (start: number, allDay = false, calendarId?: string, participants = '') => {
+      const cal = writable.find((c) => c.id === calendarId) ?? writable.find((c) => c.isDefault) ?? writable[0]
       if (cal === undefined) return
       setEditing({
-        form: newForm(start, { calendarId: cal?.id ?? '', zone: calendar.zone, allDay }),
+        form: { ...newForm(start, { calendarId: cal.id, zone: calendar.zone, allDay }), participants },
         occ: null,
         event: null,
       })
     },
     [calendar, writable],
   )
+  const next = useStore(asked, (s) => s.next)
+  useEffect(() => {
+    if (next === null || status !== 'ready' || writable.length === 0) return
+    asked.set({ next: null })
+    create(nextHour(calendar.zone), false, next.calendarId, next.participants)
+  }, [next, status, writable, create, calendar])
   const open = useCallback(
     async (occ: Occurrence) => {
       try {
@@ -123,9 +149,32 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
     if (!mayWrite(occ.calendarId)) {
       model.notify('You can view this calendar but not change it', true)
       calendar.load().catch(() => {})
-    } else if (occ.recurring) setDrop({ occ, apply })
+    } else if (occ.recurring) setDrop({ occ, verb: 'move', apply })
     else report(apply('all'))
   }
+  const duplicate = async (occ: Occurrence): Promise<void> => {
+    const event = await calendar.event(occ.id)
+    const base = occ.recurring ? await calendar.event(occ.baseId) : event
+    const form = formOf({ ...event, recurrenceRule: base.recurrenceRule }, calendar.zone)
+    const cal = writable.find((c) => c.id === form.calendarId) ?? writable.find((c) => c.isDefault) ?? writable[0]
+    if (cal !== undefined) setEditing({ form: { ...form, calendarId: cal.id }, occ: null, event: null })
+  }
+  const remove = (occ: Occurrence): void => {
+    const apply = (scope: Scope): Promise<void> => calendar.remove(occ, scope)
+    if (occ.recurring) setDrop({ occ, verb: 'delete', apply })
+    else if (window.confirm(`Delete "${occ.event.title || '(No title)'}"?`)) report(apply('all'))
+  }
+  const eventMenu = (occ: Occurrence) =>
+    contextMenu(occ.event.title || '(No title)', () => [
+      { label: mayWrite(occ.calendarId) ? 'Edit' : 'Open', icon: 'drafts', hint: 'Enter', run: () => open(occ) },
+      writable.length > 0 && {
+        label: 'Duplicate',
+        icon: 'plus',
+        run: () => duplicate(occ).catch((err) => model.notify(errorText(err), true)),
+      },
+      mayWrite(occ.calendarId) && '-',
+      mayWrite(occ.calendarId) && { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(occ) },
+    ])
 
   // a layout effect: the keys must follow the view at once, before the next key press
   useLayoutEffect(() => {
@@ -208,6 +257,7 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           today={calendar.today()}
           colour={(o) => colourOf(byId.get(o.calendarId))}
           onOpen={open}
+          onMenu={eventMenu}
           onCreate={create}
           onDayClick={(d) => go('day', d)}
           onMove={(occ, s) => dropped(occ, (scope) => calendar.move(occ, s, scope))}
@@ -222,12 +272,20 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           today={calendar.today()}
           colour={(o) => colourOf(byId.get(o.calendarId))}
           onOpen={open}
+          onMenu={eventMenu}
           onCreate={(d) => create(d + 9 * 3_600_000)}
           onDayClick={(d) => go('day', d)}
         />
       ) : null}
       {view === 'agenda' ? (
-        <Agenda occs={shown} start={start} end={end} colour={(o) => colourOf(byId.get(o.calendarId))} onOpen={open} />
+        <Agenda
+          occs={shown}
+          start={start}
+          end={end}
+          colour={(o) => colourOf(byId.get(o.calendarId))}
+          onOpen={open}
+          onMenu={eventMenu}
+        />
       ) : null}
       {editing !== null ? (
         <EventDialog
@@ -257,7 +315,7 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
       ) : null}
       {drop !== null ? (
         <ScopeDialog
-          verb="move"
+          verb={drop.verb}
           scopes={['this', 'following', 'all']}
           onPick={(scope) => {
             setDrop(null)
@@ -272,6 +330,8 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
     </section>
   )
 }
+
+type EventMenu = (o: Occurrence) => (e: MouseEvent) => void
 
 function occLabel(o: Occurrence): string {
   const title = o.event.title || '(No title)'
@@ -297,6 +357,7 @@ function TimeGrid({
   today,
   colour,
   onOpen,
+  onMenu,
   onCreate,
   onDayClick,
   onMove,
@@ -307,6 +368,7 @@ function TimeGrid({
   today: number
   colour: (o: Occurrence) => string
   onOpen: (o: Occurrence) => void
+  onMenu: EventMenu
   onCreate: (start: number, allDay?: boolean) => void
   onDayClick: (day: number) => void
   onMove: (o: Occurrence, start: number) => void
@@ -391,6 +453,7 @@ function TimeGrid({
             style={{ gridColumn: `${r.first + 2} / span ${r.span}`, gridRow: r.lane + 1, '--c': colour(r.occ) }}
             aria-label={occLabel(r.occ)}
             onClick={() => onOpen(r.occ)}
+            onContextMenu={onMenu(r.occ)}
           >
             {r.occ.event.title || '(No title)'}
           </button>
@@ -434,6 +497,7 @@ function TimeGrid({
                         '--c': colour(o),
                       }}
                       aria-label={occLabel(o)}
+                      onContextMenu={onMenu(o)}
                       onPointerDown={(e) => begin(e, o, 'move')}
                       onPointerMove={track}
                       onPointerUp={finish}
@@ -498,6 +562,7 @@ function MonthGrid({
   today,
   colour,
   onOpen,
+  onMenu,
   onCreate,
   onDayClick,
 }: {
@@ -507,6 +572,7 @@ function MonthGrid({
   today: number
   colour: (o: Occurrence) => string
   onOpen: (o: Occurrence) => void
+  onMenu: EventMenu
   onCreate: (day: number) => void
   onDayClick: (day: number) => void
 }): JSX.Element {
@@ -540,6 +606,7 @@ function MonthGrid({
                 style={{ '--c': colour(o) }}
                 aria-label={occLabel(o)}
                 onClick={() => onOpen(o)}
+                onContextMenu={onMenu(o)}
               >
                 {inAllDayRow(o) ? null : <span class="event-time">{timeFmt.format(o.start)}</span>}{' '}
                 {o.event.title || '(No title)'}
@@ -563,12 +630,14 @@ function Agenda({
   end,
   colour,
   onOpen,
+  onMenu,
 }: {
   occs: readonly Occurrence[]
   start: number
   end: number
   colour: (o: Occurrence) => string
   onOpen: (o: Occurrence) => void
+  onMenu: EventMenu
 }): JSX.Element {
   const list = agendaDays(occs, start, end)
   return (
@@ -580,7 +649,13 @@ function Agenda({
           <ul>
             {items.map((o) => (
               <li key={o.id}>
-                <button type="button" class="agenda-event" style={{ '--c': colour(o) }} onClick={() => onOpen(o)}>
+                <button
+                  type="button"
+                  class="agenda-event"
+                  style={{ '--c': colour(o) }}
+                  onClick={() => onOpen(o)}
+                  onContextMenu={onMenu(o)}
+                >
                   <span class="dot" aria-hidden="true" />
                   <span class="agenda-time">
                     {inAllDayRow(o) ? 'All day' : `${timeFmt.format(o.start)} – ${timeFmt.format(o.end)}`}

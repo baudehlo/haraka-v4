@@ -1,0 +1,62 @@
+# u-webmail: decisions
+
+The webmail rework after Matt's review ([docs/ui/fastmail-review.md](../ui/fastmail-review.md)). Fastmail's patterns
+only: our own components, icons (the existing set in `ui/icons.tsx`) and words. Each entry: the decision, why, the
+main alternative, how to change it.
+
+## Context menus (step 1)
+
+**UW1. One menu component, one menu on screen.** `ui/menu.tsx`: `MenuHost` is mounted once by the app; objects call
+`contextMenu(label, build)` as their `onContextMenu`, and `build` returns the entries (items, `'-'` separators,
+submenus via `items`, `checked`, `swatch`, `hint`, `disabled`, `danger`). A small store holds the open menu.
+Why: every object gets the same keyboard, focus and placement behaviour from one place, and a builder runs at the
+moment of the click, so it reads the current selection and rights. Alternative: a menu component per object, or a
+Preact context provider. Change: `menu.tsx` only.
+
+**UW2. Keyboard.** The context-menu key and Shift+F10 open the menu of the focused object; with nothing focused, of
+the element marked `data-menu-default` (the cursor row of the list, so `j`/`k` then Shift+F10 works). A window
+listener sends a `contextmenu` event to that element, so mouse and keyboard share one handler. Inside a menu: arrows
+(wrapping), Home/End, Enter/Space, ArrowRight/ArrowLeft for submenus, Escape (one level), Tab (closes), type-ahead by
+first letter. Focus returns to the object when the menu closes. A menu opened by mouse focuses the menu, by keyboard
+its first item. A person button in a message opens its menu on click as well. Why: Chrome on macOS sends no
+`contextmenu` for Shift+F10, and ARIA's menu pattern expects these keys. Alternative: rely on the browser's keyboard
+`contextmenu` (not sent everywhere). Change: `menuKey` and `MenuList.onKeyDown` in `menu.tsx`.
+
+**UW3. Text fields keep the browser menu.** Text-like inputs, textarea, select and contenteditable; checkboxes and
+colour inputs do not count. Why: spelling, paste and the like belong to the browser (Fastmail does the same).
+Change: `inField` in `menu.tsx`.
+
+**UW4. Selection.** Right-click on a row outside the selection clears it and makes that row the cursor; on a selected
+row the menu acts on the whole selection. Every row action goes through `model.targets()`, like the toolbar and the
+keys. Alternative: add the row to the selection. Change: the row's `onContextMenu` in `ui/list.tsx`.
+
+**UW5. Only real actions.** Each item runs an action the app already had, or one added properly in this step:
+reply/forward from the list without opening the thread (`MailModel.latestMessage`), Open in new tab and Copy link
+(the app's hash routes), Find mail from a sender (a `from:` search), Not spam (move to Inbox, shown in Junk), Download
+original from the list, New folder inside, Invite to an event (a new event with the person as participant), Duplicate
+an event, Show only this calendar / Show all calendars, a colour submenu (our palette), contact Write to / Edit /
+Delete / Copy address, Hide a shared folder, calendar or address book (unsubscribe). Left out because the app has no
+such feature: Snooze, Forward as attachment, Mute and Notify me, Report phishing, Customize view, Export, event
+Download (.ics), contact Groups. Pin and VIPs come with step 3. Change: the builders in `ui/mail-menus.tsx`,
+`ui/calendar.tsx`, `ui/calendar-sidebar.tsx`, `ui/contacts.tsx`, `ui/sidebar.tsx`, `ui/sharing.tsx`.
+
+**UW6. Rights.** Items the folder, calendar or address book's `myRights` forbid are hidden (`mayRemoveItems`,
+`maySetSeen`, `maySetKeywords`, `mayWriteAll`, `mayWrite`, `mayShare`). Rename and Delete of a folder with a role
+(Inbox, Sent, …) stay in the menu, disabled, as the sidebar never allowed them. Why: the menu should show where a
+command lives even when it is unavailable here; sharing must not offer what the owner did not grant. Change:
+`folderMenu` in `ui/mail-menus.tsx`.
+
+**UW7. Address books stand in for contact groups.** The contacts model has no groups (RFC 9610 group cards are not
+read yet); the address book list gets the group menu (Show, Rename, Share, Delete). Change: when groups arrive, give
+them the same builder.
+
+**UW8. Menus close on a wheel outside them, not on scroll.** The list scrolls by itself to keep the row the menu is
+for in view; that scroll must not close the menu. Alternative: close on any scroll after a delay.
+
+**UW9. Enter and Space on a focused button press it.** The mail key handler ran `open` for Enter and cancelled the
+button's click, so Enter on a focused button in the mail screen did nothing. Buttons and links now keep these keys.
+Change: the guard at the top of the key handler in `ui/app.tsx`.
+
+**UW10. Share dialog and new event from anywhere.** `openShare(target)` (`ui/sharing.tsx`) and `newEventFor(ctx, …)`
+(`ui/calendar.tsx`) hold one pending request in a small store that a host renders. Why: a menu item is gone by the
+time its dialog shows, and the calendar screen owns the event dialog. Alternative: state lifted into `App`.

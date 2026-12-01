@@ -22,6 +22,8 @@ import { type Delegation, ownerLabel, type SharedAccount } from '../src/state/sh
 import { Dialog } from './dialogs.tsx'
 import { useApp, useStore } from './hooks.ts'
 import { Icon, roleIcon } from './icons.tsx'
+import { contextMenu, copyText, openInNewTab } from './menu.tsx'
+import { Store } from '../src/state/store.ts'
 
 const NOUN: Readonly<Record<ShareKind, string>> = {
   mailbox: 'folder',
@@ -174,6 +176,20 @@ export function ShareDialog({ target, onClose }: { target: ShareTarget; onClose:
 }
 
 /** A Share button for an object the user may share (`myRights.mayShare`). */
+const asked = new Store<{ target: ShareTarget | null }>({ target: null })
+
+/** Opens the Share dialog for `target` (from a context menu, whose item is gone by the time it shows). */
+export function openShare(target: ShareTarget): void {
+  asked.set({ target })
+}
+
+export function ShareHost(): JSX.Element | null {
+  const target = useStore(asked, (s) => s.target)
+  return target === null ? null : (
+    <ShareDialog key={target.id} target={target} onClose={() => asked.set({ target: null })} />
+  )
+}
+
 export function ShareButton({ target }: { target: ShareTarget }): JSX.Element {
   const [open, setOpen] = useState(false)
   return (
@@ -237,7 +253,27 @@ function SharedGroups<T extends Item>({
             </div>
             <ul class="folders">
               {shown.map((x) => (
-                <li key={x.id} class={`folder${current(a, x) ? ' current' : ''}`} data-shared={x.name}>
+                <li
+                  key={x.id}
+                  class={`folder${current(a, x) ? ' current' : ''}`}
+                  data-shared={x.name}
+                  onContextMenu={contextMenu(x.name, () => [
+                    { label: 'Open', icon: icon(x), run: () => navigate(link(a, x)) },
+                    { label: 'Open in new tab', run: () => openInNewTab(link(a, x)) },
+                    {
+                      label: 'Copy link',
+                      run: () => copyText(new URL(link(a, x), location.href).href, own.notify.bind(own), 'Link'),
+                    },
+                    '-',
+                    {
+                      label: 'Hide',
+                      run: () =>
+                        sharing
+                          .setSubscribed(kind, a.accountId, x.id, false)
+                          .catch((err) => own.notify(errorText(err), true)),
+                    },
+                  ])}
+                >
                   {managing === a.accountId ? (
                     <label class="check">
                       <input

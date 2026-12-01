@@ -1,8 +1,8 @@
-import type { JSX } from 'preact'
+import { Fragment, type JSX } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { emptyDraft, forwardDraft, parseAddresses, replyDraft } from '../src/compose.ts'
-import { addressList, displayName, formatSize, fullDate, hue, initials, linkify, quoteBlocks } from '../src/format.ts'
-import type { Email, EmailBodyPart } from '../src/jmap/types.ts'
+import { displayName, formatSize, fullDate, hue, initials, linkify, quoteBlocks } from '../src/format.ts'
+import type { Email, EmailAddress, EmailBodyPart } from '../src/jmap/types.ts'
 import { previewKind } from '../src/preview.ts'
 import { FRAME_SANDBOX } from '../src/sanitise.ts'
 import { errorText, type MailModel } from '../src/state/mail.ts'
@@ -10,6 +10,8 @@ import { formatRoute } from '../src/routes.ts'
 import { saveBlob, useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
 import { InviteCards } from './invite.tsx'
+import { addressMenu, emlName } from './mail-menus.tsx'
+import { contextMenu } from './menu.tsx'
 
 export function Toolbar({ onMove }: { onMove: () => void }): JSX.Element {
   const { model } = useApp()
@@ -131,13 +133,20 @@ function MessageView({
   expanded: boolean
   onToggle: () => void
 }): JSX.Element {
-  const { model, contacts, compose, editDraft, navigate } = useApp()
+  const ctx = useApp()
+  const { model, contacts, compose, editDraft, navigate } = ctx
   const identities = useStore(model.store, (s) => s.identities)
   const from = email.from?.[0] ?? { name: null, email: '' }
   const isDraft = email.keywords.$draft === true
   return (
     <section class={`message${expanded ? ' expanded' : ''}`} data-email={email.id}>
-      <button type="button" class="message-head" aria-expanded={expanded} onClick={onToggle}>
+      <button
+        type="button"
+        class="message-head"
+        aria-expanded={expanded}
+        onClick={onToggle}
+        onContextMenu={contextMenu(displayName(from), () => (from.email ? addressMenu(ctx, from) : null))}
+      >
         <span class="avatar" style={{ '--h': hue(from.email) }}>
           {initials(from)}
         </span>
@@ -145,17 +154,20 @@ function MessageView({
           <span class="line">
             <strong class="sender">{displayName(from)}</strong> <span class="addr">&lt;{from.email}&gt;</span>
           </span>
-          {expanded ? (
-            <span class="line recipients">
-              to {addressList(email.to)}
-              {email.cc?.length ? `, cc ${addressList(email.cc)}` : ''}
-            </span>
-          ) : (
-            <span class="line preview">{email.preview}</span>
-          )}
+          {expanded ? null : <span class="line preview">{email.preview}</span>}
         </span>
         <time dateTime={email.receivedAt}>{fullDate(email.sentAt ?? email.receivedAt)}</time>
       </button>
+      {expanded ? (
+        <div class="recipients">
+          to <People list={email.to} />
+          {email.cc?.length ? (
+            <>
+              , cc <People list={email.cc} />
+            </>
+          ) : null}
+        </div>
+      ) : null}
       {expanded && email.bodyValues !== undefined ? (
         <>
           <div class="message-actions">
@@ -207,12 +219,9 @@ function MessageView({
               class="link"
               title="Download the original message (.eml)"
               onClick={() =>
-                saveBlob(
-                  model,
-                  email.blobId,
-                  `${(email.subject || 'message').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80)}.eml`,
-                  'message/rfc822',
-                ).catch((err) => model.notify(String(err), true))
+                saveBlob(model, email.blobId, emlName(email.subject), 'message/rfc822').catch((err) =>
+                  model.notify(String(err), true),
+                )
               }
             >
               Download
@@ -224,6 +233,30 @@ function MessageView({
         </>
       ) : null}
     </section>
+  )
+}
+
+/** A person in a message header: their name, with the menu for people (write to, invite, copy, add to contacts). */
+function Person({ a }: { a: EmailAddress }): JSX.Element {
+  const ctx = useApp()
+  const menu = contextMenu(displayName(a), () => addressMenu(ctx, a))
+  return (
+    <button type="button" class="person" title={a.email} aria-haspopup="menu" onClick={menu} onContextMenu={menu}>
+      {displayName(a)}
+    </button>
+  )
+}
+
+function People({ list }: { list: readonly EmailAddress[] | null | undefined }): JSX.Element {
+  return (
+    <>
+      {(list ?? []).map((a, i) => (
+        <Fragment key={`${i}${a.email}`}>
+          {i > 0 ? ', ' : ''}
+          <Person a={a} />
+        </Fragment>
+      ))}
+    </>
   )
 }
 
