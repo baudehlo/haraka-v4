@@ -30,6 +30,8 @@ export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancell
     req.config.limits.max_resource_size,
     () => new DavError(403, CAL('max-resource-size')),
   )
+  if (req.log.isLevelEnabled('protocol'))
+    for (const line of decoder.decode(bytes).split(/\r?\n/)) if (line) req.log.protocol(`C: ${line}`)
   let ical: JCal
   try {
     ical = req.parser.parseItip(bytes, { window: { start: req.now, end: req.now } }).ical
@@ -47,6 +49,9 @@ export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancell
   const range = { start: at(fb[1].find((p) => p[0] === 'dtstart')), end: at(fb[1].find((p) => p[0] === 'dtend')) }
   if (!(range.end > range.start)) throw new DavError(403, CAL('valid-calendar-data'))
   const uid = String(fb[1].find((p) => p[0] === 'uid')?.[3] ?? '')
+  // Apple clients name the event being scheduled: its own time is no conflict (CalendarServer extension)
+  const mask = fb[1].find((p) => p[0] === 'x-calendarserver-mask-uid')?.[3]
+  const maskUid = mask === undefined ? undefined : String(mask)
   const responses: XmlElement[] = []
   for (const attendee of fb[1].filter((p) => p[0] === 'attendee')) {
     const recipient = x(CAL('recipient'), {}, x(D('href'), {}, String(attendee[3])))
@@ -70,8 +75,9 @@ export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancell
               (c) => c.role !== 'inbox' && c.includeInAvailability !== 'none',
             ),
             range,
+            maskUid,
           )
-        : viewBusy(await store.freeBusy(range, signal))
+        : viewBusy(await store.freeBusy(range, signal, maskUid))
     const reply = freeBusyCalendar({ uid, organizer, attendee }, range, req.now, busy)
     responses.push(
       x(

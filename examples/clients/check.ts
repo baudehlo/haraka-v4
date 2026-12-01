@@ -50,7 +50,7 @@ const tagged = (tag: string) => new RegExp(`^${tag} (OK|NO|BAD)`)
 const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
 
 async function imapLogin(t: Target, who: Login): Promise<LineClient> {
-  const c = await LineClient.open(t, ports.imaps, true)
+  const c = await LineClient.open(t, advertisedPorts(t).imaps, true)
   await c.read(/^\* OK/)
   const login = await c.send(`a LOGIN "${who.user}" "${who.pass}"`, tagged('a'))
   assert(/^a OK/.test(login.at(-1) as string), `LOGIN: ${login.join(' | ')}`)
@@ -70,6 +70,8 @@ async function waitFor<T>(what: string, fn: () => Promise<T | undefined>, ms = 2
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { local: { type: 'boolean' } } })
   const t = target(values.local === true)
+  // with the standard ports on, this Mac reaches IMAPS only through the redirect (STATUS: pf and own-address traffic)
+  const mail = advertisedPorts(t)
   trustLocalCert(t)
   const logStart = fs.existsSync(t.logFile) ? fs.statSync(t.logFile).size : 0
 
@@ -83,7 +85,7 @@ async function main(): Promise<void> {
   })
 
   await check('submission 587: no PLAIN/LOGIN before STARTTLS, then AUTH PLAIN', async () => {
-    const c = await LineClient.open(t, ports.submission, false)
+    const c = await LineClient.open(t, mail.submission, false)
     try {
       await c.read(/^\d{3} /)
       const before = await c.send('EHLO check.test', /^\d{3} /)
@@ -120,7 +122,7 @@ async function main(): Promise<void> {
         from: USERS.bob.user,
         to: [USERS.alice.user],
         login: USERS.bob,
-        port: ports.submissions,
+        port: mail.submissions,
         raw: message({ from: USERS.bob.user, to: USERS.alice.user, subject, body: 'push me' }),
       })
       const pushed = await c.read(/^\* \d+ EXISTS/, 15_000)
@@ -134,6 +136,9 @@ async function main(): Promise<void> {
       c.close()
     }
   })
+
+  // distinct arrival times: clients break INTERNALDATE ties in different orders
+  await new Promise((resolve) => setTimeout(resolve, 2000))
 
   await check('outbound mail to another domain reaches Mailpit', async () => {
     const subject = `Mailpit check ${stamp}`
@@ -265,7 +270,7 @@ async function main(): Promise<void> {
   })
 
   await check('ManageSieve: STARTTLS, AUTHENTICATE PLAIN, LISTSCRIPTS', async () => {
-    const c = await LineClient.open(t, ports.managesieve, false)
+    const c = await LineClient.open(t, mail.managesieve, false)
     try {
       const caps = await c.read(/^OK/)
       assert(
@@ -288,7 +293,7 @@ async function main(): Promise<void> {
   })
 
   await check('POP3S: USER/PASS, STAT', async () => {
-    const c = await LineClient.open(t, ports.pop3s, true)
+    const c = await LineClient.open(t, mail.pop3s, true)
     try {
       await c.read(/^\+OK/)
       await c.send(`USER ${USERS.bob.user}`, /^[+-]/)

@@ -40,7 +40,7 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   card view (Write, Invite, Call, VIP; the latest mail with them and their upcoming events) and editor (names,
   emails, phones, addresses, organisation, notes, photo); "Add to contacts" from a message.
 - Invitations: events with participants send invitations and updates (`sendSchedulingMessages`, on by default);
-  invited users answer Yes / Maybe / No in the event or on the invitation card a text/calendar part shows in a
+  invited users answer Yes / Maybe / No in the event's popover, its right-click menu, the event dialog or on the invitation card a text/calendar part shows in a
   message (CalendarEvent/parse), which also marks updated and cancelled invitations.
 - Sharing (RFC 9670, jmap-mail-sharing, Haraka Delegation): other people's and shared accounts' folders, calendars
   and address books in the sidebar by owner, with subscribe; they open in the usual screens (`#/account/<id>/…`),

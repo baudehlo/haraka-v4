@@ -39,7 +39,21 @@ Branch `c-clients`. Owns `examples/clients/**`, `docs/guide/real-clients.md`, th
   and the guide cover it. The handshake-timeout line names a silent client, and every session's close line says who
   closed. The full capability list and COMPRESS are back on.
 
+### iOS Calendar shows the meeting itself as a scheduling conflict (2026-12-01)
+
+iOS asks for attendees' free/busy with a VFREEBUSY POST to the outbox and names the event being edited in
+`X-CALENDARSERVER-MASK-UID` (Apple CalendarServer extension). The server ignored it, so bob's copy of the meeting made
+him look busy at its own time. Now the outbox leaves that UID out of everyone's busy time
+(`packages/dav/test/scheduling.test.ts`, the iOS request shape); outbox request bodies are traced at protocol level.
+
+### Webmail: answering an invitation needed the Edit dialog (2026-12-01)
+
+The event popover and the event's right-click menu now offer Yes / Maybe / No when the user is an invited
+attendee (`isOrigin` false), through the existing RSVP code (`packages/webmail/e2e/suite/scheduling.suite.ts`).
+
 ## Gaps
+
+- With the pf redirect on, this Mac's own connections to a redirect target (58993) time out while 993 works (`standard-ports.sh test`); the mechanism is unknown (no sudo here to experiment). Local clients use the standard ports.
 
 - Standard ports (993/465/443) are not used (DECISIONS C1).
 - No real device was driven here; the checklist is for Matt.

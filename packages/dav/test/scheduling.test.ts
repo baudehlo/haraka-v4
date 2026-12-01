@@ -236,6 +236,62 @@ describe('implicit scheduling over CalDAV (RFC 6638 §3.2)', () => {
     )
   })
 
+  it("leaves the event being scheduled out of everyone's busy time (Apple X-CALENDARSERVER-MASK-UID)", async () => {
+    const f = schedulingFixture()
+    // alice invites bob; bob's copy (and alice's) would otherwise show as a conflict with the meeting itself
+    assert.equal(
+      (await f.request('PUT', `${ALICE}/default/m.ics`, { body: meeting([], ['bob@example.com']) })).status,
+      201,
+    )
+    await f.request('PUT', `${BOB}/default/other.ics`, {
+      user: 'bob',
+      body: meeting([], [])
+        .replace('meeting-1', 'other-1')
+        .replaceAll('T090000Z', 'T110000Z')
+        .replaceAll('T100000Z', 'T120000Z')
+        .replace(/ORGANIZER[^\r]*\r\n/, '')
+        .replace(/ATTENDEE[^\r]*\r\n/g, ''),
+    })
+    // the shape iOS Calendar posts for its Invitees screen
+    const request = (mask: string[]) =>
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//Apple Inc.//iPhone OS 27.2.1//EN',
+        'METHOD:REQUEST',
+        'BEGIN:VFREEBUSY',
+        'UID:7A1F3C0E-2D4B-4E9A-9C51-6B0E5D2F8A11',
+        'DTSTAMP:20260301T120000Z',
+        'DTSTART:20260302T000000Z',
+        'DTEND:20260303T000000Z',
+        'ORGANIZER;CN=Alice:mailto:alice@example.com',
+        'ATTENDEE;CN=Alice:mailto:alice@example.com',
+        'ATTENDEE:mailto:bob@example.com',
+        ...mask,
+        'END:VFREEBUSY',
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n')
+    const busyOf = async (mask: string[]) => {
+      const res = await f.request('POST', `${ALICE}/outbox/`, {
+        body: request(mask),
+        headers: { 'content-type': 'text/calendar' },
+      })
+      assert.equal(res.status, 200)
+      const responses = unfold((await res.text()).replace(/&#13;/g, ''))
+        .split('<cal:response>')
+        .slice(1)
+      return responses.map((r) => [...r.matchAll(/^FREEBUSY[^:\n]*:(\S+)/gm)].map((m) => m[1]).join(','))
+    }
+    const [aliceAll, bobAll] = await busyOf([])
+    assert.match(aliceAll ?? '', /20260302T090000Z/)
+    assert.match(bobAll ?? '', /20260302T090000Z/)
+    const [alice, bob] = await busyOf(['X-CALENDARSERVER-MASK-UID:meeting-1'])
+    assert.doesNotMatch(alice ?? '', /20260302T090000Z/)
+    assert.doesNotMatch(bob ?? '', /20260302T090000Z/)
+    assert.match(bob ?? '', /20260302T110000Z\/20260302T120000Z/)
+  })
+
   it('serves the scheduling properties (RFC 6638 §2, §9)', async () => {
     const f = schedulingFixture()
     const p = props(

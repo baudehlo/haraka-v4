@@ -240,11 +240,13 @@ export interface GroupwareView extends GroupwareStore {
   /**
    * Busy time of the owner's calendars whose free/busy the actor may read (`0`) and the owner counts
    * (`includeInAvailability` not `none`), overlapping `range`: JMAP Principal/getAvailability, CalDAV free-busy.
-   * Reveals no event content.
+   * Reveals no event content. `maskUid`: the event with this UID counts as free (Apple's X-CALENDARSERVER-MASK-UID: the
+   * event being scheduled is no conflict with itself).
    */
   freeBusy(
     range: { readonly start: number; readonly end: number },
     signal?: Cancellable,
+    maskUid?: string,
   ): Promise<readonly { readonly start: number; readonly end: number; readonly freeBusy: FreeBusyType }[]>
   /** The actor's per-user data for these objects (the owner's are in the objects). */
   perUser(ids: readonly ObjectId[], signal?: Cancellable): Promise<ReadonlyMap<ObjectId, PerUserEvent>>

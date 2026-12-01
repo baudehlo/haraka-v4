@@ -39,7 +39,9 @@ npm run dev:clients                        # now hands out 993/465/587/995 in th
 examples/clients/standard-ports.sh off     # undo; status shows the rules
 ```
 
-The 58xxx ports keep working beside the standard ones. The web URLs stay on 58443.
+The web URLs stay on 58443. On this Mac itself (its own traffic to its Tailscale address passes through the Tailscale
+interface) a direct connection to a redirected port such as 58993 times out while pf is on, and 993 works: set up the
+Mac's own clients from a profile downloaded after `on`. `standard-ports.sh test` lists what this Mac can reach.
 
 | Service | Host | Port | Security |
 | --- | --- | --- | --- |

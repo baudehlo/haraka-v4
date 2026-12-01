@@ -15,13 +15,13 @@ import {
   viewTitle,
 } from '../src/cal/layout.ts'
 import { DAY_MS, localMs, toDate, wallOf } from '../src/cal/time.ts'
-import type { CalendarEvent } from '../src/cal/types.ts'
+import type { CalendarEvent, Participant } from '../src/cal/types.ts'
 import type { Command } from '../src/keys.ts'
 import { formatRoute, parseRoute } from '../src/routes.ts'
 import type { Scope } from '../src/state/calendar.ts'
 import { errorText } from '../src/state/mail.ts'
-import { statusWords } from '../src/cal/rsvp.ts'
-import { EventDialog, ScopeDialog } from './event-dialog.tsx'
+import { myParticipant, type Partstat, statusWords } from '../src/cal/rsvp.ts'
+import { EventDialog, RSVP_CHOICES, ScopeDialog } from './event-dialog.tsx'
 import { type AppContext, useApp, useStore } from './hooks.ts'
 import { Icon } from './icons.tsx'
 import { contextMenu, type MenuItem } from './menu.tsx'
@@ -89,6 +89,10 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
   const status = useStore(calendar.store, (s) => s.status)
   const calendars = useStore(calendar.store, (s) => s.calendars)
   const occurrences = useStore(calendar.store, (s) => s.occurrences)
+  const identities = useStore(calendar.store, (s) => s.identities)
+  useEffect(() => {
+    calendar.identities().catch(() => {})
+  }, [calendar])
   const anchor = date ? localMs(date) : calendar.today()
   const [editing, setEditing] = useState<Editing | null>(null)
   const [drop, setDrop] = useState<PendingDrop | null>(null)
@@ -175,9 +179,27 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
     if (occ.recurring) setDrop({ occ, verb: 'delete', apply })
     else if (window.confirm(`Delete "${occ.event.title || '(No title)'}"?`)) report(apply('all'))
   }
+  const rsvp = (occ: Occurrence, status: Partstat): Promise<void> =>
+    calendar.rsvp(occ.baseId, status).then(
+      () => model.notify(`Reply sent: ${statusWords(status)}`),
+      (err) => model.notify(errorText(err), true),
+    )
+  /** The user's own participant when they are invited (not the organiser): they answer Yes, Maybe or No. */
+  const invited = (occ: Occurrence) => (occ.event.isOrigin === false ? myParticipant(occ.event, identities) : null)
   const eventMenu = (occ: Occurrence) =>
     contextMenu(occ.event.title || '(No title)', () => [
       { label: mayWrite(occ.calendarId) ? 'Edit' : 'Open', icon: 'drafts', hint: 'Enter', run: () => open(occ) },
+      ...(invited(occ) === null
+        ? []
+        : [
+            '-' as const,
+            ...RSVP_CHOICES.map(([status, label]) => ({
+              label: `Going: ${label}`,
+              checked: invited(occ)?.[1].participationStatus === status,
+              run: () => rsvp(occ, status),
+            })),
+            '-' as const,
+          ]),
       writable.length > 0 && {
         label: 'Duplicate',
         icon: 'plus',
@@ -368,6 +390,8 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           calendarName={byId.get(peek.occ.calendarId)?.name ?? ''}
           colour={colourOf(byId.get(peek.occ.calendarId))}
           mayWrite={mayWrite(peek.occ.calendarId)}
+          me={invited(peek.occ)}
+          onRsvp={(status) => rsvp(peek.occ, status)}
           onEdit={() => {
             setPeek(null)
             open(peek.occ)
@@ -666,6 +690,8 @@ function EventPopover({
   calendarName,
   colour,
   mayWrite,
+  me,
+  onRsvp,
   onEdit,
   onDelete,
   onClose,
@@ -675,6 +701,9 @@ function EventPopover({
   calendarName: string
   colour: string
   mayWrite: boolean
+  /** The user's participant when invited: Yes / Maybe / No right here. */
+  me: readonly [id: string, participant: Participant] | null
+  onRsvp: (status: Partstat) => Promise<void>
   onEdit: () => void
   onDelete: () => void
   onClose: () => void
@@ -684,6 +713,7 @@ function EventPopover({
   const e = occ.event
   const location = Object.values(e.locations ?? {})[0]?.name
   const people = Object.values(e.participants ?? {})
+  const [answer, setAnswer] = useState(me?.[1].participationStatus)
   useLayoutEffect(() => {
     const el = ref.current
     if (el === null) return
@@ -743,6 +773,25 @@ function EventPopover({
             </li>
           ))}
         </ul>
+      ) : null}
+      {me !== null ? (
+        <fieldset class="rsvp" aria-label="Going?">
+          <span>Going?</span>
+          {RSVP_CHOICES.map(([status, label]) => (
+            <button
+              key={status}
+              type="button"
+              aria-pressed={answer === status}
+              class={answer === status ? 'current' : ''}
+              onClick={() => {
+                setAnswer(status)
+                onRsvp(status)
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </fieldset>
       ) : null}
       <div class="popover-actions">
         <button type="button" class="primary" onClick={onEdit}>

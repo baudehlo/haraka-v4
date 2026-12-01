@@ -68,7 +68,7 @@ keys are the store's.
 
 RFC 4918 (WebDAV), 5689 (extended MKCOL), 5397, 3744 (ACL properties), 6578 (sync), 6764 (discovery), 6352
 (CardDAV), 7617 (Basic), 3253 §3.8 (expand-property), 5545 §3.2.18 (SENT-BY), 5322 §3.6.2 (Sender),
-draft-pot-webdav-resource-sharing-04, Apple CalendarServer caldav-sharing and caldav-proxy (documents). CalDAV (RFC 4791) and scheduling (RFC 6638) only in part; see the gaps.
+draft-pot-webdav-resource-sharing-04, Apple CalendarServer caldav-sharing and caldav-proxy (documents), and its `X-CALENDARSERVER-MASK-UID` in outbox free/busy requests (the event being scheduled counts as free). CalDAV (RFC 4791) and scheduling (RFC 6638) only in part; see the gaps.
 
 ## Depends on / used by
 
