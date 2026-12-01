@@ -20,11 +20,32 @@ Four tests that failed under CI load and passed alone. Each is fixed by its caus
 
 Load numbers: load average 47–55 on 12 cores during the runs (other agents' CI); `docker exec` measured 38–153 ms at the time.
 
-## Seen, not mine (surfaced, not fixed)
+## Changes missed while a session starts following them (parent's follow-up to R2)
 
-- IMAP IDLE start can lose a wake-up: `#idleStart` awaits `#sync` before it sets `#idle`; a beacon arriving during that
-  sync sets `#dirty` but schedules no `#idleUpdate`, so the change is reported only with the next change or command
-  (`packages/imap/src/session/session.ts`). The matrix test does not hit it (it appends after `+ idling`).
+Each place a session reads state and then starts listening for changes was checked for a change committed in between.
+Each real gap now subscribes first and then reads, or re-checks after subscribing (D: K5). Each test makes the change
+right after the read (a store wrapper or a patched sharing read) and failed before its fix.
+
+| Where | Gap | Fix | Test |
+| --- | --- | --- | --- |
+| IMAP SELECT/EXAMINE | watch started after `select` read the mailbox: a change in between was never reported (not even by NOOP: no beacon, `#dirty` false) | watch before `select`; unwatch on failure | `imap/test/change-gaps.test.ts` SELECT |
+| IMAP IDLE | a beacon during IDLE's first sync set `#dirty` before `#idle` was set, so no update ran until the next change | after `+ idling`, run an update if `#dirty` | change-gaps IDLE |
+| IMAP NOTIFY SET (and accounts NOTIFY follows later) | an account's watch started after its cursor was read | watch before reading the cursor | change-gaps NOTIFY SET |
+| IMAP NOTIFY SET access | a grant while NOTIFY SET read the accounts came before `onAccess` was set | run `onAccess` once after setting it | `imap/test/notify-access-gap.test.ts` |
+| JMAP push hub (EventSource, WebSocket, Web Push) | the start states were read before the watch and the listener were in place | re-check each account after the listener is added (`#notify`) | `jmap/test/push-gaps.test.ts` email |
+| JMAP groupware push tokens (`Groupware.watch`) | the cached tokens were read before the groupware watch started; a re-check read the stale cache | after subscribing, `changesSince` per kind from its token; a kind with changes moves to the newest token | push-gaps address book (fails with the hub fix alone) |
+| JMAP push access following (`subscribeUser`) | an access change before `follow` was added to `onAccess` | after adding it, compare the account list and follow if it differs | `jmap/test/sharing-api.test.ts` "follows a share granted while the push channel starts" |
+| JMAP calendar alerts access following (`watchAlerts`) | same as above | `onAccess` added before the first `follow`; follows run in order | none: no read between the two to hook without counting internal calls; same pattern as the test above |
+
+Checked, no gap:
+
+- `CalendarAlerts.watch`: watches, then reads (`arm()` after `#gw.watch`).
+- POP3: no change listening (a maildrop snapshot at login, RFC 1939). DAV sync: token-based, no listener. ManageSieve:
+  none.
+- Postgres notifier: NOTIFYs before LISTEN are covered by the resync beacon it sends on every (re)connect.
+- Credential holds (IMAP `#holdLogin`, JMAP `holdCredentials`): the login's generation is read at authentication, and
+  each check compares against it. An event before the subscription only waits for the next periodic check
+  (`recheckMs`, 60 s), which is already the guarantee for changes made in other processes.
 
 ## Re-run
 
