@@ -39,7 +39,9 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
 
 ## Configuration
 
-None of its own. v3 plugins read their own files (`config/<plugin>.ini`, ...) through `haraka-config`, as in v3.
+None of its own. v3 plugins read their own files (`config/<plugin>.ini`, ...) through `haraka-config`, as in v3. A
+result is kept in memory while its file's presence is unchanged and until haraka-config reloads it (for a missing
+file haraka-config would stat it again on every `get()`, and plugins and haraka-results call `get()` per message).
 
 ## Standards
 
