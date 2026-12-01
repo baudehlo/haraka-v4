@@ -311,3 +311,21 @@ covers every site. Findings stay in this repo (no public issues).
 - **Checked and sound:** TXT answers are joined per record and parsed by the SPF/DKIM/DMARC libraries with their own
   lookup limits (RFC 7208 §4.6.4: 10 DNS-querying terms); CNAME chains are followed by the system resolver, not by
   Haraka; MX answers are now bounded per attempt (SI-8).
+
+## Areas checked and found sound
+
+- **MIME parser (message-index):** depth 64, 5,000 parts, 1 MiB header per part, decoded text kept up to 256 KiB per
+  part and 1 MiB per message. Measured on hostile 1 MB inputs: 131,072 header lines 0.5 s, one header folded 262,144
+  times 0.37 s, 70,000 encoded words 0.22 s, 200,000 addresses 0.27 s, 200,000 nested comments 16 ms, 64 nested
+  multiparts with 100,000 boundary lines 0.1 s, 6,000 parts 0.1 s, 50,000 RFC 2231 continuations 63 ms, garbage
+  base64 and quoted-printable a few ms. All linear. **Residual:** about 0.5 s per MiB of header fields, since every
+  part's header is parsed.
+- **PROXY protocol:** only from trusted CIDRs (others are closed before any byte is read), a 30 s header timeout, v1
+  at most 107 bytes, v2 at most 16 + 65,535 bytes; the connection caps count the real client from the header.
+- **XCLIENT:** only from `[xclient] hosts`; a second XCLIENT is checked against the address the first one set (no
+  chaining); NAME, HELO and LOGIN lose control characters; the transaction is reset.
+- **Path traversal:** blob-fs refuses any id but 64 hex digits; blob-pack and the queue map ids through their
+  catalogs; static assets (webmail, admin UI) are read into a map at start and requested names with `..`, `.`, `\`
+  or NUL are refused; DKIM keys are read from a directory listing; config and plugin names come from operator files.
+- **Sieve:** 250,000 steps, 8 nested includes, 4 redirects, 64 actions, 64 KiB variables, `:regex` and `:matches`
+  on RE2 with a 4 KiB pattern cap, vacation skips auto-submitted, list and bulk mail and robot senders.
