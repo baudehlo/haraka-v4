@@ -21,6 +21,8 @@ export interface LoadOptions {
   smtps: boolean
   /** 0: every message to user@example.com; n: messages cycle through user0@example.com … user<n-1>@example.com */
   rcpts: number
+  /** messages to send in all, over every process and session; 0: until `duration` ends */
+  total: number
 }
 
 let rcptSeq = 0
@@ -30,7 +32,14 @@ export const nextRcpt = (rcpts: number) => (rcpts > 0 ? `user${rcptSeq++ % rcpts
 type Phase = 'banner' | 'ehlo' | 'starttls' | 'mail' | 'rcpt' | 'data' | 'pipe' | 'dot' | 'quit'
 
 /** one SMTP session: EHLO, `msgs` transactions, QUIT. Latency of a transaction is MAIL sent to 250 after the dot. */
-export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadline: number): Promise<void> {
+/** `limit`: transactions this process may still start, shared by its sessions */
+export function runSession(
+  opt: LoadOptions,
+  msg: Buffer,
+  stats: RawStats,
+  deadline: number,
+  limit?: { left: number },
+): Promise<void> {
   return new Promise((resolve) => {
     const t0 = performance.now()
     const raw = net.connect({ host: opt.host, port: opt.port })
@@ -60,7 +69,8 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
       quit()
     }
     const startTx = () => {
-      if (sent >= opt.msgs || performance.now() > deadline) return quit()
+      if (sent >= opt.msgs || performance.now() > deadline || (limit && limit.left <= 0)) return quit()
+      if (limit) limit.left--
       txStart = performance.now()
       if (opt.pipe) {
         phase = 'pipe'
