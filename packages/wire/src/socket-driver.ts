@@ -427,12 +427,17 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
       )
       return
     }
-    for (const line of buf.toString('utf8').split(/\r?\n/)) {
-      if (line === '') continue
+    for (let start = 0; start < buf.length; ) {
+      const lf = buf.indexOf(0x0a, start)
+      const end = lf < 0 ? buf.length : lf
+      const raw = buf.subarray(start, buf[end - 1] === 0x0d ? end - 1 : end)
+      start = end + 1
+      if (raw.length === 0) continue
+      const text = raw.toString('utf8')
       // binary (compressed bytes a client sent behind COMPRESS) as hex
-      if (/[\x00-\x08\x0e-\x1f\ufffd]/.test(line))
-        this.log.protocol(`C: [binary] ${Buffer.from(line, 'utf8').subarray(0, 256).toString('hex')}`)
-      else this.log.protocol(`C: ${line.replace(CREDENTIALS, '$1 ***')}`)
+      if (raw.some((b) => b < 0x09 || (b > 0x0d && b < 0x20)) || !Buffer.from(text).equals(raw))
+        this.log.protocol(`C: [binary] ${raw.subarray(0, 256).toString('hex')}`)
+      else this.log.protocol(`C: ${text.replace(CREDENTIALS, '$1 ***')}`)
     }
   }
 
