@@ -5,7 +5,7 @@ Each runs alone on the server instance (Ubuntu 24.04, x86_64, 16 vCPU), in Docke
 
 ## Runner contract
 
-Every `bench/ec2/<server>/run.sh` (shared code in `common.sh`):
+Every `bench/ec2/<server>/run.sh` (shared code in `common.sh`), also `haraka-v3` and `haraka-v4`:
 
 | command | effect |
 | --- | --- |
@@ -231,6 +231,75 @@ Loading a 100k mailbox:
   ([doveadm-import](https://doc.dovecot.org/2.4.5/core/man/doveadm-import.1.html)).
 
 Caveats: process per IMAP session (hibernated when idle in IDLE); FTS indexing on delivery and import.
+
+## Comparison method (`compare.sh`)
+
+`bench/ec2/run.sh` runs `bench/ec2/compare.sh <loadgen-ip> <server-ip> /data/results` on the server box from the tree
+root. It writes `compare/samples.jsonl` (one object per run: `server`, `row`, `rep`, `metrics`, `error` when the run
+failed), `compare/summary.md` (median and min–max per server, row and metric, with bench/suite.ts's summariser) and
+`compare/raw/<rep>-<server>-<row>/` (generator JSON, sink stats, imaptest output, the server's last log lines).
+
+- One server at a time, each run on a fresh server and data directory. Repetitions outermost (`REPS`, 5); the server
+  order rotates by one each repetition.
+- Load: `bench/smtpgen/cli.ts` on the load generator over ssh, the same generator and messages for every server.
+- Sink: `bench/ec2/sink.ts` in a Node container on the load generator, port 2600: the v4-engine SMTP sink with
+  PIPELINING and no STARTTLS (every relay therefore delivers in cleartext), counting messages; its control port 2601
+  answers `{count, reset, first, last}` and `POST /reset`.
+- CPU: the server container's cgroup `cpu.stat usage_usec`, before and after; it includes every process of the server,
+  also exited ones (Postfix `smtpd`, Dovecot `imap`). Memory: the cgroup's `anon` bytes sampled every 0.5 s, the peak
+  (page cache excluded, shared pages counted once).
+- Haraka v3 and v4 run from the tree in `node:24.22.1-bookworm-slim` (pinned), so they are measured the same way as the
+  other containers. `HARAKA_NODES` (default `cpus`) sets `smtp.ini nodes` for both in the relay rows.
+
+| row | load | metrics |
+| --- | --- | --- |
+| `relay-2k-c50` | 2 s warm-up, then `conns=50 msgs=100 size=2048 procs=4 duration=10` | `accepted_msgs_per_s`, `tx_p50_ms`, `tx_p99_ms`, `errors`, `delivered_msgs_per_s` (sink count over reset → last delivery), `undelivered`, `cpu_ms_per_msg` (from load start to the last delivery, per accepted message), `peak_anon_mb` |
+| `relay-2k-1msg-starttls-c50` | the same with `msgs=1 starttls=1` | the same |
+| `outbound-drain` | `hold`, inject `total=20000` messages of 4 KB (`conns=50 procs=4`), `release` | `drain_s` (sink: first → last delivery), `drain_msgs_per_s`, `inject_msgs_per_s`, `cpu_ms_per_msg` (release → last delivery), `peak_anon_mb` |
+| `mailbox-1`, `mailbox-8` | 2 s warm-up, then `conns=50 msgs=100 size=4096 procs=4 rcpts=1\|8 duration=10` | as relay, `delivered_msgs_per_s` = stored messages from load start to the last one |
+| `imap-stress` | `dovecot/imaptest` (pinned digest) on the load generator: `user=user0@example.com mbox=/tests/default.mbox clients=10 secs=300` | `commands_per_s`, `errors` (bench/suite.ts `parseStress`), `cpu_ms_per_command`, `peak_anon_mb` |
+
+| server | relay rows | outbound-drain | mailbox rows | imap-stress |
+| --- | --- | --- | --- | --- |
+| haraka-v3 | `bench_relay` plugin (every session relays, as v3's relay ACL 0.0.0.0/0), `tls`, `bench_mx` (`get_mx` → the sink), queue on disk without fsync | `outbound.ini disabled` (see below) | — | — |
+| haraka-v4 | `bench_relay` (the same v3 plugin through the legacy stage), `[listener:smtp] tls=starttls`, FS queue `fsync=true`, outbound `[relay]` → the sink, `[tls] mta_sts=false` | queue pre-filled with 20,000 items (bench/outbound/v4.ts's way), then started | bench/mailbox/run.ts `writeMailboxInstance`: 8 accounts, 2 store processes, `deliver.ini` default concurrency, `nodes=0`; counted with `storedMessages` | `conformance/imap/server.ts` (the IMAP session over store-sqlite + FTS5, as bench/suite.ts's imaptest area): one process |
+| postfix, kumomta | as above | `run.sh hold` / `release` | — | — |
+| stalwart | `MODE=relay` | `run.sh hold` / `release` | `MODE=mailbox`; counted by IMAP `STATUS` over 8 sessions opened before the load | `MODE=mailbox` |
+| dovecot | — | — | — | yes |
+
+Every relay gets `OUTBOUND_CONCURRENCY=50` connections to the sink (v3 `concurrency_max`, v4 `max_connections` and
+`max_per_destination`).
+
+Choices and their reasons:
+
+- Relay acceptance differs in scope: v3 and v4 relay every recipient (the plugin sets `relaying`); the others accept
+  only example.com. The generator only sends to example.com.
+- v4 has no hold that works with workers: with `smtp.ini nodes > 0`, `http.ini enabled=true` makes every worker after
+  the first exit with `EADDRINUSE` on the admin port (no `reusePort` on the HTTP listener), so `POST
+  /api/v1/queue/suspend` is unavailable; `outbound.ini enabled=false` is reloaded but delivery continues. Its drain
+  therefore starts with a pre-filled queue (messages from `bench/outbound/v4.ts` `MESSAGE`, 4 KB), and
+  `inject_msgs_per_s` is absent. The other servers are filled over SMTP while held.
+- v3's `outbound.ini disabled=true` takes effect only at start (a reload to `true` is ignored, a reload to `false` is
+  honoured): `hold` writes it and restarts the empty server; `release` writes `false`, and delivery starts within a
+  few seconds. `drain_s` counts from the first delivery, so the release delay is excluded for every server.
+- The v3 `tls` plugin generates `dhparams.pem` with openssl; the Node image has none, so `run.sh` makes one
+  (`openssl dhparam -dsaparam`) next to the certificate.
+- Mailbox rows: v4 runs as bench/mailbox/run.ts configures it (`nodes=0`, 2 store processes), Stalwart on all cores.
+- IMAP: v4 is `conformance/imap/server.ts`, not the full `haraka -c` daemon with `@haraka/imap`; it is the server
+  bench/suite.ts measures, with plaintext SASL users `user0..7@example.com`. It always binds 0.0.0.0.
+- Logging: v3 and v4 log at `warn`; Postfix, Stalwart and Dovecot log every message at their defaults; KumoMTA writes
+  no delivery logs.
+- `imap-100k` (load 100k messages, time SELECT, UID FETCH and SEARCH with a raw client) is not implemented.
+
+- Every generated message has its own Message-ID: Stalwart stores one copy per Message-ID and mailbox.
+
+Runtime with the defaults: about 25 minutes per repetition (the three 300 s imaptest runs are 15 of them), about two
+hours for 5 repetitions. `IMAPTEST_SECS`, `REPS`, `SERVERS` and `ROWS` shorten it.
+
+Smoke test on the Mac (OrbStack, `compare.sh local 127.0.0.1 <dir>` with `PORT_BASE=40800 BIND=127.0.0.1`,
+`CONNS=2 PROCS=1 DURATION=2 WARMUP=1 DRAIN_MESSAGES=50 IMAPTEST_SECS=5`, short `WORK` path for v4's store sockets):
+every row produced metrics, with nothing undelivered, for every server it applies to. These are functional checks; their
+numbers mean nothing.
 
 ## Clean-room note
 

@@ -47,3 +47,35 @@ container_pid_of() { docker top "$NAME" -eo pid,comm | awk -v c="$1" '$2 == c { 
 container_pids() { docker top "$NAME" -o pid | tail -n +2; }
 
 stop_container() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+
+# Haraka v3 and v4 run from this tree in a Node container, so they are measured like the other servers (one cgroup per
+# server, the same --network host and limits). The tree has no native modules, so the host's node_modules work there.
+REPO="$(cd "$EC2_DIR/../.." && pwd)"
+NODE_IMAGE=node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+
+# run_node <workdir> <env...> -- <node args...>
+run_node() {
+  local work=$1 env=()
+  shift
+  while [[ "$1" != -- ]]; do env+=(-e "$1"); shift; done
+  shift
+  docker run -d --name "$NAME" --network host --ulimit nofile=65536:65536 --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    ${env[@]+"${env[@]}"} -v "$REPO:$REPO" -v "$DATA:$DATA" -w "$work" "$NODE_IMAGE" node "$@" >/dev/null
+}
+
+# Bench certificate as config/tls_key.pem and tls_cert.pem, the names Haraka v3 and v4 read by default.
+haraka_tls() {
+  install -m 0644 "$TLS_KEY" "$1/tls_key.pem"
+  install -m 0644 "$TLS_CERT" "$1/tls_cert.pem"
+}
+
+# A v3 plain plugin, loaded by v3 and by v4's legacy stage: every session may relay (v3's relay ACL 0.0.0.0/0).
+haraka_relay_plugin() {
+  mkdir -p "$1"
+  cat >"$1/bench_relay.js" <<'EOF'
+exports.hook_connect = function (next, connection) {
+  connection.relaying = true
+  next()
+}
+EOF
+}
