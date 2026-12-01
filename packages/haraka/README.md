@@ -123,4 +123,4 @@ npm run dev:suite                  # run examples/suite
 - A plain v3 plugin's `server` global is one object per process.
 
 Details: [docs/s-server/STATUS.md](../../docs/s-server/STATUS.md), [docs/s-server/DECISIONS.md](../../docs/s-server/DECISIONS.md),
-[docs/wp0/README.md](../../docs/wp0/README.md), [docs/guide/upgrading-from-v3.md](../../docs/guide/upgrading-from-v3.md).
+[docs/wp0/README.md](../../docs/wp0/README.md), [v3-to-v4.md](v3-to-v4.md) (upgrading from v3), [internals-v3-to-v4.md](internals-v3-to-v4.md) (v3 code → v4 code).

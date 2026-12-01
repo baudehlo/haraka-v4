@@ -10,3 +10,4 @@ npm run ci        # licences, lint, format:check, typecheck, coverage gate, buil
 
 Rules for contributors and agents: [AGENTS.md](AGENTS.md). Tooling: [docs/dev/README.md](docs/dev/README.md).
 Current state and gaps: [docs/dev/STATUS.md](docs/dev/STATUS.md).
+Coming from Haraka v3: [upgrade guide](packages/haraka/v3-to-v4.md), [v3 code → v4 code](packages/haraka/internals-v3-to-v4.md).

@@ -63,7 +63,7 @@ on the 100% coverage list.
   INTERNALCMD.
 - Not built: LMTP to a unix socket (`lmtp.ini path=`), `haraka -t` and `-p`, `server.http.app` (express) for v3
   plugins.
-- v4 behaviour changes for v3 operators: [docs/guide/upgrading-from-v3.md](../../docs/guide/upgrading-from-v3.md).
+- v4 behaviour changes for v3 operators: [packages/haraka/v3-to-v4.md](../haraka/v3-to-v4.md).
 
 Details: [docs/x-parity/STATUS.md](../../docs/x-parity/STATUS.md), [docs/x-parity/parity.md](../../docs/x-parity/parity.md),
 [docs/x-parity/DECISIONS.md](../../docs/x-parity/DECISIONS.md), [docs/t1-kernel/STATUS.md](../../docs/t1-kernel/STATUS.md).
