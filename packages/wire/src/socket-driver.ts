@@ -25,6 +25,11 @@ type Queued = Uint8Array | ReadableStream<Uint8Array> | (() => void)
 
 /** `::ffff:192.0.2.1` → `192.0.2.1`. */
 
+/** Between a SASL command and the server's final reply, client lines are SASL responses (secrets): traced as `***`. */
+const SASL_START = /^(?:\S+ )?(?:AUTHENTICATE|AUTH) /i
+const SASL_RESPONSE = /^"?[A-Za-z0-9+/=*]*"?$/
+/** IMAP `+`, SMTP `334`, ManageSieve's quoted challenge. */
+const SASL_CHALLENGE = /^(?:\+|334)(?: |$)|^"/
 /** A line whose arguments are secrets (IMAP LOGIN/AUTHENTICATE, SMTP AUTH, POP3 PASS): traced up to the verb. */
 const CREDENTIALS = /^((?:\S+ )?(?:LOGIN|AUTHENTICATE|AUTH|PASS)) .*/i
 export const normaliseIp = (ip: string | undefined): string => (ip ?? '').replace(/^::ffff:(?=\d+\.)/, '')
@@ -411,6 +416,9 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     else this.#send(bytes)
   }
 
+  /** Inside a SASL exchange: client responses are secrets. */
+  #saslTrace = false
+
   get #tracing(): boolean {
     return this.#opts.logProtocol && this.log.isLevelEnabled('protocol')
   }
@@ -437,13 +445,20 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
       // binary (compressed bytes a client sent behind COMPRESS) as hex
       if (raw.some((b) => b < 0x09 || (b > 0x0d && b < 0x20)) || !Buffer.from(text).equals(raw))
         this.log.protocol(`C: [binary] ${raw.subarray(0, 256).toString('hex')}`)
-      else this.log.protocol(`C: ${text.replace(CREDENTIALS, '$1 ***')}`)
+      else if (this.#saslTrace && SASL_RESPONSE.test(text)) this.log.protocol('C: ***')
+      else {
+        if (SASL_START.test(text)) this.#saslTrace = true
+        this.log.protocol(`C: ${text.replace(CREDENTIALS, '$1 ***')}`)
+      }
     }
   }
 
   #send(bytes: Uint8Array): void {
     if (this.#tracing) {
-      for (const line of Buffer.from(bytes).toString('utf8').split('\r\n').slice(0, -1)) this.log.protocol(`S: ${line}`)
+      for (const line of Buffer.from(bytes).toString('utf8').split('\r\n').slice(0, -1)) {
+        if (!SASL_CHALLENGE.test(line)) this.#saslTrace = false
+        this.log.protocol(`S: ${line}`)
+      }
     }
     if (this.#opts.backpressure.corkPerTurn && !this.#corked && !this.#deflate) {
       this.#corked = true
