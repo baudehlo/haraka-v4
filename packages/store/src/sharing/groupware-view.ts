@@ -369,7 +369,7 @@ export function groupwareView(
       await core.grant(ctx, target(c, await sd.collectionAcl(collection, signal)), entry, rights, refuse, signal)
       return inner.token(signal)
     },
-    async freeBusy(range, signal) {
+    async freeBusy(range, signal, maskUid) {
       const ids: CollectionId[] = []
       for (const c of await inner.collections('calendar', signal))
         if (c.role !== 'inbox' && c.includeInAvailability !== 'none' && (await rightsOf(c, signal)).includes('0'))
@@ -379,7 +379,7 @@ export function groupwareView(
       const q = { kind: 'calendar', collections: ids, timeRange: range } as const
       for await (const page of inner.query(q, { parsed: true }, signal))
         for (const hit of page)
-          if (hit.parsed?.kind === 'calendar')
+          if (hit.parsed?.kind === 'calendar' && hit.parsed.index.uid !== maskUid)
             for (const i of hit.parsed.index.instances)
               if (i.start < range.end && i.end > range.start && i.freeBusy !== 'FREE')
                 out.push({ start: i.start, end: i.end, freeBusy: i.freeBusy })

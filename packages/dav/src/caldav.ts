@@ -335,12 +335,13 @@ export function viewBusy(periods: readonly { start: number; end: number; freeBus
   return busy
 }
 
-/** The busy periods of `calendars` in `range`, per FBTYPE (RFC 4791 §7.10). */
+/** The busy periods of `calendars` in `range`, per FBTYPE (RFC 4791 §7.10), without the event `maskUid`. */
 export async function busyPeriods(
   req: DavRequest,
   store: GroupwareStore,
   calendars: readonly Collection[],
   range: Range,
+  maskUid?: string,
 ): Promise<Busy> {
   const busy: Busy = new Map()
   const add = (type: FbType, start: number, end: number) => {
@@ -357,6 +358,7 @@ export async function busyPeriods(
       for (const o of page) {
         const parsed = o.parsed as ParsedCalendar
         const index = parsed.index
+        if (index.uid === maskUid) continue
         if (index.component === 'VFREEBUSY') {
           for (const [type, s, e] of freeBusyPeriods(parsed.ical)) add(type, s, e)
           continue
