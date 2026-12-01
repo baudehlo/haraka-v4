@@ -182,10 +182,12 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
   })
 
   it('the week starts on the chosen day', async () => {
+    const { view, anchor } = m.state
     await m.setView('week', L('2026-12-02'))
     await m.setFirstDay(0)
     assert.equal(m.firstDay, 0)
     await m.setFirstDay(1)
+    await m.setView(view, anchor)
   })
 
   it('searches events by text, earliest first; nothing matches nothing', async () => {
