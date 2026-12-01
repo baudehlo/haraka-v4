@@ -115,6 +115,19 @@ Severity is CVSS-style reasoning: who can reach it, what they gain, what they ne
 - **Tests:** haraka/test/admin.test.ts `loopback trust needs a loopback Host` (failed before: 200 for a foreign Host).
 - **Residual:** a local process (not a browser) on the host is trusted as before; set a token on shared hosts.
 
+## Open (documented, not changed)
+
+- **O1 Backscatter after acceptance — medium, needs a product decision.** Mail accepted from an unauthenticated
+  port-25 client can still produce a DSN to its (possibly forged) envelope sender: a Sieve `reject`/`ereject` at
+  delivery (deliver/src/service.ts returns `rejected` with a DSN), a store error about the recipient, a failed
+  forward (through SRS back to the original sender), and `NOTIFY=SUCCESS` (with `RET=FULL` the DSN returns the whole
+  message). These follow RFC 3461 and RFC 5429 §2.1, as Postfix and Dovecot do. Options: refuse at RCPT/DATA where
+  the outcome is known (quota, a Sieve reject evaluated before the 250), or drop DSNs for unauthenticated mail whose
+  SPF result was not `pass`. The one place for the second is the DSN enqueue in outbound (`dsn.ts`), with the SPF
+  result carried in the queue item notes.
+- **O2 Autoconfig JSON path decoding.** `/autodiscover/autodiscover.json/v1.0/<email>` with malformed percent-encoding
+  throws in `decodeURIComponent`; the listener answers 500 and logs an error line. No other effect.
+
 ## Checked and sound
 
 | Area | Why it holds | Evidence |
@@ -128,6 +141,7 @@ Severity is CVSS-style reasoning: who can reach it, what they gain, what they ne
 | STARTTLS command injection (server) | plaintext pipelined after STARTTLS is discarded (RFC 3207 §4.2) | smtp/src/server-engine.ts |
 | Outbound TLS | enforcing modes (verify, enforced MTA-STS, DANE, REQUIRETLS) never fall back to cleartext; DANE needs STARTTLS and a TLSA match; certificate name = MX name | outbound/src/transport.ts, smtp/src/client-policy.ts |
 | CORS | JMAP and OAuth answer `*` without credentials; MCP reflects only listed origins | jmap/src/server.ts, mcp/src/http.ts |
+| DAV XML | own parser refuses DOCTYPE and every entity but the five predefined (no XXE, no entity expansion) | dav/src/xml.ts |
 | Autoconfig | addresses match a strict pattern before use; XML and plist values escaped | autoconfig/src/config.ts `parseAddress`, xml.ts |
 | Open relay | only AUTH sets relaying natively; source routes, percent hacks, quoted locals, literals, trailing dots refused on port 25 | haraka/test/session.test.ts `no open relay through…` |
 | XCLIENT / PROXY | XCLIENT only from `[xclient] hosts`, checked against the current peer (a client cannot repeat it); LOGIN= never grants relaying; PROXY only from `proxy_trusted` | session.ts `#xclient`, wire socket-driver |
