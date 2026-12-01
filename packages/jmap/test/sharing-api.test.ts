@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { Principal } from '@haraka/auth'
 import type { AccountId, MailboxId } from '@haraka/core'
+import type { SharingService } from '@haraka/store'
 import { jmapPrincipalId } from '../src/index.ts'
 import { CAST, type Json, type MatrixWorld, matrixWorld, person, T1 } from './matrix/world.ts'
 
@@ -513,6 +514,28 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
       })
       await view.close()
       await until(() => ev.got.slice(seen).find((c) => c[account]?.Email))
+    } finally {
+      await ev.cancel()
+    }
+  })
+
+  it('follows a share granted while the push channel starts', async () => {
+    const { o, account, mailbox } = await owner()
+    // the user's share events are the channel's last read before it follows access changes: share right after it
+    const sharing = w.sharing as { shareEvents: SharingService['shareEvents'] }
+    const read = sharing.shareEvents
+    sharing.shareEvents = async (...args) => {
+      const out = await read.apply(w.sharing, args)
+      sharing.shareEvents = read
+      one(await share(o, account, mailbox, { mayReadItems: true }))
+      return out
+    }
+    const res = await fetch(`${w.url}/jmap/eventsource?types=*&closeafter=no&ping=0`, {
+      headers: { authorization: `Basic ${Buffer.from(`${bob.name}:pw-${bob.id}`).toString('base64')}` },
+    })
+    const ev = events(res)
+    try {
+      await until(() => ev.got.find((c) => c[account]?.Email), 10_000)
     } finally {
       await ev.cancel()
     }

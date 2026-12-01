@@ -1218,6 +1218,20 @@ export class ImapSession {
     const found = await this.#find(cmd.mailbox)
     const { mb, view: store } = found
     if (!mb.selectable) no('Mailbox is not selectable', 'CANNOT')
+    // watch before reading: a change committed while the mailbox is read marks the view dirty instead of going unseen
+    const unwatch = store.watch({ type: 'selected', mailbox: mb.id }, () => this.#beacon(), this.#conn.signal)
+    try {
+      return await this.#opened(cmd, out, found, unwatch)
+    } catch (err) {
+      unwatch()
+      throw err
+    }
+  }
+
+  /** SELECT/EXAMINE once the mailbox is found and watched; the session keeps `unwatch` if it succeeds. */
+  async #opened(cmd: Cmd<'SELECT' | 'EXAMINE'>, out: Response[], found: Found, unwatch: () => void): Promise<Reply> {
+    const q = cmd.params.qresync
+    const { mb, view: store } = found
     const readOnly = cmd.name === 'EXAMINE'
     const sel = await store.select(mb.id, q ? { qresync: this.#qresyncParams(q) } : {}, this.#conn.signal)
     const rights = await store.myRights(mb.id, this.#conn.signal)
@@ -1268,7 +1282,7 @@ export class ImapSession {
     this.#view = view
     this.#state = 'selected'
     this.#conn.submit({ type: 'state', state: 'selected' })
-    this.#unwatch = store.watch({ type: 'selected', mailbox: mb.id }, () => this.#beacon(), this.#conn.signal)
+    this.#unwatch = unwatch
     const writes = !readOnly && hasAnyRight(rights, store.settings.seen === 'shared' ? 'iewts' : 'iewt')
     out.push(tagged(cmd.tag, 'OK', `${cmd.name} completed`, { code: writes ? 'READ-WRITE' : 'READ-ONLY' }))
     return { responses: out }
@@ -1588,6 +1602,8 @@ export class ImapSession {
           this.#log.warn(`notify failed: ${(err as Error).message}`)
         })
     }
+    // a grant while the accounts were read came before this listener
+    this.#acc.onAccess()
     const out: Response[] = []
     if (spec.status) {
       for (const a of accounts)
@@ -1615,17 +1631,24 @@ export class ImapSession {
    */
   async #notifyAccount(view: MailView, prefix: string, known: boolean): Promise<NotifyAccount> {
     const signal = this.#conn.signal
-    const [all, head] = await Promise.all([view.mailboxes(signal), view.changesSince(2n ** 62n, 0, signal)])
-    const own = view === this.#st
-    const subscriptions = own ? await view.subscriptions(signal) : all.filter((m) => m.subscribed).map((m) => m.name)
-    return {
-      view,
-      prefix,
-      cursor: head.highest,
-      names: new Map(known ? all.map((m) => [m.id, m.name]) : []),
-      subscribed: new Set(subscriptions),
-      unwatch: view.watch({ type: 'account' }, () => this.#notifyBeacon(), signal),
-      selectable: all.filter((m) => m.selectable).map((m) => m.id),
+    // watch before reading the cursor: a change committed in between is pulled by the beacon it sends
+    const unwatch = view.watch({ type: 'account' }, () => this.#notifyBeacon(), signal)
+    try {
+      const [all, head] = await Promise.all([view.mailboxes(signal), view.changesSince(2n ** 62n, 0, signal)])
+      const own = view === this.#st
+      const subscriptions = own ? await view.subscriptions(signal) : all.filter((m) => m.subscribed).map((m) => m.name)
+      return {
+        view,
+        prefix,
+        cursor: head.highest,
+        names: new Map(known ? all.map((m) => [m.id, m.name]) : []),
+        subscribed: new Set(subscriptions),
+        unwatch,
+        selectable: all.filter((m) => m.selectable).map((m) => m.id),
+      }
+    } catch (err) {
+      unwatch()
+      throw err
     }
   }
 
@@ -1970,6 +1993,8 @@ export class ImapSession {
     this.#idle = { tag: cmd.tag, started: performance.now() }
     this.#conn.submit({ type: 'mode', mode: 'idle' })
     this.#send([...updates, { type: 'continue', text: 'idling' }])
+    // a beacon during the sync above came before IDLE could act on it
+    if (this.#dirty) this.#idleWork = this.#idleWork.then(() => this.#idleUpdate())
     return null
   }
 
