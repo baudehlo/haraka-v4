@@ -58,7 +58,7 @@ const CONFIG: Config = {
  * `https://` misses spellings browsers still load (`http:host/x`, `\\host/x`, a relative URL of this origin).
  */
 const isRemote = (url: string): boolean => !/^\s*(?:data|blob):/i.test(url)
-const CSS_URL = /url\(\s*(['"]?)(.*?)\1\s*\)/gi
+const CSS_URL = /url\(\s*(?=\S)(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^"'()\s]*))\s*\)/gi
 const CSS_IMPORT = /@import\b[^;]*;?/gi
 
 export function frameCsp(allowRemote: boolean): string {
@@ -91,8 +91,8 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
         p.blocked += 1
         return ''
       })
-      .replace(CSS_URL, (whole, _q: string, url: string) => {
-        if (p.opts.allowRemote || !isRemote(url)) return whole
+      .replace(CSS_URL, (whole, dq?: string, sq?: string, bare?: string) => {
+        if (p.opts.allowRemote || !isRemote(dq ?? sq ?? bare ?? '')) return whole
         p.blocked += 1
         return 'none'
       })

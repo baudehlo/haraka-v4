@@ -56,7 +56,7 @@ const ZONE = /^(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i
 
 /** RFC 5322 §3.3 date-time from an RFC 3339 date keeping its offset. */
 export function rfc5322Date(property: string, date: string): string {
-  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(.*)$/i.exec(date)
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?([\s\S]*)$/i.exec(date)
   const [y, mo, d, h, mi, s] = (m?.slice(1, 7) ?? []).map(Number) as number[]
   const at = new Date(Date.UTC(y as number, (mo as number) - 1, d, h, mi, s))
   if (

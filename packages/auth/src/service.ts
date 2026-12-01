@@ -49,7 +49,7 @@ import type { SaslMechanism } from './sasl.ts'
 import { authFailureSinkRef, directoryServiceRef, saslServiceRef } from './refs.ts'
 import { AdminApi } from './web/admin.ts'
 import { sharingServiceRef } from '@haraka/store'
-import type { ClientInfo } from './web/http.ts'
+import { type ClientInfo, MAX_BODY } from './web/http.ts'
 import { SessionStore } from './web/sessions.ts'
 import { WebAuth } from './web/web-auth.ts'
 
@@ -73,6 +73,8 @@ export interface AuthHttpMount {
   readonly prefix: string
   /** `none`: every route checks its own credentials through `WebAuth.verifyRequest`. */
   readonly auth: 'none'
+  /** The listener refuses larger bodies (haraka `HttpMount.maxBodyBytes`); every auth route reads small JSON or forms. */
+  readonly maxBodyBytes: number
   handle(request: Request, signal: Cancellable, info?: ClientInfo): Promise<Response>
 }
 
@@ -452,7 +454,12 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
   }
   ctx.signal?.addEventListener('abort', () => void close(), { once: true })
 
-  const mount = (prefix: string, handle: AuthHttpMount['handle']): AuthHttpMount => ({ prefix, auth: 'none', handle })
+  const mount = (prefix: string, handle: AuthHttpMount['handle']): AuthHttpMount => ({
+    prefix,
+    auth: 'none',
+    maxBodyBytes: MAX_BODY,
+    handle,
+  })
   const admin = (request: Request, signal: Cancellable, info?: ClientInfo) => adminApi.handle(request, signal, info)
   return {
     name: 'auth',

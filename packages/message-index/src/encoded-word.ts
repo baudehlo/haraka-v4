@@ -33,7 +33,7 @@ export function decodeWords(text: string): string {
   }
   for (const m of text.matchAll(WORD)) {
     const between = text.slice(at, m.index)
-    const charset = (m[1] as string).replace(/\*.*$/, '').toLowerCase()
+    const charset = (m[1] as string).replace(/\*[\s\S]*$/, '').toLowerCase()
     const bytes = wordBytes(m[2] as string, m[3] as string)
     if (pending && /^[ \t\r\n]*$/.test(between)) {
       if (pending.charset === charset) pending.bytes.push(bytes)

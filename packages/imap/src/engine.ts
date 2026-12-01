@@ -31,7 +31,7 @@ export function verbOf(line: Uint8Array | undefined): CommandName | null {
   if (!line) return null
   const words = latin1(line).split(' ', 3)
   const verb = (words[1] === undefined ? '' : words[1].toUpperCase() === 'UID' ? (words[2] ?? '') : words[1])
-    .replace(/[{~].*$/, '')
+    .replace(/[{~][\s\S]*$/, '')
     .toUpperCase()
   return verb ? (verb as CommandName) : null
 }

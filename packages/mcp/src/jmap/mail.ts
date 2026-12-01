@@ -1,3 +1,4 @@
+import { htmlToText as indexedHtmlToText } from '@haraka/message-index'
 import type { JsonSchema } from '../schema.ts'
 import { complete, type Tool, type ToolContext, ToolError, untrusted } from '../tools.ts'
 import { get, type Jmap, type JmapBackend, jmapFor, setErrors, USING, withAccount } from './backend.ts'
@@ -28,9 +29,14 @@ const MAILBOX_REF = 'A mailbox id, a role (inbox, archive, drafts, sent, trash, 
 
 /** `Name <a@b>` or `a@b`. */
 export function parseAddress(text: string): Address {
-  const m = /^\s*(?:"?([^"<]*?)"?\s*)?<([^<>\s]+@[^<>\s]+)>\s*$/.exec(text)
-  if (m) return { name: m[1] ? m[1] : null, email: m[2] as string }
-  const email = text.trim()
+  const t = text.trim()
+  const lt = t.lastIndexOf('<')
+  if (lt >= 0 && t.endsWith('>')) {
+    const name = t.slice(0, lt).trim().replace(/^"/, '').replace(/"$/, '')
+    const email = t.slice(lt + 1, -1)
+    if (!/["<]/.test(name) && /^[^<>\s@]+@[^<>\s]+$/.test(email)) return { name: name || null, email }
+  }
+  const email = t
   if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new ToolError(`not an email address: ${text}`)
   return { name: null, email }
 }
@@ -45,23 +51,12 @@ export function utcDate(text: string): string {
   return new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
-const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
-
 /** A readable text form of an HTML body when a message has no text part. */
-export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
-      if (e[0] === '#')
-        return String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1)))
-      return ENTITIES[e.toLowerCase()] ?? m
-    })
+export const htmlToText = (html: string): string =>
+  indexedHtmlToText(html)
+    .replace(/ {2,}/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-}
 
 const cut = (text: string, max: number) =>
   text.length > max ? { text: text.slice(0, max), truncated: true } : { text, truncated: false }

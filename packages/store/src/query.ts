@@ -1,5 +1,5 @@
 import type { Uid } from '@haraka/core'
-import type { Envelope, IndexedText, SortKeys } from '@haraka/message-index'
+import { dateZone, type Envelope, type IndexedText, type SortKeys } from '@haraka/message-index'
 import type { MessageRow } from './core/tables.ts'
 import { StoreError } from './errors.ts'
 import { hasFlag } from './flags.ts'
@@ -46,13 +46,6 @@ function day(ms: number, tzOffsetMinutes: number): string {
   return new Date(Math.floor((ms + tzOffsetMinutes * 60_000) / DAY_MS) * DAY_MS).toISOString().slice(0, 10)
 }
 
-/** The numeric zone of an RFC 5322 date (`+0200` → 120), or null when it has none. */
-export function headerZone(date: string | null): number | null {
-  const m = /([+-])(\d\d)(\d\d)\s*(?:\(.*\))?\s*$/.exec(date ?? '')
-  if (!m) return null
-  return (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
-}
-
 function indexOf<I>(row: { readonly index?: I }): I {
   if (!row.index) throw new StoreError('STORE_INVARIANT', 'query needs the message index')
   return row.index
@@ -82,7 +75,7 @@ export function matchesQuery(q: SearchQuery, row: QueryRow, now: number): boolea
       if (ms === null) return false
       // RFC 9051 §6.4.4 SENT*: the Date header's own day, "disregarding time and timezone"
       const tz =
-        q.field === 'sentDate' ? (headerZone(indexOf(row).envelope.date) ?? q.tzOffsetMinutes) : q.tzOffsetMinutes
+        q.field === 'sentDate' ? (dateZone(indexOf(row).envelope.date ?? '') ?? q.tzOffsetMinutes) : q.tzOffsetMinutes
       const d = day(ms, tz)
       return q.cmp === 'before' ? d < q.day : q.cmp === 'on' ? d === q.day : d >= q.day
     }

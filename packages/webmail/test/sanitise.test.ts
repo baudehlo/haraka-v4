@@ -43,6 +43,15 @@ test('style elements keep local rules and lose remote URLs and imports', () => {
   assert.doesNotMatch(r.document, /@import/)
 })
 
+test('CSS url() in every quoting is read, and unclosed ones cost linear time', () => {
+  const r = sanitise(
+    `<p style="background:url( 'https://x/a(1).png' )">a</p><p style='background:url("https://x/\\"b.png")'>b</p><p style="x:url(${'\t'.repeat(1 << 16)}">c</p>`,
+    { allowRemote: false },
+  )
+  assert.equal(r.remoteBlocked, 2)
+  assert.doesNotMatch(r.document, /https:\/\/x/)
+})
+
 test('cid: images resolve through the callback; unknown ones are reported', () => {
   const r = sanitise('<img src="cid:logo@x"><img src="cid:%3Cmissing@x%3E">', {
     allowRemote: false,

@@ -402,6 +402,8 @@ export function createManageSieveHandler(opts: SessionOptions): ManageSieveHandl
   const sessions = new Set<ManageSieveSession>()
   return {
     sessions,
+    // RFC 5804 §1.3: TRYLATER
+    refuse: () => Buffer.from('BYE (TRYLATER) "Too many connections"\r\n'),
     createEngine: () => new ManageSieveEngine(opts.engine),
     onOpen(conn) {
       const session = new ManageSieveSession(opts, conn)

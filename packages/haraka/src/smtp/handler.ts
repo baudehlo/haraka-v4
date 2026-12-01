@@ -1,5 +1,11 @@
 import type { TlsInfo } from '@haraka/core'
-import { createServerEngine, type SmtpServerEvent, type SmtpServerInput, type SmtpServerOptions } from '@haraka/smtp'
+import {
+  createServerEngine,
+  type SmtpServerEvent,
+  type SmtpServerInput,
+  type SmtpServerOptions,
+  TOO_MANY_CONNECTIONS,
+} from '@haraka/smtp'
 import type { DriverConnection, Engine, EngineAction, ProtocolHandler, TransportEvent } from '@haraka/wire'
 import { SessionDriver, type SessionEvent, type SmtpRuntime } from './session.ts'
 
@@ -32,6 +38,7 @@ export function createSmtpHandler(
   const drivers = new WeakMap<DriverConnection<SmtpServerInput>, SessionDriver>()
   return {
     createEngine: () => withTlsEvents(createServerEngine(engine)),
+    refuse: () => Buffer.from(TOO_MANY_CONNECTIONS),
     onOpen(conn) {
       const driver = new SessionDriver(rt, conn)
       drivers.set(conn, driver)

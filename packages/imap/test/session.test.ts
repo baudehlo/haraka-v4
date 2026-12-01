@@ -126,6 +126,16 @@ describe('imap session: login policy', () => {
     y.close()
     await s2.close()
   })
+
+  it('the listener cap (any address, IPv6 by /64) refuses with BYE before a session starts', async () => {
+    const server = await startImap({ driver: { connections: { max: 0, perIp: 1 } } })
+    const a = await login(server)
+    const b = new RawImap(server.port)
+    assert.equal(await b.greeting, '* BYE [UNAVAILABLE] Too many connections')
+    assert.equal(server.handler.sessions.size, 1)
+    a.close()
+    await server.close()
+  })
 })
 
 describe('imap session: mailboxes', () => {

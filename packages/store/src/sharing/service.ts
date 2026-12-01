@@ -305,8 +305,16 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
     async resolveGrantee(actor, text, signal) {
       const t = text.trim()
       if (t.toLowerCase() === 'anyone' || t.toLowerCase() === 'authenticated') return 'anyone'
-      const href = /\/principals\/(?:[^/]+\/)*?([^/]+)\/?$/.exec(t)
-      const name = href ? decodeURIComponent(href[1] as string) : t.replace(/^mailto:/i, '')
+      const at = t.indexOf('/principals/')
+      const segments =
+        at < 0
+          ? []
+          : t
+              .slice(at + '/principals/'.length)
+              .replace(/\/$/, '')
+              .split('/')
+      const last = segments.every(Boolean) ? segments.at(-1) : undefined
+      const name = last ? decodeURIComponent(last) : t.replace(/^mailto:/i, '')
       const p = await principals.lookup(name, signal)
       // an operator manages every tenant's accounts (the admin API); checkTarget still refuses other tenants' owners
       const tenant = actor.admin === 'operator' || p?.tenant === actor.tenant

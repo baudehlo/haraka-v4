@@ -23,6 +23,7 @@ export function createPop3Handler(opts: Pop3HandlerOptions): ProtocolHandler<Pop
   const shared = opts.shared ?? createPop3Shared()
   const sessions = new WeakMap<DriverConnection<Pop3Input>, Pop3Session>()
   return {
+    refuse: () => Buffer.from('-ERR [SYS/TEMP] Too many connections\r\n'),
     createEngine() {
       const { limits, timeouts } = opts.config()
       return new Pop3Engine({

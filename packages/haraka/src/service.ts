@@ -36,7 +36,15 @@ export interface ListenSpec {
   /** PROXY v1/v2 from these CIDRs only. */
   readonly proxyTrusted?: readonly string[]
   readonly idleMs?: number
+  /** Open connections on the listener; default `DEFAULT_MAX_CONNECTIONS`, 0 no cap. */
+  readonly maxConnections?: number
+  /** Open connections from one address (IPv6: its /64); default `DEFAULT_MAX_CONNECTIONS_PER_IP`, 0 no cap. */
+  readonly maxConnectionsPerIp?: number
 }
+
+/** Listener caps against connection floods (sec-input SI-4); `[listener:*] max_connections`, `max_connections_per_ip`. */
+export const DEFAULT_MAX_CONNECTIONS = 2000
+export const DEFAULT_MAX_CONNECTIONS_PER_IP = 100
 
 /**
  * A TCP listener the service serves, named as in that service's config (`[listener:imap]`, `[listener:submission]`).
@@ -67,6 +75,11 @@ export interface HttpMount {
   /** Path prefix, e.g. `/jmap`, `/.well-known/jmap`, `/webmail`, `/api/v1`. Longest prefix wins. */
   readonly prefix: string
   readonly auth: 'none' | 'user' | 'operator'
+  /**
+   * The largest request body this mount reads, in bytes; `DEFAULT_MAX_BODY` (1 MiB) when unset. The listener answers
+   * 413 to a larger Content-Length and fails the body stream past it, so no mount buffers an unbounded body.
+   */
+  readonly maxBodyBytes?: number
   /** `client` is always set by the server; optional so mounts can be called directly in tests. */
   handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response>
   /**

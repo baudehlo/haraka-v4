@@ -25,14 +25,52 @@ function entity(name: string): string {
   return ENTITIES[name.toLowerCase()] ?? `&${name};`
 }
 
-/** HTML to plain text for search and preview: drops head, script, style and comments, tags become spaces. */
+const BLOCK = /^(?:p|div|br|li|tr|h\d)$/
+const HIDDEN = new Set(['head', 'script', 'style'])
+
+/** Offset after the `</name>` closing `from`'s element (`\s*` before `>`), or the end of `lower`. */
+function closeOf(lower: string, name: string, from: number): number {
+  for (let at = lower.indexOf(`</${name}`, from); at >= 0; at = lower.indexOf(`</${name}`, at + 2)) {
+    let j = at + 2 + name.length
+    while (j < lower.length && /\s/.test(lower[j] as string)) j++
+    if (lower[j] === '>') return j + 1
+  }
+  return lower.length
+}
+
+/**
+ * HTML to plain text for search and preview: drops head, script, style and comments, tags become spaces (block tags
+ * line breaks). One forward scan: every search starts after the previous one, so unclosed tags cost linear time.
+ */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
-    .replace(/<(head|script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
-    .replace(/<\/?(?:p|div|br|li|tr|h\d)\b[^>]*>/gi, '\n')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (_, n: string) => entity(n))
+  // ASCII only, so offsets in `lower` are offsets in `html`
+  const lower = html.replace(/[A-Z]+/g, (s) => s.toLowerCase())
+  let out = ''
+  let i = 0
+  while (i < html.length) {
+    const lt = html.indexOf('<', i)
+    if (lt < 0) break
+    if (html.startsWith('<!--', lt)) {
+      out += `${html.slice(i, lt)} `
+      const end = html.indexOf('-->', lt + 4)
+      i = end < 0 ? html.length : end + 3
+      continue
+    }
+    const gt = html.indexOf('>', lt + 1)
+    if (gt < 0) break
+    out += html.slice(i, lt)
+    const name = (/^\/?([a-z][a-z0-9]*)/.exec(lower.slice(lt + 1, Math.min(gt, lt + 16)))?.[1] ?? '') as string
+    const closing = lower[lt + 1] === '/'
+    if (!closing && HIDDEN.has(name)) {
+      out += ' '
+      i = closeOf(lower, name, gt + 1)
+      continue
+    }
+    out += BLOCK.test(name) ? '\n' : ' '
+    i = gt + 1
+  }
+  out += html.slice(i)
+  return out.replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (_, n: string) => entity(n))
 }
 
 /** RFC 8970 PREVIEW: whitespace collapsed, at most 256 characters. */

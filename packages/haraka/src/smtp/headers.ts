@@ -117,4 +117,4 @@ export const unfold = (raw: string): string =>
   raw
     .replace(FOLD, '')
     .replace(/^[ \t]+/, '')
-    .replace(/[ \t]+$/, '')
+    .replace(/(?<![ \t])[ \t]+$/, '')
