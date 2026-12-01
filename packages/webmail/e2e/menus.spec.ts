@@ -38,6 +38,18 @@ test('row menu: right-click selects the row and acts on it; on a selected row it
   await expect(menu(page)).toHaveCount(0)
 })
 
+test('Escape right after a right-click closes the menu, even before the menu takes focus', async ({ page }) => {
+  // Frames that never come: effects then run on Preact's 100 ms fallback timer, after the next key press.
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 0
+  })
+  await login(page)
+  await rows(page).nth(1).click({ button: 'right' })
+  await page.keyboard.press('Escape')
+  await expect(menu(page)).toHaveCount(0)
+  await expect(rows(page).nth(1)).toHaveClass(/cursor/)
+})
+
 test('row menu by keyboard: Shift+F10 and the context-menu key, arrows, a submenu, Enter, Escape', async ({
   page,
   request,

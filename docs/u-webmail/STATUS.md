@@ -9,7 +9,7 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 2. App shell: **done** (see below).
 3. Mail: **done** (see below).
 4. Calendar: **done** (see below).
-5. Contacts: three panes, detail card with recent mail and events.
+5. Contacts: **done** (see below).
 6. Polish.
 
 ## Step 1: context menus
@@ -64,6 +64,9 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 - Playwright, real suite: VIPs from the contact menu to the VIPs tab.
 - Playwright, real suite (`e2e/suite/calview.suite.ts`): Monday start, shading, scroll to working hours, zone and
   now labels, week start choice; mini month and view keys; the popover (details, focus, Edit, Delete).
+- Playwright, real suite (`e2e/suite/people.suite.ts`): letters, VIP toggle and group, recent mail to the thread,
+  Invite to an upcoming event shown on the card and opening the calendar day.
+- node: `recentWith`, `upcomingWith`, the VIPs view.
 - node: list options and `canUndo` in `test/mail.test.ts`; VIPs in `test/contacts-model.test.ts`; `relativeAge`.
 - node: `latestMessage` in `test/mail.test.ts`; `search` in `test/calendar-model.test.ts`.
 
@@ -78,6 +81,13 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 - Event popover on click or Enter: calendar, title, when with length, location, repeats, replies; Edit/Open, Delete;
   Escape returns focus to the event.
 
+## Step 5: contacts
+
+- Groups in the sidebar (All contacts, VIPs, address books); letter headers in the list; the card: large avatar, VIP
+  toggle, Write, Invite, Call, Edit, Delete; details; Recent mail (5, with Find all conversations) and Upcoming events
+  (5 within 90 days), each a link.
+- Model: `MailModel.recentWith`, `CalendarModel.upcomingWith`, `ContactsModel.show({ vip })`.
+
 ## Fixed: the keyboard e2e flake
 
 `u` right after `j` in the reading view could leave the conversation open. The address sync (keeps `#…/thread/<id>`
@@ -88,6 +98,11 @@ race of the same shape: `moveCursor` decided to open the next thread from the st
 closed meanwhile reopened (`src/state/mail.ts`). Tests: `e2e/mail.spec.ts` "u right after j" (frames stubbed so
 effects run on Preact's 100 ms fallback; failed 1 of 3 on the old code, passes 10 of 10 with the keyboard test),
 the node `moveCursor` test (fails on the old code).
+
+A third race of the same family: the menu's key and click listeners were registered in an effect, so an Escape
+right after a right-click reached the app instead of the menu and left it open (one full-run failure). They are now
+registered in a layout effect, before the next event. Test: `e2e/menus.spec.ts` "Escape right after a right-click"
+(fails 3 of 3 on the old code with frames stubbed).
 
 ## Re-run
 

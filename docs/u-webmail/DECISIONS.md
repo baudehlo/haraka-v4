@@ -141,3 +141,18 @@ click as before (one line in `CalendarScreen`: `onOpen={show}` → `open`).
 
 **UW27. New event in another account's calendars** is in the Options menu (and `c`), shown only when the owner
 allows writing; the sidebar button is for the user's own calendars.
+
+## Contacts (step 5)
+
+**UW28. Three panes.** The sidebar holds the groups (All contacts, VIPs, then the address books), the list has letter
+headers (by the sort key: surname, else the name), and the detail card has a large avatar, a VIP toggle, Write,
+Invite (a new event with them), Call (a `tel:` link) and Edit/Delete, the details, then "Recent mail" (the latest five
+conversations from, to or cc them, with "Find all conversations") and "Upcoming events" (the next five within 90
+days with them as a participant). Fastmail's "Recent" group, Message (SMS) and "Autosaved"/"No group" are left out:
+no recent-contacts store, no SMS, and the contacts model has no groups (UW7).
+
+**UW29. VIP view client-side.** RFC 9610 has no keyword filter for ContactCard/query, so the VIPs view filters the
+loaded cards; `vipAddresses()` reads every card's emails and keywords for the mail tab.
+
+**UW30. Upcoming events per address.** The server expands repeating events only for one condition with `after`
+and `before`, so `upcomingWith` runs one query per address (`participant` condition) and merges them.

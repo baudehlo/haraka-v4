@@ -135,7 +135,8 @@ export function MenuHost(): JSX.Element | null {
     addEventListener('keydown', menuKey)
     return () => removeEventListener('keydown', menuKey)
   }, [])
-  useEffect(() => {
+  // a layout effect: the listeners must be there before the next key or click, not after the next paint
+  useLayoutEffect(() => {
     if (open === null) return
     const outside = (e: Event): void => {
       if (!(e.target instanceof Element && e.target.closest('.ctx-menu'))) closeMenu()

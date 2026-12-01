@@ -7,3 +7,4 @@
 - feat(webmail): full-width list, tabs, message cards
 - feat(webmail): calendar week start, mini month, popover
 - fix(webmail): u right after j reopened the conversation
+- feat(webmail): contacts card with recent mail and events

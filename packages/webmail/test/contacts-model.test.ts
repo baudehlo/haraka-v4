@@ -268,13 +268,16 @@ describe('ContactsModel against the real server (JMAP Contacts on the groupware 
     await fresh.remove(a.id)
   })
 
-  it('VIPs: the VIP keyword on a card (CATEGORIES in vCard), its addresses listed; other keywords kept', async () => {
+  it('VIPs: the VIP keyword on a card (CATEGORIES in vCard), its addresses listed, the VIPs view', async () => {
     const book = m.defaultBook()?.id as string
     const id = await m.create({ ...emptyCardForm(book), given: 'Vera', emails: [{ value: 'Vera@X.test', label: '' }] })
     assert.deepEqual(await m.vipAddresses(), [])
     await m.setVip(id, true)
     assert.equal((await m.card(id)).keywords?.VIP, true)
     assert.deepEqual(await m.vipAddresses(), ['vera@x.test'])
+    await m.show({ vip: true })
+    assert.deepEqual(names(), ['Vera'])
+    await m.show({ vip: false })
     await m.setVip(id, false)
     assert.deepEqual(await m.vipAddresses(), [])
     await m.remove(id)

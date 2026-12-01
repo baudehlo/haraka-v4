@@ -203,9 +203,10 @@ export class CalendarModel {
   }
 
   /** The occurrences of `[start, end)` (local ms in the display zone), expanded by the server. */
-  async occurrences(start: number, end: number): Promise<Occurrence[]> {
+  async occurrences(start: number, end: number, also: Record<string, string> = {}): Promise<Occurrence[]> {
     const q = await this.client.call<QueryResponse>('CalendarEvent/query', {
-      filter: { after: toLocal(start), before: toLocal(end) },
+      // one condition: the server expands repeating events only for a single after/before condition
+      filter: { after: toLocal(start), before: toLocal(end), ...also },
       expandRecurrences: true,
       timeZone: this.zone,
     })
@@ -220,6 +221,20 @@ export class CalendarModel {
         }),
       )
     return (await Promise.all(chunks)).flatMap((r) => r.list.map((e) => occurrenceOf(e, this.zone)))
+  }
+
+  /** The next occurrences (within `days`) of events with any of these people as participants, earliest first. */
+  async upcomingWith(addresses: readonly string[], limit = 5, days = 90): Promise<Occurrence[]> {
+    if (addresses.length === 0) return []
+    const from = this.today()
+    const lists = await Promise.all(
+      addresses.map((participant) => this.occurrences(from, from + days * DAY_MS, { participant })),
+    )
+    const byId = new Map(lists.flat().map((o) => [o.id, o]))
+    return [...byId.values()]
+      .filter((o) => o.end > wallOf(this.#now(), this.zone))
+      .toSorted((a, b) => a.start - b.start)
+      .slice(0, limit)
   }
 
   /** Events whose text matches `text` (the server's text filter), each at its first start, earliest first. */

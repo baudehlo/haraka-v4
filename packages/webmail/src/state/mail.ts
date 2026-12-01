@@ -632,6 +632,22 @@ export class MailModel {
     }
   }
 
+  /** The latest conversations with any of these addresses (from or to), newest first, for a contact's card. */
+  async recentWith(addresses: readonly string[], limit = 5): Promise<readonly Email[]> {
+    if (addresses.length === 0) return []
+    const conditions = addresses.flatMap((a) => [{ from: a }, { to: a }, { cc: a }])
+    const b = this.client.batch()
+    const q = b.call<QueryResponse>('Email/query', {
+      filter: { operator: 'OR', conditions },
+      sort: [{ property: 'receivedAt', isAscending: false }],
+      collapseThreads: true,
+      limit,
+    })
+    const g = b.call<GetResponse<Email>>('Email/get', { '#ids': q.ref('/ids'), properties: LIST_PROPERTIES })
+    await b.send()
+    return (await g.result).list
+  }
+
   /**
    * The latest message of `rep`'s thread that is not a draft, with its bodies: a reply or forward from the list
    * without opening the thread.
