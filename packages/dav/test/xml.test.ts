@@ -61,6 +61,11 @@ describe('parseXml', () => {
   ] as const)
     it(`refuses ${name}`, () => assert.throws(() => parseXml(doc), XmlError))
 
+  it('checks duplicate attributes in linear time (one tag with 100,000 attributes)', () => {
+    const attrs = Array.from({ length: 100_000 }, (_, i) => ` a${i}=""`).join('')
+    assert.equal(Object.keys(parseXml(`<x${attrs}/>`).attrs).length, 100_000)
+  })
+
   it('refuses deep nesting', () => {
     assert.throws(() => parseXml(`${'<a>'.repeat(100)}${'</a>'.repeat(100)}`), /nested/)
   })

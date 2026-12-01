@@ -70,6 +70,16 @@ describe('content lines', () => {
   ] as const)
     it(`refuses ${why}`, () => invalid(() => parseContentLine(raw, 1), 'syntax'))
 
+  it('reads a line with 100,000 parameters in linear time, merging repeated names in order', () => {
+    const many = ';P=1'.repeat(100_000)
+    assert.equal(parseContentLine(`X-A${many}:x`, 1).params.length, 100_000)
+    const cal = parseICalendar(enc(`BEGIN:VCALENDAR\r\nX-A;P=a,b;Q=c;P=d${many}:x\r\nEND:VCALENDAR\r\n`))
+    const merged = cal[1].find((x) => x[0] === 'x-a')
+    const p = (merged?.[1] as Record<string, string[]>).p as string[]
+    assert.deepEqual([p.length, ...p.slice(0, 4)], [100_003, 'a', 'b', 'd', '1'])
+    assert.equal((merged?.[1] as Record<string, string>).q, 'c')
+  })
+
   it('accepts HTAB and C1 code points, which the grammars allow', () => {
     assert.equal(parseContentLine('NOTE:a\tb\u0085c', 1).value, 'a\tb\u0085c')
   })

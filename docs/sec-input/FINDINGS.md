@@ -23,6 +23,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-7 | Medium (5.3) | SMTP header block re-read per chunk (quadratic in the head up to 1 MiB) | Fixed: scan only the new chunk and 3 bytes before it |
 | SI-8 | Medium (5.8) | Outbound tried every MX host and address the recipient domain's DNS listed | Fixed: `mx_address_limit` (RFC 5321 §5.1) |
 | SI-9 | Low (3.7) | Milter modifications collected without a bound; packets re-joined per chunk | Fixed: 64 MiB per reply; linear packet reader |
+| SI-10 | High (7.5) | Quadratic parsing of repeated iCalendar/vCard parameters and of XML attributes (iMIP from anyone) | Fixed: append in place, sticky parameter regex, Set of attribute names |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -247,3 +248,25 @@ covers every site. Findings stay in this repo (no public issues).
   is destroyed), MTA-STS policies (64 KiB, text/plain only), outbound SMTP replies (4096-octet lines, a line count
   limit, per-stage deadlines). **Residual:** rspamd, ClamAV and OIDC discovery responses are read whole, bounded only
   by their timeouts; all three are operator-configured backends.
+
+## SI-10 Quadratic work per repeated token in the iCalendar, vCard and DAV XML parsers — High
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H = 7.5 for iCalendar (an iMIP invitation from any sender is parsed
+  at delivery); the DAV XML part needs a DAV login (PR:L, 6.5).
+- **Class:** a loop over the tokens of one line or tag that does work proportional to what it already read.
+  - Content lines: each parameter's name was matched on `raw.slice(i)` (a copy of the rest of the line), and
+    `jcalParams` merged a repeated parameter name by copying its whole list. Measured: one 1 MB line of `;P=1`
+    repeated took 98 s to parse as iCalendar and 68 s as vCard; it now takes 74 ms and 94 ms.
+  - DAV XML: each attribute was checked against every earlier one of its tag; 40,000 attributes (390 KB of a 4 MiB
+    body) took 5.4 s.
+- **Fix:** a sticky regex matched at the cursor; one list per parameter name, appended in place; a Set of the tag's
+  attribute names.
+- **Tests:** `packages/groupware/test/codec-icalendar.test.ts` `reads a line with 100,000 parameters in linear time`;
+  `packages/dav/test/xml.test.ts` `checks duplicate attributes in linear time`.
+- **Checked and sound:** folded lines, nested components (20,000 deep), 50,000 components, long escapes and lists,
+  unterminated quotes; DAV XML refuses DOCTYPE and every entity but the predefined five and character references (no
+  XXE, no expansion bombs), caps nesting at 64 and bodies at 4 MiB. The RRULE engine bounds each expansion (2,000,000
+  steps, a 100,000 instance limit, impossible rules skipped); the worst object found costs about 1.5 s
+  (`FREQ=SECONDLY` with 300 overrides, or every BYxxx list at its maximum).
+- **Residual risk:** that 1.5 s per object is CPU one iMIP message can still ask for; a per-message budget across the
+  parse (instead of per expansion) would lower it.

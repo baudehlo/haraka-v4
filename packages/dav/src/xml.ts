@@ -129,6 +129,7 @@ export function parseXml(input: string | Uint8Array): XmlElement {
     if (!NAME.test(qname)) throw new XmlError(`bad element name ${qname}`)
     j += qname.length
     const raw: [string, string][] = []
+    const seen = new Set<string>()
     for (;;) {
       const ws = /^\s*/.exec(s.slice(j, j + 256)) as RegExpExecArray
       j += ws[0].length
@@ -145,7 +146,8 @@ export function parseXml(input: string | Uint8Array): XmlElement {
       if (end === -1) throw new XmlError('unterminated attribute value')
       const value = s.slice(start, end)
       if (value.includes('<')) throw new XmlError('"<" in an attribute value')
-      if (raw.some(([n]) => n === name)) throw new XmlError(`duplicate attribute ${name}`)
+      if (seen.has(name)) throw new XmlError(`duplicate attribute ${name}`)
+      seen.add(name)
       // XML 1.0 §3.3.3: white space characters in attribute values become spaces
       raw.push([name, decodeEntities(value.replace(/[\t\n]/g, ' '))])
       j = end + 1
