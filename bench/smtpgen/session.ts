@@ -19,7 +19,13 @@ export interface LoadOptions {
   procs: number
   starttls: boolean
   smtps: boolean
+  /** 0: every message to user@example.com; n: messages cycle through user0@example.com … user<n-1>@example.com */
+  rcpts: number
 }
+
+let rcptSeq = 0
+/** the next recipient, cycling through `rcpts` accounts */
+export const nextRcpt = (rcpts: number) => (rcpts > 0 ? `user${rcptSeq++ % rcpts}@example.com` : 'user@example.com')
 
 type Phase = 'banner' | 'ehlo' | 'starttls' | 'mail' | 'rcpt' | 'data' | 'pipe' | 'dot' | 'quit'
 
@@ -58,7 +64,7 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
       if (opt.pipe) {
         phase = 'pipe'
         pending = 3
-        write('MAIL FROM:<sender@example.net>\r\nRCPT TO:<user@example.com>\r\nDATA\r\n')
+        write(`MAIL FROM:<sender@example.net>\r\nRCPT TO:<${nextRcpt(opt.rcpts)}>\r\nDATA\r\n`)
       } else {
         phase = 'mail'
         write('MAIL FROM:<sender@example.net>\r\n')
@@ -110,7 +116,7 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
             return
           }
           phase = 'rcpt'
-          write('RCPT TO:<user@example.com>\r\n')
+          write(`RCPT TO:<${nextRcpt(opt.rcpts)}>\r\n`)
           return
         case 'rcpt':
           if (code !== '250') {

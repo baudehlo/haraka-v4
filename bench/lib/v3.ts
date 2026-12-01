@@ -15,10 +15,10 @@ export const noopCount = 50
 
 /** the plugin sets of 05 §8.4 item 2; config as in 05 §1 */
 export const instances: Instance[] = [
-  { name: 'none', port: 2525, plugins: ['perfstats', 'rcpt_to.in_host_list', 'queue_drain'] },
+  { name: 'none', port: 40525, plugins: ['perfstats', 'rcpt_to.in_host_list', 'queue_drain'] },
   {
     name: 'real',
-    port: 2526,
+    port: 40526,
     plugins: [
       'perfstats',
       'process_title',
@@ -39,7 +39,7 @@ export const instances: Instance[] = [
   },
   {
     name: 'noop50',
-    port: 2527,
+    port: 40527,
     plugins: [
       'perfstats',
       ...Array.from({ length: noopCount }, (_, i) => `noop_${i}`),
@@ -47,7 +47,7 @@ export const instances: Instance[] = [
       'queue_drain',
     ],
   },
-  { name: 'tls', port: 2528, plugins: ['perfstats', 'tls', 'rcpt_to.in_host_list', 'queue_drain'], tls: true },
+  { name: 'tls', port: 40528, plugins: ['perfstats', 'tls', 'rcpt_to.in_host_list', 'queue_drain'], tls: true },
 ]
 
 export const v3Dir = path.join(import.meta.dirname, '..', 'v3')

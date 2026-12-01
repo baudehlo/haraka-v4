@@ -14,6 +14,7 @@ export const defaults: LoadOptions = {
   procs: 1,
   starttls: false,
   smtps: false,
+  rcpts: 0,
 }
 
 /** `key=value` arguments as in the research scripts: `port=2525 conns=50 pipe=1` */

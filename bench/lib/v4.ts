@@ -9,8 +9,8 @@ export const v4Root = path.join(repo, '.work', 'bench-v4')
 export const v4Cli = path.join(repo, 'packages', 'haraka', 'src', 'cli.ts')
 const fixtures = path.join(repo, 'test', 'fixtures', 'tls')
 
-/** v4 listens in s-server's port range, one port per plugin set, so a v3 instance can stay up beside it. */
-export const v4Port = (inst: Instance) => 21500 + instances.indexOf(inst)
+/** v4 listens in the bench port range (40500–40999), one port per plugin set, so a v3 instance can stay up beside it. */
+export const v4Port = (inst: Instance) => 40500 + instances.indexOf(inst)
 
 /** v3 plugins v4 replaces natively: the `tls` plugin is STARTTLS, which the v4 listener does itself. */
 const NATIVE = new Set(['tls'])
