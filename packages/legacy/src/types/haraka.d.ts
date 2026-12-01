@@ -31,6 +31,14 @@ declare module 'haraka-constants' {
   export default constants
 }
 
+declare module 'haraka-net-utils' {
+  /** v3's MX value (lib/HarakaMx.js): parses an object, `host[:port]`, `[ip]:port` or an smtp/lmtp URL. */
+  export class HarakaMx {
+    constructor(mx?: unknown, domain?: string)
+    [k: string]: any
+  }
+}
+
 declare module 'haraka-notes' {
   class Notes {
     constructor(notes?: object)

@@ -1,24 +1,18 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 plugin objects are untyped
-import type {
-  Action,
-  Decision,
-  PluginDefinition,
-  PluginBinding,
-  RecordedDecision,
-  Session,
-  Transaction,
-} from '@haraka/core'
+import type { Action, Decision, PluginDefinition, PluginBinding, Session, Transaction } from '@haraka/core'
 import { PluginError } from '@haraka/core'
 import {
+  type AddressShape,
   HookRunner,
+  hmailFor,
   type LegacyHookTarget,
   type LegacyResult,
   legacyDecision,
   Plugin,
-  toShape,
-  type AddressShape,
 } from '@haraka/legacy'
+import type { DeliveryAttempt } from '@haraka/queue'
 import constants from 'haraka-constants'
+import { type V3Target, v3Hooks } from './hooks.ts'
 
 const { cont, ok } = constants
 
@@ -68,69 +62,11 @@ export function bindLegacy(target: Session | object, binding: CompatBinding): vo
   compat.set(target, binding.connection)
 }
 
-const v3Params = (params: Readonly<Record<string, string | true>>) => {
-  const out: Record<string, string | null> = {}
-  for (const [k, v] of Object.entries(params)) out[k] = v === true ? null : v
-  return out
-}
-
-type Ctx = { readonly session?: Session | null; readonly txn?: Transaction | null; readonly server?: object | null }
-
-/**
- * v3's positional hook params (connection.js `run_hooks` calls), built from the v4 arguments and the compat
- * transaction. Addresses are re-shaped per plugin (02 §5.4).
- */
-function paramsFor(hook: string, args: readonly unknown[], conn: Record<string, any>, shape: AddressShape): unknown {
-  const shaped = (a: unknown) => toShape(a, shape)
-  const txn = conn.transaction
-  switch (hook) {
-    case 'mail':
-      return [shaped(txn.mail_from), v3Params(args[1] as Record<string, string | true>)]
-    case 'rcpt': {
-      const rcpt = txn.rcpt_to[txn.rcpt_to.length - 1]
-      return [shaped(rcpt), v3Params((args[0] as { params: Record<string, string | true> }).params)]
-    }
-    case 'rcpt_ok':
-      return shaped(txn.rcpt_to[txn.rcpt_to.length - 1])
-    case 'unrecognized_command':
-      return [args[0], args[1]]
-    case 'queue_ok':
-      return (args[0] as { text?: string } | undefined)?.text
-    case 'init_master':
-    case 'init_child':
-      return conn
-    case 'deny':
-      return denyParams(args[0] as RecordedDecision)
-    default:
-      return args[0]
-  }
-}
-
-const {
-  deny: DENY,
-  denysoft: DENYSOFT,
-  denydisconnect: DENYDISCONNECT,
-  denysoftdisconnect: DENYSOFTDISCONNECT,
-} = constants
-
-/**
- * v3 `deny` params (plugins.js run_next_hook): `[retval, msg, plugin, method, params, hook]`. A legacy refusal keeps
- * its own verdict; a native one maps back to the v3 constant its action and disconnect flag stand for.
- */
-function denyParams(denied: RecordedDecision): unknown[] {
-  const v3 = legacyVerdicts.get(denied.decision)
-  const d = denied.decision as { action: string; text?: unknown; disconnect?: boolean }
-  const retval =
-    v3?.retval ??
-    (d.action === 'reject' ? (d.disconnect ? DENYDISCONNECT : DENY) : d.disconnect ? DENYSOFTDISCONNECT : DENYSOFT)
-  return [
-    retval,
-    v3 ? v3.msg : d.text,
-    denied.decidedBy.plugin,
-    v3?.method ?? denied.decidedBy.hook,
-    null,
-    denied.decidedBy.hook,
-  ]
+type Ctx = {
+  readonly session?: Session | null
+  readonly txn?: Transaction | null
+  readonly server?: object | null
+  readonly delivery?: DeliveryAttempt
 }
 
 /** A receipt for v3 `queue`/`queue_outbound` OK: the plugin's msg becomes the 250 text (connection.js queue_msg). */
@@ -141,7 +77,7 @@ const receipt = (conn: Record<string, any>, msg: unknown) => ({
 
 /**
  * A v3 plugin as one kernel definition (00 §5.1), so legacy and native plugins interleave in config/plugins order.
- * Each hook runs the plugin's methods through the faithful v3 runner on the session's compat Connection. The verdict
+ * Each hook runs the plugin's methods through the faithful v3 runner on the compat object v3 passed (`v3Hooks`). The verdict
  * is kept beside the decision so the SMTP session answers with the v3 reply table, oddities included. A crash under
  * on_error=tempfail is rethrown as a PluginError so the kernel answers it like a native crash.
  */
@@ -152,43 +88,60 @@ export function legacyPluginDefinition(
 ): PluginDefinition<Record<string, never>> {
   const onError = () => binding.on_error ?? 'tempfail'
   const runner = new HookRunner({ onError })
+  const signatures = v3Hooks(legacyVerdicts)
   const hooks: Record<string, (ctx: Ctx, ...args: unknown[]) => unknown> = {}
   for (const [hook, methods] of Object.entries(plugin.hooks)) {
     const info = table[hook]
-    if (info === undefined) continue
+    const sig = signatures[hook]
+    if (info === undefined || sig === undefined) continue
     for (const method of methods) runner.register(hook, plugin as never, method)
     const allowed = new Set(info.decisions ?? [])
-    const settle = (r: LegacyResult | null, conn: Record<string, any>): unknown => {
+    const settle = (r: LegacyResult | null, on: Record<string, any>, args: readonly unknown[]): unknown => {
       if (r?.failure !== undefined) throw new PluginError(plugin.name, hook, r.failure)
-      if (info.kind === 'transform') return conn.capabilities
+      if (info.kind === 'transform') return on.capabilities
       if (r === null || r.retval === cont) return undefined
-      if (info.kind === 'provide' && r.retval === ok) {
-        if (hook === 'queue' || hook === 'queue_outbound') return receipt(conn, r.msg)
-        if (hook === 'lookup_rdns') return r.msg
-      }
       if (info.kind !== 'decide' && info.kind !== 'provide') return undefined
-      const decision: Decision | undefined =
-        hook === 'unrecognized_command' && r.retval === ok
-          ? { action: 'reply', reply: { code: 0, lines: [] } }
-          : legacyDecision(hook, r)
-      if (decision === undefined) return undefined
+      const answer = sig.answer
+        ? sig.answer(r, args)
+        : info.kind === 'provide' && r.retval === ok
+          ? provided(hook, on, r.msg)
+          : hook === 'unrecognized_command' && r.retval === ok
+            ? ({ action: 'reply', reply: { code: 0, lines: [] } } as Decision)
+            : legacyDecision(hook, r)
+      if (!isDecision(answer)) return answer
+      const decision = answer
       // A verdict the hook cannot carry natively (`OK` on noop) keeps the chain going; the table gives it no reply of its own.
       if (!allowed.has(decision.action)) return undefined
       legacyVerdicts.set(decision, r)
       return decision
     }
     hooks[hook] = (ctx, ...args) => {
-      const conn = compat.get((ctx.session ?? ctx.server) as object) as CompatBinding['connection']
+      const on = targetOf(sig.on, ctx, plugin.address_shape)
+      if (on === undefined) throw new Error(`${plugin.name}: no v3 ${sig.on} for ${hook} in this context`)
+      const hookArgs = info.kind === 'transform' ? args.slice(1) : args
+      if (info.kind === 'transform') on.capabilities = [...(args[0] as string[])]
       // Observe hooks run after the reply, possibly beside the next phase: a child view keeps their chain state apart.
-      const on = info.kind === 'observe' ? Object.create(conn) : conn
-      if (info.kind === 'transform') conn.capabilities = [...(args[0] as string[])]
-      const r = runner.run(
-        hook,
-        on,
-        paramsFor(hook, info.kind === 'transform' ? args.slice(1) : args, conn, plugin.address_shape),
-      )
-      return r instanceof Promise ? r.then((x) => settle(x, conn)) : settle(r, conn)
+      const target = info.kind === 'observe' ? Object.create(on) : on
+      const r = runner.run(hook, target, sig.params(hookArgs, on, plugin.address_shape))
+      return r instanceof Promise ? r.then((x) => settle(x, on, hookArgs)) : settle(r, on, hookArgs)
     }
   }
   return { kind: 'plugin', name: plugin.name, hooks: hooks as never }
+}
+
+const isDecision = (v: unknown): v is Decision =>
+  typeof v === 'object' && v !== null && typeof (v as { action?: unknown }).action === 'string'
+
+/** What a v3 `provide` hook's OK gives: a queue receipt, or the rDNS name. */
+function provided(hook: string, on: Record<string, any>, msg: unknown): unknown {
+  if (hook === 'queue' || hook === 'queue_outbound') return receipt(on, msg)
+  if (hook === 'lookup_rdns') return msg
+  return undefined
+}
+
+/** The compat object a v3 hook runs on, from the context the kernel runs it in. */
+function targetOf(kind: V3Target, ctx: Ctx, shape: AddressShape): Record<string, any> | undefined {
+  if (kind === 'hmail') return ctx.delivery ? (hmailFor(ctx.delivery, shape) as never) : undefined
+  const key = kind === 'server' ? ctx.server : ctx.session
+  return key ? compat.get(key) : undefined
 }

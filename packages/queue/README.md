@@ -37,7 +37,8 @@ deliver step lease from it.
   `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
   `V3QueueFileName`.
 - `OutboundHooks`: the v3 hooks `pre_send_trans_email`, `send_email`, `get_mx`, `deferred`, `bounce`, `delivered`,
-  and the new `route`, `tls_policy`, `delayed`.
+  and the new `route`, `tls_policy`, `delayed`. `bounce` is a decide hook (`discard`: no DSN); `deferred`
+  allows `discard` and `tempfail` with `retryAfter`.
 
 ## Configuration
 
