@@ -157,6 +157,7 @@ describe('Autodiscover', () => {
       (await request('/autodiscover/autodiscover.json/v1.0/bob@other.test?Protocol=AutodiscoverV1')).status,
       404,
     )
+    assert.equal((await request('/autodiscover/autodiscover.json/v1.0/%E0%A4%A?Protocol=AutodiscoverV1')).status, 404)
   })
 })
 

@@ -115,6 +115,20 @@ Severity is CVSS-style reasoning: who can reach it, what they gain, what they ne
 - **Tests:** haraka/test/admin.test.ts `loopback trust needs a loopback Host` (failed before: 200 for a foreign Host).
 - **Residual:** a local process (not a browser) on the host is trusted as before; set a token on shared hosts.
 
+## F8 The HTTPS listener ignored `tls.ini min_version` — low
+
+- **Class:** TLS protocol floor per listener.
+- **Root cause:** SMTP/IMAP/POP3 listeners took `tls.ini [main] min_version`; the shared HTTP(S) listener (JMAP,
+  webmail, admin, DAV, OAuth) used Node's default (TLS 1.2), so `min_version = TLSv1.3` left HTTPS at 1.2.
+- **Fix:** `startHttp` takes `tls.minVersion` for the server and every SNI context; create-server passes the ini value.
+- **Tests:** haraka/test/admin.test.ts `the HTTPS listener honours tls.ini min_version` (failed before: TLSv1.2).
+
+## F9 Malformed percent-encoding in the autodiscover JSON path answered 500 — low
+
+- **Root cause:** `decodeURIComponent` on the path segment threw; the listener logged an error and answered 500.
+- **Fix:** autoconfig `safeDecode`: an undecodable address matches nothing (404).
+- **Tests:** autoconfig/test/service.test.ts (malformed segment → 404).
+
 ## Open (documented, not changed)
 
 - **O1 Backscatter after acceptance — medium, needs a product decision.** Mail accepted from an unauthenticated
@@ -125,8 +139,6 @@ Severity is CVSS-style reasoning: who can reach it, what they gain, what they ne
   the outcome is known (quota, a Sieve reject evaluated before the 250), or drop DSNs for unauthenticated mail whose
   SPF result was not `pass`. The one place for the second is the DSN enqueue in outbound (`dsn.ts`), with the SPF
   result carried in the queue item notes.
-- **O2 Autoconfig JSON path decoding.** `/autodiscover/autodiscover.json/v1.0/<email>` with malformed percent-encoding
-  throws in `decodeURIComponent`; the listener answers 500 and logs an error line. No other effect.
 
 ## Checked and sound
 
