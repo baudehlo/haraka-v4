@@ -129,6 +129,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(imap,jmap): subscribe before reading state
 - fix(wire): keep sockets paused until TLS owns them
 - fix(imap): inflate commands pipelined behind COMPRESS
+- feat(wire): protocol trace of client input, close reason
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me
