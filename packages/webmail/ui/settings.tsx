@@ -25,6 +25,7 @@ const TABS = [
   ['appearance', 'Appearance'],
   ['notifications', 'Notifications'],
   ['apps', 'Connected apps'],
+  ['sessions', 'Sign out everywhere'],
   ['delegation', 'Delegation'],
   ['filters', 'Filters'],
   ['shortcuts', 'Keyboard shortcuts'],
@@ -56,11 +57,40 @@ export function Settings({ tab }: { tab: string }): JSX.Element {
         {current === 'appearance' ? <Appearance /> : null}
         {current === 'notifications' ? <Notifications /> : null}
         {current === 'apps' ? <ConnectedApps /> : null}
+        {current === 'sessions' ? <SignOutEverywhere /> : null}
         {current === 'delegation' ? <DelegationSettings /> : null}
         {current === 'filters' ? <Filters /> : null}
         {current === 'shortcuts' ? <ShortcutTable /> : null}
       </div>
     </section>
+  )
+}
+
+function SignOutEverywhere(): JSX.Element {
+  const { auth, model } = useApp()
+  const [busy, setBusy] = useState(false)
+  const run = async (): Promise<void> => {
+    if (!window.confirm('Sign out everywhere? You will need to sign in again on every device.')) return
+    setBusy(true)
+    try {
+      await auth.signOutEverywhere()
+      window.location.reload()
+    } catch (err) {
+      model.notify((err as Error).message, true)
+      setBusy(false)
+    }
+  }
+  return (
+    <div>
+      <h2>Sign out everywhere</h2>
+      <p class="muted">
+        Signs out every browser and device on this account, this one too, disconnects connected apps and revokes app
+        passwords. Your password stays. Use it when a device is lost or you think someone else signed in.
+      </p>
+      <button type="button" class="danger" disabled={busy} onClick={() => void run()}>
+        Sign out everywhere
+      </button>
+    </div>
   )
 }
 

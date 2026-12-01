@@ -15,6 +15,7 @@ import type {
   DirectoryBackend,
   Principal,
   ScramSecrets,
+  TokenLiveness,
   TokenVerifier,
 } from '../directory.ts'
 import type { AuthFailureReason, AuthResult, SaslContext } from '../sasl.ts'
@@ -37,6 +38,23 @@ export interface AuthenticatorOptions {
   readonly tokens?: readonly TokenVerifier[]
   readonly policy?: Partial<AuthPolicy>
   readonly now?: () => number
+  /** The principal's credential generation (`SessionStore.generation`); without it a login lasts while enabled. */
+  readonly generation?: (principal: PrincipalId, signal?: Cancellable) => Promise<number>
+}
+
+/** What a successful login rests on, for `Authenticator.current`. */
+export interface LoginBasis {
+  readonly authzid?: string | null
+  /** The app password it used. */
+  readonly credentialId?: string
+  /** The token's own check (a web session token). */
+  readonly live?: TokenLiveness['live']
+}
+
+interface Login {
+  readonly generation: Promise<number> | null
+  readonly credentialId: string | null
+  readonly live: TokenLiveness['live'] | null
 }
 
 export interface PasswordOptions {
@@ -92,6 +110,9 @@ export class Authenticator {
   readonly #throttle: AuthThrottle | undefined
   readonly #sinks: readonly AuthFailureSink[]
   readonly #now: () => number
+  readonly #generation: AuthenticatorOptions['generation']
+  /** Each identity `succeed` returned, with what it rests on. */
+  readonly #logins = new WeakMap<AuthIdentity, Login>()
 
   constructor(options: AuthenticatorOptions) {
     this.directory = options.directory
@@ -101,10 +122,11 @@ export class Authenticator {
     this.#throttle = options.throttle
     this.#sinks = [...(options.throttle ? [options.throttle] : []), ...(options.failureSinks ?? [])]
     this.#now = options.now ?? Date.now
+    this.#generation = options.generation
   }
 
-  log(ctx: SaslContext): Logger {
-    return ctx.sessionId ? this.#log.child({ conn_id: ctx.sessionId as SessionId }) : this.#log
+  log(ctx?: SaslContext): Logger {
+    return ctx?.sessionId ? this.#log.child({ conn_id: ctx.sessionId as SessionId }) : this.#log
   }
 
   /** Null to go ahead; a failure when the IP or the account is banned. */
@@ -141,10 +163,46 @@ export class Authenticator {
     username: string,
     mechanism: string,
     credential: AuthIdentity['credential'],
-  ): AuthResult {
+    basis: LoginBasis = {},
+  ): AuthResult & { ok: true } {
     this.#throttle?.success({ ip: ctx.remoteIp, username, protocol: ctx.protocol, at: this.#now() })
     this.log(ctx).info(`auth ok mech=${mechanism} user=${JSON.stringify(username)} principal=${principal.id}`)
-    return { ok: true, identity: identityOf(principal, username, mechanism, credential) }
+    const base = identityOf(principal, username, mechanism, credential)
+    const identity = basis.authzid ? { ...base, authzid: basis.authzid } : base
+    // An app password or a token has its own check; anything else holds until the next credential change. A failed
+    // read counts as a change.
+    const own = basis.credentialId !== undefined || basis.live !== undefined
+    this.#logins.set(identity, {
+      generation: own || !this.#generation ? null : this.#generation(principal.id).catch(() => -1),
+      credentialId: basis.credentialId ?? null,
+      live: basis.live ?? null,
+    })
+    return { ok: true, identity }
+  }
+
+  /** The app password an identity from `succeed` logged in with. */
+  credentialId(identity: AuthIdentity): string | null {
+    return this.#logins.get(identity)?.credentialId ?? null
+  }
+
+  /**
+   * The principal while the login that made `identity` still holds: not disabled or deleted, its app password not
+   * revoked, its token still live, and no credential change since (`Credentials.changed`). Long sessions (IMAP, JMAP
+   * push channels, cached HTTP Basic) ask this again from time to time.
+   */
+  async current(identity: AuthIdentity, signal?: Cancellable): Promise<Principal | null> {
+    const principal = await this.directory.principal(identity.principal, signal)
+    if (!principal || principal.disabled) return null
+    const login = this.#logins.get(identity)
+    if (!login) return principal
+    let holds = true
+    if (login.live) holds = await login.live(signal)
+    else if (login.credentialId) {
+      const credentials = (await this.directory.credentials?.(principal.id, signal)) ?? []
+      holds = credentials.some((c) => c.id === login.credentialId)
+    } else if (login.generation && this.#generation)
+      holds = (await login.generation) === (await this.#generation(principal.id, signal))
+    return holds ? principal : null
   }
 
   /**
@@ -179,7 +237,7 @@ export class Authenticator {
       if (refused) return refused
       const principal = await this.#principal(username, signal)
       if (typeof principal === 'string') {
-        await this.directory.decoyPassword?.(password, signal)
+        await this.directory.decoyPassword?.(username, password, signal)
         return this.fail(ctx, username, mechanism, principal)
       }
       const check = await this.directory.verifyPassword(principal.id, password, signal)
@@ -201,8 +259,10 @@ export class Authenticator {
       }
       if (!(await this.authorize(principal.id, authzid, signal)))
         return this.fail(ctx, username, mechanism, 'bad-credentials')
-      const ok = this.succeed(ctx, principal, username, mechanism, credential)
-      return ok.ok && authzid ? { ok: true, identity: { ...ok.identity, authzid } } : ok
+      return this.succeed(ctx, principal, username, mechanism, credential, {
+        authzid,
+        ...(check.credentialId && credential === 'app-password' ? { credentialId: check.credentialId } : {}),
+      })
     } catch (err) {
       return this.#error(ctx, username, mechanism, err)
     }
@@ -261,8 +321,7 @@ export class Authenticator {
       if (principal.disabled) return this.fail(ctx, login, 'EXTERNAL', 'disabled')
       if (!(await this.authorize(principal.id, authzid, signal)))
         return this.fail(ctx, login, 'EXTERNAL', 'bad-credentials')
-      const ok = this.succeed(ctx, principal, login, 'EXTERNAL', 'certificate')
-      return ok.ok && authzid ? { ok: true, identity: { ...ok.identity, authzid } } : ok
+      return this.succeed(ctx, principal, login, 'EXTERNAL', 'certificate', { authzid })
     } catch (err) {
       return this.#error(ctx, login, 'EXTERNAL', err)
     }
@@ -298,6 +357,7 @@ export class Authenticator {
       const refused = await this.throttled(ctx, label, signal)
       if (refused) return refused
       let found: Principal | null = null
+      let live: TokenLiveness['live']
       for (const verifier of this.tokens) {
         const hit = await verifier.verify(token, signal)
         if (!hit) continue
@@ -305,6 +365,7 @@ export class Authenticator {
           'principal' in hit
             ? await this.directory.principal(hit.principal, signal)
             : await this.directory.lookup(hit.login, signal)
+        live = hit.live
         break
       }
       if (found?.kind !== 'individual') return this.fail(ctx, label, mechanism, 'bad-credentials')
@@ -312,7 +373,7 @@ export class Authenticator {
       if (username !== null && !(await this.authorize(found.id, username, signal))) {
         return this.fail(ctx, label, mechanism, 'bad-credentials')
       }
-      return this.succeed(ctx, found, username ?? found.name, mechanism, 'token')
+      return this.succeed(ctx, found, username ?? found.name, mechanism, 'token', live ? { live } : {})
     } catch (err) {
       return this.#error(ctx, label, mechanism, err)
     }

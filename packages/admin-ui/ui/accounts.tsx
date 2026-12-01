@@ -230,6 +230,7 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
   const tenants = useLoad(() => (access.operator ? session.directory.tenants() : Promise.resolve([])), [])
   const save = useAction()
   const del = useAction()
+  const signOut = useAction()
   const [formError, setFormError] = useState<string | null>(null)
   if (p.data === undefined)
     return <Page title="Account">{p.error ? <ErrorText error={p.error} /> : <Loading what="account" />}</Page>
@@ -342,6 +343,20 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
           revoke={(g) => session.directory.revokeGrant(principal.id, g)}
         />
       ) : null}
+      <Card title="Sign out everywhere">
+        <p class="muted">Ends its sessions, connected apps and app passwords. The password stays.</p>
+        <ErrorText error={signOut.error} />
+        <ConfirmButton
+          label="Sign out everywhere"
+          confirm={`Sign ${principal.name} out of every session, app and app password?`}
+          onConfirm={() =>
+            signOut.run(async () => {
+              await session.directory.signOutEverywhere(principal.id)
+              notify(`${principal.name} was signed out everywhere`)
+            })
+          }
+        />
+      </Card>
       <Card title="Delete">
         <ErrorText error={del.error} />
         <ConfirmButton

@@ -13,7 +13,10 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 - Encoder: every response type; atom, quoted, literal or literal8 as needed; body sections streamed from the blob
   store.
 - Session: the RFC 9051 state machine over `AccountStore`; a selected view fed from the change log (EXISTS, EXPUNGE,
-  VANISHED, FETCH FLAGS, held during FETCH/STORE/SEARCH/SORT/THREAD); IDLE through the store notifier; rev1 `\Recent`.
+  VANISHED, FETCH FLAGS, held during FETCH/STORE/SEARCH/SORT/THREAD); IDLE through the store notifier; rev1 `\Recent`. A
+  logged-in session re-checks its login (`SaslService.holds`) on each credential change of its principal and every
+  60 s, and ends with `* BYE [EXPIRED]` (RFC 5530) once the password changed, its app password or token was revoked
+  or the account was disabled.
 - Commands: CAPABILITY NOOP LOGOUT ID STARTTLS LOGIN AUTHENTICATE (SASL-IR) ENABLE COMPRESS NAMESPACE SELECT EXAMINE
   CREATE DELETE RENAME SUBSCRIBE UNSUBSCRIBE LIST (LIST-EXTENDED, LIST-STATUS, SPECIAL-USE, MYRIGHTS, METADATA) LSUB
   STATUS APPEND (MULTIAPPEND, CATENATE, literal8) IDLE CLOSE UNSELECT EXPUNGE / UID EXPUNGE SEARCH (ESEARCH, SEARCHRES,

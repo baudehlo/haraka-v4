@@ -16,7 +16,9 @@ process; the webmail is its main client.
 - MDN/send and MDN/parse (RFC 9007).
 - Push: EventSource at `/jmap/eventsource` (types, closeafter, ping), WebSocket at `/jmap/ws` (RFC 8887, with push
   enable/disable), PushSubscription with Web Push (RFC 8030), message encryption (RFC 8291) and VAPID (RFC 8292),
-  all on `node:crypto`.
+  all on `node:crypto`. An open EventSource or WebSocket re-authenticates its request when `@haraka/auth` reports a
+  credential change of its principal and every `recheckMs` (60 s); when that fails the stream ends (WebSocket close
+  1008).
 - Blobs: `/jmap/upload`, `/jmap/download` with per-account access checks; Blob/upload, Blob/get, Blob/lookup
   (RFC 9404).
 - Quota/get, /changes, /query (RFC 9425).

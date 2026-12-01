@@ -84,9 +84,10 @@ export interface DirectoryBackend {
   verifyToken?(token: string, kind: 'oauthbearer' | 'xoauth2', signal?: Cancellable): Promise<PrincipalId | null>
   /**
    * Spends what `verifyPassword` spends, for a login that cannot succeed (unknown, disabled, not an individual), so
-   * the time of an answer does not tell whether an account exists (RFC 4422 §9, RFC 5802 §9).
+   * the time of an answer does not tell whether an account exists (RFC 4422 §9, RFC 5802 §9). `login` picks the
+   * backend a routed directory would have asked.
    */
-  decoyPassword?(password: string, signal?: Cancellable): Promise<void>
+  decoyPassword?(login: string, password: string, signal?: Cancellable): Promise<void>
   credentials?(principal: PrincipalId, signal?: Cancellable): Promise<readonly StoredCredential[]>
   /** TOTP second factor for web logins (RFC 6238); `consume` refuses a time step at or below the last one used. */
   totp?: {
@@ -225,5 +226,12 @@ export interface TokenVerifier {
   verify(
     token: string,
     signal?: Cancellable,
-  ): Promise<{ readonly principal: PrincipalId } | { readonly login: string } | null>
+  ): Promise<
+    ({ readonly principal: PrincipalId } & TokenLiveness) | ({ readonly login: string } & TokenLiveness) | null
+  >
+}
+
+export interface TokenLiveness {
+  /** Whether the token still holds, for a long session it opened (`Authenticator.current`); absent: the generation. */
+  readonly live?: (signal?: Cancellable) => Promise<boolean>
 }

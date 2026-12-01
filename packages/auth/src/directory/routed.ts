@@ -78,7 +78,10 @@ export function routedDirectory(routes: readonly DirectoryRouteSpec[], fallback:
     async credentials(id, signal) {
       return (await (await owner(id, signal))?.credentials?.(id, signal)) ?? []
     },
-    decoyPassword: async (password, signal) => fallback.decoyPassword?.(password, signal),
+    decoyPassword: async (login, password, signal) => {
+      const b = login.includes('@') ? forAddress(login) : fallback
+      await b.decoyPassword?.(login, password, signal)
+    },
     async verifyToken(token, kind, signal) {
       for (const b of all) {
         const id = await b.verifyToken?.(token, kind, signal)

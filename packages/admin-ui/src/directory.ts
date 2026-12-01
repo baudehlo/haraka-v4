@@ -132,6 +132,9 @@ export class DirectoryApi {
   deletePrincipal = (id: string): Promise<void> => this.#api.delete(`/directory/principals/${seg(id)}`)
   setPassword = (id: string, password: string): Promise<void> =>
     this.#api.put(`/directory/principals/${seg(id)}/password`, { password })
+  /** Ends every session, OAuth grant and app password of the account. */
+  signOutEverywhere = (id: string): Promise<void> =>
+    this.#api.post(`/directory/principals/${seg(id)}/sign-out-everywhere`)
   credentials = async (id: string): Promise<readonly Credential[]> =>
     (await this.#api.get<{ items: Credential[] }>(`/directory/principals/${seg(id)}/credentials`)).items
   createAppPassword = (id: string, input: AppPasswordInput): Promise<CreatedAppPassword> =>
