@@ -347,10 +347,12 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
   const tokens: TokenVerifier[] = [sessions.verifier()]
   const issuer = cfg.oidc.issuer?.replace(/\/$/, '')
   if (issuer) {
+    if (!cfg.oidc.audience.length)
+      throw new ConfigError('CONFIG_INVALID', 'auth.ini [oidc] audience is required with an issuer', [])
     tokens.push(
       createOidcVerifier({
         issuer,
-        ...(cfg.oidc.audience.length ? { audience: cfg.oidc.audience } : {}),
+        audience: cfg.oidc.audience,
         ...(cfg.oidc.jwks_uri ? { jwksUri: cfg.oidc.jwks_uri } : {}),
         usernameClaim: cfg.oidc.username_claim,
         ...(cfg.oidc.required_scope ? { requiredScope: cfg.oidc.required_scope } : {}),

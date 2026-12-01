@@ -53,9 +53,21 @@ export type VerifiedRequest =
   /** `response` is the 401/403/429/503 to send. */
   | { readonly ok: false; readonly response: Response }
 
+export interface VerifyOptions {
+  /** Accept app passwords and session tokens made from them (JMAP, DAV). */
+  readonly appPasswords?: boolean
+}
+
 /** Browsers send Fetch Metadata on every request; native JMAP/DAV clients do not. */
 const fromBrowser = (request: Request) =>
   request.headers.has('sec-fetch-mode') || request.headers.has('cookie') || request.headers.has('x-csrf-token')
+
+/**
+ * A password over HTTP needs a known peer (auto-ban counts by IP) and TLS, or a loopback peer: a same-host proxy that
+ * terminated TLS, or local development.
+ */
+const passwordPeer = (info: ClientInfo | undefined): boolean =>
+  !!info?.ip && (info.secure === true || /^(::ffff:)?127\.|^::1$/.test(info.ip))
 
 const BASIC_CACHE_MS = 60_000
 const BASIC_CACHE_MAX = 1000
@@ -143,10 +155,19 @@ export class WebAuth {
 
   /**
    * Checks `Authorization: Bearer` (a session token, then the other token verifiers such as OIDC), `Basic`, or the
-   * session cookie. Cookie requests with an unsafe method need `X-CSRF-Token` and a same-origin Origin.
+   * session cookie. Cookie requests with an unsafe method need `X-CSRF-Token` and a same-origin Origin. An app password
+   * (or a session token made from one) is refused unless `appPasswords`: only the data services (JMAP, DAV) take them,
+   * so a device's credential cannot manage the account or reach the admin API.
    */
-  async verifyRequest(request: Request, info?: ClientInfo, signal?: Cancellable): Promise<VerifiedRequest> {
+  async verifyRequest(
+    request: Request,
+    info?: ClientInfo,
+    signal?: Cancellable,
+    options: VerifyOptions = {},
+  ): Promise<VerifiedRequest> {
     const verified = await this.#verify(request, info, signal)
+    if (verified.ok && verified.identity.credential === 'app-password' && !options.appPasswords)
+      return { ok: false, response: problem(403, 'app-password-not-allowed', 'sign in with the account password') }
     // A Basic challenge on a page's fetch() makes browsers open their own password dialog over the app's sign-in.
     if (!verified.ok && verified.response.status === 401 && this.#basic && fromBrowser(request)) {
       return {
@@ -165,14 +186,20 @@ export class WebAuth {
       if (!token) return { ok: false, response: this.#unauthenticated() }
       const session = await this.#sessions.get(token, signal)
       if (session?.kind !== 'cookie') return { ok: false, response: this.#unauthenticated() }
-      if (!SAFE_METHODS.has(request.method)) {
+      // a WebSocket handshake is a GET that cannot carry the token and has no CORS: the origin is its only check
+      const upgrade = request.headers.has('upgrade')
+      if (upgrade || !SAFE_METHODS.has(request.method)) {
         const csrf = request.headers.get('x-csrf-token') ?? ''
-        if (!this.#sameOrigin(request) || !safeEqual(csrf, session.csrf)) {
+        if (!this.#sameOrigin(request) || (!upgrade && !safeEqual(csrf, session.csrf))) {
           return {
             ok: false,
             response: problem(403, 'csrf', 'missing or wrong X-CSRF-Token, or a cross-origin request'),
           }
         }
+      } else if (request.headers.has('upgrade') && !this.#sameOrigin(request)) {
+        // A WebSocket handshake is a GET that opens a read-write channel and cannot carry X-CSRF-Token; browsers
+        // always send Origin on it, and a same-site sibling host still gets a SameSite=Strict cookie
+        return { ok: false, response: problem(403, 'csrf', 'cross-origin WebSocket') }
       }
       return await this.#fromSession(token, session, 'cookie', signal)
     } catch (err) {
@@ -196,7 +223,7 @@ export class WebAuth {
       const result = await this.#auth.token(this.#ctx(request, info, 'http'), 'BEARER', value, null, signal)
       return this.#fromResult(result, 'bearer', value, signal)
     }
-    if (space > 0 && scheme === 'basic' && this.#basic && info?.secure !== false) {
+    if (space > 0 && scheme === 'basic' && this.#basic && passwordPeer(info)) {
       const decoded = Buffer.from(value, 'base64').toString('utf8')
       const colon = decoded.indexOf(':')
       if (colon < 1) return { ok: false, response: this.#unauthenticated() }
@@ -328,12 +355,12 @@ export class WebAuth {
           return json(this.#describe(identity, session), 200, { 'set-cookie': this.#setCookie(token) })
         }
         case 'GET /session': {
-          const auth = await this.verifyRequest(request, info, signal)
+          const auth = await this.verifyRequest(request, info, signal, { appPasswords: true })
           if (!auth.ok) return auth.response
           return json(this.#describe(auth.identity, auth.session))
         }
         case 'POST /logout': {
-          const auth = await this.verifyRequest(request, info, signal)
+          const auth = await this.verifyRequest(request, info, signal, { appPasswords: true })
           if (!auth.ok) return auth.response
           if (auth.session && auth.token) await this.#sessions.revoke(auth.token, signal)
           return noContent(auth.via === 'cookie' ? { 'set-cookie': this.#clearCookie() } : {})
@@ -468,18 +495,17 @@ export class WebAuth {
     const ctx = this.#ctx(request, info, 'http')
     if (path === '/webauthn/login/options') {
       if (!this.#sameOrigin(request)) return problem(403, 'csrf', 'cross-origin login')
-      const body = await readBody(request)
-      const username = stringField(body, 'username')
+      await readBody(request)
       const challenge = randomBytes(32).toString('base64url')
       await this.#kv.set(`auth:webauthn:login:${challenge}`, '1', WEBAUTHN_CHALLENGE_SECONDS, signal)
-      const principal = username ? await this.#auth.directory.lookup(username, signal) : null
-      const allow = principal ? await store.list(principal.id, signal) : []
+      // Never by username: a list for a name would tell anyone which accounts exist and have passkeys. Passkeys are
+      // registered as discoverable credentials, so the authenticator finds its own.
       return json({
         challenge,
         rpId,
         timeout: WEBAUTHN_CHALLENGE_SECONDS * 1000,
         userVerification: 'required',
-        allowCredentials: allow.map((c) => ({ type: 'public-key', id: c.id })),
+        allowCredentials: [],
       })
     }
     if (path === '/webauthn/login') {
@@ -544,7 +570,7 @@ export class WebAuth {
         pubKeyCredParams: [-7, -8, -257].map((alg) => ({ type: 'public-key', alg })),
         timeout: WEBAUTHN_CHALLENGE_SECONDS * 1000,
         attestation: 'none',
-        authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+        authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
         excludeCredentials: existing.map((c) => ({ type: 'public-key', id: c.id })),
       })
     }

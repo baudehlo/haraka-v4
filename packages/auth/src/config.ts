@@ -61,6 +61,7 @@ export const authConfigShape = {
   oidc: {
     /** OAUTHBEARER/XOAUTH2 and Bearer JWTs from this issuer; unset = off. */
     issuer: 'url?',
+    /** Required with `issuer`: the `aud` values of tokens meant for this server. */
     audience: 'list=',
     jwks_uri: 'url?',
     username_claim: 'string=email',

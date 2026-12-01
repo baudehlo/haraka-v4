@@ -274,6 +274,25 @@ describe('OAuth 2.1 authorization server', () => {
     )
   })
 
+  it('binds tokens only to resources on this server (FINDINGS.md A2)', async () => {
+    const clientId = await register()
+    const { challenge } = pkce()
+    const cookie = await login('alice@example.com', 'alice-password')
+    // a malicious MCP server names this server as its authorization server and its own URL as the resource
+    for (const resource of [
+      'https://evil.example/mcp',
+      'http://mail.example.com/mcp',
+      'https://mail.example.com:8443/mcp',
+    ]) {
+      const r = await send(new Request(authorizeUrl(clientId, challenge, { resource }), { headers: { cookie } }))
+      assert.equal(r.status, 400, resource)
+      assert.equal(r.headers.get('location'), null, resource)
+      assert.match(await r.text(), /\(invalid_target\)/, resource)
+    }
+    const own = await send(new Request(authorizeUrl(clientId, challenge), { headers: { cookie } }))
+    assert.equal(own.status, 200)
+  })
+
   it('refuses bad authorization requests without redirecting anywhere', async () => {
     const clientId = await register()
     const { challenge } = pkce()

@@ -111,6 +111,7 @@ export function scramMechanism(auth: Authenticator, options: ScramOptions, plus 
         const signature = verifyProof(secrets, authMessage, final.proof)
         if (typeof found === 'string') return fail(found, 'invalid-proof')
         if (!signature) return fail('bad-credentials', 'invalid-proof')
+        if (found.principal.disabled) return fail('disabled', 'other-error')
         if (!(await auth.authorize(found.principal.id, first.gs2.authzid, signal())))
           return fail('bad-credentials', 'invalid-proof')
         const result = auth.succeed(ctx, found.principal, first.username, name, 'password')

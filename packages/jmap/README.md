@@ -25,8 +25,9 @@ process; the webmail is its main client.
 - Calendars (draft-ietf-jmap-calendars-35, `[calendars] enabled`): Calendar, CalendarEvent (get, changes, set, copy,
   query, queryChanges, parse), ParticipantIdentity, CalendarEventNotification; events are stored as iCalendar, shared
   with CalDAV.
-- Authentication: `@haraka/auth`'s web session verifier (cookie, Bearer, OIDC) when present, else directory Basic and
-  Bearer.
+- Authentication: `@haraka/auth`'s web session verifier (cookie, Bearer, OIDC, Basic with app passwords) when
+  present, else directory Basic and Bearer. `Authenticator(request, signal, client)` gets the HTTP peer (`ip`,
+  `secure`) for auto-ban and the TLS rule.
 - Sharing (docs/s0-share/DESIGN.md §5.2, docs/s3-jmap): every account, the user's own included, opens through
   `SharingService` views, so every right is checked by the store. The session lists the own account and each shared
   account with a subscribed object (`isPersonal: false`, `isReadOnly`, per-account capabilities, never vacation or
