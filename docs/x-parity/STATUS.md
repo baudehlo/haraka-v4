@@ -24,7 +24,7 @@ packages/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md]
   `auth/flat_file`, `prevent_credential_leaks` (session credential probe). An install's own plugin file wins over a
   built-in.
 - Batch 3: v3 smtp.ini `listen`/`port`/`listen_host`/`smtps_port`; CLI `-l`, `-o`, `--qlist`, `--qstat`,
-  `--qunstick` (admin API); SIGUSR2 rolling worker restart; docs/guide/upgrading-from-v3.md.
+  `--qunstick` (admin API); SIGUSR2 rolling worker restart; packages/haraka/v3-to-v4.md.
 - Batch 4: v3 renamed plugin names (dnsbl → dns-list, …); native `auth/auth_proxy`, `auth/auth_bridge`.
 - Batch 5: packages/haraka function coverage up (real tests: daemon signal handlers, supervisor kill after drain,
   CLI default io, message_stream errors/backpressure); native `auth/auth_vpopmaild`; smtp_forward `get_mx` routes;
@@ -38,7 +38,7 @@ No operator-facing gap is open beyond these, each recorded in parity.md:
   `sysadmin` CRAM-MD5, INTERNALCMD (it ran any master method named over SMTP).
 - Not built: LMTP to a unix socket (`lmtp.ini path=`; use LMTP over TCP), `haraka -t` (test one plugin) and `-p`
   (scaffold), `server.http.app` (express) for legacy plugins (native plugins use the admin route extension point).
-- v4 behaviour changes an operator must know: docs/guide/upgrading-from-v3.md (crash → 4xx, `init_*` crash stops the
+- v4 behaviour changes an operator must know: packages/haraka/v3-to-v4.md (crash → 4xx, `init_*` crash stops the
   boot, SMTP strictness B1–B4, SIGHUP reloads config, AUTH PLAIN/LOGIN only after TLS).
 
 ## Numbers (last full `npm run ci`, b30521b)

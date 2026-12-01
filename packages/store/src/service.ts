@@ -15,7 +15,7 @@ import type { ChangeType } from './changes.ts'
 import { decodeStream } from './decode.ts'
 import type { AccountDriver, MailStoreDriver, NewMessage, VerifyReport } from './driver.ts'
 import { StoreError } from './errors.ts'
-import type { MailboxInfo, MessageMeta, SearchQuery, SpecialUse, UidSet } from './model.ts'
+import type { MailboxInfo, MessageMeta, QuotaRoot, SearchQuery, SpecialUse, UidSet } from './model.ts'
 import type { Notifier } from './notifier.ts'
 import { matchesQuery, queryKeys, sortRows } from './query.ts'
 import type { SearchIndex } from './search.ts'
@@ -50,10 +50,20 @@ export interface StoreServiceOptions {
   readonly onSearchError?: (account: AccountId, err: unknown) => void
   readonly pageSize?: number
   readonly maxMessageSize?: number
+  /**
+   * The account's limits (the directory's quota, 07 §4.3), enforced on every write that adds messages, whoever makes
+   * it: delivery, IMAP, JMAP, a sharee (charged to the owner, SH10). Null or a null field is unlimited.
+   */
+  readonly quota?: (account: AccountId, signal?: Cancellable) => Promise<QuotaLimits | null>
   readonly defaultMailboxes?: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[]
   /** GC keeps unreferenced blobs younger than this (appends in flight). */
   readonly gcGraceMs?: number
   readonly now?: () => number
+}
+
+export interface QuotaLimits {
+  readonly storage: number | null
+  readonly messages: number | null
 }
 
 export const DEFAULT_MAILBOXES: readonly { readonly name: string; readonly specialUse: readonly SpecialUse[] }[] = [
@@ -226,6 +236,22 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
     }
     const all = async (mailbox: MailboxId, signal?: Cancellable) => uidSet(await d.uids(mailbox, signal))
 
+    const sizes = async (mailbox: MailboxId, uids: UidSet, signal?: Cancellable) => {
+      const out: number[] = []
+      for await (const page of d.meta(mailbox, uids, ['size'], signal)) for (const m of page) out.push(m.size as number)
+      return out
+    }
+    /** RFC 9208 §4.2: a write that would take usage over a limit fails as a whole. */
+    const checkQuota = async (messages: number, bytes: number, signal?: Cancellable) => {
+      const limits = await opts.quota?.(account, signal)
+      if (!limits || (messages <= 0 && bytes <= 0)) return
+      const usage = ((await d.quota(signal))[0] as QuotaRoot).resources
+      const over = (limit: number | null, resource: 'STORAGE' | 'MESSAGE', growth: number) =>
+        limit !== null && growth > 0 && (usage.get(resource) as { usage: number }).usage + growth > limit
+      if (over(limits.storage, 'STORAGE', bytes) || over(limits.messages, 'MESSAGE', messages))
+        throw new StoreError('STORE_OVER_QUOTA', `account ${account} is over its quota`)
+    }
+
     const scan = async (mailbox: MailboxId, query: SearchQuery, signal?: Cancellable): Promise<UidSet> => {
       const keys = queryKeys(query)
       if ([...keys].every((k) => driver.capabilities.queryKeys.includes(k)))
@@ -327,6 +353,11 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         }
       },
       async append(mailbox, messages, origin, signal) {
+        await checkQuota(
+          messages.length,
+          messages.reduce((n, m) => n + m.blob.size, 0),
+          signal,
+        )
         const prepared: NewMessage[] = []
         for (const m of messages) prepared.push(await newMessage(account, m, signal))
         const result = await d.append(mailbox, prepared, signal)
@@ -340,6 +371,8 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         return result
       },
       async replace(mailbox, old, message, origin, signal) {
+        const [was] = await sizes(mailbox, uidSet([old]), signal)
+        await checkQuota(was === undefined ? 1 : 0, message.blob.size - (was ?? 0), signal)
         const result = await d.replace(mailbox, old, await newMessage(account, message, signal), signal)
         await publish(mailbox, result.modseq, ['append', 'expunge'])
         if (opts.onEvent) {
@@ -369,6 +402,14 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         return { modified: uidSet(modified), failed: uidSet(failed) }
       },
       async copy(from, uids, to, move, origin, signal) {
+        if (!move) {
+          const copied = await sizes(from, uids, signal)
+          await checkQuota(
+            copied.length,
+            copied.reduce((n, s) => n + s, 0),
+            signal,
+          )
+        }
         const result = await d.copy(from, uids, to, move, signal)
         if (!result.mapping.length) return result
         if (move) await publish(from, result.modseq, ['expunge'])

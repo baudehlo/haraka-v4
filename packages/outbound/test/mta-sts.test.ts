@@ -1,3 +1,4 @@
+import { addressList } from '@haraka/core/public-net'
 import assert from 'node:assert/strict'
 import https from 'node:https'
 import { after, before, describe, it } from 'node:test'
@@ -187,7 +188,7 @@ describe('httpsStsFetch against a real HTTPS server', () => {
     'mta-sts.sts.test': { AAAA: ['::1'], A: ['127.0.0.1'] },
     'mta-sts.wrongname.test': { A: ['127.0.0.1'] },
   })
-  const fetch = () => httpsStsFetch({ dns, ca: [testCerts.ca], port })
+  const fetch = () => httpsStsFetch({ dns, ca: [testCerts.ca], port, allow: addressList(['127.0.0.1', '::1']) })
 
   it('returns a text/plain policy over verified HTTPS, resolving the host through the DNS service', async () => {
     routes['mta-sts.example.test'] = (res) => {
@@ -229,6 +230,18 @@ describe('httpsStsFetch against a real HTTPS server', () => {
       res.end(POLICY)
     }
     await assert.rejects(fetch()('wrongname.test', AbortSignal.timeout(5000)), /altnames|Hostname/)
+  })
+
+  it('never connects to a non-public policy host unless the allow list names it', async () => {
+    let asked = false
+    routes['mta-sts.example.test'] = (res) => {
+      asked = true
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end(POLICY)
+    }
+    const guarded = httpsStsFetch({ dns, ca: [testCerts.ca], port })
+    await assert.rejects(guarded('example.test', AbortSignal.timeout(5000)), /not a public address/)
+    assert.equal(asked, false)
   })
 
   it('fails when the host has no address', async () => {

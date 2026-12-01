@@ -36,6 +36,8 @@ export const jmapConfigShape = {
     vapid_subject: 'string=mailto:postmaster@localhost',
     /** Push endpoints over plain http (tests and private push services only). */
     allow_http_push: 'bool=false',
+    /** CIDRs a push endpoint may resolve to although not public (a private push relay); empty: public addresses only. */
+    allow: 'list=',
   },
 } as const satisfies Shape
 

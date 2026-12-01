@@ -1,0 +1,19 @@
+# sec-web requests for shared root files
+
+## CHANGELOG.md
+
+- fix(security): guard server-side fetches (SSRF)
+- fix(security): inert types for JMAP downloads
+- fix(security): nosniff and DENY on every response
+- fix(webmail): safe percent-decoding, remote URLs
+- fix(mailauth): parse authserv-id when removing
+- fix(smtp): STARTTLS drops AUTH relaying
+- fix(oauth): no redirect on authorize errors
+- fix(http): loopback trust needs a loopback Host
+
+## Shared files touched (minimal)
+
+- packages/core/package.json: new export `./public-net`; packages/core/src/public-net.ts (new).
+- packages/haraka/src/http.ts: `BASELINE` headers in `sendResponse`.
+- packages/haraka/src/create-server.ts: `loopbackRequest` for token-less operator routes.
+- packages/haraka/src/smtp/session.ts: `#tlsUp` resets AUTH-granted relaying.

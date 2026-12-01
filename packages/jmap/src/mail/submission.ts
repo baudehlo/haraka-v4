@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { Address, Cancellable, DomainName, MessageId, PrincipalId, QueueId, TraceId } from '@haraka/core'
 import type { MessageIndex } from '@haraka/message-index'
 import type { Destination, QueueStore } from '@haraka/queue'
-import { checkSubmission } from '@haraka/store'
+import { checkSubmission, submissionRight } from '@haraka/store'
 import { type Args, isObject, optObject, optStrList, str } from '../args.ts'
 import { JmapAccount, newObjectId, type StoredObject } from '../account.ts'
 import type { MethodContext, MethodSpec } from '../dispatch.ts'
@@ -268,16 +268,28 @@ export function submissionMethods(resolve: AccountResolver, opts: SubmissionOpti
     const header = (name: string) =>
       index.jmap.bodyStructure.headers.filter((h) => h.name.toLowerCase() === name).flatMap((h) => asAddresses(h.value))
     const from = header('from')
-    // SH12: one rule with SMTP submission; Sender is always rewritten here, so none is passed in
+    const actor = await opts.shared.actor(ctx)
+    // SH12: one rule with SMTP submission; sending on behalf replaces any Sender the client wrote (`withSender`)
     const verdict = await checkSubmission(
       opts.shared.sharing,
-      await opts.shared.actor(ctx),
+      actor,
       ctx.principal.emails,
       { mailFrom: null, from: from.map((a) => a.email), sender: null },
       ctx.signal,
     )
     if (!verdict.ok || !verdict.rights.every((r) => usableIn(account, r)))
       throw new SetError('forbiddenFrom', 'From is not an address you may send as')
+    if (verdict.addSender === null) {
+      const fields = index.jmap.bodyStructure.headers.filter((h) => h.name.toLowerCase() === 'sender').length
+      const senders = header('sender')
+      // RFC 5322 §3.6: at most one Sender, naming one mailbox the user may send as
+      const right =
+        senders.length === 1 &&
+        fields === 1 &&
+        (await submissionRight(opts.shared.sharing, actor, ctx.principal.emails, senders[0]?.email ?? '', ctx.signal))
+      if (fields > 0 && !(right && usableIn(account, right)))
+        throw new SetError('forbiddenFrom', 'Sender is not an address you may send as')
+    }
     const sender = verdict.addSender
     let envelope = envelopeArg(obj.envelope)
     if (!envelope) {

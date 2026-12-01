@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { Cancellable, KeyValueStore, Logger, PrincipalId } from '@haraka/core'
+import { publicFetch } from '@haraka/core/public-net'
 import type { DirectoryBackend, Principal } from '../directory.ts'
 import { safeEqual } from '../directory/sql.ts'
 import { type ClientInfo, HttpError, json, noContent, readBody, stringField } from '../web/http.ts'
 import type { WebAuth } from '../web/web-auth.ts'
 import { consentPage, errorPage, loginPage, pageHeaders } from './page.ts'
-import { publicFetch } from './public-fetch.ts'
 
 /** A protected resource (RFC 9728) that accepts this server's tokens: the MCP endpoint. */
 export interface OAuthResource {
@@ -33,7 +33,7 @@ export interface OAuthServerOptions {
   readonly refreshTtlSeconds: number
   readonly dynamicRegistration: boolean
   readonly clientMetadataDocuments: boolean
-  /** Fetches client ID metadata documents; default `publicFetch` (public addresses only, 64 KiB, 5 s). */
+  /** Fetches client ID metadata documents; default core's `publicFetch` (public addresses only), 5 s. */
   readonly fetch?: MetadataFetch
   readonly now?: () => number
 }
@@ -86,7 +86,26 @@ interface PendingRecord extends Pending {
 /** GET of a client ID metadata document URL; resolves with the answer, rejects when it cannot be fetched. */
 export type MetadataFetch = (url: string) => Promise<Response>
 
-const fetchMetadata: MetadataFetch = (url) => publicFetch(url, { maxBytes: 64 * 1024, timeoutMs: 5000 })
+// only public hosts (SSRF, MCP authorization security considerations); a redirect is not followed
+const fetchMetadata: MetadataFetch = (url) =>
+  publicFetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) })
+
+const CIMD_MAX_BYTES = 64 * 1024
+
+/** The body as text, or null past `max` bytes: read as it arrives, so a huge answer is never held whole. */
+async function cappedText(res: Response, max: number): Promise<string | null> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.length
+    if (size > max) {
+      await res.body?.cancel()
+      return null
+    }
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
 
 const CODE_TTL = 60
 /** A client ID metadata document that could not be used is not fetched again for this long. */
@@ -280,8 +299,9 @@ export class OAuthServer {
     let doc: Record<string, unknown>
     try {
       const res = await (this.#o.fetch ?? fetchMetadata)(url)
-      if (!res.ok) return null
-      doc = JSON.parse(await res.text())
+      const text = res.ok ? await cappedText(res, CIMD_MAX_BYTES) : null
+      if (text === null) return null
+      doc = JSON.parse(text)
     } catch {
       return null
     }
@@ -390,8 +410,10 @@ export class OAuthServer {
     if (!redirectMatches(client.redirect_uris, redirectUri))
       return this.#page((n) => errorPage(n, 'The redirect URI is not registered for this client.'), 400)
     const state = q.get('state')
+    // RFC 9700 §4.11.2: an error before the user acted is a page, never a redirect: anyone can register a client (DCR,
+    // CIMD) with any redirect URI, which would make this an open redirector
     const fail = (error: string, description: string) =>
-      this.#redirect(request, redirectUri, { error, error_description: description, state })
+      this.#page((n) => errorPage(n, `${description} (${error})`), 400)
     if (q.get('response_type') !== 'code') return fail('unsupported_response_type', 'response_type must be code')
     const challenge = q.get('code_challenge')
     if (!challenge || q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge))

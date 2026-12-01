@@ -11,6 +11,7 @@ import {
   listDate,
   quoteBlocks,
   relativeAge,
+  safeDecode,
 } from '../src/format.ts'
 import type { Email, EmailAddress, EmailBodyPart } from '../src/jmap/types.ts'
 import { previewKind } from '../src/preview.ts'
@@ -518,7 +519,7 @@ function HtmlBody({ email, html }: { email: Email; html: string }): JSX.Element 
       const href = a?.getAttribute('href') ?? ''
       if (!href.toLowerCase().startsWith('mailto:')) return
       e.preventDefault()
-      const to = decodeURIComponent(href.slice(7).split('?')[0] ?? '')
+      const to = safeDecode(href.slice(7).split('?')[0] ?? '')
       compose({
         ...emptyDraft(identities[0]),
         to: parseAddresses(to)
@@ -635,13 +636,9 @@ function ImagePreview({ blobId, name, type }: { blobId: string; name: string; ty
   )
 }
 
-/**
- * PDF opens in the browser's own viewer in a new tab. The bytes are re-typed as application/pdf, so a mislabelled
- * part can never be rendered as a page of this origin.
- */
+/** PDF opens in the browser's own viewer in a new tab; `download` types the blob application/pdf. */
 async function openPdf(model: MailModel, blobId: string, name: string): Promise<void> {
-  const blob = await model.client.download(blobId, name, 'application/pdf')
-  const url = URL.createObjectURL(new Blob([await blob.arrayBuffer()], { type: 'application/pdf' }))
+  const url = URL.createObjectURL(await model.client.download(blobId, name, 'application/pdf'))
   window.open(url, '_blank', 'noopener')
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

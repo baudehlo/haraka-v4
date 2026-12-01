@@ -150,6 +150,12 @@ function blockList(cidrs: readonly string[]): BlockList | null {
 }
 
 const isLoopback = (ip: string) => /^(::ffff:)?127\.|^::1$/.test(ip)
+/**
+ * Loopback trust also needs a loopback Host: a web page on this machine can rebind its own name to 127.0.0.1 (DNS
+ * rebinding), and its requests then come from loopback with the page's host name.
+ */
+const loopbackRequest = (peer: string, request: Request) =>
+  isLoopback(peer) && /^(?:localhost|.*\.localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(new URL(request.url).hostname)
 
 /** What reverse proxies add (RFC 7239, the X-Forwarded-* convention, RFC 9110 Via). */
 const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'via']
@@ -501,7 +507,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     if (PROBES.has(p)) return null
     const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? ''
     // a same-host reverse proxy connects from loopback for every internet client: its requests are not local
-    const local = isLoopback(peer) && !PROXY_HEADERS.some((h) => request.headers.has(h))
+    const local = loopbackRequest(peer, request) && !PROXY_HEADERS.some((h) => request.headers.has(h))
     if (adminToken ? sameSecret(given, adminToken) : local) return null
     // an s-auth web session (cookie with CSRF, or a session Bearer token) of a principal with the operator role
     const web = registry.find(webAuthServiceRef)

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -275,9 +276,11 @@ describe('OAuth 2.1 authorization server', () => {
       'http://mail.example.com/mcp',
       'https://mail.example.com:8443/mcp',
     ]) {
+      // an error before consent is a page, never a redirect (RFC 9700 §4.11.2)
       const r = await send(new Request(authorizeUrl(clientId, challenge, { resource }), { headers: { cookie } }))
-      assert.equal(r.status, 303, resource)
-      assert.equal(new URL(r.headers.get('location') as string).searchParams.get('error'), 'invalid_target', resource)
+      assert.equal(r.status, 400, resource)
+      assert.equal(r.headers.get('location'), null, resource)
+      assert.match(await r.text(), /\(invalid_target\)/, resource)
     }
     const own = await send(new Request(authorizeUrl(clientId, challenge), { headers: { cookie } }))
     assert.equal(own.status, 200)
@@ -351,7 +354,7 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(long?.status, 400)
   })
 
-  it('refuses bad authorization requests without redirecting to unknown places', async () => {
+  it('refuses bad authorization requests without redirecting anywhere', async () => {
     const clientId = await register()
     const { challenge } = pkce()
     const cookie = await login('alice@example.com', 'alice-password')
@@ -364,8 +367,12 @@ describe('OAuth 2.1 authorization server', () => {
       (await page(authorizeUrl(clientId, challenge, { redirect_uri: 'https://evil.example/cb' }))).text,
       /redirect URI/,
     )
-    const errorOf = async (extra: Record<string, string>) =>
-      new URL((await page(authorizeUrl(clientId, challenge, extra))).location as string).searchParams.get('error')
+    const errorOf = async (extra: Record<string, string>) => {
+      const r = await page(authorizeUrl(clientId, challenge, extra))
+      assert.equal(r.location, null, 'an error before consent never redirects (RFC 9700 §4.11.2)')
+      assert.equal(r.status, 400)
+      return /\((\w+)\)<\/p>/.exec(r.text)?.[1]
+    }
     assert.equal(await errorOf({ response_type: 'token' }), 'unsupported_response_type')
     assert.equal(await errorOf({ code_challenge_method: 'plain' }), 'invalid_request')
     assert.equal(await errorOf({ resource: 'https://other.example/x' }), 'invalid_target')
@@ -515,7 +522,12 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal(await refused('https://client.example/secret.json'), 400)
     cimd.set('https://client.example/throws.json', 'not json')
     assert.equal(await refused('https://client.example/throws.json'), 400)
-    // addresses, size and time limits are publicFetch's (public-fetch.test.ts)
+    cimd.set('https://client.example/huge.json', {
+      client_id: 'https://client.example/huge.json',
+      redirect_uris: [REDIRECT],
+      pad: 'x'.repeat(70_000),
+    })
+    assert.equal(await refused('https://client.example/huge.json'), 400)
     cimd.delete(url)
     const cached = await consent(authorizeUrl(url, challenge), cookie)
     assert.match(cached.html, /Doc Client/, 'served from the cache')
@@ -669,6 +681,39 @@ describe('OAuth server options', () => {
       assert.equal(doc?.status, 400)
     } finally {
       await svc.close()
+    }
+  })
+})
+
+describe('OAuth client ID metadata documents and SSRF', () => {
+  it('never connects to a non-public address, whatever the URL spells', async () => {
+    const { log } = testLog()
+    const dir = fs.mkdtempSync(path.join(tmp, 'ssrf-'))
+    const config = createConfigLoader(
+      { kind: 'objects', objects: { auth: { main: { scrypt_cost: 10, scram_iterations: 4096 } } }, env: false },
+      log,
+    )
+    let connections = 0
+    const listener = net.createServer((s) => {
+      connections += 1
+      s.destroy()
+    })
+    await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve))
+    const port = (listener.address() as net.AddressInfo).port
+    const svc = await createAuthService({ config, log, services: new ServiceRegistry() }, { cwd: dir })
+    try {
+      const oauth = svc.oauth
+      assert.ok(oauth)
+      // a trailing dot, a NAT64 or 6to4 spelling of 127.0.0.1, and a name: none is a public host
+      for (const host of ['localhost.', '[64:ff9b::7f00:1]', '[2002:7f00:1::1]', 'localhost.localdomain']) {
+        const id = `https://${host}:${port}/client.json`
+        const r = await oauth.handle(new Request(`${BASE}/oauth/authorize?client_id=${encodeURIComponent(id)}`))
+        assert.equal(r.status, 400, host)
+      }
+      assert.equal(connections, 0)
+    } finally {
+      await svc.close()
+      listener.close()
     }
   })
 })

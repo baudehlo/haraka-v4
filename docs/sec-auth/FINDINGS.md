@@ -188,18 +188,13 @@ integrity.
   answer the check and the connection differently. The body was read whole before the 64 KiB check (memory), and
   failures were not cached (one fetch per request). Blind GET only; reaches loopback-only services such as the operator
   API without a token (A6). AV:N/PR:N, C:L/I:L.
-- **Fix (class: a server-side fetch of a URL an untrusted party chose).** `publicFetch` in
-  `packages/auth/src/oauth/public-fetch.ts`: https only, every resolved address must be public (`isPublicAddress`:
-  RFC 6890 special-purpose ranges, IPv4-mapped, NAT64, 6to4, Teredo), the connection goes to the checked address with
-  the name kept for TLS (no second lookup), no redirects, a streamed byte cap and a timeout. The OAuth server uses it
-  by default; a miss is cached for 5 minutes.
-- **Sites.** The client ID metadata document fetch is the only fetch of a URL an untrusted party chooses in this
-  area. Outside it: MTA-STS policy fetch (`outbound/src/mta-sts.ts`, host `mta-sts.<recipient domain>` from remote
-  DNS) and the DNS doctor (`onboard/src/doctor.ts`, operator-chosen domain) have the same shape; `publicFetch` is
-  exported from `@haraka/auth` for their owners (requests.md R4).
-- **Tests.** `public-fetch.test.ts` (address table; a name resolving to loopback, a mixed answer, IP literals and
-  http refused with no request reaching the server; TLS name check against the pinned address; size cap; timeout);
-  `oauth.test.ts` default fetcher and the miss cache.
+- **Fix (class: a server-side fetch of a URL an untrusted party chose).** The class fix is sec-web's
+  `publicFetch` in `@haraka/core/public-net` (RFC 6890 ranges, IPv4-embedding IPv6 forms, checked in the socket's
+  `lookup` so rebinding cannot pass, no redirects), which every such site uses (OAuth client metadata, Web Push,
+  TLS-RPT, MTA-STS). sec-auth's part at this site: the body is read as it arrives and dropped past 64 KiB, and a miss
+  is cached for 5 minutes so an unauthenticated request cannot make the server fetch on every hit.
+- **Tests.** `oauth.test.ts`: the default fetcher refuses a loopback client id; a 70 KB document is refused; the miss
+  cache. Address and pinning tests are core's (sec-web).
 
 ### A10. OAuth single-use credentials and consent binding (Medium)
 

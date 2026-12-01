@@ -59,7 +59,7 @@ store it reads.
 | `[index]` | `past` (730d), `future` (730d) |
 | `[calendar]` | `default_name` (`Calendar`), `default_timezone` (empty = UTC) |
 | `[addressbook]` | `default_name` (`Contacts`) |
-| `[scheduling]` | `imip` (true), `inbound` (`updates`; `off`, `all`), `require_aligned` (true) |
+| `[scheduling]` | `imip` (true), `inbound` (`updates`; `off`, `all`), `require_aligned` (true: the first Authentication-Results, read per RFC 8601 resinfo, has `dmarc=pass header.from=<From domain>` or `dkim=pass header.d=<From domain>`) |
 
 `store.ini [sharing] directory_book` (true) switches the directory address book (SH34); the other `[sharing]`
 keys are the store's.

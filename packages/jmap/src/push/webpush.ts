@@ -1,3 +1,5 @@
+import type { BlockList } from 'node:net'
+import { publicFetch } from '@haraka/core/public-net'
 import { fromBase64url } from './base64url.ts'
 import { encryptWebPush } from './ece.ts'
 import { type VapidKeys, vapidHeader } from './vapid.ts'
@@ -17,7 +19,10 @@ export interface PushOptions {
   urgency?: Urgency
   /** Replaces a pending message with the same topic (RFC 8030 §5.4). */
   topic?: string
+  /** Seam for the HTTP call; default `publicFetch`, which reaches only public addresses and those in `allow`. */
   fetch?: typeof fetch
+  /** Non-public addresses a push service may still have (an operator's own relay). */
+  allow?: BlockList
   signal?: AbortSignal
   now?: () => number
 }
@@ -71,9 +76,8 @@ export async function sendPush(
     headers['Content-Type'] = 'application/json; charset=utf-8'
   }
 
-  const init: RequestInit = { method: 'POST', headers, body }
-  if (opts.signal) init.signal = opts.signal
-  const res = await (opts.fetch ?? globalThis.fetch)(target.url, init)
+  const init = { method: 'POST', headers, body, signal: opts.signal ?? null }
+  const res = await (opts.fetch ? opts.fetch(target.url, init) : publicFetch(target.url, init, { allow: opts.allow }))
   await res.body?.cancel()
   const result: PushResult = { status: res.status, ok: res.ok, gone: res.status === 404 || res.status === 410 }
   const retryAfter = parseRetryAfter(res.headers.get('retry-after'), now())

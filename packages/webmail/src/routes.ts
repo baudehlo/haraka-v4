@@ -1,4 +1,5 @@
 import { type CalendarView, VIEWS } from './cal/layout.ts'
+import { safeDecode } from './format.ts'
 import type { Id } from './jmap/types.ts'
 
 /**
@@ -56,12 +57,4 @@ function formatPath(r: Route): string {
       : '#/'
   if (r.thread === null) return base
   return `${base === '#/' ? '#/mailbox/' : base}/thread/${encodeURIComponent(r.thread)}`
-}
-
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s)
-  } catch {
-    return s
-  }
 }

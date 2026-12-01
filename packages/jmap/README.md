@@ -35,7 +35,8 @@ process; the webmail is its main client.
   /changes, /queryChanges, /set (forbidden), Principal/getAvailability; ShareNotification/get, /changes, /query,
   /queryChanges, /set (destroy); `shareWith` and `myRights.mayShare` on Mailbox, Calendar and AddressBook; the vendor
   `Delegation/get|set` (`https://harakamail.com/jmap/delegation`) for account shares and send rights; send-as and
-  on-behalf in EmailSubmission (`Sender:` added); per-user \Seen, calendar colours, event alerts and keywords; push
+  on-behalf in EmailSubmission (`Sender:` added; a client-written Sender must be an address the user may send as;
+  MDN/send checks its identity the same way at send time); per-user \Seen, calendar colours, event alerts and keywords; push
   (EventSource, WebSocket, Web Push, CalendarAlert) of shared accounts to every user who sees them; the company
   directory as a read-only `directory` address book (SH34, `store.ini [sharing] directory_book`).
 
@@ -70,7 +71,7 @@ process; the webmail is its main client.
 | `[main]` | `public_url` (empty: from each request), `hostname` (`localhost`, for generated Message-IDs), `allow_insecure` (false) |
 | `[limits]` | `max_size_upload` (50MB), `max_concurrent_upload` (4), `max_size_request` (10MB), `max_concurrent_requests` (4), `max_calls_in_request` (32), `max_objects_in_get` (500), `max_objects_in_set` (500), `account_idle` (10m) |
 | `[calendars]` | `enabled` (true; needs the groupware service) |
-| `[push]` | `max_ping` (300 s), `max_subscription_age` (7d), `vapid_public_key`, `vapid_private_key` (empty: a new pair at every start), `vapid_subject` (`mailto:postmaster@localhost`), `allow_http_push` (false) |
+| `[push]` | `max_ping` (300 s), `max_subscription_age` (7d), `vapid_public_key`, `vapid_private_key` (empty: a new pair at every start), `vapid_subject` (`mailto:postmaster@localhost`), `allow_http_push` (false), `allow` (CIDRs a push endpoint may resolve to although not public; empty: public addresses only) |
 
 ## Standards
 

@@ -79,6 +79,7 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `smtp.ini [xclient]` | `hosts` (CIDRs); also v3's `config/xclient.hosts` |
 | `tls.ini [main]` | `key` (`tls_key.pem`), `cert` (`tls_cert.pem`), `min_version` (`TLSv1.2`) |
 | `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id); `[admin] token` (empty: operator routes for loopback peers without reverse-proxy headers only) |
+| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id); `[admin] token` (empty: operator routes only for a loopback peer that names a loopback Host, against DNS rebinding); every response carries `nosniff` and `X-Frame-Options: DENY` unless the mount sets its own |
 | `queue.ini [main]` | `dir` (`queue`), `fsync` (true) |
 | `log.ini [main]` | `level` (`info`), `format` (`text`; `json`, `logfmt`), `timestamps` (false; text lines start with the ISO time) |
 | `store.ini [main]` | see `@haraka/store`. `driver`: `sqlite`, `postgres`, `memory`; `blob`: `fs`, `pack`, `s3`, `memory`; `search`: `fts5`, `fts5-inline`, `postgres`, `none`; `notifier`: `in-process`, `postgres`; any other name: a driver a plugin registered through `storeDriversExtensionPoint`, given its own `[<name>]` section |
@@ -123,4 +124,4 @@ npm run dev:suite                  # run examples/suite
 - A plain v3 plugin's `server` global is one object per process.
 
 Details: [docs/s-server/STATUS.md](../../docs/s-server/STATUS.md), [docs/s-server/DECISIONS.md](../../docs/s-server/DECISIONS.md),
-[docs/wp0/README.md](../../docs/wp0/README.md), [docs/guide/upgrading-from-v3.md](../../docs/guide/upgrading-from-v3.md).
+[docs/wp0/README.md](../../docs/wp0/README.md), [v3-to-v4.md](v3-to-v4.md) (upgrading from v3), [internals-v3-to-v4.md](internals-v3-to-v4.md) (v3 code → v4 code).

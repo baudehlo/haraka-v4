@@ -155,6 +155,17 @@ export function directoryKit(name: string, target: KitTarget): void {
       })
       assert.equal(fixed.id, 'p-fixed')
       assert.equal(fixed.account, 'a-fixed')
+      // one identifier, one principal: lookup reads logins before addresses, so a login equal to another's address
+      // would take over that address (SASL, send rights, grantees)
+      await rejectsCode(admin().upsertPrincipal({ ...base, name: 'alice@example.com' }), 'DIRECTORY_CONFLICT')
+      const loginAddress = await admin().upsertPrincipal({ ...base, name: 'login@example.com' })
+      await rejectsCode(
+        admin().upsertPrincipal({ ...base, name: 'y', emails: ['login@example.com'] }),
+        'DIRECTORY_CONFLICT',
+      )
+      const self = await admin().upsertPrincipal({ ...loginAddress, emails: ['login@example.com'] })
+      assert.deepEqual(self.emails, ['login@example.com'])
+      await admin().deletePrincipal(loginAddress.id)
       const group = await admin().upsertPrincipal({ ...base, name: 'nogroup', kind: 'group' })
       assert.equal(group.account, null)
       assert.deepEqual(group.members, [])

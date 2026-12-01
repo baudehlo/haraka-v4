@@ -224,8 +224,9 @@ export class AdminApi {
 
   async #domainFor(caller: Caller, address: string, signal: Cancellable): Promise<DomainInfo> {
     const domain = await this.#dir.domain(address.slice(address.lastIndexOf('@') + 1), signal)
+    // one answer for 'no such domain' and 'another tenant's domain', so a tenant admin cannot map other tenants
+    if (!caller.operator && domain?.tenant !== caller.tenant) throw forbidden()
     if (!domain) throw new HttpError(400, 'invalid-request', `${address}: not a local domain`)
-    if (!caller.operator && domain.tenant !== caller.tenant) throw forbidden()
     return domain
   }
 

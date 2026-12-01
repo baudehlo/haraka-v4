@@ -215,9 +215,11 @@ export class WebAuth {
       if (!token) return { ok: false, response: this.#unauthenticated() }
       const session = await this.#sessions.get(token, signal)
       if (session?.kind !== 'cookie') return { ok: false, response: this.#unauthenticated() }
-      if (!SAFE_METHODS.has(request.method)) {
+      // a WebSocket handshake is a GET that cannot carry the token and has no CORS: the origin is its only check
+      const upgrade = request.headers.has('upgrade')
+      if (upgrade || !SAFE_METHODS.has(request.method)) {
         const csrf = request.headers.get('x-csrf-token') ?? ''
-        if (!this.#sameOrigin(request) || !safeEqual(csrf, session.csrf)) {
+        if (!this.#sameOrigin(request) || (!upgrade && !safeEqual(csrf, session.csrf))) {
           return {
             ok: false,
             response: problem(403, 'csrf', 'missing or wrong X-CSRF-Token, or a cross-origin request'),
