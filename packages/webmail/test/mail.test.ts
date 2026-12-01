@@ -168,6 +168,15 @@ describe('MailModel', () => {
     assert.equal(m.state.canUndo, false)
   })
 
+  test('recentWith: the newest conversations with an address, from or to it; none for no address', async () => {
+    const found = await m.recentWith(['carol@example.org'], 3)
+    assert.equal(found.length, 3)
+    for (const e of found)
+      assert.ok([...(e.from ?? []), ...(e.to ?? []), ...(e.cc ?? [])].some((a) => a.email === 'carol@example.org'))
+    assert.ok((found[0]?.receivedAt ?? '') >= (found[2]?.receivedAt ?? ''))
+    assert.deepEqual(await m.recentWith([]), [])
+  })
+
   test('latestMessage: the newest non-draft of a thread with its bodies, without opening or marking it read', async () => {
     await m.ensureRange(0, m.state.list.total)
     const i = m.state.list.ids.findIndex((_, n) => (m.row(n)?.count ?? 0) > 1 && m.row(n)?.unread)

@@ -190,6 +190,21 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
     await m.setView(view, anchor)
   })
 
+  it('upcoming events with a person: the next ones with them as a participant', async () => {
+    const f = newForm(L('2026-12-20T10:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: BERLIN })
+    const id = await m.create({ ...f, title: 'Catch-up', participants: 'Zoe <zoe@x.test>' }, false)
+    const other = await m.create({ ...f, title: 'Alone' }, false)
+    assert.deepEqual(
+      (await m.upcomingWith(['zoe@x.test'])).map((o) => o.event.title),
+      ['Catch-up'],
+    )
+    assert.deepEqual(await m.upcomingWith(['nobody@x.test']), [])
+    assert.deepEqual(await m.upcomingWith([]), [])
+    for (const o of await m.search('catch-up')) await m.remove(o)
+    for (const o of await m.search('alone')) await m.remove(o)
+    assert.ok(id && other)
+  })
+
   it('searches events by text, earliest first; nothing matches nothing', async () => {
     const f = newForm(L('2027-01-20T10:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: BERLIN })
     const later = await m.create({ ...f, title: 'Dentist again' })

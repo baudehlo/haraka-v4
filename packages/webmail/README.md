@@ -36,7 +36,8 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   repeat presets and custom rules, alerts, location, description, participants as a list); drag to move and resize;
   "this event / this and following / all events" for repeating events; occurrences expanded by the server; live
   updates by push; CalendarAlert notifications.
-- Contacts (RFC 9610): address books; a list sorted by name with server search; card view and editor (names,
+- Contacts (RFC 9610): address books and a VIPs group; a list sorted by name, with letter headers and server search;
+  card view (Write, Invite, Call, VIP; the latest mail with them and their upcoming events) and editor (names,
   emails, phones, addresses, organisation, notes, photo); "Add to contacts" from a message.
 - Invitations: events with participants send invitations and updates (`sendSchedulingMessages`, on by default);
   invited users answer Yes / Maybe / No in the event or on the invitation card a text/calendar part shows in a

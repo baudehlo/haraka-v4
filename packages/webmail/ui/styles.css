@@ -2586,3 +2586,90 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Contacts (step 5) */
+.letter-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.letter {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0.2rem 0.9rem;
+  background: var(--bg2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.vip-toggle {
+  margin-left: 0.3rem;
+  vertical-align: middle;
+}
+
+.vip-toggle.on {
+  color: #e0a100;
+}
+
+.vip-toggle.on .icon {
+  fill: currentColor;
+}
+
+a.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.button:hover {
+  background: var(--bg2);
+}
+
+.with-them {
+  margin-top: 1.5rem;
+}
+
+.with-them h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0 0 0.4rem;
+  font-size: 14px;
+}
+
+.with-them ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.with-row {
+  width: 100%;
+  justify-content: space-between;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  padding: 0.4rem 0.2rem;
+  text-align: left;
+}
+
+.with-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-fields a {
+  color: var(--accent);
+  text-decoration: none;
+}

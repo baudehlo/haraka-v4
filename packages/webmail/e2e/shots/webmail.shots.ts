@@ -100,3 +100,36 @@ test('calendar', async ({ page }) => {
   await page.keyboard.press('m')
   await shot(page, 'step4-month')
 })
+
+test('contacts', async ({ page }) => {
+  await login(page, '#/contacts')
+  await expect(page.locator('.contacts-list[data-status=ready]')).toBeVisible()
+  for (const [given, surname, email, phone] of [
+    ['Bob', 'Builder', 'bob@suite.test', '+44 20 7946 0001'],
+    ['Carol', 'Danvers', 'carol@example.org', '+44 20 7946 0002'],
+    ['Dave', 'Lister', 'dave@example.net', ''],
+    ['Ann', 'Archer', 'ann@example.org', ''],
+  ]) {
+    await page.keyboard.press('c')
+    const form = page.getByRole('form', { name: 'Edit contact' })
+    await form.getByLabel('First name').fill(given)
+    await form.getByLabel('Last name').fill(surname)
+    await form.getByRole('button', { name: 'Add email' }).click()
+    await form.getByLabel('Email 1', { exact: true }).fill(email)
+    if (phone) {
+      await form.getByRole('button', { name: 'Add phone' }).click()
+      await form.getByLabel('Phone 1', { exact: true }).fill(phone)
+    }
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(page.getByRole('article', { name: `${given} ${surname}` })).toBeVisible()
+  }
+  await page.locator('.card-row', { hasText: 'Carol Danvers' }).click()
+  const vip = page.getByRole('article', { name: 'Carol Danvers' }).getByRole('button', { name: 'VIP' })
+  await vip.click()
+  await expect(vip).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.card-row', { hasText: 'Carol Danvers' }).getByRole('img', { name: 'VIP' })).toBeVisible()
+  await expect(
+    page.getByRole('region', { name: 'Mail with Carol Danvers' }).getByRole('listitem').first(),
+  ).toBeVisible()
+  await shot(page, 'step5-contacts')
+})

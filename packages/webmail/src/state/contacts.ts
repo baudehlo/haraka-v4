@@ -17,6 +17,8 @@ export interface ContactsState {
   /** The address book shown; null = every book. */
   readonly bookId: Id | null
   readonly search: string
+  /** Only the VIPs (the `VIP` keyword; contact queries cannot filter on keywords, RFC 9610 §3.3). */
+  readonly vip: boolean
   /** The cards of the list, sorted by name. */
   readonly cards: readonly Card[]
 }
@@ -56,7 +58,14 @@ export class ContactsModel {
 
   constructor(client: JmapClient) {
     this.client = client
-    this.store = new Store<ContactsState>({ status: 'idle', books: [], bookId: null, search: '', cards: [] })
+    this.store = new Store<ContactsState>({
+      status: 'idle',
+      books: [],
+      bookId: null,
+      search: '',
+      vip: false,
+      cards: [],
+    })
   }
 
   get state(): ContactsState {
@@ -107,11 +116,13 @@ export class ContactsModel {
     const q = b.call<QueryResponse>('ContactCard/query', { filter })
     const g = b.call<GetResponse<Card>>('ContactCard/get', { '#ids': q.ref('/ids'), properties: LIST_PROPERTIES })
     await b.send()
-    const cards = (await g.result).list.toSorted((x, y) => sortKey(x).localeCompare(sortKey(y)))
+    const cards = (await g.result).list
+      .filter((c) => !this.state.vip || c.keywords?.[VIP] === true)
+      .toSorted((x, y) => sortKey(x).localeCompare(sortKey(y)))
     if (seq === this.#seq) this.store.set({ cards })
   }
 
-  async show(view: { bookId?: Id | null; search?: string }): Promise<void> {
+  async show(view: { bookId?: Id | null; search?: string; vip?: boolean }): Promise<void> {
     this.store.set(view)
     await this.load()
   }

@@ -11,10 +11,14 @@ import {
   emptyCardForm,
   initialsOf,
   photoOf,
+  sortKey,
   VIP,
 } from '../src/card.ts'
 import { emptyDraft, formatAddress } from '../src/compose.ts'
 import { hue } from '../src/format.ts'
+import type { Occurrence } from '../src/cal/layout.ts'
+import { toDate } from '../src/cal/time.ts'
+import type { Email } from '../src/jmap/types.ts'
 import type { Command } from '../src/keys.ts'
 import { formatRoute } from '../src/routes.ts'
 import { errorText } from '../src/state/mail.ts'
@@ -59,6 +63,19 @@ export function Avatar({ card, size = 36 }: { card: Card; size?: number }): JSX.
       {initialsOf(card)}
     </span>
   )
+}
+
+/** The cards under their initial letter, in the list's order; anything else under "#". */
+function byLetter(cards: readonly Card[]): [string, Card[]][] {
+  const groups: [string, Card[]][] = []
+  for (const c of cards) {
+    const first = sortKey(c).trim().charAt(0).toLocaleUpperCase()
+    const letter = /\p{L}/u.test(first) ? first : '#'
+    const last = groups.at(-1)
+    if (last?.[0] === letter) last[1].push(c)
+    else groups.push([letter, [c]])
+  }
+  return groups
 }
 
 export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
@@ -163,32 +180,39 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
             </button>
           ) : null}
         </div>
-        <ul class="card-list" aria-label="Contacts">
-          {cards.map((c) => (
-            <li key={c.id}>
-              <button
-                type="button"
-                class={`card-row${c.id === card ? ' selected' : ''}`}
-                aria-current={c.id === card ? 'true' : undefined}
-                onClick={() => open(c.id)}
-                onContextMenu={cardMenu(c)}
-              >
-                <Avatar card={c} />
-                <span class="card-row-text">
-                  <strong>
-                    {displayName(c)}
-                    {c.keywords?.[VIP] ? (
-                      <span class="vip" title="VIP">
-                        <Icon name="star" label="VIP" />
+        <section class="card-list" aria-label="Contacts">
+          {byLetter(cards).map(([letter, group]) => (
+            <section key={letter} class="letter-group" aria-label={letter}>
+              <h3 class="letter">{letter}</h3>
+              <ul>
+                {group.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      class={`card-row${c.id === card ? ' selected' : ''}`}
+                      aria-current={c.id === card ? 'true' : undefined}
+                      onClick={() => open(c.id)}
+                      onContextMenu={cardMenu(c)}
+                    >
+                      <Avatar card={c} />
+                      <span class="card-row-text">
+                        <strong>
+                          {displayName(c)}
+                          {c.keywords?.[VIP] ? (
+                            <span class="vip" title="VIP">
+                              <Icon name="star" label="VIP" />
+                            </span>
+                          ) : null}
+                        </strong>
+                        <span class="muted card-row-sub">{Object.values(c.emails ?? {})[0]?.address ?? ''}</span>
                       </span>
-                    ) : null}
-                  </strong>
-                  <span class="muted card-row-sub">{Object.values(c.emails ?? {})[0]?.address ?? ''}</span>
-                </span>
-              </button>
-            </li>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </section>
         {status === 'ready' && cards.length === 0 ? (
           <p class="muted empty">{search ? 'No contacts match.' : 'No contacts yet.'}</p>
         ) : null}
@@ -235,7 +259,8 @@ function CardPane({
   onEdit: (on: boolean) => void
   onDeleted: () => void
 }): JSX.Element {
-  const { contacts, model, compose } = useApp()
+  const ctx = useApp()
+  const { contacts, model, compose, calendar, account } = ctx
   const identities = useStore(model.store, (s) => s.identities)
   const listed = useStore(contacts.store, (s) => s.cards.find((c) => c.id === id))
   const [card, setCard] = useState<Card | null>(null)
@@ -265,32 +290,75 @@ function CardPane({
     )
   const f = cardForm(card)
   const name = displayName(card)
+  const addresses = f.emails.map((e) => e.value).filter(Boolean)
+  const first = addresses[0]
+  const vip = card.keywords?.[VIP] === true
+  const write = (email: string): void =>
+    compose({ ...emptyDraft(identities[0]), to: `${formatAddress({ name, email })}, ` })
   return (
     <article class="contact-card" aria-label={name}>
       <header class="contact-head">
-        <Avatar card={card} size={72} />
+        <Avatar card={card} size={88} />
         <div>
-          <h2>{name}</h2>
+          <h2>
+            {name}
+            {writable ? (
+              <button
+                type="button"
+                class={`icon-btn vip-toggle${vip ? ' on' : ''}`}
+                aria-pressed={vip}
+                title={vip ? 'Remove from VIPs' : 'Add to VIPs'}
+                onClick={() => {
+                  contacts
+                    .setVip(id, !vip)
+                    .then(async () => setCard(await contacts.card(id)))
+                    .catch((err) => model.notify(errorText(err), true))
+                }}
+              >
+                <Icon name="star" label="VIP" />
+              </button>
+            ) : null}
+          </h2>
           {f.organization ? <div class="muted">{f.organization}</div> : null}
         </div>
       </header>
-      {writable ? (
-        <div class="contact-actions">
-          <button type="button" onClick={() => onEdit(true)}>
-            Edit
+      <div class="contact-actions">
+        {first ? (
+          <button type="button" class="primary" onClick={() => write(first)}>
+            <Icon name="compose" /> Write
           </button>
+        ) : null}
+        {first && calendar.available ? (
           <button
             type="button"
-            class="danger"
-            onClick={() => {
-              if (!window.confirm(`Delete ${name}?`)) return
-              contacts.remove(id).then(onDeleted, (err) => model.notify(errorText(err), true))
-            }}
+            onClick={() => newEventFor(ctx, { participants: formatAddress({ name, email: first }) })}
           >
-            Delete
+            <Icon name="calendar" /> Invite
           </button>
-        </div>
-      ) : null}
+        ) : null}
+        {f.phones[0] ? (
+          <a class="button" href={`tel:${f.phones[0].value.replace(/[^\d+]/g, '')}`}>
+            Call
+          </a>
+        ) : null}
+        {writable ? (
+          <>
+            <button type="button" onClick={() => onEdit(true)}>
+              Edit
+            </button>
+            <button
+              type="button"
+              class="danger"
+              onClick={() => {
+                if (!window.confirm(`Delete ${name}?`)) return
+                contacts.remove(id).then(onDeleted, (err) => model.notify(errorText(err), true))
+              }}
+            >
+              Delete
+            </button>
+          </>
+        ) : null}
+      </div>
       <dl class="contact-fields">
         {f.emails.map((e) => (
           <div key={`e${e.value}`}>
@@ -334,6 +402,7 @@ function CardPane({
           </div>
         ) : null}
       </dl>
+      {account === null && addresses.length ? <WithThem name={name} addresses={addresses} /> : null}
     </article>
   )
 }
@@ -562,6 +631,7 @@ export function AddressBookList(): JSX.Element {
   const { contacts, model } = useApp()
   const books = useStore(contacts.store, (s) => s.books)
   const current = useStore(contacts.store, (s) => s.bookId)
+  const vip = useStore(contacts.store, (s) => s.vip)
   const report = (p: Promise<unknown>): void => {
     p.catch((err) => model.notify(errorText(err), true))
   }
@@ -574,7 +644,7 @@ export function AddressBookList(): JSX.Element {
   }
   const menu = (b: AddressBook) =>
     contextMenu(b.name, () => [
-      { label: 'Show', icon: 'folder', run: () => report(contacts.show({ bookId: b.id })) },
+      { label: 'Show', icon: 'folder', run: () => report(contacts.show({ bookId: b.id, vip: false })) },
       b.myRights?.mayDelete !== false && '-',
       b.myRights?.mayDelete !== false && { label: 'Rename…', icon: 'drafts', run: () => rename(b) },
       b.myRights?.mayShare && {
@@ -589,14 +659,24 @@ export function AddressBookList(): JSX.Element {
     <div class="calendar-list">
       <h3 class="side-head">Address books</h3>
       <ul class="folders">
-        <li class={`folder${current === null ? ' current' : ''}`}>
+        <li class={`folder${current === null && !vip ? ' current' : ''}`}>
           <button
             type="button"
             class="folder-link"
-            aria-current={current === null ? 'page' : undefined}
-            onClick={() => report(contacts.show({ bookId: null }))}
+            aria-current={current === null && !vip ? 'page' : undefined}
+            onClick={() => report(contacts.show({ bookId: null, vip: false }))}
           >
             <Icon name="contacts" /> <span class="name">All contacts</span>
+          </button>
+        </li>
+        <li class={`folder${vip ? ' current' : ''}`}>
+          <button
+            type="button"
+            class="folder-link"
+            aria-current={vip ? 'page' : undefined}
+            onClick={() => report(contacts.show({ bookId: null, vip: true }))}
+          >
+            <Icon name="star" /> <span class="name">VIPs</span>
           </button>
         </li>
         {books.map((b) => (
@@ -610,7 +690,7 @@ export function AddressBookList(): JSX.Element {
               type="button"
               class="folder-link"
               aria-current={current === b.id ? 'page' : undefined}
-              onClick={() => report(contacts.show({ bookId: b.id }))}
+              onClick={() => report(contacts.show({ bookId: b.id, vip: false }))}
             >
               <Icon name="folder" /> <span class="name">{b.name}</span>
             </button>
@@ -655,5 +735,92 @@ export function AddressBookList(): JSX.Element {
         <Icon name="plus" /> New address book
       </button>
     </div>
+  )
+}
+
+const shortDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+const whenFmt = new Intl.DateTimeFormat(undefined, {
+  timeZone: 'UTC',
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+})
+
+/** On a contact's card: the latest mail with them and their next events, each a link. */
+function WithThem({ name, addresses }: { name: string; addresses: readonly string[] }): JSX.Element {
+  const { own, calendar, navigate } = useApp()
+  const [mail, setMail] = useState<readonly Email[] | null>(null)
+  const [events, setEvents] = useState<readonly Occurrence[] | null>(null)
+  const key = addresses.join()
+  useEffect(() => {
+    let alive = true
+    own.recentWith(addresses).then(
+      (list) => alive && setMail(list),
+      () => alive && setMail([]),
+    )
+    if (calendar.available)
+      calendar.upcomingWith(addresses).then(
+        (list) => alive && setEvents(list),
+        () => alive && setEvents([]),
+      )
+    return () => {
+      alive = false
+    }
+  }, [key, own, calendar])
+  const search = addresses.map((a) => `from:${a} OR to:${a}`).join(' OR ')
+  return (
+    <>
+      <section class="with-them" aria-label={`Mail with ${name}`}>
+        <h3>
+          Recent mail
+          <button
+            type="button"
+            class="link small"
+            onClick={() => navigate(formatRoute({ kind: 'mail', mailboxId: null, search, thread: null }))}
+          >
+            Find all conversations
+          </button>
+        </h3>
+        {mail === null ? <p class="muted small">Loading…</p> : null}
+        {mail?.length === 0 ? <p class="muted small">No mail yet.</p> : null}
+        <ul>
+          {(mail ?? []).map((e) => (
+            <li key={e.id}>
+              <button
+                type="button"
+                class="with-row"
+                onClick={() => navigate(formatRoute({ kind: 'mail', mailboxId: null, search, thread: e.id }))}
+              >
+                <span class="with-subject">{e.subject || '(no subject)'}</span>
+                <span class="muted small">{shortDate.format(new Date(e.receivedAt))}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+      {calendar.available ? (
+        <section class="with-them" aria-label={`Events with ${name}`}>
+          <h3>Upcoming events</h3>
+          {events === null ? <p class="muted small">Loading…</p> : null}
+          {events?.length === 0 ? <p class="muted small">Nothing planned.</p> : null}
+          <ul>
+            {(events ?? []).map((o) => (
+              <li key={o.id}>
+                <button
+                  type="button"
+                  class="with-row"
+                  onClick={() => navigate(formatRoute({ kind: 'calendar', view: 'day', date: toDate(o.start) }))}
+                >
+                  <span class="with-subject">{o.event.title || '(No title)'}</span>
+                  <span class="muted small">{whenFmt.format(o.start)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </>
   )
 }
