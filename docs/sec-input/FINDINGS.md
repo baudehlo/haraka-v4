@@ -26,6 +26,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-10 | High (7.5) | Quadratic parsing of repeated iCalendar/vCard parameters and of XML attributes (iMIP from anyone) | Fixed: append in place, sticky parameter regex, Set of attribute names |
 | SI-11 | High (7.5) | Regexes compiled at runtime from untrusted or templated patterns: Autodiscover (cubic, unauthenticated), IMAP LIST (exponential), MTA Hooks grants | Fixed: string scan, RE2, greedy glob; the gate now reads `new RegExp` templates |
 | SI-12 | Medium (6.5) | One client hanging up cancelled every DNS query of the process | Fixed: an abort stops waiting for its own query only |
+| SI-13 | Low (3.7) | POP3 pre-auth timer restarted by every command | Fixed: armed once at the greeting |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -329,3 +330,15 @@ covers every site. Findings stay in this repo (no public issues).
   or NUL are refused; DKIM keys are read from a directory listing; config and plugin names come from operator files.
 - **Sieve:** 250,000 steps, 8 nested includes, 4 redirects, 64 actions, 64 KiB variables, `:regex` and `:matches`
   on RE2 with a 4 KiB pattern cap, vacation skips auto-submitted, list and bulk mail and robot senders.
+
+## SI-13 POP3 pre-auth deadline restarted by every command — Low
+
+- **CVSS 3.1:** AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L = 3.7 (bounded by the connection caps).
+- **Class:** the lifetime of an unauthenticated session. IMAP arms its 60 s pre-auth timer once; POP3 cleared it on
+  every command line and set it again after each reply, so `CAPA` every 50 s kept an unauthenticated session (and its
+  slot under `sessions_per_ip` and the listener caps) open forever.
+- **Fix:** the POP3 engine arms `pre-auth` once at the greeting; commands and STLS no longer clear or restart it
+  (the handshake runs inside the deadline); `authenticated` swaps to the autologout timer as before.
+- **Tests:** `packages/pop3/test/engine.test.ts` `commands do not extend the pre-auth deadline` and the STLS test.
+- **Residual:** SMTP (an MX takes mail without login) and ManageSieve rely on per-read idle timers (SMTP 5 min);
+  the per-address connection caps bound what one client holds.
