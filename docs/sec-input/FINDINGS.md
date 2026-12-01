@@ -140,12 +140,16 @@ covers every site. Findings stay in this repo (no public issues).
   socket closed (SMTP/LMTP `421 4.7.0`, IMAP `* BYE [UNAVAILABLE]`, POP3 `-ERR [SYS/TEMP]`, ManageSieve
   `BYE (TRYLATER)`); implicit TLS listeners close silently. Every service listener (`[listener:*]` in smtp.ini and
   the other services' ini files) takes `max_connections` (default 2000) and `max_connections_per_ip` (default 100).
-  The IMAP and POP3 `sessions_per_ip` policies stay as finer, protocol-level limits.
+  The IMAP and POP3 `sessions_per_ip` policies stay as finer, protocol-level limits. The shared HTTP listener gets
+  the same caps (`http.ini [main] max_connections` 2000, `max_connections_per_ip` 500, IPv6 by /64; over it the
+  socket is closed before TLS); Node's own `headersTimeout` (60 s) and `requestTimeout` (300 s) bound slow headers
+  and bodies there.
 - **Tests:** `packages/wire/test/driver.test.ts` `connection caps` (per address with refusal and release, listener
   cap counting setup, PROXY clients by their own address, IPv6 /64, release after a failed TLS handshake,
   `addressKey`); `packages/haraka/test/connection-caps.test.ts` (SMTP 421 end to end from `smtp.ini`);
   `packages/managesieve/test/service.test.ts` (TRYLATER through createServer and managesieve.ini);
-  `packages/imap/test/session.test.ts` (BYE before a session starts); `packages/pop3/test/service.test.ts`.
+  `packages/imap/test/session.test.ts` (BYE before a session starts); `packages/pop3/test/service.test.ts`;
+  `packages/haraka/test/http-limits.test.ts` `HTTP connection caps`.
 - **Residual risk:** an attacker with many /64s (or IPv4 addresses) can still fill a listener's total cap; slowloris
   (one byte per idle period) keeps a slot until the idle timeout (SMTP 5 min, IMAP pre-auth 60 s); per-address caps
   bound what one client holds. Memory per SMTP connection is bounded separately (SI-5, next).
@@ -184,6 +188,9 @@ covers every site. Findings stay in this repo (no public issues).
   command; IMAP keeps its framer limits (64 literals, APPENDLIMIT, streaming above 256 KiB).
 - **Tests:** `packages/managesieve/test/engine.test.ts` `counts every literal of a command against one budget`;
   `packages/imap/test/session.test.ts` `refuses a literal over 8 KiB before authentication`.
+- **Also checked, sound:** COMPRESS=DEFLATE bombs: 512 MB inflated from about 0.5 MB on one authenticated IMAP
+  connection grew the process by about 100 MB (client included) and was answered `line-too-long`; the inflater pauses
+  with the engine's read high-water mark and the IMAP framer skips an overlong line without keeping it.
 - **Checked and sound:** POP3 has no literals and caps lines (`max_line`, `max_auth_line`); SMTP caps command lines
   (512) and SASL lines (12288, RFC 4954); the IMAP framer caps lines (64 KiB), literals per command (64) and refuses
   non-synchronizing literals over 4096 bytes under LITERAL-.

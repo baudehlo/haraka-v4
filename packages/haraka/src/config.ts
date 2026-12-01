@@ -82,6 +82,10 @@ export const httpShape = {
     tls: 'bool=false',
     /** One info line per request (method, path, status, time, Basic user, peer) under the connection id. */
     access_log: 'bool=false',
+    /** Open connections; 0 no cap (sec-input SI-4). */
+    max_connections: 'int=2000',
+    /** Open connections from one address, IPv6 by /64; browsers open several, NAT puts many users behind one. */
+    max_connections_per_ip: 'int=500',
   },
   admin: {
     /**

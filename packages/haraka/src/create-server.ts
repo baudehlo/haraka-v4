@@ -673,6 +673,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
           authorize,
           log,
           accessLog: httpCfg.main.access_log,
+          maxConnections: httpCfg.main.max_connections,
+          maxConnectionsPerIp: httpCfg.main.max_connections_per_ip,
         })
       }
       state = 'listening'
