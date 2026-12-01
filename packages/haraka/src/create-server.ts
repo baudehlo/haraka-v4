@@ -644,7 +644,9 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         http = await startHttp({
           host: httpCfg.main.host,
           port: httpCfg.main.port,
-          ...(httpCfg.main.tls && creds ? { tls: { key: creds.key, cert: creds.cert, certStore } } : {}),
+          ...(httpCfg.main.tls && creds
+            ? { tls: { key: creds.key, cert: creds.cert, certStore, minVersion: tlsCfg.min_version } }
+            : {}),
           mounts,
           authorize,
           log,
