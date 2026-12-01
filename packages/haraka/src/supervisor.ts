@@ -20,7 +20,7 @@ export interface Supervisor {
   readonly pids: () => readonly number[]
   /** SIGTERM to every worker, then SIGKILL after the drain deadline (+5 s); resolves when all have exited. */
   stop(): Promise<void>
-  /** SIGHUP to every worker: config reload. */
+  /** SIGHUP to every worker: config reload. A starting worker gets it once it reports `WORKER_READY`. */
   reload(): void
   /** v3 SIGUSR2: one worker at a time drains (SIGTERM) and a fresh one replaces it as soon as it exits. */
   restart(): Promise<void>
@@ -30,6 +30,7 @@ interface Child {
   readonly kill: (signal: NodeJS.Signals) => void
   readonly pid: number | undefined
   readonly onExit: (fn: (code: number | null, signal: NodeJS.Signals | null) => void) => void
+  readonly onReady: (fn: () => void) => void
 }
 
 const wrap = (c: ChildProcess | { process: ChildProcess; kill(sig?: string): void }): Child => {
@@ -40,8 +41,15 @@ const wrap = (c: ChildProcess | { process: ChildProcess; kill(sig?: string): voi
       return proc.pid
     },
     onExit: (fn) => proc.once('exit', fn),
+    onReady: (fn) => proc.on('message', (m) => m === WORKER_READY && fn()),
   }
 }
+
+/**
+ * What a worker sends its supervisor once it handles SIGHUP. Until then SIGHUP's default action would end it, so a
+ * reload waits for this message.
+ */
+export const WORKER_READY = 'haraka:ready'
 
 /**
  * The primary process of 00 §3.2.6: it only supervises. It never loads plugins and never sits in the accept path:
@@ -55,6 +63,8 @@ export function supervise(opts: SupervisorOptions): Supervisor {
   const children = new Map<number, Child>()
   const crashes = new Map<number, number>()
   const restarting = new Set<number>()
+  const ready = new Set<Child>()
+  const reloadWhenReady = new Set<Child>()
   let stopping = false
   if (mode === 'cluster') {
     cluster.schedulingPolicy = cluster.SCHED_RR
@@ -68,8 +78,15 @@ export function supervise(opts: SupervisorOptions): Supervisor {
         : wrap(fork(opts.exec, [...opts.args], { env, stdio: 'inherit' }))
     children.set(n, child)
     log.info(`worker ${n} started pid=${child.pid}`)
+    child.onReady(() => {
+      ready.add(child)
+      log.info(`worker ${n} ready pid=${child.pid}`)
+      if (reloadWhenReady.delete(child)) child.kill('SIGHUP')
+    })
     child.onExit((code, signal) => {
       children.delete(n)
+      ready.delete(child)
+      reloadWhenReady.delete(child)
       if (stopping) return
       if (restarting.delete(n)) return start(n)
       const crashed = (crashes.get(n) ?? 0) + 1
@@ -85,7 +102,10 @@ export function supervise(opts: SupervisorOptions): Supervisor {
   return {
     pids: () => [...children.values()].map((c) => c.pid as number),
     reload() {
-      for (const c of children.values()) c.kill('SIGHUP')
+      for (const c of children.values()) {
+        if (ready.has(c)) c.kill('SIGHUP')
+        else reloadWhenReady.add(c)
+      }
     },
     async restart() {
       for (const [n, c] of [...children]) {
