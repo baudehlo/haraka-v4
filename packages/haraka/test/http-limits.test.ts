@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { after, describe, it } from 'node:test'
+import { createLogger, textSink } from '@haraka/core'
+import { DEFAULT_MAX_BODY, type RunningHttp, startHttp } from '../src/http.ts'
+import type { HttpMount } from '../src/service.ts'
+
+const lines: string[] = []
+const log = createLogger({ sinks: [textSink((l) => void lines.push(l))], level: 'info' }, { scope: 'boot' })
+
+/** Bytes each mount's handler managed to read, by prefix. */
+const read = new Map<string, number>()
+const reader = (prefix: string, maxBodyBytes?: number): HttpMount => ({
+  prefix,
+  auth: 'none',
+  ...(maxBodyBytes !== undefined && { maxBodyBytes }),
+  async handle(request) {
+    const body = await request.arrayBuffer()
+    read.set(prefix, body.byteLength)
+    return new Response(`read ${body.byteLength}\n`)
+  },
+})
+
+/** A POST with `chunks` sent chunked (no Content-Length) or with an honest Content-Length. */
+function post(
+  port: number,
+  path: string,
+  chunks: Buffer[],
+  chunked: boolean,
+): Promise<{ status: number | null; body: string }> {
+  return new Promise((resolve) => {
+    const total = chunks.reduce((n, c) => n + c.length, 0)
+    const req = http.request({
+      port,
+      host: '127.0.0.1',
+      path,
+      method: 'POST',
+      headers: chunked ? { 'transfer-encoding': 'chunked' } : { 'content-length': String(total) },
+    })
+    req.on('response', (res) => {
+      let body = ''
+      res.on('data', (d: Buffer) => {
+        body += d.toString()
+      })
+      res.on('close', () => resolve({ status: res.statusCode ?? null, body }))
+    })
+    // EPIPE/reset before a response: the listener answered and closed while the client was still writing
+    req.on('error', () => resolve({ status: null, body: '' }))
+    for (const c of chunks) req.write(c)
+    req.end()
+  })
+}
+
+describe('HTTP request body limits (every mount)', () => {
+  let server: RunningHttp
+  after(() => server?.close())
+
+  it('answers 413 to a Content-Length over the limit without calling the mount', async () => {
+    server = await startHttp({
+      host: '127.0.0.1',
+      port: 0,
+      mounts: () => [reader('/small'), reader('/big', 4 * DEFAULT_MAX_BODY), reader('/tiny', 10)],
+      authorize: async () => null,
+      log,
+    })
+    const r = await post(server.port, '/small', [Buffer.alloc(DEFAULT_MAX_BODY + 1)], false)
+    assert.ok(r.status === 413 || r.status === null, `status ${r.status}`)
+    assert.equal(read.has('/small'), false)
+    assert.equal((await post(server.port, '/tiny', [Buffer.alloc(11)], false)).status, 413)
+    assert.deepEqual(await post(server.port, '/small', [Buffer.alloc(DEFAULT_MAX_BODY)], false), {
+      status: 200,
+      body: `read ${DEFAULT_MAX_BODY}\n`,
+    })
+    assert.equal((await post(server.port, '/big', [Buffer.alloc(2 * DEFAULT_MAX_BODY)], false)).status, 200)
+  })
+
+  it('stops a chunked body at the limit, so a mount never buffers more', async () => {
+    read.clear()
+    const chunks = Array.from({ length: 40 }, () => Buffer.alloc(64 * 1024))
+    const r = await post(server.port, '/small', chunks, true)
+    assert.ok(r.status === 413 || r.status === null, `status ${r.status}`)
+    assert.equal(read.has('/small'), false)
+    const t = await post(server.port, '/tiny', [Buffer.from('0123456789'), Buffer.from('x')], true)
+    assert.ok(t.status === 413 || t.status === null, `status ${t.status}`)
+    assert.equal(
+      (await post(server.port, '/tiny', [Buffer.from('01234'), Buffer.from('56789')], true)).body,
+      'read 10\n',
+    )
+    assert.ok(lines.some((l) => /request body over \d+ bytes/.test(l)))
+  })
+})

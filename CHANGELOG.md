@@ -46,6 +46,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(dav): parse Authentication-Results for iMIP
 - fix(store): enforce the quota on every write
 - fix(sieve): vacation :from must be one own address
+- fix(auth): tenant admins stay inside their tenant
+- fix(auth): bind OAuth tokens to this server's resources
+- fix(auth): app passwords cannot manage the account
+- fix(auth): count JMAP Basic failures by client IP
+- fix(auth): refuse cross-origin cookie WebSockets
+- fix(haraka): proxied loopback is not an operator
+- fix(auth): require an OIDC audience
+- fix(auth): no account oracles in auth answers
+- fix(security): guard server-side fetches (SSRF)
+- fix(security): inert types for JMAP downloads
+- fix(security): nosniff and DENY on every response
+- fix(webmail): safe percent-decoding, remote URLs
+- fix(mailauth): parse authserv-id when removing
+- fix(smtp): STARTTLS drops AUTH relaying
+- fix(oauth): no redirect on authorize errors
+- fix(http): loopback trust needs a loopback Host
+- fix(http): HTTPS listener honours tls.ini min_version
+- fix(autoconfig): 404 for malformed autodiscover paths
+- fix(security): ReDoS gate over every regex, linear rewrites
+- fix(http): request body limit per mount (413)
+- fix(jmap): object limits enforced in dispatch
+- feat(haraka): connection caps per listener and per address
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts

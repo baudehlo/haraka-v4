@@ -18,6 +18,8 @@ export interface HttpListenerOptions {
     readonly key: string | Uint8Array
     readonly cert: string | Uint8Array
     readonly certStore?: CertStore
+    /** `tls.ini [main] min_version`, as the TCP listeners use it. */
+    readonly minVersion?: 'TLSv1.2' | 'TLSv1.3'
   }
   readonly mounts: () => readonly HttpMount[]
   readonly authorize: HttpAuthCheck
@@ -47,14 +49,39 @@ export function matchMount(mounts: readonly HttpMount[], path: string): HttpMoun
   return best
 }
 
-/** node:http request → WHATWG Request (the mount contract, PLAN §Contracts). */
-export function toRequest(req: http.IncomingMessage, secure: boolean, signal: AbortSignal): Request {
+/** A mount reads at most this many request body bytes unless it declares `maxBodyBytes`. */
+export const DEFAULT_MAX_BODY = 1 << 20
+
+/** The body stream passed the mount's `maxBodyBytes`. */
+export class BodyTooLarge extends Error {}
+
+/** `req` as a byte stream that fails once more than `max` bytes arrived. */
+function limitedBody(req: http.IncomingMessage, max: number): ReadableStream<Uint8Array> {
+  let seen = 0
+  return (Readable.toWeb(req) as ReadableStream<Uint8Array>).pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, out) {
+        seen += chunk.byteLength
+        if (seen > max) throw new BodyTooLarge(`request body over ${max} bytes`)
+        out.enqueue(chunk)
+      },
+    }),
+  )
+}
+
+/** node:http request → WHATWG Request (the mount contract, PLAN §Contracts); the body fails past `maxBody` bytes. */
+export function toRequest(
+  req: http.IncomingMessage,
+  secure: boolean,
+  signal: AbortSignal,
+  maxBody = DEFAULT_MAX_BODY,
+): Request {
   const url = new URL(req.url as string, `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`)
   const headers = new Headers()
   for (const [name, values] of Object.entries(req.headersDistinct))
     for (const v of values as string[]) headers.append(name, v)
   const method = req.method as string
-  const body = method === 'GET' || method === 'HEAD' ? null : (Readable.toWeb(req) as ReadableStream<Uint8Array>)
+  const body = method === 'GET' || method === 'HEAD' ? null : limitedBody(req, maxBody)
   return new Request(url, { method, headers, body, signal, ...(body && { duplex: 'half' }) } as RequestInit)
 }
 
@@ -88,7 +115,11 @@ const text = (status: number, body: string) =>
   new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })
 
 /** SNI → SecureContext from the cert store; undefined keeps the listener's default certificate. */
-function sniCallback(store: CertStore, log: Logger): tls.TlsOptions['SNICallback'] {
+function sniCallback(
+  store: CertStore,
+  log: Logger,
+  minVersion: tls.SecureVersion | undefined,
+): tls.TlsOptions['SNICallback'] {
   const cache = new Map<string, Promise<tls.SecureContext | undefined>>()
   store.watch?.(() => cache.clear())
   const pem = (v: string | Uint8Array) => (typeof v === 'string' ? v : Buffer.from(v))
@@ -98,7 +129,11 @@ function sniCallback(store: CertStore, log: Logger): tls.TlsOptions['SNICallback
     if (ctx === undefined) {
       ctx = store
         .lookup(name)
-        .then((c) => (c ? tls.createSecureContext({ key: pem(c.key), cert: pem(c.cert) }) : undefined))
+        .then((c) =>
+          c
+            ? tls.createSecureContext({ key: pem(c.key), cert: pem(c.cert), ...(minVersion && { minVersion }) })
+            : undefined,
+        )
         .catch((err: unknown) => {
           cache.delete(name)
           log.warn(`certificate for ${name}: ${(err as Error).message}`)
@@ -135,6 +170,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     const controller = new AbortController()
     const started = performance.now()
+    const socket = req.socket
     res.once('close', () => {
       controller.abort()
       if (!opts.accessLog) return
@@ -144,10 +180,14 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
       )
     })
     const run = async () => {
-      const request = toRequest(req, secure, controller.signal)
-      const path = new URL(request.url).pathname
-      const mount = matchMount(opts.mounts(), path)
+      const mount = matchMount(opts.mounts(), new URL(req.url as string, 'http://x').pathname)
       if (mount === undefined) return sendResponse(res, text(404, 'not found\n'))
+      const maxBody = mount.maxBodyBytes ?? DEFAULT_MAX_BODY
+      if (Number(req.headers['content-length'] ?? 0) > maxBody) {
+        res.shouldKeepAlive = false
+        return sendResponse(res, text(413, 'request body too large\n'))
+      }
+      const request = toRequest(req, secure, controller.signal, maxBody)
       const refused = await opts.authorize(mount, request, req.socket.remoteAddress as string)
       if (refused !== null) return sendResponse(res, refused)
       return sendResponse(
@@ -156,6 +196,12 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
       )
     }
     run().catch((err: unknown) => {
+      if (err instanceof BodyTooLarge || (err as Error).cause instanceof BodyTooLarge) {
+        connLog(socket).info(`${req.method} ${(req.url ?? '').split('?')[0]}: ${(err as Error).message}`)
+        res.shouldKeepAlive = false
+        if (!res.headersSent) sendResponse(res, text(413, 'request body too large\n')).catch(() => res.destroy())
+        return
+      }
       log.error(`${req.method} ${req.url} failed: ${(err as Error).message}`, err as Error)
       if (!res.headersSent) {
         res.writeHead(500, { ...BASELINE, 'content-type': 'text/plain' })
@@ -164,10 +210,14 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     })
   }
   const pem = (v: string | Uint8Array) => (typeof v === 'string' ? v : Buffer.from(v))
-  const sni = opts.tls?.certStore ? { SNICallback: sniCallback(opts.tls.certStore, log) } : {}
+  const minVersion = opts.tls?.minVersion
+  const sni = opts.tls?.certStore ? { SNICallback: sniCallback(opts.tls.certStore, log, minVersion) } : {}
   const create = () =>
     opts.tls
-      ? https.createServer({ key: pem(opts.tls.key), cert: pem(opts.tls.cert), ...sni }, handler)
+      ? https.createServer(
+          { key: pem(opts.tls.key), cert: pem(opts.tls.cert), ...(minVersion && { minVersion }), ...sni },
+          handler,
+        )
       : http.createServer(handler)
   const servers: http.Server[] = []
   let port = opts.port

@@ -53,6 +53,10 @@ export const listenerShape = {
   sender_check: 'bool?',
   proxy: 'bool=false',
   proxy_trusted: 'list=',
+  /** Open connections on this listener; 0 no cap (sec-input SI-4). */
+  max_connections: 'int=2000',
+  /** Open connections from one address, IPv6 by /64; 0 no cap. */
+  max_connections_per_ip: 'int=100',
 } as const
 
 export type ListenerConfig = Infer<typeof listenerShape> & { readonly name: ListenerName }

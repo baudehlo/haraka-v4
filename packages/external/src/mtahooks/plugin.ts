@@ -83,7 +83,7 @@ const unfold = (raw: string) =>
   raw
     .replace(/\r?\n(?=[ \t])/g, '')
     .replace(/^[ \t]+/, '')
-    .replace(/[ \t]+$/, '')
+    .replace(/(?<![ \t])[ \t]+$/, '')
 
 /** Removes exactly the field at `pos` (`HeaderEditor.remove` matches every field with that name and value). */
 function removeAt(headers: HeaderEditor, pos: number): void {

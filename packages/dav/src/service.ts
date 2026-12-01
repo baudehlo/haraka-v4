@@ -24,7 +24,7 @@ import { sharingServiceRef, storeConfigShape } from '@haraka/store'
 import type { HttpClient, HttpMount, ServiceFactory } from 'haraka'
 import { davConfigShape } from './config.ts'
 import type { DirectoryEntry } from './directory-book.ts'
-import { createDavHandler, type DavAuthenticator } from './handler.ts'
+import { createDavHandler, type DavAuthenticator, MAX_XML_BODY } from './handler.ts'
 import { DAV_PREFIX, WELL_KNOWN_PATHS } from './paths.ts'
 import type { DavPrincipal } from './resource.ts'
 import { createScheduler, itipAppliedRef } from './scheduling/scheduler.ts'
@@ -187,6 +187,9 @@ export const davService: DavServiceFactory =
     const dav: HttpMount = {
       prefix: DAV_PREFIX,
       auth: 'user',
+      get maxBodyBytes() {
+        return Math.max(current().limits.max_resource_size, MAX_XML_BODY)
+      },
       handle: (request: Request, signal: Cancellable, client?: HttpClient) => handler(request, signal, client),
     }
     return {

@@ -12,6 +12,7 @@ import {
   smtpUtf8,
   type SmtpServerEvent,
   type SmtpServerInput,
+  TOO_MANY_CONNECTIONS,
 } from '@haraka/smtp'
 import type { DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { toAddress } from './address.ts'
@@ -114,6 +115,7 @@ export function createLmtpHandler(opts: LmtpHandlerOptions): ProtocolHandler<Smt
   }
 
   return {
+    refuse: () => Buffer.from(TOO_MANY_CONNECTIONS),
     createEngine: () =>
       createServerEngine({
         mode: 'lmtp',

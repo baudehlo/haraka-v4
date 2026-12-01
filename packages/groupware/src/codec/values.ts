@@ -170,7 +170,7 @@ export function parseInteger(raw: string): number | null {
 }
 
 export function parseFloatValue(raw: string): number | null {
-  return /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(raw.trim()) ? Number(raw.trim()) : null
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim()) ? Number(raw.trim()) : null
 }
 
 /** No exponent: RFC 5545 §3.3.7 and RFC 6350 §4.6 FLOAT have none. */
