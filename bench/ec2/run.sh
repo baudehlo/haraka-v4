@@ -4,7 +4,7 @@
 #
 # usage: AWS_PROFILE=… AWS_REGION=… bench/ec2/run.sh [-- extra bench/suite.ts args]
 #   BENCH_INSTANCE_TYPE  c7i.4xlarge (non-burstable, 16 vCPU)   BENCH_DATA_GB      100 (gp3, 6000 IOPS, 400 MB/s)
-#   BENCH_MAX_MINUTES    240 (instances terminate themselves)     BENCH_PRICE_HOUR   0.714 (USD, on-demand, for the estimate)
+#   BENCH_MAX_MINUTES    420 (instances terminate themselves)     BENCH_PRICE_HOUR   0.714 (USD, on-demand, for the estimate)
 #   BENCH_STEPS          "suite compare" (bench/suite.ts, then bench/ec2/compare.sh if present)
 #   BENCH_KEEP=1         do not terminate (debugging only; prints the cleanup command)
 set -euo pipefail
@@ -17,7 +17,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 TYPE=${BENCH_INSTANCE_TYPE:-c7i.4xlarge}
 DATA_GB=${BENCH_DATA_GB:-100}
-MAX_MINUTES=${BENCH_MAX_MINUTES:-240}
+MAX_MINUTES=${BENCH_MAX_MINUTES:-420}
 PRICE=${BENCH_PRICE_HOUR:-0.714}
 STEPS=${BENCH_STEPS:-suite compare}
 NODE_VERSION=${BENCH_NODE_VERSION:-24.22.1}
@@ -83,6 +83,11 @@ log "run $RUN: $TYPE x2 in $AWS_REGION"
 ami=$(aws ssm get-parameter --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
   --query Parameter.Value --output text)
 vpc=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text)
+# one AZ for both (cluster placement group): the first that offers the type, and its default subnet
+az=${BENCH_AZ:-$(aws ec2 describe-instance-type-offerings --location-type availability-zone \
+  --filters "Name=instance-type,Values=$TYPE" --query 'sort(InstanceTypeOfferings[].Location)[0]' --output text)}
+subnet=$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" "Name=availability-zone,Values=$az" \
+  "Name=default-for-az,Values=true" --query 'Subnets[0].SubnetId' --output text)
 myip=$(curl -fsS https://checkip.amazonaws.com)
 
 key=$RUN
@@ -104,7 +109,7 @@ aws ec2 create-placement-group --group-name "$pg" --strategy cluster --tag-speci
 sed -e "s/@MAX_MINUTES@/$MAX_MINUTES/" -e "s/@NODE_VERSION@/$NODE_VERSION/" "$here/user-data.sh" >"$work/user-data"
 launch() {
   aws ec2 run-instances --image-id "$ami" --instance-type "$TYPE" --count 1 --key-name "$key" \
-    --security-group-ids "$sg" --placement "GroupName=$pg" \
+    --subnet-id "$subnet" --security-group-ids "$sg" --placement "GroupName=$pg" \
     --instance-initiated-shutdown-behavior terminate \
     --block-device-mappings "[{\"DeviceName\":\"/dev/sda1\",\"Ebs\":{\"VolumeSize\":30,\"VolumeType\":\"gp3\",\"DeleteOnTermination\":true}},{\"DeviceName\":\"/dev/sdf\",\"Ebs\":{\"VolumeSize\":$DATA_GB,\"VolumeType\":\"gp3\",\"Iops\":6000,\"Throughput\":400,\"DeleteOnTermination\":true}}]" \
     --user-data "file://$work/user-data" \
@@ -114,7 +119,7 @@ launch() {
 server_id=$(launch server)
 started=$(date +%s)
 loadgen_id=$(launch loadgen)
-log "instances $server_id (server) $loadgen_id (loadgen); waiting for status ok"
+log "instances $server_id (server) $loadgen_id (loadgen) in $az; waiting for status ok"
 aws ec2 wait instance-status-ok --instance-ids "$server_id" "$loadgen_id"
 
 ip() { aws ec2 describe-instances --instance-ids "$1" --query "Reservations[0].Instances[0].$2" --output text; }
