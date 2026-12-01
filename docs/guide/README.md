@@ -170,6 +170,13 @@ server's user). The `haraka` CLI reads it; scripts on the server can too. No add
 even localhost: a reverse proxy on the same host makes every visitor look local. Delete the file and restart to
 change it.
 
+Behind a reverse proxy, set `http.ini [main] trusted_proxies` to the proxy's address (and `proxy_header = forwarded`
+if it sends RFC 7239 `Forwarded`); otherwise bans and rate limits see every visitor as the proxy.
+
+"Sign out everywhere" ends every web session, OAuth grant and app password of an account: in webmail Settings, in the
+admin UI (My account, or an account's page for operators), or `haraka-auth user sign-out-everywhere`. A password change
+does the same except for the current session and app passwords.
+
 ## Backups
 
 Stop the server, or back up while it runs in this order:

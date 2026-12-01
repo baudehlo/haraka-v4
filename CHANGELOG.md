@@ -62,6 +62,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(auth): cap and cache client metadata fetches
 - fix(auth): replayed OAuth tokens end the grant
 - fix(jmap,dav): directory Basic through the Authenticator
+- fix(auth): credential changes end old sessions
+- feat(auth): sign out everywhere
+- feat(haraka): add http.ini trusted_proxies
+- fix(auth): LDAP decoy bind for unknown logins
 - fix(security): guard server-side fetches (SSRF)
 - fix(security): inert types for JMAP downloads
 - fix(security): nosniff and DENY on every response
