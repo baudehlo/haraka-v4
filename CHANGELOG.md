@@ -113,6 +113,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(webmail): full-width list, reading in place, tabs
 - feat(webmail): calendar week start, working hours, popover
 - fix(webmail): keyboard navigation race after j/u
+- feat(webmail): three-pane contacts with recent mail
+- fix(webmail): Escape right after opening a menu
 - feat: add examples/clients and npm run dev:clients
 - feat(haraka): allow address lists in listener host
 - feat(haraka): add http.ini access_log
