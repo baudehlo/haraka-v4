@@ -36,6 +36,7 @@ const paths: Record<string, string> = {
   more: 'M5 12h.5M11.75 12h.5M18.5 12h.5',
   pane: 'M3 5h18v14H3zM12 5v14',
   star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
+  external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v8',
 }
 

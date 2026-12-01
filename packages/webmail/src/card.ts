@@ -7,6 +7,9 @@ export interface NameComponent {
   readonly value: string
 }
 
+/** The keyword that marks a VIP contact (JSContact `keywords`, vCard CATEGORIES). */
+export const VIP = 'VIP'
+
 export interface Card {
   readonly id: Id
   readonly addressBookIds: Readonly<Record<Id, true>>
@@ -44,6 +47,7 @@ export interface Card {
       { readonly kind: string; readonly uri?: string; readonly blobId?: string; readonly mediaType?: string }
     >
   > | null
+  readonly keywords?: Readonly<Record<string, true>> | null
 }
 
 export interface AddressBook {

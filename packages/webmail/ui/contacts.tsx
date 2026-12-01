@@ -11,6 +11,7 @@ import {
   emptyCardForm,
   initialsOf,
   photoOf,
+  VIP,
 } from '../src/card.ts'
 import { emptyDraft, formatAddress } from '../src/compose.ts'
 import { hue } from '../src/format.ts'
@@ -121,6 +122,11 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
         !!email && { label: 'Copy address', run: () => copyText(email, model.notify.bind(model), 'Address') },
         mayWriteCard(c) && '-',
         mayWriteCard(c) && {
+          label: c.keywords?.[VIP] ? 'Remove from VIPs' : 'Add to VIPs',
+          icon: 'star',
+          run: () => contacts.setVip(c.id, !c.keywords?.[VIP]).catch((err) => model.notify(errorText(err), true)),
+        },
+        mayWriteCard(c) && {
           label: 'Edit',
           icon: 'drafts',
           run: () => {
@@ -169,7 +175,14 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
               >
                 <Avatar card={c} />
                 <span class="card-row-text">
-                  <strong>{displayName(c)}</strong>
+                  <strong>
+                    {displayName(c)}
+                    {c.keywords?.[VIP] ? (
+                      <span class="vip" title="VIP">
+                        <Icon name="star" label="VIP" />
+                      </span>
+                    ) : null}
+                  </strong>
                   <span class="muted card-row-sub">{Object.values(c.emails ?? {})[0]?.address ?? ''}</span>
                 </span>
               </button>

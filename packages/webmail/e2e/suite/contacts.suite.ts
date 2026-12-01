@@ -77,12 +77,14 @@ test('autocomplete in compose offers address-book contacts', async ({ page }) =>
 test('add a message sender to contacts, address books, delete', async ({ page }) => {
   await login(page)
   await page.locator('.row', { hasText: 'Suite message 23' }).click()
-  await page.getByRole('button', { name: 'Add to contacts' }).click()
+  await page.locator('.message.expanded').getByRole('button', { name: 'Actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add to contacts' }).click()
   await expect(page).toHaveURL(/#\/contacts\/.+/)
   await expect(page.getByRole('article', { name: 'Dave Lister' })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('Added Dave Lister to contacts')
   await page.goBack()
-  await page.getByRole('button', { name: 'Add to contacts' }).click()
+  await page.locator('.message.expanded').getByRole('button', { name: 'Actions' }).click()
+  await page.getByRole('menuitem', { name: 'Add to contacts' }).click()
   await expect(page.getByRole('status')).toContainText('Already in your contacts')
   await expect(rows(page)).toHaveCount(2)
 

@@ -201,10 +201,12 @@ export function ComposePane({ c, onClose }: { c: ComposeController; onClose: () 
         </p>
       ) : null}
       <footer class="compose-foot">
-        <button type="button" class="primary" onClick={() => c.send()} title="Send (Ctrl+Enter)">
-          Send
-        </button>
-        <SendLater c={c} />
+        <span class="split-btn">
+          <button type="button" class="primary" onClick={() => c.send()} title="Send (Ctrl+Enter)">
+            Send
+          </button>
+          <SendLater c={c} />
+        </span>
         <button type="button" onClick={() => files.current?.click()}>
           <Icon name="attach" /> Attach
         </button>
@@ -242,8 +244,15 @@ function SendLater({ c }: { c: ComposeController }): JSX.Element | null {
   const now = new Date()
   return (
     <span class="send-later">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        Send later
+      <button
+        type="button"
+        class="primary split-more"
+        aria-label="Send later"
+        title="Send later"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon name="down" />
       </button>
       {open ? (
         <div class="send-later-menu" role="menu">

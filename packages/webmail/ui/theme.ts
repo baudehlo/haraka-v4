@@ -41,3 +41,15 @@ export function setSidebarHidden(hidden: boolean): void {
   if (hidden) localStorage.setItem(SIDEBAR_KEY, 'hidden')
   else localStorage.removeItem(SIDEBAR_KEY)
 }
+
+/** The reading pane beside the list; off by default, so a conversation opens in place of the list. */
+const PANE_KEY = 'webmail.pane'
+
+export function readingPane(): boolean {
+  return localStorage.getItem(PANE_KEY) === 'right'
+}
+
+export function setReadingPane(on: boolean): void {
+  if (on) localStorage.setItem(PANE_KEY, 'right')
+  else localStorage.removeItem(PANE_KEY)
+}

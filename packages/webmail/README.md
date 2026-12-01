@@ -1,8 +1,8 @@
 # @haraka/webmail
 
 A JMAP-only webmail for Haraka: a single-page app (Preact) and the service that serves it at `/webmail` on the
-shared HTTP listener in the server process. The interaction model follows Fastmail's web client: split view,
-conversations, keyboard shortcuts (`?` lists them), search operators, undo for every action, undo send. The app talks
+shared HTTP listener in the server process. The interaction model follows Fastmail's web client: a full-width list
+(reading pane optional), conversations, keyboard shortcuts (`?` lists them), search operators, undo for every action, undo send. The app talks
 only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
 
 ## What it does
@@ -13,10 +13,12 @@ only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
   start when `ui-dist/` is missing or older than the app's sources (esbuild).
 - JMAP client: session, per-microtask batching split by `maxCallsInRequest`, back-references, upload/download, push
   over EventSource with reconnect and resync through `/changes` and `/queryChanges`.
-- Mail: folder tree with counts; conversation list (collapseThreads, paged on demand, virtual list); selection,
+- Mail: folder tree with counts; conversation list (collapseThreads, paged on demand, virtual list), full width with
+  the conversation opening in its place ("n of N", Back) or a remembered reading pane; tabs All, Unread, Flagged,
+  VIPs (contacts with the `VIP` keyword); sort and grouping; message cards with folder chips and details; selection,
   bulk actions and drag to folders; optimistic archive, delete, move, spam, flag and read with Undo; folder create,
   rename, move, delete; per-message reply, forward, mark unread and `.eml` download; quota meter.
-- Compose: autosaved drafts, attachments (picker and drop), identity switch with signature swap, rich text, address
+- Compose: in the main pane; a split Send button (send later); autosaved drafts, attachments (picker and drop), identity switch with signature swap, rich text, address
   suggestions from mail and JMAP Contacts, send with an undo window (server-side HOLDFOR when the server offers
   `maxDelayedSend`, else in the client), send later, `$answered`/`$forwarded`, Sent move.
 - Shell: an app rail (Mail, Calendar, Contacts; a sidebar toggle), a top bar with one search box scoped to the app

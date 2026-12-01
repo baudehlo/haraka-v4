@@ -71,6 +71,44 @@ export interface View {
   readonly search: string
 }
 
+/** The list tabs above the conversations: all, unread, flagged, or from the user's VIP contacts. */
+export type Tab = 'all' | 'unread' | 'flagged' | 'vip'
+
+export type Sort = 'newest' | 'oldest' | 'sender' | 'subject' | 'largest'
+
+export interface ListOptions {
+  readonly tab: Tab
+  readonly sort: Sort
+  /** Conversations (collapseThreads), or one row per message. */
+  readonly threads: boolean
+  /** The addresses of the VIP contacts, for the VIPs tab. */
+  readonly vips: readonly string[]
+}
+
+const SORTS: Readonly<Record<Sort, readonly { property: string; isAscending: boolean }[]>> = {
+  newest: [{ property: 'receivedAt', isAscending: false }],
+  oldest: [{ property: 'receivedAt', isAscending: true }],
+  sender: [
+    { property: 'from', isAscending: true },
+    { property: 'receivedAt', isAscending: false },
+  ],
+  subject: [
+    { property: 'subject', isAscending: true },
+    { property: 'receivedAt', isAscending: false },
+  ],
+  largest: [
+    { property: 'size', isAscending: false },
+    { property: 'receivedAt', isAscending: false },
+  ],
+}
+
+function tabFilter(options: ListOptions): Filter | null {
+  if (options.tab === 'unread') return { notKeyword: '$seen' }
+  if (options.tab === 'flagged') return { hasKeyword: '$flagged' }
+  if (options.tab === 'vip') return { operator: 'OR', conditions: options.vips.map((from) => ({ from })) }
+  return null
+}
+
 export interface ListState {
   /** Identifies the query; responses for an older key are dropped. */
   readonly key: number
@@ -134,6 +172,9 @@ export interface MailState {
   readonly toast: Toast | null
   /** Storage use (RFC 9425 `octets`), when the server offers quotas and one limits this account. */
   readonly quota: { readonly used: number; readonly limit: number } | null
+  readonly options: ListOptions
+  /** The last change can be undone (`z`). */
+  readonly canUndo: boolean
 }
 
 type Patch = Record<string, unknown>
@@ -183,6 +224,8 @@ export class MailModel {
       open: null,
       toast: null,
       quota: null,
+      options: { tab: 'all', sort: 'newest', threads: true, vips: [] },
+      canUndo: false,
     })
   }
 
@@ -320,11 +363,30 @@ export class MailModel {
 
   /** The filter for a view: the folder, or the parsed search (excluding Trash and Junk unless `in:` says). */
   filterFor(view: View): { filter: Filter | null; errors: readonly string[] } {
+    const { filter, errors } = this.#viewFilter(view)
+    const tab = tabFilter(this.state.options)
+    if (tab === null) return { filter, errors }
+    return { filter: filter === null ? tab : { operator: 'AND', conditions: [filter, tab] }, errors }
+  }
+
+  #viewFilter(view: View): { filter: Filter | null; errors: readonly string[] } {
     if (view.search.trim() === '')
       return { filter: view.mailboxId === null ? null : { inMailbox: view.mailboxId }, errors: [] }
     const parsed = parseSearch(view.search, { mailbox: (n) => findMailbox(this.state.tree, n), now: this.now() })
     const exclude = ['trash', 'junk'].flatMap((r) => this.mailbox(r)?.id ?? [])
     return { filter: searchFilter(parsed, exclude), errors: parsed.errors }
+  }
+
+  /** Changes the tab, sort or grouping and reloads the list. */
+  async setOptions(patch: Partial<ListOptions>): Promise<void> {
+    this.store.set((s) => ({ options: { ...s.options, ...patch } }))
+    await this.setView(this.state.view)
+  }
+
+  /** The sort and grouping of every list query (RFC 8621 §4.4). */
+  #order(): { sort: readonly { property: string; isAscending: boolean }[]; collapseThreads: boolean } {
+    const o = this.state.options
+    return { sort: SORTS[o.sort], collapseThreads: o.threads }
   }
 
   async setView(view: View): Promise<void> {
@@ -364,8 +426,7 @@ export class MailModel {
     const b = this.client.batch()
     const q = b.call<QueryResponse>('Email/query', {
       filter: list.filter,
-      sort: [{ property: 'receivedAt', isAscending: false }],
-      collapseThreads: true,
+      ...this.#order(),
       position: page * PAGE,
       limit: PAGE,
       calculateTotal: true,
@@ -424,7 +485,8 @@ export class MailModel {
     const id = this.state.list.ids[index]
     const email = id === undefined ? undefined : this.emails.get(id)
     if (email === undefined) return undefined
-    const members = (this.threads.get(email.threadId) ?? [email.id]).flatMap((m) => this.emails.get(m) ?? [])
+    const ids = this.state.options.threads ? (this.threads.get(email.threadId) ?? [email.id]) : [email.id]
+    const members = ids.flatMap((m) => this.emails.get(m) ?? [])
     const snippet = this.snippets.get(email.id)
     return {
       email,
@@ -513,14 +575,17 @@ export class MailModel {
     return rep === null ? [] : [rep]
   }
 
-  /** Every email of the threads of `reps`; with `inView`, only those in the current folder. */
+  /**
+   * Every email of the threads of `reps` (of the rows alone when the list shows messages, not conversations); with
+   * `inView`, only those in the current folder.
+   */
   threadEmails(reps: readonly Id[], inView = false): Id[] {
     const box = this.state.view.search === '' ? this.state.view.mailboxId : null
     const out: Id[] = []
     for (const rep of reps) {
       const email = this.emails.get(rep)
       if (email === undefined) continue
-      for (const id of this.threads.get(email.threadId) ?? [rep]) {
+      for (const id of this.state.options.threads ? (this.threads.get(email.threadId) ?? [rep]) : [rep]) {
         const e = this.emails.get(id)
         if (e === undefined) continue
         if (inView && box !== null && !(box in e.mailboxIds)) continue
@@ -682,6 +747,7 @@ export class MailModel {
     if (opts.undoable === false) return
     const undo = async (): Promise<void> => {
       this.#lastUndo = undefined
+      this.store.set({ canUndo: false })
       try {
         await this.#update(inverse)
       } catch (err) {
@@ -692,6 +758,7 @@ export class MailModel {
       this.notify('Undone')
     }
     this.#lastUndo = undo
+    this.store.set({ canUndo: true })
     this.notify(label, false, undo)
   }
 
@@ -971,8 +1038,7 @@ export class MailModel {
     try {
       res = await this.client.call<QueryChangesResponse>('Email/queryChanges', {
         filter: list.filter,
-        sort: [{ property: 'receivedAt', isAscending: false }],
-        collapseThreads: true,
+        ...this.#order(),
         sinceQueryState: list.queryState,
         calculateTotal: true,
       })

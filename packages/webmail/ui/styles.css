@@ -657,21 +657,18 @@ button:focus-visible {
 
 .reader {
   padding: 0 1.25rem 2rem;
+  outline: none;
+}
+
+.reader > .message {
+  max-width: 960px;
 }
 
 .reader-head {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  position: sticky;
-  top: 0;
-  background: var(--bg);
-  padding: 0.75rem 0;
-  z-index: 1;
-}
-
-.back {
-  display: none;
+  padding: 0.9rem 0 0.4rem;
 }
 
 .thread-subject {
@@ -1166,10 +1163,6 @@ kbd {
 
   .has-open .list-col {
     display: none;
-  }
-
-  .back {
-    display: inline-flex;
   }
 
   .reader {
@@ -2231,4 +2224,207 @@ kbd {
   height: 12px;
   border-radius: 3px;
   display: inline-block;
+}
+
+/* Mail (step 3): the list full width, a conversation in its place; the reading pane is an option. */
+.mail-full .list-col,
+.mail-full .reader-col {
+  grid-column: list / reader-end;
+  grid-row: 2;
+}
+
+.mail-full .reader-col {
+  display: none;
+}
+
+.mail-full.has-open .reader-col {
+  display: block;
+}
+
+.mail-full.has-open .list-col {
+  display: none;
+}
+
+.list-pane {
+  position: relative;
+}
+
+.list-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem 0.3rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.select-all {
+  margin: 0 0.25rem 0 0;
+}
+
+.tabs {
+  display: flex;
+  gap: 0.15rem;
+}
+
+.tab {
+  border: 0;
+  background: none;
+  border-radius: 999px;
+  padding: 0.25rem 0.75rem;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.tab:hover {
+  color: var(--fg);
+  background: var(--bg3);
+}
+
+.tab.current {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.push-right {
+  margin-left: auto;
+}
+
+.count-pill {
+  position: absolute;
+  right: 1rem;
+  bottom: 0.75rem;
+  padding: 0.2rem 0.7rem;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+  font-size: 12px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.reader-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+  margin: 0 -1.25rem;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+}
+
+.thread-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.nav-up .icon {
+  transform: rotate(90deg);
+}
+
+.nav-down .icon {
+  transform: rotate(-90deg);
+}
+
+.thread-nav button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.message {
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+.message-top {
+  display: flex;
+  align-items: center;
+}
+
+.message-top .message-head {
+  flex: 1;
+  min-width: 0;
+}
+
+.message-head .age {
+  color: var(--muted);
+}
+
+.card-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding-right: 0.6rem;
+}
+
+.card-tools .on {
+  color: var(--danger);
+}
+
+.chip {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  background: var(--bg3);
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.15rem 0.75rem;
+  margin: 0 0.8rem 0.6rem calc(0.8rem + 34px + 0.6rem);
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: var(--bg2);
+  font-size: 13px;
+}
+
+.details dt {
+  color: var(--muted);
+}
+
+.details dd {
+  margin: 0;
+}
+
+.split-btn {
+  display: inline-flex;
+}
+
+.split-btn > .primary {
+  border-radius: 6px 0 0 6px;
+}
+
+.split-btn .split-more {
+  border-radius: 0 6px 6px 0;
+  border-left: 1px solid rgb(255 255 255 / 0.35);
+  padding: 0.35rem 0.4rem;
+}
+
+.empty-reader {
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
+
+.vip {
+  display: inline-flex;
+  margin-left: 0.3rem;
+  vertical-align: -2px;
+  color: #e0a100;
+}
+
+.vip .icon {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
 }

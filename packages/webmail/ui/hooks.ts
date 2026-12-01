@@ -49,6 +49,9 @@ export interface AppContext {
   /** Opens a saved draft in compose (Fastmail opens drafts for editing, not reading). */
   editDraft(emailId: string): Promise<void>
   navigate(hash: string): void
+  /** The reading pane beside the list (else a conversation opens in place of the list). */
+  readonly pane: boolean
+  setPane(on: boolean): void
 }
 
 export const Ctx = createContext<AppContext | null>(null)

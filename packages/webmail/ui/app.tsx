@@ -30,7 +30,7 @@ import { Settings } from './settings.tsx'
 import { ShareHost } from './sharing.tsx'
 import { Rail, sectionOf, TopBar } from './shell.tsx'
 import { Sidebar } from './sidebar.tsx'
-import { composeMode, setSidebarHidden, sidebarHidden } from './theme.ts'
+import { composeMode, readingPane, setReadingPane, setSidebarHidden, sidebarHidden } from './theme.ts'
 
 const sanitise = createSanitiser(DOMPurify)
 const composeKeys = new WeakMap<ComposeController, number>()
@@ -77,8 +77,12 @@ export function App({
   const [dialog, setDialog] = useState<'help' | 'move' | null>(null)
   const [navOpen, setNavOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(sidebarHidden)
+  const [pane, setPaneState] = useState(readingPane)
+  const setPane = useCallback((on: boolean) => {
+    setReadingPane(on)
+    setPaneState(on)
+  }, [])
   const status = useStore(model.store, (s) => s.status)
-  const open = useStore(model.store, (s) => s.open !== null)
   const search = useRef<HTMLInputElement>(null)
   const keys = useMemo(() => new KeyMap(), [])
   const calendar = useMemo(
@@ -156,8 +160,10 @@ export function App({
       compose: openCompose,
       editDraft,
       navigate,
+      pane,
+      setPane,
     }),
-    [model, calendar, contacts, sharing, screenKeys, auth, config, openCompose, editDraft, navigate],
+    [model, calendar, contacts, sharing, screenKeys, auth, config, openCompose, editDraft, navigate, pane, setPane],
   )
 
   useEffect(() => {
@@ -351,11 +357,13 @@ export function App({
   const section = sectionOf(route)
   const shownContacts = route.account === undefined ? contacts : scopedFor(route.account).contacts
   const contactsSearch = useStore(shownContacts.store, (s) => s.search)
+  const screenMail = route.account === undefined ? model : scopedFor(route.account).mail
+  const reading = useStore(screenMail.store, (s) => s.open !== null)
 
   return (
     <Ctx.Provider value={ctx}>
       <div
-        class={`app${(route.kind === 'contacts' ? route.card !== null : open || compose) ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}${collapsed ? ' side-hidden' : ''}`}
+        class={`app${(route.kind === 'contacts' ? route.card !== null : reading || compose) ? ' has-open' : ''}${navOpen ? ' nav-open' : ''}${collapsed ? ' side-hidden' : ''}${section === 'mail' && route.kind === 'mail' && !pane ? ' mail-full' : ''}`}
         data-status={status}
       >
         <Rail
@@ -412,7 +420,7 @@ export function App({
               {compose !== null ? (
                 <ComposePane key={composeKeys.get(compose)} c={compose} onClose={closeCompose} />
               ) : (
-                <Reader onBack={backToList} />
+                <Reader onBack={backToList} onMove={() => model.targets().length && setDialog('move')} />
               )}
             </div>
           </>
@@ -504,7 +512,11 @@ function SharedScreen({
             <MessageList />
           </div>
           <div class="reader-col">
-            {compose !== null ? <Ctx.Provider value={outer}>{compose}</Ctx.Provider> : <Reader onBack={back} />}
+            {compose !== null ? (
+              <Ctx.Provider value={outer}>{compose}</Ctx.Provider>
+            ) : (
+              <Reader onBack={back} onMove={() => scoped.mail.targets().length && setMoving(true)} />
+            )}
           </div>
           {moving ? <MoveDialog onClose={() => setMoving(false)} /> : null}
         </>
