@@ -11,7 +11,8 @@ test('seal/unseal round trip; wrong key, tampering and a missing key fail; plain
   assert.equal(unseal(null, 'PLAIN'), 'PLAIN')
   assert.throws(() => unseal(sealKey('k2'), sealed), DirectoryError)
   assert.throws(() => unseal(null, sealed), /secret_key/)
-  assert.throws(() => unseal(key, `${sealed.slice(0, -2)}AA`), DirectoryError)
+  const tail = sealed.endsWith('AA') ? 'BB' : 'AA'
+  assert.throws(() => unseal(key, `${sealed.slice(0, -2)}${tail}`), DirectoryError)
 })
 
 test('the SQL directory stores TOTP secrets sealed when it has a key', async () => {
