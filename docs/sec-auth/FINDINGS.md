@@ -35,7 +35,7 @@ integrity.
 | A3 | High | Credential strength: an app password manages the account and opens the admin API | Fixed |
 | A4 | Medium | HTTP password checks without the client's IP or TLS state | Fixed |
 | A5 | Medium | Cross-site WebSocket hijacking of the cookie session | Fixed |
-| A6 | High (behind a same-host proxy) / Low | Network position as an operator credential | Fixed (heuristic; see residual) |
+| A6 | High (behind a same-host proxy) / Low | Network position as an operator credential | Fixed |
 | A7 | High (with OIDC configured) | OIDC tokens accepted for any audience | Fixed |
 | A8 | Medium | Account oracles: timing, `disabled` before the password, passkey lists by username | Fixed |
 | A9 | Medium | SSRF through client ID metadata document fetches | Fixed |
@@ -140,13 +140,16 @@ integrity.
   retry, suspend, explain; `/api/v1/store`) allowed any loopback peer. A reverse proxy on the same host (the guide
   mentions running behind one) connects from 127.0.0.1 for every internet client: anyone could delete queued mail and
   read envelopes. The admin token was compared with `===` (timing). AV:N/PR:N when proxied, C:L/I:H.
-- **Fix.** The loopback exemption no longer applies to a request carrying reverse-proxy headers (`Forwarded`,
-  `X-Forwarded-For/Host/Proto`, `X-Real-IP`, `Via`); the token is compared in constant time; the `http.ini` comment
-  says to set a token behind a proxy that adds none of them.
-- **Tests.** `http-auth-paths.test.ts` "operator routes without an admin token".
-- **Residual.** A proxy configured to add none of these headers still looks local. The complete fix is a credential
-  for local access too (a generated token file the CLI reads); that changes the CLI contract, so it is left to the
-  owner (docs/sec-auth/requests.md).
+- **Fix (class: an address is not a credential).** Operator routes always need a token. With `[admin] token` empty,
+  the daemon creates `<root>/admin.token` at first start (random 256 bits, mode 0600, written under a private name and
+  linked into place so workers starting together agree) and the CLI (`haraka --explain`, v3 queue commands, `haraka
+  mcp`) reads it; library mode makes one per process (`Server.adminToken`). The loopback rule is gone (also its
+  interim proxy-header and loopback-Host refinements from batch 1 and sec-web). The token is compared in constant time.
+- **Tests.** `packages/haraka/test/admin.test.ts` "operator routes need the admin token from every address";
+  `packages/haraka/test/admin-token.test.ts` (0600, reuse, four racing processes agree, CLI lookup);
+  `http-auth-paths.test.ts` "a loopback peer needs the admin token like any other".
+- **Residual.** Whoever can read the install directory as the server's user is an operator (as with the config and
+  the DKIM keys).
 
 ### A7. OIDC bearer tokens were accepted for any audience (High when `[oidc] issuer` is set)
 

@@ -79,8 +79,8 @@ export const httpShape = {
   },
   admin: {
     /**
-     * Bearer token for `operator` routes (/api/v1). Empty: they answer only loopback peers without proxy headers
-     * (Forwarded, X-Forwarded-*, X-Real-IP, Via); set a token when a reverse proxy on this host omits them.
+     * Bearer token for `operator` routes (/api/v1). Empty: the daemon keeps one in `<root>/admin.token` (made at first
+     * start, mode 0600), which the CLI reads. No address is trusted without it.
      */
     token: 'secret?',
   },
