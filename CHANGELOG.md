@@ -124,6 +124,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(bundle): quickstart prints DAV URLs
 - fix(queue): close the FS queue watch race
 - fix(test): keep test reports whole under force-exit
+- fix(haraka): hold SIGHUP until a worker is ready
+- test: fix four tests that failed under load
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me
