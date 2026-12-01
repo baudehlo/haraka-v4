@@ -19,12 +19,14 @@ sites, tests and residual risk: [FINDINGS.md](FINDINGS.md). Decisions: [DECISION
 | SI-10 | High | iCalendar/vCard parameters (98 s → 74 ms per 1 MB line) and DAV XML attributes linear |
 | SI-11 | High | Runtime regexes: Autodiscover (cubic, unauthenticated), IMAP LIST (exponential, now RE2), MTA Hooks globs |
 | SI-12 | Medium | An aborted DNS lookup cancelled every query of the shared resolver |
+| SI-13 | Low | POP3 pre-auth deadline restarted by every command |
 
 Checked and sound (reasons in FINDINGS.md): SMTP engine (DATA scanner, smuggling, BDAT, line limits, post-DATA
 flood), PROXY v1/v2, XCLIENT trust, COMPRESS=DEFLATE bombs, DAV XML (no DOCTYPE/entities, depth 64), RRULE budgets,
 Sieve limits (steps, includes, redirects, RE2 for `:regex`/`:matches`, vacation loop checks), blob-fs ids, static
 assets, outbound reply limits and deadlines, MTA-STS/policy/MTA Hooks reply caps, MIME parser limits (depth,
-parts, header bytes; linear on hostile headers, addresses, comments, boundaries, encodings).
+parts, header bytes; linear on hostile headers, addresses, comments, boundaries, encodings), JMAP filters nested
+100,000 deep (a `serverFail` for that call, the server stays up), IMAP pre-auth deadline (absolute 60 s).
 
 ## Residual (not fixed; recorded in FINDINGS.md)
 
