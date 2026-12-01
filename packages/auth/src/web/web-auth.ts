@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
-import type { AuthIdentity, Cancellable, KeyValueStore, PrincipalId } from '@haraka/core'
-import type { Principal } from '../directory.ts'
+import type { AuthIdentity, Cancellable, KeyValueStore, Logger, PrincipalId } from '@haraka/core'
+import type { DirectoryBackend, Principal } from '../directory.ts'
 import { safeEqual } from '../directory/sql.ts'
-import { type Authenticator, identityOf } from '../sasl/authenticator.ts'
+import { Authenticator, identityOf } from '../sasl/authenticator.ts'
 import type { AuthResult, SaslContext } from '../sasl.ts'
 import { newTotpSecret, totpUri, verifyTotp } from '../totp.ts'
 import { type Expected, verifyAssertion, verifyRegistration, WebAuthnError } from '../webauthn.ts'
@@ -68,6 +68,35 @@ const fromBrowser = (request: Request) =>
  */
 const passwordPeer = (info: ClientInfo | undefined): boolean =>
   !!info?.ip && (info.secure === true || /^(::ffff:)?127\.|^::1$/.test(info.ip))
+
+/**
+ * HTTP Basic for a service composed with a directory but without `WebAuth` (JMAP, DAV in tests and embeddings): the
+ * same `Authenticator` rules as every other login (shared accounts, disabled, TOTP, app-password scopes, control
+ * characters, decoy timing) and the same peer rule. Null for anything that is not a good Basic login.
+ */
+export function directoryBasic(
+  directory: DirectoryBackend,
+  log: Logger,
+): (authorization: string | null, info: ClientInfo | undefined, signal?: Cancellable) => Promise<Principal | null> {
+  const auth = new Authenticator({ directory, log })
+  return async (authorization, info, signal) => {
+    if (!authorization || !/^basic /i.test(authorization) || !passwordPeer(info)) return null
+    const decoded = Buffer.from(authorization.slice(6).trim(), 'base64').toString('utf8')
+    const colon = decoded.indexOf(':')
+    if (colon < 1) return null
+    const ctx: SaslContext = { protocol: 'http', remoteIp: info?.ip ?? '', tls: null, service: 'http', host: '' }
+    const result = await auth.password(
+      ctx,
+      'BASIC',
+      decoded.slice(0, colon),
+      decoded.slice(colon + 1),
+      null,
+      {},
+      signal,
+    )
+    return result.ok ? directory.principal(result.identity.principal, signal) : null
+  }
+}
 
 const BASIC_CACHE_MS = 60_000
 const BASIC_CACHE_MAX = 1000

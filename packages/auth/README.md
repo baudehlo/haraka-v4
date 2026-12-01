@@ -37,9 +37,12 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
   change is logged under `[admin]`.
 - OAuth 2.1 authorization server for Haraka's own resources (the MCP endpoint): RFC 8414 metadata at
   `/.well-known/oauth-authorization-server`, `/oauth/authorize` (sign-in with the web session, consent page),
-  `/oauth/token` (code with PKCE S256 only, refresh tokens rotated), `/oauth/register` (RFC 7591), `/oauth/revoke`
-  (RFC 7009), client ID metadata documents, RFC 9207 `iss`. Grants (connected applications) at
+  `/oauth/token` (code with PKCE S256 only, refresh tokens rotated; a replayed code or refresh token ends the grant),
+  `/oauth/register` (RFC 7591, 20 per address per hour), `/oauth/revoke` (RFC 7009), client ID metadata documents
+  (fetched with `publicFetch`: public addresses only), RFC 9207 `iss`. Resources must be on this server's origin. Grants (connected applications) at
   `/api/v1/me/oauth/grants` (the user's) and `/api/v1/oauth/grants?principal=` (operators); `DELETE …/<id>` revokes.
+- `directoryBasic(directory, log)`: HTTP Basic through the `Authenticator` for services without `WebAuth`.
+- `publicFetch(url, options)`, `isPublicAddress(ip)`: a GET of an untrusted URL that reaches public addresses only.
 - Creates the ban service (`@haraka/ban`) over the chosen KV store.
 - Bootstrap: on first start with an empty directory, creates the `[bootstrap]` operator and imports an accounts file.
 - Directory CLI.

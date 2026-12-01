@@ -39,7 +39,7 @@ store it reads.
   `sharingServiceRef` and `groupwareServiceRef` (the scheduler delivers as the system); uses `webAuthServiceRef` or
   `directoryServiceRef` (also for grantee names, the directory book and delegates' Sender addresses). HTTP mounts: `/dav` (`user`), the
   well-known paths (`none`). Health: `dav`.
-- `createDavHandler`, `wellKnownMounts`, `davPrincipal`, `directoryDavAuthenticator`, `DAV_COMPLIANCE`, `DAV_PREFIX`,
+- `createDavHandler`, `wellKnownMounts`, `davPrincipal`, `directoryDavAuthenticator(directory, allowInsecure, log)` (Basic through `directoryBasic`), `DAV_COMPLIANCE`, `DAV_PREFIX`,
   `WELL_KNOWN_PATHS`, path parsing, privileges, properties, the XML parser and writer, vCard selection helpers.
 - `davConfigShape`, `DavConfig`.
 - `createDavHandler({ sharing, … })`: the handler over a `SharingService`; options `directory` (the directory book) and

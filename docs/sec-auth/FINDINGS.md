@@ -38,6 +38,9 @@ integrity.
 | A6 | High (behind a same-host proxy) / Low | Network position as an operator credential | Fixed (heuristic; see residual) |
 | A7 | High (with OIDC configured) | OIDC tokens accepted for any audience | Fixed |
 | A8 | Medium | Account oracles: timing, `disabled` before the password, passkey lists by username | Fixed |
+| A9 | Medium | SSRF through client ID metadata document fetches | Fixed |
+| A10 | Medium | OAuth single-use credentials: replays undetected; consent not bound to its session; unbounded registration | Fixed |
+| A11 | Low (latent) | Login paths outside the `Authenticator` (JMAP/DAV directory fallbacks) | Fixed |
 
 ### A1. A tenant admin could claim another tenant's addresses and logins (High)
 
@@ -176,6 +179,62 @@ integrity.
   (`ban.ini account_threshold`) are keyed by the typed name and apply to unknown names too, so they reveal nothing.
   A passkey registered before this change with `residentKey: preferred` on an authenticator that made it
   non-discoverable can no longer sign in; register it again.
+
+### A9. SSRF through client ID metadata documents (Medium)
+
+- **Attack.** `GET /oauth/authorize?client_id=https://<anything>/x.json` (no sign-in needed) makes the server fetch
+  that URL. The check was on the host *name* only (`10.x`, `localhost`, `.local` …): a public-looking name that
+  resolves to 127.0.0.1, 169.254.169.254 (cloud metadata) or an internal service passed, and DNS rebinding could
+  answer the check and the connection differently. The body was read whole before the 64 KiB check (memory), and
+  failures were not cached (one fetch per request). Blind GET only; reaches loopback-only services such as the operator
+  API without a token (A6). AV:N/PR:N, C:L/I:L.
+- **Fix (class: a server-side fetch of a URL an untrusted party chose).** `publicFetch` in
+  `packages/auth/src/oauth/public-fetch.ts`: https only, every resolved address must be public (`isPublicAddress`:
+  RFC 6890 special-purpose ranges, IPv4-mapped, NAT64, 6to4, Teredo), the connection goes to the checked address with
+  the name kept for TLS (no second lookup), no redirects, a streamed byte cap and a timeout. The OAuth server uses it
+  by default; a miss is cached for 5 minutes.
+- **Sites.** The client ID metadata document fetch is the only fetch of a URL an untrusted party chooses in this
+  area. Outside it: MTA-STS policy fetch (`outbound/src/mta-sts.ts`, host `mta-sts.<recipient domain>` from remote
+  DNS) and the DNS doctor (`onboard/src/doctor.ts`, operator-chosen domain) have the same shape; `publicFetch` is
+  exported from `@haraka/auth` for their owners (requests.md R4).
+- **Tests.** `public-fetch.test.ts` (address table; a name resolving to loopback, a mixed answer, IP literals and
+  http refused with no request reaching the server; TLS name check against the pinned address; size cap; timeout);
+  `oauth.test.ts` default fetcher and the miss cache.
+
+### A10. OAuth single-use credentials and consent binding (Medium)
+
+- **Attack.** (1) A stolen refresh token (public clients have no secret) used after the client had rotated it
+  failed, but nothing else happened: whoever refreshed first kept the grant. Same for an authorization code used
+  twice (OAuth 2.1 §4.1.3 says to revoke what it issued). (2) The consent page's `pending` id was not bound to the
+  session that saw it: anyone holding a session and its CSRF token could answer another user's pending request.
+  (3) `POST /oauth/register` is unauthenticated and each client is stored for 90 days: unbounded storage growth.
+  AV:N/PR:N (stolen token), I:L/A:L.
+- **Fix (class: a single-use credential presented twice).** One pair in `OAuthServer`: `#used` remembers each spent
+  code and refresh token (hashed, for its lifetime), `#replayed` ends the grant when one comes back (RFC 9700
+  §4.14.2), so the thief's and the client's tokens both stop. The pending record carries the principal it was shown
+  to; registration has a per-address budget (20/hour) and redirect URIs are capped at 2000 characters.
+- **Tests.** `oauth.test.ts` "a replayed code or refresh token ends the grant", "a consent request answers only to the
+  session it was shown to", "limits unauthenticated registrations per address".
+- **Residual.** A legitimate client that retries a refresh after a lost response ends its own grant (the RFC 9700
+  trade-off); the user connects it again.
+
+### A11. Login paths outside the `Authenticator` (Low, latent)
+
+- **Attack.** JMAP (`directoryAuthenticator`) and DAV (`directoryDavAuthenticator`), when composed with a directory
+  but without `@haraka/auth`'s web verifier, checked Basic with `directory.lookup` + `verifyPassword` directly: shared
+  accounts could log in, a TOTP-enrolled account's password worked, app-password scopes, disabled-after-password,
+  control-character refusal, decoy timing and auto-ban were skipped. Not reachable in the composed server (the auth
+  service provides both refs), reachable for embedders and other directory providers.
+- **Fix (class: every credential check through the `Authenticator`, s-auth D32).** `directoryBasic(directory, log)`
+  in `@haraka/auth` runs `Authenticator.password` with the A4 peer rule; both fallbacks use it.
+- **Tests.** `directory-basic.test.ts`; the JMAP and DAV fallback tests.
+
+### Secrets in logs (checked, sound)
+
+`secrets-in-logs.test.ts` logs in over SMTP (PLAIN, LOGIN), IMAP (LOGIN, AUTHENTICATE PLAIN), POP3 (USER/PASS),
+ManageSieve (AUTHENTICATE PLAIN) and HTTP (login, token, Basic with password and app password, bearer) with right and
+wrong secrets at level `protocol` with the access log on, and finds no password, app password, token, or base64 form
+of them in any line. Protocol logging writes only server output (`S:`); usernames are logged by design.
 
 ## Checked and found sound
 

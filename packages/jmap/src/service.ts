@@ -78,7 +78,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
     const web = ctx.services.find(webAuthRef)
     const authenticate = anyOf(
       ...(options.authenticators ?? []),
-      ...(web ? [webAuthenticator(web)] : directory ? [directoryAuthenticator(directory)] : []),
+      ...(web ? [webAuthenticator(web)] : directory ? [directoryAuthenticator(directory, log)] : []),
     )
     const sharing = ctx.services.find(sharingServiceRef)
     // store.ini [sharing] (SH43): the Everyone principal's mayShareWith and the directory book (SH34)
