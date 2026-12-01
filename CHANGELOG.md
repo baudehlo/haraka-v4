@@ -26,6 +26,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(legacy): load v3 renamed plugin names
 - feat(plugin-bundled): native auth_proxy and auth_bridge
 - feat(plugin-bundled): native auth_vpopmaild
+- fix(vpopmaild): refuse CR/LF and spaces in logins
+- fix(auth): refuse control characters in credentials
+- feat(core): add assertLineSafe and assertHeaderField
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts
