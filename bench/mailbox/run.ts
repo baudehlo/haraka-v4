@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { defaults, runLoad } from '../smtpgen/generate.ts'
 import { startServer, waitForBanner } from '../lib/server.ts'
 import { v4Cli } from '../lib/v4.ts'
+import { listenHost } from '../lib/v3.ts'
 import { parseCpuTime } from '../outbound/v3.ts'
 
 export interface MailboxOptions {
@@ -58,7 +59,7 @@ export function writeMailboxInstance(
     plugins: '',
     me: 'bench.local\n',
     'log.ini': '[main]\nlevel=warn\nformat=text\n',
-    'smtp.ini': `[main]\nnodes=0\nidle_timeout=600s\n[listener:mx]\nhost=127.0.0.1\nport=${o.port}\ntls=none\nauth=none\n`,
+    'smtp.ini': `[main]\nnodes=0\nidle_timeout=600s\n[listener:mx]\nhost=${listenHost()}\nport=${o.port}\ntls=none\nauth=none\n`,
     'http.ini': '[main]\nenabled=false\n',
     'queue.ini': '[main]\ndir=data/queue\n',
     'store.ini': `[main]\ndriver=sqlite\nblob=pack\nsearch=none\n[processes]\ncount=${o.storeProcesses}\n[sqlite]\ndir=data/accounts\n[pack]\ndir=data/pack\n`,
@@ -115,7 +116,12 @@ async function waitFor(dir: string, count: number, deadline: number): Promise<nu
 }
 
 /** One measured run on a fresh instance: a short warm-up creates the accounts, then `duration` seconds of load. */
-export async function runMailbox(o: MailboxOptions, cli = v4Cli, bannerMs = 30_000): Promise<MailboxResult> {
+export async function runMailbox(
+  o: MailboxOptions,
+  cli = v4Cli,
+  bannerMs = 30_000,
+  run: typeof runLoad = runLoad,
+): Promise<MailboxResult> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-mailbox-'))
   writeMailboxInstance(dir, o)
   const server = startServer({ command: process.execPath, args: [cli, '-c', dir], cwd: dir })
@@ -130,12 +136,12 @@ export async function runMailbox(o: MailboxOptions, cli = v4Cli, bannerMs = 30_0
       procs: o.procs,
       rcpts: o.accounts,
     }
-    const warm = await runLoad({ ...load, conns: Math.min(o.conns, o.accounts), duration: 0.5 })
+    const warm = await run({ ...load, conns: Math.min(o.conns, o.accounts), duration: 0.5 })
     const base = await waitFor(dir, warm.msgs, performance.now() + o.drainMs)
     const pid = server.child.pid as number
     const cpu0 = treeCpuSeconds(pid)
     const t0 = performance.now()
-    const result = await runLoad({ ...load, duration: o.duration })
+    const result = await run({ ...load, duration: o.duration })
     const loadEnd = performance.now()
     const stored = (await waitFor(dir, base + result.msgs, loadEnd + o.drainMs)) - base
     const t1 = performance.now()

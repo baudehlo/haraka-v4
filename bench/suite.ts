@@ -7,6 +7,8 @@ import { docker, runDetached } from '../conformance/lib/docker.ts'
 import { fetchTests, imaptestArgs, stressClasses } from '../conformance/imaptest/run.ts'
 import type { Writer } from '../tools/lib/process.ts'
 import { runMailbox } from './mailbox/run.ts'
+import { sshLoad } from './ec2/remote.ts'
+import type { runLoad } from './smtpgen/generate.ts'
 import { main as outbound } from './outbound/run.ts'
 import { runScenario, machine, type ScenarioFile } from './run.ts'
 import { v3Target, type Target } from './lib/targets.ts'
@@ -37,6 +39,8 @@ export interface SuiteOptions {
   /** kept 100k mailbox: built once (~10 min), reused by later runs */
   readonly imapData: string
   readonly imaptestSecs: number
+  /** runs the SMTP load; default the local generator (bench/ec2: `sshLoad`, the generator on another host) */
+  readonly load?: typeof runLoad
 }
 
 export interface Context {
@@ -152,8 +156,14 @@ export function smtpRunner(targets: () => Target[] = () => [v3Target(), v4Target
             warmup: opt.smtp.warmup,
             duration: opt.smtp.duration,
             outDir: path.join(opt.outDir, 'smtp', `rep${rep}`),
+            ...(opt.load ? { load: opt.load } : {}),
           })
-          const metrics = Object.fromEntries(Object.entries(r.metrics ?? {}).filter(([, v]) => v !== undefined))
+          const server = r.server as { eld_p99_ms?: number; rss_max_mb?: number } | undefined
+          const metrics = Object.fromEntries(
+            Object.entries({ ...r.metrics, eld_p99_ms: server?.eld_p99_ms, rss_max_mb: server?.rss_max_mb }).filter(
+              ([, v]) => v !== undefined,
+            ),
+          )
           out.push({
             area: 'smtp',
             scenario: scenario.name,
@@ -195,7 +205,7 @@ export function outboundRunner(run: OutboundRun = outbound): AreaRunner {
   }
 }
 
-export function mailboxRunner(run = runMailbox, port = 40700): AreaRunner {
+export function mailboxRunner(run: typeof runMailbox = runMailbox, port = 40700): AreaRunner {
   return {
     perRep: true,
     async run({ opt, log }, rep) {
@@ -204,16 +214,21 @@ export function mailboxRunner(run = runMailbox, port = 40700): AreaRunner {
         log.write(`suite: mailbox ${accounts} accounts rep ${rep}\n`)
         const base = { area: 'mailbox' as const, scenario: `${accounts}-account`, target: 'v4', rep }
         try {
-          const r = await run({
-            accounts,
-            conns: 50,
-            size: 4096,
-            duration: opt.mailboxSeconds,
-            procs: 2,
-            storeProcesses: 2,
-            port,
-            drainMs: 300_000,
-          })
+          const r = await run(
+            {
+              accounts,
+              conns: 50,
+              size: 4096,
+              duration: opt.mailboxSeconds,
+              procs: 2,
+              storeProcesses: 2,
+              port,
+              drainMs: 300_000,
+            },
+            undefined,
+            undefined,
+            opt.load,
+          )
           const { delivered_msgs_per_s, smtp_msgs_per_s, cpu_ms_per_msg, drain_ms, errors } = r
           out.push({ ...base, metrics: { delivered_msgs_per_s, smtp_msgs_per_s, cpu_ms_per_msg, drain_ms, errors } })
         } catch (err) {
@@ -357,10 +372,15 @@ export interface ImaptestDeps {
   readonly stress: (port: number, secs: number) => Promise<string>
 }
 
-export const dockerStress = async (port: number, secs: number): Promise<string> => {
+/** imaptest in a container here, or (bench/ec2) on the load generator host over ssh */
+export const dockerStress = async (
+  port: number,
+  secs: number,
+  remote?: { target: string; serverHost: string },
+): Promise<string> => {
   const tests = await fetchTests(path.join(import.meta.dirname, '..', 'conformance', 'work', 'imaptest-src'))
   const args = imaptestArgs({
-    host: 'host.docker.internal',
+    host: remote?.serverHost ?? 'host.docker.internal',
     port,
     user: 'imaptest',
     pass: 'pass',
@@ -369,6 +389,11 @@ export const dockerStress = async (port: number, secs: number): Promise<string> 
     clients: 10,
     secs,
   }).slice(2)
+  if (remote) {
+    const run = `docker run --rm --network host ${args.slice(0, 2).join(' ')} ${args.slice(2).join(' ')} 2>&1`
+    const { stdout } = await promisify(execFile)('ssh', [remote.target, run], { maxBuffer: 64 * 2 ** 20 })
+    return stdout
+  }
   const c = await runDetached('p-perf-imaptest', args)
   try {
     await docker(['wait', c.name])
@@ -409,12 +434,13 @@ export function imaptestRunner(deps: ImaptestDeps = { start: startImapServer, st
   }
 }
 
-export const defaultRunners = (): Record<Area, AreaRunner> => ({
+/** `remote`: the load generator host (bench/ec2) for SMTP load and imaptest */
+export const defaultRunners = (remote?: { target: string; serverHost: string }): Record<Area, AreaRunner> => ({
   smtp: smtpRunner(),
   outbound: outboundRunner(),
   mailbox: mailboxRunner(),
   imap: imapRunner(),
-  imaptest: imaptestRunner(),
+  imaptest: imaptestRunner({ start: startImapServer, stress: (port, secs) => dockerStress(port, secs, remote) }),
 })
 
 export interface SuiteResult {
@@ -460,7 +486,7 @@ export async function runSuite(
 export async function main(
   argv: string[],
   log: Writer = process.stdout,
-  runners = defaultRunners(),
+  runners?: Record<Area, AreaRunner>,
 ): Promise<SuiteResult> {
   const here = import.meta.dirname
   const { values } = parseArgs({
@@ -477,8 +503,13 @@ export async function main(
       'imap-data': { type: 'string', default: path.join(here, '..', '.work', 'imap-100k') },
       'imaptest-secs': { type: 'string', default: '300' },
       out: { type: 'string', default: path.join(here, 'results') },
+      /** bench/ec2: `user@host` of the load generator, the servers' address seen from it, the tree path there */
+      loadgen: { type: 'string' },
+      'server-host': { type: 'string' },
+      'remote-tree': { type: 'string', default: path.join(here, '..') },
     },
   })
+  const remote = values.loadgen ? { target: values.loadgen, serverHost: values['server-host'] ?? '' } : undefined
   const chosen = values.areas.split(',') as Area[]
   for (const a of chosen) if (!areas.includes(a)) throw new Error(`suite: unknown area ${a}`)
   const file = JSON.parse(fs.readFileSync(path.join(here, 'scenarios.json'), 'utf8')) as ScenarioFile
@@ -500,8 +531,9 @@ export async function main(
       imapMessages: Number(values['imap-messages']),
       imapData: values['imap-data'],
       imaptestSecs: Number(values['imaptest-secs']),
+      ...(remote ? { load: sshLoad(remote.target, values['remote-tree'], remote.serverHost) } : {}),
     },
-    runners,
+    runners ?? defaultRunners(remote),
     log,
   )
   log.write(`suite: ${outDir}/summary.md\n`)

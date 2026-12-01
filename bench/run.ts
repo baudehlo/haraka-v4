@@ -32,6 +32,8 @@ export interface RunOptions {
   /** ms to wait for the last once-a-second perfstats sample */
   settleMs?: number
   bannerTimeoutMs?: number
+  /** runs the load; default the local generator, bench/ec2 runs it on another host */
+  load?: typeof runLoad
 }
 
 export function machine(): Record<string, unknown> {
@@ -72,9 +74,10 @@ export async function runScenario(target: Target, scenario: Scenario, opt: RunOp
       return { ...base, load: idle, metrics: kb === undefined ? {} : { rss_per_conn_kb: kb } }
     }
     const load: LoadOptions = { ...defaults, ...scenario.load, port: prepared.port }
-    if (opt.warmup > 0) await runLoad({ ...load, duration: opt.warmup })
+    const run = opt.load ?? runLoad
+    if (opt.warmup > 0) await run({ ...load, duration: opt.warmup })
     const from = Date.now()
-    const result = await runLoad({ ...load, duration: opt.duration })
+    const result = await run({ ...load, duration: opt.duration })
     const to = Date.now()
     await settle()
     const usage = usageBetween(readSamples(statsDir), from, to + 1000)
