@@ -1,5 +1,5 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: v3 server/plugin objects are untyped
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import { BlockList, isIPv6 } from 'node:net'
@@ -62,6 +62,7 @@ import { createStoreService, storeDriversExtensionPoint, storeServiceRef } from 
 import { messageIndexer } from '@haraka/message-index'
 import { createWireDriver, type RunningListener } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
+import { ensureAdminToken } from './admin-token.ts'
 import { layeredCertStore } from './cert-stores.ts'
 import {
   httpSchema,
@@ -94,7 +95,17 @@ import {
   type InjectedConnection,
   type Server,
 } from './server.ts'
-import type { HarakaService, HttpMount, ListenSpec, ServiceContext, ServiceFactory, TcpMount } from './service.ts'
+import {
+  DEFAULT_MAX_CONNECTIONS,
+  DEFAULT_MAX_CONNECTIONS_PER_IP,
+  type HarakaService,
+  type HttpMount,
+  type ListenSpec,
+  type ServiceContext,
+  type ServiceFactory,
+  type TcpMount,
+} from './service.ts'
+import { BodyBudget } from './smtp/body.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
 import { storeDriverRegistry, storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
@@ -148,17 +159,6 @@ function blockList(cidrs: readonly string[]): BlockList | null {
   }
   return list
 }
-
-const isLoopback = (ip: string) => /^(::ffff:)?127\.|^::1$/.test(ip)
-/**
- * Loopback trust also needs a loopback Host: a web page on this machine can rebind its own name to 127.0.0.1 (DNS
- * rebinding), and its requests then come from loopback with the page's host name.
- */
-const loopbackRequest = (peer: string, request: Request) =>
-  isLoopback(peer) && /^(?:localhost|.*\.localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(new URL(request.url).hostname)
-
-/** What reverse proxies add (RFC 7239, the X-Forwarded-* convention, RFC 9110 Via). */
-const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip', 'via']
 
 const digest = (s: string) => createHash('sha256').update(s).digest()
 const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(given), digest(expected))
@@ -397,6 +397,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   }
 
   function smtpService(): HarakaService {
+    const bodies = new BodyBudget(smtpCfg.main.max_message_memory)
     const tcp: TcpMount[] = listenerConfigs.map((l) => {
       const tlsMode = l.tls === 'starttls' && creds === null ? 'none' : l.tls
       if (l.tls === 'starttls' && creds === null)
@@ -461,6 +462,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         sessionOf,
         explained: recordExplain,
         srs,
+        bodies,
       }
       const handler = createSmtpHandler(
         rt,
@@ -484,6 +486,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         tls: tlsMode,
         ...(l.proxy ? { proxyTrusted: l.proxy_trusted } : {}),
         idleMs: smtpCfg.main.idle_timeout,
+        maxConnections: l.max_connections,
+        maxConnectionsPerIp: l.max_connections_per_ip,
       }
       return { listener: l.name, listen, handler }
     })
@@ -499,16 +503,17 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   }
   const routes = () => [...adminCoreRoutes(core), ...adminRoutes]
   const mounts = (): HttpMount[] => [adminMount(routes), ...services.flatMap((s) => s.http ?? [])]
-  const adminToken = httpCfg.admin.token
+  // Operator access always needs a credential: a peer's address says nothing (a same-host proxy, DNS rebinding).
+  // Local tools read the install's token file; library mode makes one per process (`Server.adminToken`).
+  const adminToken =
+    httpCfg.admin.token || (root === null ? randomBytes(32).toString('base64url') : ensureAdminToken(root))
   const forbidden = () => new Response('operator role required\n', { status: 403 })
   const authorize = async (mount: HttpMount, request: Request, peer: string): Promise<Response | null> => {
     if (mount.auth !== 'operator') return null
     const p = new URL(request.url).pathname
     if (PROBES.has(p)) return null
     const given = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? ''
-    // a same-host reverse proxy connects from loopback for every internet client: its requests are not local
-    const local = loopbackRequest(peer, request) && !PROXY_HEADERS.some((h) => request.headers.has(h))
-    if (adminToken ? sameSecret(given, adminToken) : local) return null
+    if (sameSecret(given, adminToken)) return null
     // an s-auth web session (cookie with CSRF, or a session Bearer token) of a principal with the operator role
     const web = registry.find(webAuthServiceRef)
     if (web) {
@@ -546,6 +551,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       tls: 'enum:none|starttls|implicit=none',
       proxy_trusted: 'list=',
       protocol: 'string?',
+      max_connections: `int=${DEFAULT_MAX_CONNECTIONS}`,
+      max_connections_per_ip: `int=${DEFAULT_MAX_CONNECTIONS_PER_IP}`,
     })['~standard'].validate(section)) as {
       value?: {
         host: string
@@ -553,6 +560,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
         tls: 'none' | 'starttls' | 'implicit'
         proxy_trusted: string[]
         protocol: string | null
+        max_connections: number
+        max_connections_per_ip: number
       }
       issues?: unknown
     }
@@ -564,6 +573,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       protocol: (v.value.protocol ?? service.name) as ListenSpec['protocol'],
       tls: v.value.tls,
       proxyTrusted: v.value.proxy_trusted.filter(Boolean),
+      maxConnections: v.value.max_connections,
+      maxConnectionsPerIp: v.value.max_connections_per_ip,
     }
   }
 
@@ -627,6 +638,10 @@ export async function createServer(options: CreateServerOptions): Promise<Server
                   timeouts: { idleMs: spec.idleMs ?? 300_000, writeStallMs: 30_000 },
                   backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
                   logProtocol: log.isLevelEnabled('protocol'),
+                  connections: {
+                    max: spec.maxConnections ?? DEFAULT_MAX_CONNECTIONS,
+                    perIp: spec.maxConnectionsPerIp ?? DEFAULT_MAX_CONNECTIONS_PER_IP,
+                  },
                 },
                 handler: mount.handler,
                 reusePort: process.env.HARAKA_REUSEPORT === '1',
@@ -651,6 +666,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
           authorize,
           log,
           accessLog: httpCfg.main.access_log,
+          maxConnections: httpCfg.main.max_connections,
+          maxConnectionsPerIp: httpCfg.main.max_connections_per_ip,
         })
       }
       state = 'listening'
@@ -662,6 +679,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     get http() {
       return http
     },
+    adminToken,
     services: registry,
     inject(listenerName: string, remote = { ip: '127.0.0.1', port: 40000 }): InjectedConnection {
       for (const service of services) {

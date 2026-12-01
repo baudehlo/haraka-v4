@@ -313,6 +313,8 @@ describe('iMIP inbound', () => {
       true,
     )
     assert.equal(alignedFrom('Authentication-Results: mx.test; dkim=pass header.d=other.test\r\n', 'x.test'), false)
+    const hostile = `Authentication-Results: mx.test; a${' dkim=pass=0'.repeat(1 << 14)}\r\n`
+    assert.equal(alignedFrom(hostile, 'x.test'), false)
     assert.equal(alignedFrom('Subject: none\r\n', 'x.test'), false)
   })
 

@@ -78,7 +78,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
     const web = ctx.services.find(webAuthRef)
     const authenticate = anyOf(
       ...(options.authenticators ?? []),
-      ...(web ? [webAuthenticator(web)] : directory ? [directoryAuthenticator(directory)] : []),
+      ...(web ? [webAuthenticator(web)] : directory ? [directoryAuthenticator(directory, log)] : []),
     )
     const sharing = ctx.services.find(sharingServiceRef)
     // store.ini [sharing] (SH43): the Everyone principal's mayShareWith and the directory book (SH34)
@@ -171,9 +171,10 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
         maxObjectsInSet: cfg.limits.max_objects_in_set,
       },
     })
-    const mount = (prefix: string, auth: HttpMount['auth']): HttpMount => ({
+    const mount = (prefix: string, auth: HttpMount['auth'], maxBodyBytes?: number): HttpMount => ({
       prefix,
       auth,
+      ...(maxBodyBytes !== undefined && { maxBodyBytes }),
       handle: (request, signal, client) => server.handle(request, signal, client),
     })
     ctx.signal?.addEventListener(
@@ -205,8 +206,8 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
       http: [
         mount(PATHS.wellKnown, 'user'),
         mount(PATHS.session, 'user'),
-        mount(PATHS.api, 'user'),
-        mount(PATHS.upload, 'user'),
+        mount(PATHS.api, 'user', cfg.limits.max_size_request),
+        mount(PATHS.upload, 'user', cfg.limits.max_size_upload),
         mount(PATHS.download, 'user'),
         mount(PATHS.eventSource, 'user'),
         {

@@ -69,7 +69,7 @@ export function suggest(contacts: readonly Contact[], typed: string, limit = 6):
 /** Replaces the token being typed with the chosen address and leaves the field ready for the next one. */
 export function complete(field: string, chosen: string): string {
   const { start } = currentToken(field)
-  const head = field.slice(0, start).replace(/\s*$/, '')
+  const head = field.slice(0, start).trimEnd()
   return `${head}${head ? ' ' : ''}${chosen}, `
 }
 

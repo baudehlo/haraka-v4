@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { parseDate } from '@haraka/message-index'
+import { dateZone, htmlToText, parseDate } from '@haraka/message-index'
 import type { MimePart } from '@haraka/message-index'
 import type { AddressPart, Command, CompiledScript, IndexSpec, MatchSpec, SetModifier, Str, Test } from './compile.ts'
 import { validAddress } from './compile.ts'
-import { datePart, originalZone, zoneMinutes } from './date.ts'
+import { datePart, zoneMinutes } from './date.ts'
 import type { Position } from './lexer.ts'
 import { compare, matchOne, PatternError, relationHolds } from './match.ts'
 import {
@@ -455,7 +455,7 @@ class Run {
       if (z === null) this.fail(`bad time zone "${this.str(zone.zone)}"`, pos)
       return z as number
     }
-    if (zone.kind === 'original') return originalZone(text) ?? 0
+    if (zone.kind === 'original') return dateZone(text) ?? 0
     return (this.env.localZone ?? ((t: number) => -new Date(t).getTimezoneOffset()))(ms)
   }
 
@@ -498,7 +498,7 @@ class Run {
       if (!types) {
         if (p.contentType.type === 'text') {
           const text = this.msg.decodedText(p)
-          out.push(p.contentType.subtype === 'html' ? htmlText(text) : text)
+          out.push(p.contentType.subtype === 'html' ? htmlToText(text) : text)
         }
       } else if (wanted(p)) {
         if (p.contentType.type === 'multipart') out.push(...this.prologueEpilogue(p))
@@ -854,15 +854,4 @@ export function mailtoRecipients(uri: string): string[] {
 function validMailboxName(name: string): boolean {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: mailbox names exclude exactly these
   return name.length > 0 && name.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(name)
-}
-
-function htmlText(html: string): string {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, '&')
 }

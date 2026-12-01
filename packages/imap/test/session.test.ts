@@ -126,6 +126,30 @@ describe('imap session: login policy', () => {
     y.close()
     await s2.close()
   })
+
+  it('refuses a literal over 8 KiB before authentication, and accepts one at the limit', async () => {
+    const server = await startImap()
+    const c = new RawImap(server.port)
+    await c.greeting
+    assert.match(
+      last(await c.run('LOGIN alice', 'x'.repeat(8193))),
+      /^T1 NO \[LIMIT\] Literal too large before authentication/,
+    )
+    assert.match(last(await c.run('LOGIN alice', 'x'.repeat(8192))), /^T2 NO /)
+    assert.match(last(await c.run('LOGIN alice', 'pw')), /^T3 OK /)
+    c.close()
+    await server.close()
+  })
+
+  it('the listener cap (any address, IPv6 by /64) refuses with BYE before a session starts', async () => {
+    const server = await startImap({ driver: { connections: { max: 0, perIp: 1 } } })
+    const a = await login(server)
+    const b = new RawImap(server.port)
+    assert.equal(await b.greeting, '* BYE [UNAVAILABLE] Too many connections')
+    assert.equal(server.handler.sessions.size, 1)
+    a.close()
+    await server.close()
+  })
 })
 
 describe('imap session: mailboxes', () => {

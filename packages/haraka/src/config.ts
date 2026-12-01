@@ -11,6 +11,8 @@ export const smtpShape = {
     /** Graceful drain on SIGTERM: sessions get this long to finish. */
     drain_timeout: 'duration=30s',
     max_message_bytes: 'bytes=25MB',
+    /** Message bodies held in memory by all SMTP sessions of a process; past it, 452 at end of data (0: no limit). */
+    max_message_memory: 'bytes=512MB',
     max_received: 'int=100',
     banner: 'string=ESMTP Haraka v4 ready',
     /** v3 `rcpt_to.in_host_list` without the plugin: domains accepted when no directory service is installed. */
@@ -53,6 +55,10 @@ export const listenerShape = {
   sender_check: 'bool?',
   proxy: 'bool=false',
   proxy_trusted: 'list=',
+  /** Open connections on this listener; 0 no cap (sec-input SI-4). */
+  max_connections: 'int=2000',
+  /** Open connections from one address, IPv6 by /64; 0 no cap. */
+  max_connections_per_ip: 'int=100',
 } as const
 
 export type ListenerConfig = Infer<typeof listenerShape> & { readonly name: ListenerName }
@@ -76,11 +82,15 @@ export const httpShape = {
     tls: 'bool=false',
     /** One info line per request (method, path, status, time, Basic user, peer) under the connection id. */
     access_log: 'bool=false',
+    /** Open connections; 0 no cap (sec-input SI-4). */
+    max_connections: 'int=2000',
+    /** Open connections from one address, IPv6 by /64; browsers open several, NAT puts many users behind one. */
+    max_connections_per_ip: 'int=500',
   },
   admin: {
     /**
-     * Bearer token for `operator` routes (/api/v1). Empty: they answer only loopback peers without proxy headers
-     * (Forwarded, X-Forwarded-*, X-Real-IP, Via); set a token when a reverse proxy on this host omits them.
+     * Bearer token for `operator` routes (/api/v1). Empty: the daemon keeps one in `<root>/admin.token` (made at first
+     * start, mode 0600), which the CLI reads. No address is trusted without it.
      */
     token: 'secret?',
   },

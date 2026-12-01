@@ -1,6 +1,12 @@
-import { type DirectoryBackend, directoryServiceRef, type Principal, webAuthServiceRef } from '@haraka/auth'
+import {
+  type DirectoryBackend,
+  directoryBasic,
+  directoryServiceRef,
+  type Principal,
+  webAuthServiceRef,
+} from '@haraka/auth'
 import { schema } from '@haraka/config'
-import type { AccountId, Cancellable, HookKernel, ServiceRef } from '@haraka/core'
+import type { AccountId, Cancellable, HookKernel, Logger, ServiceRef } from '@haraka/core'
 import { dkimKeyStoreRef } from '@haraka/outbound'
 import { queueStoreRef } from '@haraka/queue'
 import {
@@ -18,7 +24,7 @@ import { sharingServiceRef, storeConfigShape } from '@haraka/store'
 import type { HttpClient, HttpMount, ServiceFactory } from 'haraka'
 import { davConfigShape } from './config.ts'
 import type { DirectoryEntry } from './directory-book.ts'
-import { createDavHandler, type DavAuthenticator } from './handler.ts'
+import { createDavHandler, type DavAuthenticator, MAX_XML_BODY } from './handler.ts'
 import { DAV_PREFIX, WELL_KNOWN_PATHS } from './paths.ts'
 import type { DavPrincipal } from './resource.ts'
 import { createScheduler, itipAppliedRef } from './scheduling/scheduler.ts'
@@ -77,17 +83,19 @@ const fromPrincipal = (p: Principal | null) => {
   return principal instanceof Response ? { ok: false as const, response: principal } : { ok: true as const, principal }
 }
 
-/** HTTP Basic (RFC 7617) against the directory, for servers without s-auth's web verifier. */
-export function directoryDavAuthenticator(directory: DirectoryBackend, allowInsecure: () => boolean): DavAuthenticator {
+/**
+ * HTTP Basic for servers without s-auth's web verifier, through `directoryBasic` (the same login rules as every
+ * protocol). `allowInsecure` (`dav.ini allow_insecure`) counts a plain-HTTP request as secure.
+ */
+export function directoryDavAuthenticator(
+  directory: DirectoryBackend,
+  allowInsecure: () => boolean,
+  log: Logger,
+): DavAuthenticator {
+  const basic = directoryBasic(directory, log)
   return async (request, client, signal) => {
-    const header = request.headers.get('authorization') ?? ''
-    if (!/^basic /i.test(header) || (client?.secure === false && !allowInsecure())) return fromPrincipal(null)
-    const decoded = Buffer.from(header.slice(6).trim(), 'base64').toString('utf8')
-    const colon = decoded.indexOf(':')
-    const principal = colon < 1 ? null : await directory.lookup(decoded.slice(0, colon), signal)
-    if (principal === null) return fromPrincipal(null)
-    const { ok } = await directory.verifyPassword(principal.id, decoded.slice(colon + 1), signal)
-    return fromPrincipal(ok ? principal : null)
+    const peer = client && { ip: client.ip, secure: client.secure || allowInsecure() }
+    return fromPrincipal(await basic(request.headers.get('authorization'), peer, signal))
   }
 }
 
@@ -112,7 +120,11 @@ export const davService: DavServiceFactory =
       }
       const directory = ctx.services.find(directoryServiceRef)
       if (directory)
-        return directoryDavAuthenticator(directory, () => current().main.allow_insecure)(request, client, signal)
+        return directoryDavAuthenticator(directory, () => current().main.allow_insecure, ctx.log)(
+          request,
+          client,
+          signal,
+        )
       return fromPrincipal(null)
     }
     // the directory book switch is the sharing config's (SH34, SH43); unknown store.ini keys are ignored here
@@ -175,6 +187,9 @@ export const davService: DavServiceFactory =
     const dav: HttpMount = {
       prefix: DAV_PREFIX,
       auth: 'user',
+      get maxBodyBytes() {
+        return Math.max(current().limits.max_resource_size, MAX_XML_BODY)
+      },
       handle: (request: Request, signal: Cancellable, client?: HttpClient) => handler(request, signal, client),
     }
     return {

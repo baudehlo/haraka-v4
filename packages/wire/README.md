@@ -11,6 +11,10 @@ and the outbound SMTP client run their engine through it in the server process.
 - TLS modes `none`, `starttls` and `implicit`; STARTTLS upgrades after the queued writes flush. Certificates come from
   a `CertStore` by SNI; min version, ciphers, client certificates, ALPN and a handshake timeout are options.
 - PROXY protocol v1 and v2, accepted only from trusted CIDRs, with a header timeout.
+- Connection caps (`DriverOptions.connections`): per listener, counting connections still in PROXY or TLS setup, and
+  per client address after PROXY (IPv6 by /64, `addressKey`), checked before the TLS handshake. Over a cap the
+  handler's `refuse()` bytes (SMTP 421, IMAP/ManageSieve BYE, POP3 -ERR) are written in plaintext and the socket
+  closed; implicit TLS listeners close without a reply.
 - COMPRESS=DEFLATE stream swap with a sync flush at the end of each turn.
 - Backpressure: pauses reading above the engine's unparsed-byte high-water mark or the write queue's; streams
   `write-stream` sources (IMAP `BODY[]` from the blob store) behind earlier writes.
@@ -29,7 +33,7 @@ and the outbound SMTP client run their engine through it in the server process.
   `ProxyOptions`, `TimeoutOptions`, `BackpressureOptions`), `DriverConnection`, `ProtocolHandler`, `ListenerSpec`,
   `RunningListener` (`drain(deadlineMs)`), `ConnectTarget`.
 - `parseProxy(bytes, versions)`, `readProxyHeader`, `PROXY_V1_MAX`.
-- Helpers: `upgrade` (TLS on an open socket), `tlsInfo`, `peerChain`, `cidrMatcher`, `normaliseIp`, `listenOptions`,
+- Helpers: `upgrade` (TLS on an open socket), `tlsInfo`, `peerChain`, `cidrMatcher`, `normaliseIp`, `addressKey`, `listenOptions`,
   `ContextCache`, `SocketConnection`.
 
 ## Configuration

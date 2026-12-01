@@ -69,6 +69,9 @@ import { fetchUrlauth, generateUrlauth, parseUrlauth, resetUrlauthKeys, URLAUTH_
 import { formatSet, sortedUidSet, View } from './view.ts'
 
 /** Resolved `imap.ini` values a session needs (08 §7). */
+/** The largest literal a client may send before it authenticates (a long password, a SASL token). */
+export const PRE_AUTH_LITERAL_MAX = 8192
+
 export interface ImapSettings {
   readonly hostname: string
   readonly greeting: string
@@ -615,6 +618,11 @@ export class ImapSession {
       })
     if (message && e.size > this.#s.appendLimit) {
       refuse('Message too large', 'TOOBIG')
+      return
+    }
+    // an unauthenticated client needs literals only for LOGIN, AUTHENTICATE and ID: no reason to buffer more
+    if (this.#state === 'not-authenticated' && e.size > PRE_AUTH_LITERAL_MAX) {
+      refuse('Literal too large before authentication', 'LIMIT')
       return
     }
     const kernel = this.#deps.kernel
@@ -1224,7 +1232,7 @@ export class ImapSession {
 
   /** Where CREATE and RENAME put a new name: never a namespace prefix or an owner's root (SH22). */
   async #newPlace(wire: string): Promise<Place> {
-    const place = await this.#acc.resolve(wire.replace(/\/+$/, ''))
+    const place = await this.#acc.resolve(wire.replace(/(?<!\/)\/+$/, ''))
     if (place === 'root') no('Cannot create a mailbox at a namespace root', 'CANNOT')
     // DESIGN §6 imap.create.top: an account the actor sees nothing of refuses as one it may not create in
     if (place === 'unknown') no('Permission denied', 'NOPERM')

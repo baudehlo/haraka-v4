@@ -153,7 +153,7 @@ const isXml = (request: Request) =>
   )
 
 /** Request bodies other than PUT: PROPFIND, PROPPATCH, MKCOL and REPORT XML. */
-const MAX_XML_BODY = 4 * 1024 * 1024
+export const MAX_XML_BODY = 4 * 1024 * 1024
 const ALLOW = 'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, MKCALENDAR, COPY, MOVE, REPORT, POST'
 const READ = '{DAV:}read' as const
 

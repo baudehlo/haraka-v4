@@ -23,7 +23,7 @@ export function authservId(value: string): string {
   }
   return (v.trim().split(/[\s;]/)[0] as string).replace(/^"(.*)"$/, '$1').toLowerCase()
 }
-const oneLine = (s: string) => s.replace(/\s*\r?\n\s*/g, ' ').trim()
+const oneLine = (s: string) => s.replace(/(?<!\s)\s*\r?\n\s*/g, ' ').trim()
 
 /**
  * Writes one Authentication-Results field (RFC 8601) from the SPF, DKIM, ARC and DMARC results of the transaction,

@@ -6,6 +6,7 @@ import type { SessionId } from '@haraka/core'
 import { assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
 import { textLogger } from '../../../conformance/smtp/log.ts'
 import {
+  addressKey,
   cidrMatcher,
   ContextCache,
   createWireDriver,
@@ -548,6 +549,90 @@ describe('wire driver: PROXY protocol', () => {
     assert.ok(t.lines.some((l) => l.includes('closed before the PROXY header')))
     assert.equal(h.conns.length, 0)
     await t.listener.drain(100)
+  })
+})
+
+describe('wire driver: connection caps', () => {
+  const capped = (connections: { max: number; perIp: number }, over: Parameters<typeof driverOptions>[0] = {}) =>
+    driverOptions({ connections, ...over })
+
+  it('refuses past the per-address cap with the protocol refusal, and counts the slot free again on close', async () => {
+    const h = lineHandler({ refuse: () => Buffer.from('BUSY\r\n') })
+    const { listener, port, lines } = await listen(h, capped({ max: 0, perIp: 2 }))
+    const a = await Client.connect(port)
+    const b = await Client.connect(port)
+    await a.until('HELLO')
+    await b.until('HELLO')
+    const c = await Client.connect(port)
+    await c.closed
+    assert.equal(c.data, 'BUSY\r\n')
+    assert.ok(lines.some((l) => l.includes('refused 127.0.0.1: 2 connections from 127.0.0.1 (max 2)')))
+    a.socket.destroy()
+    await a.closed
+    await tick(20)
+    const d = await Client.connect(port)
+    await d.until('HELLO')
+    assert.equal(h.conns.length, 3)
+    b.socket.destroy()
+    d.socket.destroy()
+    await listener.drain(100)
+  })
+
+  it('caps the listener, counting connections still in setup, and closes silently without a refusal', async () => {
+    const h = lineHandler()
+    const proxy = { enabled: true, versions: [1, 2] as (1 | 2)[], trusted: ['127.0.0.1'], headerTimeoutMs: 2000 }
+    const { listener, port, lines } = await listen(h, capped({ max: 1, perIp: 0 }, { proxy }))
+    const setup = await Client.connect(port)
+    await tick(20)
+    const c = await Client.connect(port)
+    await c.closed
+    assert.equal(c.data, '')
+    assert.ok(lines.some((l) => l.includes('1 connections on the listener (max 1)')))
+    setup.send('PROXY TCP6 2001:db8:1:2::7 2001:db8::1 4321 25\r\n')
+    await setup.until('HELLO')
+    assert.equal(h.conns[0]?.info.remote.ip, '2001:db8:1:2::7')
+    setup.socket.destroy()
+    await listener.drain(100)
+  })
+
+  it('counts PROXY clients by their own address, IPv6 by /64, and frees a slot when TLS setup fails', async () => {
+    const h = lineHandler({ refuse: () => Buffer.from('BUSY\r\n') })
+    const proxy = { enabled: true, versions: [1, 2] as (1 | 2)[], trusted: ['127.0.0.1'], headerTimeoutMs: 2000 }
+    const { listener, port } = await listen(h, capped({ max: 0, perIp: 1 }, { proxy }))
+    const via = async (src: string) => {
+      const c = await Client.connect(port)
+      c.send(`PROXY TCP6 ${src} 2001:db8::1 4321 25\r\n`)
+      return c
+    }
+    const first = await via('2001:db8:1:2::7')
+    await first.until('HELLO')
+    const sameNet = await via('2001:db8:1:2:ffff::9')
+    await sameNet.closed
+    assert.equal(sameNet.data, 'BUSY\r\n')
+    const otherNet = await via('2001:db8:1:3::7')
+    await otherNet.until('HELLO')
+    first.socket.destroy()
+    otherNet.socket.destroy()
+    await listener.drain(100)
+
+    const implicit = await listen(lineHandler(), driverOptions({ connections: { max: 0, perIp: 1 } }, 'implicit'))
+    const junk = await Client.connect(implicit.port)
+    junk.send('not a ClientHello\r\n')
+    await junk.closed
+    const tlsOk = tls.connect({ port: implicit.port, host: '127.0.0.1', rejectUnauthorized: false })
+    await new Promise((r) => tlsOk.once('secureConnect', r))
+    tlsOk.destroy()
+    await implicit.listener.drain(100)
+  })
+
+  it('keys addresses: IPv4 as is, IPv6 by its /64', () => {
+    assert.equal(addressKey('192.0.2.7'), '192.0.2.7')
+    assert.equal(addressKey('2001:db8:1:2::7'), '2001:db8:1:2::/64')
+    assert.equal(addressKey('2001:DB8:0001:0002:0:0:0:1'), '2001:db8:1:2::/64')
+    assert.equal(addressKey('::1'), '0:0:0:0::/64')
+    assert.equal(addressKey('fe80::1%en0'), 'fe80:0:0:0::/64')
+    assert.equal(addressKey('::ffff:192.0.2.1'), '0:0:0:0::/64')
+    assert.equal(addressKey('2001:db8::'), '2001:db8:0:0::/64')
   })
 })
 

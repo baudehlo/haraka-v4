@@ -5,6 +5,9 @@
   "@biomejs/cli-darwin-arm64": [
     "MIT OR Apache-2.0"
   ],
+  "@dual-bundle/import-meta-resolve": [
+    "MIT"
+  ],
   "@esbuild/darwin-arm64": [
     "MIT"
   ],
@@ -54,6 +57,9 @@
     "MIT"
   ],
   "@peculiar/utils": [
+    "MIT"
+  ],
+  "@pkgr/core": [
     "MIT"
   ],
   "@playwright/test": [
@@ -539,6 +545,15 @@
   "re2js": [
     "MIT"
   ],
+  "recheck": [
+    "MIT"
+  ],
+  "recheck-jar": [
+    "MIT"
+  ],
+  "recheck-macos-arm64": [
+    "MIT"
+  ],
   "redis": [
     "MIT"
   ],
@@ -600,6 +615,9 @@
     "ISC"
   ],
   "strnum": [
+    "MIT"
+  ],
+  "synckit": [
     "MIT"
   ],
   "temporal-polyfill": [

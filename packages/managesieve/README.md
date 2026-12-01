@@ -34,7 +34,7 @@ listener, default `127.0.0.1:4190` with STARTTLS.
 
 | Key | Default |
 | --- | --- |
-| `[listener:managesieve]` | `host`, `port`, `tls`, `proxy_trusted` (read by the server); default `127.0.0.1:4190`, `starttls` |
+| `[listener:managesieve]` | `host`, `port`, `tls`, `proxy_trusted`, `max_connections` (2000), `max_connections_per_ip` (100; over it `BYE (TRYLATER)`) (read by the server); default `127.0.0.1:4190`, `starttls` |
 | `[main] implementation` | `Haraka` |
 | `[main] max_line` | `8KB` |
 | `[main] max_auth_failures` | `3` |
@@ -65,6 +65,8 @@ SRS redirects end to end.
 
 ## Limits and gaps
 
+- All literals of one command share one budget: a script's worth once authenticated, 8 KiB before
+  (`PRE_AUTH_LITERAL_MAX`).
 - No SASL security layers; SCRAM-SHA-1 (the RFC 5804 MUST) is offered only if `@haraka/auth` registers it.
 - STARTTLS is advertised from the listener setting without checking that a certificate loads.
 - No WARNINGS, REFERRAL or LANGUAGE; `max_redirects` must match the delivery runner by hand.

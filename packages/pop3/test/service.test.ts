@@ -129,6 +129,16 @@ describe('createPop3Handler', () => {
     ])
   })
 
+  it('refuses a connection over the listener cap with -ERR [SYS/TEMP]', () => {
+    const handler = createPop3Handler({
+      sasl: fixtureSasl({ users: USERS }),
+      store: memoryStore(),
+      config: () => pop3Config(),
+      starttls: false,
+    })
+    assert.equal(Buffer.from(handler.refuse?.() ?? []).toString(), '-ERR [SYS/TEMP] Too many connections\r\n')
+  })
+
   it('events for an unknown connection are ignored', async () => {
     const handler = createPop3Handler({
       sasl: fixtureSasl({ users: USERS }),

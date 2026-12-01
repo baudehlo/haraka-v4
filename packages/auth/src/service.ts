@@ -32,7 +32,7 @@ import type { SqlDb } from './directory/sql-db.ts'
 import { SqlKeyValueStore } from './directory/sql-kv.ts'
 import { migrate, SqlDirectory } from './directory/sql.ts'
 import { openSqliteDb } from './directory/sqlite.ts'
-import { OAuthServer } from './oauth/server.ts'
+import { type MetadataFetch, OAuthServer } from './oauth/server.ts'
 import { createOidcVerifier } from './oidc.ts'
 import { Authenticator } from './sasl/authenticator.ts'
 import {
@@ -49,7 +49,7 @@ import type { SaslMechanism } from './sasl.ts'
 import { authFailureSinkRef, directoryServiceRef, saslServiceRef } from './refs.ts'
 import { AdminApi } from './web/admin.ts'
 import { sharingServiceRef } from '@haraka/store'
-import type { ClientInfo } from './web/http.ts'
+import { type ClientInfo, MAX_BODY } from './web/http.ts'
 import { SessionStore } from './web/sessions.ts'
 import { WebAuth } from './web/web-auth.ts'
 
@@ -73,6 +73,8 @@ export interface AuthHttpMount {
   readonly prefix: string
   /** `none`: every route checks its own credentials through `WebAuth.verifyRequest`. */
   readonly auth: 'none'
+  /** The listener refuses larger bodies (haraka `HttpMount.maxBodyBytes`); every auth route reads small JSON or forms. */
+  readonly maxBodyBytes: number
   handle(request: Request, signal: Cancellable, info?: ClientInfo): Promise<Response>
 }
 
@@ -100,7 +102,7 @@ export interface AuthServiceSeams {
   /** A directory backend for `backend = ldap` (or any other), built from auth.ini. */
   readonly directory?: (config: AuthConfig, log: Logger) => Promise<DirectoryBackend & { close?(): Promise<void> }>
   /** Fetches OAuth client ID metadata documents. */
-  readonly fetch?: typeof fetch
+  readonly fetch?: MetadataFetch
 }
 
 const HEALTH_INTERVAL_MS = 30_000
@@ -452,7 +454,12 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
   }
   ctx.signal?.addEventListener('abort', () => void close(), { once: true })
 
-  const mount = (prefix: string, handle: AuthHttpMount['handle']): AuthHttpMount => ({ prefix, auth: 'none', handle })
+  const mount = (prefix: string, handle: AuthHttpMount['handle']): AuthHttpMount => ({
+    prefix,
+    auth: 'none',
+    maxBodyBytes: MAX_BODY,
+    handle,
+  })
   const admin = (request: Request, signal: Cancellable, info?: ClientInfo) => adminApi.handle(request, signal, info)
   return {
     name: 'auth',

@@ -13,7 +13,7 @@ export interface Cidr extends Address {
 function parseV6(s: string): number[] | null {
   let text = s
   const tail: number[] = []
-  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(text)
+  const v4 = /(?<![\d.])(\d+\.\d+\.\d+\.\d+)$/.exec(text)
   if (v4) {
     tail.push(...(v4[1] as string).split('.').map(Number))
     text = `${text.slice(0, v4.index)}0:0`
@@ -32,7 +32,7 @@ function parseV6(s: string): number[] | null {
 
 /** Parses an address; strips `[...]` and a zone id, and turns IPv4-mapped IPv6 into IPv4. Null when unparsable. */
 export function parseAddress(input: string): Address | null {
-  const s = input.replace(/^\[(.*)\]$/, '$1').replace(/%.*$/, '')
+  const s = input.replace(/^\[(.*)\]$/, '$1').replace(/%[\s\S]*$/, '')
   const family = isIP(s)
   if (family === 4) return { family, bytes: s.split('.').map(Number) }
   if (family !== 6) return null

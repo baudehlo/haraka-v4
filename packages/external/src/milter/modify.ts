@@ -19,7 +19,7 @@ const unfold = (raw: string): string =>
   raw
     .replace(/\r?\n(?=[ \t])/g, '')
     .replace(/^[ \t]+/, '')
-    .replace(/[ \t]+$/, '')
+    .replace(/(?<![ \t])[ \t]+$/, '')
 
 const address = (raw: string): Address => {
   const bare = raw.trim().replace(/^<(.*)>$/, '$1')

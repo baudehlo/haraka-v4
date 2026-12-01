@@ -56,7 +56,7 @@ apply at start):
 
 | Section | Keys (defaults) |
 | --- | --- |
-| `[main]` | `enabled` (true), `me` (host name), `max_connections` (100), `max_per_destination` (10), `address_preference` (`prefer-ipv4`; `prefer-ipv6`, `ipv4`, `ipv6`), `local_mx_ok` (false), `lease` (10m), `poll` (5s) |
+| `[main]` | `enabled` (true), `me` (host name), `max_connections` (100), `max_per_destination` (10), `address_preference` (`prefer-ipv4`; `prefer-ipv6`, `ipv4`, `ipv6`), `local_mx_ok` (false), `mx_address_limit` (10: MX hosts looked up and addresses tried per attempt; 0 no limit), `lease` (10m), `poll` (5s) |
 | `[classes]` | `dsn` (2), `report` (2) |
 | `[pool]` | `max_messages` (100), `idle` (30s) |
 | `[timeouts]` | `connect` (30s), `greeting` (5m), `command` (5m), `data_end` (10m) |

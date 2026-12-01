@@ -40,7 +40,7 @@ export function parseHeader(bytes: Uint8Array): ParsedHeader {
     }
     flush()
     const colon = line.indexOf(':')
-    const fieldName = colon > 0 ? line.slice(0, colon).replace(/[ \t]+$/, '') : ''
+    const fieldName = colon > 0 ? line.slice(0, colon).replace(/(?<![ \t])[ \t]+$/, '') : ''
     if (!fieldName || [...fieldName].some((c) => c <= ' ' || c === '\x7f')) {
       junk = true
       continue

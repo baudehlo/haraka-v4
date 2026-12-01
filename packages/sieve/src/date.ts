@@ -17,28 +17,6 @@ export function zoneString(minutes: number): string {
   return `${minutes < 0 ? '-' : '+'}${pad(Math.floor(abs / 60))}${pad(abs % 60)}`
 }
 
-/** The zone written in an RFC 5322 date (`+hhmm`, or the obsolete names); null when it has none. */
-export function originalZone(text: string): number | null {
-  const m = /([+-]\d{4})\s*(?:\([^)]*\))?\s*$/.exec(text)
-  if (m) return zoneMinutes(m[1] as string)
-  const names: Record<string, number> = {
-    UT: 0,
-    GMT: 0,
-    Z: 0,
-    EST: -300,
-    EDT: -240,
-    CST: -360,
-    CDT: -300,
-    MST: -420,
-    MDT: -360,
-    PST: -480,
-    PDT: -420,
-  }
-  const n = /([A-Za-z]+)\s*$/.exec(text)
-  const v = n ? names[(n[1] as string).toUpperCase()] : undefined
-  return v === undefined ? null : v
-}
-
 export function datePart(ms: number, offsetMinutes: number, part: string): string | null {
   const d = new Date(ms + offsetMinutes * 60_000)
   const year = d.getUTCFullYear()

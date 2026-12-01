@@ -51,7 +51,7 @@ describe('managesieveService', () => {
         services: ['@haraka/managesieve'],
         managesieve: {
           main: { implementation: 'Suite', extensions: 'fileinto,vacation', max_redirects: 2 },
-          'listener:managesieve': { host: '127.0.0.1', port: 0, tls: 'none' },
+          'listener:managesieve': { host: '127.0.0.1', port: 0, tls: 'none', max_connections_per_ip: 1 },
         },
         http: { main: { enabled: false } },
       },
@@ -74,6 +74,10 @@ describe('managesieveService', () => {
     assert.match(await c.command('CHECKSCRIPT "require \\"enotify\\"; keep;"'), /^NO "line 1: /)
     assert.equal(await c.command('LISTSCRIPTS'), '"s"\r\nOK\r\n')
     assert.equal(server.health().checks.find((h) => h.name === 'managesieve')?.detail, '1 sessions')
+    // [listener:*] max_connections_per_ip: the second connection from this address is refused (RFC 5804 TRYLATER)
+    const refused = await Client.connect(listener?.info.port as number)
+    await refused.closed
+    assert.equal(refused.data, 'BYE (TRYLATER) "Too many connections"\r\n')
     const closing = c.closed
     await server.close()
     await closing

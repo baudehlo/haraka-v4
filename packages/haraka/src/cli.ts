@@ -15,6 +15,7 @@ import {
   resolvePlugin,
   textSink,
 } from '@haraka/core'
+import { readAdminToken } from './admin-token.ts'
 import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
 import { createServer } from './create-server.ts'
 import type { Server } from './server.ts'
@@ -94,13 +95,19 @@ export async function checkConfig(dir: string): Promise<string[]> {
   return problems
 }
 
+/** The operator token local tools send: http.ini `[admin] token`, else the install's `admin.token` file. */
+export function adminTokenOf(dir: string, configured: string | null | undefined): string | null {
+  return configured || readAdminToken(path.basename(dir) === 'config' ? path.dirname(dir) : dir)
+}
+
 /** Asks the running server's admin API (http.ini) for one id. */
 export async function explainId(dir: string, id: string, io: CliIo): Promise<number> {
   const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quietLog())
   const http = (await loader.load('http.ini', httpSchema)).current().value
   await loader.close()
   const host = http.main.host === '0.0.0.0' ? '127.0.0.1' : http.main.host
-  const headers: Record<string, string> = http.admin.token ? { authorization: `Bearer ${http.admin.token}` } : {}
+  const token = adminTokenOf(dir, http.admin.token)
+  const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {}
   const res = await io.fetch(`http://${host}:${http.main.port}/api/v1/explain/${encodeURIComponent(id)}`, { headers })
   if (res.status === 404) {
     io.err(`no record of ${id}\n`)
@@ -122,8 +129,8 @@ export interface McpIo extends CliIo {
 
 /**
  * `haraka mcp`: MCP over stdio for the running server's operator (no OAuth on stdio; credentials from the
- * environment). Bearer: `HARAKA_TOKEN`, else a session from `HARAKA_USER`/`HARAKA_PASSWORD`, else http.ini's admin
- * token (queue, health and explain only: the directory API needs an operator's session).
+ * environment). Bearer: `HARAKA_TOKEN`, else a session from `HARAKA_USER`/`HARAKA_PASSWORD`, else the admin token
+ * (http.ini or `admin.token`; queue, health and explain only: the directory API needs an operator's session).
  */
 export async function mcpCommand(args: readonly string[], io: McpIo): Promise<number> {
   const { values } = parseArgs({ args: [...args], options: { config: { type: 'string', short: 'c', default: '.' } } })
@@ -149,7 +156,7 @@ export async function mcpCommand(args: readonly string[], io: McpIo): Promise<nu
     }
     token = ((await res.json()) as { access_token: string }).access_token
   }
-  token ||= http.admin.token || undefined
+  token ||= adminTokenOf(configDir(path.resolve(values.config)), http.admin.token) ?? undefined
   // loaded on demand: only this command needs the MCP code
   const { runMcpStdio } = await import('@haraka/mcp')
   return runMcpStdio({

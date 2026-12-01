@@ -33,8 +33,8 @@ export interface OAuthServerOptions {
   readonly refreshTtlSeconds: number
   readonly dynamicRegistration: boolean
   readonly clientMetadataDocuments: boolean
-  /** Seam for fetching client ID metadata documents. */
-  readonly fetch?: typeof fetch
+  /** Fetches client ID metadata documents; default core's `publicFetch` (public addresses only), 5 s. */
+  readonly fetch?: MetadataFetch
   readonly now?: () => number
 }
 
@@ -78,11 +78,43 @@ interface CodeRecord extends Pending {
   readonly principal: PrincipalId
 }
 
+interface PendingRecord extends Pending {
+  /** The signed-in principal the consent page was shown to: only that session may answer it. */
+  readonly principal: PrincipalId
+}
+
+/** GET of a client ID metadata document URL; resolves with the answer, rejects when it cannot be fetched. */
+export type MetadataFetch = (url: string) => Promise<Response>
+
+// only public hosts (SSRF, MCP authorization security considerations); a redirect is not followed
+const fetchMetadata: MetadataFetch = (url) =>
+  publicFetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) })
+
+const CIMD_MAX_BYTES = 64 * 1024
+
+/** The body as text, or null past `max` bytes: read as it arrives, so a huge answer is never held whole. */
+async function cappedText(res: Response, max: number): Promise<string | null> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.length
+    if (size > max) {
+      await res.body?.cancel()
+      return null
+    }
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 const CODE_TTL = 60
+/** A client ID metadata document that could not be used is not fetched again for this long. */
+const CIMD_MISS_TTL = 300
 const PENDING_TTL = 600
 const CIMD_TTL = 3600
 const DCR_TTL = 90 * 86_400
 const MAX_GRANTS = 100
+const REGISTRATIONS_PER_HOUR = 20
 
 const sha = (s: string) => createHash('sha256').update(s).digest('base64url')
 const token = (prefix: string) => `${prefix}_${randomBytes(32).toString('base64url')}`
@@ -230,7 +262,7 @@ export class OAuthServer {
         case 'POST /oauth/token':
           return await this.#token(request, signal)
         case 'POST /oauth/register':
-          return await this.#register(request, signal)
+          return await this.#register(request, signal, info)
         case 'POST /oauth/revoke':
           return await this.#revoke(request, signal)
         default:
@@ -254,24 +286,26 @@ export class OAuthServer {
   async #cimd(url: string, signal?: Cancellable): Promise<OAuthClient | null> {
     const key = `oauth:cimd:${sha(url)}`
     const cached = await this.#o.kv.get(key, signal)
-    if (cached) return JSON.parse(cached) as OAuthClient
+    if (cached) return JSON.parse(cached) as OAuthClient | null
+    const client = await this.#fetchClient(url)
+    // a miss is remembered too: an unauthenticated authorize request must not make this server fetch on every hit
+    await this.#o.kv.set(key, JSON.stringify(client), client ? CIMD_TTL : CIMD_MISS_TTL, signal)
+    return client
+  }
+
+  async #fetchClient(url: string): Promise<OAuthClient | null> {
     const u = new URL(url)
     if (u.pathname === '/') return null
     let doc: Record<string, unknown>
     try {
-      // only public hosts (SSRF, MCP authorization security considerations); a redirect is not followed
-      const res = await (this.#o.fetch ?? publicFetch)(url, {
-        headers: { accept: 'application/json' },
-        signal: AbortSignal.timeout(5000),
-      })
-      if (!res.ok) return null
-      const text = await res.text()
-      if (text.length > 64 * 1024) return null
+      const res = await (this.#o.fetch ?? fetchMetadata)(url)
+      const text = res.ok ? await cappedText(res, CIMD_MAX_BYTES) : null
+      if (text === null) return null
       doc = JSON.parse(text)
     } catch {
       return null
     }
-    const uris = doc.redirect_uris
+    const uris = doc?.redirect_uris
     if (
       doc.client_id !== url ||
       !Array.isArray(uris) ||
@@ -287,16 +321,23 @@ export class OAuthServer {
       redirect_uris: uris as string[],
       kind: 'cimd',
     }
-    await this.#o.kv.set(key, JSON.stringify(client), CIMD_TTL, signal)
     return client
   }
 
   /** RFC 7591. Every client is public (`none`): MCP clients are native or browser apps without a secret. */
-  async #register(request: Request, signal?: Cancellable): Promise<Response> {
+  async #register(request: Request, signal?: Cancellable, info?: ClientInfo): Promise<Response> {
     if (!this.#o.dynamicRegistration) return oauthError('access_denied', 'dynamic registration is off', 403)
+    // registration is unauthenticated and each client is kept for 90 days: a per-address budget bounds the storage
+    const count = await this.#o.kv.incr(`oauth:register:${info?.ip || 'unknown'}`, 1, 3600, signal)
+    if (count > REGISTRATIONS_PER_HOUR) return oauthError('too_many_requests', 'too many registrations; try later', 429)
     const body = await readBody(request)
     const uris = body.redirect_uris
-    if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every((u) => typeof u === 'string'))
+    if (
+      !Array.isArray(uris) ||
+      !uris.length ||
+      uris.length > 10 ||
+      !uris.every((u) => typeof u === 'string' && u.length <= 2000)
+    )
       return oauthError('invalid_redirect_uri', 'redirect_uris must be a list of URIs')
     if (!uris.every((u) => validRedirectUri(u as string)))
       return oauthError('invalid_redirect_uri', 'redirect URIs must be https, http on loopback, or an app scheme')
@@ -388,7 +429,15 @@ export class OAuthServer {
     const allowed = scopes.filter((s) => target.resource.allowScope?.(session.principal, s) ?? true)
     if (!allowed.length) return fail('invalid_scope', 'none of the requested scopes is available to this user')
     const pendingId = randomBytes(24).toString('base64url')
-    const pending: Pending = { clientId, redirectUri, state, challenge, resource: target.uri, scopes: allowed }
+    const pending: PendingRecord = {
+      clientId,
+      redirectUri,
+      state,
+      challenge,
+      resource: target.uri,
+      scopes: allowed,
+      principal: session.principal.id,
+    }
     await this.#o.kv.set(`oauth:pending:${pendingId}`, JSON.stringify(pending), PENDING_TTL, signal)
     const sensitive = new Set(target.resource.sensitive ?? [])
     return this.#page((n) =>
@@ -427,7 +476,12 @@ export class OAuthServer {
     const raw = await this.#o.kv.get(`oauth:pending:${pendingId}`, signal)
     if (!raw) return this.#page((n) => errorPage(n, 'This request expired; start again from the application.'), 400)
     await this.#o.kv.delete(`oauth:pending:${pendingId}`, signal)
-    const pending = JSON.parse(raw) as Pending
+    const { principal: shownTo, ...pending } = JSON.parse(raw) as PendingRecord
+    if (shownTo !== session.principal.id)
+      return this.#page(
+        (n) => errorPage(n, 'This request belongs to another sign-in; start again from the application.'),
+        403,
+      )
     if (form.get('decision') !== 'allow')
       return this.#redirect(request, pending.redirectUri, {
         error: 'access_denied',
@@ -459,7 +513,10 @@ export class OAuthServer {
       const key = `oauth:code:${sha(code)}`
       const raw = await this.#o.kv.get(key, signal)
       // single use: delete first, so a replayed code fails even while the first exchange runs
-      if (!raw || !(await this.#o.kv.delete(key, signal))) return oauthError('invalid_grant', 'unknown or used code')
+      if (!raw || !(await this.#o.kv.delete(key, signal))) {
+        await this.#replayed(code, signal)
+        return oauthError('invalid_grant', 'unknown or used code')
+      }
       const c = JSON.parse(raw) as CodeRecord
       if (c.clientId !== clientId) return oauthError('invalid_grant', 'code issued to another client')
       if (stringField(body, 'redirect_uri') !== undefined && body.redirect_uri !== c.redirectUri)
@@ -473,14 +530,18 @@ export class OAuthServer {
       const client = await this.#client(clientId, signal)
       if (!client) return oauthError('invalid_client', 'unknown client', 401)
       const grant = await this.#saveGrant(c.principal, client, c.resource, c.scopes, signal)
+      await this.#used(code, grant.id, CODE_TTL * 10, signal)
       return this.#issue(grant, signal)
     }
     if (grantType === 'refresh_token') {
       const refresh = stringField(body, 'refresh_token', true)
       const key = `oauth:refresh:${sha(refresh)}`
       const grantId = await this.#o.kv.get(key, signal)
-      if (!grantId || !(await this.#o.kv.delete(key, signal)))
+      if (!grantId || !(await this.#o.kv.delete(key, signal))) {
+        await this.#replayed(refresh, signal)
         return oauthError('invalid_grant', 'unknown refresh token')
+      }
+      await this.#used(refresh, grantId, this.#o.refreshTtlSeconds, signal)
       const grant = await this.#grant(grantId, signal)
       if (!grant || grant.clientId !== clientId) return oauthError('invalid_grant', 'grant revoked')
       const principal = await this.#o.directory.principal(grant.principal, signal)
@@ -493,6 +554,23 @@ export class OAuthServer {
       return this.#issue(grant, signal, narrowed)
     }
     return oauthError('unsupported_grant_type', 'authorization_code or refresh_token')
+  }
+
+  /** Remembers a spent code or refresh token, so a second use is recognised as a replay. */
+  async #used(value: string, grantId: string, ttl: number, signal?: Cancellable): Promise<void> {
+    await this.#o.kv.set(`oauth:used:${sha(value)}`, grantId, ttl, signal)
+  }
+
+  /**
+   * OAuth 2.1 §4.1.3 and RFC 9700 §4.14.2: a spent code or refresh token presented again means one copy was stolen.
+   * Which one is unknown, so the grant ends: both the thief's and the client's tokens stop.
+   */
+  async #replayed(value: string, signal?: Cancellable): Promise<void> {
+    const grantId = await this.#o.kv.get(`oauth:used:${sha(value)}`, signal)
+    const grant = grantId ? await this.#grant(grantId, signal) : null
+    if (!grant) return
+    await this.revokeGrant(grant.principal, grant.id, signal)
+    this.#o.log.notice(`oauth replayed token: grant ended principal=${grant.principal} client=${grant.clientId}`)
   }
 
   async #issue(grant: OAuthGrant, signal?: Cancellable, scopes = grant.scopes): Promise<Response> {

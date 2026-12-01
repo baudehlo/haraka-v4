@@ -58,8 +58,16 @@ export const dkimSignConfigShape = {
 
 export type DkimSignConfig = Infer<typeof dkimSignConfigShape>
 
+/** The domain of the address that ends a From/Sender value: `@domain`, then `>` and one comment may follow. */
 const domainOfHeader = (value: string | undefined): string | null => {
-  const m = /@([A-Za-z0-9.-]+)>?\s*(?:\([^)]*\))?\s*$/.exec(value?.trim() ?? '')
+  // string steps, not one regex: `\s*(\([^)]*\))?\s*$` tried at every `@` is quadratic in the header length
+  let v = (value ?? '').trimEnd()
+  if (v.endsWith(')')) {
+    const open = v.indexOf('(', v.lastIndexOf(')', v.length - 2) + 1)
+    if (open >= 0) v = v.slice(0, open).trimEnd()
+  }
+  if (v.endsWith('>')) v = v.slice(0, -1)
+  const m = /@([A-Za-z0-9.-]+)$/.exec(v)
   return m ? (m[1] as string).toLowerCase() : null
 }
 

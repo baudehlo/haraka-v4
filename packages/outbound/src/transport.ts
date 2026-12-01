@@ -29,6 +29,8 @@ export interface SmtpTransportOptions {
   readonly preference?: AddressPreference
   /** Deliver to loopback/link-local MX addresses (off: an MX there is a misconfiguration or a loop). */
   readonly localMxOk?: boolean
+  /** MX hosts looked up and addresses tried per attempt; 0 or unset: no limit (`outbound.ini mx_address_limit`). */
+  readonly mxAddressLimit?: number
   readonly timeouts: ClientTimeouts & { readonly connectMs: number }
   /** Extra trusted CAs for certificate checks; the system roots are used when unset. */
   readonly ca?: readonly (string | Uint8Array)[]
@@ -108,7 +110,15 @@ export class SmtpTransport implements OutboundTransport {
     const pending = item.rcpts.filter((r) => r.status === 'pending' || r.status === 'deferred')
     let last: Reply = localReply(451, '4.4.4', 'no MX host could be tried')
     let permanent = true
+    const limit = this.#o.mxAddressLimit ?? 0
+    let looked = 0
+    let tried = 0
     for (const host of mx) {
+      if (limit > 0 && (looked >= limit || tried >= limit)) {
+        log.info(`stop after ${looked} MX hosts and ${tried} addresses (mx_address_limit ${limit})`)
+        break
+      }
+      looked++
       const addrs = await resolveHost(host.exchange, this.#o.dns, this.#o.preference, signal)
       let ips = addrs.ips
       if (!this.#o.localMxOk && host.fromDns) ips = ips.filter((ip) => !isLocalAddress(ip))
@@ -152,7 +162,8 @@ export class SmtpTransport implements OutboundTransport {
         }
       }
       for (const ip of ips) {
-        if ((signal as AbortSignal | undefined)?.aborted) break
+        if ((signal as AbortSignal | undefined)?.aborted || (limit > 0 && tried >= limit)) break
+        tried++
         let client: SmtpClient | null = null
         try {
           const session = await this.#session(item, ip, host, hostPolicy, attempts, log, signal)
