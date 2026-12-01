@@ -8,3 +8,4 @@
 - feat(webmail): calendar week start, mini month, popover
 - fix(webmail): u right after j reopened the conversation
 - feat(webmail): contacts card with recent mail and events
+- feat(webmail): empty states, folder filter, answered mark

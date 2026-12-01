@@ -79,7 +79,8 @@ function MailSidebar({ route, onPick }: { route: Route; onPick: () => void }): J
   const quota = useStore(model.store, (s) => s.quota)
   const [over, setOver] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
-
+  const [find, setFind] = useState('')
+  const shownTree = find.trim() ? tree.filter((t) => t.path.toLowerCase().includes(find.trim().toLowerCase())) : tree
   const drop =
     (id: string) =>
     (e: DragEvent): void => {
@@ -102,8 +103,18 @@ function MailSidebar({ route, onPick }: { route: Route; onPick: () => void }): J
       <button type="button" class="primary compose-btn" onClick={() => compose(emptyDraft(identities[0]))}>
         <Icon name="compose" /> Compose
       </button>
+      {tree.length > 8 ? (
+        <input
+          type="search"
+          class="folder-find"
+          aria-label="Find a folder"
+          placeholder="Find a folder"
+          value={find}
+          onInput={(e) => setFind(e.currentTarget.value)}
+        />
+      ) : null}
       <ul class="folders">
-        {tree.map(({ mailbox: m, depth }) => (
+        {shownTree.map(({ mailbox: m, depth }) => (
           <li
             key={m.id}
             class={`folder${current === m.id ? ' current' : ''}${over === m.id ? ' drop' : ''}`}

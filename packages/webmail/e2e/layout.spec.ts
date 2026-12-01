@@ -73,3 +73,22 @@ test('shell: app rail, search scoped to the app, the sidebar toggle is remembere
   await page.getByRole('menuitem', { name: 'Appearance' }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Match the system' }).click()
 })
+
+test('empty states say what is missing; a long folder list can be filtered', async ({ page }) => {
+  await login(page)
+  await page.getByRole('tab', { name: 'Flagged' }).click()
+  await expect(page.locator('.empty')).toHaveText('No flagged messages')
+  await expect(page.locator('.empty svg')).toBeVisible()
+  await page.getByRole('tab', { name: 'All' }).click()
+  for (const name of ['One', 'Two', 'Three']) {
+    page.once('dialog', (d) => d.accept(`Project ${name}`))
+    await page.getByRole('button', { name: 'New folder' }).click()
+    await expect(page.locator(`[data-mailbox="Project ${name}"]`)).toBeVisible()
+  }
+  const find = page.getByRole('searchbox', { name: 'Find a folder' })
+  await find.fill('two')
+  await expect(page.locator('.folder')).toHaveCount(1)
+  await expect(page.locator('[data-mailbox="Project Two"]')).toBeVisible()
+  await find.fill('')
+  await expect(page.locator('[data-role=inbox]')).toBeVisible()
+})

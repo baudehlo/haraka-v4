@@ -10,7 +10,8 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 3. Mail: **done** (see below).
 4. Calendar: **done** (see below).
 5. Contacts: **done** (see below).
-6. Polish.
+6. Polish: **done**: empty states with icons, answered arrow on rows, folder filter, dark-mode shading, reduced
+   motion; checked in light, dark and at 390 px (shots `step6-*`).
 
 ## Step 1: context menus
 
@@ -49,7 +50,10 @@ Branch `u-webmail`. The webmail rework after Matt's review, following
 
 ## Tests
 
-- Playwright, fake server (`e2e/menus.spec.ts`, 5 tests): row menu by mouse and on a selection, by Shift+F10 and the
+Totals at the end of step 6: Playwright fake server 35, real suite 33, webmail node tests 215+; `npm run ci` green.
+
+
+- Playwright, fake server (`e2e/menus.spec.ts`): row menu by mouse and on a selection, by Shift+F10 and the
   context-menu key with a submenu and type-ahead, viewport placement, the search box keeps the browser menu, reply
   from the row menu, sender and recipient menus, folder menu (rename, new folder inside, delete, disabled items on
   Inbox), app switcher by keyboard and Open in new tab.

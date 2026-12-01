@@ -147,7 +147,13 @@ export function Reader({ onBack, onMove }: { onBack: () => void; onMove: () => v
   useEffect(() => {
     if (!pane && threadId !== undefined) article.current?.focus({ preventScroll: true })
   }, [threadId, pane])
-  if (open === null) return pane ? <div class="reader empty-reader">Select a conversation to read it</div> : null
+  if (open === null)
+    return pane ? (
+      <div class="reader empty-reader empty">
+        <Icon name="mail" />
+        <p>Select a conversation to read it</p>
+      </div>
+    ) : null
   const emails = open.emailIds.flatMap((id) => model.emails.get(id) ?? [])
   const subject = emails[0]?.subject || '(no subject)'
   const last = emails.at(-1)
