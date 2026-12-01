@@ -256,6 +256,30 @@ describe('client engine', () => {
     assert.deepEqual(c.last(), { type: 'reply', command: 'VRFY', reply: { code: 252, lines: ['plain text'] } })
   })
 
+  it('refuses a command or AUTH response with a control character before anything is written', () => {
+    const unsafe = (e: { code?: string }) => e.code === 'UNSAFE_VALUE'
+    for (const c of [
+      { verb: 'MAIL', from: { raw: 'a@b\r\nRSET', utf8: false }, params: {} },
+      rcpt('x@y\0'),
+      { verb: 'RCPT', to: { raw: 'x@y', utf8: false }, params: { NOTIFY: 'NEVER\r\nRSET' } },
+      { verb: 'EHLO', host: 'me\nRSET' },
+      { verb: 'VRFY', argument: 'x\ry' },
+      { verb: 'UNKNOWN', name: 'XCLIENT', rest: 'NAME=a\r\nRSET' },
+    ] as SmtpCommand[]) {
+      const client = ehlo(new Client(), 'PIPELINING')
+      assert.throws(() => client.send(MAIL, c), unsafe, JSON.stringify(c))
+      assert.equal(client.take(), '')
+      client.send({ verb: 'NOOP', argument: '' })
+      assert.equal(client.take(), 'NOOP\r\n')
+    }
+    const auth = ehlo(new Client(), 'AUTH LOGIN')
+    auth.send({ verb: 'AUTH', mechanism: 'LOGIN', initialResponse: null })
+    auth.push('334 VXNlcm5hbWU6\r\n')
+    auth.take()
+    assert.throws(() => auth.submit({ type: 'auth-response', response: 'eA==\r\nRSET' }), unsafe)
+    assert.equal(auth.take(), '')
+  })
+
   it('formats every command', () => {
     const cmds: [SmtpCommand, string][] = [
       [{ verb: 'HELO', host: 'h' }, 'HELO h'],

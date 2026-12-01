@@ -1,4 +1,4 @@
-import type { HeaderField, HeaderEditor } from '@haraka/core'
+import { assertHeaderField, type HeaderEditor, type HeaderField } from '@haraka/core'
 import { decodeWords } from '@haraka/message-index'
 
 const FOLD = /\r?\n(?=[ \t])/g
@@ -69,18 +69,21 @@ export class Headers implements HeaderEditor {
   }
 
   add(name: string, value: string): void {
+    assertHeaderField(name, value)
     const field = { name, raw: ` ${value}` }
     this.#fields.push(field)
     this.#onChange?.({ op: 'add', index: this.#fields.length - 1, field })
   }
 
   prepend(name: string, value: string): void {
+    assertHeaderField(name, value)
     const field = { name, raw: ` ${value}` }
     this.#fields.unshift(field)
     this.#onChange?.({ op: 'add', index: 0, field })
   }
 
   insert(index: number, name: string, value: string): void {
+    assertHeaderField(name, value)
     const field = { name, raw: ` ${value}` }
     const at = Math.max(0, Math.min(index, this.#fields.length))
     this.#fields.splice(at, 0, field)

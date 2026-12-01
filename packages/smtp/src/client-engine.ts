@@ -1,4 +1,4 @@
-import type { EnhancedStatus, EsmtpParams, Reply } from '@haraka/core'
+import { assertLineSafe, type EnhancedStatus, type EsmtpParams, type Reply } from '@haraka/core'
 import type { EngineAction, TransportEvent } from '@haraka/wire'
 import type { SmtpClientEngine, SmtpClientEvent, SmtpClientInput, SmtpClientOptions } from './client.ts'
 import type { SmtpCommand } from './commands.ts'
@@ -26,30 +26,37 @@ const params = (p: EsmtpParams): string =>
     .map(([k, v]) => (v === true ? ` ${k}` : ` ${k}=${v}`))
     .join('')
 
-/** The wire form of a command, CRLF included. */
+/**
+ * The wire form of a command, CRLF included. Throws `UNSAFE_VALUE` when an address, parameter or argument holds a
+ * control character: a CR or LF would start a second command at the peer.
+ */
 export function formatCommand(c: SmtpCommand): string {
+  return `${assertLineSafe(commandLine(c), 'SMTP command')}\r\n`
+}
+
+function commandLine(c: SmtpCommand): string {
   switch (c.verb) {
     case 'HELO':
     case 'EHLO':
     case 'LHLO':
-      return `${c.verb} ${c.host}\r\n`
+      return `${c.verb} ${c.host}`
     case 'MAIL':
-      return `MAIL FROM:<${c.from.raw}>${params(c.params)}\r\n`
+      return `MAIL FROM:<${c.from.raw}>${params(c.params)}`
     case 'RCPT':
-      return `RCPT TO:<${c.to.raw}>${params(c.params)}\r\n`
+      return `RCPT TO:<${c.to.raw}>${params(c.params)}`
     case 'BDAT':
-      return `BDAT ${c.size}${c.last ? ' LAST' : ''}\r\n`
+      return `BDAT ${c.size}${c.last ? ' LAST' : ''}`
     case 'NOOP':
     case 'HELP':
     case 'VRFY':
     case 'EXPN':
-      return c.argument === '' ? `${c.verb}\r\n` : `${c.verb} ${c.argument}\r\n`
+      return c.argument === '' ? `${c.verb}` : `${c.verb} ${c.argument}`
     case 'AUTH':
-      return c.initialResponse === null ? `AUTH ${c.mechanism}\r\n` : `AUTH ${c.mechanism} ${c.initialResponse}\r\n`
+      return c.initialResponse === null ? `AUTH ${c.mechanism}` : `AUTH ${c.mechanism} ${c.initialResponse}`
     case 'UNKNOWN':
-      return c.rest === '' ? `${c.name}\r\n` : `${c.name} ${c.rest}\r\n`
+      return c.rest === '' ? `${c.name}` : `${c.name} ${c.rest}`
     default:
-      return `${c.verb}\r\n`
+      return `${c.verb}`
   }
 }
 
@@ -200,13 +207,15 @@ export class SmtpClientEngineImpl implements SmtpClientEngine {
     if (this.#closed) return []
     switch (input.type) {
       case 'send':
+        // formatted ahead of the queue, so an unsafe command throws before the engine's state changes
+        for (const c of input.commands) formatCommand(c)
         this.#send(input.commands)
         break
       case 'data':
         this.#data(input.source, input.chunking)
         break
       case 'auth-response':
-        this.#write(`${input.response}\r\n`)
+        this.#write(`${assertLineSafe(input.response, 'AUTH response')}\r\n`)
         this.#expect.push('AUTH-STEP')
         break
     }

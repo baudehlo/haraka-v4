@@ -54,6 +54,24 @@ describe('headers', () => {
     assert.equal(new Headers().first('x'), undefined)
   })
 
+  it('add, prepend and insert refuse a value that would not stay one field; folding is kept', () => {
+    const h = Headers.parse('A: 1')
+    const unsafe = (e: { code?: string }) => e.code === 'UNSAFE_VALUE'
+    for (const edit of [
+      () => h.add('X-Spam', 'yes\r\nBcc: victim@example.com'),
+      () => h.prepend('Received', 'from x\n\r\nInjected: body'),
+      () => h.insert(0, 'X-A', 'a\rb'),
+      () => h.add('X-A', 'a\0'),
+      () => h.add('Bad Name', 'v'),
+      () => h.add('X-A:B', 'v'),
+    ]) {
+      assert.throws(edit, unsafe)
+    }
+    h.add('X-Folded', 'a\r\n\tb')
+    h.prepend('X-Lf', 'a\n b')
+    assert.equal(h.render(), 'X-Lf: a\r\n b\r\nA: 1\r\nX-Folded: a\r\n\tb\r\n\r\n')
+  })
+
   it('inserts at a position, clamped to the block', () => {
     const changes: string[] = []
     const h = Headers.parse('A: 1\r\nB: 2', (c) => changes.push(`${c.op}:${c.field.name}:${c.index}`))
