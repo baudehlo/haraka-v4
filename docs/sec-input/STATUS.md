@@ -19,7 +19,7 @@ sites, tests and residual risk: [FINDINGS.md](FINDINGS.md). Decisions: [DECISION
 | SI-10 | High | iCalendar/vCard parameters (98 s → 74 ms per 1 MB line) and DAV XML attributes linear |
 | SI-11 | High | Runtime regexes: Autodiscover (cubic, unauthenticated), IMAP LIST (exponential, now RE2), MTA Hooks globs |
 | SI-12 | Medium | An aborted DNS lookup cancelled every query of the shared resolver |
-| SI-13 | Low | POP3 pre-auth deadline restarted by every command |
+| SI-13 | Low | Pre-auth deadline armed once: POP3 restarted it per command, ManageSieve had none |
 | SI-14 | Medium | `max_recipients` (1000 per SMTP transaction) |
 
 Checked and sound (reasons in FINDINGS.md): SMTP engine (DATA scanner, smuggling, BDAT, line limits, post-DATA

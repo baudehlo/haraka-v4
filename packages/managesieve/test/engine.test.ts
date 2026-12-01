@@ -237,19 +237,31 @@ describe('ManageSieve engine', () => {
     ])
   })
 
+  it('arms the pre-auth deadline once, at the greeting, and clears it on a successful AUTHENTICATE', () => {
+    const e = new ManageSieveEngine({ preAuthMs: 500 })
+    const timers = (actions: readonly Action[]) =>
+      actions.flatMap((a) => (a.type === 'set-timer' || a.type === 'clear-timer' ? [`${a.type} ${a.name}`] : []))
+    assert.deepEqual(timers(e.submit(OK)), ['set-timer pre-auth'])
+    e.push(b('NOOP\r\n'))
+    assert.deepEqual(timers(e.submit(OK)), [])
+    e.push(b('AUTHENTICATE "PLAIN" "eA=="\r\n'))
+    assert.deepEqual(timers(e.submit(OK)), ['clear-timer pre-auth', 'set-timer auth-idle'])
+  })
+
   it('LOGOUT ignores later input and closes after the response; BYE closes; eof', () => {
     const e = new ManageSieveEngine()
     assert.equal(events(e.push(b('LOGOUT\r\nNOOP\r\n'))).length, 1)
     assert.deepEqual(e.push(b('NOOP\r\n')), [])
+    // the first output (normally the greeting) arms the pre-auth deadline
     assert.deepEqual(
       e.submit(OK).map((a) => a.type),
-      ['write', 'close'],
+      ['set-timer', 'write', 'close'],
     )
     assert.deepEqual(e.submit(OK), [])
     const f = new ManageSieveEngine()
     assert.deepEqual(
       f.submit({ type: 'response', response: { status: 'BYE', text: 'idle' } }).map((a) => a.type),
-      ['write', 'close'],
+      ['set-timer', 'write', 'close'],
     )
     const g = new ManageSieveEngine()
     const err = new Error('reset')
