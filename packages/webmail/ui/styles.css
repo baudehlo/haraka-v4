@@ -1,4 +1,5 @@
 :root {
+  --page: #eceef2;
   --bg: #ffffff;
   --bg2: #f4f5f7;
   --bg3: #e8eaee;
@@ -24,6 +25,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    --page: #0f1113;
     --bg: #17191c;
     --bg2: #1f2226;
     --bg3: #2a2e33;
@@ -39,6 +41,7 @@
 }
 
 :root[data-theme="dark"] {
+  --page: #0f1113;
   --bg: #17191c;
   --bg2: #1f2226;
   --bg3: #2a2e33;
@@ -169,13 +172,69 @@ button:focus-visible {
   color: var(--muted);
 }
 
-/* Layout: sidebar | list | reader, Fastmail's split view. */
+/* Layout: the app rail, then the top bar over the sidebar and the panels, on a grey page. */
 .app {
+  --rail: 68px;
+  --side: 232px;
   display: grid;
   height: 100%;
-  grid-template-columns: 220px minmax(320px, 420px) 1fr;
-  grid-template-rows: 52px 1fr;
-  grid-template-areas: "top top top" "side list reader";
+  grid-template-columns: var(--rail) var(--side) minmax(320px, 420px) 1fr;
+  grid-template-rows: 56px 1fr;
+  grid-template-areas: "rail top top top" "rail side list reader";
+  background: var(--page);
+}
+
+.app.side-hidden {
+  --side: 0px;
+}
+
+.rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 0 0.6rem;
+}
+
+.rail-logo {
+  margin-bottom: 0.5rem;
+}
+
+.rail-apps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1;
+}
+
+.rail-app {
+  flex-direction: column;
+  gap: 0.15rem;
+  width: 56px;
+  padding: 0.4rem 0 0.3rem;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.rail-app:hover {
+  background: var(--bg3);
+  color: var(--fg);
+}
+
+.rail-app.current {
+  background: var(--bg);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.rail-apps .icon {
+  width: 20px;
+  height: 20px;
 }
 
 .topbar {
@@ -183,14 +242,24 @@ button:focus-visible {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0 0.75rem;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg2);
+  padding: 0 0.75rem 0 0;
 }
 
-.brand {
-  font-weight: 700;
-  width: 190px;
+.app-name {
+  width: calc(var(--side) - 0.5rem);
+  min-width: max-content;
+  justify-content: flex-start;
+  border: 0;
+  background: none;
+  font-size: 17px;
+  font-weight: 650;
+  padding: 0.35rem 0.6rem;
+}
+
+.app-name .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
 }
 
 .menu {
@@ -202,11 +271,42 @@ button:focus-visible {
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  max-width: 640px;
+  max-width: 680px;
+  margin: 0 auto;
   background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 0 0.75rem;
+  color: var(--muted);
+}
+
+.search:focus-within {
+  border-color: var(--accent);
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  margin-left: auto;
+}
+
+.account {
+  width: 32px;
+  height: 32px;
+  margin-left: 0.35rem;
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 700;
+}
+
+.account:hover {
+  background: var(--accent);
+  filter: brightness(1.1);
 }
 
 .search input {
@@ -218,9 +318,11 @@ button:focus-visible {
 .sidebar {
   grid-area: side;
   overflow-y: auto;
-  border-right: 1px solid var(--line);
-  background: var(--bg2);
-  padding: 0.75rem 0.5rem;
+  padding: 0.25rem 0.5rem 0.75rem 0;
+}
+
+.side-hidden .sidebar {
+  visibility: hidden;
 }
 
 .compose-btn {
@@ -299,7 +401,9 @@ button:focus-visible {
 }
 
 .new-folder {
-  margin-top: 0.5rem;
+  display: flex;
+  width: 100%;
+  margin-top: 0.25rem;
 }
 
 .scrim {
@@ -314,16 +418,64 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--line);
+}
+
+/* The panels: white, rounded, on the grey page. */
+.list-col,
+.reader-col,
+.calendar,
+.settings,
+.scheduled {
+  background: var(--bg);
+  border-radius: 12px;
+  margin: 0 0.5rem 0.5rem 0;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+  overflow: hidden;
 }
 
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 0.1rem;
-  padding: 0.3rem 0.5rem;
+  gap: 0.15rem;
+  padding: 0.35rem 0.5rem;
   border-bottom: 1px solid var(--line);
-  min-height: 42px;
+  min-height: 46px;
+  flex-wrap: wrap;
+}
+
+.tool {
+  border: 0;
+  background: none;
+  padding: 0.35rem 0.55rem;
+  border-radius: 7px;
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.tool:hover {
+  background: var(--bg3);
+}
+
+.list-col {
+  container-type: inline-size;
+}
+
+/* a narrow list keeps the toolbar on one line: the names are still announced */
+@container (max-width: 560px) {
+  .tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.tool .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
 }
 
 .sel-count {
@@ -912,39 +1064,68 @@ kbd {
 
 /* Narrow screens: the sidebar becomes a drawer; the reader replaces the list when open. */
 @media (max-width: 1000px) {
-  .app {
+  .app,
+  .app.side-hidden {
     grid-template-columns: minmax(280px, 380px) 1fr;
     grid-template-areas: "top top" "list reader";
   }
 
-  .menu {
-    display: inline-flex;
+  .list-col {
+    margin-left: 0.5rem;
   }
 
-  .brand {
+  .menu {
+    display: inline-flex;
+    margin-left: 0.25rem;
+  }
+
+  .app-name {
     width: auto;
   }
 
+  .rail,
   .sidebar {
     position: fixed;
-    top: 52px;
+    top: 0;
     bottom: 0;
-    left: 0;
-    width: 260px;
     z-index: 10;
-    transform: translateX(-100%);
+    background: var(--page);
+    transform: translateX(-100vw);
     transition: transform 0.15s ease;
   }
 
+  .rail {
+    left: 0;
+    width: var(--rail);
+  }
+
+  .sidebar {
+    left: var(--rail);
+    width: 240px;
+    padding-top: 0.75rem;
+  }
+
+  .rail-collapse {
+    display: none;
+  }
+
+  .nav-open .rail,
   .nav-open .sidebar {
     transform: none;
-    box-shadow: var(--shadow);
+  }
+
+  .nav-open .sidebar {
+    box-shadow: 8px 0 24px rgb(0 0 0 / 0.12);
+  }
+
+  .side-hidden .sidebar {
+    visibility: visible;
   }
 
   .nav-open .scrim {
     display: block;
     position: fixed;
-    inset: 52px 0 0;
+    inset: 0;
     z-index: 9;
     background: rgb(0 0 0 / 0.25);
   }
@@ -955,19 +1136,28 @@ kbd {
 }
 
 @media (max-width: 700px) {
-  .app {
+  .app,
+  .app.side-hidden {
     grid-template-columns: 1fr;
     grid-template-areas: "top" "list";
   }
 
-  .brand {
+  .app-name {
     display: none;
+  }
+
+  .list-col,
+  .reader-col,
+  .calendar,
+  .settings,
+  .scheduled {
+    margin: 0;
+    border-radius: 0;
   }
 
   .reader-col {
     grid-area: list;
     display: none;
-    background: var(--bg);
   }
 
   .has-open .reader-col {
@@ -1142,29 +1332,6 @@ kbd {
 }
 
 /* App switch: Mail, Calendar, Contacts. */
-.apps {
-  display: flex;
-  gap: 0.25rem;
-  margin-bottom: 0.75rem;
-}
-
-.apps button {
-  flex: 1;
-  border: 0;
-  background: none;
-  justify-content: center;
-  padding: 0.35rem 0.25rem;
-  font-size: 13px;
-  flex-direction: column;
-  gap: 0.1rem;
-}
-
-.apps button.current {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-
 .side-head {
   font-size: 12px;
   text-transform: uppercase;

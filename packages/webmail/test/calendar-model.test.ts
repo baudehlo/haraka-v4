@@ -181,6 +181,27 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
     })
   })
 
+  it('searches events by text, earliest first; nothing matches nothing', async () => {
+    const f = newForm(L('2027-01-20T10:00'), { calendarId: m.defaultCalendar()?.id ?? '', zone: BERLIN })
+    const later = await m.create({ ...f, title: 'Dentist again' })
+    const first = await m.create({ ...f, title: 'Dentist', startDate: '2027-01-05', endDate: '2027-01-05' })
+    const found = await m.search('dentist')
+    assert.deepEqual(
+      found.map((o) => [o.event.title, toDate(o.start)]),
+      [
+        ['Dentist', '2027-01-05'],
+        ['Dentist again', '2027-01-20'],
+      ],
+    )
+    assert.deepEqual(await m.search('no-such-event-anywhere'), [])
+    assert.deepEqual(
+      found.map((o) => o.id),
+      [first, later],
+    )
+    for (const o of found) await m.remove(o)
+    assert.deepEqual(await m.search('dentist'), [])
+  })
+
   it('creates, hides, recolours and deletes calendars', async () => {
     const id = await m.createCalendar('Work', '#3366cc')
     const f = newForm(L('2026-12-14T09:00'), { calendarId: id, zone: BERLIN })

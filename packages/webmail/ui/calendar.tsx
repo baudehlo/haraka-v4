@@ -52,6 +52,9 @@ interface NewEvent {
 /** The next new event, asked for outside the calendar screen: "Invite to an event", a calendar's "New event". */
 const asked = new Store<{ next: NewEvent | null }>({ next: null })
 
+/** The top bar's calendar search; the calendar screen shows the matching events while it is not empty. */
+export const calendarQuery = new Store<{ q: string }>({ q: '' })
+
 const nextHour = (zone: string): number => Math.ceil(wallOf(Date.now(), zone) / 3_600_000) * 3_600_000
 
 export function newEventFor(ctx: AppContext, next: NewEvent): void {
@@ -203,6 +206,20 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
     }
   }, [screenKeys, go, view, calendar, create, editing, drop])
 
+  const q = useStore(calendarQuery, (s) => s.q)
+  const [found, setFound] = useState<readonly Occurrence[] | null>(null)
+  useEffect(() => {
+    if (q === '' || status !== 'ready') return setFound(null)
+    let alive = true
+    calendar.search(q).then(
+      (list) => alive && setFound(list),
+      (err) => model.notify(errorText(err), true),
+    )
+    return () => {
+      alive = false
+    }
+  }, [q, status, calendar, model, occurrences])
+
   const { start, end } = viewRange(view, anchor, calendar.firstDay)
   const days = Array.from({ length: Math.round((end - start) / DAY_MS) }, (_, i) => start + i * DAY_MS)
 
@@ -250,7 +267,16 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           </button>
         ) : null}
       </div>
-      {view === 'day' || view === 'week' ? (
+      {q !== '' ? (
+        <SearchResults
+          q={q}
+          found={found}
+          colour={(o) => colourOf(byId.get(o.calendarId))}
+          onOpen={open}
+          onMenu={eventMenu}
+        />
+      ) : null}
+      {q === '' && (view === 'day' || view === 'week') ? (
         <TimeGrid
           days={days}
           occs={shown}
@@ -264,7 +290,7 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           onResize={(occ, e) => dropped(occ, (scope) => calendar.resize(occ, e, scope))}
         />
       ) : null}
-      {view === 'month' ? (
+      {q === '' && view === 'month' ? (
         <MonthGrid
           days={days}
           month={new Date(anchor).getUTCMonth()}
@@ -277,7 +303,7 @@ export function CalendarScreen({ view, date }: { view: CalendarView; date: strin
           onDayClick={(d) => go('day', d)}
         />
       ) : null}
-      {view === 'agenda' ? (
+      {q === '' && view === 'agenda' ? (
         <Agenda
           occs={shown}
           start={start}
@@ -621,6 +647,58 @@ function MonthGrid({
         )
       })}
     </div>
+  )
+}
+
+const dateFmt = fmt({ weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+
+function SearchResults({
+  q,
+  found,
+  colour,
+  onOpen,
+  onMenu,
+}: {
+  q: string
+  found: readonly Occurrence[] | null
+  colour: (o: Occurrence) => string
+  onOpen: (o: Occurrence) => void
+  onMenu: EventMenu
+}): JSX.Element {
+  return (
+    <section class="cal-agenda" aria-label="Search results">
+      <h3 class="muted">
+        {found === null
+          ? 'Searching…'
+          : found.length === 0
+            ? `No events match “${q}”`
+            : `${found.length} ${found.length === 1 ? 'event matches' : 'events match'} “${q}”`}
+      </h3>
+      <ul>
+        {(found ?? []).map((o) => (
+          <li key={o.id}>
+            <button
+              type="button"
+              class="agenda-event"
+              style={{ '--c': colour(o) }}
+              onClick={() => onOpen(o)}
+              onContextMenu={onMenu(o)}
+            >
+              <span class="dot" aria-hidden="true" />
+              <span class="agenda-time">
+                {dateFmt.format(o.start)}
+                {inAllDayRow(o) ? '' : `, ${timeFmt.format(o.start)}`}
+              </span>
+              <span class="event-title">{o.event.title || '(No title)'}</span>
+              {Object.values(o.event.locations ?? {})[0]?.name ? (
+                <span class="muted">{Object.values(o.event.locations ?? {})[0]?.name}</span>
+              ) : null}
+              {o.event.recurrenceRule ? <span class="muted small">repeats</span> : null}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

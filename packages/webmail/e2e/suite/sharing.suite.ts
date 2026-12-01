@@ -309,5 +309,5 @@ test('the company directory is a read-only address book with search', async ({ p
   await expect(card.getByRole('button', { name: 'Edit' })).toHaveCount(0)
   await expect(card.getByRole('button', { name: 'Delete' })).toHaveCount(0)
   // the user's own book still takes new cards
-  await expect(page.getByRole('button', { name: 'New', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New contact', exact: true })).toBeVisible()
 })

@@ -118,7 +118,7 @@ export function rowMenu(ctx: AppContext, row: Row): MenuEntry[] {
   ]
 }
 
-function moveItems(ctx: AppContext, targets: readonly Id[]): MenuEntry[] {
+export function moveItems(ctx: AppContext, targets: readonly Id[]): MenuEntry[] {
   const { model } = ctx
   const s = model.state
   return s.tree

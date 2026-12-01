@@ -30,6 +30,13 @@ const paths: Record<string, string> = {
   image: 'M4 5h16v14H4zM8 10a1 1 0 100 2 1 1 0 000-2M4 17l5-5 4 4 3-3 4 4',
   share: 'M18 5a3 3 0 100 .1M6 12a3 3 0 100 .1M18 19a3 3 0 100 .1M8.6 13.5l6.8 4M15.4 6.5l-6.8 4',
   bell: 'M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20a2 2 0 004 0',
+  help: 'M12 21a9 9 0 100-18 9 9 0 000 18zM9.5 9.5a2.5 2.5 0 015 0c0 1.5-2.5 2-2.5 3.5M12 17v.5',
+  down: 'M7 10l5 5 5-5',
+  sidebar: 'M4 5h16v14H4zM9 5v14',
+  more: 'M5 12h.5M11.75 12h.5M18.5 12h.5',
+  pane: 'M3 5h18v14H3zM12 5v14',
+  star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z',
+  pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v8',
 }
 
 export function Icon({ name, label }: { name: string; label?: string }): JSX.Element {

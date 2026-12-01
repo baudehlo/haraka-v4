@@ -3,3 +3,4 @@
 ## CHANGELOG.md (root)
 
 - feat(webmail): context menus on every object
+- feat(webmail): app rail, top bar and scoped search

@@ -68,9 +68,6 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
   const search = useStore(contacts.store, (s) => s.search)
   const [editing, setEditing] = useState<'new' | 'edit' | null>(null)
   const mayCreate = useStore(contacts.store, (s) => s.books.some((b) => b.myRights?.mayWrite !== false))
-  const [query, setQuery] = useState(search)
-  const searchBox = useRef<HTMLInputElement>(null)
-  const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   useEffect(() => {
     contacts.start().catch((err) => model.notify(errorText(err), true))
@@ -88,7 +85,6 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
     screenKeys.current = (command: Command): boolean => {
       if (editing !== null) return false
       if (command === 'newContact' && mayCreate) setEditing('new')
-      else if (command === 'search') searchBox.current?.focus()
       else return false
       return true
     }
@@ -149,30 +145,15 @@ export function ContactsScreen({ card }: { card: string | null }): JSX.Element {
         },
       ]
     })
-  const onSearch = (q: string): void => {
-    setQuery(q)
-    clearTimeout(typing.current)
-    typing.current = setTimeout(() => {
-      contacts.show({ search: q }).catch((err) => model.notify(errorText(err), true))
-    }, 200)
-  }
 
   return (
     <>
       <div class="list-col contacts-list" data-status={status}>
         <div class="toolbar contacts-toolbar">
-          <input
-            ref={searchBox}
-            type="search"
-            class="contacts-search"
-            aria-label="Search contacts"
-            placeholder="Search contacts"
-            value={query}
-            onInput={(e) => onSearch(e.currentTarget.value)}
-          />
+          <span class="pane-title">{search ? `Contacts matching “${search}”` : 'Contacts'}</span>
           {mayCreate ? (
-            <button type="button" class="primary" title="New contact (c)" onClick={() => setEditing('new')}>
-              <Icon name="plus" /> New
+            <button type="button" class="primary push-right" title="New contact (c)" onClick={() => setEditing('new')}>
+              <Icon name="plus" /> New contact
             </button>
           ) : null}
         </div>
