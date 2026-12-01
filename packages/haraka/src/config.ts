@@ -82,12 +82,19 @@ export const httpShape = {
     host: 'string=127.0.0.1',
     port: 'int=8080',
     tls: 'bool=false',
-    /** One info line per request (method, path, status, time, Basic user, peer) under the connection id. */
+    /** One info line per request (method, path, status, time, Basic user, client address) under the connection id. */
     access_log: 'bool=false',
     /** Open connections; 0 no cap (sec-input SI-4). */
     max_connections: 'int=2000',
     /** Open connections from one address, IPv6 by /64; browsers open several, NAT puts many users behind one. */
     max_connections_per_ip: 'int=500',
+    /**
+     * Reverse proxies whose `proxy_header` names the client (CIDRs). Empty: proxy headers are ignored and the socket
+     * peer is the client.
+     */
+    trusted_proxies: 'list<cidr>=',
+    /** The header the trusted proxies write: X-Forwarded-For (+ X-Forwarded-Proto), or RFC 7239 Forwarded. */
+    proxy_header: 'enum:x-forwarded-for|forwarded=x-forwarded-for',
   },
   admin: {
     /**

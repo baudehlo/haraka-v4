@@ -30,9 +30,15 @@ export class Resolver {
   readonly #o: ResolveOptions
   readonly #log: Logger
   readonly #signal: Cancellable
-  readonly #target: (rcpt: LocalRecipient) => LocalDelivery
+  /** Null before a queue item exists (the SMTP-time check): `deliver_resolve` plugins need one, so they do not run. */
+  readonly #target: ((rcpt: LocalRecipient) => LocalDelivery) | null
 
-  constructor(o: ResolveOptions, log: Logger, target: (rcpt: LocalRecipient) => LocalDelivery, signal: Cancellable) {
+  constructor(
+    o: ResolveOptions,
+    log: Logger,
+    target: ((rcpt: LocalRecipient) => LocalDelivery) | null,
+    signal: Cancellable,
+  ) {
     this.#o = o
     this.#log = log
     this.#target = target
@@ -137,7 +143,7 @@ export class Resolver {
     address: Address,
   ): Promise<{ resolution: AddressResolution; detail: null } | { refusal: RecipientOutcome } | undefined> {
     const kernel = this.#o.kernel
-    if (!kernel) return undefined
+    if (!kernel || !this.#target) return undefined
     const rcpt: LocalRecipient = { address, resolution: UNKNOWN, principal: null, account: null, detail: null }
     const r = await kernel.provide('deliver_resolve', this.#target(rcpt), address)
     if (r.decision) return { refusal: fromRefusal(r.decision) }

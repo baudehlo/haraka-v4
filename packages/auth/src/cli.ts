@@ -2,15 +2,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { createConfigLoader } from '@haraka/config'
-import { createLogger, type DomainName, type Logger, type TenantId, textSink } from '@haraka/core'
+import { createLogger, type DomainName, type Logger, type PrincipalId, type TenantId, textSink } from '@haraka/core'
 import { type AuthConfig, authConfigSchema } from './config.ts'
 import type { DirectoryAdmin, DirectoryBackend, PrincipalRole } from './directory.ts'
-import { openDirectory } from './service.ts'
+import { type CredentialChange, Credentials } from './credentials.ts'
+import { openDirectory, openKv } from './service.ts'
+import { SessionStore } from './web/sessions.ts'
 
 export const AUTH_USAGE = `usage: haraka-auth -c <dir> <command>
   user add <login> [--email <addr>]... [--password-stdin] [--display-name <n>] [--tenant <t>] [--operator|--tenant-admin]
   user passwd <login> --password-stdin
   user enable|disable|del <login>
+  user sign-out-everywhere <login>
   user list [--tenant <t>]
   domain add <name> [--tenant <t>] [--alias-of <domain>]
   domain list
@@ -71,7 +74,20 @@ export async function runAuthCli(argv: readonly string[], io: AuthCliIo = defaul
     const cfg = (await loader.load('auth.ini', authConfigSchema)).current().value as AuthConfig
     const root = path.basename(path.resolve(dir)) === 'config' ? path.dirname(path.resolve(dir)) : dir
     opened = await openDirectory(cfg, root, log, {})
-    await command(opened.directory, positionals, values, io)
+    const directory = opened.directory
+    const store = openKv(cfg, { get: () => undefined as never, find: () => undefined }, opened.db, log, undefined)
+    try {
+      const sessions = new SessionStore({ kv: store.kv, idleMs: cfg.web.idle, absoluteMs: cfg.web.absolute })
+      const credentials = new Credentials({ sessions, directory, log })
+      const changed = async (principal: PrincipalId, change: CredentialChange) => {
+        if (cfg.kv.backend === 'memory')
+          io.err('auth.ini [kv] backend = memory: a running server keeps its sessions until it restarts\n')
+        await credentials.changed(principal, change)
+      }
+      await command(directory, positionals, values, io, changed)
+    } finally {
+      await store.close()
+    }
     return 0
   } catch (err) {
     io.err(`${err instanceof UsageError ? `${err.message}\n${AUTH_USAGE}` : (err as Error).message}\n`)
@@ -94,7 +110,13 @@ type Values = {
   'tenant-admin': boolean
 }
 
-async function command(directory: DirectoryBackend, args: readonly string[], v: Values, io: AuthCliIo): Promise<void> {
+async function command(
+  directory: DirectoryBackend,
+  args: readonly string[],
+  v: Values,
+  io: AuthCliIo,
+  changed: (principal: PrincipalId, change: CredentialChange) => Promise<void>,
+): Promise<void> {
   const admin = directory.admin
   const need = (n: number) => {
     if (args.length < n) throw new UsageError(`${args.slice(0, 2).join(' ') || 'command'}: missing arguments`)
@@ -144,18 +166,28 @@ async function command(directory: DirectoryBackend, args: readonly string[], v: 
       need(3)
       const p = await principal(arg as string)
       await writable().setPassword(p.id, await password())
+      await changed(p.id, 'password')
       return io.out(`password set for ${p.name}\n`)
     }
     case 'user enable':
     case 'user disable': {
       need(3)
       const p = await principal(arg as string)
-      return json(await writable().upsertPrincipal({ ...p, disabled: sub === 'disable' }))
+      const updated = await writable().upsertPrincipal({ ...p, disabled: sub === 'disable' })
+      if (updated.disabled && !p.disabled) await changed(p.id, 'disabled')
+      return json(updated)
+    }
+    case 'user sign-out-everywhere': {
+      need(3)
+      const p = await principal(arg as string)
+      await changed(p.id, 'sign-out-everywhere')
+      return io.out(`signed out ${p.name} everywhere\n`)
     }
     case 'user del': {
       need(3)
       const p = await principal(arg as string)
       await writable().deletePrincipal(p.id)
+      await changed(p.id, 'deleted')
       return io.out(`deleted ${p.name}\n`)
     }
     case 'user list': {

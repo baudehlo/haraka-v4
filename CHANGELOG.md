@@ -85,6 +85,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(autoconfig): no regex over Autodiscover bodies
 - fix(imap): LIST patterns through RE2
 - fix(external): linear MTA Hooks glob matching
+- feat(outbound): [dsn] unverified, no backscatter DSNs
+- feat(haraka): refuse known failures at RCPT and DATA
+- feat(sieve): no vacation to unverified senders
+- feat(sieve): refuse bounces to unverified SRS senders
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts

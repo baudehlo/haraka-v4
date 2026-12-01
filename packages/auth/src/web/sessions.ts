@@ -12,8 +12,10 @@ export interface WebSession {
   readonly csrf: string
   readonly createdAt: number
   readonly seenAt: number
-  /** The principal's session generation when this was created; a bump revokes every older session. */
+  /** The principal's credential generation when this was created; a bump revokes every older session. */
   readonly generation: number
+  /** The app password it was made from: revoking that ends the session. */
+  readonly credentialId?: string
 }
 
 export interface SessionStoreOptions {
@@ -31,7 +33,8 @@ const TOKEN = /^hks_[A-Za-z0-9_-]{43}$/
 
 /**
  * Opaque web session tokens in the KV service (Redis on a cluster). The KV holds only a hash of the token, so a KV
- * dump does not log anyone in. Sliding idle expiry with an absolute cap; `revokeAll` bumps a per-principal generation.
+ * dump does not log anyone in. Sliding idle expiry with an absolute cap. Each principal has a credential generation
+ * (`Credentials.changed` bumps it): sessions, OAuth grants and protocol logins made under an older one are over.
  */
 export class SessionStore {
   readonly #kv: KeyValueStore
@@ -46,14 +49,16 @@ export class SessionStore {
     this.#now = options.now ?? Date.now
   }
 
-  async #generation(principal: PrincipalId, signal?: Cancellable): Promise<number> {
+  async generation(principal: PrincipalId, signal?: Cancellable): Promise<number> {
     return Number((await this.#kv.get(generationKey(principal), signal)) ?? 0)
   }
 
+  /** `credentialId`: the app password the identity logged in with. */
   async create(
     identity: Pick<AuthIdentity, 'principal' | 'username' | 'credential' | 'mechanism'>,
     kind: WebSession['kind'],
     signal?: Cancellable,
+    credentialId?: string | null,
   ): Promise<{ token: string; session: WebSession }> {
     const token = `hks_${randomBytes(32).toString('base64url')}`
     const now = this.#now()
@@ -66,7 +71,8 @@ export class SessionStore {
       csrf: randomBytes(24).toString('base64url'),
       createdAt: now,
       seenAt: now,
-      generation: await this.#generation(identity.principal, signal),
+      generation: await this.generation(identity.principal, signal),
+      ...(credentialId ? { credentialId } : {}),
     }
     await this.#kv.set(tokenKey(token), JSON.stringify(session), this.#ttlSeconds(session, now), signal)
     return { token, session }
@@ -77,16 +83,18 @@ export class SessionStore {
     return Math.max(1, Math.ceil((end - now) / 1000))
   }
 
-  async get(token: string, signal?: Cancellable): Promise<WebSession | null> {
+  /** `touch: false` checks without refreshing the idle timer (a long session re-checking the token it opened with). */
+  async get(token: string, signal?: Cancellable, touch = true): Promise<WebSession | null> {
     if (!TOKEN.test(token)) return null
     const raw = await this.#kv.get(tokenKey(token), signal)
     if (!raw) return null
     const session = JSON.parse(raw) as WebSession
     const now = this.#now()
     if (now - session.seenAt > this.#idleMs || now - session.createdAt > this.#absoluteMs) return null
-    if (session.generation < (await this.#generation(session.principal, signal))) return null
+    // a session made from an app password lasts as long as the app password (WebAuth checks it), like its other uses
+    if (!session.credentialId && session.generation < (await this.generation(session.principal, signal))) return null
     // Refresh the idle timer at most every tenth of it: one KV write per few requests, not per request.
-    if (now - session.seenAt > this.#idleMs / 10) {
+    if (touch && now - session.seenAt > this.#idleMs / 10) {
       const next = { ...session, seenAt: now }
       await this.#kv.set(tokenKey(token), JSON.stringify(next), this.#ttlSeconds(next, now), signal)
       return next
@@ -98,11 +106,21 @@ export class SessionStore {
     return TOKEN.test(token) ? this.#kv.delete(tokenKey(token), signal) : false
   }
 
-  /** Logs the principal out everywhere: password change, disable, delete. */
-  async revokeAll(principal: PrincipalId, signal?: Cancellable): Promise<void> {
-    // set, not incr: incr keeps the first TTL, and a generation that expires early would revive older sessions.
-    const next = (await this.#generation(principal, signal)) + 1
-    await this.#kv.set(generationKey(principal), String(next), Math.ceil(this.#absoluteMs / 1000), signal)
+  /**
+   * Starts a new credential generation: every session, grant and login of the principal made before ends, except the
+   * session `keep` (the one that made the change), which moves to the new generation. Only `Credentials.changed`
+   * calls this.
+   */
+  async revokeAll(principal: PrincipalId, keep?: string | null, signal?: Cancellable): Promise<void> {
+    // No TTL: a generation that expired would revive what it ended (OAuth grants and protocol logins outlive sessions).
+    const next = (await this.generation(principal, signal)) + 1
+    await this.#kv.set(generationKey(principal), String(next), undefined, signal)
+    if (!keep || !TOKEN.test(keep)) return
+    const raw = await this.#kv.get(tokenKey(keep), signal)
+    const session = raw ? (JSON.parse(raw) as WebSession) : null
+    if (session?.principal !== principal) return
+    const kept = { ...session, generation: next }
+    await this.#kv.set(tokenKey(keep), JSON.stringify(kept), this.#ttlSeconds(kept, this.#now()), signal)
   }
 
   /** Session tokens as bearer tokens for OAUTHBEARER/XOAUTH2 (a webmail's own token on IMAP, for example). */
@@ -112,7 +130,8 @@ export class SessionStore {
       verify: async (token, signal) => {
         const session = await this.get(token, signal)
         // an app password's token would escape the app password's protocol scopes
-        return session && session.credential !== 'app-password' ? { principal: session.principal } : null
+        if (!session || session.credential === 'app-password') return null
+        return { principal: session.principal, live: async (s) => (await this.get(token, s, false)) !== null }
       },
     }
   }

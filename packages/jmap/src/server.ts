@@ -87,6 +87,10 @@ export interface JmapServerOptions {
   readonly publicUrl?: string
   readonly hostname?: string
   readonly maxPingSeconds?: number
+  /** `@haraka/auth`'s credential changes: an open push channel re-checks its credentials at once. */
+  readonly credentialEvents?: { subscribe(listener: (principal: string) => void): () => void }
+  /** How often an open push channel re-checks its credentials (a change in another process); default 60 s. */
+  readonly recheckMs?: number
   /** Accounts unused this long, with no push channel, are dropped from memory; default 10 minutes. */
   readonly accountIdleMs?: number
   /** RFC 8292 VAPID key pair for Web Push (advertised per RFC 9749). */
@@ -245,7 +249,7 @@ export interface JmapServer {
   /** The RFC 8620 session object for `principal`, as GET /jmap/session answers it (URLs from `publicUrl`). */
   session(principal: JmapPrincipal, signal?: Cancellable): Promise<SessionObject>
   /** RFC 8887: the `upgrade` event of a node:http server for `/jmap/ws`. */
-  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>
+  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, client?: JmapClient): Promise<void>
   /** Open accounts and live push channels. */
   stats(): { accounts: number; channels: number }
   /** Records a draft-35 §7 CalendarEventNotification for `principal`'s account (an applied iTIP message, D6). */
@@ -857,7 +861,52 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     }
   }
 
-  async function eventSource(request: Request, principal: JmapPrincipal, log: Logger, signal: Cancellable) {
+  /**
+   * Keeps a push channel to the credentials that opened it: the request is authenticated again when the principal's
+   * credentials change in this process, and every `recheckMs` for other processes; `end` runs once it no longer names
+   * the same principal (password changed, session revoked, account disabled).
+   */
+  function holdCredentials(
+    request: Request,
+    client: JmapClient | undefined,
+    principal: JmapPrincipal,
+    log: Logger,
+    end: () => void,
+  ): () => void {
+    let checking = false
+    const check = async () => {
+      if (checking) return
+      checking = true
+      try {
+        const again = await opts.authenticate(request, undefined, client)
+        if (again?.principalId !== principal.principalId) {
+          log.info('credentials changed: push channel closed')
+          end()
+        }
+      } finally {
+        checking = false
+      }
+    }
+    const recheck = () => void check().catch((err) => log.warn('re-checking credentials failed', err as Error))
+    const timer = setInterval(recheck, opts.recheckMs ?? 60_000)
+    timer.unref()
+    const unsubscribe =
+      opts.credentialEvents?.subscribe((id) => {
+        if (id === principal.principalId) recheck()
+      }) ?? (() => {})
+    return () => {
+      clearInterval(timer)
+      unsubscribe()
+    }
+  }
+
+  async function eventSource(
+    request: Request,
+    principal: JmapPrincipal,
+    log: Logger,
+    signal: Cancellable,
+    client: JmapClient | undefined,
+  ) {
     const params = new URL(request.url).searchParams
     const types = (params.get('types') || '*').split(',')
     const closeAfter = params.get('closeafter') === 'state'
@@ -886,10 +935,12 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
           alerts && (types.includes('*') || types.includes('CalendarAlert'))
             ? await watchAlerts(alerts, principal, (a) => write('calendarAlert', a), log)
             : () => {}
+        const release = holdCredentials(request, client, principal, log, end)
         stop = () => {
           open = false
           unsubscribe()
           stopAlerts()
+          release()
           clearInterval(timer)
           channels.delete(end)
         }
@@ -935,7 +986,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       if (path.startsWith(`${PATHS.download}/`))
         return await download(request, principal, path.slice(PATHS.download.length + 1).split('/'), signal)
       if (path === PATHS.eventSource || path === `${PATHS.eventSource}/`)
-        return await eventSource(request, principal, log, signal)
+        return await eventSource(request, principal, log, signal, client)
       if (path === PATHS.ws) return problem(426, 'about:blank', 'WebSocket upgrade required', {})
       return problem(404, 'about:blank', 'not found')
     } catch (err) {
@@ -946,14 +997,18 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   }
 
   /** RFC 8887 JMAP over WebSocket. */
-  async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+  async function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, from?: JmapClient): Promise<void> {
     const headers = new Headers()
     for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v)
-    const secure = (req.socket as { encrypted?: boolean }).encrypted === true
-    const client = { ip: req.socket.remoteAddress ?? '', secure }
+    // the shared listener passes the client it resolved (trusted proxies); a standalone server has only the socket
+    const client = from ?? {
+      ip: req.socket.remoteAddress ?? '',
+      secure: (req.socket as { encrypted?: boolean }).encrypted === true,
+    }
     // the scheme the browser used, so a cookie handshake's Origin can match the request's own origin
-    const base = opts.publicUrl ?? `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`
-    const principal = await opts.authenticate(new Request(`${base}${req.url ?? '/'}`, { headers }), undefined, client)
+    const base = opts.publicUrl ?? `${client.secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`
+    const handshake = new Request(`${base}${req.url ?? '/'}`, { headers })
+    const principal = await opts.authenticate(handshake, undefined, client)
     if (!principal) {
       socket.end(
         'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="jmap", Bearer\r\nContent-Length: 0\r\n\r\n',
@@ -972,6 +1027,9 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     let unsubscribe: (() => void) | null = null
     const end = () => ws.close(CloseCode.goingAway, 'server shutting down')
     channels.add(end)
+    const release = holdCredentials(handshake, client, principal, log, () =>
+      ws.close(CloseCode.policyViolation, 'credentials changed'),
+    )
     const send = (o: unknown) => ws.send(JSON.stringify(o))
     const pushState = (states: Readonly<Record<string, TypeState>>) =>
       createHash('sha256').update(JSON.stringify(states)).digest('hex').slice(0, 16)
@@ -1038,6 +1096,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     })
     ws.on('close', () => {
       unsubscribe?.()
+      release()
       channels.delete(end)
       log.info('websocket closed')
     })

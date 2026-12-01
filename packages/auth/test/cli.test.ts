@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
-import { runAuthCli } from '@haraka/auth'
+import { openSqliteDb, runAuthCli, SessionStore, SqlKeyValueStore } from '@haraka/auth'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-cli-'))
 fs.mkdirSync(path.join(root, 'config'))
@@ -106,4 +106,58 @@ test('a read-only directory refuses writes', async () => {
 test('the default io writes to stdout and stderr', async () => {
   assert.equal(await runAuthCli(['-c', root, 'domain', 'list']), 0)
   assert.equal(await runAuthCli(['-c', root, 'bogus']), 2)
+})
+
+test('credential changes end the sessions a running server holds (sec-auth2 C1)', async () => {
+  assert.equal((await cli('domain add example.org')).code, 0)
+  assert.equal((await cli('user add dave@example.org --password-stdin', 'dave-password')).code, 0)
+  const db = openSqliteDb(path.join(root, 'data', 'directory.sqlite'))
+  try {
+    const sessions = new SessionStore({ kv: new SqlKeyValueStore(db), idleMs: 3_600_000, absoluteMs: 86_400_000 })
+    const session = async () => {
+      const p = JSON.parse((await cli('resolve dave@example.org')).out) as { principal: { id: string } }
+      return (
+        await sessions.create(
+          { principal: p.principal.id as never, username: 'dave', credential: 'password', mechanism: 'PASSWORD' },
+          'bearer',
+        )
+      ).token
+    }
+    for (const command of [
+      ['user passwd dave@example.org --password-stdin', 'dave-password-2'],
+      ['user disable dave@example.org', ''],
+      ['user sign-out-everywhere dave@example.org', ''],
+    ] as const) {
+      await cli('user enable dave@example.org')
+      const token = await session()
+      assert.ok(await sessions.get(token))
+      const r = await cli(command[0], command[1])
+      assert.equal(r.code, 0, r.err)
+      assert.equal(await sessions.get(token), null, command[0])
+    }
+    await cli('user enable dave@example.org')
+    const app = (await cli('app-password dave@example.org')).out
+    assert.match(app, /\t/)
+    await cli('user sign-out-everywhere dave@example.org')
+    assert.match((await cli('app-password dave@example.org')).out, /\t/, 'new ones can be made')
+    const token = await session()
+    assert.equal((await cli('user del dave@example.org')).code, 0)
+    assert.equal(await sessions.get(token), null, 'user del')
+  } finally {
+    db.close()
+  }
+})
+
+test('with a memory KV the CLI says a running server keeps its sessions', async () => {
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-cli-mem-'))
+  try {
+    fs.writeFileSync(path.join(other, 'auth.ini'), '[main]\nscrypt_cost=10\n[kv]\nbackend=memory\n')
+    const io = { out: () => {}, err: (t: string) => void errs.push(t), stdin: async () => 'pw-pw-pw-pw' }
+    const errs: string[] = []
+    assert.equal(await runAuthCli(['-c', other, 'user', 'add', 'frank', '--password-stdin'], io), 0)
+    assert.equal(await runAuthCli(['-c', other, 'user', 'passwd', 'frank', '--password-stdin'], io), 0)
+    assert.match(errs.join(''), /backend = memory: a running server keeps its sessions/)
+  } finally {
+    fs.rmSync(other, { recursive: true, force: true })
+  }
 })

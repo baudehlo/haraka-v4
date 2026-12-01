@@ -38,7 +38,27 @@ export function Me(): JSX.Element {
         revoke={(id) => session.me.revoke(id)}
       />
       <ConnectedApps list={() => session.me.grants()} revoke={(id) => session.me.revokeGrant(id)} />
+      <SignOutEverywhere />
     </Page>
+  )
+}
+
+function SignOutEverywhere(): JSX.Element {
+  const { session } = useApp()
+  const action = useAction()
+  return (
+    <Card title="Sign out everywhere">
+      <p class="muted">
+        Signs out every browser and device on this account, this one too, disconnects connected apps and revokes app
+        passwords. The password stays.
+      </p>
+      <ErrorText error={action.error} />
+      <ConfirmButton
+        label="Sign out everywhere"
+        confirm="Sign out of every session, app and app password?"
+        onConfirm={() => action.run(() => session.signOutEverywhere())}
+      />
+    </Card>
   )
 }
 

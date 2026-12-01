@@ -22,6 +22,13 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Compat `Connection`/`Transaction` as a view over the v4 session for v3 plugins (shared notes and results, the v3
   header API and `message_stream`), and `outbound.send_email` for v3 plugins into the v4 queue.
 - Relay rules from the directory (`directoryServiceRef`) or `smtp.ini [main] host_list`; authenticated sessions relay.
+- Backscatter rule (docs/x-backscatter): on sessions that do not relay, RCPT to a local address is refused when the
+  delivery step's check (`recipientCheckRef`) says delivery would refuse it (disabled mailbox, alias loop, full
+  mailbox), and the end of DATA of a one-recipient local message is refused for the message size against the quota and
+  the recipient's Sieve `reject`/`ereject`. After data_post the sender verdict (`sender_auth` note: authenticated,
+  relaying, SPF pass or aligned DKIM pass) goes into the transaction notes; for an unverified sender `NOTIFY=SUCCESS`
+  is removed and `RET=FULL` becomes `HDRS`. A bounce to an SRS address made for an unverified sender is refused (550
+  5.7.1) unless `outbound.ini [dsn] unverified = send`.
 - Submission sender check (SH35, `@haraka/store` `checkSubmission`, the rule JMAP uses): on listeners with
   `sender_check`, an authenticated session's MAIL FROM, From and Sender must be its own addresses or those of accounts
   it holds a send right for (550 5.7.1); sending on behalf adds `Sender:` naming the user when absent.
@@ -79,7 +86,7 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `smtp.ini [headers]` | `add_received` (true), `clean_auth_results` (true) |
 | `smtp.ini [xclient]` | `hosts` (CIDRs); also v3's `config/xclient.hosts` |
 | `tls.ini [main]` | `key` (`tls_key.pem`), `cert` (`tls_cert.pem`), `min_version` (`TLSv1.2`) |
-| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id), `max_connections` (2000), `max_connections_per_ip` (500, IPv6 by /64; over it the connection is closed); request bodies above a mount's `maxBodyBytes` (1 MiB default) get 413; `[admin] token` (empty: the daemon keeps one in `<root>/admin.token`, mode 0600, made at first start; the CLI reads it; library mode makes one per process, `Server.adminToken`); every response carries `nosniff` and `X-Frame-Options: DENY` unless the mount sets its own |
+| `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id), `max_connections` (2000), `max_connections_per_ip` (500, IPv6 by /64; over it the connection is closed; trusted proxies are exempt), `trusted_proxies` (empty: proxy headers ignored; CIDRs of reverse proxies whose header names the client, read right to left, one hop per trusted proxy: auth throttling, bans, rate limits, logs and the TLS state use that client), `proxy_header` (`x-forwarded-for` with `X-Forwarded-Proto`, or `forwarded`, RFC 7239; the other is ignored); request bodies above a mount's `maxBodyBytes` (1 MiB default) get 413; `[admin] token` (empty: the daemon keeps one in `<root>/admin.token`, mode 0600, made at first start; the CLI reads it; library mode makes one per process, `Server.adminToken`); every response carries `nosniff` and `X-Frame-Options: DENY` unless the mount sets its own |
 | `queue.ini [main]` | `dir` (`queue`), `fsync` (true) |
 | `log.ini [main]` | `level` (`info`), `format` (`text`; `json`, `logfmt`), `timestamps` (false; text lines start with the ISO time) |
 | `store.ini [main]` | see `@haraka/store`. `driver`: `sqlite`, `postgres`, `memory`; `blob`: `fs`, `pack`, `s3`, `memory`; `search`: `fts5`, `fts5-inline`, `postgres`, `none`; `notifier`: `in-process`, `postgres`; any other name: a driver a plugin registered through `storeDriversExtensionPoint`, given its own `[<name>]` section |

@@ -71,3 +71,22 @@ test('routes logins, addresses and domains by domain; credentials go to the owni
   await corp.db.close()
   await main.db.close()
 })
+
+test("an unknown login's decoy runs at the backend its domain routes to", async () => {
+  const corp = await directory('corp.example', 'carol', 'carol-pw')
+  const main = await directory('example.com', 'alice', 'alice-pw')
+  const decoys: string[] = []
+  const spy = (name: string, dir: SqlDirectory) =>
+    Object.assign(dir, {
+      decoyPassword: async (login: string) => {
+        decoys.push(`${name}:${login}`)
+      },
+    })
+  const r = routedDirectory([{ backend: spy('corp', corp.dir), domains: ['corp.example'] }], spy('main', main.dir))
+  await r.decoyPassword?.('nobody@corp.example', 'x')
+  await r.decoyPassword?.('nobody@example.com', 'x')
+  await r.decoyPassword?.('nobody', 'x')
+  assert.deepEqual(decoys, ['corp:nobody@corp.example', 'main:nobody@example.com', 'main:nobody'])
+  await corp.db.close()
+  await main.db.close()
+})

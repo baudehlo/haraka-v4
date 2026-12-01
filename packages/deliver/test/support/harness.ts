@@ -14,6 +14,7 @@ import {
   uidRange,
 } from '@haraka/store'
 import { toAddress } from '../../src/address.ts'
+import { SENDER_AUTH_NOTE } from '../../src/sender.ts'
 
 export function memoryStore(extra: Partial<StoreServiceOptions> = {}): StoreService {
   return createStoreService({
@@ -67,7 +68,8 @@ export function makeItem(
         ? { address: toAddress(r), params: {}, status: 'pending', attempts: 0 }
         : { address: toAddress('x@example.com'), params: {}, status: 'pending', attempts: 0, ...r },
     ),
-    notes: extra.notes ?? {},
+    // received over SMTP from a sender that passed SPF; tests of unverified senders override the note
+    notes: { [SENDER_AUTH_NOTE]: { verified: true, by: 'spf', spf: 'pass' }, ...extra.notes },
     origin: { session: `S${id}` as SessionId, txn: `S${id}.1` as TransactionId, remoteIp: '192.0.2.1', auth: null },
     size: MESSAGE.length,
     queuedAt: 1000,

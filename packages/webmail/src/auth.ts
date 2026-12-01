@@ -111,6 +111,22 @@ export class AuthClient {
     return this.#session
   }
 
+  /**
+   * Ends every session of the account, this one too, disconnects its connected apps and revokes its app passwords
+   * (`POST /auth/sign-out-everywhere`). The password stays.
+   */
+  async signOutEverywhere(): Promise<void> {
+    const res = await this.#fetch(`${this.#base}/sign-out-everywhere`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', ...this.headers() },
+      body: '{}',
+    })
+    if (!res.ok) throw new AuthError(`Signing out everywhere failed (${res.status})`, res.status)
+    this.#basic = null
+    this.#session = null
+  }
+
   async logout(): Promise<void> {
     if (this.#mode === 'basic') {
       this.#basic = null

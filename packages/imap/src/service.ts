@@ -1,4 +1,4 @@
-import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
+import { credentialEventsRef, directoryServiceRef, saslServiceRef } from '@haraka/auth'
 import { banServiceRef } from '@haraka/ban'
 import type { HookKernel } from '@haraka/core'
 import { schema } from '@haraka/config'
@@ -62,6 +62,10 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
     ...(directory ? { sharing: ctx.services.get(sharingServiceRef) } : {}),
     sasl: ctx.services.get(saslServiceRef),
     shared,
+    // auth may be composed after IMAP: looked up when a session logs in
+    credentialEvents: {
+      subscribe: (l: (principal: string) => void) => ctx.services.find(credentialEventsRef)?.subscribe(l) ?? (() => {}),
+    },
     // HarakaHooks includes ImapHooks; the kernel is generic over the whole map
     kernel: ctx.kernel as unknown as HookKernel<ImapHooks>,
     ...(directory ? { directory } : {}),

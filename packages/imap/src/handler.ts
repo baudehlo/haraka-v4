@@ -8,7 +8,7 @@ import { defaultFramerLimits, type FramerLimits } from './framer.ts'
 import type { ParserLimits } from './parser/reader.ts'
 import type { ImapEngineEvent, ImapEngineInput, ImapHooks } from './session.ts'
 import { soloSharing } from './solo-sharing.ts'
-import { defaultSettings, ImapSession, type ImapSettings, ImapShared } from './session/session.ts'
+import { defaultSettings, ImapSession, type ImapSettings, ImapShared, type SessionDeps } from './session/session.ts'
 
 export interface ImapHandlerOptions {
   readonly store: StoreService
@@ -25,6 +25,9 @@ export interface ImapHandlerOptions {
   readonly parser?: Partial<ParserLimits>
   readonly preAuthMs?: number
   readonly now?: () => number
+  /** `@haraka/auth`'s credential changes: a session re-checks its login at once (`SessionDeps.credentialEvents`). */
+  readonly credentialEvents?: SessionDeps['credentialEvents']
+  readonly recheckMs?: number
 }
 
 export interface ImapHandler extends ProtocolHandler<ImapEngineInput, ImapEngineEvent> {
@@ -76,6 +79,8 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
         ...(opts.ban ? { ban: opts.ban } : {}),
         ...(opts.kernel ? { kernel: opts.kernel } : {}),
         ...(opts.now ? { now: opts.now } : {}),
+        ...(opts.credentialEvents ? { credentialEvents: opts.credentialEvents } : {}),
+        ...(opts.recheckMs ? { recheckMs: opts.recheckMs } : {}),
       })
       sessions.set(conn, session)
       live.add(session)

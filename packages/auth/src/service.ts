@@ -22,6 +22,7 @@ import {
   type BanService,
 } from '@haraka/ban'
 import { type AuthConfig, authConfigSchema } from './config.ts'
+import { credentialEventsRef, Credentials } from './credentials.ts'
 import type { DirectoryBackend, PrincipalRole, TokenVerifier } from './directory.ts'
 import { DirectoryError } from './directory/errors.ts'
 import { createLdapDirectory, type LdapDirectoryOptions } from './directory/ldap.ts'
@@ -202,7 +203,8 @@ export async function openDirectory(
   }
 }
 
-function openKv(
+/** auth.ini `[kv]`: Redis, the shared KV service, the SQL directory's table, or memory (one process only). */
+export function openKv(
   cfg: AuthConfig,
   services: Services,
   db: SqlDb | null,
@@ -381,8 +383,10 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
       plaintextWithoutTls: cfg.main.plaintext_without_tls,
       totpBlocksPasswords: cfg.main.totp_blocks_passwords,
     },
+    generation: (principal, signal) => sessions.generation(principal, signal),
     ...(seams.now ? { now: seams.now } : {}),
   })
+  const credentials = new Credentials({ sessions, directory, log })
   const secret = await serverSecret(cfg, kv)
   const sasl = createSaslService({
     authenticator,
@@ -398,6 +402,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
   const webAuth = new WebAuth({
     authenticator,
     sessions,
+    credentials,
     kv,
     cookieName: cfg.web.cookie_name,
     cookieMaxAgeSeconds: Math.floor(cfg.web.absolute / 1000),
@@ -411,7 +416,6 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
   const adminApi = new AdminApi({
     directory,
     webAuth,
-    sessions,
     minPasswordLength: cfg.web.min_password_length,
     log: ctx.log.child({ scope: 'admin', origin: 'auth' }),
     ...(ban ? { bans: ban } : {}),
@@ -489,6 +493,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
       { ref: saslServiceRef as ServiceRef<unknown>, impl: sasl },
       { ref: directoryServiceRef as ServiceRef<unknown>, impl: directory },
       { ref: webAuthServiceRef as ServiceRef<unknown>, impl: webAuth },
+      { ref: credentialEventsRef as ServiceRef<unknown>, impl: credentials },
       ...(oauth ? [{ ref: oauthServiceRef as ServiceRef<unknown>, impl: oauth }] : []),
       ...(ban
         ? [

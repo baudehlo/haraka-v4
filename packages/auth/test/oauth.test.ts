@@ -314,6 +314,41 @@ describe('OAuth 2.1 authorization server', () => {
     assert.equal((await tokensOf(await refresh('hkr_never-issued'))).error, 'invalid_grant')
   })
 
+  it('a credential change ends the grant: access, refresh and the connected-apps list (sec-auth2 C1)', async () => {
+    const oauth = svc.oauth
+    assert.ok(oauth)
+    const clientId = await register()
+    const cookie = await login('alice@example.com', 'alice-password')
+    const { verifier, challenge } = pkce()
+    const code = (await approve(clientId, cookie, challenge, ['mail:read'])).searchParams.get('code') as string
+    const issued = (await (await exchange(clientId, code, verifier)).json()) as {
+      access_token: string
+      refresh_token: string
+    }
+    const verified = await oauth.verifyAccessToken(issued.access_token, RESOURCE)
+    assert.ok(verified)
+    const principal = verified.principal.id
+    assert.equal((await oauth.listGrants(principal)).length > 0, true)
+    // the app password class: revoking one app password leaves grants alone
+    await svc.webAuth.credentials.changed(principal, 'app-password')
+    assert.ok(await oauth.verifyAccessToken(issued.access_token, RESOURCE))
+    await svc.webAuth.credentials.changed(principal, 'password')
+    assert.equal(await oauth.verifyAccessToken(issued.access_token, RESOURCE), null)
+    const refreshed = await form('/oauth/token', {
+      grant_type: 'refresh_token',
+      refresh_token: issued.refresh_token,
+      client_id: clientId,
+    })
+    assert.equal(((await refreshed.json()) as { error: string }).error, 'invalid_grant')
+    assert.deepEqual(await oauth.listGrants(principal), [])
+    // a new consent after the change makes a working grant
+    const fresh = pkce()
+    const cookie2 = await login('alice@example.com', 'alice-password')
+    const code2 = (await approve(clientId, cookie2, fresh.challenge, ['mail:read'])).searchParams.get('code') as string
+    const again = (await (await exchange(clientId, code2, fresh.verifier)).json()) as { access_token: string }
+    assert.ok(await oauth.verifyAccessToken(again.access_token, RESOURCE))
+  })
+
   it('a consent request answers only to the session it was shown to (FINDINGS.md A10)', async () => {
     const clientId = await register()
     const { challenge } = pkce()
