@@ -70,6 +70,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(http): request body limit per mount (413)
 - fix(jmap): object limits enforced in dispatch
 - feat(haraka): connection caps per listener and per address
+- fix(smtp): server-wide message memory budget (452)
+- fix(imap,managesieve): pre-auth literal budget
+- fix(smtp): linear header-separator scan
+- fix(outbound): at most 10 MX addresses per attempt
+- feat(http): connection caps for the HTTP listener
+- fix(external): cap milter modifications, linear reader
 - feat(plugin-bundled): smtp_forward routes outbound mail
 - fix(legacy): wait for the public suffix list
 - feat: add @haraka/groupware and @haraka/dav contracts
