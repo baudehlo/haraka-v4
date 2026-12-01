@@ -36,7 +36,15 @@ export interface ListenSpec {
   /** PROXY v1/v2 from these CIDRs only. */
   readonly proxyTrusted?: readonly string[]
   readonly idleMs?: number
+  /** Open connections on the listener; default `DEFAULT_MAX_CONNECTIONS`, 0 no cap. */
+  readonly maxConnections?: number
+  /** Open connections from one address (IPv6: its /64); default `DEFAULT_MAX_CONNECTIONS_PER_IP`, 0 no cap. */
+  readonly maxConnectionsPerIp?: number
 }
+
+/** Listener caps against connection floods (sec-input SI-4); `[listener:*] max_connections`, `max_connections_per_ip`. */
+export const DEFAULT_MAX_CONNECTIONS = 2000
+export const DEFAULT_MAX_CONNECTIONS_PER_IP = 100
 
 /**
  * A TCP listener the service serves, named as in that service's config (`[listener:imap]`, `[listener:submission]`).

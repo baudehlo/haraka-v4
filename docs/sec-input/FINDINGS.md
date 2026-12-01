@@ -17,6 +17,8 @@ covers every site. Findings stay in this repo (no public issues).
 | -- | -------- | ----- | ------ |
 | SI-1 | High (7.5) | Super-linear regular expressions on untrusted input (ReDoS) | Fixed: 43 sites rewritten; gate `test/tools/redos.test.ts` checks every literal |
 | SI-2 | High (7.5) | HTTP request bodies read without a bound | Fixed: listener-enforced `HttpMount.maxBodyBytes` |
+| SI-4 | High (7.5) | No connection caps on SMTP, LMTP, ManageSieve listeners; IMAP/POP3 per-IP caps bypassed over IPv6 | Fixed: per-listener and per-address caps in the wire driver |
+| SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
 ## SI-1 Super-linear regular expressions on untrusted input (ReDoS) — High
@@ -101,3 +103,45 @@ covers every site. Findings stay in this repo (no public issues).
   docs/wp0/changes.md.
 - **Residual risk:** WebSocket messages (JMAP over WebSocket) are bounded by the JMAP WebSocket reader
   (`maxMessageBytes`, 10 MiB); `upgrade` mounts get the raw socket and must bound themselves.
+
+## SI-3 JMAP object limits not enforced by every method — Low
+
+- **CVSS 3.1:** AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:L = 4.3 (an authenticated user makes one request do up to
+  `maxSizeRequest` worth of work; the server stays up).
+- **Class:** RFC 8620 §5.1/§5.3/§5.4 limits (`maxObjectsInGet`, `maxObjectsInSet`) were checked inside each method's
+  argument reader. `SieveScript/get`, `SieveScript/set`, `PushSubscription/get` and `PushSubscription/set` did not
+  call it and accepted any number of ids (a 10 MB request carries about a million).
+- **Fix:** `dispatch.ts` checks the standard arguments of every call after result references resolve, before the
+  handler runs: `/get` `ids` and `/parse` `blobIds` against `maxObjectsInGet`; `/set` create+update+destroy, `/copy`
+  create and `Email/import` emails against `maxObjectsInSet`. The per-method checks stay as defence in depth.
+- **Tests:** `packages/jmap/test/object-limits.test.ts` walks the server's whole method table and sends each method
+  501 objects; every one answers `requestTooLarge`, so a method added later is covered without a new test.
+- **Checked and sound:** `maxCallsInRequest` (dispatch), `maxSizeRequest` (body reader, now also the listener),
+  `maxConcurrentRequests`, upload size, WebSocket message size (10 MiB), result-reference `*` flattening (a huge
+  flattened list now meets the same limit).
+
+## SI-4 Connection floods: no caps on most listeners, per-IP caps bypassable over IPv6 — High
+
+- **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H = 7.5.
+- **Class:** the number of open connections, and of connections from one client, on a TCP listener. The SMTP, LMTP
+  and ManageSieve listeners had no cap at all; IMAP and POP3 capped sessions per exact IP inside the session, after
+  the TLS handshake, so an IPv6 client rotating through its /64 (2^64 addresses) was never capped, and every refused
+  connection still cost a full handshake. With message bodies held in memory (25 MB each) an unauthenticated client
+  could open connections until the process ran out of memory or file descriptors.
+- **Root cause:** each protocol counted (or did not) on its own, too late, keyed by exact address.
+- **Fix (the class):** the wire driver's listener — the one place every TCP connection of every protocol is accepted —
+  enforces `DriverOptions.connections`: a cap per listener (counting connections still in PROXY or TLS setup) and a
+  cap per client address, read after the PROXY header (the real client) and before the TLS handshake. IPv6 addresses
+  count by their /64 (`addressKey`). Over a cap the protocol's `refuse()` bytes are written in plaintext and the
+  socket closed (SMTP/LMTP `421 4.7.0`, IMAP `* BYE [UNAVAILABLE]`, POP3 `-ERR [SYS/TEMP]`, ManageSieve
+  `BYE (TRYLATER)`); implicit TLS listeners close silently. Every service listener (`[listener:*]` in smtp.ini and
+  the other services' ini files) takes `max_connections` (default 2000) and `max_connections_per_ip` (default 100).
+  The IMAP and POP3 `sessions_per_ip` policies stay as finer, protocol-level limits.
+- **Tests:** `packages/wire/test/driver.test.ts` `connection caps` (per address with refusal and release, listener
+  cap counting setup, PROXY clients by their own address, IPv6 /64, release after a failed TLS handshake,
+  `addressKey`); `packages/haraka/test/connection-caps.test.ts` (SMTP 421 end to end from `smtp.ini`);
+  `packages/managesieve/test/service.test.ts` (TRYLATER through createServer and managesieve.ini);
+  `packages/imap/test/session.test.ts` (BYE before a session starts); `packages/pop3/test/service.test.ts`.
+- **Residual risk:** an attacker with many /64s (or IPv4 addresses) can still fill a listener's total cap; slowloris
+  (one byte per idle period) keeps a slot until the idle timeout (SMTP 5 min, IMAP pre-auth 60 s); per-address caps
+  bound what one client holds. Memory per SMTP connection is bounded separately (SI-5, next).

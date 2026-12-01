@@ -3,6 +3,9 @@ import type { ReplyDecorations } from './reply-table.ts'
 
 const BREAK = /\r\n|\r|\n/
 
+/** The greeting-time refusal of a connection over a listener's cap (RFC 5321 §3.1: 421 closes). */
+export const TOO_MANY_CONNECTIONS = '421 4.7.0 Too many connections, try again later\r\n'
+
 /**
  * The wire form of a reply. Line breaks inside a line become extra lines, so reply text from a plugin cannot inject a
  * reply of its own. `enhanced` adds the RFC 2034 code to every line; it is off before EHLO and for HELO/EHLO replies.

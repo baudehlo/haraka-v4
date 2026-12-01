@@ -123,6 +123,29 @@ export function resolveReferences(args: Record<string, unknown>, responses: read
   return out
 }
 
+/**
+ * RFC 8620 §5.1, §5.3, §5.4: the object counts of the standard arguments, checked here for every method (after result
+ * references resolved) so no handler can forget them.
+ */
+function checkObjectLimits(name: string, args: Args, limits: CoreLimits): void {
+  const verb = name.slice(name.indexOf('/') + 1)
+  const keys = (v: unknown) => (isObject(v) ? Object.keys(v).length : 0)
+  const list = (v: unknown) => (Array.isArray(v) ? v.length : 0)
+  const get = verb === 'get' ? list(args.ids) : verb === 'parse' ? list(args.blobIds) : 0
+  const set =
+    verb === 'set'
+      ? keys(args.create) + keys(args.update) + list(args.destroy)
+      : verb === 'copy'
+        ? keys(args.create)
+        : verb === 'import'
+          ? keys(args.emails)
+          : 0
+  if (get > limits.maxObjectsInGet)
+    throw new MethodError('requestTooLarge', `more than ${limits.maxObjectsInGet} objects (maxObjectsInGet)`)
+  if (set > limits.maxObjectsInSet)
+    throw new MethodError('requestTooLarge', `more than ${limits.maxObjectsInSet} objects (maxObjectsInSet)`)
+}
+
 /** A temporary store failure (process down, lock timeout) is `serverUnavailable`; the client may retry. */
 const failure = (err: unknown): MethodError => {
   if (err instanceof MethodError) return err
@@ -139,6 +162,7 @@ export async function dispatch(request: JmapRequest, opts: DispatchOptions): Pro
   const run = async (name: string, args: Args, callId: string): Promise<Record<string, unknown>> => {
     const spec = opts.methods.get(name)
     if (!spec || !using.has(spec.capability)) throw new MethodError('unknownMethod', `unknown method ${name}`)
+    checkObjectLimits(name, args, opts.limits)
     const extra: Invocation[] = []
     const ctx: MethodContext = {
       principal: opts.principal,
