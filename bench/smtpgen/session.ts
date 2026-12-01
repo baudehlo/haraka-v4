@@ -19,16 +19,32 @@ export interface LoadOptions {
   procs: number
   starttls: boolean
   smtps: boolean
+  /** 0: every message to user@example.com; n: messages cycle through user0@example.com … user<n-1>@example.com */
+  rcpts: number
+  /** messages to send in all, over every process and session; 0: until `duration` ends */
+  total: number
 }
+
+let rcptSeq = 0
+/** the next recipient, cycling through `rcpts` accounts */
+export const nextRcpt = (rcpts: number) => (rcpts > 0 ? `user${rcptSeq++ % rcpts}@example.com` : 'user@example.com')
 
 type Phase = 'banner' | 'ehlo' | 'starttls' | 'mail' | 'rcpt' | 'data' | 'pipe' | 'dot' | 'quit'
 
 /** one SMTP session: EHLO, `msgs` transactions, QUIT. Latency of a transaction is MAIL sent to 250 after the dot. */
-export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadline: number): Promise<void> {
+/** `limit`: transactions this process may still start, shared by its sessions */
+export function runSession(
+  opt: LoadOptions,
+  msg: Buffer,
+  stats: RawStats,
+  deadline: number,
+  limit?: { left: number },
+): Promise<void> {
   return new Promise((resolve) => {
     const t0 = performance.now()
-    let sock: net.Socket = net.connect({ host: opt.host, port: opt.port })
-    sock.setNoDelay(true)
+    const raw = net.connect({ host: opt.host, port: opt.port })
+    raw.setNoDelay(true)
+    let sock: net.Socket = raw
     let buf = ''
     let sent = 0
     let txStart = 0
@@ -53,12 +69,13 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
       quit()
     }
     const startTx = () => {
-      if (sent >= opt.msgs || performance.now() > deadline) return quit()
+      if (sent >= opt.msgs || performance.now() > deadline || (limit && limit.left <= 0)) return quit()
+      if (limit) limit.left--
       txStart = performance.now()
       if (opt.pipe) {
         phase = 'pipe'
         pending = 3
-        write('MAIL FROM:<sender@example.net>\r\nRCPT TO:<user@example.com>\r\nDATA\r\n')
+        write(`MAIL FROM:<sender@example.net>\r\nRCPT TO:<${nextRcpt(opt.rcpts)}>\r\nDATA\r\n`)
       } else {
         phase = 'mail'
         write('MAIL FROM:<sender@example.net>\r\n')
@@ -110,7 +127,7 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
             return
           }
           phase = 'rcpt'
-          write('RCPT TO:<user@example.com>\r\n')
+          write(`RCPT TO:<${nextRcpt(opt.rcpts)}>\r\n`)
           return
         case 'rcpt':
           if (code !== '250') {
@@ -146,7 +163,10 @@ export function runSession(opt: LoadOptions, msg: Buffer, stats: RawStats, deadl
           stats.sessions++
           stats.sessLat.push(performance.now() - t0)
           ended = true
-          sock.end()
+          // An RST leaves no TIME_WAIT on either side. With a clean close, a one-message-per-session run on macOS
+          // (16k ephemeral ports, 2 × 15 s MSL) runs out of ports at about 550 sessions/s and then measures SYN retries.
+          sock.removeAllListeners('close')
+          raw.resetAndDestroy()
           resolve()
       }
     }

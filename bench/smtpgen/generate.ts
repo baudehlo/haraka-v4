@@ -14,6 +14,8 @@ export const defaults: LoadOptions = {
   procs: 1,
   starttls: false,
   smtps: false,
+  rcpts: 0,
+  total: 0,
 }
 
 /** `key=value` arguments as in the research scripts: `port=2525 conns=50 pipe=1` */
@@ -30,14 +32,19 @@ export function parseLoadArgs(argv: string[]): LoadOptions & { out?: string } {
   return opt
 }
 
-/** this process's share of the sessions, relaunched until the duration ends */
-export async function runShare(opt: LoadOptions, conns: number): Promise<RawStats> {
+/**
+ * this process's share of the sessions, relaunched until the duration ends or (`quota` > 0) this process has
+ * started `quota` transactions
+ */
+export async function runShare(opt: LoadOptions, conns: number, quota = 0): Promise<RawStats> {
   const msg = makeMessage(opt.size)
   const stats = newStats()
   const start = performance.now()
   const deadline = start + opt.duration * 1000
+  const limit = quota > 0 ? { left: quota } : undefined
   const loop = async () => {
-    while (performance.now() <= deadline) await runSession(opt, msg, stats, deadline)
+    while (performance.now() <= deadline && (limit === undefined || limit.left > 0))
+      await runSession(opt, msg, stats, deadline, limit)
   }
   await Promise.all(Array.from({ length: conns }, loop))
   stats.elapsed = (performance.now() - start) / 1000
@@ -49,15 +56,17 @@ const workerFile = new URL('./worker.ts', import.meta.url)
 /** spreads the sessions over `procs` processes so the generator is not the bottleneck */
 export async function runLoad(opt: LoadOptions): Promise<{ opt: LoadOptions } & LoadSummary> {
   const share = Math.ceil(opt.conns / opt.procs)
+  // `total` split exactly over the processes
+  const quota = (i: number) => Math.floor(opt.total / opt.procs) + (i < opt.total % opt.procs ? 1 : 0)
   const parts =
     opt.procs === 1
-      ? [await runShare(opt, share)]
+      ? [await runShare(opt, share, opt.total)]
       : await Promise.all(
           Array.from(
             { length: opt.procs },
-            () =>
+            (_, i) =>
               new Promise<RawStats>((resolve, reject) => {
-                const child = fork(workerFile, [JSON.stringify({ opt, share })])
+                const child = fork(workerFile, [JSON.stringify({ opt, share, quota: quota(i) })])
                 child.once('message', (m) => resolve(m as RawStats))
                 child.once('error', reject)
               }),

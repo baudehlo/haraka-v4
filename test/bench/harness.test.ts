@@ -95,7 +95,7 @@ describe('targets', () => {
     writeTree(root, { haraka: '', 'none/config/plugins': '' })
     const prepared = v3Target(root, bin).prepare('none', '/stats')
     assert.ok('command' in prepared)
-    assert.equal(prepared.port, 2525)
+    assert.equal(prepared.port, 40525)
     assert.deepEqual(prepared.command.args, [bin, '-c', path.join(root, 'none')])
     assert.equal(prepared.command.env?.PERFSTATS_DIR, '/stats')
     assert.deepEqual(v4Target.prepare('none', '/s'), { unavailable: 'the v4 server is not built yet' })
@@ -111,7 +111,7 @@ describe('targets', () => {
     const noop = path.join(root, 'noop50')
     assert.equal(fs.readdirSync(path.join(noop, 'plugins')).filter((f) => f.startsWith('noop_')).length, noopCount)
     assert.match(fs.readFileSync(path.join(root, 'real', 'config', 'helo.checks.ini'), 'utf8'), /forward_dns=false/)
-    assert.match(fs.readFileSync(path.join(root, 'tls', 'config', 'smtp.ini'), 'utf8'), /listen=127.0.0.1:2528/)
+    assert.match(fs.readFileSync(path.join(root, 'tls', 'config', 'smtp.ini'), 'utf8'), /listen=127.0.0.1:40528/)
     assert.ok(calls.some((c) => c[0] === 'openssl' && c.includes(path.join(root, 'tls', 'config', 'tls_key.pem'))))
     assert.ok(fs.existsSync(path.join(root, 'none', 'plugins', 'queue_drain.js')))
     calls.length = 0

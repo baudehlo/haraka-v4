@@ -2,15 +2,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ServerCommand } from './server.ts'
 import type { Target } from './targets.ts'
-import { type Instance, instances, v3Dir } from './v3.ts'
+import { type Instance, instances, listenHost, v3Dir } from './v3.ts'
 
 const repo = path.join(import.meta.dirname, '..', '..')
 export const v4Root = path.join(repo, '.work', 'bench-v4')
 export const v4Cli = path.join(repo, 'packages', 'haraka', 'src', 'cli.ts')
 const fixtures = path.join(repo, 'test', 'fixtures', 'tls')
 
-/** v4 listens in s-server's port range, one port per plugin set, so a v3 instance can stay up beside it. */
-export const v4Port = (inst: Instance) => 21500 + instances.indexOf(inst)
+/** v4 listens in the bench port range (40500–40999), one port per plugin set, so a v3 instance can stay up beside it. */
+export const v4Port = (inst: Instance) => 40500 + instances.indexOf(inst)
 
 /** v3 plugins v4 replaces natively: the `tls` plugin is STARTTLS, which the v4 listener does itself. */
 const NATIVE = new Set(['tls'])
@@ -30,7 +30,7 @@ export function writeV4Instance(inst: Instance, root = v4Root, v3Modules = path.
   const list = inst.plugins.filter((p) => !NATIVE.has(p))
   const files: Record<string, string> = {
     'log.ini': '[main]\nlevel=warn\nformat=text\n',
-    'smtp.ini': `[main]\nnodes=0\nidle_timeout=600s\n[listener:smtp]\nhost=127.0.0.1\nport=${v4Port(inst)}\ntls=${inst.tls ? 'starttls' : 'none'}\nauth=none\n`,
+    'smtp.ini': `[main]\nnodes=0\nidle_timeout=600s\n[listener:smtp]\nhost=${listenHost()}\nport=${v4Port(inst)}\ntls=${inst.tls ? 'starttls' : 'none'}\nauth=none\nmax_connections=0\nmax_connections_per_ip=0\n`,
     'http.ini': '[main]\nenabled=false\n',
     me: 'bench.local\n',
     host_list: 'example.com\n',

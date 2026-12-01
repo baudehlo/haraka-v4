@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Runs the bench suite on two EC2 instances (server and load generator) and fetches the results.
+# Every resource is tagged Project=haraka-v4-bench and Run=<run id>, and is deleted on exit, also on error or Ctrl-C.
+#
+# usage: AWS_PROFILE=… AWS_REGION=… bench/ec2/run.sh [-- extra bench/suite.ts args]
+#   BENCH_INSTANCE_TYPE  c7i.4xlarge (non-burstable, 16 vCPU)   BENCH_DATA_GB      100 (gp3, 6000 IOPS, 400 MB/s)
+#   BENCH_MAX_MINUTES    240 (instances terminate themselves)     BENCH_PRICE_HOUR   0.714 (USD, on-demand, for the estimate)
+#   BENCH_STEPS          "suite compare" (bench/suite.ts, then bench/ec2/compare.sh if present)
+#   BENCH_KEEP=1         do not terminate (debugging only; prints the cleanup command)
+set -euo pipefail
+
+: "${AWS_PROFILE:?set AWS_PROFILE}"
+: "${AWS_REGION:?set AWS_REGION}"
+export AWS_PROFILE AWS_REGION AWS_PAGER=""
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+TYPE=${BENCH_INSTANCE_TYPE:-c7i.4xlarge}
+DATA_GB=${BENCH_DATA_GB:-100}
+MAX_MINUTES=${BENCH_MAX_MINUTES:-240}
+PRICE=${BENCH_PRICE_HOUR:-0.714}
+STEPS=${BENCH_STEPS:-suite compare}
+NODE_VERSION=${BENCH_NODE_VERSION:-24.22.1}
+PROJECT=haraka-v4-bench
+RUN=hv4b-$(date -u +%Y%m%dT%H%M%SZ)
+TREE=/data/haraka-v4
+OUT="$repo/bench/results/ec2-$RUN"
+[ "${1:-}" = "--" ] && shift
+SUITE_ARGS=("$@")
+
+work=$(mktemp -d)
+sg="" pg="" key="" started=""
+log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
+
+live_ids() {
+  aws ec2 describe-instances --filters "Name=tag:$1,Values=$2" \
+    "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+    --query 'Reservations[].Instances[].InstanceId' --output text
+}
+
+cleanup() {
+  local status=$?
+  set +e
+  if [ "${BENCH_KEEP:-}" = 1 ]; then
+    log "BENCH_KEEP=1: left running. Clean up with: AWS_PROFILE=$AWS_PROFILE AWS_REGION=$AWS_REGION $0 cleanup $RUN"
+    exit $status
+  fi
+  local ids
+  ids=$(live_ids Run "$RUN")
+  if [ -n "$ids" ]; then
+    log "terminating $ids"
+    aws ec2 terminate-instances --instance-ids $ids >/dev/null
+    aws ec2 wait instance-terminated --instance-ids $ids
+  fi
+  [ -n "$sg" ] && aws ec2 delete-security-group --group-id "$sg" && log "deleted $sg"
+  [ -n "$pg" ] && aws ec2 delete-placement-group --group-name "$pg" && log "deleted $pg"
+  [ -n "$key" ] && aws ec2 delete-key-pair --key-name "$key" >/dev/null && log "deleted key $key"
+  [ -n "${SSH_AGENT_PID:-}" ] && ssh-agent -k >/dev/null
+  rm -rf "$work"
+  if [ -n "$started" ]; then
+    local mins=$(( ($(date +%s) - started) / 60 + 1 ))
+    log "instance time: 2 x ${mins} min; estimate USD $(echo "scale=2; 2 * $mins * $PRICE / 60" | bc) (+ EBS, cents)"
+  fi
+  local left
+  left=$(live_ids Project "$PROJECT")
+  log "instances tagged Project=$PROJECT still alive: ${left:-none}"
+  exit $status
+}
+
+# `run.sh cleanup <run id>`: terminate what an earlier BENCH_KEEP run left
+if [ "${1:-}" = cleanup ]; then
+  RUN=$2
+  sg=$(aws ec2 describe-security-groups --filters "Name=tag:Run,Values=$RUN" --query 'SecurityGroups[0].GroupId' --output text | grep -v None || true)
+  pg=$RUN key=$RUN
+  trap cleanup EXIT
+  exit 0
+fi
+trap cleanup EXIT INT TERM
+
+tags() { echo "ResourceType=$1,Tags=[{Key=Project,Value=$PROJECT},{Key=Run,Value=$RUN},{Key=Name,Value=$RUN-$2}]"; }
+
+log "run $RUN: $TYPE x2 in $AWS_REGION"
+ami=$(aws ssm get-parameter --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
+  --query Parameter.Value --output text)
+vpc=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text)
+myip=$(curl -fsS https://checkip.amazonaws.com)
+
+key=$RUN
+aws ec2 create-key-pair --key-name "$key" --key-type ed25519 --tag-specifications "$(tags key-pair key)" \
+  --query KeyMaterial --output text >"$work/key"
+chmod 600 "$work/key"
+eval "$(ssh-agent -s)" >/dev/null
+ssh-add -q "$work/key"
+
+sg=$(aws ec2 create-security-group --group-name "$RUN" --description "haraka v4 bench $RUN" --vpc-id "$vpc" \
+  --tag-specifications "$(tags security-group sg)" --query GroupId --output text)
+aws ec2 authorize-security-group-ingress --group-id "$sg" --protocol tcp --port 22 --cidr "$myip/32" >/dev/null
+aws ec2 authorize-security-group-ingress --group-id "$sg" --ip-permissions \
+  "IpProtocol=-1,UserIdGroupPairs=[{GroupId=$sg}]" >/dev/null
+
+pg=$RUN
+aws ec2 create-placement-group --group-name "$pg" --strategy cluster --tag-specifications "$(tags placement-group pg)" >/dev/null
+
+sed -e "s/@MAX_MINUTES@/$MAX_MINUTES/" -e "s/@NODE_VERSION@/$NODE_VERSION/" "$here/user-data.sh" >"$work/user-data"
+launch() {
+  aws ec2 run-instances --image-id "$ami" --instance-type "$TYPE" --count 1 --key-name "$key" \
+    --security-group-ids "$sg" --placement "GroupName=$pg" \
+    --instance-initiated-shutdown-behavior terminate \
+    --block-device-mappings "[{\"DeviceName\":\"/dev/sda1\",\"Ebs\":{\"VolumeSize\":30,\"VolumeType\":\"gp3\",\"DeleteOnTermination\":true}},{\"DeviceName\":\"/dev/sdf\",\"Ebs\":{\"VolumeSize\":$DATA_GB,\"VolumeType\":\"gp3\",\"Iops\":6000,\"Throughput\":400,\"DeleteOnTermination\":true}}]" \
+    --user-data "file://$work/user-data" \
+    --tag-specifications "$(tags instance "$1")" "$(tags volume "$1")" \
+    --query 'Instances[0].InstanceId' --output text
+}
+server_id=$(launch server)
+started=$(date +%s)
+loadgen_id=$(launch loadgen)
+log "instances $server_id (server) $loadgen_id (loadgen); waiting for status ok"
+aws ec2 wait instance-status-ok --instance-ids "$server_id" "$loadgen_id"
+
+ip() { aws ec2 describe-instances --instance-ids "$1" --query "Reservations[0].Instances[0].$2" --output text; }
+server_pub=$(ip "$server_id" PublicIpAddress) server_priv=$(ip "$server_id" PrivateIpAddress)
+loadgen_pub=$(ip "$loadgen_id" PublicIpAddress) loadgen_priv=$(ip "$loadgen_id" PrivateIpAddress)
+SSH=(ssh -A -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$work/known_hosts" -o ServerAliveInterval=30)
+on() { local host=$1; shift; "${SSH[@]}" "ubuntu@$host" "$@"; }
+
+for h in "$server_pub" "$loadgen_pub"; do
+  until on "$h" test -f /var/lib/cloud/bench-ready 2>/dev/null; do sleep 10; done
+  rsync -az -e "${SSH[*]}" --delete --exclude node_modules --exclude .work --exclude bench/results \
+    --exclude bench/v3/work --exclude .git "$repo/" "ubuntu@$h:$TREE/"
+  on "$h" "cd $TREE && npm ci --no-audit --no-fund >/dev/null && npm ci --prefix bench/v3 --no-audit --no-fund >/dev/null"
+done
+on "$server_pub" "cd $TREE && export BENCH_LISTEN_HOST=0.0.0.0 && node bench/lib/v3.ts && node bench/v4-setup.ts"
+on "$server_pub" "node -e 'require(\"os\").cpus().length' && uname -a && cat /proc/cpuinfo | grep -m1 'model name'" >&2
+
+mkdir -p "$OUT"
+for step in $STEPS; do
+  case $step in
+    suite)
+      log "suite on $server_priv, load from $loadgen_priv"
+      on "$server_pub" "cd $TREE && BENCH_LISTEN_HOST=0.0.0.0 node bench/suite.ts --loadgen ubuntu@$loadgen_priv \
+        --server-host $server_priv --remote-tree $TREE --out /data/results ${SUITE_ARGS[*]:-}" | tee "$OUT/suite.log" >&2
+      ;;
+    compare)
+      if [ -x "$here/compare.sh" ]; then
+        log "competitor comparison"
+        on "$server_pub" "cd $TREE && bench/ec2/compare.sh $loadgen_priv $server_priv /data/results" | tee "$OUT/compare.log" >&2
+      fi
+      ;;
+  esac
+  rsync -az -e "${SSH[*]}" "ubuntu@$server_pub:/data/results/" "$OUT/"
+done
+log "results in $OUT"

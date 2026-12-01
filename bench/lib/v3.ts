@@ -13,12 +13,15 @@ export interface Instance {
 
 export const noopCount = 50
 
+/** bench/ec2 sets 0.0.0.0, so a load generator on another host reaches the servers */
+export const listenHost = () => process.env.BENCH_LISTEN_HOST ?? '127.0.0.1'
+
 /** the plugin sets of 05 §8.4 item 2; config as in 05 §1 */
 export const instances: Instance[] = [
-  { name: 'none', port: 2525, plugins: ['perfstats', 'rcpt_to.in_host_list', 'queue_drain'] },
+  { name: 'none', port: 40525, plugins: ['perfstats', 'rcpt_to.in_host_list', 'queue_drain'] },
   {
     name: 'real',
-    port: 2526,
+    port: 40526,
     plugins: [
       'perfstats',
       'process_title',
@@ -39,7 +42,7 @@ export const instances: Instance[] = [
   },
   {
     name: 'noop50',
-    port: 2527,
+    port: 40527,
     plugins: [
       'perfstats',
       ...Array.from({ length: noopCount }, (_, i) => `noop_${i}`),
@@ -47,7 +50,7 @@ export const instances: Instance[] = [
       'queue_drain',
     ],
   },
-  { name: 'tls', port: 2528, plugins: ['perfstats', 'tls', 'rcpt_to.in_host_list', 'queue_drain'], tls: true },
+  { name: 'tls', port: 40528, plugins: ['perfstats', 'tls', 'rcpt_to.in_host_list', 'queue_drain'], tls: true },
 ]
 
 export const v3Dir = path.join(import.meta.dirname, '..', 'v3')
@@ -75,7 +78,7 @@ export function writeInstance(inst: Instance, root: string, tools: SetupTools = 
   fs.mkdirSync(plugins, { recursive: true })
   const files: Record<string, string> = {
     'log.ini': '[main]\nlevel=warn\ntimestamps=false\nformat=default\n',
-    'smtp.ini': `[main]\nlisten=127.0.0.1:${inst.port}\ninactivity_timeout=600\n`,
+    'smtp.ini': `[main]\nlisten=${listenHost()}:${inst.port}\ninactivity_timeout=600\n`,
     me: 'bench.local\n',
     host_list: 'example.com\n',
     plugins: `${inst.plugins.join('\n')}\n`,
