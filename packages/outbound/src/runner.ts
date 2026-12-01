@@ -33,6 +33,7 @@ import type { DsnAction } from './dsn.ts'
 import { type DsnSubject, notifies, queueDsn } from './dsn-queue.ts'
 import type { StsResolver } from './mta-sts.ts'
 import { resolveMx, type RouteFailure } from './mx.ts'
+import type { UnverifiedPolicy } from '@haraka/deliver'
 import { basePolicy, filterMx, type TlsSettings } from './tls-policy.ts'
 import type { TlsReportCollector } from './tls-rpt.ts'
 
@@ -59,6 +60,8 @@ export interface RunnerSettings {
   readonly delayNoticeMs: number
   readonly dsnRet: 'FULL' | 'HDRS'
   readonly dsnMaxFullBytes: number
+  /** `[dsn] unverified`: DSNs to unverified senders (docs/x-backscatter/DECISIONS.md). Default `drop`. */
+  readonly dsnUnverified?: UnverifiedPolicy
   readonly tls: TlsSettings
   /** Smarthost for every remote destination without its own relay. */
   readonly relay: RelaySettings | null

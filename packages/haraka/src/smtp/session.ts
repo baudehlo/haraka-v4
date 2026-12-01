@@ -31,11 +31,16 @@ import {
   type SmtpServerInput,
 } from '@haraka/smtp'
 import type { DriverConnection } from '@haraka/wire'
+import type { PendingMessage } from '@haraka/deliver'
 import constants from 'haraka-constants'
 import type { HarakaHooks } from '../hooks.ts'
 import type { CompatHost } from '../legacy/compat.ts'
 import { bindLegacy } from '../legacy/plugins.ts'
-import { srsReverse } from '@haraka/sieve'
+import { srsLookup } from '@haraka/sieve'
+import { recipientCheckRef } from '@haraka/deliver'
+import { dsnReporterRef } from '@haraka/outbound'
+import { jsonNotes } from '../queue-default.ts'
+import { recordSenderAuth, refusalDecision } from './backscatter.ts'
 import { mapReply } from './replies.ts'
 import type { MessageBody } from './body.ts'
 import { credentialProbe } from './credentials.ts'
@@ -490,7 +495,7 @@ export class SessionDriver implements CompatHost {
     const srs = this.#rt.srs
     if (srs !== null && /^SRS[01][=+-]/i.test(String(rcpt.user)) && String(rcpt.host).toLowerCase() === srs.domain) {
       // a bounce to a sender we rewrote when forwarding: it goes back to the original sender
-      const original = srsReverse(rcpt.address, srs)
+      const original = srsLookup(rcpt.address, srs)
       if (original === null) {
         return {
           decision: {
@@ -502,8 +507,20 @@ export class SessionDriver implements CompatHost {
           decidedBy: by('default'),
         }
       }
+      if (!original.verified && (this.#rt.services.find(dsnReporterRef)?.unverified ?? 'drop') === 'drop') {
+        this.#log.notice(`bounce to ${original.address} refused: the forwarded message's sender was not verified`)
+        return {
+          decision: {
+            action: 'reject',
+            code: 550,
+            enhanced: '5.7.1',
+            text: `${rcpt.format()} Bounces to this address are not relayed`,
+          },
+          decidedBy: by('default'),
+        }
+      }
       const list = txn.legacy.rcpt_to as Address[]
-      const to = toAddress(original)
+      const to = toAddress(original.address)
       txn.envelope.replaceRecipient(list.lastIndexOf(rcpt), to)
       ;(txn.meta.get(to) as RecipientMeta).status = 'accepted'
       return { decision: { action: 'accept' }, decidedBy: by('default') }
@@ -518,8 +535,45 @@ export class SessionDriver implements CompatHost {
         decidedBy: by('default'),
       }
     }
+    if (kind === 'local') {
+      const refused = await this.#refusal(rcpt, null)
+      if (refused !== null) return { decision: refusalDecision(refused), decidedBy: by('default') }
+    }
     ;(txn.meta.get(rcpt) as RecipientMeta).scopeDomain = host as DomainName
     return { decision: { action: 'accept' }, decidedBy: by('default') }
+  }
+
+  /** What the delivery step would certainly refuse (docs/x-backscatter D2); a failing check refuses nothing. */
+  async #refusal(rcpt: Address, message: PendingMessage | null): Promise<Reply | null> {
+    const check = this.#rt.services.find(recipientCheckRef)
+    if (check === undefined) return null
+    try {
+      return await check.refusal({ rcpt, message, log: this.#log, signal: this.#conn.signal })
+    } catch (err) {
+      this.#log.warn(`recipient check for ${rcpt.address} failed, accepting: ${(err as Error).message}`)
+      return null
+    }
+  }
+
+  /**
+   * End of DATA for one local recipient on an unauthenticated session: refused now when delivery would refuse it
+   * (quota with the message size, the recipient's Sieve reject/ereject, RFC 5429 §2.1.1), so no bounce follows.
+   * Transactions with more recipients are accepted and refusals at delivery go through the DSN rule (D3).
+   */
+  async #refusedAtData(txn: SmtpTransaction): Promise<boolean> {
+    const accepted = txn.rcpts.filter((r) => r.status === 'accepted')
+    const rcpt = accepted[0]
+    if (txn.relaying || accepted.length !== 1 || rcpt === undefined) return false
+    if ((await this.#rt.rules.domain(String(rcpt.address.host).toLowerCase(), this.#conn.signal)) !== 'local')
+      return false
+    const chunks = [await (txn.body as MessageBody).bytes()]
+    const message = { mailFrom: txn.mailFrom as Address, chunks, notes: jsonNotes(txn.notes.legacy) }
+    const refused = await this.#refusal(rcpt.address, message)
+    if (refused === null) return false
+    this.#log.info(`message refused for ${rcpt.address.address}: ${refused.code} ${refused.lines.join(' ')}`)
+    this.#submit(refused)
+    await this.#finish('rejected')
+    return true
   }
 
   #rcptDone(txn: SmtpTransaction, rcpt: Address, reply: Reply): void {
@@ -607,6 +661,8 @@ export class SessionDriver implements CompatHost {
       return this.#finish(m.reply.code < 500 ? 'tempfailed' : 'rejected')
     }
     this.#record('data_post', post.decision, post.decidedBy, null)
+    recordSenderAuth(s, txn)
+    if (await this.#refusedAtData(txn)) return
     await this.#queue(txn)
   }
 

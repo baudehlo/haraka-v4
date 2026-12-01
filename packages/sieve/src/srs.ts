@@ -32,6 +32,12 @@ function stampAge(tt: string, now: number): number | null {
   return (Math.floor(now / DAY_MS) - then + 1024) % 1024
 }
 
+/**
+ * The HMAC key: a sender that was not verified (docs/x-backscatter) gets addresses under a derived key, so a bounce to
+ * one can be told apart and refused without keeping state. The address format stays the same.
+ */
+const keyOf = (secret: string, verified: boolean) => (verified ? secret : `${secret}\0unverified`)
+
 function hash(secret: string, ...parts: string[]): string {
   return createHmac('sha1', secret).update(parts.join('').toLowerCase()).digest('base64').slice(0, 4)
 }
@@ -39,8 +45,10 @@ function hash(secret: string, ...parts: string[]): string {
 const same = (a: string, b: string) =>
   a.length === b.length && timingSafeEqual(Buffer.from(a.toLowerCase()), Buffer.from(b.toLowerCase()))
 
-export function srsForward(sender: string, opts: SrsOptions): string {
+/** `verified`: whether the forwarded message's envelope sender was verified; bounces to it are relayed only then. */
+export function srsForward(sender: string, opts: SrsOptions, verified = true): string {
   if (!sender) return sender
+  const secret = keyOf(opts.secret, verified)
   const at = sender.lastIndexOf('@')
   if (at < 0) return sender
   const local = sender.slice(0, at)
@@ -49,34 +57,45 @@ export function srsForward(sender: string, opts: SrsOptions): string {
   const m0 = /^SRS0([=+-])(.*)$/i.exec(local)
   if (m0) {
     const rest = m0[2] as string
-    return `SRS1=${hash(opts.secret, domain, rest)}=${domain}==${rest}@${opts.domain}`
+    return `SRS1=${hash(secret, domain, rest)}=${domain}==${rest}@${opts.domain}`
   }
   const m1 = /^SRS1[=+-][^=]{4}=([^=]+)==(.*)$/i.exec(local)
   if (m1) {
     const [, host, rest] = m1 as unknown as [string, string, string]
-    return `SRS1=${hash(opts.secret, host, rest)}=${host}==${rest}@${opts.domain}`
+    return `SRS1=${hash(secret, host, rest)}=${host}==${rest}@${opts.domain}`
   }
   const tt = stamp((opts.now ?? Date.now)())
-  return `SRS0=${hash(opts.secret, tt, domain, local)}=${tt}=${domain}=${local}@${opts.domain}`
+  return `SRS0=${hash(secret, tt, domain, local)}=${tt}=${domain}=${local}@${opts.domain}`
 }
 
 /** The address a bounce to a rewritten sender goes to; null when it is not ours, forged or expired. */
 export function srsReverse(address: string, opts: SrsOptions): string | null {
+  return srsLookup(address, opts)?.address ?? null
+}
+
+/** `srsReverse` plus whether the original sender was verified when the message was forwarded. */
+export function srsLookup(
+  address: string,
+  opts: SrsOptions,
+): { readonly address: string; readonly verified: boolean } | null {
   const at = address.lastIndexOf('@')
   if (at < 0 || address.slice(at + 1).toLowerCase() !== opts.domain.toLowerCase()) return null
   const local = address.slice(0, at)
   const now = (opts.now ?? Date.now)()
+  const signedBy = (h: string, ...parts: string[]): boolean | null =>
+    same(h, hash(opts.secret, ...parts)) ? true : same(h, hash(keyOf(opts.secret, false), ...parts)) ? false : null
   const m1 = /^SRS1[=+-]([^=]{4})=([^=]+)==(.*)$/i.exec(local)
   if (m1) {
     const [, h, host, rest] = m1 as unknown as [string, string, string, string]
-    if (!same(h, hash(opts.secret, host, rest))) return null
-    return `SRS0=${rest}@${host}`
+    const verified = signedBy(h, host, rest)
+    return verified === null ? null : { address: `SRS0=${rest}@${host}`, verified }
   }
   const m0 = /^SRS0[=+-]([^=]{4})=([^=]{2})=([^=]+)=(.+)$/i.exec(local)
   if (!m0) return null
   const [, h, tt, domain, user] = m0 as unknown as [string, string, string, string, string]
-  if (!same(h, hash(opts.secret, tt, domain, user))) return null
+  const verified = signedBy(h, tt, domain, user)
+  if (verified === null) return null
   const age = stampAge(tt, now)
   if (age === null || age > (opts.maxAgeDays ?? 21)) return null
-  return `${user}@${domain}`
+  return { address: `${user}@${domain}`, verified }
 }

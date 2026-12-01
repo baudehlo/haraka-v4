@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { AccountId, Address, Cancellable, DomainName, PrincipalId, QueueId, TraceId } from '@haraka/core'
-import type { ForwardRequest } from '@haraka/deliver'
+import { type ForwardRequest, senderVerified } from '@haraka/deliver'
 import type { Destination, QueueStore } from '@haraka/queue'
 import { type SrsOptions, srsForward } from './srs.ts'
 import type { OutgoingMessage } from './vacation.ts'
@@ -79,7 +79,10 @@ export function createQueueForward(
   return async (req, signal) => {
     const sender = req.item.mailFrom.address
     const domain = sender.slice(sender.lastIndexOf('@') + 1)
-    const rewritten = opts.srs && sender && !(await opts.srs.local?.(domain)) ? srsForward(sender, opts.srs) : sender
+    const rewritten =
+      opts.srs && sender && !(await opts.srs.local?.(domain))
+        ? srsForward(sender, opts.srs, senderVerified(req.item))
+        : sender
     const mark = req.reason === 'redirect' && req.account ? `${REDIRECT_HEADER}: ${req.account}\r\n` : ''
     const items = await queueOf(opts).enqueue(
       {

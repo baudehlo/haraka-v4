@@ -1,6 +1,12 @@
 import { directoryServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
-import { createDeliverService, createLmtpHandler, sharedFolders, startLocalDelivery } from '@haraka/deliver'
+import {
+  createDeliverService,
+  createLmtpHandler,
+  recipientCheckRef,
+  sharedFolders,
+  startLocalDelivery,
+} from '@haraka/deliver'
 import { DEFAULT_NAMESPACES } from '@haraka/imap/namespace'
 import { dsnReporterRef } from '@haraka/outbound'
 import { sieveDeliverySeams } from '@haraka/sieve'
@@ -56,6 +62,7 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     sieve: seams.sieve,
     forward: seams.forward,
     shared,
+    unverified: () => ctx.services.find(dsnReporterRef)?.unverified ?? 'drop',
   })
   let worker: ReturnType<typeof startLocalDelivery> | null = null
   const tcp: TcpMount[] =
@@ -65,6 +72,8 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
   return {
     name: 'deliver',
     tcp,
+    // the SMTP session refuses at RCPT and end of DATA what delivery would refuse (docs/x-backscatter D2)
+    provides: [{ ref: recipientCheckRef, impl: deliver }],
     async start() {
       if (queue === undefined) return
       const dsn = ctx.services.find(dsnReporterRef)
