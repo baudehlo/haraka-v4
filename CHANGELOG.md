@@ -108,6 +108,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(store): checkSubmission, one send-as rule
 - feat(deliver): Sieve fileinto into shared mailboxes
 - feat(webmail): sharing: shared folders, Share dialog, delegation
+- feat(webmail): context menus everywhere
 - feat: add examples/clients and npm run dev:clients
 - feat(haraka): allow address lists in listener host
 - feat(haraka): add http.ini access_log
