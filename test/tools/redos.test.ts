@@ -20,6 +20,11 @@ describe('regexLiterals', () => {
       'const e = x.y / 2 + (z) / 3',
       'if (ok) return /four/.test(s)',
       'const f = typeof /five/',
+      "const g = new RegExp('six\\\\d+$', 'i')",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: TypeScript source under test
+      'const h = new RegExp(`<${name}>seven${{ a: 1 }.a}`)',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: TypeScript source under test
+      'const j = new RegExp(`${`nested`}`)',
     ].join('\n')
     assert.deepEqual(
       regexLiterals(code, 'f.ts').map((l) => [l.line, l.source, l.flags]),
@@ -29,6 +34,8 @@ describe('regexLiterals', () => {
         [4, 'three', ''],
         [7, 'four', ''],
         [8, 'five', ''],
+        [9, 'six\\d+$', ''],
+        [10, '<x>sevenx', ''],
       ],
     )
   })

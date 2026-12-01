@@ -75,9 +75,10 @@ describe('content lines', () => {
     assert.equal(parseContentLine(`X-A${many}:x`, 1).params.length, 100_000)
     const cal = parseICalendar(enc(`BEGIN:VCALENDAR\r\nX-A;P=a,b;Q=c;P=d${many}:x\r\nEND:VCALENDAR\r\n`))
     const merged = cal[1].find((x) => x[0] === 'x-a')
-    const p = (merged?.[1] as Record<string, string[]>).p as string[]
+    const params = (merged as readonly unknown[])[1] as Record<string, string | string[]>
+    const p = params.p as string[]
     assert.deepEqual([p.length, ...p.slice(0, 4)], [100_003, 'a', 'b', 'd', '1'])
-    assert.equal((merged?.[1] as Record<string, string>).q, 'c')
+    assert.equal(params.q, 'c')
   })
 
   it('accepts HTAB and C1 code points, which the grammars allow', () => {

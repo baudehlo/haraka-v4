@@ -24,6 +24,7 @@ covers every site. Findings stay in this repo (no public issues).
 | SI-8 | Medium (5.8) | Outbound tried every MX host and address the recipient domain's DNS listed | Fixed: `mx_address_limit` (RFC 5321 §5.1) |
 | SI-9 | Low (3.7) | Milter modifications collected without a bound; packets re-joined per chunk | Fixed: 64 MiB per reply; linear packet reader |
 | SI-10 | High (7.5) | Quadratic parsing of repeated iCalendar/vCard parameters and of XML attributes (iMIP from anyone) | Fixed: append in place, sticky parameter regex, Set of attribute names |
+| SI-11 | High (7.5) | Regexes compiled at runtime from untrusted or templated patterns: Autodiscover (cubic, unauthenticated), IMAP LIST (exponential), MTA Hooks grants | Fixed: string scan, RE2, greedy glob; the gate now reads `new RegExp` templates |
 | SI-3 | Low (4.3) | JMAP methods that ignored `maxObjectsInGet`/`maxObjectsInSet` | Fixed: checked once in dispatch for every method |
 
 
@@ -270,3 +271,24 @@ covers every site. Findings stay in this repo (no public issues).
   (`FREQ=SECONDLY` with 300 overrides, or every BYxxx list at its maximum).
 - **Residual risk:** that 1.5 s per object is CPU one iMIP message can still ask for; a per-message budget across the
   parse (instead of per expansion) would lower it.
+
+## SI-11 Regular expressions built at runtime — High
+
+- **CVSS 3.1:** Autodiscover AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H = 7.5; IMAP LIST AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H
+  = 6.5; MTA Hooks AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L = 3.7 (the hook server is operator-configured).
+- **Class:** `new RegExp(...)` patterns, which the SI-1 gate did not see.
+  - `POST /autodiscover/autodiscover.xml` (no login) matched each field with
+    `<(?:\w+:)?NAME>\s*([^<]*?)\s*</(?:\w+:)?NAME>`: cubic in a run of white space. Measured 1.4 s for 2,000 tabs and
+    11 s for 4,000; the 64 KiB body allows about 64,000, i.e. hours of a blocked event loop per request.
+  - IMAP `LIST`/`LSUB` turned the client's pattern into a backtracking regex (`*` → `.*`): `*a*a…*a*b` (40 stars)
+    against a mailbox the same user named with 200 `a`s needs about 10^50 steps.
+  - MTA Hooks grant and `values` wildcards (`*` → `.*`) had the same shape.
+- **Fix:** Autodiscover reads each element by a scan from the start tag to the next `<`; IMAP matches LIST patterns
+  with RE2 (`re2js`, MIT, already used by Sieve; linear time; a pattern RE2 refuses as too large matches nothing);
+  the MTA Hooks wildcard is a greedy left-to-right search of its literal pieces.
+- **Gate extended:** `tools/redos/extract.ts` now also reads `new RegExp('…')` and `` new RegExp(`…`) `` patterns,
+  each `${…}` read as `x`, so a templated pattern like the Autodiscover one is checked by recheck too. Patterns built
+  piece by piece in code (as IMAP's was) stay outside it.
+- **Tests:** `packages/autoconfig/test/formats.test.ts` `POX requests…` (60,000 tabs); `packages/imap/test/session.test.ts`
+  `matches LIST patterns in linear time`; `packages/external/test/mtahooks-units.test.ts` (hostile wildcard);
+  `test/tools/redos.test.ts` (templated patterns are extracted).

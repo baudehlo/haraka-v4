@@ -35,7 +35,10 @@ export function jcalParams(raw: readonly RawParam[]): { params: JCalParameters; 
       continue
     }
     let list = lists.get(p.name)
-    if (list === undefined) lists.set(p.name, (list = []))
+    if (list === undefined) {
+      list = []
+      lists.set(p.name, list)
+    }
     for (const v of p.values) list.push(v)
   }
   const params: Record<string, string | string[]> = {}

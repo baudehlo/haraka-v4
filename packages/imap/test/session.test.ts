@@ -164,6 +164,22 @@ describe('imap session: mailboxes', () => {
     await server.close()
   })
 
+  it('matches LIST patterns in linear time; a pattern too long for RE2 matches nothing', async () => {
+    const long = 'a'.repeat(200)
+    assert.match(last(await c.run(`CREATE ${long}`)), /OK/)
+    // a backtracking regex needs about 10^50 steps for this pattern against that name
+    const none = await c.run(`LIST "" ${'*a'.repeat(40)}*b`)
+    assert.equal(none.length, 1)
+    assert.match(last(none), /OK/)
+    const hit = await c.run(`LIST "" ${'*a'.repeat(40)}*`)
+    assert.ok(
+      hit.some((l) => l.endsWith(`"/" ${long}`)),
+      hit.join('\n'),
+    )
+    assert.match(last(await c.run(`LIST "" "${'%*'.repeat(20_000)}x"`)), /OK/)
+    assert.match(last(await c.run(`DELETE ${long}`)), /OK/)
+  })
+
   it('creates, lists, renames, subscribes and deletes', async () => {
     assert.match(last(await c.run('CREATE Work/Projects/')), /OK/)
     assert.match(last(await c.run('CREATE INBOX')), /NO \[ALREADYEXISTS\]/)
