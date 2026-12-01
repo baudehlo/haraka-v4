@@ -215,6 +215,8 @@ Secrets can come from the environment instead: `url = ${env:DATABASE_URL}`, or o
 
 ## Upgrading from Haraka v3
 
+The full upgrade guide is [packages/haraka/v3-to-v4.md](../../packages/haraka/v3-to-v4.md). In short:
+
 - v3 plugins run unchanged through the legacy layer: list them in `config/plugins` as before.
 - A plugin that throws or rejects now gives a temporary failure (`451`/`421`), so mail is retried, not lost. Set
   `on_error = continue` for a plugin to keep v3's behaviour.
