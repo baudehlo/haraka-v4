@@ -573,7 +573,8 @@ describe('free-busy-query (RFC 4791 §7.10)', () => {
     const body = (await res.text()).replace(/\r\n /g, '')
     assert.match(body, /FREEBUSY;FBTYPE=BUSY:20260302T090000Z\/20260302T103000Z\r\n/)
     assert.match(body, /FREEBUSY;FBTYPE=BUSY-TENTATIVE:20260302T120000Z\/20260302T123000Z\r\n/)
-    assert.doesNotMatch(body, /1500/)
+    // only FREEBUSY lines: DTSTAMP is the current time and may contain 1500
+    assert.doesNotMatch(body, /FREEBUSY[^\r\n]*1500/)
     assert.match(body, /DTSTART:20260302T000000Z/)
   })
 
