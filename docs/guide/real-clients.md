@@ -134,6 +134,9 @@ SSL/TLS, same login. Push: Settings → folders → push for Inbox (uses IDLE).
 
 ## Checklist
 
+Verified on 2026-12-01: macOS and iOS Mail, Calendar and Contacts, and the webmail. Thunderbird (desktop and
+Android), K-9 and DAVx⁵ have not been run against this setup yet; reports welcome.
+
 Do each mail item in every mail client you set up; do the calendar and contacts items in Apple Calendar/Contacts,
 DAVx⁵ and the webmail. "Look for" is what success looks like; "logs" is where a failure shows.
 

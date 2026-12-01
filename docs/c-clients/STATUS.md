@@ -18,6 +18,13 @@ Branch `c-clients`. Owns `examples/clients/**`, `docs/guide/real-clients.md`, th
   (`packages/auth/test/log-ids.test.ts`), IMAP IDLE logged (`packages/imap/test/session-multi.test.ts`).
 - Guide: `docs/guide/real-clients.md` (setup per client, checklist, where to look in logs).
 
+## Verified clients (2026-12-01, Matt)
+
+- Verified by hand: macOS and iOS Mail, Calendar and Contacts (iOS 27.2.1, IMAPS through the 993 redirect), and the
+  webmail.
+- Not tested: Android (DAVx⁵, Thunderbird for Android / K-9) and desktop Thunderbird; left to the community. Their
+  checklist sections in docs/guide/real-clients.md are unverified.
+
 ## Client findings
 
 ### iOS 27.2.1 Mail needs IMAPS on 993 (2026-12-01)
