@@ -91,6 +91,18 @@ Severity is CVSS-style reasoning: who can reach it, what they gain, what they ne
   cached submitter; relaying from other sources (a v3 relay ACL at connect) stays, as in v3.
 - **Tests:** haraka/test/session.test.ts `STARTTLS discards relaying that AUTH granted before it` (failed before: 250).
 
+## F6 OAuth authorize errors redirect to any registered URI (open redirector) — low
+
+- **Class:** a redirect from this origin to a URI that someone other than the operator chose, without user action.
+- **Root cause:** `/oauth/authorize` answered request errors (`unsupported_response_type`, `invalid_request`,
+  `invalid_target`, `invalid_scope`) with a 303 to the client's redirect URI before the user saw anything. Anyone can
+  register a client with any https redirect URI (RFC 7591 DCR, or a CIMD document), so
+  `https://mail.example/oauth/authorize?client_id=…&response_type=x` bounced a victim to any site from the mail domain.
+- **Fix:** RFC 9700 §4.11.2: errors before the user acts are an error page (400). Redirects happen only after the
+  consent form: the code, or `access_denied` when the user denies or ticks nothing.
+- **Tests:** auth/test/oauth.test.ts `refuses bad authorization requests without redirecting anywhere` (asserts no
+  Location for each error; failed before).
+
 ## Checked and sound
 
 | Area | Why it holds | Evidence |

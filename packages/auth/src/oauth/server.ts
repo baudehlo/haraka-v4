@@ -362,8 +362,10 @@ export class OAuthServer {
     if (!redirectMatches(client.redirect_uris, redirectUri))
       return this.#page((n) => errorPage(n, 'The redirect URI is not registered for this client.'), 400)
     const state = q.get('state')
+    // RFC 9700 §4.11.2: an error before the user acted is a page, never a redirect: anyone can register a client (DCR,
+    // CIMD) with any redirect URI, which would make this an open redirector
     const fail = (error: string, description: string) =>
-      this.#redirect(request, redirectUri, { error, error_description: description, state })
+      this.#page((n) => errorPage(n, `${description} (${error})`), 400)
     if (q.get('response_type') !== 'code') return fail('unsupported_response_type', 'response_type must be code')
     const challenge = q.get('code_challenge')
     if (!challenge || q.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(challenge))

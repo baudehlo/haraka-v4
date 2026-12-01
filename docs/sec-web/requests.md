@@ -8,6 +8,7 @@
 - fix(webmail): safe percent-decoding, remote URLs
 - fix(mailauth): parse authserv-id when removing
 - fix(smtp): STARTTLS drops AUTH relaying
+- fix(oauth): no redirect on authorize errors
 
 ## Shared files touched (minimal)
 

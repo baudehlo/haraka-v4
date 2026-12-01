@@ -274,7 +274,7 @@ describe('OAuth 2.1 authorization server', () => {
     )
   })
 
-  it('refuses bad authorization requests without redirecting to unknown places', async () => {
+  it('refuses bad authorization requests without redirecting anywhere', async () => {
     const clientId = await register()
     const { challenge } = pkce()
     const cookie = await login('alice@example.com', 'alice-password')
@@ -287,8 +287,12 @@ describe('OAuth 2.1 authorization server', () => {
       (await page(authorizeUrl(clientId, challenge, { redirect_uri: 'https://evil.example/cb' }))).text,
       /redirect URI/,
     )
-    const errorOf = async (extra: Record<string, string>) =>
-      new URL((await page(authorizeUrl(clientId, challenge, extra))).location as string).searchParams.get('error')
+    const errorOf = async (extra: Record<string, string>) => {
+      const r = await page(authorizeUrl(clientId, challenge, extra))
+      assert.equal(r.location, null, 'an error before consent never redirects (RFC 9700 §4.11.2)')
+      assert.equal(r.status, 400)
+      return /\((\w+)\)<\/p>/.exec(r.text)?.[1]
+    }
     assert.equal(await errorOf({ response_type: 'token' }), 'unsupported_response_type')
     assert.equal(await errorOf({ code_challenge_method: 'plain' }), 'invalid_request')
     assert.equal(await errorOf({ resource: 'https://other.example/x' }), 'invalid_target')
