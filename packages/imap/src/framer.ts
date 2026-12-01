@@ -57,6 +57,8 @@ export interface Framer {
   /** Sync: nothing was sent, drop to the next line. Non-sync: swallow n bytes. */
   rejectLiteral(): void
   setMode(mode: FramerMode): void
+  /** The bytes held but not yet framed, leaving the framer empty (they follow COMPRESS and are compressed). */
+  take(): Uint8Array
 }
 
 export type FramerFactory = (limits: FramerLimits) => Framer
@@ -198,6 +200,15 @@ class ImapFramer implements Framer {
 
   setMode(mode: FramerMode): void {
     this.#mode = mode
+  }
+
+  take(): Uint8Array {
+    const rest = concat([...this.#line, this.#buf.subarray(this.#pos)])
+    this.#buf = EMPTY
+    this.#pos = 0
+    this.#line = []
+    this.#lineBytes = 0
+    return rest
   }
 
   #decision(name: string): State & { kind: 'decide' } {

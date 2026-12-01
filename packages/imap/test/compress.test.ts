@@ -182,6 +182,36 @@ describe('imap COMPRESS=DEFLATE (RFC 4978) over the wire driver', () => {
     c.close()
   })
 
+  it('inflates a command the client sent right behind COMPRESS, in the same read (iOS Mail)', async () => {
+    const socket = net.connect(server.port, '127.0.0.1')
+    let plain = ''
+    let compressed: zlib.InflateRaw | null = null
+    socket.on('data', (d: Buffer) => {
+      if (compressed) return void compressed.write(d)
+      plain += d.toString('latin1')
+      const ok = plain.indexOf('b OK')
+      if (ok < 0) return
+      const end = plain.indexOf('\r\n', ok) + 2
+      compressed = zlib.createInflateRaw()
+      compressed.on('data', (z: Buffer) => {
+        plain += z.toString('latin1')
+      })
+      compressed.write(Buffer.from(plain.slice(end), 'latin1'))
+      plain = plain.slice(0, end)
+    })
+    const until = async (text: string) => {
+      for (let i = 0; i < 200 && !plain.includes(text); i++) await new Promise((r) => setTimeout(r, 10))
+      assert.ok(plain.includes(text), plain)
+    }
+    await until('* OK')
+    socket.write('a LOGIN alice pw\r\n')
+    await until('a OK')
+    const behind = zlib.deflateRawSync('c NOOP\r\n', { finishFlush: zlib.constants.Z_SYNC_FLUSH })
+    socket.write(Buffer.concat([Buffer.from('b COMPRESS DEFLATE\r\n'), behind]))
+    await until('c OK')
+    socket.destroy()
+  })
+
   it('pushes an IDLE update promptly: each response is sync-flushed', async (t) => {
     const { c } = await compressed(server)
     await c.run('SELECT INBOX')
