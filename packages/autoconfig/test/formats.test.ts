@@ -129,6 +129,12 @@ test('POX requests with prefixed tags; missing fields are null', () => {
     email: 'x@y.org',
     schema: null,
   })
+  // the first element whose next tag closes it; an unclosed one is skipped
+  assert.equal(parsePoxRequest('<EMailAddress>a<b/><EMailAddress>c@d.org</EMailAddress>').email, 'c@d.org')
+  assert.equal(parsePoxRequest('<EMailAddress> tail').email, null)
+  // cubic before: one regex over the whole element backtracked through every split of the white space
+  const ws = '\t'.repeat(30_000)
+  assert.equal(parsePoxRequest(`<EMailAddress>${ws}${ws}<EMailAddress></EMailAddress>`).email, '')
 })
 
 test('autoconfig.ini hot-reloads into the settings', async (t) => {

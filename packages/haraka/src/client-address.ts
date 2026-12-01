@@ -20,6 +20,12 @@ function nodeAddress(value: string): string | null {
 
 const trusted = (list: BlockList, ip: string) => list.check(ip, isIP(ip) === 6 ? 'ipv6' : 'ipv4')
 
+/** Whether a socket peer is one of `trusted_proxies`. */
+export const isTrustedProxy = (peer: string, trust: ProxyTrust | null): boolean => {
+  const ip = unmapped(peer)
+  return trust !== null && isIP(ip) !== 0 && trusted(trust.proxies, ip)
+}
+
 /** The CIDRs of `trusted_proxies`; null when empty (proxy headers are then never read). */
 export function proxyTrust(cidrs: readonly string[], header: ProxyTrust['header']): ProxyTrust | null {
   if (cidrs.length === 0) return null
@@ -88,7 +94,7 @@ export function clientAddress(
   trust: ProxyTrust | null,
 ): HttpClient {
   let ip = unmapped(peer)
-  if (!trust || !isIP(ip) || !trusted(trust.proxies, ip)) return { ip, secure: socketSecure }
+  if (!trust || !isTrustedProxy(ip, trust)) return { ip, secure: socketSecure }
   const hops =
     trust.header === 'forwarded'
       ? forwardedHops(headers.forwarded ?? [])

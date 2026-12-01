@@ -93,7 +93,9 @@ Clean-room: read only RFCs (4422, 4511, 4513, 5530, 6455, 6749, 7239, 9700) and 
   request and per upgrade and hands it to: the operator check (`authorize`), every mount (`HttpClient`: auth
   throttling and bans, Basic's TLS rule, OAuth DCR budget, DAV), the request URL's scheme (Origin checks), the access
   log and JMAP's WebSocket upgrade.
-- **Sites.** `startHttp` (requests and upgrades), `create-server.ts` `authorize`, `jmap` `upgrade`. MCP rate limits
+- **Sites.** `startHttp` (requests and upgrades), `create-server.ts` `authorize`, `jmap` `upgrade`. The per-address
+  connection cap (`max_connections_per_ip`, sec-input) counts sockets, so it exempts trusted proxies (`isTrustedProxy`):
+  a proxy carries many clients, whose addresses auth throttling and bans count. MCP rate limits
   are keyed by OAuth grant, not address: nothing to change.
 - **Tests.** `packages/haraka/test/trusted-proxies.test.ts`: no setting (headers ignored), untrusted peer, spoofed
   left entries, chains, an untrusted hop inside a chain, malformed and hidden hops, port forms, IPv6 and mapped

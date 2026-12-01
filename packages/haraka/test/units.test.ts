@@ -133,6 +133,27 @@ describe('message body', () => {
     const lf = bodyOf('\r\nx\r\n')
     assert.equal(await text(lf.stream({ skipHeaders: true, lineEndings: 'lf', endingDot: true })), 'x\n.\n')
   })
+
+  it('finds the blank line one byte at a time, and scans a long header block in linear time', async () => {
+    const bytes = bodyOf(...'\r\nb'.split(''))
+    assert.equal(await text(bytes.stream({ skipHeaders: true })), 'b')
+    const split = bodyOf(...'A: 1\r\n\r\nb'.split(''))
+    assert.equal(split.headers.first('a'), '1')
+    assert.equal(await text(split.stream({ skipHeaders: true })), 'b')
+    // quadratic before: every chunk re-read the whole head (about 8 GB of copying for this one)
+    const long = new MessageBody()
+    const line = Buffer.from(`X-Long: ${'x'.repeat(54)}\r\n`)
+    for (let i = 0; i < (1 << 20) / 64; i++) long.push(line)
+    long.push(Buffer.from('\r\nbody'))
+    long.end()
+    assert.equal(long.headers.get('x-long').length, (1 << 20) / 64)
+    // a blank line past the 1 MiB head limit is body: the whole message is header text
+    const past = new MessageBody()
+    for (let i = 0; i < (1 << 20) / 64 + 1; i++) past.push(line)
+    past.push(Buffer.from('\r\nbody'))
+    past.end()
+    assert.equal(await text(past.stream({ skipHeaders: true, edited: false })), '')
+  })
 })
 
 describe('reply mapping (00 §3.2.2)', () => {

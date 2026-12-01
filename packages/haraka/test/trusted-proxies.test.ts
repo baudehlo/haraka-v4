@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -117,7 +118,15 @@ describe('behind a trusted proxy', () => {
         services: ['@haraka/auth', 'store', '@haraka/jmap'],
         me: 'mail.suite.test',
         ban: { main: { allowlist: ['192.0.2.0/24'], ip_threshold: 3 } },
-        http: { main: { host: '127.0.0.1', port: 0, access_log: true, trusted_proxies: ['127.0.0.1'] } },
+        http: {
+          main: {
+            host: '127.0.0.1',
+            port: 0,
+            access_log: true,
+            trusted_proxies: ['127.0.0.1'],
+            max_connections_per_ip: 1,
+          },
+        },
         store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
         auth: {
           main: { scrypt_cost: 10, scram_iterations: 4096 },
@@ -168,5 +177,27 @@ describe('behind a trusted proxy', () => {
       records.some((r) => /GET \/jmap\/session 200 .*ip=203\.0\.113\.10$/.test(r.msg)),
       'the access log',
     )
+  })
+
+  test('a trusted proxy is not held to the per-address connection cap', async () => {
+    const open = (): Promise<net.Socket> =>
+      new Promise((resolve, reject) => {
+        const s = net.connect(port, '127.0.0.1', () => resolve(s))
+        s.on('error', reject)
+      })
+    const a = await open()
+    const b = await open()
+    const answer = (s: net.Socket) =>
+      new Promise<string>((resolve) => {
+        let buf = ''
+        s.on('data', (d) => {
+          buf += d
+          if (buf.includes('\r\n\r\n')) resolve(buf.slice(0, 12))
+        })
+        s.write('GET /jmap/session HTTP/1.1\r\nhost: x\r\nx-forwarded-for: 203.0.113.20\r\n\r\n')
+      })
+    assert.deepEqual(await Promise.all([answer(a), answer(b)]), ['HTTP/1.1 401', 'HTTP/1.1 401'])
+    a.destroy()
+    b.destroy()
   })
 })

@@ -137,6 +137,21 @@ describe('ManageSieve engine', () => {
     )
   })
 
+  it('counts every literal of a command against one budget; 8 KiB before authentication', () => {
+    const lit = (n: number) => `{${n}+}\r\n${'a'.repeat(n)}`
+    const many = drive([b(`AUTHENTICATE "PLAIN" ${lit(5000)} ${lit(5000)}\r\nNOOP\r\n`)], {})
+    assert.deepEqual(
+      many.evs.map((e) => (e.type === 'protocol-error' ? e.message : e.type === 'command' ? e.command.name : e.type)),
+      ['literals of 10000 octets in one command are more than 8192', 'NOOP'],
+    )
+    assert.equal(many.engine.buffered, 0)
+    const one = drive([b(`NOOP ${lit(8193)}\r\n`)], {})
+    assert.deepEqual(
+      one.evs.map((e) => (e.type === 'protocol-error' ? e.message : e.type)),
+      ['literal of 8193 octets is larger than 8192'],
+    )
+  })
+
   it('stops at an overlong line, in command and SASL mode', () => {
     const long = drive([b(`NOOP "${'x'.repeat(30)}"\r\nNOOP\r\n`)], { maxLineBytes: 20 })
     assert.deepEqual(

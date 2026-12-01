@@ -5,7 +5,8 @@ import tls from 'node:tls'
 import type { AddressInfo } from 'node:net'
 import { type Duplex, Readable } from 'node:stream'
 import type { CertStore, Logger, SessionId } from '@haraka/core'
-import { clientAddress, type ProxyTrust } from './client-address.ts'
+import { addressKey, normaliseIp } from '@haraka/wire'
+import { clientAddress, isTrustedProxy, type ProxyTrust } from './client-address.ts'
 import type { HttpClient, HttpMount } from './service.ts'
 
 /** Checks the credentials an `operator` or `user` mount needs; null = allowed, else the refusal to send. */
@@ -27,6 +28,10 @@ export interface HttpListenerOptions {
   readonly log: Logger
   /** One line per request: method, path (no query), status, time, Basic user and client, by connection id. */
   readonly accessLog?: boolean
+  /** Open connections per server (0: no cap); `http.ini max_connections`. */
+  readonly maxConnections?: number
+  /** Open connections from one address, IPv6 by /64 (0: no cap); `http.ini max_connections_per_ip`. */
+  readonly maxConnectionsPerIp?: number
   /** http.ini `trusted_proxies`: whose forwarding header names the client (`clientAddress`). */
   readonly proxies?: ProxyTrust | null
 }
@@ -221,10 +226,35 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
         )
       : http.createServer(handler)
   const servers: http.Server[] = []
+  // per address across every bound host, so one client cannot hold all of them
+  const perAddress = new Map<string, number>()
+  const capConnections = (server: http.Server) => {
+    if (opts.maxConnections) server.maxConnections = opts.maxConnections
+    const max = opts.maxConnectionsPerIp ?? 0
+    if (max <= 0) return
+    server.on('connection', (socket: Duplex & { remoteAddress?: string }) => {
+      // a trusted proxy carries many clients: their own addresses are counted by auth throttling and bans instead
+      if (isTrustedProxy(normaliseIp(socket.remoteAddress), opts.proxies ?? null)) return
+      const key = addressKey(normaliseIp(socket.remoteAddress))
+      const n = (perAddress.get(key) ?? 0) + 1
+      if (n > max) {
+        log.info(`refused ${normaliseIp(socket.remoteAddress)}: ${n - 1} connections from ${key} (max ${max})`)
+        socket.destroy()
+        return
+      }
+      perAddress.set(key, n)
+      socket.once('close', () => {
+        const left = (perAddress.get(key) ?? 1) - 1
+        if (left > 0) perAddress.set(key, left)
+        else perAddress.delete(key)
+      })
+    })
+  }
   let port = opts.port
   // `host` may list addresses (`100.64.0.1,fd7a::1`): one server each, all on the port the first one got
   for (const host of opts.host.split(',')) {
     const server = create()
+    capConnections(server)
     server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
       const mount = matchMount(opts.mounts(), new URL(req.url as string, 'http://x').pathname)
       const client = clientAddress(req.socket.remoteAddress ?? '', secure, req.headersDistinct, opts.proxies ?? null)

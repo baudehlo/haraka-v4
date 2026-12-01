@@ -68,6 +68,7 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
         ...(opts.dialer && { dialer: opts.dialer }),
         preference: settings.preference,
         localMxOk: settings.localMxOk,
+        mxAddressLimit: settings.mxAddressLimit,
         timeouts: settings.timeouts,
         ...(ca && { ca }),
         ...(clock && { now: () => clock.now() }),

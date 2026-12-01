@@ -1,3 +1,4 @@
+import { RE2JS } from 're2js'
 import type { MailboxInfo } from '@haraka/store'
 
 export const DELIMITER = '/'
@@ -11,16 +12,25 @@ export function canonicalPattern(reference: string, pattern: string): string {
   return /^inbox(\/|$)/i.test(joined) ? `INBOX${joined.slice(5)}` : joined
 }
 
-/** `*` matches anything, `%` anything but the delimiter. */
+/**
+ * `*` matches anything, `%` anything but the delimiter. RE2 (linear time): the client writes the pattern and names
+ * the mailboxes, and a backtracking engine takes exponential time on `*a*a*a…b` against a long name of `a`s.
+ */
 export function patternMatcher(pattern: string): (name: string) => boolean {
-  let re = '^'
+  let re = ''
   for (const ch of pattern) {
     if (ch === '*') re += '.*'
     else if (ch === '%') re += '[^/]*'
     else re += ch.replace(/[\\^$.|?+()[\]{}]/g, '\\$&')
   }
-  const compiled = new RegExp(`${re}$`, 's')
-  return (name) => compiled.test(name)
+  let compiled: RE2JS
+  try {
+    compiled = RE2JS.compile(re, RE2JS.DOTALL)
+  } catch {
+    // RE2 refuses a program over its size limit; such a pattern is far longer than any mailbox name
+    return () => false
+  }
+  return (name) => compiled.matches(name)
 }
 
 export interface ListEntry {

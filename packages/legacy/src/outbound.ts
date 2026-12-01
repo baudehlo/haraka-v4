@@ -39,11 +39,14 @@ export function send_email(
   )
 }
 
+/** v3 kept the transaction's notes on the queued item (todo.js); outbound hooks read them as `hmail.todo.notes`. */
 export function send_trans_email(
-  transaction: { mail_from: unknown; rcpt_to: unknown; message_stream: unknown },
+  transaction: { mail_from: unknown; rcpt_to: unknown; message_stream: unknown; notes?: unknown },
   next?: (code: number, msg: string) => void,
 ) {
-  send_email(transaction.mail_from, transaction.rcpt_to, transaction.message_stream, next)
+  send_email(transaction.mail_from, transaction.rcpt_to, transaction.message_stream, next, {
+    notes: transaction.notes,
+  })
 }
 
 /** v3 `outbound.get_stats()` (process_title): `<queued>/<deliveries in flight>/<pending retries>`. */

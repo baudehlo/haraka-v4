@@ -127,6 +127,20 @@ describe('imap session: login policy', () => {
     await s2.close()
   })
 
+  it('refuses a literal over 8 KiB before authentication, and accepts one at the limit', async () => {
+    const server = await startImap()
+    const c = new RawImap(server.port)
+    await c.greeting
+    assert.match(
+      last(await c.run('LOGIN alice', 'x'.repeat(8193))),
+      /^T1 NO \[LIMIT\] Literal too large before authentication/,
+    )
+    assert.match(last(await c.run('LOGIN alice', 'x'.repeat(8192))), /^T2 NO /)
+    assert.match(last(await c.run('LOGIN alice', 'pw')), /^T3 OK /)
+    c.close()
+    await server.close()
+  })
+
   it('the listener cap (any address, IPv6 by /64) refuses with BYE before a session starts', async () => {
     const server = await startImap({ driver: { connections: { max: 0, perIp: 1 } } })
     const a = await login(server)
@@ -148,6 +162,22 @@ describe('imap session: mailboxes', () => {
   after(async () => {
     c.close()
     await server.close()
+  })
+
+  it('matches LIST patterns in linear time; a pattern too long for RE2 matches nothing', async () => {
+    const long = 'a'.repeat(200)
+    assert.match(last(await c.run(`CREATE ${long}`)), /OK/)
+    // a backtracking regex needs about 10^50 steps for this pattern against that name
+    const none = await c.run(`LIST "" ${'*a'.repeat(40)}*b`)
+    assert.equal(none.length, 1)
+    assert.match(last(none), /OK/)
+    const hit = await c.run(`LIST "" ${'*a'.repeat(40)}*`)
+    assert.ok(
+      hit.some((l) => l.endsWith(`"/" ${long}`)),
+      hit.join('\n'),
+    )
+    assert.match(last(await c.run(`LIST "" "${'%*'.repeat(20_000)}x"`)), /OK/)
+    assert.match(last(await c.run(`DELETE ${long}`)), /OK/)
   })
 
   it('creates, lists, renames, subscribes and deletes', async () => {
