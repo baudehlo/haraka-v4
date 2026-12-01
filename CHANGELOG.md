@@ -86,6 +86,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(http): connection caps for the HTTP listener
 - fix(external): cap milter modifications, linear reader
 - fix(groupware): linear iCalendar/vCard parameter parsing
+- fix(dns): an aborted lookup cancels only itself
+- fix(pop3,managesieve): pre-auth deadline set once
+- feat(smtp): max_recipients per transaction (452 4.5.3)
 - fix(autoconfig): no regex over Autodiscover bodies
 - fix(imap): LIST patterns through RE2
 - fix(external): linear MTA Hooks glob matching
