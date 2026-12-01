@@ -93,6 +93,32 @@ const pendingRcpt = (r: QueueRecipient) => r.status === 'pending' || r.status ==
 const token = () => randomBytes(9).toString('base64url').replace(/[_-]/g, 'x')
 const escapeHost = (host: string) => host.replace(/\\/g, '\\057').replace(/:/g, '\\072').replace(/_/g, '\\137')
 
+const leaseOrder = (a: Entry, b: Entry) =>
+  b.item.priority - a.item.priority || a.item.queuedAt - b.item.queuedAt || cmp(a.item.id, b.item.id)
+
+/**
+ * The first `n` of `items` in `order`, sorted. A bounded insertion: a lease of a few items from a long backlog does
+ * not sort the whole backlog (each finished attempt leases again).
+ */
+export function firstN<T>(items: T[], n: number, order: (a: T, b: T) => number): T[] {
+  if (n <= 0) return []
+  if (items.length <= n) return items.sort(order)
+  const best: T[] = []
+  for (const x of items) {
+    if (best.length === n && order(x, best[n - 1] as T) >= 0) continue
+    let lo = 0
+    let hi = best.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (order(best[mid] as T, x) <= 0) lo = mid + 1
+      else hi = mid
+    }
+    best.splice(lo, 0, x)
+    if (best.length > n) best.pop()
+  }
+  return best
+}
+
 function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -964,16 +990,13 @@ export class FsQueueStore implements QueueStore {
     await this.#sweep()
     const now = this.#clock.now()
     if (this.#suspendedUntil(destination, now) !== undefined) return []
-    const candidates = [...(this.#byDest.get(destKey(destination)) ?? [])]
-      .filter((e) => e.state === 'R' && e.next <= now)
-      .sort(
-        (a, b) => b.item.priority - a.item.priority || a.item.queuedAt - b.item.queuedAt || cmp(a.item.id, b.item.id),
-      )
+    const ready: Entry[] = []
+    for (const e of this.#byDest.get(destKey(destination)) ?? []) {
+      if (e.state === 'R' && e.next <= now && !this.#locks.has(e.item.id)) ready.push(e)
+    }
     const slots: (Lease | undefined)[] = []
     const claims: Promise<void>[] = []
-    for (const e of candidates) {
-      if (claims.length >= limit) break
-      if (this.#locks.has(e.item.id)) continue
+    for (const e of firstN(ready, limit, leaseOrder)) {
       signal?.throwIfAborted()
       // the renames of one lease call run in parallel: each is its own claim
       const slot = claims.length
@@ -1008,19 +1031,27 @@ export class FsQueueStore implements QueueStore {
     await this.#ready(signal)
     await this.#sweep()
     const now = this.#clock.now()
-    const out = new Map<string, { destination: Destination; count: number; nextAt: number }>()
-    for (const e of this.#entries.values()) {
-      if (e.state !== 'R') continue
-      const until = this.#suspendedUntil(e.item.destination, now)
-      if (until === null) continue
-      const at = Math.max(e.next, until ?? 0)
-      const k = destKey(e.item.destination)
-      const row = out.get(k) ?? { destination: e.item.destination, count: 0, nextAt: at }
-      if (at <= now) row.count++
-      row.nextAt = Math.min(row.nextAt, at)
-      out.set(k, row)
+    const out: { destination: Destination; count: number; nextAt: number }[] = []
+    // per destination, so the suspension and the key are worked out once, not for every queued item
+    for (const set of this.#byDest.values()) {
+      let destination: Destination | undefined
+      let until: number | null | undefined
+      let count = 0
+      let nextAt = Number.POSITIVE_INFINITY
+      for (const e of set) {
+        if (e.state !== 'R') continue
+        if (destination === undefined) {
+          destination = e.item.destination
+          until = this.#suspendedUntil(destination, now)
+          if (until === null) break
+        }
+        const at = Math.max(e.next, until ?? 0)
+        if (at <= now) count++
+        nextAt = Math.min(nextAt, at)
+      }
+      if (destination !== undefined && until !== null) out.push({ destination, count, nextAt })
     }
-    return [...out.values()].sort((a, b) => a.nextAt - b.nextAt)
+    return out.sort((a, b) => a.nextAt - b.nextAt)
   }
 
   async body(id: QueueId, signal?: Cancellable): Promise<ReadableStream<Uint8Array>> {

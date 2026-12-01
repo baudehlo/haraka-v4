@@ -91,7 +91,7 @@ haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 | `log.ini [main]` | `level` (`info`), `format` (`text`; `json`, `logfmt`), `timestamps` (false; text lines start with the ISO time) |
 | `store.ini [main]` | see `@haraka/store`. `driver`: `sqlite`, `postgres`, `memory`; `blob`: `fs`, `pack`, `s3`, `memory`; `search`: `fts5`, `fts5-inline`, `postgres`, `none`; `notifier`: `in-process`, `postgres`; any other name: a driver a plugin registered through `storeDriversExtensionPoint`, given its own `[<name>]` section |
 | `store.ini` driver sections | `[sqlite] dir` (`store/accounts`), `fullfsync`; `[fs] dir` (`store/blobs`); `[pack]`; `[search] dir` (`store/search`), `url` (default `[postgres] url`), `schema` (`haraka_search`), `ranking` (`tsvector`; `bm25`); `[postgres] url`, `schema` (`haraka_store`), `pool_max` (10), `channel` (`haraka_store`); `[s3] endpoint`, `bucket`, `region` (`us-east-1`), `access_key_id`, `secret_access_key`, `session_token`, `prefix`, `force_path_style` (false), `spool_dir` |
-| `deliver.ini` | `[main] concurrency` (4), `[srs] secret`, optional `[listener:lmtp]` |
+| `deliver.ini` | `[main] concurrency` (32), `[srs] secret`, optional `[listener:lmtp]` |
 | `dav.ini` | groupware limits and default collection names (see `@haraka/dav`) |
 
 Keys loaded through a schema can be overridden by `HARAKA_<FILE>__<SECTION>__<KEY>` (daemon; library mode with

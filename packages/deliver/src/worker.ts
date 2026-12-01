@@ -14,7 +14,7 @@ export interface LocalDeliveryOptions {
   readonly deliver: DeliverService
   /** Process-scoped (`worker:<n>`); attempt lines are bound to queue_id and txn_id. */
   readonly log: Logger
-  /** Attempts in flight at once. Default 4. */
+  /** Attempts in flight at once. Default 32. */
   readonly concurrency?: number
   /** Default 5 minutes. A lease that expires is turned into a deferral by the queue store. */
   readonly leaseMs?: number
@@ -49,7 +49,7 @@ const QUEUE_RETRY_MS = 5000
 export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHandle {
   const { queue, deliver, log } = opts
   const now = opts.now ?? Date.now
-  const concurrency = opts.concurrency ?? 4
+  const concurrency = opts.concurrency ?? 32
   const leaseMs = opts.leaseMs ?? 300_000
   const schedule = opts.retrySchedule ?? LOCAL_RETRY_SCHEDULE
   const classes = new Set(opts.classes ?? ['local'])

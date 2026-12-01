@@ -65,7 +65,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `[main] concurrency` | `4` | local deliveries in flight per process |
+| `[main] concurrency` | `32` | local deliveries in flight per process; each holds its message in memory |
 | `[srs] secret` | unset | SRS for Sieve redirects and forwards; unset keeps the original sender |
 | `[listener:lmtp]` | absent | when present, LMTP-in listens there |
 

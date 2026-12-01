@@ -16,8 +16,11 @@ import type { HarakaService, ServiceContext, TcpMount } from './service.ts'
 
 const deliverSchema = schema({
   main: {
-    /** Local deliveries in flight at once per process. */
-    concurrency: 'int=4',
+    /**
+     * Local deliveries in flight at once per process. Each waits on device flushes (blob, store commit, queue); more in
+     * flight make bigger group commits. Memory: up to this many whole messages.
+     */
+    concurrency: 'int=32',
   },
   srs: {
     /** HMAC secret for SRS on redirects and forwards; empty = keep the original sender. */
