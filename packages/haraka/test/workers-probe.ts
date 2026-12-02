@@ -109,7 +109,7 @@ function listening(fds: Map<number, Set<string>>): Record<string, number[]> {
       const cols = line.trim().split(/\s+/)
       if (cols[3] !== '0A') continue
       const port = String(Number.parseInt((cols[1] as string).split(':')[1] as string, 16))
-      for (const [pid, inodes] of fds) if (inodes.has(cols[9] as string)) (out[port] ??= []).push(pid)
+      for (const [pid, inodes] of fds) if (inodes.has(cols[9] as string)) out[port] = [...(out[port] ?? []), pid]
     }
   }
   return out
