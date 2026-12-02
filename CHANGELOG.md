@@ -152,6 +152,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - perf(haraka): cap worker young generation
 - perf(haraka): load mailauth only when used
 - fix(outbound): clear attempt deadline timer
+- fix(imap): claim \Recent once across workers
+- fix(store): refuse socket paths over sun_path
 - fix(auth): wait for a concurrent directory seed
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
