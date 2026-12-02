@@ -71,6 +71,7 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 | `[main] notifier` | `in-process` |
 | `[main] max_message_size` | `50MB` |
 | `[processes] count` | `2` (store-sqlite store processes) |
+| `[main] fsync` | `true`; `false`: store-sqlite, blob-fs and blob-pack sync nothing (docs/guide Durability) |
 | `[processes] socket_dir` | unset (`<sqlite dir>/../sockets`); each socket path must fit `sun_path` (108 bytes on Linux, 104 on macOS), else the server refuses to start |
 | `[limits] page_size` | `500` (driver statements and STORE pages) |
 | `[limits] group_commit_window` | `2ms` (store-sqlite) |

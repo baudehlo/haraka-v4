@@ -24,8 +24,18 @@ describe('mailbox bench', () => {
     assert.match(fs.readFileSync(path.join(dir, 'config', 'smtp.ini'), 'utf8'), /nodes=2/)
     assert.match(fs.readFileSync(path.join(dir, 'config', 'queue.ini'), 'utf8'), /fsync=false/)
     assert.match(fs.readFileSync(path.join(dir, 'config', 'store.ini'), 'utf8'), /search=none/)
-    writeMailboxInstance(dir, { accounts: 1, port: 1, nodes: 'cpus', storeProcesses: 4, search: 'fts5' })
-    assert.match(fs.readFileSync(path.join(dir, 'config', 'store.ini'), 'utf8'), /search=fts5\n[\s\S]*count=4/)
+    writeMailboxInstance(dir, {
+      accounts: 1,
+      port: 1,
+      nodes: 'cpus',
+      storeProcesses: 4,
+      search: 'fts5',
+      storeFsync: false,
+    })
+    assert.match(
+      fs.readFileSync(path.join(dir, 'config', 'store.ini'), 'utf8'),
+      /search=fts5\nfsync=false\n[\s\S]*count=4/,
+    )
     assert.match(fs.readFileSync(path.join(dir, 'config', 'smtp.ini'), 'utf8'), /nodes=cpus/)
   })
 

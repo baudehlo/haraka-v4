@@ -61,6 +61,10 @@ export function workerExecArgv(execArgv: readonly string[], nodeOptions = proces
   return set ? [...execArgv] : [...execArgv, `--max-semi-space-size=${WORKER_SEMI_SPACE_MB}`]
 }
 
+/** The process that logs one-time startup warnings: a single process, or worker 1 of a supervisor. */
+export const firstProcess = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  env.HARAKA_WORKER === undefined || env.HARAKA_WORKER === '1'
+
 /** True in a worker a supervisor started (smtp.ini nodes > 0): it shares the supervisor's store processes. */
 export const supervisedWorker = (env: NodeJS.ProcessEnv = process.env): boolean => env.HARAKA_WORKER !== undefined
 

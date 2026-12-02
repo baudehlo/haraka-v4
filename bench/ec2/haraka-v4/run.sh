@@ -6,7 +6,8 @@
 # MODE=mailbox: bench/mailbox/run.ts's instance (SMTP → queue → deliver → store-sqlite + blob-pack + FTS5), user0..user7.
 # MODE=imap: the daemon with the directory, store-sqlite + blob-pack + FTS5 and the IMAP service, users userN@example.com.
 # Both: HARAKA_NODES workers (default cpus) sharing STORE_PROCESSES store processes (default 2, the product default).
-# SEARCH=none (mailbox): no FTS5 index, a diagnostic for its cost.
+# SEARCH=none (mailbox): no FTS5 index, a diagnostic for its cost. HARAKA_NODE_OPTIONS: NODE_OPTIONS for the server
+# (e.g. --max-semi-space-size=64, which also turns off the workers' own cap).
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 
 # haraka-v4-nofsync/run.sh runs this script as that server, with QUEUE_FSYNC=false
@@ -38,7 +39,7 @@ relay_instance() {
   haraka_relay_plugin "$inst/plugins"
   echo '{"name":"bench-relay","private":true}' >"$inst/package.json"
   [[ -n "${PREFILL:-}" ]] && prefill "$inst/data/queue" "$PREFILL" "${PREFILL_SIZE:-4096}"
-  run_node "$inst" -- "$CLI" -c "$inst"
+  run_node "$inst" ${HARAKA_NODE_OPTIONS:+"NODE_OPTIONS=$HARAKA_NODE_OPTIONS"} -- "$CLI" -c "$inst"
   wait_port "$SMTP_PORT" 60
   printf '{"server":"%s","mode":"relay","smtp":%d}\n' "$SERVER" "$SMTP_PORT"
 }
@@ -69,11 +70,12 @@ mailbox_instance() {
   BENCH_LISTEN_HOST="$BIND" node --input-type=module -e "
     const { writeMailboxInstance } = await import('$REPO/bench/mailbox/run.ts')
     writeMailboxInstance('$inst', { accounts: $ACCOUNTS, port: $SMTP_PORT, nodes: '$NODES',
-      storeProcesses: $STORE_PROCESSES, search: '$SEARCH' })"
-  run_node "$inst" -- "$CLI" -c "$inst"
+      storeProcesses: $STORE_PROCESSES, search: '$SEARCH', queueFsync: ${QUEUE_FSYNC:-true},
+      storeFsync: ${STORE_FSYNC:-true} })"
+  run_node "$inst" ${HARAKA_NODE_OPTIONS:+"NODE_OPTIONS=$HARAKA_NODE_OPTIONS"} -- "$CLI" -c "$inst"
   wait_port "$SMTP_PORT" 60
-  printf '{"server":"haraka-v4","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d}\n' \
-    "$SMTP_PORT" "$NODES" "$STORE_PROCESSES"
+  printf '{"server":"%s","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d}\n' \
+    "$SERVER" "$SMTP_PORT" "$NODES" "$STORE_PROCESSES"
 }
 
 # The daemon with the directory (default scrypt hashing), the store and the IMAP service; no SMTP.
@@ -99,7 +101,7 @@ imap_instance() {
   printf '[main]\nlogin_requires_tls=false\n[listener]\nimap=%s:%s\nimaps=%s:0\n' "$BIND" "$IMAP_PORT" "$BIND" >"$cfg/imap.ini"
   haraka_tls "$cfg"
   echo '{"name":"bench-imap","private":true}' >"$inst/package.json"
-  run_node "$inst" -- "$CLI" -c "$inst"
+  run_node "$inst" ${HARAKA_NODE_OPTIONS:+"NODE_OPTIONS=$HARAKA_NODE_OPTIONS"} -- "$CLI" -c "$inst"
   wait_port "$IMAP_PORT" 60
   printf '{"server":"haraka-v4","mode":"imap","imap":%d,"nodes":"%s","store_processes":%d}\n' \
     "$IMAP_PORT" "$NODES" "$STORE_PROCESSES"

@@ -71,7 +71,8 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
 | hv4b-20261202T042105Z (v4 relay rows, partitioned queue on main) | 2 × c7i.4xlarge | 26 min | USD 0.61 |
 | hv4b-20261202T050639Z (stopped after its first setting: run.sh read the other lines through ssh's stdin; fixed) | 2 × c7i.4xlarge | 8 min | USD 0.19 |
 | hv4b-20261202T052246Z (v4 mailbox and IMAP settings) | 2 × c7i.4xlarge | 59 min | USD 1.40 |
-| **total** | | | **USD 9.15** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
+| hv4b-20261202T131737Z (v4 rows on main with every fix: mailbox, relay, drain, IMAP) | 2 × c7i.4xlarge | 48 min | USD 1.14 |
+| **total** | | | **USD 10.29** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
 
 ## Re-run
 

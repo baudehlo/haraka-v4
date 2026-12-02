@@ -14,6 +14,11 @@ export interface FsBlobStoreOptions {
   readonly dir: string
   /** ids per `list` page */
   readonly pageSize?: number
+  /**
+   * False (store.ini `[main] fsync = false`): a commit links the blob into place without fsyncing it or its directory.
+   * A process crash loses nothing; a power loss or kernel crash can lose recent blobs. Default true.
+   */
+  readonly fsync?: boolean
 }
 
 /**
@@ -101,6 +106,7 @@ export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<Fs
   const openTmp = new Set<string>()
   await fsp.mkdir(tmp, { recursive: true })
 
+  const fsync = options.fsync ?? true
   const syncDir = createDirSyncer()
   const pathOf = (id: string) => path.join(dir, id.slice(0, 2), id)
   const sortedNames = async (d: string) => (await fsp.readdir(d)).sort()
@@ -157,12 +163,12 @@ export async function createFsBlobStore(options: FsBlobStoreOptions): Promise<Fs
       } catch (err) {
         if (codeOf(err) !== 'ENOENT') throw err
       }
-      await handle.sync()
+      if (fsync) await handle.sync()
       const shard = path.dirname(final)
       const made = await fsp.mkdir(shard, { recursive: true })
       // EEXIST: a concurrent writer of the same bytes won; refresh its mtime on the next pass
       if (!(await linkUnlessExists(tmpPath, final))) continue
-      await Promise.all([syncDir(shard), made && syncDir(dir)])
+      if (fsync) await Promise.all([syncDir(shard), made && syncDir(dir)])
       return { id, size, created: true }
     }
   }

@@ -275,3 +275,15 @@ before. Not done: one catalog writer for all processes (the commits per worker s
 when another process's commit invalidated its page cache). Alternative: checkpoint from a timer in the worker (still
 on its loop). Change: `checkpoint` in packages/blob-pack/src/store.ts, `commitBatchUnblocked` in catalog.ts,
 `checkpointFile` in store-sqlite.
+
+## P29. fsync off is a product setting, one per layer
+
+`queue.ini [main] fsync` (it existed; now documented and warned about) and a new `store.ini [main] fsync`, both
+default `true`. `store.ini fsync = false` sets store-sqlite account files to `synchronous = OFF` (and ignores
+`[sqlite] fullfsync`; store processes get `--no-fsync`), skips blob-fs's blob and directory fsyncs, and skips
+blob-pack's segment sync, its new-segment directory sync and sets its catalog to `synchronous = OFF`. Not changed:
+the directory (`auth.ini`; admin writes, not on the mail path), the FTS5 index (rebuilt from the store), recovery and
+compaction, Postgres and S3 (their durability is the server's). Worker 1 (or the single process) logs one warning at
+start per setting. Why: Matt S. asked for it (decision N18). Alternative: one global switch in `smtp.ini` (one place,
+but the queue and the store are separate files an operator already tunes). Change: `fsync` options in
+packages/store-sqlite, blob-fs, blob-pack; `storeConfigShape`; the warnings in packages/haraka.

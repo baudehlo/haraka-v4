@@ -51,7 +51,7 @@ supports() {
   case "$1:$2" in
     haraka-v3:relay-* | haraka-v3:outbound-drain) ;;
     haraka-v4:*) ;;
-    haraka-v4-nofsync:relay-* | haraka-v4-nofsync:outbound-drain) ;;
+    haraka-v4-nofsync:relay-* | haraka-v4-nofsync:outbound-drain | haraka-v4-nofsync:mailbox-*) ;;
     postfix:relay-* | postfix:outbound-drain | kumomta:relay-* | kumomta:outbound-drain) ;;
     stalwart:*) ;;
     dovecot:imap-*) ;;
@@ -131,7 +131,7 @@ server_start() {
   local server=$1 row=$2 env=()
   case "$server:$row" in
     stalwart:mailbox-* | stalwart:imap-*) env+=(MODE=mailbox) ;;
-    haraka-v4:mailbox-*) env+=(MODE=mailbox) ;;
+    haraka-v4:mailbox-* | haraka-v4-nofsync:mailbox-*) env+=(MODE=mailbox) ;;
     haraka-v4:imap-*) env+=(MODE=imap) ;;
     haraka-v4:outbound-drain | haraka-v4-nofsync:outbound-drain) env+=(PREFILL="$DRAIN_MESSAGES" PREFILL_SIZE=4096) ;;
   esac
@@ -161,7 +161,7 @@ smtpgen() {
 
 v4_stored() {
   node --input-type=module -e "const { storedMessages } = await import('$REPO/bench/mailbox/run.ts');
-    console.log(storedMessages('$WORK/haraka-v4/haraka'))"
+    console.log(storedMessages('$WORK/$V4_SERVER/haraka'))"
 }
 
 # Stalwart: one IMAP session per account for the whole run (logins hash the password); the INBOX total every 0.2 s.
@@ -259,6 +259,7 @@ mailbox_row() { # <server> <accounts>
     stalwart_counter_start
     counter=stalwart_count
   else
+    V4_SERVER=$1
     counter=v4_stored
   fi
   smtpgen warm "$load duration=$WARMUP"
@@ -346,7 +347,7 @@ summary() {
     const text = formatSummary(summarise(samples), samples, [machineInfo()])
     const notes = [
       '',
-      '- haraka-v4-nofsync: non-durable (queue.ini fsync=false), like for like with v3, whose queue never fsyncs; not a product setting.',
+      '- haraka-v4-nofsync: queue.ini and store.ini fsync = false (docs/guide Durability), like for like with v3 and Stalwart, which do not sync.',
       '- haraka-v3: its queue cannot fsync; every other server syncs accepted mail before 250 except Stalwart (see COMPETITORS.md).',
       '- haraka-v4 mailbox and IMAP rows: HARAKA_NODES workers (default cpus) and STORE_PROCESSES store processes; see the run log.',
       '',

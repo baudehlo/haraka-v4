@@ -32,6 +32,8 @@ sweep's leftovers are restored or deleted by the next one. Run one sweep at a ti
 - `createFsBlobStore({ dir, pageSize? })` → `FsBlobStore` (a `BlobStore`: `writer`, `get`, `has`, `size`, `delete`,
   `list`, `sweep`, `close`).
 
+- `fsync: false` (store.ini `[main] fsync = false`): no fsync of a new blob or its directory; a power loss can lose recent blobs, a process crash cannot.
+
 ## Configuration
 
 `store.ini`, read by the server's `store` service:

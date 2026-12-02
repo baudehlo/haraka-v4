@@ -46,7 +46,7 @@ import {
 import { createIpcNotifier, createIpcNotifierHub } from '@haraka/notify'
 import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
 import type { HarakaService, ServiceContext } from './service.ts'
-import { supervisedWorker } from './supervisor.ts'
+import { firstProcess, supervisedWorker } from './supervisor.ts'
 
 // blob-s3, store-postgres and search-postgres are imported only when store.ini selects them: a worker without them
 // does not load their code (docs/p-perf/DECISIONS.md P22)
@@ -133,6 +133,7 @@ function storeProcessOptions(cfg: StoreSettings, base: string): StoreProcessesOp
     socketDir,
     count: cfg.processes.count,
     fullfsync: cfg.sqlite.fullfsync,
+    fsync: cfg.main.fsync,
     pageSize: cfg.limits.page_size,
     groupCommitMs: cfg.limits.group_commit_window,
   }
@@ -310,6 +311,11 @@ export async function storeService(
 ): Promise<HarakaService> {
   const cfg = (await ctx.config.load('store.ini', storeSchema)).current().value
   const raw = ((await ctx.config.raw('store.ini', 'ini')) ?? {}) as Readonly<Record<string, unknown>>
+  if (!cfg.main.fsync && firstProcess())
+    ctx.log.warn(
+      'store.ini fsync = false: account files (store-sqlite), blob-fs and blob-pack are not synced; ' +
+        'a power loss or kernel crash can lose mail already accepted (a process crash cannot)',
+    )
   const base = ctx.root ?? process.cwd()
   const dir = (d: string) => path.resolve(base, d)
   const pageSize = cfg.limits.page_size
@@ -346,6 +352,7 @@ export async function storeService(
           const sqlite = createSqliteDriver({
             dir: dir(cfg.sqlite.dir),
             fullfsync: cfg.sqlite.fullfsync,
+            fsync: cfg.main.fsync,
             pageSize,
             groupCommitMs: cfg.limits.group_commit_window,
           })
@@ -404,9 +411,10 @@ export async function storeService(
               ...packOptions(cfg.pack, base),
               ...(syncFile ? { sync: syncFile } : {}),
               ...(checkpointFile ? { checkpoint: checkpointFile } : {}),
+              fsync: cfg.main.fsync,
             })
           : cfg.main.blob === 'fs'
-            ? await createFsBlobStore({ dir: dir(cfg.fs.dir) })
+            ? await createFsBlobStore({ dir: dir(cfg.fs.dir), fsync: cfg.main.fsync })
             : cfg.main.blob === 's3'
               ? await s3Blobs(cfg)
               : await registered('blob', cfg.main.blob, drivers.blobStore, raw)

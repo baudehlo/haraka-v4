@@ -41,6 +41,13 @@ export interface SqliteDriverOptions extends EngineOptions {
    * blocks the loop and on macOS stops at the drive cache.
    */
   readonly fullfsync?: boolean
+  /**
+   * False (store.ini `[main] fsync = false`): account files run `synchronous = OFF` (no fsync of the WAL, also not
+   * at checkpoints), `fullfsync` is ignored, `syncFile` returns at once, and a new account's directory is not
+   * fsynced. A process crash loses nothing (the WAL is in the OS cache); a power loss or kernel crash can lose recent
+   * commits. Default true.
+   */
+  readonly fsync?: boolean
   /** A store process serves only the accounts it owns (sharding by account hash). */
   readonly owns?: (account: AccountId) => boolean
 }
@@ -87,12 +94,14 @@ interface Open {
   close(): Promise<void>
 }
 
-function openDb(file: string, opts: SqliteDriverOptions): DatabaseSync {
+/** Opens an account file with the driver's pragmas (WAL, `synchronous` by `fsync`, foreign keys). */
+export function openAccountDb(file: string, opts: Pick<SqliteDriverOptions, 'fsync' | 'fullfsync'>): DatabaseSync {
   const db = new DatabaseSync(file)
   // busy_timeout first: a second process opening a new account file races for the WAL switch
   db.exec('PRAGMA busy_timeout = 5000')
-  retryBusy(() => db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON'))
-  if (opts.fullfsync) db.exec('PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON')
+  const synchronous = opts.fsync === false ? 'OFF' : 'FULL'
+  retryBusy(() => db.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = ${synchronous}; PRAGMA foreign_keys = ON`))
+  if (opts.fullfsync && opts.fsync !== false) db.exec('PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON')
   return db
 }
 
@@ -145,10 +154,12 @@ function fsyncDir(dir: string): void {
 export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   const pageSize = opts.pageSize ?? 500
   const open = new Map<AccountId, Open>()
-  const rounds = opts.fullfsync ? new CommitRounds() : null
+  const fsync = opts.fsync ?? true
+  const rounds = opts.fullfsync && fsync ? new CommitRounds() : null
   const owns = opts.owns ?? (() => true)
   // one open per blob batch: microseconds next to the F_FULLFSYNC, and no handle outlives its segment
   const fsyncFile = async (file: string) => {
+    if (!fsync) return
     const handle = await fs.promises.open(file, 'r')
     try {
       await handle.sync()
@@ -166,7 +177,7 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     if (cached) return cached
     const file = accountFile(opts.dir, account)
     if (!fs.existsSync(file)) throw new StoreError('STORE_NO_MAILBOX', `account ${account} does not exist`)
-    const db = openDb(file, opts)
+    const db = openAccountDb(file, opts)
     migrateDb(db)
     // checkpoint_fullfsync stays on: a checkpoint must reach the platter before the WAL it copied is reused.
     // NORMAL: COMMIT only writes the WAL; GroupCommit fsyncs it before any call of the group resolves.
@@ -297,7 +308,7 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
       // built under a temporary name and renamed: an account file exists only complete
       const tmp = `${file}.tmp`
       fs.rmSync(tmp, { force: true })
-      const db = openDb(tmp, opts)
+      const db = openAccountDb(tmp, opts)
       try {
         migrateDb(db)
         const tables = new SqliteTables(db)
@@ -310,7 +321,7 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
         db.close()
       }
       fs.renameSync(tmp, file)
-      fsyncDir(path.dirname(file))
+      if (fsync) fsyncDir(path.dirname(file))
     },
     async deleteAccount(account, signal) {
       signal?.throwIfAborted()
@@ -336,7 +347,7 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
       for await (const { account, file } of files()) {
         signal?.throwIfAborted()
         if (open.has(account)) continue
-        const db = openDb(file, opts)
+        const db = openAccountDb(file, opts)
         try {
           from = Math.min(from, migrateDb(db))
         } finally {

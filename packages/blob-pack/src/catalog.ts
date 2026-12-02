@@ -95,12 +95,17 @@ export class Catalog {
   readonly db: DatabaseSync
   readonly #s: ReturnType<typeof prepare>
 
-  constructor(file: string) {
+  /** `fsync: false`: `synchronous = OFF` (`PackBlobStoreOptions.fsync`). */
+  constructor(file: string, opts: { readonly fsync?: boolean } = {}) {
     this.db = new DatabaseSync(file)
     // busy_timeout first: processes opening a new directory together race for the WAL switch and the schema.
     this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     retryBusy(() => {
-      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA checkpoint_fullfsync = ON')
+      this.db.exec(
+        opts.fsync === false
+          ? 'PRAGMA journal_mode = WAL; PRAGMA synchronous = OFF'
+          : 'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA checkpoint_fullfsync = ON',
+      )
       this.db.exec(SCHEMA)
     })
     this.#s = prepare(this.db)

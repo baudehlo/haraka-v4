@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, it } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import {
@@ -11,6 +14,7 @@ import {
 } from '@haraka/store'
 import { definePlugin } from 'haraka'
 import { createServer } from '../src/create-server.ts'
+import { firstProcess } from '../src/supervisor.ts'
 import { recordSink } from './support.ts'
 
 const http = { main: { enabled: false } }
@@ -63,6 +67,44 @@ describe('store.ini selection', () => {
     } finally {
       await server.close()
     }
+  })
+
+  it('fsync = false in store.ini and queue.ini: one warning each at start naming what is not synced', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-nofsync-'))
+    const log = recordSink()
+    const server = await createServer({
+      config: {
+        services: ['store'],
+        http,
+        store: { main: { driver: 'memory', blob: 'memory', search: 'none', fsync: 'false' } },
+        queue: { main: { dir: path.join(dir, 'queue'), fsync: 'false' } },
+      },
+      log: { sinks: [log], level: 'debug' },
+    })
+    try {
+      const warnings = log
+        .text()
+        .split('\n')
+        .filter((l) => /fsync = false/.test(l))
+      assert.equal(warnings.length, 2)
+      assert.match(warnings.join('\n'), /store\.ini fsync = false: account files .* power loss/)
+      assert.match(warnings.join('\n'), /queue\.ini fsync = false: queued mail is not synced/)
+    } finally {
+      await server.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+    const quiet = recordSink()
+    const synced = await createServer({
+      config: { services: ['store'], http, store: { main: { driver: 'memory', blob: 'memory', search: 'none' } } },
+      log: { sinks: [quiet], level: 'debug' },
+    })
+    await synced.close()
+    assert.doesNotMatch(quiet.text(), /fsync = false/)
+    // with workers, worker 1 alone logs it
+    assert.deepEqual(
+      [{}, { HARAKA_WORKER: '1' }, { HARAKA_WORKER: '2' }].map((env) => firstProcess(env)),
+      [true, true, false],
+    )
   })
 
   for (const [main, error] of [
