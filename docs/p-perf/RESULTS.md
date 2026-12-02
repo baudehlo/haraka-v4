@@ -253,10 +253,46 @@ instance pairs): relay 2,731 → 2,436 accepted msg/s, 2.75 → 3.17 ms CPU per 
 CPU 9.8 → 7.0 and 11.1 → 7.8 ms. IMAP daemon (16 workers): 739 → 673 commands/s, 1 → 0 errors, CPU 10.9 → 12.0 ms.
 
 The memory halved (P17–P19, P22, P26). The relay rows lost 10–20 % of their rate and gained 15–20 % CPU per message.
-Not yet explained: the young-generation cap (P17) measured the same CPU with 4 workers in a container but may cost more
-GC at 16 workers; the run-to-run spread between instance pairs is a few per cent. Next: a relay row with
-`--max-semi-space-size=64` in the next EC2 run tells the two apart. IMAP now asks the store for the `\Recent` mark at
-SELECT and at each announcement of new mail (P20): one RPC more per SELECT, which imaptest repeats constantly.
+IMAP now asks the store for the `\Recent` mark at SELECT and at each announcement of new mail (P20): one RPC more per
+SELECT, which imaptest repeats constantly.
+
+## EC2 follow-up: `haraka-v4-nofsync` mailbox and relay semi-space check (run hv4b-20261202T173952Z, v4 at b1a568e)
+
+3 repetitions each on a fresh `2 × c7i.4xlarge` pair (30 min, USD 0.71). Raw samples in
+[results/ec2-compare/samples-hv4b-20261202T173952Z.jsonl](results/ec2-compare/samples-hv4b-20261202T173952Z.jsonl).
+
+**Mailbox with `queue.ini` and `store.ini` `fsync = false` (FTS5 on, 4 store processes):**
+
+| setting | row | accepted msg/s | delivered msg/s | p99 ms | CPU ms/msg | peak MB |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nodes=cpus` (16), `sp=4` | `mailbox-1` | 1,615 (1,582–1,618) | 1,462 (1,443–1,476) | 66.1 (63.8–70.5) | 7.38 (7.16–7.38) | 2,413 (2,408–2,474) |
+| `nodes=cpus` (16), `sp=4` | `mailbox-8` | 1,826 (1,772–1,832) | 1,661 (1,617–1,670) | 62.2 (61.2–65.8) | 8.20 (8.14–8.61) | 2,386 (2,380–2,401) |
+| `nodes=4`, `sp=4` | `mailbox-1` | 2,076 (2,044–2,110) | 1,902 (1,872–1,938) | 51.2 (50.8–52.9) | 3.20 (3.06–3.25) | 1,582 (1,547–1,596) |
+| `nodes=4`, `sp=4` | `mailbox-8` | 1,848 (1,809–1,862) | 1,694 (1,661–1,701) | 51.8 (50.8–54.0) | 4.05 (3.99–4.12) | 1,462 (1,398–1,487) |
+
+Like for like with Stalwart (neither syncs), v4 beats Stalwart on 1-account delivery (1,462 at 16 workers and 1,902 at
+4 workers vs Stalwart's 1,263 msg/s). On 8 accounts Stalwart stays far ahead (7,125 vs 1,661–1,694 msg/s) and uses less
+CPU (1.62 vs 4.05–8.20 ms/msg). Four workers beat 16 on both rows, with half the CPU per message and ~900 MB less
+memory, because 16 workers contend on the blob-pack catalog and store RPCs.
+
+**Relay semi-space check (same instance pair, `haraka-v4`, durable default vs `HARAKA_NODE_OPTIONS=--max-semi-space-size=64`):**
+
+| row | default (P17: 8 MB) | `--max-semi-space-size=64` | diff |
+| --- | --- | --- | --- |
+| `relay-2k-c50` accepted | 2,441 (2,439–2,447) | 2,350 (2,345–2,375) | −3.7 % |
+| `relay-2k-c50` CPU / peak MB | 3.05 ms / 1,756 MB | 3.52 ms / 2,156 MB | +15 % CPU, +400 MB |
+| `relay-2k-1msg-starttls-c50` accepted | 1,877 (1,877–1,889) | 1,766 (1,728–1,781) | −5.9 % |
+| `relay-2k-1msg-starttls-c50` CPU / peak MB | 5.86 ms / 1,894 MB | 6.59 ms / 2,523 MB | +12 % CPU, +629 MB |
+| `outbound-drain` msg/s | 8,830 (8,628–9,149) | 8,681 (8,421–8,889) | −1.7 % |
+| `outbound-drain` CPU / peak MB | 1.21 ms / 1,767 MB | 1.23 ms / 2,442 MB | +2 % CPU, +675 MB |
+
+**Verdict:** P17 (`--max-semi-space-size=8`) did **not** cause the 11 % relay drop between `042105Z` (2,731 msg/s) and
+`131737Z` (2,436 msg/s) — raising semi-space to 64 MB made every relay row *slower* (−3.7 % plain, −5.9 % STARTTLS,
+−1.7 % drain), cost 12–15 % more CPU, and added 400–675 MB of memory. `outbound-drain` recovered on this instance pair
+(8,071 → 8,830 msg/s, above `042105Z`'s 8,666), while `relay-2k-c50` (2,441 vs 2,436) and `STARTTLS` (1,877 vs 1,845)
+reproduced `131737Z` closely (~11 % below `042105Z`). The remaining ~11 % gap from `042105Z` is not P17; the only
+relay-path code change in `2abaa85..7af3e79` is P18 (an `AbortController` + `setTimeout`/`clearTimeout` per outbound
+attempt replacing `AbortSignal.timeout`), alongside instance-pair / gp3 fsync variance (~20.8 vs ~18.2 ms p50).
 
 ## Baseline (before), and comparison with 11-28/29
 

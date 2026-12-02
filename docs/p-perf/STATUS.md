@@ -40,6 +40,13 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
   idle); SQLite directory reads from memory until the file changes (P27, 29.1 → 0.01 statements per message); blob-pack
   catalog checkpoints in a store process and lock waits off the loop (P28).
 
+- p-perf follow-up (2026-12-02, run hv4b-20261202T173952Z, 30 min, USD 0.71): measured `haraka-v4-nofsync` mailbox
+  rows (`queue.ini` and `store.ini` `fsync = false`, FTS5, 4 store processes) like for like with Stalwart — 1,462
+  (1 account) and 1,661 (8 accounts) delivered msg/s with 16 workers, and 1,902 / 1,694 with 4 workers (Stalwart
+  1,263 / 7,125). Checked `--max-semi-space-size=64` vs default P17 (8 MB) on the same pair: 64 MB was slower on every
+  relay row (−3.7 % plain, −5.9 % STARTTLS, −1.7 % drain) with +12–15 % CPU and +400–675 MB peak memory, ruling out
+  P17 as the cause of the `042105Z`→`131737Z` relay drop. COMPARISON.md, RESULTS.md and COMPETITORS.md updated.
+
 ## Not fixed (owners named in RESULTS Findings)
 
 - CPU per mailbox message still grows with workers (container: 2.3 ms at one, 5.9 at 16): blob-pack catalog batches
@@ -72,7 +79,8 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
 | hv4b-20261202T050639Z (stopped after its first setting: run.sh read the other lines through ssh's stdin; fixed) | 2 × c7i.4xlarge | 8 min | USD 0.19 |
 | hv4b-20261202T052246Z (v4 mailbox and IMAP settings) | 2 × c7i.4xlarge | 59 min | USD 1.40 |
 | hv4b-20261202T131737Z (v4 rows on main with every fix: mailbox, relay, drain, IMAP) | 2 × c7i.4xlarge | 48 min | USD 1.14 |
-| **total** | | | **USD 10.29** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
+| hv4b-20261202T173952Z (`haraka-v4-nofsync` mailbox n16/n4 + relay semi-space-64 check) | 2 × c7i.4xlarge | 30 min | USD 0.71 |
+| **total** | | | **USD 11.00** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
 
 ## Re-run
 
