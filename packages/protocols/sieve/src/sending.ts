@@ -23,14 +23,24 @@ function* walk(commands: readonly Command[]): Generator<Command> {
   }
 }
 
+export interface SendingCheckOptions {
+  /** Notification URI schemes counted as sending commands (default `['mailto']`). */
+  readonly notifySchemes?: Iterable<string>
+}
+
 /**
  * Every command in the script that can send a message, in every branch, in source order. A `notify` counts when its
- * method is `mailto:` or not constant (RFC 5435 methods; Haraka supports only mailto).
+ * method is not constant or its URI scheme is in `notifySchemes` (default `mailto:`).
  */
-export function sendingCommands(script: CompiledScript): SendingUse[] {
+export function sendingCommands(script: CompiledScript, opts?: SendingCheckOptions): SendingUse[] {
+  const schemes = new Set([...(opts?.notifySchemes ?? ['mailto'])].map((s) => s.toLowerCase()))
   const out: SendingUse[] = []
   for (const c of walk(script.commands)) {
-    if (c.command === 'notify' && typeof c.method === 'string' && !/^mailto:/i.test(c.method)) continue
+    if (c.command === 'notify' && typeof c.method === 'string') {
+      const colon = c.method.indexOf(':')
+      const scheme = colon > 0 ? c.method.slice(0, colon).toLowerCase() : ''
+      if (!schemes.has(scheme)) continue
+    }
     if (['redirect', 'vacation', 'notify', 'reject', 'ereject'].includes(c.command))
       out.push({ command: c.command as SendingCommand, pos: c.pos })
   }

@@ -13,16 +13,19 @@ runner executes in the server process inside the local delivery step; ManageSiev
 - Interpreter: implicit keep, stop, if/elsif/else, match variables, flags, editheader on a run-local header copy,
   include with loop and depth detection, the action conflict rules; a runtime error falls back to implicit keep.
 - Extensions: fileinto, reject, ereject, envelope, encoded-character, imap4flags, variables, relational, body,
-  vacation, vacation-seconds, copy, mailbox, special-use, date, index, editheader, include, duplicate, spamtest,
-  spamtestplus, virustest, regex (draft), subaddress, enotify (mailto), extlists, ihave, environment, foreverypart,
-  mime, replace, enclose, extracttext, imapsieve, and the comparators `i;octet`, `i;ascii-casemap`, `i;ascii-numeric`,
-  `i;unicode-casemap`.
+  vacation, vacation-seconds, copy, mailbox, mboxmetadata, servermetadata, special-use, date, index, editheader,
+  include, duplicate, spamtest, spamtestplus, virustest, regex (draft), subaddress, enotify (mailto + pluggable
+  `NotifyMethodHandler`), extlists (incl. `redirect :list`), redirect-dsn (`:notify`, `:ret`), ihave, environment,
+  foreverypart, mime, replace, enclose, extracttext, imapsieve, and the comparators `i;octet`, `i;ascii-casemap`,
+  `i;ascii-numeric`, `i;unicode-casemap`.
 - Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth and variable length; `:regex` and
   `:matches` run on RE2 (`re2js`) in linear time.
 - Delivery (`createSieveRunner`): the account's active script, vacation (RFC 5230 checks, `<>` sender, NOTIFY=NEVER,
-  per handle and sender tracking), mailto notifications, duplicate tracking, the JMAP VacationResponse, a redirect
-  loop guard; spam and virus scores from the check findings. With `shared`, `mailboxexists` on another account's
-  mailbox is true where the script owner holds `p` (SH36, RFC 5490 §3.1).
+  per handle and sender tracking), mailto and pluggable custom notifications (`notifyMethods`), duplicate tracking,
+  the JMAP VacationResponse, a redirect loop guard, `redirect :list` (`listValues`), `redirect :notify`/`:ret`
+  (downgraded on unverified senders per backscatter D4/D6), mailbox/server metadata (`getMetadata`, hiding
+  `/private/vendor/haraka/*` internal secrets); spam and virus scores from the check findings. With `shared`,
+  `mailboxexists` and `metadata` on another account's mailbox respect the script owner's ACLs (SH36, RFC 5490).
 - Forwarding: redirects and vacation replies go to the outbound queue (`local` class for our own domains, `remote`
   otherwise), with SRS0/SRS1 rewriting of the sender when an SRS secret is set; `srsReverse` maps bounces back. The
   sender of a message whose envelope sender was not verified gets an SRS address under a derived key (same format);
@@ -38,8 +41,8 @@ runner executes in the server process inside the local delivery step; ManageSiev
 
 - Language: `tokenize`, `parseScript`, `compile`, `run`, `matchOne`, `compare`, `SieveMessage`, `EXTENSIONS`,
   `validScriptName`, `DEFAULT_PARSE_LIMITS`, `DEFAULT_COMPILE_LIMITS`, `DEFAULT_RUN_LIMITS`, `SieveSyntaxError`,
-  `SieveRuntimeError`; types `SieveEnvironment` (the seams: duplicate, mailbox checks, include, spam/virus, lists,
-  environment), `SieveResult`.
+  `SieveRuntimeError`; types `SieveEnvironment` (the seams: duplicate, mailbox checks, metadata, include, spam/virus,
+  lists, `listValues`, `notifyMethods`, environment), `SieveResult`, `NotifyMethodHandler`, `NotifyContext`.
 - Static checks: `sendingCommands(script)` (every `redirect`, `vacation`, mailto `notify`, `reject` and `ereject`, in
   every branch, with its position) and `includedScripts(script)`; `@haraka/mcp` refuses such scripts without
   `mail:send`.
@@ -64,10 +67,10 @@ None of its own. The server's `deliver` service passes `deliver.ini [srs] secret
 
 RFC 5228, 5229 (variables), 5230 (vacation), 5231 (relational), 5232 (imap4flags), 5233 (subaddress), 5173 (body),
 5183 (environment), 5235 (spamtest, virustest), 5260 (date, index), 5293 (editheader), 5429 (reject, ereject), 5435
-and 5436 (enotify, mailto), 5463 (ihave), 5490 (mailbox), 5703 (mime, foreverypart, replace, enclose, extracttext),
-5804 (response codes), 6131 (vacation-seconds), 6134 (extlists), 6609 (include), 6785 (imapsieve), 7352 (duplicate),
-8579 (special-use), 9661 (JMAP Sieve), 4790 and 5051 (comparators), 3894 (copy), 3834 (vacation responses),
-draft-ietf-sieve-regex-01.
+and 5436 (enotify, mailto), 5463 (ihave), 5490 (mailbox, mboxmetadata, servermetadata), 5703 (mime, foreverypart,
+replace, enclose, extracttext), 5804 (response codes), 6009 §4 (redirect-dsn), 6131 (vacation-seconds), 6134
+(extlists, `redirect :list`), 6609 (include), 6785 (imapsieve), 7352 (duplicate), 8579 (special-use), 9661 (JMAP
+Sieve), 4790 and 5051 (comparators), 3894 (copy), 3834 (vacation responses), draft-ietf-sieve-regex-01.
 
 ## Depends on / used by
 
@@ -87,7 +90,8 @@ that compile and run never throw and that the step budget holds; `delivery.test.
 
 ## Limits and gaps
 
-- Not implemented: metadata/servermetadata, `redirect :list`, the `:notify`/`:ret` DSN tags on redirect, enotify
-  methods other than mailto, extlists back ends (seam only).
+- External list back ends (`extlists` `list`/`validList`/`listValues`) and non-`mailto` `enotify` transports
+  (`notifyMethods`) are pluggable seams; only `mailto:` ships as a built-in notification transport.
+- RFC 6009 §5 (`redirect-deliverby`) is not implemented.
 
 Details: [docs/s-sieve/STATUS.md](../../../docs/s-sieve/STATUS.md), [docs/s-sieve/DECISIONS.md](../../../docs/s-sieve/DECISIONS.md).

@@ -71,8 +71,11 @@ owners: [requests.md](requests.md). With the parent's go-ahead this branch also 
 
 - JMAP mounting (R3) is s-jmap's.
 - Bounces to an SRS address are not mapped back yet: inbound RCPT needs a `srsReverse` step (smtp, s-server).
-- Not implemented: mime/foreverypart/extracttext, metadata/servermetadata, imapsieve, `redirect :list`,
-  `:notify`/`:ret` DSN tags on redirect, enotify methods other than mailto, extlists back ends (only the seam).
+- Implemented in later branches: `mime`/`foreverypart`/`extracttext`/`imapsieve` (`x-sieve-fix`), and
+  `mboxmetadata`/`servermetadata`, `redirect :list`, `redirect-dsn` (`:notify`/`:ret`), and pluggable `enotify`
+  methods (`x-sieve-ext`).
+- Remaining: external list back ends (`extlists` seam only), built-in non-`mailto` `enotify` transports (seam only),
+  RFC 6009 §5 (`redirect-deliverby`).
 - Pigeonhole's `.svtest` suite is LGPL and was not used (clean-room); the golden set is our own from RFC examples.
 
 ## Numbers (2026-11-29)

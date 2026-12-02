@@ -72,6 +72,26 @@ function queueOf(opts: QueueSendOptions): QueueStore {
  * Deliver's `forward` seam: Sieve redirects and directory forwards go to the outbound queue, with an SRS-rewritten
  * envelope sender when `srs` is set (RFC 5228 §4.2 leaves the sender to the implementation; SPF needs a rewrite).
  */
+/** Backscatter rule (D4/D6): an unverified sender must never get `NOTIFY=SUCCESS` or `RET=FULL`. */
+function effectiveRedirectDsn(
+  req: ForwardRequest,
+  verified: boolean,
+): { readonly notify?: string; readonly ret?: 'FULL' | 'HDRS' } {
+  let notify = req.notify
+  let ret = req.ret
+  if (!verified) {
+    if (notify) {
+      const parts = notify
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => s && s !== 'SUCCESS')
+      notify = parts.length ? parts.join(',') : 'NEVER'
+    }
+    if (ret === 'FULL') ret = 'HDRS'
+  }
+  return { ...(notify !== undefined && { notify }), ...(ret !== undefined && { ret }) }
+}
+
 export function createQueueForward(
   opts: QueueSendOptions,
 ): (req: ForwardRequest, signal?: Cancellable) => Promise<readonly QueueId[]> {
@@ -79,26 +99,29 @@ export function createQueueForward(
   return async (req, signal) => {
     const sender = req.item.mailFrom.address
     const domain = sender.slice(sender.lastIndexOf('@') + 1)
+    const verified = senderVerified(req.item)
     const rewritten =
-      opts.srs && sender && !(await opts.srs.local?.(domain))
-        ? srsForward(sender, opts.srs, senderVerified(req.item))
-        : sender
+      opts.srs && sender && !(await opts.srs.local?.(domain)) ? srsForward(sender, opts.srs, verified) : sender
     const mark = req.reason === 'redirect' && req.account ? `${REDIRECT_HEADER}: ${req.account}\r\n` : ''
+    const { notify, ret } = effectiveRedirectDsn(req, verified)
+    const mailParams = ret ? { ...req.item.mailParams, RET: ret } : req.item.mailParams
+    const dsn = ret ? { ...req.item.dsn, ret } : req.item.dsn
     const items = await queueOf(opts).enqueue(
       {
         traceId: req.item.traceId,
         tenant: req.item.tenant,
         mailFrom: toAddress(rewritten),
-        mailParams: req.item.mailParams,
+        mailParams,
         rcpts: await Promise.all(
           req.to.map(async (to) => {
             const a = toAddress(to)
-            return { address: a, params: {}, destination: await route(a) }
+            const params: Record<string, string> = notify ? { NOTIFY: notify } : {}
+            return { address: a, params, destination: await route(a) }
           }),
         ),
         notes: { ...req.item.notes, forward: { reason: req.reason, from: req.item.id, account: req.account } },
         origin: req.item.origin,
-        dsn: req.item.dsn,
+        dsn,
         body: mark ? prefixed(mark, req.body()) : req.body(),
       },
       signal,

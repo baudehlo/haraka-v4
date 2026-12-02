@@ -48,6 +48,10 @@ export interface ForwardRequest {
   readonly reason: 'alias' | 'redirect'
   /** The account whose Sieve script redirected; null for directory forwards. */
   readonly account: AccountId | null
+  /** RFC 6009 §4: DSN NOTIFY value for redirect recipients. */
+  readonly notify?: string
+  /** RFC 6009 §4: DSN RET value (`FULL` or `HDRS`) for redirect envelope. */
+  readonly ret?: 'FULL' | 'HDRS'
   body(): ReadableStream<Uint8Array>
 }
 
@@ -433,7 +437,7 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         alog: Logger,
       ): Promise<RecipientOutcome> {
         const copies: { place: Place; flags: readonly Flag[] }[] = []
-        const redirects: string[] = []
+        const redirects: { address: string; notify?: string; ret?: 'FULL' | 'HDRS' }[] = []
         let discarded = false
         let bytes: readonly Uint8Array[] = chunks
         for (const a of actions) {
@@ -453,7 +457,11 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
               })
               break
             case 'redirect':
-              redirects.push(a.address)
+              redirects.push({
+                address: a.address,
+                ...(a.notify !== undefined && { notify: a.notify }),
+                ...(a.ret !== undefined && { ret: a.ret }),
+              })
               break
             case 'discard':
               discarded = true
@@ -474,13 +482,31 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         if (actions.length === 0) copies.push({ place: keep, flags: [] })
         const results: RecipientOutcome[] = []
         if (redirects.length) {
-          results.push(
-            await forward(
-              { item, to: redirects, reason: 'redirect', account: delivery.rcpt.account, body: () => streamOf(bytes) },
-              alog,
-              signal,
-            ),
-          )
+          const groups = new Map<string, { notify?: string; ret?: 'FULL' | 'HDRS'; to: string[] }>()
+          for (const r of redirects) {
+            const key = `${r.notify ?? ''}|${r.ret ?? ''}`
+            const g = groups.get(key)
+            if (g) g.to.push(r.address)
+            else
+              groups.set(key, { ...(r.notify && { notify: r.notify }), ...(r.ret && { ret: r.ret }), to: [r.address] })
+          }
+          for (const g of groups.values()) {
+            results.push(
+              await forward(
+                {
+                  item,
+                  to: g.to,
+                  reason: 'redirect',
+                  account: delivery.rcpt.account,
+                  ...(g.notify && { notify: g.notify }),
+                  ...(g.ret && { ret: g.ret }),
+                  body: () => streamOf(bytes),
+                },
+                alog,
+                signal,
+              ),
+            )
+          }
         }
         if (copies.length) results.unshift(...(await storeCopies(delivery, copies, keep, bytes, alog)))
         if (results.length) return aggregate(results, delivery.rcpt.address.address)
