@@ -11,9 +11,10 @@ import {
 } from '@haraka/store'
 import { type CompiledScript, compile, type CompileResult, IMAPSIEVE_EXTENSIONS } from './compile.ts'
 import { REDIRECT_HEADER } from './forward.ts'
-import { DEFAULT_RUN_LIMITS, type RunLimits, run } from './interpreter.ts'
+import { DEFAULT_RUN_LIMITS, lookupNotifyMethod, notifyScheme, type RunLimits, run } from './interpreter.ts'
 import { fieldValue, SieveMessage } from './message.ts'
-import { notifyMessage, notifyRefusal } from './notify.ts'
+import { readSieveMetadata } from './metadata.ts'
+import { type NotifyMethodHandler, notifyMessage, notifyRefusal } from './notify.ts'
 import type { ScriptStore } from './storage.ts'
 import { metadataTrackingStore, type TrackingStore } from './tracking.ts'
 import type { OutgoingMessage } from './vacation.ts'
@@ -75,6 +76,10 @@ export interface ImapSieveOptions {
   readonly addresses?: (account: AccountId, signal?: Cancellable) => Promise<readonly string[]>
   readonly tracking?: TrackingStore
   readonly globalScript?: (name: string, signal?: Cancellable) => Promise<string | null>
+  /** RFC 6134 §2.2: resolves external list recipient addresses for `redirect :list`. */
+  readonly listValues?: (name: string, account: AccountId, signal?: Cancellable) => Promise<readonly string[] | null>
+  /** RFC 5435: pluggable non-`mailto` notification handlers keyed by lowercase scheme. */
+  readonly notifyMethods?: Readonly<Record<string, NotifyMethodHandler>>
   /** Capabilities offered to imapsieve scripts; defaults to `IMAPSIEVE_EXTENSIONS` (RFC 6785 §3.5). */
   readonly extensions?: Iterable<string>
   readonly limits?: Partial<ImapSieveLimits>
@@ -282,6 +287,9 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
                 const scope = mailbox === null ? boxes : boxes.filter((b) => b.name === mailbox)
                 return uses.every((u) => scope.some((b) => (b.specialUse as readonly string[]).includes(u)))
               },
+              metadata: (mailbox, annotation) => readSieveMetadata(store, boxes, mailbox, annotation, signal),
+              ...(opts.listValues && { listValues: (name) => opts.listValues?.(name, event.account, signal) ?? null }),
+              ...(opts.notifyMethods && { notifyMethods: opts.notifyMethods }),
               include: async (name, location) => {
                 const text =
                   location === 'personal'
@@ -400,9 +408,25 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
               } else if (a.action === 'notify') {
                 if (!isOwner) {
                   opts.log.warn('imapsieve: notify refused on non-owner trigger')
-                } else if (opts.send && !notifyRefusal(message)) {
-                  const m = notifyMessage(a, message, { from: '', to: owner }, { owner, own, me: opts.me, now: t })
-                  await opts.send(m, event.account, signal)
+                } else if (!notifyRefusal(message)) {
+                  const scheme = notifyScheme(a.method)
+                  const custom =
+                    scheme && scheme !== 'mailto' ? lookupNotifyMethod(opts.notifyMethods, scheme) : undefined
+                  if (custom) {
+                    try {
+                      await custom.send(
+                        a,
+                        message,
+                        { from: '', to: owner },
+                        { account: event.account, me: opts.me, now: t, log: opts.log, signal },
+                      )
+                    } catch (err) {
+                      opts.log.warn(`imapsieve: notify via ${custom.scheme} failed`, err as Error)
+                    }
+                  } else if (opts.send) {
+                    const m = notifyMessage(a, message, { from: '', to: owner }, { owner, own, me: opts.me, now: t })
+                    await opts.send(m, event.account, signal)
+                  }
                 }
               }
             }

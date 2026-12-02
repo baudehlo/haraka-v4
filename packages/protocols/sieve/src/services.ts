@@ -62,6 +62,8 @@ export function sieveDeliverySeams(opts: {
     log: opts.log,
     send,
     addresses,
+    ...(opts.runner?.listValues && { listValues: opts.runner.listValues }),
+    ...(opts.runner?.notifyMethods && { notifyMethods: opts.runner.notifyMethods }),
   })
   const forward = createQueueForward({
     queue,
