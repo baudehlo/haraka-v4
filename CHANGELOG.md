@@ -149,6 +149,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - perf(imap): watch grants lazily per session
 - perf(queue): partition the FS queue per worker
 - fix(queue): no double lease on watch/rename race
+- perf(haraka): cap worker young generation
+- perf(haraka): load mailauth only when used
+- fix(outbound): clear attempt deadline timer
 - fix(auth): wait for a concurrent directory seed
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
