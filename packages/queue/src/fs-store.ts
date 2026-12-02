@@ -530,6 +530,21 @@ export class FsQueueStore implements QueueStore {
       const parsed = parseName(file)
       if (!parsed || !this.#owns(idOf(parsed))) return
     }
+    this.#refreshSoon(file)
+  }
+
+  /**
+   * Another process changed `file` first. With a watch its new name arrives as an event, so only the old name is
+   * re-read (unpartitioned stores race for every new item; a full scan per lost race made the cost grow with the
+   * queue). Without one, a scan finds the new name.
+   */
+  #lostClaim(file: string): void {
+    if (this.#watcher) this.#refreshSoon(file)
+    else this.#requestScan()
+  }
+
+  /** Re-reads `file` in the next short batch. */
+  #refreshSoon(file: string): void {
     this.#changed.add(file)
     if (this.#indexed) this.#changedTimer ??= setTimeout(() => this.#refreshChanged(), 5)
   }
@@ -540,7 +555,8 @@ export class FsQueueStore implements QueueStore {
     this.#changed.clear()
     if (this.#gone.size > 10_000) this.#gone.clear()
     if (this.#mine.size > 10_000) this.#mine.clear()
-    if (files.length > BATCH_REFRESH_MAX) {
+    // a rescan reads the whole directory: cheaper than a stat per name only when the batch is a good part of it
+    if (files.length > Math.max(BATCH_REFRESH_MAX, this.#entries.size / 4)) {
       this.#requestScan()
       return
     }
@@ -625,6 +641,8 @@ export class FsQueueStore implements QueueStore {
 
   /** `until` when the destination is suspended now (null: until resumed), undefined when it is not. */
   #suspendedUntil(d: Destination, now: number): number | null | undefined {
+    // called per queued item by #wake: skip building the key when nothing is suspended (the usual case)
+    if (this.#suspended.size === 0) return undefined
     const until = this.#suspended.get(suspendKey(d))
     if (until === undefined || (until !== null && until <= now)) return undefined
     return until
@@ -723,7 +741,7 @@ export class FsQueueStore implements QueueStore {
       this.#gone.delete(e.file)
       this.#mine.delete(to)
       if (codeOf(err) !== 'ENOENT') throw io(err)
-      this.#requestScan()
+      this.#lostClaim(e.file)
       return false
     }
     this.#apply(e, to, patch)
@@ -846,7 +864,7 @@ export class FsQueueStore implements QueueStore {
     } catch (err) {
       this.#gone.delete(e.file)
       if (codeOf(err) !== 'ENOENT') throw io(err)
-      this.#requestScan()
+      this.#lostClaim(e.file)
       throw this.#lost(lease)()
     }
     this.#remove(e.item.id)
