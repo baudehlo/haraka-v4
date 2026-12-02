@@ -5,20 +5,21 @@
 
 FROM node:26-slim AS build
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
+COPY tools ./tools
 COPY packages ./packages
 COPY plugins ./plugins
-# esbuild (a dev dependency) builds the browser apps once; the runtime image never builds at start
-RUN npm ci --no-audit --no-fund \
- && node packages/services/webmail/src/build.ts \
- && node packages/services/admin-ui/src/build.ts \
- && npm prune --omit=dev --no-audit --no-fund \
- && rm -rf packages/*/*/test packages/*/*/e2e plugins/*/test
+# esbuild builds the browser apps once, tsc compiles all workspace packages to dist/, and dist-stage rewrites
+# exports/bin to dist/*.js and strips src/ so the runtime image runs plain JS without runtime TypeScript stripping.
+RUN npm ci --no-audit --no-fund  && node packages/services/webmail/src/build.ts  && node packages/services/admin-ui/src/build.ts  && npm run build  && node tools/dist-stage.ts  && npm prune --omit=dev --no-audit --no-fund  && rm -rf tools tsconfig.json tsconfig.build.json packages/kernel/testing/haraka-test-fixtures
 
 FROM node:26-slim
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=build /app /app
+COPY --from=build /app/package.json /app/package-lock.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages ./packages
+COPY --from=build /app/plugins ./plugins
 COPY packages/kernel/bundle/docker/entrypoint.sh /usr/local/bin/haraka-entrypoint
 # a new volume takes this directory's owner, so the non-root user can write the install into it
 RUN mkdir /data && chown node:node /data
