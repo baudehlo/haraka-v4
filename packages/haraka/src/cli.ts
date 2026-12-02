@@ -19,7 +19,8 @@ import { readAdminToken } from './admin-token.ts'
 import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
 import { createServer } from './create-server.ts'
 import type { Server } from './server.ts'
-import { supervise, WORKER_READY } from './supervisor.ts'
+import { startSharedStore } from './store-service.ts'
+import { supervise, supervisedWorker, WORKER_READY } from './supervisor.ts'
 import * as v3 from './v3-cli.ts'
 
 const USAGE = `usage:
@@ -180,14 +181,23 @@ export interface Daemon {
 export async function runDaemon(dir: string, log: Logger, script: string): Promise<Daemon> {
   const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
   const main = (await loader.load('smtp.ini', smtpSchema)).current().value.main
-  await loader.close()
   const workers = workerCount(main.nodes)
-  if (workers > 0 && process.env.HARAKA_WORKER === undefined) {
+  if (workers > 0 && !supervisedWorker()) {
+    const root = path.basename(dir) === 'config' ? path.dirname(dir) : dir
+    const shared = (await readServices(loader)).includes('store') ? await startSharedStore(loader, root) : null
+    await loader.close()
     const sup = supervise({ workers, exec: script, args: ['-c', dir], drainMs: main.drain_timeout, log })
     process.on('SIGHUP', () => sup.reload())
     process.on('SIGUSR2', () => void sup.restart())
-    return { server: null, stop: () => sup.stop() }
+    return {
+      server: null,
+      async stop() {
+        await sup.stop()
+        await shared?.close()
+      },
+    }
   }
+  await loader.close()
   const server = await createServer({ config: { dir, watch: true } })
   await server.listen()
   const unguard = guardProcess(log, undefined, server.services.find(metricsServiceRef))

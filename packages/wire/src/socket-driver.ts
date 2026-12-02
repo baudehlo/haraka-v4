@@ -38,16 +38,43 @@ const endpoint = (ip: string | undefined, port: number | undefined) => ({ ip: no
 
 /** `server.listen` options; SO_REUSEPORT load-balances workers on Linux (00 §3.2.6), macOS refuses it (ENOTSUP). */
 export function listenOptions(
-  listener: ListenerInfo,
+  address: { readonly host: string; readonly port: number },
   spec: { readonly reusePort: boolean; readonly backlog: number },
   platform: NodeJS.Platform = process.platform,
 ): net.ListenOptions {
   return {
-    host: listener.host,
-    port: listener.port,
+    host: address.host,
+    port: address.port,
     backlog: spec.backlog,
     ...(spec.reusePort && platform === 'linux' && { reusePort: true }),
   }
+}
+
+/** Set to `1` by the supervisor in workers that each bind every port themselves (Linux, `nodes > 0`). */
+export const REUSEPORT_ENV = 'HARAKA_REUSEPORT'
+
+export const workerReusePort = (env: NodeJS.ProcessEnv = process.env): boolean => env[REUSEPORT_ENV] === '1'
+
+/**
+ * Binds a TCP server and resolves with its port. Every TCP listener of the server binds here: under a reuseport
+ * supervisor one listener without SO_REUSEPORT ends every worker after the first with EADDRINUSE.
+ */
+export async function listenTcp(
+  server: net.Server,
+  address: { readonly host: string; readonly port: number },
+  spec: { readonly reusePort?: boolean; readonly backlog?: number } = {},
+): Promise<number> {
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(
+      listenOptions(address, { reusePort: spec.reusePort ?? workerReusePort(), backlog: spec.backlog ?? 511 }),
+      () => {
+        server.off('error', reject)
+        resolve()
+      },
+    )
+  })
+  return (server.address() as net.AddressInfo).port
 }
 
 /** The key one client's connections count under: the IPv4 address, or the /64 of an IPv6 address. */
@@ -917,14 +944,7 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
         )
       })
 
-      await new Promise<void>((resolve, reject) => {
-        server.once('error', reject)
-        server.listen(listenOptions(options.listener, spec), () => {
-          server.off('error', reject)
-          resolve()
-        })
-      })
-      const port = (server.address() as net.AddressInfo).port
+      const port = await listenTcp(server, options.listener, spec)
       Object.assign(listener, { info: { ...options.listener, port } })
       log.info(`listening on ${options.listener.host}:${port}`)
       return listener

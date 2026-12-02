@@ -126,6 +126,37 @@ describe('outboundService', () => {
     await config.close()
   })
 
+  it('outbound.ini enabled=false on reload stops new deliveries, lets one in flight finish, and true resumes', async () => {
+    const s = await startSink({})
+    sinks.push(s)
+    const ini = (enabled: boolean) =>
+      `[main]\nenabled=${enabled}\nme=out.test\nlocal_mx_ok=true\npoll=20ms\n[tls]\nmode=none\n[relay]\nhost=relay.test\nport=${s.port}\n`
+    const dir = configDir(ini(true))
+    const { ctx, store, lines, config } = context(dir)
+    const svc = await outboundService()(ctx)
+    await svc.start?.()
+    await enqueue(store, { to: ['first@example.test'] })
+    await until(() => s.commands.some((c) => c.includes('MAIL FROM')), 5000, 'an attempt in flight')
+    fs.writeFileSync(path.join(dir, 'outbound.ini'), ini(false))
+    await config.reload('outbound.ini')
+    await until(() => store.size === 0, 5000, 'the attempt in flight delivered')
+    assert.ok(lines.some((l) => l.includes('outbound delivery disabled')))
+
+    await enqueue(store, { to: ['second@example.test'] })
+    await new Promise((r) => setTimeout(r, 200))
+    assert.equal(store.size, 1)
+    assert.equal(s.messages.length, 1)
+
+    fs.writeFileSync(path.join(dir, 'outbound.ini'), ini(true))
+    await config.reload('outbound.ini')
+    await until(() => store.size === 0, 5000, 'delivery resumed')
+    assert.equal(s.messages.length, 2)
+    await svc.drain?.(100)
+    // a reload after drain starts nothing
+    await config.reload('outbound.ini')
+    await config.close()
+  })
+
   it('speaks implicit TLS to a relay on a submissions port (RFC 8314)', async () => {
     const s = await startSink({ implicitTls: true, tls: { key: testCerts.key, cert: testCerts.cert } })
     sinks.push(s)

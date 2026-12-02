@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { AccountId, Grantee, PrincipalId, TenantId } from '@haraka/core'
+import { type AccountId, type Grantee, type PrincipalId, retryBusy, type TenantId } from '@haraka/core'
 import type { ShareIndexDriver, ShareIndexEntry } from '@haraka/store'
 
 const SCHEMA = `
@@ -41,8 +41,12 @@ const toEntry = (r: Row): ShareIndexEntry => ({
 export function createSqliteShareIndex(file: string): ShareIndexDriver {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000')
-  db.exec(SCHEMA)
+  // busy_timeout first: every worker opens sharing.sqlite at start, racing for the WAL switch
+  db.exec('PRAGMA busy_timeout = 5000')
+  retryBusy(() => {
+    db.exec('PRAGMA journal_mode = WAL')
+    db.exec(SCHEMA)
+  })
   const all = (sql: string, ...params: (string | number | null)[]) => db.prepare(sql).all(...params) as Row[]
   const run = (sql: string, ...params: (string | number | null)[]) => db.prepare(sql).run(...params)
   const tx = (fn: () => void) => {

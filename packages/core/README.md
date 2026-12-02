@@ -43,6 +43,8 @@ plugins: the server process (SMTP, IMAP, the other protocols) and any embedder o
 - Runtime: `createLogger`, `createScopedLogger`, `logScope`, `textSink`, `jsonSink`, `logfmtSink`, `createNotes`,
   `defineNote`, `createResultStore`, `bindResults`.
 - Errors: `HarakaError`, `AbortError`, `PluginError`, `DEFAULT_ON_ERROR`.
+- `retryBusy(fn)`: SQLite setup (the WAL switch, the schema) retried on SQLITE_BUSY, which SQLite returns at once
+  when several processes open one new file together.
 - Line safety (`line-safe.ts`): `hasControl`, `assertLineSafe` (untrusted text in a line protocol) and
   `assertHeaderField` (a header field stays one field: folding only); both throw `UNSAFE_VALUE`.
 - Outbound requests to URLs others chose (`@haraka/core/public-net`): `publicFetch` (http(s) to public addresses only,
