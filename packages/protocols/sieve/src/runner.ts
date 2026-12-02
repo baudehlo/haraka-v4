@@ -5,6 +5,8 @@ import { StoreError, type StoreService } from '@haraka/store'
 import { type CompiledScript, compile, type CompileResult } from './compile.ts'
 import {
   DEFAULT_RUN_LIMITS,
+  lookupNotifyMethod,
+  notifyScheme,
   type RunLimits,
   run,
   type SieveEnvelope,
@@ -13,7 +15,8 @@ import {
 } from './interpreter.ts'
 import { REDIRECT_HEADER } from './forward.ts'
 import { fieldValue, SieveMessage } from './message.ts'
-import { notifyMessage, notifyRefusal } from './notify.ts'
+import { readSieveMetadata } from './metadata.ts'
+import { type NotifyMethodHandler, notifyMessage, notifyRefusal } from './notify.ts'
 import type { ScriptStore } from './storage.ts'
 import { metadataTrackingStore, type TrackingStore } from './tracking.ts'
 import {
@@ -53,6 +56,10 @@ export interface SieveRunnerOptions {
   readonly globalScript?: (name: string, signal?: Cancellable) => Promise<string | null>
   /** Apply an enabled JMAP VacationResponse (RFC 8621 §8) when the script sends none. Default true. */
   readonly jmapVacation?: boolean
+  /** RFC 6134 §2.2: resolves external list recipient addresses for `redirect :list`. */
+  readonly listValues?: (name: string, account: AccountId, signal?: Cancellable) => Promise<readonly string[] | null>
+  /** RFC 5435: pluggable non-`mailto` notification handlers keyed by lowercase scheme. */
+  readonly notifyMethods?: Readonly<Record<string, NotifyMethodHandler>>
   /** Spam likelihood 0–100 from the queue item's notes; null when untested. */
   readonly spam?: (findings: Readonly<Record<string, unknown>>) => number | null
   /** RFC 5235 virustest value 0–5 from the notes. */
@@ -218,6 +225,35 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
           const scope = mailbox === null ? list : list.filter((b) => b.name === mailbox)
           return uses.every((u) => scope.some((b) => (b.specialUse as readonly string[]).includes(u)))
         },
+        metadata: async (mailbox, annotation) => {
+          if (mailbox !== null && input.principal && opts.shared) {
+            const target = await opts.shared.target(input.principal, mailbox, signal)
+            if (target !== 'personal') {
+              if (!target) return null
+              try {
+                const list = await target.view.mailboxes(signal)
+                const mb = list.find((b) => b.id === target.mailbox)
+                return mb ? await readSieveMetadata(target.view, list, mb.name, annotation, signal) : null
+              } finally {
+                await target.view.close()
+              }
+            }
+          }
+          let s: Awaited<ReturnType<StoreService['open']>>
+          try {
+            s = await opts.store.open(account, signal)
+          } catch (err) {
+            if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return null
+            throw err
+          }
+          try {
+            return await readSieveMetadata(s, mailbox === null ? null : await known(), mailbox, annotation, signal)
+          } finally {
+            await s.close()
+          }
+        },
+        ...(opts.listValues && { listValues: (name) => opts.listValues?.(name, account, signal) ?? null }),
+        ...(opts.notifyMethods && { notifyMethods: opts.notifyMethods }),
         include: async (name, location) => {
           const text =
             location === 'personal'
@@ -285,7 +321,18 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
       } else if (a.action === 'notify') {
         const refusal = notifyRefusal(message)
         if (refusal) log.info(`notify ${a.method}: not sent (${refusal})`)
-        else await send(notifyMessage(a, message, envelope, reply), account, log, signal)
+        else {
+          const scheme = notifyScheme(a.method)
+          const custom = scheme && scheme !== 'mailto' ? lookupNotifyMethod(opts.notifyMethods, scheme) : undefined
+          if (custom) {
+            try {
+              await custom.send(a, message, envelope, { account, me: opts.me, now: t, log, signal })
+              log.info(`notify sent via ${custom.scheme}`)
+            } catch (err) {
+              log.warn(`notify via ${custom.scheme} failed`, err as Error)
+            }
+          } else await send(notifyMessage(a, message, envelope, reply), account, log, signal)
+        }
       }
     }
     if (marks.length) await tracking.record(account, marks, signal)
@@ -376,7 +423,14 @@ function toDeliver(
         if (looped) {
           log.warn(`redirect to ${a.address} dropped: this account redirected the message before`)
           if (!a.copy) out.push({ action: 'keep' })
-        } else out.push({ action: 'redirect', address: a.address, copy: a.copy })
+        } else
+          out.push({
+            action: 'redirect',
+            address: a.address,
+            copy: a.copy,
+            ...(a.notify !== undefined && { notify: a.notify }),
+            ...(a.ret !== undefined && { ret: a.ret }),
+          })
         break
       case 'discard':
         out.push({ action: 'discard' })
