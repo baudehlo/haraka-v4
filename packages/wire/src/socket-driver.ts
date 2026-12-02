@@ -166,6 +166,8 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   #pauses = new Set<string>()
   #timers = new Map<TimerName, NodeJS.Timeout>()
   #stall: NodeJS.Timeout | null = null
+  /** Destroys a socket whose peer never finishes the close; cleared at close, or it holds the connection for its delay. */
+  #endTimer: NodeJS.Timeout | null = null
   #corked = false
   #busy = false
   #queued: Queued[] = []
@@ -262,6 +264,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     for (const t of this.#timers.values()) clearTimeout(t)
     this.#timers.clear()
     if (this.#stall) clearTimeout(this.#stall)
+    if (this.#endTimer) clearTimeout(this.#endTimer)
     this.#inflate?.destroy()
     this.#deflate?.destroy()
     this.#abort.abort(new AbortError('ABORT_DISCONNECT', 'connection closed'))
@@ -587,7 +590,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     this.#closing = true
     this.#whenFlushed(() => {
       this.#writable.end()
-      setTimeout(() => this.#socket.destroy(), this.#opts.timeouts.writeStallMs).unref()
+      this.#endTimer = setTimeout(() => this.#socket.destroy(), this.#opts.timeouts.writeStallMs).unref()
     })
   }
 
@@ -889,7 +892,8 @@ export function createWireDriver(driverOpts: WireDriverOptions = {}): WireDriver
         // reading lets the peer's FIN through, so the socket closes as soon as both sides ended
         socket.resume()
         socket.end(handler.refuse())
-        setTimeout(() => socket.destroy(), options.timeouts.writeStallMs).unref()
+        const timer = setTimeout(() => socket.destroy(), options.timeouts.writeStallMs).unref()
+        socket.once('close', () => clearTimeout(timer))
       }
 
       server.on('connection', (socket) => {
