@@ -17,10 +17,11 @@ describe('mailbox bench', () => {
 
   it('writes an instance with one login per account', () => {
     const dir = tmpDir('mbx-inst')
-    writeMailboxInstance(dir, { accounts: 3, port: 1, storeProcesses: 0, queueFsync: false })
+    writeMailboxInstance(dir, { accounts: 3, port: 1, nodes: 2, storeProcesses: 0, queueFsync: false })
     const accounts = JSON.parse(fs.readFileSync(path.join(dir, 'config', 'accounts.json'), 'utf8'))
     assert.equal(accounts.accounts.length, 3)
     assert.match(fs.readFileSync(path.join(dir, 'config', 'store.ini'), 'utf8'), /count=0/)
+    assert.match(fs.readFileSync(path.join(dir, 'config', 'smtp.ini'), 'utf8'), /nodes=2/)
     assert.match(fs.readFileSync(path.join(dir, 'config', 'queue.ini'), 'utf8'), /fsync=false/)
   })
 
