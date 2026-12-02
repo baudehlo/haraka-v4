@@ -305,6 +305,25 @@ test('bootstrap accounts file: domains, accounts with aliases, roles; ctx.root r
   assert.equal(service, authServiceFactory)
 })
 
+// smtp.ini nodes > 0: every worker starts its auth service on the same empty directory at once
+test('bootstrap by two processes on one empty directory: one seeds it, the other starts too', async () => {
+  const root = fs.mkdtempSync(path.join(tmp, 'race-'))
+  fs.mkdirSync(path.join(root, 'config'))
+  fs.writeFileSync(
+    path.join(root, 'config', 'accounts.json'),
+    JSON.stringify({ accounts: [{ login: 'alice@suite.test', password: 'alice-dev-password' }] }),
+  )
+  const auth = {
+    main: fast,
+    bootstrap: { accounts: 'config/accounts.json', operator: 'admin@suite.test', password: 'pw' },
+  }
+  const [a, b] = await Promise.all([1, 2].map(() => createAuthService({ ...context({ auth }).ctx, root })))
+  await Promise.all([a?.start(), b?.start()])
+  assert.deepEqual((await b?.directory.lookup('alice@suite.test'))?.emails, ['alice@suite.test'])
+  assert.deepEqual((await a?.directory.lookup('admin@suite.test'))?.roles, ['operator'])
+  await Promise.all([a?.close(), b?.close()])
+})
+
 test('an [ldap] url next to the internal directory routes its domains to LDAP', async () => {
   const { ctx } = context({
     auth: {

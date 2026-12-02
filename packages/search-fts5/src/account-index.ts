@@ -88,8 +88,9 @@ export class AccountIndex {
   constructor(file: string) {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     this.#db = new DatabaseSync(file)
-    // the index is rebuilt from the store after a loss, so commits need not wait for the disk
-    this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000')
+    // busy_timeout first: processes opening a new index together race for the WAL switch. The index is rebuilt from
+    // the store after a loss, so commits need not wait for the disk.
+    this.#db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL')
     this.#db.exec(SCHEMA)
     this.#db
       .prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('version', ?), ('watermark', '0')")

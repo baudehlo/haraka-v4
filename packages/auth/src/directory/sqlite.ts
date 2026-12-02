@@ -27,7 +27,8 @@ const check = (signal: Cancellable) => {
  */
 export function openSqliteDb(path: string): SqlDb {
   const db = new DatabaseSync(path)
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL')
+  // busy_timeout first: workers opening a new directory together race for the WAL switch
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL')
   const statements = new Map<string, StatementSync>()
   const prepare = (sql: string) => {
     let s = statements.get(sql)

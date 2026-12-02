@@ -302,21 +302,28 @@ async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, root: str
   for (const u of users)
     for (const a of [u.login, ...(u.aliases ?? [])])
       if (a.includes('@')) domains.add(a.slice(a.lastIndexOf('@') + 1).toLowerCase())
-  for (const name of domains) {
-    if (!(await directory.domain(name)))
-      await admin.upsertDomain({ name: name as DomainName, tenant: null, kind: 'local' })
-  }
-  for (const u of users) {
-    const p = await admin.upsertPrincipal({
-      kind: 'individual',
-      name: u.login,
-      tenant: null as TenantId | null,
-      account: null,
-      emails: [...(u.login.includes('@') ? [u.login] : []), ...(u.aliases ?? [])],
-      disabled: false,
-      roles: u.roles ?? [],
-    })
-    await admin.setPassword(p.id, u.password)
+  try {
+    for (const name of domains) {
+      if (!(await directory.domain(name)))
+        await admin.upsertDomain({ name: name as DomainName, tenant: null, kind: 'local' })
+    }
+    for (const u of users) {
+      const p = await admin.upsertPrincipal({
+        kind: 'individual',
+        name: u.login,
+        tenant: null as TenantId | null,
+        account: null,
+        emails: [...(u.login.includes('@') ? [u.login] : []), ...(u.aliases ?? [])],
+        disabled: false,
+        roles: u.roles ?? [],
+      })
+      await admin.setPassword(p.id, u.password)
+    }
+  } catch (err) {
+    // workers (smtp.ini nodes > 0) and cluster nodes start together: the first to create a principal seeds it all
+    if (!(err instanceof DirectoryError && err.code === 'DIRECTORY_CONFLICT')) throw err
+    log.info('bootstrap: another process is seeding the directory')
+    return
   }
   log.notice(`bootstrap: created ${users.length} principals in an empty directory`)
 }

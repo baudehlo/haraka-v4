@@ -1,6 +1,7 @@
 import { type ChildProcess, fork } from 'node:child_process'
 import cluster from 'node:cluster'
 import type { Logger } from '@haraka/core'
+import { REUSEPORT_ENV } from '@haraka/wire'
 
 export interface SupervisorOptions {
   readonly workers: number
@@ -71,7 +72,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     cluster.setupPrimary({ exec: opts.exec, args: [...opts.args] })
   }
   const start = (n: number) => {
-    const env = { ...process.env, HARAKA_WORKER: String(n), ...(mode === 'reuseport' ? { HARAKA_REUSEPORT: '1' } : {}) }
+    const env = { ...process.env, HARAKA_WORKER: String(n), ...(mode === 'reuseport' ? { [REUSEPORT_ENV]: '1' } : {}) }
     const child =
       mode === 'cluster'
         ? wrap(cluster.fork(env) as unknown as { process: ChildProcess; kill(sig?: string): void })
