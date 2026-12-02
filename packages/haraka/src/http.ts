@@ -2,10 +2,9 @@ import { randomUUID } from 'node:crypto'
 import http from 'node:http'
 import https from 'node:https'
 import tls from 'node:tls'
-import type { AddressInfo } from 'node:net'
 import { type Duplex, Readable } from 'node:stream'
 import type { CertStore, Logger, SessionId } from '@haraka/core'
-import { addressKey, normaliseIp } from '@haraka/wire'
+import { addressKey, listenTcp, normaliseIp } from '@haraka/wire'
 import { clientAddress, isTrustedProxy, type ProxyTrust } from './client-address.ts'
 import type { HttpClient, HttpMount } from './service.ts'
 
@@ -261,14 +260,7 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
       if (mount?.upgrade) mount.upgrade(req, socket, head, client)
       else socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
     })
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(port, host.trim(), () => {
-        server.off('error', reject)
-        resolve()
-      })
-    })
-    port = (server.address() as AddressInfo).port
+    port = await listenTcp(server, { host: host.trim(), port })
     servers.push(server)
   }
   log.info(`http listening on ${opts.host}:${port}`)

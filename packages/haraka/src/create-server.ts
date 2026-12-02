@@ -60,7 +60,7 @@ import {
 } from '@haraka/smtp'
 import { createStoreService, storeDriversExtensionPoint, storeServiceRef } from '@haraka/store'
 import { messageIndexer } from '@haraka/message-index'
-import { createWireDriver, type RunningListener } from '@haraka/wire'
+import { createWireDriver, type RunningListener, workerReusePort } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
 import { ensureAdminToken } from './admin-token.ts'
 import { layeredCertStore } from './cert-stores.ts'
@@ -643,7 +643,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
                   },
                 },
                 handler: mount.handler,
-                reusePort: process.env.HARAKA_REUSEPORT === '1',
+                reusePort: workerReusePort(),
                 backlog: 511,
               },
               log.child({ scope, origin: service.name }),

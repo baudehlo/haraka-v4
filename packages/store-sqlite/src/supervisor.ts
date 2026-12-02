@@ -30,10 +30,14 @@ export interface StoreProcesses {
   close(): Promise<void>
 }
 
+/** The socket of each shard: what a client in another process (a worker of the server's supervisor) connects to. */
+export const storeSockets = (socketDir: string, count: number): string[] =>
+  Array.from({ length: count }, (_, i) => path.join(socketDir, `store-${i}.sock`))
+
 /** Forks and supervises the store processes; a dead one is restarted on the same socket. */
 export async function startStoreProcesses(o: StoreProcessesOptions): Promise<StoreProcesses> {
   fs.mkdirSync(o.socketDir, { recursive: true })
-  const sockets = Array.from({ length: o.count }, (_, i) => path.join(o.socketDir, `store-${i}.sock`))
+  const sockets = storeSockets(o.socketDir, o.count)
   const children: ChildProcess[] = []
   const starting: Promise<void>[] = []
   let closing = false

@@ -613,11 +613,18 @@ export class OutboundRunner {
     return queueDsn(this.#o, item, action, subjects, now)
   }
 
-  /** Stops leasing, lets attempts finish until the deadline, then aborts the rest (they defer). */
-  async drain(deadlineMs: number): Promise<void> {
+  /** Stops leasing (outbound.ini `enabled=false`); attempts in flight finish. `start` resumes. */
+  stop(): void {
     this.#running = false
     this.#unsubscribe?.()
+    this.#unsubscribe = null
     if (this.#timer) clearInterval(this.#timer)
+    this.#timer = null
+  }
+
+  /** Stops leasing, lets attempts finish until the deadline, then aborts the rest (they defer). */
+  async drain(deadlineMs: number): Promise<void> {
+    this.stop()
     const all = Promise.allSettled([...this.#inflight])
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<void>((resolve) => {

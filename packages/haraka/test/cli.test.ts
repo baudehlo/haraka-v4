@@ -222,6 +222,8 @@ process.send(${JSON.stringify(WORKER_READY)})
   it('runDaemon supervises workers when nodes > 0', async () => {
     const dir = fs.mkdtempSync(path.join(work, 'nodes-'))
     fs.writeFileSync(path.join(dir, 'smtp.ini'), '[main]\nnodes=1\ndrain_timeout=100ms\n')
+    fs.writeFileSync(path.join(dir, 'services'), 'store\n')
+    fs.writeFileSync(path.join(dir, 'store.ini'), '[main]\nsearch=none\n[processes]\ncount=1\n')
     // this worker gets the daemon's own arguments (-c <dir>), so it must not write files named after them
     const quiet = path.join(work, `quiet-${process.pid}.mjs`)
     fs.writeFileSync(
@@ -230,6 +232,9 @@ process.send(${JSON.stringify(WORKER_READY)})
     )
     const before = new Set([...process.listeners('SIGHUP'), ...process.listeners('SIGUSR2')])
     const daemon = await runDaemon(dir, log, quiet)
+    // the supervisor runs the store processes and the notifier hub its workers share
+    for (const socket of ['store-0.sock', 'notifier.sock'])
+      assert.ok(fs.existsSync(path.join(dir, 'store', 'sockets', socket)), socket)
     await new Promise((r) => setTimeout(r, 200))
     // the handlers, called directly: a real SIGUSR2 also triggers node's diagnostic report (--report-signal)
     for (const sig of ['SIGHUP', 'SIGUSR2'] as const)

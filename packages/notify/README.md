@@ -3,7 +3,8 @@
 `Notifier` drivers for `@haraka/store`. Beacons only ("account X changed up to MODSEQ m"); subscribers pull details
 with `changesSince`. IMAP and JMAP sessions subscribe through `AccountStore.watch`. The
 server's `store` service selects `in-process` or `postgres` (store-postgres's LISTEN/NOTIFY notifier); the IPC and
-Redis drivers here are for embedders and multi-process setups.
+Redis drivers here are for embedders and multi-process setups; with `smtp.ini nodes > 0` the server's supervisor runs
+the IPC hub and each worker's `in-process` notifier is an IPC client.
 
 ## What it does
 

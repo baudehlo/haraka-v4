@@ -133,6 +133,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - docs(clients): iOS Mail needs IMAPS on 993; standard-ports.sh
 - fix(dav): free/busy honours X-CALENDARSERVER-MASK-UID
 - feat(webmail): RSVP from the event popover and menu
+- perf(queue): per-destination lease index
+- perf(deliver): 32 deliveries in flight
+- fix(deliver): no lost wake-up on refill
+- perf(legacy): config reads from memory
+- perf(store): MailView methods on a prototype
+- fix(wire): clear destroy timer on close
+- perf(smtp): faster DATA line-end scan
+- perf(store-sqlite): faster RPC codec
+- fix(haraka): bind HTTP and ACME listeners in every worker
+- fix(haraka): share store processes across workers
+- fix(store): retry SQLITE_BUSY when opening WAL files
+- fix(auth): tolerate concurrent directory bootstrap
+- fix(outbound): apply enabled=false on reload
+- perf(imap): watch grants lazily per session
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me

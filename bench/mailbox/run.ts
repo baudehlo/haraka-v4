@@ -18,14 +18,14 @@ export interface MailboxOptions {
   /** seconds of SMTP load */
   readonly duration: number
   readonly procs: number
+  /** smtp.ini `nodes`: 0 one process, N workers sharing the supervisor's store processes */
+  readonly nodes?: number
   /** store-sqlite store processes (store.ini `[processes] count`) */
   readonly storeProcesses: number
   /** deliver.ini `[main] concurrency`; unset keeps the server default */
   readonly deliverConcurrency?: number
   /** false: queue.ini `fsync=false`, to tell the queue's device flushes from the rest (diagnostic only) */
   readonly queueFsync?: boolean
-  /** smtp.ini `nodes`: SMTP/deliver worker processes (0: the main process only) */
-  readonly nodes?: number
   readonly port: number
   /** give up waiting for delivery after this many ms */
   readonly drainMs: number
@@ -33,6 +33,7 @@ export interface MailboxOptions {
 
 export interface MailboxResult {
   readonly accounts: number
+  readonly nodes: number
   readonly storeProcesses: number
   readonly accepted: number
   readonly delivered: number
@@ -50,7 +51,7 @@ export interface MailboxResult {
 /** A v4 server with SMTP → queue → deliver → store-sqlite + blob-pack, `accounts` accounts user<i>@example.com. */
 export function writeMailboxInstance(
   dir: string,
-  o: Pick<MailboxOptions, 'accounts' | 'port' | 'storeProcesses' | 'deliverConcurrency' | 'queueFsync' | 'nodes'>,
+  o: Pick<MailboxOptions, 'accounts' | 'port' | 'nodes' | 'storeProcesses' | 'deliverConcurrency' | 'queueFsync'>,
 ) {
   const config = path.join(dir, 'config')
   fs.mkdirSync(config, { recursive: true })
@@ -152,6 +153,7 @@ export async function runMailbox(
     const cpu = treeCpuSeconds(pid) - cpu0
     return {
       accounts: o.accounts,
+      nodes: o.nodes ?? 0,
       storeProcesses: o.storeProcesses,
       accepted: result.msgs,
       delivered: stored,
@@ -169,7 +171,7 @@ export async function runMailbox(
   }
 }
 
-/** `node bench/mailbox/run.ts [--accounts 1] [--duration 10] [--conns 50] [--size 4096] [--port 40700]` */
+/** `node bench/mailbox/run.ts [--accounts 1] [--duration 10] [--conns 50] [--size 4096] [--nodes 0] [--port 40700]` */
 export async function main(argv: string[], out = process.stdout): Promise<MailboxResult> {
   const { values } = parseArgs({
     args: argv,
@@ -179,10 +181,10 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
       size: { type: 'string', default: '4096' },
       duration: { type: 'string', default: '10' },
       procs: { type: 'string', default: '2' },
+      nodes: { type: 'string', default: '0' },
       'store-processes': { type: 'string', default: '2' },
       'deliver-concurrency': { type: 'string' },
       'queue-fsync': { type: 'string', default: 'true' },
-      nodes: { type: 'string', default: '0' },
       port: { type: 'string', default: '40700' },
       'drain-ms': { type: 'string', default: '120000' },
     },
@@ -193,10 +195,10 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
     size: Number(values.size),
     duration: Number(values.duration),
     procs: Number(values.procs),
+    nodes: Number(values.nodes),
     storeProcesses: Number(values['store-processes']),
     ...(values['deliver-concurrency'] ? { deliverConcurrency: Number(values['deliver-concurrency']) } : {}),
     queueFsync: values['queue-fsync'] !== 'false',
-    nodes: Number(values.nodes),
     port: Number(values.port),
     drainMs: Number(values['drain-ms']),
   })

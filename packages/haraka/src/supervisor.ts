@@ -1,6 +1,7 @@
 import { type ChildProcess, fork } from 'node:child_process'
 import cluster from 'node:cluster'
 import type { Logger } from '@haraka/core'
+import { REUSEPORT_ENV } from '@haraka/wire'
 
 export interface SupervisorOptions {
   readonly workers: number
@@ -45,6 +46,9 @@ const wrap = (c: ChildProcess | { process: ChildProcess; kill(sig?: string): voi
   }
 }
 
+/** True in a worker a supervisor started (smtp.ini nodes > 0): it shares the supervisor's store processes. */
+export const supervisedWorker = (env: NodeJS.ProcessEnv = process.env): boolean => env.HARAKA_WORKER !== undefined
+
 /**
  * What a worker sends its supervisor once it handles SIGHUP. Until then SIGHUP's default action would end it, so a
  * reload waits for this message.
@@ -71,7 +75,7 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     cluster.setupPrimary({ exec: opts.exec, args: [...opts.args] })
   }
   const start = (n: number) => {
-    const env = { ...process.env, HARAKA_WORKER: String(n), ...(mode === 'reuseport' ? { HARAKA_REUSEPORT: '1' } : {}) }
+    const env = { ...process.env, HARAKA_WORKER: String(n), ...(mode === 'reuseport' ? { [REUSEPORT_ENV]: '1' } : {}) }
     const child =
       mode === 'cluster'
         ? wrap(cluster.fork(env) as unknown as { process: ChildProcess; kill(sig?: string): void })

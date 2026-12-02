@@ -2,7 +2,7 @@ import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
 import { createS3BlobStore } from '@haraka/blob-s3'
-import { type Infer, schema } from '@haraka/config'
+import { type ConfigLoader, type Infer, schema } from '@haraka/config'
 import { type AccountId, type Cancellable, HarakaError } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'
@@ -32,10 +32,20 @@ import {
   storeServiceRef,
 } from '@haraka/store'
 import { createPostgresDriver, createPostgresNotifier } from '@haraka/store-postgres'
-import { createSqliteDriver, createSqliteShareIndex, startStoreProcesses } from '@haraka/store-sqlite'
+import {
+  createSqliteDriver,
+  createSqliteShareIndex,
+  createStoreClient,
+  SQLITE_CAPABILITIES,
+  type StoreProcessesOptions,
+  startStoreProcesses,
+  storeSockets,
+} from '@haraka/store-sqlite'
+import { createIpcNotifier, createIpcNotifierHub } from '@haraka/notify'
 import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
 import { createPostgresSearchIndex } from '@haraka/search-postgres'
 import type { HarakaService, ServiceContext } from './service.ts'
+import { supervisedWorker } from './supervisor.ts'
 
 const storeShape = {
   ...storeConfigShape,
@@ -111,6 +121,53 @@ async function registered<T>(
   return create((raw[name] ?? {}) as Readonly<Record<string, unknown>>)
 }
 
+function storeProcessOptions(cfg: StoreSettings, base: string): StoreProcessesOptions {
+  return {
+    dir: path.resolve(base, cfg.sqlite.dir),
+    socketDir: sharedPaths(cfg, base).socketDir,
+    count: cfg.processes.count,
+    fullfsync: cfg.sqlite.fullfsync,
+    pageSize: cfg.limits.page_size,
+    groupCommitMs: cfg.limits.group_commit_window,
+  }
+}
+
+function sharedPaths(cfg: StoreSettings, base: string) {
+  const socketDir = path.resolve(base, cfg.processes.socket_dir ?? path.join(cfg.sqlite.dir, '..', 'sockets'))
+  return {
+    socketDir,
+    stores: storeSockets(socketDir, cfg.processes.count),
+    notifier: path.join(socketDir, 'notifier.sock'),
+  }
+}
+
+/**
+ * What a supervisor (smtp.ini nodes > 0) runs once for all its workers, by store.ini: the SQLite store processes, and
+ * the hub of the `in-process` notifier, so a change one worker commits reaches IDLE and push sessions in the others.
+ * Each worker's `store` service connects to them. A store that lives in each worker's memory cannot be shared.
+ */
+export async function startSharedStore(loader: ConfigLoader, root: string): Promise<{ close(): Promise<void> }> {
+  const cfg = (await loader.load('store.ini', storeSchema)).current().value
+  if (cfg.main.driver === 'memory')
+    throw invalid('driver = memory is one store per worker: it needs smtp.ini nodes = 0')
+  if (cfg.main.driver === 'sqlite' && cfg.processes.count === 0)
+    throw invalid('[processes] count = 0 opens the accounts in every worker: smtp.ini nodes > 0 needs count > 0')
+  const procs = cfg.main.driver === 'sqlite' ? await startStoreProcesses(storeProcessOptions(cfg, root)) : null
+  const hub =
+    cfg.main.notifier === 'in-process'
+      ? await createIpcNotifierHub({ socketPath: sharedPaths(cfg, root).notifier }).catch(async (err: unknown) => {
+          await procs?.close()
+          throw err
+        })
+      : null
+  return {
+    async close() {
+      await hub?.close()
+      await procs?.close()
+    },
+  }
+}
+
 /**
  * store.ini `[main] search`: `fts5` (default) runs the FTS5 index in its own process (08 §6.2), `fts5-inline` in this
  * process (tests, tiny installs), `postgres` in the shared database (clusters, decision N14), `none` scans stored
@@ -183,12 +240,13 @@ const closeOf = (x: unknown) => (x as { close?: () => Promise<void> }).close?.()
  * `storeDriversExtensionPoint`. Several nodes form a cluster on `postgres` + `s3` + `notifier = postgres`. It also
  * provides the groupware store (calendars and contacts) on the same driver and notifier. Relative dirs are under the
  * install root (the working directory in library mode). With `[processes] count > 0` the SQLite driver runs in store
- * processes this process starts, which suits `nodes=0`; with several workers each would start its own (a gap until
- * the supervisor owns store processes).
+ * processes this process starts. A worker of a supervisor (`shared`, smtp.ini nodes > 0) connects to the store
+ * processes and the notifier hub its supervisor runs (`startSharedStore`) instead.
  */
 export async function storeService(
   ctx: ServiceContext,
   drivers: StoreDriverRegistry = storeDriverRegistry(),
+  shared = supervisedWorker(),
 ): Promise<HarakaService> {
   const cfg = (await ctx.config.load('store.ini', storeSchema)).current().value
   const raw = ((await ctx.config.raw('store.ini', 'ini')) ?? {}) as Readonly<Record<string, unknown>>
@@ -211,6 +269,17 @@ export async function storeService(
       case 'sqlite':
         shareIndex = createSqliteShareIndex(path.join(dir(cfg.sqlite.dir), '..', 'sharing.sqlite'))
         closers.push(() => shareIndex?.close())
+        if (shared) {
+          const client = createStoreClient({
+            sockets: sharedPaths(cfg, base).stores,
+            capabilities: SQLITE_CAPABILITIES,
+          })
+          driver = client
+          groupwareDriver = client.groupware
+          syncFile = (file) => client.syncFile(file)
+          closers.push(() => client.close())
+          break
+        }
         if (cfg.processes.count === 0) {
           const sqlite = createSqliteDriver({
             dir: dir(cfg.sqlite.dir),
@@ -225,14 +294,7 @@ export async function storeService(
           break
         }
         {
-          const procs = await startStoreProcesses({
-            dir: dir(cfg.sqlite.dir),
-            socketDir: dir(cfg.processes.socket_dir ?? path.join(cfg.sqlite.dir, '..', 'sockets')),
-            count: cfg.processes.count,
-            fullfsync: cfg.sqlite.fullfsync,
-            pageSize,
-            groupCommitMs: cfg.limits.group_commit_window,
-          })
+          const procs = await startStoreProcesses(storeProcessOptions(cfg, base))
           const client = procs.client()
           driver = client
           groupwareDriver = client.groupware
@@ -285,7 +347,9 @@ export async function storeService(
     if (search) closers.push(() => search.close())
     const notifier: Notifier =
       cfg.main.notifier === 'in-process'
-        ? createInProcessNotifier()
+        ? shared
+          ? createIpcNotifier({ socketPath: sharedPaths(cfg, base).notifier })
+          : createInProcessNotifier()
         : cfg.main.notifier === 'postgres'
           ? createPostgresNotifier({ connectionString: postgresUrl(cfg, 'notifier'), channel: cfg.postgres.channel })
           : await registered('notifier', cfg.main.notifier, drivers.notifier, raw)

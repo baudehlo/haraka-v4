@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { AccountId } from '@haraka/core'
+import { type AccountId, retryBusy } from '@haraka/core'
 import { GroupwareError } from '@haraka/groupware'
 import {
   type AccountDriver,
@@ -84,7 +84,9 @@ interface Open {
 
 function openDb(file: string, opts: SqliteDriverOptions): DatabaseSync {
   const db = new DatabaseSync(file)
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
+  // busy_timeout first: a second process opening a new account file races for the WAL switch
+  db.exec('PRAGMA busy_timeout = 5000')
+  retryBusy(() => db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON'))
   if (opts.fullfsync) db.exec('PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON')
   return db
 }

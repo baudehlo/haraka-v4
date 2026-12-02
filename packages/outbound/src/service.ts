@@ -32,19 +32,29 @@ export interface OutboundServiceOptions {
  * The outbound delivery service (docs/decisions N3): it reads `outbound.ini`, takes the queue store, DNS and
  * optionally KV and clock services by ref, and provides the TLS-RPT collector (`tlsReportsServiceRef`) and the DSN
  * reporter for the delivery step's final outcomes (`dsnReporterRef`). Pool and
- * timeout settings apply at start; scheduling, retry, DSN and TLS settings follow config reloads.
+ * timeout settings apply at start; `enabled`, scheduling, retry, DSN and TLS settings follow config reloads.
  */
 export function outboundService(opts: OutboundServiceOptions = {}): ServiceFactory {
   return async (ctx): Promise<HarakaService> => {
     const log = ctx.log.child({ origin: 'outbound' })
     const handle = await ctx.config.load('outbound.ini', schema(outboundConfigShape))
     let settings: ServiceSettings = toSettings(handle.current().value, opts.hostname ?? ctx.me)
+    // from start to drain, delivery follows `enabled` across reloads; null outside that window
+    let delivering: boolean | null = null
+    const applyEnabled = (live = delivering !== null) => {
+      if (!live || delivering === settings.enabled) return
+      delivering = settings.enabled
+      if (delivering) runner.start()
+      else runner.stop()
+      log.info(`outbound delivery ${delivering ? 'enabled' : 'disabled'} (outbound.ini main.enabled=${delivering})`)
+    }
     handle.subscribe((next) => {
       try {
         settings = toSettings(next.value, opts.hostname ?? ctx.me)
       } catch (err) {
         log.error(`outbound.ini reload ignored: ${(err as Error).message}`)
       }
+      applyEnabled()
     })
     const store = ctx.services.get(queueStoreRef)
     const dns = ctx.services.get(dnsServiceRef)
@@ -158,11 +168,11 @@ export function outboundService(opts: OutboundServiceOptions = {}): ServiceFacto
       ],
       async start() {
         scheduleReports()
-        if (settings.enabled) runner.start()
-        else log.info('outbound delivery disabled (outbound.ini main.enabled=false)')
+        applyEnabled(true)
       },
       async drain(deadlineMs) {
         clearTimeout(reportTimer)
+        delivering = null
         await runner.drain(deadlineMs)
         await pool.close()
       },

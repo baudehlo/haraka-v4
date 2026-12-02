@@ -1,5 +1,5 @@
 import http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { listenTcp } from '@haraka/wire'
 import type { HttpMount } from 'haraka'
 
 export interface ResponderListener {
@@ -29,12 +29,9 @@ export async function listenForChallenges(address: string, responder: HttpMount)
       res.writeHead(500).end()
     }
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(Number(m[3]), host, () => resolve())
-  })
+  const port = await listenTcp(server, { host, port: Number(m[3]) })
   return {
-    port: (server.address() as AddressInfo).port,
+    port,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }
 }

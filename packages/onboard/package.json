@@ -17,6 +17,7 @@
     "@haraka/config": "*",
     "@haraka/core": "*",
     "@haraka/outbound": "*",
+    "@haraka/wire": "*",
     "haraka": "*"
   },
   "files": [

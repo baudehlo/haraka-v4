@@ -38,7 +38,11 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Admin API core under `/api/v1`: `livez`, `readyz`, `metrics` (Prometheus), `explain/:id`, `queue`, `queue/stats`,
   `queue/:id` (get, delete), `queue/retry`, `queue/suspend`; more routes through `adminRoutesExtensionPoint`.
 - Supervisor for `nodes` > 0: SO_REUSEPORT workers on Linux, cluster round-robin elsewhere, restart with backoff,
-  SIGTERM drain, SIGHUP reload (held for a starting worker until it reports ready), SIGUSR2 rolling restart.
+  SIGTERM drain, SIGHUP reload (held for a starting worker until it reports ready), SIGUSR2 rolling restart. Every TCP
+  listener (the protocol listeners and the shared HTTP listener) binds through `@haraka/wire` `listenTcp`, so each
+  worker binds every port. With `store` in `services`, the supervisor runs the SQLite store processes and the hub of
+  the `in-process` notifier once; the workers connect to them (`startSharedStore`). `driver = memory` and
+  `[processes] count = 0` are refused with `nodes` > 0.
 - Crash containment: a plugin crash is a 4xx; an unhandled rejection is logged at crit and counted
   (`haraka_unhandled_rejections_total`); an uncaught exception exits for the supervisor to restart.
 - Drain order: protocol services drain beside their listeners (SMTP 421, IMAP/ManageSieve BYE), the rest in reverse
@@ -129,7 +133,7 @@ npm run dev:suite                  # run examples/suite
   and v3's parsed `transaction.body` and attachment hooks are not wired for v3 plugins.
 - The cross-plugin legacy `deny` detour does not run (each v3 plugin is its own kernel entry).
 - Metrics are per worker; with SO_REUSEPORT a scrape sees one worker.
-- With `nodes` > 0 each worker starts its own store processes.
+- With `nodes` > 0 each worker runs its own FTS5 search process (`search = fts5`), KV, bans and metrics.
 - A plain v3 plugin's `server` global is one object per process.
 
 Details: [docs/s-server/STATUS.md](../../docs/s-server/STATUS.md), [docs/s-server/DECISIONS.md](../../docs/s-server/DECISIONS.md),

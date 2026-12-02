@@ -35,6 +35,10 @@ and the outbound SMTP client run their engine through it in the server process.
 - `parseProxy(bytes, versions)`, `readProxyHeader`, `PROXY_V1_MAX`.
 - Helpers: `upgrade` (TLS on an open socket), `tlsInfo`, `peerChain`, `cidrMatcher`, `normaliseIp`, `addressKey`, `listenOptions`,
   `ContextCache`, `SocketConnection`.
+- `listenTcp(server, { host, port }, { reusePort?, backlog? })`: binds any `net.Server` (also `http`/`https`) and
+  resolves with its port. Every TCP listener of the server binds here: `reusePort` defaults to `workerReusePort()`
+  (`HARAKA_REUSEPORT=1`, which the supervisor sets in Linux workers), so each worker binds every port with
+  SO_REUSEPORT; macOS has none, and there node:cluster shares the sockets.
 
 ## Configuration
 

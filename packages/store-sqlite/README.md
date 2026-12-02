@@ -31,7 +31,8 @@ socket.
   `pageSize`, `groupCommitMs`, `fullfsync`, `owns`.
 - `startStoreProcesses(options)` → `StoreProcesses` (`sockets`, `children()`, `client()`, `ready()`, `close()`);
   options `dir`, `socketDir`, `count`, `groupCommitMs`, `pageSize`, `fullfsync`, `restart`.
-- `createStoreClient`, `serveDriver`, `shardOf`, `runStoreProcess`, `parseStoreProcessArgs`.
+- `createStoreClient`, `serveDriver`, `shardOf`, `runStoreProcess`, `parseStoreProcessArgs`; `storeSockets(socketDir,
+  count)`, the shard sockets a client in another process (a worker of the server's supervisor) connects to.
 - `SqliteTables`, `SqliteGroupwareTables`, `GroupCommit`, `CommitRounds`, `SQLITE_CAPABILITIES`, `accountHash`,
   `accountFile`, `migrateDb`, `MIGRATIONS`, `SCHEMA_VERSION`, and the RPC codec (`encode`, `decode`, `toWire`,
   `fromWire`, `LineReader`).
@@ -72,7 +73,6 @@ kill -9s both the host and a store process under load.
 ## Limits and gaps
 
 - Every opened account file stays open (no LRU); `verify` reads the whole change log.
-- With `nodes` > 0 each worker would start its own store processes; the supervisor does not own them yet.
 - Power loss is not tested; Linux throughput is not measured.
 
 Details: [docs/t2-store/STATUS.md](../../docs/t2-store/STATUS.md), [docs/s-blobpack/STATUS.md](../../docs/s-blobpack/STATUS.md),

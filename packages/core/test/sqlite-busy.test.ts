@@ -1,6 +1,6 @@
 import { it } from 'node:test'
 import assert from 'node:assert/strict'
-import { retryBusy } from '../src/catalog.ts'
+import { retryBusy } from '@haraka/core'
 
 const busy = () => Object.assign(new Error('database is locked'), { errcode: 5 })
 

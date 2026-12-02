@@ -55,6 +55,7 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 - `directoryBasic(directory, log)`: HTTP Basic through the `Authenticator` for services without `WebAuth`.
 - Creates the ban service (`@haraka/ban`) over the chosen KV store.
 - Bootstrap: on first start with an empty directory, creates the `[bootstrap]` operator and imports an accounts file.
+  Workers (`smtp.ini nodes > 0`) and cluster nodes starting together: the first to create a principal seeds it.
 - Directory CLI.
 
 ## Public API
