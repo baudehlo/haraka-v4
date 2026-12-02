@@ -129,7 +129,8 @@ export function serveDriver(
   }
   const server = net.createServer((socket) => {
     const streams = new Map<number, AsyncIterator<unknown>>()
-    const send = (r: Reply) => socket.write(`${encode(r)}\n`)
+    const write = lineWriter(socket)
+    const send = (r: Reply) => write(`${encode(r)}\n`)
     const pull = async (id: number) => {
       const it = streams.get(id) as AsyncIterator<unknown>
       try {
@@ -220,6 +221,22 @@ export function serveDriver(
   })
 }
 
+/**
+ * Lines written to `socket` during one loop turn go out as one write, in order: a worker sends many small requests at
+ * once, and one write per request was a syscall each (docs/p-perf/DECISIONS.md P25).
+ */
+export function lineWriter(socket: Pick<net.Socket, 'write'>): (line: string) => void {
+  let queued: string[] = []
+  return (line) => {
+    if (queued.push(line) > 1) return
+    setImmediate(() => {
+      const out = queued.join('')
+      queued = []
+      socket.write(out)
+    })
+  }
+}
+
 const unavailable = (why: string) => new StoreError('STORE_UNAVAILABLE', why, { temporary: true })
 
 interface Pending {
@@ -232,6 +249,7 @@ class Connection {
   readonly path: string
   readonly connectTimeoutMs: number
   #socket: net.Socket | null = null
+  #write: ((line: string) => void) | null = null
   #connecting: Promise<net.Socket> | null = null
   #next = 0
   readonly #pending = new Map<number, Pending>()
@@ -272,10 +290,12 @@ class Connection {
       s.on('error', () => s.destroy())
       s.on('close', () => {
         this.#socket = null
+        this.#write = null
         for (const p of this.#pending.values()) p.reject(unavailable(`store process at ${this.path} went away`))
         this.#pending.clear()
       })
       this.#socket = s
+      this.#write = lineWriter(s)
       return s
     })
     try {
@@ -287,10 +307,11 @@ class Connection {
 
   /** Sends a request and waits for its first reply. */
   async request(a: AccountId | null, m: string, p: readonly unknown[], id = ++this.#next): Promise<Reply> {
-    const s = await this.#ready()
+    await this.#ready()
+    const write = this.#write as (line: string) => void
     return new Promise<Reply>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject })
-      s.write(`${encode({ id, a, m, p } satisfies Request)}\n`)
+      write(`${encode({ id, a, m, p } satisfies Request)}\n`)
     })
   }
 
