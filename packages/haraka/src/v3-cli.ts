@@ -95,7 +95,7 @@ export async function order(dir: string, io: V3Io): Promise<number> {
   await loader.close()
   const root = rootOf(dir)
   process.env.HARAKA ??= root
-  const builtins = builtinPlugins(dir)
+  const builtins = await builtinPlugins(dir)
   const real = fs.realpathSync(root)
   const file = renameV3Plugins(parsePluginsFile(raw ? raw.toString('utf8') : ''), (t) => io.err(`${t}\n`))
   for (const binding of file.bindings) {
@@ -128,7 +128,7 @@ const jsNames = (dir: string, prefix = ''): string[] => {
 }
 
 /** `haraka -l`: built-in native plugins, the v3 plugins v4 ships, the install's plugins/ and npm plugins. */
-export function list(dir: string, io: V3Io): number {
+export async function list(dir: string, io: V3Io): Promise<number> {
   const root = rootOf(dir)
   const npm = fs.existsSync(path.join(root, 'node_modules'))
     ? fs
@@ -137,7 +137,7 @@ export function list(dir: string, io: V3Io): number {
         .map((n) => n.slice(14))
     : []
   const groups: [string, string[]][] = [
-    ['built-in (native)', builtinPlugins(dir).map((d) => d.name)],
+    ['built-in (native)', (await builtinPlugins(dir)).map((d) => d.name)],
     ['shipped v3 plugins', jsNames(bundledPluginsDir)],
     [`${path.join(root, 'plugins')}`, jsNames(path.join(root, 'plugins'))],
     [`${path.join(root, 'node_modules')} (haraka-plugin-*)`, npm],

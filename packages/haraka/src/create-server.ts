@@ -112,15 +112,6 @@ import { createSmtpHandler } from './smtp/handler.ts'
 import { storeDriverRegistry, storeService } from './store-service.ts'
 import { deliverService } from './deliver-service.ts'
 import { dkimSignPlugin, outboundService } from '@haraka/outbound'
-import {
-  arcCheck,
-  authResultsPolicy,
-  dkimCheck,
-  dmarcCheck,
-  junkClassify,
-  junkPolicy,
-  spfCheck,
-} from '@haraka/mailauth'
 import { rspamdCheck, rspamdLearn } from '@haraka/rspamd'
 import { clamavCheck } from '@haraka/clamav'
 import { externalPlugins } from '@haraka/external'
@@ -294,7 +285,10 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     file,
     root: pluginRoot,
     // built-in native plugins load only when config/plugins names them; the install's own file of a name wins
-    byValue: [...(options.plugins ?? []), ...builtinPlugins(configDir).filter((d) => !ownPlugin(d.name))],
+    byValue: [
+      ...(options.plugins ?? []),
+      ...(await builtinPlugins(configDir, new Set(file.bindings.map((b) => b.plugin)))).filter((d) => !ownPlugin(d.name)),
+    ],
     fallbackDirs: [bundledPluginsDir],
     config: (def, binding) => configOf(def, binding),
     legacy: async (_source, binding) => {
@@ -730,17 +724,32 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   return result
 }
 
-/** Native plugins that ship with the server; each loads only when config/plugins names it. */
-export const builtinPlugins = (configDir: string | null): AnyPluginDefinition[] => [
+/** @haraka/mailauth is imported only for these names in config/plugins: it adds ~25 MB to every process loading it. */
+const mailauthPlugins: Readonly<Record<string, () => Promise<AnyPluginDefinition>>> = {
+  spf: async () => (await import('@haraka/mailauth')).spfCheck,
+  dkim: async () => (await import('@haraka/mailauth')).dkimCheck,
+  arc: async () => (await import('@haraka/mailauth')).arcCheck,
+  dmarc: async () => (await import('@haraka/mailauth')).dmarcCheck,
+  auth_results: async () => (await import('@haraka/mailauth')).authResultsPolicy,
+  junk: async () => (await import('@haraka/mailauth')).junkPolicy,
+  junk_classify: async () => (await import('@haraka/mailauth')).junkClassify,
+}
+
+/**
+ * Native plugins that ship with the server; each runs only when config/plugins names it. `names` (the plugins file's)
+ * also limits which @haraka/mailauth plugins are imported; without it every built-in is returned.
+ */
+export const builtinPlugins = async (
+  configDir: string | null,
+  names?: ReadonlySet<string>,
+): Promise<AnyPluginDefinition[]> => [
   // dkim_sign.ini keys_dir is relative to the config directory (library mode: ./config)
   dkimSignPlugin(configDir === null ? {} : { configDir }),
-  spfCheck,
-  dkimCheck,
-  arcCheck,
-  dmarcCheck,
-  authResultsPolicy,
-  junkPolicy,
-  junkClassify,
+  ...(await Promise.all(
+    Object.entries(mailauthPlugins)
+      .filter(([name]) => names?.has(name) ?? true)
+      .map(([, load]) => load()),
+  )),
   rspamdCheck,
   rspamdLearn,
   clamavCheck,

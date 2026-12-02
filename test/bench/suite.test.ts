@@ -155,6 +155,7 @@ describe('bench suite: areas', () => {
         accounts: 1,
         nodes: 0,
         storeProcesses: 2,
+        search: 'none',
         accepted: 10,
         delivered: 10,
         smtp_msgs_per_s: 20,
