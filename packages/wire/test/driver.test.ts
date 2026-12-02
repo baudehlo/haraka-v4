@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import tls from 'node:tls'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import { describe, it } from 'node:test'
 import type { SessionId } from '@haraka/core'
 import { assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
@@ -81,6 +83,29 @@ describe('wire driver: plain TCP', () => {
     assert.equal(reason(h.conns[0]), 'ABORT_DISCONNECT')
     assert.match(lines.join('\n'), /\[INFO\] \[worker:1\] \[core\] listening on 127.0.0.1:/)
     assert.ok(lines.some((l) => l.includes(`[${h.conns[0]?.id}]`) && l.includes('connect ip=127.0.0.1')))
+    await listener.drain(100)
+  })
+
+  it('lets a closed connection go: no timer holds it after the close', async () => {
+    v8.setFlagsFromString('--expose-gc')
+    const gc = vm.runInNewContext('gc') as () => void
+    let ref: WeakRef<Conn> | undefined
+    const h = lineHandler({
+      onOpen: (conn) => {
+        ref = new WeakRef(conn)
+        conn.submit('HELLO')
+      },
+    })
+    const { listener, port } = await listen(h)
+    const c = await Client.connect(port)
+    await c.until('HELLO\r\n')
+    c.send('CLOSE\r\n')
+    await c.closed
+    for (let i = 0; i < 10 && ref?.deref(); i++) {
+      await tick()
+      gc()
+    }
+    assert.equal(ref?.deref(), undefined)
     await listener.drain(100)
   })
 
