@@ -73,7 +73,7 @@ Verified by hand this morning:
   - webmail: send later with a Scheduled view, an installable app with new-mail notifications (Web Push), inline
     attachment previews;
   - graceful drain sends 421/BYE to open sessions and closes services in reverse start order (e2e 14/14).
-- **Q3 (repo layout)** is still open with Matt Simerson. The code is in one local repo with no remote.
+- **Q3 (repo layout, N20):** decided (core monorepo, plugins split at API freeze as `@haraka/plugin-*`); target is the existing `haraka/Haraka` repo (keeping stars — still to negotiate with Matt Simerson). Code stays in this local repo with no remote for now.
 - **Process lesson:** 10 agents and their sub-agents overloaded the Mac and then hit the provider rate limit at 22:45.
   Run about 5 at a time (N12).
 
