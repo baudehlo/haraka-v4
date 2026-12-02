@@ -162,6 +162,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - perf(auth): cache SQLite directory reads
 - perf(blob-pack): checkpoint in the store process
 - fix(blob-pack): wait for locks off the event loop
+- feat(store): store.ini fsync switch
+- docs(guide): durability and fsync settings
 - fix(auth): wait for a concurrent directory seed
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
