@@ -44,7 +44,7 @@ node bench/suite.ts [--reps 5] [--areas smtp,outbound,mailbox,imap,imaptest] [--
   with the 05 §8.4 verdict (fails on a v4/v3 ratio below 1.0).
 - `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|memory] [--only v3|v4]`.
 - `node bench/mailbox/run.ts [--accounts 1] [--duration 10] [--conns 50] [--size 4096] [--store-processes 2]
-  [--deliver-concurrency n] [--port 40700]` — one JSON line: SMTP msg/s, delivered msg/s, CPU ms per delivered
+  [--deliver-concurrency n] [--queue-fsync false] [--nodes n] [--port 40700]` — one JSON line: SMTP msg/s, delivered msg/s, CPU ms per delivered
   message (server and its store processes), drain time.
 - `node bench/smtpgen/cli.ts port=40525 conns=50 msgs=100 size=2048 duration=10 procs=4 [pipe=1] [rcpts=8]` — the
   load generator on its own.
