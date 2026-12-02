@@ -184,7 +184,7 @@ export async function runDaemon(dir: string, log: Logger, script: string): Promi
   const workers = workerCount(main.nodes)
   if (workers > 0 && !supervisedWorker()) {
     const root = path.basename(dir) === 'config' ? path.dirname(dir) : dir
-    const shared = (await readServices(loader)).includes('store') ? await startSharedStore(loader, root) : null
+    const shared = (await readServices(loader)).includes('store') ? await startSharedStore(loader, root, log) : null
     await loader.close()
     const sup = supervise({ workers, exec: script, args: ['-c', dir], drainMs: main.drain_timeout, log })
     process.on('SIGHUP', () => sup.reload())

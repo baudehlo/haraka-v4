@@ -33,7 +33,7 @@ describe('IMAP \\Recent with workers (smtp.ini nodes > 0)', () => {
       { kind: 'objects', objects: { store }, env: false },
       createLogger({ sinks: [] }, { scope: 'config' }),
     )
-    const shared = await startSharedStore(loader, dir)
+    const shared = await startSharedStore(loader, dir, createLogger({ sinks: [] }, { scope: 'supervisor' }))
     const workers: Started[] = []
     const sessions: Imap[] = []
     try {

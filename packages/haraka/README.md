@@ -136,7 +136,9 @@ npm run dev:suite                  # run examples/suite
   and v3's parsed `transaction.body` and attachment hooks are not wired for v3 plugins.
 - The cross-plugin legacy `deny` detour does not run (each v3 plugin is its own kernel entry).
 - Metrics are per worker; with SO_REUSEPORT a scrape sees one worker.
-- With `nodes` > 0 each worker runs its own FTS5 search process (`search = fts5`), KV, bans and metrics.
+- With `nodes` > 0 each worker runs its own KV, bans and metrics, and forks its own FTS5 process to answer searches;
+  with store-sqlite, `search = fts5` and the `in-process` notifier the supervisor does the indexing (one FTS5
+  process, kicked by the notifier hub).
 - A plain v3 plugin's `server` global is one object per process.
 
 Details: [docs/s-server/STATUS.md](../../docs/s-server/STATUS.md), [docs/s-server/DECISIONS.md](../../docs/s-server/DECISIONS.md),

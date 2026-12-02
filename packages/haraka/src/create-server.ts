@@ -6,8 +6,6 @@ import { BlockList, isIPv6 } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { directoryServiceRef, saslServiceRef, webAuthServiceRef } from '@haraka/auth'
-import { davService, imipPlugin } from '@haraka/dav'
-import { recurrenceExpander } from '@haraka/groupware'
 import { type ConfigLoader, createConfigLoader, pluginConfig, schema } from '@haraka/config'
 import {
   type AnyPluginDefinition,
@@ -388,7 +386,13 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     deliver: deliverService,
     outbound: outboundService(),
     // CalDAV with D2's expander (expand, free-busy, time ranges beyond the index window); @haraka/jmap defaults to it
-    '@haraka/dav': davService({ expander: recurrenceExpander }),
+    '@haraka/dav': async (c) => {
+      const [{ davService }, { recurrenceExpander }] = await Promise.all([
+        import('@haraka/dav'),
+        import('@haraka/groupware'),
+      ])
+      return davService({ expander: recurrenceExpander })(c)
+    },
   }
   for (const name of serviceNames) {
     const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
@@ -726,8 +730,11 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   return result
 }
 
-/** @haraka/mailauth is imported only for these names in config/plugins: it adds ~25 MB to every process loading it. */
-const mailauthPlugins: Readonly<Record<string, () => Promise<AnyPluginDefinition>>> = {
+/**
+ * Built-ins whose package is imported only when config/plugins names them: @haraka/mailauth adds ~25 MB to every
+ * process that loads it, @haraka/dav the whole CalDAV/CardDAV server.
+ */
+const lazyPlugins: Readonly<Record<string, () => Promise<AnyPluginDefinition>>> = {
   spf: async () => (await import('@haraka/mailauth')).spfCheck,
   dkim: async () => (await import('@haraka/mailauth')).dkimCheck,
   arc: async () => (await import('@haraka/mailauth')).arcCheck,
@@ -735,11 +742,12 @@ const mailauthPlugins: Readonly<Record<string, () => Promise<AnyPluginDefinition
   auth_results: async () => (await import('@haraka/mailauth')).authResultsPolicy,
   junk: async () => (await import('@haraka/mailauth')).junkPolicy,
   junk_classify: async () => (await import('@haraka/mailauth')).junkClassify,
+  imip: async () => (await import('@haraka/dav')).imipPlugin,
 }
 
 /**
  * Native plugins that ship with the server; each runs only when config/plugins names it. `names` (the plugins file's)
- * also limits which @haraka/mailauth plugins are imported; without it every built-in is returned.
+ * also limits which `lazyPlugins` are imported; without it every built-in is returned.
  */
 export const builtinPlugins = async (
   configDir: string | null,
@@ -748,14 +756,13 @@ export const builtinPlugins = async (
   // dkim_sign.ini keys_dir is relative to the config directory (library mode: ./config)
   dkimSignPlugin(configDir === null ? {} : { configDir }),
   ...(await Promise.all(
-    Object.entries(mailauthPlugins)
+    Object.entries(lazyPlugins)
       .filter(([name]) => names?.has(name) ?? true)
       .map(([, load]) => load()),
   )),
   rspamdCheck,
   rspamdLearn,
   clamavCheck,
-  imipPlugin,
   ...externalPlugins,
   ...bundledPlugins(),
 ]

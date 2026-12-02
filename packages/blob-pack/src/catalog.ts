@@ -118,8 +118,12 @@ export class Catalog {
     return this.#s.lookup.get(id) as Location | undefined
   }
 
-  /** Refreshes the age of a stored blob; false when there is none. */
+  /**
+   * Refreshes the age of a stored blob; false when there is none. It reads first: an UPDATE takes the catalog's write
+   * lock even when no row matches, and every process storing a new blob would wait for it.
+   */
   touch(id: Buffer, now: number): boolean {
+    if (!this.#s.lookup.get(id)) return false
     return Number(this.#s.touch.run(now, id).changes) === 1
   }
 

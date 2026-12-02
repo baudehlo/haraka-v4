@@ -1,15 +1,16 @@
 import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
-import { createS3BlobStore } from '@haraka/blob-s3'
 import { type ConfigLoader, type Infer, schema } from '@haraka/config'
-import { type AccountId, type Cancellable, HarakaError } from '@haraka/core'
+import { type AccountId, type Cancellable, HarakaError, type Logger } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'
-import { davConfigShape } from '@haraka/dav'
+import { davConfigShape } from '@haraka/dav/config'
 import { groupwareParser, groupwareServiceRef, indexWindow } from '@haraka/groupware'
 import {
   type BlobStore,
+  type ChangeBeacon,
+  createSearchIndexer,
   createGroupwareService,
   createInProcessNotifier,
   createMemoryBlobStore,
@@ -21,6 +22,7 @@ import {
   DEFAULT_GROUPWARE_DEFAULTS,
   DEFAULT_MAILBOXES,
   type GroupwareDriver,
+  isGroupwareBeaconAccount,
   type MailStoreDriver,
   type Notifier,
   type SearchIndex,
@@ -31,22 +33,23 @@ import {
   storeConfigShape,
   storeServiceRef,
 } from '@haraka/store'
-import { createPostgresDriver, createPostgresNotifier } from '@haraka/store-postgres'
 import {
   createSqliteDriver,
   createSqliteShareIndex,
   createStoreClient,
   SQLITE_CAPABILITIES,
+  type StoreProcesses,
   type StoreProcessesOptions,
   startStoreProcesses,
   storeSockets,
 } from '@haraka/store-sqlite'
 import { createIpcNotifier, createIpcNotifierHub } from '@haraka/notify'
 import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
-import { createPostgresSearchIndex } from '@haraka/search-postgres'
 import type { HarakaService, ServiceContext } from './service.ts'
 import { supervisedWorker } from './supervisor.ts'
 
+// blob-s3, store-postgres and search-postgres are imported only when store.ini selects them: a worker without them
+// does not load their code (docs/p-perf/DECISIONS.md P22)
 const storeShape = {
   ...storeConfigShape,
   sqlite: { dir: 'string=store/accounts', fullfsync: 'bool=false' },
@@ -163,16 +166,26 @@ function sharedPaths(cfg: StoreSettings, base: string) {
  * the hub of the `in-process` notifier, so a change one worker commits reaches IDLE and push sessions in the others.
  * Each worker's `store` service connects to them. A store that lives in each worker's memory cannot be shared.
  */
-export async function startSharedStore(loader: ConfigLoader, root: string): Promise<{ close(): Promise<void> }> {
+export async function startSharedStore(
+  loader: ConfigLoader,
+  root: string,
+  log: Logger,
+): Promise<{ close(): Promise<void> }> {
   const cfg = (await loader.load('store.ini', storeSchema)).current().value
   if (cfg.main.driver === 'memory')
     throw invalid('driver = memory is one store per worker: it needs smtp.ini nodes = 0')
   if (cfg.main.driver === 'sqlite' && cfg.processes.count === 0)
     throw invalid('[processes] count = 0 opens the accounts in every worker: smtp.ini nodes > 0 needs count > 0')
   const procs = cfg.main.driver === 'sqlite' ? await startStoreProcesses(storeProcessOptions(cfg, root)) : null
+  const indexing =
+    procs && supervisorIndexes(cfg) ? sharedIndexer(procs, path.resolve(root, cfg.search.dir), log) : null
   const hub =
     cfg.main.notifier === 'in-process'
-      ? await createIpcNotifierHub({ socketPath: sharedPaths(cfg, root).notifier() }).catch(async (err: unknown) => {
+      ? await createIpcNotifierHub({
+          socketPath: sharedPaths(cfg, root).notifier(),
+          ...(indexing ? { onPublish: indexing.onPublish } : {}),
+        }).catch(async (err: unknown) => {
+          await indexing?.close()
           await procs?.close()
           throw err
         })
@@ -180,7 +193,36 @@ export async function startSharedStore(loader: ConfigLoader, root: string): Prom
   return {
     async close() {
       await hub?.close()
+      await indexing?.close()
       await procs?.close()
+    },
+  }
+}
+
+/**
+ * With workers, the SQLite store, FTS5 and the hub, the supervisor indexes every account in one FTS5 process, kicked by
+ * each beacon the workers publish; the workers' indexes only answer searches. One indexer per worker read every
+ * change once per worker and raced the others to apply it (docs/p-perf/DECISIONS.md P23).
+ */
+const supervisorIndexes = (cfg: StoreSettings) =>
+  cfg.main.driver === 'sqlite' && cfg.main.search === 'fts5' && cfg.main.notifier === 'in-process'
+
+function sharedIndexer(procs: StoreProcesses, dir: string, log: Logger) {
+  const client = procs.client()
+  const index = startFts5Process({ dir })
+  const indexer = createSearchIndexer({
+    driver: client,
+    index,
+    onError: (account, err) => log.warn(`search index of ${account}: ${(err as Error).message}`),
+  })
+  return {
+    onPublish: (beacon: ChangeBeacon) => {
+      if (!isGroupwareBeaconAccount(beacon.account)) indexer.kick(beacon.account)
+    },
+    async close() {
+      await indexer.close()
+      await index.close()
+      await client.close()
     },
   }
 }
@@ -202,7 +244,7 @@ async function searchIndex(
     case 'fts5-inline':
       return createFts5SearchIndex({ dir: dir(cfg.search.dir) })
     case 'postgres':
-      return createPostgresSearchIndex({
+      return (await import('@haraka/search-postgres')).createPostgresSearchIndex({
         connectionString: cfg.search.url ?? postgresUrl(cfg, 'search'),
         schema: cfg.search.schema,
         ranking: cfg.search.ranking,
@@ -214,10 +256,11 @@ async function searchIndex(
   }
 }
 
-function s3Blobs(cfg: StoreSettings): BlobStore {
+async function s3Blobs(cfg: StoreSettings): Promise<BlobStore> {
   const s3 = cfg.s3
   if (!s3.endpoint || !s3.bucket || !s3.access_key_id || !s3.secret_access_key)
     throw invalid('blob = s3 needs [s3] endpoint, bucket, access_key_id and secret_access_key')
+  const { createS3BlobStore } = await import('@haraka/blob-s3')
   return createS3BlobStore({
     endpoint: s3.endpoint,
     bucket: s3.bucket,
@@ -323,6 +366,7 @@ export async function storeService(
         }
         break
       case 'postgres': {
+        const { createPostgresDriver } = await import('@haraka/store-postgres')
         const pg = createPostgresDriver({
           connectionString: postgresUrl(cfg, 'driver'),
           schema: cfg.postgres.schema,
@@ -357,7 +401,7 @@ export async function storeService(
           : cfg.main.blob === 'fs'
             ? await createFsBlobStore({ dir: dir(cfg.fs.dir) })
             : cfg.main.blob === 's3'
-              ? s3Blobs(cfg)
+              ? await s3Blobs(cfg)
               : await registered('blob', cfg.main.blob, drivers.blobStore, raw)
     closers.push(() => closeOf(blobs))
     const search = await searchIndex(cfg, dir, drivers, raw)
@@ -368,7 +412,10 @@ export async function storeService(
           ? createIpcNotifier({ socketPath: sharedPaths(cfg, base).notifier() })
           : createInProcessNotifier()
         : cfg.main.notifier === 'postgres'
-          ? createPostgresNotifier({ connectionString: postgresUrl(cfg, 'notifier'), channel: cfg.postgres.channel })
+          ? (await import('@haraka/store-postgres')).createPostgresNotifier({
+              connectionString: postgresUrl(cfg, 'notifier'),
+              channel: cfg.postgres.channel,
+            })
           : await registered('notifier', cfg.main.notifier, drivers.notifier, raw)
     closers.push(() => notifier.close())
     const specialUse = new Map(DEFAULT_MAILBOXES.map((m) => [m.name.toLowerCase(), m.specialUse]))
@@ -387,6 +434,7 @@ export async function storeService(
         specialUse: specialUse.get(name.toLowerCase()) ?? [],
       })),
       ...(search === null ? {} : { search }),
+      ...(shared && supervisorIndexes(cfg) ? { indexInBackground: false } : {}),
       onEvent: (e: StoreEvent) => ctx.kernel.observe(e.hook, e.event as never, ...(e.args as [never, never, never])),
     })
     const gwSettings = await groupwareSettings(ctx)

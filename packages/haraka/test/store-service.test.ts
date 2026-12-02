@@ -6,9 +6,11 @@ import { describe, it } from 'node:test'
 import { createConfigLoader } from '@haraka/config'
 import { type AccountId, createLogger, type MailboxId } from '@haraka/core'
 import { type ChangeBeacon, type StoreService, storeServiceRef } from '@haraka/store'
+import { createFts5SearchIndex } from '@haraka/search-fts5'
 import { startSharedStore, unixSocketPathMax } from '../src/store-service.ts'
 import { start } from './support.ts'
 
+const quiet = createLogger({ sinks: [] }, { scope: 'supervisor' })
 const pipes = () => process.getActiveResourcesInfo().filter((r) => r === 'PipeWrap').length
 
 describe('store service in store processes', () => {
@@ -59,6 +61,7 @@ describe('store sockets', () => {
             createLogger({ sinks: [] }, { scope: 'config' }),
           ),
           dir,
+          quiet,
         ),
         /socket_dir: socket path .*store-0\.sock is \d+ bytes/,
       )
@@ -77,11 +80,65 @@ describe('a supervisor shares one store between its workers (smtp.ini nodes > 0)
     )
 
   it('refuses a store each worker would hold alone', async () => {
-    await assert.rejects(startSharedStore(loader({ main: { driver: 'memory' } }), os.tmpdir()), /driver = memory/)
     await assert.rejects(
-      startSharedStore(loader({ main: { driver: 'sqlite' }, processes: { count: 0 } }), os.tmpdir()),
+      startSharedStore(loader({ main: { driver: 'memory' } }), os.tmpdir(), quiet),
+      /driver = memory/,
+    )
+    await assert.rejects(
+      startSharedStore(loader({ main: { driver: 'sqlite' }, processes: { count: 0 } }), os.tmpdir(), quiet),
       /count = 0/,
     )
+  })
+
+  it('with FTS5 the supervisor indexes what every worker commits, in one search process', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-shared-fts-'))
+    const store = {
+      main: { driver: 'sqlite', blob: 'fs', search: 'fts5' },
+      sqlite: { dir: path.join(dir, 'accounts') },
+      fs: { dir: path.join(dir, 'blobs') },
+      search: { dir: path.join(dir, 'search') },
+      processes: { count: 1, socket_dir: path.join(dir, 's') },
+    }
+    const shared = await startSharedStore(loader(store), dir, quiet)
+    const workers: Awaited<ReturnType<typeof start>>[] = []
+    const reader = createFts5SearchIndex({ dir: path.join(dir, 'search') })
+    try {
+      const children = () => process.getActiveResourcesInfo().filter((r) => r === 'ProcessWrap').length
+      const before = children()
+      process.env.HARAKA_WORKER = '1'
+      try {
+        for (let i = 0; i < 2; i++) workers.push(await start({ services: ['store'], store }))
+      } finally {
+        delete process.env.HARAKA_WORKER
+      }
+      const alice = 'alice' as AccountId
+      const stores = workers.map((w) => w.server.services.get(storeServiceRef)) as [StoreService, StoreService]
+      await stores[0].ensureAccount(alice)
+      let highest = 0n
+      for (const [i, svc] of stores.entries()) {
+        const s = await svc.open(alice)
+        const inbox = (await s.mailboxes()).find((m) => m.name === 'INBOX')?.id as MailboxId
+        const blob = s.blobWriter()
+        await blob.write(Buffer.from(`Subject: worker ${i}\r\n\r\nzebracrossing\r\n`))
+        highest = (
+          await s.append(inbox, [{ blob: await blob.commit(), flags: [], internalDate: Date.now() }], {
+            protocol: 'imap',
+            session: null,
+          })
+        ).modseq
+        await s.close()
+      }
+      for (let i = 0; i < 500 && (await reader.watermark(alice)) < highest; i++)
+        await new Promise((r) => setTimeout(r, 20))
+      assert.equal(await reader.watermark(alice), highest)
+      // the supervisor's search process; a worker forks its own only to answer a search
+      assert.equal(children(), before + 1)
+    } finally {
+      await reader.close()
+      for (const w of workers) await w.stop()
+      await shared.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('workers use its store processes, and a change one commits reaches a watcher in the other', async () => {
@@ -92,7 +149,7 @@ describe('a supervisor shares one store between its workers (smtp.ini nodes > 0)
       fs: { dir: path.join(dir, 'blobs') },
       processes: { count: 1, socket_dir: path.join(dir, 's') },
     }
-    const shared = await startSharedStore(loader(store), dir)
+    const shared = await startSharedStore(loader(store), dir, quiet)
     const workers: Awaited<ReturnType<typeof start>>[] = []
     try {
       const children = () => process.getActiveResourcesInfo().filter((r) => r === 'ProcessWrap').length

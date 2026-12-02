@@ -219,6 +219,31 @@ at the same rate. Where a worker's memory goes:
   (~45 MB, 21 MB of it module source text). Postfix runs one small C process per connection; a Node worker will not
   get near that.
 
+## Mailbox delivery with workers (2026-12-02, p-perf4)
+
+`bench/mailbox/run.ts --accounts 8 --store-processes 4` in a `node:24.22.1-bookworm-slim` container on this shared Mac
+(12 Docker CPUs, the load generator in the same container), 3 rounds each, interleaved, median (CPU per delivered
+message: the server and every process it starts). Before: 6d75c95; after: P23 (the supervisor indexes FTS5 for all
+workers) and P24 (no catalog write lock for a new blob).
+
+| setting | delivered msg/s before | after | CPU ms/msg before | after |
+| --- | --- | --- | --- | --- |
+| `nodes=1`, FTS5 | 668 | 629 | 2.43 | 2.26 |
+| `nodes=4`, FTS5 | 985 | 1,232 | 3.70 | 3.35 |
+| `nodes=16`, FTS5 | 537 | 935 | 10.0 | 5.9 |
+| `nodes=4`, `search = none` | 1,190 | 1,165 | 3.14 | 2.85 |
+
+CPU profiles (`--cpu-prof`, `search = none`, 1 vs 4 workers, per delivered message) show what still grows with the
+number of workers, in each worker: blob-pack's `commitBatch` transactions (29 → 153 µs: each worker commits its own
+small batches to the one catalog file), socket writes (`writeUtf8String` 44 → 222 µs: RPC lines to the store
+processes, written one call at a time instead of coalesced), and the FS queue's file calls (open, read, close, unlink,
+fsync: ~70 → ~450 µs; each partition syncs its own directory). In the store processes `#commit` grows 655 → 914 µs.
+Not changed yet: corking the store RPC sockets per loop turn, and one catalog writer for blob-pack, are the next
+levers.
+
+Store-service imports (P22), idle anonymous memory of one process, 4 starts each, median: relay instance 92 → 88.5 MB,
+mailbox instance 91 → 84.5 MB.
+
 ## Baseline (before), and comparison with 11-28/29
 
 [results/baseline/summary.md](results/baseline/summary.md). Against the 11-29 run (docs/s-server/STATUS.md, ratios at

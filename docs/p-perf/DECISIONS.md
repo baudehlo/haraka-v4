@@ -192,3 +192,35 @@ directory made `listen` fail with a bare EINVAL naming only the path. Alternativ
 the temp directory) when the configured one is too long; that moves the sockets out of the install's directory (other
 permissions, cleanup, two installs to tell apart), and `socket_dir` already lets the operator choose. Change:
 `unixSocket` in packages/haraka/src/store-service.ts.
+
+## P22. Store drivers and `@haraka/dav` load only when configured
+
+The store service imports `@haraka/blob-s3`, `@haraka/store-postgres` and `@haraka/search-postgres` when store.ini
+selects them, and reads `dav.ini`'s shape from `@haraka/dav/config` (a new subpath export with no runtime imports);
+the server builds the `@haraka/dav` service and the `imip` plugin from dynamic imports, when `config/services` or
+`config/plugins` names them. Measured idle in a Linux container (one process, 4 starts each, median anonymous
+memory): relay instance 92 → 88.5 MB, mailbox instance (SQLite, FTS5) 91 → 84.5 MB. Smaller than hoped: the
+third-party libraries are 4–5 MB each (pg, ldapts and jose are still loaded by `@haraka/auth`'s index, which every
+process imports), and most of a worker is the code of the packages it uses. Alternative: one lazy entry per service
+package in the composition (each service already loads through `config/services`; the cost is the shared packages
+they import). Change: `store-service.ts` and `create-server.ts` (`lazyPlugins`, the `@haraka/dav` builtin).
+
+## P23. With workers, the supervisor indexes FTS5 for all of them
+
+With `smtp.ini nodes > 0`, store-sqlite, `search = fts5` and the `in-process` notifier (the defaults), the supervisor
+runs one `SearchIndexer` over a store-process client and one FTS5 process; the notifier hub passes it every beacon a
+worker publishes (`onPublish`), and the workers' store services do not index (`indexInBackground: false`). A worker
+still forks its own FTS5 process on its first search, to read candidates. Why: each worker indexed what it committed
+in its own FTS5 process: every worker read the same change log and message text and raced the others to apply it
+(compare-and-set on the watermark), and at 16 workers on EC2 that was 4.4 of 9.8 ms CPU per delivered message.
+Alternative: index in the store processes, next to the account files (one owner per account, but tokenising would run
+on the loop that commits mail). Other drivers, notifiers and indexes keep indexing in each worker. Change:
+`supervisorIndexes` and `sharedIndexer` in packages/haraka/src/store-service.ts.
+
+## P24. blob-pack checks a blob before refreshing it
+
+`Catalog.touch` looks the id up first and runs its UPDATE only for a stored blob. Why: every new blob ran
+`UPDATE blobs SET touched … WHERE id = ?` (deduplication), and an UPDATE takes SQLite's write lock even when no row
+matches; with workers, each new message waited for the other processes' catalog writes (profile: 5 → 176 µs per
+message in `touch` from 1 to 4 workers). Alternative: one catalog writer for all processes. Change: `touch` in
+packages/blob-pack/src/catalog.ts.

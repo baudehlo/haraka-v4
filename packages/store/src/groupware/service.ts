@@ -47,6 +47,8 @@ export interface GroupwareServiceOptions {
 
 /** The notifier account key of an account's groupware beacons: never a mail account's key. */
 export const groupwareBeaconAccount = (account: AccountId) => `gw:${account}` as AccountId
+/** True for a beacon account `groupwareBeaconAccount` made. */
+export const isGroupwareBeaconAccount = (account: AccountId) => account.startsWith('gw:')
 
 const KINDS: readonly CollectionKind[] = ['calendar', 'addressbook']
 
