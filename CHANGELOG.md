@@ -154,6 +154,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(outbound): clear attempt deadline timer
 - fix(imap): claim \Recent once across workers
 - fix(store): refuse socket paths over sun_path
+- perf(haraka): load store drivers and dav on demand
+- perf(haraka): one FTS5 indexer for all workers
+- perf(blob-pack): touch reads before it updates
 - fix(auth): wait for a concurrent directory seed
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
