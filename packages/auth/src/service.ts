@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
   type Cancellable,
   type DomainName,
@@ -288,6 +289,8 @@ interface SeedFile {
  * First start with an empty directory: creates `[bootstrap] operator` and imports `[bootstrap] accounts` (domains,
  * then accounts with their aliases as extra addresses). A login with an `@` is also the primary address.
  */
+const SEED_WAIT_MS = 60_000
+
 async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, root: string, log: Logger): Promise<void> {
   const admin = directory.admin
   const { operator, password, accounts } = cfg.bootstrap
@@ -320,9 +323,14 @@ async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, root: str
       await admin.setPassword(p.id, u.password)
     }
   } catch (err) {
-    // workers (smtp.ini nodes > 0) and cluster nodes start together: the first to create a principal seeds it all
+    // workers (smtp.ini nodes > 0) and cluster nodes start together: the first to create a principal seeds it all,
+    // and the others wait for its last principal, so none answers "no such user" for an account still being seeded
     if (!(err instanceof DirectoryError && err.code === 'DIRECTORY_CONFLICT')) throw err
     log.info('bootstrap: another process is seeding the directory')
+    const last = (users.at(-1) as (typeof users)[number]).login
+    for (const end = Date.now() + SEED_WAIT_MS; !(await directory.lookup(last)); await sleep(50)) {
+      if (Date.now() > end) throw new DirectoryError('DIRECTORY_UNAVAILABLE', `bootstrap: ${last} not seeded in time`)
+    }
     return
   }
   log.notice(`bootstrap: created ${users.length} principals in an empty directory`)

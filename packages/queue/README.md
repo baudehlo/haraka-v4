@@ -23,6 +23,10 @@ deliver step lease from it.
   unreadable files to `error.<name>`, and shares suspensions through `.suspended.json`.
 - `exclusive: true` (single process, `nodes=0`) keeps leases in memory: a delivery costs one unlink and a grouped
   directory fsync.
+- `partition: { index, count }` (the workers of `nodes` > 0): the store leases, announces and expires only the items
+  whose id hashes to its index (`partitionOf`, FNV-1a), and its watch and rescans skip the others by name, so a change
+  costs only its owner a read. An item another worker enqueues reaches its owner through the watch. Admin calls read
+  the whole directory. A dead worker's items wait for its restart (the supervisor restarts the same index).
 - `holdUntil` on an item keeps it from being leased before that time.
 
 ## Public API
@@ -31,7 +35,8 @@ deliver step lease from it.
 - `queueStoresExtensionPoint` (`queue.stores`): register another queue store driver by name.
 - `outboundTransportsExtensionPoint` (`queue.outboundTransports`): register an `OutboundTransport`.
 - `createFsQueueStore(options)`, `FsQueueStore`, `FsQueueStoreOptions` (`dir`, `host`, `clock`, `log`, `fsync`,
-  `onAttemptEnd`, `commitMs` 5 min, `watch`, `exclusive`, `rescanMs` 30 s, `tmpMaxAgeMs` 1 h).
+  `onAttemptEnd`, `commitMs` 5 min, `watch`, `exclusive`, `partition`, `rescanMs` 30 s, `tmpMaxAgeMs` 1 h);
+  `partitionOf(id, count)`.
 - Types: `QueueStore`, `QueueItem`, `EnqueueRequest`, `Destination`, `TrafficClass` (`remote`, `local`, `dsn`,
   `report`), `QueueRecipient`, `Lease`, `QueueFilter`, `QueueStats`, `QueueErrorCode`, `TlsPolicy`,
   `TlsFailureType`, `MxHost`, `DeliveryReport`, `AttemptEnd`, `OutboundTransport`, `OutboundOptions`,
@@ -74,7 +79,8 @@ cross-process cases.
 
 - Writing the v3 format (`v3Interop`, for a downgrade) is not built.
 - No `QUEUE_FULL` limit.
-- Full rescans read the whole directory.
+- Full rescans read the whole directory (a partitioned store loads only its own items).
+- A partitioned store whose watch misses an event (or fails) learns of a peer's enqueue only at the next rescan.
 - On macOS, a watch started anywhere in the process restarts libuv's FSEvents stream, and changes made meanwhile reach
   the other watches only at the next rescan.
 
