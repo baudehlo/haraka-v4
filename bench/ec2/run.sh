@@ -131,7 +131,7 @@ on() { local host=$1; shift; "${SSH[@]}" "ubuntu@$host" "$@"; }
 for h in "$server_pub" "$loadgen_pub"; do
   until on "$h" test -f /var/lib/cloud/bench-ready 2>/dev/null; do sleep 10; done
   rsync -az -e "${SSH[*]}" --delete --exclude node_modules --exclude .work --exclude bench/results \
-    --exclude bench/v3/work --exclude .git "$repo/" "ubuntu@$h:$TREE/"
+    --exclude bench/v3/work --exclude .git --exclude dist --exclude coverage "$repo/" "ubuntu@$h:$TREE/"
   on "$h" "cd $TREE && npm ci --no-audit --no-fund >/dev/null && npm ci --prefix bench/v3 --no-audit --no-fund >/dev/null"
 done
 on "$server_pub" "cd $TREE && export BENCH_LISTEN_HOST=0.0.0.0 && node bench/lib/v3.ts && node bench/v4-setup.ts"
