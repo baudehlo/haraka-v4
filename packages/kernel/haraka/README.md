@@ -35,7 +35,7 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
 - Adds Received and Authentication-Results headers; every session line carries `[conn]`/`[conn.n]`.
 - The shared HTTP(S) listener: WHATWG Request/Response, longest-prefix mounts, WebSocket upgrades, the operator token
   for `operator` mounts.
-- Admin API core under `/api/v1`: `livez`, `readyz`, `metrics` (Prometheus), `explain/:id`, `queue`, `queue/stats`,
+- Admin API core under `/api/v1`: `livez`, `readyz`, `metrics` (Prometheus; with `nodes` > 0 the supervisor aggregates snapshots across all ready workers over IPC so scrapes see server-wide totals even under SO_REUSEPORT), `explain/:id`, `queue`, `queue/stats`,
   `queue/:id` (get, delete), `queue/retry`, `queue/suspend`; more routes through `adminRoutesExtensionPoint`.
 - Supervisor for `nodes` > 0: SO_REUSEPORT workers on Linux, cluster round-robin elsewhere, restart with backoff,
   SIGTERM drain, SIGHUP reload (held for a starting worker until it reports ready), SIGUSR2 rolling restart. Every TCP
@@ -135,8 +135,7 @@ npm run dev:suite                  # run examples/suite
 - Bodies are not spooled to disk; `body_filter` and `rcpt_rewrite` are declared hooks the session does not run yet,
   and v3's parsed `transaction.body` and attachment hooks are not wired for v3 plugins.
 - The cross-plugin legacy `deny` detour does not run (each v3 plugin is its own kernel entry).
-- Metrics are per worker; with SO_REUSEPORT a scrape sees one worker.
-- With `nodes` > 0 each worker runs its own KV, bans and metrics, and forks its own FTS5 process to answer searches;
+- With `nodes` > 0 each worker runs its own KV and bans (metrics are aggregated across ready workers by the supervisor over IPC), and forks its own FTS5 process to answer searches;
   with store-sqlite, `search = fts5` and the `in-process` notifier the supervisor does the indexing (one FTS5
   process, kicked by the notifier hub).
 - A plain v3 plugin's `server` global is one object per process.

@@ -7,13 +7,13 @@ import { encodeHeaderValue } from './mime-encode.ts'
 
 export type VacationAction = Extract<SieveResultAction, { action: 'vacation' }>
 
-/** A message the delivery step sends on the user's behalf (vacation, notify). */
+/** A message Sieve sends on the user's behalf (vacation, notify, or imapsieve redirect). */
 export interface OutgoingMessage {
   /** The envelope sender; empty for the null reverse-path. */
   readonly from: string
   readonly to: readonly string[]
   readonly bytes: Uint8Array
-  readonly kind: 'vacation' | 'notify'
+  readonly kind: 'vacation' | 'notify' | 'redirect'
 }
 
 /** RFC 5230 §4.6: local parts of automated senders, and list-software patterns. */

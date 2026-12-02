@@ -59,7 +59,6 @@ Verified by hand this morning:
 - **Performance:** blob-pack with many accounts per store process; a 30-minute IMAP soak was started this
   morning (results in docs/s-imap/STATUS.md).
 - **Not built:**
-  - Sieve `mime`/`foreverypart` and imapsieve;
   - BURL: rejected (N16, security); IMAP URLAUTH is off by default.
 - **Real clients (2026-12-01, `docs/c-clients/`):** macOS Mail/Calendar/Contacts and iOS Mail/Calendar/Contacts pass
   the checklist. iOS Mail needs IMAPS on 993 (`examples/clients/standard-ports.sh`). Fixed on the way: TLS hello lost

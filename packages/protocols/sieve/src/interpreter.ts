@@ -16,6 +16,16 @@ import {
   splitAddress,
 } from './message.ts'
 import { encodeHeaderValue } from './mime-encode.ts'
+import {
+  applyMessageEdits,
+  encodePartReplacement,
+  type EncloseSpec,
+  extractMimeOption,
+  mimePartHeaders,
+  type PartReplacement,
+  type RootReplacement,
+  walkMimeParts,
+} from './mime.ts'
 
 type MaybePromise<T> = T | Promise<T>
 
@@ -68,6 +78,8 @@ export interface SieveEnvironment {
   readonly validList?: (name: string) => boolean
   /** RFC 5183 items (`domain`, `host`, `name`, `version`, `location`, `phase`, `remote-host`, `remote-ip`). */
   readonly environment?: Readonly<Record<string, string>>
+  /** Initial internal IMAP flags (RFC 6785 §3.5: in imapsieve, scripts start with the message's current flags). */
+  readonly initialFlags?: readonly string[]
   readonly limits?: Partial<RunLimits>
 }
 
@@ -131,6 +143,12 @@ export class SieveRuntimeError extends Error {
 
 class Stop {}
 class Return {}
+class Break {
+  readonly name: string | null
+  constructor(name: string | null) {
+    this.name = name
+  }
+}
 
 const FLAGS_VAR = '\u0000flags'
 
@@ -157,6 +175,11 @@ class Run {
   readonly msg: SieveMessage
   headers: readonly HeaderField[]
   edited = false
+  currentPart: MimePart | null = null
+  readonly partHeaderCache = new WeakMap<MimePart, HeaderField[]>()
+  readonly partReplacements = new Map<string, PartReplacement>()
+  rootReplacement: RootReplacement | null = null
+  encloseSpec: EncloseSpec | null = null
   readonly actions: SieveResultAction[] = []
   readonly duplicates: DuplicateMark[] = []
   readonly globals = new Map<string, string>()
@@ -175,6 +198,7 @@ class Run {
     this.msg = env.message
     this.headers = env.message.headers
     this.extensions = script.extensions
+    if (env.initialFlags?.length) this.scope.vars.set(FLAGS_VAR, splitFlags(env.initialFlags).join(' '))
   }
 
   async execute(): Promise<SieveResult> {
@@ -186,11 +210,23 @@ class Run {
       }
       this.checkConflicts()
       if (this.implicitKeep) this.actions.push({ action: 'keep', flags: this.flags(FLAGS_VAR), implicit: true })
+      const hasEdits =
+        this.edited || this.partReplacements.size > 0 || this.rootReplacement !== null || this.encloseSpec !== null
       return {
         actions: this.actions,
         error: null,
         duplicates: this.duplicates,
-        edited: this.edited ? this.msg.withHeaders(this.headers) : null,
+        edited: hasEdits
+          ? applyMessageEdits(
+              this.msg.bytes,
+              this.msg.bodyStart,
+              this.headers,
+              [...this.partReplacements.values()],
+              this.rootReplacement,
+              this.encloseSpec,
+              this.env.environment?.host || 'localhost',
+            )
+          : null,
         steps: this.steps,
       }
     } catch (e) {
@@ -290,25 +326,44 @@ class Run {
   // --- header access
 
   fields(name: string, index: IndexSpec | null): HeaderField[] {
-    const lower = name.toLowerCase()
-    const all = this.headers.filter((h) => h.name.toLowerCase() === lower)
-    if (!index) return all
-    const at = index.last ? all.length - index.index : index.index - 1
-    const f = all[at]
-    return f ? [f] : []
+    return fieldsIn(this.headers, name, index)
   }
 
-  addressValues(headers: readonly string[], part: AddressPart, index: IndexSpec | null): string[] {
+  partHeaders(part: MimePart): readonly HeaderField[] {
+    if (part.section === '') return this.headers
+    let cached = this.partHeaderCache.get(part)
+    if (!cached) {
+      cached = mimePartHeaders(this.msg.bytes, part)
+      this.partHeaderCache.set(part, cached)
+    }
+    return cached
+  }
+
+  mimeParts(anychild: boolean): MimePart[] {
+    const base = this.currentPart ?? this.msg.root
+    return anychild ? [...walkMimeParts(base, true)] : [base]
+  }
+
+  addressValuesIn(
+    source: readonly HeaderField[],
+    headers: readonly string[],
+    part: AddressPart,
+    index: IndexSpec | null,
+  ): string[] {
     const out: string[] = []
     for (const h of headers) {
       if (!ADDRESS_HEADERS.has(h.toLowerCase())) continue
-      for (const f of this.fields(h, index))
+      for (const f of fieldsIn(source, h, index))
         for (const a of addressesOf(fieldValue(f))) {
           const v = addressPartOf(a, part, this.detailSeparator())
           if (v !== null) out.push(v)
         }
     }
     return out
+  }
+
+  addressValues(headers: readonly string[], part: AddressPart, index: IndexSpec | null): string[] {
+    return this.addressValuesIn(this.headers, headers, part, index)
   }
 
   detailSeparator(): string {
@@ -332,16 +387,45 @@ class Run {
       case 'anyof':
         for (const o of t.operands) if (await this.test(o)) return true
         return false
-      case 'exists':
-        return this.strs(t.headers).every((h) => this.headers.some((f) => f.name.toLowerCase() === h.toLowerCase()))
+      case 'exists': {
+        const names = this.strs(t.headers).map((h) => h.toLowerCase())
+        if (!t.mime) return names.every((h) => this.headers.some((f) => f.name.toLowerCase() === h))
+        return this.mimeParts(t.mime.anychild).some((part) => {
+          const hs = this.partHeaders(part)
+          return names.every((h) => hs.some((f) => f.name.toLowerCase() === h))
+        })
+      }
       case 'size':
         return t.over ? this.msg.size > t.limit : this.msg.size < t.limit
       case 'header': {
-        const values = this.strs(t.headers).flatMap((h) => this.fields(h, t.index).map(fieldValue))
+        const names = this.strs(t.headers)
+        if (!t.mime) {
+          const values = names.flatMap((h) => this.fields(h, t.index).map(fieldValue))
+          return this.matchAny(t.match, values, t.keys, t.pos)
+        }
+        const opt =
+          t.mime.option?.kind === 'param'
+            ? { kind: 'param' as const, params: this.strs(t.mime.option.params) }
+            : t.mime.option
+        const values: string[] = []
+        for (const part of this.mimeParts(t.mime.anychild)) {
+          const hs = this.partHeaders(part)
+          for (const h of names)
+            for (const f of fieldsIn(hs, h, t.index)) {
+              if (opt) values.push(...extractMimeOption(f, opt))
+              else values.push(fieldValue(f))
+            }
+        }
         return this.matchAny(t.match, values, t.keys, t.pos)
       }
-      case 'address':
-        return this.matchAny(t.match, this.addressValues(this.strs(t.headers), t.part, t.index), t.keys, t.pos)
+      case 'address': {
+        const names = this.strs(t.headers)
+        if (!t.mime) return this.matchAny(t.match, this.addressValues(names, t.part, t.index), t.keys, t.pos)
+        const values = this.mimeParts(t.mime.anychild).flatMap((part) =>
+          this.addressValuesIn(this.partHeaders(part), names, t.part, t.index),
+        )
+        return this.matchAny(t.match, values, t.keys, t.pos)
+      }
       case 'envelope': {
         const values: string[] = []
         for (const p of this.strs(t.parts)) {
@@ -681,7 +765,62 @@ class Run {
         for (const n of c.names) this.scope.globals.add(n)
         return
       case 'error':
-        this.fail(this.str(c.message), c.pos)
+        return this.fail(this.str(c.message), c.pos)
+      case 'foreverypart': {
+        const base = this.currentPart ?? this.msg.root
+        const includeSelf = this.currentPart === null
+        const prev = this.currentPart
+        try {
+          for (const part of walkMimeParts(base, includeSelf)) {
+            this.currentPart = part
+            try {
+              await this.block(c.block)
+            } catch (e) {
+              if (e instanceof Break) {
+                if (e.name === null || e.name === c.name) break
+                throw e
+              }
+              throw e
+            }
+          }
+        } finally {
+          this.currentPart = prev
+        }
+        return
+      }
+      case 'break':
+        throw new Break(c.name)
+      case 'replace': {
+        const replacement = this.str(c.replacement)
+        const subject = c.subject === null ? null : this.str(c.subject)
+        const from = c.from === null ? null : this.str(c.from)
+        if (this.currentPart === null || this.currentPart.section === '') {
+          this.rootReplacement = { mime: c.mime, subject, from, replacement }
+        } else {
+          const p = this.currentPart
+          this.partReplacements.set(`${p.header.start}:${p.body.end}`, {
+            start: p.header.start,
+            end: p.body.end,
+            bytes: encodePartReplacement(replacement, c.mime),
+          })
+        }
+        return
+      }
+      case 'enclose': {
+        this.encloseSpec = {
+          subject: c.subject === null ? null : this.str(c.subject),
+          headers: this.strs(c.headers),
+          text: this.str(c.text),
+        }
+        return
+      }
+      case 'extracttext': {
+        const p = this.currentPart as MimePart
+        let text = p.contentType.type === 'text' ? this.msg.decodedText(p) : ''
+        if (c.first !== null && text.length > c.first) text = text.slice(0, c.first)
+        this.assign(c.variable, text)
+        return
+      }
     }
   }
 
@@ -740,6 +879,15 @@ class Run {
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
+
+function fieldsIn(headers: readonly HeaderField[], name: string, index: IndexSpec | null): HeaderField[] {
+  const lower = name.toLowerCase()
+  const all = headers.filter((h) => h.name.toLowerCase() === lower)
+  if (!index) return all
+  const at = index.last ? all.length - index.index : index.index - 1
+  const f = all[at]
+  return f ? [f] : []
+}
 
 function addressPartOf(a: ParsedAddress, part: AddressPart, separator: string): string | null {
   switch (part) {

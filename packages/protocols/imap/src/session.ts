@@ -73,6 +73,7 @@ export type ImapCapability =
   | 'METADATA'
   | 'METADATA-SERVER'
   | 'LIST-METADATA'
+  | `IMAPSIEVE=${string}`
   | 'OBJECTID'
   | 'MULTIAPPEND'
   | 'WITHIN'

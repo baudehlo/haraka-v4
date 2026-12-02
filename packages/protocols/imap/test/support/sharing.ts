@@ -65,7 +65,11 @@ export interface SharingServer {
 
 export async function startSharingServer(
   store: Record<string, unknown> = {},
-  more: { readonly services?: readonly string[]; readonly config?: Record<string, unknown> } = {},
+  more: {
+    readonly services?: readonly string[]
+    readonly config?: Record<string, unknown>
+    readonly inject?: readonly { readonly ref: never; readonly impl: unknown }[]
+  } = {},
 ): Promise<SharingServer> {
   const users = Object.fromEntries(PEOPLE.map((p) => [p, 'pw']))
   const started = await start(
@@ -87,6 +91,7 @@ export async function startSharingServer(
       services: [
         { ref: directoryServiceRef, impl: castDirectory() },
         { ref: saslServiceRef, impl: fixtureSasl(users, { plaintext: true }) },
+        ...(more.inject ?? []),
       ],
     },
   )

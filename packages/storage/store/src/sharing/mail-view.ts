@@ -29,6 +29,8 @@ export const mayFlag = (rights: Rights, flag: Flag): boolean => {
 }
 
 const isPrivate = (name: string) => /^\/private(\/|$)/i.test(name)
+const isSharedImapSieve = (name: string) => /^\/shared\/imapsieve(\/|$)/i.test(name)
+const isPrivateImapSieve = (name: string) => /^\/private\/imapsieve(\/|$)/i.test(name)
 
 async function collect<T>(pages: AsyncIterable<readonly T[]>): Promise<T[]> {
   const out: T[] = []
@@ -438,7 +440,13 @@ const methods: Methods & ThisType<MailView & Viewed> = {
       if (mailbox === null) {
         if (shared.length) throw mailRefusals.denied("another account's server metadata")
       } else await need(v, mailbox, shared.length ? 'lw' : 'l', 'rswip', signal)
+      // RFC 6785 §3.2: sharees may not attach imapsieve scripts to another user's mailbox or account
+      if (entries.some((e: MetadataEntry) => isPrivateImapSieve(e.name)))
+        throw mailRefusals.denied("cannot set imapsieve script on another account's mailbox")
     }
+    // RFC 6785 §3.2: /shared/imapsieve/* is administrator-controlled and read-only through client views
+    if (entries.some((e: MetadataEntry) => isSharedImapSieve(e.name)))
+      throw mailRefusals.denied('/shared/imapsieve metadata is read-only')
     return v.inner.setMetadata(mailbox, entries, signal)
   },
   quota(signal) {

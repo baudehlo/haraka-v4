@@ -10,6 +10,8 @@ export const imapConfigShape = {
     greeting: 'string=Haraka IMAP ready',
     /** RFC 9698 JMAPACCESS: the JMAP session URL (`https://mail.example.com/.well-known/jmap`); unset hides it. */
     jmap_url: 'string?',
+    /** RFC 6785 §3.1 IMAPSIEVE capability URL (`sieve://host[:port]`); unset defaults to `sieve://<hostname>`. */
+    sieve_url: 'string?',
   },
   listener: {
     imap: 'string=[::]:143',

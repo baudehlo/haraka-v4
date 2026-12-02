@@ -14,8 +14,9 @@ runner executes in the server process inside the local delivery step; ManageSiev
   include with loop and depth detection, the action conflict rules; a runtime error falls back to implicit keep.
 - Extensions: fileinto, reject, ereject, envelope, encoded-character, imap4flags, variables, relational, body,
   vacation, vacation-seconds, copy, mailbox, special-use, date, index, editheader, include, duplicate, spamtest,
-  spamtestplus, virustest, regex (draft), subaddress, enotify (mailto), extlists, ihave, environment, and the
-  comparators `i;octet`, `i;ascii-casemap`, `i;ascii-numeric`, `i;unicode-casemap`.
+  spamtestplus, virustest, regex (draft), subaddress, enotify (mailto), extlists, ihave, environment, foreverypart,
+  mime, replace, enclose, extracttext, imapsieve, and the comparators `i;octet`, `i;ascii-casemap`, `i;ascii-numeric`,
+  `i;unicode-casemap`.
 - Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth and variable length; `:regex` and
   `:matches` run on RE2 (`re2js`) in linear time.
 - Delivery (`createSieveRunner`): the account's active script, vacation (RFC 5230 checks, `<>` sender, NOTIFY=NEVER,
@@ -49,6 +50,10 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `sieveScriptStoreRef`), `defaultSpam`, `defaultVirus`, `JMAP_VACATION_ENTRY`, `metadataTrackingStore`.
 - Messages: `vacationReply`, `vacationRefusal`, `notifyMessage`, `createQueueForward`, `createQueueSender`,
   `REDIRECT_HEADER`, `srsForward`, `srsReverse`.
+- IMAP Sieve (`createImapSieveRunner`, `DEFAULT_IMAPSIEVE_LIMITS`): RFC 6785 scripts resolved via
+  `/shared/imapsieve/script` (admin/global only) and `/private/imapsieve/script` METADATA on IMAP `APPEND`, `COPY`,
+  `MOVE`, `REPLACE`, and `STORE` events, exposing `imap.user`, `imap.email`, `imap.mailbox`, `imap.cause`, and
+  `imap.changedflags`, capped at 10 MiB per message and 100 messages per event by default.
 - JMAP: `sieveMethods`, `sieveCapabilities`, `JMAP_SIEVE_CAPABILITY`.
 
 ## Configuration
@@ -59,9 +64,10 @@ None of its own. The server's `deliver` service passes `deliver.ini [srs] secret
 
 RFC 5228, 5229 (variables), 5230 (vacation), 5231 (relational), 5232 (imap4flags), 5233 (subaddress), 5173 (body),
 5183 (environment), 5235 (spamtest, virustest), 5260 (date, index), 5293 (editheader), 5429 (reject, ereject), 5435
-and 5436 (enotify, mailto), 5463 (ihave), 5490 (mailbox), 5804 (response codes), 6131 (vacation-seconds), 6134
-(extlists), 6609 (include), 7352 (duplicate), 8579 (special-use), 9661 (JMAP Sieve), 4790 and 5051 (comparators),
-3894 (copy), 3834 (vacation responses), draft-ietf-sieve-regex-01.
+and 5436 (enotify, mailto), 5463 (ihave), 5490 (mailbox), 5703 (mime, foreverypart, replace, enclose, extracttext),
+5804 (response codes), 6131 (vacation-seconds), 6134 (extlists), 6609 (include), 6785 (imapsieve), 7352 (duplicate),
+8579 (special-use), 9661 (JMAP Sieve), 4790 and 5051 (comparators), 3894 (copy), 3834 (vacation responses),
+draft-ietf-sieve-regex-01.
 
 ## Depends on / used by
 
@@ -81,7 +87,7 @@ that compile and run never throw and that the step budget holds; `delivery.test.
 
 ## Limits and gaps
 
-- Not implemented: mime/foreverypart/extracttext, metadata/servermetadata, imapsieve, `redirect :list`, the
-  `:notify`/`:ret` DSN tags on redirect, enotify methods other than mailto, extlists back ends (seam only).
+- Not implemented: metadata/servermetadata, `redirect :list`, the `:notify`/`:ret` DSN tags on redirect, enotify
+  methods other than mailto, extlists back ends (seam only).
 
 Details: [docs/s-sieve/STATUS.md](../../../docs/s-sieve/STATUS.md), [docs/s-sieve/DECISIONS.md](../../../docs/s-sieve/DECISIONS.md).

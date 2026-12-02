@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(sieve): add RFC 5703 mime and foreverypart
+- feat(sieve,imap): add RFC 6785 imapsieve
+- feat(haraka): aggregate metrics across workers
+- fix(sieve): enforce imapsieve sharing ACLs and DoS caps
+- fix(imap): advertise IMAPSIEVE, fix RFC 6785 reply order
+- fix(sieve): unique outer Message-ID on enclose
+- fix(haraka): scrape ready workers only, guard IPC send
 - feat(external): milter client (protocol v6)
 - feat(external): Postfix policy delegation client
 - feat(external): MTA Hooks client (HTTP, NDJSON)

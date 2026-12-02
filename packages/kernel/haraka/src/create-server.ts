@@ -108,7 +108,7 @@ import {
 import { BodyBudget } from './smtp/body.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
 import { storeDriverRegistry, storeService } from './store-service.ts'
-import { firstProcess } from './supervisor.ts'
+import { createWorkerMetricsBridge, firstProcess, supervisedWorker } from './supervisor.ts'
 import { deliverService } from './deliver-service.ts'
 import { dkimSignPlugin, outboundService } from '@haraka/outbound'
 import { rspamdCheck, rspamdLearn } from '@haraka/rspamd'
@@ -506,9 +506,11 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   }
 
   // --- HTTP: admin API core + every service's mounts
+  const metricsBridge =
+    supervisedWorker() && typeof process.send === 'function' ? createWorkerMetricsBridge(metrics) : null
   const core = {
     health: () => health(),
-    metrics: () => metrics.render(),
+    metrics: () => (metricsBridge ? metricsBridge.scrape() : metrics.render()),
     explain: (id: string) => explain(id as TransactionId),
     queue: () => registry.find(queueStoreRef),
   }
@@ -730,6 +732,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       legacyOutbound.useSender(null)
       await registry.find(queueStoreRef)?.close()
       await loader.close()
+      metricsBridge?.close()
       unsubscribeMetrics()
     },
   }
