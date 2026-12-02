@@ -145,26 +145,49 @@ The fix took the 16-worker drain from 686 to 2,007 msg/s (CPU 21.3 → 7.7 ms pe
 the relay rows up 9–14 %. Workers still cost more than they give: each of the 16 indexes every queue file (memory and
 CPU grow with the worker count), and the drain is faster with one process (2,955 msg/s) than with 16.
 
-## Reading it
+**16 workers with a queue partition per worker** (x-workers XW7 plus P15, on main; run hv4b-20261202T042105Z, v4 at
+2abaa85, 3 repetitions):
 
-- **Haraka v4 against v3, like for like.** One process each: v4 relays 3.0× v3's rate with the same durability
-  (2,313 vs 767 msg/s, `nofsync` row), drains its queue 2.8–4.1× faster, and accepts STARTTLS sessions 1.2× faster;
-  with its default fsync on it still drains 2.8× faster and relays at 0.8× v3's rate while v3 writes nothing durably.
-  With 16 workers v3 is ahead in the relay rows (3,267 vs 1,483 msg/s): v4's workers share one queue directory.
-- **Against Postfix** (durable, many processes): Postfix relays 2.6× v4's durable rate at 16 workers (3,825 vs 1,483)
-  and drains 4× faster, with a fraction of the memory (214 MB vs 3.6 GB). v4 is ahead of Postfix only without fsync,
-  which Postfix does not offer.
-- **Against KumoMTA** (durable): v4 at 16 workers relays at about KumoMTA's rate (1,483 vs 1,267 msg/s) with 3× its
-  CPU per message and 30× its memory; KumoMTA's drain is bimodal here (one run 7,527 msg/s, the others ~320).
+| server | accepted msg/s | delivered msg/s | p50 ms | p99 ms | CPU ms/msg | peak MB |
+| --- | --- | --- | --- | --- | --- | --- |
+| haraka-v4 | 2,731 (2,709–2,735) | 2,607 (2,574–2,611) | 18.23 (18.21–18.27) | 29.44 (28.95–31.16) | 2.75 (2.73–2.76) | 3,696 (3,669–3,701) |
+| haraka-v4-nofsync | 7,738 (7,708–7,819) | 7,393 (7,328–7,445) | 5.72 (5.71–5.77) | 18.65 (18.41–19.59) | 1.89 (1.87–1.89) | 4,134 (4,121–4,145) |
+
+| server | accepted msg/s | delivered msg/s | p50 ms | p99 ms | CPU ms/msg | peak MB |
+| --- | --- | --- | --- | --- | --- | --- |
+| haraka-v4 | 2,106 (2,080–2,112) | 2,012 (1,986–2,017) | 18.23 (18.17–18.50) | 33.11 (31.92–33.45) | 5.07 (5.05–5.25) | 4,058 (3,974–4,065) |
+| haraka-v4-nofsync | 2,937 (2,933–2,985) | 2,805 (2,773–2,837) | 6.03 (5.99–6.06) | 23.07 (22.39–23.98) | 4.64 (4.53–4.65) | 4,056 (4,042–4,057) |
+
+| server | drain msg/s | drain s | inject msg/s | CPU ms/msg | peak MB |
+| --- | --- | --- | --- | --- | --- |
+| haraka-v4 | 8,666 (8,551–8,807) | 2.31 (2.27–2.34) |  | 1.16 (1.14–1.16) | 3,191 (3,126–3,195) |
+| haraka-v4-nofsync | 14,174 (13,175–14,925) | 1.41 (1.34–1.52) |  | 1.17 (1.15–1.34) | 3,138 (3,093–3,303) |
+
+With each worker owning a partition of the queue, the 16-worker rows scale: relay 1,483 → 2,731 msg/s (durable),
+STARTTLS 1,179 → 2,106, drain 2,007 → 8,666, CPU per relayed message 6.0 → 2.75 ms. Memory stays at 3–4 GB (16
+workers of ~230 MB each).
+
+## Reading it (with the partitioned queue, the current main)
+
+- **Haraka v4 against v3.** Like for like (no fsync, 16 workers each): relay 2.4× (7,738 vs 3,267 msg/s), STARTTLS
+  1.4× (2,937 vs 2,035), drain 3.3× (14,174 vs 4,287). With v4's durable default it is still ahead in STARTTLS (2,106)
+  and drain (8,666 vs 4,287) and at 0.84× v3's relay rate (2,731 vs 3,267), while v3 writes nothing durably. One
+  process each: relay 3.0×, drain 2.8–4.1×. v4 uses more memory with 16 workers (3.7 GB vs 2.9 GB).
+- **Against Postfix** (durable): Postfix relays 1.4× v4's durable rate (3,825 vs 2,731), drains at the same rate
+  (8,734 vs 8,666) and uses a fraction of the memory (214 MB vs 3.7 GB). v4 is ahead in STARTTLS sessions (2,106 vs
+  1,002 msg/s).
+- **Against KumoMTA** (durable): v4 relays 2.2× (2,731 vs 1,267), takes 1.5× the STARTTLS sessions (2,106 vs 1,362)
+  and drains faster (KumoMTA's drain is bimodal here); KumoMTA uses less CPU per relayed message (2.1 vs 2.75 ms) and
+  a fraction of the memory.
 - **Against Stalwart** (not durable): Stalwart accepts 26,000 msg/s and delivers 1,263 (1 account) and 7,125 (8
-  accounts) mailbox messages per second against v4's ~315 (one v4 process, with fsync).
+  accounts) mailbox messages per second against v4's ~315 (one v4 process, with fsync). Its relay delivers 6,265 msg/s
+  to the sink, v4 without fsync 7,393.
 - **IMAP:** v4 sustains 798 imaptest commands/s without errors, Dovecot 150 (password hashing and fsync per change;
   see Caveats); Stalwart's run is not comparable (errors).
-- **Not publishable as a win today.** v4 beats v3 in the single-process rows and in IMAP throughput against Dovecot
-  (with caveats), and loses the multi-worker relay, the drain and the mailbox rows against Postfix and Stalwart. The
-  levers are known: a queue that workers do not all index (lease affinity or a partition per worker), and the
-  mailbox path's CPU per message (RESULTS.md Findings).
-
+- **Publishable?** Against v3 and KumoMTA, yes, in every relay, STARTTLS and drain row, and against Postfix in STARTTLS
+  and drain (a tie); not against Postfix's durable relay rate, nor in memory, nor in the mailbox rows (one v4 process;
+  Stalwart does not sync). The mailbox rows need the partitioned workers measured with the store (bench/mailbox
+  `--nodes`) and the mailbox path's CPU per message (RESULTS.md Findings).
 
 ## Caveats (what favours whom)
 
@@ -193,8 +216,8 @@ CPU grow with the worker count), and the drain is faster with one process (2,955
 
 ## Spend
 
-Five runs, 2 × c7i.4xlarge each (USD 0.714/h): USD 0.23 (aborted, a user-data bug), 1.14 (the suite), 4.16 (this
-comparison), 0.78 and 0.64 (the Haraka runs above); about USD 7 in all, plus a few cents of gp3. Every instance,
+Six runs, 2 × c7i.4xlarge each (USD 0.714/h): USD 0.23 (aborted, a user-data bug), 1.14 (the suite), 4.16 (this
+comparison), 0.78, 0.64 and 0.61 (the Haraka runs above); USD 7.56 in all, plus a few cents of gp3. Every instance,
 volume, security group, placement group and key pair was deleted; `describe-instances` with tag
 `Project=haraka-v4-bench` returned none after each run.
 

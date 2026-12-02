@@ -18,8 +18,9 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
   pinned; bench/ec2/COMPETITORS.md), written by the p-perf-ec2 sub-agent and merged.
 
 - EC2: the suite on Linux (RESULTS.md, Linux section) and the competitor comparison ([COMPARISON.md](COMPARISON.md)):
-  v4 beats v3 like for like in one process (relay 3.0×, drain 2.8–4.1×) and Dovecot in imaptest throughput (with
-  caveats); it loses the 16-worker relay and drain rows to v3 and Postfix and the mailbox rows to Stalwart.
+  with the partitioned queue (main), v4 beats v3 like for like in every relay, STARTTLS and drain row (2.4×, 1.4×,
+  3.3× at 16 workers), beats KumoMTA, ties Postfix's drain and beats its STARTTLS; Postfix keeps the durable relay
+  rate (1.4×) and memory; Stalwart (not durable) the mailbox rows against one v4 process.
 - FS queue shared mode (P15): the 16-worker drain 686 → 2,007 msg/s on EC2.
 
 ## Not fixed (owners named in RESULTS Findings)
@@ -31,8 +32,8 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
 ## Reported to the parent (not mine to fix)
 
 - `smtp.ini nodes > 0` start races (directory "database is locked", store sockets EADDRINUSE): fixed by x-workers.
-- Workers still cost more than they give for the queue: each indexes every queue file (COMPARISON.md). Next lever:
-  lease affinity or a queue partition per worker (queue package).
+- The queue partition per worker (x-workers XW7) is on main and measured on EC2 (COMPARISON.md); the mailbox path
+  with workers is not measured on EC2.
 
 - Found by p-perf-ec2: with `smtp.ini nodes>0` on Linux and `http.ini enabled=true`, every worker after the first
   dies with EADDRINUSE on the admin port (http.ts listen() has no reusePort); `outbound.ini [main] enabled=false` is
@@ -47,7 +48,8 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
 | hv4b-20261202T003446Z (competitor comparison, 5 reps) | 2 × c7i.4xlarge | 175 min | USD 4.16 |
 | hv4b-20261202T033114Z (v3/v4 relay rows, nodes=0) | 2 × c7i.4xlarge | 33 min | USD 0.78 |
 | hv4b-20261202T035253Z (v4 relay rows, nodes=16, queue fix) | 2 × c7i.4xlarge | 27 min | USD 0.64 |
-| **total** | | | **USD 6.95** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
+| hv4b-20261202T042105Z (v4 relay rows, partitioned queue on main) | 2 × c7i.4xlarge | 26 min | USD 0.61 |
+| **total** | | | **USD 7.56** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
 
 ## Re-run
 
