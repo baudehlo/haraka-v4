@@ -85,5 +85,6 @@ export {
   type ImapSieveEvent,
   type ImapSieveLimits,
   type ImapSieveOptions,
+  type ImapSieveOutcome,
   type ImapSieveRunner,
 } from './imapsieve.ts'

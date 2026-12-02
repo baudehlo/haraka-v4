@@ -59,7 +59,7 @@ import type {
   ImapState,
 } from '../session.ts'
 import { DEFAULT_NAMESPACES, namespaceResponse, type SharedNamespaces } from '../namespace.ts'
-import type { ImapSieveCause, ImapSieveRunner } from '../imapsieve.ts'
+import type { ImapSieveCause, ImapSieveOutcome, ImapSieveRunner } from '../imapsieve.ts'
 import { normalName, type Place, SessionAccounts } from './accounts.ts'
 import { storeFailure } from './errors.ts'
 import { fetchFields, fetchResponse, resolveSection, setsSeen, UnknownCte } from './fetch.ts'
@@ -2259,6 +2259,12 @@ export class ImapSession {
     if (!uids.length) return { responses: [tagged(cmd.tag, 'OK', 'Store completed')] }
     const op = cmd.op === '+' ? 'add' : cmd.op === '-' ? 'remove' : 'replace'
     const set = sortedUidSet(uids)
+    // Snapshot pre-STORE flags only when imapsieve is active so RFC 6785 §4.1 imap.changedflags reflects actual deltas
+    const beforeFlags = this.#imapSieveRunner() ? new Map<Uid, readonly string[]>() : null
+    if (beforeFlags) {
+      for await (const page of this.#vs.fetchMeta(view.mailbox.id, set, ['flags'], {}, this.#conn.signal))
+        for (const m of page) beforeFlags.set(m.uid, m.flags ?? [])
+    }
     const r = await this.#vs.store(
       view.mailbox.id,
       set,
@@ -2271,10 +2277,26 @@ export class ImapSession {
     this.#contextDirty = true
     const failed = new Set(uidsOf(r.failed))
     const modified = new Set(uidsOf(r.modified))
+    const changedByUid = beforeFlags ? new Map<Uid, readonly string[]>() : null
+    const seenChanged = new Set<string>()
+    const allChanged: string[] = []
     // the client knows the result of its own STORE: record the MODSEQs so the change log does not repeat them
     for await (const page of this.#vs.fetchMeta(view.mailbox.id, set, ['flags', 'modseq'], {}, this.#conn.signal)) {
       for (const m of page) {
         if (failed.has(m.uid)) continue
+        if (beforeFlags && changedByUid && modified.has(m.uid)) {
+          const delta = diffFlags(beforeFlags.get(m.uid) ?? [], m.flags ?? [])
+          if (delta.length) {
+            changedByUid.set(m.uid, delta)
+            for (const f of delta) {
+              const key = f.toLowerCase()
+              if (!seenChanged.has(key)) {
+                seenChanged.add(key)
+                allChanged.push(f)
+              }
+            }
+          }
+        }
         const seq = view.uidToSeq(m.uid)
         if (seq === undefined) continue
         if (m.modseq !== undefined) view.reported.set(m.uid, m.modseq)
@@ -2287,11 +2309,12 @@ export class ImapSession {
         out.push({ type: 'FETCH', seq, items })
       }
     }
+    if (changedByUid && changedByUid.size > 0)
+      await this.#runImapSieve(this.#vs, view.mailbox, [...changedByUid.keys()], 'FLAG', allChanged, changedByUid)
     if (failed.size) {
       const nums = [...failed].map((u) => (cmd.uid ? u : (view.uidToSeq(u) as number))).sort((a, b) => a - b)
       out.push(tagged(cmd.tag, 'OK', 'Conditional store failed', { code: 'MODIFIED', set: formatSet(nums) }))
     } else out.push(tagged(cmd.tag, 'OK', 'Store completed'))
-    if (modified.size) await this.#runImapSieve(this.#vs, view.mailbox, [...modified], 'FLAG', cmd.flags)
     return { responses: out }
   }
 
@@ -2301,14 +2324,15 @@ export class ImapSession {
     uids: readonly Uid[],
     cause: ImapSieveCause,
     changedFlags?: readonly string[],
-  ): Promise<void> {
-    if (!uids.length || !this.#identity) return
+    changedFlagsByUid?: ReadonlyMap<Uid, readonly string[]>,
+  ): Promise<ImapSieveOutcome | null> {
+    if (!uids.length || !this.#identity) return null
     const runner = this.#imapSieveRunner()
-    if (!runner) return
+    if (!runner) return null
     const user = this.#identity.username
     const email = user.includes('@') ? user : null
     try {
-      await runner.handle(
+      const outcome = await runner.handle(
         {
           account: view.account,
           user,
@@ -2319,13 +2343,16 @@ export class ImapSession {
           isOwner: view.isOwner,
           store: view,
           ...(changedFlags ? { changedFlags } : {}),
+          ...(changedFlagsByUid ? { changedFlagsByUid } : {}),
         },
         this.#conn.signal,
       )
       this.#dirty = true
       this.#contextDirty = true
+      return outcome ?? null
     } catch (err) {
       this.#log.warn(`imapsieve ${cause} failed: ${(err as Error).message}`)
+      return null
     }
   }
 
@@ -2348,19 +2375,29 @@ export class ImapSession {
         : await to.view.copyFrom(source, view.mailbox.id, set, to.mb.id, move, this.#origin(), this.#conn.signal)
     this.#dirty = true
     this.#contextDirty = true
-    const out: Response[] = []
-    const from = r.mapping.map(([a]) => a)
+    const allFrom = r.mapping.map(([a]) => a)
     const dest = r.mapping.map(([, b]) => b)
-    const code: ResponseCode | undefined = r.mapping.length
-      ? { code: 'COPYUID', uidValidity: r.uidValidity, from: formatList(from), to: formatList(dest) }
+    const outcome = await this.#runImapSieve(to.view, to.mb, dest, 'COPY')
+    const pairs: [Uid, Uid][] = []
+    for (const [src, dst] of r.mapping) {
+      if (outcome?.expunged.has(dst)) continue
+      pairs.push([src, outcome?.replaced.get(dst) ?? dst])
+    }
+    const out: Response[] = []
+    const code: ResponseCode | undefined = pairs.length
+      ? {
+          code: 'COPYUID',
+          uidValidity: r.uidValidity,
+          from: formatList(pairs.map(([a]) => a)),
+          to: formatList(pairs.map(([, b]) => b)),
+        }
       : undefined
     if (move) {
       if (code) out.push({ type: 'status', status: 'OK', code, text: 'Moved UIDs' })
-      for (const uid of from) if (view.has(uid)) view.expunged.add(uid)
+      for (const uid of allFrom) if (view.has(uid)) view.expunged.add(uid)
       out.push(...this.#expunged(view, view.expunged))
       out.push(tagged(cmd.tag, 'OK', 'Move completed'))
     } else out.push(tagged(cmd.tag, 'OK', 'Copy completed', code))
-    await this.#runImapSieve(to.view, to.mb, dest, 'COPY')
     return { responses: out }
   }
 
@@ -2482,15 +2519,13 @@ export class ImapSession {
     const r = await view.append(mb.id, inputs, this.#origin(), this.#conn.signal)
     if (this.#isSelected(view, mb.id)) this.#dirty = true
     this.#contextDirty = true
-    await this.#runImapSieve(view, mb, r.uids, 'APPEND')
+    const outcome = await this.#runImapSieve(view, mb, r.uids, 'APPEND')
+    const finalUids = mapSieveUids(r.uids, outcome)
+    const code: ResponseCode | undefined = finalUids.length
+      ? { code: 'APPENDUID', uidValidity: r.uidValidity, uids: formatList(finalUids) }
+      : undefined
     return {
-      responses: [
-        tagged(cmd.tag, 'OK', 'Append completed', {
-          code: 'APPENDUID',
-          uidValidity: r.uidValidity,
-          uids: formatList(r.uids),
-        }),
-      ],
+      responses: [tagged(cmd.tag, 'OK', 'Append completed', code)],
     }
   }
 
@@ -2508,11 +2543,11 @@ export class ImapSession {
     const input = this.#appendInput(cmd.message, await this.#blob(cmd.message, () => this.#streamed[0]))
     const { view: dest, mb } = await this.#find(cmd.mailbox, 'TRYCREATE')
     const out: Response[] = []
-    let code: ResponseCode
+    let uidValidity: number
     let newUids: readonly Uid[]
     if (this.#isSelected(dest, mb.id)) {
       const r = await dest.replace(mb.id, old as Uid, input, this.#origin(), this.#conn.signal)
-      code = { code: 'APPENDUID', uidValidity: mb.uidValidity, uids: String(r.uid) }
+      uidValidity = mb.uidValidity
       newUids = [r.uid]
     } else {
       const r = await dest.append(mb.id, [input], this.#origin(), this.#conn.signal)
@@ -2525,13 +2560,21 @@ export class ImapSession {
         this.#conn.signal,
       )
       await this.#vs.expunge(view.mailbox.id, sortedUidSet([old as Uid]), this.#origin(), this.#conn.signal)
-      code = { code: 'APPENDUID', uidValidity: r.uidValidity, uids: formatList(r.uids) }
+      uidValidity = r.uidValidity
       newUids = r.uids
     }
     this.#dirty = true
     this.#contextDirty = true
-    await this.#runImapSieve(dest, mb, newUids, 'APPEND')
-    out.push({ type: 'status', status: 'OK', code, text: 'Replacement message saved' })
+    const outcome = await this.#runImapSieve(dest, mb, newUids, 'APPEND')
+    const finalUids = mapSieveUids(newUids, outcome)
+    if (finalUids.length) {
+      out.push({
+        type: 'status',
+        status: 'OK',
+        code: { code: 'APPENDUID', uidValidity, uids: formatList(finalUids) },
+        text: 'Replacement message saved',
+      })
+    }
     view.expunged.add(old as Uid)
     out.push(...this.#expunged(view, view.expunged))
     out.push(tagged(cmd.tag, 'OK', 'Replace completed'))
@@ -3068,6 +3111,27 @@ function unionRanges(ranges: [number, number][]): { ranges: [number, number][] }
     else out.push([a, b])
   }
   return { ranges: out }
+}
+
+/** Symmetric flag difference (case-insensitive) for RFC 6785 §4.1 `imap.changedflags`. */
+function diffFlags(before: readonly string[], after: readonly string[]): string[] {
+  const bLower = new Set(before.map((f) => f.toLowerCase()))
+  const aLower = new Set(after.map((f) => f.toLowerCase()))
+  const changed: string[] = []
+  for (const f of before) if (!aLower.has(f.toLowerCase())) changed.push(f)
+  for (const f of after) if (!bLower.has(f.toLowerCase())) changed.push(f)
+  return changed
+}
+
+/** Applies imapsieve in-place replacements and discards/moves to APPENDUID lists (RFC 6785 §4.1). */
+function mapSieveUids(uids: readonly Uid[], outcome: ImapSieveOutcome | null): Uid[] {
+  if (!outcome) return [...uids]
+  const out: Uid[] = []
+  for (const uid of uids) {
+    if (outcome.expunged.has(uid)) continue
+    out.push(outcome.replaced.get(uid) ?? uid)
+  }
+  return out
 }
 
 export type { FetchItem }

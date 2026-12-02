@@ -32,14 +32,24 @@ export interface ImapSieveEvent {
   readonly uids: readonly Uid[]
   readonly cause: ImapSieveCause
   readonly changedFlags?: readonly string[]
+  /** Per-UID changed flags when a multi-message STORE changes different flags per message (RFC 6785 §4.1). */
+  readonly changedFlagsByUid?: ReadonlyMap<Uid, readonly string[]>
   /** False when the IMAP actor is a sharee operating on another account's mailbox. */
   readonly isOwner?: boolean
   /** Actor-scoped store view (`MailView`); required when `!isOwner` so scripts never exceed the actor's ACLs. */
   readonly store?: AccountStore
 }
 
+/** Per-message effects in the triggering mailbox, for accurate APPENDUID/COPYUID responses (RFC 6785 §4.1). */
+export interface ImapSieveOutcome {
+  /** Triggering UID → new UID when `editheader`/`replace`/`enclose` replaced the message in place. */
+  readonly replaced: ReadonlyMap<Uid, Uid>
+  /** Triggering UIDs removed from the triggering mailbox (`discard` or `fileinto` without `keep`). */
+  readonly expunged: ReadonlySet<Uid>
+}
+
 export interface ImapSieveRunner {
-  handle(event: ImapSieveEvent, signal?: Cancellable): Promise<void>
+  handle(event: ImapSieveEvent, signal?: Cancellable): Promise<ImapSieveOutcome>
 }
 
 export interface ImapSieveLimits extends RunLimits {
@@ -177,13 +187,16 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
 
   return {
     async handle(event, signal) {
-      if (!event.uids.length) return
+      const replaced = new Map<Uid, Uid>()
+      const expunged = new Set<Uid>()
+      const outcome: ImapSieveOutcome = { replaced, expunged }
+      if (!event.uids.length) return outcome
       const isOwner = event.isOwner ?? true
       if (!isOwner && !event.store) {
         opts.log.warn(
           `imapsieve: refusing non-owner ${event.cause} on ${event.account}/${event.mailbox.name} without scoped store`,
         )
-        return
+        return outcome
       }
       // Read /shared/imapsieve/script (and /private/imapsieve/script for the owner only) from the owner's metadata.
       const opened = !isOwner || !event.store ? await opts.store.open(event.account, signal) : null
@@ -196,7 +209,7 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
       }
       if (!picked) {
         if (isOwner && opened) await opened.close()
-        return
+        return outcome
       }
       const store = isOwner ? metaStore : (event.store as AccountStore)
       try {
@@ -206,14 +219,14 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
           : ((await opts.scripts.get(event.account, picked.name, signal))?.source ?? null)
         if (source === null) {
           opts.log.warn(`imapsieve: script "${picked.name}" not found for ${event.account}`)
-          return
+          return outcome
         }
         let script: CompiledScript
         try {
           script = compiled(source)
         } catch (err) {
           opts.log.warn(`imapsieve: ${(err as Error).message}`)
-          return
+          return outcome
         }
 
         let boxes = await store.mailboxes(signal)
@@ -288,7 +301,7 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
                 'imap.user': event.user,
                 'imap.mailbox': event.mailbox.name,
                 'imap.cause': event.cause,
-                'imap.changedflags': (event.changedFlags ?? []).join(' '),
+                'imap.changedflags': (event.changedFlagsByUid?.get(meta.uid) ?? event.changedFlags ?? []).join(' '),
                 ...(event.email ? { 'imap.email': event.email } : {}),
               },
             })
@@ -405,15 +418,17 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
                   signal,
                 )
                 await store.expunge(event.mailbox.id, uidSet([meta.uid]), SIEVE_ORIGIN, signal)
+                expunged.add(meta.uid)
               } else if (editedBytes) {
                 const blob = await writeBlob(store, editedBytes, signal)
-                await store.replace(
+                const rep = await store.replace(
                   event.mailbox.id,
                   meta.uid,
                   { blob, flags: keepFlags as Flag[], internalDate },
                   SIEVE_ORIGIN,
                   signal,
                 )
+                replaced.set(meta.uid, rep.uid)
               } else if (!sameFlags(currentFlags, keepFlags)) {
                 await store.store(
                   event.mailbox.id,
@@ -435,6 +450,7 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
             }
           }
         }
+        return outcome
       } finally {
         if (isOwner && opened) await opened.close()
       }

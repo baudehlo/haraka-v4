@@ -35,6 +35,11 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 - A banned IP gets `* BYE` at connect; SASL records failures.
 - Hooks through the kernel: `imap_connect`, `imap_auth`, `imap_capabilities`, `imap_command` (may `reply` to an
   `X-UNKNOWN` command), `imap_append`, `imap_disconnect`.
+- RFC 6785 IMAP Sieve (`imapsieve`): when an `ImapSieveRunner` is wired (`imapSieveRef` / `imapSieve` option) and
+  `metadata` is enabled, advertises `IMAPSIEVE=<url>` in `CAPABILITY` and triggers scripts on `APPEND`, `COPY`,
+  `MOVE`, `REPLACE`, and `STORE` with accurate `imap.changedflags` and post-sieve `APPENDUID`/`COPYUID` reporting.
+  `/shared/imapsieve/*` metadata is read-only to clients; sharees cannot set `/private/imapsieve/*` or trigger the
+  owner's private scripts on shared mailboxes.
 - Every log line carries `conn_id`; commands rebind it to `cmd_id = <session>.<n>`.
 
 ## Public API
@@ -51,6 +56,8 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 - Types: the command AST (`Command`, `SearchKey`, `FetchItem`, `SequenceSet`, ...), `Response`, `ImapHooks`,
   `ImapCapability`, `MailboxView`, `CommandHandler`.
 - `imapConfigShape`, `ImapConfig`.
+- IMAP Sieve (`@haraka/imap/imapsieve`): `imapSieveRef`, `ImapSieveRunner`, `ImapSieveEvent`, `ImapSieveOutcome`,
+  `ImapSieveCause`.
 - Shared namespaces (`namespace.ts`, docs/s0-share/DESIGN.md §5.1; used from WP-S2): `DEFAULT_NAMESPACES`,
   `placeOf`, `nameOf`, `namespaceResponse`.
 
@@ -60,7 +67,7 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 
 | Section | Keys (defaults) |
 | --- | --- |
-| `[main]` | `rev2` (true), `login_requires_tls` (true), `greeting` (`Haraka IMAP ready`), `jmap_url` (unset hides JMAPACCESS) |
+| `[main]` | `rev2` (true), `login_requires_tls` (true), `greeting` (`Haraka IMAP ready`), `jmap_url` (unset hides JMAPACCESS), `sieve_url` (unset defaults to `sieve://<hostname>` when `imapsieve` is active) |
 | `[listener]` | `imap` (`[::]:143`), `imaps` (`[::]:993`); `[100.64.0.1,fd7a::1]:993` binds each address |
 | `[namespace]` | `other` (`Other Users`), `shared` (`Shared Folders`): RFC 2342 prefixes of other users' and shared accounts |
 | `[limits]` | `max_line` (64KB), `max_non_sync_literal` (4096), `append_limit` (50MB), `max_literals` (64), `max_nesting` (32), `max_sequence_ranges` (10000), `max_search_keys` (1000), `sessions_per_account` (50), `sessions_per_ip` (20), `step_budget` (5ms), `stream_threshold` (256KB) |
@@ -72,7 +79,7 @@ STARTTLS) and `imaps` (993, implicit TLS); sockets come from `@haraka/wire`.
 RFC 9051 (IMAP4rev2) and 3501 (rev1), 2177 (IDLE), 2342 (NAMESPACE, with other users' and shared namespaces), 2971 (ID), 3502 (MULTIAPPEND), 3516 (BINARY),
 4314 (ACL), 4315 (UIDPLUS), 4466, 4467 (URLAUTH), 4469 (CATENATE), 4731 (ESEARCH), 4959 (SASL-IR), 4978 (COMPRESS),
 5032 (WITHIN), 5161 (ENABLE), 5182 (SEARCHRES), 5256 (SORT/THREAD), 5258 (LIST-EXTENDED), 5267 (CONTEXT), 5465
-(NOTIFY), 5464 (METADATA), 5819 (LIST-STATUS), 5957 (SORT=DISPLAY), 6154 (SPECIAL-USE), 6851 (MOVE), 7162
+(NOTIFY), 5464 (METADATA), 5819 (LIST-STATUS), 5957 (SORT=DISPLAY), 6154 (SPECIAL-USE), 6785 (IMAPSIEVE), 6851 (MOVE), 7162
 (CONDSTORE/QRESYNC), 7377 (MULTISEARCH), 7888 (LITERAL-), 8438 (STATUS=SIZE), 8474 (OBJECTID), 8508 (REPLACE), 8514
 (SAVEDATE), 9208 (QUOTA), 9394 (PARTIAL), 9586 (UIDONLY), 9698 (JMAPACCESS), 9755 (UTF8=ACCEPT), 10022 (UIDBATCHES), 5530 (response codes; a
 hook crash is a tagged `NO [UNAVAILABLE]`), 5092 (IMAP URLs).
