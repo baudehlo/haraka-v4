@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import net from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { directoryServiceRef, saslServiceRef } from '@haraka/auth'
 import { createS3Client } from '@haraka/blob-s3'
@@ -10,40 +9,7 @@ import { type S3Mock, startS3Mock } from '../../blob-s3/test/s3mock.ts'
 import { memoryDirectory } from '../../deliver/test/support/directory.ts'
 import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
 import { fixtureSasl } from '../../imap/test/support/fixtures.ts'
-import { Client, type Started, start, tlsCert, tlsKey } from './support.ts'
-
-/** A plain-text IMAP client: `until` resolves once the received text matches. */
-class Imap {
-  text = ''
-  readonly socket: net.Socket
-  constructor(socket: net.Socket) {
-    this.socket = socket
-    socket.setEncoding('latin1')
-    socket.on('data', (d: string) => {
-      this.text += d
-    })
-  }
-  static async connect(port: number): Promise<Imap> {
-    const socket = net.connect(port, '127.0.0.1')
-    await new Promise((resolve, reject) => socket.once('connect', resolve).once('error', reject))
-    return new Imap(socket)
-  }
-  async until(re: RegExp, ms = 10_000): Promise<RegExpExecArray> {
-    for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 10))) {
-      const m = re.exec(this.text)
-      if (m) return m
-    }
-    throw new Error(`no ${re} in:\n${this.text}`)
-  }
-  async run(tag: string, command: string): Promise<string> {
-    this.socket.write(`${tag} ${command}\r\n`)
-    const m = await this.until(new RegExp(`(?:^|\\n)${tag} (OK|NO|BAD)[^\\n]*\\n`))
-    const done = this.text.slice(0, m.index + m[0].length)
-    this.text = this.text.slice(m.index + m[0].length)
-    assert.equal(m[1], 'OK', done)
-    return done
-  }
-}
+import { Client, Imap, type Started, start, tlsCert, tlsKey } from './support.ts'
 
 /**
  * A cluster (docs/guide): two servers share one Postgres (mail store, search index, LISTEN/NOTIFY) and one

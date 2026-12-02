@@ -210,7 +210,12 @@ CREATE TABLE gw_sharing (
 `
 
 /** `MIGRATIONS[n]` takes a schema from version n to n + 1; version 0 is an empty schema. */
-export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2, V2_TO_V3]
+/** The `\Recent` mark of `claimRecent` (driver contract 11). */
+export const V3_TO_V4 = `
+ALTER TABLE mailboxes ADD COLUMN recent_uid bigint NOT NULL DEFAULT 0;
+`
+
+export const MIGRATIONS: readonly string[] = [SCHEMA_V1, V1_TO_V2, V2_TO_V3, V3_TO_V4]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
 

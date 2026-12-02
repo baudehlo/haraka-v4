@@ -106,7 +106,8 @@ the RFCs.
 - SORT and `STORE 1:*` load every UID of the mailbox.
 - Not done: XAPPLEPUSHSERVICE, URLAUTH=BINARY, UIDONLY's UIDFETCH. NOTIFY sends EXISTS/STATUS only for MessageNew and
   has no AnnotationChange.
-- SETQUOTA answers NO; `\Recent`, session caps and the recent map are per process.
+- SETQUOTA answers NO; session caps are per process. The `\Recent` mark lives in the store (`claimRecent`), so it
+  holds across workers and cluster nodes.
 - The real-client matrix (08 §8) is not run.
 
 Sharing: [docs/s2-imap/STATUS.md](../../docs/s2-imap/STATUS.md), [docs/s2-imap/DECISIONS.md](../../docs/s2-imap/DECISIONS.md).

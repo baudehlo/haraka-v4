@@ -94,6 +94,7 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
     quota: (signal) => step(() => engine.quota(), signal),
     changesSince: (since, limit, signal) => step(() => engine.changesSince(since, limit, user), signal),
     highestModseq: (signal) => step(() => engine.highestModseq(), signal),
+    claimRecent: (mailbox, through, signal) => step(() => engine.claimRecent(mailbox, through), signal),
     trimTombstones: (before, signal) => step(() => engine.trimTombstones(before), signal),
     async *blobs(signal) {
       let after = ''

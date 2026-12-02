@@ -169,3 +169,26 @@ that imports it, and an install without those plugins (the relay bench, a submis
 other built-ins stay static: rspamd, clamav and external add under 2 MB, and @haraka/dav is imported by the store
 service anyway. Alternative: lazy imports for every service package (a larger change to service composition).
 Change: `mailauthPlugins` in packages/haraka/src/create-server.ts.
+
+## P20. The store owns IMAP's `\Recent` mark
+
+`AccountDriver.claimRecent(mailbox, through)` (driver contract 11) raises a mailbox's mark and returns the one before;
+IMAP SELECT, new-message announcements and STATUS RECENT use it instead of a map in each IMAP process. The memory and
+SQLite drivers keep the mark in the account's engine, in the one process that owns the account (the store process
+with `[processes] count > 0`), in memory, as a call like any read in the account's group commit; Postgres keeps it in `mailboxes.recent_uid` (schema
+v4) and updates it in one statement under the row lock. Why: with `smtp.ini nodes > 0` each worker had its own map and
+a new message was `\Recent` in one session per worker (imaptest: "\Recent flag in multiple sessions"); the store is
+already the one owner of each account for every worker and cluster node. Not durable on SQLite: after a restart
+messages can be `\Recent` again, as before. Alternative: the notifier hub in the supervisor (no contract change, but
+no answer for cluster nodes on Postgres). Change: `claimRecent` in packages/store/src/core/engine.ts and
+packages/store-postgres/src/driver.ts.
+
+## P21. Socket paths over the OS limit fail at start, naming the path
+
+The store service checks each store-process and notifier-hub socket path against `sockaddr_un.sun_path` (108 bytes on
+Linux, 104 on macOS and the BSDs, measured with `net.listen`) and refuses a longer one with `CONFIG_INVALID`: "[processes]
+socket_dir: socket path … is N bytes, over this system's limit of M; set a shorter socket_dir". Why: a deep data
+directory made `listen` fail with a bare EINVAL naming only the path. Alternative: derive a short path (a hash under
+the temp directory) when the configured one is too long; that moves the sockets out of the install's directory (other
+permissions, cleanup, two installs to tell apart), and `socket_dir` already lets the operator choose. Change:
+`unixSocket` in packages/haraka/src/store-service.ts.

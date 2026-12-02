@@ -483,6 +483,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
           for (const m of page) out.set(m.uid, m.emailId as MessageId)
         return out
       },
+      claimRecent: (mailbox, through, signal) => d.claimRecent(mailbox, through, signal),
       close: () => d.close(),
     }
 

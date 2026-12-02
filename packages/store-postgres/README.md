@@ -13,7 +13,7 @@ share one store. The server's `store` service selects it with `store.ini [main] 
 - Compiles the non-text search keys to SQL (`compileQuery`, `SQL_QUERY_KEYS`); text and header keys are evaluated in
   JavaScript.
 - Keeps the change log as `jsonb`.
-- Versioned migrations (schema v1 → v3; v3 adds the sharing tables) under an advisory lock, in a configurable schema, with a frozen v1 fixture.
+- Versioned migrations (schema v1 → v4; v3 adds the sharing tables, v4 `mailboxes.recent_uid` for `claimRecent`) under an advisory lock, in a configurable schema, with a frozen v1 fixture.
 - Calendars and contacts (`PostgresGroupwareTables`, `postgresGroupwareDriver`).
 - Notifier: `pg_notify` on one channel for every account; one LISTEN connection fans out with `beaconMatches` and sends
   each subscriber a resync beacon on every (re)connect.

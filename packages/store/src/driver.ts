@@ -51,6 +51,9 @@ import type {
  * 8. **Quota counters** change in the same commit as the messages they count.
  * 9. **Flags:** the `\Recent` flag is never stored. Keywords are case-insensitive for matching, case-kept for display.
  * 10. **Errors** are `StoreError` with a code; an error leaves no partial state.
+ * 11. **`\Recent` mark** (IMAP4rev1, RFC 3501 §2.3.2): `claimRecent` raises a mailbox's mark to `through` and returns
+ *    the mark before, atomically for every process and node that opens the account, so a message is `\Recent` in one
+ *    session only. Unlike every other call it need not be durable: after a restart messages may be `\Recent` again.
  */
 export interface MailStoreDriver {
   readonly name: string
@@ -181,6 +184,8 @@ export interface AccountDriver {
   changesSince(since: Modseq, limit: number, signal?: Cancellable): Promise<ChangesResult>
   highestModseq(signal?: Cancellable): Promise<Modseq>
   trimTombstones(before: Modseq, signal?: Cancellable): Promise<number>
+  /** Contract 11: raises the mailbox's `\Recent` mark to `through` (0 reads it) and returns the mark before. */
+  claimRecent(mailbox: MailboxId, through: Uid, signal?: Cancellable): Promise<Uid>
   /** Blob ids this account references, for GC and verify. */
   blobs(signal?: Cancellable): AsyncIterable<readonly BlobId[]>
   verify(signal?: Cancellable): Promise<VerifyReport>

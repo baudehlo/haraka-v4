@@ -474,6 +474,11 @@ const methods: Methods & ThisType<MailView & Viewed> = {
     await need(v, mailbox, 'r', undefined, signal)
     return v.inner.emailIds(mailbox, uids, signal)
   },
+  async claimRecent(mailbox, through, signal) {
+    const v = this[STATE]
+    await need(v, mailbox, 'r', undefined, signal)
+    return v.inner.claimRecent(mailbox, through, signal)
+  },
   async copyFrom(source, from, uids, to, move, origin, signal) {
     const v = this[STATE]
     const rights = await need(v, to, 'i', undefined, signal)

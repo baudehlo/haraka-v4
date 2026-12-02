@@ -19,6 +19,8 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
   watermark, so index lag never causes a miss; without an index, text keys scan every message. A background
   `SearchIndexer` feeds the index from the change log after each commit.
 - SORT and THREAD (ORDEREDSUBJECT, REFERENCES).
+- IMAP4rev1 `\Recent`: `claimRecent` raises a mailbox's mark for every process and node that opens the account
+  (driver contract 11; not durable in the engine, a column in store-postgres).
 - Thread IDs: hash of account and conversation root, set at store time (decision N5), with `ThreadAssigner` joining
   replies to a recently stored parent.
 - `StoreEngine`: the 08 §6.1 semantics (UID/MODSEQ rules, tombstones, quota counters) once, over synchronous tables;
@@ -69,7 +71,7 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
 | `[main] notifier` | `in-process` |
 | `[main] max_message_size` | `50MB` |
 | `[processes] count` | `2` (store-sqlite store processes) |
-| `[processes] socket_dir` | unset |
+| `[processes] socket_dir` | unset (`<sqlite dir>/../sockets`); each socket path must fit `sun_path` (108 bytes on Linux, 104 on macOS), else the server refuses to start |
 | `[limits] page_size` | `500` (driver statements and STORE pages) |
 | `[limits] group_commit_window` | `2ms` (store-sqlite) |
 | `[defaults] mailboxes` | `INBOX,Sent,Drafts,Trash,Junk,Archive` (special use by name) |

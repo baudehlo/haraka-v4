@@ -132,31 +132,8 @@ export const defaultSettings: ImapSettings = {
 
 /** Process-wide state shared by the sessions of one listener set. */
 export class ImapShared {
-  /** Highest UID per mailbox some session was told about: rev1 `\Recent` (RFC 3501 §2.3.2), per process. */
-  readonly recent = new Map<string, Uid>()
   readonly perAccount = new Map<AccountId, number>()
   readonly perIp = new Map<string, number>()
-
-  /**
-   * The UIDs above which no session was told about messages yet; `claim` (SELECT, not EXAMINE) moves the mark to
-   * `max`, making them this session's.
-   */
-  claimRecentAbove(account: AccountId, mailbox: MailboxId, max: Uid, claim: boolean): Uid {
-    const key = `${account}\0${mailbox}`
-    const from = this.recent.get(key) ?? 0
-    if (claim && max > from) this.recent.set(key, max)
-    return from
-  }
-
-  /** The UIDs no session was told about yet; `claim` (SELECT, not EXAMINE) makes them this session's. */
-  claimRecent(account: AccountId, mailbox: MailboxId, uids: ArrayLike<Uid>, claim: boolean): Uid[] {
-    const key = `${account}\0${mailbox}`
-    const from = this.recent.get(key) ?? 0
-    const out: Uid[] = []
-    for (let i = 0; i < uids.length; i++) if ((uids[i] as Uid) > from) out.push(uids[i] as Uid)
-    if (claim && out.length) this.recent.set(key, out.at(-1) as Uid)
-    return out
-  }
 
   static count(map: Map<string, number>, key: string, delta: number): number {
     const n = (map.get(key) ?? 0) + delta
@@ -1238,7 +1215,8 @@ export class ImapSession {
     const info = sel.info
     const view = new View(mb, readOnly, sel.uids, info.uidNext, info.highestModseq)
     view.recentTo = sel.uids[sel.uids.length - 1] ?? 0
-    view.recentAbove = this.#deps.shared.claimRecentAbove(store.account, mb.id, view.recentTo, !readOnly)
+    // rev1 `\Recent` (RFC 3501 §2.3.2): the store owns the mark, so one session gets each message across workers
+    view.recentAbove = await store.claimRecent(mb.id, readOnly ? 0 : view.recentTo, this.#conn.signal)
     for (const k of info.keywords) view.keywords.set(k.toLowerCase(), k)
     this.#sel = { store, prefix: found.prefix, rights }
     out.push(...this.#flagsResponses(view))
@@ -1517,8 +1495,7 @@ export class ImapSession {
           values.set(item, mb.id)
           break
         case 'RECENT': {
-          const key = `${view.account}\0${mb.id}`
-          const claimed = this.#deps.shared.recent.get(key) ?? 0
+          const claimed = await view.claimRecent(mb.id, 0, this.#conn.signal)
           values.set(item, Math.max(0, st.uidNext - 1 > claimed ? await this.#countAbove(view, mb.id, claimed) : 0))
           break
         }
@@ -1881,8 +1858,10 @@ export class ImapSession {
       const arrived = view.arrived.splice(0)
       view.append(arrived)
       out.push({ type: 'EXISTS', count: view.exists })
-      for (const uid of this.#deps.shared.claimRecent(this.#vs.account, view.mailbox.id, arrived, !view.readOnly))
-        view.recent.add(uid)
+      let max = 0
+      for (const uid of arrived) if (uid > max) max = uid
+      const before = await this.#vs.claimRecent(view.mailbox.id, view.readOnly ? 0 : max, this.#conn.signal)
+      for (const uid of arrived) if (uid > before) view.recent.add(uid)
       if (!this.#rev2) out.push({ type: 'RECENT', count: view.recentCount })
     }
     if (view.changed.size) {
