@@ -69,11 +69,12 @@ mailbox_instance() {
   BENCH_LISTEN_HOST="$BIND" node --input-type=module -e "
     const { writeMailboxInstance } = await import('$REPO/bench/mailbox/run.ts')
     writeMailboxInstance('$inst', { accounts: $ACCOUNTS, port: $SMTP_PORT, nodes: '$NODES',
-      storeProcesses: $STORE_PROCESSES, search: '$SEARCH' })"
+      storeProcesses: $STORE_PROCESSES, search: '$SEARCH', queueFsync: ${QUEUE_FSYNC:-true},
+      storeFsync: ${STORE_FSYNC:-true} })"
   run_node "$inst" -- "$CLI" -c "$inst"
   wait_port "$SMTP_PORT" 60
-  printf '{"server":"haraka-v4","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d}\n' \
-    "$SMTP_PORT" "$NODES" "$STORE_PROCESSES"
+  printf '{"server":"%s","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d}\n' \
+    "$SERVER" "$SMTP_PORT" "$NODES" "$STORE_PROCESSES"
 }
 
 # The daemon with the directory (default scrypt hashing), the store and the IMAP service; no SMTP.

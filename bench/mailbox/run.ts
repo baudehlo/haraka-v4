@@ -26,8 +26,10 @@ export interface MailboxOptions {
   readonly search?: 'none' | 'fts5'
   /** deliver.ini `[main] concurrency`; unset keeps the server default */
   readonly deliverConcurrency?: number
-  /** false: queue.ini `fsync=false`, to tell the queue's device flushes from the rest (diagnostic only) */
+  /** false: queue.ini `fsync = false` */
   readonly queueFsync?: boolean
+  /** false: store.ini `[main] fsync = false` */
+  readonly storeFsync?: boolean
   readonly port: number
   /** give up waiting for delivery after this many ms */
   readonly drainMs: number
@@ -56,7 +58,7 @@ export function writeMailboxInstance(
   dir: string,
   o: Pick<
     MailboxOptions,
-    'accounts' | 'port' | 'nodes' | 'storeProcesses' | 'search' | 'deliverConcurrency' | 'queueFsync'
+    'accounts' | 'port' | 'nodes' | 'storeProcesses' | 'search' | 'deliverConcurrency' | 'queueFsync' | 'storeFsync'
   >,
 ) {
   const config = path.join(dir, 'config')
@@ -73,7 +75,7 @@ export function writeMailboxInstance(
     'smtp.ini': `[main]\nnodes=${o.nodes ?? 0}\nidle_timeout=600s\n[listener:mx]\nhost=${listenHost()}\nport=${o.port}\ntls=none\nauth=none\n`,
     'http.ini': '[main]\nenabled=false\n',
     'queue.ini': `[main]\ndir=data/queue\n${o.queueFsync === false ? 'fsync=false\n' : ''}`,
-    'store.ini': `[main]\ndriver=sqlite\nblob=pack\nsearch=${o.search ?? 'none'}\n[processes]\ncount=${o.storeProcesses}\n[sqlite]\ndir=data/accounts\n[pack]\ndir=data/pack\n[search]\ndir=data/search\n`,
+    'store.ini': `[main]\ndriver=sqlite\nblob=pack\nsearch=${o.search ?? 'none'}\n${o.storeFsync === false ? 'fsync=false\n' : ''}[processes]\ncount=${o.storeProcesses}\n[sqlite]\ndir=data/accounts\n[pack]\ndir=data/pack\n[search]\ndir=data/search\n`,
     'auth.ini': '[directory]\npath=data/directory.sqlite\n[bootstrap]\naccounts=config/accounts.json\n',
     'accounts.json': JSON.stringify({ domains: ['example.com'], accounts }),
     ...(o.deliverConcurrency ? { 'deliver.ini': `[main]\nconcurrency=${o.deliverConcurrency}\n` } : {}),
