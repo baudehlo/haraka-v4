@@ -283,6 +283,38 @@ test('a second store sees enqueues, removals and suspensions through the directo
     assert.deepEqual(await b.ready(), [])
   }))
 
+test('two stores race for an item: one leases it, the other re-reads its name and follows later changes', () =>
+  withDir(async ({ open }) => {
+    const a = await open()
+    const b = await open()
+    const until = async (fn: () => Promise<boolean>) => {
+      for (let i = 0; i < 500 && !(await fn()); i++) await sleep(20)
+    }
+    const [item] = await a.enqueue(request({ rcpts: ['a@x.example'] }))
+    await until(async () => (await b.ready()).length === 1)
+    const [la, lb] = await Promise.all([
+      a.lease(remote('x.example'), 1, 60_000),
+      b.lease(remote('x.example'), 1, 60_000),
+    ])
+    assert.equal(la.length + lb.length, 1)
+    const [winner, loser] = la.length ? [a, b] : [b, a]
+    const lease = (la[0] ?? lb[0]) as never
+    await until(async () => (await loser.ready()).length === 0)
+    assert.deepEqual(await loser.lease(remote('x.example'), 1, 60_000), [])
+    // deferred by the winner: the loser sees it again, not yet due
+    await winner.defer(lease, Date.now() + 3_600_000, [deferred((item as QueueItem).rcpts[0] as never)])
+    await until(async () => (await loser.ready())[0]?.count === 0)
+    assert.ok(((await loser.ready())[0]?.nextAt as number) > Date.now())
+    // a new item for a suspended destination is indexed but not announced
+    const woke: string[] = []
+    loser.onReady((d) => woke.push(d.domain))
+    await winner.suspend({ class: 'remote', domain: 'y.example' }, null)
+    await winner.enqueue(request({ rcpts: ['b@y.example'] }))
+    await sleep(500)
+    assert.deepEqual(woke, [])
+    assert.equal((await loser.list({ domain: 'y.example' }, { limit: 10 })).items.length, 1)
+  }))
+
 test('without a watch, stale names are healed by rescans: lease, body and rescan interval', () =>
   withDir(async ({ open }) => {
     const a = await open({ watch: false, rescanMs: 0 })
