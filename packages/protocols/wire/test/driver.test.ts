@@ -18,6 +18,7 @@ import {
   normaliseIp,
   type ProtocolHandler,
 } from '../src/index.ts'
+import { SocketConnection } from '../src/socket-driver.ts'
 import { captureLog, cert, certStore, key, Client, driverOptions, type LineEvent, LineEngine, tick } from './support.ts'
 
 type Conn = DriverConnection<string>
@@ -772,14 +773,160 @@ describe('wire helpers', () => {
     assert.equal(listenOptions(l, { reusePort: false, backlog: 5 }, 'linux').reusePort, undefined)
   })
 
-  it('normalises mapped IPv4 and matches CIDRs', () => {
+  it('normalises mapped IPv4 and matches CIDRs including zoned IPv6 (#3660)', () => {
     assert.equal(normaliseIp('::ffff:192.0.2.1'), '192.0.2.1')
     assert.equal(normaliseIp('::1'), '::1')
     assert.equal(normaliseIp(undefined), '')
-    const m = cidrMatcher(['10.0.0.0/8', '2001:db8::/32', '192.0.2.7'])
+    assert.equal(addressKey('fe80::1%eth0.1'), 'fe80:0:0:0::/64')
+    assert.equal(addressKey('fe80::1%en0-1'), 'fe80:0:0:0::/64')
+    const m = cidrMatcher(['10.0.0.0/8', '2001:db8::/32', 'fe80::/10', '192.0.2.7'])
     assert.equal(m('10.1.2.3'), true)
     assert.equal(m('2001:db8::5'), true)
+    assert.equal(m('fe80::1%eth0.1'), true)
+    assert.equal(m('fe80::1%en0-1'), true)
     assert.equal(m('192.0.2.7'), true)
     assert.equal(m('192.0.2.8'), false)
+  })
+
+  it('bounds unread replies by pausing event delivery on write backpressure (#3658)', async () => {
+    let delivered = 0
+    const chunk = 'r'.repeat(65536)
+    const h = lineHandler({
+      async onEvent(ev, conn) {
+        if ('line' in ev) {
+          delivered++
+          await Promise.resolve()
+          conn.submit(chunk)
+        }
+      },
+    })
+    const opts = driverOptions({
+      backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1024, corkPerTurn: false },
+      timeouts: { idleMs: 5000, writeStallMs: 5000 },
+    })
+    const { listener, port } = await listen(h, opts)
+    const c = await Client.connect(port)
+    try {
+      await c.until('HELLO')
+      c.socket.pause()
+      // Pipeline 40 commands in one chunk: each reply writes 64 KiB, well past the 1 KiB writeHighWaterMark
+      c.send('PING\r\n'.repeat(40))
+      await tick(80)
+      assert.ok(
+        delivered > 0 && delivered < 40,
+        `expected event delivery paused under write backpressure, got ${delivered}`,
+      )
+      const pausedAt = delivered
+      await tick(60)
+      assert.equal(delivered, pausedAt, 'no more commands answered until the client reads')
+      c.socket.resume()
+      await c.until((d) => d.length >= 40 * 65536, 5000)
+      assert.equal(delivered, 40)
+    } finally {
+      c.socket.destroy()
+      await listener.drain(100)
+    }
+  })
+
+  it('redacts non-base64 SASL steps on server and upstream AUTH credentials on client (#3668, #3657)', async () => {
+    const serverLines: string[] = []
+    const log = textLogger((l) => serverLines.push(l), { scope: 'worker:1' }, 'protocol')
+    const h = lineHandler({
+      onEvent(ev, conn) {
+        if ('line' in ev) {
+          if (ev.line.startsWith('AUTH LOGIN')) conn.submit('334 VXNlcm5hbWU6')
+          else if (ev.line === 'user!secret') conn.submit('334 UGFzc3dvcmQ6')
+          else if (ev.line === 'pass!secret') conn.submit('235 ok')
+          else conn.submit('250 ok')
+        }
+      },
+    })
+    const listener = await createWireDriver({ newId: () => 'AUTH-1' as SessionId }).listen(
+      { options: driverOptions({ logProtocol: true }), handler: h, reusePort: false, backlog: 8 },
+      log,
+    )
+    const c = await Client.connect(listener.info.port)
+    try {
+      await c.until('HELLO')
+      c.send('AUTH LOGIN\r\n')
+      await c.until('334 VXNlcm5hbWU6')
+      c.send('user!secret\r\n')
+      await c.until('334 UGFzc3dvcmQ6')
+      c.send('pass!secret\r\n')
+      await c.until('235 ok')
+      c.send('NOOP\r\n')
+      await c.until('250 ok')
+    } finally {
+      c.socket.destroy()
+      await listener.drain(100)
+    }
+    const joined = serverLines.join('\n')
+    assert.ok(!joined.includes('user!secret'), joined)
+    assert.ok(!joined.includes('pass!secret'), joined)
+    assert.ok(joined.includes('C: ***'), joined)
+    assert.ok(joined.includes('C: NOOP'), joined)
+
+    // Client-side SocketConnection with logProtocol: true redacts outbound AUTH PLAIN and AUTH LOGIN steps
+    const clientLines: string[] = []
+    const clientLog = textLogger((l) => clientLines.push(l), { scope: 'worker:1' }, 'protocol')
+    const server = net.createServer((socket) => {
+      let buf = ''
+      socket.write('220 upstream\r\n')
+      socket.on('data', (d) => {
+        buf += d.toString('latin1')
+        for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+          const line = buf.slice(0, i).replace(/\r$/, '')
+          buf = buf.slice(i + 1)
+          if (line === 'AUTH LOGIN') socket.write('334 VXNlcm5hbWU6\r\n')
+          else if (line === 'dXNlcg==') socket.write('334 UGFzc3dvcmQ6\r\n')
+          else if (line === 'cGFzcw==') socket.write('235 ok\r\n')
+          else socket.write('250 ok\r\n')
+        }
+      })
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const rawPort = (server.address() as net.AddressInfo).port
+    const raw = net.connect(rawPort, '127.0.0.1')
+    await new Promise<void>((r) => raw.once('connect', r))
+    const got: string[] = []
+    const clientConn = new SocketConnection(
+      raw,
+      { remote: { ip: '127.0.0.1', port: rawPort }, local: { ip: '127.0.0.1', port: 0 }, proxy: null, tls: null },
+      lineHandler({
+        onOpen: () => {},
+        onEvent(ev) {
+          if ('line' in ev) got.push(ev.line)
+        },
+      }),
+      driverOptions({ logProtocol: true }),
+      { server: false, tls: driverOptions().tls, contexts: null, servername: '127.0.0.1' },
+      clientLog,
+      'CLIENT-1' as SessionId,
+    )
+    try {
+      await clientConn.open()
+      await tick(20)
+      clientConn.submit('AUTH PLAIN AGFAYg==')
+      await tick(20)
+      clientConn.submit('AUTH LOGIN')
+      await tick(30)
+      clientConn.submit('dXNlcg==')
+      await tick(30)
+      clientConn.submit('cGFzcw==')
+      await tick(30)
+      clientConn.submit('NOOP')
+      await tick(30)
+    } finally {
+      clientConn.close('done')
+      raw.destroy()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+    const clientJoined = clientLines.join('\n')
+    assert.ok(!clientJoined.includes('AGFAYg=='), clientJoined)
+    assert.ok(!clientJoined.includes('dXNlcg=='), clientJoined)
+    assert.ok(!clientJoined.includes('cGFzcw=='), clientJoined)
+    assert.ok(clientJoined.includes('C: AUTH ***'), clientJoined)
+    assert.ok(clientJoined.includes('C: ***'), clientJoined)
+    assert.ok(clientJoined.includes('C: NOOP'), clientJoined)
   })
 })

@@ -30,5 +30,8 @@ export interface SmtpClientOptions {
   readonly maxReplyLines: number
 }
 
-export type SmtpClientEngine = Engine<SmtpClientInput, SmtpClientEvent>
+export interface SmtpClientEngine extends Engine<SmtpClientInput, SmtpClientEvent> {
+  /** LMTP replies received so far for the current DATA, before every accepted recipient has been answered. */
+  readonly pendingLmtpReplies?: readonly Reply[]
+}
 export type SmtpClientEngineFactory = (opts: SmtpClientOptions) => SmtpClientEngine

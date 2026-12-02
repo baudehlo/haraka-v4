@@ -186,6 +186,26 @@ describe('LMTP-in', () => {
     }
   })
 
+  it('delivers a cross-domain directory alias over LMTP without bouncing to outbound (aliases#25)', async () => {
+    const directory = memoryDirectory({
+      principals: [{ name: 'me', emails: ['me@second.domain'] }],
+      aliases: { 'me@first.domain': ['me@second.domain'] },
+      domains: [{ name: 'first.domain' }, { name: 'second.domain' }],
+    })
+    const store = memoryStore()
+    const { log } = logger()
+    const deliver = createDeliverService({ directory, store, log })
+    const handler = createLmtpHandler({ deliver, me: 'lmtp.test' }) as ProtocolHandler<unknown, unknown>
+    const server = await serve(handler, log)
+    try {
+      const replies = await lmtpSend(server.port, ['me@first.domain'], MESSAGE)
+      assert.deepEqual(replies, ['250 2.0.0 <me@first.domain> delivered'])
+      assert.equal(await stored(store, 'me', 'INBOX'), MESSAGE)
+    } finally {
+      await server.drain(100)
+    }
+  })
+
   it('every line carries the connection and transaction ids', async () => {
     const source = writerSource()
     const capture = new LogCapture([source])

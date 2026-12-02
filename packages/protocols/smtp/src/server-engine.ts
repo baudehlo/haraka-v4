@@ -27,6 +27,8 @@ const WRAP = Buffer.from('\r\n ')
 export const AUTH_LINE_MAX = 12288
 /** Bytes a client may pipeline after end-of-DATA before its reply; more is a flood and closes the session (v3). */
 export const POST_DATA_MAX = 8192
+/** Bytes a client may pipeline before prior commands are answered (GHSA-5qcg-jg6h-833g / v3 #3658). */
+export const MAX_PENDING_COMMAND_BYTES = 1024 * 1024
 
 /** RFC 2920 §3.1: only these may appear before the end of a pipelined group. */
 const PIPELINABLE = new Set<SmtpCommand['verb']>(['MAIL', 'RCPT', 'RSET', 'BDAT'])
@@ -124,6 +126,7 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     if (this.#banner !== 'sent') {
       this.#append(chunk)
       if (!this.#earlyTalker) this.#protocolError('early-talker')
+      this.#checkPendingLimit()
       return this.#flush()
     }
     if (this.#reading === 'data' && this.#pending === null && this.#buf.length === 0) this.#data(chunk)
@@ -131,6 +134,7 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     else if (this.#pending?.kind === 'data-end') this.#postData(chunk)
     else this.#append(chunk)
     this.#drain()
+    if (this.#reading !== 'data' && this.#reading !== 'bdat') this.#checkPendingLimit()
     this.#checkBacklog()
     return this.#flush()
   }
@@ -265,6 +269,15 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     return line
   }
 
+  #checkPendingLimit(): void {
+    const max = this.#opts.maxPendingCommandBytes ?? MAX_PENDING_COMMAND_BYTES
+    if (this.#closed || this.#buf.length <= max) return
+    const n = this.#buf.length
+    this.#buf = EMPTY
+    this.#protocolError('line-too-long', `${n} bytes of unprocessed commands`)
+    this.#close(new Error('pending command buffer exceeded'))
+  }
+
   /** RFC 2920 §3.1: bytes after a command that must end its group are an early talker (v3 flags, does not refuse). */
   #checkBacklog(): void {
     if (this.#earlyTalker || this.#buf.length === 0 || this.#closed) return
@@ -362,6 +375,18 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
   #commandLine(line: Buffer): void {
     const text = this.#lineText(line)
     if (text === null) return
+    // RFC 4954 §4 / v3 #3669: reject AUTH with 503 after authentication or during a mail transaction,
+    // before mechanism/syntax parsing so even a bare AUTH gets 503.
+    if (/^AUTH(?: |$)/i.test(text)) {
+      if (this.#authenticated) {
+        this.#fail(err(503, '5.5.1', 'Already authenticated'), text, 'bad-sequence')
+        return
+      }
+      if (this.#txn && this.#ext.has('AUTH')) {
+        this.#fail(err(503, '5.5.1', 'AUTH not permitted during a mail transaction'), text, 'bad-sequence')
+        return
+      }
+    }
     let command = parseCommand(text)
     if ('error' in command) {
       const bdat = /^BDAT /i.test(text) && this.#ext.has('CHUNKING')
@@ -436,10 +461,6 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
             ? err(554, '5.5.1', 'No valid recipients')
             : err(503, '5.5.1', 'RCPT required first')
         }
-        return null
-      case 'AUTH':
-        if (this.#authenticated) return err(503, '5.5.1', 'Already authenticated')
-        if (txn) return err(503, '5.5.1', 'AUTH not permitted during a mail transaction')
         return null
       default:
         return null
