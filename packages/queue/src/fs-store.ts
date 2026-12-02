@@ -714,15 +714,18 @@ export class FsQueueStore implements QueueStore {
   /** The claim: renames the exact name this instance knows. False when another process changed it first. */
   async #rename(e: Entry, patch: Patch): Promise<boolean> {
     const to = this.#nameOf(e, patch)
+    // marked before the rename: its watch event can arrive before the rename's own callback
+    this.#gone.add(e.file)
+    this.#mine.add(to)
     try {
       await fsp.rename(path.join(this.#dir, e.file), path.join(this.#dir, to))
     } catch (err) {
+      this.#gone.delete(e.file)
+      this.#mine.delete(to)
       if (codeOf(err) !== 'ENOENT') throw io(err)
       this.#requestScan()
       return false
     }
-    this.#gone.add(e.file)
-    this.#mine.add(to)
     this.#apply(e, to, patch)
     if (patch.state === 'L' || patch.state === 'C') this.#expiryAt = Math.min(this.#expiryAt, e.expires)
     return true
@@ -821,8 +824,8 @@ export class FsQueueStore implements QueueStore {
     try {
       await this.#writeCopy(tmp, header, e.file, e.bodyOffset)
       const final = this.#nameOf(e, { fmt: 4, rev: e.rev + 1, expires: 0, token: '-', ...patch })
-      await fsp.rename(path.join(this.#dir, tmp), path.join(this.#dir, final))
       this.#mine.add(final)
+      await fsp.rename(path.join(this.#dir, tmp), path.join(this.#dir, final))
       const claim = e.file
       this.#apply(e, final, { fmt: 4, rev: e.rev + 1, expires: 0, token: '-', ...patch })
       e.item = item
@@ -837,14 +840,15 @@ export class FsQueueStore implements QueueStore {
 
   /** Removes a leased item in one step: unlinking the exact leased name fails if another process changed it. */
   async #dropHeld(e: Entry, lease: Lease): Promise<void> {
+    this.#gone.add(e.file)
     try {
       await fsp.unlink(path.join(this.#dir, e.file))
     } catch (err) {
+      this.#gone.delete(e.file)
       if (codeOf(err) !== 'ENOENT') throw io(err)
       this.#requestScan()
       throw this.#lost(lease)()
     }
-    this.#gone.add(e.file)
     this.#remove(e.item.id)
     await this.#syncDir()
   }
@@ -1062,8 +1066,8 @@ export class FsQueueStore implements QueueStore {
           expires: 0,
           token: '-',
         })
-        await fsp.rename(path.join(this.#dir, f.tmp), path.join(this.#dir, final))
         this.#mine.add(final)
+        await fsp.rename(path.join(this.#dir, f.tmp), path.join(this.#dir, final))
         published.push(final)
       }
       await this.#syncDir()
@@ -1092,8 +1096,8 @@ export class FsQueueStore implements QueueStore {
         announced: false,
         seq: 0,
       }
-      // another partition's item reaches its owner through the watch
-      if (this.#owns(item.id)) {
+      // another partition's item reaches its owner through the watch; so may this one, during the directory fsync
+      if (this.#owns(item.id) && !this.#entries.has(item.id)) {
         this.#put(item.id, entry)
         owned.push(entry)
       }

@@ -145,6 +145,28 @@ describe('nodes=2 on Linux (SO_REUSEPORT): every listener in every worker', () =
     const { stdout, stderr } = await exec('docker', ['logs', container.name], { maxBuffer: 64 << 20 })
     return stdout + stderr
   }
+  /** Waits until alice's INBOX holds `count` messages. */
+  const inbox = async (count: number) => {
+    let last = ''
+    try {
+      await until(`${count} messages in INBOX`, async () => {
+        const r = await probe(container.name, {
+          probes: [
+            {
+              ...imap('delivered', 21143),
+              steps: [...imap('', 0).steps.slice(0, 2), ['b SELECT INBOX', `^\\* ${count} EXISTS`]],
+            },
+          ],
+          rounds: 1,
+          http: { port: HTTP_PORT, paths: [] },
+        })
+        last = r.failures.join('\n')
+        return r.failures.length === 0 ? r : undefined
+      })
+    } catch (err) {
+      throw new Error(`${(err as Error).message}: ${last}`)
+    }
+  }
   const spec = (rounds: number): Spec => ({
     probes: PROBES,
     rounds,
@@ -196,6 +218,8 @@ describe('nodes=2 on Linux (SO_REUSEPORT): every listener in every worker', () =
     assert.equal(first.storeProcesses.length, 2, 'one set of store processes for both workers')
     assert.doesNotMatch(await logs(), /exited code=|EADDRINUSE/)
 
+    // no delivery in flight when worker 1 dies: one would be delivered again (at least once), and the count below off
+    await inbox(6)
     await docker(['exec', container.name, 'node', '-e', `process.kill(${first.workers['1']}, 'SIGKILL')`])
     const during = await probe(container.name, spec(3))
     assert.deepEqual(during.failures, [])
@@ -210,19 +234,7 @@ describe('nodes=2 on Linux (SO_REUSEPORT): every listener in every worker', () =
     const again = await probe(container.name, spec(4))
     assert.deepEqual(again.failures, [])
     // every message the mx probes sent (6 + 3 + 4 rounds) is in one mailbox, whichever worker took and delivered it
-    await until('13 messages in INBOX', async () => {
-      const r = await probe(container.name, {
-        probes: [
-          {
-            ...imap('delivered', 21143),
-            steps: [...imap('', 0).steps.slice(0, 2), ['b SELECT INBOX', '^\\* 13 EXISTS']],
-          },
-        ],
-        rounds: 1,
-        http: { port: HTTP_PORT, paths: [] },
-      })
-      return r.failures.length === 0 ? r : undefined
-    })
+    await inbox(13)
     // IDLE sessions on both workers each see a message whichever worker delivered it
     const idle = await probe(container.name, {
       probes: [],
