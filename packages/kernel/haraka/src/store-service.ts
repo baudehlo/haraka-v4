@@ -136,6 +136,7 @@ function storeProcessOptions(cfg: StoreSettings, base: string): StoreProcessesOp
     fsync: cfg.main.fsync,
     pageSize: cfg.limits.page_size,
     groupCommitMs: cfg.limits.group_commit_window,
+    ...(cfg.main.blob === 'pack' ? { pack: packOptions(cfg.pack, base) } : {}),
   }
 }
 
@@ -324,9 +325,10 @@ export async function storeService(
   let groupwareDriver: GroupwareDriver
   // the share index (SH15): sharing.sqlite beside the SQLite accounts, Postgres tables, else in this process
   let shareIndex: ShareIndexDriver | undefined
-  // store-sqlite runs the pack's segment fsyncs in its own commit rounds, so blob and WAL flushes never overlap
+  // With processes.count === 0, store-sqlite runs the pack's segment fsyncs in its own commit rounds; with count > 0,
+  // each store process owns its exclusive blob-pack shard (<pack.dir>/shard-<i>/) and syncs locally.
   let syncFile: ((file: string) => Promise<void>) | undefined
-  let checkpointFile: ((file: string) => Promise<void>) | undefined
+  let shardedBlobs: BlobStore | undefined
   try {
     switch (cfg.main.driver) {
       case 'memory':
@@ -340,11 +342,11 @@ export async function storeService(
           const client = createStoreClient({
             sockets: sharedPaths(cfg, base).stores(),
             capabilities: SQLITE_CAPABILITIES,
+            blobs: cfg.main.blob === 'pack',
           })
           driver = client
           groupwareDriver = client.groupware
-          syncFile = (file) => client.syncFile(file)
-          checkpointFile = (file) => client.checkpointFile(file)
+          shardedBlobs = client.blobs
           closers.push(() => client.close())
           break
         }
@@ -367,8 +369,7 @@ export async function storeService(
           const client = procs.client()
           driver = client
           groupwareDriver = client.groupware
-          syncFile = (file) => client.syncFile(file)
-          checkpointFile = (file) => client.checkpointFile(file)
+          shardedBlobs = client.blobs
           closers.push(async () => {
             await client.close()
             await procs.close()
@@ -407,12 +408,12 @@ export async function storeService(
       cfg.main.blob === 'memory'
         ? createMemoryBlobStore()
         : cfg.main.blob === 'pack'
-          ? await createPackBlobStore({
+          ? (shardedBlobs ??
+            (await createPackBlobStore({
               ...packOptions(cfg.pack, base),
               ...(syncFile ? { sync: syncFile } : {}),
-              ...(checkpointFile ? { checkpoint: checkpointFile } : {}),
               fsync: cfg.main.fsync,
-            })
+            })))
           : cfg.main.blob === 'fs'
             ? await createFsBlobStore({ dir: dir(cfg.fs.dir), fsync: cfg.main.fsync })
             : cfg.main.blob === 's3'

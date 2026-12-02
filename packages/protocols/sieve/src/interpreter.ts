@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
+import { hasControl } from '@haraka/core'
 import { dateZone, htmlToText, parseDate } from '@haraka/message-index'
 import type { MimePart } from '@haraka/message-index'
 import type { AddressPart, Command, CompiledScript, IndexSpec, MatchSpec, SetModifier, Str, Test } from './compile.ts'
-import { validAddress } from './compile.ts'
+import { normalizeNotify, normalizeRet, validAddress } from './compile.ts'
 import { datePart, zoneMinutes } from './date.ts'
 import type { Position } from './lexer.ts'
 import { compare, matchOne, PatternError, relationHolds } from './match.ts'
@@ -26,6 +27,7 @@ import {
   type RootReplacement,
   walkMimeParts,
 } from './mime.ts'
+import type { NotifyMethodHandler } from './notify.ts'
 
 type MaybePromise<T> = T | Promise<T>
 
@@ -73,9 +75,15 @@ export interface SieveEnvironment {
   readonly spam?: number | null
   /** RFC 5235: 0 (not tested) to 5. */
   readonly virus?: number
+  /** RFC 5490 §4: mailbox (`mailbox !== null`) or server (`mailbox === null`) metadata value, or null if absent. */
+  readonly metadata?: (mailbox: string | null, annotation: string) => MaybePromise<string | null>
   /** RFC 6134: whether `value` is a member of the list. */
   readonly list?: (name: string, value: string) => MaybePromise<boolean>
   readonly validList?: (name: string) => boolean
+  /** RFC 6134 §2.2: recipient addresses for `redirect :list`, or null when the list does not exist. */
+  readonly listValues?: (name: string) => MaybePromise<readonly string[] | null>
+  /** RFC 5435: pluggable non-`mailto` notification handlers keyed by lowercase scheme. */
+  readonly notifyMethods?: Readonly<Record<string, NotifyMethodHandler>>
   /** RFC 5183 items (`domain`, `host`, `name`, `version`, `location`, `phase`, `remote-host`, `remote-ip`). */
   readonly environment?: Readonly<Record<string, string>>
   /** Initial internal IMAP flags (RFC 6785 §3.5: in imapsieve, scripts start with the message's current flags). */
@@ -92,7 +100,13 @@ export type SieveResultAction =
       readonly create: boolean
       readonly specialUse: string | null
     }
-  | { readonly action: 'redirect'; readonly address: string; readonly copy: boolean }
+  | {
+      readonly action: 'redirect'
+      readonly address: string
+      readonly copy: boolean
+      readonly notify?: string
+      readonly ret?: 'FULL' | 'HDRS'
+    }
   | { readonly action: 'discard' }
   | { readonly action: 'reject' | 'ereject'; readonly reason: string }
   | {
@@ -495,13 +509,22 @@ class Run {
       case 'virustest':
         return this.matchAny(t.match, [String(clamp(this.env.virus ?? 0, 0, 5))], [t.value], t.pos)
       case 'valid_notify_method':
-        return this.strs(t.uris).every((u) => validNotifyMethod(u))
+        return this.strs(t.uris).every((u) => validNotifyMethod(u, this.env.notifyMethods))
       case 'notify_method_capability': {
         const uri = this.str(t.uri)
-        if (!validNotifyMethod(uri)) return false
-        // RFC 5435 §5: mailto cannot tell whether the recipient is online
-        if (this.str(t.capability).toLowerCase() !== 'online') return false
-        return this.matchAny(t.match, ['maybe'], t.keys, t.pos)
+        if (!validNotifyMethod(uri, this.env.notifyMethods)) return false
+        const cap = this.str(t.capability)
+        const scheme = notifyScheme(uri)
+        if (scheme === 'mailto') {
+          // RFC 5435 §5: mailto cannot tell whether the recipient is online
+          if (cap.toLowerCase() !== 'online') return false
+          return this.matchAny(t.match, ['maybe'], t.keys, t.pos)
+        }
+        const handler = scheme ? lookupNotifyMethod(this.env.notifyMethods, scheme) : undefined
+        if (!handler) return false
+        const val = await handler.capability(uri, cap)
+        if (val === null) return false
+        return this.matchAny(t.match, [val], t.keys, t.pos)
       }
       case 'mailboxexists': {
         const exists = this.env.mailboxExists
@@ -525,6 +548,33 @@ class Run {
         const v = this.env.environment?.[name]
         if (v === undefined) return false
         return this.matchAny(t.match, [v], t.keys, t.pos)
+      }
+      case 'metadata': {
+        const get = this.env.metadata
+        if (!get) return false
+        const v = await get(this.str(t.mailbox), this.str(t.annotation))
+        if (v === null) return false
+        return this.matchAny(t.match, [v], t.keys, t.pos)
+      }
+      case 'metadataexists': {
+        const get = this.env.metadata
+        if (!get) return false
+        const mailbox = this.str(t.mailbox)
+        for (const a of this.strs(t.annotations)) if ((await get(mailbox, a)) === null) return false
+        return true
+      }
+      case 'servermetadata': {
+        const get = this.env.metadata
+        if (!get) return false
+        const v = await get(null, this.str(t.annotation))
+        if (v === null) return false
+        return this.matchAny(t.match, [v], t.keys, t.pos)
+      }
+      case 'servermetadataexists': {
+        const get = this.env.metadata
+        if (!get) return false
+        for (const a of this.strs(t.annotations)) if ((await get(null, a)) === null) return false
+        return true
       }
     }
   }
@@ -661,16 +711,54 @@ class Run {
         return
       }
       case 'redirect': {
-        const address = this.str(c.address)
-          .trim()
-          .replace(/^<(.*)>$/, '$1')
+        let notify: string | undefined
+        if (c.notify !== null) {
+          const parsed = normalizeNotify(this.str(c.notify))
+          if (parsed === null) this.fail(`bad :notify value "${this.str(c.notify)}"`, c.pos)
+          notify = parsed
+        }
+        let ret: 'FULL' | 'HDRS' | undefined
+        if (c.ret !== null) {
+          const parsed = normalizeRet(this.str(c.ret))
+          if (parsed === null) this.fail(`bad :ret value "${this.str(c.ret)}"`, c.pos)
+          ret = parsed
+        }
+        const addOne = (address: string) => {
+          const lower = address.toLowerCase()
+          const redirects = this.actions.filter((a) => a.action === 'redirect')
+          if (redirects.some((a) => a.address.toLowerCase() === lower)) return
+          if (redirects.length >= this.limits.maxRedirects) this.fail('too many redirects', c.pos)
+          this.add(
+            {
+              action: 'redirect',
+              address,
+              copy: c.copy,
+              ...(notify !== undefined && { notify }),
+              ...(ret !== undefined && { ret }),
+            },
+            c.pos,
+          )
+        }
+        if (c.list) {
+          const raw = this.env.listValues ? await this.env.listValues(this.str(c.address)) : null
+          if (!raw) return
+          let any = false
+          for (const entry of raw) {
+            if (hasControl(entry)) continue
+            const addr = entry.trim().replace(/^<(.*)>$/, '$1')
+            if (!validAddress(addr)) continue
+            addOne(addr)
+            any = true
+          }
+          if (any && !c.copy) this.implicitKeep = false
+          return
+        }
+        const raw = this.str(c.address)
+        if (hasControl(raw)) this.fail(`bad redirect address "${raw}"`, c.pos)
+        const address = raw.trim().replace(/^<(.*)>$/, '$1')
         if (!validAddress(address)) this.fail(`bad redirect address "${address}"`, c.pos)
         if (!c.copy) this.implicitKeep = false
-        const lower = address.toLowerCase()
-        const redirects = this.actions.filter((a) => a.action === 'redirect')
-        if (redirects.some((a) => a.address.toLowerCase() === lower)) return
-        if (redirects.length >= this.limits.maxRedirects) this.fail('too many redirects', c.pos)
-        this.add({ action: 'redirect', address, copy: c.copy }, c.pos)
+        addOne(address)
         return
       }
       case 'reject':
@@ -719,7 +807,8 @@ class Run {
         return
       case 'notify': {
         const method = this.str(c.method)
-        if (!validNotifyMethod(method)) this.fail(`unsupported notification method "${method}"`, c.pos)
+        if (!validNotifyMethod(method, this.env.notifyMethods))
+          this.fail(`unsupported notification method "${method}"`, c.pos)
         const importance = c.importance === null ? '2' : this.str(c.importance)
         if (!['1', '2', '3'].includes(importance)) this.fail(':importance must be 1, 2 or 3', c.pos)
         // RFC 5435 §3.8: duplicate notifications to one method are sent once
@@ -965,11 +1054,38 @@ export function applyModifiers(value: string, modifiers: readonly SetModifier[])
   return v
 }
 
-/** RFC 5436: `mailto:` with at least one valid recipient address. */
-export function validNotifyMethod(uri: string): boolean {
+const UNSAFE_NOTIFY_SCHEMES = new Set(['javascript', 'data', 'file', 'vbscript'])
+const SCHEME_RE = /^[a-z][a-z0-9+.-]*$/
+
+/** Extracts a valid lowercase RFC 3986 URI scheme, or null if absent/unsafe/control-char tainted. */
+export function notifyScheme(uri: string): string | null {
+  if (hasControl(uri)) return null
   const colon = uri.indexOf(':')
-  if (colon <= 0 || !SUPPORTED_NOTIFY.has(uri.slice(0, colon).toLowerCase())) return false
-  return mailtoRecipients(uri).length > 0
+  if (colon <= 0) return null
+  const scheme = uri.slice(0, colon).toLowerCase()
+  if (!SCHEME_RE.test(scheme) || UNSAFE_NOTIFY_SCHEMES.has(scheme)) return null
+  return scheme
+}
+
+export function lookupNotifyMethod(
+  methods: Readonly<Record<string, NotifyMethodHandler>> | undefined,
+  scheme: string,
+): NotifyMethodHandler | undefined {
+  if (!methods) return undefined
+  const lower = scheme.toLowerCase()
+  if (Object.hasOwn(methods, lower)) return methods[lower]
+  for (const [k, v] of Object.entries(methods))
+    if (k.toLowerCase() === lower || v.scheme.toLowerCase() === lower) return v
+  return undefined
+}
+
+/** RFC 5435 / 5436: built-in `mailto:` with at least one valid recipient, or a registered custom handler. */
+export function validNotifyMethod(uri: string, methods?: Readonly<Record<string, NotifyMethodHandler>>): boolean {
+  const scheme = notifyScheme(uri)
+  if (!scheme) return false
+  if (SUPPORTED_NOTIFY.has(scheme)) return mailtoRecipients(uri).length > 0
+  const handler = lookupNotifyMethod(methods, scheme)
+  return !!handler && handler.validate(uri)
 }
 
 /** RFC 6068 recipients of a mailto URI: the path and every `to=` field. */

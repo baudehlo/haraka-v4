@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { LineReader } from '../src/codec.ts'
 import { lineWriter } from '../src/rpc.ts'
 
 describe('store RPC writes', () => {
@@ -15,5 +16,14 @@ describe('store RPC writes', () => {
     write('d\n')
     await new Promise((resolve) => setImmediate(resolve))
     assert.deepEqual(writes, ['a\nb\nc\n', 'd\n'])
+  })
+
+  it('splits streamed chunks into newline-terminated lines', () => {
+    const reader = new LineReader()
+    const lines: string[] = []
+    reader.push('hel', (l) => lines.push(l))
+    reader.push('lo\nwor', (l) => lines.push(l))
+    reader.push('ld\n', (l) => lines.push(l))
+    assert.deepEqual(lines, ['hello', 'world'])
   })
 })

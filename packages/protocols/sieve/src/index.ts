@@ -57,7 +57,7 @@ export {
 } from './runner.ts'
 export { metadataTrackingStore, type TrackingOptions, type TrackingStore } from './tracking.ts'
 export { type OutgoingMessage, vacationRefusal, vacationReply } from './vacation.ts'
-export { notifyMessage } from './notify.ts'
+export { type NotifyAction, type NotifyContext, type NotifyMethodHandler, notifyMessage } from './notify.ts'
 export { type SrsOptions, srsForward, srsLookup, srsReverse } from './srs.ts'
 export { createQueueForward, createQueueSender, type QueueSendOptions, REDIRECT_HEADER } from './forward.ts'
 export {
@@ -72,6 +72,7 @@ export { type SieveDeliverySeams, sieveDeliverySeams } from './services.ts'
 export {
   type IncludeUse,
   includedScripts,
+  type SendingCheckOptions,
   type SendingCommand,
   type SendingUse,
   sendingCommands,

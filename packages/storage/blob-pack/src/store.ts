@@ -44,6 +44,11 @@ export interface PackBlobStoreOptions {
    * kernel crash can lose recent blobs and catalog rows. Recovery and compaction still sync. Default true.
    */
   readonly fsync?: boolean
+  /**
+   * True when this process is the sole writer of `dir` (a store process owning its exclusive shard): `commitBatch`
+   * runs synchronously without cross-process lock polling (`commitBatchUnblocked`). Default false.
+   */
+  readonly exclusive?: boolean
 }
 
 const CHECKPOINT_EVERY = 256
@@ -287,7 +292,9 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
             : { kind: 'move', id: q.id, offset: offsets[i] as number, from: q.entry.from },
         )
         const seal = end >= segmentBytes
-        const done = await catalog.commitBatchUnblocked(seg.id, seg.size, end, seal, entries, Date.now())
+        const done = options.exclusive
+          ? catalog.commitBatch(seg.id, seg.size, end, seal, entries, Date.now())
+          : await catalog.commitBatchUnblocked(seg.id, seg.size, end, seal, entries, Date.now())
         if (done === null) {
           // Sealed under us by a recovery that judged this process dead: write the batch again elsewhere.
           await dropActive()
