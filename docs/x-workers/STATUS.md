@@ -23,6 +23,31 @@ About 9 s.
 
 Re-run: `node --test packages/haraka/test/workers-linux.test.ts` (`X_WORKERS_KEEP=1` prints the container log).
 
+## Mailbox delivery with workers (p-perf item c)
+
+`bench/mailbox/run.ts --nodes N` (new option) in a `node:24.22.1-bookworm-slim` container on this shared Mac (12
+Docker CPUs, other agents busy, so rounds vary up to 6×): 8 accounts, 50 connections, 4 KiB, 10 s, 2 store processes,
+5 rounds each, interleaved. Medians, with the store processes now shared (before XW2 each worker started its own):
+
+| nodes | delivered msg/s (min–max) | SMTP msg/s | CPU ms/msg | drain after load |
+| --- | --- | --- | --- | --- |
+| 0 | 390 (114–750) | 893 | 2.1 | 5.9 s |
+| 1 | 623 (118–763) | 1030 | 2.2 | 6.4 s |
+| 2 | 306 (213–591) | 780 | 7.0 | 7.2 s |
+| 4 | 498 (442–1073) | 677 | 7.6 | 0.8 s |
+
+What limits it: CPU per message triples from 2 workers on. A CPU profile of each process (nodes=2, a graceful stop so
+workers write their profiles) puts 9 s of a worker's 16 s in the FS queue's shared mode (`packages/queue/src/fs-store.ts`:
+`#suspendedUntil`, the scan at :352, `#wake`): with `nodes > 0` the queue runs with a directory watcher, and every
+file event makes every worker re-read the whole queue directory and walk every entry, so the cost per message grows
+with the queue length and the number of workers. `nodes=0` uses the exclusive queue (no watcher) and spends its CPU in
+the store and message indexing instead. The store processes spend ~75 % of their time in `#commit` (fsync) in both
+modes; blob-catalog contention did not show in the profile. Fix (follow-up, the queue package): an incremental scan
+from the watcher's file names instead of a full rescan per event.
+
+Re-run: `node bench/mailbox/run.ts --nodes 2 --accounts 8 --store-processes 2 --port <port>` (inside a Linux container
+for SO_REUSEPORT).
+
 ## Gaps
 
 - With `nodes > 0` each worker still runs its own FTS5 search process (`search = fts5`; indexing is compare-and-set
