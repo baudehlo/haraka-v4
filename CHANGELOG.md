@@ -138,6 +138,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(deliver): no lost wake-up on refill
 - perf(legacy): config reads from memory
 - perf(store): MailView methods on a prototype
+- fix(wire): clear destroy timer on close
+- perf(smtp): faster DATA line-end scan
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me
