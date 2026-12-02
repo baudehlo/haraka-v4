@@ -159,6 +159,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - perf(blob-pack): touch reads before it updates
 - perf(store): one socket write per loop turn
 - perf(auth): load pg, ldapts and jose on demand
+- perf(auth): cache SQLite directory reads
+- perf(blob-pack): checkpoint in the store process
+- fix(blob-pack): wait for locks off the event loop
 - fix(auth): wait for a concurrent directory seed
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
