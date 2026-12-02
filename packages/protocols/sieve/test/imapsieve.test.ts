@@ -4,6 +4,7 @@ import { type AccountId, createLogger } from '@haraka/core'
 import { type Flag, type MailboxInfo, uidSet } from '@haraka/store'
 import {
   createImapSieveRunner,
+  DEFAULT_IMAPSIEVE_LIMITS,
   IMAPSIEVE_PRIVATE_ENTRY,
   IMAPSIEVE_SHARED_ENTRY,
   metadataScriptStore,
@@ -305,5 +306,67 @@ describe('RFC 6785 IMAP Sieve runner', () => {
     assert.ok(warnings.some((w) => w.includes('loop')))
     const after = await readBox(store, 'INBOX')
     assert.ok(after.some((m) => m.flags.includes('$Helped')))
+  })
+
+  it('enforces maxMessageBytes and maxMessagesPerEvent caps with warnings', async () => {
+    assert.equal(DEFAULT_IMAPSIEVE_LIMITS.maxMessageBytes, 10 * 1024 * 1024)
+    assert.equal(DEFAULT_IMAPSIEVE_LIMITS.maxMessagesPerEvent, 100)
+
+    const store = memoryStore()
+    await store.ensureAccount(ACCOUNT)
+    const scripts = metadataScriptStore(store)
+    const warnings: string[] = []
+    const log = createLogger(
+      {
+        sinks: [
+          {
+            format: 'text',
+            write(r) {
+              if (r.level === 'warn') warnings.push(r.msg)
+            },
+          },
+        ],
+        level: 'warn',
+      },
+      { scope: 'boot' },
+    )
+    const runner = createImapSieveRunner({
+      scripts,
+      store,
+      me: 'mail.example.com',
+      log,
+      limits: { maxMessageBytes: 128, maxMessagesPerEvent: 2 },
+    })
+
+    await scripts.put(ACCOUNT, 'mark', 'require ["imapsieve", "imap4flags"]; addflag "$Checked";')
+    const s = await store.open(ACCOUNT)
+    const inbox = (await s.mailboxes()).find((b) => b.name === 'INBOX') as MailboxInfo
+    await s.setMetadata(inbox.id, [{ name: IMAPSIEVE_PRIVATE_ENTRY, value: enc.encode('mark') }])
+    await s.close()
+
+    const { uid: uSmall } = await appendMsg(store, 'INBOX', 'From: a@b\nSubject: ok\n\nHi')
+    const { uid: uBig } = await appendMsg(store, 'INBOX', `From: a@b\nSubject: big\n\n${'x'.repeat(300)}`)
+    const { uid: u3 } = await appendMsg(store, 'INBOX', 'From: a@b\nSubject: 3\n\nHi')
+    const { uid: u4 } = await appendMsg(store, 'INBOX', 'From: a@b\nSubject: 4\n\nHi')
+
+    // Batch of 4 truncated to 2: uSmall processed, uBig skipped for size, u3 & u4 skipped by batch cap
+    await runner.handle({
+      account: ACCOUNT,
+      user: 'alice@example.com',
+      email: 'alice@example.com',
+      mailbox: inbox,
+      uids: [uSmall, uBig, u3, u4],
+      cause: 'FLAG',
+      changedFlags: ['Seen'],
+    })
+
+    const msgs = await readBox(store, 'INBOX')
+    const byUid = new Map(msgs.map((m) => [m.uid, m.flags]))
+    assert.ok(byUid.get(uSmall)?.includes('$Checked'))
+    assert.ok(!byUid.get(uBig)?.includes('$Checked'))
+    assert.ok(!byUid.get(u3)?.includes('$Checked'))
+    assert.ok(!byUid.get(u4)?.includes('$Checked'))
+    assert.ok(warnings.some((w) => w.includes('truncating') && w.includes('4') && w.includes('2')))
+    assert.ok(warnings.some((w) => w.includes('skipping') && w.includes(`uid=${uBig}`) && w.includes('INBOX')))
   })
 })

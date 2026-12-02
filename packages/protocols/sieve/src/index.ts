@@ -78,10 +78,12 @@ export {
 } from './sending.ts'
 export {
   createImapSieveRunner,
+  DEFAULT_IMAPSIEVE_LIMITS,
   IMAPSIEVE_PRIVATE_ENTRY,
   IMAPSIEVE_SHARED_ENTRY,
   type ImapSieveCause,
   type ImapSieveEvent,
+  type ImapSieveLimits,
   type ImapSieveOptions,
   type ImapSieveRunner,
 } from './imapsieve.ts'

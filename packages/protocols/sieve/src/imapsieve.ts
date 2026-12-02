@@ -38,6 +38,19 @@ export interface ImapSieveRunner {
   handle(event: ImapSieveEvent, signal?: Cancellable): Promise<void>
 }
 
+export interface ImapSieveLimits extends RunLimits {
+  /** Largest message read into memory for an imapsieve run; larger messages are skipped with a warning. */
+  readonly maxMessageBytes: number
+  /** Most UIDs processed for one IMAP event (e.g. `STORE 1:*`); excess UIDs are skipped with a warning. */
+  readonly maxMessagesPerEvent: number
+}
+
+export const DEFAULT_IMAPSIEVE_LIMITS: ImapSieveLimits = {
+  ...DEFAULT_RUN_LIMITS,
+  maxMessageBytes: 10 * 1024 * 1024,
+  maxMessagesPerEvent: 100,
+}
+
 export interface ImapSieveOptions {
   readonly scripts: ScriptStore
   readonly store: StoreService
@@ -50,7 +63,7 @@ export interface ImapSieveOptions {
   readonly globalScript?: (name: string, signal?: Cancellable) => Promise<string | null>
   /** Capabilities offered to imapsieve scripts; defaults to `IMAPSIEVE_EXTENSIONS` (RFC 6785 §3.5). */
   readonly extensions?: Iterable<string>
-  readonly limits?: Partial<RunLimits>
+  readonly limits?: Partial<ImapSieveLimits>
   readonly now?: () => number
 }
 
@@ -114,7 +127,7 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
   const tracking = opts.tracking ?? metadataTrackingStore(opts.store, { now: opts.now })
   const now = opts.now ?? Date.now
   const extensions = [...(opts.extensions ?? IMAPSIEVE_EXTENSIONS)]
-  const limits = { ...DEFAULT_RUN_LIMITS, ...opts.limits }
+  const limits: ImapSieveLimits = { ...DEFAULT_IMAPSIEVE_LIMITS, ...opts.limits }
   const cache = new Map<string, CompileResult>()
 
   function compiled(source: string): CompiledScript {
@@ -187,15 +200,29 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
         ]
         const owner = own[0] ?? event.email ?? event.user
 
+        let uids = event.uids
+        if (uids.length > limits.maxMessagesPerEvent) {
+          opts.log.warn(
+            `imapsieve: truncating ${event.cause} on ${event.account}/${event.mailbox.name} from ${uids.length} to ${limits.maxMessagesPerEvent} messages`,
+          )
+          uids = uids.slice(0, limits.maxMessagesPerEvent)
+        }
+
         for await (const page of store.fetchMeta(
           event.mailbox.id,
-          uidSet(event.uids),
+          uidSet(uids),
           ['blob', 'size', 'flags', 'internalDate', 'index'],
           {},
           signal,
         )) {
           for (const meta of page) {
             if (!meta.blob || meta.size === undefined) continue
+            if (meta.size > limits.maxMessageBytes) {
+              opts.log.warn(
+                `imapsieve: skipping ${event.account}/${event.mailbox.name} uid=${meta.uid} (${meta.size} bytes > ${limits.maxMessageBytes})`,
+              )
+              continue
+            }
             const bytes = await readAll(
               await store.openPart({ blob: meta.blob as BlobId, start: 0, end: meta.size }, signal),
             )
