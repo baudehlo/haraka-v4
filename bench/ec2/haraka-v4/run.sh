@@ -6,6 +6,7 @@
 # MODE=mailbox: bench/mailbox/run.ts's instance (SMTP → queue → deliver → store-sqlite + blob-pack + FTS5), user0..user7.
 # MODE=imap: the daemon with the directory, store-sqlite + blob-pack + FTS5 and the IMAP service, users userN@example.com.
 # Both: HARAKA_NODES workers (default cpus) sharing STORE_PROCESSES store processes (default 2, the product default).
+# SEARCH=none (mailbox): no FTS5 index, a diagnostic for its cost.
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 
 # haraka-v4-nofsync/run.sh runs this script as that server, with QUEUE_FSYNC=false
@@ -15,6 +16,7 @@ CLI="$REPO/packages/haraka/src/cli.ts"
 MODE="${MODE:-relay}"
 NODES="${HARAKA_NODES:-cpus}"
 STORE_PROCESSES="${STORE_PROCESSES:-2}"
+SEARCH="${SEARCH:-fts5}"
 ACCOUNTS=8
 PASSWORD=bench-password-1234
 
@@ -67,7 +69,7 @@ mailbox_instance() {
   BENCH_LISTEN_HOST="$BIND" node --input-type=module -e "
     const { writeMailboxInstance } = await import('$REPO/bench/mailbox/run.ts')
     writeMailboxInstance('$inst', { accounts: $ACCOUNTS, port: $SMTP_PORT, nodes: '$NODES',
-      storeProcesses: $STORE_PROCESSES, search: 'fts5' })"
+      storeProcesses: $STORE_PROCESSES, search: '$SEARCH' })"
   run_node "$inst" -- "$CLI" -c "$inst"
   wait_port "$SMTP_PORT" 60
   printf '{"server":"haraka-v4","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d}\n' \

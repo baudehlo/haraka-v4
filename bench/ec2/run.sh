@@ -155,7 +155,8 @@ for step in $STEPS; do
       if [ -x "$here/compare.sh" ]; then
         while IFS= read -r env; do
           log "competitor comparison ${env}"
-          on "$server_pub" "cd $TREE && ${env} bench/ec2/compare.sh $loadgen_priv $server_priv /data/results" |
+          # </dev/null: ssh would read the remaining lines
+          on "$server_pub" "cd $TREE && ${env} bench/ec2/compare.sh $loadgen_priv $server_priv /data/results" </dev/null |
             tee -a "$OUT/compare.log" >&2
         done <<<"${BENCH_COMPARE_ENV:-}"
       fi
