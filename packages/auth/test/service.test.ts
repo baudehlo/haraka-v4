@@ -306,20 +306,27 @@ test('bootstrap accounts file: domains, accounts with aliases, roles; ctx.root r
 })
 
 // smtp.ini nodes > 0: every worker starts its auth service on the same empty directory at once
-test('bootstrap by two processes on one empty directory: one seeds it, the other starts too', async () => {
+test('bootstrap by two processes on one empty directory: one seeds it, the other starts once it is seeded', async () => {
   const root = fs.mkdtempSync(path.join(tmp, 'race-'))
   fs.mkdirSync(path.join(root, 'config'))
-  fs.writeFileSync(
-    path.join(root, 'config', 'accounts.json'),
-    JSON.stringify({ accounts: [{ login: 'alice@suite.test', password: 'alice-dev-password' }] }),
-  )
+  const accounts = Array.from({ length: 6 }, (_, i) => ({ login: `user${i}@suite.test`, password: `password-${i}` }))
+  fs.writeFileSync(path.join(root, 'config', 'accounts.json'), JSON.stringify({ accounts }))
   const auth = {
     main: fast,
     bootstrap: { accounts: 'config/accounts.json', operator: 'admin@suite.test', password: 'pw' },
   }
   const [a, b] = await Promise.all([1, 2].map(() => createAuthService({ ...context({ auth }).ctx, root })))
-  await Promise.all([a?.start(), b?.start()])
-  assert.deepEqual((await b?.directory.lookup('alice@suite.test'))?.emails, ['alice@suite.test'])
+  // whichever started first serves every seeded account as soon as its start resolves
+  const seen = await Promise.all(
+    [a, b].map(async (svc) => {
+      await svc?.start()
+      return svc?.directory.lookup('user5@suite.test')
+    }),
+  )
+  assert.deepEqual(
+    seen.map((p) => p?.emails),
+    [['user5@suite.test'], ['user5@suite.test']],
+  )
   assert.deepEqual((await a?.directory.lookup('admin@suite.test'))?.roles, ['operator'])
   await Promise.all([a?.close(), b?.close()])
 })

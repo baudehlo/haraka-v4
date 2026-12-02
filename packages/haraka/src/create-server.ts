@@ -220,7 +220,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     registry.provide(clockServiceRef, { now: Date.now, monotonic: () => performance.now() })
   if (!injected.has(queueStoreRef.id)) {
     const queueCfg = (await loader.load('queue.ini', queueSchema)).current().value.main
-    const single = workerCount(smtpCfg.main.nodes) === 0
+    const workers = workerCount(smtpCfg.main.nodes)
+    const single = workers === 0
     // daemon mode keeps v3's <root>/queue; library mode queues only when given a store or a queue.ini dir
     const dir = queueCfg.dir ?? (root === null ? null : 'queue')
     const queue =
@@ -233,6 +234,8 @@ export async function createServer(options: CreateServerOptions): Promise<Server
             fsync: queueCfg.fsync,
             // one process (nodes=0) owns the directory: leases stay in memory, no watcher
             ...(single ? { exclusive: true, watch: false } : {}),
+            // each worker of a supervisor leases its own share of the items (decision XW7)
+            ...(!single && worker > 0 ? { partition: { index: worker - 1, count: workers } } : {}),
           }))
     if (queue) registry.provide(queueStoreRef, queue)
   }

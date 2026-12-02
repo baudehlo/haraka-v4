@@ -9,7 +9,7 @@ import { createLogger, type LogRecord, type QueueId } from '@haraka/core'
 import { delivered, deferred, EventLog, readBody, remote, request } from '../../../conformance/server/queue/kit.ts'
 import { hostOps, serveQueueHost, type HostChannel } from '../../../conformance/server/queue/host.ts'
 import { createFsQueueStore, type FsQueueStore, type FsQueueStoreOptions, type QueueItem } from '../src/index.ts'
-import { Heap } from '../src/fs-store.ts'
+import { Heap, partitionOf } from '../src/fs-store.ts'
 import { encodeHeader, formatNative, formatTmp, parseName } from '../src/qfile.ts'
 import { makeV3Queue, SAMPLE_MESSAGE, v3Address, writeV3File } from './fixtures/make-v3-queue.ts'
 
@@ -582,4 +582,38 @@ test('the lease index rebuilds when re-indexed entries pile up stale slots', () 
       assert.equal(await store.retryNow({}), 1)
     }
     assert.equal((await store.lease(remote('x.example'), 5, 60_000)).length, 1)
+  }))
+
+test('partitioned stores (smtp.ini nodes > 0): each leases its own share, learns a peer enqueue by the watch', () =>
+  withDir(async ({ dir, open }) => {
+    const a = await open({ partition: { index: 0, count: 2 } })
+    const b = await open({ partition: { index: 1, count: 2 } })
+    const woke = { a: 0, b: 0 }
+    a.onReady(() => woke.a++)
+    b.onReady(() => woke.b++)
+    const items: QueueItem[] = []
+    for (let i = 0; i < 24; i++) items.push(...(await a.enqueue(request({ rcpts: ['r@x.example'] }))))
+    const owner = (id: QueueId) => partitionOf(id, 2)
+    const mine = { a: items.filter((i) => owner(i.id) === 0), b: items.filter((i) => owner(i.id) === 1) }
+    assert.ok(mine.a.length > 0 && mine.b.length > 0)
+    for (let i = 0; i < 500 && ((await b.ready())[0]?.count ?? 0) < mine.b.length; i++) await sleep(20)
+    assert.equal((await a.ready())[0]?.count, mine.a.length)
+    assert.equal((await b.ready())[0]?.count, mine.b.length)
+    assert.ok(woke.a > 0 && woke.b > 0)
+    const la = await a.lease(remote('x.example'), 100, 60_000)
+    const lb = await b.lease(remote('x.example'), 100, 60_000)
+    assert.deepEqual(la.map((l) => l.item.id).sort(), mine.a.map((i) => i.id).sort())
+    assert.deepEqual(lb.map((l) => l.item.id).sort(), mine.b.map((i) => i.id).sort())
+    // no other store leases a partition's items: leases stay in memory, the files keep their ready names
+    assert.ok((await files(dir)).every((f) => parseName(f)?.kind !== 'native' || f.includes('_R_')))
+    for (const l of lb) await b.complete(l, l.item.rcpts.map(delivered))
+    // admin calls see the whole directory, whichever store answers
+    assert.equal((await a.stats()).items, mine.a.length)
+    const other = mine.a[0] as QueueItem
+    assert.equal((await b.get(other.id))?.id, other.id)
+    assert.equal((await b.list({}, { limit: 100 })).items.length, mine.a.length)
+    assert.equal(await b.remove(other.id), true)
+    // its owner learns of the removal through the watch
+    for (let i = 0; i < 500 && (await a.get(other.id)) !== null; i++) await sleep(20)
+    assert.equal(await a.get(other.id), null)
   }))

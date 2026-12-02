@@ -12,6 +12,9 @@ Multi-process safety for `smtp.ini nodes > 0` (found by p-perf on EC2 Linux), an
 | Boot "database is locked" in `directory.sqlite` | SQLite returns SQLITE_BUSY at once during another process's WAL switch, without the busy handler | `busy_timeout` first, then `retryBusy` (now in `@haraka/core`) for directory, share index, account files, FTS5 index (XW4) | `auth/test/sqlite-open-race.test.ts` (8 processes, fails before) |
 | A worker died with "admin@suite.test is another principal's address" | Two workers bootstrapped the empty directory together | The first to create a principal seeds; the other logs and continues (XW5) | `auth/test/service.test.ts` |
 | `outbound.ini [main] enabled=false` reloaded but delivery continued | `enabled` was read only in `start()` | Reloads start or stop the runner; `stop()` stops leasing, attempts in flight finish | `outbound/test/service.test.ts` |
+| Every worker re-read the queue directory per watch batch (over 64 events), walked every entry per refresh, and raced the others to lease the same items | The FS queue in shared mode indexed everything in every worker | Each worker's queue is a partition by id hash, with in-memory leases and incremental refresh (XW7) | `queue/test/fs-store.test.ts`, the bench above |
+| Under load a partition leased one item twice (two deliveries, "could not record the attempt") | The watch event of a file this store had just renamed or created could run before the rename's own callback marked the name as its own, so a refresh replaced the entry; enqueue then put its entry over the one the refresh had already leased | Names are marked before the rename or unlink; enqueue keeps an entry a refresh put first | 4 parallel runs of `workers-linux.test.ts` (3 of 4 failed before, 0 after); a two-partition stress of 1000 items in the Linux container (1 in 4 runs lost a lease before, 0 in 6 after) |
+| A worker that lost the bootstrap race answered "550 No such user" while the seed ran | It started serving at once | It waits for the seed's last principal (XW5) | `auth/test/service.test.ts` |
 | `driver = memory` or `[processes] count = 0` with `nodes > 0` | Each worker would hold a private store | Refused at start (XW3) | `store-service.test.ts` |
 
 The Linux container test (`node:24.22.1-bookworm-slim`, `--network none`, nodes=2, examples/suite services, store
@@ -23,29 +26,54 @@ About 9 s.
 
 Re-run: `node --test packages/haraka/test/workers-linux.test.ts` (`X_WORKERS_KEEP=1` prints the container log).
 
-## Mailbox delivery with workers (p-perf item c)
+## Mailbox delivery with workers (p-perf item c, follow-up XW7)
 
-`bench/mailbox/run.ts --nodes N` (new option) in a `node:24.22.1-bookworm-slim` container on this shared Mac (12
-Docker CPUs, other agents busy, so rounds vary up to 6×): 8 accounts, 50 connections, 4 KiB, 10 s, 2 store processes,
-5 rounds each, interleaved. Medians, with the store processes now shared (before XW2 each worker started its own):
+`bench/mailbox/run.ts --nodes N` in a `node:24.22.1-bookworm-slim` container on this shared Mac (12 Docker CPUs, load
+average 4–10 from other agents, so single runs vary up to 4×): 8 accounts, 50 connections, 4 KiB, 10 s, 2 store
+processes, rounds interleaved. Medians (min–max):
 
-| nodes | delivered msg/s (min–max) | SMTP msg/s | CPU ms/msg | drain after load |
-| --- | --- | --- | --- | --- |
-| 0 | 390 (114–750) | 893 | 2.1 | 5.9 s |
-| 1 | 623 (118–763) | 1030 | 2.2 | 6.4 s |
-| 2 | 306 (213–591) | 780 | 7.0 | 7.2 s |
-| 4 | 498 (442–1073) | 677 | 7.6 | 0.8 s |
+| | nodes | delivered msg/s | SMTP msg/s | CPU ms/msg | drain after load |
+| --- | --- | --- | --- | --- | --- |
+| before XW7 (5 rounds) | 1 | 623 (118–763) | 1030 | 2.2 | 6.4 s |
+| | 2 | 306 (213–591) | 780 | 7.0 | 7.2 s |
+| | 4 | 498 (442–1073) | 677 | 7.6 | 0.8 s |
+| after (4 rounds) | 1 | 639 (229–700) | 929 | 2.0 | 4.5 s |
+| | 2 | 954 (684–1167) | 1201 | 2.3 | 2.5 s |
+| | 4 | 826 (532–1058) | 834 | 3.4 | 0.2 s |
+| after, `--queue-fsync false` (3 rounds, diagnostic) | 1 | 985 (909–989) | 2436 | 1.3 | 14.6 s |
+| | 2 | 740 (659–1130) | 1807 | 1.7 | 14.2 s |
+| | 4 | 1183 (1178–1370) | 1557 | 2.1 | 3.1 s |
 
-What limits it: CPU per message triples from 2 workers on. A CPU profile of each process (nodes=2, a graceful stop so
-workers write their profiles) puts 9 s of a worker's 16 s in the FS queue's shared mode (`packages/queue/src/fs-store.ts`:
-`#suspendedUntil`, the scan at :352, `#wake`): with `nodes > 0` the queue runs with a directory watcher, and every
-file event makes every worker re-read the whole queue directory and walk every entry, so the cost per message grows
-with the queue length and the number of workers. `nodes=0` uses the exclusive queue (no watcher) and spends its CPU in
-the store and message indexing instead. The store processes spend ~75 % of their time in `#commit` (fsync) in both
-modes; blob-catalog contention did not show in the profile. Fix (follow-up, the queue package): an incremental scan
-from the watcher's file names instead of a full rescan per event.
+- With 2 and 4 workers delivery keeps up with SMTP intake (drain 0.2–2.5 s); one worker builds a backlog (4.5 s, and
+  15 s without fsync). nodes=4 is bound by the load generator, which shares the CPUs: in a profiled pair run
+  nodes=4 delivered 1376 msg/s against 305 for nodes=1.
+- CPU per message with 4 workers fell from 3.5× to 1.6× that of one worker. The profiles show no queue code in any
+  worker's top entries now. What remains: the blob-pack catalog (`#tx`, `touch`: one SQLite file every worker writes),
+  the directory reads per recipient, and per-process overhead; the store processes spend most of their time in
+  `#commit` (fsync).
+- Causes fixed on the way: every worker re-read the queue directory and walked every entry per watch batch, and raced
+  the others for the same ready items (XW7); a worker that lost the directory bootstrap race served "550 No such
+  user" until the seed finished, which made nodes=2 rows erratic (the loser now waits for the seed).
 
-Re-run: `node bench/mailbox/run.ts --nodes 2 --accounts 8 --store-processes 2 --port <port>` (inside a Linux container
+### After XW8 (p-perf's shared-mode changes on top of the partitions)
+
+Same container bench, branch x-queue, 4 rounds fsync on and 3 rounds fsync off, load average 9–16 on the host. Medians
+(min–max):
+
+| | nodes | delivered msg/s | SMTP msg/s | CPU ms/msg | drain after load |
+| --- | --- | --- | --- | --- | --- |
+| fsync on | 1 | 376 (281–744) | 676 | 2.2 | 5.7 s |
+| | 2 | 1091 (587–1226) | 1443 | 2.0 | 3.2 s |
+| | 4 | 1081 (895–1176) | 1185 | 2.7 | 1.1 s |
+| `--queue-fsync false` | 1 | 990 (863–1032) | 2326 | 1.3 | 13.5 s |
+| | 2 | 545 (524–624) | 1182 | 1.9 | 17.6 s |
+| | 4 | 1420 (1383–1448) | 1911 | 2.0 | 3.1 s |
+
+nodes=4 delivers 1.4× (fsync off) to 2.9× (fsync on) what nodes=1 does, at 1.2–1.5× its CPU per message. nodes=2
+without queue fsync stays below nodes=1 in every round (also before XW8); not investigated yet (suspect: the shared
+blob-pack catalog, which two busy writers contend for most).
+
+Re-run: `node bench/mailbox/run.ts --nodes 4 --accounts 8 --store-processes 2 --port <port>` (inside a Linux container
 for SO_REUSEPORT).
 
 ## Gaps
