@@ -55,6 +55,24 @@ processes, rounds interleaved. Medians (min–max):
   the others for the same ready items (XW7); a worker that lost the directory bootstrap race served "550 No such
   user" until the seed finished, which made nodes=2 rows erratic (the loser now waits for the seed).
 
+### After XW8 (p-perf's shared-mode changes on top of the partitions)
+
+Same container bench, branch x-queue, 4 rounds fsync on and 3 rounds fsync off, load average 9–16 on the host. Medians
+(min–max):
+
+| | nodes | delivered msg/s | SMTP msg/s | CPU ms/msg | drain after load |
+| --- | --- | --- | --- | --- | --- |
+| fsync on | 1 | 376 (281–744) | 676 | 2.2 | 5.7 s |
+| | 2 | 1091 (587–1226) | 1443 | 2.0 | 3.2 s |
+| | 4 | 1081 (895–1176) | 1185 | 2.7 | 1.1 s |
+| `--queue-fsync false` | 1 | 990 (863–1032) | 2326 | 1.3 | 13.5 s |
+| | 2 | 545 (524–624) | 1182 | 1.9 | 17.6 s |
+| | 4 | 1420 (1383–1448) | 1911 | 2.0 | 3.1 s |
+
+nodes=4 delivers 1.4× (fsync off) to 2.9× (fsync on) what nodes=1 does, at 1.2–1.5× its CPU per message. nodes=2
+without queue fsync stays below nodes=1 in every round (also before XW8); not investigated yet (suspect: the shared
+blob-pack catalog, which two busy writers contend for most).
+
 Re-run: `node bench/mailbox/run.ts --nodes 4 --accounts 8 --store-processes 2 --port <port>` (inside a Linux container
 for SO_REUSEPORT).
 
