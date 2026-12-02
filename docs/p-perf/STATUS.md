@@ -31,11 +31,16 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
 - Worker memory (RESULTS.md, Memory with workers): young-generation cap for workers (P17), outbound deadline timers
   (P18), `@haraka/mailauth` on demand (P19): a relay worker's peak ~230 → ~105 MB in a Linux container.
 
+- p-perf4: IMAP `\Recent` owned by the store (`claimRecent`, P20); socket paths over `sun_path` refused at start
+  (P21); store drivers, dav and imip load on demand (P22, idle −4 to −7 MB per process); the supervisor indexes FTS5
+  for all workers (P23) and blob-pack takes no catalog write lock for a new blob (P24): `nodes=16` mailbox in the
+  container 537 → 935 msg/s, 10.0 → 5.9 ms CPU per message (RESULTS.md, Mailbox delivery with workers).
+
 ## Not fixed (owners named in RESULTS Findings)
 
-- CPU per mailbox message grows with workers (2.4 ms at one process, 9.8 at 16; store-sqlite, blob-pack, queue); one
-  FTS5 process per worker (store/search-fts5); IMAP `\Recent` seen by sessions on two workers (imap); TS type
-  stripping ~25 MB per process (bundle: compile cache).
+- CPU per mailbox message still grows with workers (container: 2.3 ms at one, 5.9 at 16): blob-pack catalog batches
+  per worker, uncorked store RPC writes, per-partition queue syncs; TS type stripping ~25 MB per process (bundle:
+  compile cache).
 - blob-pack catalog checkpoints block the event loop 10–50 ms (blob-pack); ~30 directory queries per delivered
   message (auth); idle RSS per connection; the mailbox target on Linux (one process saturates at ~480 msg/s on c7i);
   IMAP `FETCH 1:* (FLAGS)` longest block 5.1 ms on c7i (budget 5).

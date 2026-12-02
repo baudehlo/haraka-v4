@@ -216,3 +216,11 @@ in its own FTS5 process: every worker read the same change log and message text 
 Alternative: index in the store processes, next to the account files (one owner per account, but tokenising would run
 on the loop that commits mail). Other drivers, notifiers and indexes keep indexing in each worker. Change:
 `supervisorIndexes` and `sharedIndexer` in packages/haraka/src/store-service.ts.
+
+## P24. blob-pack checks a blob before refreshing it
+
+`Catalog.touch` looks the id up first and runs its UPDATE only for a stored blob. Why: every new blob ran
+`UPDATE blobs SET touched … WHERE id = ?` (deduplication), and an UPDATE takes SQLite's write lock even when no row
+matches; with workers, each new message waited for the other processes' catalog writes (profile: 5 → 176 µs per
+message in `touch` from 1 to 4 workers). Alternative: one catalog writer for all processes. Change: `touch` in
+packages/blob-pack/src/catalog.ts.
