@@ -245,3 +245,15 @@ the directory, SASL), and the three libraries loaded in every worker, store proc
 Linux container (one process, 4 starts, median anonymous memory): relay instance 83.5 → 80 MB, mailbox instance
 87 → 81 MB. Alternative: subpath exports per backend (`@haraka/auth/ldap`), which changes the public API. Change:
 packages/auth/src/directory/postgres.ts, ldap.ts, oidc.ts.
+
+## P27. The SQLite directory answers repeated reads from memory until the file changes
+
+`openSqliteDb` keeps the rows of each SELECT (by statement and parameters, up to 2,000) and drops them all when
+`PRAGMA data_version` moves (another connection, i.e. another worker or the CLI, committed) or when this connection
+runs any other statement (its own writes, `INSERT … RETURNING`, transactions). The version is read once per loop turn,
+so another process's commit is seen from the next turn. Why: a delivered message read the same domain, principal,
+emails and memberships rows ~30 times. Measured (Linux container, 8 accounts, `search = none`): directory time per
+delivered message in the workers 218 → 49 µs (`--cpu-prof`, `nodes=4`); CPU per message `nodes=1` 2.21 → 1.67 ms,
+`nodes=4` 3.20 → 2.53 ms (3 rounds, median). Postgres and LDAP directories are unchanged (LDAP has its own TTL
+cache). Alternative: a cache with a TTL, or per transaction (stale for the TTL; or only within one message). Change:
+`cachedAll` in packages/auth/src/directory/sqlite.ts.
