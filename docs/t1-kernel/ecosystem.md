@@ -4,7 +4,7 @@ Method (as the trial build, /Users/matt/Dev/haraka-v4-spike-compat/RESULTS.md): 
 `scratch/repos/haraka-plugin-*` copied to `.work/plugins/<name>` with its own `npm install`; `npm test` run four ways:
 
 - **baseline**: the haraka-test-fixtures 1.7.2 it declares;
-- **v4 kit**: `node_modules/haraka-test-fixtures` replaced by a symlink to `packages/testing/haraka-test-fixtures`
+- **v4 kit**: `node_modules/haraka-test-fixtures` replaced by a symlink to `packages/kernel/testing/haraka-test-fixtures`
   (the drop-in kit on `@haraka/legacy`), contract of 1.7.2 kept;
 - **v4 runner, tempfail / continue**: the same kit with `HARAKA_TEST_KIT=runner`: every 3.x hook a suite calls through
   `callHook`/`call*` runs as a one-plugin chain through the production `HookRunner`, with
@@ -76,7 +76,7 @@ Totals:
 - All tests across all suites: 2065 pass in each of the four runs.
 - Expected tempfail-only differences: **none**. 11 plugins' suites (33 test files, 171 call sites) call hooks through
   the kit, and none of them asserts v3's throw → CONT: no suite drives a hook that throws or rejects through the kit.
-  So the on_error default is exercised by `packages/legacy/test/runner.test.ts` and `bridge.test.ts`, not by the
+  So the on_error default is exercised by `packages/kernel/legacy/test/runner.test.ts` and `bridge.test.ts`, not by the
   ecosystem.
 - Not green on baseline, identical under v4: elasticsearch, helo.checks, ldap, log-reader, redis (the port
   redirect), syslog, template. No tests: mailauth, outbound-rate-limit. Not runnable: rcpt-ldap, wildduck.

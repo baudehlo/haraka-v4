@@ -1,6 +1,6 @@
 # LDAP directory
 
-`createLdapDirectory(options)` in `packages/auth/src/directory/ldap.ts`: a read-only `DirectoryBackend` over LDAP
+`createLdapDirectory(options)` in `packages/services/auth/src/directory/ldap.ts`: a read-only `DirectoryBackend` over LDAP
 (RFC 4511) using `ldapts` (MIT). Capabilities: `write: false`, `scram: false`, `appPasswords: false`, `groups: true`.
 It also returns `close()`.
 
@@ -59,7 +59,7 @@ attributes `uid`/`cn` (name), `mail` + `mailAlternateAddress` (emails), `display
 
 ## Tests
 
-`packages/auth/test/ldap.test.ts` runs against `osixia/openldap:1.5.0` (OpenLDAP 2.4.57) as a black-box container
+`packages/services/auth/test/ldap.test.ts` runs against `osixia/openldap:1.5.0` (OpenLDAP 2.4.57) as a black-box container
 (`conformance/auth/ldap.ts`): named `haraka-v4-s-auth-ldap-<random>`, bound to 127.0.0.1 on Docker-chosen ports, seeded with the image's `ldapadd` from `conformance/auth/ldap/schema.ldif` (a test-only schema adding
 `mailAlternateAddress`, `nsAccountLock` and the auxiliary class `harakaMailUser`, OIDs under the RFC 5612 documentation
 arc) and `seed.ldif` (four users, one disabled, one with an invalid address, a `groupOfNames` nesting a
@@ -69,7 +69,7 @@ fake `docker` scripts. The injection test shows an unescaped `*)(uid=*` matches 
 none. `bitnami/openldap:latest` no longer resolves on Docker Hub.
 
 ```sh
-node --test --experimental-test-coverage --test-coverage-include='packages/auth/src/directory/ldap.ts' packages/auth/test/ldap*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/services/auth/src/directory/ldap.ts' packages/services/auth/test/ldap*.test.ts
 ```
 
 Coverage: 100% lines, branches and functions for `ldap.ts` and `conformance/auth/ldap.ts`. Needs Docker.
@@ -86,4 +86,4 @@ source was read.
 - No SASL binds (EXTERNAL, GSSAPI) for the service account, and no referral chasing.
 - One server URL; no failover list.
 - `memberOf` costs one subtree search per principal read (cached); a `memberOf` overlay attribute is not used.
-- `createLdapDirectory` is not exported from `packages/auth/src/index.ts` yet.
+- `createLdapDirectory` is not exported from `packages/services/auth/src/index.ts` yet.

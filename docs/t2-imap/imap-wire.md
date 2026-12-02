@@ -1,6 +1,6 @@
 # IMAP wire layer: framer, parser, encoder (08 §4.1–4.3, WP1–WP3)
 
-Code: `packages/imap/src/framer.ts`, `src/parser/`, `src/encoder/`. Oracles: `conformance/imap/`, `tools/imap-corpus/`.
+Code: `packages/protocols/imap/src/framer.ts`, `src/parser/`, `src/encoder/`. Oracles: `conformance/imap/`, `tools/imap-corpus/`.
 Sources read: RFC 9051, 3501 and the extension RFCs in `tools/imap-corpus/harvest.ts` (`IMAP_RFCS`), from
 rfc-editor.org; imap-handler/imapkit (MIT) only as a test oracle. No GPL/AGPL/LGPL source was read; Dovecot ran only
 as the `dovecot/dovecot` container.
@@ -62,12 +62,12 @@ as the `dovecot/dovecot` container.
 
 | Oracle | Where | Result |
 | --- | --- | --- |
-| RFC example corpus: 2424 `C:`/`S:` examples from 45 RFCs (harvester: `node tools/imap-corpus/harvest.ts`) | `conformance/imap/corpus/`, `packages/imap/test/rfc-corpus.test.ts` | 626 of 669 client examples parse to their golden AST. 1693 of 1755 server examples survive parse → encode unchanged up to canonical form. The other 105 are each documented by category in `expected.json`, which must still fail |
-| Chunk-split invariance | `packages/imap/test/framer.test.ts` (every split point, random chunks); `conformance/imap/fuzz.ts` (framer events and parse results for every input) | clean |
+| RFC example corpus: 2424 `C:`/`S:` examples from 45 RFCs (harvester: `node tools/imap-corpus/harvest.ts`) | `conformance/imap/corpus/`, `packages/protocols/imap/test/rfc-corpus.test.ts` | 626 of 669 client examples parse to their golden AST. 1693 of 1755 server examples survive parse → encode unchanged up to canonical form. The other 105 are each documented by category in `expected.json`, which must still fail |
+| Chunk-split invariance | `packages/protocols/imap/test/framer.test.ts` (every split point, random chunks); `conformance/imap/fuzz.ts` (framer events and parse results for every input) | clean |
 | ABNF generator: RFC 9051 §9 and the rules of 19 extension RFCs (`EXTENSION_RFCS`) parsed as ABNF (`tools/imap-corpus/abnf.ts`). Overrides cover prose rules, values that must agree and unregistered extension options; glue rules hook SORT, THREAD, QUOTA and ID into `command` (`conformance/imap/generate.ts`) | `conformance/imap/fuzz.ts` | 100% of generated commands accepted. Mutated ones are always answered: no throw, and parse time and AST size stay bounded. RFC 9051 derives `1,$`; we follow RFC 5182, which combines `$` with other numbers only through OR. ABNF-valid but unknown `\flag`s in STORE/APPEND are refused, as Dovecot does. 1 h run: see STATUS.md |
 | Acceptance diff vs imap-handler (imapkit's parser) | fuzz report `imapkit` | valid commands: 0 differences. Mutated: every "we accept, imapkit refuses" case is `X-UNKNOWN` (unknown verbs go to plugins by design). Every "we refuse, imapkit accepts" case is arity or semantics, which imap-handler does not check (it parses syntax only) |
 | Acceptance diff vs Dovecot 2.4.5 (black box: BAD or not) | `conformance/imap/dovecot-accept.ts` | see "Dovecot differences" below |
-| Encoder round trip: parse(encode(x)) = x and encode(parse(y)) = y over generated typed responses of every type | `packages/imap/test/encoder-roundtrip.test.ts` (fast-check, fixed seed) with the oracle response parser `conformance/imap/responses.ts` | holds |
+| Encoder round trip: parse(encode(x)) = x and encode(parse(y)) = y over generated typed responses of every type | `packages/protocols/imap/test/encoder-roundtrip.test.ts` (fast-check, fixed seed) with the oracle response parser `conformance/imap/responses.ts` | holds |
 
 Canonical form for the server corpus (`conformance/imap/canonical.ts`): atom, quoted and literal forms of one string are
 equal; keyword case is ignored; trailing NILs are dropped (BODYSTRUCTURE extension data may be omitted); date-times

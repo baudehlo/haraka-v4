@@ -49,10 +49,10 @@ Checked, no gap:
 
 ## Re-run
 
-- `node --test --test-name-pattern=toobusy packages/plugin-bundled/test/bundled.test.ts`
-- `node --test --test-name-pattern=supervisor packages/haraka/test/cli.test.ts`
-- `node --test --test-name-pattern='postgres store' packages/imap/test/sharing-matrix.test.ts` (Docker)
-- `node --test packages/ban/test/redis-kv.test.ts` (Docker)
+- `node --test --test-name-pattern=toobusy plugins/plugin-bundled/test/bundled.test.ts`
+- `node --test --test-name-pattern=supervisor packages/kernel/haraka/test/cli.test.ts`
+- `node --test --test-name-pattern='postgres store' packages/protocols/imap/test/sharing-matrix.test.ts` (Docker)
+- `node --test plugins/ban/test/redis-kv.test.ts` (Docker)
 - Loop under load: `/tmp/x-flaky2/loop.mjs <outdir> <runs> <cpu-hogs> -- <command>` (not committed).
 
 `npm run ci` on the merged branch: green (5749 tests, 0 failures), run alongside loops 1, 2 and 4.

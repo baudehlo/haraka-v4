@@ -8,15 +8,15 @@ its own group at the 95/95/95 threshold. The 100% list needs these entries (each
 ```jsonc
 "full": [
   // existing entries, then:
-  "packages/store-sqlite/src/{driver,tables,group-commit,schema,codec}.ts",
-  "packages/blob-fs/src/**",
-  "packages/store-postgres/src/**",
-  "packages/notify/src/**",
-  "packages/blob-s3/src/**"
+  "packages/storage/store-sqlite/src/{driver,tables,group-commit,schema,codec}.ts",
+  "packages/storage/blob-fs/src/**",
+  "packages/storage/store-postgres/src/**",
+  "packages/storage/notify/src/**",
+  "packages/storage/blob-s3/src/**"
 ]
 ```
 
-`packages/store/src/**` is already on the list and is at 100%. All of these globs are at 100% at the final commit;
+`packages/storage/store/src/**` is already on the list and is at 100%. All of these globs are at 100% at the final commit;
 store-sqlite's rpc/process/supervisor stay off the list (two socket `error` handlers are not exercised).
 
 ## CHANGELOG.md
@@ -38,7 +38,7 @@ tests; each test starts and removes its own container on a random 127.0.0.1 port
 No change needed. Optional convenience scripts:
 
 ```jsonc
-"conformance:store-crash": "CRASH_ITERATIONS=300 node --test packages/store-sqlite/test/crash.test.ts",
+"conformance:store-crash": "CRASH_ITERATIONS=300 node --test packages/storage/store-sqlite/test/crash.test.ts",
 "bench:store": "node conformance/store/sqlite-bench.ts"
 ```
 

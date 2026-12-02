@@ -7,7 +7,7 @@
 - feat(search-fts5): FTS5 trigram SearchIndex
 - feat(search-postgres): pg_trgm + tsvector SearchIndex
 
-## s-server: wire the search index (packages/haraka/src/store-service.ts, create-server.ts)
+## s-server: wire the search index (packages/kernel/haraka/src/store-service.ts, create-server.ts)
 
 `store.ini [main] search` already defaults to `fts5`. Please build the `SearchIndex` from it and pass it to
 `createStoreService({ ..., search })`; the service then indexes in the background after every commit.

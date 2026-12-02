@@ -10,7 +10,7 @@ import { buildFixtureIndex } from './fixture-index.ts'
 import type { StoreHarness, StoreInstance } from './kit.ts'
 import { UPGRADE_DATASET } from './upgrade-kit.ts'
 
-const FROZEN = path.join(import.meta.dirname, '..', '..', 'packages', 'store-postgres', 'test', 'fixtures')
+const FROZEN = path.join(import.meta.dirname, '..', '..', 'packages', 'storage', 'store-postgres', 'test', 'fixtures')
 
 export interface PostgresServer {
   readonly url: string

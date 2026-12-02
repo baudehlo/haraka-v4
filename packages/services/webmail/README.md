@@ -1,0 +1,114 @@
+# @haraka/webmail
+
+A JMAP-only webmail for Haraka: a single-page app (Preact) and the service that serves it at `/webmail` on the
+shared HTTP listener in the server process. The interaction model follows Fastmail's web client: a full-width list
+(reading pane optional), conversations, keyboard shortcuts (`?` lists them), search operators, undo for every action, undo send. The app talks
+only to `@haraka/jmap` and signs in through `@haraka/auth`'s `/auth` endpoints.
+
+## What it does
+
+- Service: serves the built app from memory with ETag/304, brotli/gzip and immutable caching of hashed files; serves
+  `/webmail/config.json` from `webmail.ini` (hot reload); sends a strict CSP, `X-Frame-Options: DENY`, nosniff,
+  no-referrer, COOP/CORP and Permissions-Policy; refuses path traversal; in a repository checkout builds the app at
+  start when `ui-dist/` is missing or older than the app's sources (esbuild).
+- JMAP client: session, per-microtask batching split by `maxCallsInRequest`, back-references, upload/download, push
+  over EventSource with reconnect and resync through `/changes` and `/queryChanges`.
+- Mail: folder tree with counts; conversation list (collapseThreads, paged on demand, virtual list), full width with
+  the conversation opening in its place ("n of N", Back) or a remembered reading pane; tabs All, Unread, Flagged,
+  VIPs (contacts with the `VIP` keyword); sort and grouping; message cards with folder chips and details; selection,
+  bulk actions and drag to folders; optimistic archive, delete, move, spam, flag and read with Undo; folder create,
+  rename, move, delete; per-message reply, forward, mark unread and `.eml` download; quota meter.
+- Compose: in the main pane; a split Send button (send later); autosaved drafts, attachments (picker and drop), identity switch with signature swap, rich text, address
+  suggestions from mail and JMAP Contacts, send with an undo window (server-side HOLDFOR when the server offers
+  `maxDelayedSend`, else in the client), send later, `$answered`/`$forwarded`, Sent move.
+- Shell: an app rail (Mail, Calendar, Contacts; a sidebar toggle), a top bar with one search box scoped to the app
+  (mail, calendar events, contacts), keyboard shortcuts, share notices, settings and an account menu (appearance,
+  sign out); panels on a grey page; labelled toolbar buttons.
+- Context menus: our own menu on every object (conversation rows, folders, the app switcher, people in a message,
+  calendars, events, contacts, address books, shared items); text fields keep the browser's. Keyboard: the
+  context-menu key or Shift+F10, arrows, type-ahead, Enter, Escape; submenus (Move to, Colour); acts on the selection;
+  hides what `myRights` forbid.
+- Search: free text and `from: to: cc: bcc: subject: body: in: has: is: before: after: larger: smaller:`, quotes,
+  `-`, `OR`, parentheses; matches highlighted from SearchSnippet/get as text.
+- Calendar (draft-ietf-jmap-calendars-35, when the session offers it): day, week, month and agenda views with
+  keyboard shortcuts; the week starts by locale or by choice; working hours (9–17) shaded, the views open at 8:00;
+  a now line with its time; a mini month; an event popover (details, Edit, Delete); event search; calendars with colours, show/hide, rename, new, delete; an event editor (all day, time zones,
+  repeat presets and custom rules, alerts, location, description, participants as a list); drag to move and resize;
+  "this event / this and following / all events" for repeating events; occurrences expanded by the server; live
+  updates by push; CalendarAlert notifications.
+- Contacts (RFC 9610): address books and a VIPs group; a list sorted by name, with letter headers and server search;
+  card view (Write, Invite, Call, VIP; the latest mail with them and their upcoming events) and editor (names,
+  emails, phones, addresses, organisation, notes, photo); "Add to contacts" from a message.
+- Invitations: events with participants send invitations and updates (`sendSchedulingMessages`, on by default);
+  invited users answer Yes / Maybe / No in the event's popover, its right-click menu, the event dialog or on the invitation card a text/calendar part shows in a
+  message (CalendarEvent/parse), which also marks updated and cancelled invitations.
+- Sharing (RFC 9670, jmap-mail-sharing, Haraka Delegation): other people's and shared accounts' folders, calendars
+  and address books in the sidebar by owner, with subscribe; they open in the usual screens (`#/account/<id>/…`),
+  showing only actions `myRights` allow; a Share dialog on own folders, calendars and address books (people and
+  groups, plain-word levels); share notifications with a link that subscribes; Settings > Delegation (Mail,
+  Calendars, Contacts levels and send as / on behalf); the From picker offers addresses the user may send from; the
+  company directory as a read-only, searchable address book.
+- Settings: identities, VacationResponse, connected apps (OAuth/MCP clients, with Disconnect), sign out everywhere (every session, connected app and app password), appearance (dark mode), shortcuts, and a Sieve filter editor (rules ↔
+  Sieve through JMAP Sieve, with a raw editor).
+- Security: DOMPurify plus a sandboxed `srcdoc` frame with its own CSP, remote images blocked until allowed, `cid:`
+  images, noopener links; cookie sign-in with an in-memory CSRF token; nothing secret in storage.
+- Installable app: manifest, service worker, offline start, notification opt-in.
+
+## Public API
+
+- Service: `service` (`webmailService()`), `webmailService({ prefix?, build? })`. Needs no service refs. HTTP mount:
+  `/webmail` (`auth: none`). Health: `webmail` (fails when the app is not built).
+- `webmailConfigShape`, `WebmailConfig`, `RuntimeConfig`, `DEFAULT_ASSETS`.
+- Scripts: `npm run build:ui|typecheck:ui|dev|e2e|e2e:suite|e2e:filters|shots -w @haraka/webmail`.
+
+## Configuration
+
+`webmail.ini`:
+
+| Key | Default |
+| --- | --- |
+| `[main] title` | `Haraka Webmail` |
+| `[main] session_url` | `/.well-known/jmap` (another origin must also be in `[csp] connect`) |
+| `[main] auth_url` | `/auth` |
+| `[main] auth` | `cookie` (sign in through `auth_url`), or `basic` (HTTP Basic straight to JMAP) |
+| `[main] undo_send` | `10s` (0–60 s) |
+| `[main] assets` | empty = this package's `ui-dist` |
+| `[csp] connect` | extra `connect-src` origins |
+
+## Standards
+
+RFC 8620 and 8621 (JMAP client), RFC 9670 (sharing, principals), draft-ietf-jmap-mail-sharing, RFC 5322 §3.6.2 (Sender), 9425 (quota display), 9661 (Sieve scripts), 9610 (contacts), RFC 4865 HOLDFOR
+through JMAP submission; draft-ietf-jmap-calendars-35 and JSCalendar (RFC 8984, jscalendarbis); Content Security
+Policy Level 3.
+
+## Depends on / used by
+
+- Depends on: `@haraka/config`, `haraka` (service types); `@haraka/core/rights` (share levels), `preact`, `dompurify`
+  (bundled into the app).
+- Used by: loaded by `haraka` through `config/services`.
+
+## Tests
+
+```sh
+node --test 'packages/services/webmail/test/**/*.test.ts'
+npm run e2e -w @haraka/webmail          # Playwright (Chromium) against an in-memory JMAP server
+npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root), calendar included
+npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite
+npm run shots -w @haraka/webmail        # screenshots against the suite into docs/u-webmail/shots/
+npm run dev -w @haraka/webmail          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password
+```
+
+The UI components in `ui/` are outside the node coverage gate; Playwright tests them.
+
+## Limits and gaps
+
+- Web Push delivery is not tested end to end (headless Chromium has no push service).
+- Rich text has no inline images or tables; no rich-text signatures.
+
+- Sharing: shared calendars show one owner at a time; mail shortcuts are off in another account's folders.
+- Calendar: the display zone is the browser's; no undo, no event search; replies are for the whole series.
+- Contacts: no groups, no vCard import/export.
+
+Details: [docs/webmail/STATUS.md](../../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../../docs/webmail/DECISIONS.md),
+calendar and contacts: [docs/d8-webcal/STATUS.md](../../../docs/d8-webcal/STATUS.md),
+[docs/d8-webcal/DECISIONS.md](../../../docs/d8-webcal/DECISIONS.md).

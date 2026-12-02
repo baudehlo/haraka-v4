@@ -12,7 +12,7 @@ import path from 'node:path'
 
 const repo = path.resolve(import.meta.dirname, '..', '..', '..')
 const v3Bin = path.join(repo, 'bench', 'v3', 'node_modules', 'Haraka', 'bin', 'haraka')
-const v4Bin = path.join(repo, 'packages', 'haraka', 'src', 'cli.ts')
+const v4Bin = path.join(repo, 'packages', 'kernel', 'haraka', 'src', 'cli.ts')
 const V3_PORT = 37101
 const V4_PORT = 37201
 

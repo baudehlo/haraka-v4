@@ -1,6 +1,6 @@
 # s-outbound: decisions
 
-Each row: the decision, why, the main alternative, how to change it. Code is `packages/outbound`; test peers are
+Each row: the decision, why, the main alternative, how to change it. Code is `packages/services/outbound`; test peers are
 `conformance/outbound`.
 
 | # | Decision | Why | Alternative | How to change it |
@@ -53,7 +53,7 @@ Each row: the decision, why, the main alternative, how to change it. Code is `pa
 
 | # | Decision | Why | Alternative | How to change it |
 |---|---|---|---|---|
-| A1 | One package `@haraka/mailauth` holds the SPF, DKIM, ARC and DMARC checks, the Authentication-Results writer and Junk filing; Rspamd and ClamAV are their own packages | DMARC needs the SPF and DKIM results and one parse of the message; Rspamd/ClamAV are separate services an operator may not run | One package per check | `packages/mailauth` |
+| A1 | One package `@haraka/mailauth` holds the SPF, DKIM, ARC and DMARC checks, the Authentication-Results writer and Junk filing; Rspamd and ClamAV are their own packages | DMARC needs the SPF and DKIM results and one parse of the message; Rspamd/ClamAV are separate services an operator may not run | One package per check | `plugins/mailauth` |
 | A2 | The verifications use mailauth 8.1.0 (MIT, Postal Systems) as a runtime dependency; the checks, findings, policies and headers are ours | mailauth implements RFC 7208/6376/8463/8617/9989 including the RFC 9989 DNS Tree Walk and `np=`/`t=y`/`psd=` (read in its source: `dmarc/get-dmarc-record.js`) and tracks the RFCs; re-implementing is weeks of work for no gain | Native implementations | `src/verify.ts` |
 | A3 | Each verification runs once per transaction, memoised on the transaction object (`verificationsOf`); DMARC reuses SPF and DKIM, the A-R writer reads all | Checks of one phase run in parallel and cannot see each other's findings until consumed; a shared memo avoids `when` ordering tricks | `when: { findings }` to sequence checks | `src/verify.ts` |
 | A4 | SPF runs at `mail`, DKIM/ARC/DMARC at `data_post` (they need the body) | SPF needs only the envelope | All at `data_post` | the check's `phase` |

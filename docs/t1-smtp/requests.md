@@ -1,6 +1,6 @@
 # t1-smtp requests (shared root files)
 
-- `coverage.config.json` `full`: add `"packages/wire/src/proxy.ts"` (the PROXY parser is pure; it is at 100% now).
+- `coverage.config.json` `full`: add `"packages/protocols/wire/src/proxy.ts"` (the PROXY parser is pure; it is at 100% now).
 - `package.json` scripts:
   - `"bench:smtp": "node bench/smtp/budget.ts"`
   - `"conformance:smtp-diff": "node conformance/smtp/diff.ts"`

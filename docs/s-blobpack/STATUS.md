@@ -1,7 +1,7 @@
 # s-blobpack: STATUS
 
-Branch `s-blobpack`. Owns `packages/blob-pack`, `conformance/blob/**`, and (from the parent, mid-run)
-`packages/store-sqlite`. Decisions: [DECISIONS.md](DECISIONS.md). Requests for other owners: [requests.md](requests.md).
+Branch `s-blobpack`. Owns `packages/storage/blob-pack`, `conformance/blob/**`, and (from the parent, mid-run)
+`packages/storage/store-sqlite`. Decisions: [DECISIONS.md](DECISIONS.md). Requests for other owners: [requests.md](requests.md).
 
 ## Done
 
@@ -9,7 +9,7 @@ Branch `s-blobpack`. Owns `packages/blob-pack`, `conformance/blob/**`, and (from
   pageSize? })`: B5. Shared append-only segment files, one fsync per batch (group commit), SQLite index (id →
   segment, offset, length), content-addressed dedup, range reads, multi-process (each process appends to its own
   segment), recovery of dead writers' tails, adoption of unindexed files, GC by `sweep` + background compaction,
-  `verify`/`repair`, CLI `node packages/blob-pack/src/cli.ts verify|repair|rebuild <dir>`, store.ini `[pack]`
+  `verify`/`repair`, CLI `node packages/storage/blob-pack/src/cli.ts verify|repair|rebuild <dir>`, store.ini `[pack]`
   shape (`packConfigShape`, `packOptions`). Passes the blob conformance kit unchanged (two configurations).
 - **conformance/blob**: `blobCrashTest` (kill -9 of N writer processes + a sweeping/compacting process sharing one
   directory; checks every acknowledged blob byte for byte, deletes, torn reads in the children, `verify`, and the
@@ -18,7 +18,7 @@ Branch `s-blobpack`. Owns `packages/blob-pack`, `conformance/blob/**`, and (from
   store-process kill, run through t2-store's `storeCrashTest`).
 - **store-sqlite** (`fullfsync`): commits in rounds shared by every account file, WAL fsynced off the loop, no commit
   during a sync (decision S1). Fixes the ~160 msg/s store-process APPEND of 10 KB messages (groups of 1.0 call).
-  Regression test `packages/store-sqlite/test/throughput.test.ts` asserts groups batch (≥4 calls per commit).
+  Regression test `packages/storage/store-sqlite/test/throughput.test.ts` asserts groups batch (≥4 calls per commit).
   A store process now exits when the process that forked it goes away (IPC disconnect); before, a killed protocol
   process left its store processes running.
 - **Found and fixed while testing:** a compaction copy in an unindexed tail was indexed as a new blob by recovery
@@ -81,7 +81,7 @@ favour. A run at load ~50 ([results/grid-2210-load50](results/grid-2210-load50))
 - Through a store process, pack + store-sqlite stays below 1,000 msg/s here (see Numbers). Next levers, in order:
   measure on Linux (no F_FULLFSYNC, larger unix-socket buffers); let the store process flush the blob segment in
   its round (blob writes through the store process, one flush for both); one SQLite file per store process.
-- `blob = pack` is not wired into the server: `packages/haraka/src/store-service.ts` is s-server's (requests.md #1).
+- `blob = pack` is not wired into the server: `packages/kernel/haraka/src/store-service.ts` is s-server's (requests.md #1).
 - Power loss: not testable on macOS. Recovery after a lost index commit is tested by editing the index (tail
   re-scan, adoption), not by cutting power.
 - Owner liveness is pid + boot time; a misjudged owner costs a retry, never a blob.
@@ -101,12 +101,12 @@ runs created; my test temp dirs carry `blobpack` in their prefix.
 
 ```sh
 npm ci && npm run ci
-node --test packages/blob-pack/test/*.test.ts
-CRASH_ITERATIONS=300 node --test packages/blob-pack/test/crash.test.ts packages/blob-pack/test/store-crash.test.ts
+node --test packages/storage/blob-pack/test/*.test.ts
+CRASH_ITERATIONS=300 node --test packages/storage/blob-pack/test/crash.test.ts packages/storage/blob-pack/test/store-crash.test.ts
 node conformance/blob/pack-bench.ts --drivers pack,fs --concurrency 1,8,32,128 --seconds 3
 node conformance/blob/pack-bench.ts --drivers pack,fs,memory --concurrency 32,128 --full --fullfsync \
   --store-processes 0|1|2 --accounts 1|8
-node packages/blob-pack/src/cli.ts verify <dir>
+node packages/storage/blob-pack/src/cli.ts verify <dir>
 ```
 
 ## Sources (clean-room)

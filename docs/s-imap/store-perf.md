@@ -6,7 +6,7 @@ measured by s-imap-perf (`conformance/imap/perf.ts`).
 
 ## Changes
 
-- **Schema v2** (`packages/store-sqlite/src/schema.ts`, `V1_TO_V2`). The `message` row no longer holds the index
+- **Schema v2** (`packages/storage/store-sqlite/src/schema.ts`, `V1_TO_V2`). The `message` row no longer holds the index
   (avg 8.2 KB), so status, UID and flag reads scan rows of ~150 bytes. The index moves to `message_index` without
   `text.body`; `message_body` holds the body text once; `message_search` holds the decoded subject, from, to, cc, bcc,
   the header fields (JSON) and the sent date. `message_keywords` is a partial index over rows whose flags hold a
@@ -22,7 +22,7 @@ measured by s-imap-perf (`conformance/imap/perf.ts`).
   - `lower()` folds ASCII only, so a non-ASCII needle (after JavaScript lowercasing) gets no prefilter; its rows are
     still read from the search columns, never from the full index.
   - JavaScript lowercases U+0130 to "i̇" and U+212A to "k": the column is folded with `replace` when the needle holds
-    an i or a k (`packages/store-sqlite/test/search.test.ts` fails without it).
+    an i or a k (`packages/storage/store-sqlite/test/search.test.ts` fails without it).
   - JSON escapes per character, so the escaped needle is a substring of the escaped header JSON whenever the value
     holds the needle.
   - One step examines 2,000 messages (250 when it reads the body) and returns at most a page of candidates.
@@ -88,5 +88,5 @@ Process CPU time includes V8's GC threads, so one step with a collection can rea
 Driver kit unchanged and green for memory, sqlite (in-process and store processes) and postgres (its own `postgres:17`
 container, removed after); additive kit checks: `firstUnseen` in the contract, index round trip and subject/body/
 header search after the v1 upgrade. Crash kit: 50 + 50 kill -9 runs, 0 failures. New:
-`packages/store-sqlite/test/search.test.ts` (memory and sqlite give the same results over 4,507 messages for case
+`packages/storage/store-sqlite/test/search.test.ts` (memory and sqlite give the same results over 4,507 messages for case
 folding, escaping, non-ASCII, and/or/not, and the same meta pages for sparse and dense UID sets).

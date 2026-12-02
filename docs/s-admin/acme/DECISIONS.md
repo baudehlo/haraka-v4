@@ -4,7 +4,7 @@ Each entry: decision, why, main alternative, how to change it.
 
 ## D1. Native client on node:crypto; no `acme-client` npm package
 
-- **Decision:** a small RFC 8555 client in `packages/onboard/src/acme/` with its own ASN.1 DER writer for the CSR.
+- **Decision:** a small RFC 8555 client in `packages/services/onboard/src/acme/` with its own ASN.1 DER writer for the CSR.
 - **Why:** `acme-client` 5.4.0 is MIT, but its dependency tree (checked with `npm view`, not installed) brings
   `node-forge` (`(BSD-3-Clause OR GPL-2.0)`: passes our gate only by choosing the BSD arm), `axios` (+ `form-data`,
   `follow-redirects`, `proxy-from-env`, `https-proxy-agent`), `debug`, `asn1js`, and `@peculiar/x509` with nine

@@ -10,8 +10,8 @@ import { definePlugin } from 'haraka'
 import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
 import { type Sink, type SinkOptions, startSink } from '../../../conformance/outbound/sink.ts'
-import { createServer } from '../../../packages/haraka/src/create-server.ts'
-import { Client, recordSink } from '../../../packages/haraka/test/support.ts'
+import { createServer } from '../../../packages/kernel/haraka/src/create-server.ts'
+import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 
 /**
  * Runs the npm Haraka plugins that register v3 outbound hooks through v4: SMTP in, the outbound runner, a scripted

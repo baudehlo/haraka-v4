@@ -77,16 +77,16 @@
 
 - Tests: 25 (engine 11 incl. a fast-check chunk-invariance property with 300 runs, whole/split/byte-at-a-time; TCP
   session 11 incl. STARTTLS with the test certificate and a log-ID check; service 3 incl. `createServer`).
-- Coverage of `packages/managesieve/src`: lines 100%, branches 98.6%, functions 100%.
+- Coverage of `packages/protocols/managesieve/src`: lines 100%, branches 98.6%, functions 100%.
 - Engine parse rate (M-series laptop, Node 24): 40 000 commands (PUTSCRIPT with a 1 KiB literal + NOOP), 22.4 MB:
   ~120 k commands/s, ~65 MB/s with 64 KiB chunks; ~110 k commands/s with 1460-byte chunks.
 
 ## Re-run
 
 ```sh
-node --test packages/managesieve/test/*.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/managesieve/src/**' packages/managesieve/test/*.test.ts
-npx biome check packages/managesieve
+node --test packages/protocols/managesieve/test/*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/protocols/managesieve/src/**' packages/protocols/managesieve/test/*.test.ts
+npx biome check packages/protocols/managesieve
 ```
 
 ## Sources

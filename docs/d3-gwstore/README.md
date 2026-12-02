@@ -8,14 +8,14 @@ other owners: [requests.md](requests.md).
 
 | Where | What |
 | --- | --- |
-| `packages/store/src/groupware/engine.ts` | `GroupwareEngine`: every rule (preconditions, Schedule-Tag, UID rule, limits, quota, tokens, tombstones, `changesSince`, verify) as generator steps over table calls |
-| `packages/store/src/groupware/steps.ts` | `tables` (the step-side table proxy), `runSync`, `runAsync` |
-| `packages/store/src/groupware/match.ts` | the index-only query test (`matchObject`, `timeRangeMatch`, `alarmMatch`) |
-| `packages/store/src/groupware/memory-tables.ts` | `MemoryGroupwareTables` (undo journal) |
-| `packages/store/src/groupware/driver.ts` | `GroupwareDriver`, `GroupwareAccountDriver`, `engineGroupwareDriver`, `createMemoryGroupwareDriver`, `groupwareError` |
-| `packages/store/src/groupware/service.ts` | `createGroupwareService`: limits, quota, beacons after commit, verify, `trimTombstones` |
-| `packages/store-sqlite/src/groupware-tables.ts` | `SqliteGroupwareTables` (schema v3, in the account's file); `SqliteDriver.groupware`; `StoreClient.groupware` over the store-process RPC (`gw.*`) |
-| `packages/store-postgres/src/groupware.ts` | `PostgresGroupwareTables` (schema v2), `PostgresDriver.groupware` |
+| `packages/storage/store/src/groupware/engine.ts` | `GroupwareEngine`: every rule (preconditions, Schedule-Tag, UID rule, limits, quota, tokens, tombstones, `changesSince`, verify) as generator steps over table calls |
+| `packages/storage/store/src/groupware/steps.ts` | `tables` (the step-side table proxy), `runSync`, `runAsync` |
+| `packages/storage/store/src/groupware/match.ts` | the index-only query test (`matchObject`, `timeRangeMatch`, `alarmMatch`) |
+| `packages/storage/store/src/groupware/memory-tables.ts` | `MemoryGroupwareTables` (undo journal) |
+| `packages/storage/store/src/groupware/driver.ts` | `GroupwareDriver`, `GroupwareAccountDriver`, `engineGroupwareDriver`, `createMemoryGroupwareDriver`, `groupwareError` |
+| `packages/storage/store/src/groupware/service.ts` | `createGroupwareService`: limits, quota, beacons after commit, verify, `trimTombstones` |
+| `packages/storage/store-sqlite/src/groupware-tables.ts` | `SqliteGroupwareTables` (schema v3, in the account's file); `SqliteDriver.groupware`; `StoreClient.groupware` over the store-process RPC (`gw.*`) |
+| `packages/storage/store-postgres/src/groupware.ts` | `PostgresGroupwareTables` (schema v2), `PostgresDriver.groupware` |
 | `conformance/store/groupware-*.ts` | the kit (`groupwareTests`), its harnesses, the fixture codec/expander, the crash loop (`groupwareCrashTest`) |
 
 ## Composing it (s-server)

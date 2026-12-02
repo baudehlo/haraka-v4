@@ -1,0 +1,84 @@
+# @haraka/admin-ui
+
+The operator, tenant-admin and self-service web UI, served at `/admin` on the shared HTTP listener in the server
+process. A Preact single-page app over the admin APIs: `@haraka/auth`'s directory, `/me`, bans and web sessions,
+`@haraka/onboard` (DNS records, DNS check, DKIM, certificates), and the server core's queue, metrics and explain routes.
+
+Enable it with a line in `config/services` (after `@haraka/auth` and `@haraka/onboard`):
+
+```
+@haraka/admin-ui
+```
+
+## What it does
+
+- Service: serves the built app from memory with ETags, brotli/gzip, a strict CSP (no inline script or style),
+  `X-Frame-Options: DENY`, nosniff, no-referrer, COOP/CORP; serves `/admin/config.json` from `admin.ini`; in a
+  checkout builds `ui-dist/` at start when it is missing.
+- Sign-in through `/auth` (cookie and in-memory CSRF token), TOTP step, passkey sign-in, sign-out, session expiry.
+- Role-based navigation: `operator` sees everything; `tenant-admin` its tenant's domains (read-only DNS and DKIM),
+  accounts, groups and aliases; every user their own password, app passwords, two-step sign-in and passkeys.
+- Dashboard: readiness checks, traffic from the Prometheus metrics, queue stats.
+- Domains: list, create, delete; an onboarding wizard (domain → DKIM → records with copy buttons and a zone file →
+  live DNS check → done); DKIM rotation; certificates and ACME orders.
+- Directory: accounts (individual, shared, resource) with password, quota, addresses, tenant, roles, enable/disable,
+  app passwords, sign out everywhere; groups and lists (LDAP groups read-only); aliases; tenants.
+- Sharing (docs/s0-share): on an account's page, who may use it (a shared mailbox's team, a person's delegates):
+  people, groups or everyone in the tenant, a plain-word level per kind (mail, calendars, contacts) and a send right
+  (as / on behalf); the read/unread mode (per person or shared). Shared mailboxes have no password.
+- Queue: filters, paging, retry, detail, delete, and `explain` (decisions and changes).
+- Bans: list, ban an address or CIDR for a duration, unban, unlock an account.
+- Self-service: password change, sign out everywhere, app passwords (shown once), TOTP enrolment with a locally drawn QR code, passkeys,
+  connected apps (OAuth/MCP grants) with Disconnect; operators see and revoke any account's connected apps.
+- Accessibility: labelled controls, focus management, skip link, live status region; mobile layout.
+
+## Public API
+
+- Service: `service` (`adminUiService()`), `adminUiService(options?)`. Needs no service refs. HTTP mount: `/admin`
+  (`auth: none`; the APIs it calls check the session).
+- `adminConfigShape`, `AdminConfig`, `RuntimeConfig`, `DEFAULT_ASSETS`.
+- Scripts: `npm run build:ui|typecheck:ui|dev|e2e -w @haraka/admin-ui`.
+
+## Configuration
+
+`admin.ini`:
+
+| Key | Default |
+| --- | --- |
+| `[main] title` | `Haraka Admin` |
+| `[main] auth_url` | `/auth` |
+| `[main] api_url` | `/api/v1` |
+| `[main] assets` | empty = this package's `ui-dist`, built at start in a checkout |
+| `[csp] connect` | extra `connect-src` origins |
+
+## Standards
+
+RFC 9457 (problem details from the APIs), RFC 4314 rights (through `@haraka/core/rights` presets), RFC 6238 (TOTP enrolment), RFC 1035 §5.1 (zone file output), W3C WebAuthn,
+the Prometheus text format.
+
+## Depends on / used by
+
+- Depends on: `@haraka/config`, `haraka` (service types); `preact`, `uqr` (bundled into the app). Its tests run the
+  real server with `@haraka/auth`, `@haraka/autoconfig`, `@haraka/onboard` and `@haraka/core`. The
+  sharing routes are `@haraka/auth`'s (`/api/v1/accounts/:account/shares`, `/sharing-settings`).
+- Used by: loaded by `haraka` through `config/services`.
+
+## Tests
+
+```sh
+node --test 'packages/services/admin-ui/test/**/*.test.ts'
+npm run e2e -w @haraka/admin-ui    # Playwright against the real server (npm run e2e:admin at the root)
+npm run dev -w @haraka/admin-ui    # the real server with the UI on http://127.0.0.1:31500/admin/ (credentials printed)
+```
+
+The UI components in `ui/` are outside the node coverage gate; Playwright tests them.
+
+## Limits and gaps
+
+- The dashboard shows no outbound traffic: outbound exports only an error counter.
+- Banning an allow-listed target answers 500 from the auth API; the UI shows "The server answered 500".
+- Account locks cannot be listed; unlock is by username.
+- No audit view; admin changes are only logged.
+
+Details: [docs/s-admin/admin-ui/STATUS.md](../../../docs/s-admin/admin-ui/STATUS.md),
+[docs/s-admin/admin-ui/DECISIONS.md](../../../docs/s-admin/admin-ui/DECISIONS.md).

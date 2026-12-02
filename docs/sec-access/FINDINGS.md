@@ -39,7 +39,7 @@ a tenant admin attacking other tenants; malicious message content; a malicious r
   (`DIRECTORY_CONFLICT`), on SQLite and Postgres.
 - **Sites.** POST/PATCH `directory/principals` (emails, name, members); domain catch-all was already checked
   (`#managed`); aliases were already checked (`#domainFor`).
-- **Tests.** `packages/auth/test/admin.test.ts` "cannot claim another tenant's addresses, logins or members";
+- **Tests.** `packages/services/auth/test/admin.test.ts` "cannot claim another tenant's addresses, logins or members";
   `conformance/auth/directory-kit.ts` principals test (both drivers).
 - **Residual.** Existing rows written before the fix are not re-validated; `haraka` has no directory verify for
   collisions. A tenant admin can still create bare logins (`admin`) in the global login namespace (squatting, not
@@ -63,8 +63,8 @@ a tenant admin attacking other tenants; malicious message content; a malicious r
   JMAP EmailSubmission (fixed), MCP `mail_send` (through EmailSubmission), JMAP MDN/send (fixed), Identity/set
   (already, at creation), Sieve vacation/notify (SA5), iMIP outbound (sound: From derived from the user's own
   addresses, organizer role only for own addresses, `planChange`).
-- **Tests.** `packages/jmap/test/submission-envelope.test.ts` "refuses a Sender …" (4 shapes);
-  `packages/jmap/test/sharing-api.test.ts` "reads and refuses identities …" (MDN/send after revocation).
+- **Tests.** `packages/protocols/jmap/test/submission-envelope.test.ts` "refuses a Sender …" (4 shapes);
+  `packages/protocols/jmap/test/sharing-api.test.ts` "reads and refuses identities …" (MDN/send after revocation).
 
 ### SA3: forged iMIP alignment through text in Authentication-Results (Medium)
 
@@ -81,7 +81,7 @@ a tenant admin attacking other tenants; malicious message content; a malicious r
 - **Fix.** `resinfos` parses the field per RFC 8601 §2.2: comments dropped, quoted strings only inside values,
   `;` inside quotes not a separator. Aligned = `dmarc=pass` with `header.from` = From domain, or `dkim=pass` with
   `header.d` = From domain. The only reader of Authentication-Results in the tree.
-- **Tests.** `packages/dav/test/itip.test.ts` "reads only method results and properties …" (the mailauth output
+- **Tests.** `packages/protocols/dav/test/itip.test.ts` "reads only method results and properties …" (the mailauth output
   above and 11 more forgeries).
 - **Residual.** Trust in the first field relies on `smtp.ini [headers] clean_auth_results` (default true) or the
   `auth_results` policy running; with both off, any sender's field is first.
@@ -92,12 +92,12 @@ a tenant admin attacking other tenants; malicious message content; a malicious r
   directory's STORAGE/MESSAGE quota. Only `@haraka/deliver` compared usage with the limit.
 - **Impact.** Authenticated user fills the server's disk without bound (availability for every tenant); a sharee
   fills the owner's account beyond its quota.
-- **Fix.** `StoreServiceOptions.quota` (the directory's limits; composed in `packages/haraka/src/store-service.ts`) is
+- **Fix.** `StoreServiceOptions.quota` (the directory's limits; composed in `packages/kernel/haraka/src/store-service.ts`) is
   enforced by the `StoreService` account store on `append`, `copy` (not move) and `replace` (growth only), the one
   layer every protocol, the sharing views and delivery write through. IMAP maps it to `NO [OVERQUOTA]`, JMAP to
   `overQuota`, delivery to `552 5.2.2` (all mappings existed). Usage is the owner's, so sharees are charged to the
   owner (SH10).
-- **Tests.** `packages/store/test/engine.test.ts` "enforces the account quota …"; `packages/haraka/test/quota.test.ts`
+- **Tests.** `packages/storage/store/test/engine.test.ts` "enforces the account quota …"; `packages/kernel/haraka/test/quota.test.ts`
   (owner and sharee through the composed server).
 - **Residual.** Concurrent appends can overshoot by the writes in flight (the check reads usage, then writes). JMAP
   uploads and IMAP streamed literals write blobs before any message exists; unreferenced blobs are GC'd after the
@@ -109,7 +109,7 @@ a tenant admin attacking other tenants; malicious message content; a malicious r
 - **Attack.** `vacation :from "me@own.example, ceo@bank.example"`: `ownFrom` checked only the first address and wrote
   the whole value into From.
 - **Fix.** `ownFrom` accepts `:from` only as exactly one mailbox that is one of the owner's addresses.
-- **Tests.** `packages/sieve/test/runner.test.ts` "builds a quoted-printable vacation with the allowed :from".
+- **Tests.** `packages/protocols/sieve/test/runner.test.ts` "builds a quoted-printable vacation with the allowed :from".
 
 ### SA6: a same-site page could drive the JMAP WebSocket with the user's cookie (Low)
 
@@ -123,7 +123,7 @@ a tenant admin attacking other tenants; malicious message content; a malicious r
   without `publicUrl` still matches.
 - **Sites.** The JMAP WebSocket is the only `upgrade` mount; EventSource and downloads are GETs whose cross-origin
   responses CORS (`*`, no credentials) keeps unreadable.
-- **Tests.** `packages/auth/test/web.test.ts` "a WebSocket handshake with the cookie must come from the same origin".
+- **Tests.** `packages/services/auth/test/web.test.ts` "a WebSocket handshake with the cookie must come from the same origin".
 - **Residual.** A WebSocket stays open after its session is revoked or the principal disabled (checked at the
   handshake only).
 

@@ -6,9 +6,9 @@ ran. Decisions: [DECISIONS.md](DECISIONS.md).
 
 ## Done
 
-- `v3Hooks` (`packages/haraka/src/legacy/hooks.ts`): one table of every hook v3.4.2 runs, with v3's call shape and
+- `v3Hooks` (`packages/kernel/haraka/src/legacy/hooks.ts`): one table of every hook v3.4.2 runs, with v3's call shape and
   verdict reading. `legacyPluginDefinition` uses it; `paramsFor` is gone (X1).
-- `HMailItem` (`packages/legacy/src/hmail.ts`) over the delivery attempt; `mxHosts` (v3 `get_mx` answers through
+- `HMailItem` (`packages/kernel/legacy/src/hmail.ts`) over the delivery attempt; `mxHosts` (v3 `get_mx` answers through
   `HarakaMx`); `deferredParams`, `bounceParams`, `deliveredParams` (X2, X4).
 - v3 verdicts: `send_email` DELAY; `get_mx` OK/DENY/DENYSOFT; `deferred` OK drops, DENYSOFT `<s>` reschedules;
   `bounce` non-CONT suppresses the DSN (X3–X5). WP0 change: `deferred` + `tempfail`, `bounce` decide + `discard`.
@@ -18,13 +18,13 @@ ran. Decisions: [DECISIONS.md](DECISIONS.md).
 
 ## Tests
 
-- `packages/haraka/test/legacy-hooks.test.ts`: walks the whole table (a one-method plugin per hook through the real
+- `packages/kernel/haraka/test/legacy-hooks.test.ts`: walks the whole table (a one-method plugin per hook through the real
   kernel and server hook table), then the hmail surface and each hook's verdicts. Before the fix, the walk failed on
   `send_email`, `get_mx`, `deferred`, `bounce`, `delivered` (5 of 6 outbound rows; checked against the pre-fix source).
-- `packages/haraka/test/legacy-outbound.test.ts`: one v3 plugin on every outbound hook through `createServer`, SMTP in,
+- `packages/kernel/haraka/test/legacy-outbound.test.ts`: one v3 plugin on every outbound hook through `createServer`, SMTP in,
   the outbound runner and a sink: routing, delivered params, bounce suppression (no DSN queued), deferred drop,
   DELAY then delivery, `pre_send_trans_email` header edit reaching the wire; notes through `queueSender`.
-- `packages/outbound/test/runner-hooks.test.ts`: LMTP MX, `bounce` discard, `deferred` `retryAfter`.
+- `packages/services/outbound/test/runner-hooks.test.ts`: LMTP MX, `bounce` discard, `deferred` `retryAfter`.
 
 ## Org plugins through v4 outbound
 
@@ -54,7 +54,7 @@ throwaway container). Each run: SMTP in, outbound, a scripted SMTP/LMTP sink. Re
 ## Re-run
 
 ```sh
-node --test --test-force-exit packages/haraka/test/legacy-hooks.test.ts packages/haraka/test/legacy-outbound.test.ts packages/outbound/test/runner-hooks.test.ts
+node --test --test-force-exit packages/kernel/haraka/test/legacy-hooks.test.ts packages/kernel/haraka/test/legacy-outbound.test.ts packages/services/outbound/test/runner-hooks.test.ts
 mkdir /tmp/x-outhooks-npm && cd /tmp/x-outhooks-npm && npm init -y && npm i --ignore-scripts haraka-plugin-relay \
   haraka-plugin-recipient-routes haraka-plugin-qmail-deliverable haraka-plugin-elasticsearch haraka-plugin-limit \
   haraka-plugin-outbound-rate-limit haraka-plugin-vmta

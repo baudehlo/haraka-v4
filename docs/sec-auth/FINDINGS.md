@@ -60,7 +60,7 @@ integrity.
   principal's address, and an address may not be another principal's name.
 - **Sites.** POST and PATCH principals (emails, name, members) — the only routes that take these values; aliases
   (`#domainFor`, unchanged); domain catch-all (`#managed`, unchanged).
-- **Tests.** `packages/auth/test/tenant-boundary.test.ts`.
+- **Tests.** `packages/services/auth/test/tenant-boundary.test.ts`.
 - **Residual.** Bare login names (no `@`) are one namespace for all tenants: a tenant admin can take `admin` before
   an operator does (squatting, no access). Alias targets may name any address (forwarding is a feature; it delivers
   the tenant's own mail).
@@ -77,7 +77,7 @@ integrity.
 - **Fix (class).** Audience is assigned in one place, the authorization request: a resource must be on this server
   (the origin the request reached, or the configured issuer's origin). Every token, code and grant inherits it, so the
   token endpoint, refresh and `verifyAccessToken` need no change.
-- **Tests.** `packages/auth/test/oauth.test.ts` "binds tokens only to resources on this server" (other host, other
+- **Tests.** `packages/services/auth/test/oauth.test.ts` "binds tokens only to resources on this server" (other host, other
   scheme, other port).
 - **Residual.** The issuer and `/mcp`'s resource URL still come from the Host header when `[oauth] issuer` /
   `mcp.ini public_url` are empty; set them in production (the guide already says so for proxies).
@@ -98,7 +98,7 @@ integrity.
   route — admin API, `/api/v1/me`, sharing routes, connected apps, TOTP, passkeys, password change, onboarding, the core
   operator mounts, any future mount — refuses them without code of its own. `SessionStore.verifier()` (the SASL
   bearer path) refuses session tokens made from an app password.
-- **Tests.** `packages/auth/test/app-password-limits.test.ts` (Basic, Bearer from `/auth/token`, an operator's app
+- **Tests.** `packages/services/auth/test/app-password-limits.test.ts` (Basic, Bearer from `/auth/token`, an operator's app
   password, the opt-in, the SASL verifier).
 - **Residual.** An app password scoped `http` still reads and changes all mail, calendars and contacts through JMAP
   and DAV: that is its purpose.
@@ -115,7 +115,7 @@ integrity.
   JMAP now passes the client through (`Authenticator(request, signal, client)`, the mount's `client`, the WebSocket
   upgrade's socket), so its guesses are counted. Login and `/auth/token` were already only reachable through the auth
   mount, which always gets the client.
-- **Tests.** `packages/auth/test/http-auth-paths.test.ts` "JMAP HTTP Basic counts failures by the client IP" (a real
+- **Tests.** `packages/services/auth/test/http-auth-paths.test.ts` "JMAP HTTP Basic counts failures by the client IP" (a real
   server over TLS: three bad guesses ban 127.0.0.1, then the right password is refused); `web.test.ts` Basic peers.
 - **Residual.** A cached Basic success (60 s) is honoured before the ban check. Behind a same-host proxy every client
   is 127.0.0.1, which the default allowlist exempts: no IP bans there (account locks still apply); there is no trusted
@@ -145,8 +145,8 @@ integrity.
   linked into place so workers starting together agree) and the CLI (`haraka --explain`, v3 queue commands, `haraka
   mcp`) reads it; library mode makes one per process (`Server.adminToken`). The loopback rule is gone (also its
   interim proxy-header and loopback-Host refinements from batch 1 and sec-web). The token is compared in constant time.
-- **Tests.** `packages/haraka/test/admin.test.ts` "operator routes need the admin token from every address";
-  `packages/haraka/test/admin-token.test.ts` (0600, reuse, four racing processes agree, CLI lookup);
+- **Tests.** `packages/kernel/haraka/test/admin.test.ts` "operator routes need the admin token from every address";
+  `packages/kernel/haraka/test/admin-token.test.ts` (0600, reuse, four racing processes agree, CLI lookup);
   `http-auth-paths.test.ts` "a loopback peer needs the admin token like any other".
 - **Residual.** Whoever can read the install directory as the server's user is an operator (as with the config and
   the DKIM keys).

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { MilterConnection, milterPlugin, parseSocket } from '@haraka/external'
-import { Client, memoryQueue, start } from '../../packages/haraka/test/support.ts'
+import { Client, memoryQueue, start } from '../../packages/kernel/haraka/test/support.ts'
 import { docker, runDetached } from '../lib/docker.ts'
 
 /** GTUBE, built at run time so this file is no test signature itself. */

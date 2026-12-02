@@ -14,7 +14,7 @@ Shared-file requests: [requests.md](requests.md).
   shared account has none until then); operators resolve grantees in any tenant.
 - `@haraka/core/rights` subpath export for the browser bundles.
 
-Tests: `packages/admin-ui/test/sharing.test.ts` (models, and the client against the real server: a new shared
+Tests: `packages/services/admin-ui/test/sharing.test.ts` (models, and the client against the real server: a new shared
 account in a tenant, a group by address, seen mode, refusals, a user's own delegation), `test/rights-bundle.test.ts`,
 `e2e/sharing.spec.ts` (shared mailbox and delegation in the browser), `conformance/sharing/invariants-kit.ts` (the two
 store fixes, memory/SQLite/Postgres).
@@ -34,7 +34,7 @@ store fixes, memory/SQLite/Postgres).
 - Store fixes found on the way (rows in docs/wp0/changes.md): a grant creates a never-used grantee's account before
   its ShareEvent; a collection's ShareEvent carries its display name.
 
-Tests: `packages/webmail/test/sharing.test.ts` (levels; SharingModel, MailModel and ContactsModel against the real
+Tests: `packages/services/webmail/test/sharing.test.ts` (levels; SharingModel, MailModel and ContactsModel against the real
 suite: folder and calendar shares, notifications, subscribe, delegation with send on behalf delivered with Sender,
 support@ through a group, the directory book), `e2e/suite/sharing.suite.ts` (Playwright on the real suite: alice
 shares a folder and a calendar read-only with bob, bob sees them and cannot change them; delegation and send on
@@ -51,8 +51,8 @@ behalf; support@ used by both; the directory).
 ## Re-run
 
 ```sh
-node --test packages/admin-ui/test/sharing.test.ts packages/admin-ui/test/rights-bundle.test.ts \
-  packages/store/test/sharing-memory.test.ts packages/webmail/test/sharing.test.ts
+node --test packages/services/admin-ui/test/sharing.test.ts packages/services/admin-ui/test/rights-bundle.test.ts \
+  packages/storage/store/test/sharing-memory.test.ts packages/services/webmail/test/sharing.test.ts
 npm run e2e -w @haraka/admin-ui
 npm run e2e:suite -w @haraka/webmail   # sharing.suite.ts among them
 npm run ci

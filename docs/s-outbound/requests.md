@@ -1,6 +1,6 @@
 # s-outbound: requests
 
-## For s-server (composition, `packages/haraka`)
+## For s-server (composition, `packages/kernel/haraka`)
 
 - Compose `outboundService()` from `@haraka/outbound` (it reads `outbound.ini`; needs `queueStoreRef` and
   `dnsServiceRef`; uses `kvServiceRef` and `clockServiceRef` when present; provides `tlsReportsServiceRef`).
@@ -14,7 +14,7 @@
   without its leading space; with `simple` header canonicalization the exact bytes matter.
 - `dkimSignPlugin()` is exported for the default plugin set (`dkim_sign` in config/plugins, `dkim_sign.ini`).
 - `conformance/outbound/memory-queue.ts` is an in-memory `QueueStore` for tests until the FS store lands; the FS store
-  should pass the same scenarios (`packages/outbound/test/memory-queue.test.ts` is a start for a queue conformance kit).
+  should pass the same scenarios (`packages/services/outbound/test/memory-queue.test.ts` is a start for a queue conformance kit).
 
 ## For s-server: mail authentication and filtering
 
@@ -30,10 +30,10 @@
 - `CHANGELOG.md`: `feat(outbound): add outbound delivery service`, `feat(outbound): add DKIM signing plugin`,
   `feat(mailauth): add SPF, DKIM, ARC and DMARC checks`, `feat(rspamd): add Rspamd check and training`,
   `feat(clamav): add ClamAV check`, `fix(core): treat check results as findings`.
-- No `coverage.config.json` change needed; `packages/outbound/src/**` passes 95/95/95.
+- No `coverage.config.json` change needed; `packages/services/outbound/src/**` passes 95/95/95.
 
 ## Adjacent issue (not changed)
 
-- `packages/legacy/src/types/haraka.d.ts` declares `module '@haraka/email-address'` ambiently, which replaces the
+- `packages/kernel/legacy/src/types/haraka.d.ts` declares `module '@haraka/email-address'` ambiently, which replaces the
   package's own `index.d.ts` for the whole `tsc` program (e.g. `parseEnvelope` is invisible). Outbound uses `Address`,
   which both declare. Moving that declaration into a legacy-only `paths` or deleting it would fix it.

@@ -17,7 +17,7 @@ Each row: the decision, why, the main alternative, how to change it.
 | A10 | Default collections come from the groupware store's first `open` of an account (d0-dav D22); quickstart does not pre-create them | the server owns the store; a new account gets them the same way as the first one | open the store from quickstart for the admin | `GroupwareService.open` |
 | A11 | Quickstart writes `autoconfig.ini [dav] url` only for a non-443 HTTPS port | `[main] host` stays the only place the host name is written | always write the URL | `autoconfigSections` |
 | A12 | The e2e test plays the network: a `fetch` for tsdav that sends every host name to the listener, with TLS verified under the URL's host name. The SRV-less case adds the bare domain to the test certificate | tsdav does no DNS; the server only sees Host and SNI, as from a real resolver | real DNS and a hosts file | `conformance/e2e/dav.test.ts` |
-| A13 | `plist` (MIT) parses profiles in the tests; `plutil -lint` (macOS) was run by hand | an independent parser checks the XML and the plist structure | a hand-written parser | `packages/autoconfig/package.json` devDependencies |
+| A13 | `plist` (MIT) parses profiles in the tests; `plutil -lint` (macOS) was run by hand | an independent parser checks the XML and the plist structure | a hand-written parser | `packages/services/autoconfig/package.json` devDependencies |
 
 ## Sources (clean-room)
 

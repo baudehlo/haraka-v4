@@ -23,8 +23,8 @@ vpopmaild commands), its v4 counterpart, and an audit of the whole class. In tri
 ## Re-run
 
 ```sh
-node --test packages/plugin-bundled/test/vpopmaild.test.ts packages/auth/test/control-chars.test.ts \
-  packages/auth/test/sasl.test.ts packages/core/test/line-safe.test.ts packages/smtp/test/client.test.ts \
-  packages/jmap/test/submission-envelope.test.ts
+node --test plugins/plugin-bundled/test/vpopmaild.test.ts packages/services/auth/test/control-chars.test.ts \
+  packages/services/auth/test/sasl.test.ts packages/kernel/core/test/line-safe.test.ts packages/protocols/smtp/test/client.test.ts \
+  packages/protocols/jmap/test/submission-envelope.test.ts
 npm run ci
 ```

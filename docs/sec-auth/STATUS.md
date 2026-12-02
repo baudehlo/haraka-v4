@@ -16,9 +16,9 @@ Security review of authentication and sessions. Findings: [FINDINGS.md](FINDINGS
 ## Re-run
 
 ```sh
-node --test packages/auth/test/tenant-boundary.test.ts packages/auth/test/app-password-limits.test.ts \
-  packages/auth/test/http-auth-paths.test.ts packages/auth/test/account-oracles.test.ts \
-  packages/auth/test/oauth.test.ts packages/auth/test/oidc.test.ts packages/auth/test/web.test.ts \
-  packages/auth/test/directory-basic.test.ts packages/haraka/test/admin-token.test.ts \
-  packages/auth/test/secrets-in-logs.test.ts
+node --test packages/services/auth/test/tenant-boundary.test.ts packages/services/auth/test/app-password-limits.test.ts \
+  packages/services/auth/test/http-auth-paths.test.ts packages/services/auth/test/account-oracles.test.ts \
+  packages/services/auth/test/oauth.test.ts packages/services/auth/test/oidc.test.ts packages/services/auth/test/web.test.ts \
+  packages/services/auth/test/directory-basic.test.ts packages/kernel/haraka/test/admin-token.test.ts \
+  packages/services/auth/test/secrets-in-logs.test.ts
 ```

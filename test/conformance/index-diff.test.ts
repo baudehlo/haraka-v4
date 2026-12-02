@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { sectionRange } from '../../packages/message-index/src/index.ts'
+import { sectionRange } from '../../packages/storage/message-index/src/index.ts'
 import {
   compareMessage,
   container,

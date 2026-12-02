@@ -15,7 +15,7 @@
 - feat(auth): directory CLI (users, domains, aliases)
 - feat(auth): passkey (WebAuthn) sign-in
 
-## s-server (`packages/haraka`)
+## s-server (`packages/kernel/haraka`)
 
 - Compose `authServiceFactory` from `@haraka/auth`. It provides `saslServiceRef`, `directoryServiceRef`,
   `webAuthServiceRef`, `authFailureSinkRef` and `banServiceRef` (from `@haraka/ban`), and mounts `/auth`,
@@ -34,7 +34,7 @@
   2026-11-29 on a copy of the suite: SMTP AUTH PLAIN, SCRAM-SHA-256 and SCRAM-SHA-256-PLUS (tls-exporter) on 465;
   `/auth/login`, `/auth/token` and `/api/v1/directory/principals` on the HTTP listener.
 - CLI: `haraka auth <command>` could call `runAuthCli(argv)` from `@haraka/auth` (usage in `AUTH_USAGE`); today it
-  runs as `node packages/auth/src/cli.ts -c <dir> <command>`.
+  runs as `node packages/services/auth/src/cli.ts -c <dir> <command>`.
 - If the server provides a `kvServiceRef` (Redis), provide it before the auth factory runs: auth uses it for
   sessions and ban counters (`[kv] backend = auto`).
 

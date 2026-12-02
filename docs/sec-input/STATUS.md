@@ -41,5 +41,5 @@ parts, header bytes; linear on hostile headers, addresses, comments, boundaries,
 
 ```sh
 node tools/redos/check.ts                       # the ReDoS gate alone (about 5 s)
-node --test test/tools/redos.test.ts packages/haraka/test/http-limits.test.ts packages/haraka/test/connection-caps.test.ts
+node --test test/tools/redos.test.ts packages/kernel/haraka/test/http-limits.test.ts packages/kernel/haraka/test/connection-caps.test.ts
 ```

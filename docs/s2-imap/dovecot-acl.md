@@ -1,6 +1,6 @@
 # Dovecot black-box differential: ACL and NAMESPACE
 
-`node packages/imap/test/dovecot-acl-diff.ts` starts Dovecot 2.4.5 (`dovecot/dovecot:latest`, config
+`node packages/protocols/imap/test/dovecot-acl-diff.ts` starts Dovecot 2.4.5 (`dovecot/dovecot:latest`, config
 [dovecot-acl.conf](dovecot-acl.conf): ACL plugin, `vfile`, shared namespace `Other Users/$user/`) in a container on
 127.0.0.1:53143 and a createServer with the sharing cast, runs one script as `alice` (owner) and `bob` (grantee `lrs`)
 against both and prints the replies side by side. Run 2026-11-30; Dovecot's source was never read (07 §10a.3).

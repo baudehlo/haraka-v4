@@ -6,7 +6,7 @@ import { withoutCoverage } from '../lib/spawn.ts'
 import { type CrashTarget, storeOps } from '../store/crash-kit.ts'
 import { ALICE, service } from '../store/kit.ts'
 
-const PROCESS = path.join(import.meta.dirname, '..', '..', 'packages', 'store-sqlite', 'src', 'process.ts')
+const PROCESS = path.join(import.meta.dirname, '..', '..', 'packages', 'storage', 'store-sqlite', 'src', 'process.ts')
 
 /**
  * The production shape for new mail: a store process with fullfsync (what gets kill -9'd) under this protocol

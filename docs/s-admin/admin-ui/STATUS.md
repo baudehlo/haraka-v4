@@ -5,8 +5,8 @@ HTTP listener. Decisions: [DECISIONS.md](DECISIONS.md); requests to other owners
 
 Sources read: RFC 9457 (problem details), RFC 6238/4226 (TOTP), RFC 1035 §5.1 (zone files), RFC 7208 §3.3 (TXT
 strings), W3C WebAuthn Level 2, the Prometheus text exposition format 0.0.4, ISO/IEC 18004 (quiet zone; the encoder
-is `uqr`, MIT), the WAI-ARIA authoring practices. In this repo: packages/webmail (D2-D7, D14-D16, service, static,
-build, auth, e2e), packages/auth (web sessions, admin API, WebAuthn), packages/onboard, packages/haraka (admin
+is `uqr`, MIT), the WAI-ARIA authoring practices. In this repo: packages/services/webmail (D2-D7, D14-D16, service, static,
+build, auth, e2e), packages/services/auth (web sessions, admin API, WebAuthn), packages/services/onboard, packages/kernel/haraka (admin
 routes, metrics, service contract). No GPL/AGPL/LGPL/EUPL source was opened.
 
 ## Done
@@ -29,14 +29,14 @@ routes, metrics, service contract). No GPL/AGPL/LGPL/EUPL source was opened.
 
 ## Numbers
 
-- Node: 46 tests in `packages/admin-ui/test` (units, clients against the real server, service, ui-typecheck).
-  Coverage of `packages/admin-ui/src`: 99.9% lines, 98.7% branches, 98.7% functions.
+- Node: 46 tests in `packages/services/admin-ui/test` (units, clients against the real server, service, ui-typecheck).
+  Coverage of `packages/services/admin-ui/src`: 99.9% lines, 98.7% branches, 98.7% functions.
 - Playwright: 23 tests, all passing (about 35 s), Chromium 1.62.0.
 - Bundle: ~97 KB minified JS (Preact + uqr + app), ~7 KB CSS, before compression.
 
 ## Gaps
 
-- (Done in packages/haraka: the core routes take an operator session.) Formerly: the core's queue/explain routes refused the session (requests.md R1): the queue screens work from loopback on an
+- (Done in packages/kernel/haraka: the core routes take an operator session.) Formerly: the core's queue/explain routes refused the session (requests.md R1): the queue screens work from loopback on an
   install without an http.ini admin token, and say why otherwise.
 - "Messages out" is not on the dashboard: outbound exports no metrics yet (R5).
 - Banning an allow-listed or malformed target answers 500 from s-auth (R6); the UI shows "The server answered 500"
@@ -48,8 +48,8 @@ routes, metrics, service contract). No GPL/AGPL/LGPL/EUPL source was opened.
 ## Re-run
 
 ```sh
-node --test --test-concurrency=2 --experimental-test-coverage --test-coverage-include='packages/admin-ui/src/**' \
-  'packages/admin-ui/test/*.test.ts'
+node --test --test-concurrency=2 --experimental-test-coverage --test-coverage-include='packages/services/admin-ui/src/**' \
+  'packages/services/admin-ui/test/*.test.ts'
 npm run e2e -w @haraka/admin-ui     # builds ui-dist, starts the real server on port 0, runs Playwright
 npm run dev -w @haraka/admin-ui     # http://127.0.0.1:31500/admin/, credentials printed at start
 ```

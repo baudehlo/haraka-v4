@@ -2,7 +2,7 @@
 
 ## What was built
 
-`packages/pop3`, private, MIT. Depends on `@haraka/{auth,config,core,store,wire}`; `haraka` is a dev dependency for the
+`packages/protocols/pop3`, private, MIT. Depends on `@haraka/{auth,config,core,store,wire}`; `haraka` is a dev dependency for the
 `ServiceFactory` type only.
 
 | File | What |
@@ -22,12 +22,12 @@ CAPA: `TOP`, `UIDL`, `RESP-CODES`, `AUTH-RESP-CODE`, `PIPELINING`, `IMPLEMENTATI
 `SASL <mechs>`, `STLS`.
 Response codes used: `[AUTH]`, `[SYS/TEMP]`, `[SYS/PERM]`, `[IN-USE]`.
 
-Tests (`packages/pop3/test`, node:test): parser; encoder (dot-stuffing and TOP, every 2- and 3-way chunk split); engine
+Tests (`packages/protocols/pop3/test`, node:test): parser; encoder (dot-stuffing and TOP, every 2- and 3-way chunk split); engine
 (chunk-split invariance of the whole framer over a script with long lines, bare LF, AUTH mode; STLS buffer drop; timers);
 socket sessions over `createWireDriver` with the in-memory store and an in-memory SASL fixture (PLAIN, LOGIN over a
 user → password map, `test/support/sasl.ts`); two sessions on one maildrop; STLS with a certificate made by `openssl` at
 test time, and implicit TLS; store failures through a wrapping `StoreService` seam; log IDs with `assertLogIds` plus
-`cmd_id` checks on JSON log records. Ports 23900-23941. In the full gate (`node tools/coverage/run.ts`) `packages/pop3` is
+`cmd_id` checks on JSON log records. Ports 23900-23941. In the full gate (`node tools/coverage/run.ts`) `packages/protocols/pop3` is
 100% lines, 98.8% branches, 100% functions.
 
 ## Decisions
@@ -70,18 +70,18 @@ test time, and implicit TLS; store failures through a wrapping `StoreService` se
 - No SASL `-PLUS` channel binding test (the fixture has PLAIN and LOGIN only); the `tls` passed to SaslContext is the live one.
 - The `pop3.ini` shape is not in `test/shipped-config.test.ts` (a root file; see Requests).
 - Not run: the whole `npm run ci` in one go. The gates were run one by one; the full coverage run passed its gate but
-  had one failing test outside this package, `packages/store-postgres/test/crash.test.ts` (kill -9, 10 iterations,
+  had one failing test outside this package, `packages/storage/store-postgres/test/crash.test.ts` (kill -9, 10 iterations,
   `{"append":10,"move":12,"flag":5}`), not investigated.
 
 ## Requests (root files I did not edit)
 
 1. `package-lock.json`: add the new workspace. Run `npm install --package-lock-only` at the root; the diff is the
-   `node_modules/@haraka/pop3` link and the `packages/pop3` entry (dependencies above, devDependency `haraka`). Until
+   `node_modules/@haraka/pop3` link and the `packages/protocols/pop3` entry (dependencies above, devDependency `haraka`). Until
    then `npm ci` complains that the lock and `package.json` are out of sync, and `node_modules/@haraka/pop3` must be
-   linked by hand (`ln -s ../../packages/pop3 node_modules/@haraka/pop3`) for `test/workspace-resolution.test.ts`.
+   linked by hand (`ln -s ../../packages/protocols/pop3 node_modules/@haraka/pop3`) for `test/workspace-resolution.test.ts`.
 2. `test/shipped-config.test.ts`: add `['pop3.ini', pop3ConfigShape]` (from `@haraka/pop3`). The same check runs in
-   `packages/pop3/test/service.test.ts` meanwhile.
-3. `packages/haraka`: compose `createPop3Service` and define `[listener:pop3]` (110, STARTTLS-capable) and
+   `packages/protocols/pop3/test/service.test.ts` meanwhile.
+3. `packages/kernel/haraka`: compose `createPop3Service` and define `[listener:pop3]` (110, STARTTLS-capable) and
    `[listener:pop3s]` (995, implicit TLS). If `haraka` takes a runtime dependency on `@haraka/pop3`, keep the pop3 →
    `haraka` edge type-only (it is: `import type`).
 
@@ -89,9 +89,9 @@ test time, and implicit TLS; store failures through a wrapping `StoreService` se
 
 ```sh
 npm ci   # after Request 1; or link node_modules/@haraka/pop3 by hand
-node --test packages/pop3/test/*.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/pop3/src/**' packages/pop3/test/*.test.ts
-node tools/coverage/run.ts        # the full gate; look at the packages/pop3 rows
+node --test packages/protocols/pop3/test/*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/protocols/pop3/src/**' packages/protocols/pop3/test/*.test.ts
+node tools/coverage/run.ts        # the full gate; look at the packages/protocols/pop3 rows
 npm run lint && npm run format:check && npm run typecheck && npm run licences
 ```
 

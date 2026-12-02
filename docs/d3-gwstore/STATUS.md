@@ -1,7 +1,7 @@
 # d3-gwstore STATUS
 
-Branch `d3-gwstore`. Owns the groupware parts of `packages/store/src` (`groupware/`), `packages/store-sqlite`
-(`groupware-tables.ts`, schema v3, the `gw.*` RPC), `packages/store-postgres` (`groupware.ts`, schema v2) and the
+Branch `d3-gwstore`. Owns the groupware parts of `packages/storage/store/src` (`groupware/`), `packages/storage/store-sqlite`
+(`groupware-tables.ts`, schema v3, the `gw.*` RPC), `packages/storage/store-postgres` (`groupware.ts`, schema v2) and the
 groupware kit in `conformance/store/groupware-*.ts`.
 
 ## Done
@@ -26,9 +26,9 @@ groupware kit in `conformance/store/groupware-*.ts`.
 ## Re-run
 
 ```sh
-node --test packages/store/test/groupware-*.test.ts
-node --test packages/store-sqlite/test/groupware.test.ts packages/store-sqlite/test/groupware-crash.test.ts
-node --test packages/store-postgres/test/groupware.test.ts packages/store-postgres/test/groupware-crash.test.ts  # docker postgres:17
-CRASH_ITERATIONS=100 node --test packages/store-sqlite/test/groupware-crash.test.ts
+node --test packages/storage/store/test/groupware-*.test.ts
+node --test packages/storage/store-sqlite/test/groupware.test.ts packages/storage/store-sqlite/test/groupware-crash.test.ts
+node --test packages/storage/store-postgres/test/groupware.test.ts packages/storage/store-postgres/test/groupware-crash.test.ts  # docker postgres:17
+CRASH_ITERATIONS=100 node --test packages/storage/store-sqlite/test/groupware-crash.test.ts
 npm run ci
 ```

@@ -1,6 +1,6 @@
 # BURL (RFC 4468) and URLAUTH: notes for submission (s-server)
 
-IMAP side, built in `packages/imap`: GENURLAUTH, URLFETCH and RESETKEY (RFC 4467) with the INTERNAL mechanism, and a
+IMAP side, built in `packages/protocols/imap`: GENURLAUTH, URLFETCH and RESETKEY (RFC 4467) with the INTERNAL mechanism, and a
 function submission can call directly instead of logging in to IMAP.
 
 ## What submission does for `BURL <url> [LAST]`

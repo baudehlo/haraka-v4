@@ -19,7 +19,7 @@ time.sleep(20)
 res = {'pass': 0, 'fail': 0, 'hang': 0, 'max_s': 0, 'overlapping_ci': 0}
 for i in range(1, 201):
     t = time.time()
-    p = subprocess.Popen(['node', '--test', '--test-timeout=60000', 'packages/wire/test/driver.test.ts', 'packages/wire/test/proxy.test.ts'],
+    p = subprocess.Popen(['node', '--test', '--test-timeout=60000', 'packages/protocols/wire/test/driver.test.ts', 'packages/protocols/wire/test/proxy.test.ts'],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         out, _ = p.communicate(timeout=120)

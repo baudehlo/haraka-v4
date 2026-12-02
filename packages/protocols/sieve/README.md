@@ -1,0 +1,87 @@
+# @haraka/sieve
+
+The Sieve language (RFC 5228 and extensions) and everything that runs it: a sans-IO parser, compiler and interpreter,
+the delivery runner for `@haraka/deliver`, script storage, vacation, SRS forwarding and the JMAP Sieve methods. The
+runner executes in the server process inside the local delivery step; ManageSieve (`@haraka/managesieve`) and JMAP
+(`@haraka/jmap`) edit scripts through the same script store.
+
+## What it does
+
+- Lexer and generic parser per RFC 5228 §8 (quoted strings, `text:` blocks, comments, K/M/G numbers), then a
+  table-driven compile that checks every command and test against its extension. Errors carry line and column;
+  `compile()` never throws.
+- Interpreter: implicit keep, stop, if/elsif/else, match variables, flags, editheader on a run-local header copy,
+  include with loop and depth detection, the action conflict rules; a runtime error falls back to implicit keep.
+- Extensions: fileinto, reject, ereject, envelope, encoded-character, imap4flags, variables, relational, body,
+  vacation, vacation-seconds, copy, mailbox, special-use, date, index, editheader, include, duplicate, spamtest,
+  spamtestplus, virustest, regex (draft), subaddress, enotify (mailto), extlists, ihave, environment, and the
+  comparators `i;octet`, `i;ascii-casemap`, `i;ascii-numeric`, `i;unicode-casemap`.
+- Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth and variable length; `:regex` and
+  `:matches` run on RE2 (`re2js`) in linear time.
+- Delivery (`createSieveRunner`): the account's active script, vacation (RFC 5230 checks, `<>` sender, NOTIFY=NEVER,
+  per handle and sender tracking), mailto notifications, duplicate tracking, the JMAP VacationResponse, a redirect
+  loop guard; spam and virus scores from the check findings. With `shared`, `mailboxexists` on another account's
+  mailbox is true where the script owner holds `p` (SH36, RFC 5490 §3.1).
+- Forwarding: redirects and vacation replies go to the outbound queue (`local` class for our own domains, `remote`
+  otherwise), with SRS0/SRS1 rewriting of the sender when an SRS secret is set; `srsReverse` maps bounces back. The
+  sender of a message whose envelope sender was not verified gets an SRS address under a derived key (same format);
+  `srsLookup` tells it apart, so the SMTP session can refuse bounces to it (docs/x-backscatter D7).
+- Before acceptance: the runner's `refusal(script, input)` reports the script's `reject`/`ereject` without side
+  effects (no vacation, notify or duplicate tracking); `SieveInput.autoReply: false` sends no vacation response (an
+  unverified sender).
+- Script storage in account METADATA under `/private/vendor/haraka/sieve`, with RFC 5804 response codes as error
+  codes and quotas (scripts, bytes, name length).
+- JMAP Sieve: `SieveScript/get`, `/set` (activate/deactivate on success), `/query`, `/validate`.
+
+## Public API
+
+- Language: `tokenize`, `parseScript`, `compile`, `run`, `matchOne`, `compare`, `SieveMessage`, `EXTENSIONS`,
+  `validScriptName`, `DEFAULT_PARSE_LIMITS`, `DEFAULT_COMPILE_LIMITS`, `DEFAULT_RUN_LIMITS`, `SieveSyntaxError`,
+  `SieveRuntimeError`; types `SieveEnvironment` (the seams: duplicate, mailbox checks, include, spam/virus, lists,
+  environment), `SieveResult`.
+- Static checks: `sendingCommands(script)` (every `redirect`, `vacation`, mailto `notify`, `reject` and `ereject`, in
+  every branch, with its position) and `includedScripts(script)`; `@haraka/mcp` refuses such scripts without
+  `mail:send`.
+- Storage: `sieveScriptStoreRef` (provided by `@haraka/managesieve`), `metadataScriptStore`, `ScriptStore`,
+  `ScriptError`, `checkName`, `DEFAULT_SCRIPT_LIMITS` (256 KiB, 64 scripts, 512-byte names), `SIEVE_METADATA_ROOT`.
+- Delivery: `createSieveRunner`, `sieveDeliverySeams({ services, me, log, srs?, runner? })` (the deliver step's
+  `sieve` and `forward` seams from `storeServiceRef`, `queueStoreRef`, `directoryServiceRef` and
+  `sieveScriptStoreRef`), `defaultSpam`, `defaultVirus`, `JMAP_VACATION_ENTRY`, `metadataTrackingStore`.
+- Messages: `vacationReply`, `vacationRefusal`, `notifyMessage`, `createQueueForward`, `createQueueSender`,
+  `REDIRECT_HEADER`, `srsForward`, `srsReverse`.
+- JMAP: `sieveMethods`, `sieveCapabilities`, `JMAP_SIEVE_CAPABILITY`.
+
+## Configuration
+
+None of its own. The server's `deliver` service passes `deliver.ini [srs] secret` (SRS for redirects and forwards).
+
+## Standards
+
+RFC 5228, 5229 (variables), 5230 (vacation), 5231 (relational), 5232 (imap4flags), 5233 (subaddress), 5173 (body),
+5183 (environment), 5235 (spamtest, virustest), 5260 (date, index), 5293 (editheader), 5429 (reject, ereject), 5435
+and 5436 (enotify, mailto), 5463 (ihave), 5490 (mailbox), 5804 (response codes), 6131 (vacation-seconds), 6134
+(extlists), 6609 (include), 7352 (duplicate), 8579 (special-use), 9661 (JMAP Sieve), 4790 and 5051 (comparators),
+3894 (copy), 3834 (vacation responses), draft-ietf-sieve-regex-01.
+
+## Depends on / used by
+
+- Depends on: `@haraka/core`, `@haraka/store`, `@haraka/queue`, `@haraka/deliver`, `@haraka/message-index`,
+  `@haraka/auth`; `re2js` (MIT).
+- Used by: `haraka` (deliver service, inbound `srsReverse`), `managesieve`, `jmap`.
+
+## Tests
+
+```sh
+node --test 'packages/protocols/sieve/test/**/*.test.ts'
+```
+
+`golden.test.ts` runs the cases in `conformance/sieve/golden.ts`, written from the RFC examples; `fuzz.test.ts` checks
+that compile and run never throw and that the step budget holds; `delivery.test.ts` runs end to end through
+`createDeliverService`.
+
+## Limits and gaps
+
+- Not implemented: mime/foreverypart/extracttext, metadata/servermetadata, imapsieve, `redirect :list`, the
+  `:notify`/`:ret` DSN tags on redirect, enotify methods other than mailto, extlists back ends (seam only).
+
+Details: [docs/s-sieve/STATUS.md](../../../docs/s-sieve/STATUS.md), [docs/s-sieve/DECISIONS.md](../../../docs/s-sieve/DECISIONS.md).

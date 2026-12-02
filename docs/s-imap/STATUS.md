@@ -1,7 +1,7 @@
 # s-imap STATUS
 
-Branch `s-imap`. Packages: `packages/imap` (engine, session, handler, service; the framer/parser/encoder from t2-imap),
-`packages/pop3` (built by the sub-agent s-imap-pop3, [pop3.md](pop3.md)), COMPRESS=DEFLATE in `packages/wire`
+Branch `s-imap`. Packages: `packages/protocols/imap` (engine, session, handler, service; the framer/parser/encoder from t2-imap),
+`packages/protocols/pop3` (built by the sub-agent s-imap-pop3, [pop3.md](pop3.md)), COMPRESS=DEFLATE in `packages/protocols/wire`
 ([compress.md](compress.md)), `conformance/imap/` (server under test, LMTP, crash/model/diff wiring). Decisions:
 [DECISIONS.md](DECISIONS.md). Requests for shared files: [requests.md](requests.md).
 
@@ -41,7 +41,7 @@ Branch `s-imap`. Packages: `packages/imap` (engine, session, handler, service; t
 | Crash, 300 × kill -9 (sqlite, `verify` after each) | 0 failures |
 | Model tests | store model 200 × 30 steps; session-timing model (4 sessions, plain/CONDSTORE/QRESYNC) 200 × 40 on memory and sqlite: pass; CI version in conformance-model.test.ts. Details: [conformance.md](conformance.md) |
 | 100k mailbox, store-sqlite | SELECT rev2 24 ms (budget 50), rev1 SELECT reads `firstUnseen` from the status; header SEARCH 68–138 ms (200); `UID FETCH 1:* (FLAGS)` longest block ~6 ms at load 45 (5; store steps ≤ 2.3 ms CPU, the rest is session work and load); idle session 10–12 KB RSS (20). [perf.md](perf.md), [store-perf.md](store-perf.md) |
-| Coverage | `npm run ci` coverage gate (packages/imap ≥ 95/95/95; framer/parser/encoder 100%) |
+| Coverage | `npm run ci` coverage gate (packages/protocols/imap ≥ 95/95/95; framer/parser/encoder 100%) |
 
 ## Gaps
 

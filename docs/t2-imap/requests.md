@@ -9,7 +9,7 @@
   "imap:corpus": "node tools/imap-corpus/harvest.ts"
   ```
 - `package.json` devDependencies: `"imap-handler": "1.4.0"` (MIT). `conformance/imap/fuzz.ts` imports it. Today it
-  resolves only because `imapkit` (a devDependency of `packages/imap`) depends on it and npm hoists it.
+  resolves only because `imapkit` (a devDependency of `packages/protocols/imap`) depends on it and npm hoists it.
 - `CHANGELOG.md`:
   - `feat(imap): framer, parser and encoder`
   - `test(imap): RFC corpus, fuzz and Dovecot oracles`

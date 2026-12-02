@@ -102,13 +102,13 @@ the transaction id (`<conn>.<n>`), so its lines carry `conn`-derived `txn_id` an
 
 ## Numbers
 
-48 tests, about 0.5 s. Coverage of `packages/deliver/src`: lines 99.7%, branches 97.3%, functions 98.3%.
+48 tests, about 0.5 s. Coverage of `packages/services/deliver/src`: lines 99.7%, branches 97.3%, functions 98.3%.
 
 ## Re-run
 
 ```sh
-node --test packages/deliver/test/*.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/deliver/src/**' packages/deliver/test/*.test.ts
+node --test packages/services/deliver/test/*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/services/deliver/src/**' packages/services/deliver/test/*.test.ts
 ```
 
 Tests listen on 127.0.0.1 ports 21900-21999.

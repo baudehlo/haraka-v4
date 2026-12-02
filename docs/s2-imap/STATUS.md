@@ -22,16 +22,16 @@ Branch `s2-imap`. WP-S2 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7:
 
 ## Numbers
 
-- Matrix: `packages/imap/test/sharing-matrix.test.ts` runs all 35 IMAP rows of `ENFORCEMENT_MATRIX`, 300 cases of
+- Matrix: `packages/protocols/imap/test/sharing-matrix.test.ts` runs all 35 IMAP rows of `ENFORCEMENT_MATRIX`, 300 cases of
   `expandMatrix()`, over IMAP against a createServer (store + IMAP + directory), on the memory store and on store-sqlite
   in process: all pass.
-- `packages/imap/test/sharing-session.test.ts`: 20 tests (invariants 2, 3, 4, 7, 10 and the IMAP surfaces);
-  `packages/pop3/test/sharing.test.ts`: invariant 5.
+- `packages/protocols/imap/test/sharing-session.test.ts`: 20 tests (invariants 2, 3, 4, 7, 10 and the IMAP surfaces);
+  `packages/protocols/pop3/test/sharing.test.ts`: invariant 5.
 - imaptest has no ACL or NAMESPACE scripts (none in its src/tests). Its compliance run after the change (memory store,
   solo sharing): base protocol 0/460 failed, extensions 7/357, all `uidbatches`, as before.
 - Dovecot 2.4.5 black-box differential for ACL/NAMESPACE: [dovecot-acl.md](dovecot-acl.md) (every difference is a
   recorded choice).
-- packages/imap coverage (package tests only): lines 99.6%, branches 95.8%, functions 97.1%.
+- packages/protocols/imap coverage (package tests only): lines 99.6%, branches 95.8%, functions 97.1%.
 
 ## Gaps
 
@@ -42,9 +42,9 @@ Branch `s2-imap`. WP-S2 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7:
 ## Re-run
 
 ```sh
-node --test packages/imap/test/sharing-matrix.test.ts packages/imap/test/sharing-session.test.ts \
-  packages/pop3/test/sharing.test.ts
-node --test 'packages/imap/test/**/*.test.ts'
-node packages/imap/test/dovecot-acl-diff.ts   # Docker
+node --test packages/protocols/imap/test/sharing-matrix.test.ts packages/protocols/imap/test/sharing-session.test.ts \
+  packages/protocols/pop3/test/sharing.test.ts
+node --test 'packages/protocols/imap/test/**/*.test.ts'
+node packages/protocols/imap/test/dovecot-acl-diff.ts   # Docker
 npm run ci
 ```

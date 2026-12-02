@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { logger, registry } from '@haraka/legacy'
+import { queueStoreRef } from '@haraka/queue'
+import { createServer } from '../src/create-server.ts'
+import type { Server } from '../src/server.ts'
+import { Client, recordSink } from './support.ts'
+
+const PLUGINS: Record<string, string> = {
+  'old_policy.js': `
+exports.register = function () {
+  this.register_hook('rcpt', 'check_rcpt')
+  this.register_hook('init_master', 'boot')
+}
+exports.boot = function (next, server) { server.notes.booted = 'yes'; next() }
+exports.check_rcpt = function (next, connection, params) {
+  const rcpt = params[0]
+  connection.results.add(this, { pass: 'seen' })
+  this.loginfo('checking ' + rcpt.address)
+  if (rcpt.user === 'denied') return next(DENY, 'not this one')
+  if (rcpt.user === 'soft') return next(DENYSOFT)
+  if (rcpt.user === 'drop') return next(DENYDISCONNECT, 'dropping you')
+  if (rcpt.host === 'example.com') return next(OK)
+  next()
+}
+exports.hook_mail = function (next, connection, params) {
+  connection.notes.mail_seen = params[0].address
+  if (params[0].user === 'disc') return next(DISCONNECT)
+  if (params[0].user === 'throws') throw new Error('legacy boom')
+  next()
+}
+exports.hook_unrecognized_command = function (next, connection, params) {
+  if (params[0].toUpperCase() !== 'XPING') return next()
+  connection.respond(250, 'PONG')
+  next(OK)
+}
+exports.hook_data = function (next, connection) {
+  connection.transaction.parse_body = true
+  next()
+}
+exports.hook_data_post = function (next, connection) {
+  const txn = connection.transaction
+  txn.notes.body_text = txn.body && txn.body.bodytext
+  txn.notes.children = txn.body && txn.body.children.length
+  const subject = txn.header.get('Subject').trim()
+  txn.add_header('X-Legacy-Subject', subject.toUpperCase())
+  txn.message_stream.get_data(function (data) {
+    txn.notes.size_seen = data.length
+    if (/reject me/.test(data.toString())) return next(DENY, 'content refused')
+    next()
+  })
+}
+exports.hook_queue = function (next, connection) {
+  const txn = connection.transaction
+  server.notes.last = { body_text: txn.notes.body_text, children: txn.notes.children, from: txn.mail_from.address, to: txn.rcpt_to.map((r) => r.address), size: txn.notes.size_seen, mail_seen: connection.notes.mail_seen, header: txn.header.get('X-Legacy-Subject').trim() }
+  next(OK, 'legacy queued it')
+}
+`,
+  'old_extras.js': `
+exports.register = function () { this.timeout = 0.2 }
+exports.hook_lookup_rdns = function (next) { next(OK, 'rdns.from.plugin') }
+exports.hook_capabilities = function (next, connection) { connection.capabilities.push('XLEGACY'); next() }
+exports.hook_queue_ok = function (next, connection, msg) { server.notes.queue_ok = msg; next() }
+exports.hook_disconnect = function (next, connection) { server.notes.disconnected = connection.uuid; next() }
+exports.hook_noop = function (next) { next(OK) }
+exports.hook_vrfy = function () {}
+exports.hook_frobnicate = function (next) { next() }
+exports.hook_rset = function (next) { next(DENY) }
+exports.hook_helo = function (next, connection, host) {
+  if (host === 'odd.verdict') return next(1)
+  if (host === 'bye.now') return connection.disconnect()
+  next()
+}
+exports.hook_rcpt_ok = function (next, connection, rcpt) {
+  if (rcpt.user === 'okdeny') return next(DENY, 'rcpt_ok says no')
+  next()
+}
+exports.hook_unrecognized_command = function (next, connection, params) {
+  if (params[0].toUpperCase() === 'XSILENT') return next(OK)
+  if (params[0].toUpperCase() === 'XCB') return connection.respond(250, ['multi', 'line'], () => next(OK))
+  next()
+}
+`,
+  'node_modules/haraka-plugin-pkgtest/package.json': '{"name":"haraka-plugin-pkgtest","main":"index.js"}',
+  'node_modules/haraka-plugin-pkgtest/index.js': `
+exports.hook_data_post = function (next, connection) {
+  connection.auth_results('pkgtest=pass')
+  connection.transaction.rcpt_to.push(new (require('@haraka/email-address').Address)('<pushed@example.com>'))
+  next()
+}
+exports.hook_queue = function (next, connection) {
+  if (/quiet/.test(connection.transaction.header.get('Subject'))) return next(OK)
+  next()
+}
+`,
+  'old_send.js': `
+const outbound = require('./outbound')
+exports.hook_data_post = function (next, connection) {
+  const txn = connection.transaction
+  if (!/send three/.test(txn.header.get('Subject'))) return next()
+  const done = []
+  const cb = (code, msg) => {
+    done.push(code + ' ' + msg)
+    if (done.length === 3) { server.notes.sent = done; next() }
+  }
+  outbound.send_email('a@b.test', 'local@example.com', 'Subject: s1\\n\\nstring body', cb)
+  outbound.send_email({ address: 'a@b.test' }, ['far@remote.test'], Buffer.from('Subject: s2\\r\\n\\r\\nbuffer body'), cb)
+  outbound.send_email('a@b.test', '<far2@remote.test>', txn.message_stream, cb)
+}
+`,
+  'old_connect.js': `
+exports.hook_connect = function (next, connection) {
+  if (connection.remote.ip === '127.0.0.2') return next(DENY, 'no thanks')
+  next()
+}
+`,
+}
+
+describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
+  let root: string
+  let server: Server
+  let port: number
+  const log = recordSink()
+  const sink = logger.sink
+  before(async () => {
+    const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
+    fs.mkdirSync(work, { recursive: true })
+    root = fs.mkdtempSync(path.join(work, 'legacy-'))
+    fs.mkdirSync(path.join(root, 'config'))
+    fs.mkdirSync(path.join(root, 'plugins'))
+    for (const [f, src] of Object.entries(PLUGINS)) {
+      const at = f.startsWith('node_modules/') ? path.join(root, f) : path.join(root, 'plugins', f)
+      fs.mkdirSync(path.dirname(at), { recursive: true })
+      fs.writeFileSync(at, src)
+    }
+    fs.writeFileSync(path.join(root, 'config', 'plugins'), 'old_connect\nold_extras\npkgtest\nold_policy\nold_send\n')
+    fs.writeFileSync(path.join(root, 'config', 'me'), 'legacy.test\n')
+    fs.writeFileSync(path.join(root, 'config', 'http.ini'), '[main]\nenabled=false\n')
+    fs.writeFileSync(
+      path.join(root, 'config', 'smtp.ini'),
+      '[main]\nhost_list=example.com\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
+    )
+    process.env.HARAKA = root
+    process.env.HARAKA_TEST_ROOT = root
+    logger.sink = (line) => log.write({ time: Date.now(), level: 'info', msg: line })
+    server = await createServer({ config: { dir: path.join(root, 'config') }, log: { sinks: [log], level: 'info' } })
+    const listeners = await server.listen()
+    port = listeners[0]?.info.port ?? 0
+  })
+  after(async () => {
+    await server?.close()
+    logger.sink = sink
+    delete process.env.HARAKA
+    delete process.env.HARAKA_TEST_ROOT
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it('maps verdicts through the v3 reply table, keeps v3 shapes, notes and headers', async () => {
+    const c = await Client.connect(port)
+    assert.match(await c.read(), /^220 legacy\.test /)
+    const ehlo = await c.send('EHLO client.test')
+    assert.match(ehlo, /Hello rdns\.from\.plugin \[127\.0\.0\.1\]/)
+    assert.match(ehlo, /250 XLEGACY$/)
+    assert.equal(await c.send('NOOP'), '250 2.0.0 OK')
+    assert.equal(await c.send('VRFY x'), '451 4.3.0 Temporary failure, try again later')
+    assert.match(await c.send('HELO odd.verdict'), /^250 /)
+    assert.equal(await c.send('XSILENT'), '500 Unrecognized command')
+    assert.equal(await c.send('XCB'), '250-multi\n250 line')
+    const ehlo2 = await c.send('EHLO client.test')
+    assert.match(ehlo2, /^250-/)
+    assert.equal(await c.send('MAIL FROM:<disc@b.test>'), '250 2.1.0 <disc@b.test> OK')
+    assert.equal(await c.send('RSET'), '250 2.0.0 OK')
+    assert.equal(await c.send('MAIL FROM:<a@b.test>'), '250 2.1.0 <a@b.test> OK')
+    assert.equal(await c.send('RCPT TO:<denied@example.com>'), '550 5.7.1 not this one')
+    assert.equal(await c.send('RCPT TO:<soft@example.com>'), '450 4.7.1 <soft@example.com> denied')
+    assert.equal(await c.send('RCPT TO:<x@nowhere.test>'), '550 5.7.1 I cannot deliver mail for <x@nowhere.test>')
+    assert.equal(await c.send('RCPT TO:<x@example.com>'), '250 2.1.5 <x@example.com> OK')
+    assert.equal(await c.send('RCPT TO:<okdeny@example.com>'), '550 5.7.1 rcpt_ok says no')
+    assert.equal(await c.send('XPING'), '250 PONG')
+    assert.equal(await c.send('DATA'), '354 go ahead, make my day')
+    c.write('Subject: hi there\r\n\r\nbody\r\n.\r\n')
+    assert.equal(await c.read(), '250 2.0.0 legacy queued it')
+    const last = (registry.server.notes as Record<string, unknown>).last as Record<string, unknown>
+    assert.deepEqual(last.to, ['x@example.com', 'pushed@example.com'])
+    assert.equal(last.from, 'a@b.test')
+    assert.equal(last.header, 'HI THERE')
+    assert.match(String(last.body_text), /^body/)
+    assert.equal(last.children, 0)
+    assert.equal(last.mail_seen, 'a@b.test')
+    assert.ok((last.size as number) > 20)
+    assert.equal((registry.server.notes as Record<string, unknown>).booted, 'yes')
+    assert.equal(await c.send('MAIL FROM:<a@b.test>'), '250 2.1.0 <a@b.test> OK')
+    await c.send('RCPT TO:<x@example.com>')
+    await c.send('DATA')
+    c.write('Subject: s\r\n\r\nreject me\r\n.\r\n')
+    assert.equal(await c.read(), '550 5.7.1 content refused')
+    assert.equal(await c.send('MAIL FROM:<a@b.test> SMTPUTF8'), '250 2.1.0 <a@b.test> OK')
+    await c.send('RCPT TO:<x@example.com>')
+    await c.send('DATA')
+    c.write('Subject: quiet\r\n\r\nb\r\n.\r\n')
+    assert.match(await c.read(), /^250 2\.0\.0 Message Queued \(/)
+    await c.send('MAIL FROM:<a@b.test>')
+    await c.send('RCPT TO:<x@example.com>')
+    await c.send('DATA')
+    c.write('Subject: send three\r\n\r\nb\r\n.\r\n')
+    assert.match(await c.read(), /^250 /)
+    const sent = (registry.server.notes as Record<string, unknown>).sent as string[]
+    assert.equal(sent.length, 3)
+    for (const line of sent) assert.match(line, /^906 queued as /)
+    const q = server.services.get(queueStoreRef)
+    const classes = (await q.list({}, { limit: 50 })).items.map(
+      (i) => `${i.destination.class}:${i.rcpts[0]?.address.address}`,
+    )
+    for (const want of ['local:local@example.com', 'remote:far@remote.test', 'remote:far2@remote.test'])
+      assert.ok(classes.includes(want), classes.join(' '))
+    assert.equal(await c.send('MAIL FROM:<throws@b.test>'), '451 4.3.0 Temporary failure, try again later')
+    assert.equal(await c.send('MAIL FROM:<a@b.test>'), '250 2.1.0 <a@b.test> OK')
+    assert.equal(await c.send('RCPT TO:<drop@example.com>'), '550 5.7.1 dropping you')
+    await c.closed
+    const bye = await Client.connect(port)
+    await bye.read()
+    bye.write('HELO bye.now\r\n')
+    await bye.closed
+    const notes = registry.server.notes as Record<string, unknown>
+    assert.ok('queue_ok' in notes)
+    for (let i = 0; i < 50 && notes.disconnected === undefined; i++) await new Promise((r) => setTimeout(r, 10))
+    assert.match(String(notes.disconnected), /^[0-9A-F-]{36}$/)
+    const lines = log.records.map((r) => r.msg)
+    const checking = lines.find((l) => l.includes('checking x@example.com')) ?? ''
+    assert.match(checking, /^\[INFO\] \[[0-9A-F-]+\.\d+\] \[old_policy\] checking x@example\.com$/)
+  })
+})

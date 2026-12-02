@@ -15,7 +15,7 @@
 
 ## Shared files touched (minimal)
 
-- packages/core/package.json: new export `./public-net`; packages/core/src/public-net.ts (new).
-- packages/haraka/src/http.ts: `BASELINE` headers in `sendResponse`.
-- packages/haraka/src/create-server.ts: `loopbackRequest` for token-less operator routes.
-- packages/haraka/src/smtp/session.ts: `#tlsUp` resets AUTH-granted relaying.
+- packages/kernel/core/package.json: new export `./public-net`; packages/kernel/core/src/public-net.ts (new).
+- packages/kernel/haraka/src/http.ts: `BASELINE` headers in `sendResponse`.
+- packages/kernel/haraka/src/create-server.ts: `loopbackRequest` for token-less operator routes.
+- packages/kernel/haraka/src/smtp/session.ts: `#tlsUp` resets AUTH-granted relaying.

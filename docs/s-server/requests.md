@@ -14,7 +14,7 @@
 
 ## package.json (root scripts)
 
-- `"dev:suite": "node packages/haraka/src/cli.ts -c examples/suite"` — SMTP 21025/21587/21465, LMTP 21024, HTTP
+- `"dev:suite": "node packages/kernel/haraka/src/cli.ts -c examples/suite"` — SMTP 21025/21587/21465, LMTP 21024, HTTP
   (JMAP, admin) 21080; data under `.work/suite`.
 - `"conformance:server-crash": "node conformance/server/crash.ts"`
 - `"bench:v4": "node bench/v4-setup.ts && node bench/v4-run.ts"` (after `npm run bench:setup`)

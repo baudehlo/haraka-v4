@@ -1,6 +1,6 @@
 # s-jmap status
 
-Package `packages/jmap` (`@haraka/jmap`): the JMAP server as a `ServiceFactory` (`jmapService`, `jmapServiceFactory`)
+Package `packages/protocols/jmap` (`@haraka/jmap`): the JMAP server as a `ServiceFactory` (`jmapService`, `jmapServiceFactory`)
 with HTTP mounts `/.well-known/jmap`, `/jmap/session`, `/jmap/api`, `/jmap/upload`, `/jmap/download`,
 `/jmap/eventsource`, `/jmap/ws`. Decisions: [DECISIONS.md](DECISIONS.md). Requests to other owners:
 [requests.md](requests.md).
@@ -27,12 +27,12 @@ with HTTP mounts `/.well-known/jmap`, `/jmap/session`, `/jmap/api`, `/jmap/uploa
 - RFC 9610 Contacts: AddressBook get/changes/set (default book, onSuccessSetIsDefault, onDestroyRemoveContents), ContactCard get/changes/query (every filter, RFC 9610 §3.3.1 phrase/token matching)/queryChanges/set; JSContact Card checks (RFC 9553).
 - Store (now owned by s-jmap): tombstones carry EMAILIDs, `updateMailbox`, `setMetadata` MODSEQ, threading N5 plus `ThreadAssigner`.
 - Auth seam: Bearer token map, directory Basic/Bearer; s-auth's request verifier plugs in as an authenticator.
-- Store threading (decision N5) in `packages/store/src/service.ts` (`threadIdFor`).
+- Store threading (decision N5) in `packages/storage/store/src/service.ts` (`threadIdFor`).
 
 ## Numbers (2026-11-29)
 
-- 233 tests in `packages/jmap/test` (HTTP end to end on the in-memory store, plus unit tests), about 3 s.
-- Coverage of `packages/jmap/src`: 99.6% lines, 96.9% branches, 97.2% functions.
+- 233 tests in `packages/protocols/jmap/test` (HTTP end to end on the in-memory store, plus unit tests), about 3 s.
+- Coverage of `packages/protocols/jmap/src`: 99.6% lines, 96.9% branches, 97.2% functions.
 - Interop: jmap-client-ts 1.0.0 (MIT, dev dependency) runs session, Mailbox, Email query/get/set/changes against the
   server (`test/client.test.ts`).
 - Suite smoke run (examples/suite copied to /tmp with ports 25025/25080 and `@haraka/jmap` in config/services): the
@@ -52,6 +52,6 @@ with HTTP mounts `/.well-known/jmap`, `/jmap/session`, `/jmap/api`, `/jmap/uploa
 ## Re-run
 
 ```sh
-node --test packages/jmap/test/*.test.ts packages/jmap/test/push/*.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/jmap/src/**' packages/jmap/test/*.test.ts packages/jmap/test/push/*.test.ts
+node --test packages/protocols/jmap/test/*.test.ts packages/protocols/jmap/test/push/*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/protocols/jmap/src/**' packages/protocols/jmap/test/*.test.ts packages/protocols/jmap/test/push/*.test.ts
 ```

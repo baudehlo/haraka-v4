@@ -28,7 +28,7 @@ Missed in some runs only, or reached only by a property test, and now covered by
 | `groupware/src/codec/vcard.ts:336` | 3.0 `VALUE=date` / `date-time` names | `codec-examples.test.ts` |
 | `groupware/src/codec/vtimezone.ts:112` | irregular transitions before a yearly tail | `codec-examples.test.ts` |
 
-The groupware tests now reach 100% of `packages/groupware/src` without the property and oracle tests. The reported
+The groupware tests now reach 100% of `packages/storage/groupware/src` without the property and oracle tests. The reported
 `jscontact-out.ts:354` and `jscontact-in.ts:196` were not missed in any run here; example tests on main already reach
 them. IMAP property tests pin their seeds; SMTP reaches 100% without its property tests. No other 100%-list file
 varied across the full runs.
@@ -43,7 +43,7 @@ varied across the full runs.
 ## 3. Store drain
 
 `storeService` drain closes the `StoreClient`, then the store processes (D: F5). Test:
-`packages/haraka/test/store-service.test.ts` (no pipe handle left after drain). It also passes without the change:
+`packages/kernel/haraka/test/store-service.test.ts` (no pipe handle left after drain). It also passes without the change:
 since x-fixes X1 the store process ends client connections itself, so the change only removes that dependency.
 
 ## 4. FS queue: "a second store sees … through the directory watch" (parent's item)
@@ -86,7 +86,7 @@ the same commit.
 
 ## Also fixed
 
-- `packages/haraka/test/cli.test.ts` supervisor test: it read the SIGHUP file once one reuseport worker had written
+- `packages/kernel/haraka/test/cli.test.ts` supervisor test: it read the SIGHUP file once one reuseport worker had written
   (`11`), failed under load, and left its workers running; they held the runner's stdout and `npm run ci` hung. It now
   waits for both workers and stops the supervisor in `finally`.
 
@@ -99,6 +99,6 @@ the same commit.
 
 - Gate: `npm run test:coverage`.
 - Seed sweep: preload `fc.configureGlobal({ seed: Number(process.env.XF_SEED) })` with `NODE_OPTIONS=--import=…`, then
-  `node tools/coverage/run.ts --lcov <file> 'packages/groupware/test/**/*.test.ts' 'packages/store/test/**/*.test.ts'`
+  `node tools/coverage/run.ts --lcov <file> 'packages/storage/groupware/test/**/*.test.ts' 'packages/storage/store/test/**/*.test.ts'`
   per seed and compare the `BRDA`/`DA` zero lines.
-- Queue under load: `node --test --test-force-exit packages/queue/test/fs-store.test.ts` in a loop beside `npm run ci`.
+- Queue under load: `node --test --test-force-exit packages/storage/queue/test/fs-store.test.ts` in a loop beside `npm run ci`.

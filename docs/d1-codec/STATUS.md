@@ -1,6 +1,6 @@
 # d1-codec STATUS
 
-Branch `d1-codec`. Owns `packages/groupware/src/codec/**`, its tests (`packages/groupware/test/codec-*.test.ts`,
+Branch `d1-codec`. Owns `packages/storage/groupware/src/codec/**`, its tests (`packages/storage/groupware/test/codec-*.test.ts`,
 `test/support/codec.ts`, `test/fixtures/rfc-corpus.json`) and `docs/d1-codec/**`. Docs: [README.md](README.md),
 [DECISIONS.md](DECISIONS.md), [requests.md](requests.md).
 
@@ -22,7 +22,7 @@ Branch `d1-codec`. Owns `packages/groupware/src/codec/**`, its tests (`packages/
 
 ## Numbers
 
-- 461 tests in `packages/groupware/test` (codec: 450), all green; `packages/groupware/src/**` at 100% lines, branches
+- 461 tests in `packages/storage/groupware/test` (codec: 450), all green; `packages/storage/groupware/src/**` at 100% lines, branches
   and functions (it is on the 100% list).
 - RFC corpus: 7 RFC 5545 calendars, 96 RFC 5545 property/RRULE examples, 15 RFC 6350 and 2 RFC 2426 vCards, 71 RFC 6350 and 31
   RFC 2426 property examples round-trip (one RFC 5545 erratum is refused); the 79 conversion figures of
@@ -45,7 +45,7 @@ Branch `d1-codec`. Owns `packages/groupware/src/codec/**`, its tests (`packages/
 ## Re-run
 
 ```sh
-node --test 'packages/groupware/test/*.test.ts'
-node --test --experimental-test-coverage --test-coverage-include='packages/groupware/src/**' 'packages/groupware/test/*.test.ts'
+node --test 'packages/storage/groupware/test/*.test.ts'
+node --test --experimental-test-coverage --test-coverage-include='packages/storage/groupware/src/**' 'packages/storage/groupware/test/*.test.ts'
 npm run ci
 ```

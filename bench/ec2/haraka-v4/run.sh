@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Haraka v4 from this tree (packages/haraka/src/cli.ts), no filters. See ../COMPETITORS.md.
+# Haraka v4 from this tree (packages/kernel/haraka/src/cli.ts), no filters. See ../COMPETITORS.md.
 # MODE=relay (default): SMTP in on $SMTP_PORT, FS queue (fsync on), outbound smarthost [relay] to $SINK_HOST:$SINK_PORT.
 # PREFILL=N (relay): the queue holds N messages of PREFILL_SIZE bytes before the start (bench/outbound/v4.ts's way); v4
 # has no hold that works with nodes > 0 (see COMPETITORS.md).
@@ -13,7 +13,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 # haraka-v4-nofsync/run.sh runs this script as that server, with QUEUE_FSYNC=false
 SERVER="${SERVER:-haraka-v4}"
 NAME="$NAME_PREFIX-$SERVER"
-CLI="$REPO/packages/haraka/src/cli.ts"
+CLI="$REPO/packages/kernel/haraka/src/cli.ts"
 MODE="${MODE:-relay}"
 NODES="${HARAKA_NODES:-cpus}"
 STORE_PROCESSES="${STORE_PROCESSES:-2}"

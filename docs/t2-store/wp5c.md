@@ -25,7 +25,7 @@ PostgreSQL `MailStoreDriver` and LISTEN/NOTIFY `Notifier` for `@haraka/store` (0
 - Schema (`src/schema.ts`): `MIGRATIONS` (v1 = `SCHEMA_V1`), `SCHEMA_VERSION`, `schema_version` table.
   `migrate()` takes `pg_advisory_xact_lock(hashtextextended('haraka-store:<schema>'))`, creates the schema, applies the
   missing migrations in one transaction, returns `{ from, to }`; refuses a newer schema with `STORE_SCHEMA`. The v1 DDL
-  is frozen in `packages/store-postgres/test/fixtures/schema-v1.sql`; `conformance/store/postgres.ts` `writeV1` writes
+  is frozen in `packages/storage/store-postgres/test/fixtures/schema-v1.sql`; `conformance/store/postgres.ts` `writeV1` writes
   `UPGRADE_DATASET` with it.
 - Tables: `accounts` (MODSEQ, UIDVALIDITY, trim and mailbox counters, quota), `mailboxes`, `messages` (index as
   `jsonb`, flags as `text[]` plus `flags_lower` = JS `toLowerCase()` for case-insensitive matching), `changes`
@@ -55,7 +55,7 @@ PostgreSQL `MailStoreDriver` and LISTEN/NOTIFY `Notifier` for `@haraka/store` (0
   `conformance/store/postgres-host.ts` is the crash kit's host module (`dataRef` = JSON `{ url, schema, blobDir }`, with
   blob-fs).
 
-## Tests (packages/store-postgres/test)
+## Tests (packages/storage/store-postgres/test)
 
 - `contract.test.ts`: `contractTests`, `backupTests`, `upgradeTests`, `runStoreModel` (30 runs; `MODEL_RUNS`).
 - `crash.test.ts`: `storeCrashTest` over the host process (`CRASH_ITERATIONS`, default 10).
@@ -79,7 +79,7 @@ PostgreSQL `MailStoreDriver` and LISTEN/NOTIFY `Notifier` for `@haraka/store` (0
 
 ## Numbers (Apple Silicon laptop, Docker Desktop, postgres:17 on tmpfs)
 
-- Coverage (package tests only): `packages/store-postgres/src` 100% lines, 100% branches, 100% functions;
+- Coverage (package tests only): `packages/storage/store-postgres/src` 100% lines, 100% branches, 100% functions;
   `conformance/store/postgres*.ts` 98.5% lines (the cleanup branch for a failed container start is untested).
 - Concurrency test (40 ops per lane): 1200 calls, about 950–985 commits, about 1500 UIDs in 2.4–4.3 s, 0 deadlocks
   (`pg_stat_database.deadlocks`).
@@ -108,7 +108,7 @@ PostgreSQL `MailStoreDriver` and LISTEN/NOTIFY `Notifier` for `@haraka/store` (0
 
 ## Requests
 
-1. `coverage.config.json`: add `"packages/store-postgres/src/**"` to `full` (it is at 100%).
+1. `coverage.config.json`: add `"packages/storage/store-postgres/src/**"` to `full` (it is at 100%).
 2. Licence policy: `pg-int8` (via pg-types) and `split2` (via pgpass) are ISC and are loaded at runtime. AGENTS.md says
    "MIT only for anything imported". Please accept ISC for these two (an exception entry or a policy note), or decide
    otherwise. `licences.record.json` records them.
@@ -120,10 +120,10 @@ PostgreSQL `MailStoreDriver` and LISTEN/NOTIFY `Notifier` for `@haraka/store` (0
 ```sh
 npm ci
 docker pull postgres:17
-node --test packages/store-postgres/test/*.test.ts
-CRASH_ITERATIONS=300 node --test packages/store-postgres/test/crash.test.ts
-CONCURRENCY_OPS=200 node --test packages/store-postgres/test/concurrency.test.ts
-MODEL_RUNS=200 node --test packages/store-postgres/test/contract.test.ts
+node --test packages/storage/store-postgres/test/*.test.ts
+CRASH_ITERATIONS=300 node --test packages/storage/store-postgres/test/crash.test.ts
+CONCURRENCY_OPS=200 node --test packages/storage/store-postgres/test/concurrency.test.ts
+MODEL_RUNS=200 node --test packages/storage/store-postgres/test/contract.test.ts
 docker ps -a --filter name=haraka-v4-t2s-pg-   # empty afterwards
 npm run ci
 ```
@@ -136,6 +136,6 @@ npm run ci
 - node-postgres (MIT) documentation and `pg`/`pg-pool` sources for type parsers, pool error events and client
   lifecycle.
 - RFC 9051, RFC 7162 (CONDSTORE/QRESYNC, VANISHED supersets, 2^63-1 MODSEQ), RFC 4315, RFC 5464, RFC 4314, RFC 8514.
-- This repo: `packages/store` (engine, contract, kits), `packages/store-sqlite` and `conformance/store/sqlite*.ts`
+- This repo: `packages/storage/store` (engine, contract, kits), `packages/storage/store-sqlite` and `conformance/store/sqlite*.ts`
   (layout of the frozen fixture and crash host).
 - No AGPL/GPL/LGPL/EUPL server source was opened.

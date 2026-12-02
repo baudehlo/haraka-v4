@@ -59,7 +59,7 @@ device flushes (blob segment, store commit, queue completion); with 4 in flight 
 delivery ran at ~100 msg/s while SMTP accepted ~330. 32 gave 233–253 msg/s (fsync on, device-bound here), 64 a little
 more (274–300). Memory: a delivery holds its whole message, so in-flight bytes are up to 32 × the message size (the
 SMTP side caps in-memory bodies at 512 MB). Alternative: a byte budget per worker (the queue item has `size`), more
-code for a case the default handles. Change: `deliver.ini`, or `deliverSchema` in packages/haraka/src/deliver-service.ts.
+code for a case the default handles. Change: `deliver.ini`, or `deliverSchema` in packages/kernel/haraka/src/deliver-service.ts.
 
 ## P8. FS queue: a lease index per destination; the deliver worker refills from destinations it knows are due
 
@@ -68,19 +68,19 @@ items by time), with stale slots dropped as they come out and a rebuild when the
 walk, but the deliver worker calls it only when the destinations it last found due give nothing. Why: both walked
 the whole backlog for every attempt, so a backlog cost O(n) per message (25–34% of the server's CPU with 3,000–20,000
 queued). Alternative: exact per-destination counters kept on every state change (more places to get wrong; `ready()`
-counts are part of the queue contract tests). Change: `#index`/`lease` in packages/queue/src/fs-store.ts, `refill`
-in packages/deliver/src/worker.ts.
+counts are part of the queue contract tests). Change: `#index`/`lease` in packages/storage/queue/src/fs-store.ts, `refill`
+in packages/services/deliver/src/worker.ts.
 
 ## P9. Legacy config reads come from memory while the file's presence is unchanged
 
 haraka-config caches files it found, but for a missing file it re-arms its watcher (`statSync`) on every `get()`.
 `rcpt_to.host_list_base` calls `get('host_list_regex')` per MAIL and haraka-results reads `results.ini` per
-transaction: 30–38% of v4's CPU per message in the SMTP bench. `memoizeConfigReads` (packages/legacy) patches the
+transaction: 30–38% of v4's CPU per message in the SMTP bench. `memoizeConfigReads` (packages/kernel/legacy) patches the
 `Config` prototype of the haraka-config copies v4 uses: a result is served from memory while `existsSync` of its
 file(s) gives the same answer as when it was read, and until haraka-config's reload callback fires. A file created
 after a lookup is read at once, as in v3 (the parity test checks this). Alternative: fix it upstream in haraka-config
 (cache the missing state, the watcher already sees a file appear); recommended, and then this patch can go. Change:
-packages/legacy/src/config-memo.ts.
+packages/kernel/legacy/src/config-memo.ts.
 
 ## P10. MailView methods on a shared prototype
 
@@ -88,7 +88,7 @@ packages/legacy/src/config-memo.ts.
 a prototype and the per-view state is one object under a symbol. Idle authenticated IMAP session heap 25.5 → 22.5 KB
 (11-28: 19.1 KB). The rest of the growth since 11-28 (SessionAccounts, listeners, the per-session watch) is not
 addressed. Alternative: one AccountStore and view per account and actor shared by its sessions (bigger change:
-per-view caches would need to be safe to share). Change: packages/store/src/sharing/mail-view.ts.
+per-view caches would need to be safe to share). Change: packages/storage/store/src/sharing/mail-view.ts.
 
 ## P11. Wire: the end-of-session destroy timer is cleared at close
 
@@ -96,7 +96,7 @@ per-view caches would need to be safe to share). Change: packages/store/src/shar
 cleared, so every closed connection (socket, engine, session, ~10.6 KB) stayed reachable for 30 s. Now it is cleared
 in `#onClose`, and the refusal path clears its own timer on the socket's close. Test: a closed connection is
 collectable (WeakRef + forced GC). Alternative: `timer.unref()` alone (it was already unref'd: unref keeps the process
-from waiting, not the closure from being retained). Change: packages/wire/src/socket-driver.ts.
+from waiting, not the closure from being retained). Change: packages/protocols/wire/src/socket-driver.ts.
 
 ## P12. The DATA scanner searches a one-byte string copy of each chunk
 
@@ -104,7 +104,7 @@ from waiting, not the closure from being retained). Change: packages/wire/src/so
 `String#indexOf` on `chunk.toString('latin1')`, not `Buffer#indexOf`. Why: `Buffer#indexOf` crosses into C++ on every
 call and a 5 MB base64 body has ~70,000 lines; String#indexOf is a V8 builtin (microbench: 1.0 vs 2.3 ms per 5 MB). The
 copy costs one memcpy per chunk. Alternative: a byte loop in JS (slower, 3–4 ms per 5 MB), or a native scanner (an
-addon, not wanted). Change: `#scan` in packages/smtp/src/server-engine.ts.
+addon, not wanted). Change: `#scan` in packages/protocols/smtp/src/server-engine.ts.
 
 ## P13. Store RPC codec: tags applied by a JS walk, not a JSON replacer/reviver
 
@@ -112,14 +112,14 @@ addon, not wanted). Change: `#scan` in packages/smtp/src/server-engine.ts.
 `JSON.parse` without a reviver and replaces tagged objects in place (`Object.defineProperty`, so a `__proto__` key
 stays an own property). Output is byte-identical (checked on 7,496 captured RPC lines). Why: the replacer and reviver
 call back into JS for every key; decode was 4× slower. Alternative: a binary codec (v8.serialize) — faster still, but
-changes the wire format and its debuggability. Change: packages/store-sqlite/src/codec.ts.
+changes the wire format and its debuggability. Change: packages/storage/store-sqlite/src/codec.ts.
 
 ## P14. IMAP sessions watch grants lazily
 
 `SessionAccounts` registered `sharing.watchAccess` in its constructor; it now registers on the first `others()` (the
 account list it invalidates) or when `onAccess` is set (NOTIFY). A session that only uses its own account holds no
 listener. Idle authenticated session heap 22.5 → 21.0 KB. Alternative: one watcher per actor per process, shared by its
-sessions. Change: packages/imap/src/session/accounts.ts.
+sessions. Change: packages/protocols/imap/src/session/accounts.ts.
 
 ## P15. FS queue shared mode: lost claims and watch batches refresh what changed
 
@@ -130,7 +130,7 @@ it still scans. A watch batch wakes only the entries it refreshed (`#wakeFor`); 
 than a quarter of the queue (and over 64 names); `#suspendedUntil` returns at once when nothing is suspended. The
 30 s rescan still heals missed events. Alternative: lease affinity (each worker leases what it enqueued first), which
 avoids the race itself; a bigger change to the queue contract's multi-process cases. Change:
-packages/queue/src/fs-store.ts.
+packages/storage/queue/src/fs-store.ts.
 
 ## P16. EC2 mailbox and IMAP rows run the daemon with workers and the product defaults
 
@@ -152,14 +152,14 @@ worker held ~100 MB of it. In a Linux container (4 workers, 50 sessions of 100 �
 worker fell from 190–260 MB to 110–135 MB and idle from ~110 to ~90 MB, with CPU per message 3.1 → 2.9 ms and the same
 rate; 4 MiB measured the same, 2 MiB promoted more to the old space (higher peaks). A single process (`nodes=0`) keeps
 V8's default. Alternative: leave it to `NODE_OPTIONS` (every operator of a multi-worker install would have to know).
-Change: `WORKER_SEMI_SPACE_MB` in packages/haraka/src/supervisor.ts.
+Change: `WORKER_SEMI_SPACE_MB` in packages/kernel/haraka/src/supervisor.ts.
 
 ## P18. An outbound attempt's deadline is a cleared timer
 
 `#attempt` aborts after 0.9 × lease through its own `setTimeout`, cleared when the attempt ends, instead of
 `AbortSignal.timeout()`. Why: that timer and its signals lived for 9 minutes (default lease 10 min) after every attempt:
 6,300 live timers per worker 10 s into a relay load, growing with the delivery rate. Alternative: a shorter lease.
-Change: `#attempt` in packages/outbound/src/runner.ts.
+Change: `#attempt` in packages/services/outbound/src/runner.ts.
 
 ## P19. `@haraka/mailauth` loads only for the plugins that use it
 
@@ -168,7 +168,7 @@ junk_classify) only when config/plugins names one of them. Why: it adds ~25 MB o
 that imports it, and an install without those plugins (the relay bench, a submission-only relay) never runs it. The
 other built-ins stay static: rspamd, clamav and external add under 2 MB, and @haraka/dav is imported by the store
 service anyway. Alternative: lazy imports for every service package (a larger change to service composition).
-Change: `mailauthPlugins` in packages/haraka/src/create-server.ts.
+Change: `mailauthPlugins` in packages/kernel/haraka/src/create-server.ts.
 
 ## P20. The store owns IMAP's `\Recent` mark
 
@@ -180,8 +180,8 @@ v4) and updates it in one statement under the row lock. Why: with `smtp.ini node
 a new message was `\Recent` in one session per worker (imaptest: "\Recent flag in multiple sessions"); the store is
 already the one owner of each account for every worker and cluster node. Not durable on SQLite: after a restart
 messages can be `\Recent` again, as before. Alternative: the notifier hub in the supervisor (no contract change, but
-no answer for cluster nodes on Postgres). Change: `claimRecent` in packages/store/src/core/engine.ts and
-packages/store-postgres/src/driver.ts.
+no answer for cluster nodes on Postgres). Change: `claimRecent` in packages/storage/store/src/core/engine.ts and
+packages/storage/store-postgres/src/driver.ts.
 
 ## P21. Socket paths over the OS limit fail at start, naming the path
 
@@ -191,7 +191,7 @@ socket_dir: socket path … is N bytes, over this system's limit of M; set a sho
 directory made `listen` fail with a bare EINVAL naming only the path. Alternative: derive a short path (a hash under
 the temp directory) when the configured one is too long; that moves the sockets out of the install's directory (other
 permissions, cleanup, two installs to tell apart), and `socket_dir` already lets the operator choose. Change:
-`unixSocket` in packages/haraka/src/store-service.ts.
+`unixSocket` in packages/kernel/haraka/src/store-service.ts.
 
 ## P22. Store drivers and `@haraka/dav` load only when configured
 
@@ -215,7 +215,7 @@ in its own FTS5 process: every worker read the same change log and message text 
 (compare-and-set on the watermark), and at 16 workers on EC2 that was 4.4 of 9.8 ms CPU per delivered message.
 Alternative: index in the store processes, next to the account files (one owner per account, but tokenising would run
 on the loop that commits mail). Other drivers, notifiers and indexes keep indexing in each worker. Change:
-`supervisorIndexes` and `sharedIndexer` in packages/haraka/src/store-service.ts.
+`supervisorIndexes` and `sharedIndexer` in packages/kernel/haraka/src/store-service.ts.
 
 ## P24. blob-pack checks a blob before refreshing it
 
@@ -223,11 +223,11 @@ on the loop that commits mail). Other drivers, notifiers and indexes keep indexi
 `UPDATE blobs SET touched … WHERE id = ?` (deduplication), and an UPDATE takes SQLite's write lock even when no row
 matches; with workers, each new message waited for the other processes' catalog writes (profile: 5 → 176 µs per
 message in `touch` from 1 to 4 workers). Alternative: one catalog writer for all processes. Change: `touch` in
-packages/blob-pack/src/catalog.ts.
+packages/storage/blob-pack/src/catalog.ts.
 
 ## P25. Store RPC lines are written once per loop turn
 
-`lineWriter` in packages/store-sqlite/src/rpc.ts queues the request lines (worker side) and reply lines (store-process
+`lineWriter` in packages/storage/store-sqlite/src/rpc.ts queues the request lines (worker side) and reply lines (store-process
 side) of one loop turn and writes them with one `socket.write` at `setImmediate`. Why: one write per call was a
 syscall per call; a store process answering many workers spent 44 µs per delivered message in socket writes.
 Measured (Linux container, `nodes=4`, 8 accounts, `search = none`, `--cpu-prof`): store-process main-thread time per
@@ -244,7 +244,7 @@ the filters) on first use. The index still exports every backend. Why: every pro
 the directory, SASL), and the three libraries loaded in every worker, store process user or not. Measured idle in a
 Linux container (one process, 4 starts, median anonymous memory): relay instance 83.5 → 80 MB, mailbox instance
 87 → 81 MB. Alternative: subpath exports per backend (`@haraka/auth/ldap`), which changes the public API. Change:
-packages/auth/src/directory/postgres.ts, ldap.ts, oidc.ts.
+packages/services/auth/src/directory/postgres.ts, ldap.ts, oidc.ts.
 
 ## P27. The SQLite directory answers repeated reads from memory until the file changes
 
@@ -258,7 +258,7 @@ statements per delivered message 29.1 → 0.01, plus 0.7 `data_version` checks (
 delivered message in the workers 218 → 49 µs (`--cpu-prof`, `nodes=4`); CPU per message `nodes=1` 2.21 → 1.67 ms,
 `nodes=4` 3.20 → 2.53 ms (3 rounds, median). Postgres and LDAP directories are unchanged (LDAP has its own TTL
 cache). Alternative: a cache with a TTL, or per transaction (stale for the TTL; or only within one message). Change:
-`cachedAll` in packages/auth/src/directory/sqlite.ts.
+`cachedAll` in packages/services/auth/src/directory/sqlite.ts.
 
 ## P28. blob-pack: catalog checkpoints in a store process, lock waits off the loop
 
@@ -273,7 +273,7 @@ accounts, `--cpu-prof`): catalog blocks over 5 ms in the workers 44 → 13 per r
 ms, `nodes=16` 5.5 → 6.0 ms (noise on this machine). Without store processes the catalog checkpoints itself, as
 before. Not done: one catalog writer for all processes (the commits per worker stay; each costs ~35 µs alone, more
 when another process's commit invalidated its page cache). Alternative: checkpoint from a timer in the worker (still
-on its loop). Change: `checkpoint` in packages/blob-pack/src/store.ts, `commitBatchUnblocked` in catalog.ts,
+on its loop). Change: `checkpoint` in packages/storage/blob-pack/src/store.ts, `commitBatchUnblocked` in catalog.ts,
 `checkpointFile` in store-sqlite.
 
 ## P29. fsync off is a product setting, one per layer
@@ -286,4 +286,4 @@ the directory (`auth.ini`; admin writes, not on the mail path), the FTS5 index (
 compaction, Postgres and S3 (their durability is the server's). Worker 1 (or the single process) logs one warning at
 start per setting. Why: Matt S. asked for it (decision N18). Alternative: one global switch in `smtp.ini` (one place,
 but the queue and the store are separate files an operator already tunes). Change: `fsync` options in
-packages/store-sqlite, blob-fs, blob-pack; `storeConfigShape`; the warnings in packages/haraka.
+packages/storage/store-sqlite, blob-fs, blob-pack; `storeConfigShape`; the warnings in packages/kernel/haraka.

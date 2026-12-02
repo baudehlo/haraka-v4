@@ -232,10 +232,10 @@
         "[connection]     at Socket.connect (node:net:1611:11)",
         "[connection]     at Object.connect (node:net:261:17)",
         "[connection]     at exports.dcc_data_post (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-dcc/index.js:189:16)",
-        "[connection]     at HookRunner.runNextHook (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:348:67)",
-        "[connection]     at HookRunner.runHooks (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:248:10)",
-        "[connection]     at HookRunner.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:210:10)",
-        "[connection]     at hooks.<computed> (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/legacy/plugins.ts:185:24)"
+        "[connection]     at HookRunner.runNextHook (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:348:67)",
+        "[connection]     at HookRunner.runHooks (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:248:10)",
+        "[connection]     at HookRunner.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:210:10)",
+        "[connection]     at hooks.<computed> (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/legacy/plugins.ts:185:24)"
       ],
       "started": true,
       "tail": []
@@ -963,11 +963,11 @@
         "    at exports.validateKafka (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:596:14)",
         "    at exports.load_duotail_ini (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:701:12)",
         "    at exports.register (/private/tmp/haraka-x-parity-npm/node_modules/@tao.dong/haraka-plugin-duotail/index.js:15:10)",
-        "    at loadLegacyPlugin (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/legacy/plugins.ts:46:10)",
-        "    at Object.legacy (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:266:22)",
-        "    at loadPlugins (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/loader/load.ts:42:34)",
-        "    at async createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:258:18)",
-        "    at async runDaemon (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/cli.ts:132:18)"
+        "    at loadLegacyPlugin (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/legacy/plugins.ts:46:10)",
+        "    at Object.legacy (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/create-server.ts:266:22)",
+        "    at loadPlugins (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/loader/load.ts:42:34)",
+        "    at async createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/create-server.ts:258:18)",
+        "    at async runDaemon (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/cli.ts:132:18)"
       ]
     }
   },
@@ -1333,26 +1333,26 @@
         "[server] Plugin @mailprotector/haraka-plugin-secrets-manager failed: TypeError [ERR_INVALID_ARG_TYPE]: The \"path\" argument must be of type string or an instance of Buffer or URL. Received undefined",
         "[server]     at readdirSync (node:fs:1621:10)",
         "[server]     at Plugin.load_secrets (/private/tmp/haraka-x-parity-npm/node_modules/@mailprotector/haraka-plugin-secrets-manager/index.js:19:21)",
-        "[server]     at HookRunner.runNextHook (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:348:67)",
-        "[server]     at HookRunner.runHooks (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:248:10)",
-        "[server]     at HookRunner.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:210:10)",
-        "[server]     at hooks.<computed> (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/legacy/plugins.ts:185:24)",
-        "[server]     at call (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:57:14)"
+        "[server]     at HookRunner.runNextHook (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:348:67)",
+        "[server]     at HookRunner.runHooks (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:248:10)",
+        "[server]     at HookRunner.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:210:10)",
+        "[server]     at hooks.<computed> (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/legacy/plugins.ts:185:24)",
+        "[server]     at call (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:57:14)"
       ],
       "started": false,
       "tail": [
-        "[CRIT] [worker:0] [@mailprotector/haraka-plugin-secrets-manager]     at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:282:29)",
+        "[CRIT] [worker:0] [@mailprotector/haraka-plugin-secrets-manager]     at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/create-server.ts:282:29)",
         "[boot] PluginError: plugin @mailprotector/haraka-plugin-secrets-manager throw in hook init_master",
-        "    at LifecyclePhase.fail (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:617:16)",
-        "    at LifecyclePhase.failedOutcome (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:612:17)",
-        "    at LifecyclePhase.crash (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:282:17)",
-        "    at LifecyclePhase.invoke (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:172:19)",
-        "    at LifecyclePhase.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:630:25)",
-        "    at file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:134:84",
+        "    at LifecyclePhase.fail (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:617:16)",
+        "    at LifecyclePhase.failedOutcome (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:612:17)",
+        "    at LifecyclePhase.crash (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:282:17)",
+        "    at LifecyclePhase.invoke (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:172:19)",
+        "    at LifecyclePhase.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:630:25)",
+        "    at file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:134:84",
         "    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:65:14)",
-        "    at LifecyclePhase.start (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:134:47)",
-        "    at Kernel.lifecycle (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/index.ts:334:95)",
-        "    at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:282:29)"
+        "    at LifecyclePhase.start (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:134:47)",
+        "    at Kernel.lifecycle (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/index.ts:334:95)",
+        "    at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/create-server.ts:282:29)"
       ]
     }
   },
@@ -1427,12 +1427,12 @@
       "problems": [
         "[connection] Plugin @mailprotector/haraka-plugin-queue-rails failed: TypeError: transaction.mail_from.address is not a function",
         "[connection]     at Plugin.queue_rails (/private/tmp/haraka-x-parity-npm/node_modules/@mailprotector/haraka-plugin-queue-rails/index.js:79:42)",
-        "[connection]     at HookRunner.runNextHook (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:348:67)",
-        "[connection]     at HookRunner.runHooks (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:248:10)",
-        "[connection]     at HookRunner.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:210:10)",
-        "[connection]     at hooks.<computed> (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/legacy/plugins.ts:185:24)",
-        "[connection]     at call (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:57:14)",
-        "[connection]     at ValuePhase.invoke (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:170:11)"
+        "[connection]     at HookRunner.runNextHook (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:348:67)",
+        "[connection]     at HookRunner.runHooks (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:248:10)",
+        "[connection]     at HookRunner.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:210:10)",
+        "[connection]     at hooks.<computed> (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/legacy/plugins.ts:185:24)",
+        "[connection]     at call (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:57:14)",
+        "[connection]     at ValuePhase.invoke (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:170:11)"
       ],
       "started": true,
       "tail": []
@@ -1518,27 +1518,27 @@
       "problems": [
         "[server] Plugin accounting-files failed: TypeError: cfg.hasOwnProperty is not a function",
         "[server]     at exports.init_plugin (/private/tmp/haraka-x-parity-npm/node_modules/haraka-plugin-accounting-files/index.js:46:14)",
-        "[server]     at HookRunner.runNextHook (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:348:67)",
-        "[server]     at HookRunner.runHooks (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:248:10)",
-        "[server]     at HookRunner.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/legacy/src/runner.ts:210:10)",
-        "[server]     at hooks.<computed> (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/legacy/plugins.ts:185:24)",
-        "[server]     at call (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:57:14)",
-        "[server]     at LifecyclePhase.invoke (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:170:11)"
+        "[server]     at HookRunner.runNextHook (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:348:67)",
+        "[server]     at HookRunner.runHooks (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:248:10)",
+        "[server]     at HookRunner.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/legacy/src/runner.ts:210:10)",
+        "[server]     at hooks.<computed> (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/legacy/plugins.ts:185:24)",
+        "[server]     at call (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:57:14)",
+        "[server]     at LifecyclePhase.invoke (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:170:11)"
       ],
       "started": false,
       "tail": [
-        "[CRIT] [worker:0] [accounting-files]     at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:282:29)",
+        "[CRIT] [worker:0] [accounting-files]     at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/create-server.ts:282:29)",
         "[boot] PluginError: plugin accounting-files throw in hook init_master",
-        "    at LifecyclePhase.fail (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:617:16)",
-        "    at LifecyclePhase.failedOutcome (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:612:17)",
-        "    at LifecyclePhase.crash (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:282:17)",
-        "    at LifecyclePhase.invoke (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:172:19)",
-        "    at LifecyclePhase.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:630:25)",
-        "    at file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:134:84",
+        "    at LifecyclePhase.fail (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:617:16)",
+        "    at LifecyclePhase.failedOutcome (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:612:17)",
+        "    at LifecyclePhase.crash (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:282:17)",
+        "    at LifecyclePhase.invoke (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:172:19)",
+        "    at LifecyclePhase.run (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:630:25)",
+        "    at file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:134:84",
         "    at AsyncLocalStorage.run (node:internal/async_local_storage/async_context_frame:65:14)",
-        "    at LifecyclePhase.start (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/phase.ts:134:47)",
-        "    at Kernel.lifecycle (file:///Users/matt/Dev/haraka-v4-x-parity/packages/core/src/kernel/index.ts:334:95)",
-        "    at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/haraka/src/create-server.ts:282:29)"
+        "    at LifecyclePhase.start (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/phase.ts:134:47)",
+        "    at Kernel.lifecycle (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/core/src/kernel/index.ts:334:95)",
+        "    at createServer (file:///Users/matt/Dev/haraka-v4-x-parity/packages/kernel/haraka/src/create-server.ts:282:29)"
       ]
     }
   },

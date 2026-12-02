@@ -1,7 +1,7 @@
 # d0-dav STATUS
 
-Branch `d0-dav`. Owns `packages/groupware` (`@haraka/groupware`), `packages/dav` (`@haraka/dav`), and the groupware
-table types in `packages/store/src/core/groupware-tables.ts`. Docs: [README.md](README.md),
+Branch `d0-dav`. Owns `packages/storage/groupware` (`@haraka/groupware`), `packages/protocols/dav` (`@haraka/dav`), and the groupware
+table types in `packages/storage/store/src/core/groupware-tables.ts`. Docs: [README.md](README.md),
 [DECISIONS.md](DECISIONS.md), [decisions-needed.md](decisions-needed.md), [requests.md](requests.md).
 
 ## Done (WP-D0, the interface freeze)
@@ -21,7 +21,7 @@ table types in `packages/store/src/core/groupware-tables.ts`. Docs: [README.md](
   (`currentUserPrivileges`, `supportedPrivileges`), DAV header, `dav.ini` shape, the RFC 6764 well-known redirect
   mounts, `DavServiceFactory`/`DavServiceOptions`.
 - Store: `GroupwareTables` and row types (docs/wp0/changes.md row).
-- Tests: `packages/groupware/test`, `packages/dav/test` (100% lines/branches/functions); type tests
+- Tests: `packages/storage/groupware/test`, `packages/protocols/dav/test` (100% lines/branches/functions); type tests
   `test/types/groupware.types.ts` (draft and RFC examples compile; typos, bad enums, missing members and a forbidden
   hook decision do not).
 
@@ -36,7 +36,7 @@ table types in `packages/store/src/core/groupware-tables.ts`. Docs: [README.md](
 ## Re-run
 
 ```sh
-node --test 'packages/groupware/test/*.test.ts' 'packages/dav/test/*.test.ts'
+node --test 'packages/storage/groupware/test/*.test.ts' 'packages/protocols/dav/test/*.test.ts'
 npx tsc --noEmit            # includes test/types/groupware.types.ts
 npm run ci
 ```

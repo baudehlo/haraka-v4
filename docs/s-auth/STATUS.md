@@ -21,15 +21,15 @@ draft-murchison-sasl-login, Google's XOAUTH2 description, jose (MIT) docs. No GP
 | Passkeys (WebAuthn): register, passwordless sign-in; CBOR/COSE/assertion verification on node:crypto | `src/webauthn.ts`, `src/web/web-auth.ts` | `test/webauthn.test.ts` (a software authenticator: ES256, EdDSA, RS256) |
 | Admin API: `/api/v1/directory/*`, `/api/v1/me/*`, `/api/v1/bans/*` with operator/tenant/user scopes | `src/web/admin.ts` | `test/admin.test.ts` |
 | Read-only LDAP directory (ldapts), `[ldap]` in auth.ini; LDAP domains beside the internal directory (`routedDirectory`) | `src/directory/ldap.ts` | `test/ldap*.test.ts` (osixia/openldap container) |
-| Auto-ban, memory and Redis KV | `packages/ban` | `packages/ban/test` (Valkey container) |
+| Auto-ban, memory and Redis KV | `plugins/ban` | `plugins/ban/test` (Valkey container) |
 | Composed by the real server (`createServer`, library mode): SMTP AUTH SCRAM, `/auth/token`, admin API, a ban set through the API refusing SMTP connects | — | `test/server.test.ts` |
-| Directory CLI: `node packages/auth/src/cli.ts -c <dir> user add …` (users, passwords, domains, aliases, app passwords, resolve) | `src/cli.ts` | `test/cli.test.ts` |
+| Directory CLI: `node packages/services/auth/src/cli.ts -c <dir> user add …` (users, passwords, domains, aliases, app passwords, resolve) | `src/cli.ts` | `test/cli.test.ts` |
 | Service factory (`auth.ini`, `ban.ini`), bootstrap operator and accounts file, health | `src/service.ts`, `src/config.ts` | `test/service.test.ts` (also checks it fits haraka's `ServiceFactory`) |
 
 ## Numbers
 
-- Coverage in the full `npm run ci` gate (2026-11-29, 92cb9bf): packages/auth 99.85% lines, 97.75% branches,
-  98.16% functions; packages/ban 100/100/100.
+- Coverage in the full `npm run ci` gate (2026-11-29, 92cb9bf): packages/services/auth 99.85% lines, 97.75% branches,
+  98.16% functions; plugins/ban 100/100/100.
 
 ## Gaps
 
@@ -48,9 +48,9 @@ their own directories (N11), so no such sweep is needed again.
 ## Re-run
 
 ```sh
-node --test --experimental-test-coverage --test-coverage-include='packages/auth/src/**' \
-  --test-coverage-include='packages/ban/src/**' --test-coverage-include='conformance/auth/**' \
-  'packages/auth/test/*.test.ts' 'packages/ban/test/*.test.ts'
+node --test --experimental-test-coverage --test-coverage-include='packages/services/auth/src/**' \
+  --test-coverage-include='plugins/ban/src/**' --test-coverage-include='conformance/auth/**' \
+  'packages/services/auth/test/*.test.ts' 'plugins/ban/test/*.test.ts'
 ```
 
 Postgres, Valkey and OpenLDAP tests start their own containers (`haraka-v4-s-auth-*`, 127.0.0.1, OS- or Docker-chosen ports, N8)

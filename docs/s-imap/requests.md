@@ -5,7 +5,7 @@
   directory line; an `imap.ini` with `[main] login_requires_tls=false` for local plain testing, and `[listener]
   imap=127.0.0.1:1143 imaps=127.0.0.1:1993` (and `pop3.ini` `[listener] pop3=127.0.0.1:1110 pop3s=127.0.0.1:1995`)
   so the suite does not need root ports. Both packages export `service`.
-- **packages/haraka (s-server)**: when a TcpMount says `tls: 'starttls'` and no certificate is configured, start the
+- **packages/kernel/haraka (s-server)**: when a TcpMount says `tls: 'starttls'` and no certificate is configured, start the
   listener with TLS mode `none` (as for SMTP); the IMAP session then must not advertise STARTTLS: pass a setting or
   tell me which ServiceContext field says a certificate exists.
 - **test/shipped-config.test.ts**: add `imapConfigShape` and `pop3ConfigShape`.

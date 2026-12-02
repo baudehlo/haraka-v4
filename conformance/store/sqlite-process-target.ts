@@ -6,7 +6,7 @@ import { withoutCoverage } from '../lib/spawn.ts'
 import { type CrashTarget, storeOps } from './crash-kit.ts'
 import { ALICE, service } from './kit.ts'
 
-const PROCESS = path.join(import.meta.dirname, '..', '..', 'packages', 'store-sqlite', 'src', 'process.ts')
+const PROCESS = path.join(import.meta.dirname, '..', '..', 'packages', 'storage', 'store-sqlite', 'src', 'process.ts')
 
 /**
  * The store-process kill: this process is the protocol process (AccountStore, blob-fs, the RPC client) and the

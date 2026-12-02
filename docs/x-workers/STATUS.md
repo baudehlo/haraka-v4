@@ -24,7 +24,7 @@ socket on every port (/proc); after SIGKILL of worker 1 the other serves every p
 binds every port again; 13 messages sent through mx are in one INBOX; IDLE sessions on both workers see a new message.
 About 9 s.
 
-Re-run: `node --test packages/haraka/test/workers-linux.test.ts` (`X_WORKERS_KEEP=1` prints the container log).
+Re-run: `node --test packages/kernel/haraka/test/workers-linux.test.ts` (`X_WORKERS_KEEP=1` prints the container log).
 
 ## Mailbox delivery with workers (p-perf item c, follow-up XW7)
 

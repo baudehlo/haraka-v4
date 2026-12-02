@@ -18,10 +18,10 @@ import { Sink, tmpDir, writeTree } from '../support/tmp.ts'
 
 const config: CoverageConfig = {
   tests: ['test/**/*.test.ts'],
-  include: ['packages/*/src/**/*.ts', 'tools/**/*.ts'],
+  include: ['packages/*/*/src/**/*.ts', 'plugins/*/src/**/*.ts', 'tools/**/*.ts'],
   exclude: ['**/*.test.ts'],
   threshold: { lines: 95, branches: 95, functions: 95 },
-  full: ['packages/smtp/src/**', 'packages/imap/src/framer/**'],
+  full: ['packages/protocols/smtp/src/**', 'packages/protocols/imap/src/framer/**'],
 }
 
 const record = (file: string, lines: [number, number], branches: [number, number], fns: [number, number]) =>
@@ -39,7 +39,8 @@ const record = (file: string, lines: [number, number], branches: [number, number
 describe('coverage config', () => {
   it('accepts the repo config', () => {
     const repo = loadCoverageConfig()
-    assert.ok(repo.include.includes('packages/*/src/**/*.ts'))
+    assert.ok(repo.include.includes('packages/*/*/src/**/*.ts'))
+    assert.ok(repo.include.includes('plugins/*/src/**/*.ts'))
     assert.equal(repo.threshold.lines, 95)
   })
 
@@ -56,8 +57,14 @@ describe('coverage config', () => {
 
   it('lists included files minus excluded ones', () => {
     const dir = tmpDir('cov')
-    writeTree(dir, { 'packages/a/src/x.ts': '', 'packages/a/src/x.test.ts': '', 'tools/t.ts': '', 'other/o.ts': '' })
-    assert.deepEqual(sourceFiles(config, dir), ['packages/a/src/x.ts', 'tools/t.ts'])
+    writeTree(dir, {
+      'packages/g/a/src/x.ts': '',
+      'packages/g/a/src/x.test.ts': '',
+      'plugins/b/src/y.ts': '',
+      'tools/t.ts': '',
+      'other/o.ts': '',
+    })
+    assert.deepEqual(sourceFiles(config, dir), ['packages/g/a/src/x.ts', 'plugins/b/src/y.ts', 'tools/t.ts'])
   })
 })
 
@@ -82,14 +89,15 @@ describe('lcov', () => {
 describe('gate', () => {
   const files = parseLcov(
     [
-      record('packages/smtp/src/engine.ts', [100, 100], [10, 10], [5, 5]),
-      record('packages/core/src/kernel.ts', [100, 90], [10, 10], [5, 5]),
+      record('packages/protocols/smtp/src/engine.ts', [100, 100], [10, 10], [5, 5]),
+      record('packages/kernel/core/src/kernel.ts', [100, 90], [10, 10], [5, 5]),
       record('tools/x.ts', [100, 99], [0, 0], [1, 1]),
     ].join('\n'),
   )
 
   it('groups by package and by top-level directory', () => {
-    assert.equal(groupOf(path.join('packages', 'core', 'src', 'a.ts')), 'packages/core')
+    assert.equal(groupOf(path.join('packages', 'kernel', 'core', 'src', 'a.ts')), 'packages/kernel/core')
+    assert.equal(groupOf(path.join('plugins', 'ban', 'src', 'a.ts')), 'plugins/ban')
     assert.equal(groupOf(path.join('tools', 'coverage', 'a.ts')), 'tools')
     assert.equal(groupOf('packages'), 'packages')
   })
@@ -99,8 +107,8 @@ describe('gate', () => {
     assert.deepEqual(
       groups.map((g) => [g.name, g.ok]),
       [
-        ['packages/core', false],
-        ['packages/smtp', true],
+        ['packages/kernel/core', false],
+        ['packages/protocols/smtp', true],
         ['tools', true],
       ],
     )
@@ -111,12 +119,12 @@ describe('gate', () => {
     assert.equal(smtp?.ok, true)
     assert.equal(smtp?.pending, false)
     assert.equal(framer?.pending, true)
-    const failing = checkFull(files, { ...config, full: ['packages/core/src/**'] })
+    const failing = checkFull(files, { ...config, full: ['packages/kernel/core/src/**'] })
     assert.equal(failing[0]?.ok, false)
     const text = formatResults('t', [...checkFull(files, config), ...failing])
-    assert.match(text, /^ok .*packages\/smtp/m)
+    assert.match(text, /^ok .*packages\/protocols\/smtp/m)
     assert.match(text, /^pending .*framer/m)
-    assert.match(text, /^FAIL .*packages\/core/m)
+    assert.match(text, /^FAIL .*packages\/kernel\/core/m)
   })
 })
 
@@ -175,19 +183,19 @@ describe('run', () => {
 
   it('gates on the lcov report and the ignore scan', () => {
     const dir = tmpDir('gate')
-    writeTree(dir, { 'packages/smtp/src/engine.ts': '/* node:coverage disable */\n', 'tools/x.ts': '' })
-    const lcov = record(path.join(dir, 'packages/smtp/src/engine.ts'), [10, 10], [2, 2], [1, 1])
+    writeTree(dir, { 'packages/protocols/smtp/src/engine.ts': '/* node:coverage disable */\n', 'tools/x.ts': '' })
+    const lcov = record(path.join(dir, 'packages/protocols/smtp/src/engine.ts'), [10, 10], [2, 2], [1, 1])
     const report = gate(config, lcov, dir)
     assert.equal(report.ok, false)
-    assert.match(report.text, /FAIL packages\/smtp\/src\/engine\.ts:1 disable/)
-    writeTree(dir, { 'packages/smtp/src/engine.ts': '' })
+    assert.match(report.text, /FAIL packages\/protocols\/smtp\/src\/engine\.ts:1 disable/)
+    writeTree(dir, { 'packages/protocols/smtp/src/engine.ts': '' })
     assert.equal(gate(config, lcov, dir).ok, true)
   })
 
   it('on a full run, fails when a source file is missing from the report', () => {
     const dir = tmpDir('gate')
-    writeTree(dir, { 'packages/smtp/src/engine.ts': '', 'tools/x.ts': '' })
-    const lcov = record(path.join(dir, 'packages/smtp/src/engine.ts'), [10, 10], [2, 2], [1, 1])
+    writeTree(dir, { 'packages/protocols/smtp/src/engine.ts': '', 'tools/x.ts': '' })
+    const lcov = record(path.join(dir, 'packages/protocols/smtp/src/engine.ts'), [10, 10], [2, 2], [1, 1])
     const report = gate(config, lcov, dir, true)
     assert.equal(report.ok, false)
     assert.match(report.text, /missing from the coverage report \(1\):\ntools\/x\.ts/)

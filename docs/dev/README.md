@@ -5,20 +5,40 @@ test:coverage, build.
 
 | Script                                                          | What                                                                  |
 | --------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `test`                                                          | node:test over `packages/*/test/**/*.test.ts` and `test/**/*.test.ts` |
+| `test`                                                          | `*.test.ts` in each package's `test/` and in root `test/`             |
 | `test:coverage`, `test:coverage:lcov`                           | the coverage gate (below); both write `coverage/lcov.info`            |
 | `lint`, `format:check`, `format`                                | Biome lint, Biome format check, fix both                              |
 | `typecheck`                                                     | `tsc --noEmit`                                                        |
-| `build`                                                         | `.js` + `.d.ts` into `packages/<name>/dist`, then imports each entry  |
+| `build`                                                         | `.js` + `.d.ts` into each package's `dist/`, then imports each entry  |
 | `licences`, `licences:update`                                   | the licence gate (below)                                              |
 | `bench:setup`, `bench`, `bench:micro`                           | benchmarks (below)                                                    |
 | `conformance:crash`, `conformance:imaptest`, `conformance:diff` | conformance runners (below)                                           |
+
+## Repo layout
+
+One npm workspace. The root `package.json` `workspaces` (`packages/*/*`, `plugins/*`) is the list of package
+directories; the directories group packages and do not change their names (decision N19).
+
+| Directory             | Packages                                                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/kernel/`    | core, config, legacy, testing, haraka, bundle                                                                                           |
+| `packages/protocols/` | wire, smtp, imap, pop3, managesieve, sieve, jmap, dav, mcp                                                                              |
+| `packages/storage/`   | store, store-sqlite, store-postgres, blob-fs, blob-pack, blob-s3, search-fts5, search-postgres, notify, groupware, message-index, queue |
+| `packages/services/`  | auth, deliver, outbound, autoconfig, onboard, webmail, admin-ui                                                                         |
+| `plugins/`            | mailauth, rspamd, clamav, ban, external, plugin-bundled                                                                                 |
+
+Root tooling: `tools/` (gates), `bench/`, `conformance/`, `test/`, `examples/`, `docs/`.
+
+Code that walks packages reads `workspaces` through `tools/lib/workspaces.ts` (build, `test/workspace-resolution`).
+Globs cannot, so a new group directory must also be added to: the `test` script in `package.json`,
+`coverage.config.json` (`tests`, `include`), `tsconfig.json` `include`, the `biome.jsonc` source override,
+`tools/redos/check.ts` `SOURCES`, `packages/kernel/haraka/test/listen-tcp.test.ts` and the bundle `Dockerfile`.
 
 ## TypeScript
 
 - `tsconfig.json` is the check config: strict, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `noUncheckedIndexedAccess`,
   `noEmit`, `allowImportingTsExtensions` with `rewriteRelativeImportExtensions` (so `./x.ts` imports emit as `./x.js`).
-  `tsconfig.build.json` plus one `packages/<name>/tsconfig.build.json` each emit `dist/`.
+  `tsconfig.build.json` plus one `tsconfig.build.json` per package each emit `dist/`.
 - **TypeScript 7.0.** Only the `tsc` CLI is used (type-check and emit); no tooling is built on the TypeScript compiler
   API, which 7.0 does not ship.
 - `@types/node` is pinned to 24.x, the engine floor, so code cannot use APIs newer than Node 24.12.
@@ -28,10 +48,11 @@ test:coverage, build.
 
 ### Type stripping through workspace symlinks (verified)
 
-`node_modules/@haraka/core` is a symlink to `packages/core`. Node resolves the realpath, so the importer gets
-`packages/core/src/index.ts`, outside `node_modules`, and strips its types. `test/workspace-resolution.test.ts` checks
-this for every package. With `--preserve-symlinks` the path stays under `node_modules` and Node refuses with
-`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`; the same test asserts that, so nobody turns that flag on.
+`node_modules/@haraka/core` is a symlink to `packages/kernel/core`. Node resolves the realpath, so the importer gets
+`packages/kernel/core/src/index.ts`, outside `node_modules`, and strips its types.
+`test/workspace-resolution.test.ts` checks this for every package. With `--preserve-symlinks` the path stays under
+`node_modules` and Node refuses with `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`; the same test asserts that, so
+nobody turns that flag on.
 
 ## Biome
 
@@ -39,7 +60,7 @@ Biome lints and formats (`biome.jsonc`). It parses TypeScript itself and never l
 does not limit the TypeScript version. A full lint or format check takes about 20 ms.
 
 - **Lint rules:** Biome's recommended preset, plus `noExplicitAny`, `useImportType`, `noUnusedVariables`,
-  `noUnusedImports`, and for `packages/*/src`: `noConsole` (00 §3.2.14) and `noRestrictedImports` for `worker_threads`
+  `noUnusedImports`, and for package `src/`: `noConsole` (00 §3.2.14) and `noRestrictedImports` for `worker_threads`
   (08 §11.3). `noConfusingVoidType` is off: hook handler types return `X | undefined | void` on purpose.
 - **Suppressions:** `// biome-ignore lint/<group>/<rule>: <why>`, or a `biome-ignore-start`/`biome-ignore-end` pair
   around code the formatter may split across lines.

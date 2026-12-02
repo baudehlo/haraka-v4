@@ -9,7 +9,7 @@ import { buildFixtureIndex } from './fixture-index.ts'
 import type { StoreHarness, StoreInstance } from './kit.ts'
 import { UPGRADE_DATASET } from './upgrade-kit.ts'
 
-const FROZEN = path.join(import.meta.dirname, '..', '..', 'packages', 'store-sqlite', 'test', 'fixtures')
+const FROZEN = path.join(import.meta.dirname, '..', '..', 'packages', 'storage', 'store-sqlite', 'test', 'fixtures')
 
 function instance(dir: string, blobs: BlobStore, pageSize?: number): StoreInstance {
   const make = () => createSqliteDriver({ dir, ...(pageSize ? { pageSize } : {}) })

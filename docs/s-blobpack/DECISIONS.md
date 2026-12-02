@@ -12,7 +12,7 @@ segment's state (`active`/`sealed`/`dead`), owner and durable `end`. `<dir>/tmp/
   record makes the segments the source of truth: the index can be rebuilt from them (`blob-pack rebuild`).
 - **Alternative:** an index inside the segments (a footer per sealed segment) with no SQLite. Lookups would need an
   in-memory map rebuilt at start and shared across processes some other way.
-- **Change:** `packages/blob-pack/src/record.ts` (format, versioned by the magic) and `catalog.ts`.
+- **Change:** `packages/storage/blob-pack/src/record.ts` (format, versioned by the magic) and `catalog.ts`.
 
 ## P2. Durability: a commit resolves after its batch is fsynced, then indexed
 
@@ -73,7 +73,7 @@ store process on this machine; blob-fs stays below 240 in every shape.
   concurrent load.
 - **Alternative:** pack by default. Switch when a deployment needs >200 new msg/s per node or has millions of small
   files.
-- **Change:** `storeConfigShape.main.blob` default in `packages/store/src/config.ts` (s-server/t2-store own it).
+- **Change:** `storeConfigShape.main.blob` default in `packages/storage/store/src/config.ts` (s-server/t2-store own it).
 
 ## S1. store-sqlite `fullfsync`: commits in shared rounds, each WAL fsynced off the loop
 

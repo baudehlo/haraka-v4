@@ -1,0 +1,390 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, it } from 'node:test'
+import type { AccountId, MailboxId } from '@haraka/core'
+import { createMemoryBlobStore, StoreError } from '@haraka/store'
+import {
+  accountFile,
+  createSqliteDriver,
+  createStoreClient,
+  decode,
+  encode,
+  fromWire,
+  CommitRounds,
+  GroupCommit,
+  parseStoreProcessArgs,
+  runStoreProcess,
+  SCHEMA_VERSION,
+  SQLITE_CAPABILITIES,
+  serveDriver,
+  shardOf,
+  startStoreProcesses,
+  toWire,
+} from '@haraka/store-sqlite'
+import { ALICE, boxId, collect, input, message, ORIGIN, service } from '../../../../conformance/store/kit.ts'
+
+const code = (c: string) => (err: unknown) => err instanceof StoreError && err.code === c
+const tmp = (p = 'h4t-') => fs.mkdtempSync(path.join(os.tmpdir(), p))
+const INIT = { mailboxes: [{ name: 'INBOX', specialUse: [] }] }
+
+/** These tests SIGKILL store processes; a killed child with NODE_V8_COVERAGE can leave an empty coverage file. */
+async function withoutChildCoverage(fn: () => Promise<void>): Promise<void> {
+  const saved = process.env.NODE_V8_COVERAGE
+  delete process.env.NODE_V8_COVERAGE
+  try {
+    await fn()
+  } finally {
+    if (saved !== undefined) process.env.NODE_V8_COVERAGE = saved
+  }
+}
+
+describe('store-sqlite driver', () => {
+  it('migrates files, refuses newer ones and reports a failed migration', async () => {
+    const dir = tmp()
+    const d = createSqliteDriver({ dir, fullfsync: true })
+    await d.createAccount(ALICE, INIT)
+    await d.createAccount('bob' as AccountId, INIT)
+    await d.open(ALICE)
+    assert.deepEqual(await d.migrate(), { from: SCHEMA_VERSION, to: SCHEMA_VERSION })
+    assert.equal(d.stats().calls, 0)
+    await d.close()
+    const newer = new DatabaseSync(accountFile(dir, 'bob' as AccountId))
+    newer.exec('PRAGMA user_version = 99')
+    newer.close()
+    await assert.rejects(createSqliteDriver({ dir }).open('bob' as AccountId), code('STORE_SCHEMA'))
+    const broken = accountFile(dir, 'carol' as AccountId)
+    fs.mkdirSync(path.dirname(broken), { recursive: true })
+    const v0 = new DatabaseSync(broken)
+    v0.exec('CREATE TABLE account (x)')
+    v0.close()
+    await assert.rejects(createSqliteDriver({ dir }).migrate(), code('STORE_SCHEMA'))
+    fs.rmSync(dir, { recursive: true })
+  })
+
+  it('lists only account files of its shard and ignores leftovers; signals stop every call', async () => {
+    const dir = tmp()
+    assert.deepEqual(await collect(createSqliteDriver({ dir: path.join(dir, 'missing') }).accounts()), [])
+    const d = createSqliteDriver({ dir, pageSize: 2 })
+    for (const a of ['a', 'b', 'c']) await d.createAccount(a as AccountId, INIT)
+    fs.mkdirSync(path.join(dir, 'not-a-shard'))
+    fs.writeFileSync(`${accountFile(dir, 'a' as AccountId)}.tmp`, '')
+    assert.deepEqual((await collect(d.accounts())).toSorted(), ['a', 'b', 'c'])
+    const mine = createSqliteDriver({ dir, owns: (a) => a === 'b' })
+    assert.deepEqual(await collect(mine.accounts()), ['b'])
+    await assert.rejects(mine.open('a' as AccountId), code('STORE_UNAVAILABLE'))
+    const ac = new AbortController()
+    ac.abort()
+    await assert.rejects(d.open('a' as AccountId, ac.signal))
+    await assert.rejects(d.createAccount('z' as AccountId, INIT, ac.signal))
+    await assert.rejects(d.deleteAccount('a' as AccountId, ac.signal))
+    await assert.rejects(collect(d.accounts(ac.signal)))
+    await assert.rejects(d.migrate(ac.signal))
+    await assert.rejects(d.createAccount('a' as AccountId, INIT), code('STORE_EXISTS'))
+    await d.deleteAccount('a' as AccountId)
+    await assert.rejects(d.open('a' as AccountId), code('STORE_NO_MAILBOX'))
+    await d.close()
+    fs.rmSync(dir, { recursive: true })
+  })
+
+  it('verify reports SQLite integrity and foreign-key problems', async () => {
+    const dir = tmp()
+    const d = createSqliteDriver({ dir })
+    await d.createAccount(ALICE, INIT)
+    const db = new DatabaseSync(accountFile(dir, ALICE))
+    db.exec("PRAGMA foreign_keys = OFF; INSERT INTO acl VALUES ('nope', 'bob', 'l')")
+    db.exec("PRAGMA ignore_check_constraints = ON; INSERT INTO account VALUES (2, 'x', 0, 0, 1, 1, 0, 0)")
+    db.close()
+    const codes = (await (await d.open(ALICE)).verify()).problems.map((p) => p.code)
+    assert.ok(codes.includes('sqlite-integrity') && codes.includes('sqlite-foreign-key'), `${codes}`)
+    await d.close()
+    fs.rmSync(dir, { recursive: true })
+  })
+})
+
+describe('group commit', () => {
+  const db = () => {
+    const d = new DatabaseSync(':memory:')
+    d.exec(
+      'CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (p INTEGER REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)',
+    )
+    d.exec('PRAGMA foreign_keys = ON')
+    return d
+  }
+  it('commits calls of one window together and resolves them after COMMIT', async () => {
+    const d = db()
+    const gc = new GroupCommit(d, 5)
+    const all = await Promise.all(
+      [1, 2, 3].map((n) => gc.run(() => d.prepare('INSERT INTO p VALUES (?)').run(n).changes)),
+    )
+    assert.deepEqual(all, [1, 1, 1])
+    assert.deepEqual(gc.stats, { commits: 1, calls: 3 })
+    const ac = new AbortController()
+    ac.abort()
+    await assert.rejects(gc.run(() => 1, ac.signal))
+    await assert.rejects(
+      gc.run(() => {
+        throw new Error('call failed')
+      }),
+      /call failed/,
+    )
+    gc.flush()
+    gc.flush()
+  })
+  it('a failed COMMIT rejects every call of the group', async () => {
+    const d = db()
+    const gc = new GroupCommit(d)
+    const bad = gc.run(() => d.exec('INSERT INTO c VALUES (42)'))
+    const other = gc.run(() => 7)
+    await assert.rejects(bad, code('STORE_UNAVAILABLE'))
+    await assert.rejects(other, code('STORE_UNAVAILABLE'))
+    assert.equal(d.isTransaction, false)
+    const gone = gc.run(() => d.exec('COMMIT'))
+    await assert.rejects(gone, code('STORE_UNAVAILABLE'))
+  })
+  it('with rounds, resolves a group only after its sync and fills the next group meanwhile', async () => {
+    const d = db()
+    const syncs: (() => void)[] = []
+    const rounds = new CommitRounds()
+    const gc = new GroupCommit(d, 0, { rounds, sync: () => new Promise<void>((resolve) => syncs.push(resolve)) })
+    const insert = (n: number) => gc.run(() => d.prepare('INSERT INTO p VALUES (?)').run(n).changes)
+    const resolved: number[] = []
+    const first = insert(1).then(() => resolved.push(1))
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    const rest = [2, 3, 4].map((n) => insert(n).then(() => resolved.push(n)))
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+    assert.deepEqual(resolved, [], 'nothing resolves before its sync')
+    assert.equal(syncs.length, 1, 'the second group waits for the round in flight')
+    syncs.shift()?.()
+    await first
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    assert.deepEqual(resolved, [1])
+    syncs.shift()?.()
+    await Promise.all(rest)
+    assert.deepEqual(gc.stats, { commits: 2, calls: 4 })
+    const late = insert(5)
+    const drained = gc.drain()
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    syncs.shift()?.()
+    await drained
+    assert.equal(await late, 1)
+    assert.equal(d.isTransaction, false)
+  })
+  it('a round commits the groups of every file that closed together and syncs them together', async () => {
+    const rounds = new CommitRounds()
+    let syncing = 0
+    let most = 0
+    const sync = async () => {
+      most = Math.max(most, ++syncing)
+      await new Promise((r) => setTimeout(r, 5))
+      syncing--
+    }
+    const files = [db(), db(), db()]
+    const gcs = files.map((d) => new GroupCommit(d, 0, { rounds, sync }))
+    await Promise.all(gcs.map((gc, i) => gc.run(() => (files[i] as DatabaseSync).exec('INSERT INTO p VALUES (1)'))))
+    assert.equal(most, 3)
+    const bad = files[0] as DatabaseSync
+    const failing = (gcs[0] as GroupCommit).run(() => bad.exec('INSERT INTO c VALUES (42)'))
+    await assert.rejects(failing, code('STORE_UNAVAILABLE'))
+  })
+  it('a failed sync rejects its group and every later call', async () => {
+    const d = db()
+    const gc = new GroupCommit(d, 0, { rounds: new CommitRounds(), sync: () => Promise.reject(new Error('EIO')) })
+    await assert.rejects(
+      gc.run(() => 1),
+      code('STORE_UNAVAILABLE'),
+    )
+    await assert.rejects(
+      gc.run(() => 2),
+      /fsync failed/,
+    )
+    await gc.drain()
+  })
+})
+
+describe('RPC', () => {
+  it('codec round-trips bigint, bytes, UID arrays and maps; errors keep their code', () => {
+    const v = {
+      m: 12345678901234567890n,
+      b: new Uint8Array([1, 2]),
+      u: Uint32Array.from([1, 4294967295]),
+      q: new Map([['a', 1]]),
+    }
+    assert.deepEqual(decode(encode(v)), v)
+    const nested = { a: [1n, { u: new Map([['k', [2n]]]) }], d: new Date(0), skip: undefined, n: null }
+    assert.equal(
+      encode(nested),
+      '{"a":[{"$b":"1"},{"u":{"$m":[["k",[{"$b":"2"}]]]}}],"d":"1970-01-01T00:00:00.000Z","n":null}',
+    )
+    assert.deepEqual(decode(encode(nested)), {
+      a: [1n, { u: new Map([['k', [2n]]]) }],
+      d: '1970-01-01T00:00:00.000Z',
+      n: null,
+    })
+    const proto = decode('{"__proto__":{"$b":"3"},"x":{"y":1}}') as Record<string, unknown>
+    assert.equal(Object.getOwnPropertyDescriptor(proto, '__proto__')?.value, 3n)
+    assert.equal(Object.getPrototypeOf(proto), Object.prototype)
+    assert.deepEqual(toWire(new StoreError('STORE_EXISTS', 'x')), {
+      code: 'STORE_EXISTS',
+      message: 'x',
+      temporary: false,
+    })
+    assert.deepEqual(toWire(new Error('y')), { code: 'STORE_UNAVAILABLE', message: 'y', temporary: true })
+    assert.deepEqual(toWire('z'), { code: 'STORE_UNAVAILABLE', message: 'z', temporary: true })
+    assert.equal(fromWire({ code: 'STORE_LIMIT', message: 'm', temporary: true }).temporary, true)
+    assert.equal(shardOf(ALICE, 1), 0)
+  })
+
+  it('streams pages on demand, reports stream errors and cancels abandoned streams', async () => {
+    const dir = tmp()
+    const socket = path.join(dir, 's.sock')
+    const driver = createSqliteDriver({ dir, pageSize: 1 })
+    const server = await serveDriver(driver, socket)
+    const client = createStoreClient({ sockets: [socket], capabilities: SQLITE_CAPABILITIES })
+    const svc = service({ driver: client, blobs: createMemoryBlobStore() })
+    await svc.ensureAccount(ALICE)
+    const store = await svc.open(ALICE)
+    const inbox = await boxId(store, 'INBOX')
+    await store.append(inbox, await Promise.all([1, 2, 3].map((n) => input(store, message(n)))), ORIGIN)
+    const d = await client.open(ALICE)
+    for await (const page of d.meta(inbox, { ranges: [[1, 3]] }, ['flags'])) {
+      assert.equal(page.length, 1)
+      break
+    }
+    await assert.rejects(
+      collect(d.meta('nope' as MailboxId, { ranges: [[1, 3]] }, ['flags'])),
+      code('STORE_NO_MAILBOX'),
+    )
+    const ac = new AbortController()
+    const it = d.changedUids(inbox, 0n, ac.signal)[Symbol.asyncIterator]()
+    await it.next()
+    ac.abort()
+    await assert.rejects(it.next())
+    assert.equal((await d.status(inbox)).messages, 3)
+    const left = d.meta(inbox, { ranges: [[1, 3]] }, ['flags'])[Symbol.asyncIterator]()
+    await left.next()
+    await client.close()
+    await new Promise((r) => server.close(r))
+    await driver.close()
+    const dead = createStoreClient({ sockets: [socket], capabilities: SQLITE_CAPABILITIES, connectTimeoutMs: 50 })
+    await assert.rejects(dead.open(ALICE), code('STORE_UNAVAILABLE'))
+    fs.rmSync(dir, { recursive: true })
+  })
+})
+
+describe('store processes', () => {
+  it('parses its arguments', () => {
+    assert.deepEqual(
+      parseStoreProcessArgs([
+        '--dir',
+        'd',
+        '--socket',
+        's',
+        '--group-commit-ms',
+        '2',
+        '--page-size',
+        '9',
+        '--fullfsync',
+        '--no-fsync',
+      ]),
+      {
+        dir: path.resolve('d'),
+        socket: path.resolve('s'),
+        index: 0,
+        count: 1,
+        groupCommitMs: 2,
+        pageSize: 9,
+        fullfsync: true,
+        fsync: false,
+      },
+    )
+    assert.throws(() => parseStoreProcessArgs(['--dir', 'd']), /usage/)
+  })
+
+  it('exits when the process that forked it goes away', async () => {
+    const { fork } = await import('node:child_process')
+    const dir = tmp()
+    const child = fork(
+      path.join(import.meta.dirname, '..', 'src', 'process.ts'),
+      ['--dir', dir, '--socket', path.join(dir, 's.sock')],
+      { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
+    )
+    try {
+      await new Promise((r) => child.once('message', r))
+      const exited = new Promise((r) => child.once('exit', r))
+      child.disconnect()
+      assert.equal(await exited, 0)
+    } finally {
+      child.kill('SIGKILL')
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('runs in process with a group-commit window', async () => {
+    const dir = tmp()
+    const stop = await runStoreProcess({
+      dir,
+      socket: path.join(dir, 's.sock'),
+      index: 0,
+      count: 1,
+      groupCommitMs: 1,
+      fullfsync: true,
+    })
+    await stop()
+    fs.rmSync(dir, { recursive: true })
+  })
+
+  it('a killed store process is restarted; calls in flight fail, the next ones reconnect', () =>
+    withoutChildCoverage(async () => {
+      const root = tmp()
+      const procs = await startStoreProcesses({
+        dir: path.join(root, 'm'),
+        socketDir: path.join(root, 's'),
+        count: 2,
+        groupCommitMs: 1,
+      })
+      const client = procs.client()
+      const svc = service({ driver: client, blobs: createMemoryBlobStore() })
+      await svc.ensureAccount(ALICE)
+      const store = await svc.open(ALICE)
+      const inbox = await boxId(store, 'INBOX')
+      await store.append(inbox, [await input(store, message(1))], ORIGIN)
+      const victim = procs.children()[shardOf(ALICE, 2)]
+      victim?.kill('SIGKILL')
+      await new Promise((r) => victim?.once('exit', r))
+      await procs.ready()
+      assert.equal((await store.status(inbox)).messages, 1)
+      assert.notEqual(procs.children()[shardOf(ALICE, 2)], victim)
+      await client.close()
+      await procs.close()
+      await procs.close()
+      fs.rmSync(root, { recursive: true })
+    }))
+
+  it('fails when a store process cannot start; without restart a dead one stays dead', () =>
+    withoutChildCoverage(async () => {
+      const root = tmp()
+      await assert.rejects(
+        startStoreProcesses({ dir: path.join(root, 'm'), socketDir: path.join(root, 'x'.repeat(120)), count: 1 }),
+        /exited \(1\) before ready/,
+      )
+      fs.writeFileSync(path.join(root, 'file'), '')
+      await assert.rejects(
+        startStoreProcesses({ dir: path.join(root, 'm'), socketDir: path.join(root, 'file', 'x'), count: 1 }),
+      )
+      const procs = await startStoreProcesses({
+        dir: path.join(root, 'm'),
+        socketDir: path.join(root, 's2'),
+        count: 1,
+        restart: false,
+      })
+      const only = procs.children()[0]
+      only?.kill('SIGKILL')
+      await new Promise((r) => only?.once('exit', r))
+      assert.equal(procs.children()[0], only)
+      await procs.close()
+      fs.rmSync(root, { recursive: true })
+    }))
+})

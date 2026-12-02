@@ -83,12 +83,12 @@ key_prefix = ban:
 ## Re-run
 
 ```sh
-node --test --experimental-test-coverage --test-coverage-include='packages/ban/src/**' packages/ban/test/*.test.ts
-node --test packages/ban/test/redis-kv.test.ts   # starts haraka-v4-s-auth-valkey-<random> on 127.0.0.1:243xx
+node --test --experimental-test-coverage --test-coverage-include='plugins/ban/src/**' plugins/ban/test/*.test.ts
+node --test plugins/ban/test/redis-kv.test.ts   # starts haraka-v4-s-auth-valkey-<random> on 127.0.0.1:243xx
 ```
 
 The Valkey test needs Docker and the `valkey/valkey:latest` image; it removes its container in `after()`.
-Coverage at handoff: 100% lines, branches and functions for `packages/ban/src`.
+Coverage at handoff: 100% lines, branches and functions for `plugins/ban/src`.
 
 ## Gaps
 

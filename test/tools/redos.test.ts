@@ -40,7 +40,7 @@ describe('regexLiterals', () => {
     )
   })
 
-  it('reads every literal in packages/*/src as a valid regular expression', () => {
+  it('reads every literal in package sources as a valid regular expression', () => {
     for (const f of fs.globSync(SOURCES, { cwd: ROOT }))
       for (const l of fileRegexLiterals(path.join(ROOT, f))) new RegExp(l.source, l.flags)
   })
@@ -50,16 +50,19 @@ describe('super-linear regex gate', () => {
   it('flags a quadratic literal, passes its linear rewrite, and reports stale reviews', async () => {
     const dir = tmpDir('redos')
     writeTree(dir, {
-      'packages/a/src/x.ts': "export const trim = (s: string) => s.replace(/[ \\t]+$/, '')\n",
-      'packages/a/src/y.ts': "export const trim = (s: string) => s.replace(/(?<![ \\t])[ \\t]+$/, '')\n",
+      'packages/kernel/a/src/x.ts': "export const trim = (s: string) => s.replace(/[ \\t]+$/, '')\n",
+      'packages/kernel/a/src/y.ts': "export const trim = (s: string) => s.replace(/(?<![ \\t])[ \\t]+$/, '')\n",
     })
-    const found = await findSuperLinear([path.join(dir, 'packages/a/src/x.ts'), path.join(dir, 'packages/a/src/y.ts')])
+    const found = await findSuperLinear([
+      path.join(dir, 'packages/kernel/a/src/x.ts'),
+      path.join(dir, 'packages/kernel/a/src/y.ts'),
+    ])
     assert.deepEqual(
       found.map((f) => [path.basename(f.literal.file), f.status, f.complexity]),
       [['x.ts', 'vulnerable', 'polynomial']],
     )
-    const accepted = [{ file: 'packages/a/src/x.ts', source: '[ \\t]+$', flags: '', why: 'test' }]
-    const gone = { file: 'packages/a/src/gone.ts', source: 'a+$', flags: '', why: 'test' }
+    const accepted = [{ file: 'packages/kernel/a/src/x.ts', source: '[ \\t]+$', flags: '', why: 'test' }]
+    const gone = { file: 'packages/kernel/a/src/gone.ts', source: 'a+$', flags: '', why: 'test' }
     const rel = found.map((f) => ({ ...f, literal: { ...f.literal, file: path.relative(dir, f.literal.file) } }))
     assert.deepEqual(review(rel, accepted), { unreviewed: [], stale: [] })
     assert.deepEqual(review(rel, [gone]).stale, [gone])
@@ -68,13 +71,13 @@ describe('super-linear regex gate', () => {
     assert.equal(await main(dir, (l) => lines.push(l), [gone]), 1)
     assert.match(
       lines[0] as string,
-      /^super-linear: packages\/a\/src\/x\.ts:1 \/\[ \\t\]\+\$\/ vulnerable \(polynomial\) attack: /,
+      /^super-linear: packages\/kernel\/a\/src\/x\.ts:1 \/\[ \\t\]\+\$\/ vulnerable \(polynomial\) attack: /,
     )
-    assert.equal(lines[1], 'stale review in tools/redos/accepted.json: packages/a/src/gone.ts /a+$/')
+    assert.equal(lines[1], 'stale review in tools/redos/accepted.json: packages/kernel/a/src/gone.ts /a+$/')
     assert.equal(await main(dir, () => {}, accepted), 0)
   })
 
-  it('every regex literal in packages/*/src is linear or reviewed in tools/redos/accepted.json', async () => {
+  it('every regex literal in package sources is linear or reviewed in tools/redos/accepted.json', async () => {
     const lines: string[] = []
     const code = await main(ROOT, (l) => lines.push(l))
     assert.deepEqual(lines, [])

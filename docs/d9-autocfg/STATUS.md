@@ -1,7 +1,7 @@
 # d9-autocfg STATUS
 
 Branch `d9-autocfg`. WP-D9 (research 09 §7): calendars and contacts discoverable and set up in one step. Owns
-`packages/autoconfig`, `packages/onboard`, `packages/bundle`, `examples/suite` (autoconfig), `conformance/e2e/dav.test.ts`,
+`packages/services/autoconfig`, `packages/services/onboard`, `packages/kernel/bundle`, `examples/suite` (autoconfig), `conformance/e2e/dav.test.ts`,
 the guide's Calendars and contacts section and `docs/d9-autocfg/**`. Decisions: [DECISIONS.md](DECISIONS.md).
 
 ## Done
@@ -43,7 +43,7 @@ the guide's Calendars and contacts section and `docs/d9-autocfg/**`. Decisions: 
 ## Re-run
 
 ```sh
-node --test packages/autoconfig/test/*.test.ts packages/onboard/test/records.test.ts packages/onboard/test/doctor.test.ts packages/onboard/test/service.test.ts packages/bundle/test/quickstart.test.ts
+node --test packages/services/autoconfig/test/*.test.ts packages/services/onboard/test/records.test.ts packages/services/onboard/test/doctor.test.ts packages/services/onboard/test/service.test.ts packages/kernel/bundle/test/quickstart.test.ts
 node --test --test-force-exit conformance/e2e/dav.test.ts
 npm run ci
 ```

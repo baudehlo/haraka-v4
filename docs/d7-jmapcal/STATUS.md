@@ -1,8 +1,8 @@
 # d7-jmapcal STATUS
 
-Branch `d7-jmapcal`. Owns `packages/jmap/src/calendars/**`, `packages/jmap/src/contacts.ts`, their tests and this
-directory; the groupware wiring in `packages/jmap/src/{server,service,config,errors}.ts` and `push/hub.ts`, and
-`packages/haraka/test/jmap-groupware.test.ts`.
+Branch `d7-jmapcal`. Owns `packages/protocols/jmap/src/calendars/**`, `packages/protocols/jmap/src/contacts.ts`, their tests and this
+directory; the groupware wiring in `packages/protocols/jmap/src/{server,service,config,errors}.ts` and `push/hub.ts`, and
+`packages/kernel/haraka/test/jmap-groupware.test.ts`.
 
 ## Done
 
@@ -21,7 +21,7 @@ directory; the groupware wiring in `packages/jmap/src/{server,service,config,err
 
 ## Numbers
 
-- `packages/jmap`: 305 tests; coverage lines 99.6, branches 95.4, functions 96.6 (package-scoped run).
+- `packages/protocols/jmap`: 305 tests; coverage lines 99.6, branches 95.4, functions 96.6 (package-scoped run).
 
 ## Gaps
 
@@ -36,8 +36,8 @@ directory; the groupware wiring in `packages/jmap/src/{server,service,config,err
 ## Re-run
 
 ```sh
-node --test packages/jmap/test/contacts.test.ts packages/jmap/test/contacts-store.test.ts packages/jmap/test/calendars/*.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/jmap/src/**' packages/jmap/test/*.test.ts packages/jmap/test/calendars/*.test.ts packages/jmap/test/push/*.test.ts
-node --test packages/haraka/test/jmap-groupware.test.ts
+node --test packages/protocols/jmap/test/contacts.test.ts packages/protocols/jmap/test/contacts-store.test.ts packages/protocols/jmap/test/calendars/*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/protocols/jmap/src/**' packages/protocols/jmap/test/*.test.ts packages/protocols/jmap/test/calendars/*.test.ts packages/protocols/jmap/test/push/*.test.ts
+node --test packages/kernel/haraka/test/jmap-groupware.test.ts
 npm run ci
 ```

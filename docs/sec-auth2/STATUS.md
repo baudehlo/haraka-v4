@@ -21,8 +21,8 @@ Three owner-approved follow-ups from sec-auth. Findings: [FINDINGS.md](FINDINGS.
 ## Re-run
 
 ```sh
-node --test packages/auth/test/credentials-changed.test.ts packages/auth/test/credentials-live.test.ts \
-  packages/auth/test/ldap-decoy.test.ts packages/auth/test/routed.test.ts packages/auth/test/cli.test.ts \
-  packages/auth/test/oauth.test.ts packages/haraka/test/trusted-proxies.test.ts \
-  packages/admin-ui/test/clients.test.ts packages/webmail/test/settings-auth.test.ts
+node --test packages/services/auth/test/credentials-changed.test.ts packages/services/auth/test/credentials-live.test.ts \
+  packages/services/auth/test/ldap-decoy.test.ts packages/services/auth/test/routed.test.ts packages/services/auth/test/cli.test.ts \
+  packages/services/auth/test/oauth.test.ts packages/kernel/haraka/test/trusted-proxies.test.ts \
+  packages/services/admin-ui/test/clients.test.ts packages/services/webmail/test/settings-auth.test.ts
 ```

@@ -4,7 +4,7 @@ Branch `s-admin-acme`. Native RFC 8555 HTTP-01 client and the `AcmeManager` the 
 
 ## Done
 
-- `packages/onboard/src/acme/`: `der.ts` (DER writer), `csr.ts` (PKCS#10, P-256/RSA-2048), `x509.ts`
+- `packages/services/onboard/src/acme/`: `der.ts` (DER writer), `csr.ts` (PKCS#10, P-256/RSA-2048), `x509.ts`
   (`buildCertificate`, `selfSignedCertificate`), `jws.ts` (ES256 flattened JWS, RFC 7638 thumbprint), `client.ts`
   (`AcmeClient`, `AcmeError`/`AcmeProblemError`), `responder.ts` (HTTP-01 `HttpMount`), `store.ts` (atomic files),
   `manager.ts` (`createAcmeManager`, `Certificate`, `AcmeOrder`), `index.ts` exports all.
@@ -13,7 +13,7 @@ Branch `s-admin-acme`. Native RFC 8555 HTTP-01 client and the `AcmeManager` the 
 - `conformance/admin/acme/`: fake ACME server (`server.ts`: real JWS verification, nonces, forced badNonce, orders,
   authorizations, HTTP-01 fetched from the client's responder on a real listener, CSR signature and SAN checks,
   issuance from `ca.ts`), DER reader, Pebble runner.
-- Tests (`packages/onboard/test/acme-*.test.ts`, node:test, port 0, temp dirs removed): DER/CSR/JWS/X.509 units;
+- Tests (`packages/services/onboard/test/acme-*.test.ts`, node:test, port 0, temp dirs removed): DER/CSR/JWS/X.509 units;
   client end to end and every error (invalid challenge, 404 responder, rejectedIdentifier with subproblems, 5xx,
   rateLimited + Retry-After, badNonce retry, AbortSignal on a hung request and while polling, bounded Retry-After,
   poll timeout, protocol violations); manager (issue, files and modes, certStore lookup, watch, restart reload,
@@ -45,5 +45,5 @@ The container (`s-admin-acme-pebble-…`) is removed at the end of each run.
 
 ## Requests
 
-- None for shared root files. The parent re-exports `packages/onboard/src/acme/index.ts`; `Certificate` and
+- None for shared root files. The parent re-exports `packages/services/onboard/src/acme/index.ts`; `Certificate` and
   `AcmeOrder` (docs/s-admin/api.md) are defined in `manager.ts`, so the parent should import them from there.

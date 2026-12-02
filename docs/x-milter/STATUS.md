@@ -1,6 +1,6 @@
 # x-milter STATUS
 
-Package `@haraka/external` (`packages/external`), runners in `conformance/external/`. Decisions: [DECISIONS.md](DECISIONS.md);
+Package `@haraka/external` (`plugins/external`), runners in `conformance/external/`. Decisions: [DECISIONS.md](DECISIONS.md);
 requests to other owners: [requests.md](requests.md).
 
 ## Done
@@ -41,11 +41,11 @@ requests to other owners: [requests.md](requests.md).
 
 ## Numbers
 
-- 89 package tests + 3 e2e scenarios; coverage of `packages/external/src`: lines 100%, branches 99.6%, functions 100%.
+- 89 package tests + 3 e2e scenarios; coverage of `plugins/external/src`: lines 100%, branches 99.6%, functions 100%.
 
 ## Re-run
 
-- `node --test packages/external/test/*.test.ts`
+- `node --test plugins/external/test/*.test.ts`
 - `node --test --test-name-pattern='external plugins' conformance/e2e/suite.test.ts`
 - `node conformance/external/policy-server.ts [port]` (greylisting policy server, default port 36025)
 - `node conformance/external/reference-scanner.ts` (MTA Hooks reference scanner; prints its discovery URL and token)

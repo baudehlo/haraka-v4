@@ -1,6 +1,6 @@
 # t2-imap STATUS
 
-Branch `t2-imap`. Packages: `packages/imap` (framer, parser, encoder), `packages/message-index`. Oracles:
+Branch `t2-imap`. Packages: `packages/protocols/imap` (framer, parser, encoder), `packages/storage/message-index`. Oracles:
 `conformance/imap/`, `conformance/imap/index-diff/`, `tools/imap-corpus/`.
 Details: [imap-wire.md](imap-wire.md) (wire layer, quirks table, oracle results),
 [message-index.md](message-index.md), [index-diff.md](index-diff.md), [requests.md](requests.md).
@@ -61,7 +61,7 @@ All in [docs/wp0/changes.md](../wp0/changes.md): `Framer.buffered`, `ParseError.
 ```sh
 npm run ci
 node tools/imap-corpus/harvest.ts                       # refresh the RFC corpus (cache: conformance/work/rfc)
-IMAP_CORPUS_UPDATE=1 node --test packages/imap/test/rfc-corpus.test.ts && npx biome format --write conformance/imap/corpus
+IMAP_CORPUS_UPDATE=1 node --test packages/protocols/imap/test/rfc-corpus.test.ts && npx biome format --write conformance/imap/corpus
 node conformance/imap/fuzz.ts --seconds 3600 --seed 20261128 --report conformance/work/imap-fuzz-1h.json
 node conformance/imap/dovecot-accept.ts --start-dovecot --count 20000 --seed 7   # Docker; container removed at the end
 ```

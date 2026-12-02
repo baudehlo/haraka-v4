@@ -58,7 +58,7 @@
   },
   "overrides": [
     {
-      "includes": ["packages/*/src/**"],
+      "includes": ["packages/*/*/src/**", "plugins/*/src/**"],
       "linter": {
         "rules": {
           "suspicious": {

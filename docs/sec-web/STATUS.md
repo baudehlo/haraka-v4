@@ -20,8 +20,8 @@ Security review of the web and outbound-facing surfaces. Findings: `FINDINGS.md`
 
 ## Re-run
 
-    node --test packages/core/test/public-net.test.ts packages/auth/test/oauth.test.ts packages/jmap/test/push.test.ts \
-      packages/jmap/test/push/webpush.test.ts packages/jmap/test/blob.test.ts packages/outbound/test/tls-rpt-send.test.ts \
-      packages/outbound/test/mta-sts.test.ts packages/onboard/test/doctor.test.ts packages/webmail/test/sanitise.test.ts \
-      packages/webmail/test/client.test.ts packages/mailauth/test/mailauth.test.ts packages/haraka/test/session.test.ts \
-      packages/haraka/test/admin.test.ts
+    node --test packages/kernel/core/test/public-net.test.ts packages/services/auth/test/oauth.test.ts packages/protocols/jmap/test/push.test.ts \
+      packages/protocols/jmap/test/push/webpush.test.ts packages/protocols/jmap/test/blob.test.ts packages/services/outbound/test/tls-rpt-send.test.ts \
+      packages/services/outbound/test/mta-sts.test.ts packages/services/onboard/test/doctor.test.ts packages/services/webmail/test/sanitise.test.ts \
+      packages/services/webmail/test/client.test.ts plugins/mailauth/test/mailauth.test.ts packages/kernel/haraka/test/session.test.ts \
+      packages/kernel/haraka/test/admin.test.ts

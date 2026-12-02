@@ -18,7 +18,7 @@ import {
 import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
 import { createSqliteDriver } from '@haraka/store-sqlite'
 import { createWireDriver } from '@haraka/wire'
-import { fixtureSasl, driverOptions } from '../../packages/imap/test/support/fixtures.ts'
+import { fixtureSasl, driverOptions } from '../../packages/protocols/imap/test/support/fixtures.ts'
 import { textLogger } from '../smtp/log.ts'
 import { startLmtp } from './lmtp.ts'
 import type { Writer } from '../../tools/lib/process.ts'

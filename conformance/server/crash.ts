@@ -8,7 +8,7 @@ import { startServer, waitForBanner } from '../../bench/lib/server.ts'
  * Crash injection against the real server (00 §8 phase 1 exit check c): native and v3 plugins that throw, reject,
  * hang, drop a rejected promise, or call next() twice, in session and transaction hooks. Each must cost the client
  * one 4xx and nothing else: the session goes on, the process keeps serving. Null MX is outbound's and is checked in
- * the in-process suite (packages/haraka/test/crash.test.ts).
+ * the in-process suite (packages/kernel/haraka/test/crash.test.ts).
  */
 
 const NATIVE = `const hang = () => new Promise(() => {})
@@ -203,7 +203,7 @@ export async function main(
       http: { type: 'string', default: '21180' },
       cli: {
         type: 'string',
-        default: path.join(import.meta.dirname, '..', '..', 'packages', 'haraka', 'src', 'cli.ts'),
+        default: path.join(import.meta.dirname, '..', '..', 'packages', 'kernel', 'haraka', 'src', 'cli.ts'),
       },
     },
   })

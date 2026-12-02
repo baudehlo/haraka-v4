@@ -7,7 +7,7 @@ search conformance kit and benchmark in `conformance/search/`. Decisions: [DECIS
 
 ## Done
 
-- **Interface** (`packages/store/src/search.ts`, row in docs/wp0/changes.md): `apply(IndexBatch)` (docs + places
+- **Interface** (`packages/storage/store/src/search.ts`, row in docs/wp0/changes.md): `apply(IndexBatch)` (docs + places
   from the change log + watermark, compare-and-set), `candidates` → `(mailbox, uid)` pages, `narrows(term)`,
   `watermark` = applied change-log position.
 - **Planner** (`search-planner.ts`): text/HEADER leaves → index candidates (AND intersects, OR unions, NOT only
@@ -62,14 +62,14 @@ extensions 0/57).
 
 ## Gaps
 
-- G1 The server (`packages/haraka/src/store-service.ts`) does not yet build a SearchIndex from `store.ini [main]
+- G1 The server (`packages/kernel/haraka/src/store-service.ts`) does not yet build a SearchIndex from `store.ini [main]
   search`: until s-server wires it (requests.md), the suite runs without an index (correct, slower).
 - G2 Indexing runs in every protocol process that commits (CAS keeps it correct); a single owner per account (the
   sqlite store process, or a pg-boss job for Postgres) would avoid duplicate work.
 - G3 FTS5 candidates are materialised per query (memory ∝ hits).
 - G4 Tantivy and Meilisearch companions were not built or measured; semantic/vector search (pgvector) not started.
 - G5 Postgres numbers were taken under load 70–90 and Postgres at 1M was skipped (~50 min per driver at that load):
-  re-run `node packages/search-postgres/bench/run.ts --messages 100000 --body 1000-4000` on a quiet machine.
+  re-run `node packages/storage/search-postgres/bench/run.ts --messages 100000 --body 1000-4000` on a quiet machine.
 - G6 1M was measured at the index level only; a 1M-message store-sqlite mailbox end to end was not built (disk).
 - Docker image `haraka-v4-s-search-pgts:local` (505 MB, pg_textsearch) is kept for the BM25 tests; tests rebuild it
   when missing (`docker rmi haraka-v4-s-search-pgts:local` frees the space).
@@ -83,11 +83,11 @@ shared prefix.
 ## Re-run
 
 ```sh
-node --test packages/store/test/search*.test.ts packages/search-fts5/test/*.test.ts
-PROPERTY_RUNS=300 node --test packages/search-fts5/test/kit.test.ts
+node --test packages/storage/store/test/search*.test.ts packages/storage/search-fts5/test/*.test.ts
+PROPERTY_RUNS=300 node --test packages/storage/search-fts5/test/kit.test.ts
 node conformance/search/bench.ts --driver fts5-process --messages 100000 --body 1000-4000 --json /tmp/fts5-100k.json
 node conformance/search/store-bench.ts --messages 20000 --modes none,fts5,fts5-process
-node packages/search-postgres/bench/run.ts --messages 100000 --body 1000-4000 --repeat 20   # starts its own containers
+node packages/storage/search-postgres/bench/run.ts --messages 100000 --body 1000-4000 --repeat 20   # starts its own containers
 # imaptest search groups: copy imaptest src/tests/search* + default.mbox into conformance/work/imaptest-search/src/tests
 node conformance/search/imap-server.ts --search fts5-process --data /tmp/s-search-imap-data --port 30143 --lmtp-port 30024 &
 docker run --rm --name s-search-imaptest -v $PWD/conformance/work/imaptest-search/src/tests:/tests:ro \
