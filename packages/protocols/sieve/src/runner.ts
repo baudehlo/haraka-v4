@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { AccountId, Cancellable, Logger } from '@haraka/core'
 import type { SharedFolders, SieveAction, SieveInput, SieveRunner } from '@haraka/deliver'
-import { StoreError, type StoreService } from '@haraka/store'
+import { type AccountStore, isResyncBeacon, StoreError, type StoreService } from '@haraka/store'
 import { type CompiledScript, compile, type CompileResult } from './compile.ts'
 import {
   DEFAULT_RUN_LIMITS,
@@ -14,7 +14,7 @@ import {
 import { REDIRECT_HEADER } from './forward.ts'
 import { fieldValue, SieveMessage } from './message.ts'
 import { notifyMessage, notifyRefusal } from './notify.ts'
-import type { ScriptStore } from './storage.ts'
+import { METADATA_SCRIPT_STORE, type ScriptStore } from './storage.ts'
 import { metadataTrackingStore, type TrackingStore } from './tracking.ts'
 import {
   type OutgoingMessage,
@@ -118,6 +118,70 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
   const spamOf = opts.spam ?? defaultSpam
   const virusOf = opts.virus ?? defaultVirus
   const cache = new Map<string, CompileResult>()
+  const cacheScripts = METADATA_SCRIPT_STORE in opts.scripts
+  const MAX_META_CACHE = 10_000
+  interface AccountMetaCache {
+    readonly store: AccountStore
+    unsub: () => void
+    gen: number
+    activeLoaded: boolean
+    active: { readonly id: string; readonly source: string } | null
+    vacationLoaded: boolean
+    vacation: Record<string, unknown> | null
+  }
+  const metaCache = new Map<AccountId, AccountMetaCache>()
+  const dec = new TextDecoder()
+
+  function evictMeta(account: AccountId): void {
+    const entry = metaCache.get(account)
+    if (!entry) return
+    metaCache.delete(account)
+    entry.unsub()
+    void entry.store.close().catch(() => undefined)
+  }
+
+  async function metaEntry(account: AccountId, signal?: Cancellable): Promise<AccountMetaCache | null> {
+    const existing = metaCache.get(account)
+    if (existing) {
+      metaCache.delete(account)
+      metaCache.set(account, existing)
+      return existing
+    }
+    let s: AccountStore
+    try {
+      s = await opts.store.open(account, signal)
+    } catch (err) {
+      if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return null
+      throw err
+    }
+    // Race guard: another call may have cached the account while `open` awaited.
+    const raced = metaCache.get(account)
+    if (raced) {
+      await s.close().catch(() => undefined)
+      return raced
+    }
+    const entry: AccountMetaCache = {
+      store: s,
+      unsub: undefined as unknown as () => void,
+      gen: 0,
+      activeLoaded: false,
+      active: null,
+      vacationLoaded: false,
+      vacation: null,
+    }
+    entry.unsub = s.watch({ type: 'account' }, (beacon) => {
+      if (isResyncBeacon(beacon) || beacon.types.includes('metadata')) {
+        entry.gen++
+        entry.activeLoaded = false
+        entry.active = null
+        entry.vacationLoaded = false
+        entry.vacation = null
+      }
+    })
+    metaCache.set(account, entry)
+    if (metaCache.size > MAX_META_CACHE) evictMeta(metaCache.keys().next().value as AccountId)
+    return entry
+  }
 
   function compiled(source: string): CompiledScript {
     const key = createHash('sha256').update(source).digest('hex')
@@ -131,24 +195,8 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
     return c.script
   }
 
-  async function jmapVacation(account: AccountId, signal?: Cancellable): Promise<VacationAction | null> {
-    if (opts.jmapVacation === false) return null
-    let s: Awaited<ReturnType<StoreService['open']>>
-    try {
-      s = await opts.store.open(account, signal)
-    } catch (err) {
-      if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return null
-      throw err
-    }
-    let value: Record<string, unknown>
-    try {
-      const [e] = await s.getMetadata(null, [JMAP_VACATION_ENTRY], { depth: 0 }, signal)
-      if (!e?.value) return null
-      value = JSON.parse(new TextDecoder().decode(e.value)) as Record<string, unknown>
-    } finally {
-      await s.close()
-    }
-    if (value.isEnabled !== true || value.destroyed) return null
+  function evaluateVacation(value: Record<string, unknown> | null): VacationAction | null {
+    if (value?.isEnabled !== true || value.destroyed) return null
     const t = now()
     if (typeof value.fromDate === 'string' && Date.parse(value.fromDate) > t) return null
     if (typeof value.toDate === 'string' && Date.parse(value.toDate) <= t) return null
@@ -166,6 +214,54 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
       // a changed VacationResponse starts a new round of replies
       handle: `jmap:${String(value.updatedAt ?? '')}`,
     }
+  }
+
+  async function jmapVacation(account: AccountId, signal?: Cancellable): Promise<VacationAction | null> {
+    if (opts.jmapVacation === false) return null
+    const entry = await metaEntry(account, signal)
+    if (!entry) return null
+    if (!entry.vacationLoaded) {
+      const gen = entry.gen
+      let value: Record<string, unknown> | null = null
+      try {
+        const [e] = await entry.store.getMetadata(null, [JMAP_VACATION_ENTRY], { depth: 0 }, signal)
+        if (e?.value) value = JSON.parse(dec.decode(e.value)) as Record<string, unknown>
+      } catch (err) {
+        if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') {
+          evictMeta(account)
+          return null
+        }
+        throw err
+      }
+      if (entry.gen === gen) {
+        entry.vacation = value
+        entry.vacationLoaded = true
+      }
+      return evaluateVacation(value)
+    }
+    return evaluateVacation(entry.vacation)
+  }
+
+  async function activeScript(
+    account: AccountId,
+    signal?: Cancellable,
+  ): Promise<{ readonly id: string; readonly source: string } | null> {
+    if (!cacheScripts) {
+      const active = await opts.scripts.active(account, signal)
+      return active ? { id: active.id, source: active.source } : null
+    }
+    const entry = await metaEntry(account, signal)
+    if (entry?.activeLoaded) return entry.active
+    const gen = entry?.gen ?? 0
+    const active = await opts.scripts.active(account, signal)
+    const found = active ? { id: active.id, source: active.source } : null
+    // `scripts.active` ensures the account exists; populate cache if not yet cached.
+    const live = entry ?? (await metaEntry(account, signal))
+    if (live && (!entry || live.gen === gen)) {
+      live.active = found
+      live.activeLoaded = true
+    }
+    return found
   }
 
   async function mailboxes(account: AccountId, signal?: Cancellable) {
@@ -311,8 +407,8 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
 
   return {
     async script(account, signal) {
-      const active = await opts.scripts.active(account, signal)
-      if (active) return { id: active.id, source: active.source }
+      const active = await activeScript(account, signal)
+      if (active) return active
       // with no script, an enabled JMAP VacationResponse still needs a run
       return (await jmapVacation(account, signal)) ? { id: '', source: '' } : null
     },
@@ -329,6 +425,9 @@ export function createSieveRunner(opts: SieveRunnerOptions): Required<SieveRunne
           a.action === 'reject' || a.action === 'ereject',
       )
       return r ? { action: r.action, reason: r.reason } : null
+    },
+    async close() {
+      for (const account of [...metaCache.keys()]) evictMeta(account)
     },
   }
 }

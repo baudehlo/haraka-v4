@@ -18,7 +18,9 @@ import {
   type AccountStore,
   type BlobWriteResult,
   type ChangeOrigin,
+  type ChangeType,
   type Flag,
+  isResyncBeacon,
   type MailboxInfo,
   type SpecialUse,
   StoreError,
@@ -216,6 +218,24 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
     }
   }
 
+  const MAILBOX_CHANGES = new Set<ChangeType>(['mailbox-create', 'mailbox-rename', 'mailbox-delete', 'mailbox-update'])
+  const MAX_ACCOUNT_CACHE = 10_000
+  interface CachedAccount {
+    readonly store: AccountStore
+    unsub: () => void
+    gen: number
+    mailboxes: readonly MailboxInfo[] | null
+  }
+  const accountCache = new Map<AccountId, CachedAccount>()
+
+  function evictAccount(account: AccountId): void {
+    const entry = accountCache.get(account)
+    if (!entry) return
+    accountCache.delete(account)
+    entry.unsub()
+    void entry.store.close().catch(() => undefined)
+  }
+
   async function openAccount(account: AccountId, signal?: Cancellable): Promise<AccountStore> {
     try {
       return await store.open(account, signal)
@@ -225,6 +245,36 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
       return store.open(account, signal)
     }
   }
+
+  async function cachedAccount(account: AccountId, signal?: Cancellable): Promise<CachedAccount> {
+    const existing = accountCache.get(account)
+    if (existing) {
+      accountCache.delete(account)
+      accountCache.set(account, existing)
+      return existing
+    }
+    const s = await openAccount(account, signal)
+    const raced = accountCache.get(account)
+    if (raced) {
+      await s.close().catch(() => undefined)
+      return raced
+    }
+    const entry: CachedAccount = { store: s, unsub: undefined as unknown as () => void, gen: 0, mailboxes: null }
+    entry.unsub = s.watch({ type: 'account' }, (beacon) => {
+      if (isResyncBeacon(beacon) || beacon.types.some((t) => MAILBOX_CHANGES.has(t))) {
+        entry.gen++
+        entry.mailboxes = null
+      }
+    })
+    accountCache.set(account, entry)
+    if (accountCache.size > MAX_ACCOUNT_CACHE) evictAccount(accountCache.keys().next().value as AccountId)
+    return entry
+  }
+
+  const hasHook = (name: string) =>
+    !kernel
+      ? false
+      : typeof kernel.plans !== 'function' || kernel.plans().some((p) => p.hook === name && p.entries.length > 0)
 
   async function refusalOf(
     local: LocalRecipient,
@@ -297,14 +347,25 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
       return refusals[0] ?? null
     },
 
+    async close() {
+      for (const account of [...accountCache.keys()]) evictAccount(account)
+    },
+
     async deliver(item, body, signal) {
       const log = opts.log.child({ ...deliveryLogContext(item), origin: 'deliver' })
       if (startChannel.hasSubscribers) startChannel.publish({ queue: item.id })
       const chunks = await readAll(body, signal)
       const size = chunks.reduce((n, c) => n + c.byteLength, 0)
-      const index = indexOf(chunks, now())
+      let builtIndex: ReturnType<typeof indexOf> | undefined
+      const getIndex = () => (builtIndex ??= indexOf(chunks, now()))
       const origin: ChangeOrigin = { protocol: 'deliver', session: item.origin.session }
-      const target = (rcpt: LocalRecipient): LocalDelivery => ({ item, rcpt, index })
+      const target = (rcpt: LocalRecipient): LocalDelivery => ({
+        item,
+        rcpt,
+        get index() {
+          return getIndex()
+        },
+      })
       const resolver = new Resolver(resolveOptions, log, target, signal)
 
       const collected = new Map<string, RecipientOutcome[]>()
@@ -387,7 +448,7 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
                   ...(delivery.rcpt.principal && { principal: delivery.rcpt.principal.id }),
                   log: alog,
                   envelope: { from: item.mailFrom, to: delivery.rcpt.address },
-                  index,
+                  index: getIndex(),
                   body: () => streamOf(chunks),
                   findings: item.notes,
                   autoReply: mayReply(item, opts.unverified?.() ?? 'drop'),
@@ -515,23 +576,41 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
           }
         }
         if (!own.length) return out
-        const s = await openAccount(account, signal)
-        try {
-          await checkQuota(s, principal.quota)
-          const blob = await writeBlob(s, delivery, principal.id, bytes)
-          const done = new Set<string>()
-          for (const { place, flags } of own) {
-            const mailbox = await mailboxFor(s, place, alog)
-            if (done.has(mailbox.id)) continue
-            done.add(mailbox.id)
-            const r = await s.append(mailbox.id, [{ blob, flags, internalDate: now() }], origin, signal)
-            alog.info(`stored in ${mailbox.name} uid ${r.uids[0]}`)
-            out.push({ outcome: 'stored', account, mailbox, uid: r.uids[0] as number })
+        const storeOwn = async (retried: boolean): Promise<RecipientOutcome[]> => {
+          const entry = await cachedAccount(account, signal)
+          const s = entry.store
+          try {
+            await checkQuota(s, principal.quota)
+            // Fast single-RPC path for the common case (one copy into this account)
+            if (own.length === 1 && s.appendRaw) {
+              const { place, flags } = own[0] as { place: Place; flags: readonly Flag[] }
+              const mailbox = await mailboxFor(entry, place, alog)
+              const raw = await rawBytes(delivery, principal.id, bytes)
+              const r = await s.appendRaw(mailbox.id, [{ raw, flags, internalDate: now() }], origin, signal)
+              alog.info(`stored in ${mailbox.name} uid ${r.uids[0]}`)
+              return [...out, { outcome: 'stored', account, mailbox, uid: r.uids[0] as number }]
+            }
+            const blob = await writeBlob(s, delivery, principal.id, bytes)
+            const done = new Set<string>()
+            const stored: RecipientOutcome[] = [...out]
+            for (const { place, flags } of own) {
+              const mailbox = await mailboxFor(entry, place, alog)
+              if (done.has(mailbox.id)) continue
+              done.add(mailbox.id)
+              const r = await s.append(mailbox.id, [{ blob, flags, internalDate: now() }], origin, signal)
+              alog.info(`stored in ${mailbox.name} uid ${r.uids[0]}`)
+              stored.push({ outcome: 'stored', account, mailbox, uid: r.uids[0] as number })
+            }
+            return stored
+          } catch (err) {
+            if (!retried && err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') {
+              evictAccount(account)
+              return storeOwn(true)
+            }
+            throw err
           }
-          return out
-        } finally {
-          await s.close()
         }
+        return storeOwn(false)
       }
 
       /**
@@ -571,6 +650,22 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
           throw new Refusal(rejected(552, '5.2.2', 'Mailbox full'))
       }
 
+      async function rawBytes(
+        delivery: LocalDelivery,
+        principal: PrincipalId,
+        message: readonly Uint8Array[],
+      ): Promise<Uint8Array> {
+        let parts: readonly Uint8Array[] = message
+        if (hasHook('deliver_encrypt') && kernel) {
+          const t = await kernel.transform('deliver_encrypt', delivery, streamOf(message), principal)
+          crashed(t.decision)
+          parts = await readAll(t.value, signal)
+        }
+        return parts.length === 1
+          ? (parts[0] as Uint8Array)
+          : Buffer.concat(parts.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)))
+      }
+
       async function writeBlob(
         s: AccountStore,
         delivery: LocalDelivery,
@@ -593,8 +688,17 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         }
       }
 
-      async function mailboxFor(s: AccountStore, place: Place, alog: Logger): Promise<MailboxInfo> {
-        const boxes = await s.mailboxes(signal)
+      async function listMailboxes(entry: CachedAccount): Promise<readonly MailboxInfo[]> {
+        if (entry.mailboxes !== null) return entry.mailboxes
+        const gen = entry.gen
+        const boxes = await entry.store.mailboxes(signal)
+        if (entry.gen === gen) entry.mailboxes = boxes
+        return boxes
+      }
+
+      async function mailboxFor(entry: CachedAccount, place: Place, alog: Logger): Promise<MailboxInfo> {
+        const s = entry.store
+        const boxes = await listMailboxes(entry)
         const named = (name: string) =>
           boxes.find((b) => (name.toUpperCase() === 'INBOX' ? b.name.toUpperCase() === 'INBOX' : b.name === name))
         const inbox = () => {
@@ -605,11 +709,13 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         const create = async (name: string, specialUse: readonly SpecialUse[]) => {
           try {
             const created = await s.createMailbox(name, { specialUse }, origin, signal)
+            entry.mailboxes = null
             alog.info(`created mailbox ${name}`)
             return created
           } catch (err) {
             if (!(err instanceof StoreError && err.code === 'STORE_EXISTS')) throw err
-            const raced = (await s.mailboxes(signal)).find((b) => b.name === name)
+            entry.mailboxes = null
+            const raced = (await listMailboxes(entry)).find((b) => b.name === name)
             if (!raced) throw err
             return raced
           }

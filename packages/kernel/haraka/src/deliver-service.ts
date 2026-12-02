@@ -106,6 +106,8 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     },
     async drain(deadlineMs) {
       await worker?.drain(deadlineMs)
+      await deliver.close?.()
+      await seams.sieve.close?.()
     },
     health: () => [
       { name: 'deliver', ok: true, detail: worker === null ? 'no queue store' : `${worker.active} active` },

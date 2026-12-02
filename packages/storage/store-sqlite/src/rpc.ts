@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { AccountId, BlobId, Cancellable, PrincipalId } from '@haraka/core'
+import type { AccountId, BlobId, Cancellable, MailboxId, PrincipalId, ThreadId } from '@haraka/core'
+import { type MessageIndex, messageIndexer } from '@haraka/message-index'
 import {
   type AccountDriver,
   type AccountOpenOptions,
@@ -11,11 +12,15 @@ import {
   type BlobWriteResult,
   bytesStream,
   type DriverCapabilities,
+  type Flag,
   type GroupwareAccountDriver,
   type GroupwareDriver,
   groupwareError,
   type MailStoreDriver,
+  type NewMessage,
+  type RawAppendInput,
   StoreError,
+  ThreadAssigner,
 } from '@haraka/store'
 import { decode, encode, fromWire, toWire, type WireError } from './codec.ts'
 
@@ -172,6 +177,14 @@ export interface ServeDriverOptions {
  * requests multiplexed by id. Paged reads and blob streams are pulled chunk by chunk (`$next`), so a slow reader
  * never makes the store process buffer a mailbox or large attachment.
  */
+interface WireRawMeta {
+  readonly flags: readonly Flag[]
+  readonly internalDate: number
+  readonly len: number
+  readonly index?: MessageIndex
+  readonly threadId?: ThreadId | null
+}
+
 export function serveDriver(
   driver: MailStoreDriver & { readonly groupware?: GroupwareDriver },
   socketPath: string,
@@ -179,6 +192,7 @@ export function serveDriver(
 ): Promise<net.Server> {
   const accounts = new Map<AccountId, AccountDriver>()
   const gwAccounts = new Map<AccountId, GroupwareAccountDriver>()
+  const threads = new ThreadAssigner()
   const groupware = async (id: AccountId, defaults: Parameters<GroupwareDriver['open']>[1] = null) => {
     let d = gwAccounts.get(id)
     if (!d || defaults) {
@@ -345,6 +359,36 @@ export function serveDriver(
             id: req.id,
             ok: await (fn as (...a: unknown[]) => Promise<unknown>).apply(driver, req.p as unknown[]),
           })
+        }
+        if (req.m === 'appendRaw') {
+          const b = opts.blobs
+          if (!b) throw new StoreError('BLOB_IO', 'store process has no blob shard')
+          const [mailbox, metas] = req.p as [MailboxId, readonly WireRawMeta[]]
+          const acctId = scopeOf(req.a).account
+          const prepared: NewMessage[] = []
+          let off = 0
+          for (const m of metas) {
+            const raw = bin ? bin.subarray(off, off + m.len) : Buffer.alloc(0)
+            off += m.len
+            const w = b.writer()
+            let blob: BlobWriteResult
+            let index: MessageIndex
+            try {
+              if (raw.byteLength) await w.write(raw)
+              const pendingCommit = w.commit()
+              const builder = m.index ? null : messageIndexer.builder()
+              if (builder) builder.push(raw)
+              blob = await pendingCommit
+              index = builder ? builder.end({ blob: blob.id, internalDate: m.internalDate }) : (m.index as MessageIndex)
+            } catch (err) {
+              await w.abort().catch(() => undefined)
+              throw err
+            }
+            const threadId = m.threadId !== undefined ? m.threadId : threads.assign(acctId, index.thread)
+            prepared.push({ blob: blob.id, index, flags: m.flags, internalDate: m.internalDate, threadId })
+          }
+          const d = await account(req.a)
+          return send({ id: req.id, ok: await d.append(mailbox, prepared) })
         }
         const d = (await account(req.a)) as unknown as Record<string, (...a: unknown[]) => unknown>
         const fn = d[req.m] as (...a: unknown[]) => unknown
@@ -632,6 +676,22 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
     const d: Record<string, unknown> = { account, close: async () => {} }
     for (const m of CALLS) d[m] = (...p: unknown[]) => call(conn, key, m, args(p), signalOf(p))
     for (const m of STREAMS) d[m] = (...p: unknown[]) => stream(conn, key, m, args(p), signalOf(p))
+    if (opts.blobs) {
+      d.appendRaw = (mailbox: MailboxId, messages: readonly RawAppendInput[], signal?: Cancellable) => {
+        const metas: WireRawMeta[] = messages.map((m) => ({
+          flags: m.flags,
+          internalDate: m.internalDate,
+          len: m.raw.byteLength,
+          ...(m.index ? { index: m.index } : {}),
+          ...(m.threadId !== undefined ? { threadId: m.threadId } : {}),
+        }))
+        const bin =
+          messages.length === 1
+            ? (messages[0] as RawAppendInput).raw
+            : Buffer.concat(messages.map((m) => Buffer.from(m.raw.buffer, m.raw.byteOffset, m.raw.byteLength)))
+        return call(conn, key, 'appendRaw', [mailbox, metas], signal, bin)
+      }
+    }
     return d as unknown as AccountDriver
   }
 

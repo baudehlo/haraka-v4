@@ -19,7 +19,8 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `i;unicode-casemap`.
 - Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth and variable length; `:regex` and
   `:matches` run on RE2 (`re2js`) in linear time.
-- Delivery (`createSieveRunner`): the account's active script, vacation (RFC 5230 checks, `<>` sender, NOTIFY=NEVER,
+- Delivery (`createSieveRunner`): the account's active script (cached per worker when backed by
+  `metadataScriptStore`, invalidated on `metadata` `ChangeBeacon`s; released by `close()`), vacation (RFC 5230 checks, `<>` sender, NOTIFY=NEVER,
   per handle and sender tracking), mailto notifications, duplicate tracking, the JMAP VacationResponse, a redirect
   loop guard; spam and virus scores from the check findings. With `shared`, `mailboxexists` on another account's
   mailbox is true where the script owner holds `p` (SH36, RFC 5490 §3.1).

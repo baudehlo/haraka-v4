@@ -5,6 +5,9 @@ import { type AccountStore, StoreError, type StoreService } from '@haraka/store'
 /** Account metadata (RFC 5464 server entries) under this prefix hold the scripts and the delivery-side state. */
 export const SIEVE_METADATA_ROOT = '/private/vendor/haraka/sieve'
 
+/** Marks a `ScriptStore` backed by account metadata (`setMetadata`), so `createSieveRunner` can cache via beacons. */
+export const METADATA_SCRIPT_STORE = Symbol('haraka.sieve.metadataScriptStore')
+
 export interface StoredScript {
   /** Server-set, immutable; the JMAP SieveScript id. */
   readonly id: string
@@ -164,7 +167,8 @@ export function metadataScriptStore(store: StoreService, limits: Partial<ScriptL
   const read = <T>(account: AccountId, signal: Cancellable | undefined, fn: (l: StoredScript[]) => T) =>
     withAccount(account, signal, async (s) => fn((await load(s, signal)).list))
 
-  return {
+  const scriptStore: ScriptStore & { readonly [METADATA_SCRIPT_STORE]: true } = {
+    [METADATA_SCRIPT_STORE]: true,
     limits: lim,
     list: (account, signal) => read(account, signal, (l) => l),
     get: (account, name, signal) => read(account, signal, (l) => l.find((x) => x.name === name) ?? null),
@@ -253,4 +257,5 @@ export function metadataScriptStore(store: StoreService, limits: Partial<ScriptL
       )
     },
   }
+  return scriptStore
 }

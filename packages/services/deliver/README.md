@@ -21,7 +21,9 @@ the server process and, when configured, an LMTP listener for an external MTA.
   decision a spam verdict in the notes (`spam`, SpamAssassin, Rspamd) files the copy in Junk (`\Junk`, else `Junk`,
   created if missing).
 - Store: creates the account on first delivery, checks the principal's quota (552 5.2.2), runs `deliver_encrypt`,
-  appends one blob per account. Store errors map to 552 5.2.2, 552 5.3.4 or 550 5.7.1; anything else defers 451 4.3.0.
+  and uses `AccountStore.appendRaw` (one binary RPC) when available, falling back to `blobWriter` + `append`.
+  Caches open account handles and mailbox lists per worker (invalidated immediately on mailbox `ChangeBeacon`s;
+  released by `close()`). Store errors map to 552 5.2.2, 552 5.3.4 or 550 5.7.1; anything else defers 451 4.3.0.
 - Worker (`startLocalDelivery`): leases `local` destinations, wakes on `onReady` and one timer (never polls), maps
   outcomes to `delivered`/`bounced`/`deferred`, retries on `LOCAL_RETRY_SCHEDULE`, bounces 550 5.4.7 past it.
   `report` gets the attempt's final recipients before the queue records them; the server's `deliver` service passes
