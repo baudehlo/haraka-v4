@@ -1,4 +1,4 @@
-import type { BlobId, Cancellable } from '@haraka/core'
+import type { AccountId, BlobId, Cancellable } from '@haraka/core'
 
 export interface BlobWriteResult {
   readonly id: BlobId
@@ -22,6 +22,8 @@ export interface BlobWriter {
  */
 export interface BlobStore {
   readonly name: string
+  /** Optional shard selector when blobs live in per-shard stores (e.g. one blob-pack per SQLite store process). */
+  forAccount?(account: AccountId): BlobStore
   writer(signal?: Cancellable): BlobWriter
   /** `range` is half-open `[start, end)`. */
   get(

@@ -1,10 +1,11 @@
 # @haraka/blob-pack
 
 A `BlobStore` driver for `@haraka/store` that appends blobs to shared segment files with one fsync per batch, indexed
-in SQLite (decision B5). It runs in the server process when `store.ini [main] blob = pack`; with store-sqlite store
-processes, the segment fsyncs run in the store process's commit rounds and the catalog's WAL checkpoints run in a
-store process (`checkpoint`, every 256 commits) instead of inside a commit on this process's loop. A catalog commit
-waits for another process's write lock on timers, not in SQLite's busy handler.
+in SQLite (decision B5). When `store.ini` sets `driver = sqlite`, `blob = pack` and `[processes] count > 0`, each store process `i` owns an
+exclusive shard at `<pack.dir>/shard-<i>/` (`exclusive: true`): single writer, zero cross-process SQLite locking, and
+local segment fsyncs inside that store process's commit rounds. Deduplication is per store shard rather than global
+across shards; cross-account operations copy blobs to the destination shard on append. With `[processes] count = 0` or
+another mail driver, one unsharded pack directory runs in the server process.
 
 ## What it does
 
@@ -22,7 +23,8 @@ waits for another process's write lock on timers, not in SQLite's busy handler.
 ## Public API
 
 - `createPackBlobStore(options)` → `PackBlobStore` (a `BlobStore` plus `verify`, `repair`, `compact`). Options: `dir`,
-  `segmentBytes` (64 MiB), `spoolBytes` (1 MiB), `batchBytes` (16 MiB), `compactBelow` (0.5), `pageSize`, `sync`.
+  `segmentBytes` (64 MiB), `spoolBytes` (1 MiB), `batchBytes` (16 MiB), `compactBelow` (0.5), `pageSize`, `sync`,
+  `checkpoint`, `fsync`, `exclusive` (sole writer; commits synchronously without cross-process lock polling).
 - `packConfigShape`, `PackConfig`, `packOptions(cfg, baseDir)`: the `store.ini [pack]` section.
 - `packCli(argv)`, `rebuildPackIndex(dir)`; CLI:
 
