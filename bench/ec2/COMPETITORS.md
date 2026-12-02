@@ -23,7 +23,9 @@ Every `bench/ec2/<server>/run.sh` (shared code in `common.sh`), also `haraka-v3`
 | `TLS_CERT`, `TLS_KEY` | `bench/ec2/tls/cert.pem`, `key.pem` | STARTTLS certificate; copied into `<datadir>/tls` with mode 0644 |
 | `PORT_BASE` | unset | local tests: ports become `PORT_BASE` + 25 (SMTP), 24 (LMTP), 43 (IMAP), 80 (HTTP/JMAP), 81 (admin) |
 | `NAME_PREFIX` | `haraka-bench` | container name prefix |
-| `HARAKA_NODES` | `cpus` | Haraka v3/v4 `smtp.ini nodes` (relay rows) |
+| `HARAKA_NODES` | `cpus` | Haraka v3/v4 `smtp.ini nodes` (every row) |
+| `STORE_PROCESSES` | 2 | Haraka v4 mailbox and IMAP rows: store-sqlite store processes |
+| `SEARCH` | `fts5` | Haraka v4 mailbox rows: `store.ini search` (`none`: a diagnostic without full-text indexing) |
 | `MODE` | `relay` | Stalwart only: `relay` or `mailbox` |
 
 Ports: SMTP 2525, LMTP 2424, IMAP 1143, HTTP/JMAP 8080 (Stalwart admin API too), KumoMTA admin HTTP 8081. All
@@ -253,7 +255,9 @@ failed), `compare/summary.md` (median and min–max per server, row and metric, 
   also exited ones (Postfix `smtpd`, Dovecot `imap`). Memory: the cgroup's `anon` bytes sampled every 0.5 s, the peak
   (page cache excluded, shared pages counted once).
 - Haraka v3 and v4 run from the tree in `node:24.22.1-bookworm-slim` (pinned), so they are measured the same way as the
-  other containers. `HARAKA_NODES` (default `cpus`) sets `smtp.ini nodes` for both in the relay rows.
+  other containers. `HARAKA_NODES` (default `cpus`) sets `smtp.ini nodes` for both in every row. compare.sh `LABEL` is appended to the
+  server name in the samples, and run.sh runs compare.sh once per line of `BENCH_COMPARE_ENV`, so one run can measure
+  several v4 settings.
 
 | row | load | metrics |
 | --- | --- | --- |
@@ -266,7 +270,7 @@ failed), `compare/summary.md` (median and min–max per server, row and metric, 
 | server | relay rows | outbound-drain | mailbox rows | imap-stress |
 | --- | --- | --- | --- | --- |
 | haraka-v3 | `bench_relay` plugin (every session relays, as v3's relay ACL 0.0.0.0/0), `tls`, `bench_mx` (`get_mx` → the sink), queue on disk without fsync | `outbound.ini disabled` (see below) | — | — |
-| haraka-v4 | `bench_relay` (the same v3 plugin through the legacy stage), `[listener:smtp] tls=starttls`, FS queue `fsync=true`, outbound `[relay]` → the sink, `[tls] mta_sts=false` | queue pre-filled with 20,000 items (bench/outbound/v4.ts's way), then started | bench/mailbox/run.ts `writeMailboxInstance`: 8 accounts, 2 store processes, `deliver.ini` default concurrency, `nodes=0`; counted with `storedMessages` | `conformance/imap/server.ts` (the IMAP session over store-sqlite + FTS5, as bench/suite.ts's imaptest area): one process |
+| haraka-v4 | `bench_relay` (the same v3 plugin through the legacy stage), `[listener:smtp] tls=starttls`, FS queue `fsync=true`, outbound `[relay]` → the sink, `[tls] mta_sts=false` | queue pre-filled with 20,000 items (bench/outbound/v4.ts's way), then started | bench/mailbox/run.ts `writeMailboxInstance`: 8 accounts, `STORE_PROCESSES` store processes, `search = fts5`, `deliver.ini` default concurrency, `HARAKA_NODES` workers; counted with `storedMessages` | the `haraka` daemon with `@haraka/auth` (accounts bootstrapped from `accounts.json`, scrypt hashes), `store` (store-sqlite, blob-pack, FTS5) and `@haraka/imap`, `HARAKA_NODES` workers |
 | haraka-v4-nofsync | as haraka-v4 with `queue.ini fsync=false` (NOT durable) | as haraka-v4 | — | — |
 | postfix, kumomta | as above | `run.sh hold` / `release` | — | — |
 | stalwart | `MODE=relay` | `run.sh hold` / `release` | `MODE=mailbox`; counted by IMAP `STATUS` over 8 sessions opened before the load | `MODE=mailbox` |
@@ -289,13 +293,14 @@ Choices and their reasons:
   few seconds. `drain_s` counts from the first delivery, so the release delay is excluded for every server.
 - The v3 `tls` plugin generates `dhparams.pem` with openssl; the Node image has none, so `run.sh` makes one
   (`openssl dhparam -dsaparam`) next to the certificate.
-- Mailbox rows: v4 runs as bench/mailbox/run.ts configures it, `nodes=0`: one SMTP/deliver process and 2 store
-  processes. The other servers use all cores.
+- Mailbox rows: v4 runs as bench/mailbox/run.ts configures it, with `HARAKA_NODES` workers sharing `STORE_PROCESSES`
+  store processes and FTS5 indexing (the product default); docs/p-perf/COMPARISON.md lists the settings measured.
 - `haraka-v4-nofsync` (relay rows and outbound-drain, in the default `SERVERS` after `haraka-v4`): `queue.ini
   fsync=false`, non-durable. It is like for like with v3, whose queue never fsyncs; it is not a product setting.
   summary.md repeats this.
-- IMAP: v4 is `conformance/imap/server.ts`, not the full `haraka -c` daemon with `@haraka/imap`; it is the server
-  bench/suite.ts measures, with plaintext SASL users `user0..7@example.com`. It always binds 0.0.0.0.
+- IMAP: v4 is the `haraka -c` daemon with `@haraka/imap`; users `user0..7@example.com` with v4's default scrypt
+  password hashes, LOGIN over plain TCP (`auth.ini plaintext_without_tls`, `imap.ini login_requires_tls=false`) as
+  for Dovecot and Stalwart.
 - Logging: v3 and v4 log at `warn`; Postfix, Stalwart and Dovecot log every message at their defaults; KumoMTA writes
   no delivery logs.
 - `imap-100k` (load 100k messages, time SELECT, UID FETCH and SEARCH with a raw client) is not implemented.

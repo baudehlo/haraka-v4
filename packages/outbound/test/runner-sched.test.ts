@@ -74,6 +74,28 @@ describe('scheduler', () => {
   const sinks: Sink[] = []
   after(() => Promise.all(sinks.map((s) => s.close())))
 
+  it("ends an attempt's deadline with the attempt", async () => {
+    let seen: AbortSignal | undefined
+    const capture: OutboundTransport = {
+      name: 'slow',
+      async deliver(item, _mx, _tls, body, _log, signal) {
+        await body.cancel()
+        seen = signal as AbortSignal
+        return {
+          results: item.rcpts.map((rcpt) => ({ rcpt, outcome: 'delivered', reply: { code: 250, lines: ['ok'] } })),
+          report: null,
+        }
+      },
+    }
+    const h = harness({ zone, transports: [capture], settings: { leaseMs: 50 } })
+    await enqueue(h.store, { to: ['u@a.test'], destination: slowDest })
+    h.runner.start()
+    await until(() => h.store.size === 0, 5000, 'delivered')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(seen?.aborted, false)
+    await h.close()
+  })
+
   it('keeps concurrent attempts per destination and in total within the limits', async () => {
     const slow = slowTransport(30)
     const h = harness({ zone, transports: [slow], settings: { maxPerDestination: 3, maxConnections: 4 } })

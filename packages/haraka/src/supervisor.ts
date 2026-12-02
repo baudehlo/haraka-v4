@@ -46,6 +46,21 @@ const wrap = (c: ChildProcess | { process: ChildProcess; kill(sig?: string): voi
   }
 }
 
+/**
+ * A worker's V8 young generation, per semi-space. V8 sizes it for a process alone on the machine, and N workers each
+ * kept ~100 MB of it under load; with 8 MiB a relay worker peaked at ~125 MB instead of ~230 MB, at the same CPU per
+ * message (docs/p-perf/DECISIONS.md P17).
+ */
+export const WORKER_SEMI_SPACE_MB = 8
+
+/** The workers' Node flags: the supervisor's, plus the semi-space cap unless the operator set one. */
+export function workerExecArgv(execArgv: readonly string[], nodeOptions = process.env.NODE_OPTIONS ?? ''): string[] {
+  const set = [...execArgv, ...nodeOptions.split(/\s+/)].some((a) =>
+    a.replaceAll('_', '-').startsWith('--max-semi-space-size'),
+  )
+  return set ? [...execArgv] : [...execArgv, `--max-semi-space-size=${WORKER_SEMI_SPACE_MB}`]
+}
+
 /** True in a worker a supervisor started (smtp.ini nodes > 0): it shares the supervisor's store processes. */
 export const supervisedWorker = (env: NodeJS.ProcessEnv = process.env): boolean => env.HARAKA_WORKER !== undefined
 
@@ -70,16 +85,17 @@ export function supervise(opts: SupervisorOptions): Supervisor {
   const ready = new Set<Child>()
   const reloadWhenReady = new Set<Child>()
   let stopping = false
+  const execArgv = workerExecArgv(process.execArgv)
   if (mode === 'cluster') {
     cluster.schedulingPolicy = cluster.SCHED_RR
-    cluster.setupPrimary({ exec: opts.exec, args: [...opts.args] })
+    cluster.setupPrimary({ exec: opts.exec, args: [...opts.args], execArgv })
   }
   const start = (n: number) => {
     const env = { ...process.env, HARAKA_WORKER: String(n), ...(mode === 'reuseport' ? { [REUSEPORT_ENV]: '1' } : {}) }
     const child =
       mode === 'cluster'
         ? wrap(cluster.fork(env) as unknown as { process: ChildProcess; kill(sig?: string): void })
-        : wrap(fork(opts.exec, [...opts.args], { env, stdio: 'inherit' }))
+        : wrap(fork(opts.exec, [...opts.args], { env, execArgv, stdio: 'inherit' }))
     children.set(n, child)
     log.info(`worker ${n} started pid=${child.pid}`)
     child.onReady(() => {

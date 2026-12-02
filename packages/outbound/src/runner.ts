@@ -263,12 +263,22 @@ export class OutboundRunner {
     if (startChannel.hasSubscribers) {
       startChannel.publish({ queue: item.id, attempt: attempt.attempt, destination: item.destination })
     }
-    const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(this.#o.settings().leaseMs * 0.9)])
+    // AbortSignal.timeout() would keep its timer and signals alive for 0.9 × lease (9 minutes by default) after the
+    // attempt ends: at a few hundred attempts a second, tens of MB per process.
+    const deadline = new AbortController()
+    const timer = setTimeout(
+      () => deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
+      this.#o.settings().leaseMs * 0.9,
+    )
+    timer.unref()
+    const signal = AbortSignal.any([this.#abort.signal, deadline.signal])
     try {
       await this.#run(lease, attempt, log, signal)
       this.#crashes.delete(item.id)
     } catch (err) {
       await this.#crashed(lease, attempt, log, err)
+    } finally {
+      clearTimeout(timer)
     }
     if (endChannel.hasSubscribers) endChannel.publish({ queue: item.id, attempt: attempt.attempt })
   }

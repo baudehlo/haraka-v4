@@ -185,6 +185,40 @@ delivery ran at 600–760 msg/s on the Mac (below one process), the blob catalog
 multi-worker start races (haraka/store-sqlite, auth); main-process CPU per message (message indexing 16 %, RPC codec
 12 % → fixed P13, directory queries 9 %, blob catalog 7 % with event-loop blocks, Findings 4–5).
 
+## Memory with workers (2026-12-02, p-perf3)
+
+On EC2 the 16-worker relay rows peaked at 3.7 GB (Postfix 214 MB): ~230 MB per worker. Measured in a Linux container
+on the Mac (`node:24.22.1-bookworm-slim`, the relay instance of bench/ec2: `smtp`, `outbound`, the relay plugin; 4
+workers; 50 sessions of 100 × 2 KB messages for 12 s; anonymous memory per process from `/proc/<pid>/smaps_rollup`, as
+the EC2 cgroup `anon`), with heap snapshots of a loaded worker:
+
+| per worker | idle | peak under load |
+| --- | --- | --- |
+| before | ~110 MB | 190–260 MB |
+| after P17–P19 | ~80 MB | 100–125 MB |
+
+The 4 workers and the supervisor together: idle 554 → ~414 MB, peak ~1,000 → ~560 MB; CPU per message 3.1 → 2.9 ms
+at the same rate. Where a worker's memory goes:
+
+- **The young generation** (fixed, P17): a forced-GC heap snapshot under load holds 62 MB of live objects; the rest
+  of the ~230 MB was V8's young generation, sized for one process per machine. `--max-semi-space-size=8` for workers.
+- **Outbound deadline timers** (fixed, P18): 6,300 live `AbortSignal.timeout` timers per worker 10 s into the load,
+  each alive 9 minutes after its attempt.
+- **Code loaded but not used** (partly fixed, P19): loading `packages/haraka/src/cli.ts` costs ~91 MB of anonymous
+  memory per process, the packages a relay worker uses ~47 MB. `@haraka/mailauth` was ~25 MB of the difference; it
+  now loads only for its plugins. Of the rest, the store service (imported by every server, used only with `store`
+  in `services`) pulls in `@haraka/dav`, `@haraka/groupware`, the Postgres and S3 drivers. Not changed: lazy imports
+  in the service composition are s-server's design.
+- **TypeScript type stripping** (not ours to fix here): Node loads its stripper (amaro, a 3.7 MB source plus WASM
+  memory) in every process that strips a `.ts` file: ~25 MB per process, 16 workers plus store and search processes.
+  The official image runs the `.ts` sources. A warm Node compile cache skips it (`NODE_COMPILE_CACHE`: 165 → 140 MB RSS
+  per process, start 430 → 230 ms), but the daemon is usually killed rather than exited, and Node writes the cache at
+  exit; the image would need `NODE_COMPILE_CACHE` on a writable path plus `module.flushCompileCache()` after start.
+  Owner: bundle (and s-server for the flush).
+- What remains per idle worker (~80 MB): Node itself (~9 MB), the stripper (~25 MB) and the server's code and heap
+  (~45 MB, 21 MB of it module source text). Postfix runs one small C process per connection; a Node worker will not
+  get near that.
+
 ## Baseline (before), and comparison with 11-28/29
 
 [results/baseline/summary.md](results/baseline/summary.md). Against the 11-29 run (docs/s-server/STATUS.md, ratios at
@@ -223,3 +257,14 @@ half of it fixed (P10).
    message per session (the per-session connect/close lines) and +3–6 % on reused sessions (2 runs each, 2026-12-01); `assertLineSafe` runs only on outbound client commands (one regex per command); sharing rights on the
    IMAP hot paths: no regression in the 100k numbers; the caps/budget accounting: not visible in the profiles (the
    per-address connection cap only mattered to the harness, DECISIONS P3).
+10. **CPU per mailbox message grows with workers** (EC2, run hv4b-20261202T052246Z): 2.4 ms with one process, 3.8
+    with 4 workers, 5.8 with 8, 9.8 with 16; 16 workers deliver less than 4. In a container, 8 workers used 1.8× the
+    worker CPU and 1.7× the store-process CPU of one process for the same messages: each process commits smaller
+    groups (store-sqlite `#commit`, blob-pack catalog `#tx`, the FS queue's directory syncs) and wakes for less work.
+    Not fixed. Owners: store-sqlite, blob-pack, queue.
+11. **One FTS5 index process per worker** (x-workers gap): at 16 workers, 4.4 ms of the 9.8 ms per message (the
+    `search = none` row). One indexer for all workers (the supervisor's shared store) is the lever. Owner: store /
+    search-fts5.
+12. **IMAP `\Recent` across workers:** with `nodes > 0` two sessions on different workers both see a new message as
+    `\Recent` (imaptest: one error per 300 s run; RFC 3501 §2.3.2 gives it to one session). One process: none.
+    Owner: imap.

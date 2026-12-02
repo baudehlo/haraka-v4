@@ -4,7 +4,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
 import { checkConfig, configDir, guardProcess, main, runDaemon, stopOnSignals } from '../src/cli.ts'
-import { supervise, WORKER_READY } from '../src/supervisor.ts'
+import { supervise, WORKER_READY, WORKER_SEMI_SPACE_MB, workerExecArgv } from '../src/supervisor.ts'
 import { Client } from './support.ts'
 
 const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
@@ -202,6 +202,28 @@ process.send(${JSON.stringify(WORKER_READY)})
       assert.ok(lines.some((l) => /\[supervisor\].*worker 1 exited code=3/.test(l)))
     })
   }
+
+  it("caps each worker's young generation unless the operator set it", async () => {
+    const argv = path.join(work, `argv-${process.pid}.mjs`)
+    const out = path.join(work, `argv-${process.pid}.json`)
+    fs.writeFileSync(
+      argv,
+      "import fs from 'node:fs'\nfs.writeFileSync(process.argv[2], JSON.stringify(process.execArgv))\nprocess.on('SIGTERM', () => process.exit(0))\nsetInterval(() => {}, 1000)\n",
+    )
+    try {
+      const sup = supervise({ workers: 1, exec: argv, args: [out], drainMs: 100, log, platform: 'linux' })
+      try {
+        await until(() => fs.existsSync(out))
+        assert.ok(JSON.parse(fs.readFileSync(out, 'utf8')).includes(`--max-semi-space-size=${WORKER_SEMI_SPACE_MB}`))
+      } finally {
+        await sup.stop()
+      }
+    } finally {
+      for (const f of [argv, out]) fs.rmSync(f, { force: true })
+    }
+    assert.deepEqual(workerExecArgv(['--x'], '--max_semi_space_size=16'), ['--x'])
+    assert.deepEqual(workerExecArgv(['--max-semi-space-size=2']), ['--max-semi-space-size=2'])
+  })
 
   it('holds a reload for a starting worker until it is ready', async () => {
     fs.writeFileSync(flag, 'xx')

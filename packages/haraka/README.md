@@ -43,13 +43,15 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
   worker binds every port. With `store` in `services`, the supervisor runs the SQLite store processes and the hub of
   the `in-process` notifier once; the workers connect to them (`startSharedStore`). `driver = memory` and
   `[processes] count = 0` are refused with `nodes` > 0. Each worker's FS queue is a partition: it leases and watches
-  only the items whose id hashes to it (`@haraka/queue` `partition`).
+  only the items whose id hashes to it (`@haraka/queue` `partition`). Workers run with `--max-semi-space-size=8`
+  unless the operator's flags or `NODE_OPTIONS` set it (docs/p-perf/DECISIONS.md P17).
 - Crash containment: a plugin crash is a 4xx; an unhandled rejection is logged at crit and counted
   (`haraka_unhandled_rejections_total`); an uncaught exception exits for the supervisor to restart.
 - Drain order: protocol services drain beside their listeners (SMTP 421, IMAP/ManageSieve BYE), the rest in reverse
   start order.
 - Built-in native plugins, loaded when `config/plugins` names them: `dkim_sign`, the `@haraka/mailauth` checks,
   `rspamd`, `rspamd_learn`, `clamav`, `milter`, `policy`, `mtahooks`, and `@haraka/plugin-bundled`.
+  `@haraka/mailauth` is imported only when one of its plugins is named.
 
 ## Public API
 

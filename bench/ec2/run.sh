@@ -6,7 +6,8 @@
 #   BENCH_INSTANCE_TYPE  c7i.4xlarge (non-burstable, 16 vCPU)   BENCH_DATA_GB      100 (gp3, 6000 IOPS, 400 MB/s)
 #   BENCH_MAX_MINUTES    420 (instances terminate themselves)     BENCH_PRICE_HOUR   0.714 (USD, on-demand, for the estimate)
 #   BENCH_STEPS          "suite compare" (bench/suite.ts, then bench/ec2/compare.sh if present)
-#   BENCH_COMPARE_ENV    variables for compare.sh, e.g. "SERVERS=haraka-v4 REPS=3 HARAKA_NODES=0"
+#   BENCH_COMPARE_ENV    variables for compare.sh, e.g. "SERVERS=haraka-v4 REPS=3 HARAKA_NODES=0"; one compare.sh
+#                        run per line, all into the same samples (set LABEL per line to tell them apart)
 #   BENCH_KEEP=1         do not terminate (debugging only; prints the cleanup command)
 set -euo pipefail
 
@@ -152,9 +153,12 @@ for step in $STEPS; do
       ;;
     compare)
       if [ -x "$here/compare.sh" ]; then
-        log "competitor comparison"
-        on "$server_pub" "cd $TREE && ${BENCH_COMPARE_ENV:-} bench/ec2/compare.sh $loadgen_priv $server_priv /data/results" |
-          tee "$OUT/compare.log" >&2
+        while IFS= read -r env; do
+          log "competitor comparison ${env}"
+          # </dev/null: ssh would read the remaining lines
+          on "$server_pub" "cd $TREE && ${env} bench/ec2/compare.sh $loadgen_priv $server_priv /data/results" </dev/null |
+            tee -a "$OUT/compare.log" >&2
+        done <<<"${BENCH_COMPARE_ENV:-}"
       fi
       ;;
   esac

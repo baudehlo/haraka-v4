@@ -3,9 +3,10 @@
 # MODE=relay (default): SMTP in on $SMTP_PORT, FS queue (fsync on), outbound smarthost [relay] to $SINK_HOST:$SINK_PORT.
 # PREFILL=N (relay): the queue holds N messages of PREFILL_SIZE bytes before the start (bench/outbound/v4.ts's way); v4
 # has no hold that works with nodes > 0 (see COMPETITORS.md).
-# MODE=mailbox: bench/mailbox/run.ts's instance (SMTP → queue → deliver → store-sqlite + blob-pack), user0..user7.
-# MODE=imap: conformance/imap/server.ts (the IMAP session over store-sqlite + FTS5, as bench/suite.ts's imaptest),
-# users userN@example.com, LMTP on $LMTP_PORT; it always binds 0.0.0.0.
+# MODE=mailbox: bench/mailbox/run.ts's instance (SMTP → queue → deliver → store-sqlite + blob-pack + FTS5), user0..user7.
+# MODE=imap: the daemon with the directory, store-sqlite + blob-pack + FTS5 and the IMAP service, users userN@example.com.
+# Both: HARAKA_NODES workers (default cpus) sharing STORE_PROCESSES store processes (default 2, the product default).
+# SEARCH=none (mailbox): no FTS5 index, a diagnostic for its cost.
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 
 # haraka-v4-nofsync/run.sh runs this script as that server, with QUEUE_FSYNC=false
@@ -14,6 +15,8 @@ NAME="$NAME_PREFIX-$SERVER"
 CLI="$REPO/packages/haraka/src/cli.ts"
 MODE="${MODE:-relay}"
 NODES="${HARAKA_NODES:-cpus}"
+STORE_PROCESSES="${STORE_PROCESSES:-2}"
+SEARCH="${SEARCH:-fts5}"
 ACCOUNTS=8
 PASSWORD=bench-password-1234
 
@@ -65,20 +68,41 @@ mailbox_instance() {
   local inst=$1
   BENCH_LISTEN_HOST="$BIND" node --input-type=module -e "
     const { writeMailboxInstance } = await import('$REPO/bench/mailbox/run.ts')
-    writeMailboxInstance('$inst', { accounts: $ACCOUNTS, port: $SMTP_PORT, storeProcesses: ${STORE_PROCESSES:-2} })"
+    writeMailboxInstance('$inst', { accounts: $ACCOUNTS, port: $SMTP_PORT, nodes: '$NODES',
+      storeProcesses: $STORE_PROCESSES, search: '$SEARCH' })"
   run_node "$inst" -- "$CLI" -c "$inst"
   wait_port "$SMTP_PORT" 60
-  printf '{"server":"haraka-v4","mode":"mailbox","smtp":%d}\n' "$SMTP_PORT"
+  printf '{"server":"haraka-v4","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d}\n' \
+    "$SMTP_PORT" "$NODES" "$STORE_PROCESSES"
 }
 
+# The daemon with the directory (default scrypt hashing), the store and the IMAP service; no SMTP.
 imap_instance() {
-  local inst=$1 users=""
-  mkdir -p "$inst"
-  for ((i = 0; i < ACCOUNTS; i++)); do users+="${users:+,}user$i@example.com:$PASSWORD"; done
-  run_node "$inst" -- "$REPO/conformance/imap/server.ts" --port "$IMAP_PORT" --lmtp-port "$LMTP_PORT" \
-    --store sqlite --search fts5 --data "$inst" --users "$users" --level warn
+  local inst=$1 cfg="$1/config" accounts=""
+  mkdir -p "$cfg"
+  for ((i = 0; i < ACCOUNTS; i++)); do
+    accounts+="${accounts:+,}{\"login\":\"user$i@example.com\",\"password\":\"$PASSWORD\"}"
+  done
+  printf '{"domains":["example.com"],"accounts":[%s]}\n' "$accounts" >"$cfg/accounts.json"
+  printf '@haraka/auth\nstore\n@haraka/imap\n' >"$cfg/services"
+  : >"$cfg/plugins"
+  echo haraka-v4.bench.test >"$cfg/me"
+  printf '[main]\nlevel=warn\nformat=text\n' >"$cfg/log.ini"
+  printf '[main]\nnodes=%s\n' "$NODES" >"$cfg/smtp.ini"
+  printf '[main]\nenabled=false\n' >"$cfg/http.ini"
+  # imaptest logs in with LOGIN over plain TCP, as against Dovecot and Stalwart
+  printf '[main]\nplaintext_without_tls=true\n[directory]\npath=data/directory.sqlite\n[bootstrap]\naccounts=config/accounts.json\n' \
+    >"$cfg/auth.ini"
+  printf '[main]\ndriver=sqlite\nblob=pack\nsearch=fts5\n[processes]\ncount=%d\n[sqlite]\ndir=data/accounts\n[pack]\ndir=data/pack\n[search]\ndir=data/search\n' \
+    "$STORE_PROCESSES" >"$cfg/store.ini"
+  # IMAPS is unused here: port 0
+  printf '[main]\nlogin_requires_tls=false\n[listener]\nimap=%s:%s\nimaps=%s:0\n' "$BIND" "$IMAP_PORT" "$BIND" >"$cfg/imap.ini"
+  haraka_tls "$cfg"
+  echo '{"name":"bench-imap","private":true}' >"$inst/package.json"
+  run_node "$inst" -- "$CLI" -c "$inst"
   wait_port "$IMAP_PORT" 60
-  printf '{"server":"haraka-v4","mode":"imap","imap":%d,"lmtp":%d}\n' "$IMAP_PORT" "$LMTP_PORT"
+  printf '{"server":"haraka-v4","mode":"imap","imap":%d,"nodes":"%s","store_processes":%d}\n' \
+    "$IMAP_PORT" "$NODES" "$STORE_PROCESSES"
 }
 
 start() {

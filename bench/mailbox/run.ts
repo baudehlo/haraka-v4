@@ -18,10 +18,12 @@ export interface MailboxOptions {
   /** seconds of SMTP load */
   readonly duration: number
   readonly procs: number
-  /** smtp.ini `nodes`: 0 one process, N workers sharing the supervisor's store processes */
-  readonly nodes?: number
+  /** smtp.ini `nodes`: 0 one process, N (or `cpus`) workers sharing the supervisor's store processes */
+  readonly nodes?: number | 'cpus'
   /** store-sqlite store processes (store.ini `[processes] count`) */
   readonly storeProcesses: number
+  /** store.ini `[main] search`: `none` (default here) or the product default `fts5` (an index process per worker) */
+  readonly search?: 'none' | 'fts5'
   /** deliver.ini `[main] concurrency`; unset keeps the server default */
   readonly deliverConcurrency?: number
   /** false: queue.ini `fsync=false`, to tell the queue's device flushes from the rest (diagnostic only) */
@@ -33,8 +35,9 @@ export interface MailboxOptions {
 
 export interface MailboxResult {
   readonly accounts: number
-  readonly nodes: number
+  readonly nodes: number | 'cpus'
   readonly storeProcesses: number
+  readonly search: string
   readonly accepted: number
   readonly delivered: number
   /** SMTP acceptance rate during the load */
@@ -51,7 +54,10 @@ export interface MailboxResult {
 /** A v4 server with SMTP → queue → deliver → store-sqlite + blob-pack, `accounts` accounts user<i>@example.com. */
 export function writeMailboxInstance(
   dir: string,
-  o: Pick<MailboxOptions, 'accounts' | 'port' | 'nodes' | 'storeProcesses' | 'deliverConcurrency' | 'queueFsync'>,
+  o: Pick<
+    MailboxOptions,
+    'accounts' | 'port' | 'nodes' | 'storeProcesses' | 'search' | 'deliverConcurrency' | 'queueFsync'
+  >,
 ) {
   const config = path.join(dir, 'config')
   fs.mkdirSync(config, { recursive: true })
@@ -67,7 +73,7 @@ export function writeMailboxInstance(
     'smtp.ini': `[main]\nnodes=${o.nodes ?? 0}\nidle_timeout=600s\n[listener:mx]\nhost=${listenHost()}\nport=${o.port}\ntls=none\nauth=none\n`,
     'http.ini': '[main]\nenabled=false\n',
     'queue.ini': `[main]\ndir=data/queue\n${o.queueFsync === false ? 'fsync=false\n' : ''}`,
-    'store.ini': `[main]\ndriver=sqlite\nblob=pack\nsearch=none\n[processes]\ncount=${o.storeProcesses}\n[sqlite]\ndir=data/accounts\n[pack]\ndir=data/pack\n`,
+    'store.ini': `[main]\ndriver=sqlite\nblob=pack\nsearch=${o.search ?? 'none'}\n[processes]\ncount=${o.storeProcesses}\n[sqlite]\ndir=data/accounts\n[pack]\ndir=data/pack\n[search]\ndir=data/search\n`,
     'auth.ini': '[directory]\npath=data/directory.sqlite\n[bootstrap]\naccounts=config/accounts.json\n',
     'accounts.json': JSON.stringify({ domains: ['example.com'], accounts }),
     ...(o.deliverConcurrency ? { 'deliver.ini': `[main]\nconcurrency=${o.deliverConcurrency}\n` } : {}),
@@ -155,6 +161,7 @@ export async function runMailbox(
       accounts: o.accounts,
       nodes: o.nodes ?? 0,
       storeProcesses: o.storeProcesses,
+      search: o.search ?? 'none',
       accepted: result.msgs,
       delivered: stored,
       smtp_msgs_per_s: result.msgs_per_s,
@@ -171,7 +178,10 @@ export async function runMailbox(
   }
 }
 
-/** `node bench/mailbox/run.ts [--accounts 1] [--duration 10] [--conns 50] [--size 4096] [--nodes 0] [--port 40700]` */
+/**
+ * `node bench/mailbox/run.ts [--accounts 1] [--duration 10] [--conns 50] [--size 4096] [--nodes 0|N|cpus]
+ * [--store-processes 2] [--search none|fts5] [--port 40700]`
+ */
 export async function main(argv: string[], out = process.stdout): Promise<MailboxResult> {
   const { values } = parseArgs({
     args: argv,
@@ -183,6 +193,7 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
       procs: { type: 'string', default: '2' },
       nodes: { type: 'string', default: '0' },
       'store-processes': { type: 'string', default: '2' },
+      search: { type: 'string', default: 'none' },
       'deliver-concurrency': { type: 'string' },
       'queue-fsync': { type: 'string', default: 'true' },
       port: { type: 'string', default: '40700' },
@@ -195,8 +206,9 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
     size: Number(values.size),
     duration: Number(values.duration),
     procs: Number(values.procs),
-    nodes: Number(values.nodes),
+    nodes: values.nodes === 'cpus' ? 'cpus' : Number(values.nodes),
     storeProcesses: Number(values['store-processes']),
+    search: values.search === 'fts5' ? 'fts5' : 'none',
     ...(values['deliver-concurrency'] ? { deliverConcurrency: Number(values['deliver-concurrency']) } : {}),
     queueFsync: values['queue-fsync'] !== 'false',
     port: Number(values.port),
