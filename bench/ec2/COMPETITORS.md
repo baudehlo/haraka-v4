@@ -24,8 +24,9 @@ Every `bench/ec2/<server>/run.sh` (shared code in `common.sh`), also `haraka-v3`
 | `PORT_BASE` | unset | local tests: ports become `PORT_BASE` + 25 (SMTP), 24 (LMTP), 43 (IMAP), 80 (HTTP/JMAP), 81 (admin) |
 | `NAME_PREFIX` | `haraka-bench` | container name prefix |
 | `HARAKA_NODES` | `cpus` | Haraka v3/v4 `smtp.ini nodes` (every row) |
-| `STORE_PROCESSES` | 2 | Haraka v4 mailbox and IMAP rows: store-sqlite store processes |
+| `STORE_PROCESSES` | 2 | Haraka v4 mailbox and IMAP rows: store-sqlite store processes (and FTS5 shards via `[search] processes=0`) |
 | `SEARCH` | `fts5` | Haraka v4 mailbox rows: `store.ini search` (`none`: a diagnostic without full-text indexing) |
+| `USE_DIST` | `0` | Haraka v4: `1` stages compiled `dist/*.js` into `DIST_DIR` (default `$REPO/.work/dist-tree`) via `npm run build` + `tools/dist-stage.ts` and runs `packages/kernel/haraka/dist/cli.js` without runtime `.ts` stripping; `DIST_REBUILD=1` forces re-staging |
 | `MODE` | `relay` | Stalwart only: `relay` or `mailbox` |
 
 Ports: SMTP 2525, LMTP 2424, IMAP 1143, HTTP/JMAP 8080 (Stalwart admin API too), KumoMTA admin HTTP 8081. All
@@ -255,9 +256,11 @@ failed), `compare/summary.md` (median and min–max per server, row and metric, 
   also exited ones (Postfix `smtpd`, Dovecot `imap`). Memory: the cgroup's `anon` bytes sampled every 0.5 s, the peak
   (page cache excluded, shared pages counted once).
 - Haraka v3 and v4 run from the tree in `node:24.22.1-bookworm-slim` (pinned), so they are measured the same way as the
-  other containers. `HARAKA_NODES` (default `cpus`) sets `smtp.ini nodes` for both in every row. compare.sh `LABEL` is appended to the
-  server name in the samples, and run.sh runs compare.sh once per line of `BENCH_COMPARE_ENV`, so one run can measure
-  several v4 settings.
+  other containers. With `USE_DIST=1`, v4 builds and stages a compiled `dist/*.js` copy (zero `.ts` files, matching the
+  production Docker image) once under `DIST_DIR` (`$REPO/.work/dist-tree` by default) while keeping `$REPO` intact for
+  `bench/*.ts` helpers (`prefill`, `writeMailboxInstance`, `storedMessages`). `HARAKA_NODES` (default `cpus`) sets
+  `smtp.ini nodes` for both in every row. compare.sh `LABEL` is appended to the server name in the samples, and run.sh
+  runs compare.sh once per line of `BENCH_COMPARE_ENV`, so one run can measure several v4 settings.
 
 | row | load | metrics |
 | --- | --- | --- |
