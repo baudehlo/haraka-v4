@@ -53,9 +53,20 @@ export const EXTENSIONS = [
   'extlists',
   'ihave',
   'environment',
+  'foreverypart',
+  'mime',
+  'replace',
+  'enclose',
+  'extracttext',
+  'imapsieve',
 ] as const
 
 export type Extension = (typeof EXTENSIONS)[number]
+
+/** RFC 6785 §3.5: capabilities permitted when a script runs on an IMAP event (no envelope, reject, or vacation). */
+export const IMAPSIEVE_EXTENSIONS: readonly Extension[] = EXTENSIONS.filter(
+  (e) => e !== 'reject' && e !== 'ereject' && e !== 'vacation' && e !== 'vacation-seconds' && e !== 'envelope',
+)
 
 /** A string as written: constant, or with `${…}` references when "variables" is in force. */
 export type Str = string | Template
@@ -79,6 +90,19 @@ export interface IndexSpec {
   readonly last: boolean
 }
 
+export type MimeHeaderOption =
+  | { readonly kind: 'type' | 'subtype' | 'contenttype' }
+  | { readonly kind: 'param'; readonly params: readonly Str[] }
+
+export interface MimeSpec {
+  readonly anychild: boolean
+  readonly option: MimeHeaderOption | null
+}
+
+export interface MimePartSpec {
+  readonly anychild: boolean
+}
+
 export type BodyTransform =
   | { readonly kind: 'raw' | 'text' }
   | { readonly kind: 'content'; readonly types: readonly Str[] }
@@ -92,7 +116,7 @@ export type Test = { readonly pos: Position } & (
   | { readonly test: 'true' | 'false' }
   | { readonly test: 'not'; readonly operand: Test }
   | { readonly test: 'allof' | 'anyof'; readonly operands: readonly Test[] }
-  | { readonly test: 'exists'; readonly headers: readonly Str[] }
+  | { readonly test: 'exists'; readonly headers: readonly Str[]; readonly mime: MimePartSpec | null }
   | { readonly test: 'size'; readonly over: boolean; readonly limit: number }
   | {
       readonly test: 'header'
@@ -100,6 +124,7 @@ export type Test = { readonly pos: Position } & (
       readonly headers: readonly Str[]
       readonly keys: readonly Str[]
       readonly index: IndexSpec | null
+      readonly mime: MimeSpec | null
     }
   | {
       readonly test: 'address'
@@ -108,6 +133,7 @@ export type Test = { readonly pos: Position } & (
       readonly headers: readonly Str[]
       readonly keys: readonly Str[]
       readonly index: IndexSpec | null
+      readonly mime: MimePartSpec | null
     }
   | {
       readonly test: 'envelope'
@@ -245,6 +271,22 @@ export type Command = { readonly pos: Position } & (
     }
   | { readonly command: 'global'; readonly names: readonly string[] }
   | { readonly command: 'error'; readonly message: Str }
+  | { readonly command: 'foreverypart'; readonly name: string | null; readonly block: readonly Command[] }
+  | { readonly command: 'break'; readonly name: string | null }
+  | {
+      readonly command: 'replace'
+      readonly mime: boolean
+      readonly subject: Str | null
+      readonly from: Str | null
+      readonly replacement: Str
+    }
+  | {
+      readonly command: 'enclose'
+      readonly subject: Str | null
+      readonly headers: readonly Str[]
+      readonly text: Str
+    }
+  | { readonly command: 'extracttext'; readonly first: number | null; readonly variable: string }
 )
 
 export interface CompiledScript {
@@ -312,6 +354,7 @@ interface Spec {
   /** Optional leading positional arguments (hasflag's variable list, specialuse_exists' mailbox). */
   readonly leadingOptional?: number
   readonly tests?: 'one' | 'list'
+  readonly block?: boolean
 }
 
 type TagValue = true | string[] | number
@@ -340,6 +383,14 @@ const ADDRESS_PART: Record<string, TagSpec> = {
   detail: { group: 'address-part', ext: 'subaddress' },
 }
 const INDEX: Record<string, TagSpec> = { index: { ext: 'index', arg: 'number' }, last: { ext: 'index' } }
+const MIME_BASE: Record<string, TagSpec> = { mime: { ext: 'mime' }, anychild: { ext: 'mime' } }
+const MIME_HEADER: Record<string, TagSpec> = {
+  ...MIME_BASE,
+  type: { ext: 'mime', group: 'mime-opt' },
+  subtype: { ext: 'mime', group: 'mime-opt' },
+  contenttype: { ext: 'mime', group: 'mime-opt' },
+  param: { ext: 'mime', group: 'mime-opt', arg: 'strings' },
+}
 const ZONE: Record<string, TagSpec> = {
   zone: { group: 'zone', arg: 'string' },
   originalzone: { group: 'zone' },
@@ -352,10 +403,10 @@ const TESTS: Readonly<Record<string, Spec>> = {
   not: { positional: [], tests: 'one' },
   allof: { positional: [], tests: 'list' },
   anyof: { positional: [], tests: 'list' },
-  exists: { positional: ['strings'] },
+  exists: { tags: MIME_BASE, positional: ['strings'] },
   size: { tags: { over: { group: 'size' }, under: { group: 'size' } }, positional: ['number'] },
-  header: { tags: { ...MATCHING, ...INDEX }, positional: ['strings', 'strings'] },
-  address: { tags: { ...MATCHING, ...ADDRESS_PART, ...INDEX }, positional: ['strings', 'strings'] },
+  header: { tags: { ...MATCHING, ...INDEX, ...MIME_HEADER }, positional: ['strings', 'strings'] },
+  address: { tags: { ...MATCHING, ...ADDRESS_PART, ...INDEX, ...MIME_BASE }, positional: ['strings', 'strings'] },
   envelope: { ext: 'envelope', tags: { ...MATCHING, ...ADDRESS_PART }, positional: ['strings', 'strings'] },
   body: {
     ext: 'body',
@@ -472,6 +523,19 @@ const COMMANDS: Readonly<Record<string, Spec>> = {
   return: { ext: 'include', positional: [] },
   global: { ext: 'include', positional: ['strings'] },
   error: { ext: 'ihave', positional: ['string'] },
+  foreverypart: { ext: 'foreverypart', tags: { name: { arg: 'string' } }, positional: [], block: true },
+  break: { ext: 'foreverypart', tags: { name: { arg: 'string' } }, positional: [] },
+  replace: {
+    ext: 'replace',
+    tags: { mime: {}, subject: { arg: 'string' }, from: { arg: 'string' } },
+    positional: ['string'],
+  },
+  enclose: {
+    ext: 'enclose',
+    tags: { subject: { arg: 'string' }, headers: { arg: 'strings' } },
+    positional: ['string'],
+  },
+  extracttext: { ext: 'extracttext', tags: { first: { arg: 'number' } }, positional: ['string'] },
 }
 
 /** RFC 5229 §4.1: modifiers apply from the highest precedence down. */
@@ -513,6 +577,7 @@ const fail = (message: string, pos: Position): never => {
 class Compiler {
   readonly available: ReadonlySet<string>
   readonly required = new Set<Extension>()
+  readonly loops: (string | null)[] = []
   nodes = 0
 
   constructor(available: ReadonlySet<string>) {
@@ -712,6 +777,27 @@ class Compiler {
     return { index, last: p.tags.has('last') }
   }
 
+  mimePart(p: Parsed, pos: Position): MimePartSpec | null {
+    if (!p.tags.has('mime')) {
+      if (p.tags.has('anychild')) fail(':anychild needs :mime', pos)
+      return null
+    }
+    return { anychild: p.tags.has('anychild') }
+  }
+
+  mimeHeader(p: Parsed, pos: Position): MimeSpec | null {
+    const opt = p.groups.get('mime-opt')
+    if (!p.tags.has('mime')) {
+      if (p.tags.has('anychild')) fail(':anychild needs :mime', pos)
+      if (opt) fail(`:${opt} needs :mime`, pos)
+      return null
+    }
+    let option: MimeHeaderOption | null = null
+    if (opt === 'param') option = { kind: 'param', params: this.strs(p.tags.get('param') as string[], pos) }
+    else if (opt) option = { kind: opt as 'type' | 'subtype' | 'contenttype' }
+    return { anychild: p.tags.has('anychild'), option }
+  }
+
   zone(p: Parsed, pos: Position): DateZone {
     if (p.tags.has('originalzone')) return { kind: 'original' }
     const z = p.tags.get('zone') as string[] | undefined
@@ -744,7 +830,7 @@ class Compiler {
       case 'anyof':
         return { test: n.name, operands: n.tests.map((t) => this.test(t)), pos }
       case 'exists':
-        return { test: 'exists', headers: this.strs(a0, pos), pos }
+        return { test: 'exists', headers: this.strs(a0, pos), mime: this.mimePart(p, pos), pos }
       case 'size':
         if (!p.groups.has('size')) fail('size needs :over or :under', pos)
         return { test: 'size', over: p.tags.has('over'), limit: p.args[0] as number, pos }
@@ -755,8 +841,9 @@ class Compiler {
         this.checkKeys(match, keys, pos)
         const headers = this.strs(a0, pos)
         const index = this.index(p, pos)
-        if (n.name === 'header') return { test: 'header', match, headers, keys, index, pos }
-        return { test: 'address', match, part: addressPart(p), headers, keys, index, pos }
+        if (n.name === 'header')
+          return { test: 'header', match, headers, keys, index, mime: this.mimeHeader(p, pos), pos }
+        return { test: 'address', match, part: addressPart(p), headers, keys, index, mime: this.mimePart(p, pos), pos }
       }
       case 'envelope': {
         const match = this.matcher(p, pos)
@@ -882,8 +969,10 @@ class Compiler {
 
   command(n: CommandNode): Command {
     const spec = COMMANDS[n.name]
-    if (!spec) fail(`unknown command "${n.name}"`, n.pos)
-    if (n.block) fail(`${n.name} takes no block`, n.pos)
+    if (!spec) return fail(`unknown command "${n.name}"`, n.pos)
+    if (spec.block) {
+      if (!n.block) fail(`${n.name} needs a block`, n.pos)
+    } else if (n.block) fail(`${n.name} takes no block`, n.pos)
     const p = this.parse(n, spec as Spec, 'command')
     const pos = n.pos
     const [a0, a1] = p.args as (string[] | undefined)[]
@@ -999,6 +1088,60 @@ class Compiler {
       case 'global':
         if (!this.has('variables')) fail('global needs require "variables"', pos)
         return { command: 'global', names: (a0 as string[]).map((v) => variableName(v, pos)), pos }
+      case 'foreverypart': {
+        const raw = p.tags.get('name') as string[] | undefined
+        const name = raw ? (raw[0] as string) : null
+        this.loops.push(name)
+        try {
+          return { command: 'foreverypart', name, block: this.commands(n.block as CommandNode[], false), pos }
+        } finally {
+          this.loops.pop()
+        }
+      }
+      case 'break': {
+        if (this.loops.length === 0) fail('break must be inside foreverypart', pos)
+        const raw = p.tags.get('name') as string[] | undefined
+        const name = raw ? (raw[0] as string) : null
+        if (name !== null && !this.loops.includes(name)) fail(`unknown foreverypart name "${name}"`, pos)
+        return { command: 'break', name, pos }
+      }
+      case 'replace': {
+        const one = (tag: string) => {
+          const v = p.tags.get(tag) as string[] | undefined
+          return v ? this.str(v[0] as string, pos) : null
+        }
+        return {
+          command: 'replace',
+          mime: p.tags.has('mime'),
+          subject: one('subject'),
+          from: one('from'),
+          replacement: this.str(this.constant(a0), pos),
+          pos,
+        }
+      }
+      case 'enclose': {
+        const sub = p.tags.get('subject') as string[] | undefined
+        return {
+          command: 'enclose',
+          subject: sub ? this.str(sub[0] as string, pos) : null,
+          headers: this.strs(p.tags.get('headers') as string[] | undefined, pos),
+          text: this.str(this.constant(a0), pos),
+          pos,
+        }
+      }
+      case 'extracttext': {
+        if (!this.has('variables')) fail('extracttext needs require "variables"', pos)
+        if (this.loops.length === 0) fail('extracttext must be inside foreverypart', pos)
+        const name = this.constant(a0)
+        if (!IDENTIFIER.test(name) && !(this.has('include') && /^global\.[A-Za-z_][A-Za-z0-9_]*$/i.test(name)))
+          fail(`bad variable name "${name}"`, pos)
+        return {
+          command: 'extracttext',
+          first: (p.tags.get('first') as number | undefined) ?? null,
+          variable: name.toLowerCase(),
+          pos,
+        }
+      }
       default:
         return { command: 'error', message: this.str(this.constant(a0), pos), pos }
     }

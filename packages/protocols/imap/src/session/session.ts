@@ -59,6 +59,7 @@ import type {
   ImapState,
 } from '../session.ts'
 import { DEFAULT_NAMESPACES, namespaceResponse, type SharedNamespaces } from '../namespace.ts'
+import type { ImapSieveCause, ImapSieveRunner } from '../imapsieve.ts'
 import { normalName, type Place, SessionAccounts } from './accounts.ts'
 import { storeFailure } from './errors.ts'
 import { fetchFields, fetchResponse, resolveSection, setsSeen, UnknownCte } from './fetch.ts'
@@ -161,6 +162,8 @@ export interface SessionDeps {
   readonly credentialEvents?: { subscribe(listener: (principal: string) => void): () => void }
   /** How often a logged-in session re-checks its login, for changes in other processes; default 60 s. */
   readonly recheckMs?: number
+  /** RFC 6785 IMAP Sieve runner (direct or lazy lookup). */
+  readonly imapSieve?: ImapSieveRunner | (() => ImapSieveRunner | undefined)
 }
 
 type Conn = DriverConnection<ImapEngineInput>
@@ -2281,7 +2284,40 @@ export class ImapSession {
       const nums = [...failed].map((u) => (cmd.uid ? u : (view.uidToSeq(u) as number))).sort((a, b) => a - b)
       out.push(tagged(cmd.tag, 'OK', 'Conditional store failed', { code: 'MODIFIED', set: formatSet(nums) }))
     } else out.push(tagged(cmd.tag, 'OK', 'Store completed'))
+    if (modified.size) await this.#runImapSieve(this.#vs.account, view.mailbox, [...modified], 'FLAG', cmd.flags)
     return { responses: out }
+  }
+
+  async #runImapSieve(
+    account: AccountId,
+    mailbox: MailboxInfo,
+    uids: readonly Uid[],
+    cause: ImapSieveCause,
+    changedFlags?: readonly string[],
+  ): Promise<void> {
+    if (!uids.length || !this.#identity) return
+    const runner = typeof this.#deps.imapSieve === 'function' ? this.#deps.imapSieve() : this.#deps.imapSieve
+    if (!runner) return
+    const user = this.#identity.username
+    const email = user.includes('@') ? user : null
+    try {
+      await runner.handle(
+        {
+          account,
+          user,
+          email,
+          mailbox,
+          uids,
+          cause,
+          ...(changedFlags ? { changedFlags } : {}),
+        },
+        this.#conn.signal,
+      )
+      this.#dirty = true
+      this.#contextDirty = true
+    } catch (err) {
+      this.#log.warn(`imapsieve ${cause} failed: ${(err as Error).message}`)
+    }
   }
 
   async #copy(cmd: Cmd<'COPY' | 'MOVE'>): Promise<Reply> {
@@ -2311,6 +2347,7 @@ export class ImapSession {
       out.push(...this.#expunged(view, view.expunged))
       out.push(tagged(cmd.tag, 'OK', 'Move completed'))
     } else out.push(tagged(cmd.tag, 'OK', 'Copy completed', code))
+    await this.#runImapSieve(to.view.account, to.mb, dest, 'COPY')
     return { responses: out }
   }
 
@@ -2432,6 +2469,7 @@ export class ImapSession {
     const r = await view.append(mb.id, inputs, this.#origin(), this.#conn.signal)
     if (this.#isSelected(view, mb.id)) this.#dirty = true
     this.#contextDirty = true
+    await this.#runImapSieve(view.account, mb, r.uids, 'APPEND')
     return {
       responses: [
         tagged(cmd.tag, 'OK', 'Append completed', {
@@ -2458,9 +2496,11 @@ export class ImapSession {
     const { view: dest, mb } = await this.#find(cmd.mailbox, 'TRYCREATE')
     const out: Response[] = []
     let code: ResponseCode
+    let newUids: readonly Uid[]
     if (this.#isSelected(dest, mb.id)) {
       const r = await dest.replace(mb.id, old as Uid, input, this.#origin(), this.#conn.signal)
       code = { code: 'APPENDUID', uidValidity: mb.uidValidity, uids: String(r.uid) }
+      newUids = [r.uid]
     } else {
       const r = await dest.append(mb.id, [input], this.#origin(), this.#conn.signal)
       await this.#vs.store(
@@ -2473,9 +2513,11 @@ export class ImapSession {
       )
       await this.#vs.expunge(view.mailbox.id, sortedUidSet([old as Uid]), this.#origin(), this.#conn.signal)
       code = { code: 'APPENDUID', uidValidity: r.uidValidity, uids: formatList(r.uids) }
+      newUids = r.uids
     }
     this.#dirty = true
     this.#contextDirty = true
+    await this.#runImapSieve(dest.account, mb, newUids, 'APPEND')
     out.push({ type: 'status', status: 'OK', code, text: 'Replacement message saved' })
     view.expunged.add(old as Uid)
     out.push(...this.#expunged(view, view.expunged))

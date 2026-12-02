@@ -10,7 +10,8 @@
   },
   "exports": {
     ".": "./src/index.ts",
-    "./namespace": "./src/namespace.ts"
+    "./namespace": "./src/namespace.ts",
+    "./imapsieve": "./src/imapsieve.ts"
   },
   "dependencies": {
     "@haraka/auth": "*",

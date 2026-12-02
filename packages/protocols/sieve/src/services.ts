@@ -4,6 +4,7 @@ import type { DeliverServiceOptions, SieveRunner } from '@haraka/deliver'
 import { type Destination, queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
 import { createQueueForward, createQueueSender } from './forward.ts'
+import { createImapSieveRunner, type ImapSieveRunner } from './imapsieve.ts'
 import { createSieveRunner, type SieveRunnerOptions } from './runner.ts'
 import type { SrsOptions } from './srs.ts'
 import { metadataScriptStore, sieveScriptStoreRef } from './storage.ts'
@@ -11,6 +12,7 @@ import { metadataScriptStore, sieveScriptStoreRef } from './storage.ts'
 export interface SieveDeliverySeams {
   readonly sieve: SieveRunner
   readonly forward: NonNullable<DeliverServiceOptions['forward']>
+  readonly imapsieve: ImapSieveRunner
 }
 
 /**
@@ -42,19 +44,29 @@ export function sieveDeliverySeams(opts: {
       ? { class: 'local', domain, transport: 'store', relay: null }
       : { class: 'remote', domain, transport: 'smtp', relay: null }
   }
+  const send = createQueueSender({ queue, route })
+  const addresses = async (account: string, signal?: Parameters<NonNullable<SieveRunnerOptions['addresses']>>[1]) =>
+    (await directory?.principal(account as PrincipalId, signal))?.emails ?? []
   const sieve = createSieveRunner({
     scripts,
     store,
     me: opts.me,
-    send: createQueueSender({ queue, route }),
-    addresses: async (account, signal) =>
-      (await directory?.principal(account as string as PrincipalId, signal))?.emails ?? [],
+    send,
+    addresses,
     ...opts.runner,
+  })
+  const imapsieve = createImapSieveRunner({
+    scripts,
+    store,
+    me: opts.me,
+    log: opts.log,
+    send,
+    addresses,
   })
   const forward = createQueueForward({
     queue,
     route,
     ...(opts.srs && { srs: { domain: opts.me, ...opts.srs, local: isLocal } }),
   })
-  return { sieve, forward }
+  return { sieve, forward, imapsieve }
 }

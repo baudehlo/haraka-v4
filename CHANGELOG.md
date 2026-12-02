@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(sieve): add RFC 5703 mime and foreverypart
+- feat(sieve,imap): add RFC 6785 imapsieve
+- feat(haraka): aggregate metrics across workers
 - feat(external): milter client (protocol v6)
 - feat(external): Postfix policy delegation client
 - feat(external): MTA Hooks client (HTTP, NDJSON)

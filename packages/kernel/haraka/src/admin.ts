@@ -5,7 +5,7 @@ import type { HttpMount } from './service.ts'
 
 export interface AdminCore {
   health(): HealthReport
-  metrics(): string
+  metrics(): string | Promise<string>
   explain(id: string): Promise<Explanation | null>
   queue(): QueueStore | undefined
 }
@@ -81,7 +81,8 @@ export function adminCoreRoutes(core: AdminCore): AdminRoute[] {
       method: 'GET',
       path: '/metrics',
       scope: 'operator',
-      handle: () => new Response(core.metrics(), { headers: { 'content-type': 'text/plain; version=0.0.4' } }),
+      handle: async () =>
+        new Response(await core.metrics(), { headers: { 'content-type': 'text/plain; version=0.0.4' } }),
     },
     {
       method: 'GET',

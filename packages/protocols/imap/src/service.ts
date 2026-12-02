@@ -6,6 +6,7 @@ import { sharingServiceRef, storeServiceRef } from '@haraka/store'
 import type { HarakaService, ListenSpec, ServiceFactory } from 'haraka'
 import { type ImapConfig, imapConfigShape } from './config.ts'
 import { createImapHandler } from './handler.ts'
+import { imapSieveRef } from './imapsieve.ts'
 import type { ImapHooks } from './session.ts'
 import { type ImapSettings, ImapShared } from './session/session.ts'
 
@@ -66,6 +67,7 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
     credentialEvents: {
       subscribe: (l: (principal: string) => void) => ctx.services.find(credentialEventsRef)?.subscribe(l) ?? (() => {}),
     },
+    imapSieve: () => ctx.services.find(imapSieveRef),
     // HarakaHooks includes ImapHooks; the kernel is generic over the whole map
     kernel: ctx.kernel as unknown as HookKernel<ImapHooks>,
     ...(directory ? { directory } : {}),

@@ -19,6 +19,7 @@ function* walk(commands: readonly Command[]): Generator<Command> {
   for (const c of commands) {
     yield c
     if (c.command === 'if') for (const b of c.branches) yield* walk(b.block)
+    else if (c.command === 'foreverypart') yield* walk(c.block)
   }
 }
 

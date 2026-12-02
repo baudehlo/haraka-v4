@@ -7,6 +7,7 @@ import {
   sharedFolders,
   startLocalDelivery,
 } from '@haraka/deliver'
+import { imapSieveRef } from '@haraka/imap/imapsieve'
 import { DEFAULT_NAMESPACES } from '@haraka/imap/namespace'
 import { dsnReporterRef } from '@haraka/outbound'
 import { sieveDeliverySeams } from '@haraka/sieve'
@@ -76,7 +77,10 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     name: 'deliver',
     tcp,
     // the SMTP session refuses at RCPT and end of DATA what delivery would refuse (docs/x-backscatter D2)
-    provides: [{ ref: recipientCheckRef, impl: deliver }],
+    provides: [
+      { ref: recipientCheckRef, impl: deliver },
+      { ref: imapSieveRef, impl: seams.imapsieve },
+    ],
     async start() {
       if (queue === undefined) return
       const dsn = ctx.services.find(dsnReporterRef)

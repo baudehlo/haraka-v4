@@ -14,12 +14,34 @@ const labelText = (names: readonly string[], values: readonly string[], extra = 
   return parts.length ? `{${parts.join(',')}}` : ''
 }
 
+export type MetricFamilySnapshot =
+  | {
+      readonly name: string
+      readonly help: string
+      readonly type: 'counter' | 'gauge'
+      readonly labels: readonly string[]
+      readonly values: readonly [string, number][]
+    }
+  | {
+      readonly name: string
+      readonly help: string
+      readonly type: 'histogram'
+      readonly labels: readonly string[]
+      readonly buckets: readonly number[]
+      readonly series: readonly [
+        string,
+        { readonly counts: readonly number[]; readonly sum: number; readonly count: number },
+      ][]
+    }
+
+export type MetricsSnapshot = readonly MetricFamilySnapshot[]
+
 interface Family {
   readonly name: string
   readonly help: string
   readonly type: 'counter' | 'gauge' | 'histogram'
   readonly labels: readonly string[]
-  render(): string
+  snapshot(): MetricFamilySnapshot
 }
 
 class CounterFamily implements Family, Counter, Gauge {
@@ -44,11 +66,14 @@ class CounterFamily implements Family, Counter, Gauge {
   set(value: number, labels?: MetricLabels): void {
     this.values.set(key(labels, this.labels), value)
   }
-  render(): string {
-    let out = ''
-    for (const [k, v] of this.values) out += `${this.name}${labelText(this.labels, k.split('\u0000'))} ${v}\n`
-    if (this.values.size === 0 && this.labels.length === 0) out += `${this.name} 0\n`
-    return out
+  snapshot(): MetricFamilySnapshot {
+    return {
+      name: this.name,
+      help: this.help,
+      type: this.type,
+      labels: this.labels,
+      values: [...this.values.entries()],
+    }
   }
 }
 
@@ -76,19 +101,80 @@ class HistogramFamily implements Family, Histogram {
     s.sum += value
     s.count++
   }
-  render(): string {
-    let out = ''
-    for (const [k, s] of this.series) {
-      const values = k.split('\u0000')
-      for (let i = 0; i < this.buckets.length; i++) {
-        out += `${this.name}_bucket${labelText(this.labels, values, `le="${this.buckets[i]}"`)} ${s.counts[i]}\n`
-      }
-      out += `${this.name}_bucket${labelText(this.labels, values, 'le="+Inf"')} ${s.count}\n`
-      out += `${this.name}_sum${labelText(this.labels, values)} ${s.sum}\n`
-      out += `${this.name}_count${labelText(this.labels, values)} ${s.count}\n`
+  snapshot(): MetricFamilySnapshot {
+    return {
+      name: this.name,
+      help: this.help,
+      type: 'histogram',
+      labels: this.labels,
+      buckets: this.buckets,
+      series: [...this.series.entries()].map(([k, s]) => [k, { counts: [...s.counts], sum: s.sum, count: s.count }]),
     }
-    return out
   }
+}
+
+/** Merges metric snapshots from multiple worker processes: counters, gauges and histogram buckets sum by label key. */
+export function mergeSnapshots(snapshots: readonly MetricsSnapshot[]): MetricsSnapshot {
+  const byName = new Map<string, MetricFamilySnapshot>()
+  for (const snap of snapshots) {
+    for (const f of snap) {
+      const existing = byName.get(f.name)
+      if (!existing) {
+        if (f.type === 'histogram') {
+          byName.set(f.name, {
+            ...f,
+            series: f.series.map(([k, s]) => [k, { counts: [...s.counts], sum: s.sum, count: s.count }]),
+          })
+        } else {
+          byName.set(f.name, { ...f, values: f.values.map(([k, v]) => [k, v]) })
+        }
+        continue
+      }
+      if (existing.type === 'histogram' && f.type === 'histogram') {
+        const merged = new Map(
+          existing.series.map(([k, s]) => [k, { counts: [...s.counts], sum: s.sum, count: s.count }]),
+        )
+        for (const [k, s] of f.series) {
+          const cur = merged.get(k)
+          if (!cur) {
+            merged.set(k, { counts: [...s.counts], sum: s.sum, count: s.count })
+          } else {
+            for (let i = 0; i < cur.counts.length; i++) (cur.counts[i] as number) += s.counts[i] ?? 0
+            cur.sum += s.sum
+            cur.count += s.count
+          }
+        }
+        byName.set(f.name, { ...existing, series: [...merged.entries()] })
+      } else if (existing.type !== 'histogram' && f.type !== 'histogram') {
+        const merged = new Map(existing.values)
+        for (const [k, v] of f.values) merged.set(k, (merged.get(k) ?? 0) + v)
+        byName.set(f.name, { ...existing, values: [...merged.entries()] })
+      }
+    }
+  }
+  return [...byName.values()]
+}
+
+/** Renders a metrics snapshot in Prometheus text exposition format 0.0.4. */
+export function renderSnapshot(snapshot: MetricsSnapshot): string {
+  let out = ''
+  for (const f of snapshot) {
+    out += `# HELP ${f.name} ${f.help}\n# TYPE ${f.name} ${f.type}\n`
+    if (f.type === 'histogram') {
+      for (const [k, s] of f.series) {
+        const values = k.split('\u0000')
+        for (let i = 0; i < f.buckets.length; i++)
+          out += `${f.name}_bucket${labelText(f.labels, values, `le="${f.buckets[i]}"`)} ${s.counts[i]}\n`
+        out += `${f.name}_bucket${labelText(f.labels, values, 'le="+Inf"')} ${s.count}\n`
+        out += `${f.name}_sum${labelText(f.labels, values)} ${s.sum}\n`
+        out += `${f.name}_count${labelText(f.labels, values)} ${s.count}\n`
+      }
+    } else {
+      for (const [k, v] of f.values) out += `${f.name}${labelText(f.labels, k.split('\u0000'))} ${v}\n`
+      if (f.values.length === 0 && f.labels.length === 0) out += `${f.name} 0\n`
+    }
+  }
+  return out
 }
 
 /** The `Metrics` service and its Prometheus text exposition (00 §3.2.9). Names get the `haraka_` prefix here. */
@@ -117,11 +203,12 @@ export class Registry implements Metrics {
     return this.#get(name, () => new HistogramFamily(`haraka_${name}`, help, buckets, labelNames))
   }
 
+  snapshot(): MetricsSnapshot {
+    return [...this.#families.values()].map((f) => f.snapshot())
+  }
+
   render(): string {
-    let out = ''
-    for (const f of this.#families.values())
-      out += `# HELP ${f.name} ${f.help}\n# TYPE ${f.name} ${f.type}\n${f.render()}`
-    return out
+    return renderSnapshot(this.snapshot())
   }
 }
 

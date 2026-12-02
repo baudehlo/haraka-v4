@@ -5,6 +5,7 @@ import type { SharingService, StoreService } from '@haraka/store'
 import type { ConnectionInfo, DriverConnection, ProtocolHandler } from '@haraka/wire'
 import { createImapEngine, type BindableImapEngine, type ImapEngineOptions } from './engine.ts'
 import { defaultFramerLimits, type FramerLimits } from './framer.ts'
+import type { ImapSieveRunner } from './imapsieve.ts'
 import type { ParserLimits } from './parser/reader.ts'
 import type { ImapEngineEvent, ImapEngineInput, ImapHooks } from './session.ts'
 import { soloSharing } from './solo-sharing.ts'
@@ -28,6 +29,8 @@ export interface ImapHandlerOptions {
   /** `@haraka/auth`'s credential changes: a session re-checks its login at once (`SessionDeps.credentialEvents`). */
   readonly credentialEvents?: SessionDeps['credentialEvents']
   readonly recheckMs?: number
+  /** RFC 6785 IMAP Sieve runner (direct or lazy lookup so service order does not matter). */
+  readonly imapSieve?: ImapSieveRunner | (() => ImapSieveRunner | undefined)
 }
 
 export interface ImapHandler extends ProtocolHandler<ImapEngineInput, ImapEngineEvent> {
@@ -81,6 +84,7 @@ export function createImapHandler(opts: ImapHandlerOptions): ImapHandler {
         ...(opts.now ? { now: opts.now } : {}),
         ...(opts.credentialEvents ? { credentialEvents: opts.credentialEvents } : {}),
         ...(opts.recheckMs ? { recheckMs: opts.recheckMs } : {}),
+        ...(opts.imapSieve ? { imapSieve: opts.imapSieve } : {}),
       })
       sessions.set(conn, session)
       live.add(session)

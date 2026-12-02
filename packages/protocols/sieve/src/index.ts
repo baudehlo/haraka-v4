@@ -18,6 +18,7 @@ export {
   DEFAULT_COMPILE_LIMITS,
   EXTENSIONS,
   type Extension,
+  IMAPSIEVE_EXTENSIONS,
   type Test,
   validScriptName,
 } from './compile.ts'
@@ -75,3 +76,12 @@ export {
   type SendingUse,
   sendingCommands,
 } from './sending.ts'
+export {
+  createImapSieveRunner,
+  IMAPSIEVE_PRIVATE_ENTRY,
+  IMAPSIEVE_SHARED_ENTRY,
+  type ImapSieveCause,
+  type ImapSieveEvent,
+  type ImapSieveOptions,
+  type ImapSieveRunner,
+} from './imapsieve.ts'
