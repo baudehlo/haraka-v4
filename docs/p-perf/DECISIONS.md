@@ -120,3 +120,14 @@ changes the wire format and its debuggability. Change: packages/store-sqlite/src
 account list it invalidates) or when `onAccess` is set (NOTIFY). A session that only uses its own account holds no
 listener. Idle authenticated session heap 22.5 → 21.0 KB. Alternative: one watcher per actor per process, shared by its
 sessions. Change: packages/imap/src/session/accounts.ts.
+
+## P15. FS queue shared mode: lost claims and watch batches refresh what changed
+
+With `nodes > 0` every worker indexes every queue file and races for every new item. A lost claim (rename ENOENT)
+requested a full directory scan followed by a walk of every entry; with a backlog that walk was 82 % of a worker's
+CPU. Now, with a live watch, a lost claim re-reads only its old name (the watch reports the new one); without a watch
+it still scans. A watch batch wakes only the entries it refreshed (`#wakeFor`); it rescans only when the batch is more
+than a quarter of the queue (and over 64 names); `#suspendedUntil` returns at once when nothing is suspended. The
+30 s rescan still heals missed events. Alternative: lease affinity (each worker leases what it enqueued first), which
+avoids the race itself; a bigger change to the queue contract's multi-process cases. Change:
+packages/queue/src/fs-store.ts.

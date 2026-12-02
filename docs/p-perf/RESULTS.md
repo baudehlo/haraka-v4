@@ -35,6 +35,7 @@ first. Ratios are oriented so that ≥ 1.0 means v4 is at least as good. "Before
 
 | area | cause (found with `--cpu-prof` / heap snapshots) | fix | package | before → after |
 | --- | --- | --- | --- | --- |
+| Relay, mailbox with `nodes > 0` | workers sharing the queue directory race for every new item; each lost claim ran a full directory scan plus a walk of every entry (`#wake`: 82 % of a worker's CPU) | refresh the lost name only (the watch brings the new one), wake only refreshed entries, rescan only for big batches (P15) | queue | nodes=2 mailbox (Mac): 2.74–3.04 → 2.13–2.15 ms CPU/msg |
 | Mailbox, IMAP | the store RPC codec used a JSON replacer and reviver (a JS callback per key) | tag/untag in a JS walk (P13) | store-sqlite | decode 4×, encode 1.4× faster; mailbox CPU/msg −5 to −7 % |
 | Mailbox | 4 local deliveries in flight; each waits on device flushes | default 32 (DECISIONS P7) | deliver, haraka | delivered 99 → 246 msg/s (1 account) |
 | Mailbox, outbound | FS queue `lease()` sorted the whole backlog, `ready()` built 2 key strings per item; both per attempt | per-destination lease index (heaps); `ready()` per destination (P8) | queue | fs-store 2.8 s → 0.4 s CPU of 11 s; with queue fsync off 849 → 1,017 msg/s |
