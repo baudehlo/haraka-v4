@@ -113,3 +113,10 @@ addon, not wanted). Change: `#scan` in packages/smtp/src/server-engine.ts.
 stays an own property). Output is byte-identical (checked on 7,496 captured RPC lines). Why: the replacer and reviver
 call back into JS for every key; decode was 4× slower. Alternative: a binary codec (v8.serialize) — faster still, but
 changes the wire format and its debuggability. Change: packages/store-sqlite/src/codec.ts.
+
+## P14. IMAP sessions watch grants lazily
+
+`SessionAccounts` registered `sharing.watchAccess` in its constructor; it now registers on the first `others()` (the
+account list it invalidates) or when `onAccess` is set (NOTIFY). A session that only uses its own account holds no
+listener. Idle authenticated session heap 22.5 → 21.0 KB. Alternative: one watcher per actor per process, shared by its
+sessions. Change: packages/imap/src/session/accounts.ts.
