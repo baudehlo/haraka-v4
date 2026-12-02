@@ -140,6 +140,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - perf(store): MailView methods on a prototype
 - fix(wire): clear destroy timer on close
 - perf(smtp): faster DATA line-end scan
+- perf(store-sqlite): faster RPC codec
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me

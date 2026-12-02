@@ -1,0 +1,1702 @@
+[
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v3",
+    "metric": "msgs_per_s",
+    "median": 3076.069627973669,
+    "min": 3039.9517154881582,
+    "max": 3124.2461096286356,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v3",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.37343070810182194,
+    "min": 0.36469987216363065,
+    "max": 0.38156718770524095,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v3",
+    "metric": "p99_ms",
+    "median": 30.65252600000008,
+    "min": 29.909230000000207,
+    "max": 30.890986999999996,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v3",
+    "metric": "eld_p99_ms",
+    "median": 5.106047,
+    "min": 4.548990999999999,
+    "max": 5.261695,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v3",
+    "metric": "rss_max_mb",
+    "median": 274.8125,
+    "min": 273.71484375,
+    "max": 275.3125,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v3",
+    "metric": "loadavg_1m",
+    "median": 2.28,
+    "min": 0.43,
+    "max": 2.9,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 6277.826563774574,
+    "min": 6116.090871368776,
+    "max": 6391.228424530909,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.20027624564362898,
+    "min": 0.1961663540592078,
+    "max": 0.20734066777745114,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v4",
+    "metric": "p99_ms",
+    "median": 18.06998999999996,
+    "min": 17.465149999999994,
+    "max": 18.395300000000134,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v4",
+    "metric": "eld_p99_ms",
+    "median": 6.875519000000001,
+    "min": 5.900671000000001,
+    "max": 8.530303,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v4",
+    "metric": "rss_max_mb",
+    "median": 468.4609375,
+    "min": 467.6796875,
+    "max": 468.75,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-lockstep-c50",
+    "target": "v4",
+    "metric": "loadavg_1m",
+    "median": 2.41,
+    "min": 0.48,
+    "max": 2.65,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v3",
+    "metric": "msgs_per_s",
+    "median": 1226.347299427192,
+    "min": 1225.9317958078343,
+    "max": 1226.85969590069,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v3",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.49237074912750584,
+    "min": 0.48675682039623247,
+    "max": 0.4990577532288198,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v3",
+    "metric": "p99_ms",
+    "median": 44.0697990000001,
+    "min": 43.98935700000038,
+    "max": 44.426268000000164,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v3",
+    "metric": "eld_p99_ms",
+    "median": 1.5507190000000008,
+    "min": 1.1001589999999997,
+    "max": 1.9767030000000005,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v3",
+    "metric": "rss_max_mb",
+    "median": 263.5859375,
+    "min": 251.328125,
+    "max": 264.05078125,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v3",
+    "metric": "loadavg_1m",
+    "median": 1.78,
+    "min": 0.51,
+    "max": 2.04,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 7305.537023138877,
+    "min": 7110.589113078074,
+    "max": 7365.48888025092,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.1772965956637505,
+    "min": 0.17231178010826356,
+    "max": 0.17988619667663955,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v4",
+    "metric": "p99_ms",
+    "median": 15.480113999999958,
+    "min": 15.26154699999961,
+    "max": 15.771613000000798,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v4",
+    "metric": "eld_p99_ms",
+    "median": 7.940479,
+    "min": 7.3834230000000005,
+    "max": 8.431999000000001,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v4",
+    "metric": "rss_max_mb",
+    "median": 472.69921875,
+    "min": 472.08203125,
+    "max": 474.05078125,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-pipelined-c50",
+    "target": "v4",
+    "metric": "loadavg_1m",
+    "median": 1.84,
+    "min": 0.4,
+    "max": 2,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v3",
+    "metric": "msgs_per_s",
+    "median": 1228.4604031689428,
+    "min": 1224.9996177904343,
+    "max": 1244.8107026207215,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v3",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.9381806435884933,
+    "min": 0.933020769105955,
+    "max": 0.9479646262939115,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v3",
+    "metric": "p99_ms",
+    "median": 8.388887000000977,
+    "min": 8.32985699999972,
+    "max": 8.596600999999282,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v3",
+    "metric": "eld_p99_ms",
+    "median": 2.173311,
+    "min": 1.3049590000000002,
+    "max": 2.828671,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v3",
+    "metric": "rss_max_mb",
+    "median": 266.38671875,
+    "min": 265.14453125,
+    "max": 269.1015625,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v3",
+    "metric": "loadavg_1m",
+    "median": 1.42,
+    "min": 0.45,
+    "max": 1.74,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 1793.4549797756008,
+    "min": 1726.6269722532663,
+    "max": 1821.9540375026836,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.6804255887756805,
+    "min": 0.6678023568100848,
+    "max": 0.7004844698941525,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v4",
+    "metric": "p99_ms",
+    "median": 9.264078000000154,
+    "min": 9.13263299999926,
+    "max": 9.32172700000001,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v4",
+    "metric": "eld_p99_ms",
+    "median": 4.327807,
+    "min": 3.819903,
+    "max": 5.835134999999999,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v4",
+    "metric": "rss_max_mb",
+    "median": 588.26171875,
+    "min": 569.8671875,
+    "max": 600.4921875,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-1msg-c50",
+    "target": "v4",
+    "metric": "loadavg_1m",
+    "median": 1.43,
+    "min": 0.54,
+    "max": 2.02,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v3",
+    "metric": "msgs_per_s",
+    "median": 846.282471929701,
+    "min": 834.732895938051,
+    "max": 852.311628588333,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v3",
+    "metric": "cpu_ms_per_msg",
+    "median": 1.5524440407828428,
+    "min": 1.5064487104679658,
+    "max": 1.595326778691455,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v3",
+    "metric": "p99_ms",
+    "median": 109.21876599999996,
+    "min": 107.61018800000056,
+    "max": 110.40600900000027,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v3",
+    "metric": "eld_p99_ms",
+    "median": 17.918335,
+    "min": 16.411007,
+    "max": 26.700159,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v3",
+    "metric": "rss_max_mb",
+    "median": 317.65625,
+    "min": 310.015625,
+    "max": 323.15234375,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v3",
+    "metric": "loadavg_1m",
+    "median": 1.42,
+    "min": 0.65,
+    "max": 1.79,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 3243.0147265850837,
+    "min": 3218.3196293646533,
+    "max": 3287.6678692289033,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.46961524003204536,
+    "min": 0.4630475941261583,
+    "max": 0.4776601060037814,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v4",
+    "metric": "p99_ms",
+    "median": 34.55004100000042,
+    "min": 33.889642000000094,
+    "max": 34.89761399999952,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v4",
+    "metric": "eld_p99_ms",
+    "median": 8.874367,
+    "min": 8.137087000000001,
+    "max": 10.922367000000001,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v4",
+    "metric": "rss_max_mb",
+    "median": 330.171875,
+    "min": 327.390625,
+    "max": 350.53125,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "100k-c50",
+    "target": "v4",
+    "metric": "loadavg_1m",
+    "median": 1.58,
+    "min": 0.65,
+    "max": 1.91,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v3",
+    "metric": "msgs_per_s",
+    "median": 25.80606147339263,
+    "min": 25.687605636225104,
+    "max": 25.9273709771038,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v3",
+    "metric": "cpu_ms_per_msg",
+    "median": 51.31187969924812,
+    "min": 50.781486891385775,
+    "max": 51.68991320754716,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v3",
+    "metric": "p99_ms",
+    "median": 606.6933730000001,
+    "min": 591.4167510000002,
+    "max": 614.992258,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v3",
+    "metric": "eld_p99_ms",
+    "median": 94.660991,
+    "min": 86.665599,
+    "max": 112.486783,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v3",
+    "metric": "rss_max_mb",
+    "median": 333.33984375,
+    "min": 303.08203125,
+    "max": 359.73828125,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v3",
+    "metric": "loadavg_1m",
+    "median": 1.38,
+    "min": 0.71,
+    "max": 2,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 141.07241544819385,
+    "min": 139.20405255617342,
+    "max": 143.44753187070964,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 14.254208039492243,
+    "min": 14.157083160083161,
+    "max": 14.375500715307581,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v4",
+    "metric": "p99_ms",
+    "median": 113.80331699999988,
+    "min": 112.07481999999982,
+    "max": 115.97992000000067,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v4",
+    "metric": "eld_p99_ms",
+    "median": 16.591231,
+    "min": 15.460735,
+    "max": 20.310399,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v4",
+    "metric": "rss_max_mb",
+    "median": 265.94140625,
+    "min": 248.28125,
+    "max": 288.921875,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "5m-c10",
+    "target": "v4",
+    "metric": "loadavg_1m",
+    "median": 1.23,
+    "min": 0.7,
+    "max": 1.78,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v3",
+    "metric": "msgs_per_s",
+    "median": 631.5393598222344,
+    "min": 621.17068719004,
+    "max": 643.3685868994363,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v3",
+    "metric": "cpu_ms_per_msg",
+    "median": 2.169996692392503,
+    "min": 2.1190718336483934,
+    "max": 2.229678634396538,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v3",
+    "metric": "p99_ms",
+    "median": 13.39303499999994,
+    "min": 12.887813999999707,
+    "max": 14.35696999999982,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v3",
+    "metric": "eld_p99_ms",
+    "median": 2.8368629999999992,
+    "min": 2.5911030000000004,
+    "max": 3.9755509999999994,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v3",
+    "metric": "rss_max_mb",
+    "median": 175.73828125,
+    "min": 164.1796875,
+    "max": 193.8125,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v3",
+    "metric": "loadavg_1m",
+    "median": 1.25,
+    "min": 0.98,
+    "max": 1.9,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 760.3416604203911,
+    "min": 740.8898275393564,
+    "max": 766.7804598411694,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 1.5217525476874836,
+    "min": 1.5046958441558442,
+    "max": 1.5556016380236306,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v4",
+    "metric": "p99_ms",
+    "median": 12.363754999999855,
+    "min": 11.870190999999977,
+    "max": 13.038291999999956,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v4",
+    "metric": "eld_p99_ms",
+    "median": 4.057471,
+    "min": 3.1809270000000005,
+    "max": 4.704639,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v4",
+    "metric": "rss_max_mb",
+    "median": 418.91015625,
+    "min": 412.10546875,
+    "max": 421.53515625,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "starttls-1msg-c50",
+    "target": "v4",
+    "metric": "loadavg_1m",
+    "median": 1.39,
+    "min": 1.08,
+    "max": 2,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "idle-5000",
+    "target": "v3",
+    "metric": "rss_per_conn_kb",
+    "median": 16.2512,
+    "min": 16.0992,
+    "max": 16.7384,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "idle-5000",
+    "target": "v3",
+    "metric": "loadavg_1m",
+    "median": 1.23,
+    "min": 0.84,
+    "max": 1.6,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "idle-5000",
+    "target": "v4",
+    "metric": "rss_per_conn_kb",
+    "median": 23.2392,
+    "min": 21.8936,
+    "max": 23.7824,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "idle-5000",
+    "target": "v4",
+    "metric": "loadavg_1m",
+    "median": 1.13,
+    "min": 0.9,
+    "max": 1.55,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v3",
+    "metric": "msgs_per_s",
+    "median": 1517.8659287533696,
+    "min": 1510.12475427416,
+    "max": 1567.0687940719395,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v3",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.7710208058993944,
+    "min": 0.7503429717852368,
+    "max": 0.776201889410055,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v3",
+    "metric": "p99_ms",
+    "median": 62.52289500000006,
+    "min": 60.50832499999888,
+    "max": 62.706991000000016,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v3",
+    "metric": "eld_p99_ms",
+    "median": 10.201471000000002,
+    "min": 8.415614999999999,
+    "max": 15.182206999999998,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v3",
+    "metric": "rss_max_mb",
+    "median": 265.56640625,
+    "min": 264.38671875,
+    "max": 289.0390625,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v3",
+    "metric": "loadavg_1m",
+    "median": 1.04,
+    "min": 0.56,
+    "max": 1.31,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v4",
+    "metric": "loadavg_1m",
+    "median": 1.14,
+    "min": 0.78,
+    "max": 1.24,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v3",
+    "metric": "msgs_per_s",
+    "median": 862.1498019964104,
+    "min": 846.1439903408016,
+    "max": 869.1550084772141,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v3",
+    "metric": "cpu_ms_per_msg",
+    "median": 1.4165000588166097,
+    "min": 1.3835270596346088,
+    "max": 1.4321390460792236,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v3",
+    "metric": "p99_ms",
+    "median": 107.69087700000091,
+    "min": 106.9600210000001,
+    "max": 110.36630600000001,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v3",
+    "metric": "eld_p99_ms",
+    "median": 16.640383,
+    "min": 14.412158999999999,
+    "max": 18.524543,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v3",
+    "metric": "rss_max_mb",
+    "median": 301.4609375,
+    "min": 299.6328125,
+    "max": 303.3359375,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v3",
+    "metric": "loadavg_1m",
+    "median": 1.08,
+    "min": 0.73,
+    "max": 1.48,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 1124.8554871969068,
+    "min": 1117.6747080578346,
+    "max": 1138.7041665869474,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 1.3024710882847783,
+    "min": 1.27249256993007,
+    "max": 1.3073372206025267,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v4",
+    "metric": "p99_ms",
+    "median": 82.45970300000045,
+    "min": 81.44565300000022,
+    "max": 82.963574,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v4",
+    "metric": "eld_p99_ms",
+    "median": 16.148863,
+    "min": 15.395199000000002,
+    "max": 20.556159,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v4",
+    "metric": "rss_max_mb",
+    "median": 442.69140625,
+    "min": 434.1015625,
+    "max": 444.3203125,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-realistic",
+    "target": "v4",
+    "metric": "loadavg_1m",
+    "median": 0.96,
+    "min": 0.65,
+    "max": 1.37,
+    "n": 5
+  },
+  {
+    "area": "outbound",
+    "scenario": "fs-queue",
+    "target": "v3",
+    "metric": "msgs_per_s",
+    "median": 220.84059265668785,
+    "min": 220.66500585032998,
+    "max": 222.4868280316671,
+    "n": 5
+  },
+  {
+    "area": "outbound",
+    "scenario": "fs-queue",
+    "target": "v3",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.5,
+    "min": 0.5,
+    "max": 0.5,
+    "n": 5
+  },
+  {
+    "area": "outbound",
+    "scenario": "fs-queue",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 1347.2743789184324,
+    "min": 1295.3146623487105,
+    "max": 1387.167688331274,
+    "n": 5
+  },
+  {
+    "area": "outbound",
+    "scenario": "fs-queue",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.888413,
+    "min": 0.5773815,
+    "max": 0.9439815,
+    "n": 5
+  },
+  {
+    "area": "outbound",
+    "scenario": "fs-queue-nofsync",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 3192.346428607604,
+    "min": 2931.019861770318,
+    "max": 3221.5027369911413,
+    "n": 5
+  },
+  {
+    "area": "outbound",
+    "scenario": "fs-queue-nofsync",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.480512,
+    "min": 0.474352,
+    "max": 0.533551,
+    "n": 5
+  },
+  {
+    "area": "outbound",
+    "scenario": "memory-queue",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 2658.7937832961165,
+    "min": 2652.824265022768,
+    "max": 2715.2642379146673,
+    "n": 5
+  },
+  {
+    "area": "outbound",
+    "scenario": "memory-queue",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.465442,
+    "min": 0.462572,
+    "max": 0.468488,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account",
+    "target": "v4",
+    "metric": "delivered_msgs_per_s",
+    "median": 310.98508851138433,
+    "min": 306.0360895727365,
+    "max": 317.1647657215002,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account",
+    "target": "v4",
+    "metric": "smtp_msgs_per_s",
+    "median": 470.0323616753447,
+    "min": 467.8577235812942,
+    "max": 481.3239983341789,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 2.3295213892418465,
+    "min": 2.2854768335757325,
+    "max": 2.4824162184526273,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account",
+    "target": "v4",
+    "metric": "drain_ms",
+    "median": 4678.869318000041,
+    "min": 4630.117170999991,
+    "max": 4824.382905999897,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account",
+    "target": "v4",
+    "metric": "errors",
+    "median": 0,
+    "min": 0,
+    "max": 0,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account-queue-nofsync",
+    "target": "v4",
+    "metric": "delivered_msgs_per_s",
+    "median": 479.1857404618899,
+    "min": 474.16115871720757,
+    "max": 492.90839704874617,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account-queue-nofsync",
+    "target": "v4",
+    "metric": "smtp_msgs_per_s",
+    "median": 1259.3376159137285,
+    "min": 1194.1163022751634,
+    "max": 1308.7571132035828,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account-queue-nofsync",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 2.165506573859242,
+    "min": 2.13300830349661,
+    "max": 2.2030026109660574,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account-queue-nofsync",
+    "target": "v4",
+    "metric": "drain_ms",
+    "median": 16010.178918000078,
+    "min": 13769.734580999939,
+    "max": 16792.15535799996,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "1-account-queue-nofsync",
+    "target": "v4",
+    "metric": "errors",
+    "median": 0,
+    "min": 0,
+    "max": 0,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account",
+    "target": "v4",
+    "metric": "delivered_msgs_per_s",
+    "median": 296.20056329949335,
+    "min": 282.16150618634816,
+    "max": 308.4013304813794,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account",
+    "target": "v4",
+    "metric": "smtp_msgs_per_s",
+    "median": 482.40336489022553,
+    "min": 476.48368906205906,
+    "max": 484.4561778644237,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 2.8901734104046244,
+    "min": 2.661207778915046,
+    "max": 3.0807147258163896,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account",
+    "target": "v4",
+    "metric": "drain_ms",
+    "median": 5819.015412000008,
+    "min": 5069.189338999975,
+    "max": 6726.562464000075,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account",
+    "target": "v4",
+    "metric": "errors",
+    "median": 0,
+    "min": 0,
+    "max": 0,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account-queue-nofsync",
+    "target": "v4",
+    "metric": "delivered_msgs_per_s",
+    "median": 410.71302076631633,
+    "min": 372.3728023923163,
+    "max": 427.84301958913187,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account-queue-nofsync",
+    "target": "v4",
+    "metric": "smtp_msgs_per_s",
+    "median": 1314.67335955843,
+    "min": 1018.2263268330781,
+    "max": 1316.620081059382,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account-queue-nofsync",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 2.425161045850701,
+    "min": 2.417283577579695,
+    "max": 2.73838630806846,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account-queue-nofsync",
+    "target": "v4",
+    "metric": "drain_ms",
+    "median": 20428.19900500006,
+    "min": 15576.288850000128,
+    "max": 22134.16093199991,
+    "n": 5
+  },
+  {
+    "area": "mailbox",
+    "scenario": "8-account-queue-nofsync",
+    "target": "v4",
+    "metric": "errors",
+    "median": 0,
+    "min": 0,
+    "max": 0,
+    "n": 5
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v4",
+    "metric": "msgs_per_s",
+    "median": 3414.380614130902,
+    "min": 3359.0234622075,
+    "max": 3459.3184199251373,
+    "n": 3
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v4",
+    "metric": "cpu_ms_per_msg",
+    "median": 0.34874276104124013,
+    "min": 0.3417897988049533,
+    "max": 0.35449482912332836,
+    "n": 3
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v4",
+    "metric": "p99_ms",
+    "median": 28.566517000001113,
+    "min": 27.47074100000009,
+    "max": 28.878898999999365,
+    "n": 3
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v4",
+    "metric": "eld_p99_ms",
+    "median": 5.613951,
+    "min": 5.2207349999999995,
+    "max": 5.867903,
+    "n": 3
+  },
+  {
+    "area": "smtp",
+    "scenario": "2k-c50-noop50",
+    "target": "v4",
+    "metric": "rss_max_mb",
+    "median": 474.70703125,
+    "min": 473.94140625,
+    "max": 477.64453125,
+    "n": 3
+  },
+  {
+    "area": "imap",
+    "scenario": "select",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 24.50804800000003,
+    "min": 24.20986599999992,
+    "max": 24.898055,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "select",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 24.994,
+    "min": 24.247,
+    "max": 25.231,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "select",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 12.899700999987544,
+    "min": 12.57394299999578,
+    "max": 13.249308999977075,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "select-rev2",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 24.312643999999977,
+    "min": 24.09609499999999,
+    "max": 24.622373999999922,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "select-rev2",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 24.286,
+    "min": 24.097,
+    "max": 24.595,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "select-rev2",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 12.88842800000566,
+    "min": 12.575516000011703,
+    "max": 13.145155000005616,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "examine",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 24.337402999999995,
+    "min": 24.208106000000043,
+    "max": 24.467398000000003,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "examine",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 24.38,
+    "min": 24.063,
+    "max": 24.729,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "examine",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 13.220850000012433,
+    "min": 12.611980999994557,
+    "max": 13.267238999978872,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "status",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 14.010950999999977,
+    "min": 13.789776000000074,
+    "max": 14.88904500000001,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "status",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 13.995,
+    "min": 13.783,
+    "max": 14.826,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "status",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 12.426073999988148,
+    "min": 12.134147000004305,
+    "max": 12.676344999985304,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "fetch-flags",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 371.7942659999999,
+    "min": 363.51653999999985,
+    "max": 407.263813,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "fetch-flags",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 406.323,
+    "min": 367.827,
+    "max": 612.939,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "fetch-flags",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 5.121829000010621,
+    "min": 2.820844000001671,
+    "max": 6.947660000005271,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-subject",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 74.45084599999973,
+    "min": 72.38234499999999,
+    "max": 80.53911500000004,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-subject",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 43.737,
+    "min": 39.43,
+    "max": 55.57,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-subject",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 24.654988999973284,
+    "min": 24.295234999997774,
+    "max": 25.86555099999532,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-from",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 43.10795800000005,
+    "min": 42.758749999999964,
+    "max": 43.27507199999991,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-from",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 35.776,
+    "min": 34.594,
+    "max": 38.717,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-from",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 23.694071999983862,
+    "min": 22.720134000002872,
+    "max": 23.788280000007944,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-message-id",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 15.37326800000028,
+    "min": 14.824536999999964,
+    "max": 16.58884900000021,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-message-id",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 12.724,
+    "min": 12.383,
+    "max": 13.444,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-message-id",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 10.999368999997387,
+    "min": 10.74424599998747,
+    "max": 12.06868100000429,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-unseen",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 92.80278799999996,
+    "min": 89.27548499999966,
+    "max": 101.16100700000015,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-unseen",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 96.521,
+    "min": 88.803,
+    "max": 173.108,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-unseen",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 8.18064599999343,
+    "min": 8.123124000005191,
+    "max": 8.99287399998866,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-body-rare",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 30.278174000000035,
+    "min": 30.14500500000031,
+    "max": 30.729845999999725,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-body-rare",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 29.367,
+    "min": 29.01,
+    "max": 32.879,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-body-rare",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 21.291525000007823,
+    "min": 21.087506000010762,
+    "max": 21.57975100001204,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-text-rare",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 30.46154000000024,
+    "min": 30.285448000000542,
+    "max": 30.58158900000035,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-text-rare",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 29.234,
+    "min": 29.033,
+    "max": 29.296,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-text-rare",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 21.15393899998162,
+    "min": 20.923042999987956,
+    "max": 22.052548999985447,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-body-common",
+    "target": "v4",
+    "metric": "wall_ms",
+    "median": 353.7847009999996,
+    "min": 345.64569200000005,
+    "max": 370.32186700000057,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-body-common",
+    "target": "v4",
+    "metric": "cpu_ms",
+    "median": 134.272,
+    "min": 124.46,
+    "max": 177.558,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "search-body-common",
+    "target": "v4",
+    "metric": "block_ms",
+    "median": 66.22747899999376,
+    "min": 64.51253300000099,
+    "max": 75.77581900000223,
+    "n": 5
+  },
+  {
+    "area": "imap",
+    "scenario": "idle-session",
+    "target": "v4",
+    "metric": "rss_kb",
+    "median": 0.3837890625,
+    "min": 0.3837890625,
+    "max": 0.3837890625,
+    "n": 1
+  },
+  {
+    "area": "imap",
+    "scenario": "idle-session",
+    "target": "v4",
+    "metric": "heap_kb",
+    "median": 21.7734375,
+    "min": 21.7734375,
+    "max": 21.7734375,
+    "n": 1
+  },
+  {
+    "area": "imap",
+    "scenario": "budgets",
+    "target": "v4",
+    "metric": "failed",
+    "median": 1,
+    "min": 1,
+    "max": 1,
+    "n": 1
+  },
+  {
+    "area": "imaptest",
+    "scenario": "stress-10-clients",
+    "target": "v4",
+    "metric": "commands",
+    "median": 224551,
+    "min": 224551,
+    "max": 224551,
+    "n": 1
+  },
+  {
+    "area": "imaptest",
+    "scenario": "stress-10-clients",
+    "target": "v4",
+    "metric": "commands_per_s",
+    "median": 748.5033333333333,
+    "min": 748.5033333333333,
+    "max": 748.5033333333333,
+    "n": 1
+  },
+  {
+    "area": "imaptest",
+    "scenario": "stress-10-clients",
+    "target": "v4",
+    "metric": "errors",
+    "median": 0,
+    "min": 0,
+    "max": 0,
+    "n": 1
+  }
+]

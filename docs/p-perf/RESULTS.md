@@ -35,6 +35,7 @@ first. Ratios are oriented so that ≥ 1.0 means v4 is at least as good. "Before
 
 | area | cause (found with `--cpu-prof` / heap snapshots) | fix | package | before → after |
 | --- | --- | --- | --- | --- |
+| Mailbox, IMAP | the store RPC codec used a JSON replacer and reviver (a JS callback per key) | tag/untag in a JS walk (P13) | store-sqlite | decode 4×, encode 1.4× faster; mailbox CPU/msg −5 to −7 % |
 | Mailbox | 4 local deliveries in flight; each waits on device flushes | default 32 (DECISIONS P7) | deliver, haraka | delivered 99 → 246 msg/s (1 account) |
 | Mailbox, outbound | FS queue `lease()` sorted the whole backlog, `ready()` built 2 key strings per item; both per attempt | per-destination lease index (heaps); `ready()` per destination (P8) | queue | fs-store 2.8 s → 0.4 s CPU of 11 s; with queue fsync off 849 → 1,017 msg/s |
 | Mailbox | the deliver worker called `ready()` (a full walk) after every attempt; a kick during the pump's tail was lost | refill from known due destinations; re-kick after the pump (P8) | deliver | queue fsync off: 1,017 → 1,123 msg/s, 1.38 → 1.25 ms CPU/msg |
@@ -111,6 +112,56 @@ Every 08 §10 M4 budget passes before and after (SELECT 11.9 ms, `UID FETCH 1:* 
 of runs, SEARCH SUBJECT 41 ms, BODY 16 ms). Idle authenticated session 8.75 (8.75–8.75) KB RSS, 21.94 (21.94–21.94) KB heap
 (before 10.3 / 24.8; 11-28: 17.9–18.5 KB heap). imaptest stress (10 clients, 300 s): 4,873 (4,873–4,873) commands/s, 0 errors.
 
+## Linux (EC2), the same suite, 2026-12-02 00:19–01:01 UTC
+
+Two c7i.4xlarge in one cluster placement group (us-east-2a): the servers on one (Intel Xeon Platinum 8488C, 16
+vCPU, 31 GiB, Ubuntu 24.04, kernel 7.0.0-1018-aws, Node 24.22.1, gp3 data volume 6,000 IOPS / 400 MB/s, ext4), the
+load generator on the other (`node bench/suite.ts --loadgen …`). The code is batch 1 (7856bd4 plus the EC2 runner):
+without the wire timer, DATA scanner and codec fixes. Raw: [results/ec2-suite/](results/ec2-suite/).
+
+### SMTP inbound (5 repetitions, median (min–max))
+
+| scenario | v3 msg/s | v4 msg/s | v4/v3 | v3 CPU ms/msg | v4 CPU ms/msg | v3/v4 | v3 p99 ms | v4 p99 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2k-lockstep-c50 | 3,076 (3,040–3,124) | 6,278 (6,116–6,391) | 2.04 | 0.373 (0.365–0.382) | 0.200 (0.196–0.207) | 1.86 | 30.65 (29.91–30.89) | 18.07 (17.47–18.40) |
+| 2k-pipelined-c50 | 1,226 (1,226–1,227) | 7,306 (7,111–7,365) | 5.96 | 0.492 (0.487–0.499) | 0.177 (0.172–0.180) | 2.78 | 44.07 (43.99–44.43) | 15.48 (15.26–15.77) |
+| 2k-1msg-c50 | 1,228 (1,225–1,245) | 1,793 (1,727–1,822) | 1.46 | 0.938 (0.933–0.948) | 0.680 (0.668–0.700) | 1.38 | 8.39 (8.33–8.60) | 9.26 (9.13–9.32) |
+| 100k-c50 | 846 (835–852) | 3,243 (3,218–3,288) | 3.83 | 1.55 (1.51–1.60) | 0.470 (0.463–0.478) | 3.31 | 109 (108–110) | 34.55 (33.89–34.90) |
+| 5m-c10 | 25.81 (25.69–25.93) | 141 (139–143) | 5.47 | 51.31 (50.78–51.69) | 14.25 (14.16–14.38) | 3.60 | 607 (591–615) | 114 (112–116) |
+| starttls-1msg-c50 | 632 (621–643) | 760 (741–767) | 1.20 | 2.17 (2.12–2.23) | 1.52 (1.50–1.56) | 1.43 | 13.39 (12.89–14.36) | 12.36 (11.87–13.04) |
+| 2k-c50-noop50 | 1,518 (1,510–1,567) | 3,414 (3,359–3,459) | 2.25 | 0.771 (0.750–0.776) | 0.349 (0.342–0.354) | 2.21 | 62.52 (60.51–62.71) | 28.57 (27.47–28.88) |
+| 2k-c50-realistic | 862 (846–869) | 1,125 (1,118–1,139) | 1.30 | 1.42 (1.38–1.43) | 1.30 (1.27–1.31) | 1.09 | 108 (107–110) | 82.46 (81.45–82.96) |
+| idle-5000 RSS KB/conn | 16.25 (16.10–16.74) | 23.24 (21.89–23.78) | | | | | | |
+
+v4 is ahead everywhere except the 2k-1msg p99 (9.3 vs 8.4 ms) and RSS per idle connection. Two noop50 v4 runs failed
+to start (EADDRINUSE: the instance's ephemeral port range then included the bench ports; fixed in user-data.sh).
+
+### Outbound, mailbox, IMAP on Linux
+
+| area | scenario | v3 | v4 |
+| --- | --- | --- | --- |
+| outbound | FS queue fsync on (v3: no fsync), msg/s | 221 (221–222) | 1,347 (1,295–1,387) |
+| outbound | FS queue fsync off, msg/s | – | 3,192 (2,931–3,222) |
+| outbound | memory queue, msg/s | – | 2,659 (2,653–2,715) |
+| mailbox | 1 / 8 accounts, delivered msg/s, fsync on | – | 311 (306–317) / 296 (282–308) |
+| mailbox | 1 / 8 accounts, delivered msg/s, queue fsync off | – | 479 (474–493) / 411 (372–428) |
+| mailbox | CPU ms per delivered message, 1 account, fsync on / off | – | 2.33 (2.29–2.48) / 2.17 (2.13–2.20) |
+| IMAP 100k | SELECT / FETCH 1:* FLAGS / SEARCH SUBJECT, wall ms | – | 24.51 (24.21–24.90) / 372 (364–407) / 74.45 (72.38–80.54) |
+| IMAP 100k | FETCH 1:* FLAGS longest block (median of runs) | – | 5.12 (2.82–6.95) (budget 5: missed) |
+| imaptest | stress, 10 clients, 300 s | – | 749 (749–749) cmd/s, 0 errors |
+
+v3 drains its queue at 221 msg/s here: it opens one connection per message, and the sink is on the same box (the
+suite's outbound area runs locally; the comparison below puts the sink on the load generator).
+
+**Mailbox target on Linux: not met.** Delivery runs in one process (`nodes=0`): SMTP, the deliver worker, message
+indexing and the blob catalog share one event loop, and this CPU is ~1.75× slower per core than the M4 Pro (2.2 vs
+1.25 ms CPU per message with the queue's fsync off). That process saturates at ~480 msg/s; with fsync on (gp3:
+~1 ms per flush) 311/296. `nodes > 0` does not help yet: at start, workers race for the directory database
+("database is locked") and for the store processes' sockets (EADDRINUSE), one worker restarts, and with 2–4 workers
+delivery ran at 600–760 msg/s on the Mac (below one process), the blob catalog being shared. Levers, in order: the
+multi-worker start races (haraka/store-sqlite, auth); main-process CPU per message (message indexing 16 %, RPC codec
+12 % → fixed P13, directory queries 9 %, blob catalog 7 % with event-loop blocks, Findings 4–5).
+
 ## Baseline (before), and comparison with 11-28/29
 
 [results/baseline/summary.md](results/baseline/summary.md). Against the 11-29 run (docs/s-server/STATUS.md, ratios at
@@ -145,6 +196,7 @@ half of it fixed (P10).
    after a full GC is 8.8 KB (heap snapshot, 3,000 sessions; s-server measured 7.8 KB on 11-29): ~21 plain objects,
    12 closure contexts, the socket, engine and session objects. Not changed.
 9. The suspects named in the task: protocol tracing costs one `isLevelEnabled` per chunk when the level is above
-   `protocol`; `assertLineSafe` runs only on outbound client commands (one regex per command); sharing rights on the
+   `protocol`; the default log level `info` (the bench runs `warn`, as 05 does) costs +10 % CPU per message with one
+   message per session (the per-session connect/close lines) and +3–6 % on reused sessions (2 runs each, 2026-12-01); `assertLineSafe` runs only on outbound client commands (one regex per command); sharing rights on the
    IMAP hot paths: no regression in the 100k numbers; the caps/budget accounting: not visible in the profiles (the
    per-address connection cap only mattered to the harness, DECISIONS P3).
