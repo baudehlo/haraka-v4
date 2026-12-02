@@ -147,6 +147,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(auth): tolerate concurrent directory bootstrap
 - fix(outbound): apply enabled=false on reload
 - perf(imap): watch grants lazily per session
+- perf(queue): partition the FS queue per worker
+- fix(auth): wait for a concurrent directory seed
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me
