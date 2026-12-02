@@ -2,6 +2,7 @@ import { type ChildProcess, fork } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { SQLITE_CAPABILITIES } from './driver.ts'
+import type { StorePackOptions } from './process.ts'
 import { createStoreClient, type StoreClient } from './rpc.ts'
 
 const PROCESS = path.join(import.meta.dirname, 'process.ts')
@@ -17,6 +18,8 @@ export interface StoreProcessesOptions {
   readonly fullfsync?: boolean
   /** See `SqliteDriverOptions.fsync`. */
   readonly fsync?: boolean
+  /** Exclusive blob-pack shard `<pack.dir>/shard-<i>/` inside each store process. */
+  readonly pack?: StorePackOptions
   /** Restart a store process that died (default true). */
   readonly restart?: boolean
 }
@@ -50,6 +53,13 @@ export async function startStoreProcesses(o: StoreProcessesOptions): Promise<Sto
     if (o.pageSize !== undefined) args.push('--page-size', `${o.pageSize}`)
     if (o.fullfsync) args.push('--fullfsync')
     if (o.fsync === false) args.push('--no-fsync')
+    if (o.pack) {
+      args.push('--pack-dir', o.pack.dir)
+      if (o.pack.segmentBytes !== undefined) args.push('--pack-segment-bytes', `${o.pack.segmentBytes}`)
+      if (o.pack.spoolBytes !== undefined) args.push('--pack-spool-bytes', `${o.pack.spoolBytes}`)
+      if (o.pack.batchBytes !== undefined) args.push('--pack-batch-bytes', `${o.pack.batchBytes}`)
+      if (o.pack.compactBelow !== undefined) args.push('--pack-compact-below', `${o.pack.compactBelow}`)
+    }
     const child = fork(PROCESS, args, { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
     children[i] = child
     let up = false
@@ -75,7 +85,7 @@ export async function startStoreProcesses(o: StoreProcessesOptions): Promise<Sto
   return {
     sockets,
     children: () => children,
-    client: () => createStoreClient({ sockets, capabilities: SQLITE_CAPABILITIES }),
+    client: () => createStoreClient({ sockets, capabilities: SQLITE_CAPABILITIES, blobs: o.pack !== undefined }),
     ready: async () => void (await Promise.all(starting)),
     async close() {
       closing = true

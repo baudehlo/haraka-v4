@@ -189,4 +189,68 @@ describe('a supervisor shares one store between its workers (smtp.ini nodes > 0)
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('gives each store process its own blob-pack shard and keeps processes.count = 0 unsharded', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-shared-pack-'))
+    const packDir = path.join(dir, 'pack')
+    const store = {
+      main: { driver: 'sqlite', blob: 'pack', search: 'none' },
+      sqlite: { dir: path.join(dir, 'accounts') },
+      pack: { dir: packDir },
+      processes: { count: 2, socket_dir: path.join(dir, 's') },
+    }
+    const shared = await startSharedStore(loader(store), dir, quiet)
+    const workers: Awaited<ReturnType<typeof start>>[] = []
+    try {
+      process.env.HARAKA_WORKER = '1'
+      try {
+        for (let i = 0; i < 2; i++) workers.push(await start({ services: ['store'], store }))
+      } finally {
+        delete process.env.HARAKA_WORKER
+      }
+      assert.equal(fs.existsSync(path.join(packDir, 'shard-0', 'index.sqlite')), true)
+      assert.equal(fs.existsSync(path.join(packDir, 'shard-1', 'index.sqlite')), true)
+      assert.equal(fs.existsSync(path.join(packDir, 'index.sqlite')), false)
+
+      const [a, b] = workers.map((w) => w.server.services.get(storeServiceRef)) as [StoreService, StoreService]
+      const alice = 'alice@example.com' as AccountId
+      await a.ensureAccount(alice)
+      const sa = await a.open(alice)
+      const inbox = (await sa.mailboxes()).find((m) => m.name === 'INBOX')?.id as MailboxId
+      const raw = 'Subject: sharded pack\r\n\r\nhello across workers\r\n'
+      const w = sa.blobWriter()
+      await w.write(Buffer.from(raw))
+      const blob = await w.commit()
+      await sa.append(inbox, [{ blob, flags: [], internalDate: Date.now() }], { protocol: 'imap', session: null })
+      await sa.close()
+
+      const sb = await b.open(alice)
+      const chunks: Buffer[] = []
+      for await (const c of await sb.openPart({ blob: blob.id, start: 0, end: blob.size })) chunks.push(Buffer.from(c))
+      assert.equal(Buffer.concat(chunks).toString('utf8'), raw)
+      await sb.close()
+
+      // processes.count = 0 keeps the unsharded single-process layout
+      const singleDir = path.join(dir, 'single')
+      const single = await start({
+        services: ['store'],
+        store: {
+          main: { driver: 'sqlite', blob: 'pack', search: 'none' },
+          sqlite: { dir: path.join(singleDir, 'accounts') },
+          pack: { dir: path.join(singleDir, 'pack') },
+          processes: { count: 0 },
+        },
+      })
+      try {
+        assert.equal(fs.existsSync(path.join(singleDir, 'pack', 'index.sqlite')), true)
+        assert.equal(fs.existsSync(path.join(singleDir, 'pack', 'shard-0')), false)
+      } finally {
+        await single.stop()
+      }
+    } finally {
+      for (const w of workers) await w.stop()
+      await shared.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
