@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(sieve): add mboxmetadata/servermetadata tests
 - feat(sieve): add redirect :list and redirect-dsn
 - feat(sieve): add pluggable enotify method handlers
+- feat(haraka): add `haraka -p` plugin scaffold
+- feat(haraka): add `haraka -t` plugin test runner
+- perf(deliver): add appendRaw RPC and delivery metadata cache
 - feat(external): milter client (protocol v6)
 - feat(external): Postfix policy delegation client
 - feat(external): MTA Hooks client (HTTP, NDJSON)
