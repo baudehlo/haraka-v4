@@ -89,3 +89,27 @@ a prototype and the per-view state is one object under a symbol. Idle authentica
 (11-28: 19.1 KB). The rest of the growth since 11-28 (SessionAccounts, listeners, the per-session watch) is not
 addressed. Alternative: one AccountStore and view per account and actor shared by its sessions (bigger change:
 per-view caches would need to be safe to share). Change: packages/store/src/sharing/mail-view.ts.
+
+## P11. Wire: the end-of-session destroy timer is cleared at close
+
+`#end()` arms a `writeStallMs` (30 s) timer that destroys a socket whose peer never finishes the close; it was never
+cleared, so every closed connection (socket, engine, session, ~10.6 KB) stayed reachable for 30 s. Now it is cleared
+in `#onClose`, and the refusal path clears its own timer on the socket's close. Test: a closed connection is
+collectable (WeakRef + forced GC). Alternative: `timer.unref()` alone (it was already unref'd: unref keeps the process
+from waiting, not the closure from being retained). Change: packages/wire/src/socket-driver.ts.
+
+## P12. The DATA scanner searches a one-byte string copy of each chunk
+
+`#scan` keeps its per-line rules (dot-stuffing, bare CR/LF, line length) but looks for LF and CR with
+`String#indexOf` on `chunk.toString('latin1')`, not `Buffer#indexOf`. Why: `Buffer#indexOf` crosses into C++ on every
+call and a 5 MB base64 body has ~70,000 lines; String#indexOf is a V8 builtin (microbench: 1.0 vs 2.3 ms per 5 MB). The
+copy costs one memcpy per chunk. Alternative: a byte loop in JS (slower, 3–4 ms per 5 MB), or a native scanner (an
+addon, not wanted). Change: `#scan` in packages/smtp/src/server-engine.ts.
+
+## P13. Store RPC codec: tags applied by a JS walk, not a JSON replacer/reviver
+
+`encode` walks the value and builds a tagged copy, then calls `JSON.stringify` without a replacer; `decode` calls
+`JSON.parse` without a reviver and replaces tagged objects in place (`Object.defineProperty`, so a `__proto__` key
+stays an own property). Output is byte-identical (checked on 7,496 captured RPC lines). Why: the replacer and reviver
+call back into JS for every key; decode was 4× slower. Alternative: a binary codec (v8.serialize) — faster still, but
+changes the wire format and its debuggability. Change: packages/store-sqlite/src/codec.ts.

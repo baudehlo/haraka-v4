@@ -1,0 +1,28 @@
+[
+  {
+    "platform": "linux",
+    "release": "7.0.0-1018-aws",
+    "arch": "x64",
+    "nproc": 16,
+    "cpu": "Intel(R) Xeon(R) Platinum 8488C",
+    "mem_gb": 31,
+    "node": "v24.22.1",
+    "loadavg": [0.43, 0.31, 0.14],
+    "at": "2026-12-02T00:19:33.552Z",
+    "top": [],
+    "containers": []
+  },
+  {
+    "platform": "linux",
+    "release": "7.0.0-1018-aws",
+    "arch": "x64",
+    "nproc": 16,
+    "cpu": "Intel(R) Xeon(R) Platinum 8488C",
+    "mem_gb": 31,
+    "node": "v24.22.1",
+    "loadavg": [1.37, 1.85, 1.77],
+    "at": "2026-12-02T01:01:24.969Z",
+    "top": [],
+    "containers": []
+  }
+]

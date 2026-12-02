@@ -50,7 +50,17 @@ node bench/suite.ts [--reps 5] [--areas smtp,outbound,mailbox,imap,imaptest] [--
   load generator on its own.
 - `npm run bench:micro`, `npm run bench:kernel`, `npm run bench:smtp`, `npm run bench:store` — micro and component
   benchmarks.
-- `bench/ec2/` — the same suite on two EC2 instances (server and load generator); see its README.
+
+## EC2 (bench/ec2/)
+
+`AWS_PROFILE=… AWS_REGION=… bench/ec2/run.sh [-- suite args]` starts two instances (server and load generator,
+`BENCH_INSTANCE_TYPE`, default c7i.4xlarge, one AZ, cluster placement group, gp3 data volume), copies the tree, runs
+`bench/suite.ts` on the server with the load from the other box (`--loadgen`), then `bench/ec2/compare.sh` (Haraka v3
+and v4 against Postfix, KumoMTA, Stalwart and Dovecot; bench/ec2/COMPETITORS.md), and fetches the results into
+`bench/results/ec2-<run>/`. Everything it creates is tagged `Project=haraka-v4-bench` and deleted on exit (also on an
+error or Ctrl-C); the instances also terminate themselves after `BENCH_MAX_MINUTES` (420). `BENCH_STEPS=suite` or
+`compare` runs one part. No credentials or account ids live in the repo: the profile and region come from the
+environment.
 
 ## Ports
 

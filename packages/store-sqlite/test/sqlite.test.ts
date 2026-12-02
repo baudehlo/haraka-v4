@@ -213,6 +213,19 @@ describe('RPC', () => {
       q: new Map([['a', 1]]),
     }
     assert.deepEqual(decode(encode(v)), v)
+    const nested = { a: [1n, { u: new Map([['k', [2n]]]) }], d: new Date(0), skip: undefined, n: null }
+    assert.equal(
+      encode(nested),
+      '{"a":[{"$b":"1"},{"u":{"$m":[["k",[{"$b":"2"}]]]}}],"d":"1970-01-01T00:00:00.000Z","n":null}',
+    )
+    assert.deepEqual(decode(encode(nested)), {
+      a: [1n, { u: new Map([['k', [2n]]]) }],
+      d: '1970-01-01T00:00:00.000Z',
+      n: null,
+    })
+    const proto = decode('{"__proto__":{"$b":"3"},"x":{"y":1}}') as Record<string, unknown>
+    assert.equal(Object.getOwnPropertyDescriptor(proto, '__proto__')?.value, 3n)
+    assert.equal(Object.getPrototypeOf(proto), Object.prototype)
     assert.deepEqual(toWire(new StoreError('STORE_EXISTS', 'x')), {
       code: 'STORE_EXISTS',
       message: 'x',
