@@ -40,6 +40,7 @@ live_ids() {
 
 cleanup() {
   local status=$?
+  trap - EXIT INT TERM
   set +e
   if [ "${BENCH_KEEP:-}" = 1 ]; then
     log "BENCH_KEEP=1: left running. Clean up with: AWS_PROFILE=$AWS_PROFILE AWS_REGION=$AWS_REGION $0 cleanup $RUN"
@@ -52,7 +53,7 @@ cleanup() {
     aws ec2 terminate-instances --instance-ids $ids >/dev/null
     aws ec2 wait instance-terminated --instance-ids $ids
   fi
-  [ -n "$sg" ] && aws ec2 delete-security-group --group-id "$sg" && log "deleted $sg"
+  [ -n "$sg" ] && aws ec2 delete-security-group --group-id "$sg" >/dev/null && log "deleted $sg"
   [ -n "$pg" ] && aws ec2 delete-placement-group --group-name "$pg" && log "deleted $pg"
   [ -n "$key" ] && aws ec2 delete-key-pair --key-name "$key" >/dev/null && log "deleted key $key"
   [ -n "${SSH_AGENT_PID:-}" ] && ssh-agent -k >/dev/null
@@ -106,7 +107,7 @@ aws ec2 authorize-security-group-ingress --group-id "$sg" --ip-permissions \
 pg=$RUN
 aws ec2 create-placement-group --group-name "$pg" --strategy cluster --tag-specifications "$(tags placement-group pg)" >/dev/null
 
-sed -e "s/@MAX_MINUTES@/$MAX_MINUTES/" -e "s/@NODE_VERSION@/$NODE_VERSION/" "$here/user-data.sh" >"$work/user-data"
+sed -e "s/@MAX_MINUTES@/$MAX_MINUTES/g" -e "s/@NODE_VERSION@/$NODE_VERSION/g" "$here/user-data.sh" >"$work/user-data"
 launch() {
   aws ec2 run-instances --image-id "$ami" --instance-type "$TYPE" --count 1 --key-name "$key" \
     --subnet-id "$subnet" --security-group-ids "$sg" --placement "GroupName=$pg" \
@@ -129,7 +130,10 @@ SSH=(ssh -A -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$work/kno
 on() { local host=$1; shift; "${SSH[@]}" "ubuntu@$host" "$@"; }
 
 for h in "$server_pub" "$loadgen_pub"; do
-  until on "$h" test -f /var/lib/cloud/bench-ready 2>/dev/null; do sleep 10; done
+  until on "$h" true 2>/dev/null; do sleep 5; done
+  # cloud-init failed (user-data.sh): stop here, the trap terminates everything
+  on "$h" "cloud-init status --wait >/dev/null; test -f /var/lib/cloud/bench-ready" ||
+    { on "$h" "sudo tail -30 /var/log/cloud-init-output.log" >&2; log "setup failed on $h"; exit 1; }
   rsync -az -e "${SSH[*]}" --delete --exclude node_modules --exclude .work --exclude bench/results \
     --exclude bench/v3/work --exclude .git --exclude dist --exclude coverage "$repo/" "ubuntu@$h:$TREE/"
   on "$h" "cd $TREE && npm ci --no-audit --no-fund >/dev/null && npm ci --prefix bench/v3 --no-audit --no-fund >/dev/null"
