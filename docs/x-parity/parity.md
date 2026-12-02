@@ -139,9 +139,9 @@ policy (a plugin crash answers 4xx; an `init_*` crash stops the boot). All 27 bu
 | `-i`/`--install <dir>` | native: `haraka quickstart <domain> --dir` | Writes a whole-suite install (directory, DKIM, TLS) |
 | `-f`/`--force` | `haraka quickstart --force` | |
 | `-l`/`--list` | same | v3-cli.test.ts: built-in natives, the shipped v3 plugins, the install's `plugins/` and `node_modules/haraka-plugin-*` |
-| `-p`/`--plugin <name>` | **missing** | Plugin scaffold |
+| `-p`/`--plugin <name>` | same (native default + `--legacy`) | cli-plugin.test.ts: scaffolds a v4 TypeScript `definePlugin` (or `defineCheck` with `--check`), `node:test` test and `docs/plugins/<name>.md`; `--legacy` writes a v3 JS plugin; refuses overwrite unless `--force` |
 | `-o`/`--order` | same, per plugin | v3-cli.test.ts: config/plugins in order, where each was found (built-in, file, package, shipped v3) and its hooks. v3 printed per hook |
-| `-t <plugin>` (`--ip`, `--helo`, `--envfrom`, `--message`, `--dump-mime`, …) | **missing** | |
+| `-t <plugin>` (`--ip`, `--helo`, `--envfrom`, `--message`, `--dump-mime`, …) | same | cli-test.test.ts: runs one plugin, a list, or `all` in-process through `createServer`/`inject` (native and legacy); `--ip`, `--helo`, `--ehlo`, `--envfrom`, `--envrcpt`, `--message` (file or `-`), `--set-relay`, `--skip-deny`, `--skip-plugins`, `--dump-mime`, `--dump-stream`, `--configs`/`-c`, `--showformat`/`--json` |
 | `--qlist`, `--qstat`, `--qunstick [domain]` | same, through the admin API | v3-cli.test.ts against a running server (`http.ini` host, port, `[admin] token`). `--qstat` prints the v4 stats object |
 | STATUS SMTP verb | native `status` plugin | See above |
 | INTERNALCMD | **missing** (not planned) | v3 ran any master `Server` method named over SMTP. Use signals and the admin API |
