@@ -99,6 +99,16 @@ export interface AccountStore {
     origin: ChangeOrigin,
     signal?: Cancellable,
   ): Promise<{ readonly uidValidity: UidValidity; readonly uids: readonly Uid[]; readonly modseq: Modseq }>
+  /**
+   * Combined blob write + index + append for local delivery: uses `AccountDriver.appendRaw` (one binary RPC) when
+   * available and falls back to `blobWriter()` + `append()` otherwise.
+   */
+  appendRaw?(
+    mailbox: MailboxId,
+    messages: readonly { readonly raw: Uint8Array; readonly flags: readonly Flag[]; readonly internalDate: number }[],
+    origin: ChangeOrigin,
+    signal?: Cancellable,
+  ): Promise<{ readonly uidValidity: UidValidity; readonly uids: readonly Uid[]; readonly modseq: Modseq }>
   replace(
     mailbox: MailboxId,
     old: Uid,

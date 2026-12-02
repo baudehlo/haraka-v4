@@ -111,6 +111,15 @@ export interface NewMessage {
   readonly threadId?: ThreadId | null
 }
 
+/** One raw message for `AccountDriver.appendRaw` (blob write + index + append in one store-process round). */
+export interface RawAppendInput {
+  readonly raw: Uint8Array
+  readonly flags: readonly Flag[]
+  readonly internalDate: number
+  readonly index?: MessageIndex
+  readonly threadId?: ThreadId | null
+}
+
 export interface AccountDriver {
   readonly account: AccountId
   mailboxes(signal?: Cancellable): Promise<readonly MailboxInfo[]>
@@ -130,6 +139,12 @@ export interface AccountDriver {
   append(
     mailbox: MailboxId,
     messages: readonly NewMessage[],
+    signal?: Cancellable,
+  ): Promise<{ readonly uidValidity: UidValidity; readonly uids: readonly Uid[]; readonly modseq: Modseq }>
+  /** Optional combined raw-message append when the driver owns its blob shard. */
+  appendRaw?(
+    mailbox: MailboxId,
+    messages: readonly RawAppendInput[],
     signal?: Cancellable,
   ): Promise<{ readonly uidValidity: UidValidity; readonly uids: readonly Uid[]; readonly modseq: Modseq }>
   setFlags(

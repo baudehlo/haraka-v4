@@ -20,9 +20,10 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `i;ascii-numeric`, `i;unicode-casemap`.
 - Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth and variable length; `:regex` and
   `:matches` run on RE2 (`re2js`) in linear time.
-- Delivery (`createSieveRunner`): the account's active script, vacation (RFC 5230 checks, `<>` sender, NOTIFY=NEVER,
-  per handle and sender tracking), mailto and pluggable custom notifications (`notifyMethods`), duplicate tracking,
-  the JMAP VacationResponse, a redirect loop guard, `redirect :list` (`listValues`), `redirect :notify`/`:ret`
+- Delivery (`createSieveRunner`): the account's active script (cached per worker when backed by `metadataScriptStore`,
+  invalidated on `metadata` `ChangeBeacon`s; released by `close()`), vacation (RFC 5230 checks, `<>` sender,
+  NOTIFY=NEVER, per handle and sender tracking), mailto and pluggable custom notifications (`notifyMethods`), duplicate
+  tracking, the JMAP VacationResponse, a redirect loop guard, `redirect :list` (`listValues`), `redirect :notify`/`:ret`
   (downgraded on unverified senders per backscatter D4/D6), mailbox/server metadata (`getMetadata`, hiding
   `/private/vendor/haraka/*` internal secrets); spam and virus scores from the check findings. With `shared`,
   `mailboxexists` and `metadata` on another account's mailbox respect the script owner's ACLs (SH36, RFC 5490).

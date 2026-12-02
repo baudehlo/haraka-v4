@@ -87,6 +87,8 @@ export interface SieveRunner {
     input: SieveInput,
     signal?: Cancellable,
   ): Promise<{ readonly action: 'reject' | 'ereject'; readonly reason: string } | null>
+  /** Releases cached per-account watchers and store handles. */
+  close?(): Promise<void>
 }
 
 export interface SieveInput {
@@ -162,6 +164,8 @@ export interface DeliverService {
     readonly log: Logger
     readonly signal?: Cancellable
   }): Promise<Reply | null>
+  /** Releases cached per-account watchers and store handles. */
+  close?(): Promise<void>
 }
 
 /** The delivery step's pre-acceptance check for the SMTP session (provided by the server's `deliver` service). */

@@ -15,7 +15,7 @@ import type { ChangeType } from './changes.ts'
 import { decodeStream } from './decode.ts'
 import type { AccountDriver, MailStoreDriver, NewMessage, VerifyReport } from './driver.ts'
 import { StoreError } from './errors.ts'
-import type { MailboxInfo, MessageMeta, QuotaRoot, SearchQuery, SpecialUse, UidSet } from './model.ts'
+import type { Flag, MailboxInfo, MessageMeta, QuotaRoot, SearchQuery, SpecialUse, UidSet } from './model.ts'
 import type { Notifier } from './notifier.ts'
 import { matchesQuery, queryKeys, sortRows } from './query.ts'
 import type { SearchIndex } from './search.ts'
@@ -384,6 +384,37 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
           })
         return result
       },
+      ...(d.appendRaw
+        ? {
+            async appendRaw(
+              mailbox: MailboxId,
+              messages: readonly {
+                readonly raw: Uint8Array
+                readonly flags: readonly Flag[]
+                readonly internalDate: number
+              }[],
+              origin: ChangeOrigin,
+              signal?: Cancellable,
+            ) {
+              let totalBytes = 0
+              for (const m of messages) {
+                if (opts.maxMessageSize !== undefined && m.raw.byteLength > opts.maxMessageSize)
+                  throw new StoreError('STORE_TOO_BIG', `message of ${m.raw.byteLength} bytes is over the limit`)
+                totalBytes += m.raw.byteLength
+              }
+              await checkQuota(messages.length, totalBytes, signal)
+              const result = await (d.appendRaw as NonNullable<AccountDriver['appendRaw']>)(mailbox, messages, signal)
+              await publish(mailbox, result.modseq, ['append'])
+              if (opts.onEvent)
+                emit({
+                  hook: 'message_appended',
+                  event: event(origin, result.modseq),
+                  args: [await info(mailbox, signal), result.uids],
+                })
+              return result
+            },
+          }
+        : {}),
       async replace(mailbox, old, message, origin, signal) {
         const [was] = await sizes(mailbox, uidSet([old]), signal)
         await checkQuota(was === undefined ? 1 : 0, message.blob.size - (was ?? 0), signal)

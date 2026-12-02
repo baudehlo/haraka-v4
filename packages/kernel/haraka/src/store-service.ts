@@ -451,7 +451,22 @@ export async function storeService(
       })),
       ...(search === null ? {} : { search }),
       ...(shared && supervisorIndexes(cfg) ? { indexInBackground: false } : {}),
-      onEvent: (e: StoreEvent) => ctx.kernel.observe(e.hook, e.event as never, ...(e.args as [never, never, never])),
+      ...(ctx.kernel
+        .plans()
+        .some(
+          (p) =>
+            p.entries.length > 0 &&
+            (p.hook === 'message_appended' ||
+              p.hook === 'flags_changed' ||
+              p.hook === 'message_moved' ||
+              p.hook === 'message_expunged' ||
+              p.hook === 'mailbox_changed'),
+        )
+        ? {
+            onEvent: (e: StoreEvent) =>
+              ctx.kernel.observe(e.hook, e.event as never, ...(e.args as [never, never, never])),
+          }
+        : {}),
     })
     const gwSettings = await groupwareSettings(ctx)
     const groupware = createGroupwareService({

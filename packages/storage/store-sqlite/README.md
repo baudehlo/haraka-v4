@@ -24,7 +24,8 @@ socket.
   socket; `createStoreClient` is the protocol-process driver (length-prefixed binary-framed RPC, multiplexed,
   pull-based paging, reconnect, `STORE_UNAVAILABLE` for calls in flight); a per-user open travels as its own account
   key. With `pack` configured, each store process `i` also owns an exclusive `@haraka/blob-pack` shard at
-  `<pack.dir>/shard-<i>/` and `client.blobs` exposes a sharded `BlobStore` routed by account. No worker_threads.
+  `<pack.dir>/shard-<i>/`, `client.blobs` exposes a sharded `BlobStore` routed by account, and `AccountDriver.appendRaw`
+  writes the blob, builds `MessageIndex`, and appends in one binary RPC and group-commit round. No worker_threads.
 - `verify` runs SQLite `integrity_check` and `foreign_key_check`.
 
 ## Public API
