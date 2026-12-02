@@ -24,6 +24,8 @@ export interface MailboxOptions {
   readonly deliverConcurrency?: number
   /** false: queue.ini `fsync=false`, to tell the queue's device flushes from the rest (diagnostic only) */
   readonly queueFsync?: boolean
+  /** smtp.ini `nodes`: SMTP/deliver worker processes (0: the main process only) */
+  readonly nodes?: number
   readonly port: number
   /** give up waiting for delivery after this many ms */
   readonly drainMs: number
@@ -48,7 +50,7 @@ export interface MailboxResult {
 /** A v4 server with SMTP → queue → deliver → store-sqlite + blob-pack, `accounts` accounts user<i>@example.com. */
 export function writeMailboxInstance(
   dir: string,
-  o: Pick<MailboxOptions, 'accounts' | 'port' | 'storeProcesses' | 'deliverConcurrency' | 'queueFsync'>,
+  o: Pick<MailboxOptions, 'accounts' | 'port' | 'storeProcesses' | 'deliverConcurrency' | 'queueFsync' | 'nodes'>,
 ) {
   const config = path.join(dir, 'config')
   fs.mkdirSync(config, { recursive: true })
@@ -61,7 +63,7 @@ export function writeMailboxInstance(
     plugins: '',
     me: 'bench.local\n',
     'log.ini': '[main]\nlevel=warn\nformat=text\n',
-    'smtp.ini': `[main]\nnodes=0\nidle_timeout=600s\n[listener:mx]\nhost=${listenHost()}\nport=${o.port}\ntls=none\nauth=none\n`,
+    'smtp.ini': `[main]\nnodes=${o.nodes ?? 0}\nidle_timeout=600s\n[listener:mx]\nhost=${listenHost()}\nport=${o.port}\ntls=none\nauth=none\n`,
     'http.ini': '[main]\nenabled=false\n',
     'queue.ini': `[main]\ndir=data/queue\n${o.queueFsync === false ? 'fsync=false\n' : ''}`,
     'store.ini': `[main]\ndriver=sqlite\nblob=pack\nsearch=none\n[processes]\ncount=${o.storeProcesses}\n[sqlite]\ndir=data/accounts\n[pack]\ndir=data/pack\n`,
@@ -180,6 +182,7 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
       'store-processes': { type: 'string', default: '2' },
       'deliver-concurrency': { type: 'string' },
       'queue-fsync': { type: 'string', default: 'true' },
+      nodes: { type: 'string', default: '0' },
       port: { type: 'string', default: '40700' },
       'drain-ms': { type: 'string', default: '120000' },
     },
@@ -193,6 +196,7 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
     storeProcesses: Number(values['store-processes']),
     ...(values['deliver-concurrency'] ? { deliverConcurrency: Number(values['deliver-concurrency']) } : {}),
     queueFsync: values['queue-fsync'] !== 'false',
+    nodes: Number(values.nodes),
     port: Number(values.port),
     drainMs: Number(values['drain-ms']),
   })
