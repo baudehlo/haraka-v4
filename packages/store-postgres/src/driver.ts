@@ -1197,7 +1197,8 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): Postgres
           [aid, mailboxKey(mailbox), through],
           signal,
         )
-        return Number(r?.before ?? 0) as Uid
+        if (!r) throw noMailbox(mailbox)
+        return Number(r.before) as Uid
       },
       trimTombstones: (before, signal) =>
         write(async (tx) => {

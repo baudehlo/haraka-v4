@@ -814,6 +814,7 @@ export function contractTests(h: StoreHarness): void {
         assert.equal(await other.claimRecent(c.archive, 9), 5)
         assert.equal(await c.store.claimRecent(c.archive, 0), 9)
         assert.equal(await c.store.claimRecent(c.inbox, 0), 0)
+        await assert.rejects(c.store.claimRecent('nope' as MailboxId, 1), code('STORE_NO_MAILBOX'))
       } finally {
         await other.close()
       }

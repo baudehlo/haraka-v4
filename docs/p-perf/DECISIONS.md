@@ -175,7 +175,7 @@ Change: `mailauthPlugins` in packages/haraka/src/create-server.ts.
 `AccountDriver.claimRecent(mailbox, through)` (driver contract 11) raises a mailbox's mark and returns the one before;
 IMAP SELECT, new-message announcements and STATUS RECENT use it instead of a map in each IMAP process. The memory and
 SQLite drivers keep the mark in the account's engine, in the one process that owns the account (the store process
-with `[processes] count > 0`), in memory and outside the commit; Postgres keeps it in `mailboxes.recent_uid` (schema
+with `[processes] count > 0`), in memory, as a call like any read in the account's group commit; Postgres keeps it in `mailboxes.recent_uid` (schema
 v4) and updates it in one statement under the row lock. Why: with `smtp.ini nodes > 0` each worker had its own map and
 a new message was `\Recent` in one session per worker (imaptest: "\Recent flag in multiple sessions"); the store is
 already the one owner of each account for every worker and cluster node. Not durable on SQLite: after a restart

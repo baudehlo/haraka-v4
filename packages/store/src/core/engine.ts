@@ -751,6 +751,7 @@ export class StoreEngine {
   }
 
   claimRecent(mailbox: MailboxId, through: Uid): Uid {
+    this.#mailbox(mailbox)
     const before = this.#recent.get(mailbox) ?? 0
     if (through > before) this.#recent.set(mailbox, through)
     return before
