@@ -17,7 +17,11 @@ Fixes for the 8 review findings in commit `7775d673` (RFC 5703 `mime`/`foreveryp
 
 ## Verification
 
-- `npm run ci`: pending (about to run)
+- `npm run ci`: passed (0 errors, 0 warnings, 248 licences ok, coverage gate ok, build ok):
+  - `packages/storage/store`: 100.00% lines / 100.00% branches / 100.00% funcs (100% list)
+  - `packages/protocols/sieve`: 99.68% lines / 97.53% branches / 98.80% funcs
+  - `packages/protocols/imap`: 99.66% lines / 95.90% branches / 96.89% funcs
+  - `packages/kernel/haraka`: 99.65% lines / 95.55% branches / 97.06% funcs
 
 ## Re-run
 
