@@ -48,7 +48,13 @@ export type SieveAction =
       readonly create: boolean
       readonly specialUse?: string
     }
-  | { readonly action: 'redirect'; readonly address: string; readonly copy: boolean }
+  | {
+      readonly action: 'redirect'
+      readonly address: string
+      readonly copy: boolean
+      readonly notify?: string
+      readonly ret?: 'FULL' | 'HDRS'
+    }
   | { readonly action: 'discard' }
   | { readonly action: 'reject' | 'ereject'; readonly reason: string }
   | {

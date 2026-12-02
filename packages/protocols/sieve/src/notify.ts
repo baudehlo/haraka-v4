@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import type { AccountId, Cancellable, Logger } from '@haraka/core'
 import type { SieveEnvelope, SieveResultAction } from './interpreter.ts'
 import { mailtoRecipients } from './interpreter.ts'
 import { addressesOf, fieldValue, type SieveMessage } from './message.ts'
@@ -6,6 +7,22 @@ import { encodeHeaderValue } from './mime-encode.ts'
 import { type OutgoingMessage, ownFrom, type ReplyOptions, rfcDate, textEntity } from './vacation.ts'
 
 export type NotifyAction = Extract<SieveResultAction, { action: 'notify' }>
+
+export interface NotifyContext {
+  readonly account: AccountId
+  readonly me: string
+  readonly now: number
+  readonly log: Logger
+  readonly signal?: Cancellable
+}
+
+/** RFC 5435: pluggable handler for a notification URI scheme (such as `xmpp` or `webhook`). */
+export interface NotifyMethodHandler {
+  readonly scheme: string
+  validate(uri: string): boolean
+  capability(uri: string, name: string): string | null | Promise<string | null>
+  send(action: NotifyAction, message: SieveMessage, envelope: SieveEnvelope, ctx: NotifyContext): Promise<void>
+}
 
 /** RFC 5436 §2.7: why no notification goes out, or null. */
 export function notifyRefusal(msg: SieveMessage): string | null {

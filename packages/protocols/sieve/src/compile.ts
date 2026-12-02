@@ -59,6 +59,9 @@ export const EXTENSIONS = [
   'enclose',
   'extracttext',
   'imapsieve',
+  'mboxmetadata',
+  'servermetadata',
+  'redirect-dsn',
 ] as const
 
 export type Extension = (typeof EXTENSIONS)[number]
@@ -200,6 +203,21 @@ export type Test = { readonly pos: Position } & (
   | { readonly test: 'valid_ext_list'; readonly names: readonly Str[] }
   | { readonly test: 'ihave'; readonly result: boolean }
   | { readonly test: 'environment'; readonly match: MatchSpec; readonly name: Str; readonly keys: readonly Str[] }
+  | {
+      readonly test: 'metadata'
+      readonly match: MatchSpec
+      readonly mailbox: Str
+      readonly annotation: Str
+      readonly keys: readonly Str[]
+    }
+  | { readonly test: 'metadataexists'; readonly mailbox: Str; readonly annotations: readonly Str[] }
+  | {
+      readonly test: 'servermetadata'
+      readonly match: MatchSpec
+      readonly annotation: Str
+      readonly keys: readonly Str[]
+    }
+  | { readonly test: 'servermetadataexists'; readonly annotations: readonly Str[] }
 )
 
 export type SetModifier =
@@ -227,7 +245,14 @@ export type Command = { readonly pos: Position } & (
       readonly flags: readonly Str[] | null
       readonly specialUse: Str | null
     }
-  | { readonly command: 'redirect'; readonly address: Str; readonly copy: boolean }
+  | {
+      readonly command: 'redirect'
+      readonly address: Str
+      readonly copy: boolean
+      readonly list: boolean
+      readonly notify: Str | null
+      readonly ret: Str | null
+    }
   | { readonly command: 'reject' | 'ereject'; readonly reason: Str }
   | {
       readonly command: 'vacation'
@@ -442,6 +467,10 @@ const TESTS: Readonly<Record<string, Spec>> = {
   valid_ext_list: { ext: 'extlists', positional: ['strings'] },
   ihave: { ext: 'ihave', positional: ['strings'] },
   environment: { ext: 'environment', tags: MATCHING, positional: ['string', 'strings'] },
+  metadata: { ext: 'mboxmetadata', tags: MATCHING, positional: ['string', 'string', 'strings'] },
+  metadataexists: { ext: 'mboxmetadata', positional: ['string', 'strings'] },
+  servermetadata: { ext: 'servermetadata', tags: MATCHING, positional: ['string', 'strings'] },
+  servermetadataexists: { ext: 'servermetadata', positional: ['strings'] },
 }
 
 const FLAGS: TagSpec = { ext: 'imap4flags', arg: 'strings' }
@@ -450,7 +479,15 @@ const COMMANDS: Readonly<Record<string, Spec>> = {
   stop: { positional: [] },
   keep: { tags: { flags: FLAGS }, positional: [] },
   discard: { positional: [] },
-  redirect: { tags: { copy: { ext: 'copy' } }, positional: ['string'] },
+  redirect: {
+    tags: {
+      copy: { ext: 'copy' },
+      list: { ext: 'extlists' },
+      notify: { ext: 'redirect-dsn', arg: 'string' },
+      ret: { ext: 'redirect-dsn', arg: 'string' },
+    },
+    positional: ['string'],
+  },
   fileinto: {
     ext: 'fileinto',
     tags: {
@@ -958,6 +995,34 @@ class Compiler {
         return { test: 'valid_ext_list', names: this.strs(a0, pos), pos }
       case 'ihave':
         return { test: 'ihave', result: (a0 as string[]).every((c) => this.available.has(c.toLowerCase())), pos }
+      case 'metadata': {
+        const match = this.matcher(p, pos)
+        const keys = this.strs(a2, pos)
+        this.checkKeys(match, keys, pos)
+        return {
+          test: 'metadata',
+          match,
+          mailbox: this.str(this.constant(a0), pos),
+          annotation: this.str(this.constant(a1), pos),
+          keys,
+          pos,
+        }
+      }
+      case 'metadataexists':
+        return {
+          test: 'metadataexists',
+          mailbox: this.str(this.constant(a0), pos),
+          annotations: this.strs(a1, pos),
+          pos,
+        }
+      case 'servermetadata': {
+        const match = this.matcher(p, pos)
+        const keys = this.strs(a1, pos)
+        this.checkKeys(match, keys, pos)
+        return { test: 'servermetadata', match, annotation: this.str(this.constant(a0), pos), keys, pos }
+      }
+      case 'servermetadataexists':
+        return { test: 'servermetadataexists', annotations: this.strs(a0, pos), pos }
       default: {
         const match = this.matcher(p, pos)
         const keys = this.strs(a1, pos)
@@ -997,9 +1062,35 @@ class Compiler {
         }
       }
       case 'redirect': {
+        const list = p.tags.has('list')
         const address = this.str(this.constant(a0), pos)
-        if (typeof address === 'string' && !validAddress(address)) fail(`bad redirect address "${address}"`, pos)
-        return { command: 'redirect', address, copy: p.tags.has('copy'), pos }
+        if (!list && typeof address === 'string' && !validAddress(address))
+          fail(`bad redirect address "${address}"`, pos)
+        const rawNotify = p.tags.get('notify') as string[] | undefined
+        const notify = rawNotify ? this.str(rawNotify[0] as string, pos) : null
+        let normalizedNotify: Str | null = notify
+        if (typeof notify === 'string') {
+          const parsed = normalizeNotify(notify)
+          if (parsed === null) fail(`bad :notify value "${notify}"`, pos)
+          normalizedNotify = parsed
+        }
+        const rawRet = p.tags.get('ret') as string[] | undefined
+        const ret = rawRet ? this.str(rawRet[0] as string, pos) : null
+        let normalizedRet: Str | null = ret
+        if (typeof ret === 'string') {
+          const parsed = normalizeRet(ret)
+          if (parsed === null) fail(`bad :ret value "${ret}"`, pos)
+          normalizedRet = parsed
+        }
+        return {
+          command: 'redirect',
+          address,
+          copy: p.tags.has('copy'),
+          list,
+          notify: normalizedNotify,
+          ret: normalizedRet,
+          pos,
+        }
       }
       case 'reject':
       case 'ereject':
@@ -1160,6 +1251,23 @@ function variableName(name: string, pos: Position): string {
 /** RFC 5228 §4.2: a redirect target is an RFC 5322 addr-spec; checked loosely, the outbound queue checks the rest. */
 export function validAddress(address: string): boolean {
   return /^[^\s@<>()",;:\\[\]]+@[^\s@<>()",;:\\[\]]+$/.test(address)
+}
+
+const NOTIFY_TOKENS = new Set(['SUCCESS', 'FAILURE', 'DELAY'])
+
+/** RFC 6009 §4.1 / RFC 3461 §4.1: `NEVER` or comma-separated `SUCCESS`/`FAILURE`/`DELAY`, normalized to uppercase. */
+export function normalizeNotify(value: string): string | null {
+  const parts = value.split(',').map((s) => s.trim().toUpperCase())
+  if (parts.length === 1 && parts[0] === 'NEVER') return 'NEVER'
+  if (parts.length === 0 || new Set(parts).size !== parts.length || !parts.every((p) => NOTIFY_TOKENS.has(p)))
+    return null
+  return parts.join(',')
+}
+
+/** RFC 6009 §4.2 / RFC 3461 §4.3: `FULL` or `HDRS`, normalized to uppercase. */
+export function normalizeRet(value: string): 'FULL' | 'HDRS' | null {
+  const upper = value.trim().toUpperCase()
+  return upper === 'FULL' || upper === 'HDRS' ? upper : null
 }
 
 /** RFC 5804 §1.6: names are non-empty UTF-8 without control characters (and no "/", which RFC 6609 reserves). */
