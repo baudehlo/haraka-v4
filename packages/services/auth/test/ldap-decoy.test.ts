@@ -42,6 +42,8 @@ async function work(login: string, password: string, options: { disabledFilter?:
     ...options,
   })
   const auth = new Authenticator({ directory, log: testLog().log })
+  // an earlier directory's close() may still deliver its unbind; only this directory's connections count
+  const earlier = new Set(ldap.ops.map((o) => o.conn))
   const out = []
   try {
     for (let i = 0; i < 2; i++) {
@@ -50,7 +52,7 @@ async function work(login: string, password: string, options: { disabledFilter?:
       assert.equal(r.ok, false)
       // the directory's unbind of a password-check connection is sent without waiting for the server
       await new Promise((resolve) => setTimeout(resolve, 20))
-      out.push(summary(ldap.ops.slice(from)))
+      out.push(summary(ldap.ops.slice(from).filter((o) => !earlier.has(o.conn))))
     }
   } finally {
     await directory.close()
