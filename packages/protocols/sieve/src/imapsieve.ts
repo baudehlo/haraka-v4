@@ -32,6 +32,10 @@ export interface ImapSieveEvent {
   readonly uids: readonly Uid[]
   readonly cause: ImapSieveCause
   readonly changedFlags?: readonly string[]
+  /** False when the IMAP actor is a sharee operating on another account's mailbox. */
+  readonly isOwner?: boolean
+  /** Actor-scoped store view (`MailView`); required when `!isOwner` so scripts never exceed the actor's ACLs. */
+  readonly store?: AccountStore
 }
 
 export interface ImapSieveRunner {
@@ -103,9 +107,10 @@ async function writeBlob(store: AccountStore, bytes: Uint8Array, signal?: Cancel
 async function resolveScriptName(
   store: AccountStore,
   mailboxId: MailboxId,
+  includePrivate: boolean,
   signal?: Cancellable,
 ): Promise<{ readonly name: string; readonly shared: boolean } | null> {
-  const names = [IMAPSIEVE_SHARED_ENTRY, IMAPSIEVE_PRIVATE_ENTRY]
+  const names = includePrivate ? [IMAPSIEVE_SHARED_ENTRY, IMAPSIEVE_PRIVATE_ENTRY] : [IMAPSIEVE_SHARED_ENTRY]
   const pick = (entries: readonly { readonly name: string; readonly value: Uint8Array | null }[]) => {
     for (const key of names) {
       const hit = entries.find((e) => e.name.toLowerCase() === key && e.value && e.value.length > 0)
@@ -173,14 +178,31 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
   return {
     async handle(event, signal) {
       if (!event.uids.length) return
-      const store = await opts.store.open(event.account, signal)
+      const isOwner = event.isOwner ?? true
+      if (!isOwner && !event.store) {
+        opts.log.warn(
+          `imapsieve: refusing non-owner ${event.cause} on ${event.account}/${event.mailbox.name} without scoped store`,
+        )
+        return
+      }
+      // Read /shared/imapsieve/script (and /private/imapsieve/script for the owner only) from the owner's metadata.
+      const opened = !isOwner || !event.store ? await opts.store.open(event.account, signal) : null
+      const metaStore = opened ?? (event.store as AccountStore)
+      let picked: { readonly name: string; readonly shared: boolean } | null
       try {
-        const picked = await resolveScriptName(store, event.mailbox.id, signal)
-        if (!picked) return
+        picked = await resolveScriptName(metaStore, event.mailbox.id, isOwner, signal)
+      } finally {
+        if (!isOwner && opened) await opened.close()
+      }
+      if (!picked) {
+        if (isOwner && opened) await opened.close()
+        return
+      }
+      const store = isOwner ? metaStore : (event.store as AccountStore)
+      try {
+        // /shared/imapsieve/script resolves strictly from admin globalScript (never falls back to personal scripts)
         const source = picked.shared
-          ? ((await opts.globalScript?.(picked.name, signal)) ??
-            (await opts.scripts.get(event.account, picked.name, signal))?.source ??
-            null)
+          ? ((await opts.globalScript?.(picked.name, signal)) ?? null)
           : ((await opts.scripts.get(event.account, picked.name, signal))?.source ?? null)
         if (source === null) {
           opts.log.warn(`imapsieve: script "${picked.name}" not found for ${event.account}`)
@@ -195,9 +217,13 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
         }
 
         let boxes = await store.mailboxes(signal)
-        const own = [
-          ...new Set([event.email ?? '', ...((await opts.addresses?.(event.account, signal)) ?? [])].filter(Boolean)),
-        ]
+        const own = isOwner
+          ? [
+              ...new Set(
+                [event.email ?? '', ...((await opts.addresses?.(event.account, signal)) ?? [])].filter(Boolean),
+              ),
+            ]
+          : []
         const owner = own[0] ?? event.email ?? event.user
 
         let uids = event.uids
@@ -246,7 +272,9 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
               include: async (name, location) => {
                 const text =
                   location === 'personal'
-                    ? ((await opts.scripts.get(event.account, name, signal))?.source ?? null)
+                    ? isOwner
+                      ? ((await opts.scripts.get(event.account, name, signal))?.source ?? null)
+                      : null
                     : ((await opts.globalScript?.(name, signal)) ?? null)
                 return text === null ? null : compiled(text)
               },
@@ -332,62 +360,83 @@ export function createImapSieveRunner(opts: ImapSieveOptions): ImapSieveRunner {
                     )
                 }
               } else if (a.action === 'redirect') {
-                const marker = REDIRECT_HEADER.toLowerCase()
-                const looped = message.headers.some(
-                  (h) => h.name.toLowerCase() === marker && fieldValue(h) === event.account,
-                )
-                if (looped) {
-                  opts.log.warn(`imapsieve: redirect to ${a.address} dropped (loop)`)
+                if (!isOwner) {
+                  opts.log.warn(`imapsieve: redirect to ${a.address} refused on non-owner trigger`)
                   if (!a.copy) keepFlags ??= currentFlags
-                } else if (opts.send) {
-                  const payload = editedBytes ?? bytes
-                  const prefix = enc.encode(`${REDIRECT_HEADER}: ${event.account}\r\n`)
-                  const out = new Uint8Array(prefix.length + payload.length)
-                  out.set(prefix)
-                  out.set(payload, prefix.length)
-                  await opts.send({ kind: 'redirect', from: owner, to: [a.address], bytes: out }, event.account, signal)
+                } else {
+                  const marker = REDIRECT_HEADER.toLowerCase()
+                  const looped = message.headers.some(
+                    (h) => h.name.toLowerCase() === marker && fieldValue(h) === event.account,
+                  )
+                  if (looped) {
+                    opts.log.warn(`imapsieve: redirect to ${a.address} dropped (loop)`)
+                    if (!a.copy) keepFlags ??= currentFlags
+                  } else if (opts.send) {
+                    const payload = editedBytes ?? bytes
+                    const prefix = enc.encode(`${REDIRECT_HEADER}: ${event.account}\r\n`)
+                    const out = new Uint8Array(prefix.length + payload.length)
+                    out.set(prefix)
+                    out.set(payload, prefix.length)
+                    await opts.send(
+                      { kind: 'redirect', from: owner, to: [a.address], bytes: out },
+                      event.account,
+                      signal,
+                    )
+                  }
                 }
               } else if (a.action === 'notify') {
-                if (opts.send && !notifyRefusal(message)) {
+                if (!isOwner) {
+                  opts.log.warn('imapsieve: notify refused on non-owner trigger')
+                } else if (opts.send && !notifyRefusal(message)) {
                   const m = notifyMessage(a, message, { from: '', to: owner }, { owner, own, me: opts.me, now: t })
                   await opts.send(m, event.account, signal)
                 }
               }
             }
 
-            if (keepFlags === null) {
-              await store.store(
-                event.mailbox.id,
-                uidSet([meta.uid]),
-                { op: 'add', flags: ['\\Deleted'] },
-                null,
-                SIEVE_ORIGIN,
-                signal,
-              )
-              await store.expunge(event.mailbox.id, uidSet([meta.uid]), SIEVE_ORIGIN, signal)
-            } else if (editedBytes) {
-              const blob = await writeBlob(store, editedBytes, signal)
-              await store.replace(
-                event.mailbox.id,
-                meta.uid,
-                { blob, flags: keepFlags as Flag[], internalDate },
-                SIEVE_ORIGIN,
-                signal,
-              )
-            } else if (!sameFlags(currentFlags, keepFlags)) {
-              await store.store(
-                event.mailbox.id,
-                uidSet([meta.uid]),
-                { op: 'replace', flags: keepFlags as Flag[] },
-                null,
-                SIEVE_ORIGIN,
-                signal,
-              )
+            try {
+              if (keepFlags === null) {
+                await store.store(
+                  event.mailbox.id,
+                  uidSet([meta.uid]),
+                  { op: 'add', flags: ['\\Deleted'] },
+                  null,
+                  SIEVE_ORIGIN,
+                  signal,
+                )
+                await store.expunge(event.mailbox.id, uidSet([meta.uid]), SIEVE_ORIGIN, signal)
+              } else if (editedBytes) {
+                const blob = await writeBlob(store, editedBytes, signal)
+                await store.replace(
+                  event.mailbox.id,
+                  meta.uid,
+                  { blob, flags: keepFlags as Flag[], internalDate },
+                  SIEVE_ORIGIN,
+                  signal,
+                )
+              } else if (!sameFlags(currentFlags, keepFlags)) {
+                await store.store(
+                  event.mailbox.id,
+                  uidSet([meta.uid]),
+                  { op: 'replace', flags: keepFlags as Flag[] },
+                  null,
+                  SIEVE_ORIGIN,
+                  signal,
+                )
+              }
+            } catch (err) {
+              if (err instanceof StoreError && err.code === 'STORE_NO_PERMISSION') {
+                opts.log.warn(
+                  `imapsieve: action denied on ${event.account}/${event.mailbox.name} uid=${meta.uid}: ${err.message}`,
+                )
+                continue
+              }
+              throw err
             }
           }
         }
       } finally {
-        await store.close()
+        if (isOwner && opened) await opened.close()
       }
     },
   }

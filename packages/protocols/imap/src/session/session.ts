@@ -2284,12 +2284,12 @@ export class ImapSession {
       const nums = [...failed].map((u) => (cmd.uid ? u : (view.uidToSeq(u) as number))).sort((a, b) => a - b)
       out.push(tagged(cmd.tag, 'OK', 'Conditional store failed', { code: 'MODIFIED', set: formatSet(nums) }))
     } else out.push(tagged(cmd.tag, 'OK', 'Store completed'))
-    if (modified.size) await this.#runImapSieve(this.#vs.account, view.mailbox, [...modified], 'FLAG', cmd.flags)
+    if (modified.size) await this.#runImapSieve(this.#vs, view.mailbox, [...modified], 'FLAG', cmd.flags)
     return { responses: out }
   }
 
   async #runImapSieve(
-    account: AccountId,
+    view: MailView,
     mailbox: MailboxInfo,
     uids: readonly Uid[],
     cause: ImapSieveCause,
@@ -2303,12 +2303,14 @@ export class ImapSession {
     try {
       await runner.handle(
         {
-          account,
+          account: view.account,
           user,
           email,
           mailbox,
           uids,
           cause,
+          isOwner: view.isOwner,
+          store: view,
           ...(changedFlags ? { changedFlags } : {}),
         },
         this.#conn.signal,
@@ -2347,7 +2349,7 @@ export class ImapSession {
       out.push(...this.#expunged(view, view.expunged))
       out.push(tagged(cmd.tag, 'OK', 'Move completed'))
     } else out.push(tagged(cmd.tag, 'OK', 'Copy completed', code))
-    await this.#runImapSieve(to.view.account, to.mb, dest, 'COPY')
+    await this.#runImapSieve(to.view, to.mb, dest, 'COPY')
     return { responses: out }
   }
 
@@ -2469,7 +2471,7 @@ export class ImapSession {
     const r = await view.append(mb.id, inputs, this.#origin(), this.#conn.signal)
     if (this.#isSelected(view, mb.id)) this.#dirty = true
     this.#contextDirty = true
-    await this.#runImapSieve(view.account, mb, r.uids, 'APPEND')
+    await this.#runImapSieve(view, mb, r.uids, 'APPEND')
     return {
       responses: [
         tagged(cmd.tag, 'OK', 'Append completed', {
@@ -2517,7 +2519,7 @@ export class ImapSession {
     }
     this.#dirty = true
     this.#contextDirty = true
-    await this.#runImapSieve(dest.account, mb, newUids, 'APPEND')
+    await this.#runImapSieve(dest, mb, newUids, 'APPEND')
     out.push({ type: 'status', status: 'OK', code, text: 'Replacement message saved' })
     view.expunged.add(old as Uid)
     out.push(...this.#expunged(view, view.expunged))
