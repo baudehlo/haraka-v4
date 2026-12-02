@@ -9,6 +9,7 @@ import type { BlobId } from '@haraka/core'
 import { StoreError } from '@haraka/store'
 import { listAll, putChunks, readAll } from '../../../conformance/store/blob-kit.ts'
 import { createPackBlobStore, type PackBlobStoreOptions } from '../src/index.ts'
+import { Catalog } from '../src/catalog.ts'
 import { HEADER_BYTES } from '../src/record.ts'
 
 const dirs: string[] = []
@@ -51,6 +52,21 @@ const rowOf = (d: DatabaseSync, id: BlobId) =>
   }
 
 describe('blob-pack', () => {
+  it('checks an unknown blob without the catalog write lock another process holds', async () => {
+    const dir = await tmpDir()
+    const catalog = new Catalog(path.join(dir, 'index.sqlite'))
+    const other = db(dir)
+    try {
+      catalog.db.exec('PRAGMA busy_timeout = 0')
+      other.exec('BEGIN IMMEDIATE')
+      assert.equal(catalog.touch(randomBytes(32), Date.now()), false)
+    } finally {
+      other.exec('ROLLBACK')
+      other.close()
+      catalog.db.close()
+    }
+  })
+
   it('rotates segments and reads every blob and range back', async () => {
     const dir = await tmpDir()
     const store = await open(dir, { segmentBytes: 2048 })
