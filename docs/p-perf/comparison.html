@@ -531,168 +531,227 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 </svg></div></div><p class="note">KumoMTA's drain was bimodal: one run reached 7,527 msg/s, the others about 320.</p>
 <details><summary>Table: median (min–max)</summary><table><thead><tr><th>server</th><th>drain msg/s</th><th>drain s</th><th>inject msg/s</th><th>CPU ms/msg</th><th>peak MB</th></tr></thead><tbody><tr><td>haraka-v4</td><td>8,071 (7,971–8,471)</td><td>2.48 (2.36–2.51)</td><td></td><td>1.27 (1.26–1.27)</td><td>1,781 (1,772–1,796)</td></tr><tr><td>haraka-v4-nofsync</td><td>11,561 (11,396–11,772)</td><td>1.73 (1.70–1.75)</td><td></td><td>1.34 (1.33–1.37)</td><td>1,767 (1,762–1,799)</td></tr><tr><td>haraka-v3</td><td>4,287 (3,714–4,975)</td><td>4.67 (4.02–5.38)</td><td>3,548 (3,505–3,612)</td><td>0.846 (0.824–0.873)</td><td>1,916 (1,890–1,958)</td></tr><tr><td>postfix</td><td>8,734 (6,568–8,753)</td><td>2.29 (2.29–3.04)</td><td>3,537 (3,487–3,553)</td><td>0.718 (0.712–0.737)</td><td>164 (161–169)</td></tr><tr><td>kumomta</td><td>323 (320–7,527)</td><td>62.0 (2.66–62.6)</td><td>2,582 (2,367–3,207)</td><td>1.31 (0.950–1.39)</td><td>124 (123–129)</td></tr><tr><td>stalwart</td><td>5,353 (4,248–7,060)</td><td>3.74 (2.83–4.71)</td><td>32,919 (31,293–33,332)</td><td>0.447 (0.443–0.460)</td><td>202 (188–222)</td></tr></tbody></table></details></section><section class="scen" id="mailbox-1-account">
 <h3>SMTP in → local mailbox, 4 KB, 50 sessions, 1 account</h3><p>v4: store-sqlite, blob-pack, FTS5 (the defaults), 16 workers sharing 4 store processes.</p>
-<div class="charts"><div class="chart"><svg viewBox="0 0 580 116" width="100%" role="img" aria-label="Delivered to the mailbox, msg/s (higher is better)">
+<div class="charts"><div class="chart"><svg viewBox="0 0 580 144" width="100%" role="img" aria-label="Delivered to the mailbox, msg/s (higher is better)">
 <text x="0" y="18" class="ct">Delivered to the mailbox, msg/s (higher is better)</text>
-<line x1="160.0" x2="160.0" y1="28" y2="94" class="grid"/><text x="160.0" y="108" class="ax" text-anchor="middle">0</text>
-<line x1="264.5" x2="264.5" y1="28" y2="94" class="grid"/><text x="264.5" y="108" class="ax" text-anchor="middle">500</text>
-<line x1="369.1" x2="369.1" y1="28" y2="94" class="grid"/><text x="369.1" y="108" class="ax" text-anchor="middle">1,000</text>
+<line x1="160.0" x2="160.0" y1="28" y2="122" class="grid"/><text x="160.0" y="136" class="ax" text-anchor="middle">0</text>
+<line x1="254.0" x2="254.0" y1="28" y2="122" class="grid"/><text x="254.0" y="136" class="ax" text-anchor="middle">500</text>
+<line x1="348.1" x2="348.1" y1="28" y2="122" class="grid"/><text x="348.1" y="136" class="ax" text-anchor="middle">1,000</text>
+<line x1="442.1" x2="442.1" y1="28" y2="122" class="grid"/><text x="442.1" y="136" class="ax" text-anchor="middle">1,500</text>
 <text x="152" y="51" class="lb" text-anchor="end">Haraka v4</text>
-<rect x="160" y="39" width="171.0" height="18" fill="#2563eb" rx="2"/>
-<line x1="330.8" x2="332.7" y1="48.0" y2="48.0" class="wh"/>
-<line x1="330.8" x2="330.8" y1="43.0" y2="53.0" class="wh"/>
-<line x1="332.7" x2="332.7" y1="43.0" y2="53.0" class="wh"/>
-<text x="338.7" y="52" class="val">818</text>
-<text x="152" y="79" class="lb" text-anchor="end">Stalwart</text>
-<rect x="160" y="67" width="264.1" height="18" fill="#7c3aed" rx="2"/>
-<rect x="160" y="67" width="264.1" height="18" fill="url(#hatch)" rx="2"/>
-<line x1="422.8" x2="468.0" y1="76.0" y2="76.0" class="wh"/>
-<line x1="422.8" x2="422.8" y1="71.0" y2="81.0" class="wh"/>
-<line x1="468.0" x2="468.0" y1="71.0" y2="81.0" class="wh"/>
-<text x="474.0" y="80" class="val">1,263</text>
-</svg></div><div class="chart"><svg viewBox="0 0 580 116" width="100%" role="img" aria-label="p99 latency, ms (lower is better)">
+<rect x="160" y="39" width="153.9" height="18" fill="#2563eb" rx="2"/>
+<line x1="313.7" x2="315.4" y1="48.0" y2="48.0" class="wh"/>
+<line x1="313.7" x2="313.7" y1="43.0" y2="53.0" class="wh"/>
+<line x1="315.4" x2="315.4" y1="43.0" y2="53.0" class="wh"/>
+<text x="321.4" y="52" class="val">818</text>
+<text x="152" y="79" class="lb" text-anchor="end">Haraka v4, fsync off</text>
+<rect x="160" y="67" width="275.0" height="18" fill="#60a5fa" rx="2"/>
+<rect x="160" y="67" width="275.0" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="431.4" x2="437.6" y1="76.0" y2="76.0" class="wh"/>
+<line x1="431.4" x2="431.4" y1="71.0" y2="81.0" class="wh"/>
+<line x1="437.6" x2="437.6" y1="71.0" y2="81.0" class="wh"/>
+<text x="443.6" y="80" class="val">1,462</text>
+<text x="152" y="107" class="lb" text-anchor="end">Stalwart</text>
+<rect x="160" y="95" width="237.6" height="18" fill="#7c3aed" rx="2"/>
+<rect x="160" y="95" width="237.6" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="396.4" x2="437.1" y1="104.0" y2="104.0" class="wh"/>
+<line x1="396.4" x2="396.4" y1="99.0" y2="109.0" class="wh"/>
+<line x1="437.1" x2="437.1" y1="99.0" y2="109.0" class="wh"/>
+<text x="443.1" y="108" class="val">1,263</text>
+</svg></div><div class="chart"><svg viewBox="0 0 580 144" width="100%" role="img" aria-label="p99 latency, ms (lower is better)">
 <text x="0" y="18" class="ct">p99 latency, ms (lower is better)</text>
-<line x1="160.0" x2="160.0" y1="28" y2="94" class="grid"/><text x="160.0" y="108" class="ax" text-anchor="middle">0</text>
-<line x1="223.3" x2="223.3" y1="28" y2="94" class="grid"/><text x="223.3" y="108" class="ax" text-anchor="middle">20</text>
-<line x1="286.6" x2="286.6" y1="28" y2="94" class="grid"/><text x="286.6" y="108" class="ax" text-anchor="middle">40</text>
-<line x1="349.9" x2="349.9" y1="28" y2="94" class="grid"/><text x="349.9" y="108" class="ax" text-anchor="middle">60</text>
-<line x1="413.2" x2="413.2" y1="28" y2="94" class="grid"/><text x="413.2" y="108" class="ax" text-anchor="middle">80</text>
+<line x1="160.0" x2="160.0" y1="28" y2="122" class="grid"/><text x="160.0" y="136" class="ax" text-anchor="middle">0</text>
+<line x1="223.3" x2="223.3" y1="28" y2="122" class="grid"/><text x="223.3" y="136" class="ax" text-anchor="middle">20</text>
+<line x1="286.6" x2="286.6" y1="28" y2="122" class="grid"/><text x="286.6" y="136" class="ax" text-anchor="middle">40</text>
+<line x1="349.9" x2="349.9" y1="28" y2="122" class="grid"/><text x="349.9" y="136" class="ax" text-anchor="middle">60</text>
+<line x1="413.2" x2="413.2" y1="28" y2="122" class="grid"/><text x="413.2" y="136" class="ax" text-anchor="middle">80</text>
 <text x="152" y="51" class="lb" text-anchor="end">Haraka v4</text>
 <rect x="160" y="39" width="275.0" height="18" fill="#2563eb" rx="2"/>
 <line x1="432.8" x2="437.8" y1="48.0" y2="48.0" class="wh"/>
 <line x1="432.8" x2="432.8" y1="43.0" y2="53.0" class="wh"/>
 <line x1="437.8" x2="437.8" y1="43.0" y2="53.0" class="wh"/>
 <text x="443.8" y="52" class="val">86.9</text>
-<text x="152" y="79" class="lb" text-anchor="end">Stalwart</text>
-<rect x="160" y="67" width="12.2" height="18" fill="#7c3aed" rx="2"/>
-<rect x="160" y="67" width="12.2" height="18" fill="url(#hatch)" rx="2"/>
-<line x1="171.7" x2="172.3" y1="76.0" y2="76.0" class="wh"/>
-<line x1="171.7" x2="171.7" y1="71.0" y2="81.0" class="wh"/>
-<line x1="172.3" x2="172.3" y1="71.0" y2="81.0" class="wh"/>
-<text x="178.3" y="80" class="val">3.85</text>
-</svg></div><div class="chart"><svg viewBox="0 0 580 116" width="100%" role="img" aria-label="CPU per message, ms (lower is better)">
+<text x="152" y="79" class="lb" text-anchor="end">Haraka v4, fsync off</text>
+<rect x="160" y="67" width="209.2" height="18" fill="#60a5fa" rx="2"/>
+<rect x="160" y="67" width="209.2" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="361.9" x2="383.1" y1="76.0" y2="76.0" class="wh"/>
+<line x1="361.9" x2="361.9" y1="71.0" y2="81.0" class="wh"/>
+<line x1="383.1" x2="383.1" y1="71.0" y2="81.0" class="wh"/>
+<text x="389.1" y="80" class="val">66.1</text>
+<text x="152" y="107" class="lb" text-anchor="end">Stalwart</text>
+<rect x="160" y="95" width="12.2" height="18" fill="#7c3aed" rx="2"/>
+<rect x="160" y="95" width="12.2" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="171.7" x2="172.3" y1="104.0" y2="104.0" class="wh"/>
+<line x1="171.7" x2="171.7" y1="99.0" y2="109.0" class="wh"/>
+<line x1="172.3" x2="172.3" y1="99.0" y2="109.0" class="wh"/>
+<text x="178.3" y="108" class="val">3.85</text>
+</svg></div><div class="chart"><svg viewBox="0 0 580 144" width="100%" role="img" aria-label="CPU per message, ms (lower is better)">
 <text x="0" y="18" class="ct">CPU per message, ms (lower is better)</text>
-<line x1="160.0" x2="160.0" y1="28" y2="94" class="grid"/><text x="160.0" y="108" class="ax" text-anchor="middle">0</text>
-<line x1="238.1" x2="238.1" y1="28" y2="94" class="grid"/><text x="238.1" y="108" class="ax" text-anchor="middle">2</text>
-<line x1="316.2" x2="316.2" y1="28" y2="94" class="grid"/><text x="316.2" y="108" class="ax" text-anchor="middle">4</text>
-<line x1="394.4" x2="394.4" y1="28" y2="94" class="grid"/><text x="394.4" y="108" class="ax" text-anchor="middle">6</text>
+<line x1="160.0" x2="160.0" y1="28" y2="122" class="grid"/><text x="160.0" y="136" class="ax" text-anchor="middle">0</text>
+<line x1="234.5" x2="234.5" y1="28" y2="122" class="grid"/><text x="234.5" y="136" class="ax" text-anchor="middle">2</text>
+<line x1="309.1" x2="309.1" y1="28" y2="122" class="grid"/><text x="309.1" y="136" class="ax" text-anchor="middle">4</text>
+<line x1="383.6" x2="383.6" y1="28" y2="122" class="grid"/><text x="383.6" y="136" class="ax" text-anchor="middle">6</text>
+<line x1="458.1" x2="458.1" y1="28" y2="122" class="grid"/><text x="458.1" y="136" class="ax" text-anchor="middle">8</text>
 <text x="152" y="51" class="lb" text-anchor="end">Haraka v4</text>
-<rect x="160" y="39" width="275.0" height="18" fill="#2563eb" rx="2"/>
-<line x1="428.4" x2="437.0" y1="48.0" y2="48.0" class="wh"/>
-<line x1="428.4" x2="428.4" y1="43.0" y2="53.0" class="wh"/>
-<line x1="437.0" x2="437.0" y1="43.0" y2="53.0" class="wh"/>
-<text x="443.0" y="52" class="val">7.04</text>
-<text x="152" y="79" class="lb" text-anchor="end">Stalwart</text>
-<rect x="160" y="67" width="62.9" height="18" fill="#7c3aed" rx="2"/>
-<rect x="160" y="67" width="62.9" height="18" fill="url(#hatch)" rx="2"/>
-<line x1="221.3" x2="224.5" y1="76.0" y2="76.0" class="wh"/>
-<line x1="221.3" x2="221.3" y1="71.0" y2="81.0" class="wh"/>
-<line x1="224.5" x2="224.5" y1="71.0" y2="81.0" class="wh"/>
-<text x="230.5" y="80" class="val">1.61</text>
-</svg></div><div class="chart"><svg viewBox="0 0 580 116" width="100%" role="img" aria-label="Peak memory, MB (lower is better)">
+<rect x="160" y="39" width="262.3" height="18" fill="#2563eb" rx="2"/>
+<line x1="416.0" x2="424.2" y1="48.0" y2="48.0" class="wh"/>
+<line x1="416.0" x2="416.0" y1="43.0" y2="53.0" class="wh"/>
+<line x1="424.2" x2="424.2" y1="43.0" y2="53.0" class="wh"/>
+<text x="430.2" y="52" class="val">7.04</text>
+<text x="152" y="79" class="lb" text-anchor="end">Haraka v4, fsync off</text>
+<rect x="160" y="67" width="275.0" height="18" fill="#60a5fa" rx="2"/>
+<rect x="160" y="67" width="275.0" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="426.8" x2="435.0" y1="76.0" y2="76.0" class="wh"/>
+<line x1="426.8" x2="426.8" y1="71.0" y2="81.0" class="wh"/>
+<line x1="435.0" x2="435.0" y1="71.0" y2="81.0" class="wh"/>
+<text x="441.0" y="80" class="val">7.38</text>
+<text x="152" y="107" class="lb" text-anchor="end">Stalwart</text>
+<rect x="160" y="95" width="60.0" height="18" fill="#7c3aed" rx="2"/>
+<rect x="160" y="95" width="60.0" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="218.5" x2="221.5" y1="104.0" y2="104.0" class="wh"/>
+<line x1="218.5" x2="218.5" y1="99.0" y2="109.0" class="wh"/>
+<line x1="221.5" x2="221.5" y1="99.0" y2="109.0" class="wh"/>
+<text x="227.5" y="108" class="val">1.61</text>
+</svg></div><div class="chart"><svg viewBox="0 0 580 144" width="100%" role="img" aria-label="Peak memory, MB (lower is better)">
 <text x="0" y="18" class="ct">Peak memory, MB (lower is better)</text>
-<line x1="160.0" x2="160.0" y1="28" y2="94" class="grid"/><text x="160.0" y="108" class="ax" text-anchor="middle">0</text>
-<line x1="223.2" x2="223.2" y1="28" y2="94" class="grid"/><text x="223.2" y="108" class="ax" text-anchor="middle">500</text>
-<line x1="286.4" x2="286.4" y1="28" y2="94" class="grid"/><text x="286.4" y="108" class="ax" text-anchor="middle">1,000</text>
-<line x1="349.7" x2="349.7" y1="28" y2="94" class="grid"/><text x="349.7" y="108" class="ax" text-anchor="middle">1,500</text>
-<line x1="412.9" x2="412.9" y1="28" y2="94" class="grid"/><text x="412.9" y="108" class="ax" text-anchor="middle">2,000</text>
+<line x1="160.0" x2="160.0" y1="28" y2="122" class="grid"/><text x="160.0" y="136" class="ax" text-anchor="middle">0</text>
+<line x1="217.0" x2="217.0" y1="28" y2="122" class="grid"/><text x="217.0" y="136" class="ax" text-anchor="middle">500</text>
+<line x1="274.0" x2="274.0" y1="28" y2="122" class="grid"/><text x="274.0" y="136" class="ax" text-anchor="middle">1,000</text>
+<line x1="330.9" x2="330.9" y1="28" y2="122" class="grid"/><text x="330.9" y="136" class="ax" text-anchor="middle">1,500</text>
+<line x1="387.9" x2="387.9" y1="28" y2="122" class="grid"/><text x="387.9" y="136" class="ax" text-anchor="middle">2,000</text>
+<line x1="444.9" x2="444.9" y1="28" y2="122" class="grid"/><text x="444.9" y="136" class="ax" text-anchor="middle">2,500</text>
 <text x="152" y="51" class="lb" text-anchor="end">Haraka v4</text>
-<rect x="160" y="39" width="275.0" height="18" fill="#2563eb" rx="2"/>
-<line x1="434.5" x2="435.3" y1="48.0" y2="48.0" class="wh"/>
-<line x1="434.5" x2="434.5" y1="43.0" y2="53.0" class="wh"/>
-<line x1="435.3" x2="435.3" y1="43.0" y2="53.0" class="wh"/>
-<text x="441.3" y="52" class="val">2,175</text>
-<text x="152" y="79" class="lb" text-anchor="end">Stalwart</text>
-<rect x="160" y="67" width="190.7" height="18" fill="#7c3aed" rx="2"/>
-<rect x="160" y="67" width="190.7" height="18" fill="url(#hatch)" rx="2"/>
-<line x1="347.9" x2="354.7" y1="76.0" y2="76.0" class="wh"/>
-<line x1="347.9" x2="347.9" y1="71.0" y2="81.0" class="wh"/>
-<line x1="354.7" x2="354.7" y1="71.0" y2="81.0" class="wh"/>
-<text x="360.7" y="80" class="val">1,508</text>
+<rect x="160" y="39" width="247.9" height="18" fill="#2563eb" rx="2"/>
+<line x1="407.4" x2="408.1" y1="48.0" y2="48.0" class="wh"/>
+<line x1="407.4" x2="407.4" y1="43.0" y2="53.0" class="wh"/>
+<line x1="408.1" x2="408.1" y1="43.0" y2="53.0" class="wh"/>
+<text x="414.1" y="52" class="val">2,175</text>
+<text x="152" y="79" class="lb" text-anchor="end">Haraka v4, fsync off</text>
+<rect x="160" y="67" width="275.0" height="18" fill="#60a5fa" rx="2"/>
+<rect x="160" y="67" width="275.0" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="434.4" x2="442.0" y1="76.0" y2="76.0" class="wh"/>
+<line x1="434.4" x2="434.4" y1="71.0" y2="81.0" class="wh"/>
+<line x1="442.0" x2="442.0" y1="71.0" y2="81.0" class="wh"/>
+<text x="448.0" y="80" class="val">2,413</text>
+<text x="152" y="107" class="lb" text-anchor="end">Stalwart</text>
+<rect x="160" y="95" width="171.9" height="18" fill="#7c3aed" rx="2"/>
+<rect x="160" y="95" width="171.9" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="329.4" x2="335.5" y1="104.0" y2="104.0" class="wh"/>
+<line x1="329.4" x2="329.4" y1="99.0" y2="109.0" class="wh"/>
+<line x1="335.5" x2="335.5" y1="99.0" y2="109.0" class="wh"/>
+<text x="341.5" y="108" class="val">1,508</text>
 </svg></div></div>
-<details><summary>Table: median (min–max)</summary><table><thead><tr><th>server</th><th>accepted msg/s</th><th>delivered msg/s</th><th>p99 ms</th><th>CPU ms/msg</th><th>peak MB</th></tr></thead><tbody><tr><td>haraka-v4</td><td>890 (888–898)</td><td>818 (817–826)</td><td>86.9 (86.2–87.8)</td><td>7.04 (6.87–7.09)</td><td>2,175 (2,171–2,177)</td></tr><tr><td>stalwart</td><td>24,134 (23,785–24,567)</td><td>1,263 (1,257–1,473)</td><td>3.85 (3.70–3.90)</td><td>1.61 (1.57–1.65)</td><td>1,508 (1,486–1,540)</td></tr></tbody></table></details></section><section class="scen" id="mailbox-8-accounts">
+<details><summary>Table: median (min–max)</summary><table><thead><tr><th>server</th><th>accepted msg/s</th><th>delivered msg/s</th><th>p99 ms</th><th>CPU ms/msg</th><th>peak MB</th></tr></thead><tbody><tr><td>haraka-v4</td><td>890 (888–898)</td><td>818 (817–826)</td><td>86.9 (86.2–87.8)</td><td>7.04 (6.87–7.09)</td><td>2,175 (2,171–2,177)</td></tr><tr><td>haraka-v4-nofsync</td><td>1,615 (1,582–1,618)</td><td>1,462 (1,443–1,476)</td><td>66.1 (63.8–70.5)</td><td>7.38 (7.16–7.38)</td><td>2,413 (2,408–2,474)</td></tr><tr><td>stalwart</td><td>24,134 (23,785–24,567)</td><td>1,263 (1,257–1,473)</td><td>3.85 (3.70–3.90)</td><td>1.61 (1.57–1.65)</td><td>1,508 (1,486–1,540)</td></tr></tbody></table></details></section><section class="scen" id="mailbox-8-accounts">
 <h3>The same, 8 accounts</h3>
-<div class="charts"><div class="chart"><svg viewBox="0 0 580 116" width="100%" role="img" aria-label="Delivered to the mailboxes, msg/s (higher is better)">
+<div class="charts"><div class="chart"><svg viewBox="0 0 580 144" width="100%" role="img" aria-label="Delivered to the mailboxes, msg/s (higher is better)">
 <text x="0" y="18" class="ct">Delivered to the mailboxes, msg/s (higher is better)</text>
-<line x1="160.0" x2="160.0" y1="28" y2="94" class="grid"/><text x="160.0" y="108" class="ax" text-anchor="middle">0</text>
-<line x1="237.2" x2="237.2" y1="28" y2="94" class="grid"/><text x="237.2" y="108" class="ax" text-anchor="middle">2,000</text>
-<line x1="314.4" x2="314.4" y1="28" y2="94" class="grid"/><text x="314.4" y="108" class="ax" text-anchor="middle">4,000</text>
-<line x1="391.6" x2="391.6" y1="28" y2="94" class="grid"/><text x="391.6" y="108" class="ax" text-anchor="middle">6,000</text>
+<line x1="160.0" x2="160.0" y1="28" y2="122" class="grid"/><text x="160.0" y="136" class="ax" text-anchor="middle">0</text>
+<line x1="237.2" x2="237.2" y1="28" y2="122" class="grid"/><text x="237.2" y="136" class="ax" text-anchor="middle">2,000</text>
+<line x1="314.4" x2="314.4" y1="28" y2="122" class="grid"/><text x="314.4" y="136" class="ax" text-anchor="middle">4,000</text>
+<line x1="391.6" x2="391.6" y1="28" y2="122" class="grid"/><text x="391.6" y="136" class="ax" text-anchor="middle">6,000</text>
 <text x="152" y="51" class="lb" text-anchor="end">Haraka v4</text>
 <rect x="160" y="39" width="41.4" height="18" fill="#2563eb" rx="2"/>
 <line x1="180.0" x2="201.8" y1="48.0" y2="48.0" class="wh"/>
 <line x1="180.0" x2="180.0" y1="43.0" y2="53.0" class="wh"/>
 <line x1="201.8" x2="201.8" y1="43.0" y2="53.0" class="wh"/>
 <text x="207.8" y="52" class="val">1,073</text>
-<text x="152" y="79" class="lb" text-anchor="end">Stalwart</text>
-<rect x="160" y="67" width="275.0" height="18" fill="#7c3aed" rx="2"/>
-<rect x="160" y="67" width="275.0" height="18" fill="url(#hatch)" rx="2"/>
-<line x1="431.9" x2="439.9" y1="76.0" y2="76.0" class="wh"/>
-<line x1="431.9" x2="431.9" y1="71.0" y2="81.0" class="wh"/>
-<line x1="439.9" x2="439.9" y1="71.0" y2="81.0" class="wh"/>
-<text x="445.9" y="80" class="val">7,125</text>
-</svg></div><div class="chart"><svg viewBox="0 0 580 116" width="100%" role="img" aria-label="p99 latency, ms (lower is better)">
+<text x="152" y="79" class="lb" text-anchor="end">Haraka v4, fsync off</text>
+<rect x="160" y="67" width="64.1" height="18" fill="#60a5fa" rx="2"/>
+<rect x="160" y="67" width="64.1" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="222.4" x2="224.5" y1="76.0" y2="76.0" class="wh"/>
+<line x1="222.4" x2="222.4" y1="71.0" y2="81.0" class="wh"/>
+<line x1="224.5" x2="224.5" y1="71.0" y2="81.0" class="wh"/>
+<text x="230.5" y="80" class="val">1,661</text>
+<text x="152" y="107" class="lb" text-anchor="end">Stalwart</text>
+<rect x="160" y="95" width="275.0" height="18" fill="#7c3aed" rx="2"/>
+<rect x="160" y="95" width="275.0" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="431.9" x2="439.9" y1="104.0" y2="104.0" class="wh"/>
+<line x1="431.9" x2="431.9" y1="99.0" y2="109.0" class="wh"/>
+<line x1="439.9" x2="439.9" y1="99.0" y2="109.0" class="wh"/>
+<text x="445.9" y="108" class="val">7,125</text>
+</svg></div><div class="chart"><svg viewBox="0 0 580 144" width="100%" role="img" aria-label="p99 latency, ms (lower is better)">
 <text x="0" y="18" class="ct">p99 latency, ms (lower is better)</text>
-<line x1="160.0" x2="160.0" y1="28" y2="94" class="grid"/><text x="160.0" y="108" class="ax" text-anchor="middle">0</text>
-<line x1="224.0" x2="224.0" y1="28" y2="94" class="grid"/><text x="224.0" y="108" class="ax" text-anchor="middle">20</text>
-<line x1="287.9" x2="287.9" y1="28" y2="94" class="grid"/><text x="287.9" y="108" class="ax" text-anchor="middle">40</text>
-<line x1="351.9" x2="351.9" y1="28" y2="94" class="grid"/><text x="351.9" y="108" class="ax" text-anchor="middle">60</text>
-<line x1="415.8" x2="415.8" y1="28" y2="94" class="grid"/><text x="415.8" y="108" class="ax" text-anchor="middle">80</text>
+<line x1="160.0" x2="160.0" y1="28" y2="122" class="grid"/><text x="160.0" y="136" class="ax" text-anchor="middle">0</text>
+<line x1="224.0" x2="224.0" y1="28" y2="122" class="grid"/><text x="224.0" y="136" class="ax" text-anchor="middle">20</text>
+<line x1="287.9" x2="287.9" y1="28" y2="122" class="grid"/><text x="287.9" y="136" class="ax" text-anchor="middle">40</text>
+<line x1="351.9" x2="351.9" y1="28" y2="122" class="grid"/><text x="351.9" y="136" class="ax" text-anchor="middle">60</text>
+<line x1="415.8" x2="415.8" y1="28" y2="122" class="grid"/><text x="415.8" y="136" class="ax" text-anchor="middle">80</text>
 <text x="152" y="51" class="lb" text-anchor="end">Haraka v4</text>
 <rect x="160" y="39" width="275.0" height="18" fill="#2563eb" rx="2"/>
 <line x1="427.3" x2="468.0" y1="48.0" y2="48.0" class="wh"/>
 <line x1="427.3" x2="427.3" y1="43.0" y2="53.0" class="wh"/>
 <line x1="468.0" x2="472.0" y1="48.0" y2="48.0" class="wh"/>
 <text x="476.0" y="52" class="val">86.0 <tspan class="ax">(max 188)</tspan></text>
-<text x="152" y="79" class="lb" text-anchor="end">Stalwart</text>
-<rect x="160" y="67" width="23.6" height="18" fill="#7c3aed" rx="2"/>
-<rect x="160" y="67" width="23.6" height="18" fill="url(#hatch)" rx="2"/>
-<line x1="183.3" x2="183.9" y1="76.0" y2="76.0" class="wh"/>
-<line x1="183.3" x2="183.3" y1="71.0" y2="81.0" class="wh"/>
-<line x1="183.9" x2="183.9" y1="71.0" y2="81.0" class="wh"/>
-<text x="189.9" y="80" class="val">7.38</text>
-</svg></div><div class="chart"><svg viewBox="0 0 580 116" width="100%" role="img" aria-label="CPU per message, ms (lower is better)">
+<text x="152" y="79" class="lb" text-anchor="end">Haraka v4, fsync off</text>
+<rect x="160" y="67" width="198.9" height="18" fill="#60a5fa" rx="2"/>
+<rect x="160" y="67" width="198.9" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="355.7" x2="370.4" y1="76.0" y2="76.0" class="wh"/>
+<line x1="355.7" x2="355.7" y1="71.0" y2="81.0" class="wh"/>
+<line x1="370.4" x2="370.4" y1="71.0" y2="81.0" class="wh"/>
+<text x="376.4" y="80" class="val">62.2</text>
+<text x="152" y="107" class="lb" text-anchor="end">Stalwart</text>
+<rect x="160" y="95" width="23.6" height="18" fill="#7c3aed" rx="2"/>
+<rect x="160" y="95" width="23.6" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="183.3" x2="183.9" y1="104.0" y2="104.0" class="wh"/>
+<line x1="183.3" x2="183.3" y1="99.0" y2="109.0" class="wh"/>
+<line x1="183.9" x2="183.9" y1="99.0" y2="109.0" class="wh"/>
+<text x="189.9" y="108" class="val">7.38</text>
+</svg></div><div class="chart"><svg viewBox="0 0 580 144" width="100%" role="img" aria-label="CPU per message, ms (lower is better)">
 <text x="0" y="18" class="ct">CPU per message, ms (lower is better)</text>
-<line x1="160.0" x2="160.0" y1="28" y2="94" class="grid"/><text x="160.0" y="108" class="ax" text-anchor="middle">0</text>
-<line x1="230.8" x2="230.8" y1="28" y2="94" class="grid"/><text x="230.8" y="108" class="ax" text-anchor="middle">2</text>
-<line x1="301.6" x2="301.6" y1="28" y2="94" class="grid"/><text x="301.6" y="108" class="ax" text-anchor="middle">4</text>
-<line x1="372.4" x2="372.4" y1="28" y2="94" class="grid"/><text x="372.4" y="108" class="ax" text-anchor="middle">6</text>
-<line x1="443.1" x2="443.1" y1="28" y2="94" class="grid"/><text x="443.1" y="108" class="ax" text-anchor="middle">8</text>
+<line x1="160.0" x2="160.0" y1="28" y2="122" class="grid"/><text x="160.0" y="136" class="ax" text-anchor="middle">0</text>
+<line x1="227.1" x2="227.1" y1="28" y2="122" class="grid"/><text x="227.1" y="136" class="ax" text-anchor="middle">2</text>
+<line x1="294.1" x2="294.1" y1="28" y2="122" class="grid"/><text x="294.1" y="136" class="ax" text-anchor="middle">4</text>
+<line x1="361.2" x2="361.2" y1="28" y2="122" class="grid"/><text x="361.2" y="136" class="ax" text-anchor="middle">6</text>
+<line x1="428.3" x2="428.3" y1="28" y2="122" class="grid"/><text x="428.3" y="136" class="ax" text-anchor="middle">8</text>
 <text x="152" y="51" class="lb" text-anchor="end">Haraka v4</text>
-<rect x="160" y="39" width="275.0" height="18" fill="#2563eb" rx="2"/>
-<line x1="430.4" x2="462.3" y1="48.0" y2="48.0" class="wh"/>
-<line x1="430.4" x2="430.4" y1="43.0" y2="53.0" class="wh"/>
-<line x1="462.3" x2="462.3" y1="43.0" y2="53.0" class="wh"/>
-<text x="468.3" y="52" class="val">7.77</text>
-<text x="152" y="79" class="lb" text-anchor="end">Stalwart</text>
-<rect x="160" y="67" width="57.3" height="18" fill="#7c3aed" rx="2"/>
-<rect x="160" y="67" width="57.3" height="18" fill="url(#hatch)" rx="2"/>
-<line x1="216.6" x2="218.8" y1="76.0" y2="76.0" class="wh"/>
-<line x1="216.6" x2="216.6" y1="71.0" y2="81.0" class="wh"/>
-<line x1="218.8" x2="218.8" y1="71.0" y2="81.0" class="wh"/>
-<text x="224.8" y="80" class="val">1.62</text>
-</svg></div><div class="chart"><svg viewBox="0 0 580 116" width="100%" role="img" aria-label="Peak memory, MB (lower is better)">
+<rect x="160" y="39" width="260.6" height="18" fill="#2563eb" rx="2"/>
+<line x1="416.2" x2="446.4" y1="48.0" y2="48.0" class="wh"/>
+<line x1="416.2" x2="416.2" y1="43.0" y2="53.0" class="wh"/>
+<line x1="446.4" x2="446.4" y1="43.0" y2="53.0" class="wh"/>
+<text x="452.4" y="52" class="val">7.77</text>
+<text x="152" y="79" class="lb" text-anchor="end">Haraka v4, fsync off</text>
+<rect x="160" y="67" width="275.0" height="18" fill="#60a5fa" rx="2"/>
+<rect x="160" y="67" width="275.0" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="433.0" x2="448.8" y1="76.0" y2="76.0" class="wh"/>
+<line x1="433.0" x2="433.0" y1="71.0" y2="81.0" class="wh"/>
+<line x1="448.8" x2="448.8" y1="71.0" y2="81.0" class="wh"/>
+<text x="454.8" y="80" class="val">8.20</text>
+<text x="152" y="107" class="lb" text-anchor="end">Stalwart</text>
+<rect x="160" y="95" width="54.3" height="18" fill="#7c3aed" rx="2"/>
+<rect x="160" y="95" width="54.3" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="213.7" x2="215.7" y1="104.0" y2="104.0" class="wh"/>
+<line x1="213.7" x2="213.7" y1="99.0" y2="109.0" class="wh"/>
+<line x1="215.7" x2="215.7" y1="99.0" y2="109.0" class="wh"/>
+<text x="221.7" y="108" class="val">1.62</text>
+</svg></div><div class="chart"><svg viewBox="0 0 580 144" width="100%" role="img" aria-label="Peak memory, MB (lower is better)">
 <text x="0" y="18" class="ct">Peak memory, MB (lower is better)</text>
-<line x1="160.0" x2="160.0" y1="28" y2="94" class="grid"/><text x="160.0" y="108" class="ax" text-anchor="middle">0</text>
-<line x1="221.1" x2="221.1" y1="28" y2="94" class="grid"/><text x="221.1" y="108" class="ax" text-anchor="middle">500</text>
-<line x1="282.2" x2="282.2" y1="28" y2="94" class="grid"/><text x="282.2" y="108" class="ax" text-anchor="middle">1,000</text>
-<line x1="343.3" x2="343.3" y1="28" y2="94" class="grid"/><text x="343.3" y="108" class="ax" text-anchor="middle">1,500</text>
-<line x1="404.3" x2="404.3" y1="28" y2="94" class="grid"/><text x="404.3" y="108" class="ax" text-anchor="middle">2,000</text>
-<line x1="465.4" x2="465.4" y1="28" y2="94" class="grid"/><text x="465.4" y="108" class="ax" text-anchor="middle">2,500</text>
+<line x1="160.0" x2="160.0" y1="28" y2="122" class="grid"/><text x="160.0" y="136" class="ax" text-anchor="middle">0</text>
+<line x1="217.6" x2="217.6" y1="28" y2="122" class="grid"/><text x="217.6" y="136" class="ax" text-anchor="middle">500</text>
+<line x1="275.3" x2="275.3" y1="28" y2="122" class="grid"/><text x="275.3" y="136" class="ax" text-anchor="middle">1,000</text>
+<line x1="332.9" x2="332.9" y1="28" y2="122" class="grid"/><text x="332.9" y="136" class="ax" text-anchor="middle">1,500</text>
+<line x1="390.5" x2="390.5" y1="28" y2="122" class="grid"/><text x="390.5" y="136" class="ax" text-anchor="middle">2,000</text>
+<line x1="448.1" x2="448.1" y1="28" y2="122" class="grid"/><text x="448.1" y="136" class="ax" text-anchor="middle">2,500</text>
 <text x="152" y="51" class="lb" text-anchor="end">Haraka v4</text>
-<rect x="160" y="39" width="275.0" height="18" fill="#2563eb" rx="2"/>
-<line x1="404.1" x2="437.0" y1="48.0" y2="48.0" class="wh"/>
-<line x1="404.1" x2="404.1" y1="43.0" y2="53.0" class="wh"/>
-<line x1="437.0" x2="437.0" y1="43.0" y2="53.0" class="wh"/>
-<text x="443.0" y="52" class="val">2,251</text>
-<text x="152" y="79" class="lb" text-anchor="end">Stalwart</text>
-<rect x="160" y="67" width="95.3" height="18" fill="#7c3aed" rx="2"/>
-<rect x="160" y="67" width="95.3" height="18" fill="url(#hatch)" rx="2"/>
-<line x1="254.4" x2="255.8" y1="76.0" y2="76.0" class="wh"/>
-<line x1="254.4" x2="254.4" y1="71.0" y2="81.0" class="wh"/>
-<line x1="255.8" x2="255.8" y1="71.0" y2="81.0" class="wh"/>
-<text x="261.8" y="80" class="val">780</text>
-</svg></div></div><p>With 4 or 8 workers v4 delivers about the same (844 and 877 msg/s for 1 account, 995 and 987 for 8) at less CPU per message (3.4 and 4.8 ms for 1 account against 7.0 with 16) and less memory (1.3 and 1.4 GB).</p>
-<details><summary>Table: median (min–max)</summary><table><thead><tr><th>server</th><th>accepted msg/s</th><th>delivered msg/s</th><th>p99 ms</th><th>CPU ms/msg</th><th>peak MB</th></tr></thead><tbody><tr><td>haraka-v4</td><td>1,168 (568–1,176)</td><td>1,073 (517–1,083)</td><td>86.0 (83.6–188)</td><td>7.77 (7.64–8.54)</td><td>2,251 (1,998–2,267)</td></tr><tr><td>stalwart</td><td>10,783 (10,638–10,936)</td><td>7,125 (7,045–7,252)</td><td>7.38 (7.28–7.48)</td><td>1.62 (1.60–1.66)</td><td>780 (773–784)</td></tr></tbody></table></details></section><section class="scen" id="imap">
+<rect x="160" y="39" width="259.4" height="18" fill="#2563eb" rx="2"/>
+<line x1="390.3" x2="421.3" y1="48.0" y2="48.0" class="wh"/>
+<line x1="390.3" x2="390.3" y1="43.0" y2="53.0" class="wh"/>
+<line x1="421.3" x2="421.3" y1="43.0" y2="53.0" class="wh"/>
+<text x="427.3" y="52" class="val">2,251</text>
+<text x="152" y="79" class="lb" text-anchor="end">Haraka v4, fsync off</text>
+<rect x="160" y="67" width="275.0" height="18" fill="#60a5fa" rx="2"/>
+<rect x="160" y="67" width="275.0" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="434.3" x2="436.7" y1="76.0" y2="76.0" class="wh"/>
+<line x1="434.3" x2="434.3" y1="71.0" y2="81.0" class="wh"/>
+<line x1="436.7" x2="436.7" y1="71.0" y2="81.0" class="wh"/>
+<text x="442.7" y="80" class="val">2,386</text>
+<text x="152" y="107" class="lb" text-anchor="end">Stalwart</text>
+<rect x="160" y="95" width="89.9" height="18" fill="#7c3aed" rx="2"/>
+<rect x="160" y="95" width="89.9" height="18" fill="url(#hatch)" rx="2"/>
+<line x1="249.1" x2="250.4" y1="104.0" y2="104.0" class="wh"/>
+<line x1="249.1" x2="249.1" y1="99.0" y2="109.0" class="wh"/>
+<line x1="250.4" x2="250.4" y1="99.0" y2="109.0" class="wh"/>
+<text x="256.4" y="108" class="val">780</text>
+</svg></div></div><p>With 4 or 8 workers durable v4 delivers about the same (844 and 877 msg/s for 1 account, 995 and 987 for 8) at less CPU per message (3.4 and 4.8 ms for 1 account against 7.0 with 16) and less memory (1.3 and 1.4 GB). With <code>fsync = false</code> and 4 workers (4 store processes), v4 delivers faster still — 1,902 msg/s for 1 account (3.20 ms CPU, 1,582 MB) and 1,694 msg/s for 8 accounts (4.05 ms CPU, 1,462 MB) — because 4 workers contend less on the catalog and store processes.</p>
+<details><summary>Table: median (min–max)</summary><table><thead><tr><th>server</th><th>accepted msg/s</th><th>delivered msg/s</th><th>p99 ms</th><th>CPU ms/msg</th><th>peak MB</th></tr></thead><tbody><tr><td>haraka-v4</td><td>1,168 (568–1,176)</td><td>1,073 (517–1,083)</td><td>86.0 (83.6–188)</td><td>7.77 (7.64–8.54)</td><td>2,251 (1,998–2,267)</td></tr><tr><td>haraka-v4-nofsync</td><td>1,826 (1,772–1,832)</td><td>1,661 (1,617–1,670)</td><td>62.2 (61.2–65.8)</td><td>8.20 (8.14–8.61)</td><td>2,386 (2,380–2,401)</td></tr><tr><td>stalwart</td><td>10,783 (10,638–10,936)</td><td>7,125 (7,045–7,252)</td><td>7.38 (7.28–7.48)</td><td>1.62 (1.60–1.66)</td><td>780 (773–784)</td></tr></tbody></table></details></section><section class="scen" id="imap">
 <h3>IMAP: imaptest stress, 10 clients, 300 s</h3><p>v4: the <code>haraka</code> daemon (<code>@haraka/auth</code>, <code>store</code>, <code>@haraka/imap</code>; store-sqlite, blob-pack, FTS5), 16 workers, the accounts' passwords stored with v4's default scrypt hash.</p>
 <div class="charts"><div class="chart"><svg viewBox="0 0 580 144" width="100%" role="img" aria-label="imaptest commands/s (higher is better)">
 <text x="0" y="18" class="ct">imaptest commands/s (higher is better)</text>
@@ -765,15 +824,15 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:8px;paddin
 <text x="205.7" y="108" class="val">405</text>
 </svg></div></div><p>Stalwart's imaptest run reports ~190,000 error lines in 300 s; its commands per second are not comparable. Every server verifies the password hash at each LOGIN, which imaptest repeats constantly: Dovecot and Stalwart Argon2id, v4 scrypt (N = 2^15). Dovecot syncs every change (<code>mail_fsync = optimized</code>).</p>
 <details><summary>Table: median (min–max)</summary><table><thead><tr><th>server</th><th>commands/s</th><th>errors</th><th>CPU ms/command</th><th>peak MB</th></tr></thead><tbody><tr><td>haraka-v4</td><td>673 (672–676)</td><td>0 (0–0)</td><td>12.0 (12.0–12.1)</td><td>2,829 (2,803–2,832)</td></tr><tr><td>dovecot</td><td>150 (89.1–168)</td><td>0 (0–0)</td><td>8.88 (8.01–9.12)</td><td>111 (110–113)</td></tr><tr><td>stalwart</td><td>2,534 (2,459–2,607)</td><td>192,123 (186,320–198,060)</td><td>3.82 (3.71–3.94)</td><td>405 (387–408)</td></tr></tbody></table></details></section>
-<h2 id="reading">Reading it</h2><ul><li><strong>Haraka v4 against v3.</strong> Like for like (no fsync, 16 workers each): relay 2.2× (7,031 vs 3,267 msg/s), STARTTLS 1.3× (2,563 vs 2,035), drain 2.7× (11,561 vs 4,287). With v4's durable default, v4 drains 1.9× v3 (8,071) and relays at 0.75× v3's rate (2,436 vs 3,267) and 0.91× in STARTTLS (1,845 vs 2,035), while v3 writes nothing durably. Memory: 1.8–2.1 GB against v3's 1.8–2.9 GB.</li><li><strong>Against Postfix</strong> (durable): Postfix relays 1.6× v4's durable rate (3,825 vs 2,436) and drains 1.08× (8,734 vs 8,071), at less than half v4's CPU per message and an eighth of its memory (214 MB vs 1.8 GB). v4 takes 1.8× the STARTTLS sessions (1,845 vs 1,002 msg/s).</li><li><strong>Against KumoMTA</strong> (durable): v4 relays 1.9× (2,436 vs 1,267), takes 1.4× the STARTTLS sessions (1,845 vs 1,362) and drains faster (KumoMTA's drain is bimodal here); KumoMTA uses less CPU per relayed message (2.1 vs 3.2 ms) and a fifteenth of the memory.</li><li><strong>Against Stalwart</strong> (Stalwart does not sync): Stalwart accepts 24,000 (1 account) and 10,800 (8 accounts) mailbox messages per second and delivers 1,263 and 7,125; v4 (durable) accepts 890 and 1,168 and delivers 818 and 1,073, at 4–5× Stalwart's CPU per message. Stalwart's relay delivers 6,265 msg/s to the sink, v4 without fsync 6,700.</li><li><strong>IMAP:</strong> v4 sustains 673 imaptest commands/s without errors, Dovecot 150, through each server's own daemon with hashed passwords; v4 uses more CPU per command (12.0 vs 8.9 ms) and 2.8 GB against Dovecot's 111 MB. Stalwart's run is not comparable (errors).</li><li><strong>Publishable:</strong> v3 (every row), KumoMTA (relay, STARTTLS, drain), Postfix (STARTTLS, drain), Dovecot (IMAP rate), each with its CPU and memory columns. Not in v4's favour: Postfix's durable relay rate, every memory and CPU comparison with Postfix, KumoMTA and Dovecot, and the mailbox rows against Stalwart. A v4 mailbox row with <code>store.ini fsync = false</code>, like for like with Stalwart, is not measured yet.</li></ul>
-<h2 id="caveats">Caveats: what favours whom</h2><ul><li><strong>Durability differs.</strong> Stalwart (no documented setting; its RocksDB WAL is written without a sync) and Haraka v3 (its queue never fsyncs) acknowledge mail before it is on disk. On gp3 a sync costs about a millisecond, so every relay and mailbox row favours them against Postfix, KumoMTA, Dovecot and Haraka v4. The <code>haraka-v4-nofsync</code> rows use v4's <code>queue.ini fsync = false</code> (docs/guide, Durability: a power loss can lose accepted mail, a process crash cannot).</li><li><strong>Two runs on two instance pairs.</strong> The competitor rows (5 repetitions) and the v4 rows (3) ran three hours apart on different c7i.4xlarge pairs in the same AZ; the same server varied by up to a few per cent between such runs.</li><li><strong>Logging differs.</strong> Haraka v3 and v4 log at <code>warn</code>; Postfix, Stalwart and Dovecot log every message at their defaults; KumoMTA writes no delivery logs. This favours Haraka and KumoMTA. (v4 at <code>info</code>: +3–10 % CPU per message, RESULTS.md.)</li><li><strong>v4's outbound drain starts from a pre-filled queue</strong> (no <code>hold</code> that works with workers); the others are filled over SMTP while held. <code>drain_s</code> counts from the first delivery for every server; the <code>inject</code> metric is missing for v4.</li><li><strong>Password hashing differs:</strong> v4 scrypt (N = 2^15, its default), Dovecot and Stalwart Argon2id with their defaults.</li><li>Full-text indexing is on in Stalwart, Dovecot and v4 (FTS5) in the mailbox and IMAP rows.</li><li>KumoMTA relays a multi-recipient message as one delivery per recipient; every bench message has one recipient.</li><li>The relays deliver to the sink in cleartext; the TLS rows measure inbound STARTTLS only.</li><li>One instance type, network storage (gp3). Local NVMe, more cores or another CPU would move the numbers, and not equally for every server.</li><li>The load generator is Node (<code>bench/smtpgen</code>): it can limit the fastest servers. Its own CPU is on the other box.</li></ul>
-<h2 id="method">Method</h2><ul><li>Hardware: two c7i.4xlarge (Intel Xeon Platinum 8488C, 16 vCPU, 32 GiB, non-burstable) in one cluster placement group in us-east-2a; Ubuntu 24.04, kernel 7.0.0-1018-aws; each with a 100 GB gp3 data volume (6,000 IOPS, 400 MB/s, ext4, <code>noatime</code>). One box runs the server under test, the other the load generator, the SMTP sink and imaptest.</li><li>One server at a time, a fresh server and data directory per run, median and min–max. Competitors: run hv4b-20261202T003446Z (2026-12-02 00:38–03:28 UTC), 5 repetitions with the server order rotated. Haraka v4: run hv4b-20261202T131737Z (13:17–14:05 UTC), 3 repetitions, on a new pair of the same instance type.</li><li>The same load generator (<code>bench/smtpgen</code>, Node) and the same messages for every server; every message has its own Message-ID. Relays deliver to one sink on the load generator (the v4 SMTP engine, PIPELINING, no TLS).</li><li>CPU: the server container's cgroup <code>cpu.stat usage_usec</code> (every process of the server, exited ones too). Memory: peak cgroup <code>anon</code> bytes sampled every 0.5 s.</li><li>Durability: every server syncs accepted mail before its 250, as its documentation describes, except where noted (table below, checked with strace). No spam, DKIM, DMARC or antivirus filtering anywhere. STARTTLS rows use the same self-signed X.509 v3 certificate. Each server is tuned per its own published performance documentation (settings and links in COMPETITORS.md) and may use every core.</li><li>Versions: Haraka v4 at 7af3e79 (main with every fix of 2026-12-02), Haraka v3.4.2 (npm), Node 24.22.1 for both (container <code>node:24.22.1-bookworm-slim</code>); Postfix 3.8.6-1ubuntu0.1; KumoMTA 2026.09.29-b90d8bc1; Stalwart v1.2.2; Dovecot 2.4.5; imaptest (<code>dovecot/imaptest</code>, pinned digest).</li></ul>
-<table><thead><tr><th>server</th><th>syncs before 250</th><th>workers</th></tr></thead><tbody><tr><td>Haraka v4</td><td>yes (<code>queue.ini</code> and <code>store.ini</code> <code>fsync = true</code>, the defaults)</td><td><code>smtp.ini nodes=cpus</code> (16); mailbox and IMAP: 4 store processes</td></tr><tr><td>Haraka v4, <code>nofsync</code> row</td><td><strong>no</strong>: <code>queue.ini</code> <code>fsync = false</code> (docs/guide, Durability)</td><td>as v4</td></tr><tr><td>Haraka v3.4.2</td><td><strong>no</strong>: its queue cannot fsync</td><td><code>nodes=cpus</code> (16)</td></tr><tr><td>Postfix</td><td>yes (1 fsync per message)</td><td>its default process model (one <code>smtpd</code> per connection)</td></tr><tr><td>KumoMTA</td><td>yes (LocalDisk spool, <code>flush = true</code>)</td><td>its default threads (one per core)</td></tr><tr><td>Stalwart</td><td><strong>no</strong>: no documented setting, RocksDB WAL not synced</td><td>one Tokio worker per core</td></tr><tr><td>Dovecot (IMAP only)</td><td>yes (LMTP: fsync + fdatasync)</td><td>its default</td></tr></tbody></table>
-<h2>Spend</h2><p>Nine runs on EC2 so far, 2 × c7i.4xlarge each (USD 0.714/h): USD 10.29 in all, plus a few cents of gp3; the latest, hv4b-20261202T131737Z, 48 minutes, USD 1.14. Every instance, volume, security group, placement group and key pair was deleted; <code>describe-instances</code> and <code>describe-volumes</code> with tag <code>Project=haraka-v4-bench</code> returned none after each run.</p>
+<h2 id="reading">Reading it</h2><ul><li><strong>Haraka v4 against v3.</strong> Like for like (no fsync, 16 workers each): relay 2.2× (7,031 vs 3,267 msg/s), STARTTLS 1.3× (2,563 vs 2,035), drain 2.7× (11,561 vs 4,287). With v4's durable default, v4 drains 1.9× v3 (8,071) and relays at 0.75× v3's rate (2,436 vs 3,267) and 0.91× in STARTTLS (1,845 vs 2,035), while v3 writes nothing durably. Memory: 1.8–2.1 GB against v3's 1.8–2.9 GB.</li><li><strong>Against Postfix</strong> (durable): Postfix relays 1.6× v4's durable rate (3,825 vs 2,436) and drains 1.08× (8,734 vs 8,071), at less than half v4's CPU per message and an eighth of its memory (214 MB vs 1.8 GB). v4 takes 1.8× the STARTTLS sessions (1,845 vs 1,002 msg/s).</li><li><strong>Against KumoMTA</strong> (durable): v4 relays 1.9× (2,436 vs 1,267), takes 1.4× the STARTTLS sessions (1,845 vs 1,362) and drains faster (KumoMTA's drain is bimodal here); KumoMTA uses less CPU per relayed message (2.1 vs 3.2 ms) and a fifteenth of the memory.</li><li><strong>Against Stalwart</strong> (Stalwart does not sync): Stalwart accepts 24,000 (1 account) and 10,800 (8 accounts) mailbox messages per second and delivers 1,263 and 7,125. Like for like (<code>fsync = false</code>, 16 workers), v4 delivers 1,462 msg/s for 1 account (1.16× Stalwart; 1,902 msg/s with 4 workers, 1.51×) and 1,661 msg/s for 8 accounts (0.23× Stalwart; 1,694 with 4 workers), at 4–5× Stalwart's CPU per message (2–2.5× with 4 workers). Durable v4 delivers 818 and 1,073 msg/s. Stalwart's relay delivers 6,265 msg/s to the sink, v4 without fsync 6,700.</li><li><strong>IMAP:</strong> v4 sustains 673 imaptest commands/s without errors, Dovecot 150, through each server's own daemon with hashed passwords; v4 uses more CPU per command (12.0 vs 8.9 ms) and 2.8 GB against Dovecot's 111 MB. Stalwart's run is not comparable (errors).</li><li><strong>Publishable:</strong> v3 (every row), KumoMTA (relay, STARTTLS, drain), Postfix (STARTTLS, drain), Dovecot (IMAP rate), and Stalwart's 1-account mailbox delivery and relay delivery like for like (<code>fsync = false</code>), each with its CPU and memory columns. Not in v4's favour: Postfix's durable relay rate, every memory and CPU comparison with Postfix, KumoMTA and Dovecot, Stalwart's 8-account mailbox rate, and Stalwart's SMTP acceptance rate and CPU/memory.</li></ul>
+<h2 id="caveats">Caveats: what favours whom</h2><ul><li><strong>Durability differs.</strong> Stalwart (no documented setting; its RocksDB WAL is written without a sync) and Haraka v3 (its queue never fsyncs) acknowledge mail before it is on disk. On gp3 a sync costs about a millisecond, so every relay and mailbox row favours them against Postfix, KumoMTA, Dovecot and Haraka v4. The <code>haraka-v4-nofsync</code> rows use v4's <code>queue.ini</code> and <code>store.ini</code> <code>fsync = false</code> settings (docs/guide, Durability: a power loss can lose accepted mail, a process crash cannot).</li><li><strong>Separate runs on separate instance pairs.</strong> The competitor rows (5 repetitions) and the v4 runs (3 each) ran on different c7i.4xlarge pairs in the same AZ; the same server varied by up to a few per cent between such runs.</li><li><strong>Logging differs.</strong> Haraka v3 and v4 log at <code>warn</code>; Postfix, Stalwart and Dovecot log every message at their defaults; KumoMTA writes no delivery logs. This favours Haraka and KumoMTA. (v4 at <code>info</code>: +3–10 % CPU per message, RESULTS.md.)</li><li><strong>v4's outbound drain starts from a pre-filled queue</strong> (no <code>hold</code> that works with workers); the others are filled over SMTP while held. <code>drain_s</code> counts from the first delivery for every server; the <code>inject</code> metric is missing for v4.</li><li><strong>Password hashing differs:</strong> v4 scrypt (N = 2^15, its default), Dovecot and Stalwart Argon2id with their defaults.</li><li>Full-text indexing is on in Stalwart, Dovecot and v4 (FTS5) in the mailbox and IMAP rows.</li><li>KumoMTA relays a multi-recipient message as one delivery per recipient; every bench message has one recipient.</li><li>The relays deliver to the sink in cleartext; the TLS rows measure inbound STARTTLS only.</li><li>One instance type, network storage (gp3). Local NVMe, more cores or another CPU would move the numbers, and not equally for every server.</li><li>The load generator is Node (<code>bench/smtpgen</code>): it can limit the fastest servers. Its own CPU is on the other box.</li></ul>
+<h2 id="method">Method</h2><ul><li>Hardware: two c7i.4xlarge (Intel Xeon Platinum 8488C, 16 vCPU, 32 GiB, non-burstable) in one cluster placement group in us-east-2a; Ubuntu 24.04, kernel 7.0.0-1018-aws; each with a 100 GB gp3 data volume (6,000 IOPS, 400 MB/s, ext4, <code>noatime</code>). One box runs the server under test, the other the load generator, the SMTP sink and imaptest.</li><li>One server at a time, a fresh server and data directory per run, median and min–max. Competitors: run hv4b-20261202T003446Z (2026-12-02 00:38–03:28 UTC), 5 repetitions with the server order rotated. Haraka v4: runs hv4b-20261202T131737Z (13:17–14:05 UTC) and hv4b-20261202T173952Z (17:39–18:09 UTC, <code>haraka-v4-nofsync</code> mailbox rows and relay check), 3 repetitions each, on new pairs of the same instance type.</li><li>The same load generator (<code>bench/smtpgen</code>, Node) and the same messages for every server; every message has its own Message-ID. Relays deliver to one sink on the load generator (the v4 SMTP engine, PIPELINING, no TLS).</li><li>CPU: the server container's cgroup <code>cpu.stat usage_usec</code> (every process of the server, exited ones too). Memory: peak cgroup <code>anon</code> bytes sampled every 0.5 s.</li><li>Durability: every server syncs accepted mail before its 250, as its documentation describes, except where noted (table below, checked with strace). No spam, DKIM, DMARC or antivirus filtering anywhere. STARTTLS rows use the same self-signed X.509 v3 certificate. Each server is tuned per its own published performance documentation (settings and links in COMPETITORS.md) and may use every core.</li><li>Versions: Haraka v4 at 7af3e79 (and b1a568e for the <code>haraka-v4-nofsync</code> mailbox rows; main with every fix of 2026-12-02), Haraka v3.4.2 (npm), Node 24.22.1 for both (container <code>node:24.22.1-bookworm-slim</code>); Postfix 3.8.6-1ubuntu0.1; KumoMTA 2026.09.29-b90d8bc1; Stalwart v1.2.2; Dovecot 2.4.5; imaptest (<code>dovecot/imaptest</code>, pinned digest).</li></ul>
+<table><thead><tr><th>server</th><th>syncs before 250</th><th>workers</th></tr></thead><tbody><tr><td>Haraka v4</td><td>yes (<code>queue.ini</code> and <code>store.ini</code> <code>fsync = true</code>, the defaults)</td><td><code>smtp.ini nodes=cpus</code> (16); mailbox and IMAP: 4 store processes</td></tr><tr><td>Haraka v4, <code>nofsync</code> row</td><td><strong>no</strong>: <code>queue.ini</code> and <code>store.ini</code> <code>fsync = false</code> (docs/guide, Durability)</td><td>as v4</td></tr><tr><td>Haraka v3.4.2</td><td><strong>no</strong>: its queue cannot fsync</td><td><code>nodes=cpus</code> (16)</td></tr><tr><td>Postfix</td><td>yes (1 fsync per message)</td><td>its default process model (one <code>smtpd</code> per connection)</td></tr><tr><td>KumoMTA</td><td>yes (LocalDisk spool, <code>flush = true</code>)</td><td>its default threads (one per core)</td></tr><tr><td>Stalwart</td><td><strong>no</strong>: no documented setting, RocksDB WAL not synced</td><td>one Tokio worker per core</td></tr><tr><td>Dovecot (IMAP only)</td><td>yes (LMTP: fsync + fdatasync)</td><td>its default</td></tr></tbody></table>
+<h2>Spend</h2><p>Ten runs on EC2 so far, 2 × c7i.4xlarge each (USD 0.714/h): USD 11.00 in all, plus a few cents of gp3; the latest, hv4b-20261202T173952Z, 30 minutes, USD 0.71. Every instance, volume, security group, placement group and key pair was deleted; <code>describe-instances</code> and <code>describe-volumes</code> with tag <code>Project=haraka-v4-bench</code> returned none after each run.</p>
 <h2>Re-run</h2><pre><code>AWS_PROFILE=… AWS_REGION=… BENCH_STEPS=compare bench/ec2/run.sh
 # one compare.sh run per line of BENCH_COMPARE_ENV, LABEL to tell settings apart, e.g.:
 #   SERVERS=&#x27;haraka-v4 haraka-v4-nofsync&#x27; ROWS=&#x27;relay-2k-c50 relay-2k-1msg-starttls-c50 outbound-drain&#x27; REPS=3
-#   SERVERS=haraka-v4 ROWS=&#x27;mailbox-1 mailbox-8&#x27; HARAKA_NODES=cpus STORE_PROCESSES=4 LABEL=-n16-sp4
+#   SERVERS=&#x27;haraka-v4 haraka-v4-nofsync&#x27; ROWS=&#x27;mailbox-1 mailbox-8&#x27; HARAKA_NODES=cpus STORE_PROCESSES=4 LABEL=-n16-sp4
 #   SERVERS=haraka-v4 ROWS=imap-stress HARAKA_NODES=cpus STORE_PROCESSES=4 LABEL=-n16
 </code></pre>
 <p class="note">Generated from <a href="COMPARISON.md">COMPARISON.md</a>.</p>
