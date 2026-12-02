@@ -102,7 +102,10 @@ export async function runSmoke(image: string): Promise<SmokeStep[]> {
           ['MAIL FROM:<admin@example.test>', /^250 /m],
           ['RCPT TO:<postmaster@example.test>', /^250 /m],
           ['DATA', /^354 /m],
-          ['Subject: docker smoke\r\n\r\nhello\r\n.', /^250 /m],
+          [
+            'From: admin@example.test\r\nTo: postmaster@example.test\r\nSubject: docker smoke\r\n\r\nhello\r\n.',
+            /^250 /m,
+          ],
         ],
         /^220 /m,
       )

@@ -191,7 +191,7 @@ export function formatParams(params: JCalParameters, skip?: string): string {
   return out
 }
 
-function formatValues(name: string, type: string, values: readonly JCalValue[]): string {
+function formatValues(type: string, values: readonly JCalValue[]): string {
   if (Array.isArray(values[0]) && type !== 'period') {
     const parts = values[0] as readonly JCalValue[]
     return parts.map((p) => formatIcalValue(type, p)).join(';')
@@ -200,13 +200,13 @@ function formatValues(name: string, type: string, values: readonly JCalValue[]):
 }
 
 /** The value as written in iCalendar, before escaping is undone: the UUIDv5 name of draft-ietf-calext-jscalendar-icalendar §2.1.4. */
-export const icalValueText = (prop: JCalProperty): string => formatValues(prop[0], prop[2], prop.slice(3))
+export const icalValueText = (prop: JCalProperty): string => formatValues(prop[2], prop.slice(3))
 
 export function formatIcalProperty(prop: JCalProperty): string {
   const [name, params, type, ...values] = prop
   const defaultType = ICAL_DEFAULT_TYPES.get(name)
   const valueParam = type === 'unknown' || type === defaultType ? '' : `;VALUE=${type.toUpperCase()}`
-  return foldLine(`${name.toUpperCase()}${formatParams(params)}${valueParam}:${formatValues(name, type, values)}`)
+  return foldLine(`${name.toUpperCase()}${formatParams(params)}${valueParam}:${formatValues(type, values)}`)
 }
 
 function formatComponent(comp: JCalComponent, out: string[]): void {
