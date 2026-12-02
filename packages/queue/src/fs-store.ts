@@ -54,7 +54,8 @@ export interface FsQueueStoreOptions {
    * The workers of `smtp.ini nodes > 0` split the queue: this store leases, announces and expires only the items whose
    * id hashes to `index` of `count` (`partitionOf`), and its watch and rescans index only those, so no worker reads
    * every other worker's changes. An item another store enqueues reaches its owner through the watch (or the next
-   * rescan). Admin calls (`list`, `stats`, `get`, `remove`, `retryNow`, `quarantine`) read the whole directory.
+   * rescan). Leases are held in memory as with `exclusive`, as no other store leases these items. Admin calls (`list`,
+   * `stats`, `get`, `remove`, `retryNow`, `quarantine`) read the whole directory.
    */
   readonly partition?: { readonly index: number; readonly count: number }
   /** Full rescan interval that heals missed watch events; 0 = never. Default 30 s. */
@@ -1141,8 +1142,8 @@ export class FsQueueStore implements QueueStore {
         const expiresAt = this.#clock.now() + leaseMs
         const t = token()
         const patch: Patch = { state: 'L', expires: expiresAt, token: t }
-        if (this.#exclusive) {
-          // in memory only: the file keeps its ready name, which no other process reads
+        if (this.#exclusive || this.#partition) {
+          // in memory only: the file keeps its ready name, which no other process leases
           this.#apply(e, e.file, patch)
           this.#expiryAt = Math.min(this.#expiryAt, expiresAt)
         } else if (!(await this.#rename(e, patch))) return

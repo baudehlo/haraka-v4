@@ -553,7 +553,7 @@ test('the lease index rebuilds when re-indexed entries pile up stale slots', () 
   }))
 
 test('partitioned stores (smtp.ini nodes > 0): each leases its own share, learns a peer enqueue by the watch', () =>
-  withDir(async ({ open }) => {
+  withDir(async ({ dir, open }) => {
     const a = await open({ partition: { index: 0, count: 2 } })
     const b = await open({ partition: { index: 1, count: 2 } })
     const woke = { a: 0, b: 0 }
@@ -572,6 +572,8 @@ test('partitioned stores (smtp.ini nodes > 0): each leases its own share, learns
     const lb = await b.lease(remote('x.example'), 100, 60_000)
     assert.deepEqual(la.map((l) => l.item.id).sort(), mine.a.map((i) => i.id).sort())
     assert.deepEqual(lb.map((l) => l.item.id).sort(), mine.b.map((i) => i.id).sort())
+    // no other store leases a partition's items: leases stay in memory, the files keep their ready names
+    assert.ok((await files(dir)).every((f) => parseName(f)?.kind !== 'native' || f.includes('_R_')))
     for (const l of lb) await b.complete(l, l.item.rcpts.map(delivered))
     // admin calls see the whole directory, whichever store answers
     assert.equal((await a.stats()).items, mine.a.length)

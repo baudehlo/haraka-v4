@@ -25,8 +25,10 @@ deliver step lease from it.
   directory fsync.
 - `partition: { index, count }` (the workers of `nodes` > 0): the store leases, announces and expires only the items
   whose id hashes to its index (`partitionOf`, FNV-1a), and its watch and rescans skip the others by name, so a change
-  costs only its owner a read. An item another worker enqueues reaches its owner through the watch. Admin calls read
-  the whole directory. A dead worker's items wait for its restart (the supervisor restarts the same index).
+  costs only its owner a read. Leases stay in memory as with `exclusive` (after a worker crash its leased items are
+  ready again, with no `deferred` for the lost attempt). An item another worker enqueues reaches its owner through the
+  watch. Admin calls read the whole directory. A dead worker's items wait for its restart (the supervisor restarts the
+  same index).
 - `holdUntil` on an item keeps it from being leased before that time.
 
 ## Public API
