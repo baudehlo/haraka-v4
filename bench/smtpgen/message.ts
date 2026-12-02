@@ -1,7 +1,13 @@
+/** Message-ID local part width: room for a per-transaction id (`withMessageId`) */
+export const ID_LENGTH = 16
+
 const line = 'The quick brown fox jumps over the lazy dog. 0123456789 abcdefghijklmnop'
 
 /** a 2 KB-class text message up to 4 KiB, above that multipart with a base64 attachment (05 §1) */
-export function makeMessage(bytes: number, id = Math.random().toString(36).slice(2)): Buffer {
+export function makeMessage(
+  bytes: number,
+  id = Math.random().toString(36).slice(2).padEnd(ID_LENGTH, '0').slice(0, ID_LENGTH),
+): Buffer {
   const hdr = [
     'From: Sender <sender@example.net>',
     'To: Rcpt <user@example.com>',
@@ -37,4 +43,15 @@ export function makeMessage(bytes: number, id = Math.random().toString(36).slice
     '',
   ]
   return Buffer.from([...hdr, ...textPart, ...att].join('\r\n'))
+}
+
+let seq = 0
+/**
+ * The message with a Message-ID of its own, same size: some servers drop a second message with a Message-ID they
+ * have seen. Returns three slices (no copy of the body).
+ */
+export function withMessageId(msg: Buffer): Buffer[] {
+  const at = msg.indexOf('Message-ID: <') + 13
+  const id = `${process.pid.toString(36)}.${(seq++).toString(36)}`.padStart(ID_LENGTH, '0').slice(-ID_LENGTH)
+  return [msg.subarray(0, at), Buffer.from(id), msg.subarray(at + ID_LENGTH)]
 }

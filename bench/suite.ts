@@ -185,6 +185,8 @@ export function outboundRunner(run: OutboundRun = outbound): AreaRunner {
   const variants = [
     { target: 'v3', scenario: 'fs-queue', argv: ['--only', 'v3'] },
     { target: 'v4', scenario: 'fs-queue', argv: ['--only', 'v4', '--queue', 'fs'] },
+    // like for like with v3's queue, which never fsyncs; v4 ships with fsync on
+    { target: 'v4', scenario: 'fs-queue-nofsync', argv: ['--only', 'v4', '--queue', 'fs-nofsync'] },
     { target: 'v4', scenario: 'memory-queue', argv: ['--only', 'v4', '--queue', 'memory'] },
   ]
   return {
@@ -207,22 +209,28 @@ export function outboundRunner(run: OutboundRun = outbound): AreaRunner {
 }
 
 export function mailboxRunner(run: typeof runMailbox = runMailbox, port = 40700): AreaRunner {
+  // queue fsync off: a diagnostic row that shows what the queue's device flushes cost (v4 ships with fsync on)
+  const variants = [1, 8].flatMap((accounts) => [
+    { accounts, queueFsync: true, scenario: `${accounts}-account` },
+    { accounts, queueFsync: false, scenario: `${accounts}-account-queue-nofsync` },
+  ])
   return {
     perRep: true,
     async run({ opt, log }, rep) {
       const out: Sample[] = []
-      for (const accounts of order([1, 8], rep)) {
-        log.write(`suite: mailbox ${accounts} accounts rep ${rep}\n`)
-        const base = { area: 'mailbox' as const, scenario: `${accounts}-account`, target: 'v4', rep }
+      for (const v of order(variants, rep)) {
+        log.write(`suite: mailbox ${v.scenario} rep ${rep}\n`)
+        const base = { area: 'mailbox' as const, scenario: v.scenario, target: 'v4', rep }
         try {
           const r = await run(
             {
-              accounts,
+              accounts: v.accounts,
               conns: 50,
               size: 4096,
               duration: opt.mailboxSeconds,
               procs: 2,
               storeProcesses: 2,
+              queueFsync: v.queueFsync,
               port,
               drainMs: 300_000,
             },

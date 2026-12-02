@@ -69,6 +69,8 @@ interface Entry {
   bodyOffset: number
   /** onReady has fired for the item's current ready time. */
   announced: boolean
+  /** Bumped each time the entry enters its destination's lease index; older slots are stale. */
+  seq: number
 }
 
 type Patch = Partial<Omit<NativeName, 'id'>>
@@ -92,6 +94,71 @@ const suspendKey = (d: Pick<Destination, 'class' | 'domain'>) => `${d.class}|${d
 const pendingRcpt = (r: QueueRecipient) => r.status === 'pending' || r.status === 'deferred'
 const token = () => randomBytes(9).toString('base64url').replace(/[_-]/g, 'x')
 const escapeHost = (host: string) => host.replace(/\\/g, '\\057').replace(/:/g, '\\072').replace(/_/g, '\\137')
+
+const leaseOrder = (a: Entry, b: Entry) =>
+  b.item.priority - a.item.priority || a.item.queuedAt - b.item.queuedAt || cmp(a.item.id, b.item.id)
+
+/** One entry in a destination's lease index; stale once the entry is indexed again (`seq`) or gone. */
+interface Slot {
+  readonly e: Entry
+  readonly seq: number
+  /** the entry's ready time when it was indexed */
+  readonly next: number
+}
+
+/** A binary heap: `before(a, b)` when `a` comes out first. */
+export class Heap<T> {
+  readonly #a: T[] = []
+  readonly before: (a: T, b: T) => boolean
+
+  constructor(before: (a: T, b: T) => boolean) {
+    this.before = before
+  }
+
+  get size(): number {
+    return this.#a.length
+  }
+
+  peek(): T | undefined {
+    return this.#a[0]
+  }
+
+  push(x: T): void {
+    const a = this.#a
+    a.push(x)
+    for (let i = a.length - 1; i > 0; ) {
+      const p = (i - 1) >> 1
+      if (!this.before(a[i] as T, a[p] as T)) break
+      ;[a[i], a[p]] = [a[p] as T, a[i] as T]
+      i = p
+    }
+  }
+
+  pop(): T | undefined {
+    const a = this.#a
+    const top = a[0]
+    const last = a.pop() as T
+    if (a.length === 0) return top
+    a[0] = last
+    for (let i = 0; ; ) {
+      const l = 2 * i + 1
+      let m = i
+      if (l < a.length && this.before(a[l] as T, a[m] as T)) m = l
+      if (l + 1 < a.length && this.before(a[l + 1] as T, a[m] as T)) m = l + 1
+      if (m === i) break
+      ;[a[i], a[m]] = [a[m] as T, a[i] as T]
+      i = m
+    }
+    return top
+  }
+
+  clear(): void {
+    this.#a.length = 0
+  }
+}
+
+const leaseFirst = (a: Slot, b: Slot) => leaseOrder(a.e, b.e) < 0
+const dueFirst = (a: Slot, b: Slot) => a.next < b.next
 
 function pidAlive(pid: number): boolean {
   try {
@@ -156,6 +223,8 @@ export class FsQueueStore implements QueueStore {
   readonly #mine = new Set<string>()
   /** The entries of each destination, so a lease looks only at its own queue. */
   readonly #byDest = new Map<string, Set<Entry>>()
+  /** Per destination: ready entries by lease order, and those not yet due by time. */
+  readonly #leaseIndex = new Map<string, { readonly ready: Heap<Slot>; readonly later: Heap<Slot> }>()
   /** The earliest lease or commit deadline known; sweeps before it have nothing to do. */
   #expiryAt = Number.POSITIVE_INFINITY
   readonly #warned = new Set<string>()
@@ -323,7 +392,7 @@ export class FsQueueStore implements QueueStore {
 
   /** Reads an entry for `file`, reusing `known`'s content when only the name fields changed. */
   async #load(file: string, parsed: ParsedName, known: Entry | undefined): Promise<Entry | null> {
-    const fields: Omit<Entry, 'item' | 'bodyOffset' | 'announced'> =
+    const fields: Omit<Entry, 'item' | 'bodyOffset' | 'announced' | 'seq'> =
       parsed.kind === 'native'
         ? {
             file,
@@ -346,7 +415,7 @@ export class FsQueueStore implements QueueStore {
             token: '-',
           }
     if (known && known.rev === fields.rev && known.fmt === fields.fmt) {
-      return { ...fields, item: known.item, bodyOffset: known.bodyOffset, announced: false }
+      return { ...fields, item: known.item, bodyOffset: known.bodyOffset, announced: false, seq: 0 }
     }
     const id = parsed.kind === 'native' ? parsed.name.id : parsed.id
     let handle: FileHandle
@@ -365,7 +434,7 @@ export class FsQueueStore implements QueueStore {
           ? decodeNative(json, size - offset)
           : decodeV3(json, size - offset, id, (parsed as { name: V3QueueFileName }).name)
       if (item.id !== id) throw new CorruptFileError(`file holds item ${item.id}`)
-      return { ...fields, item, bodyOffset: offset, announced: false }
+      return { ...fields, item, bodyOffset: offset, announced: false, seq: 0 }
     } catch (err) {
       if (!(err instanceof CorruptFileError) && !(err instanceof SyntaxError)) {
         this.#log.error(`cannot read queue file ${file}, skipped: ${(err as Error).message}`)
@@ -542,6 +611,7 @@ export class FsQueueStore implements QueueStore {
     if (patch.attempts !== undefined) e.attempts = patch.attempts
     if (patch.expires !== undefined) e.expires = patch.expires
     if (patch.token !== undefined) e.token = patch.token
+    this.#index(e)
   }
 
   #put(id: QueueId, entry: Entry): void {
@@ -556,6 +626,33 @@ export class FsQueueStore implements QueueStore {
     }
     set.add(entry)
     if (entry.state === 'L' || entry.state === 'C') this.#expiryAt = Math.min(this.#expiryAt, entry.expires)
+    this.#index(entry)
+  }
+
+  /** Puts a ready (`R`) entry into its destination's lease index. */
+  #index(e: Entry): void {
+    if (e.state !== 'R') return
+    const k = destKey(e.item.destination)
+    let ix = this.#leaseIndex.get(k)
+    if (ix === undefined) {
+      ix = { ready: new Heap(leaseFirst), later: new Heap(dueFirst) }
+      this.#leaseIndex.set(k, ix)
+    }
+    const slot = { e, seq: ++e.seq, next: e.next }
+    ;(e.next <= this.#clock.now() ? ix.ready : ix.later).push(slot)
+    // stale slots are dropped as they come out; rebuild when they pile up
+    const live = this.#byDest.get(k)?.size ?? 0
+    if (ix.ready.size + ix.later.size <= 2 * live + 64) return
+    ix.ready.clear()
+    ix.later.clear()
+    for (const x of this.#byDest.get(k) ?? []) {
+      if (x.state === 'R')
+        (x.next <= this.#clock.now() ? ix.ready : ix.later).push({ e: x, seq: ++x.seq, next: x.next })
+    }
+  }
+
+  #live(s: Slot): boolean {
+    return s.seq === s.e.seq && s.e.state === 'R' && this.#entries.get(s.e.item.id) === s.e
   }
 
   #remove(id: QueueId): void {
@@ -564,7 +661,10 @@ export class FsQueueStore implements QueueStore {
     const k = destKey(old.item.destination)
     const set = this.#byDest.get(k)
     set?.delete(old)
-    if (set?.size === 0) this.#byDest.delete(k)
+    if (set?.size === 0) {
+      this.#byDest.delete(k)
+      this.#leaseIndex.delete(k)
+    }
     this.#entries.delete(id)
   }
 
@@ -939,6 +1039,7 @@ export class FsQueueStore implements QueueStore {
         item,
         bodyOffset: f.header.length,
         announced: false,
+        seq: 0,
       }
       this.#put(item.id, entry)
       items.push(this.#itemOf(entry))
@@ -964,17 +1065,21 @@ export class FsQueueStore implements QueueStore {
     await this.#sweep()
     const now = this.#clock.now()
     if (this.#suspendedUntil(destination, now) !== undefined) return []
-    const candidates = [...(this.#byDest.get(destKey(destination)) ?? [])]
-      .filter((e) => e.state === 'R' && e.next <= now)
-      .sort(
-        (a, b) => b.item.priority - a.item.priority || a.item.queuedAt - b.item.queuedAt || cmp(a.item.id, b.item.id),
-      )
+    // the lease index takes the first `limit` in lease order without walking the backlog
+    const ix = this.#leaseIndex.get(destKey(destination))
+    const picked: Slot[] = []
+    const held: Slot[] = []
+    if (ix) {
+      while ((ix.later.peek()?.next ?? Number.POSITIVE_INFINITY) <= now) ix.ready.push(ix.later.pop() as Slot)
+      while (picked.length < limit && ix.ready.size > 0) {
+        const slot = ix.ready.pop() as Slot
+        if (this.#live(slot)) (this.#locks.has(slot.e.item.id) ? held : picked).push(slot)
+      }
+    }
     const slots: (Lease | undefined)[] = []
     const claims: Promise<void>[] = []
-    for (const e of candidates) {
-      if (claims.length >= limit) break
-      if (this.#locks.has(e.item.id)) continue
-      signal?.throwIfAborted()
+    for (const { e } of picked) {
+      if (signal?.aborted) break
       // the renames of one lease call run in parallel: each is its own claim
       const slot = claims.length
       const claim = this.#withId(e.item.id, async () => {
@@ -994,6 +1099,9 @@ export class FsQueueStore implements QueueStore {
       claims.push(claim)
     }
     const settled = await Promise.allSettled(claims)
+    // what was not leased goes back
+    for (const slot of [...picked, ...held]) if (this.#live(slot)) ix?.ready.push(slot)
+    signal?.throwIfAborted()
     // in candidate order (priority, then age), whatever order the renames finished in
     const leases = slots.filter((l): l is Lease => l !== undefined)
     const failed = settled.find((s) => s.status === 'rejected')
@@ -1008,19 +1116,27 @@ export class FsQueueStore implements QueueStore {
     await this.#ready(signal)
     await this.#sweep()
     const now = this.#clock.now()
-    const out = new Map<string, { destination: Destination; count: number; nextAt: number }>()
-    for (const e of this.#entries.values()) {
-      if (e.state !== 'R') continue
-      const until = this.#suspendedUntil(e.item.destination, now)
-      if (until === null) continue
-      const at = Math.max(e.next, until ?? 0)
-      const k = destKey(e.item.destination)
-      const row = out.get(k) ?? { destination: e.item.destination, count: 0, nextAt: at }
-      if (at <= now) row.count++
-      row.nextAt = Math.min(row.nextAt, at)
-      out.set(k, row)
+    const out: { destination: Destination; count: number; nextAt: number }[] = []
+    // per destination, so the suspension and the key are worked out once, not for every queued item
+    for (const set of this.#byDest.values()) {
+      let destination: Destination | undefined
+      let until: number | null | undefined
+      let count = 0
+      let nextAt = Number.POSITIVE_INFINITY
+      for (const e of set) {
+        if (e.state !== 'R') continue
+        if (destination === undefined) {
+          destination = e.item.destination
+          until = this.#suspendedUntil(destination, now)
+          if (until === null) break
+        }
+        const at = Math.max(e.next, until ?? 0)
+        if (at <= now) count++
+        nextAt = Math.min(nextAt, at)
+      }
+      if (destination !== undefined && until !== null) out.push({ destination, count, nextAt })
     }
-    return [...out.values()].sort((a, b) => a.nextAt - b.nextAt)
+    return out.sort((a, b) => a.nextAt - b.nextAt)
   }
 
   async body(id: QueueId, signal?: Cancellable): Promise<ReadableStream<Uint8Array>> {

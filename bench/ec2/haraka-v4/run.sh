@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Haraka v4 from this tree (packages/haraka/src/cli.ts), no filters. See ../COMPETITORS.md.
+# MODE=relay (default): SMTP in on $SMTP_PORT, FS queue (fsync on), outbound smarthost [relay] to $SINK_HOST:$SINK_PORT.
+# PREFILL=N (relay): the queue holds N messages of PREFILL_SIZE bytes before the start (bench/outbound/v4.ts's way); v4
+# has no hold that works with nodes > 0 (see COMPETITORS.md).
+# MODE=mailbox: bench/mailbox/run.ts's instance (SMTP → queue → deliver → store-sqlite + blob-pack), user0..user7.
+# MODE=imap: conformance/imap/server.ts (the IMAP session over store-sqlite + FTS5, as bench/suite.ts's imaptest),
+# users userN@example.com, LMTP on $LMTP_PORT; it always binds 0.0.0.0.
+source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
+
+# haraka-v4-nofsync/run.sh runs this script as that server, with QUEUE_FSYNC=false
+SERVER="${SERVER:-haraka-v4}"
+NAME="$NAME_PREFIX-$SERVER"
+CLI="$REPO/packages/haraka/src/cli.ts"
+MODE="${MODE:-relay}"
+NODES="${HARAKA_NODES:-cpus}"
+ACCOUNTS=8
+PASSWORD=bench-password-1234
+
+relay_instance() {
+  local inst=$1 cfg="$1/config"
+  require_sink
+  mkdir -p "$cfg"
+  printf 'smtp\noutbound\n' >"$cfg/services"
+  printf 'bench_relay\n' >"$cfg/plugins"
+  echo haraka-v4.bench.test >"$cfg/me"
+  printf '[main]\nlevel=warn\nformat=text\n' >"$cfg/log.ini"
+  printf '[main]\nnodes=%s\nidle_timeout=600s\n[listener:smtp]\nhost=%s\nport=%s\ntls=starttls\nauth=none\nmax_connections=0\nmax_connections_per_ip=0\n' \
+    "$NODES" "$BIND" "$SMTP_PORT" >"$cfg/smtp.ini"
+  printf '[main]\ndir=data/queue\nfsync=%s\n' "${QUEUE_FSYNC:-true}" >"$cfg/queue.ini"
+  printf '[main]\nmax_connections=%s\nmax_per_destination=%s\nlocal_mx_ok=true\n[tls]\nmta_sts=false\n[relay]\nhost=%s\nport=%s\n' \
+    "${OUTBOUND_CONCURRENCY:-50}" "${OUTBOUND_CONCURRENCY:-50}" "$SINK_HOST" "$SINK_PORT" >"$cfg/outbound.ini"
+  printf '[main]\nenabled=false\n' >"$cfg/http.ini"
+  haraka_tls "$cfg"
+  haraka_relay_plugin "$inst/plugins"
+  echo '{"name":"bench-relay","private":true}' >"$inst/package.json"
+  [[ -n "${PREFILL:-}" ]] && prefill "$inst/data/queue" "$PREFILL" "${PREFILL_SIZE:-4096}"
+  run_node "$inst" -- "$CLI" -c "$inst"
+  wait_port "$SMTP_PORT" 60
+  printf '{"server":"%s","mode":"relay","smtp":%d}\n' "$SERVER" "$SMTP_PORT"
+}
+
+# N queue items as bench/outbound/v4.ts writes them: class remote, one recipient each, the durable FS queue.
+prefill() {
+  (cd "$REPO" && node --input-type=module -e "
+    const { createLogger } = await import('@haraka/core')
+    const { createFsQueueStore } = await import('@haraka/queue')
+    const { envelopeAddress } = await import('@haraka/outbound')
+    const { MESSAGE } = await import('./bench/outbound/v4.ts')
+    const log = createLogger({ sinks: [], level: 'warn' }, { scope: 'boot' })
+    const store = createFsQueueStore({ dir: '$1', log, exclusive: true, watch: false })
+    for (let i = 0; i < $2; i++) {
+      await store.enqueue({
+        traceId: 'p' + i, tenant: null, mailFrom: envelopeAddress('bench@src.test'), mailParams: {},
+        rcpts: [{ address: envelopeAddress('u' + i + '@example.com'), params: {},
+          destination: { class: 'remote', domain: 'example.com', transport: 'smtp', relay: null } }],
+        notes: {}, origin: { session: null, txn: null, remoteIp: null, auth: null }, dsn: {},
+        body: new Blob([MESSAGE(i, $3)]).stream(),
+      })
+    }
+    await store.close()")
+}
+
+mailbox_instance() {
+  local inst=$1
+  BENCH_LISTEN_HOST="$BIND" node --input-type=module -e "
+    const { writeMailboxInstance } = await import('$REPO/bench/mailbox/run.ts')
+    writeMailboxInstance('$inst', { accounts: $ACCOUNTS, port: $SMTP_PORT, storeProcesses: ${STORE_PROCESSES:-2} })"
+  run_node "$inst" -- "$CLI" -c "$inst"
+  wait_port "$SMTP_PORT" 60
+  printf '{"server":"haraka-v4","mode":"mailbox","smtp":%d}\n' "$SMTP_PORT"
+}
+
+imap_instance() {
+  local inst=$1 users=""
+  mkdir -p "$inst"
+  for ((i = 0; i < ACCOUNTS; i++)); do users+="${users:+,}user$i@example.com:$PASSWORD"; done
+  run_node "$inst" -- "$REPO/conformance/imap/server.ts" --port "$IMAP_PORT" --lmtp-port "$LMTP_PORT" \
+    --store sqlite --search fts5 --data "$inst" --users "$users" --level warn
+  wait_port "$IMAP_PORT" 60
+  printf '{"server":"haraka-v4","mode":"imap","imap":%d,"lmtp":%d}\n' "$IMAP_PORT" "$LMTP_PORT"
+}
+
+start() {
+  DATA="$(mkdir -p "$1" && cd "$1" && pwd)"
+  stop_container
+  rm -rf "$DATA/haraka"
+  "${MODE}_instance" "$DATA/haraka"
+}
+
+case "${1:-}" in
+  start) start "${2:?usage: run.sh start <datadir>}" ;;
+  stop) stop_container ;;
+  pid) container_pid_of node ;;
+  pids) container_pids ;;
+  *) echo "usage: run.sh start <datadir> | stop | pid | pids" >&2; exit 2 ;;
+esac

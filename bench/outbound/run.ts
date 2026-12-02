@@ -43,7 +43,7 @@ export interface Result {
 
 async function runV4(
   sink: Sink,
-  o: { messages: number; size: number; concurrency: number; queue: 'fs' | 'memory' },
+  o: { messages: number; size: number; concurrency: number; queue: 'fs' | 'fs-nofsync' | 'memory' },
   entry: string,
 ): Promise<Result> {
   const before = await sink.count()
@@ -108,7 +108,7 @@ async function runV3(
 }
 
 /**
- * `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10]`: the same queued messages drained by
+ * `node bench/outbound/run.ts [--messages 2000] [--size 4096] [--concurrency 10] [--queue fs|fs-nofsync|memory]`: the same queued messages drained by
  * v4 outbound and by Haraka v3.4.2 to one v4-engine sink in its own process. v3's time includes its start-up and queue
  * load (it delivers its queue at boot); v4's starts with a filled FS queue.
  */
@@ -130,7 +130,7 @@ export async function main(argv: string[], v3Bin?: string, v4Entry = path.join(h
     messages: Number(values.messages),
     size: Number(values.size),
     concurrency: Number(values.concurrency),
-    queue: values.queue as 'fs' | 'memory',
+    queue: values.queue as 'fs' | 'fs-nofsync' | 'memory',
   }
   const sink = await startSinkProcess()
   try {

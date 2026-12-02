@@ -51,3 +51,41 @@ v4 path that fsyncs per message (FS queue enqueue, complete) is bound by device 
 the queue and shared with every process on the machine. v3 never fsyncs its queue. These numbers are therefore
 reported with the fsync cost named, and the Linux runs (bench/ec2) are the fair comparison. Alternative: none in
 Node short of a native addon. Change: n/a.
+
+## P7. Deliver concurrency default 32
+
+`deliver.ini [main] concurrency` 4 → 32 (and `startLocalDelivery`'s default). Why: each local delivery waits on
+device flushes (blob segment, store commit, queue completion); with 4 in flight the group commits stay small and
+delivery ran at ~100 msg/s while SMTP accepted ~330. 32 gave 233–253 msg/s (fsync on, device-bound here), 64 a little
+more (274–300). Memory: a delivery holds its whole message, so in-flight bytes are up to 32 × the message size (the
+SMTP side caps in-memory bodies at 512 MB). Alternative: a byte budget per worker (the queue item has `size`), more
+code for a case the default handles. Change: `deliver.ini`, or `deliverSchema` in packages/haraka/src/deliver-service.ts.
+
+## P8. FS queue: a lease index per destination; the deliver worker refills from destinations it knows are due
+
+`lease()` takes the first `limit` items from two heaps per destination (ready items by priority, age, id; not-yet-due
+items by time), with stale slots dropped as they come out and a rebuild when they pile up. `ready()` stays an exact
+walk, but the deliver worker calls it only when the destinations it last found due give nothing. Why: both walked
+the whole backlog for every attempt, so a backlog cost O(n) per message (25–34% of the server's CPU with 3,000–20,000
+queued). Alternative: exact per-destination counters kept on every state change (more places to get wrong; `ready()`
+counts are part of the queue contract tests). Change: `#index`/`lease` in packages/queue/src/fs-store.ts, `refill`
+in packages/deliver/src/worker.ts.
+
+## P9. Legacy config reads come from memory while the file's presence is unchanged
+
+haraka-config caches files it found, but for a missing file it re-arms its watcher (`statSync`) on every `get()`.
+`rcpt_to.host_list_base` calls `get('host_list_regex')` per MAIL and haraka-results reads `results.ini` per
+transaction: 30–38% of v4's CPU per message in the SMTP bench. `memoizeConfigReads` (packages/legacy) patches the
+`Config` prototype of the haraka-config copies v4 uses: a result is served from memory while `existsSync` of its
+file(s) gives the same answer as when it was read, and until haraka-config's reload callback fires. A file created
+after a lookup is read at once, as in v3 (the parity test checks this). Alternative: fix it upstream in haraka-config
+(cache the missing state, the watcher already sees a file appear); recommended, and then this patch can go. Change:
+packages/legacy/src/config-memo.ts.
+
+## P10. MailView methods on a shared prototype
+
+`mailView()` returned an object of ~45 closures; every IMAP/POP3/JMAP session holds one. The methods now live once on
+a prototype and the per-view state is one object under a symbol. Idle authenticated IMAP session heap 25.5 → 22.5 KB
+(11-28: 19.1 KB). The rest of the growth since 11-28 (SessionAccounts, listeners, the per-session watch) is not
+addressed. Alternative: one AccountStore and view per account and actor shared by its sessions (bigger change:
+per-view caches would need to be safe to share). Change: packages/store/src/sharing/mail-view.ts.

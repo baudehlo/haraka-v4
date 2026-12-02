@@ -7,11 +7,16 @@ import ipaddr from 'ipaddr.js'
 import ResultStore from 'haraka-results'
 import utils from 'haraka-utils'
 
+import { memoizeConfigReads } from './config-memo.ts'
 import { addLogMethods } from './logger.ts'
 import { newSession, stateAccessors, type SessionState } from './state.ts'
 import { Transaction } from './transaction.ts'
 
 const states = constants.connection.state
+
+const here = createRequire(import.meta.url)
+// haraka-results reads results.ini through its own haraka-config on every `new ResultStore()` (each transaction)
+memoizeConfigReads(createRequire(here.resolve('haraka-results'))('haraka-config'))
 
 type Client = Record<string, any>
 type Server = Record<string, any>
@@ -349,11 +354,14 @@ export interface Connection {
  * install root without its own copy (a v4 install) uses this package's.
  */
 export function projectConfig(root = process.cwd()) {
+  let config: any
   try {
-    return createRequire(`${root}/package.json`)('haraka-config')
+    config = createRequire(`${root}/package.json`)('haraka-config')
   } catch {
-    return createRequire(import.meta.url)('haraka-config')
+    config = here('haraka-config')
   }
+  memoizeConfigReads(config)
+  return config
 }
 
 export function createConnection(client: Client = {}, server: Server = {}, cfg: Cfg = {}) {

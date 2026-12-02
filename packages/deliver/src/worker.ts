@@ -1,5 +1,5 @@
 import { AbortError, type Logger, type Metrics, type Reply } from '@haraka/core'
-import type { AttemptEnd, Lease, QueueItem, QueueRecipient, QueueStore, TrafficClass } from '@haraka/queue'
+import type { AttemptEnd, Destination, Lease, QueueItem, QueueRecipient, QueueStore, TrafficClass } from '@haraka/queue'
 import { deliveryLogContext } from './hooks.ts'
 import type { DeliverService, RecipientOutcome } from './index.ts'
 import { failedDsn, reply } from './replies.ts'
@@ -14,7 +14,7 @@ export interface LocalDeliveryOptions {
   readonly deliver: DeliverService
   /** Process-scoped (`worker:<n>`); attempt lines are bound to queue_id and txn_id. */
   readonly log: Logger
-  /** Attempts in flight at once. Default 4. */
+  /** Attempts in flight at once. Default 32. */
   readonly concurrency?: number
   /** Default 5 minutes. A lease that expires is turned into a deferral by the queue store. */
   readonly leaseMs?: number
@@ -49,7 +49,7 @@ const QUEUE_RETRY_MS = 5000
 export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHandle {
   const { queue, deliver, log } = opts
   const now = opts.now ?? Date.now
-  const concurrency = opts.concurrency ?? 4
+  const concurrency = opts.concurrency ?? 32
   const leaseMs = opts.leaseMs ?? 300_000
   const schedule = opts.retrySchedule ?? LOCAL_RETRY_SCHEDULE
   const classes = new Set(opts.classes ?? ['local'])
@@ -86,7 +86,25 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
       .catch((err: unknown) => crashed('pump', err))
       .finally(() => {
         pumping = false
+        // a kick between the pump's last check and here would otherwise be lost
+        if (again) kick()
       })
+  }
+
+  /**
+   * Destinations the last `ready()` found due. Each finished attempt refills from these first: `ready()` walks the
+   * whole queue, and calling it after every attempt made a backlog cost O(n) per message.
+   */
+  let due: Destination[] = []
+
+  /** Leases from `destinations` while there is room; true when the room is full. */
+  async function refill(destinations: readonly Destination[]): Promise<boolean> {
+    for (const d of destinations) {
+      const room = concurrency - inflight.size
+      if (room <= 0 || stopping) break
+      for (const lease of await queue.lease(d, room, leaseMs, controller.signal)) track(attempt(lease))
+    }
+    return concurrency - inflight.size <= 0
   }
 
   async function pump(): Promise<void> {
@@ -94,16 +112,14 @@ export function startLocalDelivery(opts: LocalDeliveryOptions): LocalDeliveryHan
       again = false
       let next = Number.POSITIVE_INFINITY
       try {
+        if (await refill(due)) continue
+        due = []
         for (const r of await queue.ready(controller.signal)) {
           if (!classes.has(r.destination.class)) continue
-          if (r.nextAt > now()) {
-            next = Math.min(next, r.nextAt)
-            continue
-          }
-          const room = concurrency - inflight.size
-          if (room <= 0 || stopping) break
-          for (const lease of await queue.lease(r.destination, room, leaseMs, controller.signal)) track(attempt(lease))
+          if (r.nextAt > now()) next = Math.min(next, r.nextAt)
+          else due.push(r.destination)
         }
+        await refill(due)
       } catch (err) {
         if (stopping) return
         log.error('local delivery: queue unavailable', err as Error)
