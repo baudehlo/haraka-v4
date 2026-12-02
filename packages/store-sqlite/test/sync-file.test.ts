@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { it } from 'node:test'
 import { createSqliteDriver, startStoreProcesses } from '@haraka/store-sqlite'
 
@@ -40,6 +41,51 @@ it('syncFile through a store process', async () => {
   } finally {
     await client.close()
     await procs.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+/** A WAL-mode file with rows only in its WAL; true once they are in the main file. */
+function walOnly(file: string): { db: DatabaseSync; inMain: () => boolean } {
+  const db = new DatabaseSync(file)
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE t (v); INSERT INTO t VALUES (1)')
+  return {
+    db,
+    inMain: () => {
+      const copy = `${file}.copy`
+      fs.copyFileSync(file, copy)
+      const c = new DatabaseSync(copy)
+      try {
+        return c.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 't'").get()?.n === 1
+      } finally {
+        c.close()
+      }
+    },
+  }
+}
+
+it("checkpointFile copies another SQLite file's WAL into it, in-process and through a store process", async () => {
+  const root = tmp()
+  const driver = createSqliteDriver({ dir: root })
+  const procs = await startStoreProcesses({ dir: path.join(root, 'm'), socketDir: path.join(root, 's'), count: 1 })
+  const client = procs.client()
+  try {
+    for (const [name, checkpoint] of [
+      ['a.sqlite', (f: string) => driver.checkpointFile(f)],
+      ['b.sqlite', (f: string) => client.checkpointFile(f)],
+    ] as const) {
+      const file = path.join(root, name)
+      const w = walOnly(file)
+      assert.equal(w.inMain(), false)
+      await checkpoint(file)
+      await checkpoint(file)
+      assert.equal(w.inMain(), true)
+      w.db.close()
+    }
+  } finally {
+    await client.close()
+    await procs.close()
+    await driver.close()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })

@@ -32,7 +32,15 @@ export interface PackBlobStoreOptions {
    * fsync stream and no COMMIT waits on another process's F_FULLFSYNC.
    */
   readonly sync?: (file: string) => Promise<void>
+  /**
+   * Runs the catalog's WAL checkpoints (a store-sqlite client's `checkpointFile`: in a store process). Given, this
+   * process turns SQLite's automatic checkpoint off, whose page copies and fsyncs ran inside a COMMIT on its event
+   * loop, and asks for one every `CHECKPOINT_EVERY` commits.
+   */
+  readonly checkpoint?: (file: string) => Promise<void>
 }
+
+const CHECKPOINT_EVERY = 256
 
 export interface PackProblem {
   readonly code:
@@ -171,7 +179,23 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
   await fsp.mkdir(segDir, { recursive: true })
   await fsp.mkdir(tmp, { recursive: true })
 
-  const catalog = new Catalog(path.join(dir, 'index.sqlite'))
+  const catalogFile = path.join(dir, 'index.sqlite')
+  const catalog = new Catalog(catalogFile)
+  if (options.checkpoint) catalog.db.exec('PRAGMA wal_autocheckpoint = 0')
+  let commits = 0
+  let checkpointing = false
+  const checkpointSoon = () => {
+    if (!options.checkpoint || ++commits < CHECKPOINT_EVERY || checkpointing) return
+    commits = 0
+    checkpointing = true
+    // a failed checkpoint is tried again after the next CHECKPOINT_EVERY commits; the WAL only grows meanwhile
+    void options
+      .checkpoint(catalogFile)
+      .catch(() => undefined)
+      .finally(() => {
+        checkpointing = false
+      })
+  }
   const owner = `${process.pid}:${BOOT_MS}:${randomUUID()}`
   liveOwners.add(owner)
   const segPath = (id: number) => path.join(segDir, `${String(id).padStart(10, '0')}.seg`)
@@ -256,13 +280,14 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
             : { kind: 'move', id: q.id, offset: offsets[i] as number, from: q.entry.from },
         )
         const seal = end >= segmentBytes
-        const done = catalog.commitBatch(seg.id, seg.size, end, seal, entries, Date.now())
+        const done = await catalog.commitBatchUnblocked(seg.id, seg.size, end, seal, entries, Date.now())
         if (done === null) {
           // Sealed under us by a recovery that judged this process dead: write the batch again elsewhere.
           await dropActive()
           continue
         }
         seg.size = end
+        checkpointSoon()
         if (seal) await dropActive()
         for (const [i, q] of batch.entries()) q.resolve(done[i] as boolean)
         return

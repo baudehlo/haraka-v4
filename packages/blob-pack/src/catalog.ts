@@ -1,5 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { retryBusy } from '@haraka/core'
+
+const BUSY_TIMEOUT_MS = 10_000
+const SQLITE_BUSY = 5
 
 export type SegmentState = 'active' | 'sealed' | 'dead'
 
@@ -94,7 +98,7 @@ export class Catalog {
   constructor(file: string) {
     this.db = new DatabaseSync(file)
     // busy_timeout first: processes opening a new directory together race for the WAL switch and the schema.
-    this.db.exec('PRAGMA busy_timeout = 10000')
+    this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     retryBusy(() => {
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA checkpoint_fullfsync = ON')
       this.db.exec(SCHEMA)
@@ -104,6 +108,11 @@ export class Catalog {
 
   #tx<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE')
+    return this.#commit(fn)
+  }
+
+  /** Runs `fn` in the transaction begun, then commits it; rolls it back if `fn` throws. */
+  #commit<T>(fn: () => T): T {
     try {
       const r = fn()
       this.db.exec('COMMIT')
@@ -111,6 +120,20 @@ export class Catalog {
     } catch (err) {
       this.db.exec('ROLLBACK')
       throw err
+    }
+  }
+
+  /** BEGIN IMMEDIATE without waiting: false while another connection holds the write lock. */
+  #tryBegin(): boolean {
+    this.db.exec('PRAGMA busy_timeout = 0')
+    try {
+      this.db.exec('BEGIN IMMEDIATE')
+      return true
+    } catch (err) {
+      if (((err as { errcode?: number }).errcode ?? 0) % 256 !== SQLITE_BUSY) throw err
+      return false
+    } finally {
+      this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     }
   }
 
@@ -166,16 +189,41 @@ export class Catalog {
     entries: readonly BatchEntry[],
     now: number,
   ): boolean[] | null {
+    return this.#tx(() => this.#batch(segment, from, to, seal, entries, now))
+  }
+
+  /**
+   * `commitBatch` for a catalog several processes write: while another holds the write lock it waits on timers, so
+   * the event loop keeps running. SQLite's busy handler would sleep on the loop (a millisecond and more per wait).
+   */
+  async commitBatchUnblocked(
+    segment: number,
+    from: number,
+    to: number,
+    seal: boolean,
+    entries: readonly BatchEntry[],
+    now: number,
+  ): Promise<boolean[] | null> {
+    for (let wait = 1; !this.#tryBegin(); wait = Math.min(wait * 2, 16)) await sleep(wait)
+    return this.#commit(() => this.#batch(segment, from, to, seal, entries, now))
+  }
+
+  #batch(
+    segment: number,
+    from: number,
+    to: number,
+    seal: boolean,
+    entries: readonly BatchEntry[],
+    now: number,
+  ): boolean[] | null {
     const s = this.#s
-    return this.#tx(() => {
-      if (Number(s.advance.run(to, seal ? 'sealed' : 'active', segment, from).changes) !== 1) return null
-      return entries.map((e) => {
-        if (e.kind === 'move')
-          return Number(s.move.run(segment, e.offset, e.id, e.from.segment, e.from.offset).changes) === 1
-        if (Number(s.insertBlob.run(e.id, segment, e.offset, e.length, now).changes) === 1) return true
-        s.touch.run(now, e.id)
-        return false
-      })
+    if (Number(s.advance.run(to, seal ? 'sealed' : 'active', segment, from).changes) !== 1) return null
+    return entries.map((e) => {
+      if (e.kind === 'move')
+        return Number(s.move.run(segment, e.offset, e.id, e.from.segment, e.from.offset).changes) === 1
+      if (Number(s.insertBlob.run(e.id, segment, e.offset, e.length, now).changes) === 1) return true
+      s.touch.run(now, e.id)
+      return false
     })
   }
 

@@ -369,6 +369,8 @@ export interface StoreClientOptions {
 export interface StoreClient extends MailStoreDriver {
   /** `SqliteDriver.syncFile` in a store process (chosen by the file's hash): a blob-pack `sync`. */
   syncFile(file: string): Promise<void>
+  /** `SqliteDriver.checkpointFile` in a store process (chosen by the file's hash): a blob-pack `checkpoint`. */
+  checkpointFile(file: string): Promise<void>
   /** `SqliteDriver.groupware` in the store process owning each account. */
   readonly groupware: GroupwareDriver
 }
@@ -453,6 +455,8 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
       return { from, to }
     },
     syncFile: (file) => call(conns[shardOf(file as AccountId, conns.length)] as Connection, null, 'syncFile', [file]),
+    checkpointFile: (file) =>
+      call(conns[shardOf(file as AccountId, conns.length)] as Connection, null, 'checkpointFile', [file]),
     async close() {
       for (const c of conns) c.close()
     },

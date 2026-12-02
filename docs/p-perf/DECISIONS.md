@@ -252,8 +252,26 @@ packages/auth/src/directory/postgres.ts, ldap.ts, oidc.ts.
 `PRAGMA data_version` moves (another connection, i.e. another worker or the CLI, committed) or when this connection
 runs any other statement (its own writes, `INSERT … RETURNING`, transactions). The version is read once per loop turn,
 so another process's commit is seen from the next turn. Why: a delivered message read the same domain, principal,
-emails and memberships rows ~30 times. Measured (Linux container, 8 accounts, `search = none`): directory time per
+emails and memberships rows ~30 times. Measured (Linux container, 8 accounts, `search = none`): SQLite directory
+statements per delivered message 29.1 → 0.01, plus 0.7 `data_version` checks (one process, statements counted by
+`StatementSync` in the process); directory time per
 delivered message in the workers 218 → 49 µs (`--cpu-prof`, `nodes=4`); CPU per message `nodes=1` 2.21 → 1.67 ms,
 `nodes=4` 3.20 → 2.53 ms (3 rounds, median). Postgres and LDAP directories are unchanged (LDAP has its own TTL
 cache). Alternative: a cache with a TTL, or per transaction (stale for the TTL; or only within one message). Change:
 `cachedAll` in packages/auth/src/directory/sqlite.ts.
+
+## P28. blob-pack: catalog checkpoints in a store process, lock waits off the loop
+
+With store processes (`[processes] count > 0`), a worker's blob-pack catalog turns SQLite's automatic WAL checkpoint
+off and asks a store process to checkpoint it every 256 commits (`checkpoint` seam, store-sqlite
+`checkpointFile`: a PASSIVE checkpoint there). A batch's catalog commit no longer waits for another process's write
+lock in SQLite's busy handler, which sleeps on the event loop: `commitBatchUnblocked` begins with `busy_timeout = 0`
+and retries on timers (1–16 ms). Why: the automatic checkpoint ran inside a worker's COMMIT, copying pages and syncing
+on the loop that serves SMTP (RESULTS Findings 4: 10–50 ms on macOS). Measured (Linux container, `nodes=4`, 8
+accounts, `--cpu-prof`): catalog blocks over 5 ms in the workers 44 → 13 per run, catalog time per message 227 → 193
+µs, store-process time per message 1,202 → 787 µs (it also has the P25 writes); CPU per message `nodes=4` 3.13 → 2.54
+ms, `nodes=16` 5.5 → 6.0 ms (noise on this machine). Without store processes the catalog checkpoints itself, as
+before. Not done: one catalog writer for all processes (the commits per worker stay; each costs ~35 µs alone, more
+when another process's commit invalidated its page cache). Alternative: checkpoint from a timer in the worker (still
+on its loop). Change: `checkpoint` in packages/blob-pack/src/store.ts, `commitBatchUnblocked` in catalog.ts,
+`checkpointFile` in store-sqlite.
