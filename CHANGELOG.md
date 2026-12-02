@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(haraka): scrape ready workers only, guard IPC send
 - feat(deliver): [vacation] unverified setting
 - perf(store-sqlite): shard blob-pack per store process
+- feat(sieve): add mboxmetadata/servermetadata tests
+- feat(sieve): add redirect :list and redirect-dsn
+- feat(sieve): add pluggable enotify method handlers
 - feat(external): milter client (protocol v6)
 - feat(external): Postfix policy delegation client
 - feat(external): MTA Hooks client (HTTP, NDJSON)
