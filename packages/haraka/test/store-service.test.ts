@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 import { createConfigLoader } from '@haraka/config'
 import { type AccountId, createLogger, type MailboxId } from '@haraka/core'
 import { type ChangeBeacon, type StoreService, storeServiceRef } from '@haraka/store'
-import { startSharedStore } from '../src/store-service.ts'
+import { startSharedStore, unixSocketPathMax } from '../src/store-service.ts'
 import { start } from './support.ts'
 
 const pipes = () => process.getActiveResourcesInfo().filter((r) => r === 'PipeWrap').length
@@ -33,6 +33,39 @@ describe('store service in store processes', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('store sockets', () => {
+  it('refuses a socket path longer than the system allows, naming it and the limit', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-long-sock-'))
+    const socketDir = path.join(dir, 'x'.repeat(110))
+    const store = {
+      main: { driver: 'sqlite', blob: 'memory', search: 'none' },
+      sqlite: { dir: path.join(dir, 'accounts') },
+      processes: { count: 1, socket_dir: socketDir },
+    }
+    try {
+      await assert.rejects(
+        start({ services: ['store'], store }),
+        (err: Error) =>
+          err.message.includes(path.join(socketDir, 'store-0.sock')) &&
+          /over this system's limit of 10[48]/.test(err.message),
+      )
+      await assert.rejects(
+        startSharedStore(
+          createConfigLoader(
+            { kind: 'objects', objects: { store }, env: false },
+            createLogger({ sinks: [] }, { scope: 'config' }),
+          ),
+          dir,
+        ),
+        /socket_dir: socket path .*store-0\.sock is \d+ bytes/,
+      )
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+    assert.deepEqual([unixSocketPathMax('linux'), unixSocketPathMax('darwin')], [108, 104])
   })
 })
 

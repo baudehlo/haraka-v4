@@ -122,9 +122,12 @@ async function registered<T>(
 }
 
 function storeProcessOptions(cfg: StoreSettings, base: string): StoreProcessesOptions {
+  const { socketDir, stores } = sharedPaths(cfg, base)
+  // the store processes listen on these: refuse one the OS would reject
+  stores()
   return {
     dir: path.resolve(base, cfg.sqlite.dir),
-    socketDir: sharedPaths(cfg, base).socketDir,
+    socketDir,
     count: cfg.processes.count,
     fullfsync: cfg.sqlite.fullfsync,
     pageSize: cfg.limits.page_size,
@@ -132,12 +135,26 @@ function storeProcessOptions(cfg: StoreSettings, base: string): StoreProcessesOp
   }
 }
 
+/** `sockaddr_un.sun_path` in bytes: a longer socket path fails at listen with a bare EINVAL. */
+export const unixSocketPathMax = (platform: NodeJS.Platform = process.platform) => (platform === 'linux' ? 108 : 104)
+
+function unixSocket(socket: string): string {
+  const bytes = Buffer.byteLength(socket)
+  const max = unixSocketPathMax()
+  if (bytes > max)
+    throw invalid(
+      `[processes] socket_dir: socket path ${socket} is ${bytes} bytes, over this system's limit of ${max}; set a shorter socket_dir`,
+    )
+  return socket
+}
+
+/** The sockets of the store processes and the notifier hub; each getter refuses a path that is too long. */
 function sharedPaths(cfg: StoreSettings, base: string) {
   const socketDir = path.resolve(base, cfg.processes.socket_dir ?? path.join(cfg.sqlite.dir, '..', 'sockets'))
   return {
     socketDir,
-    stores: storeSockets(socketDir, cfg.processes.count),
-    notifier: path.join(socketDir, 'notifier.sock'),
+    stores: () => storeSockets(socketDir, cfg.processes.count).map(unixSocket),
+    notifier: () => unixSocket(path.join(socketDir, 'notifier.sock')),
   }
 }
 
@@ -155,7 +172,7 @@ export async function startSharedStore(loader: ConfigLoader, root: string): Prom
   const procs = cfg.main.driver === 'sqlite' ? await startStoreProcesses(storeProcessOptions(cfg, root)) : null
   const hub =
     cfg.main.notifier === 'in-process'
-      ? await createIpcNotifierHub({ socketPath: sharedPaths(cfg, root).notifier }).catch(async (err: unknown) => {
+      ? await createIpcNotifierHub({ socketPath: sharedPaths(cfg, root).notifier() }).catch(async (err: unknown) => {
           await procs?.close()
           throw err
         })
@@ -271,7 +288,7 @@ export async function storeService(
         closers.push(() => shareIndex?.close())
         if (shared) {
           const client = createStoreClient({
-            sockets: sharedPaths(cfg, base).stores,
+            sockets: sharedPaths(cfg, base).stores(),
             capabilities: SQLITE_CAPABILITIES,
           })
           driver = client
@@ -348,7 +365,7 @@ export async function storeService(
     const notifier: Notifier =
       cfg.main.notifier === 'in-process'
         ? shared
-          ? createIpcNotifier({ socketPath: sharedPaths(cfg, base).notifier })
+          ? createIpcNotifier({ socketPath: sharedPaths(cfg, base).notifier() })
           : createInProcessNotifier()
         : cfg.main.notifier === 'postgres'
           ? createPostgresNotifier({ connectionString: postgresUrl(cfg, 'notifier'), channel: cfg.postgres.channel })

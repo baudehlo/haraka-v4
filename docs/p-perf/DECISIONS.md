@@ -182,3 +182,13 @@ already the one owner of each account for every worker and cluster node. Not dur
 messages can be `\Recent` again, as before. Alternative: the notifier hub in the supervisor (no contract change, but
 no answer for cluster nodes on Postgres). Change: `claimRecent` in packages/store/src/core/engine.ts and
 packages/store-postgres/src/driver.ts.
+
+## P21. Socket paths over the OS limit fail at start, naming the path
+
+The store service checks each store-process and notifier-hub socket path against `sockaddr_un.sun_path` (108 bytes on
+Linux, 104 on macOS and the BSDs, measured with `net.listen`) and refuses a longer one with `CONFIG_INVALID`: "[processes]
+socket_dir: socket path … is N bytes, over this system's limit of M; set a shorter socket_dir". Why: a deep data
+directory made `listen` fail with a bare EINVAL naming only the path. Alternative: derive a short path (a hash under
+the temp directory) when the configured one is too long; that moves the sockets out of the install's directory (other
+permissions, cleanup, two installs to tell apart), and `socket_dir` already lets the operator choose. Change:
+`unixSocket` in packages/haraka/src/store-service.ts.
