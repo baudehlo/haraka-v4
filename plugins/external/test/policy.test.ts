@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import { greylist, type PolicyDecider, startPolicyServer } from '../../../conformance/external/policy-server.ts'
-import { Client, memoryQueue, start } from '../../haraka/test/support.ts'
+import { Client, memoryQueue, start } from '../../../packages/kernel/haraka/test/support.ts'
 import { closePolicyClients, PolicyClient, parseSocket, policyPlugin } from '../src/index.ts'
 import { encodeRequest, parseReply } from '../src/policy/client.ts'
 

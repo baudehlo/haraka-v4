@@ -4,10 +4,10 @@ import type { AccountId } from '@haraka/core'
 import { GroupwareError } from '@haraka/groupware'
 import { DEFAULT_GROUPWARE_DEFAULTS } from '@haraka/store'
 import { createPostgresDriver } from '@haraka/store-postgres'
-import { groupwareTests } from '../../../conformance/store/groupware-kit.ts'
-import { postgresGroupwareHarness } from '../../../conformance/store/groupware-postgres.ts'
-import { collect } from '../../../conformance/store/kit.ts'
-import { dropSchema, freshSchema, lazyPostgres } from '../../../conformance/store/postgres.ts'
+import { groupwareTests } from '../../../../conformance/store/groupware-kit.ts'
+import { postgresGroupwareHarness } from '../../../../conformance/store/groupware-postgres.ts'
+import { collect } from '../../../../conformance/store/kit.ts'
+import { dropSchema, freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
 
 const server = lazyPostgres()
 after(() => server.stop())

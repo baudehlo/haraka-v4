@@ -5,14 +5,14 @@ For developers: how the v3 code maps to v4 is in [internals-v3-to-v4.md](interna
 v4 runs a v3 install directory: `haraka -c /path/to/haraka` reads `config/`, loads `plugins/` and `node_modules/`, and
 delivers the v3 queue directory in place. Most v3 plugins run unchanged on the legacy stage; the rest have native
 ports under the same names. This page lists what changes. The per-feature table, with the test behind each row, is
-[docs/x-parity/parity.md](../../docs/x-parity/parity.md).
+[docs/x-parity/parity.md](../../../docs/x-parity/parity.md).
 
 ## Before you switch
 
 1. Install v4 beside v3 and run `haraka config check -c /path/to/haraka`. It resolves every config/plugins line and
    validates smtp.ini, http.ini and the listeners.
 2. Read the boot log. Each line of config/plugins logs where it was found: your `plugins/` dir, `node_modules`, the v3
-   plugins v4 ships (`packages/legacy/plugins`), or a native built-in. Built-ins that replace a v3 plugin with built-in
+   plugins v4 ships (`packages/kernel/legacy/plugins`), or a native built-in. Built-ins that replace a v3 plugin with built-in
    behaviour (`tls`, `xclient`, `reseed_rng`, `profile`) log a notice saying where the feature lives now.
 3. Check the behaviour changes below against your plugins, then move traffic.
 
@@ -87,7 +87,7 @@ for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a 
 | `connection.ini [main] smtp_utf8`, `[headers] max_lines`, … | built in; SMTPUTF8 is always offered |
 | `tls.ini` | `tls.ini [main] key, cert, min_version` (PEM files in config/) |
 | `http.ini listen` + express | `http.ini [main] host, port, tls` and the admin token in `[admin] token` |
-| `outbound.ini` | `outbound.ini` (v4 keys: see packages/outbound); the v3 queue dir is read in place |
+| `outbound.ini` | `outbound.ini` (v4 keys: see packages/services/outbound); the v3 queue dir is read in place |
 | `log.ini [main] loglevel` | `log.ini [main] level`, `format=text\|json\|logfmt` |
 | `smtp_forward.ini`, `smtp_proxy.ini`, `lmtp.ini`, `auth_flat_file.ini`, `toobusy.maxlag`, `tarpit.ini`, `delay_deny.ini`, `data.signatures`, `block_me.*`, `qmail-queue.*`, `quarantine.ini` | unchanged |
 

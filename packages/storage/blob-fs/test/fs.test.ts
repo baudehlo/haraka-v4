@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
 import { StoreError } from '@haraka/store'
-import { putChunks, readAll } from '../../../conformance/store/blob-kit.ts'
+import { putChunks, readAll } from '../../../../conformance/store/blob-kit.ts'
 import { createFsBlobStore } from '../src/index.ts'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')

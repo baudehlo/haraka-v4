@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { main } from '../../../conformance/search/store-bench.ts'
+import { main } from '../../../../conformance/search/store-bench.ts'
 
 describe('store search benchmark', () => {
   it('finds the same messages with and without an index', async () => {

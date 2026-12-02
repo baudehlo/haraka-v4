@@ -57,9 +57,9 @@ None of its own; the records and settings it writes follow `@haraka/onboard` and
 ## Tests
 
 ```sh
-node --test 'packages/bundle/test/**/*.test.ts'
-npm run quickstart -- example.com --dir /tmp/hq --port-offset 30000   # then: node packages/haraka/src/cli.ts -c /tmp/hq
-docker build -f packages/bundle/docker/Dockerfile -t haraka:4 . && node conformance/admin/docker/smoke.ts haraka:4
+node --test 'packages/kernel/bundle/test/**/*.test.ts'
+npm run quickstart -- example.com --dir /tmp/hq --port-offset 30000   # then: node packages/kernel/haraka/src/cli.ts -c /tmp/hq
+docker build -f packages/kernel/bundle/docker/Dockerfile -t haraka:4 . && node conformance/admin/docker/smoke.ts haraka:4
 ```
 
 `quickstart.test.ts` boots the real server from a written install and checks SMTP submission, local delivery, IMAPS
@@ -72,5 +72,5 @@ smoke runner's hardened run arguments; the container run itself is manual.
 - The certificate is self-signed until `onboard.ini [acme] enabled = true` or a real certificate is installed.
 - The DNS records must be published by hand.
 
-Details: [docs/s-admin/STATUS.md](../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../docs/s-admin/DECISIONS.md),
-[docs/guide/README.md](../../docs/guide/README.md).
+Details: [docs/s-admin/STATUS.md](../../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../../docs/s-admin/DECISIONS.md),
+[docs/guide/README.md](../../../docs/guide/README.md).

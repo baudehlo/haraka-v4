@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test'
 import { type DirectoryBackend, directoryServiceRef } from '@haraka/auth'
 import type { AccountId, PrincipalId } from '@haraka/core'
 import { type MailView, sharingServiceRef, storeServiceRef, uidSet } from '@haraka/store'
-import { memoryDirectory } from '../../deliver/test/support/directory.ts'
+import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
 import { type Started, start } from './support.ts'
 
 const memory = memoryDirectory({

@@ -15,7 +15,7 @@ const key = (selector: string, state: DkimKeyFile['state']): DkimKeyFile => ({
   createdAt: 0,
   publicKey: dkimPublicKey(rsa),
 })
-const cert = fs.readFileSync(new URL('../../../conformance/outbound/fixtures/mx.pem', import.meta.url), 'utf8')
+const cert = fs.readFileSync(new URL('../../../../conformance/outbound/fixtures/mx.pem', import.meta.url), 'utf8')
 
 describe('domain records', () => {
   test('defaults: one MX to config/me, SPF mx, DKIM, DMARC, MTA-STS, TLS-RPT, SRV, autoconfig', () => {

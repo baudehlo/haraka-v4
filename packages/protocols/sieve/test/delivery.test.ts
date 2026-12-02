@@ -4,9 +4,9 @@ import { describe, it } from 'node:test'
 import type { AccountId, JsonValue, QueueId } from '@haraka/core'
 import { createDeliverService, type RecipientOutcome } from '@haraka/deliver'
 import type { QueueItem } from '@haraka/queue'
-import { memoryDirectory } from '../../deliver/test/support/directory.ts'
-import { counts, logger, makeItem, memoryStore, stored } from '../../deliver/test/support/harness.ts'
-import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
+import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
+import { counts, logger, makeItem, memoryStore, stored } from '../../../services/deliver/test/support/harness.ts'
+import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import {
   createQueueForward,
   createQueueSender,

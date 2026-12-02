@@ -28,7 +28,7 @@ import {
   uidsOf,
   unionUidSets,
 } from '@haraka/store'
-import { readAll } from '../../../conformance/store/kit.ts'
+import { readAll } from '../../../../conformance/store/kit.ts'
 
 const code = (c: string) => (err: unknown) => err instanceof StoreError && err.code === c
 

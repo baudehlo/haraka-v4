@@ -47,7 +47,7 @@ Haraka v3.4.2 behaviour of each plugin; RFC 5321 and RFC 2033 for the downstream
 ## Tests
 
 ```sh
-node --test 'packages/plugin-bundled/test/**/*.test.ts'
+node --test 'plugins/plugin-bundled/test/**/*.test.ts'
 ```
 
 The tests run each port through `createServer` over TCP against real downstream peers.

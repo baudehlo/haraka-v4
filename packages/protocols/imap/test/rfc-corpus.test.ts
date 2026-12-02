@@ -3,8 +3,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, test } from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
-import { canonical } from '../../../conformance/imap/canonical.ts'
-import { parseResponse } from '../../../conformance/imap/responses.ts'
+import { canonical } from '../../../../conformance/imap/canonical.ts'
+import { parseResponse } from '../../../../conformance/imap/responses.ts'
 import { createEncoder } from '../src/encoder/index.ts'
 import { toJson } from './support/json.ts'
 import { isError, parseText } from './support/parse.ts'
@@ -12,9 +12,9 @@ import { isError, parseText } from './support/parse.ts'
 /**
  * The RFC example corpus (08 §8): every client example parses to its golden AST, every server example survives
  * parse → encode unchanged up to canonical form, except the documented entries in expected.json.
- * Regenerate after a reviewed parser change: IMAP_CORPUS_UPDATE=1 node --test packages/imap/test/rfc-corpus.test.ts
+ * Regenerate after a reviewed parser change: IMAP_CORPUS_UPDATE=1 node --test packages/protocols/imap/test/rfc-corpus.test.ts
  */
-const dir = path.join(import.meta.dirname, '../../../conformance/imap/corpus')
+const dir = path.join(import.meta.dirname, '../../../../conformance/imap/corpus')
 const corpus: { id: string; rfc: number; side: 'C' | 'S'; text: string }[] = JSON.parse(
   fs.readFileSync(path.join(dir, 'rfc.json'), 'utf8'),
 )

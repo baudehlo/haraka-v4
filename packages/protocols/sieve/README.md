@@ -72,7 +72,7 @@ and 5436 (enotify, mailto), 5463 (ihave), 5490 (mailbox), 5804 (response codes),
 ## Tests
 
 ```sh
-node --test 'packages/sieve/test/**/*.test.ts'
+node --test 'packages/protocols/sieve/test/**/*.test.ts'
 ```
 
 `golden.test.ts` runs the cases in `conformance/sieve/golden.ts`, written from the RFC examples; `fuzz.test.ts` checks
@@ -84,4 +84,4 @@ that compile and run never throw and that the step budget holds; `delivery.test.
 - Not implemented: mime/foreverypart/extracttext, metadata/servermetadata, imapsieve, `redirect :list`, the
   `:notify`/`:ret` DSN tags on redirect, enotify methods other than mailto, extlists back ends (seam only).
 
-Details: [docs/s-sieve/STATUS.md](../../docs/s-sieve/STATUS.md), [docs/s-sieve/DECISIONS.md](../../docs/s-sieve/DECISIONS.md).
+Details: [docs/s-sieve/STATUS.md](../../../docs/s-sieve/STATUS.md), [docs/s-sieve/DECISIONS.md](../../../docs/s-sieve/DECISIONS.md).

@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { it } from 'node:test'
-import { sharingCrashLoop } from '../../../conformance/sharing/crash-kit.ts'
+import { sharingCrashLoop } from '../../../../conformance/sharing/crash-kit.ts'
 
 const ITERATIONS = Number(process.env.CRASH_ITERATIONS ?? 5)
 

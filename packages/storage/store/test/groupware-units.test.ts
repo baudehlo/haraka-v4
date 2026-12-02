@@ -25,8 +25,8 @@ import {
   toChangeBeacon,
   type WriteLimits,
 } from '@haraka/store'
-import { card, event } from '../../../conformance/store/groupware-fixture.ts'
-import { collect } from '../../../conformance/store/kit.ts'
+import { card, event } from '../../../../conformance/store/groupware-fixture.ts'
+import { collect } from '../../../../conformance/store/kit.ts'
 
 const ALICE = 'alice' as AccountId
 const LIMITS: WriteLimits = { ...DEFAULT_GROUPWARE_LIMITS, storage: null }

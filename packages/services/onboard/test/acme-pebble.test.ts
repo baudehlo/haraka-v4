@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createTestCa } from '../../../conformance/admin/acme/ca.ts'
+import { createTestCa } from '../../../../conformance/admin/acme/ca.ts'
 import {
   describeChain,
   PEBBLE_IMAGE,
@@ -9,7 +9,7 @@ import {
   pebbleRunArgs,
   RESPONDER_PORT,
   summarize,
-} from '../../../conformance/admin/acme/pebble.ts'
+} from '../../../../conformance/admin/acme/pebble.ts'
 import { generateCertKey } from '../src/acme/index.ts'
 
 describe('pebble black-box runner (pure parts)', () => {

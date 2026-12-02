@@ -1,6 +1,6 @@
 # s-webmail: STATUS
 
-Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the `ServiceFactory` that serves it at
+Branch `s-webmail`. `packages/services/webmail`: a JMAP-only webmail (Preact SPA) and the `ServiceFactory` that serves it at
 `/webmail` on the shared HTTP listener. Decisions: [DECISIONS.md](DECISIONS.md). Requests to other owners:
 [requests.md](requests.md).
 
@@ -32,7 +32,7 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 
 ## Numbers
 
-- node:test (130 tests), `packages/webmail` group: 99.85 % lines, 97.91 % branches, 96.75 % functions (gate 95).
+- node:test (130 tests), `packages/services/webmail` group: 99.85 % lines, 97.91 % branches, 96.75 % functions (gate 95).
 - Playwright (Chromium, `e2e/`): 24 tests: rich text, session expiry back to sign-in, drafts open in compose, per-message actions and quota, second-factor sign-in, address suggestions, sign-in/out, keyboard, search operators, bulk + drag-to-move, folders,
   push, deep links, compose/undo send/Sent/recipient delivery, reply/forward/autosave, attachments (picker + drop),
   hostile HTML, CSP headers, CSRF refusal, identity + vacation settings, dark mode, mobile, 10k performance.
@@ -47,14 +47,14 @@ Branch `s-webmail`. `packages/webmail`: a JMAP-only webmail (Preact SPA) and the
 
 ## Gaps
 
-- Web Push delivery itself is not tested end to end: headless Chromium has no push service. The pieces are tested: push payload handling (node), PushSubscription register/verify (node), and service worker, manifest and opt-in (Playwright). packages/jmap's service now passes its VAPID keys to the server (it never did, so RFC 9749 was not advertised).
+- Web Push delivery itself is not tested end to end: headless Chromium has no push service. The pieces are tested: push payload handling (node), PushSubscription register/verify (node), and service worker, manifest and opt-in (Playwright). packages/protocols/jmap's service now passes its VAPID keys to the server (it never did, so RFC 9749 was not advertised).
 
-- Fixed in packages/jmap (parent's request): EmailSubmission recipients in a local or alias domain of the directory
+- Fixed in packages/protocols/jmap (parent's request): EmailSubmission recipients in a local or alias domain of the directory
   now go to the `local` class (the delivery step), like SMTP (s-server S11); before, every recipient went `remote`
-  by MX (J11), so alice→bob never arrived. `directoryRoute` + `packages/jmap/test/route.test.ts`; the suite e2e
+  by MX (J11), so alice→bob never arrived. `directoryRoute` + `packages/protocols/jmap/test/route.test.ts`; the suite e2e
   checks bob receives it.
-- Fixed in packages/jmap (parent's request): an aborted request (browser reload mid-sync) crashed the whole server
-  through an unhandled rejection in `AccountView.sync`; `packages/jmap/test/abort.test.ts` is the regression test.
+- Fixed in packages/protocols/jmap (parent's request): an aborted request (browser reload mid-sync) crashed the whole server
+  through an unhandled rejection in `AccountView.sync`; `packages/protocols/jmap/test/abort.test.ts` is the regression test.
 - Rich text has no inline images or tables (D9); address suggestions merge loaded mail with JMAP Contacts cards (every book, Autosaved included); no rich-text signatures.
 - Filters wait for JMAP Sieve (D18). 
 
@@ -66,8 +66,8 @@ Tests create and remove `$TMPDIR/webmail-*` (service tests) and `$TMPDIR/webmail
 ## Re-run
 
 ```sh
-npm test -- packages/webmail/test/*.test.ts            # node tests
-node tools/coverage/run.ts --lcov /tmp/w.lcov packages/webmail/test/*.test.ts
+npm test -- packages/services/webmail/test/*.test.ts            # node tests
+node tools/coverage/run.ts --lcov /tmp/w.lcov packages/services/webmail/test/*.test.ts
 npm run e2e -w @haraka/webmail                          # builds the app, fake server on port 0, Playwright
 npm run e2e:suite -w @haraka/webmail                    # the same app against the real server
 npm run dev -w @haraka/webmail                          # http://127.0.0.1:26080/webmail/  alice@example.com / alice-password

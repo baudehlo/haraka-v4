@@ -17,7 +17,7 @@
 - **Alternatives:** the store process owns blob writes (blob bytes over the socket, one writer); a cross-process lock
   that keeps writes out of fsyncs. Both are larger; neither was needed for 1 account.
 - **Change:** omit `sync` (the default) to fsync in the protocol process again. Not wired into the server yet:
-  `packages/haraka/src/store-service.ts` is s-server's (requests.md).
+  `packages/kernel/haraka/src/store-service.ts` is s-server's (requests.md).
 
 ## Numbers (macOS arm64 APFS, F_FULLFSYNC, 128 writers, 10 KB new messages, one store process, three A/B runs, load 5–42)
 

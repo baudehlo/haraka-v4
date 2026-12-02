@@ -8,6 +8,6 @@ if [ ! -f /data/config/services ]; then
   [ -n "${HARAKA_ADMIN:-}" ] && set -- "$@" --admin "$HARAKA_ADMIN"
   [ -n "${HARAKA_ADMIN_PASSWORD:-}" ] && set -- "$@" --password "$HARAKA_ADMIN_PASSWORD"
   for ip in ${HARAKA_PUBLIC_IPS:-}; do set -- "$@" --ip "$ip"; done
-  node /app/packages/bundle/src/cli.ts quickstart "$HARAKA_DOMAIN" "$@"
+  node /app/packages/kernel/bundle/src/cli.ts quickstart "$HARAKA_DOMAIN" "$@"
 fi
-exec node /app/packages/haraka/src/cli.ts -c /data
+exec node /app/packages/kernel/haraka/src/cli.ts -c /data

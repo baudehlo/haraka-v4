@@ -135,7 +135,11 @@ export async function startImap(
   const lines: string[] = []
   const logger =
     log ??
-    (await import('../../../../conformance/smtp/log.ts')).textLogger((l) => lines.push(l), { scope: 'boot' }, 'debug')
+    (await import('../../../../../conformance/smtp/log.ts')).textLogger(
+      (l) => lines.push(l),
+      { scope: 'boot' },
+      'debug',
+    )
   // tests bind port 0 and read the port back (AGENTS.md N8)
   const running = await createWireDriver().listen(
     { options: driverOptions(0, opts.driver), handler, reusePort: false, backlog: 128 },

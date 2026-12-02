@@ -4,7 +4,7 @@ Branch `t1-smtp`. Packages `@haraka/smtp`, `@haraka/wire`; `conformance/smtp/`, 
 
 ## Done
 
-- **Server engine** (`packages/smtp/src/server-engine.ts`): sans-IO SMTP/LMTP, one command handed to the session at a
+- **Server engine** (`packages/protocols/smtp/src/server-engine.ts`): sans-IO SMTP/LMTP, one command handed to the session at a
   time, pipelined commands held in the buffer. PIPELINING (RFC 2920 group check, early-talker flag, 554 for a
   pipelined DATA with no accepted RCPT), SIZE, 8BITMIME/BINARYMIME, SMTPUTF8 (553 5.6.7 without the parameter),
   ENHANCEDSTATUSCODES (written only when offered, never on the greeting or HELO/EHLO reply), STARTTLS framing,
@@ -32,20 +32,20 @@ Branch `t1-smtp`. Packages `@haraka/smtp`, `@haraka/wire`; `conformance/smtp/`, 
   SMTPUTF8, DSN, REQUIRETLS only where offered.
 - **XCLIENT**: `parseXclient` (Postfix attributes, xtext, `[UNAVAILABLE]`, control characters stripped); the verb
   reaches the session as `UNKNOWN` (WP0); an accepted XCLIENT ends the transaction in the engine.
-- **Wire driver** (`packages/wire/src/socket-driver.ts`): listen/connect, implicit TLS and STARTTLS (server and client;
+- **Wire driver** (`packages/protocols/wire/src/socket-driver.ts`): listen/connect, implicit TLS and STARTTLS (server and client;
   STARTTLS waits until the reply's write callback), SNI via the CertStore (cached contexts, dropped on `watch`),
   PROXY v1/v2 from trusted CIDRs only (header timeout, bytes after the header put back), read backpressure (engine
   `buffered` and pause/resume actions), write high-water mark and stall close, cork/uncork per turn with TCP_NODELAY,
   `write-stream`, engine timers, idle timeout, AbortSignal on disconnect (`ABORT_DISCONNECT`/`ABORT_DRAIN`/
   `ABORT_SHUTDOWN`), drain with deadline, SO_REUSEPORT on Linux, every line through `conn.log` (bound `conn_id`,
   `rebind` for transactions) or the listener's scoped logger. `parseProxy` is pure.
-- **Conformance**: v3 ports (`packages/smtp/test/v3-ported.test.ts`, named after each v3 test); chunk-split
-  invariance and fuzzer (`packages/smtp/test/property.test.ts`); mini v4 server (`conformance/smtp/server.ts`); v3.4.2
+- **Conformance**: v3 ports (`packages/protocols/smtp/test/v3-ported.test.ts`, named after each v3 test); chunk-split
+  invariance and fuzzer (`packages/protocols/smtp/test/property.test.ts`); mini v4 server (`conformance/smtp/server.ts`); v3.4.2
   differential (`conformance/smtp/diff.ts`, corpus of 49 scripts, `expected-differences.json`).
 
 ## Numbers (2026-11-28, M4 Pro shared with three other agents, Node 24.22.1)
 
-- Coverage: `packages/smtp/src/**` 100/100/100; `packages/wire/src/proxy.ts` 100/100/100; `packages/wire` 100 lines,
+- Coverage: `packages/protocols/smtp/src/**` 100/100/100; `packages/protocols/wire/src/proxy.ts` 100/100/100; `packages/protocols/wire` 100 lines,
   99.1 branches, 96.4 functions.
 - Fuzz: 100,000 runs clean (`SMTP_FUZZ_RUNS=100000`); chunk-split 20,000 runs per property clean; CI runs 2,000/400.
 - v3 differential: 49 scripts, 13 differences, all `intended` with an RFC or WP0 citation, 0 `bug`, 0 `v3-bug`,
@@ -95,8 +95,8 @@ Branch `t1-smtp`. Packages `@haraka/smtp`, `@haraka/wire`; `conformance/smtp/`, 
 ```sh
 npm ci && npm ci --prefix bench/v3 --no-audit --no-fund
 npm run ci
-node --test packages/smtp/test/*.test.ts packages/wire/test/*.test.ts test/conformance/smtp.test.ts
-SMTP_FUZZ_RUNS=100000 SMTP_SPLIT_RUNS=20000 node --test packages/smtp/test/property.test.ts
+node --test packages/protocols/smtp/test/*.test.ts packages/protocols/wire/test/*.test.ts test/conformance/smtp.test.ts
+SMTP_FUZZ_RUNS=100000 SMTP_SPLIT_RUNS=20000 node --test packages/protocols/smtp/test/property.test.ts
 node conformance/smtp/diff.ts            # starts v3.4.2 (bench/v3) on 32601 and a mini v4 server
 node conformance/smtp/diff.ts --v3 2525 --v4 2526 --scripts bdat,transaction
 node bench/smtp/budget.ts [--scale 2]

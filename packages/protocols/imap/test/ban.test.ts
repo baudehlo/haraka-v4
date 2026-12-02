@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createBanService, createMemoryKv } from '@haraka/ban'
-import { RawImap } from '../../../conformance/clients/imap-raw.ts'
-import { textLogger } from '../../../conformance/smtp/log.ts'
+import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
+import { textLogger } from '../../../../conformance/smtp/log.ts'
 import { startImap } from './support/fixtures.ts'
 
 describe('imap and the ban service', () => {

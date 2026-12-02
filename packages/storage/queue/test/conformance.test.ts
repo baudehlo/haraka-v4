@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { queueStoreConformance } from '../../../conformance/server/queue/kit.ts'
+import { queueStoreConformance } from '../../../../conformance/server/queue/kit.ts'
 import { createFsQueueStore, type FsQueueStore } from '../src/index.ts'
 
 const HOST_MODULE = path.join(import.meta.dirname, 'fixtures', 'fs-host.ts')

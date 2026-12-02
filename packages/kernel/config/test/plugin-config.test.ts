@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 
 import { createConfigLoader, followConfig, pluginConfig, schema } from '@haraka/config'
 import { createLogger, definePluginFor, type KernelPlugin, type PluginName } from '@haraka/core'
-import { tmpDir, writeTree } from '../../../test/support/tmp.ts'
+import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'
 
 const definePlugin = definePluginFor<Record<never, never>>()
 const log = createLogger({ sinks: [] }, { scope: 'boot' })

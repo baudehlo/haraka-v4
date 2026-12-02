@@ -7,7 +7,7 @@ import { checkConfig, configDir, guardProcess, main, runDaemon, stopOnSignals } 
 import { supervise, WORKER_READY, WORKER_SEMI_SPACE_MB, workerExecArgv } from '../src/supervisor.ts'
 import { Client } from './support.ts'
 
-const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
+const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
 const lines: string[] = []
 const log = createLogger({ sinks: [textSink((l) => void lines.push(l))], level: 'debug' }, { scope: 'boot' })
 

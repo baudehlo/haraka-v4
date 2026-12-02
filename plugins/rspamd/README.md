@@ -52,7 +52,7 @@ The Rspamd HTTP protocol (`/checkv2`, `/learnspam`, `/learnham`).
 ## Tests
 
 ```sh
-node --test 'packages/rspamd/test/**/*.test.ts'
+node --test 'plugins/rspamd/test/**/*.test.ts'
 node conformance/mailauth/blackbox.ts   # real Rspamd, Redis and ClamAV containers (Docker)
 ```
 

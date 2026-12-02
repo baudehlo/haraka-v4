@@ -17,7 +17,7 @@ import {
   type Verdict,
 } from '@haraka/core'
 import { createTestKernel } from '@haraka/testing'
-import { assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
+import { assertLogIds, LogCapture, writerSource } from '../../../../tools/log-ids/index.ts'
 
 interface Hooks {
   helo: DecideSpec<SessionContext, [host: string], Verdict>

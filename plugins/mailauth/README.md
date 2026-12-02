@@ -51,7 +51,7 @@ RFC 7208 (SPF), 6376 (DKIM), 8463 (Ed25519), 8301 (key sizes), 8617 (ARC, verify
 ## Tests
 
 ```sh
-node --test 'packages/mailauth/test/**/*.test.ts'
+node --test 'plugins/mailauth/test/**/*.test.ts'
 node conformance/mailauth/blackbox.ts   # Rspamd, Redis and ClamAV containers (Docker)
 ```
 

@@ -9,7 +9,7 @@ import { bundledPluginsDir, Plugin, registry } from '../src/index.ts'
 import { Client } from '../../haraka/test/support.ts'
 
 /**
- * The bundled v3.4.2 plugins (packages/legacy/plugins, unmodified) through the real server: an install root outside
+ * The bundled v3.4.2 plugins (packages/kernel/legacy/plugins, unmodified) through the real server: an install root outside
  * the repo, config/plugins naming them as v3 did, SMTP over TCP. Each case is a row of docs/x-parity/parity.md.
  */
 

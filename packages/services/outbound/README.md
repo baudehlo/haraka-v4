@@ -68,7 +68,7 @@ timeouts apply at start). `enabled=false` on a reload stops new deliveries; atte
 | `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
 | `[relay]` | `host`, `port` (25), `user`, `pass`, `lmtp` (false), `implicit_tls` (false) |
 
-**Backscatter rule** ([docs/x-backscatter/DECISIONS.md](../../docs/x-backscatter/DECISIONS.md)). `queueDsn` makes
+**Backscatter rule** ([docs/x-backscatter/DECISIONS.md](../../../docs/x-backscatter/DECISIONS.md)). `queueDsn` makes
 every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not
 verified (received unauthenticated, no SPF pass, no aligned DKIM pass: the `sender_auth` note, `senderVerified` in
 `@haraka/deliver`), it sends no `delivered`/`relayed` report, sends `failed`/`delayed` reports only with
@@ -93,7 +93,7 @@ RFC 5321, 1870, 2033, 2034, 2920, 3207, 3461 and 3464 (DSN), 3463, 3834, 4954, 6
 ## Tests
 
 ```sh
-node --test 'packages/outbound/test/**/*.test.ts'
+node --test 'packages/services/outbound/test/**/*.test.ts'
 node conformance/outbound/postfix.ts      # black-box delivery to Postfix in a container (Docker)
 node bench/outbound/run.ts --messages 2000
 ```
@@ -107,4 +107,4 @@ The tests deliver to a v4-engine SMTP sink over TCP (`conformance/outbound`), wi
 - An expired lease from a crashed process becomes a deferral in the store; outbound fires no `deferred` hook for it.
 - DANE needs a DNSSEC-validating resolver on a trusted path (`dane_resolver`).
 
-Details: [docs/s-outbound/STATUS.md](../../docs/s-outbound/STATUS.md), [docs/s-outbound/DECISIONS.md](../../docs/s-outbound/DECISIONS.md).
+Details: [docs/s-outbound/STATUS.md](../../../docs/s-outbound/STATUS.md), [docs/s-outbound/DECISIONS.md](../../../docs/s-outbound/DECISIONS.md).

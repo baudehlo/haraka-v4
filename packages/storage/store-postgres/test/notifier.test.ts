@@ -7,8 +7,8 @@ import type { AccountId, MailboxId } from '@haraka/core'
 import { type ChangeBeacon, isResyncBeacon } from '@haraka/store'
 import { createPostgresNotifier } from '@haraka/store-postgres'
 import pg from 'pg'
-import { notifierConformance } from '../../../conformance/store/notifier-kit.ts'
-import { lazyPostgres } from '../../../conformance/store/postgres.ts'
+import { notifierConformance } from '../../../../conformance/store/notifier-kit.ts'
+import { lazyPostgres } from '../../../../conformance/store/postgres.ts'
 
 const exec = promisify(execFile)
 const PUBLISHER = path.join(import.meta.dirname, 'support', 'publisher.ts')

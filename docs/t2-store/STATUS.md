@@ -15,7 +15,7 @@ here; their notes are [wp5c.md](wp5c.md) and [wp5d.md](wp5d.md).
 | 300 × kill -9, postgres | 300/300, 0 failures: 3,183 APPEND, 9,501 MOVE, 4,624 STORE; 3,189 messages; mean kill 115 ms (host process killed; postgres:17 keeps running) |
 | planted bug: resolve before COMMIT | caught on the first kill (3 failures: acknowledged move lost, UIDNEXT and HIGHESTMODSEQ below what clients saw) |
 | planted bug: expunge without a change-log entry | caught by the model test after 3 cases (shrunk to 3 steps) |
-| 100% on `packages/store/src` | 100/100/100 (26 files) |
+| 100% on `packages/storage/store/src` | 100/100/100 (26 files) |
 | driver cores | store-sqlite 100/100/98.08 (the misses are two socket `error` handlers in rpc.ts); blob-fs, blob-s3, notify 100/100/100; store-postgres 100/100/100 |
 | `npm run ci` | passes at 85b45c0 (code); later commits touch docs/t2-store only |
 
@@ -139,14 +139,14 @@ Recorded in [docs/wp0/changes.md](../wp0/changes.md): `BlobStore.sweep` (require
 
 ```sh
 npm ci && npm run ci                                   # needs Docker (postgres:17, adobe/s3mock, valkey/valkey)
-CRASH_ITERATIONS=300 node --test packages/store-sqlite/test/crash.test.ts      # both sqlite kill loops, ~4 min
-PROPERTY_RUNS=200 node --test packages/store-sqlite/test/model.test.ts packages/store/test/memory-model.test.ts
+CRASH_ITERATIONS=300 node --test packages/storage/store-sqlite/test/crash.test.ts      # both sqlite kill loops, ~4 min
+PROPERTY_RUNS=200 node --test packages/storage/store-sqlite/test/model.test.ts packages/storage/store/test/memory-model.test.ts
 node conformance/store/sqlite-bench.ts --calls 5000 --concurrency 1,8,32,128 --accounts 1,8 --seconds 3 [--fullfsync]
 ```
 
 ```sh
-CRASH_ITERATIONS=300 node --test packages/store-postgres/test/crash.test.ts      # starts its own postgres:17
-CONCURRENCY_OPS=200 node --test packages/store-postgres/test/concurrency.test.ts
+CRASH_ITERATIONS=300 node --test packages/storage/store-postgres/test/crash.test.ts      # starts its own postgres:17
+CONCURRENCY_OPS=200 node --test packages/storage/store-postgres/test/concurrency.test.ts
 ```
 
 ## Sources (clean-room)

@@ -84,7 +84,7 @@ read-only LDAP), web sessions, passkeys and the directory admin API. The `auth` 
 - CLI: `runAuthCli`, `AUTH_USAGE`:
 
 ```sh
-node packages/auth/src/cli.ts -c <config-dir> user add alice@example.com --password-stdin
+node packages/services/auth/src/cli.ts -c <config-dir> user add alice@example.com --password-stdin
 # user passwd|enable|disable|del|sign-out-everywhere|list, domain add|list, alias add|del, app-password, resolve
 # (passwd, disable, del and sign-out-everywhere end the running server's sessions through the shared KV)
 ```
@@ -121,7 +121,7 @@ draft-ietf-oauth-v2-1-13, RFC 7636 (PKCE), 8414, 8707, 9207, 7591, 7009, draft-i
 ## Tests
 
 ```sh
-node --test 'packages/auth/test/**/*.test.ts'
+node --test 'packages/services/auth/test/**/*.test.ts'
 ```
 
 The Postgres, Valkey and OpenLDAP tests start their own containers (Docker). `conformance/auth/directory-kit.ts` runs
@@ -134,5 +134,5 @@ on SQLite and Postgres; `server.test.ts` composes the real server.
 - `auth.ini` changes need a restart.
 - Web login over plain HTTP is not refused (Basic is, except from a loopback peer).
 
-Details: [docs/s-auth/STATUS.md](../../docs/s-auth/STATUS.md), [docs/s-auth/DECISIONS.md](../../docs/s-auth/DECISIONS.md),
-[docs/s-auth/api.md](../../docs/s-auth/api.md), [docs/s-auth/ldap.md](../../docs/s-auth/ldap.md).
+Details: [docs/s-auth/STATUS.md](../../../docs/s-auth/STATUS.md), [docs/s-auth/DECISIONS.md](../../../docs/s-auth/DECISIONS.md),
+[docs/s-auth/api.md](../../../docs/s-auth/api.md), [docs/s-auth/ldap.md](../../../docs/s-auth/ldap.md).

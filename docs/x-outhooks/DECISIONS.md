@@ -6,7 +6,7 @@ Sources: Haraka v3.4.2 `outbound/hmail.js`, `outbound/index.js`, `outbound/todo.
 
 ## X1. One table of v3 call shapes
 
-- Decision: `v3Hooks` (`packages/haraka/src/legacy/hooks.ts`) lists every hook v3.4.2 runs (34, from its `run_hooks`
+- Decision: `v3Hooks` (`packages/kernel/haraka/src/legacy/hooks.ts`) lists every hook v3.4.2 runs (34, from its `run_hooks`
   calls) with the compat object v3 passed (`connection`, `server`, `hmail`), the params builder and, where v3's
   `<hook>_respond` differs from the generic mapping, the verdict reader. `legacyPluginDefinition` wraps only hooks in
   this table; the compat object comes from the kernel context (`ctx.session`, `ctx.server`, `ctx.delivery`).
@@ -18,7 +18,7 @@ Sources: Haraka v3.4.2 `outbound/hmail.js`, `outbound/index.js`, `outbound/todo.
 
 ## X2. `HMailItem` over one delivery attempt
 
-- Decision: `HMailItem` (`packages/legacy/src/hmail.ts`): `todo` (`domain`, `mail_from`, `rcpt_to` of the pending
+- Decision: `HMailItem` (`packages/kernel/legacy/src/hmail.ts`): `todo` (`domain`, `mail_from`, `rcpt_to` of the pending
   recipients, `notes` as haraka-notes, `queue_time`, `uuid` = queue id, `force_tls` false), `num_failures`,
   `filename` = queue id, `notes` = `todo.notes`, `bounce_error`, v3 log methods. One per attempt and address shape.
   `path` is null.
@@ -51,7 +51,7 @@ Sources: Haraka v3.4.2 `outbound/hmail.js`, `outbound/index.js`, `outbound/todo.
 - Alternative: keep `bounce` observe and document the gap. Rejected: the brief asks for v3 semantics.
 - Cost: `bounce`, like `deferred`, now fires before the state write; a crash between them repeats the hook on the
   next attempt. `delivered` still fires after it.
-- Change: `packages/outbound/src/hooks.ts`, `OutboundHooks` in `packages/queue/src/outbound.ts`, `#finish` in
+- Change: `packages/services/outbound/src/hooks.ts`, `OutboundHooks` in `packages/storage/queue/src/outbound.ts`, `#finish` in
   `runner.ts`; row in docs/wp0/changes.md.
 
 ## X6. An MX marked `lmtp` uses the LMTP transport

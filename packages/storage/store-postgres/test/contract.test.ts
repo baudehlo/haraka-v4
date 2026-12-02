@@ -1,10 +1,10 @@
 import { after, it } from 'node:test'
-import { backupTests } from '../../../conformance/store/backup-kit.ts'
-import { contractTests } from '../../../conformance/store/contract.ts'
-import { perUserTests } from '../../../conformance/store/per-user-kit.ts'
-import { runStoreModel } from '../../../conformance/store/model.ts'
-import { lazyPostgres, postgresHarness } from '../../../conformance/store/postgres.ts'
-import { upgradeTests } from '../../../conformance/store/upgrade-kit.ts'
+import { backupTests } from '../../../../conformance/store/backup-kit.ts'
+import { contractTests } from '../../../../conformance/store/contract.ts'
+import { perUserTests } from '../../../../conformance/store/per-user-kit.ts'
+import { runStoreModel } from '../../../../conformance/store/model.ts'
+import { lazyPostgres, postgresHarness } from '../../../../conformance/store/postgres.ts'
+import { upgradeTests } from '../../../../conformance/store/upgrade-kit.ts'
 
 const server = lazyPostgres()
 after(() => server.stop())

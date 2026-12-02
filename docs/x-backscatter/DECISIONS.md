@@ -24,8 +24,8 @@ main alternative, how to change it.
 - **Alternative.** Count DMARC `pass`, or relaxed alignment by Organizational Domain (needs the PSL or the DNS tree
   walk at queue time). Without the `spf`/`dkim` checks in `config/plugins` no internet sender is verified; requiring
   them was rejected because a missing check must not open the hole.
-- **Change.** `senderAuth` and `senderVerified` in `packages/deliver/src/sender.ts`; the note is written by
-  `recordSenderAuth` in `packages/haraka/src/smtp/backscatter.ts`.
+- **Change.** `senderAuth` and `senderVerified` in `packages/services/deliver/src/sender.ts`; the note is written by
+  `recordSenderAuth` in `packages/kernel/haraka/src/smtp/backscatter.ts`.
 
 ## D2 Refuse before the 250 where the outcome is known
 
@@ -43,8 +43,8 @@ main alternative, how to change it.
   real sender learns at once. 552 at RCPT keeps the permanent 5.2.2 delivery already used.
 - **Alternative.** 452 4.2.2 (temporary) for a full mailbox, so mail arrives once space is freed; Dovecot's
   `quota_full_tempfail`. Authenticated submissions are not checked: their DSNs are wanted (RFC 3461).
-- **Change.** `#defaultRcpt`, `#refusal`, `#refusedAtData` in `packages/haraka/src/smtp/session.ts`; `refusal` in
-  `packages/deliver/src/service.ts`. A Sieve reason that is not printable ASCII becomes "Rejected by the recipient"
+- **Change.** `#defaultRcpt`, `#refusal`, `#refusedAtData` in `packages/kernel/haraka/src/smtp/session.ts`; `refusal` in
+  `packages/services/deliver/src/service.ts`. A Sieve reason that is not printable ASCII becomes "Rejected by the recipient"
   (`smtpRefusal`, RFC 5321 §4.2 reply text).
 
 ## D3 Messages with several recipients are accepted (conservative answer)
@@ -64,11 +64,11 @@ main alternative, how to change it.
 - **Why.** "NOTIFY=SUCCESS is never honoured" must hold for the next hop as well: a relayed message (relay domains,
   SRS bounces) would otherwise ask a DSN-capable peer to report success to the forged address.
 - **Alternative.** Leave the envelope and only filter our own DSNs (D5 does that too).
-- **Change.** `recordSenderAuth` in `packages/haraka/src/smtp/backscatter.ts`.
+- **Change.** `recordSenderAuth` in `packages/kernel/haraka/src/smtp/backscatter.ts`.
 
 ## D5 The DSN backstop is `queueDsn`
 
-- **Decision.** Every DSN this server makes is queued by `queueDsn` (`packages/outbound/src/dsn-queue.ts`): the
+- **Decision.** Every DSN this server makes is queued by `queueDsn` (`packages/services/outbound/src/dsn-queue.ts`): the
   outbound runner's failed, delayed and relayed reports, and the delivery step's failed and delivered reports through
   `DsnReporter.final`. For an unverified sender it sends no `delivered`/`relayed` report, sends `failed`/`delayed`
   reports only with `[dsn] unverified = send` and then with headers only (RET=HDRS), and otherwise logs at notice
@@ -102,7 +102,7 @@ main alternative, how to change it.
   then looks like a DSN), or keep a state table.
 - **Gap.** Without an SRS secret forwards keep the original sender, and a remote MX bounces straight to it; set
   `deliver.ini [srs] secret`.
-- **Change.** `srsForward(sender, opts, verified)`, `srsLookup` in `packages/sieve/src/srs.ts`; the RCPT branch in
+- **Change.** `srsForward(sender, opts, verified)`, `srsLookup` in `packages/protocols/sieve/src/srs.ts`; the RCPT branch in
   `#defaultRcpt`.
 
 ## D8 Vacation, notify, MDN, LMTP

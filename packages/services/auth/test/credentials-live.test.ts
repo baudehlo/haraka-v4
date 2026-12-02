@@ -11,7 +11,7 @@ import { createServer, type Server } from 'haraka'
 // sec-auth2 C1: open IMAP sessions (IDLE too), JMAP EventSource streams and JMAP WebSockets end when the credentials
 // they were opened with change: at once in this process, at the next re-check for a change made elsewhere.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-live-'))
-const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
+const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 const LOGIN = 'alice@suite.test'
 const PASSWORD = 'alice-password'
 let server: Server

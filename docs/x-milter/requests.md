@@ -2,7 +2,7 @@
 
 Done on this branch (s-server finished): `HeaderEditor.insert`, `MessageBody.replaceBody` (core, haraka, the
 mailauth/outbound test kits, docs/wp0/changes.md row), `...externalPlugins` in `builtinPlugins`, and
-`@haraka/external` in `packages/haraka/package.json`.
+`@haraka/external` in `packages/kernel/haraka/package.json`.
 
 ## CHANGELOG.md (Unreleased)
 

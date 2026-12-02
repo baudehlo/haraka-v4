@@ -1,7 +1,7 @@
 # IMAP performance on a 100k-message mailbox (08 §10 M4)
 
 Measured 2026-11-28 on branch `s-imap-perf`, against the IMAP code at `e5787d4`. None of the store, store-sqlite or
-`packages/imap/src` changes proposed below are in these numbers.
+`packages/protocols/imap/src` changes proposed below are in these numbers.
 
 ## Result
 
@@ -149,7 +149,7 @@ node conformance/imap/perf.ts --messages 100000 --store memory --repeat 5 --idle
   --selected-sessions 10 > memory-100k.json      # ~2 GB of RAM
 rm -rf /tmp/haraka-imap-perf-100k
 # CI-sized: 1000 and 300 messages, generous bounds, port 0
-node --test packages/imap/test/perf-smoke.test.ts
+node --test packages/protocols/imap/test/perf-smoke.test.ts
 ```
 
 The default port is 23400, and the next free one is used up to 23499. The report's `budgets` list each M4 budget with

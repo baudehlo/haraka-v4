@@ -3,10 +3,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, it } from 'node:test'
-import { hostTarget, storeCrashTest } from '../../../conformance/store/crash-kit.ts'
-import { freshSchema, lazyPostgres } from '../../../conformance/store/postgres.ts'
+import { hostTarget, storeCrashTest } from '../../../../conformance/store/crash-kit.ts'
+import { freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
 
-const host = path.join(import.meta.dirname, '..', '..', '..', 'conformance', 'store', 'postgres-host.ts')
+const host = path.join(import.meta.dirname, '..', '..', '..', '..', 'conformance', 'store', 'postgres-host.ts')
 const ITERATIONS = Number(process.env.CRASH_ITERATIONS ?? 10)
 const server = lazyPostgres()
 after(() => server.stop())

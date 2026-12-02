@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { createPublicKey, verify, X509Certificate } from 'node:crypto'
 import { describe, it } from 'node:test'
-import { createTestCa } from '../../../conformance/admin/acme/ca.ts'
-import { at, children, oidString, read } from '../../../conformance/admin/acme/der-read.ts'
-import { parseCsr } from '../../../conformance/admin/acme/server.ts'
+import { createTestCa } from '../../../../conformance/admin/acme/ca.ts'
+import { at, children, oidString, read } from '../../../../conformance/admin/acme/der-read.ts'
+import { parseCsr } from '../../../../conformance/admin/acme/server.ts'
 import {
   AcmeProblemError,
   boolean,

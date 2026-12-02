@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { QueueItem, QueueRecipient } from '@haraka/queue'
-import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { enqueue } from './support/harness.ts'
 
 const dest = { class: 'remote', domain: 'a.test', transport: 'smtp', relay: null } as const

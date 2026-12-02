@@ -13,8 +13,8 @@ import {
   storeServiceRef,
 } from '@haraka/store'
 import type { HarakaHooks } from 'haraka'
-import { RawImap } from '../../../conformance/clients/imap-raw.ts'
-import { textLogger } from '../../../conformance/smtp/log.ts'
+import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
+import { textLogger } from '../../../../conformance/smtp/log.ts'
 import { createImapService, imapConfigShape, listenSpec, service, settingsFromConfig } from '../src/index.ts'
 import { storeFailure } from '../src/session/errors.ts'
 import { fixtureSasl, memoryStore, startImap } from './support/fixtures.ts'

@@ -14,7 +14,7 @@ import {
   StoreError,
   uidsOf,
 } from '@haraka/store'
-import { ALICE, boxId, input, message, ORIGIN, service } from '../../../conformance/store/kit.ts'
+import { ALICE, boxId, input, message, ORIGIN, service } from '../../../../conformance/store/kit.ts'
 
 const subject = (value: string) => ({ key: 'text', field: 'subject', value }) as const
 

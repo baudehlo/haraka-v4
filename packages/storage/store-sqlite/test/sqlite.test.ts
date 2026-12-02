@@ -24,7 +24,7 @@ import {
   startStoreProcesses,
   toWire,
 } from '@haraka/store-sqlite'
-import { ALICE, boxId, collect, input, message, ORIGIN, service } from '../../../conformance/store/kit.ts'
+import { ALICE, boxId, collect, input, message, ORIGIN, service } from '../../../../conformance/store/kit.ts'
 
 const code = (c: string) => (err: unknown) => err instanceof StoreError && err.code === c
 const tmp = (p = 'h4t-') => fs.mkdtempSync(path.join(os.tmpdir(), p))

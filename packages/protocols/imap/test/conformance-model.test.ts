@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { describe, it } from 'node:test'
 import type { ListenerName } from '@haraka/core'
-import { main as serverModelMain, serverModelSpec } from '../../../conformance/imap/model.ts'
-import { runModel } from '../../../conformance/model/run.ts'
+import { main as serverModelMain, serverModelSpec } from '../../../../conformance/imap/model.ts'
+import { runModel } from '../../../../conformance/model/run.ts'
 import {
   expand,
   type Kind,
@@ -11,7 +11,7 @@ import {
   runSessionModel,
   SessionModel,
   type View,
-} from '../../../conformance/model/sessions.ts'
+} from '../../../../conformance/model/sessions.ts'
 import { startImap } from './support/fixtures.ts'
 
 const anyPort = {

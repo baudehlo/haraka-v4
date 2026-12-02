@@ -11,7 +11,7 @@ import { createServer, type LogRecord, type Server } from 'haraka'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-controls-'))
 const records: LogRecord[] = []
 let server: Server
-const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
+const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 const b64 = (s: string) => Buffer.from(s).toString('base64')
 const PROBES = 7
 

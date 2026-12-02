@@ -50,7 +50,7 @@ RFC leaves it open, output matches Dovecot 2.4 (black-box).
 ## Tests
 
 ```sh
-node --test 'packages/message-index/test/**/*.test.ts'
+node --test 'packages/storage/message-index/test/**/*.test.ts'
 node --test test/conformance/index-diff.test.ts   # diff against Dovecot (Docker)
 ```
 
@@ -63,5 +63,5 @@ On the 100% coverage list. `dovecot.test.ts` checks recorded Dovecot FETCH outpu
 - Every leaf is decoded during indexing to get the JMAP `size`.
 - `casemap` uses JavaScript upper-casing plus the titlecase digraphs; it is not generated from UnicodeData.txt.
 
-Details: [docs/t2-imap/message-index.md](../../docs/t2-imap/message-index.md),
-[docs/t2-imap/index-diff.md](../../docs/t2-imap/index-diff.md).
+Details: [docs/t2-imap/message-index.md](../../../docs/t2-imap/message-index.md),
+[docs/t2-imap/index-diff.md](../../../docs/t2-imap/index-diff.md).

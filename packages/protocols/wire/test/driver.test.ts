@@ -5,8 +5,8 @@ import v8 from 'node:v8'
 import vm from 'node:vm'
 import { describe, it } from 'node:test'
 import type { SessionId } from '@haraka/core'
-import { assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
-import { textLogger } from '../../../conformance/smtp/log.ts'
+import { assertLogIds, LogCapture, writerSource } from '../../../../tools/log-ids/index.ts'
+import { textLogger } from '../../../../conformance/smtp/log.ts'
 import {
   addressKey,
   cidrMatcher,

@@ -9,7 +9,7 @@ import { createServer, type LogRecord, type Server } from 'haraka'
 
 // The HTTP auth paths of a composed server over TLS: JMAP's HTTP Basic (FINDINGS.md A4) and its WebSocket upgrade
 // (A5). 127.0.0.1 is not allowlisted here, so auto-ban counts it.
-const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
+const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-http-paths-'))
 const records: LogRecord[] = []
 const THRESHOLD = 3

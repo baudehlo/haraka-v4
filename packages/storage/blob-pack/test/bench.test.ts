@@ -1,6 +1,6 @@
 import { it } from 'node:test'
 import assert from 'node:assert/strict'
-import { main } from '../../../conformance/blob/pack-bench.ts'
+import { main } from '../../../../conformance/blob/pack-bench.ts'
 
 it('pack bench: every driver, blob alone and the full path in-process and through a store process', async () => {
   for (const processes of ['0', '1']) {

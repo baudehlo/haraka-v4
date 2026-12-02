@@ -13,8 +13,8 @@ import {
   uidRange,
   uidSet,
 } from '@haraka/store'
-import { buildFixtureIndex, fixtureIndexer } from '../../../conformance/store/fixture-index.ts'
-import { ALICE, boxId, collect, input, message, ORIGIN, putBlob, service } from '../../../conformance/store/kit.ts'
+import { buildFixtureIndex, fixtureIndexer } from '../../../../conformance/store/fixture-index.ts'
+import { ALICE, boxId, collect, input, message, ORIGIN, putBlob, service } from '../../../../conformance/store/kit.ts'
 
 const code = (c: string) => (err: unknown) => err instanceof StoreError && err.code === c
 

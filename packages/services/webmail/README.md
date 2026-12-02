@@ -90,7 +90,7 @@ Policy Level 3.
 ## Tests
 
 ```sh
-node --test 'packages/webmail/test/**/*.test.ts'
+node --test 'packages/services/webmail/test/**/*.test.ts'
 npm run e2e -w @haraka/webmail          # Playwright (Chromium) against an in-memory JMAP server
 npm run e2e:suite -w @haraka/webmail    # the app against the real server (npm run e2e:webmail at the root), calendar included
 npm run e2e:filters -w @haraka/webmail  # the filter editor against the suite
@@ -109,6 +109,6 @@ The UI components in `ui/` are outside the node coverage gate; Playwright tests 
 - Calendar: the display zone is the browser's; no undo, no event search; replies are for the whole series.
 - Contacts: no groups, no vCard import/export.
 
-Details: [docs/webmail/STATUS.md](../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../docs/webmail/DECISIONS.md),
-calendar and contacts: [docs/d8-webcal/STATUS.md](../../docs/d8-webcal/STATUS.md),
-[docs/d8-webcal/DECISIONS.md](../../docs/d8-webcal/DECISIONS.md).
+Details: [docs/webmail/STATUS.md](../../../docs/webmail/STATUS.md), [docs/webmail/DECISIONS.md](../../../docs/webmail/DECISIONS.md),
+calendar and contacts: [docs/d8-webcal/STATUS.md](../../../docs/d8-webcal/STATUS.md),
+[docs/d8-webcal/DECISIONS.md](../../../docs/d8-webcal/DECISIONS.md).

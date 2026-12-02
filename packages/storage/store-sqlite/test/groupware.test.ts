@@ -8,10 +8,13 @@ import type { AccountId } from '@haraka/core'
 import { GroupwareError, UidConflictError } from '@haraka/groupware'
 import { DEFAULT_GROUPWARE_DEFAULTS, StoreError } from '@haraka/store'
 import { createSqliteDriver, createStoreClient, fromWire, SQLITE_CAPABILITIES, toWire } from '@haraka/store-sqlite'
-import { groupwareTests } from '../../../conformance/store/groupware-kit.ts'
-import { sqliteGroupwareHarness, sqliteProcessGroupwareHarness } from '../../../conformance/store/groupware-sqlite.ts'
-import { collect } from '../../../conformance/store/kit.ts'
-import { killHard, withoutCoverage } from '../../../conformance/lib/spawn.ts'
+import { groupwareTests } from '../../../../conformance/store/groupware-kit.ts'
+import {
+  sqliteGroupwareHarness,
+  sqliteProcessGroupwareHarness,
+} from '../../../../conformance/store/groupware-sqlite.ts'
+import { collect } from '../../../../conformance/store/kit.ts'
+import { killHard, withoutCoverage } from '../../../../conformance/lib/spawn.ts'
 
 const PROCESS = path.join(import.meta.dirname, '..', 'src', 'process.ts')
 

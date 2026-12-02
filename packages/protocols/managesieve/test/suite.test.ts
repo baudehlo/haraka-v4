@@ -9,11 +9,11 @@ import { type QueueItem, queueStoreRef } from '@haraka/queue'
 import { srsReverse } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
 import { createServer, type Server } from 'haraka'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
-import { Client as SmtpClient } from '../../haraka/test/support.ts'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
+import { Client as SmtpClient } from '../../../kernel/haraka/test/support.ts'
 import { Client, plain } from './support.ts'
 
-const SUITE = path.join(import.meta.dirname, '..', '..', '..', 'examples', 'suite', 'config')
+const SUITE = path.join(import.meta.dirname, '..', '..', '..', '..', 'examples', 'suite', 'config')
 
 /**
  * examples/suite as shipped, in a temp copy: every listener on port 0, the data directories in the temp dir, and

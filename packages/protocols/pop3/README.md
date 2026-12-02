@@ -54,7 +54,7 @@ RFC 1939 (POP3), 2449 (CAPA, RESP-CODES, PIPELINING), 2595 (STLS), 3206 (`SYS`, 
 ## Tests
 
 ```sh
-node --test 'packages/pop3/test/**/*.test.ts'   # needs openssl on PATH for the TLS tests
+node --test 'packages/protocols/pop3/test/**/*.test.ts'   # needs openssl on PATH for the TLS tests
 ```
 
 ## Limits and gaps
@@ -65,4 +65,4 @@ node --test 'packages/pop3/test/**/*.test.ts'   # needs openssl on PATH for the 
 - A RETR to a client slower than the driver's idle timeout can be cut.
 - If the expunge after QUIT fails, the messages keep `\Deleted` and QUIT answers `-ERR [SYS/TEMP]`.
 
-Details: [docs/s-imap/pop3.md](../../docs/s-imap/pop3.md).
+Details: [docs/s-imap/pop3.md](../../../docs/s-imap/pop3.md).

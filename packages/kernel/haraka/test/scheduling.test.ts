@@ -3,8 +3,8 @@ import { after, before, describe, it } from 'node:test'
 import { type DirectoryBackend, directoryServiceRef } from '@haraka/auth'
 import type { AccountId, PrincipalId } from '@haraka/core'
 import { groupwareServiceRef, type ParsedCalendar } from '@haraka/groupware'
-import { memoryDirectory } from '../../deliver/test/support/directory.ts'
-import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
+import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
+import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import { Client, type Started, start } from './support.ts'
 
 const memory = memoryDirectory({

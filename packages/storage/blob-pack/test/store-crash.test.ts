@@ -3,11 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { it } from 'node:test'
 import assert from 'node:assert/strict'
-import { packStoreProcessTarget } from '../../../conformance/blob/sqlite-pack-process-target.ts'
-import { hostTarget, storeCrashTest } from '../../../conformance/store/crash-kit.ts'
+import { packStoreProcessTarget } from '../../../../conformance/blob/sqlite-pack-process-target.ts'
+import { hostTarget, storeCrashTest } from '../../../../conformance/store/crash-kit.ts'
 
 const ITERATIONS = Number(process.env.CRASH_ITERATIONS ?? 10)
-const host = path.join(import.meta.dirname, '..', '..', '..', 'conformance', 'blob', 'sqlite-pack-host.ts')
+const host = path.join(import.meta.dirname, '..', '..', '..', '..', 'conformance', 'blob', 'sqlite-pack-host.ts')
 
 it(`kill -9 of a process running store-sqlite (fullfsync) and blob-pack in-process: ${ITERATIONS} iterations`, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4-blobpack-pc-'))

@@ -1,6 +1,6 @@
 # @haraka/message-index (WP4)
 
-The message index and the shared MIME tree parser (08 §5). Contract: `packages/message-index/src/{mime,imap-shapes,
+The message index and the shared MIME tree parser (08 §5). Contract: `packages/storage/message-index/src/{mime,imap-shapes,
 index-schema}.ts` (WP0). Oracle: [index-diff.md](index-diff.md).
 
 ## Done
@@ -54,7 +54,7 @@ Exports from `index.ts`: `messageIndexer`, `indexBuilder`, `TEXT_LIMITS`, `DEFAU
 
 ## Numbers
 
-- 109 tests, 100% lines/branches/functions on `packages/message-index/src/**`.
+- 109 tests, 100% lines/branches/functions on `packages/storage/message-index/src/**`.
 - `conformance/imap/index-diff/**`: 100% lines, 99.5% branches (only the `import.meta.main` line).
 - Index diff: 0 unexplained differences over 480 + 1505 + 3005 messages (index-diff.md).
 
@@ -66,7 +66,7 @@ Dovecot 2.4 as a black-box container only; imaptest's mbox fixtures (MIT) as inp
 ## Re-run
 
 ```sh
-node --test --experimental-test-coverage --test-coverage-include='packages/message-index/src/**' 'packages/message-index/test/*.test.ts'
+node --test --experimental-test-coverage --test-coverage-include='packages/storage/message-index/src/**' 'packages/storage/message-index/test/*.test.ts'
 node --test test/conformance/index-diff.test.ts
 node conformance/imap/index-diff/run.ts --start-dovecot --tests conformance/work/imaptest-src/src/tests
 ```

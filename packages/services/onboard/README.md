@@ -61,7 +61,7 @@ RFC 1035, 3596, 5321 (MX), 7208 (SPF), 6376 and 8463 (DKIM), 9989 (DMARC), 8461 
 ## Tests
 
 ```sh
-node --test 'packages/onboard/test/**/*.test.ts'
+node --test 'packages/services/onboard/test/**/*.test.ts'
 node conformance/admin/acme/pebble.ts   # real issuance from Pebble in a container (Docker)
 ```
 
@@ -73,5 +73,5 @@ The ACME tests run against a fake ACME server with real JWS checks (`conformance
 - ACME: HTTP-01 only (no DNS-01 or wildcards), no EAB, revocation, key rollover or ARI; failed orders are not kept;
   the cert store matches exact names only.
 
-Details: [docs/s-admin/STATUS.md](../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../docs/s-admin/DECISIONS.md),
-[docs/s-admin/api.md](../../docs/s-admin/api.md), [docs/s-admin/acme/STATUS.md](../../docs/s-admin/acme/STATUS.md).
+Details: [docs/s-admin/STATUS.md](../../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../../docs/s-admin/DECISIONS.md),
+[docs/s-admin/api.md](../../../docs/s-admin/api.md), [docs/s-admin/acme/STATUS.md](../../../docs/s-admin/acme/STATUS.md).

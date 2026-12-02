@@ -6,7 +6,7 @@ import { after, describe, it } from 'node:test'
 
 import { type ConfigSnapshot, createConfigLoader, envName, parseIni, parseList, schema } from '@haraka/config'
 import { createLogger, type LogRecord, type StandardSchemaV1 } from '@haraka/core'
-import { tmpDir, writeTree } from '../../../test/support/tmp.ts'
+import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'
 
 const logger = () => {
   const records: LogRecord[] = []

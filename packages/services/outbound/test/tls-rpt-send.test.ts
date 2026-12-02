@@ -3,8 +3,8 @@ import http from 'node:http'
 import type net from 'node:net'
 import { after, describe, it } from 'node:test'
 import { gunzipSync } from 'node:zlib'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
-import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { parseTlsRptRecord, sendTlsReports, TlsReportCollector, untilUtcMidnight } from '../src/index.ts'
 
 const servers: http.Server[] = []

@@ -1,7 +1,7 @@
 # s4-dav STATUS
 
 Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: sharing over CalDAV/CardDAV. Owns
-`packages/dav` and `docs/s4-dav/**`. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests:
+`packages/protocols/dav` and `docs/s4-dav/**`. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests:
 [requests.md](requests.md).
 
 ## Done
@@ -33,13 +33,13 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
   over the directory (the user's tenant).
 - **Directory book (SH34).** Read-only virtual `directory` address book of the tenant (`store.ini [sharing]
   directory_book`).
-- **Matrix suite (the deliverable).** `packages/dav/test/sharing-matrix.test.ts`: every DAV row of
+- **Matrix suite (the deliverable).** `packages/protocols/dav/test/sharing-matrix.test.ts`: every DAV row of
   `ENFORCEMENT_MATRIX`, all `expandMatrix` cases (owner, grantee, each missing right, none, group, anyone, other
   tenant, revoked), end to end through `createServer` (store + DAV services, the sharing cast's directory) over HTTP:
   21 rows on owner URLs and 14 rows again through the mount. **All 35 row runs pass.**
 - Invariants exercised in DAV: 2 (byte-identical 404, `sharing.test.ts`), 4 (alarms never leak, `sharing.test.ts`,
   `per-user.test.ts`), 7 (sharee sync sees the owner's change), 8 (ShareEvent on a DAV share).
-- Coverage of `packages/dav/src` with the package's tests: lines 99.6%, branches 95.4%, functions 97.0%.
+- Coverage of `packages/protocols/dav/src` with the package's tests: lines 99.6%, branches 95.4%, functions 97.0%.
 
 ## Gaps
 
@@ -55,22 +55,22 @@ Branch `s4-dav`. WP-S4 of [docs/s0-share/DESIGN.md](../s0-share/DESIGN.md) §7: 
 - Home-wide REPORTs (calendar-query/multiget on the home) read only the user's own collections, not mounts.
 - A sharee's own per-user change does not move a sync token its other devices see unless the store moves it.
 
-## Changes outside packages/dav
+## Changes outside packages/protocols/dav
 
 - `conformance/dav/server.ts`: builds a `SharingService` (the handler's new `sharing` option) and a principal search.
 - `conformance/dav/caldavtester.ts`: `--suite sharing`; `fixed` lists only files the run ran.
 - `conformance/dav/expected.json`: the sharing suites' differences; six CardDAV aclreports entries now pass.
-- `packages/store/src/sharing/{contract,groupware-view}.ts` and `packages/store/test/sharing-units.test.ts`: per-user
+- `packages/storage/store/src/sharing/{contract,groupware-view}.ts` and `packages/storage/store/test/sharing-units.test.ts`: per-user
   dead properties (S4-28, docs/wp0/changes.md).
-- `packages/haraka/test/jmap-groupware.test.ts`: its fixture directory gains `principalByAccount` (the sharing service
+- `packages/kernel/haraka/test/jmap-groupware.test.ts`: its fixture directory gains `principalByAccount` (the sharing service
   finds an account's owner there, as SQL and LDAP directories do).
 
 ## Re-run
 
 ```sh
-node --test packages/dav/test/sharing-matrix.test.ts          # the DAV matrix, end to end
-node --test 'packages/dav/test/**/*.test.ts' packages/haraka/test/dav.test.ts packages/haraka/test/scheduling.test.ts
-node --test --experimental-test-coverage '--test-coverage-include=packages/dav/src/**' 'packages/dav/test/**/*.test.ts'
+node --test packages/protocols/dav/test/sharing-matrix.test.ts          # the DAV matrix, end to end
+node --test 'packages/protocols/dav/test/**/*.test.ts' packages/kernel/haraka/test/dav.test.ts packages/kernel/haraka/test/scheduling.test.ts
+node --test --experimental-test-coverage '--test-coverage-include=packages/protocols/dav/src/**' 'packages/protocols/dav/test/**/*.test.ts'
 node conformance/dav/caldavtester.ts --suite sharing   # CalDAVTester sharing/proxy/ACL suites (Docker)
 npm run ci
 ```

@@ -5,8 +5,8 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId, PrincipalId } from '@haraka/core'
 import { type AccountStore, expandMatrix, type MailView, type MatrixCase } from '@haraka/store'
-import type { RawImap } from '../../../conformance/clients/imap-raw.ts'
-import { dropSchema, freshSchema, lazyPostgres } from '../../../conformance/store/postgres.ts'
+import type { RawImap } from '../../../../conformance/clients/imap-raw.ts'
+import { dropSchema, freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
 import {
   acceptable,
   appendVia,

@@ -3,8 +3,8 @@ import { directoryServiceRef } from '@haraka/auth'
 import type { AccountId, Grantee, PrincipalId, Rights, TenantId } from '@haraka/core'
 import type { CollectionKind } from '@haraka/groupware'
 import { type Actor, type SendRight, type SharingService, sharingServiceRef } from '@haraka/store'
-import { memoryDirectory } from '../../deliver/test/support/directory.ts'
-import { type Started, start } from '../../haraka/test/support.ts'
+import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
+import { type Started, start } from '../../../kernel/haraka/test/support.ts'
 import { parseXml, type XmlElement } from '@haraka/dav'
 
 const T1 = 't1' as TenantId

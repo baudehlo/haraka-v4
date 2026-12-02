@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer, type Server } from 'haraka'
-import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
+import { memoryQueue } from '../../../../../conformance/outbound/memory-queue.ts'
 
-const repo = fileURLToPath(new URL('../../../../', import.meta.url))
+const repo = fileURLToPath(new URL('../../../../../', import.meta.url))
 
 /**
  * The suite with delivery: store, auth, smtp, deliver (with Sieve), JMAP and the webmail from a copy of

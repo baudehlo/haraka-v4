@@ -6,7 +6,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createLogger } from '@haraka/core'
 import { createServer, type Server } from 'haraka'
-import { Client, recordSink } from '../../haraka/test/support.ts'
+import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 import { vpopmaildDirectory, vpopmaildLogin, vpopmaildSchema } from '../src/index.ts'
 
 /**

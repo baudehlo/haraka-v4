@@ -15,7 +15,7 @@ import {
   groupwareSharingDriver,
   StoreError,
 } from '@haraka/store'
-import { fixtureIndexer } from '../../../conformance/store/fixture-index.ts'
+import { fixtureIndexer } from '../../../../conformance/store/fixture-index.ts'
 import { authenticator, ctx, drive, type Fixture, fixture } from './support.ts'
 
 describe('sharing principals over the directory', () => {

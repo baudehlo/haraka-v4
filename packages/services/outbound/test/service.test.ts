@@ -17,9 +17,9 @@ import {
 import { createConfigLoader, schema } from '@haraka/config'
 import { type OutboundHooks, queueStoreRef } from '@haraka/queue'
 import type { ServiceContext } from 'haraka'
-import { type Zone, zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
-import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
-import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
+import { type Zone, zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
+import { type Sink, startSink, testCerts } from '../../../../conformance/outbound/sink.ts'
 import {
   dkimKey,
   dkimKeyStoreRef,

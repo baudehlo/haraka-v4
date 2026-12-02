@@ -3,7 +3,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 
 import { definePluginFor, loadPlugins, parsePluginsFile, resolvePlugin } from '@haraka/core'
-import { tmpDir, writeTree } from '../../../test/support/tmp.ts'
+import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'
 
 const definePlugin = definePluginFor<Record<never, never>>()
 

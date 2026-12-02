@@ -54,7 +54,7 @@ None of its own. A missing file means schema defaults unless `load(..., { option
 ## Tests
 
 ```sh
-node --test 'packages/config/test/**/*.test.ts'
+node --test 'packages/kernel/config/test/**/*.test.ts'
 ```
 
 On the 100% coverage list.
@@ -64,4 +64,4 @@ On the 100% coverage list.
 - `raw()` reads are schema-less. v3 plugins read their files through the real `haraka-config` package
   (`@haraka/legacy`), so schemas and env overrides do not apply to them.
 
-Design notes: [docs/wp0/README.md](../../docs/wp0/README.md), [docs/t1-kernel/STATUS.md](../../docs/t1-kernel/STATUS.md).
+Design notes: [docs/wp0/README.md](../../../docs/wp0/README.md), [docs/t1-kernel/STATUS.md](../../../docs/t1-kernel/STATUS.md).

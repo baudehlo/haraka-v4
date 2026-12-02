@@ -2,17 +2,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { runInherit, type Runner } from './lib/process.ts'
+import { workspaceDirs } from './lib/workspaces.ts'
 
 const tsc = path.resolve('node_modules/typescript/bin/tsc')
 
 /**
- * Emits .js + .d.ts into packages/<name>/dist (published packages cannot ship .ts: Node will not strip types under
- * node_modules), then imports every emitted entry so a broken emit fails here.
+ * Emits .js + .d.ts into each workspace package's dist/ (published packages cannot ship .ts: Node will not strip types
+ * under node_modules), then imports every emitted entry so a broken emit fails here.
  */
-export async function build(packagesDir = 'packages', run: Runner = runInherit): Promise<string[]> {
+export async function build(dirs = workspaceDirs(), run: Runner = runInherit): Promise<string[]> {
   const failures: string[] = []
-  for (const name of fs.readdirSync(packagesDir).sort()) {
-    const dir = path.join(packagesDir, name)
+  for (const dir of dirs) {
+    const name = path.basename(dir)
     const config = path.join(dir, 'tsconfig.build.json')
     if (!fs.existsSync(config)) continue
     fs.rmSync(path.join(dir, 'dist'), { recursive: true, force: true })

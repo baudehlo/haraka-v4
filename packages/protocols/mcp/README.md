@@ -87,7 +87,7 @@ JSON-RPC 2.0, RFC 9728, 6750, 8707; JMAP RFC 8620, 8621, 9404, 9610, 9661, draft
 ## Tests
 
 ```sh
-node --test 'packages/mcp/test/**/*.test.ts'
+node --test 'packages/protocols/mcp/test/**/*.test.ts'
 ```
 
 `server.test.ts` boots `createServer` with auth, the store, JMAP and MCP and drives it with the official SDK client:
@@ -102,5 +102,5 @@ over stdio.
   streams; `mail:send` and the tool annotations are the guard there.
 - Rate limits and redeemed confirmation state live in process memory (per server process).
 
-Details: [docs/x-mcp/STATUS.md](../../docs/x-mcp/STATUS.md), [docs/x-mcp/DECISIONS.md](../../docs/x-mcp/DECISIONS.md),
-[docs/guide/ai-assistants.md](../../docs/guide/ai-assistants.md).
+Details: [docs/x-mcp/STATUS.md](../../../docs/x-mcp/STATUS.md), [docs/x-mcp/DECISIONS.md](../../../docs/x-mcp/DECISIONS.md),
+[docs/guide/ai-assistants.md](../../../docs/guide/ai-assistants.md).

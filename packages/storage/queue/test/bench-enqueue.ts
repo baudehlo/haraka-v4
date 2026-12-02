@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { request } from '../../../conformance/server/queue/kit.ts'
+import { request } from '../../../../conformance/server/queue/kit.ts'
 import { createFsQueueStore } from '../src/index.ts'
 
 /**
- * Enqueue throughput of the FS store: `node packages/queue/test/bench-enqueue.ts [count] [concurrency...]`.
+ * Enqueue throughput of the FS store: `node packages/storage/queue/test/bench-enqueue.ts [count] [concurrency...]`.
  * One recipient, a 2 KB message, fsync on (and off for comparison). Results are recorded in docs/s-server/queue.md.
  */
 export async function benchEnqueue(count: number, concurrency: number, fsync: boolean, dir?: string) {

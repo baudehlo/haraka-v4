@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import { after, describe, it } from 'node:test'
 import type { MessageBody, Recipient, TransactionCtx } from '@haraka/core'
 import { Address } from '@haraka/email-address'
-import { Headers } from '../../haraka/src/smtp/headers.ts'
+import { Headers } from '../../../packages/kernel/haraka/src/smtp/headers.ts'
 import {
   connectSocket,
   type ExternalConfig,

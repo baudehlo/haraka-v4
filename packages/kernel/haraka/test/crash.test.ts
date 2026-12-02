@@ -5,14 +5,14 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { dnsServiceRef } from '@haraka/core'
 import { definePlugin } from 'haraka'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
-import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
-import { crashCases, main, runCrashCases, writeCrashInstance } from '../../../conformance/server/crash.ts'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
+import { crashCases, main, runCrashCases, writeCrashInstance } from '../../../../conformance/server/crash.ts'
 import { createServer } from '../src/create-server.ts'
 import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
 
-const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
+const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
 
 async function closedPort(): Promise<number> {
   const server = net.createServer()

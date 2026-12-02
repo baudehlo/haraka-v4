@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId } from '@haraka/core'
-import { RawImap } from '../../../conformance/clients/imap-raw.ts'
+import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
 import { startImap, type TestServer } from './support/fixtures.ts'
 
 const msg = (n: number | string) => `From: s${n}@example.com\r\nSubject: m${n}\r\n\r\nbody ${n}\r\n`

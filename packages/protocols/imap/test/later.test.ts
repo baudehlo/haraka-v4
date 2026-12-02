@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
-import { RawImap } from '../../../conformance/clients/imap-raw.ts'
+import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
 import { fetchUrlauth, generateUrlauth, parseUrlauth } from '../src/index.ts'
 import { startImap, type TestServer } from './support/fixtures.ts'
 

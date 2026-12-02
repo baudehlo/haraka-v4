@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const tsc = path.resolve(root, '../../node_modules/typescript/bin/tsc')
+const tsc = path.resolve(root, '../../../node_modules/typescript/bin/tsc')
 
 /**
  * The browser app (ui/, with DOM types and JSX) and its Playwright tests (e2e/) are outside the root `tsc` check,

@@ -46,10 +46,10 @@ The mail semantics are `@haraka/store`'s.
 Docker must be running: the tests start short-lived `postgres:17` containers.
 
 ```sh
-node --test 'packages/store-postgres/test/**/*.test.ts'
-CRASH_ITERATIONS=300 node --test packages/store-postgres/test/crash.test.ts
-CONCURRENCY_OPS=200 node --test packages/store-postgres/test/concurrency.test.ts
-MODEL_RUNS=200 node --test packages/store-postgres/test/contract.test.ts
+node --test 'packages/storage/store-postgres/test/**/*.test.ts'
+CRASH_ITERATIONS=300 node --test packages/storage/store-postgres/test/crash.test.ts
+CONCURRENCY_OPS=200 node --test packages/storage/store-postgres/test/concurrency.test.ts
+MODEL_RUNS=200 node --test packages/storage/store-postgres/test/contract.test.ts
 ```
 
 `reference.test.ts` is a differential test against the in-memory driver.
@@ -63,4 +63,4 @@ MODEL_RUNS=200 node --test packages/store-postgres/test/contract.test.ts
 - Sharing: the account's sharing rows (`gw_sharing`) work; `open(…, { perUser })` is ignored and there is no share
   index table yet (WP-S1 milestone 2, docs/s1-store/STATUS.md).
 
-Details: [docs/t2-store/wp5c.md](../../docs/t2-store/wp5c.md), [docs/d3-gwstore/DECISIONS.md](../../docs/d3-gwstore/DECISIONS.md).
+Details: [docs/t2-store/wp5c.md](../../../docs/t2-store/wp5c.md), [docs/d3-gwstore/DECISIONS.md](../../../docs/d3-gwstore/DECISIONS.md).

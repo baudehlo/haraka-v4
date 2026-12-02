@@ -2,20 +2,20 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { workspaceDirs } from '../tools/lib/workspaces.ts'
 
-const packages = fs
-  .readdirSync('packages')
-  .map((dir) => JSON.parse(fs.readFileSync(`packages/${dir}/package.json`, 'utf8')))
+const packages = workspaceDirs().map((dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')))
 
 /**
  * Node refuses to strip types under node_modules. Workspace packages are symlinked there, and Node resolves the
- * realpath (packages/<name>/src/...), so their .ts sources load without a build step.
+ * realpath (packages/<group>/<name>/src/..., plugins/<name>/src/...), so their .ts sources load without a build step.
  */
 for (const pkg of packages) {
   test(`${pkg.name} resolves through its node_modules symlink to a .ts source outside node_modules`, async () => {
     const resolved = fileURLToPath(import.meta.resolve(pkg.name))
-    assert.match(resolved, /\/packages\/[^/]+\/src\/index\.ts$/)
+    assert.match(resolved, /\/(packages\/[^/]+|plugins)\/[^/]+\/src\/index\.ts$/)
     assert.doesNotMatch(resolved, /node_modules/)
     assert.equal(typeof (await import(pkg.name)), 'object')
   })

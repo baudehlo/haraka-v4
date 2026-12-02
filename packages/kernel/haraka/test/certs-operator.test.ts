@@ -14,7 +14,7 @@ import { memoryQueue, tlsCert, tlsKey } from './support.ts'
 
 // Server-side pieces s-admin's packages rely on: certificate stores with live swap (ACME), operator routes for s-auth
 // web sessions with the operator role, dkim_sign keys relative to the config directory, `haraka quickstart`.
-const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'conformance', 'outbound', 'fixtures')
+const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'conformance', 'outbound', 'fixtures')
 const pem = (f: string) => fs.readFileSync(path.join(fixtures, f), 'utf8')
 const fingerprint = (cert: string | Buffer) => new X509Certificate(cert).fingerprint256
 

@@ -12,7 +12,7 @@ import {
   StoreError,
   type StoreService,
 } from '@haraka/store'
-import { RawImap } from '../../../conformance/clients/imap-raw.ts'
+import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
 import { fixtureSasl, startImap } from './support/fixtures.ts'
 
 const last = (lines: string[]) => lines.at(-1) as string

@@ -64,7 +64,7 @@ The KV store is chosen in `auth.ini [kv]` (see `@haraka/auth`).
 ## Tests
 
 ```sh
-node --test 'packages/ban/test/**/*.test.ts'   # redis-kv.test.ts starts and removes a valkey/valkey container (Docker)
+node --test 'plugins/ban/test/**/*.test.ts'   # redis-kv.test.ts starts and removes a valkey/valkey container (Docker)
 ```
 
 ## Limits and gaps

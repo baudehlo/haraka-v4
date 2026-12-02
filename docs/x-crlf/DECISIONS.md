@@ -5,7 +5,7 @@ vpopmaild commands). In triage: nothing about it leaves this repo.
 
 ## D1. One shared guard in `@haraka/core`
 
-- **Decision:** `packages/core/src/line-safe.ts` exports `hasControl`, `assertLineSafe(value, what)` and
+- **Decision:** `packages/kernel/core/src/line-safe.ts` exports `hasControl`, `assertLineSafe(value, what)` and
   `assertHeaderField(name, value)`; the last two throw `HarakaError('UNSAFE_VALUE')`. Every line-protocol writer and
   every header writer calls these; no call site has its own regex.
 - **Why:** every package already depends on core; a single predicate keeps the rule (C0, DEL, C1) identical
@@ -32,7 +32,7 @@ vpopmaild commands). In triage: nothing about it leaves this repo.
   password); a space in the password would at best be truncated. A failed login is the safe answer for both.
 - **Alternative:** send passwords with spaces and let vpopmaild decide (v3 behaviour). Choose it only after a
   black-box run against a real vpopmaild shows it keeps the rest of the line as the password.
-- **Change it:** `unsafe` in `packages/plugin-bundled/src/vpopmaild.ts`.
+- **Change it:** `unsafe` in `plugins/plugin-bundled/src/vpopmaild.ts`.
 
 ## D4. SASL: malformed, checked in the Authenticator, counted against the IP only
 
@@ -45,11 +45,11 @@ vpopmaild commands). In triage: nothing about it leaves this repo.
   LDAP, a remote proxy) never sees such bytes. An empty username keeps attacker bytes out of ban keys and the
   `lockAccount` log line; the IP counter still counts the attempt (tested: `ip_threshold` probes ban the IP).
 - **Alternative:** check in each mechanism. Rejected: IMAP LOGIN, POP3 and the web login bypass the mechanisms.
-- **Change it:** `refuseControls` in `packages/auth/src/sasl/authenticator.ts`.
+- **Change it:** `refuseControls` in `packages/services/auth/src/sasl/authenticator.ts`.
 
 ## D5. Remove the vendored v3 `auth/auth_vpopmaild.js`
 
-- **Decision:** delete `packages/legacy/plugins/auth/auth_vpopmaild.js`.
+- **Decision:** delete `packages/kernel/legacy/plugins/auth/auth_vpopmaild.js`.
 - **Why:** the native port shadows the name, but the plugin loader searches the v3 copies last, by path:
   `auth/./auth_vpopmaild`, `./auth/auth_vpopmaild`, `auth//auth_vpopmaild` and (on a case-insensitive file system)
   `Auth/auth_vpopmaild` all loaded the v3 file. It was never asked for AUTH (the session handles AUTH itself and answers
@@ -77,7 +77,7 @@ vpopmaild commands). In triage: nothing about it leaves this repo.
   esmtp-keywords and values esmtp-values. Bad ones are `invalidProperties` on `envelope`.
 - **Why:** an owner of a `*@domain` address passed `maySendAs` with `x\r\nRSET\r\nMAIL FROM:<ceo@…>\r\nz@domain`,
   and it was queued. The SMTP client guard (D8) would stop it at delivery, but a submission should fail when made.
-- **Change it:** `EMAIL_RE`, `PARAM_KEY`, `PARAM_VALUE` in `packages/jmap/src/mail/submission.ts`.
+- **Change it:** `EMAIL_RE`, `PARAM_KEY`, `PARAM_VALUE` in `packages/protocols/jmap/src/mail/submission.ts`.
 
 ## D8. SMTP client commands are checked before the engine changes state
 
@@ -85,7 +85,7 @@ vpopmaild commands). In triage: nothing about it leaves this repo.
   every command of a `send` first, and checks an AUTH response, so a refusal leaves the engine as it was.
 - **Why:** one choke point for outbound, smtp_forward, smtp_proxy, LMTP and auth_proxy, whatever the source of the
   address (queue files, v3 plugins, Sieve, JMAP).
-- **Change it:** `packages/smtp/src/client-engine.ts`.
+- **Change it:** `packages/protocols/smtp/src/client-engine.ts`.
 
 ## D9. HeaderEditor refuses; folding is the only line break
 
@@ -93,7 +93,7 @@ vpopmaild commands). In triage: nothing about it leaves this repo.
   error policy turns that into DENYSOFT.
 - **Why:** `render()` turned a bare LF into CRLF, so `yes\nBcc: x` became a second field. Refusing makes the plugin
   bug visible; silently folding would hide it. The v3 shim keeps v3's lenient folding (D6).
-- **Change it:** `packages/haraka/src/smtp/headers.ts`.
+- **Change it:** `packages/kernel/haraka/src/smtp/headers.ts`.
 
 ## D10. Text log lines: every line break starts a new line with the id
 
@@ -103,4 +103,4 @@ vpopmaild commands). In triage: nothing about it leaves this repo.
   so attacker text could forge a line for another connection.
 - **Alternative:** escape line breaks in the text sink. Rejected: multi-line messages and stacks are meant to read as
   lines.
-- **Change it:** `lines()` in `packages/core/src/runtime/logger.ts`.
+- **Change it:** `lines()` in `packages/kernel/core/src/runtime/logger.ts`.

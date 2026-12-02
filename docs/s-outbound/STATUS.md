@@ -1,6 +1,6 @@
 # s-outbound STATUS
 
-Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peers `conformance/outbound`. Decisions:
+Branch `s-outbound`. Package `@haraka/outbound` (`packages/services/outbound`); test peers `conformance/outbound`. Decisions:
 [DECISIONS.md](DECISIONS.md); requests to other owners: [requests.md](requests.md).
 
 ## Done
@@ -58,7 +58,7 @@ Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peer
 
 ## Numbers
 
-- `packages/outbound/test` plus mailauth/rspamd/clamav/bench/kill-guard: 206 tests. Coverage of `packages/outbound/src`: 99.9 % lines, 98.0 % branches,
+- `packages/services/outbound/test` plus mailauth/rspamd/clamav/bench/kill-guard: 206 tests. Coverage of `packages/services/outbound/src`: 99.9 % lines, 98.0 % branches,
   98.9 % functions; `conformance/outbound`: 99.3 / 98.1 / 98.3.
 - Real peers: every transport, TLS, pool, runner and service test runs against the v4 engine sink over TCP on
   127.0.0.1 (and ::1), ports 22000–22999; raw TCP peers for broken servers; a real HTTPS server for MTA-STS.
@@ -70,7 +70,7 @@ Branch `s-outbound`. Package `@haraka/outbound` (`packages/outbound`); test peer
 - `auth_results` phase policy: one Authentication-Results (RFC 8601) + Received-SPF; forged fields with our authserv-id
   removed.
 - `junk` policy + `junkClassify` (`deliver_classify`): DMARC quarantine and Rspamd soft actions → the Junk mailbox.
-- Tests (`packages/mailauth/test`): messages signed with the outbound DKIM signer (RSA + Ed25519), ARC sets sealed with
+- Tests (`plugins/mailauth/test`): messages signed with the outbound DKIM signer (RSA + Ed25519), ARC sets sealed with
   mailauth, DNS fixtures for SPF/DKIM/DMARC including SERVFAIL; 100 % lines, 96 % branches.
 
 ## Rspamd and ClamAV (`@haraka/rspamd`, `@haraka/clamav`)
@@ -108,7 +108,7 @@ includes start-up); v4 starts with a filled queue. 2026-11-29 09:30, load 11, M4
 The delivery path (pools with RSET reuse, PIPELINING, one connection per concurrent slot) is 7× v3's throughput at a
 third of its CPU per message; the FS queue store is the bottleneck: 25× slower than the memory store, below v3. Likely
 causes, not yet profiled: an fsync per `complete` (v3 unlinks without fsync) and per-lease scans of every entry. That
-store is s-server's (`packages/queue/src/fs-store.ts`); profiling it is the next step. Earlier runs at load 60-90 gave
+store is s-server's (`packages/storage/queue/src/fs-store.ts`); profiling it is the next step. Earlier runs at load 60-90 gave
 the same ordering.
 
 ## Gaps
@@ -126,7 +126,7 @@ the same ordering.
 ## Re-run (mail authentication and filtering)
 
 ```sh
-node --test packages/mailauth/test/*.test.ts packages/rspamd/test/*.test.ts packages/clamav/test/*.test.ts
+node --test plugins/mailauth/test/*.test.ts plugins/rspamd/test/*.test.ts plugins/clamav/test/*.test.ts
 node conformance/mailauth/blackbox.ts        # needs docker; pulls rspamd/rspamd, redis:7, clamav/clamav-debian
 ```
 
@@ -134,9 +134,9 @@ node conformance/mailauth/blackbox.ts        # needs docker; pulls rspamd/rspamd
 
 ```sh
 npm ci
-node --test packages/outbound/test/*.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/outbound/src/**' \
-  --test-coverage-include='conformance/outbound/**' packages/outbound/test/*.test.ts
+node --test packages/services/outbound/test/*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/services/outbound/src/**' \
+  --test-coverage-include='conformance/outbound/**' packages/services/outbound/test/*.test.ts
 npm run ci
 ```
 

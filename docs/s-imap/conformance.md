@@ -110,7 +110,7 @@ node conformance/model/sessions.ts --port 23550 --user imaptest --pass pass --ru
 node conformance/model/sessions.ts --port 23600 --user <unused> --pass pass --runs 100 --steps 40 --idle-push-ms 0
 ```
 
-CI: `packages/imap/test/conformance-model.test.ts` (about 15 s): the store model on sqlite (4 x 12), the timing model on
+CI: `packages/protocols/imap/test/conformance-model.test.ts` (about 15 s): the store model on sqlite (4 x 12), the timing model on
 an in-process `startImap` (12 x 30), the same model against six planted response bugs behind a rewriting proxy, and the
-oracle's rules on hand-written response streams. `packages/imap/test/conformance-harness.test.ts` covers `server.ts`,
+oracle's rules on hand-written response streams. `packages/protocols/imap/test/conformance-harness.test.ts` covers `server.ts`,
 `lmtp.ts` and `verify.ts`.

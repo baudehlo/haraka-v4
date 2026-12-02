@@ -63,7 +63,7 @@
 
 ## pg_textsearch (BM25)
 
-- Built: `packages/search-postgres/docker/Dockerfile`, `FROM postgres:17`, pg_textsearch **v1.6.0** compiled in a build
+- Built: `packages/storage/search-postgres/docker/Dockerfile`, `FROM postgres:17`, pg_textsearch **v1.6.0** compiled in a build
   stage (`make`, `make install DESTDIR`), and `shared_preload_libraries = 'pg_textsearch'` appended to
   `postgresql.conf.sample` (so it survives the `-c` arguments `startPostgres` passes). Tag
   `haraka-v4-s-search-pgts:local` (`BM25_IMAGE`), about 505 MB, first build about 2 minutes. `test/bm25.test.ts` and
@@ -71,9 +71,9 @@
 - `CREATE EXTENSION pg_textsearch` needs the library preloaded and, unlike pg_trgm, a superuser.
 - Licence: PostgreSQL (read from its LICENSE). It runs inside the Postgres server; nothing is linked into Haraka.
 
-## Benchmark (`conformance/search/bench.ts`, `packages/search-postgres/bench/run.ts`)
+## Benchmark (`conformance/search/bench.ts`, `packages/storage/search-postgres/bench/run.ts`)
 
-`node packages/search-postgres/bench/run.ts --messages 100000 --body 1000-4000 --repeat 20` runs `benchIndex` (the
+`node packages/storage/search-postgres/bench/run.ts --messages 100000 --body 1000-4000 --repeat 20` runs `benchIndex` (the
 English-letter-frequency corpus of s-search, batches of 500) for `postgres` and `postgres-bm25`, each on a throwaway
 container (data on tmpfs), then prints per-relation sizes and `ranked()` latency (limit 20). Raw output:
 `docs/s-search/results/postgres-100k.txt`.
@@ -201,5 +201,5 @@ counts). One container per test file via `lazyPostgres`/`lazyPgts`, a fresh sche
 ## Sources
 
 PostgreSQL documentation (pg_trgm, text search, `DECLARE`/`FETCH`), node-postgres, the pg_textsearch README
-(PostgreSQL licence), and this repo's `packages/store-postgres` patterns. No ParadeDB pg_search or VectorChord source
+(PostgreSQL licence), and this repo's `packages/storage/store-postgres` patterns. No ParadeDB pg_search or VectorChord source
 was opened.

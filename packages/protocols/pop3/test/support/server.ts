@@ -27,8 +27,8 @@ import {
   createStoreService,
 } from '@haraka/store'
 import { createWireDriver, type DriverOptions, type RunningListener } from '@haraka/wire'
-import { fixtureIndexer } from '../../../../conformance/store/fixture-index.ts'
-import { LogCapture, writerSource } from '../../../../tools/log-ids/index.ts'
+import { fixtureIndexer } from '../../../../../conformance/store/fixture-index.ts'
+import { LogCapture, writerSource } from '../../../../../tools/log-ids/index.ts'
 import { type Pop3Config, pop3ConfigShape } from '../../src/config.ts'
 import { createPop3Handler } from '../../src/handler.ts'
 import type { Pop3Shared } from '../../src/session.ts'

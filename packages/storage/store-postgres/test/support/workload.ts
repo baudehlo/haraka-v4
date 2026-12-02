@@ -2,8 +2,8 @@ import { randomBytes } from 'node:crypto'
 import type { BlobId, MailboxId } from '@haraka/core'
 import type { AccountDriver, NewMessage } from '@haraka/store'
 import { uidSet } from '@haraka/store'
-import { buildFixtureIndex } from '../../../../conformance/store/fixture-index.ts'
-import { message } from '../../../../conformance/store/kit.ts'
+import { buildFixtureIndex } from '../../../../../conformance/store/fixture-index.ts'
+import { message } from '../../../../../conformance/store/kit.ts'
 
 /** One mutating call's result: the MODSEQ it got and the UIDs it allocated, per mailbox. */
 export interface Outcome {

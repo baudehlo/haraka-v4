@@ -1,4 +1,4 @@
-import type { BodyStructure, Envelope, EnvelopeAddress } from '../../../packages/message-index/src/index.ts'
+import type { BodyStructure, Envelope, EnvelopeAddress } from '../../../packages/storage/message-index/src/index.ts'
 
 /** A string as IMAP text: quoted when it is plain 7-bit, otherwise a literal of its UTF-8 bytes (RFC 9051 §4.3). */
 export function imapString(s: string | null): string {

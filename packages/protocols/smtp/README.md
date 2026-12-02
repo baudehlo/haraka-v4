@@ -57,8 +57,8 @@ RFC 5321, 1870 (SIZE), 2034 (enhanced codes), 2920 (PIPELINING), 3030 (CHUNKING,
 ## Tests
 
 ```sh
-node --test 'packages/smtp/test/**/*.test.ts'
-SMTP_FUZZ_RUNS=100000 SMTP_SPLIT_RUNS=20000 node --test packages/smtp/test/property.test.ts
+node --test 'packages/protocols/smtp/test/**/*.test.ts'
+SMTP_FUZZ_RUNS=100000 SMTP_SPLIT_RUNS=20000 node --test packages/protocols/smtp/test/property.test.ts
 npm run conformance:smtp-diff   # differential against Haraka v3.4.2 (bench/v3)
 npm run bench:smtp              # engine CPU against the 05 §8.3 budgets
 ```
@@ -73,4 +73,4 @@ chunk-split invariance and fuzzes the parser.
 - `planTls` fails a `dane` policy with `dane-required`; TLSA matching is not here.
 - XCLIENT attributes are parsed; applying them to the session is the server's job.
 
-Details: [docs/t1-smtp/STATUS.md](../../docs/t1-smtp/STATUS.md).
+Details: [docs/t1-smtp/STATUS.md](../../../docs/t1-smtp/STATUS.md).

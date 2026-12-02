@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import fc from 'fast-check'
-import { parseResponse } from '../../../conformance/imap/responses.ts'
+import { parseResponse } from '../../../../conformance/imap/responses.ts'
 import { createEncoder } from '../src/encoder/index.ts'
 import type { Response } from '../src/responses.ts'
 import { response } from './support/arbitraries.ts'

@@ -7,8 +7,8 @@ import type { AccountDriver } from '@haraka/store'
 import type { AccountId, BlobId, MailboxId } from '@haraka/core'
 import { createMemoryDriver, type NewMessage, type SearchQuery, uidSet } from '@haraka/store'
 import { createSqliteDriver } from '@haraka/store-sqlite'
-import { buildFixtureIndex } from '../../../conformance/store/fixture-index.ts'
-import { collect, message } from '../../../conformance/store/kit.ts'
+import { buildFixtureIndex } from '../../../../conformance/store/fixture-index.ts'
+import { collect, message } from '../../../../conformance/store/kit.ts'
 
 const ACCOUNT = 'search' as AccountId
 const INIT = { mailboxes: [{ name: 'INBOX', specialUse: [] }] }

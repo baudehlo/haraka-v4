@@ -3,9 +3,9 @@ import net from 'node:net'
 import path from 'node:path'
 import type { CertStore, ListenerName, Logger } from '@haraka/core'
 import type { DriverOptions, Engine, EngineAction, TransportEvent } from '../src/index.ts'
-import { textLogger } from '../../../conformance/smtp/log.ts'
+import { textLogger } from '../../../../conformance/smtp/log.ts'
 
-const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
+const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 export const key = fs.readFileSync(path.join(fixtures, 'key.pem'))
 export const cert = fs.readFileSync(path.join(fixtures, 'cert.pem'))
 

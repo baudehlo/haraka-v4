@@ -14,7 +14,7 @@ import {
   runCalDavTester,
   SUBSTITUTIONS,
   serverInfo,
-} from '../../../conformance/dav/caldavtester.ts'
+} from '../../../../conformance/dav/caldavtester.ts'
 import {
   CALDAV_STEPS,
   differences,
@@ -24,8 +24,8 @@ import {
   STEPS,
   startRadicale,
   waitFor,
-} from '../../../conformance/dav/radicale.ts'
-import { caldavtesterUsers, startDavServer } from '../../../conformance/dav/server.ts'
+} from '../../../../conformance/dav/radicale.ts'
+import { caldavtesterUsers, startDavServer } from '../../../../conformance/dav/server.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-dav-conformance-'))
 after(() => fs.rmSync(dir, { recursive: true, force: true }))

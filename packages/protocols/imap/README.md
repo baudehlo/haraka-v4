@@ -86,7 +86,7 @@ hook crash is a tagged `NO [UNAVAILABLE]`), 5092 (IMAP URLs).
 ## Tests
 
 ```sh
-node --test 'packages/imap/test/**/*.test.ts'
+node --test 'packages/protocols/imap/test/**/*.test.ts'
 npm run conformance:imaptest      # dovecot/imaptest container
 npm run conformance:diff          # differential replay against Dovecot (Docker)
 npm run conformance:crash         # kill -9 under load
@@ -110,6 +110,6 @@ the RFCs.
   holds across workers and cluster nodes.
 - The real-client matrix (08 §8) is not run.
 
-Sharing: [docs/s2-imap/STATUS.md](../../docs/s2-imap/STATUS.md), [docs/s2-imap/DECISIONS.md](../../docs/s2-imap/DECISIONS.md).
-Details: [docs/s-imap/STATUS.md](../../docs/s-imap/STATUS.md), [docs/s-imap/DECISIONS.md](../../docs/s-imap/DECISIONS.md),
-[docs/s-imap/conformance.md](../../docs/s-imap/conformance.md), [docs/t2-imap/imap-wire.md](../../docs/t2-imap/imap-wire.md).
+Sharing: [docs/s2-imap/STATUS.md](../../../docs/s2-imap/STATUS.md), [docs/s2-imap/DECISIONS.md](../../../docs/s2-imap/DECISIONS.md).
+Details: [docs/s-imap/STATUS.md](../../../docs/s-imap/STATUS.md), [docs/s-imap/DECISIONS.md](../../../docs/s-imap/DECISIONS.md),
+[docs/s-imap/conformance.md](../../../docs/s-imap/conformance.md), [docs/t2-imap/imap-wire.md](../../../docs/t2-imap/imap-wire.md).

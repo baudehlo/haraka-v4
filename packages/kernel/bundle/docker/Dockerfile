@@ -1,24 +1,25 @@
 # syntax=docker/dockerfile:1
 # Official Haraka v4 image. Build from the repository root:
-#   docker build -f packages/bundle/docker/Dockerfile -t haraka:4 .
+#   docker build -f packages/kernel/bundle/docker/Dockerfile -t haraka:4 .
 # Runs as the image's non-root `node` user with a read-only root file system; everything it writes is under /data.
 
 FROM node:26-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages ./packages
+COPY plugins ./plugins
 # esbuild (a dev dependency) builds the browser apps once; the runtime image never builds at start
 RUN npm ci --no-audit --no-fund \
- && node packages/webmail/src/build.ts \
- && node packages/admin-ui/src/build.ts \
+ && node packages/services/webmail/src/build.ts \
+ && node packages/services/admin-ui/src/build.ts \
  && npm prune --omit=dev --no-audit --no-fund \
- && rm -rf packages/*/test packages/*/e2e
+ && rm -rf packages/*/*/test packages/*/*/e2e plugins/*/test
 
 FROM node:26-slim
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /app /app
-COPY packages/bundle/docker/entrypoint.sh /usr/local/bin/haraka-entrypoint
+COPY packages/kernel/bundle/docker/entrypoint.sh /usr/local/bin/haraka-entrypoint
 # a new volume takes this directory's owner, so the non-root user can write the install into it
 RUN mkdir /data && chown node:node /data
 USER node

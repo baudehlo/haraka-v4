@@ -3,10 +3,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { it } from 'node:test'
-import { hostTarget, storeCrashTest } from '../../../conformance/store/crash-kit.ts'
-import { storeProcessTarget } from '../../../conformance/store/sqlite-process-target.ts'
+import { hostTarget, storeCrashTest } from '../../../../conformance/store/crash-kit.ts'
+import { storeProcessTarget } from '../../../../conformance/store/sqlite-process-target.ts'
 
-const host = path.join(import.meta.dirname, '..', '..', '..', 'conformance', 'store', 'sqlite-host.ts')
+const host = path.join(import.meta.dirname, '..', '..', '..', '..', 'conformance', 'store', 'sqlite-host.ts')
 const ITERATIONS = Number(process.env.CRASH_ITERATIONS ?? 10)
 
 it(`kill -9 of a process running store-sqlite in-process: ${ITERATIONS} iterations`, async () => {

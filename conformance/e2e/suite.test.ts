@@ -687,7 +687,7 @@ describe('the quickstart install, end to end', () => {
   })
   test('graceful drain: SIGTERM to `haraka -c` lets a session in DATA finish; the message is delivered', async () => {
     await server.close()
-    const cli = path.join(import.meta.dirname, '..', '..', 'packages', 'haraka', 'src', 'cli.ts')
+    const cli = path.join(import.meta.dirname, '..', '..', 'packages', 'kernel', 'haraka', 'src', 'cli.ts')
     const child = spawn(process.execPath, [cli, '-c', root], { stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     child.stdout.on('data', (d: Buffer) => {

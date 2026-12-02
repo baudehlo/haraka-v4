@@ -1,5 +1,5 @@
 # postgres:17 with pg_textsearch (Timescale, PostgreSQL licence) for `ranking: 'bm25'`.
-# Build: docker build -t haraka-v4-s-search-pgts:local packages/search-postgres/docker
+# Build: docker build -t haraka-v4-s-search-pgts:local packages/storage/search-postgres/docker
 FROM postgres:17 AS build
 ARG PG_TEXTSEARCH_REF=v1.6.0
 RUN apt-get update \

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createPublicKey, sign } from 'node:crypto'
 import { after, before, describe, it } from 'node:test'
-import { children, read } from '../../../conformance/admin/acme/der-read.ts'
+import { children, read } from '../../../../conformance/admin/acme/der-read.ts'
 import {
   type AccountKey,
   AcmeClient,

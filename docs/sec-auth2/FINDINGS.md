@@ -49,7 +49,7 @@ Clean-room: read only RFCs (4422, 4511, 4513, 5530, 6455, 6749, 7239, 9700) and 
   - Long sessions re-check: IMAP (every state, IDLE included) on each in-process change of its principal and every
     60 s (`* BYE [EXPIRED]`, RFC 5530); JMAP EventSource and WebSocket re-run their request's authentication the same
     way (stream ends; WebSocket close 1008). The 60 s re-check covers other processes and the CLI.
-- **Sites (audit table).** Every row has a test in `packages/auth/test/credentials-changed.test.ts` unless named.
+- **Sites (audit table).** Every row has a test in `packages/services/auth/test/credentials-changed.test.ts` unless named.
 
   | Site | Change | Keeps |
   | --- | --- | --- |
@@ -85,7 +85,7 @@ Clean-room: read only RFCs (4422, 4511, 4513, 5530, 6455, 6749, 7239, 9700) and 
   C:L/A:L.
 - **Fix (class: one client address for HTTP).** `http.ini [main] trusted_proxies` (CIDRs, empty by default) and
   `proxy_header` (`x-forwarded-for`, default, with `X-Forwarded-Proto`; or `forwarded`, RFC 7239).
-  `clientAddress()` in `packages/haraka/src/client-address.ts` is the one place: the socket peer, unless it is a
+  `clientAddress()` in `packages/kernel/haraka/src/client-address.ts` is the one place: the socket peer, unless it is a
   trusted proxy; then the header is read right to left, one hop per trusted proxy, and the first untrusted address is
   the client (entries a client wrote itself sit left of it and are never reached). A malformed or obfuscated hop
   stops at the last trusted proxy. `secure` is the scheme the proxy that met the client reports. Only the configured
@@ -97,7 +97,7 @@ Clean-room: read only RFCs (4422, 4511, 4513, 5530, 6455, 6749, 7239, 9700) and 
   connection cap (`max_connections_per_ip`, sec-input) counts sockets, so it exempts trusted proxies (`isTrustedProxy`):
   a proxy carries many clients, whose addresses auth throttling and bans count. MCP rate limits
   are keyed by OAuth grant, not address: nothing to change.
-- **Tests.** `packages/haraka/test/trusted-proxies.test.ts`: no setting (headers ignored), untrusted peer, spoofed
+- **Tests.** `packages/kernel/haraka/test/trusted-proxies.test.ts`: no setting (headers ignored), untrusted peer, spoofed
   left entries, chains, an untrusted hop inside a chain, malformed and hidden hops, port forms, IPv6 and mapped
   peers, X-Forwarded-Proto alignment, Forwarded, header choice; a composed server where guesses ban the named client
   and not the proxy, a prepended address does not escape the ban, the access log shows the client.
@@ -113,7 +113,7 @@ Clean-room: read only RFCs (4422, 4511, 4513, 5530, 6455, 6749, 7239, 9700) and 
   fresh connection, for a random DN under `base_dn` that no entry has (the server answers invalidCredentials). An
   empty password binds nothing, as for a known login. `DirectoryBackend.decoyPassword` now takes the login, so the
   routed directory runs the decoy at the backend the login's domain routes to (before, always the internal one).
-- **Tests.** `packages/auth/test/ldap-decoy.test.ts` with a fake LDAP server (`test/fake-ldap.ts`, RFC 4511 BER) that
+- **Tests.** `packages/services/auth/test/ldap-decoy.test.ts` with a fake LDAP server (`test/fake-ldap.ts`, RFC 4511 BER) that
   counts connections, binds, searches and unbinds: equal for a wrong password on a known login, an unknown login and
   an unknown address, cold and warm caches, with and without the disabled filter, empty passwords. `routed.test.ts`
   for the routing.

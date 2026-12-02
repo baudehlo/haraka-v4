@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { SMOKE_PORTS, smokeRunArgs, smokeSummary } from '../../../conformance/admin/docker/smoke.ts'
+import { SMOKE_PORTS, smokeRunArgs, smokeSummary } from '../../../../conformance/admin/docker/smoke.ts'
 
 test('docker smoke runner: hardened run arguments and the summary (the container run itself is manual)', () => {
   const args = smokeRunArgs('haraka:4', 'vol')

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
 import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
-import { Client, recordSink } from '../../haraka/test/support.ts'
+import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 import { forwardSchema, routeFor } from '../src/index.ts'
 
 /** queue/smtp_forward through the real server: smtp_forward.ini in v3 form, scripted downstream SMTP peers. */

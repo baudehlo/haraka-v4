@@ -5,9 +5,9 @@ import { docker, runDetached } from '../../lib/docker.ts'
 import { parsePublishedPort } from '../acme/pebble.ts'
 
 /**
- * Smoke test of the official image (packages/bundle/docker): first start runs `haraka quickstart`, then the suite
+ * Smoke test of the official image (packages/kernel/bundle/docker): first start runs `haraka quickstart`, then the suite
  * answers SMTP submission (implicit TLS, AUTH), IMAPS and HTTPS /admin from a read-only root file system as `node`.
- *   docker build -f packages/bundle/docker/Dockerfile -t haraka:4 . && node conformance/admin/docker/smoke.ts haraka:4
+ *   docker build -f packages/kernel/bundle/docker/Dockerfile -t haraka:4 . && node conformance/admin/docker/smoke.ts haraka:4
  */
 export const SMOKE_PASSWORD = 'smoke-admin-password-1'
 export const SMOKE_PORTS = [465, 993, 443] as const

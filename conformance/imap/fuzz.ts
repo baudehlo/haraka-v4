@@ -3,9 +3,15 @@ import path from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
 import type { Writer } from '../../tools/lib/process.ts'
 import { parser as imapHandler } from 'imap-handler'
-import type { CommandFrame, LiteralData, ParseError, Parser, ParserState } from '../../packages/imap/src/ast.ts'
-import { createFramer, defaultFramerLimits, type FramerEvent } from '../../packages/imap/src/framer.ts'
-import { createParser } from '../../packages/imap/src/parser/index.ts'
+import type {
+  CommandFrame,
+  LiteralData,
+  ParseError,
+  Parser,
+  ParserState,
+} from '../../packages/protocols/imap/src/ast.ts'
+import { createFramer, defaultFramerLimits, type FramerEvent } from '../../packages/protocols/imap/src/framer.ts'
+import { createParser } from '../../packages/protocols/imap/src/parser/index.ts'
 import { loadRfc } from '../../tools/imap-corpus/harvest.ts'
 import { prng } from '../../tools/imap-corpus/abnf.ts'
 import { commandGenerator, EXTENSION_RFCS, imapGrammar, mutate } from './generate.ts'

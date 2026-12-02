@@ -6,7 +6,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
 import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
-import { Client, recordSink } from '../../haraka/test/support.ts'
+import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 import { createLogger, textSink } from '@haraka/core'
 import { authBridgeSchema, authProxySchema, parseHost, proxyAuth, proxyDirectory } from '../src/index.ts'
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { before, describe, it } from 'node:test'
-import { main } from '../../../conformance/search/bench.ts'
+import { main } from '../../../../conformance/search/bench.ts'
 import { ensureImage } from './support/pgts.ts'
 
 before(ensureImage)

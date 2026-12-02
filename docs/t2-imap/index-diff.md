@@ -81,5 +81,5 @@ node conformance/imap/index-diff/run.ts --start-dovecot --generated 3000 --seed 
 
 Each run needs an unused `--user` (the default is time-based). `--port imap,lmtp` points at a running Dovecot instead
 of `--start-dovecot`. The JSON report lists every difference with its reason. The Dovecot answers for the hand-made
-cases are recorded in `packages/message-index/test/fixtures/dovecot-fetch.json` and checked by
-`packages/message-index/test/dovecot.test.ts` without Docker.
+cases are recorded in `packages/storage/message-index/test/fixtures/dovecot-fetch.json` and checked by
+`packages/storage/message-index/test/dovecot.test.ts` without Docker.

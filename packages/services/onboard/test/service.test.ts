@@ -5,7 +5,7 @@ import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { dnsServiceRef } from '@haraka/core'
 import { createServer, type Server } from 'haraka'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { configDirOf, type DnsRecord, type DoctorReport, reverseName } from '../src/index.ts'
 import { zoneOf } from './support.ts'
 

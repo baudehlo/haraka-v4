@@ -34,9 +34,9 @@ Decisions: [DECISIONS.md](DECISIONS.md).
   are `forbidden`; address lookups see it, so Autosaved skips colleagues; MCP `contacts_search` finds them.
 - **MCP** (SH28): `account` argument on mail, calendar and contacts tools; `mail_list_accounts`; send-as through
   submission.
-- **Matrix**: `packages/jmap/test/sharing-matrix.test.ts` runs all 37 `jmap` rows (every `expandMatrix` case),
-  `packages/mcp/test/sharing-matrix.test.ts` the 2 `mcp` rows, over HTTP against `createServer`: all green.
-- **Invariants** (DESIGN §6) covered in `packages/jmap/test/sharing-api.test.ts`: 1 (owner in shareWith refused),
+- **Matrix**: `packages/protocols/jmap/test/sharing-matrix.test.ts` runs all 37 `jmap` rows (every `expandMatrix` case),
+  `packages/protocols/mcp/test/sharing-matrix.test.ts` the 2 `mcp` rows, over HTTP against `createServer`: all green.
+- **Invariants** (DESIGN §6) covered in `packages/protocols/jmap/test/sharing-api.test.ts`: 1 (owner in shareWith refused),
   2 (other tenants' principals `notFound`), 4 (per-user \Seen, alerts, colours), 7 (push of shared changes), 8
   (ShareNotification on grant and revocation, none for groups).
 
@@ -51,8 +51,8 @@ Decisions: [DECISIONS.md](DECISIONS.md).
 ## Re-run
 
 ```sh
-node --test packages/jmap/test/sharing-matrix.test.ts packages/mcp/test/sharing-matrix.test.ts
-node --test packages/jmap/test/sharing-api.test.ts
-node --test 'packages/jmap/test/**/*.test.ts' 'packages/mcp/test/*.test.ts'
+node --test packages/protocols/jmap/test/sharing-matrix.test.ts packages/protocols/mcp/test/sharing-matrix.test.ts
+node --test packages/protocols/jmap/test/sharing-api.test.ts
+node --test 'packages/protocols/jmap/test/**/*.test.ts' 'packages/protocols/mcp/test/*.test.ts'
 npm run ci
 ```

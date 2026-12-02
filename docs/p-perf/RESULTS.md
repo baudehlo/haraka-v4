@@ -204,7 +204,7 @@ at the same rate. Where a worker's memory goes:
   of the ~230 MB was V8's young generation, sized for one process per machine. `--max-semi-space-size=8` for workers.
 - **Outbound deadline timers** (fixed, P18): 6,300 live `AbortSignal.timeout` timers per worker 10 s into the load,
   each alive 9 minutes after its attempt.
-- **Code loaded but not used** (partly fixed, P19): loading `packages/haraka/src/cli.ts` costs ~91 MB of anonymous
+- **Code loaded but not used** (partly fixed, P19): loading `packages/kernel/haraka/src/cli.ts` costs ~91 MB of anonymous
   memory per process, the packages a relay worker uses ~47 MB. `@haraka/mailauth` was ~25 MB of the difference; it
   now loads only for its plugins. Of the rest, the store service (imported by every server, used only with `store`
   in `services`) pulls in `@haraka/dav`, `@haraka/groupware`, the Postgres and S3 drivers. Not changed: lazy imports

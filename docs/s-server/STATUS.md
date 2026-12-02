@@ -1,6 +1,6 @@
 # s-server STATUS
 
-Branch `s-server`. Owns packages/haraka, packages/queue (implementation), packages/deliver, examples/**,
+Branch `s-server`. Owns packages/kernel/haraka, packages/storage/queue (implementation), packages/services/deliver, examples/**,
 bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Requests: [requests.md](requests.md).
 
 ## Done (milestone 1: running server, service/HTTP contract)
@@ -38,7 +38,7 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   service (deliver.ini, optional `[listener:lmtp]`).
 - Built-in services: `smtp`, `store` (store.ini), `deliver`, `outbound` (@haraka/outbound); hook tables of deliver and
   outbound merged into the server's.
-- examples/suite: `node packages/haraka/src/cli.ts -c examples/suite` runs SMTP (21025/21587/21465), LMTP (21024),
+- examples/suite: `node packages/kernel/haraka/src/cli.ts -c examples/suite` runs SMTP (21025/21587/21465), LMTP (21024),
   HTTP (21080: JMAP, admin), the store under .work/suite, a DEV directory/SASL from accounts.json. Verified end to end:
   SMTP in → FS queue → deliver → SQLite store → JMAP Email/query + Email/get.
 - `HttpMount.upgrade` for WebSocket; the process guard (dropped rejections logged, uncaught exceptions exit for the
@@ -53,7 +53,7 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   admin@suite.test), store (SQLite + blob-fs + FTS5 search process), smtp, deliver, outbound, @haraka/imap,
   @haraka/pop3, @haraka/jmap, @haraka/webmail; config/plugins runs the native mailauth checks (spf, dkim, arc, dmarc,
   auth_results, junk, junk_classify), rspamd/clamav commented out.
-- Verified in a browser (Playwright): `node packages/haraka/src/cli.ts -c examples/suite`, open
+- Verified in a browser (Playwright): `node packages/kernel/haraka/src/cli.ts -c examples/suite`, open
   http://127.0.0.1:21080/webmail/, sign in as alice@suite.test / alice-dev-password, the message sent over SMTP is in
   the Inbox, Reply → Send → JMAP EmailSubmission → FS queue (remote) → outbound; the remote domain does not exist, so
   the DSN comes back, is delivered to Alice's INBOX through the delivery step and appears in the webmail live.
@@ -98,7 +98,7 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
 
 ## Numbers
 
-- packages/haraka 98.0/97.4/95.5 (lines/branches/functions), packages/deliver 99.7/97.3/98.3, packages/queue
+- packages/kernel/haraka 98.0/97.4/95.5 (lines/branches/functions), packages/services/deliver 99.7/97.3/98.3, packages/storage/queue
   98.9/96.8/97.4 (from the coverage gate).
 - Bench (`node bench/v4-run.ts`, M4 Pro, load average ~42 from other agents, 10 s runs, v4/v3, ≥ 1 = v4 as good):
 
@@ -138,7 +138,7 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
   AbortController/AbortSignal, a `closed` promise, a ContextLogger and a timer map; the engine a Map of extensions; the
   session layer the v3-shaped state, compat Connection, notes and haraka-results stores. v3 keeps all of it on one
   Connection object. Getting under v3's 2.7 KB needs the wire driver to drop per-connection closures and allocate the
-  AbortController and logger lazily (packages/wire, not this branch's), and a re-measure on a quiet machine: every
+  AbortController and logger lazily (packages/protocols/wire, not this branch's), and a re-measure on a quiet machine: every
   bench run tonight had load average 40–80.
 
 ## Gaps
@@ -156,8 +156,8 @@ bench/**/v4*, conformance/server/**. Decisions: [DECISIONS.md](DECISIONS.md). Re
 
 ```sh
 npm ci
-node --test packages/haraka/test/*.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/haraka/src/**' packages/haraka/test/*.test.ts
-node packages/haraka/src/cli.ts -c <dir>          # the daemon
-node packages/haraka/src/cli.ts config check -c <dir>
+node --test packages/kernel/haraka/test/*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/kernel/haraka/src/**' packages/kernel/haraka/test/*.test.ts
+node packages/kernel/haraka/src/cli.ts -c <dir>          # the daemon
+node packages/kernel/haraka/src/cli.ts config check -c <dir>
 ```

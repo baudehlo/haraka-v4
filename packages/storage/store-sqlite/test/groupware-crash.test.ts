@@ -9,10 +9,10 @@ import {
   groupwareCrashTest,
   groupwareHostTarget,
   groupwareProcessTarget,
-} from '../../../conformance/store/groupware-crash.ts'
-import { ensureSqliteAccount } from '../../../conformance/store/groupware-sqlite.ts'
+} from '../../../../conformance/store/groupware-crash.ts'
+import { ensureSqliteAccount } from '../../../../conformance/store/groupware-sqlite.ts'
 
-const host = path.join(import.meta.dirname, '..', '..', '..', 'conformance', 'store', 'sqlite-host.ts')
+const host = path.join(import.meta.dirname, '..', '..', '..', '..', 'conformance', 'store', 'sqlite-host.ts')
 const ITERATIONS = Number(process.env.CRASH_ITERATIONS ?? 10)
 
 async function run(name: string, target: (dir: string) => GroupwareCrashTarget, prefix: string) {

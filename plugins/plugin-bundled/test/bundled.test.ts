@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
-import { Client, recordSink } from '../../haraka/test/support.ts'
+import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 import { lagMeter, statusCommand, valueFile } from '../src/index.ts'
 
 /** Each case boots the real server from a config dir whose config/plugins names the plugin as v3 did. */

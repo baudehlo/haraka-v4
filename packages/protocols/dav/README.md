@@ -79,8 +79,8 @@ draft-pot-webdav-resource-sharing-04, Apple CalendarServer caldav-sharing and ca
 ## Tests
 
 ```sh
-node --test 'packages/dav/test/**/*.test.ts' packages/haraka/test/dav.test.ts
-node --test packages/dav/test/sharing-matrix.test.ts   # the DAV rows of the sharing enforcement matrix, end to end
+node --test 'packages/protocols/dav/test/**/*.test.ts' packages/kernel/haraka/test/dav.test.ts
+node --test packages/protocols/dav/test/sharing-matrix.test.ts   # the DAV rows of the sharing enforcement matrix, end to end
 npm run conformance:caldavtester    # CalDAVTester CardDAV suites in a container (Docker)
 node conformance/dav/caldavtester.ts --suite sharing   # its sharing, proxy and ACL-report suites
 npm run conformance:radicale        # black-box differential against Radicale (Docker; --start-radicale)
@@ -99,6 +99,6 @@ differences are listed in `conformance/dav/expected.json`, Radicale differences 
 - Sharing: mount URL names are fixed; home-wide REPORTs skip mounts.
 - The codec accepts control characters and repeated UIDs that CalDAVTester expects refused.
 
-Details: [docs/s4-dav/STATUS.md](../../docs/s4-dav/STATUS.md), [docs/s4-dav/DECISIONS.md](../../docs/s4-dav/DECISIONS.md),
-[docs/d4-dav/STATUS.md](../../docs/d4-dav/STATUS.md), [docs/d4-dav/DECISIONS.md](../../docs/d4-dav/DECISIONS.md),
-[docs/d0-dav/README.md](../../docs/d0-dav/README.md), [docs/d0-dav/DECISIONS.md](../../docs/d0-dav/DECISIONS.md).
+Details: [docs/s4-dav/STATUS.md](../../../docs/s4-dav/STATUS.md), [docs/s4-dav/DECISIONS.md](../../../docs/s4-dav/DECISIONS.md),
+[docs/d4-dav/STATUS.md](../../../docs/d4-dav/STATUS.md), [docs/d4-dav/DECISIONS.md](../../../docs/d4-dav/DECISIONS.md),
+[docs/d0-dav/README.md](../../../docs/d0-dav/README.md), [docs/d0-dav/DECISIONS.md](../../../docs/d0-dav/DECISIONS.md).

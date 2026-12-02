@@ -57,7 +57,7 @@ Haraka v3.4.2 plugin API and hook semantics (`docs/Plugins.md` in the Haraka cor
 ## Tests
 
 ```sh
-node --test 'packages/legacy/test/**/*.test.ts'
+node --test 'packages/kernel/legacy/test/**/*.test.ts'
 ```
 
 `runner.diff.test.ts` runs differential scenarios against v3's own `plugins.js` (`test/v3/`); `parity.test.ts` loads
@@ -70,7 +70,7 @@ on the 100% coverage list.
   INTERNALCMD.
 - Not built: LMTP to a unix socket (`lmtp.ini path=`), `haraka -t` and `-p`, `server.http.app` (express) for v3
   plugins, `hmail.path`, hooks registered after `register()` returns.
-- v4 behaviour changes for v3 operators: [packages/haraka/v3-to-v4.md](../haraka/v3-to-v4.md).
+- v4 behaviour changes for v3 operators: [packages/kernel/haraka/v3-to-v4.md](../haraka/v3-to-v4.md).
 
-Details: [docs/x-parity/STATUS.md](../../docs/x-parity/STATUS.md), [docs/x-parity/parity.md](../../docs/x-parity/parity.md),
-[docs/x-parity/DECISIONS.md](../../docs/x-parity/DECISIONS.md), [docs/t1-kernel/STATUS.md](../../docs/t1-kernel/STATUS.md).
+Details: [docs/x-parity/STATUS.md](../../../docs/x-parity/STATUS.md), [docs/x-parity/parity.md](../../../docs/x-parity/parity.md),
+[docs/x-parity/DECISIONS.md](../../../docs/x-parity/DECISIONS.md), [docs/t1-kernel/STATUS.md](../../../docs/t1-kernel/STATUS.md).

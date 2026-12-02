@@ -6,9 +6,9 @@ import { ServiceRegistry } from '@haraka/core'
 import { createDeliverService, type RecipientOutcome } from '@haraka/deliver'
 import { queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
-import { memoryDirectory } from '../../deliver/test/support/directory.ts'
-import { logger, makeItem, memoryStore } from '../../deliver/test/support/harness.ts'
-import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
+import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
+import { logger, makeItem, memoryStore } from '../../../services/deliver/test/support/harness.ts'
+import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import { metadataScriptStore, sieveDeliverySeams, sieveScriptStoreRef } from '../src/index.ts'
 
 const body = (text: string) =>

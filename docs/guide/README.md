@@ -13,7 +13,7 @@ Node 24.12 or later. From a checkout:
 ```sh
 npm ci
 npm run quickstart -- example.com --dir /srv/haraka
-node packages/haraka/src/cli.ts -c /srv/haraka
+node packages/kernel/haraka/src/cli.ts -c /srv/haraka
 ```
 
 Quickstart writes `config/`, `data/` and `queue/` under the install dir. It creates the first operator
@@ -25,11 +25,11 @@ The certificate is self-signed. Set `[acme] enabled=true` in `config/onboard.ini
 
 ### Docker / Compose
 
-`packages/bundle/docker/` has a Dockerfile (non-root, read-only root filesystem) and `compose.yaml`. Mount one
+`packages/kernel/bundle/docker/` has a Dockerfile (non-root, read-only root filesystem) and `compose.yaml`. Mount one
 volume on the install dir. The optional Rspamd + Valkey profile adds spam scoring:
 
 ```sh
-docker compose -f packages/bundle/docker/compose.yaml up -d
+docker compose -f packages/kernel/bundle/docker/compose.yaml up -d
 ```
 
 ## Ports
@@ -69,7 +69,7 @@ Sign in to `https://<host>/admin/` as the operator.
 - **App passwords**: each user can create them under their own settings. Use one per client; scopes limit it to
   `smtp`, `imap`, `pop3`, `sieve` or `http`.
 
-From the shell: `node packages/auth/src/cli.ts -c <dir> user add …`.
+From the shell: `node packages/services/auth/src/cli.ts -c <dir> user add …`.
 
 ## Mail clients
 
@@ -147,7 +147,7 @@ client, permissions and how to disconnect: [ai-assistants.md](ai-assistants.md).
 ## Milters, policy servers and scanners
 
 `@haraka/external` connects Haraka to filters that run outside it. Add the plugin name to `config/plugins` and a
-section to `config/external.ini`; [packages/external/README.md](../../packages/external/README.md) lists every key.
+section to `config/external.ini`; [plugins/external/README.md](../../plugins/external/README.md) lists every key.
 
 - **Milter** (Rspamd, OpenDKIM, clamav-milter, …): `milter` in `config/plugins`, then
   `[milter.rspamd]` with `socket = inet:127.0.0.1:11332`. A dead milter tempfails mail unless `on_error = continue`.
@@ -264,7 +264,7 @@ Secrets can come from the environment instead: `url = ${env:DATABASE_URL}`, or o
 
 ## Upgrading from Haraka v3
 
-The full upgrade guide is [packages/haraka/v3-to-v4.md](../../packages/haraka/v3-to-v4.md). In short:
+The full upgrade guide is [packages/kernel/haraka/v3-to-v4.md](../../packages/kernel/haraka/v3-to-v4.md). In short:
 
 - v3 plugins run unchanged through the legacy layer: list them in `config/plugins` as before.
 - A plugin that throws or rejects now gives a temporary failure (`451`/`421`), so mail is retried, not lost. Set

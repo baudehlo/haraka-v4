@@ -8,4 +8,4 @@
 - Root guard against test artefacts (N11): after `npm run test:coverage` in `npm run ci`, fail when
   `git status --porcelain --untracked-files=all` lists new files (e.g. a test starting the store service with the
   default relative `store/search` dir wrote `store/search/**.fts.sqlite` into the cwd; fixed in
-  `packages/admin-ui/test/support/server.ts`). A step in `tools/coverage/run.ts` or a `ci:clean` script would do.
+  `packages/services/admin-ui/test/support/server.ts`). A step in `tools/coverage/run.ts` or a `ci:clean` script would do.

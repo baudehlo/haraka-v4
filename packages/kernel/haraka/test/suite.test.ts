@@ -4,8 +4,8 @@ import { after, before, describe, it } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import type { AccountId } from '@haraka/core'
 import { storeServiceRef } from '@haraka/store'
-import { memoryDirectory } from '../../deliver/test/support/directory.ts'
-import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
+import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
+import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import { Client, type Started, start } from './support.ts'
 
 describe('inbound to the mailbox: smtp → queue (local) → deliver → store', () => {
@@ -71,7 +71,7 @@ describe('a bounce to a local sender is delivered to its mailbox', () => {
   it('relayed mail to a Null MX domain bounces; the DSN goes to the local class and into INBOX', async () => {
     const { definePlugin } = await import('haraka')
     const { dnsServiceRef } = await import('@haraka/core')
-    const { zoneResolver } = await import('../../../conformance/outbound/fake-dns.ts')
+    const { zoneResolver } = await import('../../../../conformance/outbound/fake-dns.ts')
     const queue = memoryQueue()
     const directory = memoryDirectory({
       principals: [{ name: 'alice', emails: ['alice@local.test'] }],

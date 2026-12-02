@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer, type Server } from 'haraka'
 
 // examples/suite serves the admin UI, the onboard API and autoconfig (a copy on OS-chosen ports, data in its temp dir).
-const repo = fileURLToPath(new URL('../../../', import.meta.url))
+const repo = fileURLToPath(new URL('../../../../', import.meta.url))
 let root: string
 let server: Server
 let base: string

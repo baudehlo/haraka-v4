@@ -12,7 +12,7 @@ import { createServer } from '../src/create-server.ts'
 import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
 
-const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
+const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
 
 const ECHO = `
 import { createServiceRef } from '@haraka/core'
@@ -86,11 +86,11 @@ describe('service composition from config/services, daemon config dir', () => {
       `smtp\n${path.join(root, 'echo.ts')}\n${pathToFileURL(path.join(root, 'quiet.ts')).href}\n`,
     )
     fs.copyFileSync(
-      path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls', 'key.pem'),
+      path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls', 'key.pem'),
       path.join(root, 'config', 'tls_key.pem'),
     )
     fs.copyFileSync(
-      path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls', 'cert.pem'),
+      path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls', 'cert.pem'),
       path.join(root, 'config', 'tls_cert.pem'),
     )
     fs.writeFileSync(path.join(root, 'config', 'me'), 'compose.test\n')

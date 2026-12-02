@@ -10,17 +10,17 @@ import {
   storeServiceRef,
   uidRange,
 } from '@haraka/store'
-import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
-import { fixtureSasl } from '../../imap/test/support/fixtures.ts'
-import { memoryDirectory } from '../../deliver/test/support/directory.ts'
-import { PEOPLE, type Who } from '../../imap/test/support/sharing.ts'
+import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
+import { fixtureSasl } from '../../../protocols/imap/test/support/fixtures.ts'
+import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
+import { PEOPLE, type Who } from '../../../protocols/imap/test/support/sharing.ts'
 import { Client, type Started, start } from './support.ts'
 
 const T1 = 't1' as TenantId
 const T2 = 't2' as TenantId
 
 /**
- * The sharing cast (packages/imap/test/support/sharing.ts) behind SMTP and local delivery: a composed server (store +
+ * The sharing cast (packages/protocols/imap/test/support/sharing.ts) behind SMTP and local delivery: a composed server (store +
  * smtp + deliver through createServer) whose directory makes t1.example and t2.example local. Listeners: `submission`
  * (auth required: sender check on by default), `mx` (auth optional: off), `relay` (auth optional, `sender_check =
  * true`), `loose` (auth required, `sender_check = false`).
@@ -52,7 +52,7 @@ export interface MailServer {
 }
 
 export async function startMailServer(store: Record<string, unknown> = {}): Promise<MailServer> {
-  // the cast of packages/imap/test/support/sharing.ts, with its domains local and `full`, whose mailbox is full
+  // the cast of packages/protocols/imap/test/support/sharing.ts, with its domains local and `full`, whose mailbox is full
   const person = (name: string, tenant: TenantId, more: Record<string, unknown> = {}) => ({
     name,
     emails: [`${name}@${tenant}.example`],

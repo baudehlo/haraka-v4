@@ -5,9 +5,9 @@ branches into `main` after `npm run ci`. Key decisions: `docs/decisions/README.m
 
 ## Contracts every agent builds to
 
-- **Services (N3).** `packages/haraka/src/service.ts`: each package exports a `ServiceFactory` returning a
+- **Services (N3).** `packages/kernel/haraka/src/service.ts`: each package exports a `ServiceFactory` returning a
   `HarakaService` (TCP mounts on the wire driver, HTTP mounts on the shared HTTP listener, provided services, start,
-  drain, health). Only `s-server` edits `packages/haraka` beyond that file; other agents export factories and the
+  drain, health). Only `s-server` edits `packages/kernel/haraka` beyond that file; other agents export factories and the
   server composes them.
 - **Shared services** travel by `ServiceRef` (`storeServiceRef`, `saslServiceRef`, `directoryServiceRef`,
   `queueStoreRef`). Until `s-auth` merges, other agents use an in-memory directory/SASL in tests.

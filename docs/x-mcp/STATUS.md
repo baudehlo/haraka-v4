@@ -15,12 +15,12 @@
   `httpDispatchRef` (new in `haraka`); `haraka mcp` serves them over stdio.
 - Quickstart and examples/suite enable MCP; admin-ui shows "Connected apps" on My account and (operators) on each
   account, with Disconnect.
-- Docs: [DESIGN.md](DESIGN.md), [DECISIONS.md](DECISIONS.md), [THREATS.md](THREATS.md), [requests.md](requests.md), packages/mcp/README.md,
+- Docs: [DESIGN.md](DESIGN.md), [DECISIONS.md](DECISIONS.md), [THREATS.md](THREATS.md), [requests.md](requests.md), packages/protocols/mcp/README.md,
   docs/guide/ai-assistants.md.
 
 ## Numbers
 
-- mcp tests: 55 (5 for the Sieve send check, M25; plus 4 in `packages/sieve/test/sending.test.ts`) (protocol, tools, service, SDK end-to-end over `createServer`, operator tools, stdio); coverage
+- mcp tests: 55 (5 for the Sieve send check, M25; plus 4 in `packages/protocols/sieve/test/sending.test.ts`) (protocol, tools, service, SDK end-to-end over `createServer`, operator tools, stdio); coverage
   lines 99.8 %, branches 96.6 %, functions 98.5 %.
 - The consent flow was checked once in Chromium (Playwright): sign-in script, Secure cookie on http://127.0.0.1,
   consent, 303 to the client with `code`, `state`, `iss`. It found two bugs, now fixed and tested: `Referrer-Policy:
@@ -43,12 +43,12 @@
   under `calendar:write`: either pass `sendSchedulingMessages: false` explicitly or require `mail:send` for such
   events. (2) Adding a `participants` argument to `calendar_create_event` sends invitations: put it behind
   `mail:send` and the same elicitation confirmation as `mail_send`. (3) `calendar_list_events` should then show the
-  user's participation status (`participants[me].participationStatus`). Tests: `packages/mcp/test/pim.test.ts`.
+  user's participation status (`participants[me].participationStatus`). Tests: `packages/protocols/mcp/test/pim.test.ts`.
 
 ## Re-run
 
 ```sh
-node --test 'packages/mcp/test/**/*.test.ts' packages/sieve/test/sending.test.ts
-node --test packages/auth/test/oauth.test.ts packages/jmap/test/call.test.ts packages/admin-ui/test/clients.test.ts
-node --test packages/bundle/test/quickstart.test.ts
+node --test 'packages/protocols/mcp/test/**/*.test.ts' packages/protocols/sieve/test/sending.test.ts
+node --test packages/services/auth/test/oauth.test.ts packages/protocols/jmap/test/call.test.ts packages/services/admin-ui/test/clients.test.ts
+node --test packages/kernel/bundle/test/quickstart.test.ts
 ```

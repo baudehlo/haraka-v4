@@ -129,9 +129,11 @@ Design: `/Users/matt/Dev/research/haraka-v4-2026/` (00-RECOMMENDATION.md, 07, 08
 
 ### Layout (provisional)
 
-- One npm workspace, `packages/*`, run from the repo root. Q3 (00 §9.3, repo layout) is OPEN: the layout may change.
+- One npm workspace, run from the repo root: `packages/<group>/<name>` (groups `kernel`, `protocols`, `storage`,
+  `services`) and `plugins/<name>`. The table is in docs/dev/README.md (Repo layout); decision N19. Q3 (00 §9.3, repo
+  layout) is OPEN: the layout may change.
 - Root tooling: `tools/` (gates), `bench/` (benchmarks), `conformance/` (protocol and durability oracles), `test/` (their
-  tests and the workspace-wide tests). Package tests live in `packages/<name>/test/`.
+  tests and the workspace-wide tests). Package tests live in each package's `test/`.
 
 ### Code
 
@@ -140,7 +142,7 @@ Design: `/Users/matt/Dev/research/haraka-v4-2026/` (00-RECOMMENDATION.md, 07, 08
   development.
 - `npm run typecheck` is `tsc --noEmit`. Use the `tsc` CLI only; never build tooling on the TypeScript compiler API.
 - Published packages ship `.js` + `.d.ts` from `npm run build` (Node does not strip types under `node_modules`).
-- No `any` in public types without a WHY comment. No `console.*` in `packages/*/src` (lint).
+- No `any` in public types without a WHY comment. No `console.*` in package `src/` (lint).
 - No `worker_threads` (08 §11.3, lint): synchronous drivers run in separate store processes.
 - Tests remove every temp directory they create, also on failure (N11). Clean up only paths your run created; never
   glob-delete shared prefixes in $TMPDIR or /tmp, because concurrent runs use them (N13).

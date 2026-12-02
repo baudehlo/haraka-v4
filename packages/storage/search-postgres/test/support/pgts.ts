@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { BM25_IMAGE } from '@haraka/search-postgres'
-import { docker } from '../../../../conformance/lib/docker.ts'
-import { type PostgresServer, startPostgres } from '../../../../conformance/store/postgres.ts'
+import { docker } from '../../../../../conformance/lib/docker.ts'
+import { type PostgresServer, startPostgres } from '../../../../../conformance/store/postgres.ts'
 
 const CONTEXT = path.join(import.meta.dirname, '..', '..', 'docker')
 

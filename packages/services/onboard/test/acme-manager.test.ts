@@ -260,7 +260,7 @@ describe('acme names and storage', () => {
   })
 
   it('loadCertificates: SAN-less certificates, unreadable order.json, a file where the directory should be', async () => {
-    const { createTestCa } = await import('../../../conformance/admin/acme/ca.ts')
+    const { createTestCa } = await import('../../../../conformance/admin/acme/ca.ts')
     const { describeCertificate, loadCertificates } = await import('../src/acme/index.ts')
     const ca = createTestCa('No SAN')
     assert.deepEqual(describeCertificate('x', '', ca.pem, null).names, [])

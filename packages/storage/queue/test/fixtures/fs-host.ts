@@ -1,4 +1,4 @@
-import type { QueueHostModule } from '../../../../conformance/server/queue/host.ts'
+import type { QueueHostModule } from '../../../../../conformance/server/queue/host.ts'
 import { createFsQueueStore } from '../../src/index.ts'
 
 /** The FS store for the conformance host process: `ref` is the queue directory. */

@@ -5,11 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { after, before, describe, it } from 'node:test'
-import { type Container, docker, runDetached } from '../../../conformance/lib/docker.ts'
+import { type Container, docker, runDetached } from '../../../../conformance/lib/docker.ts'
 import type { Probe, Report, Spec } from './workers-probe.ts'
 
 const exec = promisify(execFile)
-const repo = path.resolve(import.meta.dirname, '../../..')
+const repo = path.resolve(import.meta.dirname, '../../../..')
 const IMAGE = 'node:24.22.1-bookworm-slim'
 const plain = (user: string, pass: string) => Buffer.from(`\0${user}\0${pass}`).toString('base64')
 const ALICE = ['alice@suite.test', 'alice-dev-password'] as const
@@ -122,7 +122,7 @@ function suiteConfig(dir: string): void {
 const probe = async (name: string, spec: Spec): Promise<Report> => {
   const { stdout } = await exec(
     'docker',
-    ['exec', name, 'node', `${repo}/packages/haraka/test/workers-probe.ts`, JSON.stringify(spec)],
+    ['exec', name, 'node', `${repo}/packages/kernel/haraka/test/workers-probe.ts`, JSON.stringify(spec)],
     {
       maxBuffer: 16 << 20,
     },
@@ -196,7 +196,7 @@ describe('nodes=2 on Linux (SO_REUSEPORT): every listener in every worker', () =
       IMAGE,
       'sh',
       '-c',
-      `mkdir -p /srv/data && cp -r /cfg /srv/config && exec node ${repo}/packages/haraka/src/cli.ts -c /srv`,
+      `mkdir -p /srv/data && cp -r /cfg /srv/config && exec node ${repo}/packages/kernel/haraka/src/cli.ts -c /srv`,
     ])
   })
   after(async () => {

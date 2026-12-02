@@ -1,9 +1,9 @@
 # s-sieve STATUS
 
-Branch `s-sieve`. Owns `packages/sieve` (`@haraka/sieve`), `packages/managesieve` (`@haraka/managesieve`, sub-agent
+Branch `s-sieve`. Owns `packages/protocols/sieve` (`@haraka/sieve`), `packages/protocols/managesieve` (`@haraka/managesieve`, sub-agent
 branch `s-sieve-managesieve`), `conformance/sieve/**`. Decisions: [DECISIONS.md](DECISIONS.md). Requests to other
-owners: [requests.md](requests.md). With the parent's go-ahead this branch also edits `packages/deliver`,
-`packages/haraka/src/deliver-service.ts` and `examples/suite` (R1, R2, R4).
+owners: [requests.md](requests.md). With the parent's go-ahead this branch also edits `packages/services/deliver`,
+`packages/kernel/haraka/src/deliver-service.ts` and `examples/suite` (R1, R2, R4).
 
 ## Done
 
@@ -35,13 +35,13 @@ owners: [requests.md](requests.md). With the parent's go-ahead this branch also 
   onSuccessDeactivateScript, invalidSieve, sieveIsActive, alreadyExists+existingId, tooLarge, overQuota), `/query`,
   `/validate`; `sieveCapabilities`. To be mounted by s-jmap (requests R3).
 - **Tests**: 91 golden cases from the RFC examples (`conformance/sieve/golden.ts`, run by
-  `packages/sieve/test/golden.test.ts`); unit tests per module; a fast-check fuzz (3000 arbitrary strings, 3000
+  `packages/protocols/sieve/test/golden.test.ts`); unit tests per module; a fast-check fuzz (3000 arbitrary strings, 3000
   Sieve-shaped token sequences: compile and run never throw, the step budget holds) plus pathological inputs (deep
   nesting, exponential-regex patterns, 200-star globs) finishing in milliseconds; delivery end to end through
   `createDeliverService` with the in-memory store and queue (fileinto :create, discard, reject, runtime error, redirect
   with SRS and the loop guard, vacation once per period, refusals, JMAP vacation, duplicate, include, notify).
 
-- **ManageSieve** (`packages/managesieve`, RFC 5804): sans-IO engine, session with every command plus
+- **ManageSieve** (`packages/protocols/managesieve`, RFC 5804): sans-IO engine, session with every command plus
   UNAUTHENTICATE, SASL through `saslServiceRef`, STARTTLS, `managesieveService` (`[listener:managesieve]` in
   managesieve.ini, default 127.0.0.1:4190 starttls), provides `sieveScriptStoreRef`. Details:
   [managesieve.md](managesieve.md).
@@ -51,7 +51,7 @@ owners: [requests.md](requests.md). With the parent's go-ahead this branch also 
   docs/wp0/changes.md); the built-in `deliver` service uses `sieveDeliverySeams` (SRS secret: `deliver.ini [srs]
   secret`); examples/suite runs `@haraka/managesieve` (`managesieve.ini`, port 21190) before `deliver`. Responses
   and redirects to our own domains go to the `local` class, others to `remote`.
-- **Suite end to end** (`packages/managesieve/test/suite.test.ts`): examples/suite's config as shipped (temp copy,
+- **Suite end to end** (`packages/protocols/managesieve/test/suite.test.ts`): examples/suite's config as shipped (temp copy,
   ports 0, outbound left out so queued mail can be inspected, fake DNS): a script uploaded over ManageSieve with
   SASL PLAIN files list mail into a created folder, answers a sender once with `<>` and NOTIFY=NEVER, and redirects
   with an SRS0 sender that `srsReverse` maps back, keeping a copy.
@@ -77,16 +77,16 @@ owners: [requests.md](requests.md). With the parent's go-ahead this branch also 
 
 ## Numbers (2026-11-29)
 
-- `packages/sieve` + `packages/managesieve`: 271 tests, about 6 s at concurrency 2. Coverage of both `src` trees:
+- `packages/protocols/sieve` + `packages/protocols/managesieve`: 271 tests, about 6 s at concurrency 2. Coverage of both `src` trees:
   lines 99.9%, branches 98.2%, functions 99.5%; `conformance/sieve`: 100%.
 
 ## Re-run
 
 ```sh
-node --test --test-concurrency=2 packages/sieve/test/*.test.ts packages/managesieve/test/*.test.ts
+node --test --test-concurrency=2 packages/protocols/sieve/test/*.test.ts packages/protocols/managesieve/test/*.test.ts
 npm run e2e:filters -w @haraka/webmail
-node --test --test-concurrency=2 --experimental-test-coverage --test-coverage-include='packages/sieve/src/**' \
-  --test-coverage-include='packages/managesieve/src/**' packages/sieve/test/*.test.ts packages/managesieve/test/*.test.ts
+node --test --test-concurrency=2 --experimental-test-coverage --test-coverage-include='packages/protocols/sieve/src/**' \
+  --test-coverage-include='packages/protocols/managesieve/src/**' packages/protocols/sieve/test/*.test.ts packages/protocols/managesieve/test/*.test.ts
 ```
 
 ## Sources

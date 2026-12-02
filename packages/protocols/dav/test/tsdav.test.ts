@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { createDAVClient } from 'tsdav'
-import { type DavTestServer, startDavServer } from '../../../conformance/dav/server.ts'
+import { type DavTestServer, startDavServer } from '../../../../conformance/dav/server.ts'
 import { card } from './support.ts'
 
 /** tsdav (MIT) as a real client: discovery, CRUD and sync against the conformance DAV server. */

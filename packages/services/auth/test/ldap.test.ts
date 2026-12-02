@@ -11,7 +11,7 @@ import {
   LDAP_BASE_DN,
   type LdapServer,
   startOpenLdap,
-} from '../../../conformance/auth/ldap.ts'
+} from '../../../../conformance/auth/ldap.ts'
 import { DirectoryError } from '../src/directory/errors.ts'
 import { directoryPrincipals } from '../src/sharing.ts'
 import {

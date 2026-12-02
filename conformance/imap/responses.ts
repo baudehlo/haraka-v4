@@ -1,13 +1,13 @@
 import type { BodyExtension, BodyStructure, Envelope, EnvelopeAddress } from '@haraka/message-index'
-import { decodeMutf7 } from '../../packages/imap/src/parser/mutf7.ts'
-import type { Section, StatusItem } from '../../packages/imap/src/ast.ts'
+import { decodeMutf7 } from '../../packages/protocols/imap/src/parser/mutf7.ts'
+import type { Section, StatusItem } from '../../packages/protocols/imap/src/ast.ts'
 import type {
   FetchResponseItem,
   ListResponseData,
   Response,
   ResponseCode,
   ThreadResponseNode,
-} from '../../packages/imap/src/responses.ts'
+} from '../../packages/protocols/imap/src/responses.ts'
 import { list, num, str, type Token, Tokenizer } from './tokens.ts'
 
 /**

@@ -13,9 +13,9 @@ Branch `c-clients`. Owns `examples/clients/**`, `docs/guide/real-clients.md`, th
   plaintext AUTH before it, IMAPS LIST with support@ + IDLE push, outbound to Mailpit, JMAP, CalDAV invitation
   alice→bob + CardDAV, Apple profile `plutil -lint` + payloads, Thunderbird XML, ManageSieve, POP3S, log ids).
   11/11 pass on Tailscale (2026-11-30).
-- Fixes elsewhere, each tested: listener host lists (`packages/haraka/test/clients-knobs.test.ts`), `http.ini
+- Fixes elsewhere, each tested: listener host lists (`packages/kernel/haraka/test/clients-knobs.test.ts`), `http.ini
   access_log`, `log.ini timestamps`, auth lines with the session id for SMTP/POP3/ManageSieve
-  (`packages/auth/test/log-ids.test.ts`), IMAP IDLE logged (`packages/imap/test/session-multi.test.ts`).
+  (`packages/services/auth/test/log-ids.test.ts`), IMAP IDLE logged (`packages/protocols/imap/test/session-multi.test.ts`).
 - Guide: `docs/guide/real-clients.md` (setup per client, checklist, where to look in logs).
 
 ## Verified clients (2026-12-01, Matt)
@@ -51,12 +51,12 @@ Branch `c-clients`. Owns `examples/clients/**`, `docs/guide/real-clients.md`, th
 iOS asks for attendees' free/busy with a VFREEBUSY POST to the outbox and names the event being edited in
 `X-CALENDARSERVER-MASK-UID` (Apple CalendarServer extension). The server ignored it, so bob's copy of the meeting made
 him look busy at its own time. Now the outbox leaves that UID out of everyone's busy time
-(`packages/dav/test/scheduling.test.ts`, the iOS request shape); outbox request bodies are traced at protocol level.
+(`packages/protocols/dav/test/scheduling.test.ts`, the iOS request shape); outbox request bodies are traced at protocol level.
 
 ### Webmail: answering an invitation needed the Edit dialog (2026-12-01)
 
 The event popover and the event's right-click menu now offer Yes / Maybe / No when the user is an invited
-attendee (`isOrigin` false), through the existing RSVP code (`packages/webmail/e2e/suite/scheduling.suite.ts`).
+attendee (`isOrigin` false), through the existing RSVP code (`packages/services/webmail/e2e/suite/scheduling.suite.ts`).
 
 ## Gaps
 
@@ -73,5 +73,5 @@ attendee (`isOrigin` false), through the existing RSVP code (`packages/webmail/e
 ```sh
 npm run dev:clients
 node examples/clients/check.ts        # --local against a --local server
-node --test packages/haraka/test/clients-knobs.test.ts packages/auth/test/log-ids.test.ts packages/imap/test/session-multi.test.ts
+node --test packages/kernel/haraka/test/clients-knobs.test.ts packages/services/auth/test/log-ids.test.ts packages/protocols/imap/test/session-multi.test.ts
 ```

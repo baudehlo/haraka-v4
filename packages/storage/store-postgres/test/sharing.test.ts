@@ -1,11 +1,11 @@
 import { after } from 'node:test'
 import { createPostgresDriver } from '@haraka/store-postgres'
-import { shareIndexTests } from '../../../conformance/sharing/index-kit.ts'
-import { sharingTests } from '../../../conformance/sharing/invariants-kit.ts'
-import { matrixTests } from '../../../conformance/sharing/matrix-kit.ts'
-import { postgresSharingHarness } from '../../../conformance/sharing/postgres.ts'
-import { sharingRowsTests } from '../../../conformance/sharing/rows-kit.ts'
-import { dropSchema, freshSchema, lazyPostgres } from '../../../conformance/store/postgres.ts'
+import { shareIndexTests } from '../../../../conformance/sharing/index-kit.ts'
+import { sharingTests } from '../../../../conformance/sharing/invariants-kit.ts'
+import { matrixTests } from '../../../../conformance/sharing/matrix-kit.ts'
+import { postgresSharingHarness } from '../../../../conformance/sharing/postgres.ts'
+import { sharingRowsTests } from '../../../../conformance/sharing/rows-kit.ts'
+import { dropSchema, freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
 
 const server = lazyPostgres()
 after(() => server.stop())

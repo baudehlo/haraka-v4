@@ -6,7 +6,7 @@ import { type Instance, instances, listenHost, v3Dir } from './v3.ts'
 
 const repo = path.join(import.meta.dirname, '..', '..')
 export const v4Root = path.join(repo, '.work', 'bench-v4')
-export const v4Cli = path.join(repo, 'packages', 'haraka', 'src', 'cli.ts')
+export const v4Cli = path.join(repo, 'packages', 'kernel', 'haraka', 'src', 'cli.ts')
 const fixtures = path.join(repo, 'test', 'fixtures', 'tls')
 
 /** v4 listens in the bench port range (40500–40999), one port per plugin set, so a v3 instance can stay up beside it. */

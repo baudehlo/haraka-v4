@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { DirectoryError, migrate, openSqliteDb, SCHEMA_V1, SCHEMA_VERSION } from '@haraka/auth'
-import { directoryKit } from '../../../conformance/auth/directory-kit.ts'
+import { directoryKit } from '../../../../conformance/auth/directory-kit.ts'
 import { fixture, principalByAccountChecks } from './support.ts'
 
 directoryKit('sqlite', {

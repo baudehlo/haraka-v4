@@ -9,7 +9,7 @@ import { horizonMs, type RuleCase, ruleCase, startMs } from '../support/rule-arb
 
 /**
  * A differential of the expander against python-dateutil's rrule (BSD-3), run through `uv`:
- * `node packages/groupware/test/oracle/dateutil-diff.ts [runs] [seed] [--mixed]`. Prints each disagreement and exits 1
+ * `node packages/storage/groupware/test/oracle/dateutil-diff.ts [runs] [seed] [--mixed]`. Prints each disagreement and exits 1
  * on one outside the known deviations. `--mixed` adds rules with numbered and plain BYDAY values.
  */
 const N = 40

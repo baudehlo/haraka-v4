@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { createMemoryBlobStore, createMemoryDriver, ThreadAssigner, threadIdFor, uidSet } from '@haraka/store'
-import { ALICE, boxId, collect, input, message, ORIGIN, service } from '../../../conformance/store/kit.ts'
+import { ALICE, boxId, collect, input, message, ORIGIN, service } from '../../../../conformance/store/kit.ts'
 
 describe('thread assignment at append (decision N5)', () => {
   async function setup() {

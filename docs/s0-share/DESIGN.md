@@ -15,14 +15,14 @@ The types:
 
 | File | What |
 | --- | --- |
-| `packages/core/src/rights.ts` | the rights model: letters, kinds, presets, parse/normalise/grant rules, JMAP mapping |
-| `packages/store/src/sharing/contract.ts` | `SharingService` (the access layer), `MailView`, `GroupwareView`, `Actor`, `AccountShare`, `ShareEvent`, the driver interfaces, `sharingServiceRef` |
-| `packages/store/src/sharing/matrix.ts` | `ENFORCEMENT_MATRIX`, `expandMatrix`, `matrixMarkdown` |
-| `packages/store/src/driver.ts` | `MailStoreDriver.open(account, signal, { perUser })` |
-| `packages/groupware/src/errors.ts` | `GW_NO_PERMISSION` |
-| `packages/jmap/src/sharing.ts` | RFC 9670 / mail-sharing capabilities, methods and objects; principal id encoding |
-| `packages/imap/src/namespace.ts` | RFC 2342 namespaces: `placeOf`, `nameOf`, `namespaceResponse` |
-| `packages/dav/src/privileges.ts` | `sharedPrivileges` (rights → DAV privileges), `DAV:read-acl`/`write-acl`/`share` |
+| `packages/kernel/core/src/rights.ts` | the rights model: letters, kinds, presets, parse/normalise/grant rules, JMAP mapping |
+| `packages/storage/store/src/sharing/contract.ts` | `SharingService` (the access layer), `MailView`, `GroupwareView`, `Actor`, `AccountShare`, `ShareEvent`, the driver interfaces, `sharingServiceRef` |
+| `packages/storage/store/src/sharing/matrix.ts` | `ENFORCEMENT_MATRIX`, `expandMatrix`, `matrixMarkdown` |
+| `packages/storage/store/src/driver.ts` | `MailStoreDriver.open(account, signal, { perUser })` |
+| `packages/storage/groupware/src/errors.ts` | `GW_NO_PERMISSION` |
+| `packages/protocols/jmap/src/sharing.ts` | RFC 9670 / mail-sharing capabilities, methods and objects; principal id encoding |
+| `packages/protocols/imap/src/namespace.ts` | RFC 2342 namespaces: `placeOf`, `nameOf`, `namespaceResponse` |
+| `packages/protocols/dav/src/privileges.ts` | `sharedPrivileges` (rights → DAV privileges), `DAV:read-acl`/`write-acl`/`share` |
 | `test/types/sharing.types.ts` | type tests |
 
 ## 1. One rights model (SH1–SH6, SH37–SH42)
@@ -285,7 +285,7 @@ SharingService ── openMail(actor, account) → MailView       (AccountStore 
 
 ## 6. Enforcement matrix (the security test)
 
-`ENFORCEMENT_MATRIX` (`packages/store/src/sharing/matrix.ts`) is the source; `expandMatrix()` turns each row into
+`ENFORCEMENT_MATRIX` (`packages/storage/store/src/sharing/matrix.ts`) is the source; `expandMatrix()` turns each row into
 cases (owner, grantee, each missing letter, none, group, anyone, other tenant, revoked; see the file header). Today:
 101 rows, 825 cases. WP-S1 builds `conformance/sharing/` to run every case against a real server for the protocols
 built so far, and S2–S4 make their rows pass. The table below is rendered by
@@ -417,11 +417,11 @@ Invariants the suite checks besides the rows (one test each):
 
 | WP | Builds | Depends on | Owns |
 | --- | --- | --- | --- |
-| **S1 store + auth** | `SharingService` over memory, SQLite and Postgres: `AccountSharingDriver`, `ShareIndexDriver`, per-user \Seen/subscriptions/metadata (`open({ perUser })`), views with every check of §1/§3, account shares and templates, settings, ShareEvents, `watchAccess`, verify/repair of the index, `forgetPrincipal`; per-user calendar overlay merge/split helpers in `@haraka/groupware`; conformance kit for drivers plus `conformance/sharing/` running `expandMatrix()` (store-level cases first); auth: `PrincipalResolver` over the directory, SASL refuses `shared` principals, admin API `GET/PUT/DELETE /api/v1/accounts/:id/shares/:grantee` and `/sharing-settings`; `store.ini [sharing]`; s-server composition of `sharingServiceRef` | WP-S0 | packages/store, store-sqlite, store-postgres, auth, groupware (helpers), conformance/sharing |
-| **S2 IMAP + submission + Sieve** | §5.1 and §5.4: sessions open views; namespaces, LIST/LSUB, ACL commands, rights-aware SELECT/STORE/APPEND/COPY/MOVE/EXPUNGE, cross-account COPY/MOVE, METADATA, NOTIFY; SMTP sender check; Sieve fileinto `p`; IMAP rows of the matrix | S1 milestone 1 (memory SharingService) | packages/imap, pop3, sieve, the submission check |
-| **S3 JMAP + MCP** | §5.2: session accounts, principals, ShareNotification, shareWith on the three types, rights in Email/Mailbox/Calendar/Contacts methods, Identity/EmailSubmission send rights, Delegation methods, push via `watchAccess`, MCP `account` argument; JMAP and MCP rows | S1 milestone 1 | packages/jmap, packages/mcp |
-| **S4 DAV** | §5.3: views in resolve, `sharedPrivileges`, other homes, mounts, share-resource/CS:share, DAV:acl/invite, calendar proxy principals, SENT-BY scheduling, directory address book, per-user VALARM; DAV rows | S1 milestone 1 | packages/dav |
-| **S5 UI** | webmail: "Shared with me" in the folder list (Other Users / Shared Folders), subscribe, share dialogs (Principal/query, shareWith presets), ShareNotifications, delegation settings, send-as identities, shared calendars and address books; admin UI: shared accounts, account shares, seen mode | S3 (JMAP surface), S1 admin API | packages/webmail, packages/admin-ui |
+| **S1 store + auth** | `SharingService` over memory, SQLite and Postgres: `AccountSharingDriver`, `ShareIndexDriver`, per-user \Seen/subscriptions/metadata (`open({ perUser })`), views with every check of §1/§3, account shares and templates, settings, ShareEvents, `watchAccess`, verify/repair of the index, `forgetPrincipal`; per-user calendar overlay merge/split helpers in `@haraka/groupware`; conformance kit for drivers plus `conformance/sharing/` running `expandMatrix()` (store-level cases first); auth: `PrincipalResolver` over the directory, SASL refuses `shared` principals, admin API `GET/PUT/DELETE /api/v1/accounts/:id/shares/:grantee` and `/sharing-settings`; `store.ini [sharing]`; s-server composition of `sharingServiceRef` | WP-S0 | packages/storage/store, store-sqlite, store-postgres, auth, groupware (helpers), conformance/sharing |
+| **S2 IMAP + submission + Sieve** | §5.1 and §5.4: sessions open views; namespaces, LIST/LSUB, ACL commands, rights-aware SELECT/STORE/APPEND/COPY/MOVE/EXPUNGE, cross-account COPY/MOVE, METADATA, NOTIFY; SMTP sender check; Sieve fileinto `p`; IMAP rows of the matrix | S1 milestone 1 (memory SharingService) | packages/protocols/imap, pop3, sieve, the submission check |
+| **S3 JMAP + MCP** | §5.2: session accounts, principals, ShareNotification, shareWith on the three types, rights in Email/Mailbox/Calendar/Contacts methods, Identity/EmailSubmission send rights, Delegation methods, push via `watchAccess`, MCP `account` argument; JMAP and MCP rows | S1 milestone 1 | packages/protocols/jmap, packages/protocols/mcp |
+| **S4 DAV** | §5.3: views in resolve, `sharedPrivileges`, other homes, mounts, share-resource/CS:share, DAV:acl/invite, calendar proxy principals, SENT-BY scheduling, directory address book, per-user VALARM; DAV rows | S1 milestone 1 | packages/protocols/dav |
+| **S5 UI** | webmail: "Shared with me" in the folder list (Other Users / Shared Folders), subscribe, share dialogs (Principal/query, shareWith presets), ShareNotifications, delegation settings, send-as identities, shared calendars and address books; admin UI: shared accounts, account shares, seen mode | S3 (JMAP surface), S1 admin API | packages/services/webmail, packages/services/admin-ui |
 
 S1 milestone 1 is the memory implementation of `SharingService` (with `PrincipalResolver` over the in-memory
 directory): S2, S3 and S4 start on it while S1 does the SQL drivers. At most four run at once: S1, S2, S3, S4; S5

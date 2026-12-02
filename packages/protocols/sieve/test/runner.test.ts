@@ -3,8 +3,8 @@ import { describe, it } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import type { SieveInput } from '@haraka/deliver'
 import { messageIndexer } from '@haraka/message-index'
-import { logger, memoryStore } from '../../deliver/test/support/harness.ts'
-import { memoryQueue } from '../../deliver/test/support/memory-queue.ts'
+import { logger, memoryStore } from '../../../services/deliver/test/support/harness.ts'
+import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import {
   createQueueSender,
   createSieveRunner,

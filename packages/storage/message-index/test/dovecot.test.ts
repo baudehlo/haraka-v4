@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { compareMessage, type Reference } from '../../../conformance/imap/index-diff/run.ts'
+import { compareMessage, type Reference } from '../../../../conformance/imap/index-diff/run.ts'
 
 /**
  * Dovecot 2.4's FETCH output (ENVELOPE, BODYSTRUCTURE, RFC822.SIZE and every BODY[section]) for hand-made broken and

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import type { Cancellable, Logger } from '@haraka/core'
 import type { MxHost, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
-import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
+import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { localReply } from '../src/index.ts'
 import { enqueue, harness, settings, until } from './support/harness.ts'
 

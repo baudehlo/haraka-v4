@@ -14,10 +14,11 @@ export interface GroupResult {
 
 const metrics = ['lines', 'branches', 'functions'] as const
 
-/** `packages/<name>` for package sources, else the top-level directory (tools, bench, conformance) */
+/** The package directory (`packages/<group>/<name>`, `plugins/<name>`) for package sources, else the top-level directory */
 export function groupOf(file: string): string {
   const parts = file.split(path.sep)
-  return parts[0] === 'packages' && parts.length > 2 ? `packages/${parts[1]}` : (parts[0] as string)
+  const depth = { packages: 3, plugins: 2 }[parts[0] as string] ?? 1
+  return parts.length > depth ? parts.slice(0, depth).join('/') : (parts[0] as string)
 }
 
 function summarise(name: string, files: FileCoverage[], required: Thresholds): GroupResult {

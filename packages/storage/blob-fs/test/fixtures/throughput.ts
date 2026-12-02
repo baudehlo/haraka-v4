@@ -6,7 +6,7 @@ import { createFsBlobStore } from '../../src/index.ts'
 
 /**
  * New-blob commits per second with N concurrent writers (10 KB each, like a typical message):
- * `node packages/blob-fs/test/fixtures/throughput.ts [dir] [seconds]`. Set UV_THREADPOOL_SIZE to try more fs threads.
+ * `node packages/storage/blob-fs/test/fixtures/throughput.ts [dir] [seconds]`. Set UV_THREADPOOL_SIZE to try more fs threads.
  */
 if (import.meta.main) {
   const base = process.argv[2] ?? os.tmpdir()

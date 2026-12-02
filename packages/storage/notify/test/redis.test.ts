@@ -3,7 +3,7 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AccountId } from '@haraka/core'
 import type { ChangeBeacon } from '@haraka/store'
-import { notifierConformance } from '../../../conformance/store/notifier-kit.ts'
+import { notifierConformance } from '../../../../conformance/store/notifier-kit.ts'
 import { createRedisNotifier, isResyncBeacon, redisEndpoint } from '../src/index.ts'
 import { startPeer, startValkey, until, type Valkey } from './support.ts'
 

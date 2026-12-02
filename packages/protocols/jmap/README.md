@@ -90,7 +90,7 @@ RFC 8620 (JMAP core), 8621 (mail), 9670 (sharing), draft-ietf-jmap-mail-sharing-
 ## Tests
 
 ```sh
-node --test 'packages/jmap/test/**/*.test.ts'
+node --test 'packages/protocols/jmap/test/**/*.test.ts'
 node conformance/jmap/run.ts   # JMAP-TestSuite (see conformance/jmap/README.md)
 ```
 
@@ -103,11 +103,11 @@ node conformance/jmap/run.ts   # JMAP-TestSuite (see conformance/jmap/README.md)
 - After a restart, Thread/changes can answer `cannotCalculateChanges` for a thread this process never saw.
 - Web Push subscriptions re-arm when their account is next used after a restart; without configured VAPID keys,
   subscriptions made before a restart stop verifying.
-- Sharing: see [docs/s3-jmap/STATUS.md](../../docs/s3-jmap/STATUS.md) (per-occurrence per-user overrides, availability
+- Sharing: see [docs/s3-jmap/STATUS.md](../../../docs/s3-jmap/STATUS.md) (per-occurrence per-user overrides, availability
   details, directory book changes in `/changes`).
 - Calendars: no recurrence expander is wired, so `expandRecurrences` over a rule answers `cannotCalculateOccurrences`
   and time-range filters of recurring events are approximate; `sendSchedulingMessages` to other participants is
   refused; per-occurrence per-user alerts of shared events are not read.
 
-Details: [docs/s-jmap/STATUS.md](../../docs/s-jmap/STATUS.md), [docs/s-jmap/DECISIONS.md](../../docs/s-jmap/DECISIONS.md),
-[docs/d7-jmapcal/STATUS.md](../../docs/d7-jmapcal/STATUS.md), [docs/d7-jmapcal/DECISIONS.md](../../docs/d7-jmapcal/DECISIONS.md).
+Details: [docs/s-jmap/STATUS.md](../../../docs/s-jmap/STATUS.md), [docs/s-jmap/DECISIONS.md](../../../docs/s-jmap/DECISIONS.md),
+[docs/d7-jmapcal/STATUS.md](../../../docs/d7-jmapcal/STATUS.md), [docs/d7-jmapcal/DECISIONS.md](../../../docs/d7-jmapcal/DECISIONS.md).

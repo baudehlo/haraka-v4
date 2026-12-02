@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { instances } from '../../../bench/lib/v3.ts'
-import { v4Port, v4Target, writeV4Instance } from '../../../bench/lib/v4.ts'
-import { setupV4 } from '../../../bench/v4-setup.ts'
-import { run } from '../../../bench/v4-run.ts'
+import { instances } from '../../../../bench/lib/v3.ts'
+import { v4Port, v4Target, writeV4Instance } from '../../../../bench/lib/v4.ts'
+import { setupV4 } from '../../../../bench/v4-setup.ts'
+import { run } from '../../../../bench/v4-run.ts'
 
-const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
+const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
 
 describe('bench v4 target (05 §8.4)', () => {
   it('writes an instance per v3 plugin set with the same plugin files, and prepares the server command', () => {

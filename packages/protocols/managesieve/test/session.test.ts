@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import type { ScriptStore } from '@haraka/sieve'
-import { assertLogIds } from '../../../tools/log-ids/index.ts'
+import { assertLogIds } from '../../../../tools/log-ids/index.ts'
 import { Client, fixtureSasl, memoryScripts, plain, type Server, startServer } from './support.ts'
 
 const servers: Server[] = []

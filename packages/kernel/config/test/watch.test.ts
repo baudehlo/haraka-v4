@@ -6,7 +6,7 @@ import { beforeEach, describe, it, mock } from 'node:test'
 
 import { createConfigLoader, schema, type WatchDir } from '@haraka/config'
 import { createLogger, type LogRecord, type StandardSchemaV1 } from '@haraka/core'
-import { tmpDir, writeTree } from '../../../test/support/tmp.ts'
+import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'
 
 const smtp = schema({ main: { port: 'int=25', secret: 'secret?' } })
 

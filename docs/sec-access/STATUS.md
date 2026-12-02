@@ -17,9 +17,9 @@ See FINDINGS.md "Not covered in this round" and each finding's residual risk.
 ## Re-run
 
 ```sh
-node --test packages/auth/test/admin.test.ts packages/auth/test/directory-sqlite.test.ts \
-  packages/jmap/test/submission-envelope.test.ts packages/jmap/test/sharing-api.test.ts \
-  packages/dav/test/itip.test.ts packages/store/test/engine.test.ts packages/haraka/test/quota.test.ts \
-  packages/sieve/test/runner.test.ts packages/auth/test/web.test.ts
+node --test packages/services/auth/test/admin.test.ts packages/services/auth/test/directory-sqlite.test.ts \
+  packages/protocols/jmap/test/submission-envelope.test.ts packages/protocols/jmap/test/sharing-api.test.ts \
+  packages/protocols/dav/test/itip.test.ts packages/storage/store/test/engine.test.ts packages/kernel/haraka/test/quota.test.ts \
+  packages/protocols/sieve/test/runner.test.ts packages/services/auth/test/web.test.ts
 npm run ci
 ```

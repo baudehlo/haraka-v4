@@ -7,8 +7,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
-import { killHard, withoutCoverage } from '../../../conformance/lib/spawn.ts'
-import { listAll, readAll } from '../../../conformance/store/blob-kit.ts'
+import { killHard, withoutCoverage } from '../../../../conformance/lib/spawn.ts'
+import { listAll, readAll } from '../../../../conformance/store/blob-kit.ts'
 import { createFsBlobStore, type FsBlobStore } from '../src/index.ts'
 
 const writer = path.join(import.meta.dirname, 'fixtures', 'crash-writer.ts')

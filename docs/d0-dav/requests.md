@@ -2,7 +2,7 @@
 
 | # | To | Request | Why |
 | --- | --- | --- | --- |
-| R1 | parent (root files) | `coverage.config.json` `full`: add `packages/groupware/src/**` and `packages/dav/src/{paths,privileges}.ts` | the groupware contract is the calendar half of the store contract (already 100%); the URL and privilege helpers are pure. Both are at 100% now |
+| R1 | parent (root files) | `coverage.config.json` `full`: add `packages/storage/groupware/src/**` and `packages/protocols/dav/src/{paths,privileges}.ts` | the groupware contract is the calendar half of the store contract (already 100%); the URL and privilege helpers are pure. Both are at 100% now |
 | R2 | parent | `CHANGELOG.md`: `feat: add @haraka/groupware and @haraka/dav contracts` | new packages |
 | R3 | parent | `test/shipped-config.test.ts`: add `['dav.ini', davConfigShape]` from `@haraka/dav` | every shipped shape validates empty; the dav package test checks it too |
 | R4 | parent | `docs/decisions/README.md`: link `docs/d0-dav/DECISIONS.md` | the per-area index |

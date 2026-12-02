@@ -11,10 +11,10 @@
 - feat(bundle): haraka quickstart
 - feat(bundle): Dockerfile and Compose example
 
-## s-server (`packages/haraka`)
+## s-server (`packages/kernel/haraka`)
 
 R1–R5 were built by s-admin at the orchestrator's request (small edits with tests in
-`packages/haraka/test/certs-operator.test.ts`):
+`packages/kernel/haraka/test/certs-operator.test.ts`):
 
 - R1 operator mounts also accept an s-auth web session whose principal has the `operator` role (CSRF enforced for
   cookies; another principal gets 403).
@@ -27,4 +27,4 @@ R1–R5 were built by s-admin at the orchestrator's request (small edits with te
 ## Root files
 
 - `.dockerignore` at the repository root (the Dockerfile builds from the root): `node_modules`, `**/node_modules`, `.git`, `coverage`, `.work`, `conformance/work`, `bench/v3`, `**/test-results`, `**/ui-dist`.
-- `package.json` scripts: `"quickstart": "node packages/bundle/src/cli.ts quickstart"`, `"e2e:admin": "npm run e2e -w @haraka/admin-ui"`.
+- `package.json` scripts: `"quickstart": "node packages/kernel/bundle/src/cli.ts quickstart"`, `"e2e:admin": "npm run e2e -w @haraka/admin-ui"`.

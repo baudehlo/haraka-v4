@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { generatedPassword, ini, portsOf, QUICKSTART_USAGE, runQuickstartCli } from '../src/index.ts'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-quickstart-cli-'))

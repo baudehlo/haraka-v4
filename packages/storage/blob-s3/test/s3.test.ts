@@ -6,7 +6,7 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
 import { StoreError } from '@haraka/store'
-import { blobStoreConformance, listAll, putChunks, readAll } from '../../../conformance/store/blob-kit.ts'
+import { blobStoreConformance, listAll, putChunks, readAll } from '../../../../conformance/store/blob-kit.ts'
 import { createS3BlobStore, createS3Client, parseListPage, type S3BlobStoreOptions } from '../src/index.ts'
 import { freePort, type S3Mock, startS3Mock } from './s3mock.ts'
 

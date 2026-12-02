@@ -6,9 +6,9 @@ import { after, before, describe, it } from 'node:test'
 import { dnsServiceRef } from '@haraka/core'
 import { registry } from '@haraka/legacy'
 import { definePlugin } from 'haraka'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
-import { type MemoryQueue, memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
-import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
+import { type MemoryQueue, memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
+import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { createServer } from '../src/create-server.ts'
 import { queueSender } from '../src/legacy/outbound.ts'
 import type { Server } from '../src/server.ts'
@@ -64,7 +64,7 @@ describe('v3 outbound hooks through the real server and outbound runner', () => 
             : undefined,
     })
     notes.sink_port = sink.port
-    const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
+    const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
     fs.mkdirSync(work, { recursive: true })
     root = fs.mkdtempSync(path.join(work, 'outhooks-'))
     fs.mkdirSync(path.join(root, 'config'))

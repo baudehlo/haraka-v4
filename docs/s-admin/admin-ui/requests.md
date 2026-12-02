@@ -6,7 +6,7 @@
 are an `operator` mount: `Authorization: Bearer <http.ini [admin] token>`, or a loopback peer when no token is set.
 They refuse the s-auth cookie session, so a browser admin UI works only from loopback on an install without a token.
 
-Ask: in `authorize()` (packages/haraka/src/create-server.ts), when `webAuthServiceRef` is provided, also accept a
+Ask: in `authorize()` (packages/kernel/haraka/src/create-server.ts), when `webAuthServiceRef` is provided, also accept a
 request that `verifyRequest()` passes (cookie + `X-CSRF-Token` on unsafe methods, or Bearer) and whose principal has
 the `operator` role. The UI already sends the cookie and the CSRF header on every call; on 401 it shows
 "operator-required" and stays signed in (DECISIONS A8). Test: `test/clients.test.ts` "with an http.ini admin token…".
@@ -52,7 +52,7 @@ at http://127.0.0.1:21080/admin/. `./dev-directory.ts` is replaced by `@haraka/a
 
 ## R4 — s-webmail / shared: extract the static file server
 
-`packages/admin-ui/src/static.ts` and `src/build.ts` are copies of the webmail's (DECISIONS A2). A small
+`packages/services/admin-ui/src/static.ts` and `src/build.ts` are copies of the webmail's (DECISIONS A2). A small
 `@haraka/web-static` (asset loading, ETag, brotli/gzip, path checks, the esbuild call) would remove the copy.
 
 ## R5 — s-server / s-outbound: metrics the dashboard cannot show yet

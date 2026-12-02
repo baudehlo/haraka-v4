@@ -1,6 +1,6 @@
 import { ApiError, type ApiClient, seg } from './api.ts'
 
-/** The server core's routes under `/api/v1` (packages/haraka/src/admin.ts). */
+/** The server core's routes under `/api/v1` (packages/kernel/haraka/src/admin.ts). */
 export interface HealthReport {
   readonly live: boolean
   readonly ready: boolean

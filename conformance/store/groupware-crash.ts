@@ -99,7 +99,7 @@ export function groupwareHostTarget(module: string, dataRef: string): GroupwareC
   }
 }
 
-const PROCESS = path.join(import.meta.dirname, '..', '..', 'packages', 'store-sqlite', 'src', 'process.ts')
+const PROCESS = path.join(import.meta.dirname, '..', '..', 'packages', 'storage', 'store-sqlite', 'src', 'process.ts')
 
 /** The store process is what gets killed; this process holds the RPC client. */
 export function groupwareProcessTarget(root: string, inspect: GroupwareCrashTarget['inspect']): GroupwareCrashTarget {

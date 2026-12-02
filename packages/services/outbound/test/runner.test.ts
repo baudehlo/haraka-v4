@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
+import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { enqueue, harness, until } from './support/harness.ts'
 
 const zone = (extra = {}) => ({

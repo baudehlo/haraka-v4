@@ -7,8 +7,8 @@ import { after, describe, it } from 'node:test'
 import type { AccountId, MailboxId, MessageId } from '@haraka/core'
 import { accountFile, createFts5SearchIndex, matchExpression, narrows, startFts5Process } from '@haraka/search-fts5'
 import { type Located, type SearchIndex, StoreError } from '@haraka/store'
-import { withoutCoverage } from '../../../conformance/lib/spawn.ts'
-import { indexedText, searchIndexTests } from '../../../conformance/search/kit.ts'
+import { withoutCoverage } from '../../../../conformance/lib/spawn.ts'
+import { indexedText, searchIndexTests } from '../../../../conformance/search/kit.ts'
 import { type HostPort, runFts5Host } from '../src/host.ts'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fts5-proc-'))

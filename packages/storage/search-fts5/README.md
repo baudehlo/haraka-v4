@@ -42,8 +42,8 @@ Serves RFC 9051 §6.4.4 SEARCH text keys and RFC 8621 §4.4 `Email/query` text f
 ## Tests
 
 ```sh
-node --test 'packages/search-fts5/test/**/*.test.ts'
-PROPERTY_RUNS=300 node --test packages/search-fts5/test/kit.test.ts
+node --test 'packages/storage/search-fts5/test/**/*.test.ts'
+PROPERTY_RUNS=300 node --test packages/storage/search-fts5/test/kit.test.ts
 node conformance/search/bench.ts --driver fts5-process --messages 100000 --body 1000-4000
 node conformance/search/store-bench.ts --messages 20000 --modes none,fts5,fts5-process
 ```
@@ -57,5 +57,5 @@ against the store without an index.
 - No ranking (`ranking: false`) and no semantic search.
 - Indexing runs in every process that commits (compare-and-set keeps it correct).
 
-Details: [docs/s-search/STATUS.md](../../docs/s-search/STATUS.md), [docs/s-search/DECISIONS.md](../../docs/s-search/DECISIONS.md)
-(defaults: decision N14 in [docs/decisions/README.md](../../docs/decisions/README.md)).
+Details: [docs/s-search/STATUS.md](../../../docs/s-search/STATUS.md), [docs/s-search/DECISIONS.md](../../../docs/s-search/DECISIONS.md)
+(defaults: decision N14 in [docs/decisions/README.md](../../../docs/decisions/README.md)).

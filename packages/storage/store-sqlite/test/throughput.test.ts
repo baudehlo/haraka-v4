@@ -5,8 +5,8 @@ import path from 'node:path'
 import { it } from 'node:test'
 import type { AccountId, BlobId, MailboxId } from '@haraka/core'
 import { createSqliteDriver, createStoreClient, SQLITE_CAPABILITIES, serveDriver } from '@haraka/store-sqlite'
-import { buildFixtureIndex } from '../../../conformance/store/fixture-index.ts'
-import { message } from '../../../conformance/store/kit.ts'
+import { buildFixtureIndex } from '../../../../conformance/store/fixture-index.ts'
+import { message } from '../../../../conformance/store/kit.ts'
 
 const BLOB = 'a'.repeat(64) as BlobId
 const BODY = 'x'.repeat(10 * 1024)

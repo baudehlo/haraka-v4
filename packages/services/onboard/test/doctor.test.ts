@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { describe, test } from 'node:test'
 import { mtaStsPolicy } from '@haraka/autoconfig'
 import type { DnsResolver } from '@haraka/core'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import {
   type DkimKeyFile,
   type DnsRecord,
@@ -33,7 +33,7 @@ const dkim: DkimKeyFile = {
   createdAt: 0,
   publicKey: pub('rsa'),
 }
-const cert = fs.readFileSync(new URL('../../../conformance/outbound/fixtures/mx.pem', import.meta.url), 'utf8')
+const cert = fs.readFileSync(new URL('../../../../conformance/outbound/fixtures/mx.pem', import.meta.url), 'utf8')
 const config = onboardConfig({ main: { ipv4: '192.0.2.1', ipv6: '2001:db8::1' }, dane: { enabled: 'true' } })
 const settings = client({ mta_sts: { mode: 'enforce' } })
 const records = domainRecords({

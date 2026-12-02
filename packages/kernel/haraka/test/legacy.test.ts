@@ -125,7 +125,7 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
   const log = recordSink()
   const sink = logger.sink
   before(async () => {
-    const work = path.join(import.meta.dirname, '..', '..', '..', '.work')
+    const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
     fs.mkdirSync(work, { recursive: true })
     root = fs.mkdtempSync(path.join(work, 'legacy-'))
     fs.mkdirSync(path.join(root, 'config'))

@@ -6,7 +6,7 @@ import path from 'node:path'
 import tls from 'node:tls'
 import { after, before, describe, test } from 'node:test'
 import { createServer, type Server } from 'haraka'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { selfSignedCertificate } from '@haraka/onboard'
 import { autoconfigSections, quickstart, type QuickstartResult } from '../src/index.ts'
 

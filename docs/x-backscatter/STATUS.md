@@ -34,22 +34,22 @@ Owner decision on sec-web O1 (backscatter after acceptance): done. Rule and choi
 
 ## Tests (each failed before the change, except the verified-sender guard)
 
-- `packages/haraka/test/backscatter.test.ts`: end to end through `createServer` with a forged (SPF fail) and a good
+- `packages/kernel/haraka/test/backscatter.test.ts`: end to end through `createServer` with a forged (SPF fail) and a good
   (SPF pass) sender: RCPT refusals, Sieve reject at DATA, quota by size at DATA, no DSN for Sieve reject and quota at
   delivery, NOTIFY/RET rewrite, verified sender keeps full RFC 3461 reports, SRS bounce refused, `unverified = send`.
-- `packages/outbound/test/backscatter.test.ts`: runner DSNs (failed, success) for verified, unverified, note-less
+- `packages/services/outbound/test/backscatter.test.ts`: runner DSNs (failed, success) for verified, unverified, note-less
   items and `send`.
-- `packages/deliver/test/refusal.test.ts`, `sender.test.ts`; `packages/sieve/test/runner.test.ts` (refusal, SRS
+- `packages/services/deliver/test/refusal.test.ts`, `sender.test.ts`; `packages/protocols/sieve/test/runner.test.ts` (refusal, SRS
   marks), `delivery.test.ts` (vacation gate, redirect SRS mark).
-- Changed: `packages/haraka/test/local-bounce.test.ts` (DSN machinery tests now use a trusted client),
-  `packages/managesieve/test/suite.test.ts` (an SPF record for its sender, so the vacation answers).
+- Changed: `packages/kernel/haraka/test/local-bounce.test.ts` (DSN machinery tests now use a trusted client),
+  `packages/protocols/managesieve/test/suite.test.ts` (an SPF record for its sender, so the vacation answers).
 
 Re-run:
 
 ```sh
-node --test packages/haraka/test/backscatter.test.ts packages/outbound/test/backscatter.test.ts \
-  packages/deliver/test/refusal.test.ts packages/deliver/test/sender.test.ts
-node --test 'packages/sieve/test/**/*.test.ts'
+node --test packages/kernel/haraka/test/backscatter.test.ts packages/services/outbound/test/backscatter.test.ts \
+  packages/services/deliver/test/refusal.test.ts packages/services/deliver/test/sender.test.ts
+node --test 'packages/protocols/sieve/test/**/*.test.ts'
 ```
 
 ## Gaps

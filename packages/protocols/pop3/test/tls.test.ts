@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
-import { assertLogIds } from '../../../tools/log-ids/index.ts'
+import { assertLogIds } from '../../../../tools/log-ids/index.ts'
 import { Pop3Client, selfSigned, startServer, type TestServer } from './support/server.ts'
 
 describe('STLS (RFC 2595)', () => {

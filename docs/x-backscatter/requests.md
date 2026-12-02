@@ -16,11 +16,11 @@ Row: "Backscatter: nothing is sent to an unverified envelope sender after the 25
 
 O1: decided and fixed by x-backscatter, see docs/x-backscatter/DECISIONS.md.
 
-## packages/plugin-bundled (queue/lmtp)
+## plugins/plugin-bundled (queue/lmtp)
 
 `queue/lmtp` enqueues with `notes: {}`; copy the transaction notes (`jsonNotes(txn.notes.legacy)`, as the core queue
 default does) so the `sender_auth` verdict travels and its DSNs to verified senders are not dropped.
 
-## packages/queue (optional)
+## packages/storage/queue (optional)
 
 `senderVerified` belongs with `QueueItem`; it lives in `@haraka/deliver` only because of package ownership (D9).

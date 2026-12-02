@@ -7,11 +7,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createSqliteShareIndex } from '@haraka/store-sqlite'
-import { shareIndexTests } from '../../../conformance/sharing/index-kit.ts'
-import { sharingRowsTests } from '../../../conformance/sharing/rows-kit.ts'
-import { sharingTests } from '../../../conformance/sharing/invariants-kit.ts'
-import { matrixTests } from '../../../conformance/sharing/matrix-kit.ts'
-import { openWorld, sqliteSharingHarness } from '../../../conformance/sharing/world.ts'
+import { shareIndexTests } from '../../../../conformance/sharing/index-kit.ts'
+import { sharingRowsTests } from '../../../../conformance/sharing/rows-kit.ts'
+import { sharingTests } from '../../../../conformance/sharing/invariants-kit.ts'
+import { matrixTests } from '../../../../conformance/sharing/matrix-kit.ts'
+import { openWorld, sqliteSharingHarness } from '../../../../conformance/sharing/world.ts'
 
 shareIndexTests('sqlite', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-s1-index-'))

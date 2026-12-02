@@ -4,8 +4,8 @@ import type { AccountId, MailboxId } from '@haraka/core'
 import { type MailStoreDriver, StoreError, uidSet } from '@haraka/store'
 import { createPostgresDriver, type PostgresDriverOptions, SCHEMA_VERSION } from '@haraka/store-postgres'
 import pg from 'pg'
-import { collect } from '../../../conformance/store/kit.ts'
-import { freshSchema, lazyPostgres, waitForPostgres } from '../../../conformance/store/postgres.ts'
+import { collect } from '../../../../conformance/store/kit.ts'
+import { freshSchema, lazyPostgres, waitForPostgres } from '../../../../conformance/store/postgres.ts'
 import { newMessage } from './support/workload.ts'
 
 const ALICE = 'alice' as AccountId

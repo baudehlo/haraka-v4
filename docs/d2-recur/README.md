@@ -17,7 +17,7 @@ The codec and parser use the expander by default (`createICalendarCodec({ expand
 window, recurring VTODOs included. CalDAV `expand`/`limit-recurrence-set`, free-busy and JMAP `expandRecurrences` call
 `recurrenceExpander.expand` on the stored JSCalendar events with the calendar's time zone as `floatingTimeZone`.
 
-## Files (`packages/groupware/src/expand/`)
+## Files (`packages/storage/groupware/src/expand/`)
 
 | File | Contents |
 | --- | --- |

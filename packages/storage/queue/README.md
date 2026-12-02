@@ -69,9 +69,9 @@ The store takes options; `haraka` fills them from `queue.ini`:
 ## Tests
 
 ```sh
-node --test 'packages/queue/test/**/*.test.ts'
-QUEUE_CRASH_ITERATIONS=150 node --test packages/queue/test/crash.test.ts   # kill -9 under load
-node packages/queue/test/bench-enqueue.ts 2000 1 8 32
+node --test 'packages/storage/queue/test/**/*.test.ts'
+QUEUE_CRASH_ITERATIONS=150 node --test packages/storage/queue/test/crash.test.ts   # kill -9 under load
+node packages/storage/queue/test/bench-enqueue.ts 2000 1 8 32
 ```
 
 `conformance.test.ts` runs `queueStoreConformance` (`conformance/server/queue/kit.ts`) against the FS store, including
@@ -86,4 +86,4 @@ cross-process cases.
 - On macOS, a watch started anywhere in the process restarts libuv's FSEvents stream, and changes made meanwhile reach
   the other watches only at the next rescan.
 
-Format and decisions: [docs/s-server/queue.md](../../docs/s-server/queue.md).
+Format and decisions: [docs/s-server/queue.md](../../../docs/s-server/queue.md).

@@ -1,11 +1,11 @@
 # t1-kernel STATUS (2026-11-28)
 
-Branch `t1-kernel`. Owns packages/core (runtime), packages/config, packages/legacy, packages/testing, bench/kernel.
+Branch `t1-kernel`. Owns packages/kernel/core (runtime), packages/kernel/config, packages/kernel/legacy, packages/kernel/testing, bench/kernel.
 Interface changes: [docs/wp0/changes.md](../wp0/changes.md). Requests for shared files: [requests.md](requests.md).
 
 ## Done
 
-- **Hook kernel** (`packages/core/src/kernel/`, 100% covered): `createKernel` over a composed hook map plus a runtime
+- **Hook kernel** (`packages/kernel/core/src/kernel/`, 100% covered): `createKernel` over a composed hook map plus a runtime
   `HookTable` (kind, context spec, allowed decisions, `crashCloses`, per-hook deadline).
   - decide / provide / transform / lifecycle / observe, and checks inside decide phases.
   - Chains flattened per scope (server → listener → tenant → sender → domain → account), at boot for the server
@@ -28,10 +28,10 @@ Interface changes: [docs/wp0/changes.md](../wp0/changes.md). Requests for shared
     check `policy` → phase `definePolicy` hooks (see the proposal; a hook's own decision is final). Findings land in
     the results store as top-level keys and in `outcome.findings`.
   - `deny`: a refusal runs the deny chain once; `accept` drops it and resumes the chain after the refusing plugin.
-  - Runtime (`packages/core/src/runtime/`): logger (text/json/logfmt sinks, every line of a stack repeats the ids,
+  - Runtime (`packages/kernel/core/src/runtime/`): logger (text/json/logfmt sinks, every line of a stack repeats the ids,
     scoped logger via `logScope` ALS entered per phase only for chains with a legacy plugin or a plugin with `setup`),
     typed notes over the legacy object, haraka-results store, service registry with extension points.
-- **Config loader** (`packages/config/src/`, 100%): ini (haraka-config dialect, `[policy]` keys `finding=value`),
+- **Config loader** (`packages/kernel/config/src/`, 100%): ini (haraka-config dialect, `[policy]` keys `finding=value`),
   json, yaml (`yaml`, ISC), list/value/binary; plugin defaults dir merged under the install file key by key;
   `${env:}`/`${file:}` refs; env overrides `HARAKA_<FILE>__<SECTION>__<KEY>` or a field's `env`; frozen snapshots with
   sources; reload → swapped / unchanged / kept-old / restart-required (mixed: restart fields keep their old value);
@@ -43,23 +43,23 @@ Interface changes: [docs/wp0/changes.md](../wp0/changes.md). Requests for shared
   machine under load, FSEvents dropped 1 of 10 rename-replaces made right after `fs.watch` returned; reloads
   of one file are serialized; a failed watch is logged and closed instead of an unhandled `error`; library-mode objects (env only when enabled); `pluginConfig`
   and `followConfig` for the plugin loader. Reads are property accesses.
-- **Plugin loader** (`packages/core/src/loader/`): `parsePluginsFile` (v3 lines, `[listener:]`, `[tenant:]`,
+- **Plugin loader** (`packages/kernel/core/src/loader/`): `parsePluginsFile` (v3 lines, `[listener:]`, `[tenant:]`,
   `[sender:]`, `[domain:]`, `[account:]`, inline args, `on_error`, `timeout_ms`), `resolvePlugin` (by value,
   `plugins/<name>.ts|.mjs|.js` native vs v3 plain by `export default`, packages native vs v3), `loadPlugins`.
-- **Legacy** (`packages/legacy/src/`): the trial build's runner as `HookRunner implements LegacyHookRunner` (100%):
+- **Legacy** (`packages/kernel/legacy/src/`): the trial build's runner as `HookRunner implements LegacyHookRunner` (100%):
   per-plugin on_error (default tempfail; `log` crashes stay CONT), results carry `plugin`/`method`/`failure`; the 28
   differential scenarios against v3 `plugins.js` pass with on_error=continue. Compat Connection/Transaction (getters,
   `transaction`/`body` own properties), loader (package plugins via require, plain files via the same-realm wrapper),
   address shapes, outbound shim, v3 logger with ids from `logScope` (`[boot]` outside any session instead of `[-]`).
   `legacyDefinition` + `bindCompat` run a v3 plugin as a kernel definition, interleaved with native plugins;
   `legacyDecision` maps verdicts with v3's default codes.
-- **Test kit** (`packages/testing/`): `haraka-test-fixtures/` drop-in (all 1.7.2 exports) on the compat layer, with
+- **Test kit** (`packages/kernel/testing/`): `haraka-test-fixtures/` drop-in (all 1.7.2 exports) on the compat layer, with
   `HARAKA_TEST_KIT=runner` routing 3.x hooks through the production runner; `createTestKernel` native kit on the real
   kernel with in-memory sessions and a line tap for tools/log-ids.
 - **Log IDs**: `assertLogIds` applied to kernel sessions (ctx.log, results errors, crashes with stacks, a scoped
-  logger in an async callback; packages/testing/test/native.test.ts) and to legacy logging in all three formats,
+  logger in an async callback; packages/kernel/testing/test/native.test.ts) and to legacy logging in all three formats,
   including v3 plugin calls without the connection, sync and from a callback, and at boot
-  (packages/legacy/test/log-ids.test.ts).
+  (packages/kernel/legacy/test/log-ids.test.ts).
 
 ## Numbers
 
@@ -98,12 +98,12 @@ Interface changes: [docs/wp0/changes.md](../wp0/changes.md). Requests for shared
 npm ci
 npm run test:coverage                      # gates, incl. the 100% list
 node bench/kernel/kernel.bench.ts          # budgets table
-node --test packages/legacy/test/*.test.ts packages/testing/test/*.test.ts
+node --test packages/kernel/legacy/test/*.test.ts packages/kernel/testing/test/*.test.ts
 # ecosystem, per plugin (redis plugins: redis-server --port 6390 and config/redis.ini [server] port=6390):
 cp -R /Users/matt/Dev/research/haraka-v4-2026/scratch/repos/haraka-plugin-karma .work/plugins/
 cd .work/plugins/haraka-plugin-karma && npm install && npm test                  # baseline
 mv node_modules/haraka-test-fixtures node_modules/.htf-baseline
-ln -s "$PWD/../../../packages/testing/haraka-test-fixtures" node_modules/haraka-test-fixtures
+ln -s "$PWD/../../../packages/kernel/testing/haraka-test-fixtures" node_modules/haraka-test-fixtures
 npm test                                                                         # v4 kit
 HARAKA_TEST_KIT=runner HARAKA_TEST_ON_ERROR=tempfail npm test
 HARAKA_TEST_KIT=runner HARAKA_TEST_ON_ERROR=continue npm test

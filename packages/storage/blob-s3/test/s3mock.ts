@@ -1,6 +1,6 @@
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { docker, runDetached } from '../../../conformance/lib/docker.ts'
+import { docker, runDetached } from '../../../../conformance/lib/docker.ts'
 
 export async function freePort(): Promise<number> {
   const server = net.createServer()

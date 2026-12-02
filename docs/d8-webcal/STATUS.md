@@ -1,6 +1,6 @@
 # d8-webcal STATUS
 
-Branch `d8-webcal`. Owns `packages/webmail/**` (calendar and contacts screens, their JMAP client code) and this
+Branch `d8-webcal`. Owns `packages/services/webmail/**` (calendar and contacts screens, their JMAP client code) and this
 directory.
 
 ## Done
@@ -26,7 +26,7 @@ directory.
 
 ## Numbers
 
-- `packages/webmail` node tests: all pass; coverage lines 99.8, branches 96.3, functions 96.8 (full run).
+- `packages/services/webmail` node tests: all pass; coverage lines 99.8, branches 96.3, functions 96.8 (full run).
 - `e2e/suite/scheduling.suite.ts`: alice invites bob (both local), bob answers Yes in his calendar, alice sees Accepted.
 - `e2e/suite/apps.suite.ts`: Connected apps (a grant made through the real OAuth flow, listed and disconnected).
 - `e2e/suite/contacts.suite.ts`: 4 Playwright tests (contact CRUD with photo, search, autocomplete, add a sender,
@@ -45,8 +45,8 @@ directory.
 ## Re-run
 
 ```sh
-node --test packages/webmail/test/cal.test.ts packages/webmail/test/calendar-model.test.ts packages/webmail/test/contacts-model.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/webmail/src/**' 'packages/webmail/test/**/*.test.ts'
-cd packages/webmail && node src/build.ts && npx playwright test -c e2e/suite/playwright.config.ts
+node --test packages/services/webmail/test/cal.test.ts packages/services/webmail/test/calendar-model.test.ts packages/services/webmail/test/contacts-model.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/services/webmail/src/**' 'packages/services/webmail/test/**/*.test.ts'
+cd packages/services/webmail && node src/build.ts && npx playwright test -c e2e/suite/playwright.config.ts
 npm run ci
 ```

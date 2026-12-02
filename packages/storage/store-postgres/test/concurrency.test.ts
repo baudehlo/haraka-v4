@@ -7,7 +7,7 @@ import type { AccountId, MailboxId, Modseq, Uid } from '@haraka/core'
 import { type AccountDriver, type Change, type MailStoreDriver, uidsOf } from '@haraka/store'
 import { createPostgresDriver } from '@haraka/store-postgres'
 import pg from 'pg'
-import { freshSchema, lazyPostgres } from '../../../conformance/store/postgres.ts'
+import { freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
 import { type Outcome, workload } from './support/workload.ts'
 
 const exec = promisify(execFile)

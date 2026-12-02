@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createLogger, type Logger, textSink } from '@haraka/core'
 import type { HttpMount } from 'haraka'
-import { type FakeAcme, type FakeAcmeOptions, startFakeAcme } from '../../../../conformance/admin/acme/server.ts'
-import { type RunningHttp, startHttp } from '../../../haraka/src/http.ts'
+import { type FakeAcme, type FakeAcmeOptions, startFakeAcme } from '../../../../../conformance/admin/acme/server.ts'
+import { type RunningHttp, startHttp } from '../../../../kernel/haraka/src/http.ts'
 
 export interface AcmeEnv {
   readonly dir: string

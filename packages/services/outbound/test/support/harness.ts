@@ -1,9 +1,9 @@
 import type { AnyPluginDefinition, DnsResolver, EsmtpParams, HookTable, TraceId } from '@haraka/core'
 import type { Destination, OutboundHooks, OutboundTransport, QueueItem } from '@haraka/queue'
 import { createTestKernel } from '@haraka/testing'
-import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
-import { testCerts } from '../../../../conformance/outbound/sink.ts'
-import { type Zone, zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
+import { memoryQueue } from '../../../../../conformance/outbound/memory-queue.ts'
+import { testCerts } from '../../../../../conformance/outbound/sink.ts'
+import { type Zone, zoneResolver } from '../../../../../conformance/outbound/fake-dns.ts'
 import {
   ConnectionPool,
   envelopeAddress,

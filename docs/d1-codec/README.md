@@ -19,7 +19,7 @@ Decisions: [DECISIONS.md](DECISIONS.md); state and numbers: [STATUS.md](STATUS.m
 `fromJSCalendar` tells an RDATE from a rule instance. Without it a recurring event indexes its first instance, RDATEs
 and overrides only (C29).
 
-## Files (`packages/groupware/src/codec/`)
+## Files (`packages/storage/groupware/src/codec/`)
 
 | File | Contents |
 | --- | --- |

@@ -26,12 +26,12 @@ directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [reque
 - **LDAP**: groups through `memberOf` (transitive), `$group` and principal search (`LdapDirectory.search`).
 - **`haraka store verify [--repair] [account...]`**: mail verify and the share index over the running server.
 - **Index verify/repair**: `SharingService.verifyIndex(accounts, repair)` (SH15); crash loop
-  `packages/store-sqlite/test/sharing-crash.test.ts` (kill -9 while granting: acknowledged grants survive, index
+  `packages/storage/store-sqlite/test/sharing-crash.test.ts` (kill -9 while granting: acknowledged grants survive, index
   repairs to clean).
-- **Composition**: the `store` service provides `sharingServiceRef` (`packages/haraka/src/store-service.ts`).
+- **Composition**: the `store` service provides `sharingServiceRef` (`packages/kernel/haraka/src/store-service.ts`).
 - **Matrix**: `conformance/sharing/matrix-kit.ts` runs all 101 rows of `ENFORCEMENT_MATRIX` (825 cases of
   `expandMatrix`) at the store level on memory, SQLite and Postgres: green. `conformance/sharing/invariants-kit.ts`: DESIGN §6
-  invariants 1–4 and 7–12 (5 and 6: POP3 is S2's; SASL in `packages/auth/test/sharing.test.ts`).
+  invariants 1–4 and 7–12 (5 and 6: POP3 is S2's; SASL in `packages/services/auth/test/sharing.test.ts`).
 
 ## How S2/S3/S4 use it
 
@@ -55,16 +55,16 @@ directory. Decisions: [DECISIONS.md](DECISIONS.md). Shared-file requests: [reque
 ## Milestone 2: done (see the bullets above); remaining gaps
 
 - A routed directory (internal + LDAP by domain) searches only the internal one (`admin.listPrincipals`).
-- Per-user calendar merge/split: S4 built them in `packages/dav/src/per-user.ts` (DAV VALARM overlay); a sharee's PUT
+- Per-user calendar merge/split: S4 built them in `packages/protocols/dav/src/per-user.ts` (DAV VALARM overlay); a sharee's PUT
   needs `w`, `2` as organizer, or `1` for an RSVP (S1-27).
 - Orphans (S1-24): per-user mail rows of forgotten principals, ACL rows of deleted collections.
 
 ## Re-run
 
 ```sh
-node --test packages/store/test/sharing-memory.test.ts packages/store/test/sharing-units.test.ts \
-  packages/store/test/memory-contract.test.ts packages/store-sqlite/test/contract.test.ts \
-  packages/store-sqlite/test/processes.test.ts packages/store-sqlite/test/sharing.test.ts \
-  packages/auth/test/sharing.test.ts packages/haraka/test/sharing.test.ts
+node --test packages/storage/store/test/sharing-memory.test.ts packages/storage/store/test/sharing-units.test.ts \
+  packages/storage/store/test/memory-contract.test.ts packages/storage/store-sqlite/test/contract.test.ts \
+  packages/storage/store-sqlite/test/processes.test.ts packages/storage/store-sqlite/test/sharing.test.ts \
+  packages/services/auth/test/sharing.test.ts packages/kernel/haraka/test/sharing.test.ts
 npm run ci
 ```

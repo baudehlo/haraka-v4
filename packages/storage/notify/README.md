@@ -58,7 +58,7 @@ W15); a plugin can register them through `storeDriversExtensionPoint`.
 ## Tests
 
 ```sh
-node --test 'packages/notify/test/**/*.test.ts'   # Redis tests start and remove a valkey/valkey container (Docker)
+node --test 'packages/storage/notify/test/**/*.test.ts'   # Redis tests start and remove a valkey/valkey container (Docker)
 node --test test/conformance/notifier-kit.test.ts
 ```
 
@@ -71,4 +71,4 @@ node --test test/conformance/notifier-kit.test.ts
 - The drivers do not log; Redis errors go to `onError`.
 - `redis` and `ipc` are not built-in `store.ini` choices.
 
-Details: [docs/t2-store/wp5d.md](../../docs/t2-store/wp5d.md).
+Details: [docs/t2-store/wp5d.md](../../../docs/t2-store/wp5d.md).

@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test'
 import zlib from 'node:zlib'
 import type { ListenerName } from '@haraka/core'
 import type { DriverOptions } from '@haraka/wire'
-import { RawImap } from '../../../conformance/clients/imap-raw.ts'
+import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
 import { startImap, type TestServer } from './support/fixtures.ts'
 
 const listener = (): Partial<DriverOptions> => ({
@@ -235,7 +235,7 @@ describe('imap COMPRESS=DEFLATE (RFC 4978) over the wire driver', () => {
 })
 
 describe('imap COMPRESS=DEFLATE after STARTTLS', () => {
-  const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
+  const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
   const cert = {
     key: fs.readFileSync(path.join(fixtures, 'key.pem')),
     cert: fs.readFileSync(path.join(fixtures, 'cert.pem')),

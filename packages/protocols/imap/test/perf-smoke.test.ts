@@ -3,8 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { it } from 'node:test'
-import { generateMessage, main, summarizeProfile } from '../../../conformance/imap/perf.ts'
-import { forkedClient } from '../../../conformance/imap/perf-client.ts'
+import { generateMessage, main, summarizeProfile } from '../../../../conformance/imap/perf.ts'
+import { forkedClient } from '../../../../conformance/imap/perf-client.ts'
 
 /** CI-sized runs of the 08 §10 M4 measurement; the bounds are generous, the 100k numbers are in docs/s-imap/perf.md. */
 it('measures SELECT, FETCH FLAGS, header SEARCH and session memory over store-sqlite + blob-fs', async () => {

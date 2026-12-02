@@ -45,8 +45,8 @@ Docker must be running: the tests start their own Postgres containers; the BM25 
 missing.
 
 ```sh
-node --test 'packages/search-postgres/test/**/*.test.ts'
-node packages/search-postgres/bench/run.ts --messages 100000 --body 1000-4000 --repeat 20
+node --test 'packages/storage/search-postgres/test/**/*.test.ts'
+node packages/storage/search-postgres/bench/run.ts --messages 100000 --body 1000-4000 --repeat 20
 ```
 
 `kit.test.ts` runs the search conformance kit under both rankings.
@@ -57,4 +57,4 @@ node packages/search-postgres/bench/run.ts --messages 100000 --body 1000-4000 --
 - Postgres errors propagate unmapped; the indexer retries from the watermark.
 - Measured only at 100k messages and under heavy machine load; 1M was skipped.
 
-Details: [docs/s-search/postgres.md](../../docs/s-search/postgres.md), [docs/s-search/STATUS.md](../../docs/s-search/STATUS.md).
+Details: [docs/s-search/postgres.md](../../../docs/s-search/postgres.md), [docs/s-search/STATUS.md](../../../docs/s-search/STATUS.md).

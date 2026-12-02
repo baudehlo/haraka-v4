@@ -1,21 +1,21 @@
 # Filesystem queue store (`@haraka/queue`)
 
-`createFsQueueStore(options)` implements `QueueStore` (packages/queue/src/store.ts) over one directory. It reads a
+`createFsQueueStore(options)` implements `QueueStore` (packages/storage/queue/src/store.ts) over one directory. It reads a
 Haraka v3 queue directory in place (01 §10 C4), and several worker processes can share one directory.
 
 ## What is built
 
 | File | What |
 | ---- | ---- |
-| `packages/queue/src/fs-store.ts` | `FsQueueStore`, `createFsQueueStore`, `FsQueueStoreOptions` |
-| `packages/queue/src/qfile.ts` | file names (native, v3, temp), header codec, v3 todo → `QueueItem` mapping |
+| `packages/storage/queue/src/fs-store.ts` | `FsQueueStore`, `createFsQueueStore`, `FsQueueStoreOptions` |
+| `packages/storage/queue/src/qfile.ts` | file names (native, v3, temp), header codec, v3 todo → `QueueItem` mapping |
 | `conformance/server/queue/kit.ts` | `queueStoreConformance(name, harness)`: node:test cases for every contract point |
 | `conformance/server/queue/host.ts`, `processes.ts` | a store in a child process, driven over IPC (cross-process and crash tests) |
 | `conformance/server/queue/crash-kit.ts` | `runQueueCrashLoop`: kill -9 under load, `QueueLedger` checks each acknowledged item |
-| `packages/queue/test/` | the kit and crash loop run against the FS store, v3 in-place tests, FS-specific tests |
-| `packages/queue/test/fixtures/make-v3-queue.ts` | writes v3 queue files with v3's own `outbound/qfile.js` and `build_todo` |
-| `packages/queue/test/fixtures/v3-queue/` | 4 generated v3 files + one real v3 file from Haraka's `test/queue` (MIT) |
-| `packages/queue/test/bench-enqueue.ts` | enqueue throughput |
+| `packages/storage/queue/test/` | the kit and crash loop run against the FS store, v3 in-place tests, FS-specific tests |
+| `packages/storage/queue/test/fixtures/make-v3-queue.ts` | writes v3 queue files with v3's own `outbound/qfile.js` and `build_todo` |
+| `packages/storage/queue/test/fixtures/v3-queue/` | 4 generated v3 files + one real v3 file from Haraka's `test/queue` (MIT) |
+| `packages/storage/queue/test/bench-enqueue.ts` | enqueue throughput |
 
 Options: `dir`, `host` (temp file names; default `os.hostname()`), `clock` (core `Clock`), `log` (core `Logger`),
 `fsync` (default true), `onAttemptEnd(item, end)`, `commitMs` (default 5 min), `watch` (default true), `rescanMs`
@@ -110,7 +110,7 @@ todo.
 
 ## WP0 interface changes
 
-None to item.ts, store.ts, outbound.ts, tls-policy.ts. `packages/queue/src/index.ts` gains a runtime export (additive).
+None to item.ts, store.ts, outbound.ts, tls-policy.ts. `packages/storage/queue/src/index.ts` gains a runtime export (additive).
 Suggested row for docs/wp0/changes.md (outside this branch's ownership):
 
 | 2026-11-29 | queue | Added runtime exports `createFsQueueStore`, `FsQueueStore`, `FsQueueStoreOptions` (with the `onAttemptEnd` option) | FS queue store implementation | haraka, deliver |
@@ -137,15 +137,15 @@ of the fsync-off run is 95% idle: the time is file-system latency on the loaded 
 ## Re-run
 
 ```sh
-node --test packages/queue/test/                                    # kit, crash (5 kills), v3, FS tests
-QUEUE_CRASH_ITERATIONS=150 node --test packages/queue/test/crash.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/queue/src/**' \
-  --test-coverage-include='conformance/server/queue/**' packages/queue/test/*.test.ts
-node packages/queue/test/bench-enqueue.ts 2000 1 8 32
-node packages/queue/test/fixtures/make-v3-queue.ts [<haraka-v3-checkout>]   # regenerate the v3 fixture
+node --test packages/storage/queue/test/                                    # kit, crash (5 kills), v3, FS tests
+QUEUE_CRASH_ITERATIONS=150 node --test packages/storage/queue/test/crash.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/storage/queue/src/**' \
+  --test-coverage-include='conformance/server/queue/**' packages/storage/queue/test/*.test.ts
+node packages/storage/queue/test/bench-enqueue.ts 2000 1 8 32
+node packages/storage/queue/test/fixtures/make-v3-queue.ts [<haraka-v3-checkout>]   # regenerate the v3 fixture
 ```
 
-Coverage at the last commit: packages/queue/src 98.9% lines, 96.8% branches, 97.4% functions; conformance/server/queue
+Coverage at the last commit: packages/storage/queue/src 98.9% lines, 96.8% branches, 97.4% functions; conformance/server/queue
 99.8% / 97.8% / 98.2%.
 
 ## Sources

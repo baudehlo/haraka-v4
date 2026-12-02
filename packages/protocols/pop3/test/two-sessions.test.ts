@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
-import { assertLogIds } from '../../../tools/log-ids/index.ts'
+import { assertLogIds } from '../../../../tools/log-ids/index.ts'
 import { ORIGIN, Pop3Client, startServer, type TestServer } from './support/server.ts'
 
 const message = (n: number) => `Subject: m${n}\r\n\r\nbody ${n}\r\n`

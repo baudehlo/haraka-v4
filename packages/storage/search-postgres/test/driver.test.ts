@@ -4,8 +4,8 @@ import type { AccountId, MailboxId, MessageId } from '@haraka/core'
 import { createPostgresSearchIndex, type PostgresSearchIndex, SCHEMA_VERSION } from '@haraka/search-postgres'
 import { type Located, type TextQuery, type TextTerm, uidSet } from '@haraka/store'
 import pg from 'pg'
-import { account, indexedText } from '../../../conformance/search/kit.ts'
-import { freshSchema, lazyPostgres } from '../../../conformance/store/postgres.ts'
+import { account, indexedText } from '../../../../conformance/search/kit.ts'
+import { freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
 import { migrate } from '../src/schema.ts'
 
 const server = lazyPostgres()

@@ -11,8 +11,8 @@ import {
   SqlDirectory,
 } from '@haraka/auth'
 import pg from 'pg'
-import { directoryKit } from '../../../conformance/auth/directory-kit.ts'
-import { type PostgresContainer, startPostgres } from '../../../conformance/auth/postgres.ts'
+import { directoryKit } from '../../../../conformance/auth/directory-kit.ts'
+import { type PostgresContainer, startPostgres } from '../../../../conformance/auth/postgres.ts'
 import { principalByAccountChecks } from './support.ts'
 
 const ready = async (url: string) => {

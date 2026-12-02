@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { blobStoreConformance } from '../../../conformance/store/blob-kit.ts'
+import { blobStoreConformance } from '../../../../conformance/store/blob-kit.ts'
 import { createPackBlobStore } from '../src/index.ts'
 
 blobStoreConformance('pack', async () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ACME_ENVELOPE, ACME_MESSAGE, GOLDEN } from '../../../conformance/sieve/golden.ts'
+import { ACME_ENVELOPE, ACME_MESSAGE, GOLDEN } from '../../../../conformance/sieve/golden.ts'
 import { compile, run, SieveMessage } from '../src/index.ts'
 import { summary } from './support.ts'
 

@@ -11,9 +11,9 @@ import {
   storeServiceRef,
   uidSet,
 } from '@haraka/store'
-import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
-import { memoryDirectory } from '../../../deliver/test/support/directory.ts'
-import { type Started, start, tlsCert, tlsKey } from '../../../haraka/test/support.ts'
+import { RawImap } from '../../../../../conformance/clients/imap-raw.ts'
+import { memoryDirectory } from '../../../../services/deliver/test/support/directory.ts'
+import { type Started, start, tlsCert, tlsKey } from '../../../../kernel/haraka/test/support.ts'
 import { fixtureSasl } from './fixtures.ts'
 
 const T1 = 't1' as TenantId

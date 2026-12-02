@@ -17,12 +17,12 @@ import {
   StoreError,
   uidSet,
 } from '@haraka/store'
-import { sharingRowsTests } from '../../../conformance/sharing/rows-kit.ts'
-import { invitation } from '../../../conformance/sharing/matrix-kit.ts'
-import { CAST, fixtureResolver } from '../../../conformance/sharing/principals.ts'
-import { memorySharingHarness, openWorld, type World } from '../../../conformance/sharing/world.ts'
-import { card, event } from '../../../conformance/store/groupware-fixture.ts'
-import { collect, input, message, readAll } from '../../../conformance/store/kit.ts'
+import { sharingRowsTests } from '../../../../conformance/sharing/rows-kit.ts'
+import { invitation } from '../../../../conformance/sharing/matrix-kit.ts'
+import { CAST, fixtureResolver } from '../../../../conformance/sharing/principals.ts'
+import { memorySharingHarness, openWorld, type World } from '../../../../conformance/sharing/world.ts'
+import { card, event } from '../../../../conformance/store/groupware-fixture.ts'
+import { collect, input, message, readAll } from '../../../../conformance/store/kit.ts'
 
 const ORIGIN: ChangeOrigin = { protocol: 'imap', session: null }
 const DELIVER: ChangeOrigin = { protocol: 'deliver', session: null }

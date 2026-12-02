@@ -3,9 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
-import { checkScenario, main, startPostfix } from '../../../conformance/outbound/postfix.ts'
-import { runScenario } from '../../../conformance/outbound/scenario.ts'
-import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
+import { checkScenario, main, startPostfix } from '../../../../conformance/outbound/postfix.ts'
+import { runScenario } from '../../../../conformance/outbound/scenario.ts'
+import { type Sink, startSink, testCerts } from '../../../../conformance/outbound/sink.ts'
 
 const sinks: Sink[] = []
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's-outbound-fake-docker-'))

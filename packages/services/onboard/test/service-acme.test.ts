@@ -4,11 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
 import type { HarakaService, ServiceContext } from 'haraka'
-import { zoneResolver } from '../../../conformance/outbound/fake-dns.ts'
+import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { type AcmeManagerLike, type AcmeOrder, onboardService, tlsaValue } from '../src/index.ts'
 
 // A daemon-style install root (config/ directory), DANE from tls.ini and an ACME manager, without s-auth.
-const fixtures = new URL('../../../conformance/outbound/fixtures/', import.meta.url)
+const fixtures = new URL('../../../../conformance/outbound/fixtures/', import.meta.url)
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-onboard-acme-'))
 const conf = path.join(tmp, 'config')
 const mxPem = fs.readFileSync(new URL('mx.pem', fixtures), 'utf8')

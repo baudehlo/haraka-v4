@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after } from 'node:test'
 import { createFts5SearchIndex } from '@haraka/search-fts5'
-import { searchIndexTests } from '../../../conformance/search/kit.ts'
+import { searchIndexTests } from '../../../../conformance/search/kit.ts'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fts5-kit-'))
 after(() => fs.rmSync(root, { recursive: true, force: true }))

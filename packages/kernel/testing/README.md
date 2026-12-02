@@ -39,14 +39,14 @@ The `haraka-test-fixtures` 1.7.2 API.
 ## Tests
 
 ```sh
-node --test 'packages/testing/test/**/*.test.ts'
+node --test 'packages/kernel/testing/test/**/*.test.ts'
 ```
 
 The 40 org plugin suites were run against the drop-in with both `on_error` modes
-([docs/t1-kernel/ecosystem.md](../../docs/t1-kernel/ecosystem.md)).
+([docs/t1-kernel/ecosystem.md](../../../docs/t1-kernel/ecosystem.md)).
 
 ## Limits and gaps
 
 - `haraka-test-fixtures/index.cjs` requires `src/` (workspace use); a published kit must point it at `dist/`.
 
-Details: [docs/t1-kernel/STATUS.md](../../docs/t1-kernel/STATUS.md).
+Details: [docs/t1-kernel/STATUS.md](../../../docs/t1-kernel/STATUS.md).

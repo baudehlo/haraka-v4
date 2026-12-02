@@ -66,7 +66,7 @@ the Prometheus text format.
 ## Tests
 
 ```sh
-node --test 'packages/admin-ui/test/**/*.test.ts'
+node --test 'packages/services/admin-ui/test/**/*.test.ts'
 npm run e2e -w @haraka/admin-ui    # Playwright against the real server (npm run e2e:admin at the root)
 npm run dev -w @haraka/admin-ui    # the real server with the UI on http://127.0.0.1:31500/admin/ (credentials printed)
 ```
@@ -80,5 +80,5 @@ The UI components in `ui/` are outside the node coverage gate; Playwright tests 
 - Account locks cannot be listed; unlock is by username.
 - No audit view; admin changes are only logged.
 
-Details: [docs/s-admin/admin-ui/STATUS.md](../../docs/s-admin/admin-ui/STATUS.md),
-[docs/s-admin/admin-ui/DECISIONS.md](../../docs/s-admin/admin-ui/DECISIONS.md).
+Details: [docs/s-admin/admin-ui/STATUS.md](../../../docs/s-admin/admin-ui/STATUS.md),
+[docs/s-admin/admin-ui/DECISIONS.md](../../../docs/s-admin/admin-ui/DECISIONS.md).

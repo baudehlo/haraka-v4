@@ -8,11 +8,11 @@ import { messageIndexer } from '@haraka/message-index'
 import { metadataScriptStore, type ScriptStore } from '@haraka/sieve'
 import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, createStoreService } from '@haraka/store'
 import { createWireDriver, type DriverOptions, type RunningListener } from '@haraka/wire'
-import { textLogger } from '../../../conformance/smtp/log.ts'
-import { LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
+import { textLogger } from '../../../../conformance/smtp/log.ts'
+import { LogCapture, writerSource } from '../../../../tools/log-ids/index.ts'
 import { createManageSieveHandler, type ManageSieveHandler, type SessionOptions } from '../src/index.ts'
 
-const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
+const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 export const key = fs.readFileSync(path.join(fixtures, 'key.pem'))
 export const cert = fs.readFileSync(path.join(fixtures, 'cert.pem'))
 export const certStore: CertStore = {

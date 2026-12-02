@@ -1,6 +1,6 @@
 import { type ApiClient, seg } from './api.ts'
 
-/** The shapes of s-auth's admin API (`packages/auth/src/directory.ts`), as JSON. */
+/** The shapes of s-auth's admin API (`packages/services/auth/src/directory.ts`), as JSON. */
 export type PrincipalKind = 'individual' | 'group' | 'list' | 'shared' | 'resource' | 'domain' | 'tenant'
 export type Role = 'operator' | 'tenant-admin'
 

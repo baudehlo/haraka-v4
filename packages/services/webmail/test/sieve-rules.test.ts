@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compile, run, SieveMessage } from '../../sieve/src/index.ts'
+import { compile, run, SieveMessage } from '../../../protocols/sieve/src/index.ts'
 import { type Rule, emptyRule, generate, MARKER, parse, quote } from '../src/sieve-rules.ts'
 
 const RULES: Rule[] = [

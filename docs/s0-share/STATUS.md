@@ -18,9 +18,9 @@ surfaces in core, store, groupware, jmap, imap and dav. Docs: [DESIGN.md](DESIGN
   `matrixMarkdown` renders DESIGN §6.
 - Protocol type surfaces: JMAP RFC 9670 / mail-sharing objects and principal id encoding; IMAP RFC 2342 namespace
   helpers; DAV `sharedPrivileges` and the ACL/share privileges.
-- Tests: `packages/core/test/rights.test.ts`, `packages/store/test/sharing-matrix.test.ts`,
-  `packages/jmap/test/sharing.test.ts`, `packages/imap/test/namespace.test.ts`,
-  `packages/dav/test/shared-privileges.test.ts` (each new file 100% lines/branches/functions); type tests
+- Tests: `packages/kernel/core/test/rights.test.ts`, `packages/storage/store/test/sharing-matrix.test.ts`,
+  `packages/protocols/jmap/test/sharing.test.ts`, `packages/protocols/imap/test/namespace.test.ts`,
+  `packages/protocols/dav/test/shared-privileges.test.ts` (each new file 100% lines/branches/functions); type tests
   `test/types/sharing.types.ts` (core's calendar rights equal the groupware contract's `CalendarRights`; auth's
   `Principal` fits `SharingPrincipal`; views fit the store APIs; bad shapes refused).
 - Design: DESIGN.md §1–§7 (rights, principals and groups, the access layer, per-user state, IMAP/JMAP/MCP/DAV/
@@ -37,8 +37,8 @@ surfaces in core, store, groupware, jmap, imap and dav. Docs: [DESIGN.md](DESIGN
 ## Re-run
 
 ```sh
-node --test packages/core/test/rights.test.ts packages/store/test/sharing-matrix.test.ts \
-  packages/jmap/test/sharing.test.ts packages/imap/test/namespace.test.ts packages/dav/test/shared-privileges.test.ts
+node --test packages/kernel/core/test/rights.test.ts packages/storage/store/test/sharing-matrix.test.ts \
+  packages/protocols/jmap/test/sharing.test.ts packages/protocols/imap/test/namespace.test.ts packages/protocols/dav/test/shared-privileges.test.ts
 npx tsc --noEmit             # includes test/types/sharing.types.ts
 node -e "import('@haraka/store').then(m=>process.stdout.write(m.matrixMarkdown()))"   # DESIGN §6 table
 npm run ci

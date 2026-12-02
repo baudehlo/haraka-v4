@@ -78,7 +78,7 @@ describe('installed tree', () => {
   it('reads this repo', () => {
     const pkgs = installedPackages()
     assert.ok(pkgs.some((p) => p.name === 'typescript' && p.dev))
-    assert.ok(!pkgs.some((p) => p.name.startsWith('@haraka/') && p.path.includes('packages/')))
+    assert.ok(!pkgs.some((p) => p.name.startsWith('@haraka/') && /^(packages|plugins)\//.test(p.path)))
   })
 })
 

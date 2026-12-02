@@ -84,7 +84,7 @@ fields), 6154 (`\Junk`).
 ## Tests
 
 ```sh
-node --test 'packages/deliver/test/**/*.test.ts'
+node --test 'packages/services/deliver/test/**/*.test.ts'
 ```
 
 ## Limits and gaps
@@ -97,4 +97,4 @@ node --test 'packages/deliver/test/**/*.test.ts'
   still refuse what the check accepted (its DSN then follows the backscatter rule).
 - LMTP-out has no TLS and no connection reuse; LMTP-in has no STARTTLS or AUTH (run it on a private socket).
 
-Details: [docs/s-server/deliver.md](../../docs/s-server/deliver.md), [docs/s-sieve/STATUS.md](../../docs/s-sieve/STATUS.md).
+Details: [docs/s-server/deliver.md](../../../docs/s-server/deliver.md), [docs/s-sieve/STATUS.md](../../../docs/s-sieve/STATUS.md).

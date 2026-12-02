@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 
 import { createConnection, HookRunner, logger, runPhase } from '@haraka/legacy'
-import { assertLineIds, assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
+import { assertLineIds, assertLogIds, LogCapture, writerSource } from '../../../../tools/log-ids/index.ts'
 
 type Log = (...args: unknown[]) => void
 

@@ -41,7 +41,7 @@ clamd(8) INSTREAM protocol.
 ## Tests
 
 ```sh
-node --test 'packages/clamav/test/**/*.test.ts'
+node --test 'plugins/clamav/test/**/*.test.ts'
 node conformance/mailauth/blackbox.ts   # real ClamAV (EICAR), Rspamd and Redis containers (Docker)
 ```
 

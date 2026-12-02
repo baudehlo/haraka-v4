@@ -1,7 +1,7 @@
 # d2-recur STATUS
 
-Branch `d2-recur`. Owns `packages/groupware/src/expand/**`, its tests (`packages/groupware/test/expand-*.test.ts`,
-`test/support/{expand,rule-arb}.ts`, `test/oracle/`) and the D2 wiring in `packages/groupware/src/codec/{parser,cal-index}.ts`
+Branch `d2-recur`. Owns `packages/storage/groupware/src/expand/**`, its tests (`packages/storage/groupware/test/expand-*.test.ts`,
+`test/support/{expand,rule-arb}.ts`, `test/oracle/`) and the D2 wiring in `packages/storage/groupware/src/codec/{parser,cal-index}.ts`
 (parent's go-ahead, d1-codec finished).
 
 ## Done
@@ -19,7 +19,7 @@ Branch `d2-recur`. Owns `packages/groupware/src/expand/**`, its tests (`packages
   São Paulo); RFC New York VTIMEZONE = ICU offsets 1967–2040; fast-check vs `rrule` (300 rules) and `node-ical`
   (150 zoned series with EXDATEs); a sub-range self-consistency property (300 rules incl. BYSETPOS); the dateutil
   differential: 3,000 rules, 0 disagreements outside the known deviations (R10), 1,000 mixed-BYDAY rules all known.
-- Coverage: `packages/groupware/src/**` 100% lines, branches, functions (package-scoped run).
+- Coverage: `packages/storage/groupware/src/**` 100% lines, branches, functions (package-scoped run).
 
 ## Gaps
 
@@ -34,9 +34,9 @@ Branch `d2-recur`. Owns `packages/groupware/src/expand/**`, its tests (`packages
 ## Re-run
 
 ```sh
-node --test packages/groupware/test/expand-*.test.ts
-node --test --experimental-test-coverage --test-coverage-include='packages/groupware/src/**' packages/groupware/test/*.test.ts
-node packages/groupware/test/oracle/dateutil-diff.ts 3000 11          # needs uv; ~3 min
-node packages/groupware/test/oracle/dateutil-diff.ts 1000 12 --mixed
+node --test packages/storage/groupware/test/expand-*.test.ts
+node --test --experimental-test-coverage --test-coverage-include='packages/storage/groupware/src/**' packages/storage/groupware/test/*.test.ts
+node packages/storage/groupware/test/oracle/dateutil-diff.ts 3000 11          # needs uv; ~3 min
+node packages/storage/groupware/test/oracle/dateutil-diff.ts 1000 12 --mixed
 npm run ci
 ```

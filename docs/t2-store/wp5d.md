@@ -49,7 +49,7 @@ Branch `t2-store-blobs` (from `t2-store`). Packages `@haraka/blob-fs`, `@haraka/
   100/95.99/99.07.
 - kill -9 test (5 kills, 4 writer loops, random 50–400 ms): e.g. 122 acknowledged blobs all intact, 12 complete but
   unacknowledged blobs and 17 tmp files left; sweep(graceMs 0) leaves exactly the acknowledged set and an empty tmp/.
-- blob-fs, new 10 KB blobs, commits/s (`node packages/blob-fs/test/fixtures/throughput.ts /tmp 3`; the machine was
+- blob-fs, new 10 KB blobs, commits/s (`node packages/storage/blob-fs/test/fixtures/throughput.ts /tmp 3`; the machine was
   loaded by other agents, a lone 10 KB write took 1.6 ms):
 
   | writers | two shard levels, fsync per dir | one level + grouped dir fsync | same, `UV_THREADPOOL_SIZE=64` |
@@ -81,22 +81,22 @@ Branch `t2-store-blobs` (from `t2-store`). Packages `@haraka/blob-fs`, `@haraka/
 
 ## Requests (outside my edit scope)
 
-- `packages/store/src/blob.ts`: I added the `sweep` signature exactly as specified, and a minimal `sweep` in
-  `packages/store/src/memory/blob.ts` (a `written` Map refreshed on every commit) so the branch compiles and the kit
+- `packages/storage/store/src/blob.ts`: I added the `sweep` signature exactly as specified, and a minimal `sweep` in
+  `packages/storage/store/src/memory/blob.ts` (a `written` Map refreshed on every commit) so the branch compiles and the kit
   runs on memory. Replace with yours at merge if you have one.
 - `package-lock.json`: `npm install` added the three workspace links (needed for `test/workspace-resolution.test.ts`
   and `npm ci`).
 - Pre-existing on the base commit, not mine: `npm run format:check` fails on `tools/coverage/{gate,lcov,run}.ts`
-  (fix: `npx biome format --write tools/coverage`), and the coverage gate fails on `packages/store` because
+  (fix: `npx biome format --write tools/coverage`), and the coverage gate fails on `packages/storage/store` because
   `src/uidset.ts` has no tests (0/9 functions).
 
 ## Re-run
 
 ```sh
 npm ci
-node --test packages/blob-fs/test/*.test.ts            # incl. the kill -9 test
-node --test packages/blob-s3/test/*.test.ts            # starts/removes haraka-v4-t2s-s3mock (adobe/s3mock)
-node --test packages/notify/test/*.test.ts             # starts/removes haraka-v4-t2s-valkey (valkey/valkey)
+node --test packages/storage/blob-fs/test/*.test.ts            # incl. the kill -9 test
+node --test packages/storage/blob-s3/test/*.test.ts            # starts/removes haraka-v4-t2s-s3mock (adobe/s3mock)
+node --test packages/storage/notify/test/*.test.ts             # starts/removes haraka-v4-t2s-valkey (valkey/valkey)
 node --test test/conformance/blob-kit.test.ts test/conformance/notifier-kit.test.ts
 npm run ci
 ```
@@ -108,7 +108,7 @@ Containers bind 127.0.0.1 on a free port and are removed in `after()`. Images ke
 
 - AWS: "Signature Calculations for the Authorization Header: Transferring Payload in a Single Chunk" (S3 developer
   guide; the four S3 example signatures), the AWS SigV4 test suite as vendored in botocore
-  `tests/unit/auth/aws4_testsuite` (Apache-2.0; nine cases copied into `packages/blob-s3/test/fixtures`), S3 API docs
+  `tests/unit/auth/aws4_testsuite` (Apache-2.0; nine cases copied into `packages/storage/blob-s3/test/fixtures`), S3 API docs
   for PutObject, GetObject (Range, 416), HeadObject, DeleteObject, ListObjectsV2, CreateBucket.
 - Redis protocol spec (RESP2) and pub/sub docs (redis.io), Valkey docs.
 - RFC 3986 (unreserved set).

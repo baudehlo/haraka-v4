@@ -57,7 +57,7 @@ RFC 5804 (ManageSieve), RFC 4422 (SASL), RFC 5228 for script checks through `@ha
 ## Tests
 
 ```sh
-node --test 'packages/managesieve/test/**/*.test.ts'
+node --test 'packages/protocols/managesieve/test/**/*.test.ts'
 ```
 
 `suite.test.ts` boots `examples/suite`'s config, uploads a script over ManageSieve and checks delivery, vacation and
@@ -72,4 +72,4 @@ SRS redirects end to end.
 - STARTTLS is advertised from the listener setting without checking that a certificate loads.
 - No WARNINGS, REFERRAL or LANGUAGE; `max_redirects` must match the delivery runner by hand.
 
-Details: [docs/s-sieve/managesieve.md](../../docs/s-sieve/managesieve.md), [docs/s-sieve/DECISIONS.md](../../docs/s-sieve/DECISIONS.md).
+Details: [docs/s-sieve/managesieve.md](../../../docs/s-sieve/managesieve.md), [docs/s-sieve/DECISIONS.md](../../../docs/s-sieve/DECISIONS.md).

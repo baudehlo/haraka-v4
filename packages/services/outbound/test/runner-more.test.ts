@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { definePluginFor } from '@haraka/core'
 import type { DeliveryCtx, OutboundHooks, OutboundTransport, QueueItem } from '@haraka/queue'
-import { type Sink, startSink } from '../../../conformance/outbound/sink.ts'
+import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { enqueue, harness, until } from './support/harness.ts'
 
 const definePlugin = definePluginFor<OutboundHooks>()

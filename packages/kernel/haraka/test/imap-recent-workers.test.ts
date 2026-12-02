@@ -7,7 +7,7 @@ import { saslServiceRef } from '@haraka/auth'
 import { createConfigLoader } from '@haraka/config'
 import { type AccountId, createLogger, type MailboxId } from '@haraka/core'
 import { type StoreService, storeServiceRef } from '@haraka/store'
-import { fixtureSasl } from '../../imap/test/support/fixtures.ts'
+import { fixtureSasl } from '../../../protocols/imap/test/support/fixtures.ts'
 import { startSharedStore } from '../src/store-service.ts'
 import { Imap, type Started, start, tlsCert, tlsKey } from './support.ts'
 

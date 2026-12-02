@@ -8,7 +8,7 @@ import type { EnqueueRequest, Lease, QueueItem, QueueStore } from '@haraka/queue
 import { createServer } from '../src/create-server.ts'
 import type { CreateServerOptions, Server } from '../src/server.ts'
 
-const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
+const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 export const tlsKey = fs.readFileSync(path.join(fixtures, 'key.pem'))
 export const tlsCert = fs.readFileSync(path.join(fixtures, 'cert.pem'))
 

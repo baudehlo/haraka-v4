@@ -9,7 +9,7 @@ import { createServer, type LogRecord, type Server } from 'haraka'
 // FINDINGS.md "Secrets in logs": every login path at the most verbose level (`protocol`), right and wrong secrets;
 // no log line may hold a password, an app password, a token or their base64 forms.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-secrets-'))
-const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
+const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 const records: LogRecord[] = []
 const PASSWORD = 'Canary-Pa55word-7f3a'
 const WRONG = 'Wrong-Canary-Guess-9b1c'

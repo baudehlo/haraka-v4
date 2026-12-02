@@ -62,7 +62,7 @@ Mozilla autoconfig `config-v1.1.xml` (wiki.mozilla.org/Thunderbird:Autoconfigura
 ## Tests
 
 ```sh
-node --test 'packages/autoconfig/test/**/*.test.ts'
+node --test 'packages/services/autoconfig/test/**/*.test.ts'
 ```
 
 `service.test.ts` runs over the real server and HTTP.
@@ -74,5 +74,5 @@ node --test 'packages/autoconfig/test/**/*.test.ts'
 - Thunderbird finds calendars and address books by RFC 6764 as well; whether a given release reads `<addressBook>` /
   `<calendar>` from the file is not verified (docs/d9-autocfg/DECISIONS.md).
 
-Details: [docs/s-admin/STATUS.md](../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../docs/s-admin/DECISIONS.md),
-[docs/d9-autocfg/DECISIONS.md](../../docs/d9-autocfg/DECISIONS.md) (calendars and contacts).
+Details: [docs/s-admin/STATUS.md](../../../docs/s-admin/STATUS.md), [docs/s-admin/DECISIONS.md](../../../docs/s-admin/DECISIONS.md),
+[docs/d9-autocfg/DECISIONS.md](../../../docs/d9-autocfg/DECISIONS.md) (calendars and contacts).

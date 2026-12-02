@@ -10,7 +10,7 @@ import { createServer, type LogRecord, type Server } from 'haraka'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-auth-log-ids-'))
 const records: LogRecord[] = []
 let server: Server
-const fixtures = path.join(import.meta.dirname, '..', '..', '..', 'test', 'fixtures', 'tls')
+const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 const PLAIN = Buffer.from('\0alice@suite.test\0alice-password').toString('base64')
 
 before(async () => {

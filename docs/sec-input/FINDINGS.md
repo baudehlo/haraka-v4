@@ -44,7 +44,7 @@ covers every site. Findings stay in this repo (no public issues).
   header parser (`[ \t]+$`); headers may be 1 MiB, about 9 minutes. Both are reached by an unauthenticated SMTP client.
 - **Root cause:** regex literals written for well-formed input, with no review of their worst case.
 - **Fix (the class):**
-  - Gate: `tools/redos/` extracts every regex literal in `packages/*/src` (a small tokenizer over the TypeScript
+  - Gate: `tools/redos/` extracts every regex literal in package `src/` (a small tokenizer over the TypeScript
     source) and checks each with recheck (MIT; automaton analysis plus fuzzing). `test/tools/redos.test.ts` fails on
     any super-linear literal that `tools/redos/accepted.json` does not list with a reason, and on a stale review.
     Run alone: `node tools/redos/check.ts`. New code cannot reintroduce the class unnoticed.
@@ -100,16 +100,16 @@ covers every site. Findings stay in this repo (no public issues).
   - OAuth `POST /oauth/authorize` read `request.text()` with no limit, before the session check.
   - The operator `POST /api/v1/queue/suspend` read `req.json()` with no limit.
 - **Root cause:** body size was each mount's job; the listener handed every mount an unbounded stream.
-- **Fix (the class):** the shared HTTP listener (`packages/haraka/src/http.ts`) bounds every body. `HttpMount` gains
+- **Fix (the class):** the shared HTTP listener (`packages/kernel/haraka/src/http.ts`) bounds every body. `HttpMount` gains
   `maxBodyBytes` (default `DEFAULT_MAX_BODY`, 1 MiB). The listener answers 413 to a larger `Content-Length` without
   calling the mount, and the body stream it hands the mount fails once the bytes passed the limit (a chunked body);
   the listener then answers 413 and closes the connection. Mounts that need more declare it: JMAP API
   (`max_size_request`), JMAP upload (`max_size_upload`), DAV (`max_resource_size`, at least the 4 MiB XML limit), MCP
   (`max_request`); auth declares 64 KiB. Mounts keep their own finer checks (JMAP `maxSizeRequest` problem details,
   DAV `max-resource-size`).
-- **Tests:** `packages/haraka/test/http-limits.test.ts` (Content-Length over the limit never reaches the mount; a
+- **Tests:** `packages/kernel/haraka/test/http-limits.test.ts` (Content-Length over the limit never reaches the mount; a
   chunked body stops at the limit, for the default and a declared limit; bodies at the limit pass).
-- **Contract change:** `HttpMount.maxBodyBytes` (optional) in `packages/haraka/src/service.ts`; row in
+- **Contract change:** `HttpMount.maxBodyBytes` (optional) in `packages/kernel/haraka/src/service.ts`; row in
   docs/wp0/changes.md.
 - **Residual risk:** WebSocket messages (JMAP over WebSocket) are bounded by the JMAP WebSocket reader
   (`maxMessageBytes`, 10 MiB); `upgrade` mounts get the raw socket and must bound themselves.
@@ -124,7 +124,7 @@ covers every site. Findings stay in this repo (no public issues).
 - **Fix:** `dispatch.ts` checks the standard arguments of every call after result references resolve, before the
   handler runs: `/get` `ids` and `/parse` `blobIds` against `maxObjectsInGet`; `/set` create+update+destroy, `/copy`
   create and `Email/import` emails against `maxObjectsInSet`. The per-method checks stay as defence in depth.
-- **Tests:** `packages/jmap/test/object-limits.test.ts` walks the server's whole method table and sends each method
+- **Tests:** `packages/protocols/jmap/test/object-limits.test.ts` walks the server's whole method table and sends each method
   501 objects; every one answers `requestTooLarge`, so a method added later is covered without a new test.
 - **Checked and sound:** `maxCallsInRequest` (dispatch), `maxSizeRequest` (body reader, now also the listener),
   `maxConcurrentRequests`, upload size, WebSocket message size (10 MiB), result-reference `*` flattening (a huge
@@ -150,12 +150,12 @@ covers every site. Findings stay in this repo (no public issues).
   the same caps (`http.ini [main] max_connections` 2000, `max_connections_per_ip` 500, IPv6 by /64; over it the
   socket is closed before TLS); Node's own `headersTimeout` (60 s) and `requestTimeout` (300 s) bound slow headers
   and bodies there.
-- **Tests:** `packages/wire/test/driver.test.ts` `connection caps` (per address with refusal and release, listener
+- **Tests:** `packages/protocols/wire/test/driver.test.ts` `connection caps` (per address with refusal and release, listener
   cap counting setup, PROXY clients by their own address, IPv6 /64, release after a failed TLS handshake,
-  `addressKey`); `packages/haraka/test/connection-caps.test.ts` (SMTP 421 end to end from `smtp.ini`);
-  `packages/managesieve/test/service.test.ts` (TRYLATER through createServer and managesieve.ini);
-  `packages/imap/test/session.test.ts` (BYE before a session starts); `packages/pop3/test/service.test.ts`;
-  `packages/haraka/test/http-limits.test.ts` `HTTP connection caps`.
+  `addressKey`); `packages/kernel/haraka/test/connection-caps.test.ts` (SMTP 421 end to end from `smtp.ini`);
+  `packages/protocols/managesieve/test/service.test.ts` (TRYLATER through createServer and managesieve.ini);
+  `packages/protocols/imap/test/session.test.ts` (BYE before a session starts); `packages/protocols/pop3/test/service.test.ts`;
+  `packages/kernel/haraka/test/http-limits.test.ts` `HTTP connection caps`.
 - **Residual risk:** an attacker with many /64s (or IPv4 addresses) can still fill a listener's total cap; slowloris
   (one byte per idle period) keeps a slot until the idle timeout (SMTP 5 min, IMAP pre-auth 60 s); per-address caps
   bound what one client holds. Memory per SMTP connection is bounded separately (SI-5, next).
@@ -167,12 +167,12 @@ covers every site. Findings stay in this repo (no public issues).
   the transaction ends (spooling to disk is not built; v3 spooled). `max_message_bytes` (25 MB) bounds one message,
   nothing bounded the sum: a client streaming maximum-size messages on many connections (from many addresses, SI-4
   residual) grows the process by 25 MB per connection until it is killed, taking every session of the process down.
-- **Fix:** `BodyBudget` (`packages/haraka/src/smtp/body.ts`), one per process, shared by every SMTP listener
+- **Fix:** `BodyBudget` (`packages/kernel/haraka/src/smtp/body.ts`), one per process, shared by every SMTP listener
   (`smtp.ini [main] max_message_memory`, default 512 MB). Each DATA/BDAT chunk takes from it before it is kept;
   a chunk that does not fit stops keeping the body and the transaction ends with `452 4.3.1 Insufficient system
   storage` (RFC 3463: a temporary failure; the sender retries). The bytes are given back in `#endTransaction`, the one
   place every transaction ends (queued, refused, reset, connection lost).
-- **Tests:** `packages/haraka/test/connection-caps.test.ts` `message memory budget` (452 over the budget; the refused,
+- **Tests:** `packages/kernel/haraka/test/connection-caps.test.ts` `message memory budget` (452 over the budget; the refused,
   the accepted and the dropped-mid-DATA transactions all give their bytes back).
 - **Residual risk:** the budget counts kept body bytes, not the copies plugins make (`bytes()`, legacy
   `parse_body`); spooling to disk above a threshold remains the long-term fix (recorded in `MessageBody`).
@@ -192,8 +192,8 @@ covers every site. Findings stay in this repo (no public issues).
   (`literal-too-large`, answered `NO (QUOTA/MAXSIZE)`, the bytes skipped unread), IMAP in the session's literal
   decision (`NO [LIMIT]`, the sync literal never invited). Authenticated, ManageSieve allows one script's worth per
   command; IMAP keeps its framer limits (64 literals, APPENDLIMIT, streaming above 256 KiB).
-- **Tests:** `packages/managesieve/test/engine.test.ts` `counts every literal of a command against one budget`;
-  `packages/imap/test/session.test.ts` `refuses a literal over 8 KiB before authentication`.
+- **Tests:** `packages/protocols/managesieve/test/engine.test.ts` `counts every literal of a command against one budget`;
+  `packages/protocols/imap/test/session.test.ts` `refuses a literal over 8 KiB before authentication`.
 - **Also checked, sound:** COMPRESS=DEFLATE bombs: 512 MB inflated from about 0.5 MB on one authenticated IMAP
   connection grew the process by about 100 MB (client included) and was answered `line-too-long`; the inflater pauses
   with the engine's read high-water mark and the IMAP framer skips an overlong line without keeping it.
@@ -209,12 +209,12 @@ covers every site. Findings stay in this repo (no public issues).
   sent in small TCP segments cost the square of its size: 1 MiB in 64-byte chunks is about 8 GB of copying.
 - **Fix:** `#findSeparator` searches only the new chunk plus the 3 bytes kept from the previous one (a CRLFCRLF can
   span chunks); the head is joined once, when the separator is found.
-- **Tests:** `packages/haraka/test/units.test.ts` `finds the blank line one byte at a time, and scans a long header
+- **Tests:** `packages/kernel/haraka/test/units.test.ts` `finds the blank line one byte at a time, and scans a long header
   block in linear time` (byte-by-byte, a separator split across chunks, 1 MiB of 64-byte chunks, a blank line past
   the 1 MiB limit).
 - **Checked and sound:** the SMTP engine's DATA scanner (one pass per chunk, carries at most a CR or a line-start dot),
   dot-unstuffing and the end-of-data terminator, the bare-LF rule (`\n.\r\n` cannot end DATA: smuggling regression
-  tests in `packages/smtp/test`), BDAT chunk accounting, 8 KiB cap on bytes pipelined after end of data, early
+  tests in `packages/protocols/smtp/test`), BDAT chunk accounting, 8 KiB cap on bytes pipelined after end of data, early
   talkers, the 512-octet command line and 12288-octet SASL line limits.
 
 ## SI-8 Outbound delivery driven without a bound by the recipient domain's DNS — Medium
@@ -229,7 +229,7 @@ covers every site. Findings stay in this repo (no public issues).
 - **Fix:** `outbound.ini [main] mx_address_limit` (default 10; RFC 5321 §5.1 asks for a configurable limit and at
   least two addresses): the transport looks up at most that many MX hosts and dials at most that many addresses per
   attempt, then defers.
-- **Tests:** `packages/outbound/test/transport.test.ts` `stops after mx_address_limit hosts and addresses` (31 MX
+- **Tests:** `packages/services/outbound/test/transport.test.ts` `stops after mx_address_limit hosts and addresses` (31 MX
   hosts: 3 dials with the limit, all 31 and delivery without).
 - **Checked and sound:** the SMTP client caps reply lines (4096 octets) and lines per reply, and each stage has an
   absolute deadline (greeting, command, end of data), so a slow malicious MX cannot hold a connection; MTA-STS
@@ -245,8 +245,8 @@ covers every site. Findings stay in this repo (no public issues).
 - **Fix:** at most 64 MiB of modification data per end-of-message reply (`MAX_MODIFICATION_BYTES`), past it the
   connection is dropped (the message gets the milter's `on_error` outcome, a 4xx by default); the reader joins chunks
   only once a whole packet has arrived.
-- **Tests:** `packages/external/test/milter.test.ts` `drops a milter whose modifications pass 64 MiB`;
-  `packages/external/test/units.test.ts` `frames and reassembles packets across chunks` (a 512 KiB packet in 1 KiB
+- **Tests:** `plugins/external/test/milter.test.ts` `drops a milter whose modifications pass 64 MiB`;
+  `plugins/external/test/units.test.ts` `frames and reassembles packets across chunks` (a 512 KiB packet in 1 KiB
   pieces).
 - **Checked and sound (same class):** Postfix policy replies (64 KiB), MTA Hooks responses (16 MiB, then the request
   is destroyed), MTA-STS policies (64 KiB, text/plain only), outbound SMTP replies (4096-octet lines, a line count
@@ -265,8 +265,8 @@ covers every site. Findings stay in this repo (no public issues).
     body) took 5.4 s.
 - **Fix:** a sticky regex matched at the cursor; one list per parameter name, appended in place; a Set of the tag's
   attribute names.
-- **Tests:** `packages/groupware/test/codec-icalendar.test.ts` `reads a line with 100,000 parameters in linear time`;
-  `packages/dav/test/xml.test.ts` `checks duplicate attributes in linear time`.
+- **Tests:** `packages/storage/groupware/test/codec-icalendar.test.ts` `reads a line with 100,000 parameters in linear time`;
+  `packages/protocols/dav/test/xml.test.ts` `checks duplicate attributes in linear time`.
 - **Checked and sound:** folded lines, nested components (20,000 deep), 50,000 components, long escapes and lists,
   unterminated quotes; DAV XML refuses DOCTYPE and every entity but the predefined five and character references (no
   XXE, no expansion bombs), caps nesting at 64 and bodies at 4 MiB. The RRULE engine bounds each expansion (2,000,000
@@ -292,14 +292,14 @@ covers every site. Findings stay in this repo (no public issues).
 - **Gate extended:** `tools/redos/extract.ts` now also reads `new RegExp('…')` and `` new RegExp(`…`) `` patterns,
   each `${…}` read as `x`, so a templated pattern like the Autodiscover one is checked by recheck too. Patterns built
   piece by piece in code (as IMAP's was) stay outside it.
-- **Tests:** `packages/autoconfig/test/formats.test.ts` `POX requests…` (60,000 tabs); `packages/imap/test/session.test.ts`
-  `matches LIST patterns in linear time`; `packages/external/test/mtahooks-units.test.ts` (hostile wildcard);
+- **Tests:** `packages/services/autoconfig/test/formats.test.ts` `POX requests…` (60,000 tabs); `packages/protocols/imap/test/session.test.ts`
+  `matches LIST patterns in linear time`; `plugins/external/test/mtahooks-units.test.ts` (hostile wildcard);
   `test/tools/redos.test.ts` (templated patterns are extracted).
 
 ## SI-12 One aborted DNS lookup cancelled every lookup of the process — Medium
 
 - **CVSS 3.1:** AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:L = 6.5.
-- **Class:** cancellation scoped wider than its owner. The default DNS service (`packages/haraka/src/dns.ts`) is one
+- **Class:** cancellation scoped wider than its owner. The default DNS service (`packages/kernel/haraka/src/dns.ts`) is one
   `node:dns` `Resolver` for the whole server; a lookup given an `AbortSignal` (every session passes its own, which fires
   when the client disconnects) called `resolver.cancel()` on abort, which ends *all* outstanding queries of that
   resolver with `ECANCELLED`. A client that connects and hangs up while its rDNS or DNSBL lookups run fails the
@@ -307,7 +307,7 @@ covers every site. Findings stay in this repo (no public issues).
   "not listed" (DNSBL, SPF temperror) are skipped for a spammer's session that another connection keeps cancelling.
 - **Fix:** an abort rejects that lookup's promise (with the signal's reason) and leaves the query to end by the
   resolver's own timeout; no other query is touched.
-- **Tests:** `packages/haraka/test/units.test.ts` `an aborted lookup leaves the other queries of the shared resolver
+- **Tests:** `packages/kernel/haraka/test/units.test.ts` `an aborted lookup leaves the other queries of the shared resolver
   running` (a real `Resolver` against a silent UDP server: the other lookup ends `DNS_ETIMEOUT`, not `ECANCELLED`;
   fails on the old code).
 - **Checked and sound:** TXT answers are joined per record and parsed by the SPF/DKIM/DMARC libraries with their own
@@ -343,8 +343,8 @@ covers every site. Findings stay in this repo (no public issues).
 - ManageSieve had no pre-auth deadline at all (only the listener's per-read idle timer): its engine now arms
   `pre-auth` (60 s, `EngineOptions.preAuthMs`) with the greeting and clears it on a successful AUTHENTICATE; the
   session answers the timeout with BYE.
-- **Tests:** `packages/pop3/test/engine.test.ts` `commands do not extend the pre-auth deadline` and the STLS test;
-  `packages/managesieve/test/engine.test.ts` `arms the pre-auth deadline once`.
+- **Tests:** `packages/protocols/pop3/test/engine.test.ts` `commands do not extend the pre-auth deadline` and the STLS test;
+  `packages/protocols/managesieve/test/engine.test.ts` `arms the pre-auth deadline once`.
 - **Residual:** SMTP (an MX takes mail without login) relies on its per-read idle timer (5 min); the per-address
   connection caps bound what one client holds.
 
@@ -357,4 +357,4 @@ covers every site. Findings stay in this repo (no public issues).
 - **Fix:** `smtp.ini [main] max_recipients` (default 1000, as Postfix's `smtpd_recipient_limit`; RFC 5321
   §4.5.3.1.8 asks for at least 100) feeds the engine's `RCPTMAX`: past it, `452 4.5.3 Too many recipients`
   (RFC 5321 §4.5.3.1.10), and the client sends the rest in another transaction.
-- **Tests:** `packages/haraka/test/connection-caps.test.ts` `recipients per transaction`.
+- **Tests:** `packages/kernel/haraka/test/connection-caps.test.ts` `recipients per transaction`.

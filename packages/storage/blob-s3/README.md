@@ -60,7 +60,7 @@ None read by the package. The server's `store` service passes `store.ini [s3]`: 
 ## Tests
 
 ```sh
-node --test 'packages/blob-s3/test/**/*.test.ts'   # starts and removes an adobe/s3mock container (Docker)
+node --test 'packages/storage/blob-s3/test/**/*.test.ts'   # starts and removes an adobe/s3mock container (Docker)
 ```
 
 `sigv4.test.ts` checks the signer against the vendored AWS vectors (`test/fixtures/sigv4-vectors.json`);
@@ -72,4 +72,4 @@ node --test 'packages/blob-s3/test/**/*.test.ts'   # starts and removes an adobe
 - s3mock checks no signatures: SigV4 is proven by the AWS vectors only, not against a real AWS endpoint.
 - One sweeper per bucket at a time.
 
-Details: [docs/t2-store/wp5d.md](../../docs/t2-store/wp5d.md).
+Details: [docs/t2-store/wp5d.md](../../../docs/t2-store/wp5d.md).

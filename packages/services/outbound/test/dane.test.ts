@@ -3,9 +3,9 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { after, describe, it } from 'node:test'
 import type { TlsaRecord } from '@haraka/core'
 import type { MxHost, QueueItem } from '@haraka/queue'
-import { startDnsServer } from '../../../conformance/outbound/dns-server.ts'
-import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
-import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
+import { startDnsServer } from '../../../../conformance/outbound/dns-server.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
+import { type Sink, startSink, testCerts } from '../../../../conformance/outbound/sink.ts'
 import {
   ConnectionPool,
   daneLookup,

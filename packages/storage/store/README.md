@@ -101,8 +101,8 @@ The store side of RFC 9051 and 3501, 7162 (CONDSTORE/QRESYNC), 4315 (UIDPLUS), 6
 ## Tests
 
 ```sh
-node --test 'packages/store/test/**/*.test.ts'
-PROPERTY_RUNS=200 node --test packages/store/test/memory-model.test.ts
+node --test 'packages/storage/store/test/**/*.test.ts'
+PROPERTY_RUNS=200 node --test packages/storage/store/test/memory-model.test.ts
 ```
 
 On the 100% coverage list. `conformance/sharing/` (`matrixTests`, `sharingTests`, `shareIndexTests`) and
@@ -121,5 +121,5 @@ runs against every driver.
 - Mail tombstones are never trimmed: nothing calls `trimTombstones` on a schedule yet.
 - Groupware: no automatic tombstone trimming; deleting a very large collection is one commit past the step budget.
 
-Details: [docs/s1-store/STATUS.md](../../docs/s1-store/STATUS.md), [docs/t2-store/STATUS.md](../../docs/t2-store/STATUS.md), [docs/d3-gwstore/STATUS.md](../../docs/d3-gwstore/STATUS.md),
-[docs/d3-gwstore/DECISIONS.md](../../docs/d3-gwstore/DECISIONS.md).
+Details: [docs/s1-store/STATUS.md](../../../docs/s1-store/STATUS.md), [docs/t2-store/STATUS.md](../../../docs/t2-store/STATUS.md), [docs/d3-gwstore/STATUS.md](../../../docs/d3-gwstore/STATUS.md),
+[docs/d3-gwstore/DECISIONS.md](../../../docs/d3-gwstore/DECISIONS.md).

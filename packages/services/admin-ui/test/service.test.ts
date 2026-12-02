@@ -138,7 +138,7 @@ describe('admin UI service', () => {
   })
 
   test('the default assets directory is the package ui-dist', async () => {
-    assert.match(DEFAULT_ASSETS, /packages[/\\]admin-ui[/\\]ui-dist[/\\]?$/)
+    assert.match(DEFAULT_ASSETS, /packages[/\\]services[/\\]admin-ui[/\\]ui-dist[/\\]?$/)
     const { svc } = await service('', { build: false })
     await svc.start?.()
     assert.equal(svc.health?.()[0]?.name, 'admin-ui')

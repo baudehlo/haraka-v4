@@ -33,7 +33,7 @@ allowlist=192.0.2.0/24` (loopback is allowlisted by default) and `ip_threshold=3
 
 - The Playwright webmail and /admin flows run in their packages (`npm run e2e:webmail`, `npm run e2e:admin`, webmail
   `e2e:suite`) against the real server. This suite does not drive a browser.
-- SCRAM over SMTP is covered by packages/auth/test/server.test.ts, not here.
+- SCRAM over SMTP is covered by packages/services/auth/test/server.test.ts, not here.
 
 ## Re-run
 

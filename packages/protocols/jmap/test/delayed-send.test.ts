@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
-import { memoryQueue } from '../../../conformance/outbound/memory-queue.ts'
+import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
 import { holdUntilOf } from '../src/mail/submission.ts'
 import { ALICE, type Harness, harness, type Json, only } from './support.ts'
 

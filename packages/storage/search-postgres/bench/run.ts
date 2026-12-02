@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { parseArgs } from 'node:util'
 import type { AccountId } from '@haraka/core'
 import type { PostgresSearchIndex } from '@haraka/search-postgres'
-import { benchIndex, benchQueries, formatResult, openDriver, vocabulary } from '../../../conformance/search/bench.ts'
+import { benchIndex, benchQueries, formatResult, openDriver, vocabulary } from '../../../../conformance/search/bench.ts'
 
 const quantile = (xs: readonly number[], q: number) =>
   xs.toSorted((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(q * xs.length))] as number

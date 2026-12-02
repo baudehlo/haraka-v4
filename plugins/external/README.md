@@ -115,7 +115,7 @@ A grant line is `path [values=a|b*] [max=N] [relax]`. Without `relax` a scanner 
 ## Tests
 
 ```sh
-node --test 'packages/external/test/**/*.test.ts'
+node --test 'plugins/external/test/**/*.test.ts'
 node --test --test-name-pattern='external plugins' conformance/e2e/suite.test.ts
 npm run conformance:milter                    # Rspamd's milter proxy in a container (Docker)
 node conformance/external/policy-server.ts [port]   # a greylisting policy server

@@ -27,7 +27,7 @@ waits for another process's write lock on timers, not in SQLite's busy handler.
 - `packCli(argv)`, `rebuildPackIndex(dir)`; CLI:
 
 ```sh
-node packages/blob-pack/src/cli.ts verify|repair|rebuild <dir>   # repair and rebuild need every other user stopped
+node packages/storage/blob-pack/src/cli.ts verify|repair|rebuild <dir>   # repair and rebuild need every other user stopped
 ```
 
 - `fsync: false` (store.ini `[main] fsync = false`): no segment or new-segment directory sync, catalog `synchronous = OFF`; recovery and compaction still sync.
@@ -57,8 +57,8 @@ None; blob ids are SHA-256 hex.
 ## Tests
 
 ```sh
-node --test 'packages/blob-pack/test/**/*.test.ts'
-CRASH_ITERATIONS=300 node --test packages/blob-pack/test/crash.test.ts packages/blob-pack/test/store-crash.test.ts
+node --test 'packages/storage/blob-pack/test/**/*.test.ts'
+CRASH_ITERATIONS=300 node --test packages/storage/blob-pack/test/crash.test.ts packages/storage/blob-pack/test/store-crash.test.ts
 node conformance/blob/pack-bench.ts --drivers pack,fs --concurrency 1,8,32,128 --seconds 3
 ```
 
@@ -73,5 +73,5 @@ and a compacting sweeper sharing one directory (`conformance/blob/`).
 - Cross-process races (sweep against a dedup touch, two compactions of one segment) are exercised only by the crash
   kit.
 
-Details: [docs/s-blobpack/STATUS.md](../../docs/s-blobpack/STATUS.md), [docs/s-blobpack/DECISIONS.md](../../docs/s-blobpack/DECISIONS.md),
-[docs/s-packperf/STATUS.md](../../docs/s-packperf/STATUS.md).
+Details: [docs/s-blobpack/STATUS.md](../../../docs/s-blobpack/STATUS.md), [docs/s-blobpack/DECISIONS.md](../../../docs/s-blobpack/DECISIONS.md),
+[docs/s-packperf/STATUS.md](../../../docs/s-packperf/STATUS.md).

@@ -58,7 +58,7 @@ types), RFC 4791 §4.1 and RFC 6352 §5.1 object rules, draft-ietf-jmap-calendar
 ## Tests
 
 ```sh
-node --test 'packages/groupware/test/**/*.test.ts'
+node --test 'packages/storage/groupware/test/**/*.test.ts'
 ```
 
 On the 100% coverage list. `codec-oracle.test.ts` cross-checks against `node-ical` and `ical-generator` (dev
@@ -74,5 +74,5 @@ dependencies); the RFC examples are in `test/fixtures/rfc-corpus.json`.
 - No rolling re-index when an object's index window has passed (such rows match time ranges as candidates).
 - No JMAP Tasks, RFC 9670 sharing or RFC 8607 managed attachments.
 
-Details: [docs/d0-dav/README.md](../../docs/d0-dav/README.md), [docs/d0-dav/DECISIONS.md](../../docs/d0-dav/DECISIONS.md),
-[docs/d1-codec/STATUS.md](../../docs/d1-codec/STATUS.md), [docs/d1-codec/DECISIONS.md](../../docs/d1-codec/DECISIONS.md).
+Details: [docs/d0-dav/README.md](../../../docs/d0-dav/README.md), [docs/d0-dav/DECISIONS.md](../../../docs/d0-dav/DECISIONS.md),
+[docs/d1-codec/STATUS.md](../../../docs/d1-codec/STATUS.md), [docs/d1-codec/DECISIONS.md](../../../docs/d1-codec/DECISIONS.md).

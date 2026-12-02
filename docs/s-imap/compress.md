@@ -2,7 +2,7 @@
 
 ## What
 
-- `packages/wire/src/socket-driver.ts` performs the engine action `{ type: 'compress', algorithm: 'deflate' }`. The
+- `packages/protocols/wire/src/socket-driver.ts` performs the engine action `{ type: 'compress', algorithm: 'deflate' }`. The
   read side switches at once: socket bytes go through `zlib.createInflateRaw()` before `engine.push`. The write side
   switches once every earlier write has reached the socket (the tagged OK goes out uncompressed): output then goes
   through `zlib.createDeflateRaw()`, piped into the socket, and the engine gets the `compressed` transport event. Works
@@ -22,15 +22,15 @@
 
 Tests:
 
-- `packages/wire/test/compress.test.ts`, real sockets with `LineEngine` (`COMPRESS ON` replies `DEFLATE` then
+- `packages/protocols/wire/test/compress.test.ts`, real sockets with `LineEngine` (`COMPRESS ON` replies `DEFLATE` then
   compresses; bare `COMPRESS` compresses then closes, which keeps the existing `driver.test.ts` COMPRESS line
   passing): both directions, a sync-flushed reply per turn, streams, a 200 kB reply in < 2 kB, a finished DEFLATE stream at
   close; `write-stream` and write backpressure behind the deflater (`drained` arrives); inflated input bounded
   (< 256 KiB) while the engine holds 1.4 MB of compressed lines, then all echoed after release; STARTTLS then COMPRESS,
   implicit TLS; a corrupt stream, a second COMPRESS and STARTTLS under compression close the connection with a log
-  line carrying the connection id; engine order across streams and barriers. `packages/wire` with this file and
+  line carrying the connection id; engine order across streams and barriers. `packages/protocols/wire` with this file and
   `driver.test.ts`: 100% lines, 98.5% branches, 96.5% functions on `socket-driver.ts`; `proxy.ts` 100%.
-- `packages/imap/test/compress.test.ts`, `startImap` over real sockets: a `ServerLeg` proxy between a plain `RawImap` and
+- `packages/protocols/imap/test/compress.test.ts`, `startImap` over real sockets: a `ServerLeg` proxy between a plain `RawImap` and
   the server takes over the server leg (TLS, then raw DEFLATE), so the server sees a real TLS+DEFLATE client. Login
   advertises COMPRESS=DEFLATE; after COMPRESS, CAPABILITY drops it and a second COMPRESS is `NO
   [COMPRESSIONACTIVE]`; LOGOUT ends the DEFLATE stream cleanly; SELECT, APPEND and FETCH of two 1 MB bodies; IDLE gets
@@ -68,8 +68,8 @@ Apple M-series laptop, Node 24, one run each.
 ## Re-run
 
 ```sh
-node --test packages/wire/test/compress.test.ts
-node --test packages/imap/test/compress.test.ts   # prints ratio, time and CPU per FETCH, and the IDLE latency
+node --test packages/protocols/wire/test/compress.test.ts
+node --test packages/protocols/imap/test/compress.test.ts   # prints ratio, time and CPU per FETCH, and the IDLE latency
 ```
 
 The zlib CPU and memory numbers came from one-off scripts outside the repo: 10 runs of deflating each 1 MB input in 64

@@ -292,7 +292,7 @@ export async function openDriver(
       return { index: startFts5Process({ dir }), size: () => dirSize(dir) }
     case 'postgres':
     case 'postgres-bm25': {
-      // a throwaway server per run; the bm25 image is built from packages/search-postgres/docker
+      // a throwaway server per run; the bm25 image is built from packages/storage/search-postgres/docker
       const bm25 = name === 'postgres-bm25'
       const server = await startPostgres(bm25 ? BM25_IMAGE : 'postgres:17')
       const index = await createPostgresSearchIndex({

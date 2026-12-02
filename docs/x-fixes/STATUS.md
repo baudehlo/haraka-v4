@@ -14,8 +14,8 @@ Fix: `runStoreProcess`'s stop ends every client connection (`end`, then `destroy
 server, then closes the driver (which commits open groups). A call in flight fails with the client's existing
 `STORE_UNAVAILABLE` (temporary), as on a store-process crash.
 
-Tests: `packages/store-sqlite/test/close.test.ts` (opens accounts through the mail and groupware services, then
-`close()` within 5 s; it hung before the fix). `packages/haraka/test/dav.test.ts` now composes 2 store processes
+Tests: `packages/storage/store-sqlite/test/close.test.ts` (opens accounts through the mail and groupware services, then
+`close()` within 5 s; it hung before the fix). `packages/kernel/haraka/test/dav.test.ts` now composes 2 store processes
 (was in-process SQLite; it also hung without the fix).
 
 ## R4: vCard 3.0 wrote `UID;VALUE=uri` (fixed)
@@ -38,9 +38,9 @@ Tests: `directory-sqlite.test.ts`, `directory-postgres.test.ts` (shared checks i
 ## Re-run
 
 ```
-node --test packages/store-sqlite/test/close.test.ts packages/haraka/test/dav.test.ts
-node --test packages/groupware/test/codec-vcard.test.ts
-node --test packages/auth/test/directory-sqlite.test.ts packages/auth/test/routed.test.ts packages/auth/test/ldap.test.ts packages/auth/test/directory-postgres.test.ts
+node --test packages/storage/store-sqlite/test/close.test.ts packages/kernel/haraka/test/dav.test.ts
+node --test packages/storage/groupware/test/codec-vcard.test.ts
+node --test packages/services/auth/test/directory-sqlite.test.ts packages/services/auth/test/routed.test.ts packages/services/auth/test/ldap.test.ts packages/services/auth/test/directory-postgres.test.ts
 npm run ci
 ```
 
@@ -49,6 +49,6 @@ npm run ci
 - The groupware 100% gate missed one arm (`o.user ?? ''`, jscontact-out.ts) when the random property tests did not
   generate it; a deterministic case in `codec-jscontact.test.ts` now covers it.
 
-- `packages/haraka/src/store-service.ts` drain closes the store processes but not its `StoreClient`; harmless now,
+- `packages/kernel/haraka/src/store-service.ts` drain closes the store processes but not its `StoreClient`; harmless now,
   but s-server may want `client.close()` first.
 - docs/d4-dav/STATUS.md still lists R3 as open (not my file).

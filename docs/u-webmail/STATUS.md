@@ -115,5 +115,5 @@ cd /Users/matt/Dev/haraka-v4-u-webmail
 npm run e2e -w @haraka/webmail          # fake server
 npm run e2e:suite -w @haraka/webmail    # real suite
 npm run shots -w @haraka/webmail        # screenshots into docs/u-webmail/shots/
-node --test packages/webmail/test/mail.test.ts
+node --test packages/services/webmail/test/mail.test.ts
 ```

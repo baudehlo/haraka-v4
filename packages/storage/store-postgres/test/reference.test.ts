@@ -12,8 +12,8 @@ import {
   uidSet,
 } from '@haraka/store'
 import { createPostgresDriver } from '@haraka/store-postgres'
-import { collect } from '../../../conformance/store/kit.ts'
-import { freshSchema, lazyPostgres } from '../../../conformance/store/postgres.ts'
+import { collect } from '../../../../conformance/store/kit.ts'
+import { freshSchema, lazyPostgres } from '../../../../conformance/store/postgres.ts'
 import { newMessage } from './support/workload.ts'
 
 const ALICE = 'alice' as AccountId

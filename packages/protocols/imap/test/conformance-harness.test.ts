@@ -7,12 +7,12 @@ import { after, describe, test } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, createStoreService } from '@haraka/store'
-import { RawImap } from '../../../conformance/clients/imap-raw.ts'
-import { lmtpSend } from '../../../conformance/clients/lmtp.ts'
-import { startLmtp } from '../../../conformance/imap/lmtp.ts'
-import { main, whileBusy } from '../../../conformance/imap/server.ts'
-import { main as verifyMain } from '../../../conformance/imap/verify.ts'
-import { textLogger } from '../../../conformance/smtp/log.ts'
+import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
+import { lmtpSend } from '../../../../conformance/clients/lmtp.ts'
+import { startLmtp } from '../../../../conformance/imap/lmtp.ts'
+import { main, whileBusy } from '../../../../conformance/imap/server.ts'
+import { main as verifyMain } from '../../../../conformance/imap/verify.ts'
+import { textLogger } from '../../../../conformance/smtp/log.ts'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'imap-conf-server-'))
 after(() => fs.rmSync(tmp, { recursive: true, force: true }))

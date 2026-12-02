@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
-import { assertLogIds, LogCapture, marksFromChannels, writerSource } from '../../../tools/log-ids/index.ts'
-import { type Sink, startSink, testCerts } from '../../../conformance/outbound/sink.ts'
+import { assertLogIds, LogCapture, marksFromChannels, writerSource } from '../../../../tools/log-ids/index.ts'
+import { type Sink, startSink, testCerts } from '../../../../conformance/outbound/sink.ts'
 import { enqueue, harness, until } from './support/harness.ts'
 
 const sinks: Sink[] = []

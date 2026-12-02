@@ -63,9 +63,9 @@ The mail semantics are `@haraka/store`'s; this package adds none of its own.
 ## Tests
 
 ```sh
-node --test 'packages/store-sqlite/test/**/*.test.ts'
-CRASH_ITERATIONS=300 node --test packages/store-sqlite/test/crash.test.ts   # npm run conformance:store-crash
-PROPERTY_RUNS=200 node --test packages/store-sqlite/test/model.test.ts
+node --test 'packages/storage/store-sqlite/test/**/*.test.ts'
+CRASH_ITERATIONS=300 node --test packages/storage/store-sqlite/test/crash.test.ts   # npm run conformance:store-crash
+PROPERTY_RUNS=200 node --test packages/storage/store-sqlite/test/model.test.ts
 npm run bench:store
 ```
 
@@ -77,5 +77,5 @@ kill -9s both the host and a store process under load.
 - Every opened account file stays open (no LRU); `verify` reads the whole change log.
 - Power loss is not tested; Linux throughput is not measured.
 
-Details: [docs/t2-store/STATUS.md](../../docs/t2-store/STATUS.md), [docs/s-blobpack/STATUS.md](../../docs/s-blobpack/STATUS.md),
-[docs/d3-gwstore/DECISIONS.md](../../docs/d3-gwstore/DECISIONS.md).
+Details: [docs/t2-store/STATUS.md](../../../docs/t2-store/STATUS.md), [docs/s-blobpack/STATUS.md](../../../docs/s-blobpack/STATUS.md),
+[docs/d3-gwstore/DECISIONS.md](../../../docs/d3-gwstore/DECISIONS.md).

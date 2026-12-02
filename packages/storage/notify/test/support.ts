@@ -2,8 +2,8 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import net from 'node:net'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { type Container, docker, runDetached } from '../../../conformance/lib/docker.ts'
-import { withoutCoverage } from '../../../conformance/lib/spawn.ts'
+import { type Container, docker, runDetached } from '../../../../conformance/lib/docker.ts'
+import { withoutCoverage } from '../../../../conformance/lib/spawn.ts'
 import type { WireBeacon } from '../src/subscriptions.ts'
 
 export async function freePort(): Promise<number> {

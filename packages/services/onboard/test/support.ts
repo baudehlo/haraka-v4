@@ -1,7 +1,7 @@
 import { clientSettings, autoconfigConfigShape } from '@haraka/autoconfig'
 import { schema } from '@haraka/config'
 import type { DnsRecordMap } from '@haraka/core'
-import type { Zone, ZoneEntry } from '../../../conformance/outbound/fake-dns.ts'
+import type { Zone, ZoneEntry } from '../../../../conformance/outbound/fake-dns.ts'
 import { type DnsRecord, type OnboardConfig, onboardConfigShape } from '../src/index.ts'
 
 type Mutable = { -readonly [K in keyof ZoneEntry]: ZoneEntry[K] extends readonly (infer T)[] | undefined ? T[] : never }

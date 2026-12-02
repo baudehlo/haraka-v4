@@ -10,8 +10,8 @@ import {
   createMemoryDriver,
   createStoreService,
 } from '@haraka/store'
-import { fixtureIndexer } from '../../../conformance/store/fixture-index.ts'
-import { assertLogIds } from '../../../tools/log-ids/index.ts'
+import { fixtureIndexer } from '../../../../conformance/store/fixture-index.ts'
+import { assertLogIds } from '../../../../tools/log-ids/index.ts'
 import { b64, memoryStore, Pop3Client, type ServerOptions, startServer, type TestServer } from './support/server.ts'
 
 const PLAIN_OK = { main: { login_requires_tls: false } }

@@ -76,7 +76,7 @@ None of its own. The kernel's input is `config/plugins`, read by `parsePluginsFi
 ## Tests
 
 ```sh
-node --test 'packages/core/test/**/*.test.ts'
+node --test 'packages/kernel/core/test/**/*.test.ts'
 node bench/kernel/kernel.bench.ts   # per-hook overhead against the 05 §8.3 budgets
 ```
 
@@ -88,4 +88,4 @@ The kernel, hooks, decisions and error policy are on the 100% coverage list.
 - Core defines the service refs only. `haraka` provides DNS, metrics and the clock; KV, pub/sub and the rate limiter
   have no built-in implementation and must be injected (`createServer({ services })`).
 
-Design notes: [docs/wp0/README.md](../../docs/wp0/README.md), [docs/t1-kernel/STATUS.md](../../docs/t1-kernel/STATUS.md).
+Design notes: [docs/wp0/README.md](../../../docs/wp0/README.md), [docs/t1-kernel/STATUS.md](../../../docs/t1-kernel/STATUS.md).

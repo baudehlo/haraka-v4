@@ -167,7 +167,7 @@ describe('webmail service', () => {
   })
 
   test('the default assets directory is the package ui-dist', async () => {
-    assert.match(DEFAULT_ASSETS, /packages[/\\]webmail[/\\]ui-dist[/\\]?$/)
+    assert.match(DEFAULT_ASSETS, /packages[/\\]services[/\\]webmail[/\\]ui-dist[/\\]?$/)
     const { svc } = await service('', { build: false })
     await svc.start?.()
     assert.equal(svc.health?.()[0]?.name, 'webmail')

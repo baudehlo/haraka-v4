@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { describe, it } from 'node:test'
-import { main, searchIndexFor } from '../../../conformance/search/imap-server.ts'
+import { main, searchIndexFor } from '../../../../conformance/search/imap-server.ts'
 
 /** A minimal IMAP client: sends a line and collects until the tagged reply or a continuation. */
 function client(port: number) {

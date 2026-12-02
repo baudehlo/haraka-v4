@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer, type Server } from 'haraka'
 import { connectApp } from './oauth-app.ts'
 
-const repo = fileURLToPath(new URL('../../../../', import.meta.url))
+const repo = fileURLToPath(new URL('../../../../../', import.meta.url))
 export const ALICE = { username: 'alice@suite.test', password: 'alice-dev-password' }
 
 const basic = `Basic ${Buffer.from(`${ALICE.username}:${ALICE.password}`).toString('base64')}`

@@ -9,8 +9,8 @@ import {
   type ScanResult,
   startReferenceScanner,
 } from '../../../conformance/external/reference-scanner.ts'
-import { selfSigned } from '../../pop3/test/support/server.ts'
-import { Client, memoryQueue, start } from '../../haraka/test/support.ts'
+import { selfSigned } from '../../../packages/protocols/pop3/test/support/server.ts'
+import { Client, memoryQueue, start } from '../../../packages/kernel/haraka/test/support.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'x-milter-hooks-'))
 const cleanup: (() => unknown)[] = []

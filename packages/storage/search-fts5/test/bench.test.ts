@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { corpus, main, openDriver, vocabulary } from '../../../conformance/search/bench.ts'
+import { corpus, main, openDriver, vocabulary } from '../../../../conformance/search/bench.ts'
 
 describe('search benchmark', () => {
   it('generates the same corpus for the same seed', () => {

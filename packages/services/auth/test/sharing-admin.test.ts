@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { AdminApi, type Principal } from '@haraka/auth'
 import type { SharingService } from '@haraka/store'
-import { CAST } from '../../../conformance/sharing/principals.ts'
-import { memorySharingHarness, openWorld, type World } from '../../../conformance/sharing/world.ts'
+import { CAST } from '../../../../conformance/sharing/principals.ts'
+import { memorySharingHarness, openWorld, type World } from '../../../../conformance/sharing/world.ts'
 import { type Fixture, fixture } from './support.ts'
 
 describe('admin API: account shares and sharing settings', () => {

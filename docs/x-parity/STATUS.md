@@ -1,8 +1,8 @@
 # x-parity STATUS
 
-Branch `x-parity`. Owns packages/legacy (compat gaps), packages/plugin-bundled, docs/x-parity. With the parent's
-permission, small compat edits in packages/haraka (legacy loader, deny params, message_stream.unpipe, XCLIENT) and
-packages/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md](DECISIONS.md). The table:
+Branch `x-parity`. Owns packages/kernel/legacy (compat gaps), plugins/plugin-bundled, docs/x-parity. With the parent's
+permission, small compat edits in packages/kernel/haraka (legacy loader, deny params, message_stream.unpipe, XCLIENT) and
+packages/kernel/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md](DECISIONS.md). The table:
 [parity.md](parity.md). Requests: [requests.md](requests.md).
 
 ## Done
@@ -24,9 +24,9 @@ packages/core (resolver fallback dirs, Node builtins). Decisions: [DECISIONS.md]
   `auth/flat_file`, `prevent_credential_leaks` (session credential probe). An install's own plugin file wins over a
   built-in.
 - Batch 3: v3 smtp.ini `listen`/`port`/`listen_host`/`smtps_port`; CLI `-l`, `-o`, `--qlist`, `--qstat`,
-  `--qunstick` (admin API); SIGUSR2 rolling worker restart; packages/haraka/v3-to-v4.md.
+  `--qunstick` (admin API); SIGUSR2 rolling worker restart; packages/kernel/haraka/v3-to-v4.md.
 - Batch 4: v3 renamed plugin names (dnsbl → dns-list, …); native `auth/auth_proxy`, `auth/auth_bridge`.
-- Batch 5: packages/haraka function coverage up (real tests: daemon signal handlers, supervisor kill after drain,
+- Batch 5: packages/kernel/haraka function coverage up (real tests: daemon signal handlers, supervisor kill after drain,
   CLI default io, message_stream errors/backpressure); native `auth/auth_vpopmaild`; smtp_forward `get_mx` routes;
   haraka-tld readiness race fixed.
 
@@ -38,20 +38,20 @@ No operator-facing gap is open beyond these, each recorded in parity.md:
   `sysadmin` CRAM-MD5, INTERNALCMD (it ran any master method named over SMTP).
 - Not built: LMTP to a unix socket (`lmtp.ini path=`; use LMTP over TCP), `haraka -t` (test one plugin) and `-p`
   (scaffold), `server.http.app` (express) for legacy plugins (native plugins use the admin route extension point).
-- v4 behaviour changes an operator must know: packages/haraka/v3-to-v4.md (crash → 4xx, `init_*` crash stops the
+- v4 behaviour changes an operator must know: packages/kernel/haraka/v3-to-v4.md (crash → 4xx, `init_*` crash stops the
   boot, SMTP strictness B1–B4, SIGHUP reloads config, AUTH PLAIN/LOGIN only after TLS).
 
 ## Numbers (last full `npm run ci`, b30521b)
 
-- 4396 tests pass. packages/plugin-bundled 100 / 99.75 / 100 (lines/branches/functions); packages/legacy
-  99.72 / 98.18 / 100; packages/haraka 99.76 / 97.59 / 97.66.
+- 4396 tests pass. plugins/plugin-bundled 100 / 99.75 / 100 (lines/branches/functions); packages/kernel/legacy
+  99.72 / 98.18 / 100; packages/kernel/haraka 99.76 / 97.59 / 97.66.
 - Differential harness (v3.4.2 vs the v4 CLI, docs/x-parity/harness/results.json): 44 of 49 npm plugins answer with
   v3's reply codes; the 5 others differ by the v4 crash policy or run better in v4 (parity.md explains each).
 
 ## Re-run
 
 ```sh
-node --test packages/legacy/test/parity.test.ts packages/plugin-bundled/test/*.test.ts
+node --test packages/kernel/legacy/test/parity.test.ts plugins/plugin-bundled/test/*.test.ts
 # differential run: bench/v3 installed, and an npm root holding the plugins of harness/plugins.json
 (cd bench/v3 && npm ci --ignore-scripts)
 mkdir -p /tmp/haraka-x-parity-npm && (cd /tmp/haraka-x-parity-npm && npm init -y >/dev/null && npm install --ignore-scripts <packages>)

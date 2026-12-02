@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createServer, type Server } from 'haraka'
-import { Client, recordSink } from '../../haraka/test/support.ts'
+import { Client, recordSink } from '../../../packages/kernel/haraka/test/support.ts'
 import { flatFileDirectory, flatFileSchema } from '../src/index.ts'
 
 /** auth/flat_file through the real server: an unchanged auth_flat_file.ini, SMTP AUTH after STARTTLS. */

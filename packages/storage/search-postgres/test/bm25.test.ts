@@ -3,8 +3,8 @@ import { after, before, describe, it } from 'node:test'
 import type { MailboxId, MessageId } from '@haraka/core'
 import { createPostgresSearchIndex, type PostgresSearchIndex } from '@haraka/search-postgres'
 import type { TextTerm } from '@haraka/store'
-import { account, indexedText, searchIndexTests } from '../../../conformance/search/kit.ts'
-import { freshSchema } from '../../../conformance/store/postgres.ts'
+import { account, indexedText, searchIndexTests } from '../../../../conformance/search/kit.ts'
+import { freshSchema } from '../../../../conformance/store/postgres.ts'
 import { lazyPgts } from './support/pgts.ts'
 
 const server = lazyPgts()
