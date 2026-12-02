@@ -244,6 +244,20 @@ levers.
 Store-service imports (P22), idle anonymous memory of one process, 4 starts each, median: relay instance 92 → 88.5 MB,
 mailbox instance 91 → 84.5 MB.
 
+## EC2 with every fix of 2026-12-02 (run hv4b-20261202T131737Z, v4 at 7af3e79)
+
+Against the last v4 run before the fixes of that day (hv4b-20261202T042105Z, 2abaa85; 3 repetitions each, different
+instance pairs): relay 2,731 → 2,436 accepted msg/s, 2.75 → 3.17 ms CPU per message, 3.7 → 1.8 GB peak; STARTTLS
+2,106 → 1,845, 5.07 → 6.11 ms, 4.1 → 1.9 GB; drain 8,666 → 8,071 msg/s, 3.2 → 1.8 GB; without fsync relay 7,738 →
+7,031. Mailbox (16 workers, 4 store processes, FTS5): 518 → 818 delivered msg/s (1 account), 645 → 1,073 (8 accounts),
+CPU 9.8 → 7.0 and 11.1 → 7.8 ms. IMAP daemon (16 workers): 739 → 673 commands/s, 1 → 0 errors, CPU 10.9 → 12.0 ms.
+
+The memory halved (P17–P19, P22, P26). The relay rows lost 10–20 % of their rate and gained 15–20 % CPU per message.
+Not yet explained: the young-generation cap (P17) measured the same CPU with 4 workers in a container but may cost more
+GC at 16 workers; the run-to-run spread between instance pairs is a few per cent. Next: a relay row with
+`--max-semi-space-size=64` in the next EC2 run tells the two apart. IMAP now asks the store for the `\Recent` mark at
+SELECT and at each announcement of new mail (P20): one RPC more per SELECT, which imaptest repeats constantly.
+
 ## Baseline (before), and comparison with 11-28/29
 
 [results/baseline/summary.md](results/baseline/summary.md). Against the 11-29 run (docs/s-server/STATUS.md, ratios at
