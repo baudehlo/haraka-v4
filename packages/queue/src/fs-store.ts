@@ -495,6 +495,21 @@ export class FsQueueStore implements QueueStore {
     if (file.startsWith(TMP_PREFIX) || file.startsWith(ERROR_PREFIX)) return
     if (this.#gone.delete(file) || this.#mine.delete(file)) return
     if (file !== SUSPEND_FILE && !parseName(file)) return
+    this.#refreshSoon(file)
+  }
+
+  /**
+   * Another process changed `file` first. With a watch its new name arrives as an event, so only the old name is
+   * re-read (workers race for every new item; a full scan per lost race made the cost grow with the queue). Without
+   * one, a scan finds the new name.
+   */
+  #lostClaim(file: string): void {
+    if (this.#watcher) this.#refreshSoon(file)
+    else this.#requestScan()
+  }
+
+  /** Re-reads `file` in the next short batch. */
+  #refreshSoon(file: string): void {
     this.#changed.add(file)
     if (this.#indexed) this.#changedTimer ??= setTimeout(() => this.#refreshChanged(), 5)
   }
@@ -505,16 +520,24 @@ export class FsQueueStore implements QueueStore {
     this.#changed.clear()
     if (this.#gone.size > 10_000) this.#gone.clear()
     if (this.#mine.size > 10_000) this.#mine.clear()
-    if (files.length > BATCH_REFRESH_MAX) {
+    // a rescan reads the whole directory: cheaper than a stat per name only when the batch is a good part of it
+    if (files.length > Math.max(BATCH_REFRESH_MAX, this.#entries.size / 4)) {
       this.#requestScan()
       return
     }
     void (async () => {
+      const ids: QueueId[] = []
       for (const file of files) {
-        if (file === SUSPEND_FILE) await this.#loadSuspended()
-        else await this.#refreshFile(file)
+        if (file === SUSPEND_FILE) {
+          await this.#loadSuspended()
+          continue
+        }
+        await this.#refreshFile(file)
+        const parsed = parseName(file) as ParsedName
+        ids.push(parsed.kind === 'native' ? parsed.name.id : parsed.id)
       }
-      this.#wake()
+      if (files.includes(SUSPEND_FILE)) this.#wake()
+      else this.#wakeFor(ids)
     })().catch(this.#failed('queue refresh'))
   }
 
@@ -582,6 +605,8 @@ export class FsQueueStore implements QueueStore {
 
   /** `until` when the destination is suspended now (null: until resumed), undefined when it is not. */
   #suspendedUntil(d: Destination, now: number): number | null | undefined {
+    // called per queued item by #wake: skip building the key when nothing is suspended (the usual case)
+    if (this.#suspended.size === 0) return undefined
     const until = this.#suspended.get(suspendKey(d))
     if (until === undefined || (until !== null && until <= now)) return undefined
     return until
@@ -675,7 +700,7 @@ export class FsQueueStore implements QueueStore {
       await fsp.rename(path.join(this.#dir, e.file), path.join(this.#dir, to))
     } catch (err) {
       if (codeOf(err) !== 'ENOENT') throw io(err)
-      this.#requestScan()
+      this.#lostClaim(e.file)
       return false
     }
     this.#gone.add(e.file)
@@ -798,7 +823,7 @@ export class FsQueueStore implements QueueStore {
       await fsp.unlink(path.join(this.#dir, e.file))
     } catch (err) {
       if (codeOf(err) !== 'ENOENT') throw io(err)
-      this.#requestScan()
+      this.#lostClaim(e.file)
       throw this.#lost(lease)()
     }
     this.#gone.add(e.file)
@@ -856,6 +881,30 @@ export class FsQueueStore implements QueueStore {
     const delay = Math.min(Math.max(0, at - this.#clock.now()), 2 ** 31 - 1)
     this.#timer = setTimeout(() => this.#wake(), delay)
     this.#timer.unref()
+  }
+
+  /**
+   * `#wake` for the entries a watch batch refreshed. The full walk is for timers and scans: with workers sharing the
+   * directory every enqueue elsewhere is a watch event, and walking the whole queue for each was most of a worker's CPU.
+   */
+  #wakeFor(ids: Iterable<QueueId>): void {
+    const now = this.#clock.now()
+    let next = Number.POSITIVE_INFINITY
+    const due: Entry[] = []
+    for (const id of ids) {
+      const e = this.#entries.get(id)
+      if (e === undefined) continue
+      if (e.state === 'L' || e.state === 'C') next = Math.min(next, e.expires)
+      else if (e.state === 'R') {
+        const until = this.#suspendedUntil(e.item.destination, now)
+        if (until === null) continue
+        const at = Math.max(e.next, until ?? 0)
+        if (at > now) next = Math.min(next, at)
+        else if (!e.announced) due.push(e)
+      }
+    }
+    this.#announce(due)
+    if (next !== Number.POSITIVE_INFINITY) this.#armAt(next)
   }
 
   /** Ends expired leases, announces ready items not yet announced, and arms the timer for the next such moment. */
