@@ -804,6 +804,20 @@ export function contractTests(h: StoreHarness): void {
       const r = await c.store.changesSince(m - 1n, 10)
       assert.ok(r.status === 'ok' && r.highest === m && r.changes.every((x) => x.modseq === m))
     })
+
+    it("claimRecent raises a mailbox's \\Recent mark for every opening of the account (contract 11)", async () => {
+      const other = await c.svc.open(ALICE)
+      try {
+        assert.equal(await c.store.claimRecent(c.archive, 0), 0)
+        assert.equal(await c.store.claimRecent(c.archive, 5), 0)
+        assert.equal(await other.claimRecent(c.archive, 3), 5)
+        assert.equal(await other.claimRecent(c.archive, 9), 5)
+        assert.equal(await c.store.claimRecent(c.archive, 0), 9)
+        assert.equal(await c.store.claimRecent(c.inbox, 0), 0)
+      } finally {
+        await other.close()
+      }
+    })
   })
 
   describe(`${h.name}: maintenance`, () => {

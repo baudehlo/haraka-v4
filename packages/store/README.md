@@ -19,6 +19,8 @@ DAV reach it through `storeServiceRef` and `groupwareServiceRef`.
   watermark, so index lag never causes a miss; without an index, text keys scan every message. A background
   `SearchIndexer` feeds the index from the change log after each commit.
 - SORT and THREAD (ORDEREDSUBJECT, REFERENCES).
+- IMAP4rev1 `\Recent`: `claimRecent` raises a mailbox's mark for every process and node that opens the account
+  (driver contract 11; not durable in the engine, a column in store-postgres).
 - Thread IDs: hash of account and conversation root, set at store time (decision N5), with `ThreadAssigner` joining
   replies to a recently stored parent.
 - `StoreEngine`: the 08 §6.1 semantics (UID/MODSEQ rules, tombstones, quota counters) once, over synchronous tables;

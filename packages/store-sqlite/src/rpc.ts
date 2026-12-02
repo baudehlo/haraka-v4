@@ -43,6 +43,7 @@ const CALLS = [
   'changesSince',
   'highestModseq',
   'trimTombstones',
+  'claimRecent',
   'verify',
 ] as const
 

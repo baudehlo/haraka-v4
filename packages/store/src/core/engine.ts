@@ -115,6 +115,8 @@ export class StoreEngine {
   readonly tables: Tables
   readonly #now: () => number
   readonly #newId: (kind: 'email' | 'thread') => string
+  /** `claimRecent` marks: in memory, one engine per account in the process that owns it (contract 11). */
+  readonly #recent = new Map<MailboxId, Uid>()
 
   constructor(account: AccountId, tables: Tables, opts: EngineOptions = {}) {
     this.account = account
@@ -746,6 +748,12 @@ export class StoreEngine {
     // one commit larger than `limit`: return it whole
     if (!changes.length) changes = this.tables.changes(since, boundary, Number.MAX_SAFE_INTEGER)
     return { status: 'ok', changes, highest: (changes.at(-1) as Change).modseq, more: true }
+  }
+
+  claimRecent(mailbox: MailboxId, through: Uid): Uid {
+    const before = this.#recent.get(mailbox) ?? 0
+    if (through > before) this.#recent.set(mailbox, through)
+    return before
   }
 
   trimTombstones(before: Modseq): number {

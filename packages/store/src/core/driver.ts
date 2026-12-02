@@ -94,6 +94,11 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
     quota: (signal) => step(() => engine.quota(), signal),
     changesSince: (since, limit, signal) => step(() => engine.changesSince(since, limit, user), signal),
     highestModseq: (signal) => step(() => engine.highestModseq(), signal),
+    // no runner: the mark is not stored, so it needs no transaction (contract 11)
+    async claimRecent(mailbox, through, signal) {
+      signal?.throwIfAborted()
+      return engine.claimRecent(mailbox, through)
+    },
     trimTombstones: (before, signal) => step(() => engine.trimTombstones(before), signal),
     async *blobs(signal) {
       let after = ''

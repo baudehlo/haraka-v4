@@ -166,6 +166,8 @@ export interface AccountStore {
   /** Beacons for this account; see Notifier. */
   watch(set: MailboxSet, listener: (beacon: ChangeBeacon) => void, signal?: Cancellable): () => void
   emailIds(mailbox: MailboxId, uids: UidSet, signal?: Cancellable): Promise<ReadonlyMap<Uid, MessageId>>
+  /** IMAP4rev1 `\Recent`: raises the mailbox's mark to `through` (0 reads it), returns the mark before (contract 11). */
+  claimRecent(mailbox: MailboxId, through: Uid, signal?: Cancellable): Promise<Uid>
   close(): Promise<void>
 }
 

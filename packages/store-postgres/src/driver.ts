@@ -1187,6 +1187,18 @@ export function createPostgresDriver(opts: PostgresDriverOptions = {}): Postgres
         signal?.throwIfAborted()
         return (await accountRow<{ modseq: bigint }>(pool, 'modseq')).modseq
       },
+      async claimRecent(mailbox, through, signal) {
+        // one statement: the row lock orders concurrent claims from every process and node
+        const [r] = await query<{ before: bigint }>(
+          pool,
+          `UPDATE mailboxes m SET recent_uid = GREATEST(old.recent_uid, $3)
+           FROM (SELECT recent_uid FROM mailboxes WHERE aid = $1 AND id = $2 FOR UPDATE) old
+           WHERE m.aid = $1 AND m.id = $2 RETURNING old.recent_uid AS before`,
+          [aid, mailboxKey(mailbox), through],
+          signal,
+        )
+        return Number(r?.before ?? 0) as Uid
+      },
       trimTombstones: (before, signal) =>
         write(async (tx) => {
           const acc = await accountRow<{ modseq: bigint; trimmed_below: bigint }>(
