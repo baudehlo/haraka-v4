@@ -28,7 +28,7 @@ first. Ratios are oriented so that ≥ 1.0 means v4 is at least as good. "Before
 | Mailbox | same, queue fsync off (diagnostic), delivered msg/s | – | – | **1,116 / 1,091** | ≥ 1,000 per store process (met) |
 | Mailbox | CPU per delivered message, 1 / 8 accounts, fsync on | – | 5.16 / 5.92 ms | **2.66 / 3.33 ms** | – |
 | IMAP 100k | SELECT | – | 12.4 ms | 11.9 ms | ≤ 50 ms (met) |
-| IMAP 100k | idle authenticated session | – | 10.3 KB RSS, 24.8 KB heap | 8.8 KB RSS, **21.9 KB heap** | ≤ 20 KB RSS (met) |
+| IMAP 100k | idle authenticated session | – | 10.3 KB RSS, 24.8 KB heap | 8.8 KB RSS, 21.9 KB heap; **20.5 KB heap** with P14 | ≤ 20 KB RSS (met) |
 | imaptest | stress, 10 clients, 300 s, sqlite + FTS5 | – | 4,253 cmd/s, 0 errors | 4,873 cmd/s, 0 errors | 0 errors (met) |
 
 ## Fixes (one commit each, on branch p-perf)
@@ -41,6 +41,7 @@ first. Ratios are oriented so that ≥ 1.0 means v4 is at least as good. "Before
 | Mailbox | the deliver worker called `ready()` (a full walk) after every attempt; a kick during the pump's tail was lost | refill from known due destinations; re-kick after the pump (P8) | deliver | queue fsync off: 1,017 → 1,123 msg/s, 1.38 → 1.25 ms CPU/msg |
 | SMTP | haraka-config re-arms its watcher (`statSync`) on every `get()` of a missing file; v3 plugins (per MAIL) and haraka-results (per transaction) call it | config reads from memory while the file's presence is unchanged (P9) | legacy | CPU/msg −21 to −25 % in every 2 KB scenario |
 | IMAP | `mailView()` built ~45 closures per session | methods on a shared prototype (P10) | store | idle session heap 25.5 → 22.5 KB (memory store) |
+| IMAP | every session registered a grant watcher at login | watch from the first account list or NOTIFY on (P14) | imap | idle session heap 22.5 → 21.0 KB (11-28: 19.1) |
 | SMTP | every closed connection stayed reachable for 30 s: wire's end-of-session `destroy` timer was never cleared (heap snapshot: Timeout → closure → SocketConnection, 10.6 KB per session) | clear it at close; also on the refusal path | wire | 2k-1msg peak RSS 1,385 → 481 MB, heap a 90–205 MB sawtooth (was a climb to 1.1 GB) |
 | SMTP | the DATA scanner called `Buffer#indexOf` twice per line (a C++ call each; 70,000 lines per 5 MB) | search a one-byte string copy of the chunk (`String#indexOf`) | smtp | 5m-c10 6.16 → 4.19 ms CPU/msg (0.84 ms/MB), 281 → 469 msg/s; 100k 0.201 → 0.175 |
 | Harness | v4's per-address connection cap (sec-input) hung idle-5000; macOS ephemeral-port exhaustion in one-message runs | caps lifted in bench instances, RST at session end (P3, P4) | bench | v3 2k-1msg 786 → 3,605 msg/s (05: 3,500) |
@@ -111,6 +112,26 @@ Before: 99 / 97 delivered msg/s at 5.2 / 5.9 ms CPU (fsync on).
 Every 08 §10 M4 budget passes before and after (SELECT 11.9 ms, `UID FETCH 1:* (FLAGS)` longest block 2.1 ms median
 of runs, SEARCH SUBJECT 41 ms, BODY 16 ms). Idle authenticated session 8.75 (8.75–8.75) KB RSS, 21.94 (21.94–21.94) KB heap
 (before 10.3 / 24.8; 11-28: 17.9–18.5 KB heap). imaptest stress (10 clients, 300 s): 4,873 (4,873–4,873) commands/s, 0 errors.
+
+## Final Mac run, every fix (bench/results/2026-12-02T01-32-15-710Z)
+
+All fixes up to c7e269f. Noisier than the run above: another agent's Docker bench ran at the same time (load
+average 4–16; `machine.json`). Raw: [results/after2/](results/after2/).
+
+| area | scenario | v3 | v4 |
+| --- | --- | --- | --- |
+| SMTP | 2k-lockstep msg/s, CPU ms/msg | 5,667 (4,125–6,209), 0.194 (0.174–0.237) | 11,695 (11,243–13,782), 0.097 (0.083–0.102) |
+| SMTP | 2k-1msg msg/s, CPU ms/msg, peak RSS MB | 3,482 (3,468–3,723), 0.305 (0.290–0.310), 286 (278–290) | 6,511 (6,447–7,115), 0.176 (0.161–0.179), 477 (441–483) |
+| SMTP | 5m-c10 msg/s, CPU ms/msg (per MB) | 43.93 (36.09–46.03), 26.91 (25.67–29.66) | 453 (255–470), 4.33 (4.18–5.46) (0.87) |
+| SMTP | STARTTLS 1msg msg/s, CPU ms/msg | 1,776 (1,227–1,911), 0.719 (0.663–0.869) | 2,529 (1,454–2,721), 0.440 (0.409–0.543) |
+| SMTP | realistic msg/s, CPU ms/msg | 1,846 (1,455–1,974), 0.653 (0.612–0.660) | 3,437 (3,285–3,813), 0.418 (0.392–0.444) |
+| SMTP | idle-5000 RSS KB/conn | 18.25 (16.47–19.06) | 22.74 (17.40–24.29) |
+| Outbound | FS queue fsync on / off, msg/s | 2,546 (1,351–3,326) (no fsync) | 827 (789–935) / 6,629 (6,211–7,119) |
+| Mailbox | 1 / 8 accounts delivered msg/s, fsync on | – | 264 (169–276) / 186 (163–230) |
+| Mailbox | 1 / 8 accounts delivered msg/s, queue fsync off | – | 985 (331–1,069) / 946 (344–1,194) |
+| IMAP 100k | SELECT ms, FETCH FLAGS block ms (median of runs) | – | 13.19 (12.32–13.66), 2.58 (2.38–19.99) |
+| IMAP | idle authenticated session heap KB | – | 20.53 (20.53–20.53) (11-28: 17.9–18.5; baseline 24.8) |
+| imaptest | stress cmd/s, errors | – | 2,680 (2,680–2,680), 0 |
 
 ## Linux (EC2), the same suite, 2026-12-02 00:19–01:01 UTC
 

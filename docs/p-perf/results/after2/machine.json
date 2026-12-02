@@ -1,0 +1,78 @@
+[
+  {
+    "platform": "darwin",
+    "release": "27.2.0",
+    "arch": "arm64",
+    "nproc": 12,
+    "cpu": "Apple M4 Pro",
+    "mem_gb": 24,
+    "node": "v24.22.1",
+    "loadavg": [6.68, 11.55, 10.69],
+    "at": "2026-12-02T01:32:15.774Z",
+    "top": [
+      "117.7 mediaanalysisd",
+      "64.1 node",
+      "57.1 OrbStack Helper",
+      "8.5 Terminal",
+      "4.3 Activity Monitor",
+      "3.5 plugin-container",
+      "3.1 fseventsd",
+      "2.5 sysmond"
+    ],
+    "containers": [
+      "x-workers-bench",
+      "quirky_bouman",
+      "quirky_goldwasser",
+      "haraka-v4-s-auth-ldap-haraka-v4-47157-6ca722",
+      "c-clients-mailpit",
+      "supabase_db_DealSync",
+      "supabase_storage_DealSync",
+      "supabase_rest_DealSync",
+      "supabase_inbucket_DealSync",
+      "supabase_auth_DealSync",
+      "supabase_kong_DealSync",
+      "api-postgres-1",
+      "logto",
+      "postgres",
+      "thirsty_pare"
+    ]
+  },
+  {
+    "platform": "darwin",
+    "release": "27.2.0",
+    "arch": "arm64",
+    "nproc": 12,
+    "cpu": "Apple M4 Pro",
+    "mem_gb": 24,
+    "node": "v24.22.1",
+    "loadavg": [4.64, 4.57, 5.81],
+    "at": "2026-12-02T02:06:36.198Z",
+    "top": [
+      "211.6 OrbStack Helper",
+      "8.6 Activity Monitor",
+      "2.7 OrbStack",
+      "2.2 plugin-container",
+      "2.0 fseventsd",
+      "1.3 claude",
+      "1.2 Finder",
+      "1.1 mds"
+    ],
+    "containers": [
+      "x-workers-bench",
+      "quirky_bouman",
+      "quirky_goldwasser",
+      "haraka-v4-s-auth-ldap-haraka-v4-47157-6ca722",
+      "c-clients-mailpit",
+      "supabase_db_DealSync",
+      "supabase_storage_DealSync",
+      "supabase_rest_DealSync",
+      "supabase_inbucket_DealSync",
+      "supabase_auth_DealSync",
+      "supabase_kong_DealSync",
+      "api-postgres-1",
+      "logto",
+      "postgres",
+      "thirsty_pare"
+    ]
+  }
+]
