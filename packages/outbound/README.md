@@ -53,8 +53,8 @@ delivers the queue's `remote`, `dsn` and `report` items over the SMTP client eng
 
 ## Configuration
 
-`outbound.ini` (every key has a default; scheduling, retry, DSN and TLS settings follow reloads, pool and timeouts
-apply at start):
+`outbound.ini` (every key has a default; `enabled`, scheduling, retry, DSN and TLS settings follow reloads, pool and
+timeouts apply at start). `enabled=false` on a reload stops new deliveries; attempts in flight finish:
 
 | Section | Keys (defaults) |
 | --- | --- |

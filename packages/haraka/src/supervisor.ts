@@ -46,6 +46,9 @@ const wrap = (c: ChildProcess | { process: ChildProcess; kill(sig?: string): voi
   }
 }
 
+/** True in a worker a supervisor started (smtp.ini nodes > 0): it shares the supervisor's store processes. */
+export const supervisedWorker = (env: NodeJS.ProcessEnv = process.env): boolean => env.HARAKA_WORKER !== undefined
+
 /**
  * What a worker sends its supervisor once it handles SIGHUP. Until then SIGHUP's default action would end it, so a
  * reload waits for this message.

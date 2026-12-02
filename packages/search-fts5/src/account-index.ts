@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import type { AccountId, MailboxId, MessageId, Modseq, Uid } from '@haraka/core'
+import { type AccountId, type MailboxId, type MessageId, type Modseq, retryBusy, type Uid } from '@haraka/core'
 import {
   foldText,
   type IndexBatch,
@@ -90,7 +90,8 @@ export class AccountIndex {
     this.#db = new DatabaseSync(file)
     // busy_timeout first: processes opening a new index together race for the WAL switch. The index is rebuilt from
     // the store after a loss, so commits need not wait for the disk.
-    this.#db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL')
+    this.#db.exec('PRAGMA busy_timeout = 5000')
+    retryBusy(() => this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL'))
     this.#db.exec(SCHEMA)
     this.#db
       .prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('version', ?), ('watermark', '0')")

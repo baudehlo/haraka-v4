@@ -1,6 +1,7 @@
 export type * from './ids.ts'
 export * from './errors.ts'
 export * from './line-safe.ts'
+export * from './sqlite-busy.ts'
 export type * from './signal.ts'
 export type * from './log.ts'
 export type * from './standard-schema.ts'

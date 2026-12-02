@@ -17,6 +17,8 @@ export interface Probe {
 
 export interface Spec {
   readonly probes: readonly Probe[]
+  /** IMAP IDLE on both workers, then `mail` sent: every IDLE session must see it (the change notifier). */
+  readonly idle?: { readonly port: number; readonly login: string; readonly mail: Probe }
   readonly rounds: number
   readonly http: { readonly port: number; readonly paths: readonly (readonly [string, number, string?])[] }
 }
@@ -29,6 +31,8 @@ export interface Report {
   /** port → pids holding a listening socket on it */
   readonly listening: Record<string, number[]>
   readonly storeProcesses: number[]
+  /** pids of the workers serving the IDLE sessions */
+  readonly idleWorkers?: number[]
 }
 
 async function dialog(p: Probe): Promise<void> {
@@ -79,6 +83,69 @@ const read = (f: string) => {
   }
 }
 
+/** The process serving the connection whose client end is local port `client`. */
+function serverPid(port: number, client: number): number | undefined {
+  const { fds } = processes()
+  for (const table of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    for (const line of read(table).split('\n').slice(1)) {
+      const cols = line.trim().split(/\s+/)
+      const local = Number.parseInt((cols[1] as string)?.split(':').at(-1) as string, 16)
+      const remote = Number.parseInt((cols[2] as string)?.split(':').at(-1) as string, 16)
+      if (cols[3] !== '01' || local !== port || remote !== client) continue
+      for (const [pid, inodes] of fds) if (inodes.has(cols[9] as string)) return pid
+    }
+  }
+  return undefined
+}
+
+async function idleAcrossWorkers(idle: NonNullable<Spec['idle']>, failures: string[]): Promise<number[]> {
+  const sessions: { socket: net.Socket; text: string; pid: number; exists: number }[] = []
+  const owners = new Set<number>()
+  const wait = async (s: { text: string }, re: RegExp) => {
+    for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) {
+      const m = re.exec(s.text)
+      if (m) return m
+    }
+    return null
+  }
+  try {
+    for (let i = 0; i < 32 && owners.size < 2; i++) {
+      const socket = net.connect(idle.port, '127.0.0.1')
+      const s = { socket, text: '', pid: 0, exists: 0 }
+      socket.setEncoding('latin1')
+      socket.on('data', (d: string) => {
+        s.text += d
+      })
+      socket.on('error', () => {})
+      sessions.push(s)
+      if (!(await wait(s, /^\* OK/m))) throw new Error(`idle: no greeting: ${s.text}`)
+      socket.write(`a LOGIN ${idle.login}\r\nb SELECT INBOX\r\n`)
+      const selected = await wait(s, /^b OK/m)
+      const exists = /^\* (\d+) EXISTS/m.exec(s.text)
+      if (!selected || !exists) throw new Error(`idle: SELECT failed: ${s.text}`)
+      s.exists = Number(exists[1])
+      socket.write('c IDLE\r\n')
+      if (!(await wait(s, /^\+ /m))) throw new Error(`idle: no continuation: ${s.text}`)
+      s.text = ''
+      s.pid = serverPid(idle.port, socket.localPort as number) ?? 0
+      owners.add(s.pid)
+    }
+    if (owners.size < 2) throw new Error(`idle: every session landed on ${[...owners]}`)
+    await dialog(idle.mail)
+    for (const s of sessions) {
+      const re = /^\* (\d+) EXISTS/m
+      const m = await wait(s, re)
+      if (!m || Number(m[1]) <= s.exists)
+        failures.push(`idle: the session on pid ${s.pid} saw no new message: ${s.text}`)
+    }
+  } catch (err) {
+    failures.push((err as Error).message)
+  } finally {
+    for (const s of sessions) s.socket.destroy()
+  }
+  return [...owners]
+}
+
 function processes(): { workers: Record<string, number>; store: number[]; fds: Map<number, Set<string>> } {
   const workers: Record<string, number> = {}
   const store: number[] = []
@@ -126,7 +193,15 @@ if (import.meta.main) {
       else failures.push((r.reason as Error).message)
     }
   }
+  const idleWorkers = spec.idle ? await idleAcrossWorkers(spec.idle, failures) : undefined
   const { workers, store, fds } = processes()
-  const report: Report = { failures, ok, workers, listening: listening(fds), storeProcesses: store }
+  const report: Report = {
+    failures,
+    ok,
+    workers,
+    listening: listening(fds),
+    storeProcesses: store,
+    ...(idleWorkers && { idleWorkers }),
+  }
   process.stdout.write(`${JSON.stringify(report)}\n`)
 }

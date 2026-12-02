@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { retryBusy } from '@haraka/core'
 
 export type SegmentState = 'active' | 'sealed' | 'dead'
 
@@ -80,22 +81,6 @@ function prepare(db: DatabaseSync) {
   }
 }
 
-const BUSY = 5
-const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-
-export function retryBusy(fn: () => void, deadlineMs = 10_000): void {
-  const end = Date.now() + deadlineMs
-  for (let wait = 5; ; wait = Math.min(wait * 2, 200)) {
-    try {
-      fn()
-      return
-    } catch (err) {
-      if ((err as { errcode?: number }).errcode !== BUSY || Date.now() > end) throw err
-      sleepSync(wait)
-    }
-  }
-}
-
 /**
  * The blob index: id → (segment, offset, length) and each segment's durable end. Segment files are the truth: a row
  * is written only after its record is fsynced, so a commit lost to power loss (synchronous=NORMAL) is found again by
@@ -110,8 +95,6 @@ export class Catalog {
     this.db = new DatabaseSync(file)
     // busy_timeout first: processes opening a new directory together race for the WAL switch and the schema.
     this.db.exec('PRAGMA busy_timeout = 10000')
-    // SQLite does not call the busy handler everywhere: a process that opens the file while another runs WAL recovery
-    // after a crash, or switches the journal mode, can get SQLITE_BUSY at once. Retry the setup with a short backoff.
     retryBusy(() => {
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA checkpoint_fullfsync = ON')
       this.db.exec(SCHEMA)

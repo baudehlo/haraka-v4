@@ -196,7 +196,7 @@ describe('nodes=2 on Linux (SO_REUSEPORT): every listener in every worker', () =
     assert.equal(first.storeProcesses.length, 2, 'one set of store processes for both workers')
     assert.doesNotMatch(await logs(), /exited code=|EADDRINUSE/)
 
-    await docker(['exec', container.name, 'kill', '-9', String(first.workers['1'])])
+    await docker(['exec', container.name, 'node', '-e', `process.kill(${first.workers['1']}, 'SIGKILL')`])
     const during = await probe(container.name, spec(3))
     assert.deepEqual(during.failures, [])
     const back = await until('worker 1 restarted', async () => {
@@ -223,5 +223,14 @@ describe('nodes=2 on Linux (SO_REUSEPORT): every listener in every worker', () =
       })
       return r.failures.length === 0 ? r : undefined
     })
+    // IDLE sessions on both workers each see a message whichever worker delivered it
+    const idle = await probe(container.name, {
+      probes: [],
+      rounds: 0,
+      http: { port: HTTP_PORT, paths: [] },
+      idle: { port: 21143, login: ALICE.join(' '), mail: mx },
+    })
+    assert.deepEqual(idle.failures, [])
+    assert.equal(idle.idleWorkers?.length, 2)
   })
 })
