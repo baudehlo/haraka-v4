@@ -53,3 +53,19 @@ it(`kill -9 of a fullfsync store process under a protocol process on blob-pack: 
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+it(`kill -9 of a fullfsync store process owning its exclusive blob-pack shard: ${ITERATIONS} iterations`, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'h4-blobpack-sh-'))
+  try {
+    const result = await storeCrashTest(packStoreProcessTarget(dir, { shardedPack: true }), {
+      iterations: ITERATIONS,
+      killAfterMs: [100, 400],
+    })
+    assert.deepEqual(result.failures, [])
+    assert.equal(result.iterations, ITERATIONS)
+    assert.ok(result.counts.append >= ITERATIONS, JSON.stringify(result.counts))
+    t.diagnostic(JSON.stringify(result))
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
