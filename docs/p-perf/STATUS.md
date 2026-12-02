@@ -23,8 +23,19 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
   rate (1.4×) and memory; Stalwart (not durable) the mailbox rows against one v4 process.
 - FS queue shared mode (P15): the 16-worker drain 686 → 2,007 msg/s on EC2.
 
+- p-perf3 (2026-12-02): the mailbox and IMAP rows re-measured fairly on EC2 (run hv4b-20261202T052246Z): mailbox with
+  workers and FTS5 (best of nodes 4/8/16 × store processes 2/4/8: `nodes=4`, 4 store processes; 804 and 922 delivered
+  msg/s for 1 and 8 accounts, Stalwart 1,263 and 7,125, not durable); IMAP through the `haraka` daemon with scrypt
+  hashes and `nodes=cpus` (739 commands/s, Dovecot 150). COMPARISON.md updated. bench/ec2: `LABEL`, one compare run
+  per `BENCH_COMPARE_ENV` line, `STORE_PROCESSES`, `SEARCH`, `MODE=imap` runs the daemon.
+- Worker memory (RESULTS.md, Memory with workers): young-generation cap for workers (P17), outbound deadline timers
+  (P18), `@haraka/mailauth` on demand (P19): a relay worker's peak ~230 → ~105 MB in a Linux container.
+
 ## Not fixed (owners named in RESULTS Findings)
 
+- CPU per mailbox message grows with workers (2.4 ms at one process, 9.8 at 16; store-sqlite, blob-pack, queue); one
+  FTS5 process per worker (store/search-fts5); IMAP `\Recent` seen by sessions on two workers (imap); TS type
+  stripping ~25 MB per process (bundle: compile cache).
 - blob-pack catalog checkpoints block the event loop 10–50 ms (blob-pack); ~30 directory queries per delivered
   message (auth); idle RSS per connection; the mailbox target on Linux (one process saturates at ~480 msg/s on c7i);
   IMAP `FETCH 1:* (FLAGS)` longest block 5.1 ms on c7i (budget 5).
@@ -49,7 +60,9 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
 | hv4b-20261202T033114Z (v3/v4 relay rows, nodes=0) | 2 × c7i.4xlarge | 33 min | USD 0.78 |
 | hv4b-20261202T035253Z (v4 relay rows, nodes=16, queue fix) | 2 × c7i.4xlarge | 27 min | USD 0.64 |
 | hv4b-20261202T042105Z (v4 relay rows, partitioned queue on main) | 2 × c7i.4xlarge | 26 min | USD 0.61 |
-| **total** | | | **USD 7.56** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
+| hv4b-20261202T050639Z (stopped after its first setting: run.sh read the other lines through ssh's stdin; fixed) | 2 × c7i.4xlarge | 8 min | USD 0.19 |
+| hv4b-20261202T052246Z (v4 mailbox and IMAP settings) | 2 × c7i.4xlarge | 59 min | USD 1.40 |
+| **total** | | | **USD 9.15** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
 
 ## Re-run
 

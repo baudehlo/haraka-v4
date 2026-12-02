@@ -20,13 +20,13 @@ setting with its documentation link: [bench/ec2/](../../bench/ec2/) and
   (table below, checked with strace). No spam, DKIM, DMARC or antivirus filtering anywhere. STARTTLS rows use the same
   self-signed X.509 v3 certificate. Each server is tuned per its own published performance documentation (settings
   and links in COMPETITORS.md) and may use every core.
-- Versions: Haraka v4 at aac564a (branch p-perf), Haraka v3.4.2 (npm), Node 24.22.1 for both (container
+- Versions: Haraka v4 at aac564a (branch p-perf; the mailbox and IMAP rows at 034c4da), Haraka v3.4.2 (npm), Node 24.22.1 for both (container
   `node:24.22.1-bookworm-slim`); Postfix 3.8.6-1ubuntu0.1; KumoMTA 2026.09.29-b90d8bc1; Stalwart v1.2.2; Dovecot
   2.4.5; imaptest (`dovecot/imaptest`, pinned digest).
 
 | server | syncs before 250 | workers |
 | --- | --- | --- |
-| Haraka v4 | yes (FS queue fsync, `queue.ini fsync=true`, the default) | relay rows: `smtp.ini nodes=cpus` (16); mailbox rows: one process + 2 store processes |
+| Haraka v4 | yes (FS queue fsync, `queue.ini fsync=true`, the default) | relay and IMAP rows: `smtp.ini nodes=cpus` (16); mailbox rows: `nodes=4` with 4 store processes, the fastest of the settings measured (below) |
 | Haraka v4, `nofsync` row | **no** (`queue.ini fsync=false`): like for like with v3; not a product setting | as v4 |
 | Haraka v3.4.2 | **no**: its queue cannot fsync | `nodes=cpus` (16) |
 | Postfix | yes (1 fsync per message) | its default process model (one `smtpd` per connection) |
@@ -76,27 +76,58 @@ the mailboxes, from the start of the load to the last one; CPU is per accepted m
 
 ### SMTP in → local mailbox, 4 KB, 50 sessions; 1 account and 8 accounts
 
+v4: run hv4b-20261202T052246Z (v4 at 034c4da), `nodes=4`, 4 store processes, FTS5 (`search = fts5`, the default);
+Stalwart: run hv4b-20261202T003446Z.
+
 | server | accepted msg/s | delivered msg/s | p99 ms | CPU ms/msg | peak MB |
 | --- | --- | --- | --- | --- | --- |
-| haraka-v4 | 479 (471–483) | 318 (307–323) | 142 (135–158) | 2.31 (2.28–2.38) | 495 (433–529) |
+| haraka-v4 | 872 (867–879) | 804 (796–809) | 88.0 (86.4–92.7) | 3.80 (3.78–3.86) | 1,456 (1,446–1,473) |
 | stalwart | 24,134 (23,785–24,567) | 1,263 (1,257–1,473) | 3.85 (3.70–3.90) | 1.61 (1.57–1.65) | 1,508 (1,486–1,540) |
 
 | server | accepted msg/s | delivered msg/s | p99 ms | CPU ms/msg | peak MB |
 | --- | --- | --- | --- | --- | --- |
-| haraka-v4 | 495 (481–513) | 312 (299–322) | 137 (128–171) | 2.67 (2.60–2.73) | 514 (484–532) |
+| haraka-v4 | 1,004 (856–1,026) | 922 (750–944) | 108 (105–133) | 4.96 (4.94–4.98) | 1,441 (1,427–1,449) |
 | stalwart | 10,783 (10,638–10,936) | 7,125 (7,045–7,252) | 7.38 (7.28–7.48) | 1.62 (1.60–1.66) | 780 (773–784) |
 
 ### IMAP: imaptest stress, 10 clients, 300 s
 
+v4: run hv4b-20261202T052246Z, the `haraka` daemon (`@haraka/auth`, `store`, `@haraka/imap`; store-sqlite, blob-pack,
+FTS5), `nodes=cpus`, the accounts' passwords stored with v4's default scrypt hash; Dovecot and Stalwart: run
+hv4b-20261202T003446Z.
+
 | server | commands/s | errors | CPU ms/command | peak MB |
 | --- | --- | --- | --- | --- |
-| haraka-v4 | 798 (796–804) | 0.000 (0.000–0.000) | 0.653 (0.643–0.655) | 321 (318–328) |
+| haraka-v4 | 739 (738–740) | 1 (1–1) | 10.86 (10.85–10.87) | 2,844 (2,823–2,864) |
 | dovecot | 150 (89.11–168) | 0.000 (0.000–0.000) | 8.88 (8.01–9.12) | 111 (110–113) |
 | stalwart | 2,534 (2,459–2,607) | 192,123 (186,320–198,060) | 3.82 (3.71–3.94) | 405 (387–408) |
 
-Stalwart's imaptest run reports ~190,000 error lines in 300 s (Haraka v4 and Dovecot: none); its commands per second
-are not comparable. Dovecot hashes the password (Argon2id) at every LOGIN, which imaptest repeats constantly, and syncs
-every change (`mail_fsync = optimized`); v4's row uses a fixture SASL without hashing (Caveats).
+Stalwart's imaptest run reports ~190,000 error lines in 300 s; its commands per second are not comparable. v4's one
+error per run is imaptest's "\Recent flag in multiple sessions": with workers, two sessions on different workers both
+report a new message as `\Recent` (RFC 3501 allows one); one v4 process has none (below). Every server verifies the
+password hash at each LOGIN, which imaptest repeats constantly: Dovecot and Stalwart Argon2id, v4 scrypt (N = 2^15).
+Dovecot syncs every change (`mail_fsync = optimized`).
+
+### v4 settings measured for these rows (run hv4b-20261202T052246Z, 3–5 repetitions)
+
+| v4 setting | mailbox, 1 account: delivered msg/s | CPU ms/msg | peak MB | 8 accounts: delivered msg/s | CPU ms/msg | peak MB |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nodes=4`, 4 store processes | 804 (796–809) | 3.80 | 1,456 | 922 (750–944) | 4.96 | 1,441 |
+| `nodes=8`, 4 store processes | 694 (688–707) | 5.85 | 2,324 | 541 (470–816) | 7.61 | 2,087 |
+| `nodes=16`, 4 store processes | 518 (510–532) | 9.75 | 3,519 | 645 (558–714) | 11.12 | 3,265 |
+| `nodes=16`, 8 store processes | 515 (501–525) | 9.71 | 3,755 | 711 (675–726) | 10.54 | 3,295 |
+| `nodes=16`, 4 store processes, `search = none` | 782 (775–826) | 5.32 | 1,954 | 720 (676–910) | 6.19 | 1,877 |
+| one process (`nodes=0`), 2 store processes | 337 (337–341) | 2.37 | 534 | 338 (288–354) | 2.89 | 571 |
+
+| v4 setting | IMAP commands/s | errors | CPU ms/command | peak MB |
+| --- | --- | --- | --- | --- |
+| `nodes=16` | 739 (738–740) | 1 (1–1) | 10.86 | 2,844 |
+| one process (`nodes=0`) | 466 (465–467) | 0 | 8.61 | 765 |
+
+More workers cost more CPU per message in the mailbox path: 2.4 ms with one process, 3.8 with 4 workers, 9.8 with 16.
+Each worker runs its own FTS5 index process (`search = fts5`), all writing one index: at 16 workers that is 4.4 ms of
+the 9.8 (the `search = none` row). The rest grows with the number of processes committing to the same store
+processes, blob catalog and queue directory in smaller groups (RESULTS.md, Findings). With 4 workers the mailbox rows
+are 2.4–2.7× one process.
 
 ## Haraka v4 with one process, and with the queue fixes
 
@@ -179,15 +210,19 @@ workers of ~230 MB each).
 - **Against KumoMTA** (durable): v4 relays 2.2× (2,731 vs 1,267), takes 1.5× the STARTTLS sessions (2,106 vs 1,362)
   and drains faster (KumoMTA's drain is bimodal here); KumoMTA uses less CPU per relayed message (2.1 vs 2.75 ms) and
   a fraction of the memory.
-- **Against Stalwart** (not durable): Stalwart accepts 26,000 msg/s and delivers 1,263 (1 account) and 7,125 (8
-  accounts) mailbox messages per second against v4's ~315 (one v4 process, with fsync). Its relay delivers 6,265 msg/s
-  to the sink, v4 without fsync 7,393.
-- **IMAP:** v4 sustains 798 imaptest commands/s without errors, Dovecot 150 (password hashing and fsync per change;
-  see Caveats); Stalwart's run is not comparable (errors).
+- **Against Stalwart** (mailbox; Stalwart does not sync): Stalwart accepts 24,134 (1 account) and 10,783 (8
+  accounts) msg/s and delivers 1,263 and 7,125 mailbox messages per second; v4 (4 workers, durable) accepts 872 and
+  1,004 and delivers 804 and 922, at 2.4–3.1× Stalwart's CPU per message and 1.0–1.8× its peak memory. Its relay
+  delivers 6,265 msg/s to the sink, v4 without fsync 7,393.
+- **IMAP:** through the daemon with password hashing, v4 sustains 739 imaptest commands/s with 16 workers (one
+  `\Recent` error per run) and 466 with one process (no errors); Dovecot 150. v4 uses more CPU per command (10.9 vs
+  8.9 ms) and 2.8 GB against Dovecot's 111 MB. Stalwart's run is not comparable (errors).
 - **Publishable?** Against v3 and KumoMTA, yes, in every relay, STARTTLS and drain row, and against Postfix in STARTTLS
-  and drain (a tie); not against Postfix's durable relay rate, nor in memory, nor in the mailbox rows (one v4 process;
-  Stalwart does not sync). The mailbox rows need the partitioned workers measured with the store (bench/mailbox
-  `--nodes`) and the mailbox path's CPU per message (RESULTS.md Findings).
+  and drain (a tie); not against Postfix's durable relay rate, nor in memory. The mailbox rows are now like for like in
+  method (every core, full-text indexing, the same load) except durability, which favours Stalwart; Stalwart leads
+  them. The IMAP row against Dovecot is like for like in method (the daemon, hashed passwords, every core); with
+  workers it has one conformance error per run until the `\Recent` bug is fixed, so the one-process row (466
+  commands/s, no errors) is the clean one to quote.
 
 ## Caveats (what favours whom)
 
@@ -198,16 +233,18 @@ workers of ~230 MB each).
 - **Logging differs.** Haraka v3 and v4 log at `warn`; Postfix, Stalwart and Dovecot log every message at their
   defaults; KumoMTA writes no delivery logs. This favours Haraka and KumoMTA. (v4 at `info`: +3–10 % CPU per message,
   RESULTS.md.)
-- **Haraka v4's mailbox rows use one SMTP/deliver process** (`nodes=0`, plus 2 store processes); the other servers use
-  every core. v4's multi-worker mode does not work well with the SQLite store yet (RESULTS.md, Linux section). This
-  disfavours v4.
+- **v4's mailbox rows use 4 workers** (`nodes=4`, 4 store processes): with 8 or 16 they were slower (the settings
+  table). Each worker runs its own FTS5 index process, all writing one index.
 - **v4's outbound drain starts from a pre-filled queue** (no `hold` that works with workers); the others are filled
   over SMTP while held. `drain_s` counts from the first delivery for every server, so the start-up does not count; the
   `inject` metric is missing for v4.
-- **v4's IMAP row runs `conformance/imap/server.ts`**, the IMAP session over store-sqlite + FTS5 in one process, not
-  the whole `haraka` daemon; its SASL is a fixture (plaintext passwords), while Dovecot and Stalwart hash passwords
-  with Argon2id at every LOGIN (imaptest logs in and out continuously). This favours v4.
-- Full-text indexing is on in Stalwart, Dovecot and v4 (FTS5).
+- **Password hashing differs:** v4 scrypt (N = 2^15, `auth.ini scrypt_cost` 15, its default), Dovecot and Stalwart
+  Argon2id with their defaults; all three verify the hash at every LOGIN, and imaptest logs in and out continuously,
+  so the hash's cost is part of every IMAP row.
+- **Memory:** the relay, STARTTLS and drain rows ran before P17–P19 (DECISIONS.md: young-generation cap for workers,
+  outbound deadline timers, mailauth loaded on demand); in a Linux container they cut a relay worker's peak from
+  ~230 MB to ~105 MB (RESULTS.md, Memory). The mailbox and IMAP rows include them.
+- Full-text indexing is on in Stalwart, Dovecot and v4 (FTS5) in the mailbox and IMAP rows.
 - KumoMTA relays a multi-recipient message as one delivery per recipient; every bench message has one recipient.
 - The relays deliver to the sink in cleartext; the TLS rows measure inbound STARTTLS only.
 - One instance type, network storage (gp3). Local NVMe, more cores or another CPU would move the numbers, and not
@@ -216,16 +253,20 @@ workers of ~230 MB each).
 
 ## Spend
 
-Six runs, 2 × c7i.4xlarge each (USD 0.714/h): USD 0.23 (aborted, a user-data bug), 1.14 (the suite), 4.16 (this
-comparison), 0.78, 0.64 and 0.61 (the Haraka runs above); USD 7.56 in all, plus a few cents of gp3. Every instance,
-volume, security group, placement group and key pair was deleted; `describe-instances` with tag
-`Project=haraka-v4-bench` returned none after each run.
+Eight runs, 2 × c7i.4xlarge each (USD 0.714/h): USD 0.23 (aborted, a user-data bug), 1.14 (the suite), 4.16 (this
+comparison), 0.78, 0.64 and 0.61 (the Haraka runs above), 0.19 (hv4b-20261202T050639Z: stopped after its first
+setting by a run.sh bug, now fixed) and 1.40 (hv4b-20261202T052246Z, the mailbox and IMAP rows); USD 9.15 in all, plus
+a few cents of gp3. Every instance, volume, security group, placement group and key pair was deleted;
+`describe-instances` with tag `Project=haraka-v4-bench` returned none after each run.
 
 ## Re-run
 
 ```sh
 AWS_PROFILE=… AWS_REGION=… BENCH_STEPS=compare bench/ec2/run.sh
 # one server or row: BENCH_COMPARE_ENV="SERVERS='haraka-v4' ROWS='relay-2k-c50' REPS=3 HARAKA_NODES=0"
+# several settings in one run: one line each, with LABEL (the mailbox and IMAP rows above):
+#   SERVERS=haraka-v4 ROWS='mailbox-1 mailbox-8' HARAKA_NODES=4 STORE_PROCESSES=4 LABEL=-n4-sp4
+#   SERVERS=haraka-v4 ROWS=imap-stress HARAKA_NODES=cpus STORE_PROCESSES=4 LABEL=-n16
 ```
 
 Raw samples: [results/ec2-compare/](results/ec2-compare/) (`samples-<run>.jsonl`).
