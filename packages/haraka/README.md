@@ -42,7 +42,8 @@ supervisor plus `nodes` workers) and runs the SMTP session itself.
   listener (the protocol listeners and the shared HTTP listener) binds through `@haraka/wire` `listenTcp`, so each
   worker binds every port. With `store` in `services`, the supervisor runs the SQLite store processes and the hub of
   the `in-process` notifier once; the workers connect to them (`startSharedStore`). `driver = memory` and
-  `[processes] count = 0` are refused with `nodes` > 0.
+  `[processes] count = 0` are refused with `nodes` > 0. Each worker's FS queue is a partition: it leases and watches
+  only the items whose id hashes to it (`@haraka/queue` `partition`).
 - Crash containment: a plugin crash is a 4xx; an unhandled rejection is logged at crit and counted
   (`haraka_unhandled_rejections_total`); an uncaught exception exits for the supervisor to restart.
 - Drain order: protocol services drain beside their listeners (SMTP 421, IMAP/ManageSieve BYE), the rest in reverse
