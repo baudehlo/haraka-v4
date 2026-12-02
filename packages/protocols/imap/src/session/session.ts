@@ -98,6 +98,8 @@ export interface ImapSettings {
   readonly disabled: readonly string[]
   /** RFC 9698 JMAPACCESS: the JMAP session URL, when JMAP is served. */
   readonly jmapUrl: string | null
+  /** RFC 6785 §3.1 IMAPSIEVE: ManageSieve URL (`sieve://host[:port]`), or null for `sieve://<hostname>`. */
+  readonly sieveUrl: string | null
   /** Pages of messages a FETCH or SEARCH result is sent in (08 §7 "one page" per turn). */
   readonly pageSize: number
   /** RFC 2342 prefixes of other users' and shared accounts (`imap.ini [namespace]`, SH22). */
@@ -127,6 +129,7 @@ export const defaultSettings: ImapSettings = {
   urlauth: true,
   disabled: [],
   jmapUrl: null,
+  sieveUrl: null,
   pageSize: 500,
   namespaces: DEFAULT_NAMESPACES,
 }
@@ -512,7 +515,11 @@ export class ImapSession {
     if (s.thread) caps.push('THREAD=ORDEREDSUBJECT', 'THREAD=REFERENCES')
     caps.push('PARTIAL', 'PREVIEW')
     if (s.acl) caps.push('ACL', 'RIGHTS=texk')
-    if (s.metadata) caps.push('METADATA', 'METADATA-SERVER', 'LIST-METADATA')
+    if (s.metadata) {
+      caps.push('METADATA', 'METADATA-SERVER', 'LIST-METADATA')
+      if (!s.disabled.includes('IMAPSIEVE') && this.#imapSieveRunner())
+        caps.push(`IMAPSIEVE=${s.sieveUrl ?? `sieve://${s.hostname}`}`)
+    }
     caps.push('OBJECTID', 'MULTIAPPEND', 'WITHIN', 'SAVEDATE', 'REPLACE', 'CATENATE', 'UIDBATCHES')
     if (s.uidonly) caps.push('UIDONLY')
     if (s.multisearch) caps.push('MULTISEARCH')
@@ -2296,7 +2303,7 @@ export class ImapSession {
     changedFlags?: readonly string[],
   ): Promise<void> {
     if (!uids.length || !this.#identity) return
-    const runner = typeof this.#deps.imapSieve === 'function' ? this.#deps.imapSieve() : this.#deps.imapSieve
+    const runner = this.#imapSieveRunner()
     if (!runner) return
     const user = this.#identity.username
     const email = user.includes('@') ? user : null
@@ -2320,6 +2327,10 @@ export class ImapSession {
     } catch (err) {
       this.#log.warn(`imapsieve ${cause} failed: ${(err as Error).message}`)
     }
+  }
+
+  #imapSieveRunner(): ImapSieveRunner | undefined {
+    return typeof this.#deps.imapSieve === 'function' ? this.#deps.imapSieve() : this.#deps.imapSieve
   }
 
   async #copy(cmd: Cmd<'COPY' | 'MOVE'>): Promise<Reply> {

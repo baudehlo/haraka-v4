@@ -147,4 +147,84 @@ describe('IMAP session imapsieve triggers (RFC 6785)', () => {
       await sh.close()
     }
   })
+
+  it('advertises IMAPSIEVE=<url> in CAPABILITY only when imapSieve and metadata are active (RFC 6785 §3.1)', async () => {
+    const noop: ImapSieveRunner = { handle: async () => undefined }
+
+    // With imapSieve wired: default sieve://<hostname>
+    const sDefault = await startImap({
+      imapSieve: () => noop,
+      settings: { hostname: 'mail.example.com' },
+      users: { alice: 'pw' },
+    })
+    try {
+      const c = new RawImap(sDefault.port)
+      try {
+        await c.greeting
+        assert.match((await c.run('LOGIN alice pw')).at(-1) as string, /OK/)
+        const cap = (await c.run('CAPABILITY'))[0] as string
+        assert.match(cap, / IMAPSIEVE=sieve:\/\/mail\.example\.com(?:\s|$)/)
+      } finally {
+        c.close()
+      }
+    } finally {
+      await sDefault.close()
+    }
+
+    // With custom sieveUrl
+    const sCustom = await startImap({
+      imapSieve: noop,
+      settings: { sieveUrl: 'sieve://sieve.example.com:4190' },
+      users: { alice: 'pw' },
+    })
+    try {
+      const c = new RawImap(sCustom.port)
+      try {
+        await c.greeting
+        assert.match((await c.run('LOGIN alice pw')).at(-1) as string, /OK/)
+        const cap = (await c.run('CAPABILITY'))[0] as string
+        assert.match(cap, / IMAPSIEVE=sieve:\/\/sieve\.example\.com:4190(?:\s|$)/)
+      } finally {
+        c.close()
+      }
+    } finally {
+      await sCustom.close()
+    }
+
+    // Without imapSieve: omitted
+    const sNone = await startImap({ users: { alice: 'pw' } })
+    try {
+      const c = new RawImap(sNone.port)
+      try {
+        await c.greeting
+        assert.match((await c.run('LOGIN alice pw')).at(-1) as string, /OK/)
+        const cap = (await c.run('CAPABILITY'))[0] as string
+        assert.doesNotMatch(cap, /IMAPSIEVE=/)
+      } finally {
+        c.close()
+      }
+    } finally {
+      await sNone.close()
+    }
+
+    // With metadata disabled or IMAPSIEVE in disabled list: omitted
+    const sDisabled = await startImap({
+      imapSieve: noop,
+      settings: { disabled: ['IMAPSIEVE'] },
+      users: { alice: 'pw' },
+    })
+    try {
+      const c = new RawImap(sDisabled.port)
+      try {
+        await c.greeting
+        assert.match((await c.run('LOGIN alice pw')).at(-1) as string, /OK/)
+        const cap = (await c.run('CAPABILITY'))[0] as string
+        assert.doesNotMatch(cap, /IMAPSIEVE=/)
+      } finally {
+        c.close()
+      }
+    } finally {
+      await sDisabled.close()
+    }
+  })
 })
