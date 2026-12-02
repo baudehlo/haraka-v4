@@ -153,6 +153,7 @@ describe('bench suite: areas', () => {
       if (o.accounts === 8) throw new Error('store down')
       return {
         accounts: 1,
+        nodes: 0,
         storeProcesses: 2,
         accepted: 10,
         delivered: 10,
