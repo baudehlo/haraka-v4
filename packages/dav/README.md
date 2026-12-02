@@ -35,6 +35,7 @@ store it reads.
 
 ## Public API
 
+- `@haraka/dav/config`: `davConfigShape` alone (no runtime imports), for the store service reading `dav.ini`.
 - Service: `service` (`davService()`), `davService(options?)` (seams `parser`, `expander`, `imip`, `now`). Needs
   `sharingServiceRef` and `groupwareServiceRef` (the scheduler delivers as the system); uses `webAuthServiceRef` or
   `directoryServiceRef` (also for grantee names, the directory book and delegates' Sender addresses). HTTP mounts: `/dav` (`user`), the

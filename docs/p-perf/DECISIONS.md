@@ -192,3 +192,15 @@ directory made `listen` fail with a bare EINVAL naming only the path. Alternativ
 the temp directory) when the configured one is too long; that moves the sockets out of the install's directory (other
 permissions, cleanup, two installs to tell apart), and `socket_dir` already lets the operator choose. Change:
 `unixSocket` in packages/haraka/src/store-service.ts.
+
+## P22. Store drivers and `@haraka/dav` load only when configured
+
+The store service imports `@haraka/blob-s3`, `@haraka/store-postgres` and `@haraka/search-postgres` when store.ini
+selects them, and reads `dav.ini`'s shape from `@haraka/dav/config` (a new subpath export with no runtime imports);
+the server builds the `@haraka/dav` service and the `imip` plugin from dynamic imports, when `config/services` or
+`config/plugins` names them. Measured idle in a Linux container (one process, 4 starts each, median anonymous
+memory): relay instance 92 → 88.5 MB, mailbox instance (SQLite, FTS5) 91 → 84.5 MB. Smaller than hoped: the
+third-party libraries are 4–5 MB each (pg, ldapts and jose are still loaded by `@haraka/auth`'s index, which every
+process imports), and most of a worker is the code of the packages it uses. Alternative: one lazy entry per service
+package in the composition (each service already loads through `config/services`; the cost is the shared packages
+they import). Change: `store-service.ts` and `create-server.ts` (`lazyPlugins`, the `@haraka/dav` builtin).

@@ -1,12 +1,11 @@
 import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
-import { createS3BlobStore } from '@haraka/blob-s3'
 import { type ConfigLoader, type Infer, schema } from '@haraka/config'
 import { type AccountId, type Cancellable, HarakaError } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'
-import { davConfigShape } from '@haraka/dav'
+import { davConfigShape } from '@haraka/dav/config'
 import { groupwareParser, groupwareServiceRef, indexWindow } from '@haraka/groupware'
 import {
   type BlobStore,
@@ -31,7 +30,6 @@ import {
   storeConfigShape,
   storeServiceRef,
 } from '@haraka/store'
-import { createPostgresDriver, createPostgresNotifier } from '@haraka/store-postgres'
 import {
   createSqliteDriver,
   createSqliteShareIndex,
@@ -43,10 +41,11 @@ import {
 } from '@haraka/store-sqlite'
 import { createIpcNotifier, createIpcNotifierHub } from '@haraka/notify'
 import { createFts5SearchIndex, startFts5Process } from '@haraka/search-fts5'
-import { createPostgresSearchIndex } from '@haraka/search-postgres'
 import type { HarakaService, ServiceContext } from './service.ts'
 import { supervisedWorker } from './supervisor.ts'
 
+// blob-s3, store-postgres and search-postgres are imported only when store.ini selects them: a worker without them
+// does not load their code (docs/p-perf/DECISIONS.md P22)
 const storeShape = {
   ...storeConfigShape,
   sqlite: { dir: 'string=store/accounts', fullfsync: 'bool=false' },
@@ -202,7 +201,7 @@ async function searchIndex(
     case 'fts5-inline':
       return createFts5SearchIndex({ dir: dir(cfg.search.dir) })
     case 'postgres':
-      return createPostgresSearchIndex({
+      return (await import('@haraka/search-postgres')).createPostgresSearchIndex({
         connectionString: cfg.search.url ?? postgresUrl(cfg, 'search'),
         schema: cfg.search.schema,
         ranking: cfg.search.ranking,
@@ -214,10 +213,11 @@ async function searchIndex(
   }
 }
 
-function s3Blobs(cfg: StoreSettings): BlobStore {
+async function s3Blobs(cfg: StoreSettings): Promise<BlobStore> {
   const s3 = cfg.s3
   if (!s3.endpoint || !s3.bucket || !s3.access_key_id || !s3.secret_access_key)
     throw invalid('blob = s3 needs [s3] endpoint, bucket, access_key_id and secret_access_key')
+  const { createS3BlobStore } = await import('@haraka/blob-s3')
   return createS3BlobStore({
     endpoint: s3.endpoint,
     bucket: s3.bucket,
@@ -323,6 +323,7 @@ export async function storeService(
         }
         break
       case 'postgres': {
+        const { createPostgresDriver } = await import('@haraka/store-postgres')
         const pg = createPostgresDriver({
           connectionString: postgresUrl(cfg, 'driver'),
           schema: cfg.postgres.schema,
@@ -357,7 +358,7 @@ export async function storeService(
           : cfg.main.blob === 'fs'
             ? await createFsBlobStore({ dir: dir(cfg.fs.dir) })
             : cfg.main.blob === 's3'
-              ? s3Blobs(cfg)
+              ? await s3Blobs(cfg)
               : await registered('blob', cfg.main.blob, drivers.blobStore, raw)
     closers.push(() => closeOf(blobs))
     const search = await searchIndex(cfg, dir, drivers, raw)
@@ -368,7 +369,10 @@ export async function storeService(
           ? createIpcNotifier({ socketPath: sharedPaths(cfg, base).notifier() })
           : createInProcessNotifier()
         : cfg.main.notifier === 'postgres'
-          ? createPostgresNotifier({ connectionString: postgresUrl(cfg, 'notifier'), channel: cfg.postgres.channel })
+          ? (await import('@haraka/store-postgres')).createPostgresNotifier({
+              connectionString: postgresUrl(cfg, 'notifier'),
+              channel: cfg.postgres.channel,
+            })
           : await registered('notifier', cfg.main.notifier, drivers.notifier, raw)
     closers.push(() => notifier.close())
     const specialUse = new Map(DEFAULT_MAILBOXES.map((m) => [m.name.toLowerCase(), m.specialUse]))
