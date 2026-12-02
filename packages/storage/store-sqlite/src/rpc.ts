@@ -2,10 +2,14 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { AccountId, Cancellable, PrincipalId } from '@haraka/core'
+import type { AccountId, BlobId, Cancellable, PrincipalId } from '@haraka/core'
 import {
   type AccountDriver,
   type AccountOpenOptions,
+  type BlobStore,
+  type BlobWriter,
+  type BlobWriteResult,
+  bytesStream,
   type DriverCapabilities,
   type GroupwareAccountDriver,
   type GroupwareDriver,
@@ -13,7 +17,7 @@ import {
   type MailStoreDriver,
   StoreError,
 } from '@haraka/store'
-import { decode, encode, fromWire, LineReader, toWire, type WireError } from './codec.ts'
+import { decode, encode, fromWire, toWire, type WireError } from './codec.ts'
 
 /** AccountDriver methods that return an AsyncIterable of pages; the rest return one value. */
 const STREAMS = new Set(['meta', 'changedUids', 'blobs'])
@@ -68,6 +72,9 @@ const GW_CALLS = [
   'putSharing',
 ] as const
 const GW = 'gw.'
+const BLOB = 'blob.'
+/** Blobs up to this size travel in one `blob.put` frame; larger ones stream chunk by chunk. */
+const STREAM_THRESHOLD = 512 * 1024
 
 interface Request {
   readonly id: number
@@ -82,6 +89,61 @@ type Reply =
   | { readonly id: number; readonly page: unknown }
   | { readonly id: number; readonly end: true }
   | { readonly id: number; readonly err: WireError }
+
+interface ReplyFrame {
+  readonly reply: Reply
+  readonly bin: Buffer | null
+}
+
+/**
+ * Length-prefixed binary frame: `[u32be jsonLen][u32be binLen][json UTF-8][raw binary]`. Carries raw message and
+ * blob octets without base64 expansion or JSON string escaping.
+ */
+function encodeFrame(header: string, bin?: Uint8Array | null): Buffer {
+  const jsonBuf = Buffer.from(header, 'utf8')
+  const binLen = bin?.byteLength ?? 0
+  const head = Buffer.allocUnsafe(8)
+  head.writeUInt32BE(jsonBuf.byteLength, 0)
+  head.writeUInt32BE(binLen, 4)
+  return binLen === 0 ? Buffer.concat([head, jsonBuf]) : Buffer.concat([head, jsonBuf, bin as Uint8Array])
+}
+
+/** Splits a socket byte stream into `(headerJson, optionalBinary)` frames. */
+export class FrameReader {
+  #chunks: Buffer[] = []
+  #length = 0
+
+  push(chunk: Buffer, onFrame: (header: string, bin: Buffer | null) => void): void {
+    this.#chunks.push(chunk)
+    this.#length += chunk.length
+    while (this.#length >= 8) {
+      const buf = this.#chunks.length === 1 ? (this.#chunks[0] as Buffer) : Buffer.concat(this.#chunks, this.#length)
+      const jsonLen = buf.readUInt32BE(0)
+      const binLen = buf.readUInt32BE(4)
+      const total = 8 + jsonLen + binLen
+      if (buf.length < total) {
+        this.#chunks = [buf]
+        return
+      }
+      const header = buf.toString('utf8', 8, 8 + jsonLen)
+      const bin =
+        binLen > 0
+          ? buf.length === total
+            ? buf.subarray(8 + jsonLen, total)
+            : Buffer.from(buf.subarray(8 + jsonLen, total))
+          : null
+      if (buf.length === total) {
+        this.#chunks = []
+        this.#length = 0
+      } else {
+        const rest = buf.subarray(total)
+        this.#chunks = [rest]
+        this.#length = rest.length
+      }
+      onFrame(header, bin)
+    }
+  }
+}
 
 /**
  * An account opened for a sharee travels as one key, `account NUL principal NUL seen`, so each scope has its own
@@ -100,13 +162,20 @@ export function shardOf(account: AccountId, count: number): number {
   return createHash('sha256').update(account).digest().readUInt32BE(0) % count
 }
 
+export interface ServeDriverOptions {
+  /** Exclusive blob-pack shard owned by this store process (when store.ini selects `blob = pack`). */
+  readonly blobs?: BlobStore
+}
+
 /**
- * Serves a MailStoreDriver on a unix socket: one connection per protocol process, requests multiplexed by id.
- * Paged reads are pulled page by page (`$next`), so a slow reader never makes the store process buffer a mailbox.
+ * Serves a MailStoreDriver (and optional shard BlobStore) on a unix socket: one connection per protocol process,
+ * requests multiplexed by id. Paged reads and blob streams are pulled chunk by chunk (`$next`), so a slow reader
+ * never makes the store process buffer a mailbox or large attachment.
  */
 export function serveDriver(
   driver: MailStoreDriver & { readonly groupware?: GroupwareDriver },
   socketPath: string,
+  opts: ServeDriverOptions = {},
 ): Promise<net.Server> {
   const accounts = new Map<AccountId, AccountDriver>()
   const gwAccounts = new Map<AccountId, GroupwareAccountDriver>()
@@ -121,16 +190,18 @@ export function serveDriver(
   const account = async (key: AccountId) => {
     let d = accounts.get(key)
     if (!d) {
-      const { account: id, opts } = scopeOf(key)
-      d = await driver.open(id, undefined, opts)
+      const { account: id, opts: openOpts } = scopeOf(key)
+      d = await driver.open(id, undefined, openOpts)
       accounts.set(key, d)
     }
     return d
   }
   const server = net.createServer((socket) => {
     const streams = new Map<number, AsyncIterator<unknown>>()
-    const write = lineWriter(socket)
-    const send = (r: Reply) => write(`${encode(r)}\n`)
+    const binStreams = new Map<number, AsyncIterator<Uint8Array>>()
+    const writers = new Map<number, BlobWriter>()
+    const write = frameWriter(socket)
+    const send = (r: Reply, bin?: Uint8Array | null) => write(encodeFrame(encode(r), bin))
     const pull = async (id: number) => {
       const it = streams.get(id) as AsyncIterator<unknown>
       try {
@@ -144,27 +215,108 @@ export function serveDriver(
         send({ id, err: toWire(err) })
       }
     }
-    const handle = async (req: Request) => {
-      if (req.m === '$next') return pull(req.id)
+    const pullBin = async (id: number) => {
+      const it = binStreams.get(id) as AsyncIterator<Uint8Array>
+      try {
+        const step = await it.next()
+        if (step.done) {
+          binStreams.delete(id)
+          send({ id, end: true })
+        } else send({ id, page: true }, step.value)
+      } catch (err) {
+        binStreams.delete(id)
+        send({ id, err: toWire(err) })
+      }
+    }
+    const handleBlob = async (req: Request, bin: Buffer | null) => {
+      const b = opts.blobs
+      if (!b) throw new StoreError('BLOB_IO', 'store process has no blob shard')
+      const m = req.m.slice(BLOB.length)
+      switch (m) {
+        case 'put': {
+          const w = b.writer()
+          try {
+            if (bin?.byteLength) await w.write(bin)
+            return send({ id: req.id, ok: await w.commit() })
+          } catch (err) {
+            await w.abort().catch(() => undefined)
+            throw err
+          }
+        }
+        case 'begin':
+          writers.set(req.id, b.writer())
+          return send({ id: req.id, ok: null })
+        case 'chunk': {
+          const w = writers.get(req.p[0] as number)
+          if (!w) throw new StoreError('BLOB_IO', 'blob writer is not open')
+          if (bin?.byteLength) await w.write(bin)
+          return send({ id: req.id, ok: null })
+        }
+        case 'commit': {
+          const wid = req.p[0] as number
+          const w = writers.get(wid)
+          writers.delete(wid)
+          if (!w) throw new StoreError('BLOB_IO', 'blob writer is not open')
+          return send({ id: req.id, ok: await w.commit() })
+        }
+        case 'abort': {
+          const wid = req.p[0] as number
+          const w = writers.get(wid)
+          writers.delete(wid)
+          await w?.abort()
+          return send({ id: req.id, ok: null })
+        }
+        case 'get': {
+          const [id, range] = req.p as [BlobId, { readonly start: number; readonly end: number } | undefined]
+          const s = await b.get(id, range)
+          binStreams.set(req.id, s[Symbol.asyncIterator]())
+          return pullBin(req.id)
+        }
+        case 'has':
+          return send({ id: req.id, ok: await b.has(req.p[0] as BlobId) })
+        case 'size':
+          return send({ id: req.id, ok: await b.size(req.p[0] as BlobId) })
+        case 'delete':
+          await b.delete(req.p[0] as BlobId)
+          return send({ id: req.id, ok: null })
+        case 'list':
+          streams.set(req.id, b.list()[Symbol.asyncIterator]())
+          return pull(req.id)
+        default: {
+          const [victims, graceMs] = req.p as [readonly BlobId[], number]
+          const drop = new Set(victims)
+          return send({ id: req.id, ok: await b.sweep((id) => !drop.has(id), { graceMs }) })
+        }
+      }
+    }
+    const handle = async (req: Request, bin: Buffer | null) => {
+      if (req.m === '$next') return binStreams.has(req.id) ? pullBin(req.id) : pull(req.id)
       if (req.m === '$return') {
+        const bit = binStreams.get(req.id)
+        if (bit) {
+          binStreams.delete(req.id)
+          await bit.return?.()
+          return
+        }
         await streams.get(req.id)?.return?.()
         streams.delete(req.id)
         return
       }
       try {
+        if (req.a === null && req.m.startsWith(BLOB)) return await handleBlob(req, bin)
         if (req.a === null && req.m.startsWith(GW)) {
           const g = driver.groupware as GroupwareDriver
           if (req.m === 'gw.accounts') {
             streams.set(req.id, g.accounts()[Symbol.asyncIterator]())
             return pull(req.id)
           }
-          const account = req.p[0] as AccountId
+          const acct = req.p[0] as AccountId
           if (req.m === 'gw.open') {
-            await groupware(account, req.p[1] as Parameters<GroupwareDriver['open']>[1])
+            await groupware(acct, req.p[1] as Parameters<GroupwareDriver['open']>[1])
             return send({ id: req.id, ok: null })
           }
-          gwAccounts.delete(account)
-          await g.deleteAccount(account)
+          gwAccounts.delete(acct)
+          await g.deleteAccount(acct)
           return send({ id: req.id, ok: null })
         }
         if (req.a !== null && req.m.startsWith(GW)) {
@@ -205,13 +357,18 @@ export function serveDriver(
         send({ id: req.id, err: toWire(err) })
       }
     }
-    const lines = new LineReader()
-    socket.setEncoding('utf8')
-    socket.on('data', (chunk: string) => lines.push(chunk, (line) => void handle(decode(line) as Request)))
+    const frames = new FrameReader()
+    socket.on('data', (chunk: Buffer) =>
+      frames.push(chunk, (header, bin) => void handle(decode(header) as Request, bin)),
+    )
     socket.on('error', () => socket.destroy())
     socket.on('close', () => {
       for (const it of streams.values()) void it.return?.()
       streams.clear()
+      for (const it of binStreams.values()) void it.return?.()
+      binStreams.clear()
+      for (const w of writers.values()) void w.abort().catch(() => undefined)
+      writers.clear()
     })
   })
   fs.rmSync(socketPath, { force: true })
@@ -237,10 +394,23 @@ export function lineWriter(socket: Pick<net.Socket, 'write'>): (line: string) =>
   }
 }
 
+/** Coalesces binary RPC frames written during one loop turn into one `socket.write`, in order. */
+export function frameWriter(socket: Pick<net.Socket, 'write'>): (frame: Buffer) => void {
+  let queued: Buffer[] = []
+  return (frame) => {
+    if (queued.push(frame) > 1) return
+    setImmediate(() => {
+      const out = queued.length === 1 ? (queued[0] as Buffer) : Buffer.concat(queued)
+      queued = []
+      socket.write(out)
+    })
+  }
+}
+
 const unavailable = (why: string) => new StoreError('STORE_UNAVAILABLE', why, { temporary: true })
 
 interface Pending {
-  readonly resolve: (r: Reply) => void
+  readonly resolve: (r: ReplyFrame) => void
   readonly reject: (err: StoreError) => void
 }
 
@@ -249,7 +419,7 @@ class Connection {
   readonly path: string
   readonly connectTimeoutMs: number
   #socket: net.Socket | null = null
-  #write: ((line: string) => void) | null = null
+  #write: ((frame: Buffer) => void) | null = null
   #connecting: Promise<net.Socket> | null = null
   #next = 0
   readonly #pending = new Map<number, Pending>()
@@ -277,14 +447,13 @@ class Connection {
   async #ready(): Promise<net.Socket> {
     if (this.#socket) return this.#socket
     this.#connecting ??= this.#connect().then((s) => {
-      const lines = new LineReader()
-      s.setEncoding('utf8')
-      s.on('data', (chunk: string) =>
-        lines.push(chunk, (line) => {
-          const r = decode(line) as Reply
-          const p = this.#pending.get(r.id)
-          this.#pending.delete(r.id)
-          p?.resolve(r)
+      const frames = new FrameReader()
+      s.on('data', (chunk: Buffer) =>
+        frames.push(chunk, (header, bin) => {
+          const reply = decode(header) as Reply
+          const p = this.#pending.get(reply.id)
+          this.#pending.delete(reply.id)
+          p?.resolve({ reply, bin })
         }),
       )
       s.on('error', () => s.destroy())
@@ -295,7 +464,7 @@ class Connection {
         this.#pending.clear()
       })
       this.#socket = s
-      this.#write = lineWriter(s)
+      this.#write = frameWriter(s)
       return s
     })
     try {
@@ -305,13 +474,19 @@ class Connection {
     }
   }
 
-  /** Sends a request and waits for its first reply. */
-  async request(a: AccountId | null, m: string, p: readonly unknown[], id = ++this.#next): Promise<Reply> {
+  /** Sends a request (with optional binary payload) and waits for its first reply frame. */
+  async request(
+    a: AccountId | null,
+    m: string,
+    p: readonly unknown[],
+    id = ++this.#next,
+    bin?: Uint8Array | null,
+  ): Promise<ReplyFrame> {
     await this.#ready()
-    const write = this.#write as (line: string) => void
-    return new Promise<Reply>((resolve, reject) => {
+    const write = this.#write as (frame: Buffer) => void
+    return new Promise<ReplyFrame>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject })
-      write(`${encode({ id, a, m, p } satisfies Request)}\n`)
+      write(encodeFrame(encode({ id, a, m, p } satisfies Request), bin))
     })
   }
 
@@ -331,7 +506,7 @@ function result(r: Reply): unknown {
 
 async function* stream(conn: Connection, a: AccountId | null, m: string, p: readonly unknown[], signal?: Cancellable) {
   const id = conn.newId()
-  let r = await conn.request(a, m, p, id)
+  let r = (await conn.request(a, m, p, id)).reply
   let done = false
   try {
     for (;;) {
@@ -342,7 +517,7 @@ async function* stream(conn: Connection, a: AccountId | null, m: string, p: read
       }
       yield (r as { page: unknown }).page as never
       signal?.throwIfAborted()
-      r = await conn.request(a, '$next', [], id)
+      r = (await conn.request(a, '$next', [], id)).reply
     }
   } finally {
     if (!done) void conn.request(a, '$return', [], id).catch(() => undefined)
@@ -357,6 +532,56 @@ async function* gwStream<T>(pages: AsyncIterable<T>): AsyncGenerator<T> {
   }
 }
 
+/** Pulls raw binary chunks from a store-process blob stream; rejects before returning if the blob is missing. */
+async function blobGetStream(
+  conn: Connection,
+  id: BlobId,
+  range: { readonly start: number; readonly end: number } | undefined,
+  signal?: Cancellable,
+): Promise<ReadableStream<Uint8Array>> {
+  signal?.throwIfAborted()
+  const reqId = conn.newId()
+  const first = await conn.request(null, 'blob.get', range ? [id, range] : [id], reqId)
+  if ('err' in first.reply) throw fromWire(first.reply.err)
+  if ('end' in first.reply) return bytesStream(new Uint8Array(0))
+  let nextChunk: Uint8Array | null = first.bin ?? new Uint8Array(0)
+  let done = false
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (nextChunk !== null) {
+        const c = nextChunk
+        nextChunk = null
+        controller.enqueue(c)
+        return
+      }
+      if (signal?.aborted) {
+        done = true
+        void conn.request(null, '$return', [], reqId).catch(() => undefined)
+        controller.error(signal.reason)
+        return
+      }
+      const step = await conn.request(null, '$next', [], reqId)
+      if ('err' in step.reply) {
+        done = true
+        controller.error(fromWire(step.reply.err))
+        return
+      }
+      if ('end' in step.reply) {
+        done = true
+        controller.close()
+        return
+      }
+      controller.enqueue(step.bin ?? new Uint8Array(0))
+    },
+    async cancel() {
+      if (!done) {
+        done = true
+        await conn.request(null, '$return', [], reqId).catch(() => undefined)
+      }
+    },
+  })
+}
+
 export interface StoreClientOptions {
   /** One socket per store process, index = shard. */
   readonly sockets: readonly string[]
@@ -364,6 +589,8 @@ export interface StoreClientOptions {
   readonly name?: string
   /** How long a call waits for a restarting store process. */
   readonly connectTimeoutMs?: number
+  /** True when each store process owns a `blob-pack` shard (`client.blobs`). */
+  readonly blobs?: boolean
 }
 
 export interface StoreClient extends MailStoreDriver {
@@ -373,6 +600,8 @@ export interface StoreClient extends MailStoreDriver {
   checkpointFile(file: string): Promise<void>
   /** `SqliteDriver.groupware` in the store process owning each account. */
   readonly groupware: GroupwareDriver
+  /** Sharded `BlobStore` routed to the store process owning each account (present when `blobs: true`). */
+  readonly blobs?: BlobStore
 }
 
 /**
@@ -388,9 +617,10 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
     m: string,
     p: readonly unknown[],
     signal?: Cancellable,
+    bin?: Uint8Array | null,
   ) => {
     signal?.throwIfAborted()
-    return result(await conn.request(a, m, p)) as never
+    return result((await conn.request(a, m, p, undefined, bin)).reply) as never
   }
   /** Signals stay on this side: an AbortSignal cannot cross the socket. */
   const args = (p: readonly unknown[]) =>
@@ -430,10 +660,136 @@ export function createStoreClient(opts: StoreClientOptions): StoreClient {
     },
   }
 
+  const shardBlobStore = (conn: Connection): BlobStore => ({
+    name: 'pack',
+    writer(signal?: Cancellable): BlobWriter {
+      let chunks: Buffer[] = []
+      let size = 0
+      let writerId: number | null = null
+      let state: 'open' | 'done' = 'open'
+      const open = () => {
+        if (state !== 'open') throw new StoreError('BLOB_IO', 'blob writer already finished')
+      }
+      const abort = async () => {
+        state = 'done'
+        chunks = []
+        if (writerId !== null) {
+          const id = writerId
+          writerId = null
+          await call(conn, null, 'blob.abort', [id]).catch(() => undefined)
+        }
+      }
+      return {
+        async write(chunk) {
+          open()
+          signal?.throwIfAborted()
+          const buf = Buffer.from(chunk)
+          if (writerId !== null) {
+            await call(conn, null, 'blob.chunk', [writerId], signal, buf)
+            size += buf.length
+            return
+          }
+          chunks.push(buf)
+          size += buf.length
+          if (size > STREAM_THRESHOLD) {
+            const id = conn.newId()
+            result((await conn.request(null, 'blob.begin', [], id)).reply)
+            writerId = id
+            const initial = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, size)
+            chunks = []
+            await call(conn, null, 'blob.chunk', [writerId], signal, initial)
+          }
+        },
+        async commit(commitSignal?: Cancellable): Promise<BlobWriteResult> {
+          open()
+          try {
+            signal?.throwIfAborted()
+            commitSignal?.throwIfAborted()
+          } catch (reason) {
+            await abort()
+            throw reason
+          }
+          state = 'done'
+          if (writerId !== null) {
+            const id = writerId
+            writerId = null
+            return call(conn, null, 'blob.commit', [id], commitSignal)
+          }
+          const payload = chunks.length === 1 ? (chunks[0] as Buffer) : Buffer.concat(chunks, size)
+          chunks = []
+          return call(conn, null, 'blob.put', [], commitSignal, payload)
+        },
+        abort,
+      }
+    },
+    get: (id, range, signal) => blobGetStream(conn, id, range, signal),
+    has: (id, signal) => call(conn, null, 'blob.has', [id], signal),
+    size: (id, signal) => call(conn, null, 'blob.size', [id], signal),
+    delete: async (id, signal) => {
+      await call(conn, null, 'blob.delete', [id], signal)
+    },
+    list: (signal) => stream(conn, null, 'blob.list', [], signal) as AsyncIterable<readonly BlobId[]>,
+    async sweep(referenced, { graceMs }, signal) {
+      const victims: BlobId[] = []
+      for await (const page of stream(conn, null, 'blob.list', [], signal) as AsyncIterable<readonly BlobId[]>)
+        for (const id of page) if (!referenced(id)) victims.push(id)
+      return call(conn, null, 'blob.sweep', [victims, graceMs], signal)
+    },
+    close: async () => {},
+  })
+
+  const shardBlobs = opts.blobs ? conns.map(shardBlobStore) : null
+  const blobs: BlobStore | undefined = shardBlobs
+    ? {
+        name: 'pack',
+        forAccount: (account) => shardBlobs[shardOf(account, shardBlobs.length)] as BlobStore,
+        writer: (signal) => (shardBlobs[0] as BlobStore).writer(signal),
+        async get(id, range, signal) {
+          for (const s of shardBlobs) if (await s.has(id, signal)) return s.get(id, range, signal)
+          throw new StoreError('BLOB_NOT_FOUND', `blob ${id} not found`)
+        },
+        async has(id, signal) {
+          return (await Promise.all(shardBlobs.map((s) => s.has(id, signal)))).some(Boolean)
+        },
+        async size(id, signal) {
+          for (const s of shardBlobs) {
+            const n = await s.size(id, signal)
+            if (n !== null) return n
+          }
+          return null
+        },
+        async delete(id, signal) {
+          await Promise.all(shardBlobs.map((s) => s.delete(id, signal)))
+        },
+        async *list(signal) {
+          const seen = new Set<BlobId>()
+          for (const s of shardBlobs) {
+            for await (const page of s.list(signal)) {
+              const fresh = page.filter((id) => !seen.has(id))
+              for (const id of fresh) seen.add(id)
+              if (fresh.length) yield fresh
+            }
+          }
+        },
+        async sweep(referenced, sweepOpts, signal) {
+          let removed = 0
+          let bytes = 0
+          for (const s of shardBlobs) {
+            const r = await s.sweep(referenced, sweepOpts, signal)
+            removed += r.removed
+            bytes += r.bytes
+          }
+          return { removed, bytes }
+        },
+        close: async () => {},
+      }
+    : undefined
+
   return {
     name: opts.name ?? 'sqlite',
     capabilities: opts.capabilities,
     groupware,
+    ...(blobs ? { blobs } : {}),
     async open(account, signal, o) {
       const key = scopeKey(account, o)
       await call(connFor(account), null, 'open', [key], signal)

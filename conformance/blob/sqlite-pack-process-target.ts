@@ -12,13 +12,15 @@ const PROCESS = path.join(import.meta.dirname, '..', '..', 'packages', 'storage'
  * The production shape for new mail: a store process with fullfsync (what gets kill -9'd) under this protocol
  * process, which writes blobs to blob-pack. `syncViaStore`: blob-pack's segment fsyncs run in the store process.
  */
-export function packStoreProcessTarget(root: string, { syncViaStore = false } = {}): CrashTarget {
+export function packStoreProcessTarget(root: string, { syncViaStore = false, shardedPack = false } = {}): CrashTarget {
   const meta = path.join(root, 'meta')
   const blobDir = path.join(root, 'blobs')
   const socket = path.join(root, 'store.sock')
   return {
     async start() {
-      const child = fork(PROCESS, ['--dir', meta, '--socket', socket, '--fullfsync'], {
+      const args = ['--dir', meta, '--socket', socket, '--fullfsync']
+      if (shardedPack) args.push('--pack-dir', blobDir)
+      const child = fork(PROCESS, args, {
         stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
         // A killed child leaves an empty coverage file, which drops the whole coverage report.
         env: withoutCoverage(process.env),
@@ -27,11 +29,18 @@ export function packStoreProcessTarget(root: string, { syncViaStore = false } = 
         child.once('message', () => resolve())
         child.once('exit', (code) => reject(new Error(`store process exited ${code}`)))
       })
-      const driver = createStoreClient({ sockets: [socket], capabilities: SQLITE_CAPABILITIES, connectTimeoutMs: 100 })
-      const blobs = await createPackBlobStore({
-        dir: blobDir,
-        ...(syncViaStore ? { sync: (file: string) => driver.syncFile(file) } : {}),
+      const driver = createStoreClient({
+        sockets: [socket],
+        capabilities: SQLITE_CAPABILITIES,
+        connectTimeoutMs: 100,
+        blobs: shardedPack,
       })
+      const blobs =
+        driver.blobs ??
+        (await createPackBlobStore({
+          dir: blobDir,
+          ...(syncViaStore ? { sync: (file: string) => driver.syncFile(file) } : {}),
+        }))
       const svc = service({ driver, blobs })
       await svc.ensureAccount(ALICE)
       const store = await svc.open(ALICE)
@@ -47,7 +56,7 @@ export function packStoreProcessTarget(root: string, { syncViaStore = false } = 
     },
     async inspect() {
       const driver = createSqliteDriver({ dir: meta, fullfsync: true })
-      const blobs = await createPackBlobStore({ dir: blobDir })
+      const blobs = await createPackBlobStore({ dir: shardedPack ? path.join(blobDir, 'shard-0') : blobDir })
       return {
         driver,
         blobs,

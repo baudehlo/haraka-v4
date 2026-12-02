@@ -12,6 +12,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@haraka/blob-pack": "*",
     "@haraka/core": "*",
     "@haraka/groupware": "*",
     "@haraka/message-index": "*",

@@ -1,8 +1,14 @@
 import type net from 'node:net'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import { createPackBlobStore, type PackBlobStoreOptions } from '@haraka/blob-pack'
 import { createSqliteDriver } from './driver.ts'
 import { serveDriver, shardOf } from './rpc.ts'
+
+export type StorePackOptions = Pick<
+  PackBlobStoreOptions,
+  'dir' | 'segmentBytes' | 'spoolBytes' | 'batchBytes' | 'compactBelow' | 'pageSize'
+>
 
 export interface StoreProcessOptions {
   readonly dir: string
@@ -13,11 +19,14 @@ export interface StoreProcessOptions {
   readonly pageSize?: number
   readonly fullfsync?: boolean
   readonly fsync?: boolean
+  /** Exclusive blob-pack shard `<pack.dir>/shard-<index>/`, owned by this store process. */
+  readonly pack?: StorePackOptions
 }
 
 /**
  * A store process (08 §6.2): owns the accounts of one shard, one writer per account file, group commit, and serves
- * them on a unix socket. Returns a stop function that commits open groups and closes every file.
+ * them (and optionally its exclusive blob-pack shard) on a unix socket. Returns a stop function that commits open
+ * groups and closes every file.
  */
 export async function runStoreProcess(o: StoreProcessOptions): Promise<() => Promise<void>> {
   const driver = createSqliteDriver({
@@ -28,7 +37,16 @@ export async function runStoreProcess(o: StoreProcessOptions): Promise<() => Pro
     ...(o.fullfsync ? { fullfsync: true } : {}),
     ...(o.fsync === false ? { fsync: false } : {}),
   })
-  const server = await serveDriver(driver, o.socket)
+  const blobs = o.pack
+    ? await createPackBlobStore({
+        ...o.pack,
+        dir: path.join(o.pack.dir, `shard-${o.index}`),
+        sync: (file) => driver.syncFile(file),
+        ...(o.fsync === false ? { fsync: false } : {}),
+        exclusive: true,
+      })
+    : undefined
+  const server = await serveDriver(driver, o.socket, blobs ? { blobs } : undefined)
   const clients = new Set<net.Socket>()
   server.on('connection', (s: net.Socket) => {
     clients.add(s)
@@ -39,6 +57,7 @@ export async function runStoreProcess(o: StoreProcessOptions): Promise<() => Pro
     const closed = new Promise((r) => server.close(r))
     for (const s of clients) s.end(() => s.destroy())
     await closed
+    await blobs?.close()
     await driver.close()
   }
 }
@@ -55,10 +74,24 @@ export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOpti
       'page-size': { type: 'string' },
       fullfsync: { type: 'boolean', default: false },
       'no-fsync': { type: 'boolean', default: false },
+      'pack-dir': { type: 'string' },
+      'pack-segment-bytes': { type: 'string' },
+      'pack-spool-bytes': { type: 'string' },
+      'pack-batch-bytes': { type: 'string' },
+      'pack-compact-below': { type: 'string' },
     },
   })
   if (!values.dir || !values.socket)
     throw new Error('usage: process.ts --dir <data> --socket <path> [--index n --count n]')
+  const pack: StorePackOptions | undefined = values['pack-dir']
+    ? {
+        dir: path.resolve(values['pack-dir']),
+        ...(values['pack-segment-bytes'] === undefined ? {} : { segmentBytes: Number(values['pack-segment-bytes']) }),
+        ...(values['pack-spool-bytes'] === undefined ? {} : { spoolBytes: Number(values['pack-spool-bytes']) }),
+        ...(values['pack-batch-bytes'] === undefined ? {} : { batchBytes: Number(values['pack-batch-bytes']) }),
+        ...(values['pack-compact-below'] === undefined ? {} : { compactBelow: Number(values['pack-compact-below']) }),
+      }
+    : undefined
   return {
     dir: path.resolve(values.dir),
     socket: path.resolve(values.socket),
@@ -68,6 +101,7 @@ export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOpti
     ...(values['page-size'] === undefined ? {} : { pageSize: Number(values['page-size']) }),
     ...(values.fullfsync ? { fullfsync: true } : {}),
     ...(values['no-fsync'] ? { fsync: false } : {}),
+    ...(pack ? { pack } : {}),
   }
 }
 

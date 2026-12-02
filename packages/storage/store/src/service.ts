@@ -189,7 +189,9 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
       : undefined
   const threads = new ThreadAssigner()
 
-  async function indexFor(input: AppendInput, signal?: Cancellable): Promise<MessageIndex> {
+  const blobsFor = (account: AccountId): BlobStore => blobs.forAccount?.(account) ?? blobs
+
+  async function indexFor(account: AccountId, input: AppendInput, signal?: Cancellable): Promise<MessageIndex> {
     const meta = { blob: input.blob.id, internalDate: input.internalDate }
     const held = pending.get(input.blob.id)
     if (held) {
@@ -198,16 +200,28 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
     }
     // the blob came from another process or before a restart: rebuild from the stored bytes
     const builder = indexer.builder()
-    for await (const chunk of chunks(await blobs.get(input.blob.id, undefined, signal))) builder.push(chunk)
+    for await (const chunk of chunks(await blobsFor(account).get(input.blob.id, undefined, signal))) builder.push(chunk)
     return builder.end(meta)
   }
 
   async function newMessage(account: AccountId, input: AppendInput, signal?: Cancellable): Promise<NewMessage> {
     if (opts.maxMessageSize !== undefined && input.blob.size > opts.maxMessageSize)
       throw new StoreError('STORE_TOO_BIG', `message of ${input.blob.size} bytes is over the limit`)
-    if (!(await blobs.has(input.blob.id, signal)))
-      throw new StoreError('BLOB_NOT_FOUND', `blob ${input.blob.id} is not stored`)
-    const index = await indexFor(input, signal)
+    const accountBlobs = blobsFor(account)
+    if (!(await accountBlobs.has(input.blob.id, signal))) {
+      if (accountBlobs === blobs || !(await blobs.has(input.blob.id, signal)))
+        throw new StoreError('BLOB_NOT_FOUND', `blob ${input.blob.id} is not stored`)
+      // Cross-shard copy (sharing COPY/MOVE, JMAP Email/copy, streamed IMAP APPEND to a shared mailbox).
+      const writer = accountBlobs.writer(signal)
+      try {
+        for await (const chunk of chunks(await blobs.get(input.blob.id, undefined, signal))) await writer.write(chunk)
+        await writer.commit(signal)
+      } catch (err) {
+        await writer.abort()
+        throw err
+      }
+    }
+    const index = await indexFor(account, input, signal)
     return {
       blob: input.blob.id,
       index,
@@ -298,7 +312,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         }
       },
       async openPart(range, signal) {
-        const stream = await blobs.get(range.blob, { start: range.start, end: range.end }, signal)
+        const stream = await blobsFor(account).get(range.blob, { start: range.start, end: range.end }, signal)
         return range.decode ? decodeStream(range.encoding ?? '7bit', stream) : stream
       },
       async resolvePart(ref, signal) {
@@ -335,7 +349,7 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         return algorithm === 'ORDEREDSUBJECT' ? orderedSubject(input) : references(input)
       },
       blobWriter(signal): BlobWriter {
-        const writer = blobs.writer(signal)
+        const writer = blobsFor(account).writer(signal)
         const builder = indexer.builder()
         return {
           async write(chunk) {
@@ -526,9 +540,10 @@ export function createStoreService(opts: StoreServiceOptions): StoreService {
         const d = await driver.open(id, signal)
         try {
           problems.push(...(await d.verify(signal)).problems)
+          const accountBlobs = blobsFor(id)
           for await (const page of d.blobs(signal))
             for (const blob of page)
-              if (!(await blobs.has(blob, signal)))
+              if (!(await accountBlobs.has(blob, signal)))
                 problems.push({ code: 'blob-missing', detail: `${id} references ${blob}` })
         } finally {
           await d.close()

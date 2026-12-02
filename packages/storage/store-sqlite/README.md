@@ -21,8 +21,10 @@ socket.
 - The share index (`createSqliteShareIndex`): `sharing.sqlite` beside the account files, opened by every process.
 - Calendars and contacts (`SqliteGroupwareTables`) in the same account file, committed in the same groups as mail.
 - Store processes: `startStoreProcesses` forks N processes, shards accounts by hash, restarts a dead one on the same
-  socket; `createStoreClient` is the protocol-process driver (NDJSON RPC, multiplexed, pull-based paging, reconnect,
-  `STORE_UNAVAILABLE` for calls in flight); a per-user open travels as its own account key. No worker_threads.
+  socket; `createStoreClient` is the protocol-process driver (length-prefixed binary-framed RPC, multiplexed,
+  pull-based paging, reconnect, `STORE_UNAVAILABLE` for calls in flight); a per-user open travels as its own account
+  key. With `pack` configured, each store process `i` also owns an exclusive `@haraka/blob-pack` shard at
+  `<pack.dir>/shard-<i>/` and `client.blobs` exposes a sharded `BlobStore` routed by account. No worker_threads.
 - `verify` runs SQLite `integrity_check` and `foreign_key_check`.
 
 ## Public API
@@ -30,7 +32,7 @@ socket.
 - `createSqliteDriver(options)` → `SqliteDriver` (`stats()`, `syncFile(file)`, `groupware`); options `dir`,
   `pageSize`, `groupCommitMs`, `fullfsync`, `owns`.
 - `startStoreProcesses(options)` → `StoreProcesses` (`sockets`, `children()`, `client()`, `ready()`, `close()`);
-  options `dir`, `socketDir`, `count`, `groupCommitMs`, `pageSize`, `fullfsync`, `restart`.
+  options `dir`, `socketDir`, `count`, `groupCommitMs`, `pageSize`, `fullfsync`, `fsync`, `pack`, `restart`.
 - `createStoreClient`, `serveDriver`, `shardOf`, `runStoreProcess`, `parseStoreProcessArgs`; `storeSockets(socketDir,
   count)`, the shard sockets a client in another process (a worker of the server's supervisor) connects to.
 - `SqliteTables`, `SqliteGroupwareTables`, `GroupCommit`, `CommitRounds`, `SQLITE_CAPABILITIES`, `accountHash`,
@@ -57,7 +59,7 @@ The mail semantics are `@haraka/store`'s; this package adds none of its own.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/store`, `@haraka/message-index`, `@haraka/groupware`.
+- Depends on: `@haraka/blob-pack`, `@haraka/core`, `@haraka/store`, `@haraka/message-index`, `@haraka/groupware`.
 - Used by: `haraka` (the `store` service).
 
 ## Tests
