@@ -47,6 +47,15 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
   relay row (−3.7 % plain, −5.9 % STARTTLS, −1.7 % drain) with +12–15 % CPU and +400–675 MB peak memory, ruling out
   P17 as the cause of the `042105Z`→`131737Z` relay drop. COMPARISON.md, RESULTS.md and COMPETITORS.md updated.
 
+- p-ec2 verification (2026-12-02, run hv4b-20261202T221308Z, 55 min, USD 1.30): added `USE_DIST=1` compiled `dist/*.js`
+  staging to `bench/ec2/haraka-v4/run.sh` and measured current `main` (`4d7ee76d`, Levers 1–3 + compiled JS) across
+  relay, STARTTLS, drain, mailbox (`n8-sp8`, `n16-sp8`, `n4-sp4`, durable + `nofsync`), and IMAP (57/57 samples, 0
+  errors, 0 undelivered). Best 16-vCPU mailbox topology `n8-sp8`: durable 1,655 / 1,964 msg/s (beating non-syncing
+  Stalwart's 1,263 on 1-account), `nofsync` 3,110 / 3,974 msg/s (2.46× / 0.56× Stalwart; `n4-sp4` 3,150 at Stalwart's
+  exact 1.61 ms/msg CPU; `n16-sp8` 4,053 on 8-account). Relay 2,757 / 7,747, STARTTLS 2,175 / 3,092, drain 9,355 /
+  15,072 msg/s; IMAP 671 cmd/s with peak RAM 2,829 → 2,011 MB (−818 MB). COMPARISON.md, RESULTS.md and COMPETITORS.md
+  updated.
+
 ## Not fixed (owners named in RESULTS Findings)
 
 - CPU per mailbox message still grows with workers (container: 2.3 ms at one, 5.9 at 16): blob-pack catalog batches
@@ -80,7 +89,8 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
 | hv4b-20261202T052246Z (v4 mailbox and IMAP settings) | 2 × c7i.4xlarge | 59 min | USD 1.40 |
 | hv4b-20261202T131737Z (v4 rows on main with every fix: mailbox, relay, drain, IMAP) | 2 × c7i.4xlarge | 48 min | USD 1.14 |
 | hv4b-20261202T173952Z (`haraka-v4-nofsync` mailbox n16/n4 + relay semi-space-64 check) | 2 × c7i.4xlarge | 30 min | USD 0.71 |
-| **total** | | | **USD 11.00** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
+| hv4b-20261202T221308Z (`4d7ee76d` Levers 1–3 + `USE_DIST=1` compiled JS: relay, mailbox n8/n16/n4, IMAP) | 2 × c7i.4xlarge | 55 min | USD 1.30 |
+| **total** | | | **USD 12.30** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
 
 ## Re-run
 
