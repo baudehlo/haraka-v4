@@ -105,3 +105,11 @@ from waiting, not the closure from being retained). Change: packages/wire/src/so
 call and a 5 MB base64 body has ~70,000 lines; String#indexOf is a V8 builtin (microbench: 1.0 vs 2.3 ms per 5 MB). The
 copy costs one memcpy per chunk. Alternative: a byte loop in JS (slower, 3–4 ms per 5 MB), or a native scanner (an
 addon, not wanted). Change: `#scan` in packages/smtp/src/server-engine.ts.
+
+## P13. Store RPC codec: tags applied by a JS walk, not a JSON replacer/reviver
+
+`encode` walks the value and builds a tagged copy, then calls `JSON.stringify` without a replacer; `decode` calls
+`JSON.parse` without a reviver and replaces tagged objects in place (`Object.defineProperty`, so a `__proto__` key
+stays an own property). Output is byte-identical (checked on 7,496 captured RPC lines). Why: the replacer and reviver
+call back into JS for every key; decode was 4× slower. Alternative: a binary codec (v8.serialize) — faster still, but
+changes the wire format and its debuggability. Change: packages/store-sqlite/src/codec.ts.
