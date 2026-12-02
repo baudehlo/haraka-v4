@@ -7,7 +7,8 @@ average 3–20; `machine.json` in each results directory lists the busiest proce
 Method: `node bench/suite.ts --reps 5` (bench/README.md). Median of 5 runs, (min–max). v3 and v4 alternate which runs
 first. Ratios are oriented so that ≥ 1.0 means v4 is at least as good. "Before" is `main` at 48cb6a2 (2026-12-01
 17:11 EST, [results/baseline/](results/baseline/)); "after" is p-perf with the fixes below (2026-12-01 18:46 EST,
-[results/after1/](results/after1/)). Linux numbers: [COMPARISON.md](COMPARISON.md) (EC2, two instances).
+[results/after1/](results/after1/)). Linux: the section below and [COMPARISON.md](COMPARISON.md) (EC2, against
+Postfix, KumoMTA, Stalwart and Dovecot).
 
 ## Summary
 
