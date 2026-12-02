@@ -2,7 +2,9 @@
 
 A `BlobStore` driver for `@haraka/store` that appends blobs to shared segment files with one fsync per batch, indexed
 in SQLite (decision B5). It runs in the server process when `store.ini [main] blob = pack`; with store-sqlite store
-processes, the segment fsyncs run in the store process's commit rounds.
+processes, the segment fsyncs run in the store process's commit rounds and the catalog's WAL checkpoints run in a
+store process (`checkpoint`, every 256 commits) instead of inside a commit on this process's loop. A catalog commit
+waits for another process's write lock on timers, not in SQLite's busy handler.
 
 ## What it does
 

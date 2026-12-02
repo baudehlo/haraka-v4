@@ -320,6 +320,7 @@ export async function storeService(
   let shareIndex: ShareIndexDriver | undefined
   // store-sqlite runs the pack's segment fsyncs in its own commit rounds, so blob and WAL flushes never overlap
   let syncFile: ((file: string) => Promise<void>) | undefined
+  let checkpointFile: ((file: string) => Promise<void>) | undefined
   try {
     switch (cfg.main.driver) {
       case 'memory':
@@ -337,6 +338,7 @@ export async function storeService(
           driver = client
           groupwareDriver = client.groupware
           syncFile = (file) => client.syncFile(file)
+          checkpointFile = (file) => client.checkpointFile(file)
           closers.push(() => client.close())
           break
         }
@@ -359,6 +361,7 @@ export async function storeService(
           driver = client
           groupwareDriver = client.groupware
           syncFile = (file) => client.syncFile(file)
+          checkpointFile = (file) => client.checkpointFile(file)
           closers.push(async () => {
             await client.close()
             await procs.close()
@@ -397,7 +400,11 @@ export async function storeService(
       cfg.main.blob === 'memory'
         ? createMemoryBlobStore()
         : cfg.main.blob === 'pack'
-          ? await createPackBlobStore({ ...packOptions(cfg.pack, base), ...(syncFile ? { sync: syncFile } : {}) })
+          ? await createPackBlobStore({
+              ...packOptions(cfg.pack, base),
+              ...(syncFile ? { sync: syncFile } : {}),
+              ...(checkpointFile ? { checkpoint: checkpointFile } : {}),
+            })
           : cfg.main.blob === 'fs'
             ? await createFsBlobStore({ dir: dir(cfg.fs.dir) })
             : cfg.main.blob === 's3'

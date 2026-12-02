@@ -596,6 +596,44 @@ describe('blob-pack', () => {
     c.close()
   })
 
+  it("catalog: a batch waits for another process's write lock without blocking the event loop", async () => {
+    const dir = await tmpDir()
+    const c = new Catalog(path.join(dir, 'index.sqlite'))
+    const seg = c.newSegment('1:0:x')
+    const holder = db(dir)
+    holder.exec('BEGIN IMMEDIATE')
+    let settled = false
+    const done = c
+      .commitBatchUnblocked(seg, 0, 10, false, [{ kind: 'new', id: Buffer.alloc(32, 2), offset: 0, length: 1 }], 0)
+      .finally(() => {
+        settled = true
+      })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(settled, false)
+    holder.exec('ROLLBACK')
+    holder.close()
+    assert.deepEqual(await done, [true])
+    assert.equal(c.segment(seg)?.end, 10)
+    c.close()
+  })
+
+  it('with a checkpoint seam, asks it to checkpoint the catalog instead of checkpointing inside a commit', async () => {
+    const dir = await tmpDir()
+    const asked: string[] = []
+    const store = await open(dir, {
+      sync: async () => undefined,
+      checkpoint: async (file) => {
+        asked.push(file)
+        const d = new DatabaseSync(file)
+        d.exec('PRAGMA wal_checkpoint(PASSIVE)')
+        d.close()
+      },
+    })
+    for (let i = 0; i < 300; i++) await put(store, bytesOf(`cp ${i}`, 10))
+    await store.close()
+    assert.deepEqual(asked, [path.join(dir, 'index.sqlite')])
+  })
+
   it('a header whose length is past 2^53 is unreadable', async () => {
     const { decodeHeader, encodeHeader } = await import('../src/record.ts')
     const { crc32 } = await import('node:zlib')

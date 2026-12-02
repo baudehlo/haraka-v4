@@ -53,6 +53,11 @@ export interface SqliteDriver extends MailStoreDriver {
    * runs together and none overlaps a COMMIT. Resolves once the file is durable.
    */
   syncFile(file: string): Promise<void>
+  /**
+   * A PASSIVE WAL checkpoint of another SQLite file (the blob-pack catalog), here, so its page copies and fsyncs block
+   * this process's loop instead of a protocol process's.
+   */
+  checkpointFile(file: string): Promise<void>
   /** Calendars and contacts in the same account files, committed in the same groups as mail. */
   readonly groupware: GroupwareDriver
 }
@@ -263,6 +268,17 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
     accounts: (signal) => mailDriver.accounts(signal),
   }
 
+  const checkpointed = new Map<string, DatabaseSync>()
+  const checkpointFile = async (file: string) => {
+    let db = checkpointed.get(file)
+    if (!db) {
+      db = new DatabaseSync(file)
+      db.exec('PRAGMA busy_timeout = 5000')
+      checkpointed.set(file, db)
+    }
+    db.exec('PRAGMA wal_checkpoint(PASSIVE)')
+  }
+
   const mailDriver: SqliteDriver = {
     name: 'sqlite',
     capabilities: SQLITE_CAPABILITIES,
@@ -344,9 +360,12 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
             () => fsyncFile(file),
           )
         : fsyncFile(file),
+    checkpointFile,
     groupware,
     async close() {
       for (const account of [...open.keys()]) await close(account)
+      for (const db of checkpointed.values()) db.close()
+      checkpointed.clear()
     },
   }
   return mailDriver

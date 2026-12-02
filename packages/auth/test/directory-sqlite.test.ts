@@ -86,6 +86,40 @@ test('sqlite: a locked database is DIRECTORY_UNAVAILABLE and temporary', async (
   }
 })
 
+test("sqlite: reads see every write, this connection's and another process's", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-dir-'))
+  const file = path.join(dir, 'd.sqlite')
+  const names = async (db: ReturnType<typeof openSqliteDb>) =>
+    (await db.all('SELECT name FROM tenants ORDER BY id')).map((r) => r.name)
+  try {
+    const a = openSqliteDb(file)
+    await migrate(a)
+    const b = openSqliteDb(file)
+    assert.deepEqual(await names(a), [])
+    await b.run("INSERT INTO tenants (id, name, created_at) VALUES ('1', 'other', 1)")
+    // another connection's commit is seen from the next loop turn
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(await names(a), ['other'])
+    await a.run("INSERT INTO tenants (id, name, created_at) VALUES ('2', 'own', 1)")
+    assert.deepEqual(await names(a), ['other', 'own'])
+    await a.transaction((tx) => tx.run("UPDATE tenants SET name = 'renamed' WHERE id = '2'"))
+    assert.deepEqual(await names(a), ['other', 'renamed'])
+    assert.deepEqual(
+      (await a.all("INSERT INTO tenants (id, name, created_at) VALUES ('3', 'returned', 1) RETURNING name")).map(
+        (r) => r.name,
+      ),
+      ['returned'],
+    )
+    assert.deepEqual(await names(a), ['other', 'renamed', 'returned'])
+    for (let i = 0; i < 2001; i++) await a.all('SELECT name FROM tenants WHERE id = $1', [String(i)])
+    assert.deepEqual(await names(a), ['other', 'renamed', 'returned'])
+    await a.close()
+    await b.close()
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('sqlite: a v1 directory upgrades in place', async () => {
   const db = openSqliteDb(':memory:')
   await db.run('CREATE TABLE schema_version (version INTEGER NOT NULL)')
