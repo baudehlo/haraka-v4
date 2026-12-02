@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - perf(deliver): add appendRaw RPC and delivery metadata cache
 - perf(docker): run compiled dist/*.js in image
 - fix(store): resolve sibling child ext for dist/
+- perf(search-fts5): shard supervisor FTS5 indexing across store shards
 - feat(external): milter client (protocol v6)
 - feat(external): Postfix policy delegation client
 - feat(external): MTA Hooks client (HTTP, NDJSON)
