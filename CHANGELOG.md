@@ -133,6 +133,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - docs(clients): iOS Mail needs IMAPS on 993; standard-ports.sh
 - fix(dav): free/busy honours X-CALENDARSERVER-MASK-UID
 - feat(webmail): RSVP from the event popover and menu
+- perf(queue): per-destination lease index
+- perf(deliver): 32 deliveries in flight
+- fix(deliver): no lost wake-up on refill
+- perf(legacy): config reads from memory
+- perf(store): MailView methods on a prototype
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
 - fix(outbound): default me to config/me
