@@ -6,7 +6,7 @@ import { type Located, type SearchIndex, StoreError, type TextQuery } from '@har
 import { narrows } from './account-index.ts'
 import type { Fts5Options } from './index.ts'
 
-const HOST = path.join(import.meta.dirname, 'host.ts')
+const HOST = path.join(import.meta.dirname, `host${path.extname(import.meta.filename)}`)
 
 export interface Fts5Process extends SearchIndex {
   /** The first live search process pid, or null until first use / after exit. */
