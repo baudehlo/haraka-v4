@@ -290,6 +290,48 @@ describe('sharing service details', () => {
     await v.close()
   })
 
+  it('imapsieve metadata: refuses /shared/imapsieve for all views and /private/imapsieve for sharees (RFC 6785 §3.2)', async () => {
+    const val = new TextEncoder().encode('evil')
+    // Owner may set /private/imapsieve/script, never /shared/imapsieve/*
+    await owner.setMetadata(inbox, [{ name: '/private/imapsieve/script', value: val }])
+    await owner.setMetadata(null, [{ name: '/private/imapsieve/script', value: val }])
+    await assert.rejects(
+      owner.setMetadata(inbox, [{ name: '/shared/imapsieve/script', value: val }]),
+      code('STORE_NO_PERMISSION'),
+    )
+    await assert.rejects(
+      owner.setMetadata(null, [{ name: '/SHARED/IMAPSIEVE/SCRIPT', value: val }]),
+      code('STORE_NO_PERMISSION'),
+    )
+
+    // Sharee with lrw cannot set /private/imapsieve/* or /shared/imapsieve/* on Alice's mailbox or server
+    const shared = await owner.createMailbox('SieveShared', {}, ORIGIN)
+    const hidden = await owner.createMailbox('SieveHidden', {}, ORIGIN)
+    await owner.setAcl(shared.id, { identifier: BOB, rights: 'lrw' })
+    const v = await w.sharing.openMail(bob, ALICE)
+    try {
+      await assert.rejects(
+        v.setMetadata(shared.id, [{ name: '/private/imapsieve/script', value: val }]),
+        code('STORE_NO_PERMISSION'),
+      )
+      await assert.rejects(
+        v.setMetadata(shared.id, [{ name: '/shared/imapsieve/script', value: val }]),
+        code('STORE_NO_PERMISSION'),
+      )
+      await assert.rejects(
+        v.setMetadata(null, [{ name: '/private/imapsieve/script', value: val }]),
+        code('STORE_NO_PERMISSION'),
+      )
+      // Unknown mailbox still answers STORE_NO_MAILBOX (Rule 2)
+      await assert.rejects(
+        v.setMetadata(hidden.id, [{ name: '/private/imapsieve/script', value: val }]),
+        code('STORE_NO_MAILBOX'),
+      )
+    } finally {
+      await v.close()
+    }
+  })
+
   it("a sharee's beacon is delivered when its rights cannot be read", async () => {
     const v = await w.sharing.openMail(bob, ALICE)
     const seen: ChangeBeacon[] = []

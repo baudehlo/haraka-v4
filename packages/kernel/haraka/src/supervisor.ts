@@ -29,10 +29,29 @@ export interface Supervisor {
   restart(): Promise<void>
 }
 
+export interface SendableProcess {
+  readonly connected: boolean
+  send(message: Parameters<ChildProcess['send']>[0], callback?: (error: Error | null) => void): boolean
+}
+
+/** Sends over IPC without throwing or emitting an unhandled error if the worker closed its channel mid-write. */
+export function safeSend(proc: SendableProcess, msg: unknown): boolean {
+  if (!proc.connected) return false
+  try {
+    proc.send(msg as Parameters<ChildProcess['send']>[0], (err) => {
+      // A worker exiting mid-write triggers EPIPE/ERR_IPC_CHANNEL_CLOSED; ignore so the supervisor stays up.
+      void err
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
 interface Child {
   readonly kill: (signal: NodeJS.Signals) => void
   readonly pid: number | undefined
-  readonly send: (msg: unknown) => void
+  readonly send: (msg: unknown) => boolean
   readonly onExit: (fn: (code: number | null, signal: NodeJS.Signals | null) => void) => void
   readonly onMessage: (fn: (msg: unknown) => void) => void
 }
@@ -44,9 +63,7 @@ const wrap = (c: ChildProcess | { process: ChildProcess; kill(sig?: string): voi
     get pid() {
       return proc.pid
     },
-    send: (msg) => {
-      if (proc.connected) proc.send(msg as Parameters<ChildProcess['send']>[0])
-    },
+    send: (msg) => safeSend(proc, msg),
     onExit: (fn) => proc.once('exit', fn),
     onMessage: (fn) => proc.on('message', fn),
   }
@@ -181,12 +198,16 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     s.requester.send({ type: METRICS_REPLY, id, text: renderSnapshot(mergeSnapshots(s.snapshots)) })
   }
   const startScrape = (id: string, requester: Child) => {
-    const targets = [...children.values()]
+    const targets = new Set<Child>(ready)
+    if ([...children.values()].includes(requester)) targets.add(requester)
     const waiting = new Set<Child>(targets)
     const timer = setTimeout(() => finishScrape(id), 2000)
     timer.unref()
     scrapes.set(id, { requester, waiting, snapshots: [], timer })
-    for (const target of targets) target.send({ type: METRICS_COLLECT, id })
+    for (const target of targets) {
+      if (!target.send({ type: METRICS_COLLECT, id })) waiting.delete(target)
+    }
+    if (waiting.size === 0) finishScrape(id)
   }
   const execArgv = workerExecArgv(process.execArgv)
   if (mode === 'cluster') {
@@ -257,6 +278,8 @@ export function supervise(opts: SupervisorOptions): Supervisor {
     },
     async stop() {
       stopping = true
+      for (const s of scrapes.values()) clearTimeout(s.timer)
+      scrapes.clear()
       const exits = [...children.values()].map((c) => new Promise<void>((resolve) => c.onExit(() => resolve())))
       for (const c of children.values()) c.kill('SIGTERM')
       const timer = setTimeout(() => {

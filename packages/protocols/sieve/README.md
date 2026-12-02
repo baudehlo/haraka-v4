@@ -50,9 +50,10 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `sieveScriptStoreRef`), `defaultSpam`, `defaultVirus`, `JMAP_VACATION_ENTRY`, `metadataTrackingStore`.
 - Messages: `vacationReply`, `vacationRefusal`, `notifyMessage`, `createQueueForward`, `createQueueSender`,
   `REDIRECT_HEADER`, `srsForward`, `srsReverse`.
-- IMAP Sieve (`createImapSieveRunner`): RFC 6785 scripts resolved via `/shared/imapsieve/script` and
-  `/private/imapsieve/script` METADATA on IMAP `APPEND`, `COPY`, `MOVE`, `REPLACE`, and `STORE` events, exposing
-  `imap.user`, `imap.email`, `imap.mailbox`, `imap.cause`, and `imap.changedflags`.
+- IMAP Sieve (`createImapSieveRunner`, `DEFAULT_IMAPSIEVE_LIMITS`): RFC 6785 scripts resolved via
+  `/shared/imapsieve/script` (admin/global only) and `/private/imapsieve/script` METADATA on IMAP `APPEND`, `COPY`,
+  `MOVE`, `REPLACE`, and `STORE` events, exposing `imap.user`, `imap.email`, `imap.mailbox`, `imap.cause`, and
+  `imap.changedflags`, capped at 10 MiB per message and 100 messages per event by default.
 - JMAP: `sieveMethods`, `sieveCapabilities`, `JMAP_SIEVE_CAPABILITY`.
 
 ## Configuration

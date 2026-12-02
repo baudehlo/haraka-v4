@@ -224,6 +224,7 @@ class Run {
               [...this.partReplacements.values()],
               this.rootReplacement,
               this.encloseSpec,
+              this.env.environment?.host || 'localhost',
             )
           : null,
         steps: this.steps,

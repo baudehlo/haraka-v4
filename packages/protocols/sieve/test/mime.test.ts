@@ -289,4 +289,35 @@ Content-Type: text/html
     assert.ok(outOverlap.includes('Text replaced.'))
     assert.ok(!outOverlap.includes('Inner message body.'))
   })
+
+  it('enclose generates a distinct outer Message-ID instead of duplicating the inner one (RFC 5703 §6)', async () => {
+    const c = compile('require "enclose"; enclose "See attached.";')
+    assert.equal(c.ok, true)
+    const r = await run(c.script, {
+      message: MULTIPART,
+      envelope: env,
+      environment: { host: 'mail.example.com' },
+    })
+    assert.equal(r.error, null)
+    assert.ok(r.edited)
+    const out = new TextDecoder().decode(r.edited)
+    const outerHeaders = out.slice(0, out.indexOf('\r\n\r\n'))
+    const innerStart = out.indexOf('Content-Type: message/rfc822\r\n\r\n')
+    assert.ok(innerStart > 0)
+    const innerHeaders = out.slice(innerStart, out.indexOf('\r\n\r\n', innerStart + 32))
+    const outerId = /^Message-ID:\s*(.+)$/im.exec(outerHeaders)?.[1]?.trim()
+    const innerId = /^Message-ID:\s*(.+)$/im.exec(innerHeaders)?.[1]?.trim()
+    assert.equal(innerId, '<m1@example.com>')
+    assert.ok(outerId && /^<[0-9a-f]+@mail\.example\.com>$/.test(outerId), `unexpected outer Message-ID: ${outerId}`)
+    assert.notEqual(outerId, innerId)
+
+    // Explicit :headers Message-ID is kept without adding a second one
+    const c2 = compile('require "enclose"; enclose :headers ["Message-ID: <custom@example.com>"] "Wrapped.";')
+    assert.equal(c2.ok, true)
+    const r2 = await run(c2.script, { message: MULTIPART, envelope: env })
+    const out2 = new TextDecoder().decode(r2.edited as Uint8Array)
+    const outer2 = out2.slice(0, out2.indexOf('\r\n\r\n'))
+    assert.deepEqual(outer2.match(/^Message-ID:/gim), ['Message-ID:'])
+    assert.ok(outer2.includes('Message-ID: <custom@example.com>'))
+  })
 })
