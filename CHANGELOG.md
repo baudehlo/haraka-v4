@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - feat(haraka): add `haraka -p` plugin scaffold
 - feat(haraka): add `haraka -t` plugin test runner
 - perf(deliver): add appendRaw RPC and delivery metadata cache
+- perf(docker): run compiled dist/*.js in image
+- fix(store): resolve sibling child ext for dist/
 - feat(external): milter client (protocol v6)
 - feat(external): Postfix policy delegation client
 - feat(external): MTA Hooks client (HTTP, NDJSON)
