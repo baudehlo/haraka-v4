@@ -287,6 +287,7 @@ describe('store processes', () => {
         '--page-size',
         '9',
         '--fullfsync',
+        '--no-fsync',
       ]),
       {
         dir: path.resolve('d'),
@@ -296,6 +297,7 @@ describe('store processes', () => {
         groupCommitMs: 2,
         pageSize: 9,
         fullfsync: true,
+        fsync: false,
       },
     )
     assert.throws(() => parseStoreProcessArgs(['--dir', 'd']), /usage/)

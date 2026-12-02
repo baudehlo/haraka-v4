@@ -37,6 +37,8 @@ socket.
   `accountFile`, `migrateDb`, `MIGRATIONS`, `SCHEMA_VERSION`, and the RPC codec (`encode`, `decode`, `toWire`,
   `fromWire`, `LineReader`).
 
+- `fsync: false` (store.ini `[main] fsync = false`): account files run `synchronous = OFF`, `fullfsync` is ignored, `syncFile` returns at once; a power loss can lose recent commits, a process crash cannot.
+
 ## Configuration
 
 Through `store.ini` (read by the server's `store` service):

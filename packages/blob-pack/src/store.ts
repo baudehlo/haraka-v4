@@ -38,6 +38,12 @@ export interface PackBlobStoreOptions {
    * loop, and asks for one every `CHECKPOINT_EVERY` commits.
    */
   readonly checkpoint?: (file: string) => Promise<void>
+  /**
+   * False (store.ini `[main] fsync = false`): a batch is indexed without fsyncing its segment, a new segment without
+   * fsyncing the directory, and the catalog runs `synchronous = OFF`. A process crash loses nothing; a power loss or
+   * kernel crash can lose recent blobs and catalog rows. Recovery and compaction still sync. Default true.
+   */
+  readonly fsync?: boolean
 }
 
 const CHECKPOINT_EVERY = 256
@@ -180,7 +186,8 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
   await fsp.mkdir(tmp, { recursive: true })
 
   const catalogFile = path.join(dir, 'index.sqlite')
-  const catalog = new Catalog(catalogFile)
+  const fsync = options.fsync ?? true
+  const catalog = new Catalog(catalogFile, { fsync })
   if (options.checkpoint) catalog.db.exec('PRAGMA wal_autocheckpoint = 0')
   let commits = 0
   let checkpointing = false
@@ -210,7 +217,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
       const id = catalog.newSegment(owner)
       try {
         const handle = await fsp.open(segPath(id), 'wx', 0o640)
-        await fsyncDir(segDir)
+        if (fsync) await fsyncDir(segDir)
         return { id, handle, size: 0 }
       } catch (err) {
         catalog.forget(id)
@@ -273,7 +280,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
       try {
         seg = active ??= await openActive()
         const { offsets, end } = await writeRecords(seg, batch)
-        await (options.sync ? options.sync(segPath(seg.id)) : seg.handle.sync())
+        if (fsync) await (options.sync ? options.sync(segPath(seg.id)) : seg.handle.sync())
         const entries: BatchEntry[] = batch.map((q, i) =>
           q.entry.kind === 'new'
             ? { kind: 'new', id: q.id, offset: offsets[i] as number, length: q.length }

@@ -177,6 +177,27 @@ if it sends RFC 7239 `Forwarded`); otherwise bans and rate limits see every visi
 admin UI (My account, or an account's page for operators), or `haraka-auth user sign-out-everywhere`. A password change
 does the same except for the current session and app passwords.
 
+## Durability (fsync)
+
+By default Haraka v4 syncs mail to disk before it answers `250`: the queue file (`queue.ini [main] fsync`) and, for
+local mailboxes, the account file, the blob and the blob catalog (`store.ini [main] fsync`). Both default to `true`.
+
+Setting either to `false` trades durability for throughput (on Linux, several times the messages per second on
+network storage):
+
+| setting | what is no longer synced |
+| --- | --- |
+| `queue.ini [main] fsync = false` | each queue file and the queue directory, before `250` and when a delivery is recorded |
+| `store.ini [main] fsync = false` | store-sqlite account files (`synchronous = OFF`), blob-fs blobs and directories, blob-pack segments, new-segment directory entries and the catalog (`synchronous = OFF`); applies to the SQLite, fs and pack drivers only |
+
+- **Process crash** (Haraka killed, out of memory, a bug): nothing is lost. The data is in the operating system's
+  cache and reaches the disk later.
+- **Power loss, kernel crash, a VM stopped hard**: mail accepted in the last seconds can be lost, after the sender was
+  told `250`. Senders do not retry it. A store file can also need SQLite's recovery at the next start.
+
+The server logs one warning at start for each setting that is off. The directory (`auth.ini`), the FTS5 index and
+maintenance (recovery, compaction) always sync.
+
 ## Backups
 
 Stop the server, or back up while it runs in this order:

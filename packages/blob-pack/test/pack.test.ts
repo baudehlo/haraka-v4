@@ -634,6 +634,23 @@ describe('blob-pack', () => {
     assert.deepEqual(asked, [path.join(dir, 'index.sqlite')])
   })
 
+  for (const fsync of [true, false]) {
+    it(`fsync ${fsync}: ${fsync ? 'syncs each batch and keeps the catalog at NORMAL' : 'syncs no batch; the catalog runs synchronous OFF'}`, async () => {
+      const dir = await tmpDir()
+      const synced: string[] = []
+      const store = await open(dir, {
+        fsync,
+        sync: async (file) => void synced.push(file),
+      })
+      await put(store, bytesOf('one'))
+      await store.close()
+      assert.equal(synced.length, fsync ? 1 : 0)
+      const c = new Catalog(path.join(dir, 'index.sqlite'), { fsync })
+      assert.equal((c.db.prepare('PRAGMA synchronous').get() as { synchronous: number }).synchronous, fsync ? 1 : 0)
+      c.close()
+    })
+  }
+
   it('a header whose length is past 2^53 is unreadable', async () => {
     const { decodeHeader, encodeHeader } = await import('../src/record.ts')
     const { crc32 } = await import('node:zlib')

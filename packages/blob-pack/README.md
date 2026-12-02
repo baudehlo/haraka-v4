@@ -30,6 +30,8 @@ waits for another process's write lock on timers, not in SQLite's busy handler.
 node packages/blob-pack/src/cli.ts verify|repair|rebuild <dir>   # repair and rebuild need every other user stopped
 ```
 
+- `fsync: false` (store.ini `[main] fsync = false`): no segment or new-segment directory sync, catalog `synchronous = OFF`; recovery and compaction still sync.
+
 ## Configuration
 
 `store.ini`, read by the server's `store` service:

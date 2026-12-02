@@ -12,6 +12,7 @@ export interface StoreProcessOptions {
   readonly groupCommitMs?: number
   readonly pageSize?: number
   readonly fullfsync?: boolean
+  readonly fsync?: boolean
 }
 
 /**
@@ -25,6 +26,7 @@ export async function runStoreProcess(o: StoreProcessOptions): Promise<() => Pro
     ...(o.groupCommitMs === undefined ? {} : { groupCommitMs: o.groupCommitMs }),
     ...(o.pageSize === undefined ? {} : { pageSize: o.pageSize }),
     ...(o.fullfsync ? { fullfsync: true } : {}),
+    ...(o.fsync === false ? { fsync: false } : {}),
   })
   const server = await serveDriver(driver, o.socket)
   const clients = new Set<net.Socket>()
@@ -52,6 +54,7 @@ export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOpti
       'group-commit-ms': { type: 'string' },
       'page-size': { type: 'string' },
       fullfsync: { type: 'boolean', default: false },
+      'no-fsync': { type: 'boolean', default: false },
     },
   })
   if (!values.dir || !values.socket)
@@ -64,6 +67,7 @@ export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOpti
     ...(values['group-commit-ms'] === undefined ? {} : { groupCommitMs: Number(values['group-commit-ms']) }),
     ...(values['page-size'] === undefined ? {} : { pageSize: Number(values['page-size']) }),
     ...(values.fullfsync ? { fullfsync: true } : {}),
+    ...(values['no-fsync'] ? { fsync: false } : {}),
   }
 }
 

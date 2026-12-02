@@ -11,6 +11,11 @@ export const storeConfigShape = {
     search: 'string=fts5',
     notifier: 'string=in-process',
     max_message_size: 'bytes=50MB',
+    /**
+     * False: the mail store syncs nothing (store-sqlite `synchronous = OFF`, blob-fs and blob-pack without fsync).
+     * A process crash loses nothing; a power loss or kernel crash can lose recently stored mail.
+     */
+    fsync: 'bool=true',
   },
   processes: {
     /** store-sqlite only. One process measured ≥4,000 msg/s; the second spreads accounts (decided B7). */

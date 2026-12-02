@@ -33,6 +33,29 @@ function shardMates(s: string, count: number): string[] {
 }
 
 describe('blob-fs layout and durability', () => {
+  for (const fsync of [true, false]) {
+    it(`fsync ${fsync}: a new blob is ${fsync ? '' : 'not '}fsynced, nor its directory`, async () => {
+      const dir = await tmpDir()
+      const probe = await fs.open(path.join(dir, 'probe'), 'w')
+      const proto = Object.getPrototypeOf(probe) as { sync: () => Promise<void> }
+      await probe.close()
+      const real = proto.sync
+      let syncs = 0
+      proto.sync = function (this: unknown) {
+        syncs++
+        return real.call(this)
+      }
+      try {
+        const store = await createFsBlobStore({ dir, fsync })
+        await putChunks(store, [Buffer.from(`fsync ${fsync}`)])
+        assert.equal(syncs > 0, fsync)
+      } finally {
+        proto.sync = real
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    })
+  }
+
   it('stores <dir>/<ab>/<sha256> and keeps tmp empty', async () => {
     const dir = await tmpDir()
     const store = await createFsBlobStore({ dir })

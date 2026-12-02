@@ -108,6 +108,7 @@ import {
 import { BodyBudget } from './smtp/body.ts'
 import { createSmtpHandler } from './smtp/handler.ts'
 import { storeDriverRegistry, storeService } from './store-service.ts'
+import { firstProcess } from './supervisor.ts'
 import { deliverService } from './deliver-service.ts'
 import { dkimSignPlugin, outboundService } from '@haraka/outbound'
 import { rspamdCheck, rspamdLearn } from '@haraka/rspamd'
@@ -209,6 +210,11 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     registry.provide(clockServiceRef, { now: Date.now, monotonic: () => performance.now() })
   if (!injected.has(queueStoreRef.id)) {
     const queueCfg = (await loader.load('queue.ini', queueSchema)).current().value.main
+    if (!queueCfg.fsync && options.queue === undefined && firstProcess())
+      boot.warn(
+        'queue.ini fsync = false: queued mail is not synced before 250; ' +
+          'a power loss or kernel crash can lose mail already accepted (a process crash cannot)',
+      )
     const workers = workerCount(smtpCfg.main.nodes)
     const single = workers === 0
     // daemon mode keeps v3's <root>/queue; library mode queues only when given a store or a queue.ini dir
