@@ -61,8 +61,8 @@ they come before the `250` reply.
 | KumoMTA, `SPOOL_KIND=RocksDB` | `flush = true` | 0: WAL `write()` without sync | **no** |
 | Stalwart (RocksDB data store) | none documented | 0: WAL `write()`, no `O_DSYNC` | **no**, relay and mailbox |
 | Dovecot LMTP delivery | `mail_fsync = optimized` | 1 `fsync` + 2 `fdatasync` | yes |
-| Haraka v4 | `queue.ini fsync = true` (default) | the FS queue syncs before 250 | yes |
-| Haraka v4, `haraka-v4-nofsync` | `queue.ini fsync = false` | none | **no**: like for like with v3; not a product setting |
+| Haraka v4 | `queue.ini` and `store.ini` `fsync = true` (defaults) | the FS queue syncs before 250; store syncs commits | yes |
+| Haraka v4, `haraka-v4-nofsync` | `queue.ini` and `store.ini` `fsync = false` (docs/guide, Durability) | none | **no**: like for like with v3 and Stalwart |
 | Haraka v3.4.2 | none: its queue cannot fsync | none | **no** |
 
 Stalwart cannot be configured black-box to sync before 250: its docs describe no durability setting, and its RocksDB WAL
@@ -271,7 +271,7 @@ failed), `compare/summary.md` (median and min–max per server, row and metric, 
 | --- | --- | --- | --- | --- |
 | haraka-v3 | `bench_relay` plugin (every session relays, as v3's relay ACL 0.0.0.0/0), `tls`, `bench_mx` (`get_mx` → the sink), queue on disk without fsync | `outbound.ini disabled` (see below) | — | — |
 | haraka-v4 | `bench_relay` (the same v3 plugin through the legacy stage), `[listener:smtp] tls=starttls`, FS queue `fsync=true`, outbound `[relay]` → the sink, `[tls] mta_sts=false` | queue pre-filled with 20,000 items (bench/outbound/v4.ts's way), then started | bench/mailbox/run.ts `writeMailboxInstance`: 8 accounts, `STORE_PROCESSES` store processes, `search = fts5`, `deliver.ini` default concurrency, `HARAKA_NODES` workers; counted with `storedMessages` | the `haraka` daemon with `@haraka/auth` (accounts bootstrapped from `accounts.json`, scrypt hashes), `store` (store-sqlite, blob-pack, FTS5) and `@haraka/imap`, `HARAKA_NODES` workers |
-| haraka-v4-nofsync | as haraka-v4 with `queue.ini fsync=false` (NOT durable) | as haraka-v4 | — | — |
+| haraka-v4-nofsync | as haraka-v4 with `queue.ini fsync=false` (NOT durable) | as haraka-v4 | as haraka-v4 with `queue.ini` and `store.ini` `fsync=false` (NOT durable) | — |
 | postfix, kumomta | as above | `run.sh hold` / `release` | — | — |
 | stalwart | `MODE=relay` | `run.sh hold` / `release` | `MODE=mailbox`; counted by IMAP `STATUS` over 8 sessions opened before the load | `MODE=mailbox` |
 | dovecot | — | — | — | yes |
@@ -295,9 +295,9 @@ Choices and their reasons:
   (`openssl dhparam -dsaparam`) next to the certificate.
 - Mailbox rows: v4 runs as bench/mailbox/run.ts configures it, with `HARAKA_NODES` workers sharing `STORE_PROCESSES`
   store processes and FTS5 indexing (the product default); docs/p-perf/COMPARISON.md lists the settings measured.
-- `haraka-v4-nofsync` (relay rows and outbound-drain, in the default `SERVERS` after `haraka-v4`): `queue.ini
-  fsync=false`, non-durable. It is like for like with v3, whose queue never fsyncs; it is not a product setting.
-  summary.md repeats this.
+- `haraka-v4-nofsync` (relay rows, outbound-drain and mailbox rows, in the default `SERVERS` after `haraka-v4`):
+  `queue.ini` and `store.ini` `fsync=false` (docs/guide, Durability), non-durable against power loss. It is like for
+  like with v3 and Stalwart, which do not sync. summary.md repeats this.
 - IMAP: v4 is the `haraka -c` daemon with `@haraka/imap`; users `user0..7@example.com` with v4's default scrypt
   password hashes, LOGIN over plain TCP (`auth.ini plaintext_without_tls`, `imap.ini login_requires_tls=false`) as
   for Dovecot and Stalwart.
