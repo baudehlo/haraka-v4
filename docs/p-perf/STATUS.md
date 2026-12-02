@@ -36,6 +36,10 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
   for all workers (P23) and blob-pack takes no catalog write lock for a new blob (P24): `nodes=16` mailbox in the
   container 537 → 935 msg/s, 10.0 → 5.9 ms CPU per message (RESULTS.md, Mailbox delivery with workers).
 
+- p-perf5: store RPC writes once per loop turn (P25); auth loads pg/ldapts/jose per backend (P26, −3.5 to −6 MB
+  idle); SQLite directory reads from memory until the file changes (P27, 29.1 → 0.01 statements per message); blob-pack
+  catalog checkpoints in a store process and lock waits off the loop (P28).
+
 ## Not fixed (owners named in RESULTS Findings)
 
 - CPU per mailbox message still grows with workers (container: 2.3 ms at one, 5.9 at 16): blob-pack catalog batches

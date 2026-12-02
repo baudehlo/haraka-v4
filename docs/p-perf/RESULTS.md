@@ -264,13 +264,16 @@ half of it fixed (P10).
    queue file), plus grouped ones for the queue directory, the blob segment and the queue completion: 300–330 msg/s
    accepted and ~240 delivered is that bound, not v4's code (with the queue's fsync off the same path delivers 1,100
    msg/s at 1.25 ms CPU). The EC2 run measures it on Linux with fsync on.
-4. **blob-pack's catalog blocks the event loop 10–50 ms at a time** in the SMTP/deliver process: its SQLite commits
+4. **blob-pack's catalog blocks the event loop 10–50 ms at a time** (2026-12-02, P28: with store processes the
+   checkpoints run in a store process and lock waits on timers; blocks over 5 ms per run 44 → 13 in a Linux container).
+   Was: in the SMTP/deliver process: its SQLite commits
    (`synchronous=NORMAL`, `checkpoint_fullfsync=ON`) run auto-checkpoints with two F_FULLFSYNCs inline (`#tx`, 192–251
    blocks of 11–52 ms in a 10 s mailbox profile). Not fixed: the checkpoint must stay durable; moving it to the store
    process (which already runs the segment fsyncs) is the lever. Owner: blob-pack.
-5. **Directory lookups: ~30 SQLite queries per delivered message** (domain ×8, principal by email ×4.5, its emails and
+5. **Directory lookups: ~30 SQLite queries per delivered message** (fixed 2026-12-02, P27: 29.1 → 0.01 statements,
+   the rest from memory until the file changes; was: (domain ×8, principal by email ×4.5, its emails and
    memberships ×5.5 each; ~9 % of the server's CPU at 1,100 msg/s). Not fixed: a per-process cache needs
-   invalidation across worker processes. Owner: auth.
+   invalidation across worker processes. Owner: auth.)
 6. **Peak RSS under connection churn** (fixed in batch 2): every closed session was retained 30 s by an uncleared
    timer; at 6,800 sessions/s the heap climbed to 1.1 GB with a 205 ms major-GC pause. Now a 90–205 MB sawtooth.
 7. **5 MB DATA** (fixed in batch 2): 1.23 → 0.84 ms CPU per MB.
