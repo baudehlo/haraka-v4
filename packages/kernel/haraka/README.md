@@ -78,7 +78,7 @@ haraka mcp [-c <dir>]           MCP operator tools over stdio (HARAKA_TOKEN, or 
 haraka auth -c <dir> <command>  users, domains, aliases, passwords
 haraka blob verify|repair|rebuild <dir>
 haraka quickstart <domain>      write a working suite install (@haraka/bundle)
-haraka -l | -o | --qlist | --qstat | --qunstick [domain]   v3 compatibility
+haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [domain]   v3 compatibility
 ```
 
 ## Configuration

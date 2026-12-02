@@ -37,6 +37,8 @@ const USAGE = `usage:
 v3 compatibility:
   haraka -l [-c <dir>]            list the plugins available
   haraka -o [-c <dir>]            config/plugins in order, with the hooks each registers
+  haraka -p <name> [-c <dir>] [--legacy] [--check] [--force]   scaffold a new plugin
+  haraka -t <plugin|all> [-c <dir>] [options]                  test plugin(s) in-process (haraka -t --help)
   haraka --qlist | --qstat [-c <dir>]       the queue (admin API)
   haraka --qunstick [domain] [-c <dir>]     retry deferred mail now`
 
@@ -52,6 +54,7 @@ export interface CliIo {
   readonly out: (text: string) => void
   readonly err: (text: string) => void
   readonly fetch: typeof fetch
+  readonly stdin?: () => Promise<Buffer>
 }
 
 const defaultIo: CliIo = {
@@ -266,6 +269,8 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
     ;(r.code === 0 ? io.out : io.err)(`${r.output}\n`)
     return r.code
   }
+  const v3Result = await v3.dispatch(argv, io)
+  if (v3Result !== null) return v3Result
   const { values, positionals } = parseArgs({
     args: [...argv],
     allowPositionals: true,

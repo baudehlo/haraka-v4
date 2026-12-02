@@ -4,6 +4,8 @@ import { createConfigLoader } from '@haraka/config'
 import { createLogger, parsePluginsFile, resolvePlugin } from '@haraka/core'
 import { bundledPluginsDir, renameV3Plugins } from '@haraka/legacy'
 import { readAdminToken } from './admin-token.ts'
+import { runPluginCli } from './cli-plugin.ts'
+import { runTestCli } from './cli-runner.ts'
 import { httpSchema } from './config.ts'
 import { builtinPlugins } from './create-server.ts'
 import { loadLegacyPlugin } from './legacy/plugins.ts'
@@ -13,6 +15,7 @@ export interface V3Io {
   readonly out: (text: string) => void
   readonly err: (text: string) => void
   readonly fetch: typeof fetch
+  readonly stdin?: () => Promise<Buffer>
 }
 
 const quiet = () => createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
@@ -144,4 +147,34 @@ export async function list(dir: string, io: V3Io): Promise<number> {
   ]
   for (const [title, names] of groups) io.out(`${title}\n${names.map((n) => `\t${n}\n`).join('')}\n`)
   return 0
+}
+
+/** Flags that consume the next argv token as their value, so a value like `-t` is not mistaken for a command flag. */
+const VALUE_FLAGS = new Set([
+  '-c',
+  '--config',
+  '--configs',
+  '--ip',
+  '--helo',
+  '--ehlo',
+  '--envfrom',
+  '--envrcpt',
+  '--message',
+  '--skip-plugins',
+  '--showformat',
+])
+
+/**
+ * Dispatches v3 sub-CLIs that own their own option flags (`-p`/`--plugin` and `-t`/`--test`), returning `null` when
+ * neither is present so `cli.ts` handles the rest.
+ */
+export async function dispatch(argv: readonly string[], io: V3Io): Promise<number | null> {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] as string
+    if (arg === '--') break
+    if (arg === '-p' || arg === '--plugin' || arg.startsWith('--plugin=')) return runPluginCli(argv, io)
+    if (arg === '-t' || arg === '--test' || arg.startsWith('--test=')) return runTestCli(argv, io)
+    if (VALUE_FLAGS.has(arg)) i++
+  }
+  return null
 }

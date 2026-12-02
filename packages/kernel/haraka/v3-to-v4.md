@@ -67,9 +67,10 @@ The differential run found three third-party plugins that crash with their defau
 **Signals.** SIGHUP reloads the config (v3 flushed the temp-fail queue: use `POST /api/v1/queue/retry`). SIGTERM and
 SIGINT drain gracefully; v3 drained on SIGTERM only as pid 1. SIGUSR2 restarts the workers one by one, as in v3.
 
-**Removed:** INTERNALCMD (it ran any master method named over SMTP) and the CLI flags `-p` (plugin scaffold) and
-`-t` (test one plugin). `-l`, `-o`, `--qlist`, `--qstat` and `--qunstick` remain; the queue flags call the admin API of
-the running server, so `http.ini` must enable it.
+**Removed:** INTERNALCMD (it ran any master method named over SMTP). `-l`, `-o`, `-p` (scaffolds a v4 TypeScript
+plugin by default, or a v3 JS plugin with `--legacy`), `-t` (in-process plugin test runner for native and legacy
+plugins), `--qlist`, `--qstat` and `--qunstick` remain; the queue flags call the admin API of the running server, so
+`http.ini` must enable it.
 
 **Plugin timeouts.** Legacy plugins keep v3's `<name>.timeout`, then `plugin_timeout`, then 30 s. The phase deadline
 for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a config/plugins line sets one plugin's.
