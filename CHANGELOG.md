@@ -164,6 +164,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(blob-pack): wait for locks off the event loop
 - feat(store): store.ini fsync switch
 - docs(guide): durability and fsync settings
+- refactor: group packages, plugins/ at the root
 - fix(auth): wait for a concurrent directory seed
 - test: ci fails on untracked files left by tests
 - fix(groupware): refuse control chars and repeated UID
