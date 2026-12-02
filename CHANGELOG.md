@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - fix(sieve): unique outer Message-ID on enclose
 - fix(haraka): scrape ready workers only, guard IPC send
 - feat(deliver): [vacation] unverified setting
+- perf(store-sqlite): shard blob-pack per store process
 - feat(external): milter client (protocol v6)
 - feat(external): Postfix policy delegation client
 - feat(external): MTA Hooks client (HTTP, NDJSON)
