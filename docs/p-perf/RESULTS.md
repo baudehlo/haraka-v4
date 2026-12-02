@@ -16,11 +16,11 @@ first. Ratios are oriented so that ≥ 1.0 means v4 is at least as good. "Before
 | SMTP inbound | 2 KB lockstep, CPU ms/msg | 0.177 | 0.119 | **0.088** | ≤ 0.10 (met) |
 | SMTP inbound | 2 KB pipelined, CPU ms/msg | 0.167 | 0.098 | **0.071** | ≤ 0.10 (met) |
 | SMTP inbound | 2 KB one message per session, CPU ms/msg | 0.293 | 0.242 | **0.172** | – |
-| SMTP inbound | 5 MB, CPU ms per MB | 5.2 | 1.29 | 1.23 | ≤ 1 (missed) |
+| SMTP inbound | 5 MB, CPU ms per MB | 5.2 | 1.29 | **0.84** (batch 2) | ≤ 1 (met) |
 | SMTP inbound | STARTTLS added CPU (TLS 1msg − plain 1msg) | 0.38 ms | 0.39 ms | **0.27 ms** | ≤ 0.3 ms (met) |
 | SMTP inbound | ELD p99, 10 × 5 MB senders | 54 ms | – | 8.1 ms | ≤ 50 ms (met; 05 asks 50 senders) |
 | SMTP inbound | idle-5000 RSS KB/conn (no forced GC) | 18.1 | 22.9 | 21.8 | ≤ 8 (missed; s-server: 7.8 KB heap retained) |
-| SMTP inbound | peak RSS, 2 KB one message per session | 298 MB | – | 1,385 MB | – (see Findings 6) |
+| SMTP inbound | peak RSS, 2 KB one message per session | 298 MB | 1,385 MB | **481 MB** (batch 2) | – (Findings 6) |
 | Outbound | FS queue, fsync on, msg/s | 3,264 (disk, no fsync) | 862 | 808 | ≥ v3 (device-bound here) |
 | Outbound | FS queue, fsync off (like for like with v3), msg/s | 3,264 | – | **7,134** | ≥ v3 (met) |
 | Outbound | memory queue, msg/s | – | 5,830 | 5,853 | – |
@@ -40,6 +40,8 @@ first. Ratios are oriented so that ≥ 1.0 means v4 is at least as good. "Before
 | Mailbox | the deliver worker called `ready()` (a full walk) after every attempt; a kick during the pump's tail was lost | refill from known due destinations; re-kick after the pump (P8) | deliver | queue fsync off: 1,017 → 1,123 msg/s, 1.38 → 1.25 ms CPU/msg |
 | SMTP | haraka-config re-arms its watcher (`statSync`) on every `get()` of a missing file; v3 plugins (per MAIL) and haraka-results (per transaction) call it | config reads from memory while the file's presence is unchanged (P9) | legacy | CPU/msg −21 to −25 % in every 2 KB scenario |
 | IMAP | `mailView()` built ~45 closures per session | methods on a shared prototype (P10) | store | idle session heap 25.5 → 22.5 KB (memory store) |
+| SMTP | every closed connection stayed reachable for 30 s: wire's end-of-session `destroy` timer was never cleared (heap snapshot: Timeout → closure → SocketConnection, 10.6 KB per session) | clear it at close; also on the refusal path | wire | 2k-1msg peak RSS 1,385 → 481 MB, heap a 90–205 MB sawtooth (was a climb to 1.1 GB) |
+| SMTP | the DATA scanner called `Buffer#indexOf` twice per line (a C++ call each; 70,000 lines per 5 MB) | search a one-byte string copy of the chunk (`String#indexOf`) | smtp | 5m-c10 6.16 → 4.19 ms CPU/msg (0.84 ms/MB), 281 → 469 msg/s; 100k 0.201 → 0.175 |
 | Harness | v4's per-address connection cap (sec-input) hung idle-5000; macOS ephemeral-port exhaustion in one-message runs | caps lifted in bench instances, RST at session end (P3, P4) | bench | v3 2k-1msg 786 → 3,605 msg/s (05: 3,500) |
 
 ## After the fixes (bench/results/2026-12-01T23-46-23-838Z)
@@ -136,12 +138,12 @@ half of it fixed (P10).
 5. **Directory lookups: ~30 SQLite queries per delivered message** (domain ×8, principal by email ×4.5, its emails and
    memberships ×5.5 each; ~9 % of the server's CPU at 1,100 msg/s). Not fixed: a per-process cache needs
    invalidation across worker processes. Owner: auth.
-6. **Peak RSS under connection churn:** at 6,800 sessions/s the v4 heap grows to ~1.1 GB in 12 s (RSS 1.4 GB; v3: 300
-   MB) and a major GC paused the loop 205 ms once. Investigating (garbage promoted to old space vs. retained).
-7. **5 MB DATA: 1.23 ms CPU per MB** (budget 1). The DATA scanner checks every line (bare LF/CR, line length, dot
-   stuffing) in JS: ~69,000 base64 lines per 5 MB message. Not changed.
-8. **Idle RSS per connection 21.8 KB** (v3 18.1, budget 8): RSS without a forced GC; s-server measured 7.8 KB of heap
-   retained per idle session. Not changed.
+6. **Peak RSS under connection churn** (fixed in batch 2): every closed session was retained 30 s by an uncleared
+   timer; at 6,800 sessions/s the heap climbed to 1.1 GB with a 205 ms major-GC pause. Now a 90–205 MB sawtooth.
+7. **5 MB DATA** (fixed in batch 2): 1.23 → 0.84 ms CPU per MB.
+8. **Idle RSS per connection 21.8 KB** (v3 18.1, budget 8): RSS without a forced GC. Heap retained per idle session
+   after a full GC is 8.8 KB (heap snapshot, 3,000 sessions; s-server measured 7.8 KB on 11-29): ~21 plain objects,
+   12 closure contexts, the socket, engine and session objects. Not changed.
 9. The suspects named in the task: protocol tracing costs one `isLevelEnabled` per chunk when the level is above
    `protocol`; `assertLineSafe` runs only on outbound client commands (one regex per command); sharing rights on the
    IMAP hot paths: no regression in the 100k numbers; the caps/budget accounting: not visible in the profiles (the
