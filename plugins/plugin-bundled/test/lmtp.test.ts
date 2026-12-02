@@ -85,6 +85,58 @@ describe('queue/lmtp', () => {
     }
   })
 
+  it('delivers cross-domain alias via LMTP when queue.wants=outbound targets an lmtp.ini domain (aliases#25)', async () => {
+    const second = await startSink({ host: '127.0.0.1', mode: 'lmtp' })
+    sinks.push(second)
+    fs.writeFileSync(
+      path.join(root, 'plugins', 'alias_cross.js'),
+      [
+        'exports.hook_rcpt = function (next, connection, params) {',
+        '  const rcpt = params[0]',
+        "  if (rcpt.address() === 'me@first.domain') {",
+        '    connection.transaction.rcpt_to.pop()',
+        "    connection.transaction.rcpt_to.push(new rcpt.constructor('<me@second.domain>'))",
+        "    connection.transaction.notes.set('queue.wants', 'outbound')",
+        '    return next(OK)',
+        '  }',
+        '  next()',
+        '}',
+      ].join('\n') + '\n',
+    )
+    fs.writeFileSync(
+      path.join(cfg(), 'lmtp.ini'),
+      `host=127.0.0.1\nport=24\n[second.domain]\nhost=127.0.0.1\nport=${second.port}\n`,
+    )
+    fs.writeFileSync(path.join(cfg(), 'services'), 'smtp\noutbound\n')
+    fs.writeFileSync(path.join(cfg(), 'plugins'), 'alias_cross\nqueue/lmtp\n')
+    const server: Server = await createServer({ config: { dir: cfg(), watch: false }, log: { sinks: [recordSink()] } })
+    const [l] = await server.listen()
+    try {
+      assert.match(await send(l?.info.port ?? 0, ['me@first.domain']), /^250 /)
+      for (let i = 0; i < 100 && second.messages.length === 0; i++) await new Promise((r) => setTimeout(r, 50))
+      assert.deepEqual(second.messages[0]?.to, ['me@second.domain'])
+      // Unconfigured domain with queue.wants=outbound is left for outbound, not routed to LMTP [main]
+      fs.writeFileSync(
+        path.join(root, 'plugins', 'wants_outbound_ext.js'),
+        "exports.hook_data = function (next, connection) { connection.transaction.notes.set('queue.wants', 'outbound'); next() }\n",
+      )
+      fs.writeFileSync(path.join(cfg(), 'plugins'), 'wants_outbound_ext\nqueue/lmtp\n')
+      fs.writeFileSync(path.join(cfg(), 'services'), 'smtp\n')
+      const extServer: Server = await createServer({
+        config: { dir: cfg(), watch: false },
+        log: { sinks: [recordSink()] },
+      })
+      const [extL] = await extServer.listen()
+      try {
+        assert.match(await send(extL?.info.port ?? 0, ['user@test.com']), /^250 2\.0\.0 Message Queued/)
+      } finally {
+        await extServer.close()
+      }
+    } finally {
+      await server.close()
+    }
+  })
+
   it('reads lmtp.ini as v3 did: 127.0.0.1:24 by default, sections per domain', () => {
     const v = (x: unknown) =>
       (lmtpSchema['~standard'].validate(x) as { value: { main: unknown; domains: Map<string, unknown> } }).value

@@ -2,8 +2,12 @@ import { type QueueId, reject, reply } from '@haraka/core'
 import { type QueueStore, queueStoreRef } from '@haraka/queue'
 import { definePlugin } from './define.ts'
 
-/** v3.4.1: STATUS answers only a client on this host with no proxy hop in between (`every_hop_local`). */
-const everyHopLocal = (s: { remote: { isLocal: boolean }; proxy: unknown }) => s.remote.isLocal && s.proxy === null
+/** v3 #3652: STATUS answers only when the socket peer and every PROXY/XCLIENT hop were local. */
+const everyHopLocal = (s: { remote: { isLocal: boolean; everyHopLocal?: boolean }; proxy: unknown }) =>
+  s.remote.everyHopLocal ?? (s.remote.isLocal && s.proxy === null)
+
+/** v3 #3640: reject path traversal or empty ids before touching the queue store. */
+const isQueueId = (id: string) => /^[A-Za-z0-9.-]+$/.test(id) && id !== '.' && id !== '..'
 
 type Result = { ok: unknown } | { error: string }
 
@@ -37,8 +41,10 @@ export async function statusCommand(queue: QueueStore | undefined, line: string)
       return { ok: { items: s.items, bytes: s.bytes, oldest: s.oldest, byClass: Object.fromEntries(s.byClass) } }
     }
     case 'QUEUE DISCARD':
+      if (!isQueueId(arg)) return { error: 'invalid queue file' }
       return (await queue.remove(arg as QueueId)) ? { ok: 'OK' } : { error: 'invalid queue file' }
     case 'QUEUE PUSH': {
+      if (!isQueueId(arg)) return { error: 'invalid queue file' }
       const item = await queue.get(arg as QueueId)
       if (item === null) return { error: 'invalid queue file' }
       await queue.retryNow({ class: item.destination.class, domain: item.destination.domain })

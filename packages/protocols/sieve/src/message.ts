@@ -26,15 +26,21 @@ export function decodeBytes(bytes: Uint8Array): string {
   }
 }
 
-/** Offset of the first body byte: after the blank line (CRLF CRLF or LF LF), or the whole message. */
+/** Offset of the first body byte: after the blank line (`\r*\n`, including sSMTP/PHP 8 `\r\r\n`), or the whole message. */
 export function headerEnd(bytes: Uint8Array): { readonly header: number; readonly body: number } {
+  let lineBegin = 0
   for (let i = 0; i < bytes.length; i++) {
     if (bytes[i] !== 0x0a) continue
-    if (bytes[i + 1] === 0x0a) return { header: i + 1, body: i + 2 }
-    if (bytes[i + 1] === 0x0d && bytes[i + 2] === 0x0a) return { header: i + 1, body: i + 3 }
+    let blank = true
+    for (let j = lineBegin; j < i; j++) {
+      if (bytes[j] !== 0x0d) {
+        blank = false
+        break
+      }
+    }
+    if (blank) return { header: lineBegin, body: i + 1 }
+    lineBegin = i + 1
   }
-  if (bytes[0] === 0x0a) return { header: 0, body: 1 }
-  if (bytes[0] === 0x0d && bytes[1] === 0x0a) return { header: 0, body: 2 }
   return { header: bytes.length, body: bytes.length }
 }
 

@@ -113,6 +113,25 @@ describe('message body', () => {
     assert.notEqual(await b.mime(), tree)
   })
 
+  it('accepts \r\r\n and \r\r\r\n as header/body separator (sSMTP / PHP 8 mail(), #3649)', async () => {
+    for (const sep of ['\r\r\n', '\r\r\r\n']) {
+      const b = bodyOf('Subject: test\r\nTo: a@b.com\r\n', sep, 'Para one.\r\r\n')
+      assert.equal(b.headersParsed, true)
+      assert.equal(b.headers.first('subject'), 'test')
+      assert.equal(b.headers.fields().length, 2)
+      b.headers.add('X-Added', 'yes')
+      assert.equal(await text(b.stream()), 'Subject: test\r\nTo: a@b.com\r\nX-Added: yes\r\n\r\nPara one.\r\r\n')
+    }
+    // Leading CRLF with extra CR ends empty headers
+    const lead = bodyOf('\r\r\nbody\r\n')
+    assert.equal(lead.headersParsed, true)
+    assert.equal(lead.headers.fields().length, 0)
+    assert.equal(await text(lead.stream({ skipHeaders: true })), 'body\r\n')
+    // Whitespace-only line or lone CR is NOT a separator
+    const ws = bodyOf('Subject: test\r\n \r\nTo: a@b.com\r\n\r\nbody')
+    assert.equal(ws.headers.fields().length, 2)
+  })
+
   it('handles a message with no body, no headers, a bare CR and an ending newline', async () => {
     const none = bodyOf('\r\nonly body\r\n')
     assert.equal(none.headers.fields().length, 0)

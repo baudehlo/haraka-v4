@@ -43,20 +43,23 @@ export const lmtpPlugin = definePlugin<LmtpConfig>({
   hooks: {
     async queue(ctx) {
       const txn = ctx.txn
+      const accepted = txn.rcpts.filter((r) => r.status === 'accepted')
       const wants = (txn.notes.legacy.queue as { wants?: string } | undefined)?.wants
-      if (wants && wants !== 'lmtp') return
+      // haraka-plugin-aliases#25: cross-domain aliases set queue.wants=outbound even when the target domain
+      // is configured in lmtp.ini; honour LMTP when every accepted recipient's domain has an lmtp.ini route.
+      const allLmtpDomains =
+        accepted.length > 0 && accepted.every((r) => ctx.config.domains.has(String(r.address.host).toLowerCase()))
+      if (wants && wants !== 'lmtp' && !(wants === 'outbound' && allLmtpDomains)) return
       const queue = ctx.services.get(queueStoreRef)
-      const rcpts = txn.rcpts
-        .filter((r) => r.status === 'accepted')
-        .map((r) => {
-          const domain = String(r.address.host).toLowerCase()
-          const relay = ctx.config.domains.get(domain) ?? ctx.config.main
-          return {
-            address: r.address,
-            params: r.params,
-            destination: { class: 'remote', domain, transport: 'lmtp', relay } as const,
-          }
-        })
+      const rcpts = accepted.map((r) => {
+        const domain = String(r.address.host).toLowerCase()
+        const relay = ctx.config.domains.get(domain) ?? ctx.config.main
+        return {
+          address: r.address,
+          params: r.params,
+          destination: { class: 'remote', domain, transport: 'lmtp', relay } as const,
+        }
+      })
       const items = await queue.enqueue(
         {
           traceId: txn.traceId,

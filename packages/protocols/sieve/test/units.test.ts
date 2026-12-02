@@ -217,6 +217,8 @@ describe('match', () => {
 describe('message', () => {
   it('finds the header end with LF or CRLF, or none', () => {
     assert.deepEqual(headerEnd(enc('a: b\n\nbody')), { header: 5, body: 6 })
+    assert.deepEqual(headerEnd(enc('a: b\r\n\r\r\nbody')), { header: 6, body: 9 })
+    assert.deepEqual(headerEnd(enc('\r\r\nbody')), { header: 0, body: 3 })
     assert.deepEqual(headerEnd(enc('\r\nbody')), { header: 0, body: 2 })
     assert.deepEqual(headerEnd(enc('\nbody')), { header: 0, body: 1 })
     assert.deepEqual(headerEnd(enc('a: b')), { header: 4, body: 4 })

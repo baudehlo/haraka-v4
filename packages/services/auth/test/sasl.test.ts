@@ -545,12 +545,13 @@ describe('CRAM-MD5 (RFC 2195)', () => {
     const challenge = await ex.step(null)
     assert.equal(challenge.type, 'challenge')
     const data = (challenge as { data: Uint8Array }).data
-    assert.match(text(data), /^<[0-9a-f]{16}\.697170952@postoffice\.example>$/)
+    assert.match(text(data), /^<[0-9a-f]{32}\.697170952@postoffice\.example>$/)
     const ok = await ex.step(new TextEncoder().encode(answer(data, 'carol', 'tanstaaftanstaaf')))
     assert.equal(ok.type === 'success' && ok.identity.mechanism, 'CRAM-MD5')
 
     const wrong = m.start(ctx())
     const c2 = (await wrong.step(null)) as { data: Uint8Array }
+    assert.notEqual(text(data), text(c2.data))
     assert.deepEqual(await wrong.step(new TextEncoder().encode(answer(c2.data, 'carol', 'nope'))), {
       type: 'failure',
       reason: 'bad-credentials',

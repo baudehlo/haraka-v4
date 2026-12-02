@@ -208,6 +208,18 @@ describe('auth/auth_vpopmaild', () => {
     assert.equal(await d.domain('y'), null)
   })
 
+  it('fails and closes when vpopmaild streams an oversized line (#3671)', async () => {
+    const flood = net.createServer((s) => {
+      s.write(`+OK ${'a'.repeat(10_000)}`)
+    })
+    await new Promise<void>((r) => flood.listen(0, '127.0.0.1', r))
+    peers.push(flood)
+    const started = Date.now()
+    const ok = await vpopmaildLogin({ host: '127.0.0.1', port: portOf(flood) }, 'u', 'p', log, 3000)
+    assert.equal(ok, false)
+    assert.ok(Date.now() - started < 1500, 'should abort on oversized line instead of waiting for timeout')
+  })
+
   it('reads auth_vpopmaild.ini as v3 did', () => {
     const v = (x: unknown) =>
       (vpopmaildSchema['~standard'].validate(x) as unknown as { value: Record<string, unknown> }).value

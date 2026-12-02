@@ -116,6 +116,32 @@ describe('queue/smtp_proxy', () => {
     }
   })
 
+  it('does not stall hooks when the backend drops mid-session (#3650)', async () => {
+    const drop = net.createServer((socket) => {
+      socket.write('220 drop.test ready\r\n')
+      socket.on('data', (d) => {
+        const line = d.toString('latin1')
+        if (line.startsWith('EHLO')) socket.write('250 drop.test\r\n')
+        else socket.destroy()
+      })
+    })
+    await new Promise<void>((r) => drop.listen(0, '127.0.0.1', r))
+    const dropPort = (drop.address() as net.AddressInfo).port
+    const s = await serve(`host=127.0.0.1\nport=${dropPort}\n`)
+    try {
+      const c = await Client.connect(s.port)
+      await c.read()
+      await c.send('EHLO client.test')
+      const started = Date.now()
+      assert.match(await c.send('MAIL FROM:<a@remote.test>'), /^451 4\.4\.2 connection lost/)
+      assert.ok(Date.now() - started < 2000, 'hook should return immediately on backend drop')
+      c.close()
+    } finally {
+      await s.stop()
+      await new Promise<void>((r) => drop.close(() => r()))
+    }
+  })
+
   it('leaves relayed mail to the outbound queue unless enable_outbound', async () => {
     const down = await sink()
     for (const [ini, proxied] of [

@@ -37,6 +37,8 @@ export interface RemoteInfo {
   readonly host: string | null
   readonly isPrivate: boolean
   readonly isLocal: boolean
+  /** True only when the socket peer and every PROXY/XCLIENT hop were local (v3 #3652). */
+  readonly everyHopLocal?: boolean
 }
 
 export interface LocalInfo {
