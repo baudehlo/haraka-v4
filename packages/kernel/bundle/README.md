@@ -21,9 +21,12 @@ dispatches `haraka quickstart` to it.
   - Calendars and contacts: `@haraka/dav` at `/dav/`, `autoconfig.ini [dav] url` when the HTTPS port is not 443; the
     output lists the CalDAV and CardDAV URL and the Apple profile link. Each account's default calendar and address
     book are created by the groupware store on first use (docs/d0-dav D22).
-- `docker/Dockerfile`: `node:26-slim`, non-root, read-only root filesystem; `entrypoint.sh` runs quickstart into
-  `/data` on first start (`HARAKA_DOMAIN`, `HARAKA_HOST`, `HARAKA_ADMIN`, `HARAKA_ADMIN_PASSWORD`,
-  `HARAKA_PUBLIC_IPS`), then `haraka -c /data`.
+- `docker/Dockerfile`: `node:26-slim`, non-root, read-only root filesystem; the build stage compiles all workspace
+  packages to `dist/*.js`, builds the webmail and admin-ui bundles, rewrites workspace `exports`/`bin` to `dist/*.js`,
+  and strips `src/` (`tools/dist-stage.ts`) so the runtime image executes compiled JS with no runtime TypeScript
+  stripping. `entrypoint.sh` runs `packages/kernel/bundle/dist/cli.js quickstart` into `/data` on first start
+  (`HARAKA_DOMAIN`, `HARAKA_HOST`, `HARAKA_ADMIN`, `HARAKA_ADMIN_PASSWORD`, `HARAKA_PUBLIC_IPS`), then
+  `packages/kernel/haraka/dist/cli.js -c /data`.
 - `docker/compose.yaml`: the suite with all capabilities dropped and a named volume; a `filter` profile adds Rspamd and
   Valkey.
 

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { SQLITE_CAPABILITIES } from './driver.ts'
 import { createStoreClient, type StoreClient } from './rpc.ts'
 
-const PROCESS = path.join(import.meta.dirname, 'process.ts')
+const PROCESS = path.join(import.meta.dirname, `process${path.extname(import.meta.filename)}`)
 
 export interface StoreProcessesOptions {
   readonly dir: string
