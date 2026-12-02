@@ -287,7 +287,9 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     // built-in native plugins load only when config/plugins names them; the install's own file of a name wins
     byValue: [
       ...(options.plugins ?? []),
-      ...(await builtinPlugins(configDir, new Set(file.bindings.map((b) => b.plugin)))).filter((d) => !ownPlugin(d.name)),
+      ...(await builtinPlugins(configDir, new Set(file.bindings.map((b) => b.plugin)))).filter(
+        (d) => !ownPlugin(d.name),
+      ),
     ],
     fallbackDirs: [bundledPluginsDir],
     config: (def, binding) => configOf(def, binding),
