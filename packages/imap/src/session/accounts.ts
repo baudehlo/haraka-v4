@@ -31,7 +31,8 @@ export class SessionAccounts {
   readonly #signal: Cancellable
   readonly #views = new Map<AccountId, MailView>()
   #list: readonly AccessibleAccount[] | null = null
-  readonly #unwatch: () => void
+  #unwatch: (() => void) | null = null
+  #onAccess: (() => void) | null = null
 
   constructor(sharing: SharingService, actor: Actor, own: MailView, ns: SharedNamespaces, signal: Cancellable) {
     this.#sharing = sharing
@@ -39,18 +40,32 @@ export class SessionAccounts {
     this.own = own
     this.#ns = ns
     this.#signal = signal
-    this.#unwatch = sharing.watchAccess(
-      actor,
+  }
+
+  /**
+   * Grants are watched from the first account list or `onAccess` on: a session that only uses its own account (most
+   * of them) holds no listener (about 1 KB per idle session).
+   */
+  #watch(): void {
+    this.#unwatch ??= this.#sharing.watchAccess(
+      this.#actor,
       () => {
         this.#list = null
-        this.onAccess?.()
+        this.#onAccess?.()
       },
-      signal,
+      this.#signal,
     )
   }
 
   /** Called when grants to the actor, its groups or `anyone` change (NOTIFY follows new accounts). */
-  onAccess: (() => void) | null = null
+  get onAccess(): (() => void) | null {
+    return this.#onAccess
+  }
+
+  set onAccess(fn: (() => void) | null) {
+    this.#onAccess = fn
+    if (fn) this.#watch()
+  }
 
   get actor(): Actor {
     return this.#actor
@@ -58,6 +73,7 @@ export class SessionAccounts {
 
   /** Other users' and shared accounts with mail, by owner name; `fresh` re-reads the share index. */
   async others(fresh = false): Promise<readonly AccessibleAccount[]> {
+    this.#watch()
     if (fresh || this.#list === null)
       this.#list = (await this.#sharing.accounts(this.#actor, this.#signal)).filter(
         (a) => a.namespace !== 'personal' && (a.kinds.includes('mailbox') || a.mayCreate.mailbox),
@@ -115,7 +131,7 @@ export class SessionAccounts {
   }
 
   async close(): Promise<void> {
-    this.#unwatch()
+    this.#unwatch?.()
     const views = [...this.#views.values()]
     this.#views.clear()
     await Promise.all([this.own.close(), ...views.map((v) => v.close())])
