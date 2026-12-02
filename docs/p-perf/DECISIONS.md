@@ -131,3 +131,41 @@ than a quarter of the queue (and over 64 names); `#suspendedUntil` returns at on
 30 s rescan still heals missed events. Alternative: lease affinity (each worker leases what it enqueued first), which
 avoids the race itself; a bigger change to the queue contract's multi-process cases. Change:
 packages/queue/src/fs-store.ts.
+
+## P16. EC2 mailbox and IMAP rows run the daemon with workers and the product defaults
+
+The v4 mailbox rows run `smtp.ini nodes` workers (EC2: `cpus`, 8 and 4 measured) sharing `STORE_PROCESSES` store
+processes, with the product default `search = fts5`; the IMAP row runs the `haraka` daemon (`@haraka/auth`, `store`,
+`@haraka/imap`, `nodes=cpus`) with the accounts bootstrapped from `accounts.json`, so their passwords carry v4's
+default scrypt hash (`auth.ini scrypt_cost` 15) and every LOGIN verifies it. Why: Stalwart and Dovecot use every core,
+index full text and hash passwords at LOGIN; one v4 process, `search = none` and the fixture SASL of
+conformance/imap/server.ts each favoured or disfavoured v4. `compare.sh` `LABEL` and one compare run per line of
+`BENCH_COMPARE_ENV` let one EC2 run measure several settings; the published row is the best median, the others are in
+RESULTS.md. Alternative: keep `conformance/imap/server.ts` (no directory, no workers). Change: `bench/ec2/haraka-v4/run.sh`
+(`HARAKA_NODES`, `STORE_PROCESSES`, `SEARCH`).
+
+## P17. Workers get `--max-semi-space-size=8`
+
+The supervisor adds `--max-semi-space-size=8` to each worker's Node flags unless the operator set one (flags or
+`NODE_OPTIONS`). Why: V8 sizes the young generation for a process alone on the machine; under SMTP relay load each
+worker held ~100 MB of it. In a Linux container (4 workers, 50 sessions of 100 × 2 KB messages, 2 rounds) the peak per
+worker fell from 190–260 MB to 110–135 MB and idle from ~110 to ~90 MB, with CPU per message 3.1 → 2.9 ms and the same
+rate; 4 MiB measured the same, 2 MiB promoted more to the old space (higher peaks). A single process (`nodes=0`) keeps
+V8's default. Alternative: leave it to `NODE_OPTIONS` (every operator of a multi-worker install would have to know).
+Change: `WORKER_SEMI_SPACE_MB` in packages/haraka/src/supervisor.ts.
+
+## P18. An outbound attempt's deadline is a cleared timer
+
+`#attempt` aborts after 0.9 × lease through its own `setTimeout`, cleared when the attempt ends, instead of
+`AbortSignal.timeout()`. Why: that timer and its signals lived for 9 minutes (default lease 10 min) after every attempt:
+6,300 live timers per worker 10 s into a relay load, growing with the delivery rate. Alternative: a shorter lease.
+Change: `#attempt` in packages/outbound/src/runner.ts.
+
+## P19. `@haraka/mailauth` loads only for the plugins that use it
+
+`builtinPlugins(configDir, names)` imports `@haraka/mailauth` (spf, dkim, arc, dmarc, auth_results, junk,
+junk_classify) only when config/plugins names one of them. Why: it adds ~25 MB of anonymous memory to every process
+that imports it, and an install without those plugins (the relay bench, a submission-only relay) never runs it. The
+other built-ins stay static: rspamd, clamav and external add under 2 MB, and @haraka/dav is imported by the store
+service anyway. Alternative: lazy imports for every service package (a larger change to service composition).
+Change: `mailauthPlugins` in packages/haraka/src/create-server.ts.
