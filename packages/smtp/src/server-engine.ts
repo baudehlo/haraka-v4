@@ -691,6 +691,9 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
    */
   #scan(b: Buffer): number {
     const len = b.length
+    // searched as a one-byte string: String#indexOf is about twice as fast per call as Buffer#indexOf, and a 5 MB
+    // base64 body has ~70,000 lines (research 05 §8.3: ≤ 1 ms CPU per MB of DATA)
+    const text = b.toString('latin1')
     const maxContent = this.#opts.maxDataLine - 2
     const normalise = this.#opts.bareLineEndings === 'normalise'
     let pos = 0
@@ -718,8 +721,8 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
         this.#lineStart = false
         this.#noDot = false
       }
-      const nl = b.indexOf(LF, pos)
-      if (nextCr !== -1 && nextCr < pos) nextCr = b.indexOf(CR, pos)
+      const nl = text.indexOf('\n', pos)
+      if (nextCr !== -1 && nextCr < pos) nextCr = text.indexOf('\r', pos)
       const lineEnd = nl >= 0 ? nl - 1 : b[len - 1] === CR ? len - 1 : len
       let bare = -1
       if (nextCr >= 0 && nextCr < lineEnd) bare = nextCr
