@@ -198,6 +198,7 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
       search: { type: 'string', default: 'none' },
       'deliver-concurrency': { type: 'string' },
       'queue-fsync': { type: 'string', default: 'true' },
+      'store-fsync': { type: 'string', default: 'true' },
       port: { type: 'string', default: '40700' },
       'drain-ms': { type: 'string', default: '120000' },
     },
@@ -213,6 +214,7 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
     search: values.search === 'fts5' ? 'fts5' : 'none',
     ...(values['deliver-concurrency'] ? { deliverConcurrency: Number(values['deliver-concurrency']) } : {}),
     queueFsync: values['queue-fsync'] !== 'false',
+    storeFsync: values['store-fsync'] !== 'false',
     port: Number(values.port),
     drainMs: Number(values['drain-ms']),
   })

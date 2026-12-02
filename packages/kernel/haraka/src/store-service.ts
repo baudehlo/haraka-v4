@@ -57,6 +57,8 @@ const storeShape = {
   pack: packConfigShape,
   search: {
     dir: 'string=store/search',
+    /** FTS5 indexer process shards in the supervisor; 0 matches `[processes] count`. */
+    processes: 'int=0',
     /** search = postgres: the database, when it is not `[postgres] url`. */
     url: 'secret?',
     schema: 'string=haraka_search',
@@ -179,8 +181,9 @@ export async function startSharedStore(
   if (cfg.main.driver === 'sqlite' && cfg.processes.count === 0)
     throw invalid('[processes] count = 0 opens the accounts in every worker: smtp.ini nodes > 0 needs count > 0')
   const procs = cfg.main.driver === 'sqlite' ? await startStoreProcesses(storeProcessOptions(cfg, root)) : null
+  const searchShards = cfg.search.processes > 0 ? cfg.search.processes : cfg.processes.count
   const indexing =
-    procs && supervisorIndexes(cfg) ? sharedIndexer(procs, path.resolve(root, cfg.search.dir), log) : null
+    procs && supervisorIndexes(cfg) ? sharedIndexer(procs, path.resolve(root, cfg.search.dir), log, searchShards) : null
   const hub =
     cfg.main.notifier === 'in-process'
       ? await createIpcNotifierHub({
@@ -209,9 +212,9 @@ export async function startSharedStore(
 const supervisorIndexes = (cfg: StoreSettings) =>
   cfg.main.driver === 'sqlite' && cfg.main.search === 'fts5' && cfg.main.notifier === 'in-process'
 
-function sharedIndexer(procs: StoreProcesses, dir: string, log: Logger) {
+function sharedIndexer(procs: StoreProcesses, dir: string, log: Logger, shards: number) {
   const client = procs.client()
-  const index = startFts5Process({ dir })
+  const index = startFts5Process({ dir, shards })
   const indexer = createSearchIndexer({
     driver: client,
     index,

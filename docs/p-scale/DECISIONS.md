@@ -49,3 +49,20 @@
 - **How to change:** Remove `d.appendRaw` attachment in `packages/storage/store-sqlite/src/rpc.ts` to revert to
   `blobWriter` + `append`; pass a custom non-metadata `ScriptStore` to bypass Sieve script caching.
 
+## PS3. Sharded FTS5 indexer pool in the supervisor (`[search] processes`)
+
+- **Decision:** Add `shards` to `startFts5Process` (`@haraka/search-fts5`), routing each account by
+  `searchShardOf(account, shards)` (SHA-256 mod `shards`, matching `store-sqlite`'s `shardOf`) across a pool of lazily
+  forked FTS5 child processes. Add `store.ini [search] processes` (default `0`, meaning match `[processes] count`). The
+  supervisor's `sharedIndexer` uses that sharded pool, while workers keep a single lazy `startFts5Process({ dir })`
+  that forks zero processes on boot and opens `.fts.sqlite` WAL files only when answering a search query.
+- **Why:** P23 consolidated FTS5 indexing into one supervisor process, which saturates a single core under 8+ accounts
+  at multi-thousand msg/s. Because each account already has its own `.fts.sqlite` file, sharding by account hash gives
+  every account a single FTS5 writer with parallel tokenization and B-tree inserts across cores while keeping worker
+  boot RAM unchanged and preventing synchronous FTS5 work from blocking mail store commits.
+- **Alternatives:** Running synchronous FTS5 indexing inside each store process (would block mail/blob group commits on
+  the store process loop, violating 08 §6.2); per-worker FTS5 indexers (wastes worker RAM and races on every change).
+- **How to change:** Set `[search] processes = 1` in `store.ini` to revert to a single supervisor FTS5 process, or set
+  `[main] search = none` to disable FTS5 indexing.
+
+

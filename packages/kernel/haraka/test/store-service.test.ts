@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 import { createConfigLoader } from '@haraka/config'
 import { type AccountId, createLogger, type MailboxId } from '@haraka/core'
 import { type ChangeBeacon, type StoreService, storeServiceRef } from '@haraka/store'
-import { createFts5SearchIndex } from '@haraka/search-fts5'
+import { createFts5SearchIndex, searchShardOf } from '@haraka/search-fts5'
 import { startSharedStore, unixSocketPathMax } from '../src/store-service.ts'
 import { start } from './support.ts'
 
@@ -248,6 +248,101 @@ describe('a supervisor shares one store between its workers (smtp.ini nodes > 0)
         await single.stop()
       }
     } finally {
+      for (const w of workers) await w.stop()
+      await shared.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('shards FTS5 indexing across store shards and answers IMAP/JMAP searches accurately across workers', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-sharded-fts-'))
+    const store = {
+      main: { driver: 'sqlite', blob: 'pack', search: 'fts5' },
+      sqlite: { dir: path.join(dir, 'accounts') },
+      pack: { dir: path.join(dir, 'pack') },
+      search: { dir: path.join(dir, 'search') },
+      processes: { count: 2, socket_dir: path.join(dir, 's') },
+    }
+    const shared = await startSharedStore(loader(store), dir, quiet)
+    const workers: Awaited<ReturnType<typeof start>>[] = []
+    const reader = createFts5SearchIndex({ dir: path.join(dir, 'search') })
+    try {
+      const children = () => process.getActiveResourcesInfo().filter((r) => r === 'ProcessWrap').length
+      const before = children()
+      process.env.HARAKA_WORKER = '1'
+      try {
+        for (let i = 0; i < 2; i++) workers.push(await start({ services: ['store'], store }))
+      } finally {
+        delete process.env.HARAKA_WORKER
+      }
+      // Workers stay lean on boot: zero FTS5 processes forked until a search runs
+      assert.equal(children(), before)
+
+      // Pick two accounts on distinct shards
+      let acct0: AccountId | null = null
+      let acct1: AccountId | null = null
+      for (let i = 0; i < 100 && (!acct0 || !acct1); i++) {
+        const id = `u${i}@example.com` as AccountId
+        const s = searchShardOf(id, 2)
+        if (s === 0 && !acct0) acct0 = id
+        if (s === 1 && !acct1) acct1 = id
+      }
+      assert.ok(acct0 && acct1)
+
+      const [w0, w1] = workers.map((w) => w.server.services.get(storeServiceRef)) as [StoreService, StoreService]
+      await w0.ensureAccount(acct0)
+      await w0.ensureAccount(acct1)
+
+      // Worker 0 appends messages to both accounts (routed via appendRaw to distinct store + FTS5 shards)
+      const appendOne = async (svc: StoreService, account: AccountId, body: string) => {
+        const s = await svc.open(account)
+        try {
+          const inbox = (await s.mailboxes()).find((m) => m.name === 'INBOX')?.id as MailboxId
+          const r = await s.appendRaw?.(
+            inbox,
+            [{ raw: Buffer.from(`Subject: test\r\n\r\n${body}\r\n`), flags: [], internalDate: Date.now() }],
+            { protocol: 'deliver', session: null },
+          )
+          assert.ok(r)
+          return { inbox, uid: r.uids[0] as number, modseq: r.modseq }
+        } finally {
+          await s.close()
+        }
+      }
+
+      const m0 = await appendOne(w0, acct0, 'supernova alpha token')
+      const m1 = await appendOne(w0, acct1, 'hyperion beta token')
+
+      // Wait for supervisor's 2 FTS5 shards to catch up both accounts
+      for (
+        let i = 0;
+        i < 500 && ((await reader.watermark(acct0)) < m0.modseq || (await reader.watermark(acct1)) < m1.modseq);
+        i++
+      )
+        await new Promise((r) => setTimeout(r, 20))
+      assert.equal(await reader.watermark(acct0), m0.modseq)
+      assert.equal(await reader.watermark(acct1), m1.modseq)
+      // Two distinct FTS5 shards forked in the supervisor (one per shard)
+      assert.equal(children(), before + 2)
+
+      // Worker 1 answers IMAP SEARCH (`search`) and JMAP Email/query (`searchAccount`) across both accounts
+      const s0 = await w1.open(acct0)
+      const s1 = await w1.open(acct1)
+      try {
+        const found0 = await s0.search(m0.inbox, { key: 'text', field: 'body', value: 'supernova' })
+        assert.deepEqual(found0.ranges, [[m0.uid, m0.uid]])
+        const miss0 = await s0.search(m0.inbox, { key: 'text', field: 'body', value: 'hyperion' })
+        assert.deepEqual(miss0.ranges, [])
+
+        const acctHits = await s1.searchAccount(null, { key: 'text', field: 'body', value: 'hyperion' })
+        const matched1 = acctHits.find((h) => h.mailbox === m1.inbox)
+        assert.deepEqual(matched1?.uids.ranges, [[m1.uid, m1.uid]])
+      } finally {
+        await s0.close()
+        await s1.close()
+      }
+    } finally {
+      await reader.close()
       for (const w of workers) await w.stop()
       await shared.close()
       fs.rmSync(dir, { recursive: true, force: true })
