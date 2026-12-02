@@ -45,7 +45,10 @@ Branch `x-sieve-ext` (from `main` at `bbb99ac6`). Implements the four remaining 
 
 ## Verification
 
-Pending full `npm run ci`.
+- `npm run ci` passed (0 errors, 0 lint warnings, build & licences & coverage gate ok):
+  - `packages/protocols/sieve` (22 files): 99.63% lines, 97.28% branches, 98.86% functions.
+  - `packages/services/deliver` (12 files): 99.85% lines, 97.77% branches, 98.62% functions.
+  - 100% list: 100.00% lines / branches / functions across all 17 entries.
 
 ## Re-run
 
