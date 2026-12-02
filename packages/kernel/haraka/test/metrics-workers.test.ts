@@ -12,6 +12,7 @@ import {
   METRICS_REPLY,
   METRICS_SCRAPE,
   METRICS_SNAPSHOT,
+  safeSend,
   supervise,
 } from '../src/supervisor.ts'
 
@@ -161,6 +162,123 @@ describe('multi-worker metrics aggregation', () => {
       } finally {
         await sup.stop()
       }
+    })
+
+    it('scrapes only ready workers so a booting worker does not stall /api/v1/metrics for 2s', async () => {
+      const bootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-metrics-boot-'))
+      try {
+        const outFile = path.join(bootDir, 'timing.json')
+        const workerScript = path.join(bootDir, 'worker.mjs')
+        const metricsUrl = new URL('../src/metrics.ts', import.meta.url).href
+        const supUrl = new URL('../src/supervisor.ts', import.meta.url).href
+        await fs.writeFile(
+          workerScript,
+          `
+          import fs from 'node:fs/promises'
+          import { Registry } from ${JSON.stringify(metricsUrl)}
+          import { createWorkerMetricsBridge, WORKER_READY } from ${JSON.stringify(supUrl)}
+          const n = Number(process.env.HARAKA_WORKER)
+          const reg = new Registry()
+          reg.counter('ready_work_total', 'Work').inc(undefined, n * 5)
+          if (n === 1) {
+            const bridge = createWorkerMetricsBridge(reg)
+            process.send?.(WORKER_READY)
+            setTimeout(async () => {
+              const t0 = Date.now()
+              const text = await bridge.scrape()
+              const elapsedMs = Date.now() - t0
+              await fs.writeFile(${JSON.stringify(outFile)}, JSON.stringify({ elapsedMs, text }))
+            }, 150)
+            process.on('SIGTERM', () => {
+              bridge.close()
+              process.exit(0)
+            })
+          } else {
+            // Worker 2 stays booting and never sends WORKER_READY
+            process.on('SIGTERM', () => process.exit(0))
+          }
+          setInterval(() => {}, 1000)
+          `,
+        )
+
+        const log = createLogger({ sinks: [], level: 'emerg' }, { scope: 'boot' })
+        const sup = supervise({
+          workers: 2,
+          exec: workerScript,
+          args: [],
+          drainMs: 2000,
+          log,
+          mode: 'reuseport',
+        })
+        try {
+          let raw = ''
+          const deadline = Date.now() + 8000
+          while (Date.now() < deadline) {
+            try {
+              raw = await fs.readFile(outFile, 'utf8')
+              if (raw) break
+            } catch {
+              // waiting for worker 1
+            }
+            await new Promise((r) => setTimeout(r, 30))
+          }
+          const result = JSON.parse(raw) as { elapsedMs: number; text: string }
+          assert.match(result.text, /haraka_ready_work_total 5\n/)
+          assert.ok(result.elapsedMs < 1000, `scrape stalled on booting worker: ${result.elapsedMs}ms`)
+        } finally {
+          await sup.stop()
+        }
+      } finally {
+        await fs.rm(bootDir, { recursive: true, force: true })
+      }
+    })
+
+    it('safeSend guards disconnected, synchronously throwing, and async-erroring IPC channels', () => {
+      let called = false
+      assert.equal(
+        safeSend(
+          {
+            connected: false,
+            send: () => {
+              called = true
+              return true
+            },
+          },
+          { type: 'x' },
+        ),
+        false,
+      )
+      assert.equal(called, false)
+
+      assert.equal(
+        safeSend(
+          {
+            connected: true,
+            send: () => {
+              throw new Error('ERR_IPC_CHANNEL_CLOSED')
+            },
+          },
+          { type: 'x' },
+        ),
+        false,
+      )
+
+      let cbErr: Error | null | undefined
+      assert.equal(
+        safeSend(
+          {
+            connected: true,
+            send: (_msg: unknown, cb?: (err: Error | null) => void) => {
+              cb?.(new Error('EPIPE'))
+              cbErr = null
+              return true
+            },
+          },
+          { type: 'x' },
+        ),
+        true,
+      )
+      assert.equal(cbErr, null)
     })
   })
 })
