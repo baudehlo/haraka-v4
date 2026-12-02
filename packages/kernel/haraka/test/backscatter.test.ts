@@ -16,7 +16,7 @@ const SRS_SECRET = 'backscatter-srs'
  * O1 (docs/sec-web/FINDINGS.md, docs/x-backscatter): mail from a forged, unverified sender never makes this server
  * send mail to that sender after the 250. Senders: `forged.test` fails SPF for 127.0.0.1, `good.test` passes.
  */
-function setup(dsn: Record<string, string> = {}) {
+function setup(dsn: Record<string, string> = {}, vacation: Record<string, string> = {}) {
   const queue = memoryQueue()
   const directory = memoryDirectory({
     principals: [
@@ -46,7 +46,7 @@ function setup(dsn: Record<string, string> = {}) {
           store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
           // held in the queue: the test reads the DSNs there
           outbound: { main: { enabled: false }, dsn },
-          deliver: { srs: { secret: SRS_SECRET } },
+          deliver: { srs: { secret: SRS_SECRET }, ...(Object.keys(vacation).length ? { vacation } : {}) },
           plugins: 'spf',
         },
         {
@@ -75,7 +75,9 @@ function setup(dsn: Record<string, string> = {}) {
         if (!out.slice(1).some((r) => r.startsWith('250'))) return out
         const data = await c.send('DATA')
         if (!data.startsWith('354')) return [...out, data]
-        c.write(`From: <${from || 'x@forged.test'}>\r\nSubject: test\r\n\r\nthe body\r\n.\r\n`)
+        c.write(
+          `From: <${from || 'x@forged.test'}>\r\nTo: ${rcpts.join(', ')}\r\nSubject: test\r\n\r\nthe body\r\n.\r\n`,
+        )
         out.push(await c.read())
         return out
       } finally {
@@ -211,5 +213,41 @@ describe('backscatter: [dsn] unverified = send', () => {
     assert.match(dsn?.body ?? '', /^Content-Type: text\/rfc822-headers\r$/m)
     const unverified = srsForward('victim@forged.test', { secret: SRS_SECRET, domain: 'mx.test' }, false)
     assert.equal((await t.send('', [unverified]))[1], `250 2.1.5 <${unverified}> OK`)
+  })
+})
+
+describe('backscatter: deliver.ini [vacation] unverified', () => {
+  it('send allows vacation replies to unverified senders while keeping failure DSNs dropped', async () => {
+    const t = setup({}, { unverified: 'send' })
+    await t.start()
+    try {
+      await t.sieve('alice', 'require "vacation"; vacation "Out of office.";')
+      await t.sieve('bob', 'require "reject"; reject "Not wanted here.";')
+      const seen = t.queue.log.length
+      await t.send('victim@forged.test', ['alice@local.test', 'bob@local.test'])
+      const replies = await t.reports(seen, 'bob@local.test')
+      assert.equal(replies.length, 1)
+      assert.match(replies[0]?.body ?? '', /Out of office\./)
+      assert.equal(replies[0]?.item.rcpts[0]?.address.address, 'victim@forged.test')
+    } finally {
+      await t.s.stop()
+    }
+  })
+
+  it('drop suppresses vacation replies to unverified senders even when [dsn] unverified = send', async () => {
+    const t = setup({ unverified: 'send' }, { unverified: 'drop' })
+    await t.start()
+    try {
+      await t.sieve('alice', 'require "vacation"; vacation "Out of office.";')
+      await t.sieve('bob', 'require "reject"; reject "Not wanted here.";')
+      const seen = t.queue.log.length
+      await t.send('victim@forged.test', ['alice@local.test', 'bob@local.test'])
+      const replies = await t.reports(seen, 'bob@local.test')
+      assert.equal(replies.length, 1)
+      assert.match(replies[0]?.body ?? '', /^Action: failed\r$/m)
+      assert.doesNotMatch(replies[0]?.body ?? '', /Out of office\./)
+    } finally {
+      await t.s.stop()
+    }
   })
 })

@@ -27,6 +27,13 @@ const deliverSchema = schema({
     /** HMAC secret for SRS on redirects and forwards; empty = keep the original sender. */
     secret: 'secret?',
   },
+  vacation: {
+    /**
+     * Vacation replies to unverified senders: `inherit` follows `outbound.ini [dsn] unverified` (default `drop`),
+     * `drop` suppresses them, `send` allows them independently of DSN policy.
+     */
+    unverified: 'enum:inherit|drop|send=inherit',
+  },
 })
 
 /**
@@ -36,7 +43,8 @@ const deliverSchema = schema({
  * the outbound service's DSN reporter (RFC 5321 §6.1), so outbound must be composed too.
  */
 export async function deliverService(ctx: ServiceContext): Promise<HarakaService> {
-  const all = (await ctx.config.load('deliver.ini', deliverSchema)).current().value
+  const live = await ctx.config.load('deliver.ini', deliverSchema)
+  const all = live.current().value
   const cfg = all.main
   const raw = ((await ctx.config.raw('deliver.ini', 'ini')) ?? {}) as Record<string, unknown>
   const queue = ctx.services.find(queueStoreRef)
@@ -66,7 +74,10 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     sieve: seams.sieve,
     forward: seams.forward,
     shared,
-    unverified: () => ctx.services.find(dsnReporterRef)?.unverified ?? 'drop',
+    unverified: () => {
+      const policy = live.current().value.vacation.unverified
+      return policy === 'inherit' ? (ctx.services.find(dsnReporterRef)?.unverified ?? 'drop') : policy
+    },
   })
   let worker: ReturnType<typeof startLocalDelivery> | null = null
   const tcp: TcpMount[] =

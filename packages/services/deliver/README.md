@@ -67,6 +67,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
 | --- | --- | --- |
 | `[main] concurrency` | `32` | local deliveries in flight per process; each holds its message in memory |
 | `[srs] secret` | unset | SRS for Sieve redirects and forwards; unset keeps the original sender |
+| `[vacation] unverified` | `inherit` | vacation replies to unverified senders: `inherit` (follows `outbound.ini [dsn] unverified`, default `drop`), `drop`, or `send` |
 | `[listener:lmtp]` | absent | when present, LMTP-in listens there |
 
 ## Standards

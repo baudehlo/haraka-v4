@@ -114,7 +114,7 @@ main alternative, how to change it.
   MDNs are sent only by a user's JMAP action: unchanged. LMTP-in answers per recipient, so the front MTA makes any DSN;
   its items carry a verified `relay` verdict (the front MTA accepted the mail and owns the policy), so vacation still
   answers through LMTP-in. Alternative: read the front MTA's Authentication-Results.
-- **Change.** `SieveInput.autoReply` (set by the delivery step from `mayReply`), checked in the runner's vacation loop.
+- **Change.** `deliver.ini [vacation] unverified = inherit | drop | send` (default `inherit`, following `outbound.ini [dsn] unverified`); `SieveInput.autoReply` is set by the delivery step from `mayReply` and checked in the runner's vacation loop.
 
 ## D9 Where the verdict code lives
 
