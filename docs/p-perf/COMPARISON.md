@@ -98,11 +98,11 @@ Stalwart's imaptest run reports ~190,000 error lines in 300 s (Haraka v4 and Dov
 are not comparable. Dovecot hashes the password (Argon2id) at every LOGIN, which imaptest repeats constantly, and syncs
 every change (`mail_fsync = optimized`); v4's row uses a fixture SASL without hashing (Caveats).
 
-## Haraka v4 with one process, and after the shared-queue fix
+## Haraka v4 with one process, and with the queue fixes
 
 The relay rows above ran both Haraka versions with `nodes=cpus` (16 workers). With workers, v4's FS queue is shared
 through a directory every worker indexes and races over; in that run a lost race cost a full directory scan
-(docs/p-perf/RESULTS.md, P15). Two further runs isolate it.
+(docs/p-perf/RESULTS.md, P15). Three further runs isolate it.
 
 **One process each** (`nodes=0`, run hv4b-20261202T033114Z, v4 at 3980481, 3 repetitions):
 
