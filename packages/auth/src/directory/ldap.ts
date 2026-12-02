@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { createRequire } from 'node:module'
 import type { ConnectionOptions } from 'node:tls'
 import type { AccountId, Cancellable, DomainName, PrincipalId } from '@haraka/core'
-import { Client, type Entry, FilterParser, ResultCodeError } from 'ldapts'
+import type { Client, Entry } from 'ldapts'
 import type {
   AddressResolution,
   DirectoryBackend,
@@ -109,11 +110,19 @@ export const ldapAccountId = (id: PrincipalId) =>
 const unavailable = (err: unknown) =>
   new DirectoryError('DIRECTORY_UNAVAILABLE', `ldap: ${(err as Error).message}`, { cause: err })
 
+/**
+ * ldapts loads on the first LDAP directory, synchronously (the filters are checked in the constructor): every process
+ * imports @haraka/auth (docs/p-perf/DECISIONS.md P26).
+ */
+const require = createRequire(import.meta.url)
+let ldaptsModule: typeof import('ldapts') | undefined
+const ldapts = () => (ldaptsModule ??= require('ldapts') as typeof import('ldapts'))
+
 const noop = (): undefined => undefined
 /** Best effort: ldapts destroys the socket whether or not the unbind is sent. */
 const release = (client: Client | undefined) => client?.unbind().then(noop, noop)
 
-const resultCode = (err: unknown) => (err instanceof ResultCodeError ? err.code : null)
+const resultCode = (err: unknown) => (err instanceof ldapts().ResultCodeError ? err.code : null)
 
 /** ldapts gives every requested attribute a key, spelled as the server spells it. */
 function values(entry: Entry, attribute: string): string[] {
@@ -170,7 +179,7 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
     for (const filter of Object.values(this.#filters)) {
       if (filter === null) continue
       try {
-        FilterParser.parseString(filter.replace(/\{(login|address|dn)\}/g, 'x'))
+        ldapts().FilterParser.parseString(filter.replace(/\{(login|address|dn)\}/g, 'x'))
       } catch (err) {
         throw new DirectoryError('DIRECTORY_INVALID', `ldap: bad filter ${filter}`, { cause: err })
       }
@@ -202,7 +211,7 @@ class LdapDirectory implements DirectoryBackend, ResolveSource {
   async #connect(): Promise<Client> {
     const timeout = this.#o.timeoutMs ?? LDAP_DEFAULTS.timeoutMs
     // ldapts treats constructor tlsOptions as implicit TLS even on ldap://, and startTLS writes into its options.
-    const client = new Client({
+    const client = new (ldapts().Client)({
       url: this.#o.url,
       timeout,
       connectTimeout: timeout,

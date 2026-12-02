@@ -235,3 +235,13 @@ delivered message 1.21 → 0.85 ms, its socket-write time 44 → 23 µs; total C
 (nodes=4: 3.74 → 3.39 ms, nodes=16: 6.6 → 6.8 ms, 4 rounds each). Worker-side writes are mostly SMTP replies, which
 the wire driver already corks per turn. Alternative: `socket.cork()` per turn (the same, but a destroyed socket and
 the reconnect path need more care). Change: `lineWriter`.
+
+## P26. `@haraka/auth` loads pg, ldapts and jose only for their backends
+
+The Postgres directory imports `pg` when it opens, the OIDC verifier imports `jose` when it first fetches keys or
+verifies a token, and the LDAP directory loads `ldapts` (synchronously, with `createRequire`: the constructor checks
+the filters) on first use. The index still exports every backend. Why: every process imports `@haraka/auth` (the CLI,
+the directory, SASL), and the three libraries loaded in every worker, store process user or not. Measured idle in a
+Linux container (one process, 4 starts, median anonymous memory): relay instance 83.5 → 80 MB, mailbox instance
+87 → 81 MB. Alternative: subpath exports per backend (`@haraka/auth/ldap`), which changes the public API. Change:
+packages/auth/src/directory/postgres.ts, ldap.ts, oidc.ts.
