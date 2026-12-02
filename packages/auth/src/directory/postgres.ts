@@ -1,5 +1,5 @@
 import { type Cancellable, HarakaError } from '@haraka/core'
-import pg from 'pg'
+import type pg from 'pg'
 import { DirectoryError } from './errors.ts'
 import type { SqlDb, SqlRow, SqlValue } from './sql-db.ts'
 
@@ -30,7 +30,9 @@ const ident = (name: string) => {
 /** A `pg.Pool` whose connections use `schema` as their search_path. */
 export async function openPostgresDb(options: PostgresDbOptions): Promise<SqlDb> {
   const schema = ident(options.schema ?? 'haraka_directory')
-  const pool = new pg.Pool({
+  // pg loads only for a Postgres directory: every process imports @haraka/auth (docs/p-perf/DECISIONS.md P26)
+  const { default: pgLib } = await import('pg')
+  const pool = new pgLib.Pool({
     connectionString: options.connectionString,
     max: options.max ?? 10,
     options: `-c search_path=${schema}`,

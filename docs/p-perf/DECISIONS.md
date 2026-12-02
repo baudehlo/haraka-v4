@@ -224,3 +224,24 @@ on the loop that commits mail). Other drivers, notifiers and indexes keep indexi
 matches; with workers, each new message waited for the other processes' catalog writes (profile: 5 → 176 µs per
 message in `touch` from 1 to 4 workers). Alternative: one catalog writer for all processes. Change: `touch` in
 packages/blob-pack/src/catalog.ts.
+
+## P25. Store RPC lines are written once per loop turn
+
+`lineWriter` in packages/store-sqlite/src/rpc.ts queues the request lines (worker side) and reply lines (store-process
+side) of one loop turn and writes them with one `socket.write` at `setImmediate`. Why: one write per call was a
+syscall per call; a store process answering many workers spent 44 µs per delivered message in socket writes.
+Measured (Linux container, `nodes=4`, 8 accounts, `search = none`, `--cpu-prof`): store-process main-thread time per
+delivered message 1.21 → 0.85 ms, its socket-write time 44 → 23 µs; total CPU per message within this machine's noise
+(nodes=4: 3.74 → 3.39 ms, nodes=16: 6.6 → 6.8 ms, 4 rounds each). Worker-side writes are mostly SMTP replies, which
+the wire driver already corks per turn. Alternative: `socket.cork()` per turn (the same, but a destroyed socket and
+the reconnect path need more care). Change: `lineWriter`.
+
+## P26. `@haraka/auth` loads pg, ldapts and jose only for their backends
+
+The Postgres directory imports `pg` when it opens, the OIDC verifier imports `jose` when it first fetches keys or
+verifies a token, and the LDAP directory loads `ldapts` (synchronously, with `createRequire`: the constructor checks
+the filters) on first use. The index still exports every backend. Why: every process imports `@haraka/auth` (the CLI,
+the directory, SASL), and the three libraries loaded in every worker, store process user or not. Measured idle in a
+Linux container (one process, 4 starts, median anonymous memory): relay instance 83.5 → 80 MB, mailbox instance
+87 → 81 MB. Alternative: subpath exports per backend (`@haraka/auth/ldap`), which changes the public API. Change:
+packages/auth/src/directory/postgres.ts, ldap.ts, oidc.ts.

@@ -1,5 +1,5 @@
 import type { Cancellable } from '@haraka/core'
-import { createRemoteJWKSet, errors, type JWTVerifyGetKey, jwtVerify } from 'jose'
+import type { JWTVerifyGetKey } from 'jose'
 import type { TokenVerifier } from './directory.ts'
 import { DirectoryError } from './directory/errors.ts'
 
@@ -49,6 +49,7 @@ export function createOidcVerifier(options: OidcOptions): TokenVerifier {
         uri = ((await res.json()) as { jwks_uri?: string }).jwks_uri
         if (!uri) throw new Error('OIDC discovery has no jwks_uri')
       }
+      const { createRemoteJWKSet } = await import('jose')
       return createRemoteJWKSet(new URL(uri), { timeoutDuration: timeoutMs })
     })()
     keys.catch(() => {
@@ -63,6 +64,8 @@ export function createOidcVerifier(options: OidcOptions): TokenVerifier {
       if (!JWT_SHAPE.test(token)) return null
       if (signal?.aborted) throw signal.reason
       let payload: Record<string, unknown>
+      // jose loads only for an OIDC issuer: every process imports @haraka/auth (docs/p-perf/DECISIONS.md P26)
+      const { errors, jwtVerify } = await import('jose')
       try {
         const verified = await jwtVerify(token, await jwks(), {
           issuer,
