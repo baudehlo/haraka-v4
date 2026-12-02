@@ -39,6 +39,18 @@ describe('ipc notifier', () => {
     assert.equal(createInProcessNotifier().name, 'in-process')
   })
 
+  it('passes every published beacon to onPublish, also without subscribers', async () => {
+    const sock = await socketPath()
+    const seen: ChangeBeacon[] = []
+    const hub = await createIpcNotifierHub({ socketPath: sock, onPublish: (b) => seen.push(b) })
+    const publisher = createIpcNotifier({ socketPath: sock })
+    await publisher.publish(beacon(5n))
+    await until(() => seen.length === 1, 'onPublish')
+    assert.deepEqual(seen, [beacon(5n)])
+    await publisher.close()
+    await hub.close()
+  })
+
   it('refuses a live socket, replaces a stale file, fails on an unusable path', async () => {
     const sock = await socketPath()
     const hub = await createIpcNotifierHub({ socketPath: sock })

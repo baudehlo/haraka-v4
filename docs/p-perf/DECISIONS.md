@@ -204,3 +204,15 @@ third-party libraries are 4–5 MB each (pg, ldapts and jose are still loaded by
 process imports), and most of a worker is the code of the packages it uses. Alternative: one lazy entry per service
 package in the composition (each service already loads through `config/services`; the cost is the shared packages
 they import). Change: `store-service.ts` and `create-server.ts` (`lazyPlugins`, the `@haraka/dav` builtin).
+
+## P23. With workers, the supervisor indexes FTS5 for all of them
+
+With `smtp.ini nodes > 0`, store-sqlite, `search = fts5` and the `in-process` notifier (the defaults), the supervisor
+runs one `SearchIndexer` over a store-process client and one FTS5 process; the notifier hub passes it every beacon a
+worker publishes (`onPublish`), and the workers' store services do not index (`indexInBackground: false`). A worker
+still forks its own FTS5 process on its first search, to read candidates. Why: each worker indexed what it committed
+in its own FTS5 process: every worker read the same change log and message text and raced the others to apply it
+(compare-and-set on the watermark), and at 16 workers on EC2 that was 4.4 of 9.8 ms CPU per delivered message.
+Alternative: index in the store processes, next to the account files (one owner per account, but tokenising would run
+on the loop that commits mail). Other drivers, notifiers and indexes keep indexing in each worker. Change:
+`supervisorIndexes` and `sharedIndexer` in packages/haraka/src/store-service.ts.

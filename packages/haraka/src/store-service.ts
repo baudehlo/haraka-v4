@@ -2,13 +2,15 @@ import path from 'node:path'
 import { createFsBlobStore } from '@haraka/blob-fs'
 import { createPackBlobStore, packConfigShape, packOptions } from '@haraka/blob-pack'
 import { type ConfigLoader, type Infer, schema } from '@haraka/config'
-import { type AccountId, type Cancellable, HarakaError } from '@haraka/core'
+import { type AccountId, type Cancellable, HarakaError, type Logger } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { directoryPrincipals, directoryServiceRef } from '@haraka/auth'
 import { davConfigShape } from '@haraka/dav/config'
 import { groupwareParser, groupwareServiceRef, indexWindow } from '@haraka/groupware'
 import {
   type BlobStore,
+  type ChangeBeacon,
+  createSearchIndexer,
   createGroupwareService,
   createInProcessNotifier,
   createMemoryBlobStore,
@@ -20,6 +22,7 @@ import {
   DEFAULT_GROUPWARE_DEFAULTS,
   DEFAULT_MAILBOXES,
   type GroupwareDriver,
+  isGroupwareBeaconAccount,
   type MailStoreDriver,
   type Notifier,
   type SearchIndex,
@@ -35,6 +38,7 @@ import {
   createSqliteShareIndex,
   createStoreClient,
   SQLITE_CAPABILITIES,
+  type StoreProcesses,
   type StoreProcessesOptions,
   startStoreProcesses,
   storeSockets,
@@ -162,16 +166,26 @@ function sharedPaths(cfg: StoreSettings, base: string) {
  * the hub of the `in-process` notifier, so a change one worker commits reaches IDLE and push sessions in the others.
  * Each worker's `store` service connects to them. A store that lives in each worker's memory cannot be shared.
  */
-export async function startSharedStore(loader: ConfigLoader, root: string): Promise<{ close(): Promise<void> }> {
+export async function startSharedStore(
+  loader: ConfigLoader,
+  root: string,
+  log: Logger,
+): Promise<{ close(): Promise<void> }> {
   const cfg = (await loader.load('store.ini', storeSchema)).current().value
   if (cfg.main.driver === 'memory')
     throw invalid('driver = memory is one store per worker: it needs smtp.ini nodes = 0')
   if (cfg.main.driver === 'sqlite' && cfg.processes.count === 0)
     throw invalid('[processes] count = 0 opens the accounts in every worker: smtp.ini nodes > 0 needs count > 0')
   const procs = cfg.main.driver === 'sqlite' ? await startStoreProcesses(storeProcessOptions(cfg, root)) : null
+  const indexing =
+    procs && supervisorIndexes(cfg) ? sharedIndexer(procs, path.resolve(root, cfg.search.dir), log) : null
   const hub =
     cfg.main.notifier === 'in-process'
-      ? await createIpcNotifierHub({ socketPath: sharedPaths(cfg, root).notifier() }).catch(async (err: unknown) => {
+      ? await createIpcNotifierHub({
+          socketPath: sharedPaths(cfg, root).notifier(),
+          ...(indexing ? { onPublish: indexing.onPublish } : {}),
+        }).catch(async (err: unknown) => {
+          await indexing?.close()
           await procs?.close()
           throw err
         })
@@ -179,7 +193,36 @@ export async function startSharedStore(loader: ConfigLoader, root: string): Prom
   return {
     async close() {
       await hub?.close()
+      await indexing?.close()
       await procs?.close()
+    },
+  }
+}
+
+/**
+ * With workers, the SQLite store, FTS5 and the hub, the supervisor indexes every account in one FTS5 process, kicked by
+ * each beacon the workers publish; the workers' indexes only answer searches. One indexer per worker read every
+ * change once per worker and raced the others to apply it (docs/p-perf/DECISIONS.md P23).
+ */
+const supervisorIndexes = (cfg: StoreSettings) =>
+  cfg.main.driver === 'sqlite' && cfg.main.search === 'fts5' && cfg.main.notifier === 'in-process'
+
+function sharedIndexer(procs: StoreProcesses, dir: string, log: Logger) {
+  const client = procs.client()
+  const index = startFts5Process({ dir })
+  const indexer = createSearchIndexer({
+    driver: client,
+    index,
+    onError: (account, err) => log.warn(`search index of ${account}: ${(err as Error).message}`),
+  })
+  return {
+    onPublish: (beacon: ChangeBeacon) => {
+      if (!isGroupwareBeaconAccount(beacon.account)) indexer.kick(beacon.account)
+    },
+    async close() {
+      await indexer.close()
+      await index.close()
+      await client.close()
     },
   }
 }
@@ -391,6 +434,7 @@ export async function storeService(
         specialUse: specialUse.get(name.toLowerCase()) ?? [],
       })),
       ...(search === null ? {} : { search }),
+      ...(shared && supervisorIndexes(cfg) ? { indexInBackground: false } : {}),
       onEvent: (e: StoreEvent) => ctx.kernel.observe(e.hook, e.event as never, ...(e.args as [never, never, never])),
     })
     const gwSettings = await groupwareSettings(ctx)

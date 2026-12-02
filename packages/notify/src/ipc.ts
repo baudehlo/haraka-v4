@@ -34,9 +34,13 @@ const probe = (socketPath: string) =>
 
 /**
  * The hub one process runs (the supervisor): it forwards each published beacon to every client subscribed to the
- * beacon's account, the publisher included. A socket file left by a dead hub is replaced; a live one is an error.
+ * beacon's account, the publisher included, and passes it to `onPublish` (the supervisor's search indexer). A socket
+ * file left by a dead hub is replaced; a live one is an error.
  */
-export async function createIpcNotifierHub(opts: { readonly socketPath: string }): Promise<IpcNotifierHub> {
+export async function createIpcNotifierHub(opts: {
+  readonly socketPath: string
+  readonly onPublish?: (beacon: ChangeBeacon) => void
+}): Promise<IpcNotifierHub> {
   const { socketPath } = opts
   if (await probe(socketPath)) throw new Error(`notifier hub: ${socketPath} is in use`)
   await fsp.rm(socketPath, { force: true })
@@ -47,6 +51,7 @@ export async function createIpcNotifierHub(opts: { readonly socketPath: string }
     if (f.t === 'pub') {
       const line = frame({ t: 'beacon', b: f.b })
       for (const peer of byAccount.get(f.b.account) ?? []) peer.write(line)
+      opts.onPublish?.(fromWire(f.b))
       return
     }
     const peers = byAccount.get(f.account) ?? new Set()
