@@ -32,3 +32,12 @@ branches into `main` after `npm run ci`. Key decisions: `docs/decisions/README.m
 | 2 | s-search | `SearchIndex` drivers (SQLite FTS5 baseline, Postgres trigram/BM25), candidate→verify, benchmark | store |
 | 2 | s-admin | admin + self-service UI, DNS records + doctor, DKIM keys, autoconfig/autodiscover, `haraka quickstart` | auth, server |
 | 3 | s-e2e | end-to-end suite test (submission → delivery → IMAP/JMAP/webmail), Compose bundle, user guide | all |
+
+## Planned tracks (next)
+
+- **Bulk outbound (KumoMTA-class sending):** `/Users/matt/Dev/research/haraka-v4-2026/10-bulk-outbound-plan.md` (WPs
+  O0–O8, milestones BO1–BO4): MX-site grouping, egress IP pools + warmup/quarantine, per-`(source, site)` token-bucket
+  rate limits + `re2js` provider shaping rules & automated `tsa` backoff, fair `(tenant, campaign)` scheduling,
+  million-message `@haraka/queue-postgres` (`SKIP LOCKED`) & `@haraka/queue-sqlite`, `plugins/bulk-inject` (HTTP
+  injection + safe `{{var}}` templating), `plugins/bulk-events` (disk-WAL webhooks, ARF FBLs, suppression lists), and
+  admin UI/ISP-oracle/EC2 verification.
