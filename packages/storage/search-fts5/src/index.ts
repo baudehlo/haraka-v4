@@ -4,7 +4,7 @@ import type { SearchIndex } from '@haraka/store'
 import { AccountIndex, accountFile, narrows } from './account-index.ts'
 
 export { AccountIndex, accountFile, matchExpression, narrows, SCHEMA_VERSION, TRIGRAM } from './account-index.ts'
-export { startFts5Process, type Fts5Process } from './process.ts'
+export { searchShardOf, startFts5Process, type Fts5Process, type Fts5ProcessOptions } from './process.ts'
 
 export interface Fts5Options {
   /** One index file per account under it. */

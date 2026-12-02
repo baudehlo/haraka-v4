@@ -11,14 +11,16 @@ the server process (`fts5-inline`); IMAP SEARCH and JMAP `Email/query` reach it 
 - Returns candidates exact on folded text for terms of three or more characters (`substring: true`), so the store
   verifies only shorter terms and header names; terms under three characters do not narrow.
 - Pages candidates ascending by mailbox, then UID (500 per page).
-- `startFts5Process`: one forked process serves every account under `dir` (no synchronous SQLite on a protocol event
-  loop); it is forked on first use and again after it exits; calls in flight then fail with `SEARCH_UNAVAILABLE`.
+- `startFts5Process`: one forked process or a sharded pool (`shards > 1`, routed by `searchShardOf(account, shards)`)
+  serves accounts under `dir` (no synchronous SQLite on a protocol event loop). Each shard forks lazily on first use
+  and restarts on the next call after exit; calls in flight fail with `SEARCH_UNAVAILABLE`.
 - `reset` deletes an account's index file; `size` reports its bytes on disk.
 
 ## Public API
 
 - `createFts5SearchIndex({ dir })` → `Fts5SearchIndex` (a `SearchIndex` plus `size(account)`).
-- `startFts5Process({ dir, execArgv?, env? })` → `Fts5Process` (a `SearchIndex` plus `pid()`).
+- `startFts5Process({ dir, shards?, execArgv?, env? })` → `Fts5Process` (a `SearchIndex` plus `pid()` and `pids()`).
+- `searchShardOf(account, count)`: deterministic account hash matching `@haraka/store-sqlite`'s `shardOf`.
 - `AccountIndex`, `accountFile`, `matchExpression`, `narrows`, `SCHEMA_VERSION`, `TRIGRAM`, `PAGE_SIZE`.
 
 ## Configuration
@@ -29,6 +31,7 @@ the server process (`fts5-inline`); IMAP SEARCH and JMAP `Email/query` reach it 
 | --- | --- | --- |
 | `[main] search` | `fts5` | `fts5` (search process), `fts5-inline` (this process), `none` (scan stored text) |
 | `[search] dir` | `store/search` | index files, relative to the install root |
+| `[search] processes` | `0` | supervisor FTS5 indexer shards (`0` matches `[processes] count`) |
 
 ## Standards
 
@@ -55,7 +58,8 @@ against the store without an index.
 
 - Candidates are materialised per query (memory grows with hits).
 - No ranking (`ranking: false`) and no semantic search.
-- Indexing runs in every process that commits (compare-and-set keeps it correct).
+- With `smtp.ini nodes > 0` and `notifier = in-process`, the supervisor runs the sharded FTS5 indexer pool for all
+  workers; workers fork a lazy reader process only when they answer a search query.
 
 Details: [docs/s-search/STATUS.md](../../../docs/s-search/STATUS.md), [docs/s-search/DECISIONS.md](../../../docs/s-search/DECISIONS.md)
 (defaults: decision N14 in [docs/decisions/README.md](../../../docs/decisions/README.md)).

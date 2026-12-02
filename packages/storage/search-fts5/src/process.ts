@@ -1,4 +1,5 @@
 import { type ChildProcess, fork } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import type { AccountId, MailboxId } from '@haraka/core'
 import { type Located, type SearchIndex, StoreError, type TextQuery } from '@haraka/store'
@@ -8,11 +9,15 @@ import type { Fts5Options } from './index.ts'
 const HOST = path.join(import.meta.dirname, `host${path.extname(import.meta.filename)}`)
 
 export interface Fts5Process extends SearchIndex {
-  /** The search process, null until the first call or after it exited. */
+  /** The first live search process pid, or null until first use / after exit. */
   pid(): number | null
+  /** One pid (or null if not yet lazily forked) per shard. */
+  pids(): readonly (number | null)[]
 }
 
 export interface Fts5ProcessOptions extends Fts5Options {
+  /** Number of FTS5 processes sharded by account hash (default 1); each shard forks lazily on first account use. */
+  readonly shards?: number
   /** `node` flags for the search process; the default inherits none. */
   readonly execArgv?: readonly string[]
   /** The search process's environment; default this process's. */
@@ -21,12 +26,12 @@ export interface Fts5ProcessOptions extends Fts5Options {
 
 type Reply = { readonly id: number; readonly value?: unknown; readonly error?: string }
 
-/**
- * The FTS5 index in its own OS process (08 §6.2: synchronous SQLite never runs on a protocol event loop). One
- * process serves every account under `dir`; it is forked on first use and again after it exits, and calls in flight
- * when it exits fail with SEARCH_UNAVAILABLE. The IPC channel uses V8 serialization, so MODSEQ bigints cross as-is.
- */
-export function startFts5Process(opts: Fts5ProcessOptions): Fts5Process {
+/** Shard index of an account among `count` FTS5 processes (matches `store-sqlite`'s `shardOf`). */
+export function searchShardOf(account: AccountId, count: number): number {
+  return createHash('sha256').update(account).digest().readUInt32BE(0) % count
+}
+
+function startSingleFts5Process(opts: Fts5ProcessOptions): Fts5Process {
   let child: ChildProcess | null = null
   let seq = 0
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
@@ -86,6 +91,7 @@ export function startFts5Process(opts: Fts5ProcessOptions): Fts5Process {
     watermark: (account) => call('watermark', account),
     reset: (account) => call('reset', account),
     pid: () => child?.pid ?? null,
+    pids: () => [child?.pid ?? null],
     async close() {
       const c = child
       if (!c) return
@@ -93,6 +99,32 @@ export function startFts5Process(opts: Fts5ProcessOptions): Fts5Process {
       await call('close')
       c.disconnect()
       await exited
+    },
+  }
+}
+
+/**
+ * The FTS5 index in its own OS process or sharded pool (08 §6.2: synchronous SQLite never runs on a protocol event
+ * loop). With `shards > 1`, each account hashes to one shard so multi-account indexing scales across CPU cores while
+ * each account still has one writer; every shard forks lazily on first use.
+ */
+export function startFts5Process(opts: Fts5ProcessOptions): Fts5Process {
+  const count = Math.max(1, opts.shards ?? 1)
+  if (count === 1) return startSingleFts5Process(opts)
+  const pool = Array.from({ length: count }, () => startSingleFts5Process(opts))
+  const of = (account: AccountId) => pool[searchShardOf(account, count)] as Fts5Process
+  return {
+    name: 'fts5',
+    capabilities: () => ({ substring: true, ranking: false, semantic: false, languages: [] }),
+    narrows,
+    apply: (account, batch, signal) => of(account).apply(account, batch, signal),
+    candidates: (account, mailbox, q, signal) => of(account).candidates(account, mailbox, q, signal),
+    watermark: (account, signal) => of(account).watermark(account, signal),
+    reset: (account, signal) => of(account).reset(account, signal),
+    pid: () => pool.map((p) => p.pid()).find((p) => p !== null) ?? null,
+    pids: () => pool.map((p) => p.pid()),
+    async close() {
+      await Promise.all(pool.map((p) => p.close()))
     },
   }
 }
