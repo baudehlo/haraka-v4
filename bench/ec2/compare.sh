@@ -6,7 +6,7 @@
 #   (from the tree root; `local` runs the load generator, sink and imaptest on this machine, for smoke tests)
 # env: REPS (5), SERVERS, ROWS (all below), DURATION (10 s), WARMUP (2 s), CONNS (50), PROCS (4),
 #   DRAIN_MESSAGES (20000), IMAPTEST_SECS (300), SINK_PORT (2600), SINK_CONTROL (2601), plus the run.sh variables
-#   (common.sh).
+#   (common.sh). LABEL is appended to the server name in the samples, to tell settings apart (e.g. `-sp4`).
 # Writes <out-dir>/compare/samples.jsonl (one JSON object per run) and summary.md (median and min–max).
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
@@ -323,7 +323,7 @@ run_child() { # <server> <row>
 # appends one sample, also when the run fails
 measure() { # <rep> <server> <row>
   local rep=$1 server=$2 row=$3 metrics err=""
-  export RUN_DIR="$OUT/raw/$rep-$server-$row"
+  export RUN_DIR="$OUT/raw/$rep-$server${LABEL:-}-$row"
   mkdir -p "$RUN_DIR"
   log "rep $rep: $server $row"
   if ! metrics=$("$0" "$LOADGEN" "$SERVER_IP" "$(dirname "$OUT")" __run "$server" "$row" 2>"$RUN_DIR/stderr.txt"); then
@@ -334,7 +334,7 @@ measure() { # <rep> <server> <row>
   server_stop "$server"
   node -e 'const [server, row, rep, metrics, error] = process.argv.slice(1)
     console.log(JSON.stringify({ server, row, rep: Number(rep), metrics: JSON.parse(metrics), ...(error ? { error } : {}) }))' \
-    "$server" "$row" "$rep" "$metrics" "$err" >>"$OUT/samples.jsonl"
+    "$server${LABEL:-}" "$row" "$rep" "$metrics" "$err" >>"$OUT/samples.jsonl"
 }
 
 summary() {
@@ -348,7 +348,7 @@ summary() {
       '',
       '- haraka-v4-nofsync: non-durable (queue.ini fsync=false), like for like with v3, whose queue never fsyncs; not a product setting.',
       '- haraka-v3: its queue cannot fsync; every other server syncs accepted mail before 250 except Stalwart (see COMPETITORS.md).',
-      '- haraka-v4 mailbox rows run nodes=0 (one SMTP/deliver process and 2 store processes); the other servers use all cores.',
+      '- haraka-v4 mailbox and IMAP rows: HARAKA_NODES workers (default cpus) and STORE_PROCESSES store processes; see the run log.',
       '',
     ]
     fs.writeFileSync('$OUT/summary.md', text.replace('# Bench suite', '# Competitor comparison') + notes.join('\\n'))"
