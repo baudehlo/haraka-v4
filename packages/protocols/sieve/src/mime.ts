@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { hasControl } from '@haraka/core'
 import { decodeWords, type MimePart } from '@haraka/message-index'
 import { decodeBytes, type HeaderField, parseHeaderFields } from './message.ts'
@@ -299,6 +299,7 @@ export function applyMessageEdits(
   partReplacements: readonly PartReplacement[],
   rootReplacement: RootReplacement | null,
   enclose: EncloseSpec | null,
+  host = 'localhost',
 ): Uint8Array {
   let msg: Uint8Array
   if (rootReplacement) {
@@ -308,7 +309,7 @@ export function applyMessageEdits(
     const head = enc.encode(`${headers.map((h) => `${h.raw}\r\n`).join('')}\r\n`)
     msg = concatBytes([head, body])
   }
-  return enclose ? buildEnclosed(msg, headers, enclose) : msg
+  return enclose ? buildEnclosed(msg, headers, enclose, host) : msg
 }
 
 function buildRootReplaced(headers: readonly HeaderField[], rep: RootReplacement): Uint8Array {
@@ -355,7 +356,7 @@ function applyRangeReplacements(
   return concatBytes(chunks)
 }
 
-const ENCLOSE_COPY = new Set(['from', 'to', 'cc', 'date', 'message-id', 'subject'])
+const ENCLOSE_COPY = new Set(['from', 'to', 'cc', 'date', 'subject'])
 
 function uniqueBoundary(inner: Uint8Array, text: string): string {
   let seed = createHash('sha256').update(inner).update(text).digest('hex').slice(0, 24)
@@ -369,7 +370,12 @@ function uniqueBoundary(inner: Uint8Array, text: string): string {
 }
 
 /** RFC 5703 §6: wraps `inner` as a `message/rfc822` attachment with an introductory `text/plain` part. */
-function buildEnclosed(inner: Uint8Array, headers: readonly HeaderField[], spec: EncloseSpec): Uint8Array {
+function buildEnclosed(
+  inner: Uint8Array,
+  headers: readonly HeaderField[],
+  spec: EncloseSpec,
+  host: string,
+): Uint8Array {
   const boundary = uniqueBoundary(inner, spec.text)
   const outHeaders: string[] = []
   for (const h of headers) {
@@ -379,14 +385,18 @@ function buildEnclosed(inner: Uint8Array, headers: readonly HeaderField[], spec:
     outHeaders.push(h.raw)
   }
   if (spec.subject !== null) outHeaders.push(`Subject: ${encodeHeaderValue(spec.subject, 9)}`)
+  let hasMessageId = false
   for (const h of spec.headers) {
     const colon = h.indexOf(':')
     if (colon <= 0) continue
     const name = h.slice(0, colon).trim()
     const val = h.slice(colon + 1).trim()
     if (!/^[!-9;-~]+$/.test(name) || hasControl(val)) continue
+    if (name.toLowerCase() === 'message-id') hasMessageId = true
     outHeaders.push(`${name}: ${val}`)
   }
+  // RFC 5322 §3.6.4 / RFC 5703 §6: outer enclosing message must not reuse the inner message's Message-ID
+  if (!hasMessageId) outHeaders.push(`Message-ID: <${randomBytes(12).toString('hex')}@${host}>`)
   outHeaders.push('MIME-Version: 1.0')
   outHeaders.push(`Content-Type: multipart/mixed; boundary="${boundary}"`)
 
