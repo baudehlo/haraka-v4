@@ -205,6 +205,8 @@ are all local is delivered straight to the mail store at end of DATA instead of 
 `250` only after the store commits durably (honouring `store.ini [main] fsync`), eliminates queue fsyncs and queue drain
 backlog, and enforces quota and Sieve refusals synchronously. Transient store errors, deferrals, mixed local/remote
 messages, and `NOTIFY=SUCCESS` fall back automatically to the queue so no message is lost or double-delivered.
+It uses less CPU and memory per message. With `fsync` on, each session waits for its own synced commit, so on Linux
+it accepts fewer messages per second than the queue path (docs/p-perf/COMPARISON.md); with `fsync = false` it is faster.
 
 ## Backups
 

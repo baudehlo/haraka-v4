@@ -60,7 +60,7 @@ Every finding was proven with a failing exploit test first and fixed systemicall
 
 | Area / Benchmark | Before | After | Gain |
 | --- | --- | --- | --- |
-| Durable mailbox delivery (`deliver.ini [main] direct_local = true`, `fsync=true`, `nodes=0`) | 221 msg/s (2.75 ms CPU, 586 ms drain) | **888 → 1,484 msg/s** (0.81 ms CPU, 2.6 ms drain) | **4.0×–6.7× throughput, −70% CPU** |
+| Durable mailbox delivery, `direct_local = true`, `fsync=true`, macOS (`F_FULLFSYNC`) | 221 msg/s (2.75 ms CPU, 586 ms drain) | **888 → 1,484 msg/s** (0.81 ms CPU, 2.6 ms drain) | **4.0×–6.7× on macOS only.** On Linux EC2 (hv4b-20261203T143548Z) durable `direct_local` is 22–26% *slower* than the queued path; it wins only with `fsync=false` (see docs/p-perf/COMPARISON.md) |
 | Multi-worker mailbox (`nodes=2, fsync=false, --direct-local --search fts5`, Round 2 paired) | 2,842 msg/s | **4,324 msg/s** | **+52% throughput, −21.0% CPU** |
 | Outbound v4 (`--queue fs` / `--queue fs-nofsync`) | 873 / 7,102 msg/s | **1,130 / 8,287 msg/s** | **+29% (R1) + +16.7% (R2), −28–32% CPU** |
 | `store-sqlite` idle read `status()` (in-process) | 63.6 µs (485 µs baseline) | **9.1 µs** | **7.0× faster** |
