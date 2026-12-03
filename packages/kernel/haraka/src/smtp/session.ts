@@ -9,6 +9,7 @@ import type {
   DomainName,
   Logger,
   ListenerInfo,
+  Recipient,
   Tempfail,
   TransactionId,
   Reply,
@@ -31,15 +32,14 @@ import {
   type SmtpServerInput,
 } from '@haraka/smtp'
 import type { DriverConnection } from '@haraka/wire'
-import type { PendingMessage } from '@haraka/deliver'
+import { directDeliverRef, type PendingMessage, recipientCheckRef } from '@haraka/deliver'
+import { dsnReporterRef } from '@haraka/outbound'
+import { srsLookup } from '@haraka/sieve'
 import constants from 'haraka-constants'
 import type { HarakaHooks } from '../hooks.ts'
 import type { CompatHost } from '../legacy/compat.ts'
 import { bindLegacy } from '../legacy/plugins.ts'
-import { srsLookup } from '@haraka/sieve'
-import { recipientCheckRef } from '@haraka/deliver'
-import { dsnReporterRef } from '@haraka/outbound'
-import { jsonNotes } from '../queue-default.ts'
+import { jsonNotes, tryDirectLocal } from '../queue-default.ts'
 import { recordSenderAuth, refusalDecision } from './backscatter.ts'
 import { mapReply } from './replies.ts'
 import type { BodyBudget, MessageBody } from './body.ts'
@@ -74,7 +74,14 @@ export interface DeliveryRules {
   /** True when a local address resolves to a mailbox, alias, list or catch-all. */
   exists(address: string, signal: AbortSignal): Promise<boolean>
   /** The core default queue (null: no queue store, v3's 451 "Queuing declined"). */
-  enqueue: ((session: SmtpSession, txn: SmtpTransaction, signal: AbortSignal) => Promise<QueueReceipt>) | null
+  enqueue:
+    | ((
+        session: SmtpSession,
+        txn: SmtpTransaction,
+        signal: AbortSignal,
+        onlyRcpts?: readonly Recipient[],
+      ) => Promise<QueueReceipt>)
+    | null
 }
 
 export interface ExplainRecord {
@@ -117,6 +124,18 @@ const r = (code: number, enhanced: Reply['enhanced'] | undefined, ...lines: stri
 const toAddress = (raw: string): Address => new EmailAddress(`<${raw}>`) as unknown as Address
 
 const b64 = (data: Uint8Array) => Buffer.from(data).toString('base64')
+
+let cachedDateSec = -1
+let cachedDateStr = ''
+function rfc5322Now(): string {
+  const now = Date.now()
+  const sec = Math.floor(now / 1000)
+  if (sec !== cachedDateSec) {
+    cachedDateSec = sec
+    cachedDateStr = new Date(sec * 1000).toUTCString().replace('GMT', '+0000')
+  }
+  return cachedDateStr
+}
 
 /**
  * One SMTP session: engine events in, kernel phases, replies out (00 §3.2; v3 connection.js as the behaviour
@@ -469,7 +488,7 @@ export class SessionDriver implements CompatHost {
     const list = txn.legacy.rcpt_to as Address[]
     txn.meta.set(rcpt, { params, status: 'pending', scopeDomain: null })
     list.push(rcpt)
-    const recipient = txn.rcpts[txn.rcpts.length - 1] as Parameters<Kernel<HarakaHooks>['decide']>[2]
+    const recipient = txn.recipientOf(rcpt) as Parameters<Kernel<HarakaHooks>['decide']>[2]
     const out = await this.#rt.kernel.decide('rcpt', txn, recipient as never)
     let decision: Decision | undefined = out.decision
     let decidedBy = out.decidedBy
@@ -553,15 +572,31 @@ export class SessionDriver implements CompatHost {
   }
 
   /** What the delivery step would certainly refuse (docs/x-backscatter D2); a failing check refuses nothing. */
-  async #refusal(rcpt: Address, message: PendingMessage | null): Promise<Reply | null> {
+  async #refusal(
+    rcpt: Address,
+    message: PendingMessage | (() => Promise<PendingMessage>) | null,
+    size?: number,
+  ): Promise<Reply | null> {
     const check = this.#rt.services.find(recipientCheckRef)
     if (check === undefined) return null
     try {
-      return await check.refusal({ rcpt, message, log: this.#log, signal: this.#conn.signal })
+      return await check.refusal({
+        rcpt,
+        message,
+        ...(size !== undefined ? { size } : {}),
+        log: this.#log,
+        signal: this.#conn.signal,
+      })
     } catch (err) {
       this.#log.warn(`recipient check for ${rcpt.address} failed, accepting: ${(err as Error).message}`)
       return null
     }
+  }
+
+  /** True when `direct_local` is enabled and can handle delivery + synchronous refusal in one pass. */
+  #hasQueuePlugin(): boolean {
+    const k = this.#rt.kernel
+    return typeof k.plans === 'function' && k.plans().some((p) => p.hook === 'queue' && p.entries.length > 0)
   }
 
   /**
@@ -573,11 +608,22 @@ export class SessionDriver implements CompatHost {
     const accepted = txn.rcpts.filter((r) => r.status === 'accepted')
     const rcpt = accepted[0]
     if (txn.relaying || accepted.length !== 1 || rcpt === undefined) return false
+    const check = this.#rt.services.find(recipientCheckRef)
+    if (check === undefined) return false
+    const direct = this.#rt.services.find(directDeliverRef)
+    if (direct?.enabled() && !this.#hasQueuePlugin()) {
+      const notify = typeof rcpt.params.NOTIFY === 'string' ? rcpt.params.NOTIFY.toUpperCase() : ''
+      if (!notify.includes('SUCCESS')) return false
+    }
     if ((await this.#rt.rules.domain(String(rcpt.address.host).toLowerCase(), this.#conn.signal)) !== 'local')
       return false
-    const chunks = [await (txn.body as MessageBody).bytes()]
-    const message = { mailFrom: txn.mailFrom as Address, chunks, notes: jsonNotes(txn.notes.legacy) }
-    const refused = await this.#refusal(rcpt.address, message)
+    const body = txn.body as MessageBody
+    const loadMessage = async (): Promise<PendingMessage> => ({
+      mailFrom: txn.mailFrom as Address,
+      chunks: [await body.bytes()],
+      notes: jsonNotes(txn.notes.legacy),
+    })
+    const refused = await this.#refusal(rcpt.address, loadMessage, body.size)
     if (refused === null) return false
     this.#log.info(`message refused for ${rcpt.address.address}: ${refused.code} ${refused.lines.join(' ')}`)
     this.#submit(refused)
@@ -703,25 +749,47 @@ export class SessionDriver implements CompatHost {
       return this.#finish(m.reply !== null && m.reply.code < 500 ? 'tempfailed' : 'rejected')
     }
     if (receipt === undefined) {
-      const enqueue = this.#rt.rules.enqueue
-      if (enqueue === null) {
-        this.#answer('queue', undefined, null)
-        return this.#finish('tempfailed')
-      }
-      // v3 ran it in outbound.send_trans_email, which only relayed mail reached
-      if (hook === 'queue_outbound') {
-        const pre = await kernel.lifecycle('pre_send_trans_email', txn, txn)
-        if (pre.decision) {
-          const m = this.#answer(hook, pre.decision, pre.decidedBy)
-          return this.#finish(m.reply !== null && m.reply.code < 500 ? 'tempfailed' : 'rejected')
+      let onlyRcpts: readonly Recipient[] | undefined
+      const direct = hook === 'queue' ? this.#rt.services.find(directDeliverRef) : undefined
+      if (direct?.enabled()) {
+        try {
+          const res = await tryDirectLocal(direct, this.session, txn, this.#rt.rules, this.#conn.signal)
+          if (res.kind === 'delivered') {
+            receipt = res.receipt
+          } else if (res.kind === 'rejected') {
+            this.#log.info(`direct local delivery refused: ${res.reply.code} ${res.reply.lines.join(' ')}`)
+            this.#submit(res.reply)
+            return this.#finish('rejected')
+          } else if (res.remaining !== null) {
+            onlyRcpts = res.remaining
+          }
+        } catch (err) {
+          this.#log.error(`direct local delivery aborted: ${(err as Error).message}`, err as Error)
+          this.#submit(r(451, '4.3.0', 'Delivery failed, try later'))
+          return this.#finish('tempfailed')
         }
       }
-      try {
-        receipt = await enqueue(this.session, txn, this.#conn.signal)
-      } catch (err) {
-        this.#log.error(`queue failed: ${(err as Error).message}`, err as Error)
-        this.#submit(r(451, '4.3.0', 'Queuing failed, try later'))
-        return this.#finish('tempfailed')
+      if (receipt === undefined) {
+        const enqueue = this.#rt.rules.enqueue
+        if (enqueue === null) {
+          this.#answer('queue', undefined, null)
+          return this.#finish('tempfailed')
+        }
+        // v3 ran it in outbound.send_trans_email, which only relayed mail reached
+        if (hook === 'queue_outbound') {
+          const pre = await kernel.lifecycle('pre_send_trans_email', txn, txn)
+          if (pre.decision) {
+            const m = this.#answer(hook, pre.decision, pre.decidedBy)
+            return this.#finish(m.reply !== null && m.reply.code < 500 ? 'tempfailed' : 'rejected')
+          }
+        }
+        try {
+          receipt = await enqueue(this.session, txn, this.#conn.signal, onlyRcpts)
+        } catch (err) {
+          this.#log.error(`queue failed: ${(err as Error).message}`, err as Error)
+          this.#submit(r(451, '4.3.0', 'Queuing failed, try later'))
+          return this.#finish('tempfailed')
+        }
       }
     }
     this.#submit(r(250, '2.0.0', receipt.text ?? `Message Queued (${receipt.id})`))
@@ -751,7 +819,7 @@ export class SessionDriver implements CompatHost {
     if (s.auth) proto += 'A'
     const tls = s.tls ? `\r\n\ttls ${s.tls.cipher}` : ''
     const remote = `${s.remote.host ?? 'Unknown'} [${s.remote.ip}]`
-    return `from ${s.state.hello.host} (${remote})\r\n\tby ${s.local.host} (Haraka) with ${proto} id ${txn.id}\r\n\tenvelope-from ${(txn.mailFrom as Address).format()}${tls};\r\n\t${new Date().toUTCString().replace('GMT', '+0000')}`
+    return `from ${s.state.hello.host} (${remote})\r\n\tby ${s.local.host} (Haraka) with ${proto} id ${txn.id}\r\n\tenvelope-from ${(txn.mailFrom as Address).format()}${tls};\r\n\t${rfc5322Now()}`
   }
 
   /** SH35 on listeners with `sender_check`, for authenticated sessions; null: go on. */

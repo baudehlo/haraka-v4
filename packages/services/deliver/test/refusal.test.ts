@@ -165,3 +165,59 @@ describe('vacation and unverified senders', () => {
     assert.equal(await autoReply({}, {}), true)
   })
 })
+
+describe('refusal deduplication (cached store + lazy message loader)', () => {
+  it('reuses the cached AccountStore across quota checks instead of reopening per message', async () => {
+    const base = memoryStore()
+    await base.ensureAccount('small' as never)
+    let opens = 0
+    const spy: StoreService = {
+      ...base,
+      open(account, signal) {
+        opens++
+        return base.open(account, signal)
+      },
+    }
+    const { service, refusal } = setup({}, spy)
+    try {
+      assert.equal(await refusal('small@example.com'), null)
+      assert.equal(await refusal('small@example.com'), null)
+      assert.equal(await refusal('small@example.com', message('12345678901')), '552 5.2.2 Mailbox full')
+      assert.equal(opens, 1, 'cached account store reused across refusal checks')
+    } finally {
+      await service.close()
+    }
+  })
+
+  it('skips calling a lazy PendingMessage loader when no Sieve script exists or quota already refuses', async () => {
+    const { log } = logger()
+    const base = memoryStore()
+    let loads = 0
+    const load = async () => {
+      loads++
+      return message()
+    }
+    const service = createDeliverService({
+      directory: directory(),
+      store: base,
+      log,
+      sieve: { ...sieve({ alice: 'nope' }), script: async (a) => (a === 'alice' ? { id: '1', source: '' } : null) },
+      now: () => 5000,
+    })
+    try {
+      // No script for bob -> loader never called
+      assert.equal(await service.refusal({ rcpt: toAddress('bob@example.com'), message: load, size: 50, log }), null)
+      assert.equal(loads, 0)
+      // Over quota for small -> refused before calling loader
+      const rQuota = await service.refusal({ rcpt: toAddress('small@example.com'), message: load, size: 50, log })
+      assert.equal(rQuota?.code, 552)
+      assert.equal(loads, 0)
+      // Active script for alice -> loader called once and returns Sieve refusal
+      const rSieve = await service.refusal({ rcpt: toAddress('alice@example.com'), message: load, size: 50, log })
+      assert.equal(rSieve?.code, 550)
+      assert.equal(loads, 1)
+    } finally {
+      await service.close()
+    }
+  })
+})

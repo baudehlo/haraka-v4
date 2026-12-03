@@ -157,10 +157,14 @@ export interface DeliverService {
    * The refusal delivery would certainly give `rcpt`, found before the SMTP session accepts it: a disabled mailbox
    * or an alias loop, a full mailbox, and with the message also its size against the quota and the account's Sieve
    * `reject`/`ereject`. Null when delivery may succeed; unknown addresses are the RCPT check's business.
+   *
+   * `message` may be a lazy loader so callers avoid materialising the body and notes unless an account actually has
+   * an active Sieve script; pass `size` alongside a lazy loader for the quota check.
    */
   refusal?(req: {
     readonly rcpt: Address
-    readonly message: PendingMessage | null
+    readonly message: PendingMessage | (() => Promise<PendingMessage>) | null
+    readonly size?: number
     readonly log: Logger
     readonly signal?: Cancellable
   }): Promise<Reply | null>
@@ -170,6 +174,18 @@ export interface DeliverService {
 
 /** The delivery step's pre-acceptance check for the SMTP session (provided by the server's `deliver` service). */
 export const recipientCheckRef = createServiceRef<Required<Pick<DeliverService, 'refusal'>>>('deliver.check')
+
+/**
+ * Direct-local delivery handle provided by the server's `deliver` service when `deliver.ini [main] direct_local`
+ * is enabled (or live-reloaded). `enabled()` lets the SMTP session skip the FS queue for local recipients and
+ * deliver straight through `deliver`, falling back to the queue on deferral or error.
+ */
+export interface DirectDeliverHandle {
+  readonly deliver: DeliverService
+  readonly enabled: () => boolean
+}
+
+export const directDeliverRef = createServiceRef<DirectDeliverHandle>('deliver.direct')
 
 export interface LocalDeliveryContext extends ContextKind<LocalDeliveryCtx<unknown>, LocalDelivery> {}
 

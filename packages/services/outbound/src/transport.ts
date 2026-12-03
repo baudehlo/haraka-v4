@@ -118,25 +118,11 @@ export class SmtpTransport implements OutboundTransport {
         log.info(`stop after ${looked} MX hosts and ${tried} addresses (mx_address_limit ${limit})`)
         break
       }
-      looked++
-      const addrs = await resolveHost(host.exchange, this.#o.dns, this.#o.preference, signal)
-      let ips = addrs.ips
-      if (!this.#o.localMxOk && host.fromDns) ips = ips.filter((ip) => !isLocalAddress(ip))
-      if (ips.length === 0) {
-        const local = addrs.ips.length > 0
-        last = local
-          ? localReply(550, '5.4.6', `MX ${host.exchange} points to a local address`)
-          : addrs.temporary
-            ? localReply(451, '4.4.3', `MX ${host.exchange}: ${addrs.error}`)
-            : localReply(550, '5.4.4', `MX ${host.exchange} has no address: ${addrs.error}`)
-        permanent &&= last.code >= 500
-        log.info(`skip MX ${host.exchange}: ${last.lines[0]}`)
-        continue
-      }
       let hostPolicy = policy
       if (dane && host.fromDns) {
         const state = await daneLookup(host.exchange, host.port, dane, mxSecure, signal)
         if (state.state === 'bogus') {
+          looked++
           attempts.push({
             at: (this.#o.now ?? Date.now)(),
             mx: host.exchange,
@@ -161,6 +147,39 @@ export class SmtpTransport implements OutboundTransport {
           tlsa.set(host.exchange, state.tlsa)
         }
       }
+      const key = this.#poolKey(host)
+      const pooled = await this.#takePooled(item, key, host, hostPolicy, log)
+      if (pooled) {
+        tried++
+        const ip = pooled.target.ip
+        try {
+          const result = await this.#send(pooled, item, pending, host, ip, hostPolicy, body, null)
+          this.#o.pool.give(key, pooled)
+          return { ...result, tlsAttempts: attempts, tlsa }
+        } catch (err) {
+          if (!(err instanceof SmtpFailure)) throw err
+          pooled.close('transaction failed')
+          last = err.reply
+          permanent &&= err.reply.code >= 500 && err.stage !== 'auth'
+          log.info(`${host.exchange}[${ip}]:${host.port}: ${err.message}`)
+          if (pooled.bodyUsed) return { ...this.#unsent(pending, last, false, attempts), tlsa }
+        }
+      }
+      looked++
+      const addrs = await resolveHost(host.exchange, this.#o.dns, this.#o.preference, signal)
+      let ips = addrs.ips
+      if (!this.#o.localMxOk && host.fromDns) ips = ips.filter((ip) => !isLocalAddress(ip))
+      if (ips.length === 0) {
+        const local = addrs.ips.length > 0
+        last = local
+          ? localReply(550, '5.4.6', `MX ${host.exchange} points to a local address`)
+          : addrs.temporary
+            ? localReply(451, '4.4.3', `MX ${host.exchange}: ${addrs.error}`)
+            : localReply(550, '5.4.4', `MX ${host.exchange} has no address: ${addrs.error}`)
+        permanent &&= last.code >= 500
+        log.info(`skip MX ${host.exchange}: ${last.lines[0]}`)
+        continue
+      }
       for (const ip of ips) {
         if ((signal as AbortSignal | undefined)?.aborted || (limit > 0 && tried >= limit)) break
         tried++
@@ -169,7 +188,7 @@ export class SmtpTransport implements OutboundTransport {
           const session = await this.#session(item, ip, host, hostPolicy, attempts, log, signal)
           client = session.client
           const result = await this.#send(client, item, pending, host, ip, hostPolicy, body, session.attempt)
-          this.#o.pool.give(session.key, client)
+          this.#o.pool.give(key, client)
           return { ...result, tlsAttempts: attempts, tlsa }
         } catch (err) {
           if (!(err instanceof SmtpFailure)) throw err
@@ -242,26 +261,48 @@ export class SmtpTransport implements OutboundTransport {
     return { step: 'proceed', report: 'success' }
   }
 
-  /** A pooled connection that satisfies this message's policy, or a new one with STARTTLS as the policy says. */
-  async #session(
+  #poolKey(host: MxHost): string {
+    return [
+      host.port,
+      host.exchange,
+      host.bindIp ?? '',
+      this.#o.mode,
+      host.auth?.user ?? '',
+      this.#o.implicitTls?.(host) ? 'tls' : '',
+    ].join('|')
+  }
+
+  async #takePooled(
     item: QueueItem,
+    key: string,
+    host: MxHost,
+    policy: TlsPolicy,
+    log: Logger,
+  ): Promise<SmtpClient | null> {
+    const pooled = await this.#o.pool.take(key)
+    if (!pooled) return null
+    if (
+      (!this.#o.localMxOk && host.fromDns && isLocalAddress(pooled.target.ip)) ||
+      this.#step(policy, pooled, host).step !== 'proceed'
+    ) {
+      void pooled.quit()
+      return null
+    }
+    pooled.bind(log)
+    pooled.log.info(`reusing connection for ${item.id} (message ${pooled.messages + 1})`)
+    return pooled
+  }
+
+  /** Opens a new connection with STARTTLS and AUTH as the policy and host require. */
+  async #session(
+    _item: QueueItem,
     ip: string,
     host: MxHost,
     policy: TlsPolicy,
     attempts: TlsAttempt[],
     log: Logger,
     signal?: Cancellable,
-  ): Promise<{ client: SmtpClient; key: string; attempt: TlsAttempt | null }> {
-    const key = [ip, host.port, host.exchange, host.bindIp ?? '', this.#o.mode, host.auth?.user ?? ''].join('|')
-    const pooled = await this.#o.pool.take(key)
-    if (pooled) {
-      if (this.#step(policy, pooled, host).step === 'proceed') {
-        pooled.bind(log)
-        pooled.log.info(`reusing connection for ${item.id} (message ${pooled.messages + 1})`)
-        return { client: pooled, key, attempt: null }
-      }
-      void pooled.quit()
-    }
+  ): Promise<{ client: SmtpClient; attempt: TlsAttempt | null }> {
     const now = this.#o.now ?? Date.now
     const record = (result: TlsAttempt['result'], client: SmtpClient | null, failure?: TlsFailureType) => {
       const a: TlsAttempt = {
@@ -312,7 +353,7 @@ export class SmtpTransport implements OutboundTransport {
         throw err
       }
     }
-    return { client, key, attempt }
+    return { client, attempt }
   }
 
   async #send(

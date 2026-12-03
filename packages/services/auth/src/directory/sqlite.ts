@@ -67,8 +67,14 @@ export function openSqliteDb(path: string): SqlDb {
   // the version is read once per loop turn: a commit elsewhere within the turn is seen at the next one, as if this
   // read had run a moment earlier
   let versionChecked = false
+  const isSelect = (sql: string): boolean => sql.startsWith('SELECT ') || /^\s*select\b/i.test(sql)
+  const cacheKey = (sql: string, params: readonly SqlValue[]): string => {
+    if (params.length === 0) return sql
+    if (params.length === 1 && typeof params[0] === 'string') return `${sql}\0s:${params[0]}`
+    return `${sql}\0${JSON.stringify(params)}`
+  }
   const cachedAll = (sql: string, params: readonly SqlValue[] = [], signal?: Cancellable): readonly SqlRow[] => {
-    if (!/^\s*select\b/i.test(sql)) {
+    if (!isSelect(sql)) {
       reads.clear()
       return all(sql, params, signal)
     }
@@ -84,7 +90,7 @@ export function openSqliteDb(path: string): SqlDb {
         readsAt = version
       }
     }
-    const key = `${sql}\0${JSON.stringify(params)}`
+    const key = cacheKey(sql, params)
     let rows = reads.get(key)
     if (!rows) {
       rows = all(sql, params, signal)
@@ -98,11 +104,24 @@ export function openSqliteDb(path: string): SqlDb {
     return run(sql, params, signal)
   }
   let tail: Promise<unknown> = Promise.resolve()
-  /** Runs `fn` after every earlier queued operation; a transaction holds the queue until it ends. */
+  let pending = 0
+  const release = () => {
+    pending--
+  }
   const queued = <T>(fn: () => Promise<T> | T): Promise<T> => {
+    pending++
     const result = tail.then(fn)
-    tail = result.catch(() => {})
+    tail = result.then(release, release)
     return result
+  }
+  /** Runs `fn` after every earlier queued operation; synchronous calls skip the queue when idle. */
+  const syncOrQueued = <T>(fn: () => T): Promise<T> => {
+    if (pending > 0) return queued(fn)
+    try {
+      return Promise.resolve(fn())
+    } catch (err) {
+      return Promise.reject(err)
+    }
   }
   const inTx: SqlDb = {
     dialect: 'sqlite',
@@ -113,8 +132,8 @@ export function openSqliteDb(path: string): SqlDb {
   }
   return {
     dialect: 'sqlite',
-    all: (sql, params, signal) => queued(() => cachedAll(sql, params, signal)),
-    run: (sql, params, signal) => queued(() => write(sql, params, signal)),
+    all: (sql, params, signal) => syncOrQueued(() => cachedAll(sql, params, signal)),
+    run: (sql, params, signal) => syncOrQueued(() => write(sql, params, signal)),
     transaction: (fn, signal) =>
       queued(async () => {
         check(signal)
@@ -131,7 +150,7 @@ export function openSqliteDb(path: string): SqlDb {
         }
       }),
     close: () =>
-      queued(() => {
+      syncOrQueued(() => {
         if (db.isOpen) db.close()
       }),
   }

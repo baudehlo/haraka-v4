@@ -98,6 +98,8 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
 
   #hello: 'HELO' | 'EHLO' | 'LHLO' | null = null
   #ext = new Map<string, string>()
+  #mailRules = new Map<string, ParamRule>()
+  #rcptRules = new Map<string, ParamRule>()
   #authenticated = false
   #txn: Transaction | null = null
   #transactions = 0
@@ -152,6 +154,7 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
         this.#lmtpReplies(input.replies)
         break
       case 'extensions-changed':
+        this.#reindexRules()
         break
     }
     this.#fromBacklog = true
@@ -210,26 +213,34 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     this.#event(error ? { type: 'closed', error } : { type: 'closed' })
   }
 
-  /** Merges the writes of one turn into one buffer (05 §8.1 item 10). */
+  /** Merges adjacent writes of one turn into one buffer (05 §8.1 item 10). */
   #flush(): Action[] {
     const actions = this.#actions
     this.#actions = []
-    if (actions.length < 2) return actions
-    const out: Action[] = []
-    let writes: Uint8Array[] = []
-    const merge = () => {
-      if (writes.length)
-        out.push({ type: 'write', bytes: writes.length === 1 ? (writes[0] as Uint8Array) : Buffer.concat(writes) })
-      writes = []
-    }
-    for (const a of actions) {
-      if (a.type === 'write') writes.push(a.bytes)
-      else {
-        merge()
-        out.push(a)
+    let hasAdjacent = false
+    for (let i = 1; i < actions.length; i++) {
+      if (actions[i]?.type === 'write' && actions[i - 1]?.type === 'write') {
+        hasAdjacent = true
+        break
       }
     }
-    merge()
+    if (!hasAdjacent) return actions
+    const out: Action[] = []
+    let writes: Uint8Array[] = []
+    for (const a of actions) {
+      if (a.type === 'write') {
+        writes.push(a.bytes)
+        continue
+      }
+      if (writes.length) {
+        out.push({ type: 'write', bytes: writes.length === 1 ? (writes[0] as Uint8Array) : Buffer.concat(writes) })
+        writes = []
+      }
+      out.push(a)
+    }
+    if (writes.length) {
+      out.push({ type: 'write', bytes: writes.length === 1 ? (writes[0] as Uint8Array) : Buffer.concat(writes) })
+    }
     return out
   }
 
@@ -469,12 +480,11 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
 
   /** RFC 5321 §4.1.1.11: a parameter needs its extension advertised in this session, else 555. */
   #params(params: EsmtpParams, on: 'MAIL' | 'RCPT'): CommandError | null {
-    const keys = Object.keys(params)
-    if (keys.length === 0) return null
-    if (this.#hello === 'HELO') return err(555, '5.5.4', 'Invalid command parameters')
-    for (const key of keys) {
+    const rules = on === 'MAIL' ? this.#mailRules : this.#rcptRules
+    for (const key in params) {
+      if (this.#hello === 'HELO') return err(555, '5.5.4', 'Invalid command parameters')
       const value = params[key] as string | true
-      const rule = this.#rule(key, on)
+      const rule = rules.get(key)
       if (!rule) return err(555, '5.5.4', `Unsupported parameter ${key}`)
       const problem = rule.validate(value)
       if (problem !== null) return err(501, '5.5.4', problem)
@@ -486,12 +496,19 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     return null
   }
 
-  #rule(name: string, on: 'MAIL' | 'RCPT'): ParamRule | undefined {
-    for (const ext of this.#ext.keys()) {
-      const rule = this.#opts.extensions.get(ext)?.params?.find((p) => p.name === name && p.on === on)
-      if (rule) return rule
+  #indexExtension(name: string): void {
+    const params = this.#opts.extensions.get(name)?.params
+    if (!params) return
+    for (const p of params) {
+      const map = p.on === 'MAIL' ? this.#mailRules : this.#rcptRules
+      if (!map.has(p.name)) map.set(p.name, p)
     }
-    return undefined
+  }
+
+  #reindexRules(): void {
+    this.#mailRules.clear()
+    this.#rcptRules.clear()
+    for (const ext of this.#ext.keys()) this.#indexExtension(ext)
   }
 
   #authLine(line: Buffer): void {
@@ -539,6 +556,8 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
         this.#write(r, false)
         this.#txn = null
         this.#ext.clear()
+        this.#mailRules.clear()
+        this.#rcptRules.clear()
         this.#hello = ok ? c.verb : null
         if (ok && c.verb !== 'HELO') for (const line of r.lines.slice(1)) this.#advertised(line)
         this.#after(r, then)
@@ -597,6 +616,7 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     const space = line.indexOf(' ')
     const name = (space < 0 ? line : line.slice(0, space)).toUpperCase()
     this.#ext.set(name, space < 0 ? '' : line.slice(space + 1))
+    this.#indexExtension(name)
   }
 
   #after(r: Reply, then: ReplyThen): void {
@@ -653,6 +673,8 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     this.#buf = EMPTY
     this.#hello = null
     this.#ext.clear()
+    this.#mailRules.clear()
+    this.#rcptRules.clear()
     this.#authenticated = false
     this.#txn = null
     this.#reading = 'command'

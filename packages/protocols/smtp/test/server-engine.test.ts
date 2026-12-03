@@ -680,4 +680,23 @@ describe('server engine: options', () => {
     assert.deepEqual(h.codes, [250, 555])
     assert.match(h.out, /555 Unsupported/, 'no enhanced code when not advertised')
   })
+
+  it('reindexes param rules on extensions-changed and skips duplicate param names', () => {
+    const extensions = createExtensionRegistry([pipelining])
+    const h = new Harness({ extensions }, null).push('EHLO x\r\n')
+    h.submit({ type: 'reply', reply: r(250, ['hi', 'PIPELINING', 'CUSTOM', 'CUSTOM2']) })
+    extensions.register({
+      name: 'CUSTOM',
+      advertise: () => '',
+      params: [{ name: 'FOO', on: 'MAIL', validate: (v) => (v === 'ok' ? null : 'bad') }],
+    })
+    extensions.register({
+      name: 'CUSTOM2',
+      advertise: () => '',
+      params: [{ name: 'FOO', on: 'MAIL', validate: () => 'shadowed' }],
+    })
+    h.submit({ type: 'extensions-changed' })
+    h.clear().push('MAIL FROM:<a@b> FOO=ok\r\n')
+    assert.deepEqual(h.commands, ['MAIL'])
+  })
 })

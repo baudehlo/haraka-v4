@@ -140,3 +140,26 @@ test('sqlite: principalByAccount', async () => {
     await f.close()
   }
 })
+
+test('sqlite: reads and writes wait for an active transaction to finish', async () => {
+  const db = openSqliteDb(':memory:')
+  await migrate(db)
+  let release!: () => void
+  const gate = new Promise<void>((r) => {
+    release = r
+  })
+  const tx = db.transaction(async (t) => {
+    await t.run("INSERT INTO tenants (id, name, created_at) VALUES ('t1', 'First', 1)")
+    await gate
+    await t.run("UPDATE tenants SET name = 'Committed' WHERE id = 't1'")
+  })
+  // These run while the transaction is in flight and must wait for COMMIT.
+  const readAfter = db.all('SELECT name FROM tenants WHERE id = $1', ['t1'])
+  const writeAfter = db.run("INSERT INTO tenants (id, name, created_at) VALUES ('t2', 'Second', 2)")
+  release()
+  await tx
+  assert.equal((await readAfter)[0]?.name, 'Committed')
+  assert.equal(await writeAfter, 1)
+  assert.equal((await db.all('SELECT id FROM tenants ORDER BY id')).length, 2)
+  await db.close()
+})

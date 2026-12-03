@@ -324,17 +324,20 @@ export class SmtpTransaction implements Transaction<MimeBody> {
     this.legacy.mail_from = address
   }
 
+  /** Single-recipient view without rebuilding the whole `rcpts` array (avoids O(N^2) during RCPT). */
+  recipientOf(raw: Address): Recipient {
+    const m = this.meta.get(raw) ?? ADDED
+    return {
+      address: normalizeAddress(raw),
+      params: m.params,
+      status: m.status,
+      scopeDomain: m.scopeDomain,
+      ...(m.original ? { original: m.original } : {}),
+    }
+  }
+
   get rcpts(): readonly Recipient[] {
-    return (this.legacy.rcpt_to as Address[]).map((raw) => {
-      const m = this.meta.get(raw) ?? ADDED
-      return {
-        address: normalizeAddress(raw),
-        params: m.params,
-        status: m.status,
-        scopeDomain: m.scopeDomain,
-        ...(m.original ? { original: m.original } : {}),
-      }
-    })
+    return (this.legacy.rcpt_to as Address[]).map((raw) => this.recipientOf(raw))
   }
 
   get headers(): Headers {

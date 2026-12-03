@@ -86,7 +86,9 @@ export class SmtpClient {
   #conn: DriverConnection<SmtpClientInput> | null = null
   #engine: SmtpClientEngine | null = null
   #events: SmtpClientEvent[] = []
-  #wake: (() => void) | null = null
+  #wake: ((timedOut: boolean) => void) | null = null
+  #timer: NodeJS.Timeout | null = null
+  #timerMs = -1
   #closed = false
   #caps: PeerCapabilities = new Map()
   tls: TlsInfo | null = null
@@ -153,25 +155,54 @@ export class SmtpClient {
     return this.#closed
   }
 
+  #clearTimer(): void {
+    if (this.#timer !== null) {
+      clearTimeout(this.#timer)
+      this.#timer = null
+      this.#timerMs = -1
+    }
+  }
+
+  #armTimer(ms: number): void {
+    if (this.#timer !== null && this.#timerMs === ms) {
+      this.#timer.refresh()
+      return
+    }
+    this.#clearTimer()
+    this.#timerMs = ms
+    const t = setTimeout(() => {
+      this.#timer = null
+      this.#timerMs = -1
+      const wake = this.#wake
+      this.#wake = null
+      wake?.(true)
+    }, ms)
+    t.unref()
+    this.#timer = t
+  }
+
   #push(event: SmtpClientEvent): void {
     if (event.type === 'closed') {
       if (this.#closed) return
       this.#closed = true
+      this.#clearTimer()
     }
     if (event.type === 'tls-established') this.tls = event.tls
     this.#events.push(event)
-    this.#wake?.()
+    const wake = this.#wake
+    if (wake !== null) {
+      this.#wake = null
+      wake(false)
+    }
   }
 
   async #next(ms: number, stage: FailureStage): Promise<SmtpClientEvent> {
     while (this.#events.length === 0) {
       if (this.#closed) return CLOSED
-      let timer: NodeJS.Timeout | undefined
+      this.#armTimer(ms)
       const timedOut = await new Promise<boolean>((resolve) => {
-        this.#wake = () => resolve(false)
-        timer = setTimeout(() => resolve(true), ms)
+        this.#wake = resolve
       })
-      clearTimeout(timer)
       this.#wake = null
       if (timedOut) {
         this.close('timeout')
@@ -292,6 +323,7 @@ export class SmtpClient {
       ...env.rcpts.map((r) => ({ verb: 'RCPT' as const, to: path(r.address), params: r.params })),
       { verb: 'DATA' },
     ]
+    this.bodyUsed = false
     this.messages++
     this.#submit({ type: 'send', commands })
     const mail = await this.#reply('transaction')
@@ -374,6 +406,7 @@ export class SmtpClient {
 
   close(reason: string): void {
     this.#closed = true
+    this.#clearTimer()
     this.#conn?.close(reason)
   }
 }

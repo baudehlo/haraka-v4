@@ -258,9 +258,36 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
       return existing
     }
     const s = await openAccount(account, signal)
+    return cacheOpenedAccount(account, s)
+  }
+
+  const hasHook = (name: string) =>
+    !kernel
+      ? false
+      : typeof kernel.plans !== 'function' || kernel.plans().some((p) => p.hook === name && p.entries.length > 0)
+
+  /** Opens an existing account into the cache without creating one on first refusal check. */
+  async function existingCachedAccount(account: AccountId, signal?: Cancellable): Promise<CachedAccount | null> {
+    const existing = accountCache.get(account)
+    if (existing) {
+      accountCache.delete(account)
+      accountCache.set(account, existing)
+      return existing
+    }
+    let s: AccountStore
+    try {
+      s = await store.open(account, signal)
+    } catch (err) {
+      if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') return null
+      throw err
+    }
+    return cacheOpenedAccount(account, s)
+  }
+
+  function cacheOpenedAccount(account: AccountId, s: AccountStore): CachedAccount {
     const raced = accountCache.get(account)
     if (raced) {
-      await s.close().catch(() => undefined)
+      void s.close().catch(() => undefined)
       return raced
     }
     const entry: CachedAccount = { store: s, unsub: undefined as unknown as () => void, gen: 0, mailboxes: null }
@@ -275,14 +302,9 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
     return entry
   }
 
-  const hasHook = (name: string) =>
-    !kernel
-      ? false
-      : typeof kernel.plans !== 'function' || kernel.plans().some((p) => p.hook === name && p.entries.length > 0)
-
   async function refusalOf(
     local: LocalRecipient,
-    message: PendingMessage | null,
+    loadMessage: (() => Promise<PendingMessage>) | null,
     size: number,
     log: Logger,
     signal?: Cancellable,
@@ -291,22 +313,21 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
     const principal = local.principal as NonNullable<LocalRecipient['principal']>
     if (hasQuota(principal.quota)) {
       let usage = NO_USAGE
-      try {
-        const s = await store.open(account, signal)
+      const entry = await existingCachedAccount(account, signal)
+      if (entry !== null) {
         try {
-          usage = await usageOf(s, signal)
-        } finally {
-          await s.close()
+          usage = await usageOf(entry.store, signal)
+        } catch (err) {
+          if (err instanceof StoreError && err.code === 'STORE_NO_MAILBOX') evictAccount(account)
+          else throw err
         }
-      } catch (err) {
-        // no account yet: delivery creates it empty
-        if (!(err instanceof StoreError && err.code === 'STORE_NO_MAILBOX')) throw err
       }
       if (exceeds(principal.quota, usage, size)) return MAILBOX_FULL
     }
-    if (message === null || !sieve?.refusal) return null
+    if (loadMessage === null || !sieve?.refusal) return null
     const script = await sieve.script(account, signal)
     if (!script) return null
+    const message = await loadMessage()
     try {
       const r = await sieve.refusal(
         script,
@@ -331,7 +352,7 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
   }
 
   return {
-    async refusal({ rcpt, message, log, signal }) {
+    async refusal({ rcpt, message, size: givenSize, log, signal }) {
       const x = await new Resolver(resolveOptions, log, null, signal ?? new AbortController().signal).expand(rcpt)
       if (x.forwards.size) return null
       const refusals: Reply[] = []
@@ -340,9 +361,18 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
         if (o.outcome !== 'rejected' || o.reply.enhanced === '5.1.1') return null
         refusals.push(o.reply)
       }
-      const size = message?.chunks.reduce((n, c) => n + c.byteLength, 0) ?? 1
+      let loaded: Promise<PendingMessage> | null = null
+      const loadMessage: (() => Promise<PendingMessage>) | null =
+        message === null
+          ? null
+          : typeof message === 'function'
+            ? () => (loaded ??= message())
+            : () => Promise.resolve(message)
+      const size =
+        givenSize ??
+        (message !== null && typeof message !== 'function' ? message.chunks.reduce((n, c) => n + c.byteLength, 0) : 1)
       for (const local of x.locals.values()) {
-        const r = await refusalOf(local, message, size, log, signal)
+        const r = await refusalOf(local, loadMessage, size, log, signal)
         if (r === null) return null
         refusals.push(r)
       }

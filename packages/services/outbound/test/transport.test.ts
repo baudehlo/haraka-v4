@@ -722,6 +722,93 @@ describe('SmtpTransport: connection reuse (RSET, 06 M8)', () => {
     assert.equal(pool.idle, 0)
     assert.ok(s.commands.some((c) => c.endsWith('QUIT')))
   })
+
+  it('skips DNS lookup when reusing a warm pooled connection, and enforces localMxOk', async () => {
+    const s = await sink()
+    const baseDns = zoneResolver(zone)
+    let lookups = 0
+    const countingDns = {
+      ...baseDns,
+      resolve<K extends Parameters<typeof baseDns.resolve>[1]>(
+        name: string,
+        type: K,
+        signal?: Parameters<typeof baseDns.resolve>[2],
+      ) {
+        lookups++
+        return baseDns.resolve(name, type, signal)
+      },
+    }
+    const { t, pool } = transport({ 'mx.example.test': s.port }, { dns: countingDns })
+    const a = await item()
+    assert.equal(
+      (await t.deliver(a.item, [mx('mx.example.test')], null, await a.body(), log)).results[0]?.outcome,
+      'delivered',
+    )
+    const afterFirst = lookups
+    const b = await item()
+    assert.equal(
+      (await t.deliver(b.item, [mx('mx.example.test')], null, await b.body(), log)).results[0]?.outcome,
+      'delivered',
+    )
+    assert.equal(lookups, afterFirst, 'second delivery reused pooled connection without calling DNS')
+    // A transport with localMxOk=false must not reuse a loopback-connected pooled client for a DNS MX.
+    const strict = new SmtpTransport({
+      name: 'smtp',
+      mode: 'smtp',
+      helo: 'out.test',
+      dns: countingDns,
+      pool,
+      localMxOk: false,
+      timeouts: { connectMs: 1000, greetingMs: 1000, commandMs: 1000, dataEndMs: 1000 },
+      ca: [testCerts.ca],
+      dialer: (target, handler, l, signal) => socketDialer({ ...target, port: s.port }, handler, l, signal),
+    })
+    const c = await item()
+    const refused = await strict.deliver(c.item, [mx('mx.example.test')], null, await c.body(), log)
+    assert.equal(refused.results[0]?.outcome, 'bounced')
+    assert.equal(refused.results[0]?.reply.enhanced, '5.4.6')
+    await pool.close()
+  })
+
+  it('recovers when a pooled connection drops mid-transaction', async () => {
+    let calls = 0
+    let inData = false
+    const port = await rawPeer((line) => {
+      if (inData) {
+        if (line === '.') {
+          inData = false
+          return '250 queued\r\n'
+        }
+        return ''
+      }
+      if (line.startsWith('EHLO')) return '250-raw\r\n250 PIPELINING\r\n'
+      if (line.startsWith('RSET')) return '250 OK\r\n'
+      if (line.startsWith('MAIL')) {
+        calls++
+        return calls === 2 ? null : '250 OK\r\n'
+      }
+      if (line.startsWith('RCPT')) return '250 OK\r\n'
+      if (line === 'DATA') {
+        inData = true
+        return '354 go\r\n'
+      }
+      if (line === 'QUIT') return '221 bye\r\n'
+      return '250 OK\r\n'
+    })
+    const { t, pool } = transport({ 'mx.example.test': port })
+    const a = await item()
+    assert.equal(
+      (await t.deliver(a.item, [mx('mx.example.test')], null, await a.body(), log)).results[0]?.outcome,
+      'delivered',
+    )
+    // Second message gets pooled conn -> drops on MAIL -> falls back to dialing fresh conn -> succeeds
+    const b = await item()
+    assert.equal(
+      (await t.deliver(b.item, [mx('mx.example.test')], null, await b.body(), log)).results[0]?.outcome,
+      'delivered',
+    )
+    await pool.close()
+  })
 })
 
 describe('log lines carry ids', () => {
