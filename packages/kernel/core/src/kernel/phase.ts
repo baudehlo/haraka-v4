@@ -35,7 +35,7 @@ export interface PhaseHost {
   track(phase: Phase<any>, on: boolean): void
 }
 
-export type DenyResult = undefined | boolean | Promise<boolean>
+export type DenyResult = undefined | boolean | { readonly promise: Promise<boolean>; readonly phase: DecidePhase }
 
 /** One target's findings across phases, read by `when`, policies and `outcome.findings`. */
 export interface FindingsStore {
@@ -323,6 +323,13 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
   denied = false
   checks: Map<Entry, CheckState> | null = null
   store: FindingsStore | null = null
+  denyPhase: DecidePhase | null = null
+
+  override close(): void {
+    super.close()
+    this.denyPhase?.abort(new AbortError('ABORT_CANCEL', `${this.hook} phase is over`), true)
+    this.denyPhase = null
+  }
 
   outcome() {
     return { decision: this.decision, decidedBy: this.by, findings: this.findings().view }
@@ -408,7 +415,11 @@ export class DecidePhase extends Phase<DecidedOutcome & { readonly findings: Fin
     const r = this.host.deny(this.view, { decision: d, decidedBy: this.by as DecidedBy })
     if (r === undefined || r === false) return this.outcome()
     if (r === true) return this.overridden()
-    return this.wait(r, null, (accepted) => (accepted ? this.overridden() : this.outcome()))
+    this.denyPhase = r.phase
+    return this.wait(r.promise, null, (accepted) => {
+      this.denyPhase = null
+      return accepted ? this.overridden() : this.outcome()
+    })
   }
 
   /** v3 OK from a deny hook: drop the refusal and resume the original chain after the plugin that refused. */

@@ -32,6 +32,10 @@ export async function listenForChallenges(address: string, responder: HttpMount)
   const port = await listenTcp(server, { host, port: Number(m[3]) })
   return {
     port,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      }),
   }
 }

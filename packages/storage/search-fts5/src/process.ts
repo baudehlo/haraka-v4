@@ -33,6 +33,7 @@ export function searchShardOf(account: AccountId, count: number): number {
 
 function startSingleFts5Process(opts: Fts5ProcessOptions): Fts5Process {
   let child: ChildProcess | null = null
+  let closed = false
   let seq = 0
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
 
@@ -58,10 +59,8 @@ function startSingleFts5Process(opts: Fts5ProcessOptions): Fts5Process {
     return c
   }
 
-  const call = <T>(method: string, ...args: unknown[]): Promise<T> => {
-    child ??= spawn()
+  const send = <T>(c: ChildProcess, method: string, args: unknown[]): Promise<T> => {
     const id = ++seq
-    const c = child
     return new Promise<T>((resolve, reject) => {
       pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
       // with a callback, a closed channel (the process just exited) rejects this call instead of throwing
@@ -72,6 +71,12 @@ function startSingleFts5Process(opts: Fts5ProcessOptions): Fts5Process {
         reject(new StoreError('SEARCH_UNAVAILABLE', err.message))
       })
     })
+  }
+
+  const call = <T>(method: string, ...args: unknown[]): Promise<T> => {
+    if (closed) return Promise.reject(new StoreError('SEARCH_UNAVAILABLE', 'search process is closed'))
+    child ??= spawn()
+    return send<T>(child, method, args)
   }
 
   return {
@@ -93,11 +98,16 @@ function startSingleFts5Process(opts: Fts5ProcessOptions): Fts5Process {
     pid: () => child?.pid ?? null,
     pids: () => [child?.pid ?? null],
     async close() {
+      closed = true
       const c = child
       if (!c) return
-      const exited = new Promise((resolve) => c.once('exit', resolve))
-      await call('close')
-      c.disconnect()
+      child = null
+      const exited =
+        c.exitCode !== null || c.signalCode !== null
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => c.once('exit', () => resolve()))
+      await send(c, 'close', []).catch(() => undefined)
+      if (c.connected) c.disconnect()
       await exited
     },
   }

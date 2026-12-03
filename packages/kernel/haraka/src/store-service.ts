@@ -471,6 +471,7 @@ export async function storeService(
           }
         : {}),
     })
+    closers.push(() => service.close())
     const gwSettings = await groupwareSettings(ctx)
     const groupware = createGroupwareService({
       driver: groupwareDriver,
@@ -537,13 +538,13 @@ export async function storeService(
         { ref: sharingServiceRef, impl: sharing },
       ],
       async drain() {
-        for (const close of closers) await close()
+        for (const close of [...closers].reverse()) await close()
       },
       health: () => [{ name: 'store', ok: true, detail: `${cfg.main.driver}+${cfg.main.blob}` }],
     }
   } catch (err) {
     // a later driver refused its config: release the connections the earlier ones opened
-    for (const close of closers) await close()
+    for (const close of [...closers].reverse()) await close()
     throw err
   }
 }

@@ -36,7 +36,7 @@ export interface RunningScanner {
   /** The unix socket the scanner listens on (`HARAKA_MTAHOOKS_SOCKET` in its environment). */
   readonly socket: string
   /** Resolves once the socket accepts a connection. */
-  ready(timeoutMs?: number): Promise<void>
+  ready(timeoutMs?: number, signal?: AbortSignal): Promise<void>
   stop(): Promise<void>
 }
 
@@ -51,6 +51,7 @@ export function spawnScanner(spec: SpawnSpec, label: string, log: Logger): Runni
   const argv = permissionArgs(spec, dir)
   let child: ChildProcess | null = null
   let stopping = false
+  const stopController = new AbortController()
   let backoff = 500
   let timer: NodeJS.Timeout | undefined
 
@@ -75,7 +76,10 @@ export function spawnScanner(spec: SpawnSpec, label: string, log: Logger): Runni
     child = c
     relay(c.stdout, 'info')
     relay(c.stderr, 'warn')
-    c.on('error', (err) => log.error(`mtahooks ${label}: cannot start ${argv[0]}: ${err.message}`))
+    c.on('error', (err) => {
+      if (child === c) child = null
+      log.error(`mtahooks ${label}: cannot start ${argv[0]}: ${err.message}`)
+    })
     c.on('exit', (code, signal) => {
       child = null
       if (stopping) return
@@ -89,30 +93,60 @@ export function spawnScanner(spec: SpawnSpec, label: string, log: Logger): Runni
 
   return {
     socket,
-    async ready(timeoutMs = 10_000) {
+    async ready(timeoutMs = 10_000, signal?: AbortSignal) {
       const end = Date.now() + timeoutMs
+      const aborted = () => stopping || Boolean(signal?.aborted)
       for (;;) {
+        if (aborted()) throw new Error(`mtahooks ${label}: scanner stopped`)
         const up = await new Promise<boolean>((resolve) => {
           const s = net.connect(socket)
+          const cleanup = () => {
+            stopController.signal.removeEventListener('abort', onAbort)
+            signal?.removeEventListener('abort', onAbort)
+          }
+          const onAbort = () => {
+            cleanup()
+            s.destroy()
+            resolve(false)
+          }
+          stopController.signal.addEventListener('abort', onAbort, { once: true })
+          signal?.addEventListener('abort', onAbort, { once: true })
           s.once('connect', () => {
+            cleanup()
             s.destroy()
             resolve(true)
           })
-          s.once('error', () => resolve(false))
+          s.once('error', () => {
+            cleanup()
+            resolve(false)
+          })
         })
         if (up) {
           backoff = 500
           return
         }
+        if (aborted()) throw new Error(`mtahooks ${label}: scanner stopped`)
         if (Date.now() > end) throw new Error(`mtahooks ${label}: scanner socket not ready after ${timeoutMs} ms`)
-        await new Promise((r) => setTimeout(r, 50))
+        await new Promise<void>((resolve) => {
+          const wake = () => {
+            clearTimeout(t)
+            stopController.signal.removeEventListener('abort', wake)
+            signal?.removeEventListener('abort', wake)
+            resolve()
+          }
+          const t = setTimeout(wake, 50)
+          stopController.signal.addEventListener('abort', wake, { once: true })
+          signal?.addEventListener('abort', wake, { once: true })
+        })
       }
     },
     async stop() {
       stopping = true
+      stopController.abort()
       clearTimeout(timer)
       const c = child
-      if (c !== null) {
+      child = null
+      if (c !== null && c.pid !== undefined && c.exitCode === null && c.signalCode === null) {
         const exited = new Promise((r) => c.once('exit', r))
         c.kill('SIGTERM')
         await exited

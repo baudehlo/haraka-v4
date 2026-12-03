@@ -15,6 +15,7 @@ exports.register = function () {
   this.register_hook('init_master', 'boot')
 }
 exports.boot = function (next, server) { server.notes.booted = 'yes'; next() }
+exports.shutdown = function () { server.notes.shutdown_called = true }
 exports.check_rcpt = function (next, connection, params) {
   const rcpt = params[0]
   connection.results.add(this, { pass: 'seen' })
@@ -151,6 +152,7 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
   })
   after(async () => {
     await server?.close()
+    assert.equal((registry.server.notes as Record<string, unknown>).shutdown_called, true)
     logger.sink = sink
     delete process.env.HARAKA
     delete process.env.HARAKA_TEST_ROOT

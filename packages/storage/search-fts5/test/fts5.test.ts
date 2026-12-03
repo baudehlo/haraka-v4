@@ -167,4 +167,33 @@ describe('fts5 host', () => {
     )
     assert.equal(typeof replies[3]?.error, 'string')
   })
+
+  it('ignores replies after the IPC channel disconnects', async () => {
+    const port = new EventEmitter() as EventEmitter & HostPort & { connected: boolean }
+    port.connected = false
+    let sent = 0
+    port.send = () => {
+      sent++
+      return true
+    }
+    runFts5Host(dir(), port)
+    port.emit('message', { id: 1, method: 'watermark', args: [A] })
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal(sent, 0)
+    port.connected = true
+    port.send = () => {
+      throw new Error('EPIPE')
+    }
+    port.emit('message', { id: 2, method: 'close', args: [] })
+    await new Promise((r) => setTimeout(r, 20))
+  })
+})
+
+describe('fts5 process shutdown', () => {
+  it('rejects calls after close() without spawning a zombie child process', async () => {
+    const proc = startFts5Process({ dir: dir() })
+    await proc.close()
+    await assert.rejects(() => proc.watermark(A), /closed/)
+    assert.equal(proc.pid(), null)
+  })
 })

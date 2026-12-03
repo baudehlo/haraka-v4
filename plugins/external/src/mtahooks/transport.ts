@@ -48,7 +48,7 @@ export interface Transport {
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<HookOutcome>
-  close(): void
+  close(): void | Promise<void>
 }
 
 interface HttpReply {

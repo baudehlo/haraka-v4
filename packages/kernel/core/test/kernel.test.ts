@@ -969,14 +969,25 @@ describe('lifecycle and observe', () => {
     assert.equal((await p).failure, null)
   })
 
-  it('a deadline with nothing pending (a deny chain) is a core timeout', async () => {
+  it('a deadline with nothing pending (a deny chain) is a core timeout and cancels the deny phase', async () => {
+    let denySignal: AbortSignal | undefined
     const { kernel, txn } = setup([
       definePlugin({ name: 'no', hooks: { rcpt: () => reject(550, '5.7.1', 'no') } }),
-      definePlugin({ name: 'd', on_error: 'continue', hooks: { deny: () => new Promise(() => {}) } }),
+      definePlugin({
+        name: 'd',
+        on_error: 'continue',
+        hooks: {
+          deny: (ctx) => {
+            denySignal = ctx.signal
+            return new Promise(() => {})
+          },
+        },
+      }),
     ])
     const out = await kernel.decide('rcpt', txn, 'a', 'b', 'c')
     assert.equal(out.decidedBy?.plugin, 'core')
     assert.equal(out.decidedBy?.reason, 'timeout')
+    assert.equal(denySignal?.aborted, true)
   })
 
   it('observe returns at once and only logs errors', async () => {

@@ -38,7 +38,12 @@ export async function runCrashLoop<E>(opt: CrashLoopOptions<E>): Promise<CrashLo
     await sleep(delay)
     up = false
     await killHard(child)
-    await Promise.race([work, sleep(opt.settleMs ?? 2000)])
+    const ac = new AbortController()
+    try {
+      await Promise.race([work, sleep(opt.settleMs ?? 2000, undefined, { signal: ac.signal }).catch(() => undefined)])
+    } finally {
+      ac.abort()
+    }
     killTotal += delay
     failures.push(...(await opt.check(i)))
     opt.onIteration?.(i)

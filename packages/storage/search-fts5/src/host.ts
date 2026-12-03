@@ -5,8 +5,9 @@ type Call = { readonly id: number; readonly method: string; readonly args: reado
 
 /** The IPC side of `process` the host uses. */
 export interface HostPort {
+  readonly connected?: boolean
   on(event: 'message', listener: (call: Call) => void): unknown
-  send?(message: unknown): unknown
+  send?(message: unknown, cb?: (err: Error | null) => void): unknown
 }
 
 /** The search process: serves one FTS5 index directory over the IPC channel its parent forked it with. */
@@ -23,12 +24,20 @@ export function runFts5Host(dir: string, port: HostPort): void {
       return pages
     },
   }
+  const reply = (message: unknown) => {
+    if (port.connected === false) return
+    try {
+      port.send?.(message, () => undefined)
+    } catch {
+      // IPC channel disconnected while the call ran
+    }
+  }
   port.on('message', async ({ id, method, args }: Call) => {
     try {
       const value = await (handlers[method] as (...a: unknown[]) => Promise<unknown>)(...args)
-      port.send?.({ id, value })
+      reply({ id, value })
     } catch (err) {
-      port.send?.({ id, error: (err as Error).message })
+      reply({ id, error: (err as Error).message })
     }
   })
 }

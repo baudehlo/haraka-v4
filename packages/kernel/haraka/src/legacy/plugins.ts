@@ -126,7 +126,20 @@ export function legacyPluginDefinition(
       return r instanceof Promise ? r.then((x) => settle(x, on, hookArgs)) : settle(r, on, hookArgs)
     }
   }
-  return { kind: 'plugin', name: plugin.name, hooks: hooks as never }
+  return {
+    kind: 'plugin',
+    name: plugin.name,
+    hooks: hooks as never,
+    ...(typeof plugin.shutdown === 'function'
+      ? {
+          setup(api) {
+            api.onShutdown(async () => {
+              await (plugin.shutdown as () => unknown)()
+            })
+          },
+        }
+      : {}),
+  }
 }
 
 const isDecision = (v: unknown): v is Decision =>
