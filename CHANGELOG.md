@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(wire): block COMPRESS=DEFLATE zip bombs
+- fix(managesieve): drop STARTTLS buffered bytes
+- fix(deliver): bound alias DAG expansion (550)
+- fix(jmap): cap Web Push subs, check P-256 & ACL
+- fix(security): harden legacy cfg, OAuth, LMTP
+
 - feat(ui): WCAG AA contrast, empty states, breadcrumbs
 
 - feat(deliver): add opt-in direct_local fast path
