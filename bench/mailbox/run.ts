@@ -88,11 +88,7 @@ export function writeMailboxInstance(
     'store.ini': `[main]\ndriver=sqlite\nblob=pack\nsearch=${o.search ?? 'none'}\n${o.storeFsync === false ? 'fsync=false\n' : ''}[processes]\ncount=${o.storeProcesses}\n[sqlite]\ndir=data/accounts\n[pack]\ndir=data/pack\n[search]\ndir=data/search\n`,
     'auth.ini': '[directory]\npath=data/directory.sqlite\n[bootstrap]\naccounts=config/accounts.json\n',
     'accounts.json': JSON.stringify({ domains: ['example.com'], accounts }),
-    ...(o.deliverConcurrency || o.directLocal
-      ? {
-          'deliver.ini': `[main]\n${o.deliverConcurrency ? `concurrency=${o.deliverConcurrency}\n` : ''}${o.directLocal ? 'direct_local=true\n' : ''}`,
-        }
-      : {}),
+    'deliver.ini': `[main]\ndirect_local=${o.directLocal === true}\n${o.deliverConcurrency ? `concurrency=${o.deliverConcurrency}\n` : ''}`,
   }
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(config, name), text)
   fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"bench-mailbox","private":true,"type":"module"}\n')
@@ -228,7 +224,7 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
     storeProcesses: Number(values['store-processes']),
     search: values.search === 'fts5' ? 'fts5' : 'none',
     ...(values['deliver-concurrency'] ? { deliverConcurrency: Number(values['deliver-concurrency']) } : {}),
-    ...(values['direct-local'] ? { directLocal: true } : {}),
+    directLocal: values['direct-local'],
     queueFsync: values['queue-fsync'] !== 'false',
     storeFsync: values['store-fsync'] !== 'false',
     port: Number(values.port),
