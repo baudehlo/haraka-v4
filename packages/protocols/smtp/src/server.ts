@@ -52,8 +52,6 @@ export interface SmtpServerOptions {
   readonly bareLineEndings: 'reject' | 'normalise'
   /** Delay before the banner; input arriving earlier is an `early-talker` error. */
   readonly earlyTalkerDelayMs: number
-  /** Cap on buffered pipelined command bytes while awaiting a reply or banner (GHSA-5qcg-jg6h-833g). Default 1 MiB. */
-  readonly maxPendingCommandBytes?: number
 }
 
 export type SmtpServerEngine = Engine<SmtpServerInput, SmtpServerEvent>
