@@ -35,7 +35,9 @@ socket.
 - `createSqliteDriver(options)` → `SqliteDriver` (`stats()`, `syncFile(file)`, `groupware`); options `dir`,
   `pageSize`, `groupCommitMs`, `fullfsync`, `owns`.
 - `startStoreProcesses(options)` → `StoreProcesses` (`sockets`, `children()`, `client()`, `ready()`, `close()`);
-  options `dir`, `socketDir`, `count`, `groupCommitMs`, `pageSize`, `fullfsync`, `fsync`, `pack`, `restart`.
+  options `dir`, `socketDir`, `count`, `groupCommitMs`, `pageSize`, `fullfsync`, `fsync`, `pack`, `maxMessageSize`,
+  `restart`. An RPC frame may carry 128 MiB, or `maxMessageSize` plus 1 MiB when that is larger (one `appendRaw`
+  frame holds a whole message).
 - `createStoreClient`, `serveDriver`, `shardOf`, `runStoreProcess`, `parseStoreProcessArgs`; `storeSockets(socketDir,
   count)`, the shard sockets a client in another process (a worker of the server's supervisor) connects to.
 - `SqliteTables`, `SqliteGroupwareTables`, `GroupCommit`, `CommitRounds`, `SQLITE_CAPABILITIES`, `accountHash`,

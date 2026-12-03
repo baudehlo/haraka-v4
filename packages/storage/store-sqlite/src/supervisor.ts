@@ -20,6 +20,8 @@ export interface StoreProcessesOptions {
   readonly fsync?: boolean
   /** Exclusive blob-pack shard `<pack.dir>/shard-<i>/` inside each store process. */
   readonly pack?: StorePackOptions
+  /** store.ini `max_message_size`; see `ServeDriverOptions.maxMessageSize`. */
+  readonly maxMessageSize?: number
   /** Restart a store process that died (default true). */
   readonly restart?: boolean
 }
@@ -53,6 +55,7 @@ export async function startStoreProcesses(o: StoreProcessesOptions): Promise<Sto
     if (o.pageSize !== undefined) args.push('--page-size', `${o.pageSize}`)
     if (o.fullfsync) args.push('--fullfsync')
     if (o.fsync === false) args.push('--no-fsync')
+    if (o.maxMessageSize !== undefined) args.push('--max-message-size', `${o.maxMessageSize}`)
     if (o.pack) {
       args.push('--pack-dir', o.pack.dir)
       if (o.pack.segmentBytes !== undefined) args.push('--pack-segment-bytes', `${o.pack.segmentBytes}`)

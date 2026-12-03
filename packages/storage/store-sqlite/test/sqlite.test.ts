@@ -365,6 +365,8 @@ describe('store processes', () => {
         '9',
         '--fullfsync',
         '--no-fsync',
+        '--max-message-size',
+        '1000',
       ]),
       {
         dir: path.resolve('d'),
@@ -375,6 +377,7 @@ describe('store processes', () => {
         pageSize: 9,
         fullfsync: true,
         fsync: false,
+        maxMessageSize: 1000,
       },
     )
     assert.throws(() => parseStoreProcessArgs(['--dir', 'd']), /usage/)

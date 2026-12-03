@@ -138,6 +138,7 @@ function storeProcessOptions(cfg: StoreSettings, base: string): StoreProcessesOp
     fsync: cfg.main.fsync,
     pageSize: cfg.limits.page_size,
     groupCommitMs: cfg.limits.group_commit_window,
+    maxMessageSize: cfg.main.max_message_size,
     ...(cfg.main.blob === 'pack' ? { pack: packOptions(cfg.pack, base) } : {}),
   }
 }
