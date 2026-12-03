@@ -26,6 +26,8 @@ export interface MailboxOptions {
   readonly search?: 'none' | 'fts5'
   /** deliver.ini `[main] concurrency`; unset keeps the server default */
   readonly deliverConcurrency?: number
+  /** true: deliver.ini `[main] direct_local = true` (Lever 4) */
+  readonly directLocal?: boolean
   /** false: queue.ini `fsync = false` */
   readonly queueFsync?: boolean
   /** false: store.ini `[main] fsync = false` */
@@ -58,7 +60,15 @@ export function writeMailboxInstance(
   dir: string,
   o: Pick<
     MailboxOptions,
-    'accounts' | 'port' | 'nodes' | 'storeProcesses' | 'search' | 'deliverConcurrency' | 'queueFsync' | 'storeFsync'
+    | 'accounts'
+    | 'port'
+    | 'nodes'
+    | 'storeProcesses'
+    | 'search'
+    | 'deliverConcurrency'
+    | 'directLocal'
+    | 'queueFsync'
+    | 'storeFsync'
   >,
 ) {
   const config = path.join(dir, 'config')
@@ -78,7 +88,11 @@ export function writeMailboxInstance(
     'store.ini': `[main]\ndriver=sqlite\nblob=pack\nsearch=${o.search ?? 'none'}\n${o.storeFsync === false ? 'fsync=false\n' : ''}[processes]\ncount=${o.storeProcesses}\n[sqlite]\ndir=data/accounts\n[pack]\ndir=data/pack\n[search]\ndir=data/search\n`,
     'auth.ini': '[directory]\npath=data/directory.sqlite\n[bootstrap]\naccounts=config/accounts.json\n',
     'accounts.json': JSON.stringify({ domains: ['example.com'], accounts }),
-    ...(o.deliverConcurrency ? { 'deliver.ini': `[main]\nconcurrency=${o.deliverConcurrency}\n` } : {}),
+    ...(o.deliverConcurrency || o.directLocal
+      ? {
+          'deliver.ini': `[main]\n${o.deliverConcurrency ? `concurrency=${o.deliverConcurrency}\n` : ''}${o.directLocal ? 'direct_local=true\n' : ''}`,
+        }
+      : {}),
   }
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(config, name), text)
   fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"bench-mailbox","private":true,"type":"module"}\n')
@@ -197,6 +211,7 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
       'store-processes': { type: 'string', default: '2' },
       search: { type: 'string', default: 'none' },
       'deliver-concurrency': { type: 'string' },
+      'direct-local': { type: 'boolean', default: false },
       'queue-fsync': { type: 'string', default: 'true' },
       'store-fsync': { type: 'string', default: 'true' },
       port: { type: 'string', default: '40700' },
@@ -213,6 +228,7 @@ export async function main(argv: string[], out = process.stdout): Promise<Mailbo
     storeProcesses: Number(values['store-processes']),
     search: values.search === 'fts5' ? 'fts5' : 'none',
     ...(values['deliver-concurrency'] ? { deliverConcurrency: Number(values['deliver-concurrency']) } : {}),
+    ...(values['direct-local'] ? { directLocal: true } : {}),
     queueFsync: values['queue-fsync'] !== 'false',
     storeFsync: values['store-fsync'] !== 'false',
     port: Number(values.port),

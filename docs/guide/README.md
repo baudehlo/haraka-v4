@@ -198,6 +198,14 @@ network storage):
 The server logs one warning at start for each setting that is off. The directory (`auth.ini`), the FTS5 index and
 maintenance (recovery, compaction) always sync.
 
+### Direct local delivery (`deliver.ini [main] direct_local`)
+
+With `direct_local = true` in `deliver.ini [main]` (default `false`), non-relaying SMTP mail whose accepted recipients
+are all local is delivered straight to the mail store at end of DATA instead of writing a queue file first. SMTP returns
+`250` only after the store commits durably (honouring `store.ini [main] fsync`), eliminates queue fsyncs and queue drain
+backlog, and enforces quota and Sieve refusals synchronously. Transient store errors, deferrals, mixed local/remote
+messages, and `NOTIFY=SUCCESS` fall back automatically to the queue so no message is lost or double-delivered.
+
 ## Backups
 
 Stop the server, or back up while it runs in this order:

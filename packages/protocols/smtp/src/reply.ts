@@ -11,8 +11,13 @@ export const TOO_MANY_CONNECTIONS = '421 4.7.0 Too many connections, try again l
  * reply of its own. `enhanced` adds the RFC 2034 code to every line; it is off before EHLO and for HELO/EHLO replies.
  */
 export function formatReply(reply: Reply, enhanced: boolean): string {
-  const lines = reply.lines.length === 0 ? [''] : reply.lines.flatMap((l) => (BREAK.test(l) ? l.split(BREAK) : [l]))
   const prefix = enhanced && reply.enhanced ? `${reply.enhanced} ` : ''
+  const raw = reply.lines
+  if (raw.length === 1) {
+    const l0 = raw[0] as string
+    if (!BREAK.test(l0)) return `${reply.code} ${prefix}${l0}\r\n`
+  }
+  const lines = raw.length === 0 ? [''] : raw.flatMap((l) => (BREAK.test(l) ? l.split(BREAK) : [l]))
   let out = ''
   const last = lines.length - 1
   for (let i = 0; i <= last; i++) out += `${reply.code}${i === last ? ' ' : '-'}${prefix}${lines[i]}\r\n`

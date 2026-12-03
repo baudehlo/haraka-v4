@@ -3,6 +3,7 @@ import { schema } from '@haraka/config'
 import {
   createDeliverService,
   createLmtpHandler,
+  directDeliverRef,
   recipientCheckRef,
   sharedFolders,
   startLocalDelivery,
@@ -22,6 +23,11 @@ const deliverSchema = schema({
      * flight make bigger group commits. Memory: up to this many whole messages.
      */
     concurrency: 'int=32',
+    /**
+     * Deliver local-only non-relaying SMTP mail directly to the mail store at end of DATA instead of writing a queue
+     * file first. Falls back to the queue on deferral or transient store errors so no message is lost.
+     */
+    direct_local: 'bool=false',
   },
   srs: {
     /** HMAC secret for SRS on redirects and forwards; empty = keep the original sender. */
@@ -90,6 +96,13 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     // the SMTP session refuses at RCPT and end of DATA what delivery would refuse (docs/x-backscatter D2)
     provides: [
       { ref: recipientCheckRef, impl: deliver },
+      {
+        ref: directDeliverRef,
+        impl: {
+          deliver,
+          enabled: () => live.current().value.main.direct_local,
+        },
+      },
       { ref: imapSieveRef, impl: seams.imapsieve },
     ],
     async start() {

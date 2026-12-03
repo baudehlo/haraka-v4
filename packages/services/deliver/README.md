@@ -48,7 +48,8 @@ the server process and, when configured, an LMTP listener for an external MTA.
 - `createDeliverService(options)` → `DeliverService` (`deliver(item, body, signal)`, `refusal({ rcpt, message, log,
   signal })`); options include `directory`, `store`, `log`, `kernel`, `sieve`, `forward`, `junk`, `shared`,
   `unverified` (`() => 'drop' | 'send'`, default `drop`).
-- `recipientCheckRef` (service ref for `refusal`), `PendingMessage`.
+- `recipientCheckRef` (service ref for `refusal`), `directDeliverRef` (`DirectDeliverHandle` for `direct_local`),
+  `PendingMessage`.
 - Sender verdict: `SENDER_AUTH_NOTE` (`sender_auth`), `SenderAuth`, `senderAuth`, `senderVerified`, `mayReply`,
   `dkimAligned`, `unverifiedReason`, `UnverifiedPolicy`.
 - `sharedFolders({ sharing, directory, namespaces? })` → `SharedFolders` (`target(principal, name)`: a `PostTarget`,
@@ -68,6 +69,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `[main] concurrency` | `32` | local deliveries in flight per process; each holds its message in memory |
+| `[main] direct_local` | `false` | deliver local-only non-relaying SMTP mail straight to the store at end of DATA instead of writing a queue file first; falls back to the queue on deferral or transient errors |
 | `[srs] secret` | unset | SRS for Sieve redirects and forwards; unset keeps the original sender |
 | `[vacation] unverified` | `inherit` | vacation replies to unverified senders: `inherit` (follows `outbound.ini [dsn] unverified`, default `drop`), `drop`, or `send` |
 | `[listener:lmtp]` | absent | when present, LMTP-in listens there |
