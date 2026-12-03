@@ -1,6 +1,6 @@
 import type { JSX } from 'preact'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
-import { Card, ConfirmButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+import { Card, ConfirmButton, EmptyState, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 export function Tenants(): JSX.Element {
   const { session, notify } = useApp()
@@ -28,7 +28,7 @@ export function Tenants(): JSX.Element {
       {list.data === undefined ? (
         <Loading what="tenants" />
       ) : list.data.length === 0 ? (
-        <div class="empty-state">No tenants.</div>
+        <EmptyState icon="tenants" title="No tenants." />
       ) : (
         <Table label="Tenants">
           <thead>

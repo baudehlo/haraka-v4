@@ -2,7 +2,7 @@ import type { JSX } from 'preact'
 import { formatTime } from '../src/format.ts'
 import { domainName } from '../src/validate.ts'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
-import { Badge, Card, ErrorText, Loading, Page, Table } from './widgets.tsx'
+import { Badge, Card, EmptyState, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 export function Certificates(): JSX.Element {
   const { session, notify } = useApp()
@@ -34,9 +34,12 @@ export function Certificates(): JSX.Element {
         <>
           <Card title="Installed">
             {list.data.certificates.length === 0 ? (
-              <p class="empty-inline muted">
-                No certificates issued through the admin API. Listeners use the files in tls.ini.
-              </p>
+              <EmptyState
+                icon="certificates"
+                inline
+                title="No certificates issued through the admin API."
+                detail="Listeners use the files in tls.ini."
+              />
             ) : (
               <Table label="Certificates">
                 <thead>
@@ -66,7 +69,7 @@ export function Certificates(): JSX.Element {
           </Card>
           <Card title="ACME orders">
             {list.data.orders.length === 0 ? (
-              <p class="empty-inline muted">No orders.</p>
+              <EmptyState icon="certificates" inline title="No orders." />
             ) : (
               <Table label="ACME orders">
                 <thead>

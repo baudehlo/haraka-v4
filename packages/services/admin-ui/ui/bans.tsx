@@ -3,7 +3,7 @@ import { useState } from 'preact/hooks'
 import { formatTime, relativeTime } from '../src/format.ts'
 import { banTarget, parseDuration } from '../src/validate.ts'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
-import { Card, ConfirmButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+import { Card, ConfirmButton, EmptyState, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 export function Bans(): JSX.Element {
   const { session, now, notify } = useApp()
@@ -50,7 +50,7 @@ export function Bans(): JSX.Element {
       {list.data === undefined ? (
         <Loading what="bans" />
       ) : list.data.length === 0 ? (
-        <div class="empty-state">No active bans.</div>
+        <EmptyState icon="bans" title="No active bans." />
       ) : (
         <Table label="Active bans">
           <thead>

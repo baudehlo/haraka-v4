@@ -8,7 +8,18 @@ import { formatRoute } from '../src/routes.ts'
 import { OnboardingWizard, STEPS, type Step } from '../src/wizard.ts'
 import { DoctorTable, RecordsTable } from './dns.tsx'
 import { formValues, useAction, useApp, useLoad, useStore } from './hooks.ts'
-import { Badge, Card, ConfirmButton, CopyButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+import {
+  Badge,
+  Breadcrumb,
+  Card,
+  ConfirmButton,
+  CopyButton,
+  EmptyState,
+  ErrorText,
+  Loading,
+  Page,
+  Table,
+} from './widgets.tsx'
 
 export function Domains(): JSX.Element {
   const { session, access, notify } = useApp()
@@ -30,7 +41,11 @@ export function Domains(): JSX.Element {
       {list.data === undefined ? (
         <Loading what="domains" />
       ) : list.data.length === 0 ? (
-        <div class="empty-state">No domains yet.</div>
+        <EmptyState
+          icon="domains"
+          title="No domains yet."
+          detail="Add a domain to generate DKIM keys and DNS records."
+        />
       ) : (
         <Table label="Domains">
           <thead>
@@ -97,9 +112,13 @@ export function DomainDetail({ name }: { name: string }): JSX.Element {
       }
     >
       <div class="subbar">
-        <a class="back-link" href={formatRoute({ view: 'domains' })}>
-          ← All domains
-        </a>
+        <Breadcrumb
+          parent="Domains"
+          href={formatRoute({ view: 'domains' })}
+          label="← All domains"
+          current={name}
+          mono
+        />
         {domain.data ? (
           <span class="meta-inline">
             <Badge kind="muted">{domain.data.kind}</Badge>
@@ -189,7 +208,7 @@ export function DkimCard({
       {keys.data === undefined ? (
         <Loading what="DKIM keys" />
       ) : keys.data.length === 0 ? (
-        <p>No DKIM key yet: outgoing mail for {domain} is not signed.</p>
+        <EmptyState icon="key" inline title={`No DKIM key yet: outgoing mail for ${domain} is not signed.`} />
       ) : (
         <Table label="DKIM keys">
           <thead>
@@ -216,11 +235,11 @@ export function DkimCard({
                   <Badge kind={k.state === 'active' ? 'ok' : k.state === 'pending' ? 'warn' : 'muted'}>{k.state}</Badge>
                 </td>
                 <td class="tnum">{formatTime(k.createdAt)}</td>
-                <td class="mono">
-                  <span class="copy-cell">
-                    <span class="break">{k.record.name}</span>
+                <td>
+                  <div class="dns-val">
+                    <code class="mono break">{k.record.name}</code>
                     <CopyButton text={k.record.value} label={`DKIM ${k.selector} record`} />
-                  </span>
+                  </div>
                 </td>
                 {manage ? (
                   <td class="actions">
@@ -299,6 +318,15 @@ export function DomainWizard({ domain }: { domain: string | null }): JSX.Element
   const current = STEPS.indexOf(state.step)
   return (
     <Page title={state.domain ? `Set up ${state.domain}` : 'Add a domain'}>
+      <div class="subbar">
+        <Breadcrumb
+          parent="Domains"
+          href={formatRoute({ view: 'domains' })}
+          label="← All domains"
+          current={state.domain ? `${state.domain} · Setup` : 'Add domain'}
+          mono={state.domain !== null}
+        />
+      </div>
       <ol class="steps" aria-label="Setup steps">
         {STEPS.map((s, i) => (
           <li

@@ -2,7 +2,7 @@ import type { JSX } from 'preact'
 import { useState } from 'preact/hooks'
 import { addressList, emailAddress } from '../src/validate.ts'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
-import { Card, ConfirmButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+import { Card, ConfirmButton, EmptyState, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 export function Aliases(): JSX.Element {
   const { session, notify } = useApp()
@@ -52,7 +52,7 @@ export function Aliases(): JSX.Element {
       {list.data === undefined ? (
         <Loading what="aliases" />
       ) : list.data.length === 0 ? (
-        <div class="empty-state">No aliases.</div>
+        <EmptyState icon="aliases" title="No aliases." />
       ) : (
         <Table label="Aliases">
           <thead>

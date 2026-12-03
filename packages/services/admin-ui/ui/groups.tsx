@@ -6,7 +6,7 @@ import { readOnlyPrincipal } from '../src/sharing.ts'
 import { emailAddress } from '../src/validate.ts'
 import { PrincipalTable } from './accounts.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
-import { Badge, Card, ConfirmButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+import { Badge, Breadcrumb, Card, ConfirmButton, EmptyState, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 export function Groups(): JSX.Element {
   const { session, navigate, notify } = useApp()
@@ -113,15 +113,19 @@ export function GroupDetail({ id }: { id: string }): JSX.Element {
   return (
     <Page title={g.displayName ? `${g.displayName} <${g.name}>` : g.name}>
       <div class="subbar">
-        <a class="back-link" href={formatRoute({ view: 'groups' })}>
-          ← All groups and lists
-        </a>
+        <Breadcrumb
+          parent="Groups & lists"
+          href={formatRoute({ view: 'groups' })}
+          label="← All groups and lists"
+          current={g.name}
+          mono
+        />
         <Badge kind="muted">{g.kind}</Badge>
       </div>
       <Card title="Members">
         <ErrorText error={problem ?? action.error} />
         {members.length === 0 ? (
-          <p class="empty-inline muted">No members yet.</p>
+          <EmptyState icon="groups" inline title="No members yet." />
         ) : (
           <Table label="Members">
             <thead>

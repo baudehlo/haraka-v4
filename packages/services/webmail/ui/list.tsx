@@ -258,18 +258,37 @@ export function MessageList(): JSX.Element {
           {rows}
         </div>
         {loaded && total === 0 ? (
-          <div class="empty">
-            <Icon name={view.search ? 'search' : tab === 'vip' ? 'star' : tab === 'flagged' ? 'flag' : 'inbox'} />
-            <p>
-              {view.search
-                ? 'No messages match your search'
-                : tab === 'unread'
-                  ? 'No unread messages'
-                  : tab === 'flagged'
-                    ? 'No flagged messages'
-                    : tab === 'vip'
-                      ? 'No messages from your VIPs. Mark a contact as a VIP from its menu.'
-                      : 'No messages'}
+          <div class="empty-wrap">
+            <div class="empty">
+              <Icon name={view.search ? 'search' : tab === 'vip' ? 'star' : tab === 'flagged' ? 'flag' : 'inbox'} />
+              <p class="empty-title">
+                {view.search
+                  ? 'No messages match your search'
+                  : tab === 'unread'
+                    ? 'No unread messages'
+                    : tab === 'flagged'
+                      ? 'No flagged messages'
+                      : tab === 'vip'
+                        ? 'No messages from your VIPs. Mark a contact as a VIP from its menu.'
+                        : 'No messages'}
+              </p>
+            </div>
+            <p class="empty-hints">
+              <span>
+                <kbd>c</kbd> Compose
+              </span>
+              <span class="empty-dot" aria-hidden="true">
+                ·
+              </span>
+              <span>
+                <kbd>/</kbd> Search
+              </span>
+              <span class="empty-dot" aria-hidden="true">
+                ·
+              </span>
+              <span>
+                <kbd>?</kbd> Shortcuts
+              </span>
             </p>
           </div>
         ) : null}
