@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { login, reset, rows } from './support.ts'
+import { login, reset, rows, watchErrors } from './support.ts'
 
 test.beforeEach(async ({ request }) => reset(request))
 
@@ -9,7 +9,7 @@ const bg = (page: import('@playwright/test').Page) =>
 test('dark mode follows the system, and the setting overrides it', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await login(page)
-  expect(await bg(page)).toBe('rgb(23, 25, 28)')
+  expect(await bg(page)).toBe('rgb(20, 23, 30)')
   await page.goto('/webmail/#/settings/appearance')
   await page.getByLabel('Light').check()
   expect(await bg(page)).toBe('rgb(255, 255, 255)')
@@ -18,7 +18,7 @@ test('dark mode follows the system, and the setting overrides it', async ({ page
   expect(await bg(page)).toBe('rgb(255, 255, 255)')
   await page.goto('/webmail/#/settings/appearance')
   await page.getByLabel('Match the system').check()
-  expect(await bg(page)).toBe('rgb(23, 25, 28)')
+  expect(await bg(page)).toBe('rgb(20, 23, 30)')
 })
 
 test('mobile: one pane at a time, folders in a drawer', async ({ page }) => {
@@ -68,7 +68,7 @@ test('shell: app rail, search scoped to the app, the sidebar toggle is remembere
   await page.getByRole('button', { name: /^Account / }).click()
   await page.getByRole('menuitem', { name: 'Appearance' }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Dark' }).click()
-  expect(await bg(page)).toBe('rgb(23, 25, 28)')
+  expect(await bg(page)).toBe('rgb(20, 23, 30)')
   await page.getByRole('button', { name: /^Account / }).click()
   await page.getByRole('menuitem', { name: 'Appearance' }).click()
   await page.getByRole('menuitemcheckbox', { name: 'Match the system' }).click()
@@ -91,4 +91,127 @@ test('empty states say what is missing; a long folder list can be filtered', asy
   await expect(page.locator('[data-mailbox="Project Two"]')).toBeVisible()
   await find.fill('')
   await expect(page.locator('[data-role=inbox]')).toBeVisible()
+})
+
+test('design system: unified control scale, integer headings, no horizontal overflow at 1440x900 and 900x800 (light & dark)', async ({
+  page,
+}) => {
+  const errors = watchErrors(page)
+
+  const checkScreen = async (name: string) => {
+    const metrics = await page.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      const headings = Array.from(document.querySelectorAll('h1, h2, h3'))
+        .filter((el) => (el as HTMLElement).offsetParent !== null)
+        .map((el) => Number.parseFloat(getComputedStyle(el).fontSize))
+      const toolbarButtons = Array.from(
+        document.querySelectorAll('.toolbar button, .list-head button, .cal-toolbar button'),
+      )
+        .filter((el) => (el as HTMLElement).offsetParent !== null)
+        .map((el) => ({
+          cls: el.className,
+          h: Math.round(el.getBoundingClientRect().height),
+          bg: getComputedStyle(el).backgroundColor,
+        }))
+      const allButtons = Array.from(document.querySelectorAll('button'))
+        .filter((el) => (el as HTMLElement).offsetParent !== null)
+        .map((el) => ({
+          cls: el.className,
+          h: Math.round(el.getBoundingClientRect().height),
+        }))
+      return { overflow, headings, toolbarButtons, allButtons }
+    })
+    expect(metrics.overflow, `${name}: horizontal overflow`).toBeLessThanOrEqual(0)
+    for (const fs of metrics.headings) {
+      expect(Number.isInteger(fs), `${name}: non-integer heading font-size ${fs}`).toBe(true)
+    }
+    for (const b of metrics.toolbarButtons) {
+      expect([28, 32, 36], `${name}: toolbar button height ${b.h} (${b.cls})`).toContain(b.h)
+    }
+    return metrics
+  }
+
+  // 1. Login screen (light)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/webmail/')
+  await expect(page.locator('.login-logo')).toBeVisible()
+  await checkScreen('login-1440')
+
+  const checkAvatarContrast = async (name: string) => {
+    const ratios = await page.evaluate(() => {
+      const parseRgb = (s: string): [number, number, number] => {
+        const m = s.match(/rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)/)
+        if (!m) return [0, 0, 0]
+        return [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255]
+      }
+      const lum = ([r, g, b]: [number, number, number]) => {
+        const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+      }
+      const avatars = Array.from(document.querySelectorAll('.avatar:not(.photo)')).filter(
+        (el) => (el as HTMLElement).offsetParent !== null,
+      )
+      return avatars.map((el) => {
+        const cs = getComputedStyle(el)
+        const l1 = lum(parseRgb(cs.color))
+        const l2 = lum(parseRgb(cs.backgroundColor))
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+        return { text: el.textContent?.trim() ?? '', fg: cs.color, bg: cs.backgroundColor, ratio }
+      })
+    })
+    expect(ratios.length, `${name}: expected visible avatars`).toBeGreaterThan(0)
+    for (const a of ratios) {
+      expect(
+        a.ratio,
+        `${name}: avatar "${a.text}" contrast ${a.ratio.toFixed(2)}:1 (${a.fg} on ${a.bg})`,
+      ).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+
+  // 2. Mail list (light, 1440x900)
+  await login(page)
+  const mailMetrics = await checkScreen('mail-1440-light')
+  await checkAvatarContrast('mail-1440-light')
+  // Distinct non-avatar/non-rail button heights on Mail should stay tight (28/32/36)
+  const stdHeights = new Set(
+    mailMetrics.allButtons
+      .filter((b) => !b.cls.includes('rail-app') && !b.cls.includes('avatar') && !b.cls.includes('message-head'))
+      .map((b) => b.h),
+  )
+  for (const h of stdHeights) {
+    expect([28, 32, 36], `mail-1440-light: unexpected control height ${h}`).toContain(h)
+  }
+
+  // 3. Reader (light)
+  await rows(page).first().click()
+  await expect(page.locator('.thread-subject')).toBeVisible()
+  await checkScreen('reader-1440-light')
+
+  // 4. Compose (light)
+  await page.keyboard.press('c')
+  await expect(page.getByRole('region', { name: 'Compose' })).toBeVisible()
+  await checkScreen('compose-1440-light')
+  await page.keyboard.press('Escape')
+
+  // 5. Settings (light)
+  await page.goto('/webmail/#/settings/identities')
+  await expect(page.locator('.settings-body')).toBeVisible()
+  await checkScreen('settings-1440-light')
+
+  // 6. Dark mode across Mail & Settings
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/webmail/#/')
+  await expect(rows(page).first()).toBeVisible()
+  expect(await bg(page)).toBe('rgb(20, 23, 30)')
+  await checkScreen('mail-1440-dark')
+  await checkAvatarContrast('mail-1440-dark')
+
+  // 7. Narrow desktop viewport (900x800, dark & light)
+  await page.setViewportSize({ width: 900, height: 800 })
+  await checkScreen('mail-900-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await checkScreen('mail-900-light')
+
+  // Ignore the expected sandbox block on the hostile-HTML test fixture message.
+  expect(errors.filter((e) => !e.includes('about:srcdoc'))).toEqual([])
 })
