@@ -4,6 +4,7 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   type Cancellable,
+  clockServiceRef,
   type DomainName,
   type KeyValueStore,
   kvServiceRef,
@@ -341,7 +342,10 @@ async function bootstrap(cfg: AuthConfig, directory: DirectoryBackend, root: str
  * the directory admin API (`/api/v1/directory`, `/api/v1/me`, `/api/v1/bans`, `/api/v1/accounts` shares) and auto-ban. Provides
  * `saslServiceRef`, `directoryServiceRef`, `authFailureSinkRef`, `banServiceRef` and `webAuthServiceRef`.
  */
-export async function createAuthService(ctx: AuthServiceContext, seams: AuthServiceSeams = {}): Promise<AuthService> {
+export async function createAuthService(ctx: AuthServiceContext, given: AuthServiceSeams = {}): Promise<AuthService> {
+  const clock = ctx.services.find(clockServiceRef)
+  // one injected clock drives TOTP, sessions, OAuth tokens and bans
+  const seams: AuthServiceSeams = given.now || !clock ? given : { ...given, now: () => clock.now() }
   const log = ctx.log.child({ origin: 'auth' })
   const cfg = (await ctx.config.load('auth.ini', authConfigSchema)).current().value as AuthConfig
   const banCfg = (await ctx.config.load('ban.ini', banConfigSchema)).current().value
@@ -354,7 +358,7 @@ export async function createAuthService(ctx: AuthServiceContext, seams: AuthServ
         kv,
         log: log.child({ origin: 'ban' }),
         config: banCfg,
-        ...(seams.now ? { clock: { now: seams.now, monotonic: seams.now } } : {}),
+        ...(given.now ? { clock: { now: given.now, monotonic: given.now } } : clock ? { clock } : {}),
       })
     : null
   const sessions = new SessionStore({

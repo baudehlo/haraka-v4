@@ -22,6 +22,7 @@ The test kit, built on the real core and compat layer: `createTestKernel` for na
 - `bounded(promise, what, timeoutMs?)`, `waitFor(check, what, { timeoutMs, intervalMs }?)`,
   `waitForEvent(emitter, event, timeoutMs?)`: waits whose deadline is only the failure bound (default 15 s); a
   timeout rejects naming `what`.
+- `closedPort()`: a released loopback port, for connection-refused cases.
 - Types: `TestKernelOptions`, `KitPlugin`, `SessionOptions`, `WaitOptions`.
 - `haraka-test-fixtures/index.cjs`: the CommonJS fixtures entry.
 

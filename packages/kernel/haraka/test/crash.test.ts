@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import net from 'node:net'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { dnsServiceRef } from '@haraka/core'
@@ -11,16 +10,9 @@ import { crashCases, main, runCrashCases, writeCrashInstance } from '../../../..
 import { createServer } from '../src/create-server.ts'
 import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
+import { closedPort } from '@haraka/testing'
 
 const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
-
-async function closedPort(): Promise<number> {
-  const server = net.createServer()
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-  const { port } = server.address() as net.AddressInfo
-  await new Promise<void>((r) => server.close(() => r()))
-  return port
-}
 
 describe('crash injection never takes the process down (00 §8 phase 1 exit check c)', () => {
   let server: Server
