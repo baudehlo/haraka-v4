@@ -1,7 +1,16 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { DirectoryBackend } from '@haraka/auth'
 import { assertLineSafe, createServiceRef } from '@haraka/core'
-import type { AccountId, Cancellable, DomainName, HookKernel, Logger, PrincipalId, TraceId } from '@haraka/core'
+import type {
+  AccountId,
+  Cancellable,
+  DomainName,
+  HookKernel,
+  Logger,
+  PrincipalId,
+  TenantId,
+  TraceId,
+} from '@haraka/core'
 import {
   type Collection,
   type GroupwareOrigin,
@@ -56,8 +65,8 @@ export interface SchedulerOptions {
 export interface Scheduler extends ImipService {
   /** The `ItipMessage` of parsed iTIP data sent or received as `from`. */
   message(parsed: ParsedItip, from: string): ItipMessage
-  /** The account of this server a cal-address belongs to, or null. */
-  localAccount(address: string, signal?: Cancellable): Promise<AccountId | null>
+  /** The account of this server a cal-address belongs to (optionally scoped to a tenant), or null. */
+  localAccount(address: string, signal?: Cancellable, tenant?: TenantId | null): Promise<AccountId | null>
 }
 
 const CALENDAR_TYPE = 'text/calendar; charset=utf-8'
@@ -399,20 +408,36 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     return { sender: actor.emails[0] }
   }
 
-  async function localAccount(address: string, signal?: Cancellable): Promise<AccountId | null> {
+  async function localAccount(
+    address: string,
+    signal?: Cancellable,
+    tenant?: TenantId | null,
+  ): Promise<AccountId | null> {
     const email = mailtoOf(calAddress(address))
     const resolved = email ? await opts.directory()?.resolveAddress(email, signal) : undefined
-    return resolved?.type === 'principal' && resolved.principal.account !== null
-      ? (resolved.principal.account as AccountId)
-      : null
+    if (resolved?.type !== 'principal' || resolved.principal.account === null) return null
+    if (tenant !== undefined && resolved.principal.tenant !== tenant) return null
+    return resolved.principal.account as AccountId
+  }
+
+  async function senderTenant(outbound: ImipOutbound, signal?: Cancellable): Promise<TenantId | null | undefined> {
+    const dir = opts.directory()
+    if (!dir) return undefined
+    if (outbound.principal !== null) {
+      const p = await dir.principal(outbound.principal, signal)
+      if (p) return p.tenant
+    }
+    const r = await dir.resolveAddress(outbound.from, signal)
+    return r.type === 'principal' ? r.principal.tenant : undefined
   }
 
   async function sendOne(
     outbound: ImipOutbound,
     recipient: string,
+    tenant: TenantId | null | undefined,
     signal?: Cancellable,
   ): Promise<ImipRecipientResult> {
-    const account = await localAccount(recipient, signal)
+    const account = await localAccount(recipient, signal, tenant)
     if (account !== null) {
       if (account === outbound.account) return { calendarAddress: recipient, status: '2.0' }
       const r = await apply(account, outbound.message, true, outbound.origin.via, signal)
@@ -443,10 +468,11 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
         if (t.decision?.action === 'reject') throw new Error('imip_send rejected the message')
         out = t.value
       }
+      const tenant = await senderTenant(out, signal)
       const results: ImipRecipientResult[] = []
       for (const recipient of out.to) {
         try {
-          results.push(await sendOne(out, calAddress(recipient), signal))
+          results.push(await sendOne(out, calAddress(recipient), tenant, signal))
         } catch (err) {
           if (signal?.aborted) throw err
           opts.log.warn(`iTIP ${out.message.method} to ${recipient} failed: ${(err as Error).message}`)

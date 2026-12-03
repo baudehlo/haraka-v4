@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { systemClock } from '../src/clock.ts'
 import { createMemoryKv } from '../src/memory-kv.ts'
+import { createRespParser } from '../src/resp.ts'
 import { fakeClock } from './support.ts'
 
 test('get, set, delete', async () => {
@@ -75,4 +76,26 @@ test('the default clock is the system clock', async () => {
   await kv.set('a', 'x', 60)
   assert.equal(await kv.get('a'), 'x')
   kv.close()
+})
+
+test('evicts oldest keys when maxEntries is reached (bounds memory under IP floods)', async () => {
+  const clock = fakeClock()
+  const kv = createMemoryKv(clock, 60_000, 3)
+  await kv.set('k1', '1', 60)
+  await kv.set('k2', '2', 60)
+  await kv.set('k3', '3', 60)
+  await kv.set('k4', '4', 60)
+  assert.equal(await kv.get('k1'), null)
+  assert.equal(await kv.get('k2'), '2')
+  assert.equal(await kv.get('k4'), '4')
+  await kv.incr('k5', 1, 60)
+  assert.equal(await kv.get('k2'), null)
+  assert.equal(await kv.get('k5'), '1')
+  kv.close()
+})
+
+test('RESP parser rejects oversized frames to bound memory', () => {
+  const parse = createRespParser()
+  assert.throws(() => parse(Buffer.from(`$${64 * 1024 * 1024}\r\n`)), /too large|limit/i)
+  assert.throws(() => parse(Buffer.alloc(17 * 1024 * 1024, 0x41)), /too large|limit/i)
 })

@@ -66,7 +66,7 @@ import { fetchFields, fetchResponse, resolveSection, setsSeen, UnknownCte } from
 import { canonicalPattern, DELIMITER, type ListEntry, listEntries, patternMatcher } from './list.ts'
 import { InvalidSet, resolveSet } from './resolve.ts'
 import { compileSearch, SEARCH_CHARSETS, SearchRefused, UnsupportedKey, usesModseq } from './search.ts'
-import { fetchUrlauth, generateUrlauth, parseUrlauth, resetUrlauthKeys, URLAUTH_KEY_ENTRY } from '../urlauth.ts'
+import { fetchUrlauth, generateUrlauth, parseUrlauth, resetUrlauthKeys } from '../urlauth.ts'
 import { formatSet, sortedUidSet, View } from './view.ts'
 
 /** Resolved `imap.ini` values a session needs (08 §7). */
@@ -1769,7 +1769,7 @@ export class ImapSession {
             break
           }
           case 'metadata': {
-            if (c.name === URLAUTH_KEY_ENTRY) break
+            if (isInternalMetadata(c.name)) break
             const event = c.mailbox === null ? 'ServerMetadataChange' : 'MailboxMetadataChange'
             if (anyWants(c.mailbox, event))
               out.push({
@@ -2201,7 +2201,7 @@ export class ImapSession {
         if (seq === undefined) continue
         found++
         const data = await fetchResponse(
-          this.#st,
+          this.#vs,
           m,
           items,
           { ...opts, addFlags: marked.has(m.uid), flags: (x) => this.#flags(view, x) },
@@ -2434,24 +2434,28 @@ export class ImapSession {
     const w = this.#st.blobWriter(this.#conn.signal)
     try {
       let size = 0
+      const writeChunk = async (chunk: Uint8Array) => {
+        size += chunk.length
+        if (size > this.#s.appendLimit) no('Message too large', 'TOOBIG')
+        await w.write(chunk)
+      }
       for (const part of parts) {
         if (part.kind === 'TEXT') {
           const literal = part.text as NonNullable<CatenatePart['text']>
           if (literal.kind === 'buffered') {
-            await w.write(literal.bytes)
-            size += literal.bytes.length
+            await writeChunk(literal.bytes)
             continue
           }
           const blob = await this.#blob(
             { flags: [], internalDate: null, data: { type: 'literal', literal, utf8: false } },
             streamed,
           )
+          if (size + blob.size > this.#s.appendLimit) no('Message too large', 'TOOBIG')
           for await (const chunk of await this.#st.openPart(
             { blob: blob.id, start: 0, end: blob.size },
             this.#conn.signal,
           ))
-            await w.write(chunk)
-          size += blob.size
+            await writeChunk(chunk)
           continue
         }
         const url = part.url as string
@@ -2460,12 +2464,8 @@ export class ImapSession {
             throw new Failure('NO', `Bad URL ${url}`, { code: 'BADURL', url })
           throw err
         })
-        for await (const chunk of stream) {
-          size += chunk.length
-          await w.write(chunk)
-        }
+        for await (const chunk of stream) await writeChunk(chunk)
       }
-      if (size > this.#s.appendLimit) no('Message too large', 'TOOBIG')
       return await w.commit(this.#conn.signal)
     } catch (err) {
       await w.abort().catch(() => undefined)
@@ -2480,8 +2480,15 @@ export class ImapSession {
         url,
       )
     if (!m) return no('Invalid URL')
-    const name =
-      m[1] === undefined ? this.#view && (this.#sel?.prefix ?? '') + this.#view.mailbox.name : decodeURIComponent(m[1])
+    let name: string | null
+    try {
+      name =
+        m[1] === undefined
+          ? this.#view && (this.#sel?.prefix ?? '') + this.#view.mailbox.name
+          : decodeURIComponent(m[1])
+    } catch {
+      return no('Invalid URL')
+    }
     if (!name) return no('Relative URL without a selected mailbox')
     const { view, mb } = await this.#find(name)
     if (m[2] !== undefined && Number(m[2]) !== mb.uidValidity) no('UIDVALIDITY changed')
@@ -2776,6 +2783,8 @@ export class ImapSession {
     const view = found?.view ?? this.#st
     const mailbox = found?.mb.id ?? null
     if (cmd.name === 'SETMETADATA') {
+      if (cmd.entries.some((e) => isInternalMetadata(e.name)))
+        no('Server-internal metadata cannot be modified', 'NOPERM')
       await view.setMetadata(mailbox, cmd.entries, this.#conn.signal)
       return { responses: [tagged(cmd.tag, 'OK', 'Setmetadata completed')] }
     }
@@ -3053,9 +3062,16 @@ function parseSection(spec: string): Section | null {
   return text ? { part, text } : { part }
 }
 
-/** The URLAUTH key is the server's, kept in METADATA only so it lives with the mailbox (RFC 4467 §10: secret). */
+const INTERNAL_METADATA_ROOT = '/private/vendor/haraka'
+
+/** Server-internal metadata (URLAUTH keys, JMAP identities/vacation, Sieve scripts) is never client-accessible. */
+function isInternalMetadata(name: string): boolean {
+  const lower = name.toLowerCase()
+  return lower === INTERNAL_METADATA_ROOT || lower.startsWith(`${INTERNAL_METADATA_ROOT}/`)
+}
+
 function hideKeys<T extends { readonly name: string }>(entries: readonly T[]): T[] {
-  return entries.filter((e) => e.name !== URLAUTH_KEY_ENTRY)
+  return entries.filter((e) => !isInternalMetadata(e.name))
 }
 
 /** A decision's text on one line (IMAP resp-text). */

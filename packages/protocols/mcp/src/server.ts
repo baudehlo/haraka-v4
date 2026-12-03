@@ -108,6 +108,7 @@ export function createMcpServer(opts: McpServerOptions): McpServer {
     }
     if (p.a !== caller.account || p.t !== tool || p.d !== digest(args) || p.e < now() || redeemed.has(p.n)) throw bad()
     for (const [n, e] of redeemed) if (e < now()) redeemed.delete(n)
+    if (redeemed.size >= 10_000) redeemed.delete(redeemed.keys().next().value as string)
     redeemed.set(p.n, p.e)
     return p.s
   }

@@ -1,4 +1,4 @@
-import type { AccountId, Cancellable, Logger, PrincipalId, Rights } from '@haraka/core'
+import type { AccountId, Cancellable, Logger, PrincipalId, Rights, TenantId } from '@haraka/core'
 import { hasAnyRight, KNOWN_RIGHTS, unionRights } from '@haraka/core'
 import {
   type CollectionKind,
@@ -33,6 +33,7 @@ export interface DavPrincipal {
   readonly name: string
   readonly displayName: string
   readonly emails: readonly string[]
+  readonly tenant?: TenantId | null
 }
 
 /**

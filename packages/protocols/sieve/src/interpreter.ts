@@ -40,6 +40,10 @@ export interface RunLimits {
   readonly maxIncludeDepth: number
   /** Value length of one variable (RFC 5229 §6 lets it be truncated). */
   readonly maxVariableLength: number
+  /** Largest string produced by variable interpolation (stops `${a}${a}...` memory amplification). */
+  readonly maxStringLength: number
+  /** Largest edited message produced by editheader / replace / enclose. */
+  readonly maxEditedBytes: number
   readonly maxActions: number
 }
 
@@ -48,6 +52,8 @@ export const DEFAULT_RUN_LIMITS: RunLimits = {
   maxRedirects: 4,
   maxIncludeDepth: 8,
   maxVariableLength: 64 * 1024,
+  maxStringLength: 256 * 1024,
+  maxEditedBytes: 50 * 1024 * 1024,
   maxActions: 64,
 }
 
@@ -192,6 +198,8 @@ class Run {
   currentPart: MimePart | null = null
   readonly partHeaderCache = new WeakMap<MimePart, HeaderField[]>()
   readonly partReplacements = new Map<string, PartReplacement>()
+  replacementBytes = 0
+  headerBytes = 0
   rootReplacement: RootReplacement | null = null
   encloseSpec: EncloseSpec | null = null
   readonly actions: SieveResultAction[] = []
@@ -226,21 +234,23 @@ class Run {
       if (this.implicitKeep) this.actions.push({ action: 'keep', flags: this.flags(FLAGS_VAR), implicit: true })
       const hasEdits =
         this.edited || this.partReplacements.size > 0 || this.rootReplacement !== null || this.encloseSpec !== null
+      const edited = hasEdits
+        ? applyMessageEdits(
+            this.msg.bytes,
+            this.msg.bodyStart,
+            this.headers,
+            [...this.partReplacements.values()],
+            this.rootReplacement,
+            this.encloseSpec,
+            this.env.environment?.host || 'localhost',
+          )
+        : null
+      if (edited && edited.byteLength > this.limits.maxEditedBytes) this.fail('edited message size limit reached', null)
       return {
         actions: this.actions,
         error: null,
         duplicates: this.duplicates,
-        edited: hasEdits
-          ? applyMessageEdits(
-              this.msg.bytes,
-              this.msg.bodyStart,
-              this.headers,
-              [...this.partReplacements.values()],
-              this.rootReplacement,
-              this.encloseSpec,
-              this.env.environment?.host || 'localhost',
-            )
-          : null,
+        edited,
         steps: this.steps,
       }
     } catch (e) {
@@ -287,7 +297,11 @@ class Run {
   str(s: Str): string {
     if (typeof s === 'string') return s
     let out = ''
-    for (const p of s.parts) out += typeof p === 'string' ? p : this.lookup(p.name, p.namespace)
+    for (const p of s.parts) {
+      const piece = typeof p === 'string' ? p : this.lookup(p.name, p.namespace)
+      if (out.length + piece.length > this.limits.maxStringLength) this.fail('string length limit reached', null)
+      out += piece
+    }
     return out
   }
 
@@ -830,6 +844,8 @@ class Run {
         const name = this.str(c.name)
         if (!/^[!-9;-~]+$/.test(name)) this.fail(`bad header name "${name}"`, c.pos)
         const field: HeaderField = { name, raw: `${name}: ${encodeHeaderValue(this.str(c.value), name.length + 2)}` }
+        this.headerBytes += field.raw.length + 2
+        if (this.headerBytes > this.limits.maxEditedBytes) this.fail('edited message size limit reached', c.pos)
         const list = [...this.headers]
         if (c.last) list.push(field)
         else list.unshift(field)
@@ -861,6 +877,7 @@ class Run {
         const prev = this.currentPart
         try {
           for (const part of walkMimeParts(base, includeSelf)) {
+            this.step(c.pos)
             this.currentPart = part
             try {
               await this.block(c.block)
@@ -887,11 +904,13 @@ class Run {
           this.rootReplacement = { mime: c.mime, subject, from, replacement }
         } else {
           const p = this.currentPart
-          this.partReplacements.set(`${p.header.start}:${p.body.end}`, {
-            start: p.header.start,
-            end: p.body.end,
-            bytes: encodePartReplacement(replacement, c.mime),
-          })
+          const key = `${p.header.start}:${p.body.end}`
+          const bytes = encodePartReplacement(replacement, c.mime)
+          const prevBytes = this.partReplacements.get(key)?.bytes.byteLength ?? 0
+          const nextTotal = this.replacementBytes - prevBytes + bytes.byteLength
+          if (nextTotal > this.limits.maxEditedBytes) this.fail('edited message size limit reached', c.pos)
+          this.replacementBytes = nextTotal
+          this.partReplacements.set(key, { start: p.header.start, end: p.body.end, bytes })
         }
         return
       }

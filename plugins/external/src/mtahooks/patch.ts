@@ -4,13 +4,17 @@ import type { JsonPatchOperation } from '@haraka/core'
 export class PatchError extends Error {}
 
 /** RFC 6901: `/a/b~1c` → ['a', 'b/c']. */
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 export function parsePointer(pointer: string): string[] {
   if (pointer === '') return []
   if (!pointer.startsWith('/')) throw new PatchError(`bad JSON pointer '${pointer}'`)
-  return pointer
+  const tokens = pointer
     .slice(1)
     .split('/')
     .map((t) => t.replace(/~1/g, '/').replace(/~0/g, '~'))
+  for (const t of tokens) if (FORBIDDEN_KEYS.has(t)) throw new PatchError(`forbidden property '${t}'`)
+  return tokens
 }
 
 type Container = Record<string, unknown> | unknown[]
@@ -30,7 +34,11 @@ function locate(doc: unknown, tokens: readonly string[]): { parent: Container; k
   let node = doc
   for (const t of tokens.slice(0, -1)) {
     if (!isContainer(node)) throw new PatchError(`path not found at '${t}'`)
-    node = Array.isArray(node) ? node[arrayIndex(node, t, false)] : (node as Record<string, unknown>)[t]
+    node = Array.isArray(node)
+      ? node[arrayIndex(node, t, false)]
+      : Object.hasOwn(node, t)
+        ? (node as Record<string, unknown>)[t]
+        : undefined
     if (node === undefined) throw new PatchError(`path not found at '${t}'`)
   }
   if (!isContainer(node)) throw new PatchError('path not found')

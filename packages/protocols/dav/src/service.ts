@@ -74,6 +74,7 @@ export function davPrincipal(p: Principal): DavPrincipal | Response {
     name: p.name,
     displayName: p.displayName ?? p.name,
     emails: p.emails,
+    tenant: p.tenant,
   }
 }
 
