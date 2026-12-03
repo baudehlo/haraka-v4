@@ -120,6 +120,23 @@ export class GroupCommit {
   }
 
   /**
+   * Read-only call: runs directly when no write group is open or awaiting durability, avoiding BEGIN IMMEDIATE /
+   * COMMIT and setImmediate latency. While a write group is open, joins it so reads never observe uncommitted writes;
+   * while an earlier commit's sync is in flight, waits for it so reads never observe state that a failed sync loses.
+   */
+  read<T>(fn: () => T, signal?: Cancellable): Promise<T> {
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    if (this.#failed) return Promise.reject(this.#failed)
+    if (this.#group) return this.run(fn, signal)
+    if (this.#pending.size) return Promise.all(this.#pending).then(() => this.read(fn, signal))
+    try {
+      return Promise.resolve(fn())
+    } catch (err) {
+      return Promise.reject(err)
+    }
+  }
+
+  /**
    * The group stays open while calls keep arriving, one loop turn at a time, for at most `windowMs`. Requests from a
    * store-process socket arrive a buffer per turn (8 KiB on macOS), so closing on the first turn would commit them
    * a few at a time.

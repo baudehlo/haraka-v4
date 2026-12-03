@@ -78,6 +78,8 @@ interface Statements {
   readonly addText: StatementSync
   readonly dropText: StatementSync
   readonly dropDoc: StatementSync
+  readonly candidatesAll: StatementSync
+  readonly candidatesBox: StatementSync
 }
 
 /** One account's index file. Synchronous: run it in a search process when calls must not block (08 §6.2). */
@@ -113,6 +115,12 @@ export class AccountIndex {
       ),
       dropText: p('DELETE FROM fts WHERE rowid = ?'),
       dropDoc: p('DELETE FROM doc WHERE rowid = ?'),
+      candidatesAll: p(
+        'SELECT p.mailbox, p.uid FROM fts JOIN place p ON p.doc = fts.rowid WHERE fts MATCH ? ORDER BY p.mailbox, p.uid',
+      ),
+      candidatesBox: p(
+        'SELECT p.mailbox, p.uid FROM fts JOIN place p ON p.doc = fts.rowid WHERE fts MATCH ? AND p.mailbox = ? ORDER BY p.mailbox, p.uid',
+      ),
     }
   }
 
@@ -168,13 +176,11 @@ export class AccountIndex {
 
   /** Every candidate, ordered by mailbox then UID. */
   candidates(mailbox: MailboxId | null, q: TextQuery): Located[] {
-    const where = mailbox === null ? '' : 'AND p.mailbox = ?'
-    const rows = this.#db
-      .prepare(
-        `SELECT p.mailbox, p.uid FROM fts JOIN place p ON p.doc = fts.rowid
-         WHERE fts MATCH ? ${where} ORDER BY p.mailbox, p.uid`,
-      )
-      .all(matchExpression(q), ...(mailbox === null ? [] : [mailbox])) as { mailbox: string; uid: number }[]
+    const match = matchExpression(q)
+    const rows = (mailbox === null ? this.#s.candidatesAll.all(match) : this.#s.candidatesBox.all(match, mailbox)) as {
+      mailbox: string
+      uid: number
+    }[]
     return rows.map((r) => ({ mailbox: r.mailbox as MailboxId, uid: r.uid as Uid }))
   }
 

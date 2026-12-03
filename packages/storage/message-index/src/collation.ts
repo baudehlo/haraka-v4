@@ -18,7 +18,10 @@ const TITLE: Record<string, string> = {
  * `i;unicode-casemap` (RFC 5051 §2): each character to its simple titlecase, then full compatibility decomposition.
  * A character whose uppercase is several characters has no simple mapping and stays (`ß`).
  */
+const NON_ASCII = /[^\p{ASCII}]/u
+
 export function casemap(text: string): string {
+  if (!NON_ASCII.test(text)) return text.toUpperCase()
   let out = ''
   for (const ch of text) {
     const title = TITLE[ch]

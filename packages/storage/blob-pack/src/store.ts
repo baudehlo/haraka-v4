@@ -13,6 +13,8 @@ const HASH = /^[0-9a-f]{64}$/
 const SEGMENT_FILE = /^(\d{10})\.seg$/
 const SPOOL = '.spool'
 const COPY_CHUNK = 1 << 20
+const READ_CACHE_LIMIT = 16
+const SMALL_READ_BYTES = 64 * 1024
 
 export interface PackBlobStoreOptions {
   readonly dir: string
@@ -217,6 +219,65 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
   let flushing: Promise<void> | null = null
   let closed = false
 
+  /** Bounded LRU of read-only segment handles; refcounted so eviction or close waits for active reads. */
+  interface CachedRead {
+    readonly handle: FileHandle
+    refs: number
+    closing: boolean
+  }
+  const readCache = new Map<number, CachedRead>()
+  const closingReads = new Set<Promise<void>>()
+
+  function finishClose(entry: CachedRead): void {
+    const p = entry.handle.close().catch(() => undefined)
+    closingReads.add(p)
+    void p.finally(() => closingReads.delete(p))
+  }
+
+  function evictRead(segment: number): void {
+    const entry = readCache.get(segment)
+    if (!entry) return
+    readCache.delete(segment)
+    entry.closing = true
+    if (entry.refs === 0) finishClose(entry)
+  }
+
+  function releaseRead(entry: CachedRead): void {
+    entry.refs--
+    if (entry.closing && entry.refs === 0) finishClose(entry)
+  }
+
+  async function acquireRead(segment: number): Promise<CachedRead | null> {
+    const cached = readCache.get(segment)
+    if (cached) {
+      readCache.delete(segment)
+      readCache.set(segment, cached)
+      cached.refs++
+      return cached
+    }
+    const handle = await openIfExists(segPath(segment), 'r')
+    if (!handle) return null
+    if (closed) {
+      await handle.close().catch(() => undefined)
+      return null
+    }
+    const existing = readCache.get(segment)
+    if (existing) {
+      existing.refs++
+      await handle.close().catch(() => undefined)
+      return existing
+    }
+    while (readCache.size >= READ_CACHE_LIMIT) evictRead(readCache.keys().next().value as number)
+    const entry: CachedRead = { handle, refs: 1, closing: false }
+    readCache.set(segment, entry)
+    return entry
+  }
+
+  async function closeAllReads(): Promise<void> {
+    for (const id of [...readCache.keys()]) evictRead(id)
+    await Promise.all([...closingReads])
+  }
+
   async function openActive(): Promise<Active> {
     for (;;) {
       const id = catalog.newSegment(owner)
@@ -361,16 +422,48 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
     }
   }
 
-  /** Opens the segment holding `id` and checks the record header there. */
-  async function locate(id: BlobId): Promise<{ handle: FileHandle; start: number; length: number }> {
+  /** Locates `id` and returns a checked stream or bytes without leaking handles. */
+  async function readBlob(
+    id: BlobId,
+    range?: { readonly start?: number; readonly end?: number },
+    signal?: Cancellable,
+  ): Promise<ReadableStream<Uint8Array>> {
     if (!HASH.test(id)) throw missing(id)
     const key = Buffer.from(id, 'hex')
     let last = ''
     for (;;) {
       const loc = catalog.lookup(key)
       if (!loc) throw missing(id)
-      const handle = await openIfExists(segPath(loc.segment), 'r')
+      const from = Math.min(range?.start ?? 0, loc.length)
+      const to = Math.min(range?.end ?? loc.length, loc.length)
+      const want = Math.max(0, to - from)
       const where = `segment ${loc.segment} offset ${loc.offset}`
+      if (want <= SMALL_READ_BYTES) {
+        const entry = await acquireRead(loc.segment)
+        if (!entry) {
+          if (where === last) throw new StoreError('BLOB_IO', `blob ${id}: segment ${loc.segment} is missing`)
+          last = where
+          continue
+        }
+        try {
+          // Single read of header + payload when starting at 0; two reads for non-zero range start.
+          if (from === 0 && want > 0) {
+            const combined = await readAt(entry.handle, loc.offset, HEADER_BYTES + want)
+            const header = decodeHeader(combined.subarray(0, HEADER_BYTES))
+            if (!header?.id.equals(key) || header.length !== loc.length)
+              throw new StoreError('BLOB_IO', `blob ${id}: no matching record at ${where}`)
+            return bytesStream(combined.subarray(HEADER_BYTES))
+          }
+          const header = decodeHeader(await readAt(entry.handle, loc.offset, HEADER_BYTES))
+          if (!header?.id.equals(key) || header.length !== loc.length)
+            throw new StoreError('BLOB_IO', `blob ${id}: no matching record at ${where}`)
+          if (want === 0) return bytesStream(new Uint8Array(0))
+          return bytesStream(await readAt(entry.handle, loc.offset + HEADER_BYTES + from, want))
+        } finally {
+          releaseRead(entry)
+        }
+      }
+      const handle = await openIfExists(segPath(loc.segment), 'r')
       if (!handle) {
         // Compaction moved the row and unlinked the file between the lookup and the open: look again.
         if (where === last) throw new StoreError('BLOB_IO', `blob ${id}: segment ${loc.segment} is missing`)
@@ -382,7 +475,9 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
         await handle.close()
         throw new StoreError('BLOB_IO', `blob ${id}: no matching record at ${where}`)
       }
-      return { handle, start: loc.offset + HEADER_BYTES, length: loc.length }
+      const start = loc.offset + HEADER_BYTES
+      const stream = handle.createReadStream({ start: start + from, end: start + to - 1, signal })
+      return Readable.toWeb(stream) as ReadableStream<Uint8Array>
     }
   }
 
@@ -445,6 +540,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
   }
 
   async function removeSegmentFile(id: number): Promise<void> {
+    evictRead(id)
     await fsp.rm(segPath(id), { force: true })
     await fsyncDir(segDir)
     catalog.forget(id)
@@ -731,17 +827,9 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
     },
     async get(id, range, signal) {
       signal?.throwIfAborted()
-      const { handle, start, length } = await locate(id).catch((err: unknown) => {
+      return readBlob(id, range, signal).catch((err: unknown) => {
         throw io(err)
       })
-      const from = Math.min(range?.start ?? 0, length)
-      const to = Math.min(range?.end ?? length, length)
-      if (to <= from) {
-        await handle.close()
-        return bytesStream(new Uint8Array(0))
-      }
-      const stream = handle.createReadStream({ start: start + from, end: start + to - 1, signal })
-      return Readable.toWeb(stream) as ReadableStream<Uint8Array>
     },
     async has(id, signal) {
       signal?.throwIfAborted()
@@ -795,6 +883,7 @@ export async function createPackBlobStore(options: PackBlobStoreOptions): Promis
       while (compacting) await compacting.catch(() => undefined)
       await flushing
       await dropActive()
+      await closeAllReads()
       liveOwners.delete(owner)
       catalog.close()
     },

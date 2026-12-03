@@ -1,4 +1,4 @@
-import type { MessageId, ThreadId } from '@haraka/core'
+import type { MailboxId, MessageId, ThreadId } from '@haraka/core'
 import type { SearchQuery, TextField } from '@haraka/store'
 import { hasFlag, uidsOf } from '@haraka/store'
 import { type Args, isObject, optBool, optInt, optObject, optStr, optUint, str } from '../args.ts'
@@ -135,56 +135,113 @@ export async function evaluate(account: JmapAccount, args: Args, ctx: MethodCont
     const missing = [...view.emails.values()].filter((r) => !attachment.has(r.id))
     for (const [id, index] of await indexes(account, missing, ctx)) attachment.set(id, index.hasAttachment)
   }
-  const threadHas = (rec: EmailRec, keyword: string, all: boolean) => {
-    const flag = flagOf(keyword)
-    const members = view.threadEmails(rec.threadId)
-    const has = (r: EmailRec) => r.copies.some((c) => hasFlag(c.flags, flag))
-    return all ? members.every(has) : members.some(has)
-  }
-  const matches = (rec: EmailRec, f: Filter): boolean => {
+  const compile = (f: Filter): ((rec: EmailRec) => boolean) => {
     if ('operator' in f) {
-      const conds = f.conditions as Filter[]
-      if (f.operator === 'AND') return conds.every((c) => matches(rec, c))
-      if (f.operator === 'OR') return conds.some((c) => matches(rec, c))
-      return !conds.some((c) => matches(rec, c))
+      const subs = (f.conditions as Filter[]).map(compile)
+      if (f.operator === 'AND') return (rec) => subs.every((fn) => fn(rec))
+      if (f.operator === 'OR') return (rec) => subs.some((fn) => fn(rec))
+      return (rec) => !subs.some((fn) => fn(rec))
     }
+    const checks: ((rec: EmailRec) => boolean)[] = []
     for (const [k, v] of Object.entries(f)) {
-      const has = (flag: string) => rec.copies.some((c) => hasFlag(c.flags, flagOf(flag)))
-      const ok = (() => {
-        switch (k) {
-          case 'inMailbox':
-            return rec.copies.some((c) => c.mailbox === v)
-          case 'inMailboxOtherThan':
-            return rec.copies.some((c) => !(v as string[]).includes(c.mailbox))
-          case 'before':
-            return rec.receivedAt < utc(v, k)
-          case 'after':
-            return rec.receivedAt >= utc(v, k)
-          case 'minSize':
-            return rec.size >= (v as number)
-          case 'maxSize':
-            return rec.size < (v as number)
-          case 'allInThreadHaveKeyword':
-            return threadHas(rec, v as string, true)
-          case 'someInThreadHaveKeyword':
-            return threadHas(rec, v as string, false)
-          case 'noneInThreadHaveKeyword':
-            return !threadHas(rec, v as string, false)
-          case 'hasKeyword':
-            return has(v as string)
-          case 'notKeyword':
-            return !has(v as string)
-          case 'hasAttachment':
-            return (attachment.get(rec.id) ?? false) === v
-          default:
-            return textHits.get(JSON.stringify([k, v]))?.has(rec.id) ?? false
+      switch (k) {
+        case 'inMailbox':
+          checks.push((rec) => rec.copies.some((c) => c.mailbox === v))
+          break
+        case 'inMailboxOtherThan': {
+          const excluded = new Set(v as string[])
+          checks.push((rec) => rec.copies.some((c) => !excluded.has(c.mailbox)))
+          break
         }
-      })()
-      if (!ok) return false
+        case 'before': {
+          const bound = utc(v, k)
+          checks.push((rec) => rec.receivedAt < bound)
+          break
+        }
+        case 'after': {
+          const bound = utc(v, k)
+          checks.push((rec) => rec.receivedAt >= bound)
+          break
+        }
+        case 'minSize': {
+          const min = v as number
+          checks.push((rec) => rec.size >= min)
+          break
+        }
+        case 'maxSize': {
+          const max = v as number
+          checks.push((rec) => rec.size < max)
+          break
+        }
+        case 'allInThreadHaveKeyword':
+        case 'someInThreadHaveKeyword':
+        case 'noneInThreadHaveKeyword': {
+          const flag = flagOf(v as string)
+          const all = k === 'allInThreadHaveKeyword'
+          const negate = k === 'noneInThreadHaveKeyword'
+          const has = (r: EmailRec) => r.copies.some((c) => hasFlag(c.flags, flag))
+          checks.push((rec) => {
+            const members = view.threadEmails(rec.threadId)
+            const matched = all ? members.every(has) : members.some(has)
+            return negate ? !matched : matched
+          })
+          break
+        }
+        case 'hasKeyword': {
+          const flag = flagOf(v as string)
+          checks.push((rec) => rec.copies.some((c) => hasFlag(c.flags, flag)))
+          break
+        }
+        case 'notKeyword': {
+          const flag = flagOf(v as string)
+          checks.push((rec) => !rec.copies.some((c) => hasFlag(c.flags, flag)))
+          break
+        }
+        case 'hasAttachment': {
+          const want = v as boolean
+          checks.push((rec) => (attachment.get(rec.id) ?? false) === want)
+          break
+        }
+        default: {
+          const hits = textHits.get(JSON.stringify([k, v]))
+          checks.push(hits ? (rec) => hits.has(rec.id) : () => false)
+          break
+        }
+      }
     }
-    return true
+    if (checks.length === 0) return () => true
+    if (checks.length === 1) return checks[0] as (rec: EmailRec) => boolean
+    return (rec) => {
+      for (const check of checks) if (!check(rec)) return false
+      return true
+    }
   }
-  const recs = [...view.emails.values()].filter((r) => !filter || matches(r, filter))
+  const topMailbox = (f: Filter | null): MailboxId | null => {
+    if (!f) return null
+    if (!('operator' in f)) return typeof f.inMailbox === 'string' ? (f.inMailbox as MailboxId) : null
+    if (f.operator !== 'AND') return null
+    for (const c of f.conditions as Filter[]) {
+      const mb = topMailbox(c)
+      if (mb !== null) return mb
+    }
+    return null
+  }
+  const match = filter ? compile(filter) : null
+  const scopeMailbox = topMailbox(filter)
+  const recs: EmailRec[] = []
+  if (scopeMailbox !== null) {
+    const ids = view.byMailbox.get(scopeMailbox)
+    if (ids) {
+      for (const id of ids) {
+        const rec = view.emails.get(id)
+        if (rec && (!match || match(rec))) recs.push(rec)
+      }
+    }
+  } else if (match) {
+    for (const rec of view.emails.values()) if (match(rec)) recs.push(rec)
+  } else {
+    recs.push(...view.emails.values())
+  }
   return recs.toSorted(comparator(account, args.sort))
 }
 

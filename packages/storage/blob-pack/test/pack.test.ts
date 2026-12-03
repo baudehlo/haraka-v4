@@ -713,4 +713,25 @@ describe('blob-pack sync seam', () => {
     await intact(store, again.id, lost)
     await store.close()
   })
+
+  it('bounds cached read handles across many segments, reads large blobs and closes cleanly', async () => {
+    const dir = await tmpDir()
+    const store = await open(dir, { segmentBytes: 128, fsync: false })
+    const ids: { id: BlobId; bytes: Buffer }[] = []
+    for (let i = 0; i < 20; i++) {
+      const bytes = Buffer.alloc(160, i + 1)
+      const { id } = await put(store, bytes)
+      ids.push({ id, bytes })
+    }
+    // Concurrent reads of the same segment + eviction past the 16-handle LRU limit
+    await Promise.all(ids.flatMap(({ id, bytes }) => [intact(store, id, bytes), intact(store, id, bytes)]))
+    // Large blob (> 64 KiB) takes the streaming path
+    const big = Buffer.alloc(80 * 1024, 0x5a)
+    const { id: bigId } = await put(store, big)
+    await intact(store, bigId, big)
+    // Corrupt header on a large blob rejects cleanly without leaking its handle
+    await fs.writeFile(segFile(dir, 21), Buffer.alloc(4))
+    await assert.rejects(store.get(bigId), (err: unknown) => err instanceof StoreError && err.code === 'BLOB_IO')
+    await store.close()
+  })
 })

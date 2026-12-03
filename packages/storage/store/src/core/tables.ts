@@ -76,10 +76,10 @@ export interface Tables {
   /** Also removes the mailbox's messages, ACL and metadata, with every principal's per-user rows of it. */
   removeMailbox(id: MailboxId): void
   uids(mailbox: MailboxId): Uint32Array
-  /** Ascending UIDs; only those that exist. */
-  messages(mailbox: MailboxId, uids: readonly Uid[], withIndex: boolean): MessageRow[]
+  /** Ascending UIDs; only those that exist. When `withBody` is false, `index.text.body` may be omitted. */
+  messages(mailbox: MailboxId, uids: readonly Uid[], withIndex: boolean, withBody?: boolean): MessageRow[]
   /** Up to `limit` messages with `after` < uid <= `until` (default: no bound), ascending. */
-  scan(mailbox: MailboxId, after: Uid, limit: number, withIndex: boolean, until?: Uid): MessageRow[]
+  scan(mailbox: MailboxId, after: Uid, limit: number, withIndex: boolean, until?: Uid, withBody?: boolean): MessageRow[]
   /**
    * One step of a query: messages with uid > `after` that may match `q`, ascending, at most `limit`, each with what
    * `q` reads. A superset is allowed: the engine checks every row with `matchesQuery`. `last` is the highest UID the
