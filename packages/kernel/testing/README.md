@@ -19,7 +19,10 @@ The test kit, built on the real core and compat layer: `createTestKernel` for na
 
 - `createTestKernel(options)` → `TestKernel` (`kernel`, `services`, `log`, `lines`, `session(opts?)`,
   `transaction(session, opts?)`, `sessionOf(txn)`).
-- Types: `TestKernelOptions`, `KitPlugin`, `SessionOptions`.
+- `bounded(promise, what, timeoutMs?)`, `waitFor(check, what, { timeoutMs, intervalMs }?)`,
+  `waitForEvent(emitter, event, timeoutMs?)`: waits whose deadline is only the failure bound (default 15 s); a
+  timeout rejects naming `what`.
+- Types: `TestKernelOptions`, `KitPlugin`, `SessionOptions`, `WaitOptions`.
 - `haraka-test-fixtures/index.cjs`: the CommonJS fixtures entry.
 
 ## Configuration
