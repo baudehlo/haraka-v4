@@ -25,6 +25,7 @@ Every `bench/ec2/<server>/run.sh` (shared code in `common.sh`), also `haraka-v3`
 | `NAME_PREFIX` | `haraka-bench` | container name prefix |
 | `HARAKA_NODES` | `cpus` | Haraka v3/v4 `smtp.ini nodes` (every row) |
 | `STORE_PROCESSES` | 2 | Haraka v4 mailbox and IMAP rows: store-sqlite store processes (and FTS5 shards via `[search] processes=0`) |
+| `DIRECT_LOCAL` | `0` | Haraka v4 mailbox rows: `1` writes `deliver.ini [main] direct_local = true` (store commit, synced when `store.ini fsync` is on, before the 250; no queue file) |
 | `SEARCH` | `fts5` | Haraka v4 mailbox rows: `store.ini search` (`none`: a diagnostic without full-text indexing) |
 | `USE_DIST` | `0` | Haraka v4: `1` stages compiled `dist/*.js` into `DIST_DIR` (default `$REPO/.work/dist-tree`) via `npm run build` + `tools/dist-stage.ts` and runs `packages/kernel/haraka/dist/cli.js` without runtime `.ts` stripping; `DIST_REBUILD=1` forces re-staging |
 | `MODE` | `relay` | Stalwart only: `relay` or `mailbox` |
