@@ -17,6 +17,7 @@ import {
   StoreError,
   uidSet,
 } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { sharingRowsTests } from '../../../../conformance/sharing/rows-kit.ts'
 import { invitation } from '../../../../conformance/sharing/matrix-kit.ts'
 import { CAST, fixtureResolver } from '../../../../conformance/sharing/principals.ts'
@@ -179,12 +180,12 @@ describe('sharing service details', () => {
   it('watchAccess wakes on grants to the actor, its groups and anyone, and survives a directory failure', async () => {
     let woken = 0
     const stop = w.sharing.watchAccess(bob, () => woken++)
+    // the group subscriptions follow a directory lookup
     await tick()
     const box = await owner.createMailbox('Woken', {}, ORIGIN)
     await owner.setAcl(box.id, { identifier: CAST.staff.id, rights: 'l' })
     await owner.setAcl(box.id, { identifier: 'anyone', rights: 'l' })
-    await tick()
-    assert.ok(woken >= 2)
+    await waitFor(() => woken >= 2, 'wake-ups for the staff and anyone grants')
     stop()
     w.principals.down(true)
     w.now += 120_000
@@ -341,12 +342,11 @@ describe('sharing service details', () => {
     w.now += 120_000
     try {
       await owner.append(inbox, [await input(owner, message('down'))], ORIGIN)
-      await tick()
+      await waitFor(() => seen.some((b) => b.mailbox === inbox), 'the beacon')
     } finally {
       w.principals.down(false)
     }
     stop()
-    assert.ok(seen.some((b) => b.mailbox === inbox))
     await v.close()
   })
 
@@ -423,9 +423,8 @@ describe('sharing service details', () => {
     const d = await w.parts.groupware.open(ALICE, null)
     await d.trimTombstones(await d.token())
     assert.equal((await v.changesSince({ kind: 'calendar' }, 1n, 10)).status, 'expired')
-    await tick()
+    await waitFor(() => beacons.length > 0, 'a beacon')
     stop()
-    assert.ok(beacons.length > 0)
     await w.sharing.setAccountShare(alice, ALICE, { grantee: CAST.carol.id, remove: true })
     await v.close()
   })

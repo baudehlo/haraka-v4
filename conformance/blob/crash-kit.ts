@@ -4,6 +4,7 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import type { BlobId } from '@haraka/core'
+import { bounded } from '@haraka/testing'
 import { killHard, withoutCoverage } from '../lib/spawn.ts'
 import type { BlobHostModule, ChildReport } from './crash-child.ts'
 
@@ -18,8 +19,17 @@ export interface BlobCrashOptions {
   readonly writers?: number
   /** Also run a process that sweeps and compacts in a loop. Default true. */
   readonly sweeper?: boolean
-  /** The kill lands at a random time in [min, max) ms after every child is ready. */
+  /** What the children must have reported in an iteration before the kill timer starts. Default: one acked blob. */
+  readonly killWhen?: (progress: BlobCrashProgress) => boolean
+  /** The kill lands at a random time in [min, max) ms after `killWhen` holds. */
   readonly killAfterMs?: readonly [number, number]
+}
+
+/** Reports of the current iteration. */
+export interface BlobCrashProgress {
+  readonly acked: number
+  readonly deleted: number
+  readonly torn: number
 }
 
 export interface BlobCrashResult {
@@ -62,16 +72,25 @@ export async function blobCrashTest(o: BlobCrashOptions): Promise<BlobCrashResul
   const deleted = new Set<BlobId>()
   const failures: string[] = []
   const [min, max] = o.killAfterMs ?? [100, 600]
+  const killWhen = o.killWhen ?? ((p: BlobCrashProgress) => p.acked >= 1)
+  const progress = { acked: 0, deleted: 0, torn: 0 }
+  let armed = () => {}
   const report = (m: ChildReport) => {
     if ('acked' in m) {
       acked.set(m.acked, m.size)
       deleted.delete(m.acked)
+      progress.acked++
     } else if ('deleting' in m) deleting.add(m.deleting)
     else if ('deleted' in m) {
       deleting.delete(m.deleted)
       acked.delete(m.deleted)
       deleted.add(m.deleted)
-    } else failures.push(`torn read of ${m.torn}: ${m.detail}`)
+      progress.deleted++
+    } else {
+      failures.push(`torn read of ${m.torn}: ${m.detail}`)
+      progress.torn++
+    }
+    if (killWhen(progress)) armed()
   }
   let i = 0
   for (; i < o.iterations && !failures.length; i++) {
@@ -79,6 +98,10 @@ export async function blobCrashTest(o: BlobCrashOptions): Promise<BlobCrashResul
       ...Array.from({ length: o.writers ?? 3 }, () => 'writer'),
       ...(o.sweeper === false ? [] : ['sweeper']),
     ]
+    Object.assign(progress, { acked: 0, deleted: 0, torn: 0 })
+    const ready = new Promise<void>((resolve) => {
+      armed = resolve
+    })
     const started = await Promise.allSettled(roles.map((r) => start(o.module, o.dir, r, report)))
     const children = started.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))
     const failedStart = started.find((s): s is PromiseRejectedResult => s.status === 'rejected')
@@ -87,8 +110,13 @@ export async function blobCrashTest(o: BlobCrashOptions): Promise<BlobCrashResul
       await Promise.all(children.map(killHard))
       throw failedStart.reason
     }
-    await sleep(min + Math.floor(Math.random() * (max - min)))
-    await Promise.all(children.map(killHard))
+    try {
+      // Armed by reported progress, not elapsed time: on a loaded machine a timed kill can land before any write.
+      await bounded(ready, `iteration ${i}: ${JSON.stringify(progress)} reported, killWhen still false`, 120_000)
+      await sleep(min + Math.floor(Math.random() * (max - min)))
+    } finally {
+      await Promise.all(children.map(killHard))
+    }
     const store = await mod.openBlobs(o.dir)
     try {
       for (const [id, size] of acked) {

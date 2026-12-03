@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import type { Address, Clock, QueueId, TraceId } from '@haraka/core'
 import type {
@@ -11,6 +10,7 @@ import type {
   QueueRecipient,
   QueueStore,
 } from '@haraka/queue'
+import { waitFor } from '@haraka/testing'
 import { spawnQueueHosts } from './processes.ts'
 
 /** What the store under test reports besides the QueueStore calls: its terminal events (decisions-needed #18). */
@@ -266,7 +266,7 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     const later = await store.ready()
     assert.equal(later[0]?.count, 0)
     assert.ok((later[0]?.nextAt as number) > clock.now())
-    for (let i = 0; i < 150 && woke.length < 2; i++) await sleep(20)
+    await waitFor(() => woke.length > 1, 'the wake-up of the deferred item')
     assert.deepEqual(woke, ['x.example', 'x.example'])
     assert.equal((await store.ready())[0]?.count, 1)
     off()
@@ -504,7 +504,7 @@ export function queueStoreConformance(name: string, harness: QueueHarness): void
     const [item] = await store.enqueue(request({ rcpts: ['a@x.example'] }))
     store.onReady((d) => woke.push(d.domain))
     await store.lease(remote('x.example'), 1, 40)
-    for (let i = 0; i < 100 && woke.length === 0; i++) await sleep(20)
+    await waitFor(() => woke.length > 0, 'the wake-up of the expired lease')
     assert.deepEqual(woke, ['x.example'])
     assert.deepEqual(
       log.of((item as QueueItem).id).map((e) => e.event),

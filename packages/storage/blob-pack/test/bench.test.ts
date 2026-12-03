@@ -24,7 +24,7 @@ it('pack bench: every driver, blob alone and the full path in-process and throug
       rows.map((r) => `${r.mode} ${r.driver}`),
       ['blob pack', 'blob fs', 'blob memory', 'blob+append pack', 'blob+append fs', 'blob+append memory'],
     )
-    for (const r of rows) assert.ok(r.msgPerSec > 0 && r.p99Ms >= r.p50Ms, JSON.stringify(r))
+    for (const r of rows) assert.ok(r.messages >= r.concurrency && r.p99Ms >= r.p50Ms, JSON.stringify(r))
   }
   assert.equal((await main(['--drivers', 'memory', '--concurrency', '1', '--seconds', '0.05'])).length, 1)
 })

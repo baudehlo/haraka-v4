@@ -18,8 +18,8 @@ it(`groupware: kill -9 of a process running store-postgres in-process: ${ITERATI
     const result = await groupwareCrashTest(groupwareHostTarget(host, ref), { iterations: ITERATIONS })
     assert.deepEqual(result.failures, [])
     assert.equal(result.iterations, ITERATIONS)
-    // durability is what `failures` checks; one acknowledged write proves the workload ran (load-proof)
-    assert.ok(result.counts.put + result.counts.remove > 0, JSON.stringify(result.counts))
+    // the kit kills only after an acknowledged PUT in each iteration
+    assert.ok(result.counts.put >= ITERATIONS, JSON.stringify(result.counts))
     process.stdout.write(`# groupware crash: ${JSON.stringify(result)}\n`)
   } finally {
     fs.rmSync(blobDir, { recursive: true, force: true })

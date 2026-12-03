@@ -45,7 +45,7 @@ test(`fs queue: kill -9 under enqueue and delivery load loses no acknowledged it
     })
     assert.deepEqual(result.failures, [])
     assert.equal(result.iterations, ITERATIONS)
-    assert.ok(result.ledger.counts.enqueue > 0)
+    assert.ok(result.ledger.counts.enqueue >= ITERATIONS)
     if (process.env.QUEUE_CRASH_ITERATIONS) {
       process.stdout.write(
         `${JSON.stringify({ iterations: result.iterations, meanKillMs: result.meanKillMs, ...result.ledger.counts, acked: result.ledger.acked.size, completed: result.ledger.completed.size })}\n`,

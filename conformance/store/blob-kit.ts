@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { type BlobStore, StoreError } from '@haraka/store'
 
 export interface BlobStoreUnderTest {
@@ -166,22 +166,24 @@ export function blobStoreConformance(name: string, create: () => Promise<BlobSto
     })
 
     it('sweeps unreferenced blobs older than the grace period; a re-commit makes a blob young again', async () => {
-      const resolution = sut.ageResolutionMs ?? 0
-      // wide enough that `young` (written after the sleep) stays inside the grace window even under heavy load
-      const graceMs = 1500 + resolution
+      // Each sweep's grace period puts its cutoff at `cutoff`, between the two batches of writes, however long they
+      // took. The margin covers the age resolution and a file-system clock that lags Date.now().
+      const margin = (sut.ageResolutionMs ?? 0) + 100
       const tag = Math.random()
       const old = await putChunks(store, [Buffer.from(`old ${tag}`)])
       const kept = await putChunks(store, [Buffer.from(`referenced ${tag}`)])
       const recommitted = await putChunks(store, [Buffer.from(`recommitted ${tag}`)])
-      await sleep(graceMs + resolution + 100)
+      const cutoff = Date.now() + margin
+      await waitFor(() => Date.now() > cutoff + margin, 'the clock to pass the cutoff')
       assert.equal((await putChunks(store, [Buffer.from(`recommitted ${tag}`)])).created, false)
       const young = await putChunks(store, [Buffer.from(`young ${tag}`)])
       const candidates = new Set([old.id, kept.id, recommitted.id, young.id])
       const referenced = (id: BlobId) => !candidates.has(id) || id === kept.id
-      assert.deepEqual(await store.sweep(referenced, { graceMs }), { removed: 1, bytes: old.size })
+      const sweep = () => store.sweep(referenced, { graceMs: Date.now() - cutoff })
+      assert.deepEqual(await sweep(), { removed: 1, bytes: old.size })
       assert.equal(await store.has(old.id), false)
       for (const r of [kept, recommitted, young]) assert.equal(await store.has(r.id), true)
-      assert.deepEqual(await store.sweep(referenced, { graceMs }), { removed: 0, bytes: 0 })
+      assert.deepEqual(await sweep(), { removed: 0, bytes: 0 })
     })
 
     it('rejects with the reason of an aborted signal and stores nothing', async () => {

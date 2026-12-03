@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -24,6 +25,7 @@ import {
   startStoreProcesses,
   toWire,
 } from '@haraka/store-sqlite'
+import { bounded, waitFor } from '@haraka/testing'
 import { ALICE, boxId, collect, input, message, ORIGIN, service } from '../../../../conformance/store/kit.ts'
 
 const code = (c: string) => (err: unknown) => err instanceof StoreError && err.code === c
@@ -152,21 +154,21 @@ describe('group commit', () => {
     const insert = (n: number) => gc.run(() => d.prepare('INSERT INTO p VALUES (?)').run(n).changes)
     const resolved: number[] = []
     const first = insert(1).then(() => resolved.push(1))
-    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    await waitFor(() => syncs.length > 0, 'a sync')
     const rest = [2, 3, 4].map((n) => insert(n).then(() => resolved.push(n)))
     for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
     assert.deepEqual(resolved, [], 'nothing resolves before its sync')
     assert.equal(syncs.length, 1, 'the second group waits for the round in flight')
     syncs.shift()?.()
     await first
-    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    await waitFor(() => syncs.length > 0, 'a sync')
     assert.deepEqual(resolved, [1])
     syncs.shift()?.()
     await Promise.all(rest)
     assert.deepEqual(gc.stats, { commits: 2, calls: 4 })
     const late = insert(5)
     const drained = gc.drain()
-    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    await waitFor(() => syncs.length > 0, 'a sync')
     syncs.shift()?.()
     await drained
     assert.equal(await late, 1)
@@ -232,7 +234,7 @@ describe('group commit', () => {
         readDone = true
         return n
       })
-    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    await waitFor(() => syncs.length > 0, 'a sync')
     // Now the group is committed but its sync is still pending; a new read must wait for the pending sync
     let afterCommitDone = false
     const duringSync = gc
@@ -392,10 +394,10 @@ describe('store processes', () => {
       { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
     )
     try {
-      await new Promise((r) => child.once('message', r))
-      const exited = new Promise((r) => child.once('exit', r))
+      await bounded(once(child, 'message'), 'the store process ready message')
+      const exited = once(child, 'exit')
       child.disconnect()
-      assert.equal(await exited, 0)
+      assert.equal((await bounded(exited, 'the store process exit'))[0], 0)
     } finally {
       child.kill('SIGKILL')
       fs.rmSync(dir, { recursive: true, force: true })

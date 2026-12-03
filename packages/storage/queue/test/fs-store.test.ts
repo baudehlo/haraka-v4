@@ -6,6 +6,7 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { test } from 'node:test'
 import { createLogger, type LogRecord, type QueueId } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { delivered, deferred, EventLog, readBody, remote, request } from '../../../../conformance/server/queue/kit.ts'
 import { hostOps, serveQueueHost, type HostChannel } from '../../../../conformance/server/queue/host.ts'
 import { createFsQueueStore, type FsQueueStore, type FsQueueStoreOptions, type QueueItem } from '../src/index.ts'
@@ -268,18 +269,18 @@ test('a second store sees enqueues, removals and suspensions through the directo
     const woke: string[] = []
     b.onReady((d) => woke.push(d.domain))
     const [item] = await a.enqueue(request({ rcpts: ['a@x.example'] }))
-    for (let i = 0; i < 500 && woke.length === 0; i++) await sleep(20)
+    await waitFor(() => woke.length > 0, 'a wake-up for the enqueue')
     assert.deepEqual(woke, ['x.example'])
     assert.equal((await b.ready())[0]?.count, 1)
     await a.suspend({ class: 'remote', domain: 'x.example' }, null)
-    for (let i = 0; i < 500 && (await b.ready()).length > 0; i++) await sleep(20)
+    await waitFor(async () => (await b.ready()).length === 0, 'the suspension')
     assert.deepEqual(await b.ready(), [])
     await a.suspend({ class: 'remote', domain: 'x.example' }, 0)
-    for (let i = 0; i < 500 && woke.length === 1; i++) await sleep(20)
+    await waitFor(() => woke.length > 1, 'a wake-up for the resumption')
     assert.deepEqual(woke, ['x.example', 'x.example'])
     const [l] = await a.lease(remote('x.example'), 1, 60_000)
     await a.complete(l as never, (item as QueueItem).rcpts.map(delivered))
-    for (let i = 0; i < 500 && (await b.ready()).length > 0; i++) await sleep(20)
+    await waitFor(async () => (await b.ready()).length === 0, 'the completion')
     assert.deepEqual(await b.ready(), [])
   }))
 
@@ -287,11 +288,8 @@ test('two stores race for an item: one leases it, the other re-reads its name an
   withDir(async ({ open }) => {
     const a = await open()
     const b = await open()
-    const until = async (fn: () => Promise<boolean>) => {
-      for (let i = 0; i < 500 && !(await fn()); i++) await sleep(20)
-    }
     const [item] = await a.enqueue(request({ rcpts: ['a@x.example'] }))
-    await until(async () => (await b.ready()).length === 1)
+    await waitFor(async () => (await b.ready()).length === 1, 'the enqueue in b')
     const [la, lb] = await Promise.all([
       a.lease(remote('x.example'), 1, 60_000),
       b.lease(remote('x.example'), 1, 60_000),
@@ -299,11 +297,11 @@ test('two stores race for an item: one leases it, the other re-reads its name an
     assert.equal(la.length + lb.length, 1)
     const [winner, loser] = la.length ? [a, b] : [b, a]
     const lease = (la[0] ?? lb[0]) as never
-    await until(async () => (await loser.ready()).length === 0)
+    await waitFor(async () => (await loser.ready()).length === 0, 'the lease in the loser')
     assert.deepEqual(await loser.lease(remote('x.example'), 1, 60_000), [])
     // deferred by the winner: the loser sees it again, not yet due
     await winner.defer(lease, Date.now() + 3_600_000, [deferred((item as QueueItem).rcpts[0] as never)])
-    await until(async () => (await loser.ready())[0]?.count === 0)
+    await waitFor(async () => (await loser.ready())[0]?.count === 0, 'the deferral in the loser')
     assert.ok(((await loser.ready())[0]?.nextAt as number) > Date.now())
     // a new item for a suspended destination is indexed but not announced
     const woke: string[] = []
@@ -320,7 +318,7 @@ test('without a watch, stale names are healed by rescans: lease, body and rescan
     const a = await open({ watch: false, rescanMs: 0 })
     const b = await open({ watch: false, rescanMs: 30 })
     const [item] = await a.enqueue(request({ rcpts: ['a@x.example'], body: 'B' }))
-    for (let i = 0; i < 100 && (await b.ready()).length === 0; i++) await sleep(20)
+    await waitFor(async () => (await b.ready()).length > 0, 'a rescan of b')
     const [lb] = await b.lease(remote('x.example'), 1, 60_000)
     assert.ok(lb)
     assert.deepEqual(await a.lease(remote('x.example'), 1, 60_000), [])
@@ -393,12 +391,6 @@ test('an unusable directory fails open and every call; a closed store refuses ca
     await assert.rejects(store.ready(), { code: 'QUEUE_IO' })
   }))
 
-/** Waits for `cond` with a deadline long enough for a loaded CI machine (fsync on every write). */
-async function until(cond: () => boolean, ms = 30_000): Promise<void> {
-  const end = Date.now() + ms
-  while (!cond() && Date.now() < end) await sleep(5)
-}
-
 test('the conformance host serves its ops over a channel', async () =>
   withDir(async ({ dir }) => {
     const sent: { id?: number; ok?: boolean; result?: unknown; error?: string; event?: unknown; ready?: boolean }[] = []
@@ -414,7 +406,7 @@ test('the conformance host serves its ops over a channel', async () =>
       assert.deepEqual(sent.shift(), { ready: true })
       const call = async (id: number, op: string, ...args: unknown[]) => {
         deliver({ id, op, args } as never)
-        await until(() => sent.some((m) => m.id === id))
+        await waitFor(() => sent.some((m) => m.id === id), `the reply to ${op}`, { timeoutMs: 30_000 })
         return sent.find((m) => m.id === id)
       }
       const ids = (await call(1, 'enqueue', ['a@x.example'], 'body'))?.result as string[]
@@ -427,7 +419,7 @@ test('the conformance host serves its ops over a channel', async () =>
       const second = (await call(7, 'lease', 'y.example', 1, 60_000))?.result as { token: string }[]
       assert.equal((await call(8, 'finish', second[0]?.token, 'complete'))?.ok, true)
       assert.equal((await call(5, 'nope'))?.ok, false)
-      await until(() => sent.filter((m) => m.event).length >= 3)
+      await waitFor(() => sent.filter((m) => m.event).length >= 3, 'three events', { timeoutMs: 30_000 })
       assert.deepEqual(
         sent.filter((m) => m.event).map((m) => (m.event as { event: string }).event),
         ['deferred', 'delivered', 'delivered'],
@@ -512,7 +504,7 @@ test('a change by another process under a stale index: claims fail cleanly', () 
         .map((r) => r.destination.domain)
         .sort()
         .join()
-    for (let i = 0; i < 100 && (await domains()) !== 'x.example,y.example'; i++) await sleep(10)
+    await waitFor(async () => (await domains()) === 'x.example,y.example', 'the rescans')
     assert.equal(await domains(), 'x.example,y.example')
   }))
 
@@ -523,10 +515,10 @@ test('a burst of foreign changes is refreshed by one scan; unreadable suspension
     const b = await open({ rescanMs: 20 })
     assert.ok(records.some((r) => r.msg.startsWith('unreadable .suspended.json')))
     await Promise.all(Array.from({ length: 80 }, (_, i) => a.enqueue(request({ rcpts: [`r${i}@x.example`] }))))
-    for (let i = 0; i < 150 && (await b.ready())[0]?.count !== 80; i++) await sleep(20)
+    await waitFor(async () => (await b.ready())[0]?.count === 80, '80 items in b')
     assert.equal((await b.ready())[0]?.count, 80)
     await fs.rm(dir, { recursive: true, force: true })
-    for (let i = 0; i < 100 && !records.some((r) => r.msg === 'queue scan failed'); i++) await sleep(20)
+    await waitFor(() => records.some((r) => r.msg === 'queue scan failed'), 'a failed scan')
     assert.ok(records.some((r) => r.msg === 'queue scan failed'))
     await fs.mkdir(dir)
   }))
@@ -596,7 +588,7 @@ test('partitioned stores (smtp.ini nodes > 0): each leases its own share, learns
     const owner = (id: QueueId) => partitionOf(id, 2)
     const mine = { a: items.filter((i) => owner(i.id) === 0), b: items.filter((i) => owner(i.id) === 1) }
     assert.ok(mine.a.length > 0 && mine.b.length > 0)
-    for (let i = 0; i < 500 && ((await b.ready())[0]?.count ?? 0) < mine.b.length; i++) await sleep(20)
+    await waitFor(async () => (await b.ready())[0]?.count === mine.b.length, "b's share of the items")
     assert.equal((await a.ready())[0]?.count, mine.a.length)
     assert.equal((await b.ready())[0]?.count, mine.b.length)
     assert.ok(woke.a > 0 && woke.b > 0)
@@ -614,7 +606,7 @@ test('partitioned stores (smtp.ini nodes > 0): each leases its own share, learns
     assert.equal((await b.list({}, { limit: 100 })).items.length, mine.a.length)
     assert.equal(await b.remove(other.id), true)
     // its owner learns of the removal through the watch
-    for (let i = 0; i < 500 && (await a.get(other.id)) !== null; i++) await sleep(20)
+    await waitFor(async () => (await a.get(other.id)) === null, 'the removal in a')
     assert.equal(await a.get(other.id), null)
   }))
 

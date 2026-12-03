@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import type net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { createFsBlobStore } from '@haraka/blob-fs'
@@ -48,7 +49,7 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
     },
   })
   const users = Object.fromEntries(values.users.split(',').map((u) => u.split(':') as [string, string]))
-  const dir = values.data ?? fs.mkdtempSync('/tmp/haraka-search-imap-')
+  const dir = values.data ?? fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-search-imap-'))
   const log = textLogger(() => {}, { scope: 'boot', origin: 'imap' }, 'warn')
   const driver = createSqliteDriver({ dir: path.join(dir, 'meta') })
   const blobs = await createFsBlobStore({ dir: path.join(dir, 'blobs') })

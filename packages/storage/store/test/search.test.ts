@@ -14,17 +14,10 @@ import {
   StoreError,
   uidsOf,
 } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { ALICE, boxId, input, message, ORIGIN, service } from '../../../../conformance/store/kit.ts'
 
 const subject = (value: string) => ({ key: 'text', field: 'subject', value }) as const
-
-async function until(check: () => Promise<boolean>) {
-  for (let i = 0; i < 1000; i++) {
-    if (await check()) return
-    await new Promise((r) => setTimeout(r, 1))
-  }
-  throw new Error('timed out')
-}
 
 describe('background search indexing', () => {
   it('indexes after commit, and finds mail the index has not seen yet', async () => {
@@ -39,9 +32,12 @@ describe('background search indexing', () => {
     const r = await store.append(inbox, [await input(store, message('hello'))], ORIGIN)
     // the search runs before the background step: found through the post-watermark scan
     assert.deepEqual([...uidsOf(await store.search(inbox, subject('HELLO')))], r.uids)
-    await until(async () => (await index.watermark(ALICE)) >= r.modseq)
+    await waitFor(async () => (await index.watermark(ALICE)) >= r.modseq, 'the index to catch up')
     for (let i = 0; i < 5; i++) await store.append(inbox, [await input(store, message(`more ${i}`))], ORIGIN)
-    await until(async () => (await index.watermark(ALICE)) === (await store.status(inbox)).highestModseq)
+    await waitFor(
+      async () => (await index.watermark(ALICE)) === (await store.status(inbox)).highestModseq,
+      'the index to catch up',
+    )
     assert.deepEqual([...uidsOf(await store.search(inbox, subject('more')))], [2, 3, 4, 5, 6])
     await store.close()
     await svc.close()
@@ -66,12 +62,12 @@ describe('background search indexing', () => {
     const store = await svc.open(ALICE)
     const inbox = await boxId(store, 'INBOX')
     await store.append(inbox, [await input(store, message('one'))], ORIGIN)
-    await until(async () => errors.length > 0)
+    await waitFor(() => errors.length > 0, 'a failed step')
     assert.equal((errors[0] as Error).message, 'index down')
     assert.equal(await inner.watermark(ALICE), 0n)
     fail = false
     const r = await store.append(inbox, [await input(store, message('two'))], ORIGIN)
-    await until(async () => (await inner.watermark(ALICE)) >= r.modseq)
+    await waitFor(async () => (await inner.watermark(ALICE)) >= r.modseq, 'the retried step')
     await store.close()
     await svc.close()
   })
