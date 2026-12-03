@@ -16,7 +16,7 @@ import type { QueueFilter } from '../src/server-api.ts'
 import { formatBytes } from '../src/validate.ts'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
 import { Icon } from './icons.tsx'
-import { Badge, Card, ConfirmButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+import { Badge, Breadcrumb, Card, ConfirmButton, EmptyState, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 const STATE_KIND = { ready: 'ok', deferred: 'warn', quarantined: 'error' } as const
 
@@ -107,7 +107,7 @@ export function Queue(): JSX.Element {
           <Loading what="the queue" />
         )
       ) : list.data.items.length === 0 ? (
-        <div class="empty-state">The queue has no matching items.</div>
+        <EmptyState icon="queue" title="The queue has no matching items." />
       ) : (
         <Table label="Queue items">
           <thead>
@@ -187,9 +187,7 @@ export function QueueDetail({ id, explain }: { id: string; explain: boolean }): 
   return (
     <Page title="Queue item">
       <div class="subbar">
-        <a class="back-link" href={formatRoute({ view: 'queue' })}>
-          ← Queue
-        </a>
+        <Breadcrumb parent="Queue" href={formatRoute({ view: 'queue' })} label="← Queue" current={id} mono />
       </div>
       <ErrorText error={item.error ?? action.error} />
       {it === undefined ? (

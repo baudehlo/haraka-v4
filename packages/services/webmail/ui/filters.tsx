@@ -16,6 +16,7 @@ import {
 } from '../src/state/filters.ts'
 import { errorText } from '../src/state/mail.ts'
 import { useApp, useStore } from './hooks.ts'
+import { Icon } from './icons.tsx'
 
 /** What the editor holds: rules for a script the builder wrote (or a new one), else the raw text. */
 interface Editing {
@@ -238,7 +239,13 @@ function RuleEditor({
       }}
     >
       <h3>Rules</h3>
-      {rules.length === 0 ? <p class="muted">No rules yet.</p> : null}
+      {rules.length === 0 ? (
+        <div class="empty empty-compact">
+          <Icon name="inbox" />
+          <p class="empty-title">No rules yet.</p>
+          <p class="empty-sub">Add a rule to sort, flag, or file incoming mail automatically.</p>
+        </div>
+      ) : null}
       {rules.map((r, i) => (
         <RuleCard
           key={i}

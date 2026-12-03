@@ -152,7 +152,24 @@ export function Reader({ onBack, onMove }: { onBack: () => void; onMove: () => v
     return pane ? (
       <div class="reader empty-reader empty">
         <Icon name="mail" />
-        <p>Select a conversation to read it</p>
+        <p class="empty-title">Select a conversation to read it</p>
+        <p class="empty-hints">
+          <span>
+            <kbd>c</kbd> Compose
+          </span>
+          <span class="empty-dot" aria-hidden="true">
+            ·
+          </span>
+          <span>
+            <kbd>/</kbd> Search
+          </span>
+          <span class="empty-dot" aria-hidden="true">
+            ·
+          </span>
+          <span>
+            <kbd>?</kbd> Shortcuts
+          </span>
+        </p>
       </div>
     ) : null
   const emails = open.emailIds.flatMap((id) => model.emails.get(id) ?? [])

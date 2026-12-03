@@ -128,3 +128,54 @@ export function Table({ label, children }: { label: string; children: ComponentC
     </div>
   )
 }
+
+/** Detail-view breadcrumb trail (`Parent / Current`), preserving the back link's accessible name. */
+export function Breadcrumb({
+  parent,
+  href,
+  label,
+  current,
+  mono,
+}: {
+  parent: string
+  href: string
+  /** Optional accessible name for the parent link when tests or screen readers expect a fuller label. */
+  label?: string
+  current: string
+  mono?: boolean
+}): JSX.Element {
+  return (
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a class="back-link" href={href} aria-label={label}>
+        {parent}
+      </a>
+      <span class="crumb-sep" aria-hidden="true">
+        /
+      </span>
+      <span class={mono ? 'crumb-current mono' : 'crumb-current'} aria-current="page">
+        {current}
+      </span>
+    </nav>
+  )
+}
+
+/** Calm centered empty state for tables and list cards. */
+export function EmptyState({
+  icon,
+  title,
+  detail,
+  inline,
+}: {
+  icon: import('./icons.tsx').IconName
+  title: string
+  detail?: string
+  inline?: boolean
+}): JSX.Element {
+  return (
+    <div class={inline ? 'empty-state empty-state-inline' : 'empty-state'}>
+      <Icon name={icon} class="empty-icon" />
+      <p class="empty-title">{title}</p>
+      {detail ? <p class="empty-detail">{detail}</p> : null}
+    </div>
+  )
+}
