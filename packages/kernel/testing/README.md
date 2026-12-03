@@ -36,7 +36,7 @@ The `haraka-test-fixtures` 1.7.2 API.
 
 ## Depends on / used by
 
-- Depends on: `@haraka/core`, `@haraka/legacy`, `@haraka/email-address`, `haraka-constants`, `haraka-results`,
+- Depends on: `@haraka/core`, `@haraka/legacy`, `@haraka/wire`, `@haraka/email-address`, `haraka-constants`, `haraka-results`,
   `ipaddr.js`.
 - Used by (tests only): `deliver`, `legacy`, `mailauth`, `outbound`, `rspamd`.
 

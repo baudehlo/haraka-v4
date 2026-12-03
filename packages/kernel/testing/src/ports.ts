@@ -1,4 +1,5 @@
 import net from 'node:net'
+import { listenTcp } from '@haraka/wire'
 
 /**
  * A loopback port nothing listens on: bound by the OS, then released. Use it for "connection refused" cases; a fixed
@@ -6,8 +7,7 @@ import net from 'node:net'
  */
 export async function closedPort(): Promise<number> {
   const server = net.createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as net.AddressInfo
+  const port = await listenTcp(server, { host: '127.0.0.1', port: 0 }, { reusePort: false })
   await new Promise<void>((resolve) => server.close(() => resolve()))
   return port
 }
