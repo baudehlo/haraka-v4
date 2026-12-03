@@ -416,7 +416,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     const email = mailtoOf(calAddress(address))
     const resolved = email ? await opts.directory()?.resolveAddress(email, signal) : undefined
     if (resolved?.type !== 'principal' || resolved.principal.account === null) return null
-    if (tenant !== undefined && resolved.principal.tenant !== tenant) return null
+    if (tenant !== undefined && (resolved.principal.tenant ?? null) !== tenant) return null
     return resolved.principal.account as AccountId
   }
 
