@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(queue): skip non-files in the queue directory
+- fix(mtahooks): allow net for scanners on Node 25+
+- fix(bench): read Linux CPU time from /proc
+- fix(store-sqlite): reply to stream $return
+- test: pass on Linux and Node 26
+- test: reap only this host's test containers
 - fix(legacy): send_email queues contents as SMTP
 - fix(smtp): keep non-UTF-8 header bytes on relay
 - fix(smtp): keep the dot of .<CR> when normalising
