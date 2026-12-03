@@ -85,18 +85,40 @@ function imageSetHasRemote(inner: string): boolean {
   }
   return false
 }
-const CSS_IMPORT = /@import\b[^;]*;?/gi
+/** One pass, so a url() inside a removed @import is not counted twice. */
+const CSS_BLOCKABLE = new RegExp(`(@import\\b[^;]*;?)|${CSS_URL.source}|${CSS_IMAGE_SET.source}`, 'gi')
 /** CSS Syntax §4.3.7: unescapes `\<1-6 hex>[ws]` and `\<char>` so obfuscated `@\69 mport` / `\75 rl()` cannot hide. */
 const CSS_ESCAPE = /\\([0-9a-f]{1,6})[ \t\r\n\f]?|\\([^\r\n\f0-9a-f])/gi
 
-function unescapeCss(css: string): string {
-  return css.replace(CSS_ESCAPE, (whole, hex?: string, ch?: string) => {
-    if (ch !== undefined) return ch === '"' || ch === "'" || ch === '\\' ? whole : ch
-    const cp = Number.parseInt(hex as string, 16)
-    if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\ufffd'
-    const decoded = String.fromCodePoint(cp)
-    return decoded === '"' || decoded === "'" || decoded === '\\' ? whole : decoded
-  })
+/**
+ * The CSS with its escapes decoded, for matching only: the output keeps the original text, where an escaped selector
+ * (`.md\:flex`) or string (`"\3c/style\3e"`) must stay escaped. `at[i]` is where unit `i` starts in the original.
+ */
+function unescapeCss(css: string): { text: string; at: number[] } {
+  let text = ''
+  const at: number[] = []
+  let last = 0
+  const copy = (from: number, to: number) => {
+    text += css.slice(from, to)
+    for (let i = from; i < to; i++) at.push(i)
+  }
+  for (const m of css.matchAll(CSS_ESCAPE)) {
+    copy(last, m.index)
+    last = m.index + m[0].length
+    const [whole, hex, ch] = m
+    let decoded: string
+    if (ch !== undefined) decoded = ch === '"' || ch === "'" || ch === '\\' ? whole : ch
+    else {
+      const cp = Number.parseInt(hex as string, 16)
+      decoded = cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\ufffd' : String.fromCodePoint(cp)
+      if (decoded === '"' || decoded === "'" || decoded === '\\') decoded = whole
+    }
+    text += decoded
+    for (let i = 0; i < decoded.length; i++) at.push(m.index)
+  }
+  copy(last, css.length)
+  at.push(css.length)
+  return { text, at }
 }
 
 export function frameCsp(allowRemote: boolean): string {
@@ -123,22 +145,24 @@ export type Sanitiser = (html: string, opts: SanitiseOptions) => SanitisedMessag
 export function createSanitiser(purify: DOMPurify): Sanitiser {
   let pass: Pass | undefined
 
-  const cleanCss = (css: string, p: Pass): string =>
-    unescapeCss(css)
-      .replace(CSS_IMPORT, () => {
-        p.blocked += 1
-        return ''
-      })
-      .replace(CSS_URL, (whole, dq?: string, sq?: string, bare?: string) => {
-        if (p.opts.allowRemote || !isRemote(dq ?? sq ?? bare ?? '')) return whole
-        p.blocked += 1
-        return 'none'
-      })
-      .replace(CSS_IMAGE_SET, (whole, inner: string) => {
-        if (p.opts.allowRemote || !imageSetHasRemote(inner)) return whole
-        p.blocked += 1
-        return 'none'
-      })
+  const blocks = (p: Pass, [, imported, dq, sq, bare, imageSet]: RegExpExecArray): boolean => {
+    if (imported !== undefined) return true
+    if (p.opts.allowRemote) return false
+    return imageSet === undefined ? isRemote(dq ?? sq ?? bare ?? '') : imageSetHasRemote(imageSet)
+  }
+
+  const cleanCss = (css: string, p: Pass): string => {
+    const { text, at } = unescapeCss(css)
+    let out = ''
+    let last = 0
+    for (const m of text.matchAll(CSS_BLOCKABLE)) {
+      if (!blocks(p, m)) continue
+      p.blocked += 1
+      out += css.slice(last, at[m.index]) + (m[1] === undefined ? 'none' : '')
+      last = at[m.index + m[0].length] as number
+    }
+    return out + css.slice(last)
+  }
 
   purify.addHook('uponSanitizeElement', (node, data) => {
     if (pass === undefined || data.tagName !== 'style') return

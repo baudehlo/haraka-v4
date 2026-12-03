@@ -158,3 +158,20 @@ test('attributes on <head> never crash sanitisation, and CSS escapes/image-set c
     /<area href="https:\/\/evil\.example\/f" target="_blank" rel="noopener noreferrer">/,
   )
 })
+
+test('CSS escapes stay escaped in the output; only the blocked parts go', () => {
+  const r = sanitise(
+    `<head><style>.md\\:flex{display:flex} .w-1\\/2{width:50%} #\\31 23{color:red} p::before{content:"\\3c/style\\3e"} a{background:\\75 rl(https://evil.example/a.png)}</style></head><body><p class="md:flex">x</p></body>`,
+    { allowRemote: false },
+  )
+  assert.equal(r.remoteBlocked, 1)
+  assert.match(
+    r.document,
+    /<style>\.md\\:flex\{display:flex\} \.w-1\\\/2\{width:50%\} #\\31 23\{color:red\} p::before\{content:"\\3c\/style\\3e"\} a\{background:none\}<\/style>/,
+  )
+  const inline = sanitise('<p style="font-family:\\22 Segoe UI\\22;background:\\75 rl(https://evil.example/b)">x</p>', {
+    allowRemote: false,
+  })
+  assert.equal(inline.remoteBlocked, 1)
+  assert.match(body(inline.document), /style="font-family:\\22 Segoe UI\\22;background:none"/)
+})
