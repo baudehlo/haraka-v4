@@ -337,14 +337,12 @@ export function serveDriver(
       if (req.m === '$next') return binStreams.has(req.id) ? pullBin(req.id) : pull(req.id)
       if (req.m === '$return') {
         const bit = binStreams.get(req.id)
-        if (bit) {
-          binStreams.delete(req.id)
-          await bit.return?.()
-          return
-        }
-        await streams.get(req.id)?.return?.()
+        binStreams.delete(req.id)
+        if (bit) await bit.return?.()
+        else await streams.get(req.id)?.return?.()
         streams.delete(req.id)
-        return
+        // the client's $return waits for this, unless a $next already in flight answers it
+        return send({ id: req.id, end: true })
       }
       try {
         if (req.a === null && req.m.startsWith(BLOB)) return await handleBlob(req, bin)

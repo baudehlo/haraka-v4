@@ -57,7 +57,9 @@ describe('mailbox bench', () => {
 
   it('sums CPU over a process tree', () => {
     const ps = '  10     1   0:01.50\n  11    10   0:02.00\n  12    11   1:00.00\n  13     1   9:00.00\n'
-    assert.equal(treeCpuSeconds(10, ps), 63.5)
+    assert.equal(treeCpuSeconds(10, ps, false), 63.5)
+    // on Linux a process that exited since ps listed it counts nothing
+    assert.equal(treeCpuSeconds(2 ** 31 - 2, `${2 ** 31 - 2} 1 0:01.00\n`, true), 0)
     assert.ok(treeCpuSeconds(process.pid) > 0)
   })
 

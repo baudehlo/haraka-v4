@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
-import { Client, memoryQueue, start } from '../../../packages/kernel/haraka/test/support.ts'
+import { Client, memoryQueue, noPtr, start } from '../../../packages/kernel/haraka/test/support.ts'
 import { assertLogIds, LogCapture, writerSource } from '../../../tools/log-ids/index.ts'
 import { milterPlugin } from '../src/index.ts'
 import { Action, Command, encodePacket, MacroStage, Protocol, Response } from '../src/milter/protocol.ts'
@@ -23,7 +23,10 @@ async function milter(opts: Parameters<typeof fakeMilter>[0] = {}): Promise<Fake
 /** A library-mode server with the milter plugin and the given `[milter.*]` sections. */
 async function server(sections: Record<string, Record<string, unknown>>) {
   const queue = memoryQueue()
-  const s = await start({ plugins: ['milter'], external: sections }, { queue, plugins: [milterPlugin] })
+  const s = await start(
+    { plugins: ['no-ptr', 'milter'], external: sections },
+    { queue, plugins: [noPtr, milterPlugin] },
+  )
   cleanup.push(s.stop)
   return { ...s, queue }
 }

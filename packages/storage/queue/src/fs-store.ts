@@ -466,7 +466,10 @@ export class FsQueueStore implements QueueStore {
       return null
     }
     try {
-      const { size } = await handle.stat()
+      const stat = await handle.stat()
+      // an empty directory reports size 0 on some filesystems and would pass for a corrupt file
+      if (!stat.isFile()) throw new Error('not a regular file')
+      const { size } = stat
       const { json, offset } = await readHeader(handle, size)
       const item =
         fields.fmt === 4

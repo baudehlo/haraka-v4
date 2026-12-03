@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import { greylist, type PolicyDecider, startPolicyServer } from '../../../conformance/external/policy-server.ts'
-import { Client, memoryQueue, start } from '../../../packages/kernel/haraka/test/support.ts'
+import { Client, memoryQueue, noPtr, start } from '../../../packages/kernel/haraka/test/support.ts'
 import { closePolicyClients, PolicyClient, parseSocket, policyPlugin } from '../src/index.ts'
 import { encodeRequest, parseReply } from '../src/policy/client.ts'
 
@@ -25,7 +25,10 @@ async function policy(decide: PolicyDecider, listen: { path?: string } = {}) {
 
 async function server(sections: Record<string, Record<string, unknown>>) {
   const queue = memoryQueue()
-  const s = await start({ plugins: ['policy'], external: sections }, { queue, plugins: [policyPlugin] })
+  const s = await start(
+    { plugins: ['no-ptr', 'policy'], external: sections },
+    { queue, plugins: [noPtr, policyPlugin] },
+  )
   cleanup.push(s.stop)
   return { ...s, queue }
 }

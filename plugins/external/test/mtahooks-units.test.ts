@@ -748,7 +748,7 @@ describe('scanner runner', () => {
       allow: { fsRead: ['/r'], fsWrite: ['/w'] },
       restart: 'never',
     } as const
-    assert.deepEqual(permissionArgs(spec, '/sock'), [
+    assert.deepEqual(permissionArgs(spec, '/sock', false), [
       'node',
       '--permission',
       '--allow-fs-read=/sock',
@@ -758,11 +758,12 @@ describe('scanner runner', () => {
       'x.js',
       '--flag',
     ])
+    assert.deepEqual(permissionArgs(spec, '/sock', true).slice(-3), ['--allow-net', 'x.js', '--flag'])
     assert.deepEqual(
       permissionArgs({ ...spec, command: ['/usr/bin/scanner', '-v'], allow: undefined } as never, '/s'),
       ['/usr/bin/scanner', '-v'],
     )
-    assert.deepEqual(permissionArgs({ ...spec, allow: undefined } as never, '/s').slice(0, 4), [
+    assert.deepEqual(permissionArgs({ ...spec, allow: undefined } as never, '/s', false).slice(0, 4), [
       'node',
       '--permission',
       '--allow-fs-read=/s',

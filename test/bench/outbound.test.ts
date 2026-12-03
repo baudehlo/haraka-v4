@@ -4,7 +4,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { describe, it } from 'node:test'
 import { main } from '../../bench/outbound/run.ts'
-import { cpuSeconds, parseCpuTime, v3QueueFile } from '../../bench/outbound/v3.ts'
+import { cpuSeconds, parseCpuTime, parseProcStat, v3QueueFile } from '../../bench/outbound/v3.ts'
 import { runV4 } from '../../bench/outbound/v4.ts'
 
 const fake = path.join(import.meta.dirname, 'fixtures', 'fake-v3-outbound.ts')
@@ -73,6 +73,8 @@ describe('outbound benchmark', () => {
     assert.equal(todo.rcpt_to[0].original, '<u3@bench.test>')
     assert.match(f.bytes.subarray(4 + len).toString(), /^From: <bench@src\.test>/)
     assert.ok(cpuSeconds(process.pid) >= 0)
+    assert.ok(cpuSeconds(process.pid, false) >= 0)
+    assert.equal(parseProcStat('42 (a b) c) S 1 42 42 0 -1 4194304 1 0 0 0 250 75 0 0 20 0 1 0'), 3.25)
     assert.equal(parseCpuTime(' 1:02.50\n'), 62.5)
     assert.equal(parseCpuTime('1-02:03:04.5'), 86400 + 7384.5)
   })

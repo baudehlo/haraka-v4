@@ -11,6 +11,8 @@ jobs:
   ci:
     name: npm run ci (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
+    # a test file that leaves a handle open never exits (no --test-force-exit)
+    timeout-minutes: 30
     # Q7 (00 §9.7): the engine floor, the current 24.x, the development line and the next one
     continue-on-error: ${{ matrix.experimental }}
     strategy:

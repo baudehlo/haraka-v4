@@ -59,9 +59,16 @@ export function writeV3Instance(
   }
 }
 
-/** CPU seconds a process has used, from ps (`[[dd-]hh:]mm:ss.cc`). */
-export function cpuSeconds(pid: number): number {
+/** CPU seconds a process has used. On Linux ps prints whole seconds, so there it reads /proc. */
+export function cpuSeconds(pid: number, linux = process.platform === 'linux'): number {
+  if (linux) return parseProcStat(fs.readFileSync(`/proc/${pid}/stat`, 'utf8'))
   return parseCpuTime(execFileSync('ps', ['-o', 'time=', '-p', String(pid)]).toString())
+}
+
+/** `/proc/<pid>/stat`: utime + stime, fields 14 and 15 after the parenthesised comm, in USER_HZ (100) ticks. */
+export function parseProcStat(text: string): number {
+  const fields = text.slice(text.lastIndexOf(')') + 2).split(' ')
+  return (Number(fields[11]) + Number(fields[12])) / 100
 }
 
 /** ps `time`: `[[dd-]hh:]mm:ss[.cc]`, in seconds. */

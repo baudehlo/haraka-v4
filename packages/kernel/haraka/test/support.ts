@@ -6,11 +6,15 @@ import path from 'node:path'
 import type { LogRecord, LogSink, QueueId } from '@haraka/core'
 import type { EnqueueRequest, Lease, QueueItem, QueueStore } from '@haraka/queue'
 import { createServer } from '../src/create-server.ts'
+import { definePlugin } from '../src/define.ts'
 import type { CreateServerOptions, Server } from '../src/server.ts'
 
 const fixtures = path.join(import.meta.dirname, '..', '..', '..', '..', 'test', 'fixtures', 'tls')
 export const tlsKey = fs.readFileSync(path.join(fixtures, 'key.pem'))
 export const tlsCert = fs.readFileSync(path.join(fixtures, 'cert.pem'))
+
+/** Names no client: otherwise the host resolver answers for 127.0.0.1 from /etc/hosts, which differs between hosts. */
+export const noPtr = definePlugin({ name: 'no-ptr', hooks: { lookup_rdns: () => 'NXDOMAIN' } })
 
 /** A line-based SMTP client: `send` writes one command and resolves with the complete reply (all lines). */
 export class Client {

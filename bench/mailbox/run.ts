@@ -9,7 +9,7 @@ import { defaults, runLoad } from '../smtpgen/generate.ts'
 import { startServer, waitForBanner } from '../lib/server.ts'
 import { v4Cli } from '../lib/v4.ts'
 import { listenHost } from '../lib/v3.ts'
-import { parseCpuTime } from '../outbound/v3.ts'
+import { cpuSeconds, parseCpuTime } from '../outbound/v3.ts'
 
 export interface MailboxOptions {
   readonly accounts: number
@@ -112,6 +112,7 @@ export function storedMessages(dir: string): number {
 export function treeCpuSeconds(
   pid: number,
   psOutput = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,time=']).toString(),
+  linux = process.platform === 'linux',
 ) {
   const rows = psOutput
     .trim()
@@ -127,7 +128,15 @@ export function treeCpuSeconds(
       }
     }
   }
-  return rows.filter(([p]) => tree.has(Number(p))).reduce((sum, [, , t]) => sum + parseCpuTime(t), 0)
+  const own = ([p, , t]: [string, string, string]) => {
+    if (!linux) return parseCpuTime(t)
+    try {
+      return cpuSeconds(Number(p), true)
+    } catch {
+      return 0 // exited since ps listed it, as ps itself has
+    }
+  }
+  return rows.filter(([p]) => tree.has(Number(p))).reduce((sum, row) => sum + own(row), 0)
 }
 
 async function waitFor(dir: string, count: number, deadline: number): Promise<number> {
