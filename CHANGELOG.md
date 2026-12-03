@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(smtp): keep the dot of .<CR> when normalising
+- fix(legacy): stuff a dot after a bare CR in pipe
+- fix(outbound): no AUTH on a cleartext session
+- feat(auth_proxy): tls= policy, default verified
+- fix(smtp_forward): go on after STARTTLS refusal
+- fix(legacy): keep UTF-8 split across chunks
 - fix(smtp): backpressure pipelined commands
 - fix(outbound): settle every reply wait on close
 - fix(store-sqlite): close on an oversized reply
