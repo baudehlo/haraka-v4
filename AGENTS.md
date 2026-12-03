@@ -130,8 +130,8 @@ Design: `/Users/matt/Dev/research/haraka-v4-2026/` (00-RECOMMENDATION.md, 07, 08
 ### Layout (provisional)
 
 - One npm workspace, run from the repo root: `packages/<group>/<name>` (groups `kernel`, `protocols`, `storage`,
-  `services`) and `plugins/<name>`. The table is in docs/dev/README.md (Repo layout); decision N19. Q3 (00 §9.3, repo
-  layout) is OPEN: the layout may change.
+  `services`) and `plugins/<name>`. The table is in docs/dev/README.md (Repo layout); decisions N19 and N20 (core
+  monorepo; plugins split at the plugin API freeze as `@haraka/plugin-*`).
 - Root tooling: `tools/` (gates), `bench/` (benchmarks), `conformance/` (protocol and durability oracles), `test/` (their
   tests and the workspace-wide tests). Package tests live in each package's `test/`.
 
@@ -172,6 +172,14 @@ Design: `/Users/matt/Dev/research/haraka-v4-2026/` (00-RECOMMENDATION.md, 07, 08
 
 - Every plugin crash becomes `DENYSOFT`/4xx (IMAP: tagged `NO [UNAVAILABLE]`); `on_error = continue` opts out per
   plugin; observe hooks only log.
+
+### Security fixes
+
+- Fix the **vulnerability class** systemically at a single shared choke point (shared guard, protocol engine, view
+  layer, or CI/lint gate) instead of patching call sites one by one.
+- When a single choke point is not feasible, audit every sibling path for the same class and add a guard test so it
+  cannot regress.
+- Write a failing test first for every security fix, and keep advisories private until published.
 
 ### Clean-room rule (07 §10a.3, 08 §8)
 

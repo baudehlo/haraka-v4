@@ -8,12 +8,23 @@
 # Both: HARAKA_NODES workers (default cpus) sharing STORE_PROCESSES store processes (default 2, the product default).
 # SEARCH=none (mailbox): no FTS5 index, a diagnostic for its cost. HARAKA_NODE_OPTIONS: NODE_OPTIONS for the server
 # (e.g. --max-semi-space-size=64, which also turns off the workers' own cap).
+# USE_DIST=1: stage compiled dist/*.js into DIST_DIR (default $REPO/.work/dist-tree) once via npm run build +
+# tools/dist-stage.ts and run packages/kernel/haraka/dist/cli.js without runtime TypeScript stripping (keeping $REPO
+# intact for bench/*.ts helpers). DIST_REBUILD=1 forces re-staging.
 source "$(dirname "${BASH_SOURCE[0]}")/../common.sh"
 
 # haraka-v4-nofsync/run.sh runs this script as that server, with QUEUE_FSYNC=false
 SERVER="${SERVER:-haraka-v4}"
 NAME="$NAME_PREFIX-$SERVER"
-CLI="$REPO/packages/kernel/haraka/src/cli.ts"
+USE_DIST="${USE_DIST:-0}"
+DIST_DIR="${DIST_DIR:-$REPO/.work/dist-tree}"
+if [[ "$USE_DIST" == 1 ]]; then
+  CLI="$DIST_DIR/packages/kernel/haraka/dist/cli.js"
+  DIST_JSON=true
+else
+  CLI="$REPO/packages/kernel/haraka/src/cli.ts"
+  DIST_JSON=false
+fi
 MODE="${MODE:-relay}"
 NODES="${HARAKA_NODES:-cpus}"
 STORE_PROCESSES="${STORE_PROCESSES:-2}"
@@ -41,7 +52,7 @@ relay_instance() {
   [[ -n "${PREFILL:-}" ]] && prefill "$inst/data/queue" "$PREFILL" "${PREFILL_SIZE:-4096}"
   run_node "$inst" ${HARAKA_NODE_OPTIONS:+"NODE_OPTIONS=$HARAKA_NODE_OPTIONS"} -- "$CLI" -c "$inst"
   wait_port "$SMTP_PORT" 60
-  printf '{"server":"%s","mode":"relay","smtp":%d}\n' "$SERVER" "$SMTP_PORT"
+  printf '{"server":"%s","mode":"relay","smtp":%d,"dist":%s}\n' "$SERVER" "$SMTP_PORT" "$DIST_JSON"
 }
 
 # N queue items as bench/outbound/v4.ts writes them: class remote, one recipient each, the durable FS queue.
@@ -74,8 +85,8 @@ mailbox_instance() {
       storeFsync: ${STORE_FSYNC:-true} })"
   run_node "$inst" ${HARAKA_NODE_OPTIONS:+"NODE_OPTIONS=$HARAKA_NODE_OPTIONS"} -- "$CLI" -c "$inst"
   wait_port "$SMTP_PORT" 60
-  printf '{"server":"%s","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d}\n' \
-    "$SERVER" "$SMTP_PORT" "$NODES" "$STORE_PROCESSES"
+  printf '{"server":"%s","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d,"dist":%s}\n' \
+    "$SERVER" "$SMTP_PORT" "$NODES" "$STORE_PROCESSES" "$DIST_JSON"
 }
 
 # The daemon with the directory (default scrypt hashing), the store and the IMAP service; no SMTP.
@@ -103,12 +114,34 @@ imap_instance() {
   echo '{"name":"bench-imap","private":true}' >"$inst/package.json"
   run_node "$inst" ${HARAKA_NODE_OPTIONS:+"NODE_OPTIONS=$HARAKA_NODE_OPTIONS"} -- "$CLI" -c "$inst"
   wait_port "$IMAP_PORT" 60
-  printf '{"server":"haraka-v4","mode":"imap","imap":%d,"nodes":"%s","store_processes":%d}\n' \
-    "$IMAP_PORT" "$NODES" "$STORE_PROCESSES"
+  printf '{"server":"haraka-v4","mode":"imap","imap":%d,"nodes":"%s","store_processes":%d,"dist":%s}\n' \
+    "$IMAP_PORT" "$NODES" "$STORE_PROCESSES" "$DIST_JSON"
+}
+
+prepare_dist() {
+  [[ "$USE_DIST" == 1 ]] || return 0
+  if [[ -f "$DIST_DIR/.staged" && "${DIST_REBUILD:-0}" != 1 ]]; then return 0; fi
+  local tmp="${DIST_DIR}.tmp.$$"
+  rm -rf "$tmp"
+  mkdir -p "$(dirname "$DIST_DIR")" "$tmp"
+  if ! (
+    set -e
+    (cd "$REPO" && npm run build >/dev/null)
+    cp -a "$REPO/package.json" "$REPO/packages" "$REPO/plugins" "$REPO/node_modules" "$tmp/"
+    (cd "$REPO" && node --input-type=module -e \
+      "import { stageDist } from './tools/dist-stage.ts'; stageDist({ root: process.argv[1] })" "$tmp") >/dev/null
+    touch "$tmp/.staged"
+  ); then
+    rm -rf "$tmp"
+    return 1
+  fi
+  rm -rf "$DIST_DIR"
+  mv "$tmp" "$DIST_DIR"
 }
 
 start() {
   DATA="$(mkdir -p "$1" && cd "$1" && pwd)"
+  prepare_dist
   stop_container
   rm -rf "$DATA/haraka"
   "${MODE}_instance" "$DATA/haraka"

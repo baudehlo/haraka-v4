@@ -55,12 +55,15 @@ NODE_IMAGE=node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff627
 
 # run_node <workdir> <env...> -- <node args...>
 run_node() {
-  local work=$1 env=()
+  local work=$1 env=() vols=(-v "$REPO:$REPO" -v "$DATA:$DATA")
+  if [[ -n "${DIST_DIR:-}" && -d "$DIST_DIR" && "$DIST_DIR" != "$REPO"/* && "$DIST_DIR" != "$DATA"/* ]]; then
+    vols+=(-v "$DIST_DIR:$DIST_DIR")
+  fi
   shift
   while [[ "$1" != -- ]]; do env+=(-e "$1"); shift; done
   shift
   docker run -d --name "$NAME" --network host --ulimit nofile=65536:65536 --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    ${env[@]+"${env[@]}"} -v "$REPO:$REPO" -v "$DATA:$DATA" -w "$work" "$NODE_IMAGE" node "$@" >/dev/null
+    ${env[@]+"${env[@]}"} "${vols[@]}" -w "$work" "$NODE_IMAGE" node "$@" >/dev/null
 }
 
 # Bench certificate as config/tls_key.pem and tls_cert.pem, the names Haraka v3 and v4 read by default.

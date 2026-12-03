@@ -58,6 +58,11 @@ Verified by hand this morning:
 
 - **Performance:** blob-pack with many accounts per store process; a 30-minute IMAP soak was started this
   morning (results in docs/s-imap/STATUS.md).
+- **Planned next (not started):**
+  - **Bulk outbound (KumoMTA-class sending):** `/Users/matt/Dev/research/haraka-v4-2026/10-bulk-outbound-plan.md` (WPs
+    O0–O8, milestones BO1–BO4: MX-site grouping, egress IP pools/warmup, provider shaping + `tsa` backoff, campaign/tenant
+    fairness, million-message `@haraka/queue-postgres`/`queue-sqlite`, `plugins/bulk-inject`, `plugins/bulk-events`).
+  - Optional Lever 4 (direct-to-store local delivery fast path — pinned until reviewed after Levers 1–3).
 - **Not built:**
   - BURL: rejected (N16, security); IMAP URLAUTH is off by default.
 - **Real clients (2026-12-01, `docs/c-clients/`):** macOS Mail/Calendar/Contacts and iOS Mail/Calendar/Contacts pass

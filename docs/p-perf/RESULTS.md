@@ -294,6 +294,51 @@ reproduced `131737Z` closely (~11 % below `042105Z`). The remaining ~11 % gap fr
 relay-path code change in `2abaa85..7af3e79` is P18 (an `AbortController` + `setTimeout`/`clearTimeout` per outbound
 attempt replacing `AbortSignal.timeout`), alongside instance-pair / gp3 fsync variance (~20.8 vs ~18.2 ms p50).
 
+## EC2 verification: Levers 1–3 + compiled `dist/*.js` (run hv4b-20261202T221308Z, v4 at 4d7ee76d)
+
+3 repetitions each on a fresh `2 × c7i.4xlarge` pair (55 min, USD 1.30; `USE_DIST=1` running compiled `dist/*.js` with
+zero runtime `.ts` stripping, per-store-process sharded `blob-pack`, combined binary `appendRaw` RPC, and sharded
+supervisor FTS5 pool). Raw samples in
+[results/ec2-compare/samples-hv4b-20261202T221308Z.jsonl](results/ec2-compare/samples-hv4b-20261202T221308Z.jsonl).
+
+**Relay, STARTTLS, outbound drain (`nodes=16`, compiled `dist/*.js`) vs `131737Z` (`src/*.ts`):**
+
+| server | row | accepted / drain msg/s | delivered msg/s | CPU ms/msg | peak MB | vs `131737Z` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `haraka-v4` | `relay-2k-c50` | 2,757 (2,681–2,768) | 2,615 (2,561–2,644) | 2.71 | 1,589 | +13 % rate, −15 % CPU, −198 MB |
+| `haraka-v4-nofsync` | `relay-2k-c50` | 7,747 (7,734–7,803) | 7,394 (7,391–7,419) | 1.88 | 1,892 | +10 % rate, −10 % CPU, −192 MB |
+| `haraka-v4` | `relay-2k-1msg-starttls-c50` | 2,175 (2,157–2,199) | 2,059 (2,056–2,101) | 4.88 | 1,939 | +18 % rate, −20 % CPU, +24 MB |
+| `haraka-v4-nofsync` | `relay-2k-1msg-starttls-c50` | 3,092 (3,083–3,096) | 2,951 (2,918–2,955) | 4.35 | 1,904 | +21 % rate, −20 % CPU, −93 MB |
+| `haraka-v4` | `outbound-drain` | 9,355 (9,246–9,602) | 20,000 (2.14 s) | 1.05 | 1,444 | +16 % rate, −17 % CPU, −337 MB |
+| `haraka-v4-nofsync` | `outbound-drain` | 15,072 (13,459–15,420) | 20,000 (1.33 s) | 1.07 | 1,448 | +30 % rate, −20 % CPU, −319 MB |
+
+**Mailbox 1 and 8 accounts (FTS5 sharded to match `store_processes`, compiled `dist/*.js`):**
+
+| topology | server | row | accepted msg/s | delivered msg/s | p99 ms | CPU ms/msg | peak MB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `n8-sp8` | `haraka-v4` | `mailbox-1` | 1,981 (1,942–2,006) | 1,655 (1,623–1,672) | 52.2 | 2.70 | 1,296 |
+| `n8-sp8` | `haraka-v4-nofsync` | `mailbox-1` | 9,102 (9,071–9,234) | 3,110 (3,091–3,113) | 16.4 | 1.98 | 2,705 |
+| `n8-sp8` | `haraka-v4` | `mailbox-8` | 2,132 (2,074–2,203) | 1,964 (1,896–2,031) | 43.8 | 3.15 | 1,511 |
+| `n8-sp8` | `haraka-v4-nofsync` | `mailbox-8` | 4,316 (4,262–4,421) | 3,974 (3,925–4,028) | 26.4 | 3.12 | 1,629 |
+| `n4-sp4` | `haraka-v4` | `mailbox-1` | 1,534 (1,450–1,562) | 1,306 (1,250–1,346) | 70.8 | 2.12 | 898 |
+| `n4-sp4` | `haraka-v4-nofsync` | `mailbox-1` | 7,148 (7,130–7,208) | 3,150 (3,099–3,297) | 17.2 | 1.61 | 1,747 |
+| `n4-sp4` | `haraka-v4` | `mailbox-8` | 1,492 (1,464–1,543) | 1,337 (1,311–1,422) | 67.6 | 2.49 | 890 |
+| `n4-sp4` | `haraka-v4-nofsync` | `mailbox-8` | 4,372 (4,310–4,676) | 4,018 (3,952–4,086) | 24.1 | 2.40 | 1,592 |
+| `n16-sp8` | `haraka-v4` | `mailbox-1` | 1,958 (1,891–1,960) | 1,768 (1,742–1,800) | 57.7 | 3.81 | 2,078 |
+| `n16-sp8` | `haraka-v4-nofsync` | `mailbox-1` | 8,771 (8,732–8,827) | 2,925 (2,904–2,949) | 19.1 | 2.77 | 2,786 |
+| `n16-sp8` | `haraka-v4` | `mailbox-8` | 1,817 (1,805–1,904) | 1,674 (1,652–1,753) | 47.4 | 4.57 | 2,118 |
+| `n16-sp8` | `haraka-v4-nofsync` | `mailbox-8` | 4,450 (4,289–4,544) | 4,053 (3,946–4,172) | 31.7 | 3.49 | 3,141 |
+
+**IMAP stress (`nodes=16`, `sp=4`, compiled `dist/*.js`):** 671 (617–675) commands/s, 0 errors, 10.7 (10.6–11.6)
+ms CPU/command (was 12.0, −11 %), peak 2,011 (1,989–2,017) MB (was 2,829 MB, −818 MB across 25 processes).
+
+Levers 1–3 roughly doubled mailbox delivery across the board: durable 1-account 818 → 1,655 msg/s (`n8-sp8`, 1.31×
+non-syncing Stalwart), durable 8-account 1,073 → 1,964 msg/s, `nofsync` 1-account 1,462 → 3,110 msg/s (`n8-sp8`,
+2.46× Stalwart; 3,150 at `n4-sp4` matching Stalwart's 1.61 ms/msg CPU), `nofsync` 8-account 1,661 → 3,974–4,053 msg/s
+(2.4× previous, 0.56–0.57× Stalwart's 7,125), while cutting CPU per message 59–73 % and peak memory 740–879 MB at
+`n8-sp8`. Compiled `dist/*.js` also cut relay/drain memory by 192–337 MB, IMAP memory by 818 MB, and relay/STARTTLS/drain
+CPU by 10–20 %, recovering all of the earlier `042105Z`→`131737Z` relay gap and setting new highs on every relay row.
+
 ## Baseline (before), and comparison with 11-28/29
 
 [results/baseline/summary.md](results/baseline/summary.md). Against the 11-29 run (docs/s-server/STATUS.md, ratios at
