@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(webmail): cohesive v4 UI and dark mode
+
 - fix(auth): block Upgrade CSRF bypass, check OAuth URI
 - fix(groupware,config): block prototype pollution
 - fix(http,onboard): block //host open redirects
