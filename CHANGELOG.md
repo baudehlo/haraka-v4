@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- perf(store-sqlite): fast-path RPC framing & codec
+- perf(queue): single-pass small-msg read & format
+- perf(smtp): faster MessageBody & Headers parsing
+- perf(imap): faster fetchMetaResponse & parser
+- perf(groupware): faster iCal/vCard serialize/parse
+
 - fix(wire): block COMPRESS=DEFLATE zip bombs
 - fix(managesieve): drop STARTTLS buffered bytes
 - fix(deliver): bound alias DAG expansion (550)
