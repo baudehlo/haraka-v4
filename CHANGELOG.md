@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(ui): WCAG AA contrast, empty states, breadcrumbs
+
 - feat(deliver): add opt-in direct_local fast path
 - perf(auth,deliver): dedup directory & refusal checks
 - perf(smtp): fast single-line reply & rule index
