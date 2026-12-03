@@ -110,12 +110,14 @@ interface ReplyFrame {
  * blob octets without base64 expansion or JSON string escaping.
  */
 function encodeFrame(header: string, bin?: Uint8Array | null): Buffer {
-  const jsonBuf = Buffer.from(header, 'utf8')
+  const jsonLen = Buffer.byteLength(header, 'utf8')
   const binLen = bin?.byteLength ?? 0
-  const head = Buffer.allocUnsafe(8)
-  head.writeUInt32BE(jsonBuf.byteLength, 0)
-  head.writeUInt32BE(binLen, 4)
-  return binLen === 0 ? Buffer.concat([head, jsonBuf]) : Buffer.concat([head, jsonBuf, bin as Uint8Array])
+  const frame = Buffer.allocUnsafe(8 + jsonLen + binLen)
+  frame.writeUInt32BE(jsonLen, 0)
+  frame.writeUInt32BE(binLen, 4)
+  frame.write(header, 8, jsonLen, 'utf8')
+  if (binLen > 0) frame.set(bin as Uint8Array, 8 + jsonLen)
+  return frame
 }
 
 /** Splits a socket byte stream into `(headerJson, optionalBinary)` frames. */
@@ -131,33 +133,39 @@ export class FrameReader {
   push(chunk: Buffer, onFrame: (header: string, bin: Buffer | null) => void): void {
     this.#chunks.push(chunk)
     this.#length += chunk.length
-    while (this.#length >= 8) {
-      const buf = this.#chunks.length === 1 ? (this.#chunks[0] as Buffer) : Buffer.concat(this.#chunks, this.#length)
-      const jsonLen = buf.readUInt32BE(0)
-      const binLen = buf.readUInt32BE(4)
-      if (jsonLen + binLen > this.#maxBytes)
-        throw new StoreError('STORE_UNAVAILABLE', `RPC frame too large (${jsonLen + binLen} bytes)`)
-      const total = 8 + jsonLen + binLen
-      if (buf.length < total) {
-        this.#chunks = [buf]
-        return
-      }
-      const header = buf.toString('utf8', 8, 8 + jsonLen)
-      const bin =
-        binLen > 0
-          ? buf.length === total
-            ? buf.subarray(8 + jsonLen, total)
-            : Buffer.from(buf.subarray(8 + jsonLen, total))
-          : null
-      if (buf.length === total) {
+    if (this.#length < 8) return
+    const buf = this.#chunks.length === 1 ? (this.#chunks[0] as Buffer) : Buffer.concat(this.#chunks, this.#length)
+    let offset = 0
+    const len = buf.length
+    while (len - offset >= 8) {
+      const jsonLen = buf.readUInt32BE(offset)
+      const binLen = buf.readUInt32BE(offset + 4)
+      if (jsonLen + binLen > this.#maxBytes) {
         this.#chunks = []
         this.#length = 0
-      } else {
-        const rest = buf.subarray(total)
-        this.#chunks = [rest]
-        this.#length = rest.length
+        throw new StoreError('STORE_UNAVAILABLE', `RPC frame too large (${jsonLen + binLen} bytes)`)
       }
+      const total = 8 + jsonLen + binLen
+      if (len - offset < total) break
+      const headerStart = offset + 8
+      const binStart = headerStart + jsonLen
+      const header = buf.toString('utf8', headerStart, binStart)
+      const bin =
+        binLen > 0
+          ? offset === 0 && total === len
+            ? buf.subarray(binStart, offset + total)
+            : Buffer.from(buf.subarray(binStart, offset + total))
+          : null
+      offset += total
       onFrame(header, bin)
+    }
+    if (offset === len) {
+      this.#chunks = []
+      this.#length = 0
+    } else {
+      const rest = offset === 0 ? buf : buf.subarray(offset)
+      this.#chunks = [rest]
+      this.#length = rest.length
     }
   }
 }
@@ -676,7 +684,8 @@ export interface StoreClient extends MailStoreDriver {
  */
 export function createStoreClient(opts: StoreClientOptions): StoreClient {
   const conns = opts.sockets.map((p) => new Connection(p, opts.connectTimeoutMs ?? 5000))
-  const connFor = (account: AccountId) => conns[shardOf(account, conns.length)] as Connection
+  const connFor = (account: AccountId) =>
+    (conns.length === 1 ? conns[0] : conns[shardOf(account, conns.length)]) as Connection
   const call = async (
     conn: Connection,
     a: AccountId | null,

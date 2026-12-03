@@ -12,9 +12,21 @@ const isWsp = (b: number | undefined) => b === 0x20 || b === 0x09
  * UTF-8 sequence still decodes. Accepts CRLF, bare LF and bare CR as the line break.
  */
 export function unfoldBytes(bytes: Uint8Array): Uint8Array {
-  const out = new Uint8Array(bytes.length)
-  let n = 0
-  for (let i = 0; i < bytes.length; i++) {
+  const len = bytes.length
+  // Fast scan: if no line break is followed by SP/HTAB, return the input slice with zero copy.
+  let firstFold = -1
+  for (let i = 0; i < len - 1; i++) {
+    const b = bytes[i] as number
+    if ((b === CR && bytes[i + 1] === LF && isWsp(bytes[i + 2])) || ((b === LF || b === CR) && isWsp(bytes[i + 1]))) {
+      firstFold = i
+      break
+    }
+  }
+  if (firstFold < 0) return bytes
+  const out = new Uint8Array(len)
+  out.set(bytes.subarray(0, firstFold), 0)
+  let n = firstFold
+  for (let i = firstFold; i < len; i++) {
     const b = bytes[i] as number
     if (b === CR && bytes[i + 1] === LF && isWsp(bytes[i + 2])) {
       i += 2
@@ -59,15 +71,23 @@ export interface ContentLine {
   readonly line: number
 }
 
+// RFC 5545 §3.1 CONTROL and RFC 6350 §3.3 VALUE-CHAR: every control character but HTAB is outside both grammars
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+const CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/
+// Same set excluding CR/LF so contentLines() can validate a whole unfolded buffer in one C++ scan.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+const CONTROL_IN_DOC = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
+
 /** Logical lines, blank lines dropped. */
 export function contentLines(bytes: Uint8Array): ContentLine[] {
   const text = decodeText(unfoldBytes(bytes))
+  const checkControl = CONTROL_IN_DOC.test(text)
   const out: ContentLine[] = []
   let line = 0
   for (const raw of text.split(/\r\n|\n|\r/)) {
     line++
     if (raw.trim() === '') continue
-    out.push(parseContentLine(raw, line))
+    out.push(parseLine(raw, line, checkControl))
   }
   return out
 }
@@ -80,52 +100,58 @@ const PARAM_NAME = /[A-Za-z0-9-]+/y
 export const decodeCaret = (s: string): string =>
   s.includes('^') ? s.replace(/\^([n'^])/g, (_, c: string) => (c === 'n' ? '\n' : c === "'" ? '"' : '^')) : s
 
+const HAS_CARET_SPECIAL = /[\^\n"]/
 export const encodeCaret = (s: string): string =>
-  s.replace(/[\^\n"]/g, (c) => (c === '^' ? '^^' : c === '\n' ? '^n' : "^'"))
-
-// RFC 5545 §3.1 CONTROL and RFC 6350 §3.3 VALUE-CHAR: every control character but HTAB is outside both grammars
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
-const CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/
+  HAS_CARET_SPECIAL.test(s) ? s.replace(/[\^\n"]/g, (c) => (c === '^' ? '^^' : c === '\n' ? '^n' : "^'")) : s
 
 export function parseContentLine(raw: string, line: number): ContentLine {
-  if (CONTROL.test(raw)) throw invalid('syntax', `line ${line}: control character`)
+  return parseLine(raw, line, true)
+}
+
+function parseLine(raw: string, line: number, checkControl: boolean): ContentLine {
+  if (checkControl && CONTROL.test(raw)) throw invalid('syntax', `line ${line}: control character`)
   const m = NAME.exec(raw)
   if (!m) throw invalid('syntax', `line ${line}: no property name`)
   const group = m[1] ?? null
   const name = (m[2] as string).toUpperCase()
   const params: RawParam[] = []
   let i = m[0].length
-  while (raw[i] === ';') {
+  const len = raw.length
+  while (i < len && raw.charCodeAt(i) === 0x3b) {
     i++
     PARAM_NAME.lastIndex = i
     const pm = PARAM_NAME.exec(raw)
     if (!pm) throw invalid('syntax', `line ${line}: bad parameter in ${name}`)
     const pname = pm[0].toLowerCase()
     i += pm[0].length
-    if (raw[i] !== '=') {
+    if (raw.charCodeAt(i) !== 0x3d) {
       params.push({ name: pname, values: [] })
       continue
     }
     i++
     const values: string[] = []
     for (;;) {
-      if (raw[i] === '"') {
+      if (raw.charCodeAt(i) === 0x22) {
         const end = raw.indexOf('"', i + 1)
         if (end < 0) throw invalid('syntax', `line ${line}: unterminated quote in ${name}`)
         values.push(decodeCaret(raw.slice(i + 1, end)))
         i = end + 1
       } else {
         let j = i
-        while (j < raw.length && !';:,"'.includes(raw[j] as string)) j++
+        while (j < len) {
+          const c = raw.charCodeAt(j)
+          if (c === 0x3b || c === 0x3a || c === 0x2c || c === 0x22) break
+          j++
+        }
         values.push(decodeCaret(raw.slice(i, j)))
         i = j
       }
-      if (raw[i] !== ',') break
+      if (raw.charCodeAt(i) !== 0x2c) break
       i++
     }
     params.push({ name: pname, values })
   }
-  if (raw[i] !== ':') throw invalid('syntax', `line ${line}: expected ':' in ${name}`)
+  if (raw.charCodeAt(i) !== 0x3a) throw invalid('syntax', `line ${line}: expected ':' in ${name}`)
   return { group, name, params, value: raw.slice(i + 1), line }
 }
 
@@ -146,8 +172,9 @@ const encoder = new TextEncoder()
  */
 export function foldLine(line: string): string {
   if (CONTROL.test(line)) throw invalid('syntax', 'control character in a content line')
+  // Any UTF-16 code unit encodes to at most 3 UTF-8 bytes; check byte length before allocating a Uint8Array.
+  if (line.length <= 25 || (line.length <= 75 && Buffer.byteLength(line, 'utf8') <= 75)) return `${line}\r\n`
   const bytes = encoder.encode(line)
-  if (bytes.length <= 75) return `${line}\r\n`
   const parts: string[] = []
   let start = 0
   let limit = 75

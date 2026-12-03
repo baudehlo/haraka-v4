@@ -221,6 +221,7 @@ export class FsQueueStore implements QueueStore {
   /** Resolves once the directory is indexed; every method waits for it. */
   readonly opened: Promise<void>
   readonly #dir: string
+  readonly #dirPrefix: string
   readonly #hostTag: string
   readonly #clock: Clock
   readonly #log: Logger
@@ -256,7 +257,9 @@ export class FsQueueStore implements QueueStore {
   #scanning: Promise<void> | undefined
   #scanAgain = false
   #scanAll = false
+  #dirHandle: FileHandle | undefined
   #dirSync: { running?: Promise<void>; queued?: Promise<void> } = {}
+  #dirSyncTail: Promise<void> = Promise.resolve()
   #closed = false
   /**
    * Until the first scan ends, watch events only mark the scan stale (it runs once more): a refresh during it could
@@ -267,6 +270,7 @@ export class FsQueueStore implements QueueStore {
 
   constructor(options: FsQueueStoreOptions) {
     this.#dir = path.resolve(options.dir)
+    this.#dirPrefix = `${this.#dir}${path.sep}`
     this.#hostTag = escapeHost(options.host ?? os.hostname())
     this.#clock = options.clock ?? systemClock
     this.#log = (options.log ?? createLogger({ sinks: [] }, { scope: 'boot' })).child({ origin: 'queue' })
@@ -773,21 +777,19 @@ export class FsQueueStore implements QueueStore {
     if (s.queued) return s.queued
     const start = (): Promise<void> => {
       const run = (async () => {
-        const handle = await fsp.open(this.#dir, 'r')
-        try {
-          await handle.sync()
-        } finally {
-          await handle.close()
-        }
+        this.#dirHandle ??= await fsp.open(this.#dir, 'r')
+        await this.#dirHandle.sync()
       })().finally(() => {
         if (s.running === run) s.running = undefined
       })
       s.running = run
       s.queued = undefined
+      this.#dirSyncTail = run
       return run
     }
     if (!s.running) return start()
     s.queued = s.running.then(start, start)
+    this.#dirSyncTail = s.queued
     return s.queued
   }
 
@@ -858,9 +860,9 @@ export class FsQueueStore implements QueueStore {
 
   /** Removes a leased item in one step: unlinking the exact leased name fails if another process changed it. */
   async #dropHeld(e: Entry, lease: Lease): Promise<void> {
-    this.#gone.add(e.file)
+    if (!this.#exclusive) this.#gone.add(e.file)
     try {
-      await fsp.unlink(path.join(this.#dir, e.file))
+      await fsp.unlink(`${this.#dirPrefix}${e.file}`)
     } catch (err) {
       this.#gone.delete(e.file)
       if (codeOf(err) !== 'ENOENT') throw io(err)
@@ -1039,18 +1041,27 @@ export class FsQueueStore implements QueueStore {
     const published: string[] = []
     let size = 0
     try {
-      for (const f of files) handles.push(await fsp.open(path.join(this.#dir, f.tmp), 'wx'))
+      for (const f of files) handles.push(await fsp.open(`${this.#dirPrefix}${f.tmp}`, 'wx'))
       let pending: Uint8Array[] = []
       let pendingBytes = 0
       let first = true
       const flush = async () => {
         const parts = pending
+        const bytes = pendingBytes
         pending = []
         pendingBytes = 0
         await Promise.all(
           handles.map((h, i) => {
-            const chunks = first ? [(files[i] as (typeof files)[number]).header, ...parts] : parts
-            return h.writev(chunks)
+            if (!first) return h.writev(parts)
+            const header = (files[i] as (typeof files)[number]).header
+            const combined = Buffer.allocUnsafe(header.length + bytes)
+            header.copy(combined, 0)
+            let off = header.length
+            for (const p of parts) {
+              combined.set(p, off)
+              off += p.length
+            }
+            return h.write(combined)
           }),
         )
         first = false
@@ -1084,14 +1095,14 @@ export class FsQueueStore implements QueueStore {
           expires: 0,
           token: '-',
         })
-        this.#mine.add(final)
-        await fsp.rename(path.join(this.#dir, f.tmp), path.join(this.#dir, final))
+        if (!this.#exclusive) this.#mine.add(final)
+        await fsp.rename(`${this.#dirPrefix}${f.tmp}`, `${this.#dirPrefix}${final}`)
         published.push(final)
       }
       await this.#syncDir()
     } catch (err) {
       await Promise.all(handles.map((h) => h.close().catch(ignore)))
-      for (const f of files) await fsp.unlink(path.join(this.#dir, f.tmp)).catch(ignore)
+      for (const f of files) await fsp.unlink(`${this.#dirPrefix}${f.tmp}`).catch(ignore)
       for (const p of published) await this.#unlinkQuiet(p).catch(ignore)
       if (signal?.aborted && err === signal.reason) throw err
       throw err instanceof HarakaError ? err : io(err)
@@ -1227,12 +1238,33 @@ export class FsQueueStore implements QueueStore {
       }
       let handle: FileHandle
       try {
-        handle = await fsp.open(path.join(this.#dir, e.file), 'r')
+        handle = await fsp.open(`${this.#dirPrefix}${e.file}`, 'r')
       } catch (err) {
         if (codeOf(err) !== 'ENOENT') throw io(err)
         if (tries > 0) throw queueError('QUEUE_NOT_FOUND', `queue item ${id} not found`)
         await this.#scan()
         continue
+      }
+      // Small bodies fit in one read() and skip the Node Readable -> Web ReadableStream adapter overhead.
+      if (e.item.size > 0 && e.item.size <= WRITE_CHUNK) {
+        const buf = Buffer.allocUnsafe(e.item.size)
+        let off = 0
+        try {
+          while (off < e.item.size) {
+            const { bytesRead } = await handle.read(buf, off, e.item.size - off, e.bodyOffset + off)
+            if (bytesRead === 0) break
+            off += bytesRead
+          }
+        } finally {
+          await handle.close()
+        }
+        const out = buf.subarray(0, off)
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(out)
+            controller.close()
+          },
+        })
       }
       // The open handle keeps reading the same bytes across later renames of the file.
       return Readable.toWeb(handle.createReadStream({ start: e.bodyOffset })) as ReadableStream<Uint8Array>
@@ -1555,6 +1587,10 @@ export class FsQueueStore implements QueueStore {
     await this.opened.catch(ignore)
     await Promise.all([...this.#locks.values()])
     await this.#scanning?.catch(ignore)
+    await this.#dirSyncTail.catch(ignore)
+    const dirHandle = this.#dirHandle
+    this.#dirHandle = undefined
+    await dirHandle?.close().catch(ignore)
     this.#listeners.clear()
   }
 }

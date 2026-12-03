@@ -4,8 +4,15 @@ import { type HeaderChange, Headers } from './headers.ts'
 
 const CR = 0x0d
 const LF = 0x0a
+const DOT = 0x2e
 /** v3 `headers.max_lines` × a generous line: a header block longer than this is treated as body. */
 const MAX_HEADER_BYTES = 1 << 20
+
+const ENDING_DOT_LF = Buffer.from('.\r\n')
+const ENDING_DOT_CRLF = Buffer.from('\r\n.\r\n')
+const ENDING_DOT_UNIX = Buffer.from('.\n')
+const ENDING_DOT_UNIX_NL = Buffer.from('\n.\n')
+const SINGLE_CR = Buffer.from('\r')
 
 /**
  * Bytes of message bodies held in memory by all SMTP sessions of one process. A transaction that cannot take more is
@@ -127,7 +134,7 @@ export class MessageBody implements MimeBody {
 
   #slice(start: number, end: number): Buffer {
     if (this.#chunks.length === 1) return (this.#chunks[0] as Buffer).subarray(start, end)
-    const all = Buffer.concat(this.#chunks)
+    const all = Buffer.concat(this.#chunks, this.#size)
     this.#chunks.length = 0
     this.#chunks.push(all)
     return all.subarray(start, end)
@@ -167,13 +174,33 @@ export class MessageBody implements MimeBody {
 
   async bytes(opts: BodyStreamOptions = {}, signal?: Cancellable): Promise<Uint8Array> {
     signal?.throwIfAborted()
-    return Buffer.concat([...transform(this.#parts(opts), opts)])
+    // Fast path: raw single-chunk body with no transforms and no header re-rendering.
+    if (
+      opts.edited === false &&
+      opts.lineEndings !== 'lf' &&
+      !opts.dotStuffed &&
+      !opts.endingDot &&
+      this.#chunks.length === 1
+    ) {
+      const c = this.#chunks[0] as Buffer
+      return opts.skipHeaders ? c.subarray(this.#bodyStart) : c
+    }
+    const bufs: Buffer[] = []
+    let total = 0
+    for (const b of transform(this.#parts(opts), opts)) {
+      bufs.push(b)
+      total += b.length
+    }
+    if (bufs.length === 0) return Buffer.alloc(0)
+    if (bufs.length === 1) return bufs[0] as Buffer
+    return Buffer.concat(bufs, total)
   }
 
   replaceBody(bytes: Uint8Array): void {
     const head = this.#slice(0, this.#bodyStart)
+    const body = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     this.#chunks.length = 0
-    this.#chunks.push(Buffer.concat([head, Buffer.from(bytes)]))
+    this.#chunks.push(Buffer.concat([head, body], head.length + body.length))
     this.#size = (this.#chunks[0] as Buffer).length
     this.#tree = null
   }
@@ -202,46 +229,55 @@ function* transform(parts: Iterable<Buffer>, opts: BodyStreamOptions): Generator
   const lf = opts.lineEndings === 'lf'
   const stuff = opts.dotStuffed === true
   if (!lf && !stuff) {
-    let last = 0x0a
+    let last = LF
     for (const p of parts) {
       if (p.length === 0) continue
       last = p[p.length - 1] as number
       yield p
     }
-    if (opts.endingDot) yield Buffer.from(last === 0x0a ? '.\r\n' : '\r\n.\r\n')
+    if (opts.endingDot) yield last === LF ? ENDING_DOT_LF : ENDING_DOT_CRLF
     return
   }
   let lineStart = true
   let pendingCr = false
-  const eol = lf ? '\n' : '\r\n'
   for (const p of parts) {
-    let out = ''
-    for (const ch of p.toString('latin1')) {
+    const len = p.length
+    if (len === 0) continue
+    // Worst case: every byte is a bare LF (expanded to CRLF) or leading dot (doubled) + 1 carried CR.
+    const out = Buffer.allocUnsafe(len * 2 + 1)
+    let w = 0
+    for (let i = 0; i < len; i++) {
+      const b = p[i] as number
       if (pendingCr) {
         pendingCr = false
-        if (ch === '\n') {
-          out += eol
+        if (b === LF) {
+          if (!lf) out[w++] = CR
+          out[w++] = LF
           lineStart = true
           continue
         }
-        out += '\r'
+        out[w++] = CR
         lineStart = false
       }
-      if (ch === '\r') {
+      if (b === CR) {
         pendingCr = true
         continue
       }
-      if (ch === '\n') {
-        out += eol
+      if (b === LF) {
+        if (!lf) out[w++] = CR
+        out[w++] = LF
         lineStart = true
         continue
       }
-      if (lineStart && ch === '.' && stuff) out += '.'
+      if (lineStart && b === DOT && stuff) out[w++] = DOT
       lineStart = false
-      out += ch
+      out[w++] = b
     }
-    if (out !== '') yield Buffer.from(out, 'latin1')
+    if (w > 0) yield out.subarray(0, w)
   }
-  if (pendingCr) yield Buffer.from('\r')
-  if (opts.endingDot) yield Buffer.from(lineStart ? `.${eol}` : `${eol}.${eol}`)
+  if (pendingCr) yield SINGLE_CR
+  if (opts.endingDot) {
+    if (lf) yield lineStart ? ENDING_DOT_UNIX : ENDING_DOT_UNIX_NL
+    else yield lineStart ? ENDING_DOT_LF : ENDING_DOT_CRLF
+  }
 }

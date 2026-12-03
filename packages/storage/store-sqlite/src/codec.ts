@@ -15,24 +15,48 @@ function tag(v: unknown): unknown {
   if (typeof v === 'bigint') return { $b: `${v}` }
   if (v === null || typeof v !== 'object') return v
   if (v instanceof Uint32Array) return { $u32: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64') }
-  if (v instanceof Uint8Array) return { $u8: Buffer.from(v).toString('base64') }
+  if (v instanceof Uint8Array) return { $u8: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64') }
   if (v instanceof Map) return { $m: [...v].map(tag) }
-  if (Array.isArray(v)) return v.map(tag)
+  if (Array.isArray(v)) {
+    let out: unknown[] | null = null
+    for (let i = 0; i < v.length; i++) {
+      const x = v[i]
+      const y = tag(x)
+      if (y !== x) {
+        if (out === null) out = v.slice()
+        out[i] = y
+      }
+    }
+    return out ?? v
+  }
   // Date and the like: JSON.stringify calls their toJSON
   if (typeof (v as { toJSON?: unknown }).toJSON === 'function') return v
-  const out: Record<string, unknown> = {}
-  for (const k of Object.keys(v)) out[k] = tag((v as Record<string, unknown>)[k])
-  return out
+  const o = v as Record<string, unknown>
+  const keys = Object.keys(o)
+  let out: Record<string, unknown> | null = null
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i] as string
+    const x = o[k]
+    const y = tag(x)
+    if (y !== x) {
+      if (out === null) out = { ...o }
+      out[k] = y
+    }
+  }
+  return out ?? v
 }
 
 export function decode(text: string): unknown {
-  return untag(JSON.parse(text))
+  const v: unknown = JSON.parse(text)
+  return v !== null && typeof v === 'object' ? untag(v) : v
 }
 
-function untag(v: unknown): unknown {
-  if (v === null || typeof v !== 'object') return v
+function untag(v: object): unknown {
   if (Array.isArray(v)) {
-    for (let i = 0; i < v.length; i++) v[i] = untag(v[i])
+    for (let i = 0; i < v.length; i++) {
+      const x: unknown = v[i]
+      if (x !== null && typeof x === 'object') v[i] = untag(x)
+    }
     return v
   }
   if ('$b' in v) return BigInt(v.$b as string)
@@ -41,10 +65,13 @@ function untag(v: unknown): unknown {
     const b = Buffer.from(v.$u32 as string, 'base64')
     return new Uint32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength))
   }
-  if ('$m' in v) return new Map(untag(v.$m) as [unknown, unknown][])
+  if ('$m' in v) return new Map(untag(v.$m as object) as [unknown, unknown][])
   const o = v as Record<string, unknown>
-  for (const k of Object.keys(o)) {
+  const keys = Object.keys(o)
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i] as string
     const x = o[k]
+    if (x === null || typeof x !== 'object') continue
     const y = untag(x)
     // a define, not an assignment: a `__proto__` key from JSON.parse is an own property
     if (y !== x) Object.defineProperty(o, k, { value: y, writable: true, enumerable: true, configurable: true })
@@ -94,11 +121,13 @@ export class LineReader {
   #buf = ''
   push(chunk: string, onLine: (line: string) => void): void {
     this.#buf += chunk
-    let at = this.#buf.indexOf('\n')
+    let start = 0
+    let at = this.#buf.indexOf('\n', start)
     while (at >= 0) {
-      onLine(this.#buf.slice(0, at))
-      this.#buf = this.#buf.slice(at + 1)
-      at = this.#buf.indexOf('\n')
+      onLine(this.#buf.slice(start, at))
+      start = at + 1
+      at = this.#buf.indexOf('\n', start)
     }
+    if (start > 0) this.#buf = this.#buf.slice(start)
   }
 }

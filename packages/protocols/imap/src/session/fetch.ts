@@ -239,59 +239,115 @@ async function body(
  * The FETCH data items of one message in the order asked, UID first for UID FETCH, MODSEQ when CONDSTORE applies,
  * and FLAGS when this FETCH set `\Seen` without asking for them (RFC 9051 §6.4.5).
  */
+/** Precomputed per-FETCH flags so 100k-message FETCH loops avoid rescanning `items` and allocating promises. */
+export interface FetchPlan {
+  readonly hasUid: boolean
+  readonly hasFlags: boolean
+  readonly hasModseq: boolean
+  readonly hasBody: boolean
+}
+
+export function planFetch(items: readonly FetchItem[]): FetchPlan {
+  let hasUid = false
+  let hasFlags = false
+  let hasModseq = false
+  let hasBody = false
+  for (const i of items) {
+    if (i.item === 'UID') hasUid = true
+    else if (i.item === 'FLAGS') hasFlags = true
+    else if (i.item === 'MODSEQ') hasModseq = true
+    else if (
+      i.item !== 'INTERNALDATE' &&
+      i.item !== 'SAVEDATE' &&
+      i.item !== 'RFC822.SIZE' &&
+      i.item !== 'ENVELOPE' &&
+      i.item !== 'BODY' &&
+      i.item !== 'BODYSTRUCTURE' &&
+      i.item !== 'EMAILID' &&
+      i.item !== 'THREADID' &&
+      i.item !== 'PREVIEW'
+    )
+      hasBody = true
+  }
+  return { hasUid, hasFlags, hasModseq, hasBody }
+}
+
+function metaItem(
+  meta: MessageMeta,
+  i: FetchItem,
+  flags: (meta: MessageMeta) => readonly string[],
+): FetchResponseItem | null {
+  switch (i.item) {
+    case 'FLAGS':
+      return { item: 'FLAGS', flags: flags(meta) }
+    case 'INTERNALDATE':
+      return { item: 'INTERNALDATE', date: meta.internalDate as number }
+    case 'SAVEDATE':
+      return { item: 'SAVEDATE', date: meta.saveDate ?? null }
+    case 'RFC822.SIZE':
+      return { item: 'RFC822.SIZE', size: meta.size as number }
+    case 'ENVELOPE':
+      return { item: 'ENVELOPE', envelope: meta.envelope as NonNullable<MessageMeta['envelope']> }
+    case 'BODY':
+    case 'BODYSTRUCTURE':
+      return { item: i.item, body: meta.bodyStructure as NonNullable<MessageMeta['bodyStructure']> }
+    case 'EMAILID':
+      return { item: 'EMAILID', id: meta.emailId ?? null }
+    case 'THREADID':
+      return { item: 'THREADID', id: meta.threadId ?? null }
+    case 'PREVIEW':
+      return { item: 'PREVIEW', text: meta.preview ?? null }
+    default:
+      return null
+  }
+}
+
+function appendFetchTail(
+  out: FetchResponseItem[],
+  meta: MessageMeta,
+  opts: FetchOptions & { readonly addFlags: boolean; readonly flags: (meta: MessageMeta) => readonly string[] },
+  plan: FetchPlan,
+): void {
+  if (opts.addFlags && !plan.hasFlags) out.push({ item: 'FLAGS', flags: opts.flags(meta) })
+  if ((opts.modseq || (opts.addFlags && opts.condstore) || plan.hasModseq) && meta.modseq !== undefined)
+    out.push({ item: 'MODSEQ', modseq: meta.modseq })
+}
+
+/** Synchronous metadata-only FETCH response builder (zero Promises when `plan.hasBody` is false). */
+export function fetchMetaResponse(
+  meta: MessageMeta,
+  items: readonly FetchItem[],
+  opts: FetchOptions & { readonly addFlags: boolean; readonly flags: (meta: MessageMeta) => readonly string[] },
+  plan: FetchPlan = planFetch(items),
+): FetchResponseItem[] {
+  const out: FetchResponseItem[] = []
+  if (opts.uid || plan.hasUid) out.push({ item: 'UID', uid: meta.uid })
+  for (const i of items) {
+    const item = metaItem(meta, i, opts.flags)
+    if (item !== null) out.push(item)
+  }
+  appendFetchTail(out, meta, opts, plan)
+  return out
+}
+
 export async function fetchResponse(
   store: AccountStore,
   meta: MessageMeta,
   items: readonly FetchItem[],
   opts: FetchOptions & { readonly addFlags: boolean; readonly flags: (meta: MessageMeta) => readonly string[] },
   signal: Cancellable,
+  plan: FetchPlan = planFetch(items),
 ): Promise<FetchResponseItem[]> {
+  if (!plan.hasBody) return fetchMetaResponse(meta, items, opts, plan)
   const out: FetchResponseItem[] = []
   const uid: Uid = meta.uid
-  if (opts.uid || items.some((i) => i.item === 'UID')) out.push({ item: 'UID', uid })
+  if (opts.uid || plan.hasUid) out.push({ item: 'UID', uid })
   for (const i of items) {
-    switch (i.item) {
-      case 'UID':
-        break
-      case 'FLAGS':
-        out.push({ item: 'FLAGS', flags: opts.flags(meta) })
-        break
-      case 'INTERNALDATE':
-        out.push({ item: 'INTERNALDATE', date: meta.internalDate as number })
-        break
-      case 'SAVEDATE':
-        out.push({ item: 'SAVEDATE', date: meta.saveDate ?? null })
-        break
-      case 'RFC822.SIZE':
-        out.push({ item: 'RFC822.SIZE', size: meta.size as number })
-        break
-      case 'ENVELOPE':
-        out.push({ item: 'ENVELOPE', envelope: meta.envelope as NonNullable<MessageMeta['envelope']> })
-        break
-      case 'BODY':
-      case 'BODYSTRUCTURE':
-        out.push({ item: i.item, body: meta.bodyStructure as NonNullable<MessageMeta['bodyStructure']> })
-        break
-      case 'MODSEQ':
-        break
-      case 'EMAILID':
-        out.push({ item: 'EMAILID', id: meta.emailId ?? null })
-        break
-      case 'THREADID':
-        out.push({ item: 'THREADID', id: meta.threadId ?? null })
-        break
-      case 'PREVIEW':
-        out.push({ item: 'PREVIEW', text: meta.preview ?? null })
-        break
-      default:
-        out.push(await body(store, meta, bodyItem(i) ? i : (i as { item: 'RFC822' }), signal))
-    }
+    if (i.item === 'UID' || i.item === 'MODSEQ') continue
+    const item = metaItem(meta, i, opts.flags)
+    if (item !== null) out.push(item)
+    else out.push(await body(store, meta, bodyItem(i) ? i : (i as { item: 'RFC822' }), signal))
   }
-  if (opts.addFlags && !items.some((i) => i.item === 'FLAGS')) out.push({ item: 'FLAGS', flags: opts.flags(meta) })
-  if (
-    (opts.modseq || (opts.addFlags && opts.condstore) || items.some((i) => i.item === 'MODSEQ')) &&
-    meta.modseq !== undefined
-  )
-    out.push({ item: 'MODSEQ', modseq: meta.modseq })
+  appendFetchTail(out, meta, opts, plan)
   return out
 }

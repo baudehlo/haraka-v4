@@ -100,6 +100,29 @@ describe('mailbox bench', () => {
     assert.equal(m.delivered, m.accepted)
     assert.equal(m.search, 'fts5')
     assert.match(out.text, /delivered_msgs_per_s/)
+    const directOut = new Sink()
+    const d = await main(
+      [
+        '--accounts',
+        '1',
+        '--conns',
+        '1',
+        '--duration',
+        '0.3',
+        '--procs',
+        '1',
+        '--store-processes',
+        '0',
+        '--direct-local',
+        '--port',
+        String(await unusedPort()),
+      ],
+      directOut as never,
+    )
+    assert.ok(d.accepted > 0)
+    assert.equal(d.delivered, d.accepted)
+    assert.equal(d.errors, 0)
+    assert.match(directOut.text, /delivered_msgs_per_s/)
   })
 
   it('includes the server output when it never answers', async () => {

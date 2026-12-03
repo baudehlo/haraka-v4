@@ -46,7 +46,7 @@ const int = (s: string | undefined): number => (s !== undefined && /^\d+$/.test(
 export const isSafeId = (id: string): boolean => ID_RE.test(id)
 
 export function formatNative(n: NativeName): string {
-  return [NATIVE_PREFIX, n.fmt, n.id, n.rev, n.state, n.nextAttempt, n.attempts, n.expires, n.token].join('_')
+  return `${NATIVE_PREFIX}_${n.fmt}_${n.id}_${n.rev}_${n.state}_${n.nextAttempt}_${n.attempts}_${n.expires}_${n.token}`
 }
 
 /** v3 queue ids are derived from the file name fields that v3 keeps across its own renames. */
@@ -104,10 +104,10 @@ export const formatTmp = (pid: number, nonce: string, n: number): string => `${T
 
 /** The length-prefixed header; `json` is the header text. */
 export function encodeHeader(json: string): Buffer {
-  const text = Buffer.from(json)
-  const buf = Buffer.alloc(4 + text.length)
-  buf.writeUInt32BE(text.length, 0)
-  text.copy(buf, 4)
+  const len = Buffer.byteLength(json, 'utf8')
+  const buf = Buffer.allocUnsafe(4 + len)
+  buf.writeUInt32BE(len, 0)
+  buf.write(json, 4, len, 'utf8')
   return buf
 }
 
@@ -157,11 +157,16 @@ export const NATIVE_VERSION = 1
 
 /** The native header: the item without its name fields, addresses as plain fields. */
 export function encodeNative(item: StoredItem): string {
+  const rcpts = new Array<object>(item.rcpts.length)
+  for (let i = 0; i < item.rcpts.length; i++) {
+    const r = item.rcpts[i] as QueueRecipient
+    rcpts[i] = { ...r, address: plain(r.address) }
+  }
   return JSON.stringify({
     v: NATIVE_VERSION,
     ...item,
     mailFrom: plain(item.mailFrom),
-    rcpts: item.rcpts.map((r) => ({ ...r, address: plain(r.address) })),
+    rcpts,
   })
 }
 

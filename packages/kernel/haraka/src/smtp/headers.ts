@@ -8,6 +8,14 @@ export type HeaderChange =
   | { readonly op: 'add'; readonly index: number; readonly field: HeaderField }
   | { readonly op: 'remove'; readonly index: number; readonly field: HeaderField }
 
+function hasWhitespace(s: string, end: number): boolean {
+  for (let i = 0; i < end; i++) {
+    const c = s.charCodeAt(i)
+    if (c === 0x20 || (c >= 0x09 && c <= 0x0d)) return true
+  }
+  return false
+}
+
 /**
  * The header block, parsed once at the end of headers (00 §3.2.3). Edits keep the live list that output uses; the
  * bytes as received stay in the body. Names match case-insensitively.
@@ -24,18 +32,31 @@ export class Headers implements HeaderEditor {
   /** Parses a header block (without the blank separator line); lines that are not fields are dropped. */
   static parse(block: string, onChange?: (change: HeaderChange) => void): Headers {
     const fields: HeaderField[] = []
-    for (const raw of block.split(/\n(?![ \t])/)) {
-      let end = raw.length
-      while (end > 0 && raw.charCodeAt(end - 1) === 0x0d) end--
-      const line = end === raw.length ? raw : raw.slice(0, end)
+    const len = block.length
+    let start = 0
+    while (start <= len) {
+      let end = block.indexOf('\n', start)
+      while (end >= 0 && end + 1 < len) {
+        const next = block.charCodeAt(end + 1)
+        if (next !== 0x20 && next !== 0x09) break
+        end = block.indexOf('\n', end + 1)
+      }
+      const nextStart = end < 0 ? len + 1 : end + 1
+      let lineEnd = end < 0 ? len : end
+      while (lineEnd > start && block.charCodeAt(lineEnd - 1) === 0x0d) lineEnd--
+      const line = start === 0 && lineEnd === len ? block : block.slice(start, lineEnd)
+      start = nextStart
       const colon = line.indexOf(':')
-      if (colon <= 0 || /[\s]/.test(line.slice(0, colon).trimEnd())) {
+      let nameEnd = colon
+      while (nameEnd > 0 && (line.charCodeAt(nameEnd - 1) === 0x20 || line.charCodeAt(nameEnd - 1) === 0x09)) nameEnd--
+      if (colon <= 0 || nameEnd === 0 || hasWhitespace(line, nameEnd)) {
         const last = fields[fields.length - 1]
-        if (last !== undefined && /^[ \t]/.test(line))
+        const c0 = line.charCodeAt(0)
+        if (last !== undefined && (c0 === 0x20 || c0 === 0x09))
           fields[fields.length - 1] = { ...last, raw: `${last.raw}\r\n${line}` }
         continue
       }
-      fields.push({ name: line.slice(0, colon).trimEnd(), raw: line.slice(colon + 1) })
+      fields.push({ name: line.slice(0, nameEnd), raw: line.slice(colon + 1) })
     }
     return new Headers(fields, onChange)
   }
@@ -110,14 +131,20 @@ export class Headers implements HeaderEditor {
   /** The block as it goes on the wire, with the blank separator line. */
   render(): string {
     let out = ''
-    for (const f of this.#fields) out += `${f.name}:${f.raw.replace(/\r?\n/g, '\r\n')}\r\n`
+    for (const f of this.#fields) {
+      const raw = f.raw.includes('\n') ? f.raw.replace(/\r?\n/g, '\r\n') : f.raw
+      out += `${f.name}:${raw}\r\n`
+    }
     return `${out}\r\n`
   }
 }
 
 /** RFC 5322 §2.2.3 unfolding; the leading space after the colon is dropped. */
-export const unfold = (raw: string): string =>
-  raw
-    .replace(FOLD, '')
-    .replace(/^[ \t]+/, '')
-    .replace(/(?<![ \t])[ \t]+$/, '')
+export function unfold(raw: string): string {
+  const s = raw.includes('\n') ? raw.replace(FOLD, '') : raw
+  let start = 0
+  while (start < s.length && (s.charCodeAt(start) === 0x20 || s.charCodeAt(start) === 0x09)) start++
+  let end = s.length
+  while (end > start && (s.charCodeAt(end - 1) === 0x20 || s.charCodeAt(end - 1) === 0x09)) end--
+  return start === 0 && end === s.length ? s : s.slice(start, end)
+}
