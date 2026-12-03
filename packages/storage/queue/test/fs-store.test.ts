@@ -618,6 +618,31 @@ test('partitioned stores (smtp.ini nodes > 0): each leases its own share, learns
     assert.equal(await a.get(other.id), null)
   }))
 
+test('a watching store does not re-read the files it wrote or removed itself, exclusive or not', () =>
+  withDir(async ({ dir, open }) => {
+    const stat = fs.stat
+    let reads = 0
+    fs.stat = ((p: Parameters<typeof stat>[0], ...rest: unknown[]) => {
+      if (String(p).startsWith(dir)) reads++
+      return (stat as (...a: unknown[]) => unknown)(p, ...rest)
+    }) as typeof stat
+    try {
+      for (const exclusive of [true, false]) {
+        const store = await open({ exclusive, watch: true })
+        reads = 0
+        const domain = `own-${exclusive}.example`
+        for (let i = 0; i < 10; i++) await store.enqueue(request({ rcpts: [`a${i}@${domain}`], body: 'b' }))
+        const leases = await store.lease(remote(domain), 10, 60_000)
+        for (const l of leases) await store.complete(l, l.item.rcpts.map(delivered))
+        await sleep(100)
+        assert.equal(reads, 0, `exclusive=${exclusive}`)
+        await store.close()
+      }
+    } finally {
+      fs.stat = stat
+    }
+  }))
+
 test('exclusive store handles small, empty, and large (>64 KiB) bodies and closes directory fsync handle cleanly', () =>
   withDir(async ({ dir, open }) => {
     const store = await open({ exclusive: true, fsync: true, watch: false })
