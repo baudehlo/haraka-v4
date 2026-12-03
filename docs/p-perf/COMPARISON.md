@@ -72,15 +72,16 @@ mailboxes, from the start of the load to the last one; CPU is per accepted (rela
 
 | server | drain msg/s | drain s | inject msg/s | CPU ms/msg | peak MB |
 | --- | --- | --- | --- | --- | --- |
-| haraka-v4 | 7,971 (7,564–8,061) | 2.51 (2.48–2.64) |  | 0.929 (0.918–0.932) | 1,240 (1,237–1,248) |
+| haraka-v4 | 8,786 (8,467–9,079) | 2.28 (2.20–2.36) |  | 1.161 (1.043–1.182) | 1,236 (1,231–1,240) |
 | haraka-v4-nofsync | 14,771 (13,957–15,244) | 1.35 (1.31–1.43) |  | 0.937 (0.908–0.941) | 1,267 (1,254–1,279) |
 | haraka-v3 | 4,287 (3,714–4,975) | 4.67 (4.02–5.38) | 3,548 (3,505–3,612) | 0.846 (0.824–0.873) | 1,916 (1,890–1,958) |
 | postfix | 8,734 (6,568–8,753) | 2.29 (2.29–3.04) | 3,537 (3,487–3,553) | 0.718 (0.712–0.737) | 164 (161–169) |
 | kumomta | 323 (320–7,527) | 62.0 (2.66–62.6) | 2,582 (2,367–3,207) | 1.31 (0.950–1.39) | 124 (123–129) |
 | stalwart | 5,353 (4,248–7,060) | 3.74 (2.83–4.71) | 32,919 (31,293–33,332) | 0.447 (0.443–0.460) | 202 (188–222) |
 
-The durable v4 row predates a fix to the queue's directory sync (RESULTS.md, Findings 13): on another instance pair
-the fixed queue drained 18 % faster than the build measured here (8,786 vs 7,448 msg/s).
+The durable v4 row is from run hv4b-20261203T154505Z (6 drains, `main` with the queue fix of RESULTS.md Findings 13). That
+pair was slower than the one of the other v4 rows: it drained the 9,355 msg/s build at 8,615 and ran every build at
+higher CPU per message, so this row's rate and CPU are not directly comparable with the `nofsync` row.
 
 ### SMTP in → local mailbox, 4 KB, 50 sessions, 1 account
 
@@ -129,9 +130,9 @@ verifies the password hash at each LOGIN, which imaptest repeats constantly: Dov
 - **Haraka v4 against v3.** Like for like (no fsync, 16 workers each): relay 2.7× (8,879 vs 3,267 msg/s), STARTTLS 1.6×
   (3,242 vs 2,035), drain 3.4× (14,771 vs 4,287), at lower CPU on relay (1.65 vs 2.15 ms) and STARTTLS (4.05 vs 6.35 ms)
   and less memory (1.3–1.9 GB vs 1.8–2.9 GB). Even with v4's durable default, v4 beats non-syncing v3 on STARTTLS (2,279
-  vs 2,035) and drains 1.9× faster (7,971 vs 4,287), and relays at 0.85× v3's rate (2,765 vs 3,267).
-- **Against Postfix** (durable): v4 takes 2.3× the STARTTLS sessions (2,279 vs 1,002 msg/s). Postfix relays 1.38× v4's
-  durable rate (3,825 vs 2,765) and drains 1.10× faster (8,734 vs 7,971), at about 60 % of v4's CPU per relayed message
+  vs 2,035) and drains 2.0× faster (8,786 vs 4,287), and relays at 0.85× v3's rate (2,765 vs 3,267).
+- **Against Postfix** (durable): v4 takes 2.3× the STARTTLS sessions (2,279 vs 1,002 msg/s) and drains at the same rate
+  (8,786 vs 8,734). Postfix relays 1.38× v4's durable rate (3,825 vs 2,765), at about 60 % of v4's CPU per relayed message
   (1.44 vs 2.45 ms) and a sixth of its memory (214 MB vs 1.32 GB).
 - **Against KumoMTA** (durable): v4 relays 2.2× (2,765 vs 1,267), takes 1.7× the STARTTLS sessions (2,279 vs 1,362) and
   drains faster (KumoMTA's drain is bimodal here); KumoMTA uses less CPU per relayed message (2.1 vs 2.5 ms) and a tenth
@@ -152,7 +153,7 @@ verifies the password hash at each LOGIN, which imaptest repeats constantly: Dov
   not comparable (errors).
 - **Publishable:** v3 (every row), KumoMTA (relay, STARTTLS, drain), Postfix (STARTTLS), Dovecot (IMAP rate), and
   Stalwart's 1-account mailbox delivery (durable and `nofsync`, with CPU for `direct_local` and memory) and relay
-  delivery (`nofsync`). Not in v4's favour: Postfix's durable relay and drain rates, every memory and CPU comparison
+  delivery (`nofsync`); Postfix's durable drain is a tie. Not in v4's favour: Postfix's durable relay rate, every memory and CPU comparison
   with Postfix, KumoMTA and Dovecot, Stalwart's 8-account mailbox rate, CPU and memory, and Stalwart's SMTP acceptance
   rate.
 
@@ -165,8 +166,7 @@ verifies the password hash at each LOGIN, which imaptest repeats constantly: Dov
   accepted mail, a process crash cannot).
 - **Separate runs on separate instance pairs.** The competitor rows (5 repetitions) and the v4 run (3 repetitions) ran
   on different c7i.4xlarge pairs in the same AZ; the same server varied by up to a few per cent between such runs.
-  Exception: v4's durable drain is 15 % below the previous v4 run (9,355 → 7,971 msg/s, every repetition lower, CPU per
-  message −12 %) while the `nofsync` drain held (15,072 → 14,771); not yet explained.
+  v4's durable drain row is from a third pair (hv4b-20261203T154505Z), which ran the same builds about 8 % slower.
 - **Logging differs.** Haraka v3 and v4 log at `warn`; Postfix, Stalwart and Dovecot log every message at their
   defaults; KumoMTA writes no delivery logs. This favours Haraka and KumoMTA. (v4 at `info`: +3–10 % CPU per message,
   RESULTS.md.)
