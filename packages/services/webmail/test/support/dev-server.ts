@@ -95,6 +95,7 @@ export async function devServer(opts: DevServerOptions = {}): Promise<DevServer>
       const a = fake.account()
       return Response.json({
         outbox: fake.outbox,
+        pushStreams: fake.openStreams,
         vacation: a.vacation,
         identities: [...a.identities.values()],
         emails: [...a.emails.values()].map((e) => ({

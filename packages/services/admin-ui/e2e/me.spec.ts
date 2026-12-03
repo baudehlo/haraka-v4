@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { totpNow } from '../test/support/totp.ts'
-import { newUser, signIn, watchErrors } from './support.ts'
+import { newUser, signIn, watchErrors, withFrozenClock } from './support.ts'
 
 test('self-service: app password, TOTP enrol and disable, password change', async ({ page }) => {
   const errors = watchErrors(page)
@@ -32,12 +32,14 @@ test('self-service: app password, TOTP enrol and disable, password change', asyn
   await two.getByLabel('Code from the app').fill('000000')
   await two.getByRole('button', { name: 'Turn on' }).click()
   await expect(two.getByRole('alert')).toContainText('Wrong')
-  await two.getByLabel('Code from the app').fill(totpNow(key, -1))
-  await two.getByRole('button', { name: 'Turn on' }).click()
-  await expect(two.getByText('on', { exact: true })).toBeVisible()
-  await two.getByLabel('Code to turn it off').fill(totpNow(key))
-  await two.getByRole('button', { name: 'Turn off' }).click()
-  await expect(two.getByText('off', { exact: true })).toBeVisible()
+  await withFrozenClock(async (at) => {
+    await two.getByLabel('Code from the app').fill(totpNow(key, -1, at))
+    await two.getByRole('button', { name: 'Turn on' }).click()
+    await expect(two.getByText('on', { exact: true })).toBeVisible()
+    await two.getByLabel('Code to turn it off').fill(totpNow(key, 0, at))
+    await two.getByRole('button', { name: 'Turn off' }).click()
+    await expect(two.getByText('off', { exact: true })).toBeVisible()
+  })
 
   // password change: a wrong current password is refused; the new one signs in
   const pw = page.getByRole('region', { name: 'Change password' })

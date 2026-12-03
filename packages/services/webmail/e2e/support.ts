@@ -7,6 +7,7 @@ export async function reset(request: APIRequestContext, count = 60): Promise<voi
 
 export interface ServerState {
   outbox: { from: string; rcpt: string[]; subject: string }[]
+  pushStreams: number
   vacation: Record<string, unknown>
   identities: Record<string, unknown>[]
   emails: {

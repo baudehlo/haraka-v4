@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { clockServiceRef, createServer, dnsServiceRef, type LogRecord, type Server } from 'haraka'
+import { TestClock } from './clock.ts'
 import { Zone } from './zone.ts'
 
 const here = (f: string) => fileURLToPath(new URL(f, import.meta.url))
@@ -18,8 +19,7 @@ export interface Suite {
   readonly smtp: { readonly mx: number; readonly submission: number }
   readonly zone: Zone
   readonly logs: LogRecord[]
-  /** The server's clock: `freeze` stops it at `at`, `run` restarts it at the real time. */
-  readonly clock: { freeze(at: number): void; run(): void }
+  readonly clock: TestClock
   close(): Promise<void>
 }
 
@@ -44,17 +44,7 @@ export async function startSuite(opts: SuiteOptions = {}): Promise<Suite> {
   const tmp = opts.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-admin-ui-'))
   const logs: LogRecord[] = []
   const zone = new Zone()
-  let frozen: number | null = null
-  const clock = {
-    now: () => frozen ?? Date.now(),
-    monotonic: () => performance.now(),
-    freeze: (at: number) => {
-      frozen = at
-    },
-    run: () => {
-      frozen = null
-    },
-  }
+  const clock = new TestClock()
   let server: Server | undefined
   try {
     server = await createServer({

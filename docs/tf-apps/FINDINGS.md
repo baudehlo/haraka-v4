@@ -38,12 +38,12 @@ Checked and left:
 - `groupware` tests: fixed dates are inputs only; expansion takes explicit windows and zones.
 - `acme-client.test.ts` abort and poll timeouts drive faults that never finish, so the result does not depend on speed.
 
-## Playwright specs (reviewed, not run, not changed)
+## Playwright specs (follow-up)
 
-| File | Class | Cause | Suggested fix |
+| File | Class | Cause | Fix |
 |---|---|---|---|
-| `webmail/e2e/mail.spec.ts:182` | 1 | `waitForTimeout(300)` for the push stream to open. | Expose the open state (a data attribute set in `onOpen`) and wait for it. |
-| `webmail/e2e/shots/webmail.shots.ts:156` | 1 | `waitForTimeout(300)` for the drawer animation. | `reducedMotion: 'reduce'`, or wait for `transitionend`. |
-| `webmail/e2e/perf.spec.ts:47-48` | 2 | Frame-time thresholds (p50 < 20 ms, p95 < 34 ms). | Report only, or keep to the perf job. |
-| `webmail/e2e/settings.spec.ts:28,34` | 4 | Host time zone (the config sets no `timezoneId`); the loose regex fails east of UTC+9. | `test.use({ timezoneId })` and an exact value. |
-| `admin-ui/e2e/auth.spec.ts:34,48,59`, `me.spec.ts:35,38` | 3 | TOTP codes from the wall clock (as `clients.test.ts` above). | A `/__test` hook that freezes the injected clock. |
+| `webmail/e2e/mail.spec.ts:182` | 1 | `waitForTimeout(300)` for the push stream to open. | `/__test/state` reports `pushStreams` (open event sources of the fake); the test polls it before delivering. |
+| `webmail/e2e/shots/webmail.shots.ts:156` | 1 | `waitForTimeout(300)` for the drawer animation. | Waits for `document.getAnimations()` to finish. |
+| `webmail/e2e/perf.spec.ts:47-48` | 2 | Frame-time thresholds (p50 < 20 ms, p95 < 34 ms) failed on a loaded machine. | Moved out of pass/fail: still written to `test-results/perf.json` and the test annotation. The DOM-size and on-demand loading checks stay. |
+| `webmail/e2e/settings.spec.ts:28,34` | 4 | Host time zone (no `timezoneId`); the loose regex fails east of UTC+9. | The vacation test runs in `Europe/Berlin` and expects `2026-12-07T08:00:00Z`; after a reload the field shows `09:00` again. |
+| `admin-ui/e2e/auth.spec.ts:34,48,59`, `me.spec.ts:35,38` | 3 | TOTP codes from the wall clock. | `test/support/clock.ts` `TestClock` is the suite's clock service; `/__test/clock` (test hooks) freezes and restarts it; `withFrozenClock` in `e2e/support.ts` wraps each TOTP sequence. |
