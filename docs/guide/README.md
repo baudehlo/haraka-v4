@@ -8,7 +8,7 @@ and an admin UI at `/admin`. The key design decisions, and how to change each on
 
 ### Quickstart
 
-Node 24.12 or later. From a checkout:
+Node 24.22 or later. From a checkout:
 
 ```sh
 npm ci

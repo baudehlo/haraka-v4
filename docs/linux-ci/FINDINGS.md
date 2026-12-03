@@ -25,7 +25,7 @@ with the host Docker socket and host network; Node 24.12.0, 24.23 and 26.14. `np
 | `test/bench/harness.test.ts` | Fake targets used fixed ports 30000-49990, inside the Linux ephemeral range (32768-60999); under the full suite one was taken and the scenario timed out. | Ports from a port-0 bind; the `dead` target listens on nothing. |
 | `test/bench/smtpgen.test.ts` | Expected 1000 messages to take over 50 ms; Linux loopback is faster. | No message cap: only the deadline can end the session. |
 
-## Open: the Node 24.12.0 floor (`engines`, CI matrix)
+## Node 24.12.0 floor: raised to 24.22 (`engines`, CI matrix)
 
 After the `$return` fix, `npm run ci` on Node 24.12.0 fails these; Linux plays no part. Passing from:
 
@@ -35,7 +35,7 @@ After the `$return` fix, `npm run ci` on Node 24.12.0 fails these; Linux plays n
 | `haraka/test/certs-operator.test.ts` "SNI from the service cert store" | A cert-store SNI certificate is not served; cause not traced. | 24.20.0 |
 | `jmap/test/push/vapid.test.ts` "rejects malformed keys" | `createPrivateKey` accepts a JWK whose x/y do not match d, so a mismatched VAPID key pair signs. | after 24.20.0 (24.22 passes) |
 
-Raise the floor to 24.22, or fix each (a windows-1252 table, ECDH-derived public key check, trace the SNI case).
+Decision (Matt, 2026-12-03): the floor is now Node 24.22; no workarounds for fixed Node bugs.
 
 ## Container artefacts (no change)
 

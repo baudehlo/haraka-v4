@@ -24,7 +24,7 @@ for (const pkg of packages) {
 test('every workspace package declares the engine floor and ESM', () => {
   for (const pkg of packages) {
     assert.equal(pkg.type, 'module', pkg.name)
-    assert.equal(pkg.engines?.node, '>=24.12', pkg.name)
+    assert.equal(pkg.engines?.node, '>=24.22', pkg.name)
     assert.equal(pkg.license, 'MIT', pkg.name)
   }
 })

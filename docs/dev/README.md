@@ -41,7 +41,7 @@ Globs cannot, so a new group directory must also be added to: the `test` script 
   `tsconfig.build.json` plus one `tsconfig.build.json` per package each emit `dist/`.
 - **TypeScript 7.0.** Only the `tsc` CLI is used (type-check and emit); no tooling is built on the TypeScript compiler
   API, which 7.0 does not ship.
-- `@types/node` is pinned to 24.x, the engine floor, so code cannot use APIs newer than Node 24.12.
+- `@types/node` is pinned to 24.x, the engine floor, so code cannot use APIs newer than Node 24.22.
 - Build gap: a package that imports another workspace package resolves the other's `src/*.ts`, which is outside its
   `rootDir`. When the first such import lands, add an exports condition (`"types"`/`"default"` to `dist`, a
   development condition to `src`).

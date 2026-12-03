@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- change: require Node 24.22
 - fix(queue): skip non-files in the queue directory
 - fix(mtahooks): allow net for scanners on Node 25+
 - fix(bench): read Linux CPU time from /proc

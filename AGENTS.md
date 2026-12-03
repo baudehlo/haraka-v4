@@ -138,7 +138,7 @@ Design: `/Users/matt/Dev/research/haraka-v4-2026/` (00-RECOMMENDATION.md, 07, 08
 ### Code
 
 - TypeScript in the erasable subset (`erasableSyntaxOnly`, `verbatimModuleSyntax`): no `enum`, `namespace` or
-  parameter properties. ESM only. Node `>=24.12` runs `.ts` in the repo by type stripping; there is no build step for
+  parameter properties. ESM only. Node `>=24.22` runs `.ts` in the repo by type stripping; there is no build step for
   development.
 - `npm run typecheck` is `tsc --noEmit`. Use the `tsc` CLI only; never build tooling on the TypeScript compiler API.
 - Published packages ship `.js` + `.d.ts` from `npm run build` (Node does not strip types under `node_modules`).
