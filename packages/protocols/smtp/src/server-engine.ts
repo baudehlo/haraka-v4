@@ -746,8 +746,9 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
             this.#emit(b.subarray(seg, pos))
             return pos + 3
           }
-          // RFC 5321 §4.5.2: a line-start dot followed by more text loses the dot
-          if (b[pos + 1] !== LF) {
+          // RFC 5321 §4.5.2: a line-start dot followed by more text loses the dot; one followed by a bare CR or LF
+          // is a line of its own
+          if (b[pos + 1] !== LF && b[pos + 1] !== CR) {
             this.#emit(b.subarray(seg, pos))
             seg = pos + 1
           }
