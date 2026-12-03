@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(deliver): add opt-in direct_local fast path
+- perf(auth,deliver): dedup directory & refusal checks
+- perf(smtp): fast single-line reply & rule index
+- perf(haraka): O(1) rcpt lookup & empty jsonNotes
+- perf(outbound): reusable timer & pool-first reuse
+
 - fix(search-fts5): bound trigram queries & IPC
 - fix(outbound): cap MTA-STS cache & TLS-RPT fan-out
 - fix(mailauth): enforce ARC min_bits & SPF timeout
