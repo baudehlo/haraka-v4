@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { bounded } from '@haraka/testing'
 import { JmapError } from '../src/jmap/client.ts'
 import type { Email, StateChange } from '../src/jmap/types.ts'
 import { applyPatch, applyQueryChanges, errorText, inversePatch, MailModel, PAGE } from '../src/state/mail.ts'
@@ -351,14 +352,17 @@ describe('MailModel', () => {
 
   test('search views: free text, in:, and errors', async () => {
     await m.setView({ mailboxId: box('inbox'), search: 'report' })
-    await new Promise<void>((resolve) => {
-      if (m.row(0)?.snippet) return resolve()
-      const off = m.store.subscribe(() => {
-        if (m.row(0)?.snippet === undefined) return
-        off()
-        resolve()
-      })
-    })
+    await bounded(
+      new Promise<void>((resolve) => {
+        if (m.row(0)?.snippet) return resolve()
+        const off = m.store.subscribe(() => {
+          if (m.row(0)?.snippet === undefined) return
+          off()
+          resolve()
+        })
+      }),
+      'the first search snippet',
+    )
     assert.match(`${m.row(0)?.snippet?.subject ?? ''} ${m.row(0)?.snippet?.preview ?? ''}`, /<mark>report<\/mark>/i)
     await m.setView({ mailboxId: box('inbox'), search: 'from:carol' })
     assert.ok(m.state.list.total > 0)

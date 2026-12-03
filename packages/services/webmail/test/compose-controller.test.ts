@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { bounded } from '@haraka/testing'
 import { emptyDraft, replyDraft } from '../src/compose.ts'
 import { ComposeController, type Timers } from '../src/state/compose.ts'
 import { MailModel } from '../src/state/mail.ts'
@@ -29,13 +30,16 @@ class ManualTimers implements Timers {
 /** Resolves when the controller's state satisfies `ok`: no wall-clock waits. */
 function until(c: ComposeController, ok: (s: ComposeController['state']) => boolean): Promise<void> {
   if (ok(c.state)) return Promise.resolve()
-  return new Promise((resolve) => {
-    const off = c.store.subscribe(() => {
-      if (!ok(c.state)) return
-      off()
-      resolve()
-    })
-  })
+  return bounded(
+    new Promise((resolve) => {
+      const off = c.store.subscribe(() => {
+        if (!ok(c.state)) return
+        off()
+        resolve()
+      })
+    }),
+    'the compose state',
+  )
 }
 
 describe('ComposeController', () => {

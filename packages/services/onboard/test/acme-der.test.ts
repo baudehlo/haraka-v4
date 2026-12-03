@@ -119,7 +119,9 @@ describe('acme test CA (reuses the DER writer for TBSCertificate)', () => {
     assert.equal(ca.certificate.ca, true)
     assert.ok(ca.certificate.verify(ca.certificate.publicKey))
     const key = generateCertKey()
-    const leaf = new X509Certificate(ca.issue(key, ['a.example', 'b.example'], Date.now(), Date.UTC(2051, 0, 1)))
+    const leaf = new X509Certificate(
+      ca.issue(key, ['a.example', 'b.example'], Date.UTC(2026, 0, 1), Date.UTC(2051, 0, 1)),
+    )
     assert.ok(leaf.verify(ca.certificate.publicKey))
     assert.ok(leaf.checkIssued(ca.certificate))
     assert.ok(leaf.checkPrivateKey(key))

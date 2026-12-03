@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { closedPort } from '@haraka/testing'
 import { AuthClient, AuthError } from '../src/auth.ts'
 import { JmapError } from '../src/jmap/client.ts'
 import { formatRoute, parseRoute } from '../src/routes.ts'
@@ -13,6 +14,7 @@ import {
 } from '../src/state/settings.ts'
 import { cookieFetch } from './support/http.ts'
 import { fixture } from './support/fixture.ts'
+import { inZone } from './support/zone.ts'
 
 test('identity and vacation settings round trip through JMAP', async () => {
   const f = await fixture(1)
@@ -81,11 +83,16 @@ test('getVacation with an empty list', async () => {
 test('datetime-local conversions', () => {
   assert.equal(toUtcDate(''), null)
   assert.equal(toUtcDate('garbage'), null)
-  assert.match(toUtcDate('2026-12-01T09:30') ?? '', /^2026-12-0\dT\d\d:30:00Z$/)
   assert.equal(fromUtcDate(null), '')
   assert.equal(fromUtcDate('2026-12-01T09:30:00Z', 0), '2026-12-01T09:30')
   assert.equal(fromUtcDate('2026-12-01T09:30:00Z', -60), '2026-12-01T10:30')
-  assert.equal(typeof fromUtcDate('2026-12-01T09:30:00Z'), 'string')
+  inZone('Europe/Berlin', () => {
+    assert.equal(toUtcDate('2026-12-01T09:30'), '2026-12-01T08:30:00Z')
+    assert.equal(toUtcDate('2026-07-01T09:30'), '2026-07-01T07:30:00Z')
+    // each date at its own offset, whatever the offset today
+    assert.equal(fromUtcDate('2026-12-01T08:30:00Z'), '2026-12-01T09:30')
+    assert.equal(fromUtcDate('2026-07-01T07:30:00Z'), '2026-07-01T09:30')
+  })
 })
 
 test('AuthClient: session, login, CSRF header, logout', async () => {
@@ -149,7 +156,7 @@ test('AuthClient error statuses', async () => {
   )
   await assert.rejects(at(502).session(), /answered 502/)
   await new AuthClient('/auth', { fetch: async () => Promise.reject(new Error('down')) }).logout()
-  const real = new AuthClient('http://127.0.0.1:1/auth')
+  const real = new AuthClient(`http://127.0.0.1:${await closedPort()}/auth`)
   await assert.rejects(real.session())
 })
 

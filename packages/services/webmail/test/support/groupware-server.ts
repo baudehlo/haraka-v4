@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { createServer, type Server } from 'haraka'
+import { clockServiceRef, createServer, type Server } from 'haraka'
 import { JmapClient } from '../../src/jmap/client.ts'
 
 export const USER = { username: 'alice@cal.test', password: 'alice-cal-password' }
@@ -9,6 +9,8 @@ export const BOB = { username: 'bob@cal.test', password: 'bob-cal-password' }
 
 export interface GroupwareServer {
   readonly url: string
+  /** The server's clock (calendar indexing and CalendarAlerts read it); `freeze` stops it at `at`. */
+  readonly clock: { now(): number; freeze(at: number): void }
   /** A client signed in with HTTP Basic (alice unless told), connected. */
   client(user?: { readonly username: string; readonly password: string }): Promise<JmapClient>
   close(): Promise<void>
@@ -37,6 +39,14 @@ const FILES: Readonly<Record<string, string>> = {
  * groupware store), @haraka/dav (the scheduler: iTIP between local accounts) and @haraka/mcp (an OAuth resource, so apps can be connected), on an OS-chosen port. Its temp directory goes on close.
  */
 export async function startGroupware(): Promise<GroupwareServer> {
+  let frozen: number | null = null
+  const clock = {
+    now: () => frozen ?? Date.now(),
+    monotonic: () => performance.now(),
+    freeze: (at: number) => {
+      frozen = at
+    },
+  }
   const root = await mkdtemp(path.join(tmpdir(), 'webmail-gw-'))
   try {
     const dir = path.join(root, 'config')
@@ -46,11 +56,12 @@ export async function startGroupware(): Promise<GroupwareServer> {
       path.join(dir, 'auth.ini'),
       `[main]\nplaintext_without_tls=true\nscrypt_cost=10\n[directory]\npath=${root}/directory.sqlite\n[bootstrap]\naccounts=config/accounts.json\n`,
     )
-    const server: Server = await createServer({ config: { dir } })
+    const server: Server = await createServer({ config: { dir }, services: [{ ref: clockServiceRef, impl: clock }] })
     await server.listen()
     const url = `http://127.0.0.1:${server.http?.port}`
     return {
       url,
+      clock,
       client: async (user = USER) => {
         const auth = `Basic ${Buffer.from(`${user.username}:${user.password}`).toString('base64')}`
         const c = new JmapClient({ sessionUrl: `${url}/.well-known/jmap`, headers: () => ({ authorization: auth }) })

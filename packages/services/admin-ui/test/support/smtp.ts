@@ -1,4 +1,5 @@
 import net from 'node:net'
+import { bounded } from '@haraka/testing'
 
 export interface Mail {
   readonly port: number
@@ -26,7 +27,7 @@ export async function sendMail(m: Mail): Promise<string> {
       waiters.shift()?.(reply)
     }
   })
-  const reply = () => new Promise<string>((resolve) => waiters.push(resolve))
+  const reply = () => bounded(new Promise<string>((resolve) => waiters.push(resolve)), 'an SMTP reply')
   const send = async (line: string, ok: RegExp) => {
     const r = reply()
     socket.write(`${line}\r\n`)

@@ -35,7 +35,7 @@ describe('pebble black-box runner (pure parts)', () => {
 
   it('summarises a chain and an error', () => {
     const ca = createTestCa('Summary CA')
-    const leaf = ca.issue(generateCertKey(), ['a.example'], Date.now(), Date.UTC(2030, 0, 1))
+    const leaf = ca.issue(generateCertKey(), ['a.example'], Date.UTC(2026, 0, 1), Date.UTC(2030, 0, 1))
     const chain = describeChain(leaf + ca.pem)
     assert.equal(chain.length, 2)
     assert.equal(chain[0]?.san, 'DNS:a.example')

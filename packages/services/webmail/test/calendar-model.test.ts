@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it, test } from 'node:test'
+import { bounded } from '@haraka/testing'
 import { newForm, formOf } from '../src/cal/event-form.ts'
 import { localMs as L, toLocal, toDate } from '../src/cal/time.ts'
 import type { CalendarEvent } from '../src/cal/types.ts'
@@ -410,42 +411,39 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
 
   it('receives CalendarAlert pushes on the event source', async () => {
     const calendarId = m.defaultCalendar()?.id as string
-    const start = Math.ceil(Date.now() / 1000) * 1000 + 63_000
-    const created = (await client.call('CalendarEvent/set', {
+    // Frozen before the event exists, so the alert time is after wherever the server's watch starts
+    const created = Math.ceil(server.clock.now() / 1000) * 1000
+    server.clock.freeze(created)
+    const due = created + 60_000
+    const set = (await client.call('CalendarEvent/set', {
       create: {
         a: {
           calendarIds: { [calendarId]: true },
           title: 'Soon',
-          start: toLocal(start),
+          start: toLocal(due + 60_000),
           timeZone: 'Etc/UTC',
           duration: 'PT1H',
           alerts: { soon: { '@type': 'Alert', trigger: { '@type': 'OffsetTrigger', offset: '-PT1M' } } },
         },
       },
     })) as { created: { a: { id: string } } }
+    const eventId = set.created.a.id
     const ac = new AbortController()
-    const got = new Promise<unknown>((resolve) => {
+    const got = new Promise<Record<string, unknown>>((resolve) => {
       client
         .push(() => {}, ac.signal, {
           onEvent: (event, data) => {
-            if (event === 'calendarAlert') resolve(data)
+            if (event === 'calendarAlert') resolve(data as Record<string, unknown>)
           },
         })
         .catch(() => {})
     })
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const data = (await Promise.race([
-      got,
-      new Promise((r) => {
-        timer = setTimeout(r, 15_000, null)
-      }),
-    ]).finally(() => clearTimeout(timer))) as Record<string, unknown>
-    ac.abort()
-    assert.deepEqual(
-      [data?.['@type'], data?.calendarEventId, data?.alertId],
-      ['CalendarAlert', created.created.a.id, 'soon'],
-    )
-    await client.call('CalendarEvent/set', { destroy: [created.created.a.id] })
+    // A watch that starts from here fires at once; one that already started fires on the change below
+    server.clock.freeze(due)
+    await client.call('CalendarEvent/set', { update: { [eventId]: { description: 'now due' } } })
+    const data = await bounded(got, 'the calendarAlert push').finally(() => ac.abort())
+    assert.deepEqual([data['@type'], data.calendarEventId, data.alertId], ['CalendarAlert', eventId, 'soon'])
+    await client.call('CalendarEvent/set', { destroy: [eventId] })
   })
 
   it('seriesPatch leaves a series without overrides alone', () => {
