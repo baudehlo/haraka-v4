@@ -12,6 +12,8 @@ export interface InstalledPackage {
 
 interface LockEntry {
   link?: boolean
+  version?: string
+  license?: string
   /** `devOptional` packages are also optional deps of production code, so only `dev` counts as dev-only */
   dev?: boolean
 }
@@ -31,19 +33,21 @@ export function licenceOf(manifest: Manifest): string {
 }
 
 /**
- * Walks the installed tree as npm recorded it in node_modules/.package-lock.json (falling back to package-lock.json),
- * and reads each licence from the package.json on disk: that is the code that actually runs.
+ * Walks every package in package-lock.json and reads each licence from the package.json on disk (the code that
+ * actually runs). Optional packages for other platforms are not installed here; their licence comes from the lock, so
+ * the record is the same on every OS and CPU.
  */
 export function installedPackages(root = process.cwd()): InstalledPackage[] {
-  const hidden = path.join(root, 'node_modules', '.package-lock.json')
-  const lockFile = fs.existsSync(hidden) ? hidden : path.join(root, 'package-lock.json')
-  const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8')) as { packages: Record<string, LockEntry> }
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8')) as {
+    packages: Record<string, LockEntry>
+  }
   const out: InstalledPackage[] = []
   for (const [rel, entry] of Object.entries(lock.packages)) {
     if (!rel.includes('node_modules/') || entry.link) continue
     const manifestFile = path.join(root, rel, 'package.json')
-    if (!fs.existsSync(manifestFile)) continue
-    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as Manifest
+    const manifest: Manifest = fs.existsSync(manifestFile)
+      ? JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
+      : { version: entry.version, license: entry.license }
     const name = manifest.name ?? rel.slice(rel.lastIndexOf('node_modules/') + 'node_modules/'.length)
     out.push({
       name,

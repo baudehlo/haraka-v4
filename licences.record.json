@@ -2,13 +2,115 @@
   "@biomejs/biome": [
     "MIT OR Apache-2.0"
   ],
+  "@biomejs/cli-android-arm64": [
+    "MIT OR Apache-2.0"
+  ],
+  "@biomejs/cli-android-x64": [
+    "MIT OR Apache-2.0"
+  ],
   "@biomejs/cli-darwin-arm64": [
+    "MIT OR Apache-2.0"
+  ],
+  "@biomejs/cli-darwin-x64": [
+    "MIT OR Apache-2.0"
+  ],
+  "@biomejs/cli-linux-arm64": [
+    "MIT OR Apache-2.0"
+  ],
+  "@biomejs/cli-linux-arm64-musl": [
+    "MIT OR Apache-2.0"
+  ],
+  "@biomejs/cli-linux-x64": [
+    "MIT OR Apache-2.0"
+  ],
+  "@biomejs/cli-linux-x64-musl": [
+    "MIT OR Apache-2.0"
+  ],
+  "@biomejs/cli-win32-arm64": [
+    "MIT OR Apache-2.0"
+  ],
+  "@biomejs/cli-win32-x64": [
     "MIT OR Apache-2.0"
   ],
   "@dual-bundle/import-meta-resolve": [
     "MIT"
   ],
+  "@esbuild/aix-ppc64": [
+    "MIT"
+  ],
+  "@esbuild/android-arm": [
+    "MIT"
+  ],
+  "@esbuild/android-arm64": [
+    "MIT"
+  ],
+  "@esbuild/android-x64": [
+    "MIT"
+  ],
   "@esbuild/darwin-arm64": [
+    "MIT"
+  ],
+  "@esbuild/darwin-x64": [
+    "MIT"
+  ],
+  "@esbuild/freebsd-arm64": [
+    "MIT"
+  ],
+  "@esbuild/freebsd-x64": [
+    "MIT"
+  ],
+  "@esbuild/linux-arm": [
+    "MIT"
+  ],
+  "@esbuild/linux-arm64": [
+    "MIT"
+  ],
+  "@esbuild/linux-ia32": [
+    "MIT"
+  ],
+  "@esbuild/linux-loong64": [
+    "MIT"
+  ],
+  "@esbuild/linux-mips64el": [
+    "MIT"
+  ],
+  "@esbuild/linux-ppc64": [
+    "MIT"
+  ],
+  "@esbuild/linux-riscv64": [
+    "MIT"
+  ],
+  "@esbuild/linux-s390x": [
+    "MIT"
+  ],
+  "@esbuild/linux-x64": [
+    "MIT"
+  ],
+  "@esbuild/netbsd-arm64": [
+    "MIT"
+  ],
+  "@esbuild/netbsd-x64": [
+    "MIT"
+  ],
+  "@esbuild/openbsd-arm64": [
+    "MIT"
+  ],
+  "@esbuild/openbsd-x64": [
+    "MIT"
+  ],
+  "@esbuild/openharmony-arm64": [
+    "MIT"
+  ],
+  "@esbuild/sunos-x64": [
+    "MIT"
+  ],
+  "@esbuild/win32-arm64": [
+    "MIT"
+  ],
+  "@esbuild/win32-ia32": [
+    "MIT"
+  ],
+  "@esbuild/win32-x64": [
     "MIT"
   ],
   "@exodus/bytes": [
@@ -98,7 +200,64 @@
   "@types/trusted-types": [
     "MIT"
   ],
+  "@typescript/typescript-aix-ppc64": [
+    "Apache-2.0"
+  ],
   "@typescript/typescript-darwin-arm64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-darwin-x64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-freebsd-arm64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-freebsd-x64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-linux-arm": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-linux-arm64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-linux-loong64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-linux-mips64el": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-linux-ppc64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-linux-riscv64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-linux-s390x": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-linux-x64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-netbsd-arm64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-netbsd-x64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-openbsd-arm64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-openbsd-x64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-sunos-x64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-win32-arm64": [
+    "Apache-2.0"
+  ],
+  "@typescript/typescript-win32-x64": [
     "Apache-2.0"
   ],
   "@xmldom/xmldom": [
@@ -551,7 +710,19 @@
   "recheck-jar": [
     "MIT"
   ],
+  "recheck-linux-arm64": [
+    "MIT"
+  ],
+  "recheck-linux-x64": [
+    "MIT"
+  ],
   "recheck-macos-arm64": [
+    "MIT"
+  ],
+  "recheck-macos-x64": [
+    "MIT"
+  ],
+  "recheck-windows-x64": [
     "MIT"
   ],
   "redis": [

@@ -1,7 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import path from 'node:path'
 import { satisfies, SpdxError } from '../../tools/licences/spdx.ts'
 import { installedPackages, licenceOf, type InstalledPackage } from '../../tools/licences/tree.ts'
 import { allowedFor, buildRecord, check, loadPolicy, main, type Policy } from '../../tools/licences/check.ts'
@@ -41,7 +40,7 @@ describe('installed tree', () => {
     assert.equal(licenceOf({}), 'UNKNOWN')
   })
 
-  it('walks the hidden lockfile, nested and scoped packages, and skips links and missing dirs', () => {
+  it('walks package-lock.json, nested and scoped packages, skips links, and takes uninstalled licences from the lock', () => {
     const root = tmpDir('lic')
     const lock = {
       packages: {
@@ -50,12 +49,12 @@ describe('installed tree', () => {
         'node_modules/@s/b': {},
         'node_modules/@s/b/node_modules/c': { devOptional: true },
         'node_modules/linked': { link: true },
-        'node_modules/gone': {},
+        'node_modules/other-platform': { version: '1.2.3', license: 'MIT', dev: true },
         'node_modules/noname': {},
       },
     }
     writeTree(root, {
-      'node_modules/.package-lock.json': JSON.stringify(lock),
+      'package-lock.json': JSON.stringify(lock),
       'node_modules/a/package.json': JSON.stringify({ name: 'a', version: '1.0.0', license: 'MIT' }),
       'node_modules/@s/b/package.json': JSON.stringify({ name: '@s/b', version: '2.0.0', license: 'GPL-3.0' }),
       'node_modules/@s/b/node_modules/c/package.json': JSON.stringify({ name: 'c', version: '3.0.0', license: 'ISC' }),
@@ -68,11 +67,9 @@ describe('installed tree', () => {
         ['a', '1.0.0', 'MIT', true],
         ['c', '3.0.0', 'ISC', false],
         ['noname', '0.0.0', 'UNKNOWN', false],
+        ['other-platform', '1.2.3', 'MIT', true],
       ],
     )
-    fs.rmSync(path.join(root, 'node_modules/.package-lock.json'))
-    writeTree(root, { 'package-lock.json': JSON.stringify(lock) })
-    assert.equal(installedPackages(root).length, 4)
   })
 
   it('reads this repo', () => {
@@ -137,7 +134,7 @@ describe('licences CLI', () => {
   const setup = (licence: string) => {
     const root = tmpDir('licmain')
     writeTree(root, {
-      'node_modules/.package-lock.json': JSON.stringify({ packages: { 'node_modules/a': {} } }),
+      'package-lock.json': JSON.stringify({ packages: { 'node_modules/a': {} } }),
       'node_modules/a/package.json': JSON.stringify({ name: 'a', version: '1.0.0', license: licence }),
       'policy.json': JSON.stringify({ allow: ['MIT'], devOnly: [] }),
       'exceptions.json': '[]',
