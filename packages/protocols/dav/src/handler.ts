@@ -506,7 +506,11 @@ export function createDavHandler(opts: DavHandlerOptions): DavHandler {
         )
         return own
       },
-      principalOf: async (account) => (await opts.principalOf?.(account, signal)) ?? null,
+      principalOf: async (account) => {
+        const found = (await opts.principalOf?.(account, signal)) ?? null
+        if (found === null) return null
+        return (found.tenant ?? null) === (await actor()).tenant ? found : null
+      },
       mounts: (kind) => (mounts[kind] ??= mountsOf(req, opts.sharing(), actor, kind)),
       actor,
       sharing: opts.sharing(),

@@ -18,7 +18,7 @@ runner executes in the server process inside the local delivery step; ManageSiev
   `NotifyMethodHandler`), extlists (incl. `redirect :list`), redirect-dsn (`:notify`, `:ret`), ihave, environment,
   foreverypart, mime, replace, enclose, extracttext, imapsieve, and the comparators `i;octet`, `i;ascii-casemap`,
   `i;ascii-numeric`, `i;unicode-casemap`.
-- Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth and variable length; `:regex` and
+- Limits on script bytes, nesting, tokens, steps, redirects, actions, include depth, variable/string length, and edited message size; `:regex` and
   `:matches` run on RE2 (`re2js`) in linear time.
 - Delivery (`createSieveRunner`): the account's active script (cached per worker when backed by `metadataScriptStore`,
   invalidated on `metadata` `ChangeBeacon`s; released by `close()`), vacation (RFC 5230 checks, `<>` sender,

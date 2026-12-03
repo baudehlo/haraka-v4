@@ -52,10 +52,11 @@ export async function outboxPost(req: DavRequest, path: DavPath, signal: Cancell
   // Apple clients name the event being scheduled: its own time is no conflict (CalendarServer extension)
   const mask = fb[1].find((p) => p[0] === 'x-calendarserver-mask-uid')?.[3]
   const maskUid = mask === undefined ? undefined : String(mask)
+  const tenant = (await req.actor()).tenant
   const responses: XmlElement[] = []
   for (const attendee of fb[1].filter((p) => p[0] === 'attendee')) {
     const recipient = x(CAL('recipient'), {}, x(D('href'), {}, String(attendee[3])))
-    const account = await req.scheduler.localAccount(calAddress(attendee[3]), signal)
+    const account = await req.scheduler.localAccount(calAddress(attendee[3]), signal, tenant)
     if (account === null) {
       responses.push(x(CAL('response'), {}, recipient, x(CAL('request-status'), {}, '3.7;Invalid calendar user')))
       continue

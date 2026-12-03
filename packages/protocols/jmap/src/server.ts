@@ -132,6 +132,16 @@ export interface JmapServerOptions {
 
 /** How long a user's account list is trusted when no access change was announced (group memberships, SH8). */
 const ACCOUNTS_TTL_MS = 10_000
+const MAX_PUSH_CHANNELS_PER_USER = 16
+const MAX_WS_PUSH_STATES = 256
+
+function safeDecode(s: string): string | null {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return null
+  }
+}
 
 /** One authenticated user: its sharing actor and the accounts it reaches, refreshed by `watchAccess`. */
 interface UserState {
@@ -268,6 +278,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   const opening = new Map<string, Promise<JmapAccount>>()
   const inFlight = new Map<string, number>()
   const uploadsInFlight = new Map<string, number>()
+  const pushInFlight = new Map<string, number>()
   const channels = new Set<() => void>()
   let closed = false
   // calendar and address-book ACLs live in the groupware store's own sharing rows: those need the real service
@@ -806,7 +817,9 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
   }
 
   async function download(request: Request, principal: JmapPrincipal, rest: string[], signal: Cancellable) {
-    const [accountId, blobId, name] = rest.map((s) => decodeURIComponent(s))
+    const decoded = rest.map(safeDecode)
+    if (decoded.some((s) => s === null)) return problem(400, 'about:blank', 'invalid percent-encoding')
+    const [accountId, blobId, name] = decoded as (string | undefined)[]
     const account = accountId && blobId ? await mailAccount(principal, accountId, signal) : null
     if (!account || !blobId) return problem(404, 'about:blank', 'not found')
     await account.view.sync(signal)
@@ -922,14 +935,36 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     signal: Cancellable,
     client: JmapClient | undefined,
   ) {
+    const releaseSlot = acquire(pushInFlight, principal.username, MAX_PUSH_CHANNELS_PER_USER)
+    if (!releaseSlot)
+      return problem(429, 'urn:ietf:params:jmap:error:limit', 'too many concurrent push channels', {
+        limit: 'maxConcurrentPushChannels',
+      })
     const params = new URL(request.url).searchParams
     const types = (params.get('types') || '*').split(',')
     const closeAfter = params.get('closeafter') === 'state'
-    const ping = Math.min(Number(params.get('ping') ?? 0) || 0, opts.maxPingSeconds ?? 300)
-    await openAccount(principal)
+    const rawPing = Number(params.get('ping') ?? 0)
+    // RFC 8620 §7.3: ping is an UnsignedInt in seconds; fractional values < 1 s cannot arm tight timers
+    const ping =
+      Number.isFinite(rawPing) && rawPing >= 1 ? Math.min(Math.floor(rawPing), opts.maxPingSeconds ?? 300) : 0
+    try {
+      await openAccount(principal)
+    } catch (err) {
+      releaseSlot()
+      throw err
+    }
     const encoder = new TextEncoder()
     let open = true
-    let stop = () => {}
+    let slotReleased = false
+    const freeSlot = () => {
+      if (slotReleased) return
+      slotReleased = true
+      releaseSlot()
+    }
+    let stop = () => {
+      open = false
+      freeSlot()
+    }
     const stream = new ReadableStream<Uint8Array>({
       start: async (controller) => {
         const write = (event: string, data: unknown) => {
@@ -940,28 +975,34 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
           stop()
           controller.close()
         }
-        const unsubscribe = await subscribeUser(principal, types, (changed: Changed) => {
-          write('state', { '@type': 'StateChange', changed })
-          if (closeAfter) end()
-        })
-        const timer = ping > 0 ? setInterval(() => write('ping', { interval: ping }), ping * 1000) : undefined
-        // draft-ietf-jmap-calendars §6.4: the CalendarAlert pseudo-type, sent as the `calendarAlert` event
-        const stopAlerts =
-          alerts && (types.includes('*') || types.includes('CalendarAlert'))
-            ? await watchAlerts(alerts, principal, (a) => write('calendarAlert', a), log)
-            : () => {}
-        const release = holdCredentials(request, client, principal, log, end)
-        stop = () => {
-          open = false
-          unsubscribe()
-          stopAlerts()
-          release()
-          clearInterval(timer)
-          channels.delete(end)
+        try {
+          const unsubscribe = await subscribeUser(principal, types, (changed: Changed) => {
+            write('state', { '@type': 'StateChange', changed })
+            if (closeAfter) end()
+          })
+          const timer = ping > 0 ? setInterval(() => write('ping', { interval: ping }), ping * 1000) : undefined
+          // draft-ietf-jmap-calendars §6.4: the CalendarAlert pseudo-type, sent as the `calendarAlert` event
+          const stopAlerts =
+            alerts && (types.includes('*') || types.includes('CalendarAlert'))
+              ? await watchAlerts(alerts, principal, (a) => write('calendarAlert', a), log)
+              : () => {}
+          const release = holdCredentials(request, client, principal, log, end)
+          stop = () => {
+            open = false
+            unsubscribe()
+            stopAlerts()
+            release()
+            clearInterval(timer)
+            channels.delete(end)
+            freeSlot()
+          }
+          channels.add(end)
+          signal?.addEventListener('abort', end, { once: true })
+          controller.enqueue(encoder.encode(': jmap push\n\n'))
+        } catch (err) {
+          freeSlot()
+          throw err
         }
-        channels.add(end)
-        signal?.addEventListener('abort', end, { once: true })
-        controller.enqueue(encoder.encode(': jmap push\n\n'))
       },
       cancel: () => stop(),
     })
@@ -991,13 +1032,11 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
         if (request.method !== 'POST') return problem(405, 'about:blank', 'POST only')
         return await api(request, principal, log, signal)
       }
-      if (path.startsWith(`${PATHS.upload}/`))
-        return await upload(
-          request,
-          principal,
-          decodeURIComponent(path.slice(PATHS.upload.length + 1).replace(/\/$/, '')),
-          signal,
-        )
+      if (path.startsWith(`${PATHS.upload}/`)) {
+        const accountId = safeDecode(path.slice(PATHS.upload.length + 1).replace(/\/$/, ''))
+        if (accountId === null) return problem(400, 'about:blank', 'invalid percent-encoding')
+        return await upload(request, principal, accountId, signal)
+      }
       if (path.startsWith(`${PATHS.download}/`))
         return await download(request, principal, path.slice(PATHS.download.length + 1).split('/'), signal)
       if (path === PATHS.eventSource || path === `${PATHS.eventSource}/`)
@@ -1030,12 +1069,20 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
       )
       return
     }
+    const releaseSlot = acquire(pushInFlight, principal.username, MAX_PUSH_CHANNELS_PER_USER)
+    if (!releaseSlot) {
+      socket.end('HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n')
+      return
+    }
     const ws = upgradeWebSocket(req, socket, head, {
       protocols: ['jmap'],
       requireProtocol: true,
       maxMessageBytes: limits.maxSizeRequest,
     })
-    if (!ws) return
+    if (!ws) {
+      releaseSlot()
+      return
+    }
     const log = requestLog(principal)
     log.info('websocket open')
     await openAccount(principal)
@@ -1090,6 +1137,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
             (changed) => {
               for (const [id, s] of Object.entries(changed)) all[id] = { ...(all[id] ?? {}), ...s }
               const state = pushState(all)
+              if (known.size >= MAX_WS_PUSH_STATES) known.delete(known.keys().next().value as string)
               known.set(state, structuredClone(all))
               send({ '@type': 'StateChange', changed, pushState: state })
             },
@@ -1112,6 +1160,7 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     ws.on('close', () => {
       unsubscribe?.()
       release()
+      releaseSlot()
       channels.delete(end)
       log.info('websocket closed')
     })

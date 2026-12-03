@@ -11,6 +11,7 @@ export function encodeCommand(args: readonly string[]): string {
   return out
 }
 
+const MAX_RESP_BYTES = 16 << 20
 const INCOMPLETE = Symbol('incomplete')
 type Parsed = { value: RespValue; end: number } | typeof INCOMPLETE
 
@@ -30,6 +31,8 @@ function parseAt(buf: Buffer, at: number): Parsed {
     case '$': {
       const len = Number(line)
       if (len < 0) return { value: null, end: next }
+      if (!Number.isSafeInteger(len) || len > MAX_RESP_BYTES)
+        throw new RespError(`RESP bulk string too large (${len} bytes)`)
       if (buf.length < next + len + 2) return INCOMPLETE
       return { value: buf.toString('utf8', next, next + len), end: next + len + 2 }
     }
@@ -42,6 +45,7 @@ function parseAt(buf: Buffer, at: number): Parsed {
 export function createRespParser(): (chunk: Buffer) => RespValue[] {
   let buf: Buffer = Buffer.alloc(0)
   return (chunk) => {
+    if (buf.length + chunk.length > MAX_RESP_BYTES) throw new RespError('RESP reply too large')
     buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
     const values: RespValue[] = []
     let at = 0

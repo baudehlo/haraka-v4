@@ -131,4 +131,20 @@ describe('clamav check (clamd INSTREAM)', () => {
       error: 'read failed',
     })
   })
+
+  it('rejects an oversized reply from clamd without buffering unboundedly', async () => {
+    const rogue = net.createServer((socket) => {
+      socket.once('data', () => {
+        socket.write('A'.repeat(128 * 1024))
+        socket.end()
+      })
+      socket.on('error', () => undefined)
+    })
+    servers.push(rogue)
+    await new Promise<void>((resolve) => rogue.listen(0, '127.0.0.1', resolve))
+    const port = (rogue.address() as net.AddressInfo).port
+    const r = await instream({ host: '127.0.0.1', port }, new Blob(['hi']).stream(), 5000)
+    assert.equal(r.result, 'error')
+    assert.match(r.result === 'error' ? r.error : '', /too large|limit/i)
+  })
 })
