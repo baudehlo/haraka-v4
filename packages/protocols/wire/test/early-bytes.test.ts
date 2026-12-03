@@ -3,6 +3,7 @@ import tls from 'node:tls'
 import zlib from 'node:zlib'
 import { describe, it } from 'node:test'
 import type { CertStore } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { createWireDriver, type ProtocolHandler } from '../src/index.ts'
 import { captureLog, cert, Client, driverOptions, key, type LineEvent, LineEngine } from './support.ts'
 
@@ -83,8 +84,7 @@ describe('bytes that arrive before the next layer is attached', () => {
     deflate.on('data', (d: Buffer) => c.socket.write(d))
     deflate.write('ping\r\n')
     deflate.flush(zlib.constants.Z_SYNC_FLUSH)
-    for (let i = 0; i < 100 && !plain.includes('echo ping'); i++) await new Promise((r) => setTimeout(r, 20))
-    assert.match(plain, /echo ping/)
+    await waitFor(() => plain.includes('echo ping'), 'the inflated echo')
     c.socket.destroy()
     await listener.drain(100)
   })
@@ -124,8 +124,7 @@ describe('protocol trace', () => {
     c.socket.write('COMPRESS 1\r\n')
     await c.until('DEFLATE')
     c.socket.write(zlib.deflateRawSync('zipped\r\n', { finishFlush: zlib.constants.Z_SYNC_FLUSH }))
-    for (let i = 0; i < 100 && !lines.some((l) => l.includes('C: zipped')); i++)
-      await new Promise((r) => setTimeout(r, 10))
+    await waitFor(() => lines.some((l) => l.includes('C: zipped')), 'the inflated trace')
     const client = lines.filter((l) => l.includes(' C: ')).join('\n')
     assert.match(client, /C: a LOGIN \*\*\*/)
     assert.match(client, /C: PASS \*\*\*/)
@@ -139,8 +138,7 @@ describe('protocol trace', () => {
     await ours.until('HELLO')
     ours.socket.write('CLOSE\r\n')
     await ours.closed
-    for (let i = 0; i < 100 && lines.filter((l) => / closed /.test(l)).length < 2; i++)
-      await new Promise((r) => setTimeout(r, 10))
+    await waitFor(() => lines.filter((l) => / closed /.test(l)).length === 2, 'both closes')
     assert.ok(lines.some((l) => l.endsWith('closed by the peer')))
     assert.ok(lines.some((l) => l.endsWith('closed by us')))
     await listener.drain(100)
@@ -153,7 +151,8 @@ describe('handshake timeouts say what arrived', () => {
     const { log, lines } = captureLog()
     const listener = await createWireDriver().listen(
       {
-        options: { ...opts, tls: { ...opts.tls, handshakeTimeoutMs: 100 } },
+        // long enough for the partial ClientHello to arrive first, even under load
+        options: { ...opts, tls: { ...opts.tls, handshakeTimeoutMs: 1000 } },
         handler: handler(),
         reusePort: false,
         backlog: 8,

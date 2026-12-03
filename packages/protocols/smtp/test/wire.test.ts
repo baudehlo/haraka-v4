@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { describe, it } from 'node:test'
 import { createLogger, type ListenerName } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { createWireDriver } from '@haraka/wire'
 import { createServerEngine, type SmtpServerEngine, type SmtpServerEvent, type SmtpServerInput } from '../src/index.ts'
 import { ehloLines, options, r } from './support.ts'
@@ -53,15 +54,13 @@ async function flood(banner: boolean): Promise<{ buffered: number; closed: boole
     await new Promise((resolve) => client.once('connect', resolve))
     if (banner) {
       client.write('EHLO client.test\r\nMAIL FROM:<a@b.test>\r\n')
-      while (!data.includes('250 ')) await tick(5)
+      await waitFor(() => data.includes('250 '), 'the EHLO reply')
     }
     client.write('RCPT TO:<c@d.test>\r\n'.repeat(1 << 20))
-    let last = -1
-    while (engine?.buffered !== last) {
-      last = engine?.buffered ?? 0
-      await tick(100)
-    }
-    return { buffered: last, closed, clientBacklog: client.writableLength }
+    await waitFor(() => (engine?.buffered ?? 0) > HWM, 'the read high-water mark')
+    // reading has stopped: nothing more arrives
+    await tick(100)
+    return { buffered: engine?.buffered ?? 0, closed, clientBacklog: client.writableLength }
   } finally {
     client.destroy()
     await listener.drain(100)
