@@ -108,6 +108,42 @@ describe('SmtpClient edges', () => {
     c.close('done')
   })
 
+  it('settles a pending reply wait on close and on timeout (smtp_proxy quit on disconnect)', async () => {
+    const port = await rawPeer((line) => {
+      if (line.startsWith('EHLO')) return '250 hi\r\n'
+      if (/^(MAIL|RCPT)/.test(line)) return '250 ok\r\n'
+      if (line === 'DATA') return '354 go\r\n'
+      return ''
+    })
+    const settle = async (pending: Promise<unknown>): Promise<string> => {
+      let timer: NodeJS.Timeout | undefined
+      const hung = new Promise<string>((res) => {
+        timer = setTimeout(() => res('still pending'), 1500)
+      })
+      const out = await Promise.race([
+        pending.then(
+          () => 'resolved',
+          (e: Error) => e.message,
+        ),
+        hung,
+      ])
+      clearTimeout(timer)
+      return out
+    }
+    const dataPending = async () => {
+      const c = await open(port)
+      await c.command({ verb: 'MAIL', from: { raw: 'a@src.test', utf8: false }, params: {} })
+      await c.command({ verb: 'DATA' })
+      return { c, pending: c.data(body()) }
+    }
+    const quit = await dataPending()
+    await quit.c.quit()
+    assert.equal(await settle(quit.pending), 'transaction: 451 timeout waiting for the transaction reply')
+    const closed = await dataPending()
+    closed.c.close('disconnect')
+    assert.match(await settle(closed.pending), /connection lost during transaction/)
+  })
+
   it('binds the source address and times out a connect', async () => {
     const s = await startSink()
     sinks.push(s)

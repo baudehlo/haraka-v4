@@ -87,9 +87,10 @@ export interface HttpMount {
   handle(request: Request, signal: Cancellable, client?: HttpClient): Promise<Response>
   /**
    * An HTTP upgrade (RFC 8887 JMAP over WebSocket) on this prefix: the raw node:http request and socket, which a WHATWG
-   * Request cannot carry. The mount checks credentials itself; without `upgrade` the server refuses the upgrade.
+   * Request cannot carry. The mount checks credentials itself; without `upgrade` the server refuses the upgrade. A throw
+   * or rejection is logged and destroys the socket.
    */
-  upgrade?(request: IncomingMessage, socket: Duplex, head: Buffer, client?: HttpClient): void
+  upgrade?(request: IncomingMessage, socket: Duplex, head: Buffer, client?: HttpClient): void | Promise<void>
 }
 
 export interface ServiceHealth {

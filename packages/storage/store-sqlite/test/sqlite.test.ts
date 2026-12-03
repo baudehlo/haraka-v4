@@ -365,6 +365,8 @@ describe('store processes', () => {
         '9',
         '--fullfsync',
         '--no-fsync',
+        '--max-message-size',
+        '1000',
       ]),
       {
         dir: path.resolve('d'),
@@ -375,6 +377,7 @@ describe('store processes', () => {
         pageSize: 9,
         fullfsync: true,
         fsync: false,
+        maxMessageSize: 1000,
       },
     )
     assert.throws(() => parseStoreProcessArgs(['--dir', 'd']), /usage/)
@@ -439,6 +442,26 @@ describe('store processes', () => {
       assert.match(reply, /"err"/)
     } finally {
       await stop()
+      fs.rmSync(dir, { recursive: true })
+    }
+  })
+
+  it('fails the calls in flight when a store process sends an oversized frame', async () => {
+    const dir = tmp()
+    const sock = path.join(dir, 's.sock')
+    const net = await import('node:net')
+    const server = net.createServer((s) => {
+      const head = Buffer.alloc(8)
+      head.writeUInt32BE(0xffff_fff0, 0)
+      s.on('data', () => s.write(head))
+    })
+    await new Promise<void>((r) => server.listen(sock, r))
+    const client = createStoreClient({ sockets: [sock], capabilities: SQLITE_CAPABILITIES })
+    try {
+      await assert.rejects(client.createAccount(ALICE, INIT), code('STORE_UNAVAILABLE'))
+    } finally {
+      await client.close()
+      await new Promise((r) => server.close(r))
       fs.rmSync(dir, { recursive: true })
     }
   })

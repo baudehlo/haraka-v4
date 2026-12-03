@@ -64,6 +64,30 @@ export function copyConfig(v: unknown): unknown {
   return out
 }
 
+interface Location {
+  readonly key: string
+  readonly dirs: readonly string[]
+  readonly files: readonly string[]
+}
+
+const located = new Map<string, Location>()
+
+/** The config directories and files for `name`, validated once per directory pair and name (get() is hot). */
+function locate(cfg: ConfigLike, name: string): Location {
+  const raw = `${cfg.root_path}\0${cfg.overrides_path ?? ''}\0${name}`
+  let where = located.get(raw)
+  if (where === undefined) {
+    const dirs = [cfg.root_path, cfg.overrides_path]
+      .filter((d): d is string => d !== undefined)
+      .map((d) => path.resolve(d))
+    // Validate relative config names before probing the filesystem or recording watchers
+    const files = dirs.map((d) => safeConfigPath(d, name))
+    where = { key: files.join('\0'), dirs, files }
+    located.set(raw, where)
+  }
+  return where
+}
+
 /**
  * Keeps haraka-config's get() results in memory. For a missing file haraka-config re-arms its watcher on every call
  * (`statSync` of the file and its directory), and v3 plugins (`rcpt_to.host_list_base` per MAIL) and haraka-results
@@ -79,22 +103,18 @@ export function memoizeConfigReads(config: object): void {
   patched.add(proto)
   const get = proto.get
   const memo = new Map<string, { readonly present: string; readonly value: unknown }>()
+  const track = (cfg: ConfigLike, { dirs }: Location, name: string, key?: string) => {
+    let entry = watched.get(cfg)
+    if (entry === undefined) {
+      entry = { names: new Set(), keys: new Set(), dirs, memo }
+      watched.set(cfg, entry)
+    }
+    entry.names.add(name)
+    if (key !== undefined) entry.keys.add(key)
+  }
   proto.get = function (this: ConfigLike, ...args: unknown[]) {
     const [name, type, cb, options] = this.arrange_args([...args])
-    const dirs = [this.root_path, this.overrides_path]
-      .filter((d): d is string => d !== undefined)
-      .map((d) => path.resolve(d))
-    // Validate relative config names before probing the filesystem or recording watchers
-    const files = dirs.map((d) => safeConfigPath(d, name))
-    const track = (key?: string) => {
-      let entry = watched.get(this)
-      if (entry === undefined) {
-        entry = { names: new Set(), keys: new Set(), dirs, memo }
-        watched.set(this, entry)
-      }
-      entry.names.add(name)
-      if (key !== undefined) entry.keys.add(key)
-    }
+    const where = locate(this, name)
     if (
       options?.no_watch ||
       /\.h?json$/.test(name) ||
@@ -102,11 +122,11 @@ export function memoizeConfigReads(config: object): void {
       process.env.WITHOUT_CONFIG_CACHE
     ) {
       const value = get.apply(this, args)
-      if (!options?.no_watch) track()
+      if (!options?.no_watch) track(this, where, name)
       return value
     }
-    const present = files.map((f) => (fs.existsSync(f) ? '1' : '0')).join('')
-    const key = `${files.join('\0')}\0${type}\0${options ? JSON.stringify(options) : ''}`
+    const present = where.files.map((f) => (fs.existsSync(f) ? '1' : '0')).join('')
+    const key = `${where.key}\0${type}\0${options ? JSON.stringify(options) : ''}`
     const hit = memo.get(key)
     if (typeof cb !== 'function' && hit?.present === present) return copyConfig(hit.value)
     const reloaded = (...r: unknown[]) => {
@@ -114,7 +134,7 @@ export function memoizeConfigReads(config: object): void {
       if (typeof cb === 'function') return cb(...r)
     }
     const value = get.call(this, name, type, reloaded, options)
-    track(key)
+    track(this, where, name, key)
     memo.set(key, { present, value })
     return copyConfig(value)
   }

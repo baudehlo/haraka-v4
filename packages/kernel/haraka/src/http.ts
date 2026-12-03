@@ -299,8 +299,19 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
         return
       }
       const mount = matchMount(opts.mounts(), url.pathname)
-      if (mount?.upgrade) mount.upgrade(req, socket, head, client)
-      else socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
+      if (!mount?.upgrade) {
+        socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
+        return
+      }
+      const failed = (err: unknown) => {
+        connLog(req.socket).error(`upgrade ${url.pathname} failed: ${(err as Error).message}`, err as Error)
+        socket.destroy()
+      }
+      try {
+        Promise.resolve(mount.upgrade(req, socket, head, client)).catch(failed)
+      } catch (err) {
+        failed(err)
+      }
     })
     port = await listenTcp(server, { host: host.trim(), port })
     servers.push(server)

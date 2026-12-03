@@ -20,6 +20,7 @@
 - **Why.** Matches `max_recipients = 1000` (SI-14) while preventing a single RCPT from amplifying into unbounded outbound forwards or directory queries.
 - **Alternative.** Truncate silently at 1000 (rejected: silent mail loss is worse than a clear 550 5.4.6 refusal).
 - **How to change.** Pass `maxExpanded` in `ResolveOptions`.
+- **Superseded (fix-mail).** Mailing lists exceed 1000 members: the default is 10000 and `deliver.ini [main] max_expansion` sets it (`DeliverServiceOptions.maxExpansion`).
 
 ## D4: JMAP Web Push subscription cap (`DEFAULT_MAX_PUSH_SUBSCRIPTIONS = 20`)
 

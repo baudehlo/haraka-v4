@@ -8,7 +8,8 @@ import {
   enhancedStatusCodes,
   pipelining,
 } from '../src/index.ts'
-import { Harness, inData, inTxn, r, ready } from './support.ts'
+import type { SmtpServerInput } from '../src/index.ts'
+import { acceptAll, Harness, inData, inTxn, r, ready } from './support.ts'
 
 const lines = (h: Harness) => h.out.split('\r\n').filter(Boolean)
 
@@ -339,21 +340,26 @@ describe('server engine: pipelining (RFC 2920)', () => {
     assert.deepEqual(h.codes, [354, 250])
   })
 
-  it('closes when pipelined commands or pre-banner bytes exceed maxPendingCommandBytes (#3658)', () => {
-    const h = new Harness({ maxPendingCommandBytes: 64 })
-    h.responder = () => null
-    h.push('EHLO a\r\n')
-    // Hold reply to EHLO, flood pipelined commands past 64 bytes
-    h.push('NOOP\r\n'.repeat(15))
-    assert.equal(h.closed, true)
-    assert.ok(h.errors.includes('line-too-long'))
-    assert.equal(h.engine.buffered, 0)
-
-    // Pre-banner early talker flood past maxPendingCommandBytes
-    const early = new Harness({ earlyTalkerDelayMs: 50, maxPendingCommandBytes: 32 })
-    early.push('NOOP\r\n'.repeat(10))
-    assert.equal(early.closed, true)
-    assert.ok(early.errors.includes('line-too-long'))
+  it('buffers a pipelined BDAT LAST chunk over 1 MiB behind a pending MAIL reply (RFC 3030)', () => {
+    const size = 2 * 1024 * 1024
+    const h = ready({ maxMessageBytes: 4 * 1024 * 1024 })
+    let mail: SmtpServerInput | null = null
+    h.responder = (ev, x) => {
+      if (ev.type === 'command' && ev.command.verb === 'MAIL') {
+        mail = { type: 'reply', reply: r(250, 'Sender OK', '2.1.0') }
+        return null
+      }
+      return acceptAll(ev, x)
+    }
+    h.push(`MAIL FROM:<a@b>\r\nRCPT TO:<c@d>\r\nBDAT ${size} LAST\r\n`)
+    const chunk = Buffer.alloc(64 * 1024, 0x61)
+    for (let n = 0; n < size; n += chunk.length) h.push(chunk)
+    assert.equal(h.closed, false)
+    assert.deepEqual(h.errors, [])
+    h.responder = acceptAll
+    h.submit(mail as unknown as SmtpServerInput)
+    assert.equal(h.body.length, size)
+    assert.deepEqual(h.codes, [250, 250, 250])
   })
 })
 

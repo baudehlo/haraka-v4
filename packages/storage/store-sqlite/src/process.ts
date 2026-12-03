@@ -21,6 +21,8 @@ export interface StoreProcessOptions {
   readonly fsync?: boolean
   /** Exclusive blob-pack shard `<pack.dir>/shard-<index>/`, owned by this store process. */
   readonly pack?: StorePackOptions
+  /** store.ini `max_message_size`; see `ServeDriverOptions.maxMessageSize`. */
+  readonly maxMessageSize?: number
 }
 
 /**
@@ -46,7 +48,10 @@ export async function runStoreProcess(o: StoreProcessOptions): Promise<() => Pro
         exclusive: true,
       })
     : undefined
-  const server = await serveDriver(driver, o.socket, blobs ? { blobs } : undefined)
+  const server = await serveDriver(driver, o.socket, {
+    ...(blobs ? { blobs } : {}),
+    ...(o.maxMessageSize === undefined ? {} : { maxMessageSize: o.maxMessageSize }),
+  })
   const clients = new Set<net.Socket>()
   server.on('connection', (s: net.Socket) => {
     clients.add(s)
@@ -79,6 +84,7 @@ export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOpti
       'pack-spool-bytes': { type: 'string' },
       'pack-batch-bytes': { type: 'string' },
       'pack-compact-below': { type: 'string' },
+      'max-message-size': { type: 'string' },
     },
   })
   if (!values.dir || !values.socket)
@@ -102,6 +108,7 @@ export function parseStoreProcessArgs(argv: readonly string[]): StoreProcessOpti
     ...(values.fullfsync ? { fullfsync: true } : {}),
     ...(values['no-fsync'] ? { fsync: false } : {}),
     ...(pack ? { pack } : {}),
+    ...(values['max-message-size'] === undefined ? {} : { maxMessageSize: Number(values['max-message-size']) }),
   }
 }
 

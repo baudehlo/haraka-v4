@@ -457,10 +457,15 @@ describe('createDeliverService: sieve', () => {
       `exponential DAG alias bomb triggered ${lookups} directory lookups (expected linear <= 50)`,
     )
 
-    // 2. Wide fan-out bomb: a single alias expanding past maxExpanded (default 1000) is refused with 550 5.4.6
+    // 2. A list over 1000 members expands under the default cap of 10000
     const hugeList = Array.from({ length: 1200 }, (_, i) => `ext${i}@elsewhere.test`)
     const dir2 = memoryDirectory({ ...FIXTURE, aliases: { ...FIXTURE.aliases, 'bomb@example.com': hugeList } })
-    const s2 = setup({ directory: dir2 })
+    const big = setup({ directory: dir2 })
+    assert.equal(outcome(await deliver(big, ['bomb@example.com']), 'bomb@example.com').outcome, 'forwarded')
+    assert.equal(big.forwards[0]?.to.length, 1200)
+
+    // 3. Wide fan-out past maxExpansion (deliver.ini [main] max_expansion) is refused with 550 5.4.6
+    const s2 = setup({ directory: dir2, maxExpansion: 1000 })
     const res2 = await deliver(s2, ['bomb@example.com'])
     const o2 = outcome(res2, 'bomb@example.com')
     assert.equal(o2.outcome, 'rejected', `wide alias fan-out must be rejected, got ${o2.outcome}`)

@@ -40,3 +40,4 @@
 - **Why**: Bounds both halves of GHSA-5qcg-jg6h-833g at the shared protocol and wire choke points so all protocols (SMTP, IMAP, POP3, ManageSieve) inherit unread-reply backpressure automatically.
 - **Alternative**: Per-protocol write-queue checks in each session handler. Rejected as duplicated and error-prone.
 - **How to change**: Adjust `MAX_PENDING_COMMAND_BYTES` in `packages/protocols/smtp/src/server-engine.ts` or write-pause checks in `packages/protocols/wire/src/socket-driver.ts`.
+- **Superseded (fix-mail)**: the engine cap closed sessions with a pipelined `BDAT LAST` chunk over 1 MiB. It is removed; the driver's read pause at `readHighWaterMark` bounds pipelined command bytes (`packages/protocols/smtp/test/wire.test.ts`).

@@ -14,7 +14,7 @@ import {
   type StoreEvent,
   uidSet,
 } from '@haraka/store'
-import { startStoreProcesses } from '../src/index.ts'
+import { MAX_FRAME_BYTES, startStoreProcesses } from '../src/index.ts'
 
 const ORIGIN = { protocol: 'deliver' as const, session: null }
 const ALICE = 'alice@example.com' as AccountId
@@ -118,6 +118,47 @@ describe('combined appendRaw RPC path', () => {
       )
 
       assert.equal((await svc.verify(ALICE)).ok, true)
+      await s.close()
+    } finally {
+      await svc.close()
+      await notifier.close()
+      await client.close()
+      await procs.close()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('appends a message larger than the default RPC frame cap when max_message_size allows it', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'h4-append-raw-'))
+    const maxMessageSize = MAX_FRAME_BYTES + 8 * 1024 * 1024
+    const procs = await startStoreProcesses({
+      dir: path.join(root, 'accounts'),
+      socketDir: path.join(root, 's'),
+      count: 1,
+      pack: { dir: path.join(root, 'pack') },
+      maxMessageSize,
+    })
+    const client = procs.client()
+    const notifier = createInProcessNotifier()
+    const svc = createStoreService({
+      driver: client,
+      blobs: client.blobs as NonNullable<typeof client.blobs>,
+      notifier,
+      indexer: messageIndexer,
+      maxMessageSize,
+    })
+    try {
+      await svc.ensureAccount(ALICE)
+      const s = await svc.open(ALICE)
+      const inbox = (await s.mailboxes()).find((m) => m.name === 'INBOX')?.id as MailboxId
+      const raw = Buffer.concat([
+        Buffer.from('Subject: big\r\n\r\n'),
+        Buffer.alloc(MAX_FRAME_BYTES, `${'x'.repeat(78)}\r\n`),
+      ])
+      const appendRaw = s.appendRaw as NonNullable<typeof s.appendRaw>
+      const r = await appendRaw(inbox, [{ raw, flags: [], internalDate: Date.now() }], ORIGIN)
+      assert.equal(r.uids.length, 1)
+      assert.equal((await s.status(inbox)).messages, 1)
       await s.close()
     } finally {
       await svc.close()

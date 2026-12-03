@@ -86,7 +86,8 @@ export class SmtpClient {
   #conn: DriverConnection<SmtpClientInput> | null = null
   #engine: SmtpClientEngine | null = null
   #events: SmtpClientEvent[] = []
-  #wake: ((timedOut: boolean) => void) | null = null
+  /** Every pending `#next`: smtp_proxy can quit while a reply wait is still open, so waits overlap. */
+  #waiters: ((timedOut: boolean) => void)[] = []
   #timer: NodeJS.Timeout | null = null
   #timerMs = -1
   #closed = false
@@ -173,9 +174,7 @@ export class SmtpClient {
     const t = setTimeout(() => {
       this.#timer = null
       this.#timerMs = -1
-      const wake = this.#wake
-      this.#wake = null
-      wake?.(true)
+      this.#wake(true)
     }, ms)
     t.unref()
     this.#timer = t
@@ -189,11 +188,13 @@ export class SmtpClient {
     }
     if (event.type === 'tls-established') this.tls = event.tls
     this.#events.push(event)
-    const wake = this.#wake
-    if (wake !== null) {
-      this.#wake = null
-      wake(false)
-    }
+    this.#wake(false)
+  }
+
+  #wake(timedOut: boolean): void {
+    const waiters = this.#waiters
+    this.#waiters = []
+    for (const wake of waiters) wake(timedOut)
   }
 
   async #next(ms: number, stage: FailureStage): Promise<SmtpClientEvent> {
@@ -201,9 +202,8 @@ export class SmtpClient {
       if (this.#closed) return CLOSED
       this.#armTimer(ms)
       const timedOut = await new Promise<boolean>((resolve) => {
-        this.#wake = resolve
+        this.#waiters.push(resolve)
       })
-      this.#wake = null
       if (timedOut) {
         this.close('timeout')
         throw new SmtpFailure(stage, localReply(451, '4.4.2', `timeout waiting for the ${stage} reply`), false)
@@ -408,5 +408,6 @@ export class SmtpClient {
     this.#closed = true
     this.#clearTimer()
     this.#conn?.close(reason)
+    this.#wake(false)
   }
 }

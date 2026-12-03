@@ -27,8 +27,6 @@ const WRAP = Buffer.from('\r\n ')
 export const AUTH_LINE_MAX = 12288
 /** Bytes a client may pipeline after end-of-DATA before its reply; more is a flood and closes the session (v3). */
 export const POST_DATA_MAX = 8192
-/** Bytes a client may pipeline before prior commands are answered (GHSA-5qcg-jg6h-833g / v3 #3658). */
-export const MAX_PENDING_COMMAND_BYTES = 1024 * 1024
 
 /** RFC 2920 §3.1: only these may appear before the end of a pipelined group. */
 const PIPELINABLE = new Set<SmtpCommand['verb']>(['MAIL', 'RCPT', 'RSET', 'BDAT'])
@@ -118,6 +116,10 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     this.#opts = opts
   }
 
+  /**
+   * Pipelined bytes behind a pending reply, a pipelined BDAT chunk included, stay buffered: the driver pauses reading
+   * above its read high-water mark (GHSA-5qcg-jg6h-833g / v3 #3658).
+   */
   get buffered(): number {
     return this.#buf.length + (this.#carry?.length ?? 0)
   }
@@ -128,7 +130,6 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     if (this.#banner !== 'sent') {
       this.#append(chunk)
       if (!this.#earlyTalker) this.#protocolError('early-talker')
-      this.#checkPendingLimit()
       return this.#flush()
     }
     if (this.#reading === 'data' && this.#pending === null && this.#buf.length === 0) this.#data(chunk)
@@ -136,7 +137,6 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     else if (this.#pending?.kind === 'data-end') this.#postData(chunk)
     else this.#append(chunk)
     this.#drain()
-    if (this.#reading !== 'data' && this.#reading !== 'bdat') this.#checkPendingLimit()
     this.#checkBacklog()
     return this.#flush()
   }
@@ -278,15 +278,6 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     const line = this.#buf.subarray(0, end)
     this.#buf = end >= this.#buf.length ? EMPTY : this.#buf.subarray(end)
     return line
-  }
-
-  #checkPendingLimit(): void {
-    const max = this.#opts.maxPendingCommandBytes ?? MAX_PENDING_COMMAND_BYTES
-    if (this.#closed || this.#buf.length <= max) return
-    const n = this.#buf.length
-    this.#buf = EMPTY
-    this.#protocolError('line-too-long', `${n} bytes of unprocessed commands`)
-    this.#close(new Error('pending command buffer exceeded'))
   }
 
   /** RFC 2920 §3.1: bytes after a command that must end its group are an early talker (v3 flags, does not refuse). */

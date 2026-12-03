@@ -339,8 +339,13 @@ export class FsQueueStore implements QueueStore {
     }
   }
 
+  /** `#gone` and `#mine` serve only the watch, which nothing else trims: without one they would grow forever. */
+  get #watching(): boolean {
+    return this.#watcher !== undefined
+  }
+
   async #unlinkQuiet(file: string): Promise<void> {
-    this.#gone.add(file)
+    if (this.#watching) this.#gone.add(file)
     await fsp.unlink(path.join(this.#dir, file)).catch((err) => {
       if (codeOf(err) !== 'ENOENT') throw err
     })
@@ -735,8 +740,10 @@ export class FsQueueStore implements QueueStore {
   async #rename(e: Entry, patch: Patch): Promise<boolean> {
     const to = this.#nameOf(e, patch)
     // marked before the rename: its watch event can arrive before the rename's own callback
-    this.#gone.add(e.file)
-    this.#mine.add(to)
+    if (this.#watching) {
+      this.#gone.add(e.file)
+      this.#mine.add(to)
+    }
     try {
       await fsp.rename(path.join(this.#dir, e.file), path.join(this.#dir, to))
     } catch (err) {
@@ -845,7 +852,7 @@ export class FsQueueStore implements QueueStore {
     try {
       await this.#writeCopy(tmp, header, e.file, e.bodyOffset)
       const final = this.#nameOf(e, { fmt: 4, rev: e.rev + 1, expires: 0, token: '-', ...patch })
-      this.#mine.add(final)
+      if (this.#watching) this.#mine.add(final)
       await fsp.rename(path.join(this.#dir, tmp), path.join(this.#dir, final))
       const claim = e.file
       this.#apply(e, final, { fmt: 4, rev: e.rev + 1, expires: 0, token: '-', ...patch })
@@ -861,7 +868,7 @@ export class FsQueueStore implements QueueStore {
 
   /** Removes a leased item in one step: unlinking the exact leased name fails if another process changed it. */
   async #dropHeld(e: Entry, lease: Lease): Promise<void> {
-    if (!this.#exclusive) this.#gone.add(e.file)
+    if (this.#watching) this.#gone.add(e.file)
     try {
       await fsp.unlink(`${this.#dirPrefix}${e.file}`)
     } catch (err) {
@@ -1096,7 +1103,7 @@ export class FsQueueStore implements QueueStore {
           expires: 0,
           token: '-',
         })
-        if (!this.#exclusive) this.#mine.add(final)
+        if (this.#watching) this.#mine.add(final)
         await fsp.rename(`${this.#dirPrefix}${f.tmp}`, `${this.#dirPrefix}${final}`)
         published.push(final)
       }

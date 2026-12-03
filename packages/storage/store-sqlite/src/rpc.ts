@@ -85,6 +85,8 @@ const BLOB = 'blob.'
 const STREAM_THRESHOLD = 512 * 1024
 /** Upper bound on a single RPC frame (header + binary); guards against a corrupted or hostile length prefix. */
 export const MAX_FRAME_BYTES = 128 * 1024 * 1024
+/** Room for the request header next to a message of `max_message_size` in one `appendRaw` frame. */
+const FRAME_HEADROOM = 1024 * 1024
 
 interface Request {
   readonly id: number
@@ -125,6 +127,8 @@ export class FrameReader {
   readonly #maxBytes: number
   #chunks: Buffer[] = []
   #length = 0
+  /** Bytes the next frame needs: chunks are joined only then, or a large frame costs one copy per chunk. */
+  #need = 8
 
   constructor(maxBytes = MAX_FRAME_BYTES) {
     this.#maxBytes = maxBytes
@@ -133,7 +137,7 @@ export class FrameReader {
   push(chunk: Buffer, onFrame: (header: string, bin: Buffer | null) => void): void {
     this.#chunks.push(chunk)
     this.#length += chunk.length
-    if (this.#length < 8) return
+    if (this.#length < this.#need) return
     const buf = this.#chunks.length === 1 ? (this.#chunks[0] as Buffer) : Buffer.concat(this.#chunks, this.#length)
     let offset = 0
     const len = buf.length
@@ -146,7 +150,10 @@ export class FrameReader {
         throw new StoreError('STORE_UNAVAILABLE', `RPC frame too large (${jsonLen + binLen} bytes)`)
       }
       const total = 8 + jsonLen + binLen
-      if (len - offset < total) break
+      if (len - offset < total) {
+        this.#need = total
+        break
+      }
       const headerStart = offset + 8
       const binStart = headerStart + jsonLen
       const header = buf.toString('utf8', headerStart, binStart)
@@ -157,6 +164,7 @@ export class FrameReader {
             : Buffer.from(buf.subarray(binStart, offset + total))
           : null
       offset += total
+      this.#need = 8
       onFrame(header, bin)
     }
     if (offset === len) {
@@ -190,6 +198,8 @@ export function shardOf(account: AccountId, count: number): number {
 export interface ServeDriverOptions {
   /** Exclusive blob-pack shard owned by this store process (when store.ini selects `blob = pack`). */
   readonly blobs?: BlobStore
+  /** store.ini `max_message_size`: one `appendRaw` frame carries a whole message, so the frame cap follows it. */
+  readonly maxMessageSize?: number
 }
 
 /**
@@ -424,7 +434,7 @@ export function serveDriver(
         send({ id: req.id, err: toWire(err) })
       }
     }
-    const frames = new FrameReader()
+    const frames = new FrameReader(Math.max(MAX_FRAME_BYTES, (opts.maxMessageSize ?? 0) + FRAME_HEADROOM))
     socket.on('data', (chunk: Buffer) => {
       try {
         frames.push(chunk, (header, bin) => void handle(decode(header) as Request, bin))
@@ -522,14 +532,19 @@ class Connection {
     if (this.#socket) return this.#socket
     this.#connecting ??= this.#connect().then((s) => {
       const frames = new FrameReader()
-      s.on('data', (chunk: Buffer) =>
-        frames.push(chunk, (header, bin) => {
-          const reply = decode(header) as Reply
-          const p = this.#pending.get(reply.id)
-          this.#pending.delete(reply.id)
-          p?.resolve({ reply, bin })
-        }),
-      )
+      s.on('data', (chunk: Buffer) => {
+        try {
+          frames.push(chunk, (header, bin) => {
+            const reply = decode(header) as Reply
+            const p = this.#pending.get(reply.id)
+            this.#pending.delete(reply.id)
+            p?.resolve({ reply, bin })
+          })
+        } catch {
+          // an oversized frame leaves the stream unframed: 'close' fails the calls in flight
+          s.destroy()
+        }
+      })
       s.on('error', () => s.destroy())
       s.on('close', () => {
         this.#socket = null

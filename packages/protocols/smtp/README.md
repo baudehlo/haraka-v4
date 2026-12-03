@@ -26,7 +26,7 @@ engine. Sockets come from `@haraka/wire`.
 
 ## Public API
 
-- `createServerEngine(opts)`, `AUTH_LINE_MAX`, `POST_DATA_MAX`, `MAX_PENDING_COMMAND_BYTES`; types `SmtpServerOptions`,
+- `createServerEngine(opts)`, `AUTH_LINE_MAX`, `POST_DATA_MAX`; types `SmtpServerOptions`,
   `SmtpServerEvent`, `SmtpServerInput`, `SmtpProtocolError`.
 - `createClientEngine(opts)`, `REPLY_LINE_MAX`, `REPLY_BYTES_MAX`; types `SmtpClientEngine` (`pendingLmtpReplies`),
   `SmtpClientOptions`, `SmtpClientEvent`, `SmtpClientInput`.

@@ -46,6 +46,8 @@ export const service = (ctx) => ({
       handle: async () => new Response('upgrade required', { status: 426 }),
       upgrade: (_req, socket) => socket.end('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: test\\r\\nConnection: Upgrade\\r\\n\\r\\nhello'),
     },
+    { prefix: '/ws-throws', auth: 'none', handle: async () => new Response(null, { status: 426 }), upgrade: () => { throw new Error('upgrade threw') } },
+    { prefix: '/ws-rejects', auth: 'none', handle: async () => new Response(null, { status: 426 }), upgrade: async () => { throw new Error('upgrade rejected') } },
     { prefix: '/empty', auth: 'none', handle: async () => new Response(null, { status: 204 }) },
     { prefix: '/big', auth: 'none', handle: async () => new Response(new Uint8Array(8 << 20)) },
     {
@@ -180,10 +182,19 @@ describe('service composition from config/services, daemon config dir', () => {
         s.on('data', (d) => {
           got += d
         })
-        s.on('end', () => resolve(got))
+        s.on('error', () => undefined)
+        s.on('close', () => resolve(got))
       })
     assert.match(await upgrade('/ws'), /^HTTP\/1\.1 101 [\s\S]*hello$/)
     assert.match(await upgrade('/nothing'), /^HTTP\/1\.1 404 /)
+    for (const [p, why] of [
+      ['/ws-throws', 'upgrade threw'],
+      ['/ws-rejects', 'upgrade rejected'],
+    ] as const) {
+      assert.equal(await upgrade(p), '')
+      const record = sink.records.find((r) => r.msg.includes(`upgrade ${p} failed: ${why}`))
+      assert.ok(record?.conn_id, sink.text())
+    }
   })
 })
 
