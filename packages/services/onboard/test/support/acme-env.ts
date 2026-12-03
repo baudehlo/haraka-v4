@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createLogger, type Logger, textSink } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import type { HttpMount } from 'haraka'
 import { type FakeAcme, type FakeAcmeOptions, startFakeAcme } from '../../../../../conformance/admin/acme/server.ts'
 import { type RunningHttp, startHttp } from '../../../../kernel/haraka/src/http.ts'
@@ -45,12 +46,9 @@ export async function acmeEnv(options: Partial<FakeAcmeOptions> = {}): Promise<A
 }
 
 /** Waits until the manager's order leaves pending/ready. */
-export async function settled<T extends { status: string }>(get: () => T | null, timeoutMs = 10_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
+export function settled<T extends { status: string }>(get: () => T | null): Promise<T> {
+  return waitFor(() => {
     const o = get()
-    if (o && o.status !== 'pending' && o.status !== 'ready') return o
-    if (Date.now() > deadline) throw new Error(`order still ${o?.status}`)
-    await new Promise((r) => setTimeout(r, 5))
-  }
+    return o !== null && o.status !== 'pending' && o.status !== 'ready' && o
+  }, 'the order to leave pending/ready')
 }

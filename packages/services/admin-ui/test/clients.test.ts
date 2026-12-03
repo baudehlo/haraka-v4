@@ -5,6 +5,7 @@ import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { createHash, randomBytes } from 'node:crypto'
 import { oauthServiceRef } from '@haraka/auth'
+import { closedPort, waitFor } from '@haraka/testing'
 import { reverseName } from '@haraka/onboard'
 import { ApiClient, type ApiError } from '../src/api.ts'
 import { describeError } from '../src/format.ts'
@@ -74,7 +75,8 @@ describe('session', () => {
   })
 
   test('boot reports an unreachable sign-in service', async () => {
-    const s = new AdminSession({ title: 'T', authUrl: 'http://127.0.0.1:9/auth', apiUrl: 'http://127.0.0.1:9/api/v1' })
+    const down = `http://127.0.0.1:${await closedPort()}`
+    const s = new AdminSession({ title: 'T', authUrl: `${down}/auth`, apiUrl: `${down}/api/v1` })
     await s.boot()
     assert.equal(s.state.status, 'signed-out')
     assert.ok(s.state.error)
@@ -103,28 +105,35 @@ describe('session', () => {
     const name = `${unique('totp')}@admin.test`
     await op.directory.createPrincipal({ name, emails: [name], password: 'first-password' })
     const user = await signedIn(name, 'first-password')
-    assert.equal(user.state.access?.operator, false)
-    const { secret, uri } = await user.auth.totpSetup()
-    assert.match(uri, /^otpauth:\/\/totp\//)
-    await assert.rejects(user.auth.totpConfirm('000000'), /invalid-credentials/)
-    await user.auth.totpConfirm(totpNow(secret, -1))
-    const again = new AdminSession(config(), cookieFetch(suite.url))
-    await again.signIn(name, 'first-password')
-    assert.equal(again.state.status, 'totp')
-    await again.submitTotp('123456')
-    assert.equal(again.state.status, 'totp')
-    assert.match(again.state.error ?? '', /Wrong/)
-    await again.submitTotp(totpNow(secret))
-    assert.equal(again.state.status, 'ready')
-    await assert.rejects(again.auth.totpSetup(), (e: ApiError) => e.type === 'totp-enrolled')
-    await again.auth.totpDisable(totpNow(secret, 1))
-    const plain = await signedIn(name, 'first-password')
-    assert.equal(plain.state.status, 'ready')
-    const back = new AdminSession(config(), cookieFetch(suite.url))
-    await back.submitTotp('123456')
-    assert.equal(back.state.status, 'signed-out')
-    back.cancelTotp()
-    assert.equal(back.state.status, 'signed-out')
+    // a stopped clock keeps the three codes inside the server's ±1 step window
+    const at = Date.now()
+    suite.clock.freeze(at)
+    try {
+      assert.equal(user.state.access?.operator, false)
+      const { secret, uri } = await user.auth.totpSetup()
+      assert.match(uri, /^otpauth:\/\/totp\//)
+      await assert.rejects(user.auth.totpConfirm('000000'), /invalid-credentials/)
+      await user.auth.totpConfirm(totpNow(secret, -1, at))
+      const again = new AdminSession(config(), cookieFetch(suite.url))
+      await again.signIn(name, 'first-password')
+      assert.equal(again.state.status, 'totp')
+      await again.submitTotp('123456')
+      assert.equal(again.state.status, 'totp')
+      assert.match(again.state.error ?? '', /Wrong/)
+      await again.submitTotp(totpNow(secret, 0, at))
+      assert.equal(again.state.status, 'ready')
+      await assert.rejects(again.auth.totpSetup(), (e: ApiError) => e.type === 'totp-enrolled')
+      await again.auth.totpDisable(totpNow(secret, 1, at))
+      const plain = await signedIn(name, 'first-password')
+      assert.equal(plain.state.status, 'ready')
+      const back = new AdminSession(config(), cookieFetch(suite.url))
+      await back.submitTotp('123456')
+      assert.equal(back.state.status, 'signed-out')
+      back.cancelTotp()
+      assert.equal(back.state.status, 'signed-out')
+    } finally {
+      suite.clock.run()
+    }
   })
 
   test('passkeys: options from s-auth; a forged credential is refused at registration and sign-in', async () => {
@@ -408,13 +417,14 @@ describe('server core', () => {
         to: [to],
         auth: { username: name, password: 'queue-password' },
       })
-    let items: Awaited<ReturnType<typeof s.server.queue>>['items'] = []
-    for (let i = 0; i < 50; i++) {
-      items = (await s.server.queue({ from: name })).items
-      if (items.length === 2 && items.every((it) => it.attempts > 0)) break
-      await new Promise((r) => setTimeout(r, 100))
-    }
-    assert.equal(items.length, 2)
+    const items = await waitFor(
+      async () => {
+        const { items } = await s.server.queue({ from: name })
+        return items.length === 2 && items.every((it) => it.attempts > 0) && items
+      },
+      'both messages deferred once',
+      { intervalMs: 50 },
+    )
     const now = Date.now()
     assert.ok(items.every((it) => itemState(it, now) === 'deferred'))
     assert.equal(addressText(items[0]?.mailFrom), name)

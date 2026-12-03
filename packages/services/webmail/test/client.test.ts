@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
+import { bounded, closedPort } from '@haraka/testing'
 import { capabilitiesFor, expandTemplate, JmapClient, JmapError } from '../src/jmap/client.ts'
 import type { GetResponse, Mailbox, QueryResponse, StateChange } from '../src/jmap/types.ts'
 import { type Fixture, fixture } from './support/fixture.ts'
@@ -95,7 +96,7 @@ describe('JmapClient against the fake server', () => {
       ac.signal,
       { onOpen: () => opened(), types: ['Email', 'Mailbox'] },
     )
-    await open
+    await bounded(open, 'the event source to open')
     f.fake.deliver('alice@example.com', {
       keywords: {},
       receivedAt: new Date().toISOString(),
@@ -113,7 +114,7 @@ describe('JmapClient against the fake server', () => {
       html: null,
       attachments: [],
     })
-    await done
+    await bounded(done, 'the pushed state change')
     assert.equal(seen.length, 1)
     assert.ok('Email' in (seen[0]?.changed[f.client.accountId] ?? {}))
   })
@@ -163,7 +164,7 @@ describe('JmapClient errors', () => {
   })
 
   test('network failure and non-JSON error bodies', async () => {
-    const down = new JmapClient({ sessionUrl: 'http://127.0.0.1:1/.well-known/jmap' })
+    const down = new JmapClient({ sessionUrl: `http://127.0.0.1:${await closedPort()}/.well-known/jmap` })
     await assert.rejects(down.connect(), (e: unknown) => e instanceof JmapError && e.type === 'network')
     const teapot = new JmapClient({
       sessionUrl: 'http://x/s',
