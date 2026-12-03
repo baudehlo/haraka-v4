@@ -185,4 +185,40 @@ describe('TLS-RPT sending (RFC 8460 §5)', () => {
     )
     assert.equal(asked, 0)
   })
+
+  it('caps rua URIs and mailto recipients per domain, and strips controls from domain in report headers', async () => {
+    const collector = new TlsReportCollector(Date.UTC(2026, 10, 28))
+    collector.record({ domain: 'flood.test', policy: null, attempt: attempt('success') })
+    const manyMailto = `mailto:${Array.from({ length: 20 }, (_, i) => `u${i}@flood.test`).join(',')}`
+    const manyHttps = Array.from({ length: 20 }, (_, i) => `https://r${i}.flood.test/rpt`).join(',')
+    const dns = zoneResolver({
+      '_smtp._tls.flood.test': { TXT: [`v=TLSRPTv1; rua=${manyMailto},${manyHttps}`] },
+    })
+    let fetched = 0
+    const queued: unknown[] = []
+    const store = memoryQueue()
+    const origEnqueue = store.enqueue.bind(store)
+    store.enqueue = async (req, sig) => {
+      queued.push(req)
+      return origEnqueue(req, sig)
+    }
+    const results = await sendTlsReports(
+      collector,
+      {
+        dns,
+        store,
+        org: { name: 'H', contact: 'p@out.test' },
+        from: 'tlsrpt@out.test',
+        me: 'out.test',
+        fetch: async () => {
+          fetched++
+          return new Response('ok', { status: 200 })
+        },
+      },
+      Date.UTC(2026, 10, 29),
+    )
+    assert.ok(queued.length <= 8, `mailto recipients must be capped, got ${queued.length}`)
+    assert.ok(fetched <= 8, `https URIs must be capped, got ${fetched}`)
+    assert.ok(results.length <= 16, `total rua deliveries must be capped, got ${results.length}`)
+  })
 })

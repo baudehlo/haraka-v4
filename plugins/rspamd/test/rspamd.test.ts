@@ -242,6 +242,92 @@ describe('rspamd learning from Junk moves (message_moved)', () => {
   })
 })
 
+describe('rspamd hardening (R2-5)', () => {
+  it('bounds response body size so a runaway Rspamd response cannot OOM the worker', async () => {
+    const server = http.createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(`{"action":"no action","pad":"${'x'.repeat(3 * 1024 * 1024)}"}`)
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    servers.push(server)
+    const url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+    const k = kit({}, [{ definition: rspamdCheck, config: cfg(url) }])
+    const out = await deliver(k, {
+      ip: '198.51.100.7',
+      helo: 'h.test',
+      from: 'a@x.test',
+      raw: MSG,
+      rcpts: ['b@y.test'],
+    })
+    assert.equal(out.dataPost.findings.of('rspamd')?.action, 'error')
+  })
+
+  it('refuses HTTP redirects from Rspamd endpoints', async () => {
+    let secretHit = false
+    const secret = http.createServer((req, res) => {
+      secretHit = true
+      req.resume()
+      req.on('end', () => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ action: 'no action', score: 0 }))
+      })
+    })
+    await new Promise<void>((resolve) => secret.listen(0, '127.0.0.1', () => resolve()))
+    servers.push(secret)
+    const secretUrl = `http://127.0.0.1:${(secret.address() as net.AddressInfo).port}/secret`
+    const server = http.createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        res.writeHead(307, { location: secretUrl })
+        res.end()
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    servers.push(server)
+    const url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+    await assert.rejects(
+      scan(
+        cfg(url).main,
+        { ip: '198.51.100.7', helo: 'h.test', from: 'a@x.test', rcpts: ['b@y.test'], queueId: 'q1', user: null },
+        new Blob([MSG]).stream(),
+      ),
+    )
+    assert.equal(secretHit, false, 'redirect target must never be requested')
+  })
+
+  it('ignores malformed header names/values returned by Rspamd instead of crashing or injecting headers', async () => {
+    const r = await fakeRspamd(() => ({
+      json: {
+        action: 'add header',
+        score: 6,
+        required_score: 5,
+        milter: {
+          add_headers: {
+            'Bad Header': 'nope',
+            'X-Injected': 'ok\r\nBcc: attacker@evil.test',
+            'X-Safe': 'clean',
+          },
+        },
+      },
+    }))
+    const k = kit({}, [{ definition: rspamdCheck, config: cfg(r.url) }])
+    const out = await deliver(k, {
+      ip: '198.51.100.7',
+      helo: 'h.test',
+      from: 'a@x.test',
+      raw: MSG,
+      rcpts: ['b@y.test'],
+    })
+    assert.equal(out.dataPost.findings.of('rspamd')?.action, 'add_header')
+    assert.deepEqual(out.body.headers.get('X-Safe'), ['clean'])
+    assert.deepEqual(out.body.headers.get('X-Injected'), [])
+    assert.deepEqual(out.body.headers.get('Bcc'), [])
+  })
+})
+
 async function waitFor(check: () => boolean, ms = 3000) {
   const end = Date.now() + ms
   while (!check()) {

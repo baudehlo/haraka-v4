@@ -181,3 +181,30 @@ export function publicFetch(url: string | URL, init: PublicRequestInit = {}, opt
     req.end(init.body)
   })
 }
+
+/**
+ * Reads a `Response` body as UTF-8 up to `maxBytes`, aborting and throwing `RESPONSE_TOO_LARGE` as soon as the stream
+ * passes the cap so a runaway peer cannot exhaust memory.
+ */
+export async function readLimitedText(res: Response, maxBytes: number, signal?: AbortSignal | null): Promise<string> {
+  if (!res.body) return ''
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    for (;;) {
+      signal?.throwIfAborted()
+      const { value, done } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw new HarakaError('RESPONSE_TOO_LARGE', `response exceeded ${maxBytes} bytes`)
+      }
+      chunks.push(value)
+    }
+    return Buffer.concat(chunks).toString('utf8')
+  } finally {
+    reader.releaseLock()
+  }
+}

@@ -221,5 +221,11 @@ describe('blob-s3 client', () => {
       objects: [],
       next: null,
     })
+    // out-of-range or surrogate numeric entities must not throw RangeError
+    const bad = parseListPage(
+      '<ListBucketResult><Contents><Key>a&#x110000;&#99999999999;&#xD800;b</Key><Size>1</Size>' +
+        '<LastModified>2026-01-01T00:00:00.000Z</LastModified></Contents><IsTruncated>false</IsTruncated></ListBucketResult>',
+    )
+    assert.equal(bad.objects[0]?.key, 'a&#x110000;&#99999999999;&#xD800;b')
   })
 })

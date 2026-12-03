@@ -317,4 +317,67 @@ describe('jmap service factory', () => {
     await service.drain?.(0)
     await store.close()
   })
+
+  it('rejects protocol-relative and foreign absolute request targets in standalone serveJmap (R2-7)', async () => {
+    const net = await import('node:net')
+    const { serveJmap, toRequest } = await import('../src/node.ts')
+    const { createJmapServer } = await import('../src/server.ts')
+    const log = createLogger({ sinks: [textSink(() => {})] }, { scope: 'boot' })
+    const store = createStoreService({
+      driver: createMemoryDriver(),
+      blobs: createMemoryBlobStore(),
+      notifier: createInProcessNotifier(),
+      indexer: messageIndexer,
+    })
+    const jmap = createJmapServer({ store, log, authenticate: async () => null })
+    const srv = serveJmap(jmap)
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()))
+    const port = (srv.address() as { port: number }).port
+    const rawReq = (line: string, host = `127.0.0.1:${port}`) =>
+      new Promise<string>((resolve, reject) => {
+        const s = net.connect(port, '127.0.0.1', () => {
+          s.end(`${line} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`)
+        })
+        const chunks: Buffer[] = []
+        s.on('data', (c: Buffer) => chunks.push(c))
+        s.on('end', () => resolve(Buffer.concat(chunks).toString()))
+        s.on('error', reject)
+      })
+    try {
+      const spoofed = toRequest(
+        { url: '//evil.example/jmap/session', headers: { host: 'good.example' }, method: 'GET' } as never,
+        'http://good.example',
+        new AbortController().signal,
+      )
+      assert.equal(new URL(spoofed.url).origin, 'http://good.example')
+      const sameOrigin = toRequest(
+        { url: 'http://good.example/jmap/session?a=1', headers: { host: 'good.example' }, method: 'GET' } as never,
+        'http://good.example',
+        new AbortController().signal,
+      )
+      assert.equal(sameOrigin.url, 'http://good.example/jmap/session?a=1')
+      assert.throws(() =>
+        toRequest(
+          { url: 'http://evil.example/jmap/session', headers: { host: 'good.example' }, method: 'GET' } as never,
+          'http://good.example',
+          new AbortController().signal,
+        ),
+      )
+      assert.throws(() =>
+        toRequest(
+          { url: '/jmap/session', headers: { host: 'good.example' }, method: 'GET' } as never,
+          'http://user@good.example',
+          new AbortController().signal,
+        ),
+      )
+      const r1 = await rawReq('GET http://evil.example/jmap/session')
+      assert.match(r1, /^HTTP\/1\.1 400 /)
+      const r2 = await rawReq('GET //evil.example/jmap/session')
+      assert.ok(!r2.includes('evil.example'), 'response must never reflect spoofed origin')
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()))
+      jmap.close()
+      await store.close()
+    }
+  })
 })

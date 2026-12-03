@@ -34,7 +34,9 @@ export function runFts5Host(dir: string, port: HostPort): void {
   }
   port.on('message', async ({ id, method, args }: Call) => {
     try {
-      const value = await (handlers[method] as (...a: unknown[]) => Promise<unknown>)(...args)
+      const fn = Object.hasOwn(handlers, method) ? handlers[method] : undefined
+      if (!fn) throw new Error(`unknown search IPC method '${method}'`)
+      const value = await (fn as (...a: unknown[]) => Promise<unknown>)(...args)
       reply({ id, value })
     } catch (err) {
       reply({ id, error: (err as Error).message })

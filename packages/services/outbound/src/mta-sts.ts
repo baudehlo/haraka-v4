@@ -45,6 +45,9 @@ export function parseStsPolicy(text: string): Omit<StsPolicy, 'id' | 'fetchedAt'
     list.push(line.slice(colon + 1).trim())
     values.set(key, list)
   }
+  for (const key of ['version', 'mode', 'max_age'] as const) {
+    if ((values.get(key)?.length ?? 0) > 1) return { error: `duplicate ${key}` }
+  }
   if (values.get('version')?.[0] !== 'STSv1') return { error: 'version is not STSv1' }
   const mode = values.get('mode')?.[0]
   if (mode !== 'enforce' && mode !== 'testing' && mode !== 'none') return { error: `bad mode '${mode}'` }
@@ -158,11 +161,25 @@ export interface StsCache {
   set(domain: string, policy: StsPolicy, signal?: Cancellable): Promise<void>
 }
 
-export function memoryStsCache(): StsCache {
+/** Upper bound on cached domains in the in-process MTA-STS cache to prevent OOM under random recipient floods. */
+export const DEFAULT_STS_CACHE_ENTRIES = 10_000
+
+export function memoryStsCache(maxEntries = DEFAULT_STS_CACHE_ENTRIES): StsCache {
   const map = new Map<string, StsPolicy>()
   return {
-    get: async (domain) => map.get(domain) ?? null,
+    get: async (domain) => {
+      const policy = map.get(domain)
+      if (!policy) return null
+      map.delete(domain)
+      map.set(domain, policy)
+      return policy
+    },
     set: async (domain, policy) => {
+      map.delete(domain)
+      while (map.size >= maxEntries) {
+        const oldest = map.keys().next().value as string
+        map.delete(oldest)
+      }
       map.set(domain, policy)
     },
   }

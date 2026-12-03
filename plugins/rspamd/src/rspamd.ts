@@ -1,7 +1,18 @@
-import { type BlobId, type Cancellable, defineCheckFor, definePluginFor, type MessageBody } from '@haraka/core'
+import {
+  assertHeaderField,
+  type BlobId,
+  type Cancellable,
+  defineCheckFor,
+  definePluginFor,
+  type MessageBody,
+} from '@haraka/core'
+import { readLimitedText } from '@haraka/core/public-net'
 import { type Infer, schema } from '@haraka/config'
 import type { SmtpHooks, SmtpNeeds } from '@haraka/smtp'
 import { type StoreHooks, storeServiceRef, uidSet } from '@haraka/store'
+
+/** Cap on Rspamd JSON responses so a misconfigured or compromised worker cannot exhaust memory. */
+export const MAX_RSPAMD_RESPONSE_BYTES = 1 << 20
 
 export const rspamdConfigShape = {
   main: {
@@ -68,15 +79,20 @@ export async function scan(
   if (env.helo) headers.set('Helo', env.helo)
   if (env.user) headers.set('User', env.user)
   for (const r of env.rcpts) headers.append('Rcpt', r)
+  const sig = AbortSignal.any([AbortSignal.timeout(cfg.timeout), ...(signal ? [signal as AbortSignal] : [])])
   const res = await fetch(new URL('/checkv2', cfg.url), {
     method: 'POST',
     headers,
     body,
+    redirect: 'error',
     duplex: 'half',
-    signal: AbortSignal.any([AbortSignal.timeout(cfg.timeout), ...(signal ? [signal as AbortSignal] : [])]),
+    signal: sig,
   } as RequestInit)
-  if (!res.ok) throw new Error(`rspamd HTTP ${res.status}`)
-  return (await res.json()) as CheckReply
+  if (!res.ok) {
+    await res.body?.cancel()
+    throw new Error(`rspamd HTTP ${res.status}`)
+  }
+  return JSON.parse(await readLimitedText(res, MAX_RSPAMD_RESPONSE_BYTES, sig)) as CheckReply
 }
 
 const defineCheck = defineCheckFor<SmtpHooks<MessageBody>, SmtpNeeds<MessageBody>>()
@@ -131,7 +147,14 @@ export const rspamdCheck = defineCheck<
     if (cfg.headers) {
       for (const name of Object.keys(reply.milter?.remove_headers ?? {})) ctx.headers.remove(name)
       for (const [name, v] of Object.entries(reply.milter?.add_headers ?? {})) {
-        for (const value of values(v)) ctx.headers.add(name, value)
+        for (const value of values(v)) {
+          try {
+            assertHeaderField(name, value)
+            ctx.headers.add(name, value)
+          } catch {
+            ctx.log.warn(`rspamd ignored invalid header ${JSON.stringify(name)}`)
+          }
+        }
       }
     }
     const symbols = Object.entries(reply.symbols ?? {})
@@ -157,14 +180,24 @@ export async function learn(
   signal?: Cancellable,
 ): Promise<{ readonly success?: boolean; readonly error?: string }> {
   const headers = new Headers(cfg.password ? { Password: cfg.password } : {})
+  const sig = AbortSignal.any([AbortSignal.timeout(cfg.timeout), ...(signal ? [signal as AbortSignal] : [])])
   const res = await fetch(new URL(`/learn${kind}`, cfg.controller_url), {
     method: 'POST',
     headers,
     body,
+    redirect: 'error',
     duplex: 'half',
-    signal: AbortSignal.any([AbortSignal.timeout(cfg.timeout), ...(signal ? [signal as AbortSignal] : [])]),
+    signal: sig,
   } as RequestInit)
-  const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string }
+  let json: { success?: boolean; error?: string } = {}
+  try {
+    json = JSON.parse(await readLimitedText(res, MAX_RSPAMD_RESPONSE_BYTES, sig)) as {
+      success?: boolean
+      error?: string
+    }
+  } catch {
+    // non-JSON or oversized controller body falls back to status-only handling below
+  }
   // Rspamd answers 208 for a message it already learned
   if (!res.ok && res.status !== 208) throw new Error(`rspamd learn${kind} HTTP ${res.status}: ${json.error ?? ''}`)
   return json

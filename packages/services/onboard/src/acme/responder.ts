@@ -18,6 +18,7 @@ export function createHttp01Responder(): HttpMount & Http01Responder & { readonl
       return tokens.size
     },
     publish(token, keyAuthorization) {
+      if (!TOKEN.test(token)) throw new RangeError('acme: invalid challenge token')
       tokens.set(token, keyAuthorization)
     },
     unpublish(token) {

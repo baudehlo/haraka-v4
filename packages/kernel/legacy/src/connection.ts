@@ -176,7 +176,7 @@ export class Connection {
     let loc = this as unknown as Record<string, any>
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i] as string
-      if (part === '__proto__' || part === 'constructor') continue
+      if (part === '__proto__' || part === 'constructor' || part === 'prototype') continue
       if (i < parts.length - 1) {
         if (loc[part] === undefined) loc[part] = {}
         loc = loc[part]

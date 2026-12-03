@@ -8,6 +8,10 @@ import { rfc5322Date } from './dsn.ts'
 import type { TlsReportCollector, TlsRptReport } from './tls-rpt.ts'
 
 /** RFC 8460 §3: the `rua` URIs of the one `v=TLSRPTv1` TXT record, or null. */
+/** Caps per-domain TLS-RPT reporting fan-out so a hostile `_smtp._tls` TXT record cannot amplify outbound traffic. */
+export const MAX_RUA_URIS = 8
+export const MAX_MAILTO_RECIPIENTS = 8
+
 export function parseTlsRptRecord(records: readonly string[]): string[] | null {
   const rpt = records.filter((r) => /^v=TLSRPTv1\s*(;|$)/.test(r))
   if (rpt.length !== 1) return null
@@ -19,6 +23,7 @@ export function parseTlsRptRecord(records: readonly string[]): string[] | null {
         .split(',')
         .map((u) => u.trim())
         .filter((u) => /^(mailto|https):/i.test(u))
+        .slice(0, MAX_RUA_URIS)
       return uris.length ? uris : null
     }
   }
@@ -55,19 +60,22 @@ export function reportMessage(
   gz: Buffer,
   o: { readonly from: string; readonly to: string; readonly me: string; readonly now: number },
 ): Buffer {
+  const clean = (s: string) => s.replace(/\p{Cc}+/gu, '').replace(/["\\]/g, '')
+  const safeDomain = clean(domain)
+  const safeReportId = clean(report['report-id'])
   const start = Math.floor(Date.parse(report['date-range']['start-datetime']) / 1000)
   const end = Math.floor(Date.parse(report['date-range']['end-datetime']) / 1000)
   const boundary = `tlsrpt-${randomBytes(12).toString('hex')}`
-  const filename = `${o.me}!${domain}!${start}!${end}.json.gz`
+  const filename = `${clean(o.me)}!${safeDomain}!${start}!${end}.json.gz`
   return Buffer.from(
     [
-      `From: <${o.from}>`,
-      `To: <${o.to}>`,
+      `From: <${clean(o.from)}>`,
+      `To: <${clean(o.to)}>`,
       `Date: ${rfc5322Date(o.now)}`,
-      `Message-ID: <${randomBytes(16).toString('hex')}@${o.me}>`,
-      `Subject: Report Domain: ${domain} Submitter: ${o.me} Report-ID: <${report['report-id']}>`,
-      `TLS-Report-Domain: ${domain}`,
-      `TLS-Report-Submitter: ${o.me}`,
+      `Message-ID: <${randomBytes(16).toString('hex')}@${clean(o.me)}>`,
+      `Subject: Report Domain: ${safeDomain} Submitter: ${clean(o.me)} Report-ID: <${safeReportId}>`,
+      `TLS-Report-Domain: ${safeDomain}`,
+      `TLS-Report-Submitter: ${clean(o.me)}`,
       'MIME-Version: 1.0',
       `Content-Type: multipart/report; report-type="tlsrpt"; boundary="${boundary}"`,
       '',
@@ -122,10 +130,14 @@ export async function sendTlsReports(
             body: gz,
             ...(signal && { signal: signal as AbortSignal }),
           })
+          await res.body?.cancel()
           results.push({ domain, uri, ok: res.ok, detail: `HTTP ${res.status}` })
           continue
         }
-        for (const to of decodeURIComponent(uri.slice('mailto:'.length).split('?')[0] as string).split(',')) {
+        const recipients = decodeURIComponent(uri.slice('mailto:'.length).split('?')[0] as string)
+          .split(',')
+          .slice(0, MAX_MAILTO_RECIPIENTS)
+        for (const to of recipients) {
           // parsed first: an address the RFC 5321 parser takes holds no line break for the To field below
           const rcpt = envelopeAddress(to)
           const message = reportMessage(report, domain, gz, { from: o.from, to, me: o.me, now })

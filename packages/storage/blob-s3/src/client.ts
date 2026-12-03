@@ -51,7 +51,10 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 export const xmlText = (s: string): string =>
   s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (all, e: string) => {
     if (e[0] !== '#') return ENTITIES[e] ?? all
-    return String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1)))
+    const cp = e[1] === 'x' || e[1] === 'X' ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1))
+    // XML 1.0 §2.2 rejects surrogates and values above U+10FFFF; keep malformed entities literal instead of throwing
+    if (!(cp <= 0x10ffff) || (cp >= 0xd800 && cp <= 0xdfff)) return all
+    return String.fromCodePoint(cp)
   })
 
 const tag = (xml: string, name: string) => xmlText(xml.match(new RegExp(`<${name}>([^<]*)</${name}>`))?.[1] ?? '')
