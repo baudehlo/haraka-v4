@@ -1,4 +1,4 @@
-import { type Cancellable, definePluginFor } from '@haraka/core'
+import { type Cancellable, clockServiceRef, definePluginFor } from '@haraka/core'
 import type { DeliverHooks } from '@haraka/deliver'
 import { groupwareParser, type ImipInbound, imipServiceRef } from '@haraka/groupware'
 import type { MessageIndex, MimePart } from '@haraka/message-index'
@@ -130,6 +130,7 @@ export const imipPlugin = definePluginFor<DeliverHooks>()({
           part,
           index,
           stores,
+          ctx.services.find(clockServiceRef)?.now() ?? Date.now(),
           ctx.signal,
         )
         const result = await imip.receive(
@@ -152,6 +153,7 @@ async function inboundOf(
   part: MimePart,
   index: MessageIndex,
   stores: StoreService,
+  now: number,
   signal: Cancellable,
 ): Promise<ImipInbound> {
   const mail = await stores.open(account, signal)
@@ -169,7 +171,6 @@ async function inboundOf(
     )
     const sender = index.envelope.from?.[0]
     const headerFrom = sender?.mailbox && sender.host ? `${sender.mailbox}@${sender.host}`.toLowerCase() : ''
-    const now = Date.now()
     const parsed = groupwareParser.parseItip(body, {
       window: { start: now - 2 * 365 * 86_400_000, end: now + 2 * 365 * 86_400_000 },
     })

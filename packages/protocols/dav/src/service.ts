@@ -6,7 +6,14 @@ import {
   webAuthServiceRef,
 } from '@haraka/auth'
 import { schema } from '@haraka/config'
-import type { AccountId, Cancellable, HookKernel, Logger, ServiceRef } from '@haraka/core'
+import {
+  type AccountId,
+  type Cancellable,
+  clockServiceRef,
+  type HookKernel,
+  type Logger,
+  type ServiceRef,
+} from '@haraka/core'
 import { dkimKeyStoreRef } from '@haraka/outbound'
 import { queueStoreRef } from '@haraka/queue'
 import {
@@ -131,6 +138,8 @@ export const davService: DavServiceFactory =
     // the directory book switch is the sharing config's (SH34, SH43); unknown store.ini keys are ignored here
     const store = await ctx.config.load('store.ini', schema({ sharing: storeConfigShape.sharing }))
     const parser = options.parser ?? groupwareParser
+    const clock = ctx.services.find(clockServiceRef)
+    const now = options.now ?? (clock ? () => clock.now() : Date.now)
     const scheduler = createScheduler({
       groupware: () => ctx.services.get(groupwareServiceRef),
       directory: () => ctx.services.find(directoryServiceRef),
@@ -143,7 +152,7 @@ export const davService: DavServiceFactory =
       // HarakaHooks extends ImipHooks: the composed kernel serves the imip_* hooks
       kernel: ctx.kernel as unknown as HookKernel<ImipHooks>,
       onApplied: async (applied, signal) => ctx.services.find(itipAppliedRef)?.(applied, signal),
-      ...(options.now && { now: options.now }),
+      now,
     })
     const handler = createDavHandler({
       sharing: () => ctx.services.get(sharingServiceRef),
@@ -183,7 +192,7 @@ export const davService: DavServiceFactory =
       scheduler,
       vcard: vcardCodec,
       expander: options.expander ?? recurrenceExpander,
-      ...(options.now && { now: options.now }),
+      now,
     })
     const dav: HttpMount = {
       prefix: DAV_PREFIX,

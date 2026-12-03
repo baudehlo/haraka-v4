@@ -1,5 +1,5 @@
 import { credentialEventsRef, directoryPrincipals, directoryServiceRef, type Principal } from '@haraka/auth'
-import { type Cancellable, createServiceRef, type ServiceRef } from '@haraka/core'
+import { type Cancellable, clockServiceRef, createServiceRef, type ServiceRef } from '@haraka/core'
 import { type ItipApplied, itipAppliedRef, planChange, type Scheduler, sendPlan } from '@haraka/dav'
 import { schema } from '@haraka/config'
 import type { HarakaService, HttpMount, ServiceFactory } from 'haraka'
@@ -83,7 +83,10 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
     const sharing = ctx.services.find(sharingServiceRef)
     // store.ini [sharing] (SH43): the Everyone principal's mayShareWith and the directory book (SH34)
     const store = await ctx.config.load('store.ini', schema({ sharing: storeConfigShape.sharing }))
+    const clock = ctx.services.find(clockServiceRef)
+    const now = clock ? () => clock.now() : Date.now
     const server = createJmapServer({
+      now,
       store: ctx.services.get(storeServiceRef),
       ...(sharing
         ? {
@@ -121,9 +124,9 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
           before,
           after,
           principal.emails.map((e) => `mailto:${e}`),
-          stampOf(Date.now()),
+          stampOf(now()),
         )
-        const now = Date.now()
+        const at = now()
         await sendPlan(
           plan,
           {
@@ -132,7 +135,7 @@ export function jmapServiceFactory(options: JmapServiceOptions = {}): ServiceFac
             principal: davPrincipal(principal),
             sentBy: sentBy ? davPrincipal(sentBy) : null,
             origin: { via: 'jmap', session: null, principal: (sentBy ?? principal).principalId ?? null },
-            window: { start: now - 2 * 365 * 86_400_000, end: now + 2 * 365 * 86_400_000 },
+            window: { start: at - 2 * 365 * 86_400_000, end: at + 2 * 365 * 86_400_000 },
             ...(signal && { signal }),
           },
           after ?? before,
