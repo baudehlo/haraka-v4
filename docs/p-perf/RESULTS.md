@@ -438,5 +438,8 @@ half of it fixed (P10).
     Owner: imap.
 13. **Durable outbound drain −15 % on `f3af5522`** (EC2, run hv4b-20261203T143548Z): 7,971 msg/s (7,564–8,061) against
     9,355 (9,246–9,602) on `4d7ee76d`, at −12 % CPU per message; the `nofsync` drain held (14,771 vs 15,072).
-    Candidates: the FS queue's directory-sync changes since `4d7ee76d` (`0e40f783`, `cb1270c9` in `fs-store.ts`) or this
-    pair's gp3 volume; one run cannot tell them apart. Not fixed. Owner: queue.
+    Cause: `0e40f783` kept one directory handle open for every queue-directory fsync. A/B on one instance pair (run
+    hv4b-20261203T154505Z, 6 drains each, order A B C D / D C B A / A B C D): `main` 7,448 msg/s (7,047–7,865); the
+    queue files of `8eaabc8e` 8,518 (8,268–8,703); `main` with a handle opened per fsync 8,786 (8,467–9,079);
+    `aa14bd36` (the 9,355 tree) 8,615 (8,302–8,811). Fixed: a handle per fsync again. Samples:
+    [results/ec2-compare/samples-hv4b-20261203T154505Z.jsonl](results/ec2-compare/samples-hv4b-20261203T154505Z.jsonl).

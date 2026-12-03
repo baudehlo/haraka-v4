@@ -79,6 +79,9 @@ mailboxes, from the start of the load to the last one; CPU is per accepted (rela
 | kumomta | 323 (320–7,527) | 62.0 (2.66–62.6) | 2,582 (2,367–3,207) | 1.31 (0.950–1.39) | 124 (123–129) |
 | stalwart | 5,353 (4,248–7,060) | 3.74 (2.83–4.71) | 32,919 (31,293–33,332) | 0.447 (0.443–0.460) | 202 (188–222) |
 
+The durable v4 row predates a fix to the queue's directory sync (RESULTS.md, Findings 13): on another instance pair
+the fixed queue drained 18 % faster than the build measured here (8,786 vs 7,448 msg/s).
+
 ### SMTP in → local mailbox, 4 KB, 50 sessions, 1 account
 
 v4: store-sqlite, sharded `blob-pack`, `appendRaw` RPC, sharded FTS5 (all defaults), `n8-sp8` (8 workers, 8 store
@@ -180,8 +183,8 @@ verifies the password hash at each LOGIN, which imaptest repeats constantly: Dov
 
 ## Spend
 
-Twelve runs on EC2 so far, 2 × c7i.4xlarge each (USD 0.714/h): USD 13.51 in all, plus a few cents of gp3; the latest,
-hv4b-20261203T143548Z, 51 minutes, USD 1.21. Every instance, volume, security group, placement group and key pair was
+Thirteen runs on EC2 so far, 2 × c7i.4xlarge each (USD 0.714/h): USD 15.39 in all, plus a few cents of gp3; the
+latest, hv4b-20261203T154505Z (the drain A/B in RESULTS.md, Findings 13), 79 minutes, USD 1.88. Every instance, volume, security group, placement group and key pair was
 deleted; `describe-instances` and `describe-volumes` with tag `Project=haraka-v4-bench` returned none after each run.
 
 ## Re-run

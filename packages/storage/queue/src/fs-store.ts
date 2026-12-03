@@ -257,9 +257,7 @@ export class FsQueueStore implements QueueStore {
   #scanning: Promise<void> | undefined
   #scanAgain = false
   #scanAll = false
-  #dirHandle: FileHandle | undefined
   #dirSync: { running?: Promise<void>; queued?: Promise<void> } = {}
-  #dirSyncTail: Promise<void> = Promise.resolve()
   #closed = false
   /**
    * Until the first scan ends, watch events only mark the scan stale (it runs once more): a refresh during it could
@@ -777,19 +775,22 @@ export class FsQueueStore implements QueueStore {
     if (s.queued) return s.queued
     const start = (): Promise<void> => {
       const run = (async () => {
-        this.#dirHandle ??= await fsp.open(this.#dir, 'r')
-        await this.#dirHandle.sync()
+        // A handle per sync: one kept open drained 13% slower with fsync on (ext4 on gp3, docs/p-perf/RESULTS.md)
+        const handle = await fsp.open(this.#dir, 'r')
+        try {
+          await handle.sync()
+        } finally {
+          await handle.close()
+        }
       })().finally(() => {
         if (s.running === run) s.running = undefined
       })
       s.running = run
       s.queued = undefined
-      this.#dirSyncTail = run
       return run
     }
     if (!s.running) return start()
     s.queued = s.running.then(start, start)
-    this.#dirSyncTail = s.queued
     return s.queued
   }
 
@@ -1587,10 +1588,6 @@ export class FsQueueStore implements QueueStore {
     await this.opened.catch(ignore)
     await Promise.all([...this.#locks.values()])
     await this.#scanning?.catch(ignore)
-    await this.#dirSyncTail.catch(ignore)
-    const dirHandle = this.#dirHandle
-    this.#dirHandle = undefined
-    await dirHandle?.close().catch(ignore)
     this.#listeners.clear()
   }
 }

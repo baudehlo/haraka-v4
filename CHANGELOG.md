@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(queue): reopen the directory for each fsync
+
 - perf(store-sqlite): fast-path RPC framing & codec
 - perf(queue): single-pass small-msg read & format
 - perf(smtp): faster MessageBody & Headers parsing
