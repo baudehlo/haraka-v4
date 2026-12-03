@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(auth): block Upgrade CSRF bypass, check OAuth URI
+- fix(groupware,config): block prototype pollution
+- fix(http,onboard): block //host open redirects
+- fix(webmail): harden CSS escapes and <head> sanitise
+- fix(ipc): 0600 sockets, frame caps, RPC allow-list
+- fix(core): block IPv4-translated IPv6 in SSRF guard
+- fix(security): guard %XX decode, cap MTA-STS fetch
+
 - fix(security): block prototype pollution in patch
 - fix(imap): protect internal vendor metadata
 - fix(dav): enforce tenant isolation in scheduling
