@@ -34,6 +34,10 @@ export function MessageList(): JSX.Element {
   const [range, setRange] = useState({ start: 0, end: 30 })
   const [scroll, setScroll] = useState({ top: 0, height: 0 })
   const options = useStore(model.store, (s) => s.options)
+  const rights = useStore(model.store, () => model.rights)
+  const role = useStore(model.store, (s) =>
+    s.view.search === '' ? (s.mailboxes.find((m) => m.id === s.view.mailboxId)?.role ?? null) : null,
+  )
   const frame = useRef(0)
 
   const measure = useCallback(() => {
@@ -175,6 +179,68 @@ export function MessageList(): JSX.Element {
               {row.snippet?.preview ? <Marked snippet={row.snippet.preview} /> : row.email.preview}
             </span>
           </div>
+        </div>
+        <div class="row-actions">
+          {rights.mayRemoveItems && role !== 'archive' ? (
+            <button
+              type="button"
+              class="icon-btn row-act"
+              tabIndex={-1}
+              title="Archive"
+              aria-label="Archive"
+              onClick={(e) => {
+                e.stopPropagation()
+                model.archive([id]).catch(() => {})
+              }}
+            >
+              <Icon name="archive" />
+            </button>
+          ) : null}
+          {rights.mayRemoveItems ? (
+            <button
+              type="button"
+              class="icon-btn row-act"
+              tabIndex={-1}
+              title="Delete"
+              aria-label="Delete"
+              onClick={(e) => {
+                e.stopPropagation()
+                model.remove([id]).catch(() => {})
+              }}
+            >
+              <Icon name="trash" />
+            </button>
+          ) : null}
+          {rights.maySetSeen ? (
+            <button
+              type="button"
+              class="icon-btn row-act"
+              tabIndex={-1}
+              title={row.unread ? 'Mark read' : 'Mark unread'}
+              aria-label={row.unread ? 'Mark read' : 'Mark unread'}
+              onClick={(e) => {
+                e.stopPropagation()
+                model.setKeyword([id], '$seen', row.unread).catch(() => {})
+              }}
+            >
+              <Icon name="unread" />
+            </button>
+          ) : null}
+          {rights.maySetKeywords ? (
+            <button
+              type="button"
+              class={`icon-btn row-act${row.flagged ? ' flagged' : ''}`}
+              tabIndex={-1}
+              title={row.flagged ? 'Unflag' : 'Flag'}
+              aria-label={row.flagged ? 'Unflag' : 'Flag'}
+              onClick={(e) => {
+                e.stopPropagation()
+                model.setKeyword([id], '$flagged', !row.flagged).catch(() => {})
+              }}
+            >
+              <Icon name="flag" />
+            </button>
+          ) : null}
         </div>
       </div>,
     )

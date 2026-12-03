@@ -188,14 +188,16 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
       opts.groupCommitMs ?? 2,
       wal ? { rounds: rounds as CommitRounds, sync: wal.sync } : undefined,
     )
+    const tables = new SqliteTables(db)
     const entry: Open = {
       db,
       gc,
-      engine: new StoreEngine(account, new SqliteTables(db), opts),
+      engine: new StoreEngine(account, tables, opts),
       gw: new SqliteGroupwareTables(db),
       async close() {
         await gc.drain()
         await wal?.close()
+        tables.clearCache()
         db.close()
       },
     }
@@ -204,19 +206,25 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   }
 
   const accountDriver = (account: AccountId, o: Open, scope?: AccountOpenOptions): AccountDriver => {
-    const base = engineDriver(o.engine, { run: (fn, signal) => o.gc.run(fn, signal), pageSize, ...userScope(scope) })
+    const base = engineDriver(o.engine, {
+      run: (fn, signal) => o.gc.run(fn, signal),
+      runRead: (fn, signal) => o.gc.read(fn, signal),
+      pageSize,
+      ...userScope(scope),
+    })
     return {
       ...base,
       async verify(signal) {
         const report = await base.verify(signal)
         const problems: VerifyReport['problems'][number][] = [...report.problems]
-        const integrity = await o.gc.run(
+        const integrity = await o.gc.read(
           () => o.db.prepare('PRAGMA integrity_check').all() as { integrity_check: string }[],
+          signal,
         )
         for (const r of integrity)
           if (r.integrity_check !== 'ok')
             problems.push({ code: 'sqlite-integrity', detail: `${account}: ${r.integrity_check}` })
-        const fk = await o.gc.run(() => o.db.prepare('PRAGMA foreign_key_check').all())
+        const fk = await o.gc.read(() => o.db.prepare('PRAGMA foreign_key_check').all(), signal)
         if (fk.length) problems.push({ code: 'sqlite-foreign-key', detail: `${account}: ${JSON.stringify(fk)}` })
         return { ok: problems.length === 0, problems }
       },
@@ -256,12 +264,13 @@ export function createSqliteDriver(opts: SqliteDriverOptions): SqliteDriver {
   }
   const gwRunner =
     (o: Open): GroupwareRunner =>
-    (step, _mode, signal) =>
-      o.gc
-        .run(() => o.gw.atomic(() => runSync(step(), o.gw)), signal)
-        .catch((err: unknown) => {
-          throw groupwareError(err)
-        })
+    (step, mode, signal) =>
+      (mode === 'read'
+        ? o.gc.read(() => runSync(step(), o.gw), signal)
+        : o.gc.run(() => o.gw.atomic(() => runSync(step(), o.gw)), signal)
+      ).catch((err: unknown) => {
+        throw groupwareError(err)
+      })
   const groupware: GroupwareDriver = {
     name: 'sqlite',
     async open(account, defaults, signal) {

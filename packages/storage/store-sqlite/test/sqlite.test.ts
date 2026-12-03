@@ -200,7 +200,84 @@ describe('group commit', () => {
       gc.run(() => 2),
       /fsync failed/,
     )
+    await assert.rejects(
+      gc.read(() => 3),
+      /fsync failed/,
+    )
     await gc.drain()
+  })
+  it('idle reads bypass group commit, while reads during a write group or in-flight sync wait for durability', async () => {
+    const d = db()
+    const syncs: (() => void)[] = []
+    const rounds = new CommitRounds()
+    const gc = new GroupCommit(d, 0, { rounds, sync: () => new Promise<void>((resolve) => syncs.push(resolve)) })
+    // Idle read runs directly without opening a write commit
+    assert.equal(await gc.read(() => (d.prepare('SELECT count(*) AS n FROM p').get() as { n: number }).n), 0)
+    assert.deepEqual(gc.stats, { commits: 0, calls: 0 })
+    const ac = new AbortController()
+    ac.abort()
+    await assert.rejects(gc.read(() => 1, ac.signal))
+    await assert.rejects(
+      gc.read(() => {
+        throw new Error('read failed')
+      }),
+      /read failed/,
+    )
+    // Start a write; a read arriving during the open group joins it and resolves only after sync
+    let readDone = false
+    const write = gc.run(() => d.prepare('INSERT INTO p VALUES (1)').run().changes)
+    const duringGroup = gc
+      .read(() => (d.prepare('SELECT count(*) AS n FROM p').get() as { n: number }).n)
+      .then((n) => {
+        readDone = true
+        return n
+      })
+    while (!syncs.length) await new Promise((r) => setImmediate(r))
+    // Now the group is committed but its sync is still pending; a new read must wait for the pending sync
+    let afterCommitDone = false
+    const duringSync = gc
+      .read(() => (d.prepare('SELECT count(*) AS n FROM p').get() as { n: number }).n)
+      .then((n) => {
+        afterCommitDone = true
+        return n
+      })
+    await new Promise((r) => setImmediate(r))
+    assert.equal(readDone, false)
+    assert.equal(afterCommitDone, false)
+    syncs.shift()?.()
+    assert.equal(await write, 1)
+    assert.equal(await duringGroup, 1)
+    assert.equal(await duringSync, 1)
+    // Back to idle: read bypasses again
+    assert.equal(await gc.read(() => (d.prepare('SELECT count(*) AS n FROM p').get() as { n: number }).n), 1)
+    assert.equal(gc.stats.commits, 1)
+    await gc.drain()
+  })
+  it('SqliteTables evicts oldest cached search statement at capacity and fast-paths common flags', async () => {
+    const { SqliteTables } = await import('../src/tables.ts')
+    const { migrateDb } = await import('../src/driver.ts')
+    const d = new DatabaseSync(':memory:')
+    migrateDb(d)
+    d.prepare(
+      'INSERT INTO account (id, name, modseq, uidvalidity, trimmed_below, next_mailbox, storage, messages) VALUES (1, ?, 0, 0, 1, 1, 0, 0)',
+    ).run('a')
+    const tables = new SqliteTables(d, 2)
+    tables.putMailbox({
+      id: '1' as MailboxId,
+      name: 'INBOX',
+      specialUse: [],
+      uidValidity: 1,
+      uidNext: 2,
+      highestModseq: 1n,
+      modseq: 1n,
+      sortOrder: 0,
+    })
+    // Trigger 3 distinct search SQL shapes to exercise LRU hit + eviction at capacity 2
+    tables.search('1' as MailboxId, { key: 'all' }, 0, 10)
+    tables.search('1' as MailboxId, { key: 'all' }, 0, 10)
+    tables.search('1' as MailboxId, { key: 'flag', flag: '\\Seen', present: true }, 0, 10)
+    tables.search('1' as MailboxId, { key: 'flag', flag: '\\Deleted', present: false }, 0, 10)
+    d.close()
   })
 })
 

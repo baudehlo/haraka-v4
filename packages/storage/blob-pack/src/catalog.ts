@@ -94,6 +94,7 @@ function prepare(db: DatabaseSync) {
 export class Catalog {
   readonly db: DatabaseSync
   readonly #s: ReturnType<typeof prepare>
+  #busyTimeout = BUSY_TIMEOUT_MS
 
   /** `fsync: false`: `synchronous = OFF` (`PackBlobStoreOptions.fsync`). */
   constructor(file: string, opts: { readonly fsync?: boolean } = {}) {
@@ -111,7 +112,14 @@ export class Catalog {
     this.#s = prepare(this.db)
   }
 
+  #setBusyTimeout(ms: number): void {
+    if (this.#busyTimeout === ms) return
+    this.db.exec(`PRAGMA busy_timeout = ${ms}`)
+    this.#busyTimeout = ms
+  }
+
   #tx<T>(fn: () => T): T {
+    this.#setBusyTimeout(BUSY_TIMEOUT_MS)
     this.db.exec('BEGIN IMMEDIATE')
     return this.#commit(fn)
   }
@@ -130,15 +138,13 @@ export class Catalog {
 
   /** BEGIN IMMEDIATE without waiting: false while another connection holds the write lock. */
   #tryBegin(): boolean {
-    this.db.exec('PRAGMA busy_timeout = 0')
+    this.#setBusyTimeout(0)
     try {
       this.db.exec('BEGIN IMMEDIATE')
       return true
     } catch (err) {
       if (((err as { errcode?: number }).errcode ?? 0) % 256 !== SQLITE_BUSY) throw err
       return false
-    } finally {
-      this.db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     }
   }
 
@@ -152,10 +158,12 @@ export class Catalog {
    */
   touch(id: Buffer, now: number): boolean {
     if (!this.#s.lookup.get(id)) return false
+    this.#setBusyTimeout(BUSY_TIMEOUT_MS)
     return Number(this.#s.touch.run(now, id).changes) === 1
   }
 
   delete(id: Buffer): void {
+    this.#setBusyTimeout(BUSY_TIMEOUT_MS)
     this.#s.delete.run(id)
   }
 
@@ -164,6 +172,7 @@ export class Catalog {
   }
 
   newSegment(owner: string): number {
+    this.#setBusyTimeout(BUSY_TIMEOUT_MS)
     return Number((this.#s.newSegment.get(owner) as { id: number }).id)
   }
 
@@ -177,6 +186,7 @@ export class Catalog {
 
   /** A writer gives up its active segment (close, or after a failed write): its rows stay below `end`. */
   seal(id: number): void {
+    this.#setBusyTimeout(BUSY_TIMEOUT_MS)
     this.#s.seal.run(id)
   }
 
@@ -297,11 +307,13 @@ export class Catalog {
   }
 
   forget(segment: number): void {
+    this.#setBusyTimeout(BUSY_TIMEOUT_MS)
     this.#s.deleteSegment.run(segment)
   }
 
   /** Points a row at another intact copy of the same bytes (repair). */
   repoint(id: Buffer, to: { readonly segment: number; readonly offset: number }): void {
+    this.#setBusyTimeout(BUSY_TIMEOUT_MS)
     this.#s.repoint.run(to.segment, to.offset, id)
   }
 

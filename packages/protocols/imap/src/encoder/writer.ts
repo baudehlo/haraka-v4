@@ -6,6 +6,8 @@ for (let c = 0x21; c < 0x7f; c++) ASTRING[c] = 1
 for (const c of '(){%*"\\') ASTRING[c.charCodeAt(0)] = 0
 
 const utf8 = new TextEncoder()
+const utf8Fatal = new TextDecoder('utf-8', { fatal: true })
+const INITIAL_CAPACITY = 512
 
 export type Output = Uint8Array | ReadableStream<Uint8Array>
 
@@ -13,19 +15,38 @@ export type Output = Uint8Array | ReadableStream<Uint8Array>
 export class Writer {
   readonly opts: EncoderOptions
   readonly #out: Output[] = []
-  #buf: number[] = []
+  #buf = new Uint8Array(INITIAL_CAPACITY)
+  #len = 0
 
   constructor(opts: EncoderOptions) {
     this.opts = opts
   }
 
+  #ensure(extra: number): void {
+    const need = this.#len + extra
+    if (need <= this.#buf.length) return
+    let cap = this.#buf.length * 2
+    while (cap < need) cap *= 2
+    const next = new Uint8Array(cap)
+    next.set(this.#buf.subarray(0, this.#len))
+    this.#buf = next
+  }
+
   raw(s: string): this {
-    for (let i = 0; i < s.length; i++) this.#buf.push(s.charCodeAt(i))
+    const n = s.length
+    this.#ensure(n)
+    const buf = this.#buf
+    let pos = this.#len
+    for (let i = 0; i < n; i++) buf[pos++] = s.charCodeAt(i)
+    this.#len = pos
     return this
   }
 
   bytes(b: Uint8Array): this {
-    for (const x of b) this.#buf.push(x)
+    const n = b.length
+    this.#ensure(n)
+    this.#buf.set(b, this.#len)
+    this.#len += n
     return this
   }
 
@@ -36,8 +57,10 @@ export class Writer {
   }
 
   #flush(): void {
-    if (this.#buf.length) this.#out.push(Uint8Array.from(this.#buf))
-    this.#buf = []
+    if (this.#len) {
+      this.#out.push(this.#buf.slice(0, this.#len))
+      this.#len = 0
+    }
   }
 
   done(): Output[] {
@@ -57,9 +80,38 @@ export class Writer {
 
   /** string = quoted / literal: quoted when it fits, a literal otherwise. */
   string(value: string | Uint8Array): this {
-    const b = typeof value === 'string' ? utf8.encode(value) : value
-    if (quotable(b, this.opts)) return this.#quoted(b)
-    return this.literal(b, false)
+    if (typeof value === 'string') {
+      const n = value.length
+      if (n <= this.opts.maxQuoted) {
+        let escaped = 0
+        let asciiQuotable = true
+        for (let i = 0; i < n; i++) {
+          const c = value.charCodeAt(i)
+          if (c === 0 || c === 0x0a || c === 0x0d || c > 0x7f) {
+            asciiQuotable = false
+            break
+          }
+          if (c === 0x22 || c === 0x5c) escaped++
+        }
+        if (asciiQuotable) {
+          this.#ensure(n + escaped + 2)
+          const buf = this.#buf
+          let pos = this.#len
+          buf[pos++] = 0x22
+          for (let i = 0; i < n; i++) {
+            const c = value.charCodeAt(i)
+            if (c === 0x22 || c === 0x5c) buf[pos++] = 0x5c
+            buf[pos++] = c
+          }
+          buf[pos++] = 0x22
+          this.#len = pos
+          return this
+        }
+      }
+      const b = utf8.encode(value)
+      return quotable(b, this.opts) ? this.#quoted(b) : this.literal(b, false)
+    }
+    return quotable(value, this.opts) ? this.#quoted(value) : this.literal(value, false)
   }
 
   nstring(value: string | Uint8Array | null): this {
@@ -68,10 +120,19 @@ export class Writer {
 
   /** astring = atom / string; never the bare atom NIL, which a client could read as nil. */
   astring(value: string): this {
-    const b = utf8.encode(value)
-    if (b.length && b.every((c) => ASTRING[c] === 1) && !(b.length === 3 && /^nil$/i.test(String.fromCharCode(...b))))
-      return this.bytes(b)
-    return this.string(b)
+    const n = value.length
+    if (n > 0) {
+      let atom = true
+      for (let i = 0; i < n; i++) {
+        const c = value.charCodeAt(i)
+        if (c > 0x7f || ASTRING[c] !== 1) {
+          atom = false
+          break
+        }
+      }
+      if (atom && !(n === 3 && /^nil$/i.test(value))) return this.raw(value)
+    }
+    return this.string(value)
   }
 
   /** A mailbox name in this session's form: UTF-8 under UTF8=ACCEPT/IMAP4rev2, modified UTF-7 otherwise. */
@@ -80,12 +141,18 @@ export class Writer {
   }
 
   #quoted(b: Uint8Array): this {
-    this.#buf.push(0x22)
+    let escaped = 0
+    for (const c of b) if (c === 0x22 || c === 0x5c) escaped++
+    this.#ensure(b.length + escaped + 2)
+    const buf = this.#buf
+    let pos = this.#len
+    buf[pos++] = 0x22
     for (const c of b) {
-      if (c === 0x22 || c === 0x5c) this.#buf.push(0x5c)
-      this.#buf.push(c)
+      if (c === 0x22 || c === 0x5c) buf[pos++] = 0x5c
+      buf[pos++] = c
     }
-    this.#buf.push(0x22)
+    buf[pos++] = 0x22
+    this.#len = pos
     return this
   }
 
@@ -127,7 +194,7 @@ function quotable(b: Uint8Array, opts: EncoderOptions): boolean {
   if (!high) return true
   if (!opts.utf8) return false
   try {
-    new TextDecoder('utf-8', { fatal: true }).decode(b)
+    utf8Fatal.decode(b)
     return true
   } catch {
     return false

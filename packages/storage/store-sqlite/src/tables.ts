@@ -27,11 +27,23 @@ const big = (v: unknown) => BigInt(v as bigint)
 
 const MESSAGE_COLUMNS =
   'm.mailbox, m.uid, m.email_id, m.thread_id, m.blob, m.size, m.internal_date, m.save_date, m.flags, m.modseq'
-const INDEX_JOIN = 'JOIN message_index i ON i.id = m.id JOIN message_body b ON b.id = m.id'
+const INDEX_ONLY_JOIN = 'JOIN message_index i ON i.id = m.id'
+const INDEX_BODY_JOIN = 'JOIN message_index i ON i.id = m.id JOIN message_body b ON b.id = m.id'
 const SEARCH_COLUMNS = 's.subject, s.from_text, s.to_text, s.cc_text, s.bcc_text, s.headers, s.sent_date, s.date_header'
 /** Messages one search step examines when SQL prefilters them: about 1-2 ms of `instr` over the text read. */
 const HEADER_WINDOW = 2000
 const BODY_WINDOW = 250
+/** Bounded cache for dynamically shaped search queries. */
+const MAX_SEARCH_STMTS = 256
+const EMPTY_FLAGS: readonly Flag[] = []
+const SEEN_FLAGS: readonly Flag[] = ['\\Seen']
+const SEEN_FLAGS_JSON = '["\\\\Seen"]'
+
+function parseFlags(raw: string): readonly Flag[] {
+  if (raw === '[]') return EMPTY_FLAGS
+  if (raw === SEEN_FLAGS_JSON) return SEEN_FLAGS
+  return JSON.parse(raw) as Flag[]
+}
 
 interface Prefilter {
   readonly sql: string
@@ -61,12 +73,12 @@ function toMessage(r: Row): MessageRow {
     size: n(r.size),
     internalDate: n(r.internal_date),
     saveDate: r.save_date === null ? null : n(r.save_date),
-    flags: JSON.parse(r.flags as string) as Flag[],
+    flags: parseFlags(r.flags as string),
     modseq: big(r.modseq),
   }
   if (r.idx === undefined) return row
   const index = JSON.parse(r.idx as string) as { text: { body: string } }
-  index.text.body = r.body as string
+  if (r.body !== undefined) index.text.body = r.body as string
   return { ...row, index: index as unknown as MessageIndex }
 }
 
@@ -153,10 +165,13 @@ function toChange(r: Row): Change {
 export class SqliteTables implements Tables {
   readonly db: DatabaseSync
   readonly #stmts = new Map<string, StatementSync>()
+  readonly #searchStmts = new Map<string, StatementSync>()
+  readonly #maxSearchStmts: number
   #depth = 0
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, maxSearchStmts = MAX_SEARCH_STMTS) {
     this.db = db
+    this.#maxSearchStmts = maxSearchStmts
   }
 
   #q(sql: string): StatementSync {
@@ -167,6 +182,27 @@ export class SqliteTables implements Tables {
       this.#stmts.set(sql, stmt)
     }
     return stmt
+  }
+
+  #searchStmt(sql: string): StatementSync {
+    let stmt = this.#searchStmts.get(sql)
+    if (stmt) {
+      this.#searchStmts.delete(sql)
+      this.#searchStmts.set(sql, stmt)
+      return stmt
+    }
+    if (this.#searchStmts.size >= this.#maxSearchStmts)
+      this.#searchStmts.delete(this.#searchStmts.keys().next().value as string)
+    stmt = this.db.prepare(sql)
+    stmt.setReadBigInts(true)
+    this.#searchStmts.set(sql, stmt)
+    return stmt
+  }
+
+  /** Releases cached statements before closing the database. */
+  clearCache(): void {
+    this.#stmts.clear()
+    this.#searchStmts.clear()
   }
 
   #all(sql: string, ...params: SQLInputValue[]): Row[] {
@@ -271,19 +307,38 @@ export class SqliteTables implements Tables {
     return Uint32Array.from(JSON.parse(r.uids as string) as number[])
   }
 
-  messages(mailbox: MailboxId, uids: readonly Uid[], withIndex: boolean): MessageRow[] {
+  messages(mailbox: MailboxId, uids: readonly Uid[], withIndex: boolean, withBody = withIndex): MessageRow[] {
     if (!uids.length) return []
+    const cols = withIndex
+      ? withBody
+        ? `${MESSAGE_COLUMNS}, i.idx, b.body`
+        : `${MESSAGE_COLUMNS}, i.idx`
+      : MESSAGE_COLUMNS
+    const join = withIndex ? (withBody ? INDEX_BODY_JOIN : INDEX_ONLY_JOIN) : ''
     return this.#all(
-      `SELECT ${withIndex ? `${MESSAGE_COLUMNS}, i.idx, b.body` : MESSAGE_COLUMNS} FROM message m ${withIndex ? INDEX_JOIN : ''}
+      `SELECT ${cols} FROM message m ${join}
        WHERE m.mailbox = ? AND m.uid IN (SELECT value FROM json_each(?)) ORDER BY m.uid`,
       mailbox,
       JSON.stringify(uids),
     ).map(toMessage)
   }
 
-  scan(mailbox: MailboxId, after: Uid, limit: number, withIndex: boolean, until = 0xffff_ffff): MessageRow[] {
+  scan(
+    mailbox: MailboxId,
+    after: Uid,
+    limit: number,
+    withIndex: boolean,
+    until = 0xffff_ffff,
+    withBody = withIndex,
+  ): MessageRow[] {
+    const cols = withIndex
+      ? withBody
+        ? `${MESSAGE_COLUMNS}, i.idx, b.body`
+        : `${MESSAGE_COLUMNS}, i.idx`
+      : MESSAGE_COLUMNS
+    const join = withIndex ? (withBody ? INDEX_BODY_JOIN : INDEX_ONLY_JOIN) : ''
     return this.#all(
-      `SELECT ${withIndex ? `${MESSAGE_COLUMNS}, i.idx, b.body` : MESSAGE_COLUMNS} FROM message m ${withIndex ? INDEX_JOIN : ''}
+      `SELECT ${cols} FROM message m ${join}
        WHERE m.mailbox = ? AND m.uid > ? AND m.uid <= ? ORDER BY m.uid LIMIT ?`,
       mailbox,
       after,
@@ -306,12 +361,11 @@ export class SqliteTables implements Tables {
       ...(body ? ['JOIN message_body b ON b.id = m.id'] : []),
     ]
     const window = !filter ? limit : body ? BODY_WINDOW : HEADER_WINDOW
-    const stmt = this.db.prepare(
+    const stmt = this.#searchStmt(
       `SELECT ${cols.join(', ')}
        FROM (SELECT * FROM message WHERE mailbox = ? AND uid > ? ORDER BY uid LIMIT ?) m ${joins.join(' ')}
        ${filter ? `WHERE ${filter.sql}` : ''} ORDER BY m.uid LIMIT ?`,
     )
-    stmt.setReadBigInts(true)
     const rows = (stmt.all(mailbox, after, window, ...(filter?.params ?? []), limit) as Row[]).map(toQueryRow)
     if (rows.length === limit) return { rows, last: (rows.at(-1) as QueryRow).uid }
     if (!filter) return { rows, last: null }

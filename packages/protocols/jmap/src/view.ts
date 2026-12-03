@@ -67,9 +67,16 @@ export class AccountView {
   readonly emails = new Map<MessageId, EmailRec>()
   readonly threads = new Map<ThreadId, Set<MessageId>>()
   readonly byCopy = new Map<string, MessageId>()
+  /** Emails having at least one copy in each mailbox, kept in sync by `#add` and `#remove`. */
+  readonly byMailbox = new Map<MailboxId, Set<MessageId>>()
   mailboxes = new Map<MailboxId, MailboxInfo>()
   readonly states: Record<ViewType, Modseq> = { Mailbox: 0n, Email: 0n, Thread: 0n, EmailDelivery: 0n }
   readonly #graveyard = new Map<string, Tomb>()
+  readonly #countsCache = new Map<
+    MailboxId,
+    { totalEmails: number; unreadEmails: number; totalThreads: number; unreadThreads: number }
+  >()
+  #countsCacheModseq: Modseq = -1n
   #syncing: Promise<void> | null = null
   #built = false
   #builtAt = 0n
@@ -85,6 +92,13 @@ export class AccountView {
     const k = key(mailbox, meta.uid)
     this.byCopy.set(k, id)
     this.#graveyard.delete(k)
+    let boxSet = this.byMailbox.get(mailbox)
+    if (!boxSet) {
+      boxSet = new Set()
+      this.byMailbox.set(mailbox, boxSet)
+    }
+    boxSet.add(id)
+    this.#countsCache.clear()
     const copy: Copy = { mailbox, uid: meta.uid, flags: meta.flags ?? [] }
     const rec = this.emails.get(id)
     if (rec) {
@@ -113,12 +127,20 @@ export class AccountView {
     const id = this.byCopy.get(k)
     if (!id) return
     this.byCopy.delete(k)
+    this.#countsCache.clear()
     const rec = this.emails.get(id) as EmailRec
     this.#bury(k, { email: id, thread: rec.threadId, modseq })
     rec.copies.splice(
       rec.copies.findIndex((c) => c.mailbox === mailbox && c.uid === uid),
       1,
     )
+    if (!rec.copies.some((c) => c.mailbox === mailbox)) {
+      const boxSet = this.byMailbox.get(mailbox)
+      if (boxSet) {
+        boxSet.delete(id)
+        if (!boxSet.size) this.byMailbox.delete(mailbox)
+      }
+    }
     if (rec.copies.length) return
     this.emails.delete(id)
     const members = this.threads.get(rec.threadId) as Set<MessageId>
@@ -185,6 +207,8 @@ export class AccountView {
     this.emails.clear()
     this.threads.clear()
     this.byCopy.clear()
+    this.byMailbox.clear()
+    this.#countsCache.clear()
     this.mailboxes.clear()
     this.#built = false
     await this.#build(signal)
@@ -323,8 +347,18 @@ export class AccountView {
     totalThreads: number
     unreadThreads: number
   } {
-    const emails = new Set<MessageId>()
-    for (const [k, id] of this.byCopy) if (k.startsWith(`${mailbox}\u0000`)) emails.add(id)
+    if (this.#countsCacheModseq !== this.modseq) {
+      this.#countsCache.clear()
+      this.#countsCacheModseq = this.modseq
+    }
+    const cached = this.#countsCache.get(mailbox)
+    if (cached) return cached
+    const emails = this.byMailbox.get(mailbox)
+    if (!emails?.size) {
+      const empty = { totalEmails: 0, unreadEmails: 0, totalThreads: 0, unreadThreads: 0 }
+      this.#countsCache.set(mailbox, empty)
+      return empty
+    }
     const threads = new Set<ThreadId>()
     const unreadThreads = new Set<ThreadId>()
     let unread = 0
@@ -336,12 +370,14 @@ export class AccountView {
         unreadThreads.add(rec.threadId)
       }
     }
-    return {
+    const result = {
       totalEmails: emails.size,
       unreadEmails: unread,
       totalThreads: threads.size,
       unreadThreads: unreadThreads.size,
     }
+    this.#countsCache.set(mailbox, result)
+    return result
   }
 
   async #window(since: Modseq, signal?: Cancellable): Promise<Change[]> {

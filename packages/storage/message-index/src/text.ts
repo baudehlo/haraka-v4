@@ -73,7 +73,28 @@ export function htmlToText(html: string): string {
   return out.replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, (_, n: string) => entity(n))
 }
 
+const PREVIEW_LIMIT = 256
+const WS = /\s/
+
 /** RFC 8970 PREVIEW: whitespace collapsed, at most 256 characters. */
 export function preview(text: string): string {
-  return [...text.replace(/\s+/g, ' ').trim()].slice(0, 256).join('')
+  let out = ''
+  let count = 0
+  let pendingSpace = false
+  for (const ch of text) {
+    if (WS.test(ch)) {
+      if (count > 0) pendingSpace = true
+      continue
+    }
+    if (pendingSpace) {
+      out += ' '
+      count++
+      pendingSpace = false
+      if (count === PREVIEW_LIMIT) break
+    }
+    out += ch
+    count++
+    if (count === PREVIEW_LIMIT) break
+  }
+  return out
 }
