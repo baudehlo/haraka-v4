@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- perf(store-sqlite): bypass GroupCommit on idle reads
+- perf(store,fts5): skip body join, cache search stmts
+- perf(message-index): stream preview, ASCII casemap
+- perf(imap): Uint8Array Writer with ASCII fast paths
+- perf(jmap): byMailbox index, compiled query filter
+- perf(blob-pack): refcounted read-fd LRU cache
+
 - feat(webmail): cohesive v4 UI and dark mode
 
 - fix(auth): block Upgrade CSRF bypass, check OAuth URI
