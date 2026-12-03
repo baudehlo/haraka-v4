@@ -100,7 +100,8 @@ over stdio.
 - No `subscriptions/listen`, resources or prompts; tools only.
 - Legacy-era clients (2025-xx) get no send confirmation: Haraka does not send server-to-client requests on SSE
   streams; `mail:send` and the tool annotations are the guard there.
-- Rate limits and redeemed confirmation state live in process memory (per server process).
+- Rate limits and redeemed confirmation state live in process memory (per server process). A process holds at most
+  10,000 confirmations redeemed in the last 10 minutes; past that, a confirmation gets 429 until the oldest expires.
 
 Details: [docs/x-mcp/STATUS.md](../../../docs/x-mcp/STATUS.md), [docs/x-mcp/DECISIONS.md](../../../docs/x-mcp/DECISIONS.md),
 [docs/guide/ai-assistants.md](../../../docs/guide/ai-assistants.md).

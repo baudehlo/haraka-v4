@@ -165,6 +165,31 @@ describe('server core', () => {
     assert.ok(logs.some((l) => l.includes('reason=rate')))
   })
 
+  it('refuses a confirmation while every redeemed slot is live, so no redeemed state can replay', async () => {
+    const s = make()
+    const ask = async (requestState?: string) =>
+      s.handle(
+        req('tools/call', {
+          name: 'echo',
+          arguments: { text: 'ask' },
+          _meta: MODERN,
+          ...(requestState && { requestState }),
+        }),
+        reader,
+      )
+    const states: string[] = []
+    for (let i = 0; i <= 10_000; i++) states.push(result(await ask()).requestState)
+    for (const state of states.slice(0, 10_000)) assert.equal(error(await ask(state)), undefined)
+    now += 60_000
+    await assert.rejects(
+      ask(states[10_000]),
+      (e: unknown) => e instanceof RateLimitError && e.retryAfterMs === 9 * 60_000 + 1,
+    )
+    assert.equal(error(await ask(states[0])).code, ErrorCode.invalidParams, 'the oldest stays single use')
+    now += 9 * 60_000 + 1
+    assert.equal(error(await ask(result(await ask()).requestState)), undefined, 'slots free as they expire')
+  })
+
   it('round-trips integrity-protected requestState (MRTR) once, for the same caller and arguments', async () => {
     const s = make()
     const ask = result(

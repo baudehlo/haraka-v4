@@ -48,6 +48,7 @@ export interface McpServer {
 }
 
 const STATE_TTL_MS = 10 * 60_000
+const MAX_REDEEMED = 10_000
 const LIST_TTL_MS = 5 * 60_000
 
 const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('base64url')
@@ -108,7 +109,9 @@ export function createMcpServer(opts: McpServerOptions): McpServer {
     }
     if (p.a !== caller.account || p.t !== tool || p.d !== digest(args) || p.e < now() || redeemed.has(p.n)) throw bad()
     for (const [n, e] of redeemed) if (e < now()) redeemed.delete(n)
-    if (redeemed.size >= 10_000) redeemed.delete(redeemed.keys().next().value as string)
+    // every entry left is live, and dropping one would let its state replay
+    if (redeemed.size >= MAX_REDEEMED)
+      throw new RateLimitError(Math.min(...redeemed.values()) - now() + 1, 'too many confirmations; retry later')
     redeemed.set(p.n, p.e)
     return p.s
   }

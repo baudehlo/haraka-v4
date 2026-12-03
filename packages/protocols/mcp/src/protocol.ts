@@ -70,8 +70,8 @@ export class ScopeError extends McpError {
 export class RateLimitError extends McpError {
   readonly retryAfterMs: number
 
-  constructor(retryAfterMs: number) {
-    super(ErrorCode.rateLimited, 'rate limit exceeded', { retryAfterMs })
+  constructor(retryAfterMs: number, message = 'rate limit exceeded') {
+    super(ErrorCode.rateLimited, message, { retryAfterMs })
     this.retryAfterMs = retryAfterMs
   }
 }
