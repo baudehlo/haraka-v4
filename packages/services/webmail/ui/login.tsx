@@ -25,7 +25,11 @@ export function Login({ auth, title, onDone }: { auth: AuthClient; title: string
   return (
     <main class="login">
       <form class="login-card" onSubmit={submit}>
-        <h1>{title}</h1>
+        <header class="login-head">
+          <img class="login-logo" src="./favicon.svg" alt="" width={40} height={40} />
+          <h1>{title}</h1>
+          <p class="login-sub">Sign in to your mailbox</p>
+        </header>
         <label>
           Email address
           <input name="username" type="email" autocomplete="username" required autofocus />
