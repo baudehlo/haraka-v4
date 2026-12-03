@@ -76,14 +76,49 @@ function limitedBody(req: http.IncomingMessage, max: number): ReadableStream<Uin
   )
 }
 
+/**
+ * Resolves a node:http request target against the Host header without letting a protocol-relative (`//other/…`) or
+ * foreign absolute-form target change the request's origin. Returns null for an invalid Host or foreign target.
+ */
+export function parseRequestUrl(
+  rawUrl: string | undefined,
+  hostHeader: string | undefined,
+  secure: boolean,
+): URL | null {
+  let base: URL
+  try {
+    base = new URL(`${secure ? 'https' : 'http'}://${hostHeader ?? 'localhost'}`)
+  } catch {
+    return null
+  }
+  if (base.username || base.password || base.pathname !== '/' || base.search || base.hash || !base.host) return null
+  const raw = rawUrl ?? '/'
+  if (raw.startsWith('/')) {
+    try {
+      return new URL(`${base.origin}${raw}`)
+    } catch {
+      return null
+    }
+  }
+  try {
+    const abs = new URL(raw)
+    if ((abs.protocol !== 'http:' && abs.protocol !== 'https:') || abs.host !== base.host) return null
+    return new URL(`${base.origin}${abs.pathname}${abs.search}`)
+  } catch {
+    return null
+  }
+}
+
 /** node:http request → WHATWG Request (the mount contract, PLAN §Contracts); the body fails past `maxBody` bytes. */
 export function toRequest(
   req: http.IncomingMessage,
   secure: boolean,
   signal: AbortSignal,
   maxBody = DEFAULT_MAX_BODY,
+  parsedUrl?: URL,
 ): Request {
-  const url = new URL(req.url as string, `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`)
+  const url = parsedUrl ?? parseRequestUrl(req.url, req.headers.host, secure)
+  if (url === null) throw new TypeError('invalid request URL or Host header')
   const headers = new Headers()
   for (const [name, values] of Object.entries(req.headersDistinct))
     for (const v of values as string[]) headers.append(name, v)
@@ -188,14 +223,16 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
       )
     })
     const run = async () => {
-      const mount = matchMount(opts.mounts(), new URL(req.url as string, 'http://x').pathname)
+      const url = parseRequestUrl(req.url, req.headers.host, client.secure)
+      if (url === null) return sendResponse(res, text(400, 'bad request\n'))
+      const mount = matchMount(opts.mounts(), url.pathname)
       if (mount === undefined) return sendResponse(res, text(404, 'not found\n'))
       const maxBody = mount.maxBodyBytes ?? DEFAULT_MAX_BODY
       if (Number(req.headers['content-length'] ?? 0) > maxBody) {
         res.shouldKeepAlive = false
         return sendResponse(res, text(413, 'request body too large\n'))
       }
-      const request = toRequest(req, client.secure, controller.signal, maxBody)
+      const request = toRequest(req, client.secure, controller.signal, maxBody, url)
       const refused = await opts.authorize(mount, request, client)
       if (refused !== null) return sendResponse(res, refused)
       return sendResponse(res, await mount.handle(request, controller.signal, client))
@@ -255,8 +292,13 @@ export async function startHttp(opts: HttpListenerOptions): Promise<RunningHttp>
     const server = create()
     capConnections(server)
     server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
-      const mount = matchMount(opts.mounts(), new URL(req.url as string, 'http://x').pathname)
       const client = clientAddress(req.socket.remoteAddress ?? '', secure, req.headersDistinct, opts.proxies ?? null)
+      const url = parseRequestUrl(req.url, req.headers.host, client.secure)
+      if (url === null) {
+        socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
+        return
+      }
+      const mount = matchMount(opts.mounts(), url.pathname)
       if (mount?.upgrade) mount.upgrade(req, socket, head, client)
       else socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
     })

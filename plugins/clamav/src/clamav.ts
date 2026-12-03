@@ -26,6 +26,8 @@ export type ScanResult =
  * clamd's INSTREAM command (clamd(8)): `zINSTREAM\0`, then chunks each prefixed by a 4-byte big-endian length, then a
  * zero length; the reply is `stream: OK`, `stream: <name> FOUND` or `<text> ERROR`, NUL-terminated.
  */
+const MAX_REPLY_BYTES = 64 * 1024
+
 export function instream(
   target: { readonly host: string; readonly port: number } | { readonly path: string },
   body: ReadableStream<Uint8Array>,
@@ -47,6 +49,7 @@ export function instream(
     ;(signal as AbortSignal | undefined)?.addEventListener('abort', () => finish({ result: 'error', error: 'aborted' }))
     socket.on('error', (err) => finish({ result: 'error', error: err.message }))
     socket.on('data', (d) => {
+      if (reply.length + d.length > MAX_REPLY_BYTES) return finish({ result: 'error', error: 'clamd reply too large' })
       reply += d.toString('latin1')
     })
     socket.on('end', () => {

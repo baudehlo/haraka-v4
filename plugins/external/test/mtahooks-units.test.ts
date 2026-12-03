@@ -60,6 +60,10 @@ describe('JSON Patch (RFC 6902)', () => {
       [[{ op: 'move', from: '/a', path: '/a/b' }], /into itself/],
       [[{ op: 'test', path: '/a/b', value: 'x' }], /test failed/],
       [[{ op: 'frob', path: '/a' }], /unknown operation/],
+      [[{ op: 'add', path: '/__proto__/polluted', value: true }], /forbidden|prototype/i],
+      [[{ op: 'add', path: '/a/__proto__', value: {} }], /forbidden|prototype/i],
+      [[{ op: 'add', path: '/a/constructor', value: {} }], /forbidden|prototype/i],
+      [[{ op: 'add', path: '/a/prototype', value: {} }], /forbidden|prototype/i],
     ]
     for (const [ops, want] of bad) assert.throws(() => applyPatch(doc, ops as never), want, JSON.stringify(ops))
   })
@@ -805,5 +809,23 @@ describe('scanner runner', () => {
     const waiting = assert.rejects(r.ready(10_000), /scanner stopped/)
     await Promise.all([r.stop(), waiting])
     assert.ok(Date.now() - t0 < 2000, 'stop() woke ready() without waiting for timeoutMs')
+  })
+
+  it('ndjsonTransport rejects oversized response lines without buffering unboundedly', async () => {
+    const sock = path.join(dir, 'ndjson-big.sock')
+    const srv = net.createServer((s) => {
+      s.once('data', () => {
+        s.write('a'.repeat(17 * 1024 * 1024))
+      })
+      s.on('error', () => undefined)
+    })
+    await new Promise<void>((r) => srv.listen(sock, r))
+    cleanup.push(() => new Promise<void>((r) => srv.close(() => r())))
+    const t = ndjsonTransport(sock)
+    cleanup.push(() => t.close())
+    await assert.rejects(
+      t.register({ name: 'x', version: '1.0', timeoutMs: 1000, subscriptions: [] } as unknown as RegistrationRequest),
+      /too large/i,
+    )
   })
 })

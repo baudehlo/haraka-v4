@@ -163,6 +163,8 @@ function toSetError(err: unknown, ctx: MethodContext): SetError {
  * RFC 8620 §5.3 PatchObject: each key is a JSON pointer (implicit leading `/`) into the object; null removes. A patch
  * may not reach into a path another key of the same patch sets, nor through a missing parent.
  */
+const FORBIDDEN_PATCH_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 export function applyPatch(target: Readonly<Record<string, unknown>>, patch: Readonly<Record<string, unknown>>) {
   const out = structuredClone(target) as Record<string, unknown>
   const paths = Object.keys(patch)
@@ -170,9 +172,11 @@ export function applyPatch(target: Readonly<Record<string, unknown>>, patch: Rea
     if (paths.some((q) => q !== p && p.startsWith(`${q}/`))) throw new SetError('invalidPatch', `${p} overlaps`)
   for (const [path, value] of Object.entries(patch)) {
     const tokens = path.split('/').map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+    if (tokens.some((t) => FORBIDDEN_PATCH_KEYS.has(t)))
+      throw new SetError('invalidPatch', `forbidden property in ${path}`)
     let node: Record<string, unknown> = out
     for (const t of tokens.slice(0, -1)) {
-      const next = node[t]
+      const next = Object.hasOwn(node, t) ? node[t] : undefined
       if (!isObject(next)) throw new SetError('invalidPatch', `${path} has no parent`)
       node = next
     }

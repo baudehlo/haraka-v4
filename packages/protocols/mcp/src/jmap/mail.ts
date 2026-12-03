@@ -401,6 +401,13 @@ export function mailTools(
     },
     async run(args, ctx) {
       const jmap = open(ctx, args)
+      if (typeof args.draftId === 'string') {
+        const check = await jmap.run(USING.mail, [
+          ['Email/get', { ids: [args.draftId], properties: ['keywords'] }, 'd'],
+        ])
+        const existing = (get(check, 'd').list as { keywords?: Record<string, boolean> }[])[0]
+        if (!existing?.keywords?.$draft) throw new ToolError(`draft not saved: no draft ${args.draftId}`)
+      }
       const { email } = await draftObject(jmap, args)
       const r = await jmap.run(USING.mail, [
         [

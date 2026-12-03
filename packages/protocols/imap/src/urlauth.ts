@@ -45,15 +45,15 @@ function parseSection(spec: string): Section | null {
 export function parseUrlauth(url: string): ParsedUrl | null {
   const m = URL.exec(url)
   if (!m) return null
-  const section = m[6] === undefined ? null : parseSection(decodeURIComponent(m[6]))
-  if (m[6] !== undefined && !section) return null
-  const expire = m[9] === undefined ? null : Date.parse(decodeURIComponent(m[9]))
-  if (Number.isNaN(expire)) return null
   const access = (m[10] as string).toLowerCase()
   const plus = access.indexOf('+')
   const kind = (plus < 0 ? access : access.slice(0, plus)) as ParsedUrl['access']['kind']
   const tokenAt = m[11] === undefined ? url.length : url.length - (m[11].length + (m[12] as string).length + 2)
   try {
+    const section = m[6] === undefined ? null : parseSection(decodeURIComponent(m[6]))
+    if (m[6] !== undefined && !section) return null
+    const expire = m[9] === undefined ? null : Date.parse(decodeURIComponent(m[9]))
+    if (Number.isNaN(expire)) return null
     return {
       owner: decodeURIComponent(m[1] as string),
       mailbox: decodeURIComponent(m[3] as string),

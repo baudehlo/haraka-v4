@@ -59,6 +59,7 @@ describe('ipc notifier', () => {
     await fs.writeFile(sock, 'stale')
     const again = await createIpcNotifierHub({ socketPath: sock })
     assert.equal(again.socketPath, sock)
+    assert.equal((await fs.stat(sock)).mode & 0o777, 0o600)
     await again.close()
     await assert.rejects(createIpcNotifierHub({ socketPath: path.join(sock, 'no', 'such', 'dir') }))
   })

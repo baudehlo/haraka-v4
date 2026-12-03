@@ -201,8 +201,9 @@ export async function granteeText(req: DavRequest, href: string): Promise<string
   let pathname: string
   try {
     pathname = new URL(href, req.url).pathname
+    decodeURIComponent(pathname)
   } catch {
-    return href
+    return ''
   }
   if (pathname === ANYONE_HREF || href === 'DAV:authenticated') return 'anyone'
   const m = new RegExp(`^${DAV_PREFIX}/principals/([^/]+)/?$`).exec(pathname)

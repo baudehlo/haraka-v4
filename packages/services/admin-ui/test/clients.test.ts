@@ -545,7 +545,13 @@ describe('connected apps (OAuth grants)', () => {
     const token = await fetch(`${suite.url}/oauth/token`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier, client_id }),
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        code_verifier: verifier,
+        client_id,
+        redirect_uri: redirect,
+      }),
     })
     assert.equal(token.status, 200)
 

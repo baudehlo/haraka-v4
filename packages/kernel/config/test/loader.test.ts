@@ -5,6 +5,7 @@ import path from 'node:path'
 import { after, describe, it } from 'node:test'
 
 import { type ConfigSnapshot, createConfigLoader, envName, parseIni, parseList, schema } from '@haraka/config'
+import { merge, resolveRefs, setPath } from '../src/resolve.ts'
 import { createLogger, type LogRecord, type StandardSchemaV1 } from '@haraka/core'
 import { tmpDir, writeTree } from '../../../../test/support/tmp.ts'
 
@@ -321,5 +322,28 @@ describe('loader: library mode', () => {
     await assert.rejects(on.load('missing.ini', smtp, { optional: false }), { code: 'CONFIG_NOT_FOUND' })
     const json = schema({ a: 'int=1' }).toJSONSchema()
     assert.equal(json.type, 'object')
+  })
+
+  it('ignores prototype-polluting keys in merge, resolveRefs and setPath', () => {
+    try {
+      const target: Record<string, unknown> = {}
+      setPath(target, ['__proto__', 'cfgPolluted'], 1)
+      setPath(target, ['a', 'constructor', 'prototype'], 1)
+      assert.equal(({} as Record<string, unknown>).cfgPolluted, undefined)
+      const merged = merge({ a: 1 }, JSON.parse('{"__proto__":{"cfgMerged":1},"b":2}')) as Record<string, unknown>
+      assert.equal(merged.cfgMerged, undefined)
+      assert.equal(merged.b, 2)
+      const resolved = resolveRefs(JSON.parse('{"__proto__":{"x":1},"k":"v"}'), {
+        file: 't.json',
+        env: {},
+        readFile: () => '',
+        refs: [],
+        issues: [],
+      }) as Record<string, unknown>
+      assert.equal(resolved.x, undefined)
+      assert.equal(resolved.k, 'v')
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).cfgPolluted
+    }
   })
 })

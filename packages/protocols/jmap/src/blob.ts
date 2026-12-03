@@ -120,6 +120,7 @@ export async function storeUpload(
 }
 
 const DATA_SOURCES = ['data:asText', 'data:asBase64', 'blobId']
+const MAX_DATA_SOURCES = 1000
 
 /** RFC 9404 §4.2 request properties; the digests are those the session's supportedDigestAlgorithms lists. */
 const BLOB_PROPERTIES = ['data', 'data:asText', 'data:asBase64', 'size', 'digest:sha', 'digest:sha-256']
@@ -174,11 +175,18 @@ export function blobMethods(
     for (const [cid, obj] of Object.entries(create)) {
       await result.each('create', cid, ctx, async () => {
         if (!isObject(obj) || !Array.isArray(obj.data)) throw invalidProperties(['data'], 'data must be a list')
+        if (obj.data.length > MAX_DATA_SOURCES)
+          throw invalidProperties(['data'], `at most ${MAX_DATA_SOURCES} data sources`)
         const chunks: Uint8Array[] = []
-        for (const item of obj.data) chunks.push(await sourceBytes(account, item, ctx))
+        let size = 0
+        for (const item of obj.data) {
+          const chunk = await sourceBytes(account, item, ctx)
+          size += chunk.length
+          if (size > limits.maxSizeUpload)
+            throw new SetError('tooLarge', `upload is over ${limits.maxSizeUpload} bytes`)
+          chunks.push(chunk)
+        }
         const type = typeof obj.type === 'string' ? obj.type : 'application/octet-stream'
-        const size = chunks.reduce((n, c) => n + c.length, 0)
-        if (size > limits.maxSizeUpload) throw new SetError('tooLarge', `upload is over ${limits.maxSizeUpload} bytes`)
         const made = await storeUpload(account, chunks, type, limits.maxSizeUpload, ctx.signal)
         ctx.createdIds.set(cid, made.id)
         result.created[cid] = { id: made.id, type, size: made.size }

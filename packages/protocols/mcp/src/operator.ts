@@ -56,9 +56,17 @@ export function operatorTools(admin: AdminFetch): Tool[] {
     for (const k of keys) if (args[k] !== undefined) q.set(k, String(args[k]))
     return q.size ? `?${q}` : ''
   }
+  /** Encodes one admin API URL segment, refusing dot-segments (`.` / `..`) and control characters. */
+  function segment(value: string, label: string): string {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: URL path segments carry no control characters
+    if (value === '' || value === '.' || value === '..' || /[\x00-\x1f\x7f]/.test(value))
+      throw new ToolError(`invalid ${label}`)
+    return encodeURIComponent(value)
+  }
   /** A principal id from an id or a login/address. */
   async function principalId(ctx: ToolContext, account: string): Promise<string> {
-    const byId = await admin(`/directory/principals/${encodeURIComponent(account)}`, { method: 'GET' }, ctx)
+    const seg = segment(account, 'account')
+    const byId = await admin(`/directory/principals/${seg}`, { method: 'GET' }, ctx)
     if (byId.ok) return account
     const page = (await api(
       ctx,
@@ -123,7 +131,7 @@ export function operatorTools(admin: AdminFetch): Tool[] {
         additionalProperties: false,
       },
       run: async (args, ctx) =>
-        complete({ item: await api(ctx, 'GET', `/queue/${encodeURIComponent(String(args.id))}`) }),
+        complete({ item: await api(ctx, 'GET', `/queue/${segment(String(args.id), 'queue id')}`) }),
     }),
     tool({
       name: 'queue_retry',
@@ -152,7 +160,7 @@ export function operatorTools(admin: AdminFetch): Tool[] {
       },
       run: async (args, ctx) =>
         complete(
-          (await api(ctx, 'DELETE', `/queue/${encodeURIComponent(String(args.id))}`)) as Record<string, unknown>,
+          (await api(ctx, 'DELETE', `/queue/${segment(String(args.id), 'queue id')}`)) as Record<string, unknown>,
         ),
     }),
     tool({
@@ -181,7 +189,7 @@ export function operatorTools(admin: AdminFetch): Tool[] {
       },
       run: async (args, ctx) =>
         complete({
-          report: await api(ctx, 'GET', `/onboard/domains/${encodeURIComponent(String(args.domain))}/doctor`),
+          report: await api(ctx, 'GET', `/onboard/domains/${segment(String(args.domain), 'domain')}/doctor`),
         }),
     }),
     tool({
@@ -255,7 +263,7 @@ export function operatorTools(admin: AdminFetch): Tool[] {
       },
       async run(args, ctx) {
         const id = await principalId(ctx, String(args.account))
-        const updated = (await api(ctx, 'PATCH', `/directory/principals/${encodeURIComponent(id)}`, {
+        const updated = (await api(ctx, 'PATCH', `/directory/principals/${segment(id, 'account')}`, {
           disabled: args.disabled !== false,
         })) as { name: string; disabled: boolean }
         return complete({ account: updated.name, disabled: updated.disabled })
@@ -277,13 +285,13 @@ export function operatorTools(admin: AdminFetch): Tool[] {
         additionalProperties: false,
       },
       async run(args, ctx) {
-        const id = encodeURIComponent(await principalId(ctx, String(args.account)))
+        const id = segment(await principalId(ctx, String(args.account)), 'account')
         const { items } = (await api(ctx, 'GET', `/directory/principals/${id}/credentials`)) as {
           items: { id: string; kind: string; label?: string }[]
         }
         const old = items.filter((c) => c.kind === 'app-password' && c.label === args.label)
         for (const c of old)
-          await api(ctx, 'DELETE', `/directory/principals/${id}/credentials/${encodeURIComponent(c.id)}`)
+          await api(ctx, 'DELETE', `/directory/principals/${id}/credentials/${segment(c.id, 'credential id')}`)
         const created = (await api(ctx, 'POST', `/directory/principals/${id}/app-passwords`, {
           label: args.label,
         })) as {
@@ -306,7 +314,7 @@ export function operatorTools(admin: AdminFetch): Tool[] {
         additionalProperties: false,
       },
       async run(args, ctx) {
-        const id = encodeURIComponent(String(args.id))
+        const id = segment(String(args.id), 'id')
         const optional = async (path: string) => {
           const res = await admin(path, { method: 'GET' }, ctx)
           if (res.status === 404) return null

@@ -6,6 +6,8 @@ const REF = /^\$\{(env|file):(.+)\}$/
 
 export type Env = Readonly<Record<string, string | undefined>>
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && !Buffer.isBuffer(v)
 
@@ -13,7 +15,10 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 export function merge(base: unknown, over: unknown): unknown {
   if (!isRecord(base) || !isRecord(over)) return over === undefined ? base : over
   const out: Record<string, unknown> = { ...base }
-  for (const [k, v] of Object.entries(over)) out[k] = merge(base[k], v)
+  for (const [k, v] of Object.entries(over)) {
+    if (UNSAFE_KEYS.has(k)) continue
+    out[k] = merge(Object.hasOwn(base, k) ? base[k] : undefined, v)
+  }
   return out
 }
 
@@ -31,7 +36,10 @@ export function resolveRefs(value: unknown, ctx: RefContext, path: readonly stri
   if (Array.isArray(value)) return value.map((v, i) => resolveRefs(v, ctx, [...path, String(i)]))
   if (!isRecord(value)) return value
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(value)) out[k] = resolveRefs(v, ctx, [...path, k])
+  for (const [k, v] of Object.entries(value)) {
+    if (UNSAFE_KEYS.has(k)) continue
+    out[k] = resolveRefs(v, ctx, [...path, k])
+  }
   return out
 }
 
@@ -101,9 +109,10 @@ export function leavesOf(file: string, value: unknown, path: readonly string[] =
 }
 
 export function setPath(target: Record<string, unknown>, path: readonly string[], value: unknown): void {
+  if (path.some((k) => UNSAFE_KEYS.has(k))) return
   let node = target
   for (const key of path.slice(0, -1)) {
-    if (!isRecord(node[key])) node[key] = {}
+    if (!Object.hasOwn(node, key) || !isRecord(node[key])) node[key] = {}
     node = node[key] as Record<string, unknown>
   }
   node[path.at(-1) as string] = value

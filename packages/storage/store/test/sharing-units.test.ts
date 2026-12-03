@@ -83,6 +83,7 @@ describe('sharing service details', () => {
     assert.equal(await id('mailto:bob'), BOB)
     assert.equal(await id('anyone'), 'anyone')
     assert.equal(await id('/principals//bob'), null)
+    assert.equal(await id('/dav/principals/users/%ZZ/'), null)
     // quadratic before (a lazy repeat over `x/` tried at every `/principals/`): now one split
     assert.equal(await id(`${'c/principals/'.repeat(1 << 14)}/p`), null)
   })

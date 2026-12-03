@@ -76,10 +76,15 @@ const GW_CALLS = [
   'sharingRows',
   'putSharing',
 ] as const
+const ACCOUNT_ALLOWED = new Set<string>([...CALLS, ...STREAMS])
+const GW_ALLOWED = new Set<string>([...GW_CALLS, ...GW_STREAMS])
+const DRIVER_ALLOWED = new Set<string>(['createAccount', 'deleteAccount', 'migrate', 'syncFile', 'checkpointFile'])
 const GW = 'gw.'
 const BLOB = 'blob.'
 /** Blobs up to this size travel in one `blob.put` frame; larger ones stream chunk by chunk. */
 const STREAM_THRESHOLD = 512 * 1024
+/** Upper bound on a single RPC frame (header + binary); guards against a corrupted or hostile length prefix. */
+export const MAX_FRAME_BYTES = 128 * 1024 * 1024
 
 interface Request {
   readonly id: number
@@ -115,8 +120,13 @@ function encodeFrame(header: string, bin?: Uint8Array | null): Buffer {
 
 /** Splits a socket byte stream into `(headerJson, optionalBinary)` frames. */
 export class FrameReader {
+  readonly #maxBytes: number
   #chunks: Buffer[] = []
   #length = 0
+
+  constructor(maxBytes = MAX_FRAME_BYTES) {
+    this.#maxBytes = maxBytes
+  }
 
   push(chunk: Buffer, onFrame: (header: string, bin: Buffer | null) => void): void {
     this.#chunks.push(chunk)
@@ -125,6 +135,8 @@ export class FrameReader {
       const buf = this.#chunks.length === 1 ? (this.#chunks[0] as Buffer) : Buffer.concat(this.#chunks, this.#length)
       const jsonLen = buf.readUInt32BE(0)
       const binLen = buf.readUInt32BE(4)
+      if (jsonLen + binLen > this.#maxBytes)
+        throw new StoreError('STORE_UNAVAILABLE', `RPC frame too large (${jsonLen + binLen} bytes)`)
       const total = 8 + jsonLen + binLen
       if (buf.length < total) {
         this.#chunks = [buf]
@@ -335,6 +347,7 @@ export function serveDriver(
         }
         if (req.a !== null && req.m.startsWith(GW)) {
           const m = req.m.slice(GW.length)
+          if (!GW_ALLOWED.has(m)) throw new StoreError('STORE_UNAVAILABLE', `unknown RPC method ${req.m}`)
           const d = (await groupware(req.a)) as unknown as Record<string, (...a: unknown[]) => unknown>
           const fn = d[m] as (...a: unknown[]) => unknown
           if (GW_STREAMS.has(m)) {
@@ -352,6 +365,7 @@ export function serveDriver(
             await account(req.p[0] as AccountId)
             return send({ id: req.id, ok: null })
           }
+          if (!DRIVER_ALLOWED.has(req.m)) throw new StoreError('STORE_UNAVAILABLE', `unknown RPC method ${req.m}`)
           const fn = (driver as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[req.m]
           if (req.m === 'deleteAccount')
             for (const key of accounts.keys()) if (scopeOf(key).account === req.p[0]) accounts.delete(key)
@@ -390,6 +404,7 @@ export function serveDriver(
           const d = await account(req.a)
           return send({ id: req.id, ok: await d.append(mailbox, prepared) })
         }
+        if (!ACCOUNT_ALLOWED.has(req.m)) throw new StoreError('STORE_UNAVAILABLE', `unknown RPC method ${req.m}`)
         const d = (await account(req.a)) as unknown as Record<string, (...a: unknown[]) => unknown>
         const fn = d[req.m] as (...a: unknown[]) => unknown
         if (STREAMS.has(req.m)) {
@@ -402,9 +417,13 @@ export function serveDriver(
       }
     }
     const frames = new FrameReader()
-    socket.on('data', (chunk: Buffer) =>
-      frames.push(chunk, (header, bin) => void handle(decode(header) as Request, bin)),
-    )
+    socket.on('data', (chunk: Buffer) => {
+      try {
+        frames.push(chunk, (header, bin) => void handle(decode(header) as Request, bin))
+      } catch {
+        socket.destroy()
+      }
+    })
     socket.on('error', () => socket.destroy())
     socket.on('close', () => {
       for (const it of streams.values()) void it.return?.()
@@ -418,7 +437,10 @@ export function serveDriver(
   fs.rmSync(socketPath, { force: true })
   return new Promise((resolve, reject) => {
     server.once('error', reject)
-    server.listen(socketPath, () => resolve(server))
+    server.listen(socketPath, () => {
+      fs.chmodSync(socketPath, 0o600)
+      resolve(server)
+    })
   })
 }
 

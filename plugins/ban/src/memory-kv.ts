@@ -15,8 +15,22 @@ interface Entry {
  * A KeyValueStore for one process. Expired keys read as absent (lazy expiry); an unref'd timer removes them every
  * `sweepMs` so keys nobody reads again do not accumulate. TTLs follow the clock's wall time, like Redis.
  */
-export function createMemoryKv(clock: Clock = systemClock, sweepMs = 60_000): MemoryKv {
+export const DEFAULT_MAX_KV_ENTRIES = 100_000
+
+export function createMemoryKv(
+  clock: Clock = systemClock,
+  sweepMs = 60_000,
+  maxEntries = DEFAULT_MAX_KV_ENTRIES,
+): MemoryKv {
   const entries = new Map<string, Entry>()
+  const put = (key: string, entry: Entry) => {
+    entries.delete(key)
+    while (entries.size >= maxEntries) {
+      const oldest = entries.keys().next().value as string
+      entries.delete(oldest)
+    }
+    entries.set(key, entry)
+  }
   const expiry = (ttlSeconds: number | undefined) =>
     ttlSeconds === undefined ? undefined : clock.now() + ttlSeconds * 1000
   const live = (key: string): Entry | undefined => {
@@ -39,14 +53,14 @@ export function createMemoryKv(clock: Clock = systemClock, sweepMs = 60_000): Me
     },
     async set(key: string, value: string, ttlSeconds?: number, signal?: Cancellable) {
       signal?.throwIfAborted()
-      entries.set(key, { value, expires: expiry(ttlSeconds) })
+      put(key, { value, expires: expiry(ttlSeconds) })
     },
     /** Like Redis INCRBY; the TTL applies only when the key is new. */
     async incr(key: string, by = 1, ttlSeconds?: number, signal?: Cancellable) {
       signal?.throwIfAborted()
       const entry = live(key)
       if (entry === undefined) {
-        entries.set(key, { value: String(by), expires: expiry(ttlSeconds) })
+        put(key, { value: String(by), expires: expiry(ttlSeconds) })
         return by
       }
       const current = Number(entry.value)

@@ -75,6 +75,7 @@ export function evaluatePointer(value: unknown, pointer: string): unknown {
     .slice(1)
     .split('/')
     .map((t) => t.replaceAll('~1', '/').replaceAll('~0', '~'))
+  let emitted = 0
   const walk = (v: unknown, i: number): unknown => {
     if (i === tokens.length) return v
     const token = tokens[i] as string
@@ -83,6 +84,10 @@ export function evaluatePointer(value: unknown, pointer: string): unknown {
         const out: unknown[] = []
         for (const item of v) {
           const r = walk(item, i + 1)
+          const add = Array.isArray(r) ? r.length : 1
+          emitted += add
+          if (emitted > MAX_POINTER_RESULTS)
+            throw new MethodError('invalidResultReference', `${pointer} expands past ${MAX_POINTER_RESULTS} values`)
           if (Array.isArray(r)) out.push(...r)
           else out.push(r)
         }
@@ -123,9 +128,25 @@ export function resolveReferences(args: Record<string, unknown>, responses: read
   return out
 }
 
+const MAX_POINTER_RESULTS = 10_000
+const MAX_FILTER_DEPTH = 16
+const MAX_FILTER_NODES = 256
+
+/** Bounds FilterOperator recursion depth and total nodes across every /query and /queryChanges method. */
+function checkFilterTree(filter: unknown): void {
+  let nodes = 0
+  const walk = (f: unknown, depth: number): void => {
+    if (!isObject(f)) return
+    if (depth > MAX_FILTER_DEPTH) throw new MethodError('unsupportedFilter', 'filter nested too deeply')
+    if (++nodes > MAX_FILTER_NODES) throw new MethodError('unsupportedFilter', 'filter has too many conditions')
+    if ('operator' in f && Array.isArray(f.conditions)) for (const c of f.conditions) walk(c, depth + 1)
+  }
+  walk(filter, 0)
+}
+
 /**
- * RFC 8620 §5.1, §5.3, §5.4: the object counts of the standard arguments, checked here for every method (after result
- * references resolved) so no handler can forget them.
+ * RFC 8620 §5.1, §5.3, §5.4: the object counts and filter complexity of standard arguments, checked here for every
+ * method (after result references resolved) so no handler can forget them.
  */
 function checkObjectLimits(name: string, args: Args, limits: CoreLimits): void {
   const verb = name.slice(name.indexOf('/') + 1)
@@ -144,6 +165,7 @@ function checkObjectLimits(name: string, args: Args, limits: CoreLimits): void {
     throw new MethodError('requestTooLarge', `more than ${limits.maxObjectsInGet} objects (maxObjectsInGet)`)
   if (set > limits.maxObjectsInSet)
     throw new MethodError('requestTooLarge', `more than ${limits.maxObjectsInSet} objects (maxObjectsInSet)`)
+  if ((verb === 'query' || verb === 'queryChanges') && isObject(args.filter)) checkFilterTree(args.filter)
 }
 
 /** A temporary store failure (process down, lock timeout) is `serverUnavailable`; the client may retry. */

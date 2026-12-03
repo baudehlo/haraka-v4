@@ -40,6 +40,10 @@ test('the port-80 listener serves challenges, redirects the rest to HTTPS and co
     const other = await get(listener.port, '/webmail/?x=1')
     assert.equal(other.status, 301)
     assert.equal(other.location, 'https://mail.example.test/webmail/?x=1')
+    const protoRel = await get(listener.port, '//evil.example/phish')
+    assert.equal(protoRel.status, 301)
+    assert.equal(protoRel.location, 'https://mail.example.test/evil.example/phish')
+    assert.equal((await get(listener.port, 'http://evil.example/phish')).status, 400)
     assert.equal((await get(listener.port, '/.well-known/acme-challenge/boom')).status, 500)
   } finally {
     await listener.close()

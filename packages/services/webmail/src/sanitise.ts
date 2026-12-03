@@ -59,7 +59,45 @@ const CONFIG: Config = {
  */
 const isRemote = (url: string): boolean => !/^\s*(?:data|blob):/i.test(url)
 const CSS_URL = /url\(\s*(?=\S)(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^"'()\s]*))\s*\)/gi
+const CSS_IMAGE_SET = /(?:-webkit-)?image-set\(\s*(?=\S)([^()]*)\)/gi
+
+function imageSetHasRemote(inner: string): boolean {
+  let i = 0
+  while (i < inner.length) {
+    const q = inner[i]
+    if (q !== '"' && q !== "'") {
+      i += 1
+      continue
+    }
+    let url = ''
+    i += 1
+    while (i < inner.length && inner[i] !== q) {
+      if (inner[i] === '\\' && i + 1 < inner.length) {
+        url += inner[i + 1]
+        i += 2
+      } else {
+        url += inner[i]
+        i += 1
+      }
+    }
+    i += 1
+    if (isRemote(url)) return true
+  }
+  return false
+}
 const CSS_IMPORT = /@import\b[^;]*;?/gi
+/** CSS Syntax §4.3.7: unescapes `\<1-6 hex>[ws]` and `\<char>` so obfuscated `@\69 mport` / `\75 rl()` cannot hide. */
+const CSS_ESCAPE = /\\([0-9a-f]{1,6})[ \t\r\n\f]?|\\([^\r\n\f0-9a-f])/gi
+
+function unescapeCss(css: string): string {
+  return css.replace(CSS_ESCAPE, (whole, hex?: string, ch?: string) => {
+    if (ch !== undefined) return ch === '"' || ch === "'" || ch === '\\' ? whole : ch
+    const cp = Number.parseInt(hex as string, 16)
+    if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\ufffd'
+    const decoded = String.fromCodePoint(cp)
+    return decoded === '"' || decoded === "'" || decoded === '\\' ? whole : decoded
+  })
+}
 
 export function frameCsp(allowRemote: boolean): string {
   const img = allowRemote ? 'data: blob: https: http:' : 'data: blob:'
@@ -86,13 +124,18 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
   let pass: Pass | undefined
 
   const cleanCss = (css: string, p: Pass): string =>
-    css
+    unescapeCss(css)
       .replace(CSS_IMPORT, () => {
         p.blocked += 1
         return ''
       })
       .replace(CSS_URL, (whole, dq?: string, sq?: string, bare?: string) => {
         if (p.opts.allowRemote || !isRemote(dq ?? sq ?? bare ?? '')) return whole
+        p.blocked += 1
+        return 'none'
+      })
+      .replace(CSS_IMAGE_SET, (whole, inner: string) => {
+        if (p.opts.allowRemote || !imageSetHasRemote(inner)) return whole
         p.blocked += 1
         return 'none'
       })
@@ -123,7 +166,8 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
     }
     const style = node.getAttribute('style')
     if (style !== null) node.setAttribute('style', cleanCss(style, p))
-    if (node.tagName === 'A' && node.hasAttribute('href')) {
+    if (node.tagName === 'HEAD') for (const attr of [...node.attributes]) node.removeAttribute(attr.name)
+    if ((node.tagName === 'A' || node.tagName === 'AREA') && node.hasAttribute('href')) {
       node.setAttribute('target', '_blank')
       node.setAttribute('rel', 'noopener noreferrer')
     } else if (node.hasAttribute('target')) node.removeAttribute('target')
@@ -138,7 +182,7 @@ export function createSanitiser(purify: DOMPurify): Sanitiser {
     } finally {
       pass = undefined
     }
-    // WHOLE_DOCUMENT output always has a head and a body.
+    // WHOLE_DOCUMENT output always has a head (stripped of attributes above) and a body.
     const head = (/<head>([\s\S]*?)<\/head>/i.exec(doc) as RegExpExecArray)[1] as string
     const styles = head.match(/<style[\s\S]*?<\/style>/gi)?.join('') ?? ''
     const body = (/<body[^>]*>([\s\S]*)<\/body>/i.exec(doc) as RegExpExecArray)[1] as string

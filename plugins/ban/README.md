@@ -25,7 +25,7 @@ attempt.
 - `banServiceRef` (`ban.service`), `createBanService({ kv, log, clock?, config? })` → `BanService`: `isBanned(ip)`,
   `check(ip, username)`, `record(failure)`, `success(attempt)`, `ban(ipOrCidr, ms, reason)`, `unban`, `unlock`,
   `list`. It satisfies `@haraka/auth`'s `AuthThrottle` structurally.
-- `createMemoryKv(clock?, sweepMs?)`, `createRedisKv({ url | host, port, username?, password?, db?, log })`,
+- `createMemoryKv(clock?, sweepMs?, maxEntries?)` (FIFO-evicted cap, default 100,000), `createRedisKv({ url | host, port, username?, password?, db?, log })`,
   `redisEndpoint`.
 - `banConfigShape`, `banConfigSchema`, `banConfigDefaults`.
 - Address helpers: `parseAddress`, `parseCidr`, `contains`, `banKey`, `cidrText`, `isSingleKey`; `formatDuration`,
