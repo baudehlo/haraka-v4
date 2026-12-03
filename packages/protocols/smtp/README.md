@@ -26,9 +26,10 @@ engine. Sockets come from `@haraka/wire`.
 
 ## Public API
 
-- `createServerEngine(opts)`, `AUTH_LINE_MAX`, `POST_DATA_MAX`; types `SmtpServerOptions`, `SmtpServerEvent`,
-  `SmtpServerInput`, `SmtpProtocolError`.
-- `createClientEngine(opts)`; types `SmtpClientOptions`, `SmtpClientEvent`, `SmtpClientInput`.
+- `createServerEngine(opts)`, `AUTH_LINE_MAX`, `POST_DATA_MAX`, `MAX_PENDING_COMMAND_BYTES`; types `SmtpServerOptions`,
+  `SmtpServerEvent`, `SmtpServerInput`, `SmtpProtocolError`.
+- `createClientEngine(opts)`, `REPLY_LINE_MAX`, `REPLY_BYTES_MAX`; types `SmtpClientEngine` (`pendingLmtpReplies`),
+  `SmtpClientOptions`, `SmtpClientEvent`, `SmtpClientInput`.
 - `planTls`, `mailParams`, `rcptParams`, `ClientTlsPolicy`, `TlsFailure`.
 - `createExtensionRegistry`, `advertise`, and the extensions `pipelining`, `enhancedStatusCodes`, `chunking`,
   `binaryMime`, `eightBitMime`, `smtpUtf8`, `size(max)`, `starttls`, `auth(mechanisms)`, `dsn`, `requireTls`,
