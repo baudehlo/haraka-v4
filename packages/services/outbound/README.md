@@ -66,7 +66,7 @@ timeouts apply at start). `enabled=false` on a reload stops new deliveries; atte
 | `[dsn]` | `ret` (`HDRS`), `max_full` (10MB), `unverified` (`drop`; `send`): automatic mail to an unverified envelope sender, see below |
 | `[tls]` | `mode` (`opportunistic`; `none`, `verify`), `verify_domains`, `no_tls_domains`, `mta_sts` (true), `dane` (false), `dane_resolver`, `min_version` (`TLSv1.2`), `ca` |
 | `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
-| `[relay]` | `host`, `port` (25), `user`, `pass`, `lmtp` (false), `implicit_tls` (false) |
+| `[relay]` | `host`, `port` (25), `user`, `pass` (sent only over TLS unless `[tls] mode=none`), `lmtp` (false), `implicit_tls` (false) |
 
 **Backscatter rule** ([docs/x-backscatter/DECISIONS.md](../../../docs/x-backscatter/DECISIONS.md)). `queueDsn` makes
 every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not

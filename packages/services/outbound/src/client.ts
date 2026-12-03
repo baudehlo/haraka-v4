@@ -278,8 +278,14 @@ export class SmtpClient {
     return event.tls
   }
 
-  /** AUTH PLAIN, or LOGIN when only that is offered (RFC 4954). */
-  async auth(user: string, pass: string): Promise<void> {
+  /**
+   * AUTH PLAIN, or LOGIN when only that is offered (RFC 4954). Credentials go only over TLS unless `cleartext` (the
+   * caller's `tls=none`); without it a cleartext session fails with nothing sent.
+   */
+  async auth(user: string, pass: string, opts: { readonly cleartext?: boolean } = {}): Promise<void> {
+    if (this.tls === null && opts.cleartext !== true) {
+      throw new SmtpFailure('auth', localReply(451, '4.7.4', 'AUTH refused: the session is not encrypted'), false)
+    }
     const offered = (this.#caps.get('AUTH') ?? []).map((m) => m.toUpperCase())
     const b64 = (s: string) => Buffer.from(s).toString('base64')
     const login = !offered.includes('PLAIN') && offered.includes('LOGIN')

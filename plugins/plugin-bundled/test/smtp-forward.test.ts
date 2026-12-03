@@ -279,7 +279,7 @@ describe('queue/smtp_forward, fall-through', () => {
 
 describe('queue/smtp_forward routes for outbound (get_mx)', () => {
   it('relayed mail it leaves to outbound goes to the route of its domain, with that route auth', async () => {
-    const routed = await sink({ auth: { user: 'fwd', pass: 'pw' } })
+    const routed = await sink({ auth: { user: 'fwd', pass: 'pw' }, tls: { key: testCerts.key, cert: testCerts.cert } })
     const ini = `host=127.0.0.1\nport=1\n[routed.test]\nhost=127.0.0.1\nport=${routed.port}\nauth_user=fwd\nauth_pass=pw\n`
     fs.writeFileSync(path.join(cfg(), 'services'), 'smtp\noutbound\n')
     try {

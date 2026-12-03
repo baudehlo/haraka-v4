@@ -230,7 +230,7 @@ describe('routing', () => {
   })
 
   it('route sends a destination to a relay; the configured smarthost authenticates', async () => {
-    const s = await sink({ auth: { user: 'u', pass: 'p' } })
+    const s = await sink({ auth: { user: 'u', pass: 'p' }, tls: { key: testCerts.key, cert: testCerts.cert } })
     const rec = recorder()
     await run(
       {

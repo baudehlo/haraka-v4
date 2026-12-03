@@ -24,15 +24,29 @@ const split = (v: unknown) =>
     .split(/[,; ]+/)
     .filter(Boolean)
 
+/** v3 `tls=` toward a backend (outbound, smtp_forward, smtp_proxy, auth_proxy): credentials go only over TLS unless `none`. */
+export type TlsMode = 'none' | 'opportunistic' | 'required' | 'verified'
+
+const TLS_MODES: readonly string[] = ['none', 'opportunistic', 'required', 'verified']
+
+/** `[main] tls`, else the deprecated `enable_tls` (`true` opportunistic, `false` none), else `verified` (v3 #3679). */
+export function tlsMode(main: Record<string, unknown> = {}): TlsMode {
+  const tls = String(main.tls ?? '').toLowerCase()
+  if (TLS_MODES.includes(tls)) return tls as TlsMode
+  if (main.enable_tls === undefined) return 'verified'
+  return /^(true|yes|on|1)$/i.test(String(main.enable_tls)) ? 'opportunistic' : 'none'
+}
+
 /**
- * Tries `user`/`password` with AUTH on each host in turn; a host that cannot be reached or does not answer moves on to
- * the next, a refusal is final. STARTTLS when the host offers it, not required (v3).
+ * Tries `user`/`password` with AUTH on each host in turn; a host that cannot be reached, does not answer, or does not
+ * meet `tls` moves on to the next, a refusal is final.
  */
 export async function proxyAuth(
   hosts: readonly string[],
   user: string,
   password: string,
   log: Logger,
+  tls: TlsMode = 'verified',
 ): Promise<boolean> {
   for (const text of hosts) {
     const { host, port } = parseHost(text)
@@ -40,7 +54,7 @@ export async function proxyAuth(
       main: {
         host,
         port,
-        enable_tls: true,
+        enable_tls: tls !== 'none',
         enable_outbound: false,
         auth_user: user,
         auth_pass: password,
@@ -50,7 +64,11 @@ export async function proxyAuth(
         domain_selector: 'rcpt_to',
         connect_timeout: 30,
       },
-      tls: { rejectUnauthorized: false, no_tls_hosts: [], force_tls_hosts: [] },
+      tls: {
+        rejectUnauthorized: tls === 'verified',
+        no_tls_hosts: [],
+        force_tls_hosts: tls === 'required' || tls === 'verified' ? [host] : [],
+      },
       routes: new Map(),
     }
     const out = await openDownstream(cfg, cfg.main, { helo: 'auth-proxy', log })
@@ -74,7 +92,11 @@ const principal = (user: string): Principal => ({
 })
 
 /** A directory that knows a login when `hostsFor` names hosts for it and checks its password there. */
-export function proxyDirectory(hostsFor: (user: string) => readonly string[], log: Logger): DirectoryBackend {
+export function proxyDirectory(
+  hostsFor: (user: string) => readonly string[],
+  log: Logger,
+  tls: TlsMode = 'verified',
+): DirectoryBackend {
   return {
     name: 'auth_proxy',
     capabilities: { write: false, scram: false, appPasswords: false, groups: false },
@@ -86,8 +108,9 @@ export function proxyDirectory(hostsFor: (user: string) => readonly string[], lo
       const user = p.slice(6)
       const hosts = hostsFor(user)
       // v3: the full user@domain first, then the local part
-      let ok = await proxyAuth(hosts, user, password, log)
-      if (!ok && user.includes('@')) ok = await proxyAuth(hosts, user.slice(0, user.lastIndexOf('@')), password, log)
+      let ok = await proxyAuth(hosts, user, password, log, tls)
+      if (!ok && user.includes('@'))
+        ok = await proxyAuth(hosts, user.slice(0, user.lastIndexOf('@')), password, log, tls)
       return { ok, credential: 'password' }
     },
   }
@@ -99,16 +122,20 @@ function provide(env: Pick<SetupEnv<unknown>, 'log' | 'provideService'>, d: Dire
   env.provideService(saslServiceRef, createSaslService({ authenticator: auth, mechanisms }))
 }
 
-type Domains = ReadonlyMap<string, readonly string[]>
+interface ProxyConfig {
+  readonly tls: TlsMode
+  readonly domains: ReadonlyMap<string, readonly string[]>
+}
 
-/** auth_proxy.ini `[domains] domain = host[:port] …`. */
-export const authProxySchema: StandardSchemaV1<unknown, Domains> = {
+/** auth_proxy.ini `[main] tls`, `[domains] domain = host[:port] …`. */
+export const authProxySchema: StandardSchemaV1<unknown, ProxyConfig> = {
   '~standard': {
     version: 1,
     vendor: 'haraka',
     validate(input) {
-      const domains = ((input ?? {}) as Record<string, Record<string, unknown>>).domains ?? {}
-      return { value: new Map(Object.entries(domains).map(([d, h]) => [d.toLowerCase(), split(h)])) }
+      const ini = (input ?? {}) as Record<string, Record<string, unknown>>
+      const domains = new Map(Object.entries(ini.domains ?? {}).map(([d, h]) => [d.toLowerCase(), split(h)]))
+      return { value: { tls: tlsMode(ini.main), domains } }
     },
   },
 }
@@ -117,40 +144,45 @@ export const authProxySchema: StandardSchemaV1<unknown, Domains> = {
  * Native `auth/auth_proxy`: a login `user@domain` is checked by AUTH PLAIN/LOGIN against the hosts auth_proxy.ini lists
  * for its domain. Provides the SASL service; PLAIN and LOGIN after TLS, as v3.
  */
-export const authProxyPlugin = definePlugin<Domains>({
+export const authProxyPlugin = definePlugin<ProxyConfig>({
   name: 'auth/auth_proxy',
   config: { file: 'auth_proxy.ini', schema: authProxySchema },
   setup(env) {
-    const domains = env.config
+    const { tls, domains } = env.config
     const hostsFor = (user: string) => domains.get(user.slice(user.lastIndexOf('@') + 1).toLowerCase()) ?? []
     provide(
       env,
-      proxyDirectory((u) => (u.includes('@') ? hostsFor(u) : []), env.log),
+      proxyDirectory((u) => (u.includes('@') ? hostsFor(u) : []), env.log, tls),
     )
   },
 })
 
-/** smtp_bridge.ini `[main] host`, `port`. */
-export const authBridgeSchema: StandardSchemaV1<unknown, readonly string[]> = {
+interface BridgeConfig {
+  readonly tls: TlsMode
+  readonly hosts: readonly string[]
+}
+
+/** smtp_bridge.ini `[main] host`, `port`, `tls` (v3 read `tls` from auth_proxy.ini). */
+export const authBridgeSchema: StandardSchemaV1<unknown, BridgeConfig> = {
   '~standard': {
     version: 1,
     vendor: 'haraka',
     validate(input) {
       const main = ((input ?? {}) as Record<string, Record<string, unknown>>).main ?? {}
-      return { value: main.host ? [`${main.host}:${main.port ?? 25}`] : [] }
+      return { value: { tls: tlsMode(main), hosts: main.host ? [`${main.host}:${main.port ?? 25}`] : [] } }
     },
   },
 }
 
 /** Native `auth/auth_bridge`: every login is checked by AUTH against smtp_bridge.ini's host. */
-export const authBridgePlugin = definePlugin<readonly string[]>({
+export const authBridgePlugin = definePlugin<BridgeConfig>({
   name: 'auth/auth_bridge',
   config: { file: 'smtp_bridge.ini', schema: authBridgeSchema },
   setup(env) {
-    const hosts = env.config
+    const { tls, hosts } = env.config
     provide(
       env,
-      proxyDirectory(() => hosts, env.log),
+      proxyDirectory(() => hosts, env.log, tls),
     )
   },
 })

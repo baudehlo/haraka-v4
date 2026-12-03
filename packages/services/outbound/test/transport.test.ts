@@ -561,12 +561,13 @@ describe('SmtpTransport: hosts and failures', () => {
   })
 
   it('authenticates to a relay with PLAIN or LOGIN, and defers on bad credentials', async () => {
-    const s = await sink({ auth: { user: 'u', pass: 'p' } })
+    const s = await sink({ auth: { user: 'u', pass: 'p' }, tls: { key: testCerts.key, cert: testCerts.cert } })
     const r = await send({ 'relay.test': s.port }, [
       mx('relay.test', { fromDns: false, auth: { user: 'u', pass: 'p' } }),
     ])
     assert.equal(r.report?.authenticated, true)
     assert.equal(s.messages[0]?.authUser, 'u')
+    assert.equal(s.messages[0]?.tls, true)
     const bad = await send({ 'relay.test': s.port }, [mx('relay.test', { auth: { user: 'u', pass: 'x' } })])
     assert.deepEqual(outcomes(bad), ['b@example.test:deferred:535'])
     const port = await rawPeer((line, n) => {
@@ -581,8 +582,23 @@ describe('SmtpTransport: hosts and failures', () => {
       if (line === 'RSET') return '250 ok\r\n'
       return ''
     })
-    const login = await send({ 'relay.test': port }, [mx('relay.test', { auth: { user: 'u', pass: 'p' } })])
+    const login = await send({ 'relay.test': port }, [mx('relay.test', { auth: { user: 'u', pass: 'p' } })], {
+      ...OPPORTUNISTIC,
+      mode: 'none',
+    })
     assert.deepEqual(outcomes(login), ['b@example.test:delivered:250'])
+  })
+
+  // v3 #3679: AUTH credentials only on an encrypted session, unless tls=none
+  it('sends no credentials in cleartext unless the policy is none', async () => {
+    const s = await sink({ auth: { user: 'u', pass: 'p' } })
+    const relay = [mx('relay.test', { fromDns: false, auth: { user: 'u', pass: 'p' } })]
+    const r = await send({ 'relay.test': s.port }, relay)
+    assert.deepEqual(outcomes(r), ['b@example.test:deferred:451'])
+    assert.ok(!s.commands.some((c) => / AUTH /.test(c)), 'no AUTH command reached the peer')
+    const plain = await send({ 'relay.test': s.port }, relay, { ...OPPORTUNISTIC, mode: 'none' })
+    assert.deepEqual(outcomes(plain), ['b@example.test:delivered:250'])
+    assert.equal(s.messages[0]?.authUser, 'u')
   })
 })
 
