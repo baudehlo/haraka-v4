@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, X509Certificate } from 'node:crypto'
+import dgram from 'node:dgram'
 import { after, describe, it } from 'node:test'
 import type { TlsaRecord } from '@haraka/core'
 import type { MxHost, QueueItem } from '@haraka/queue'
@@ -173,7 +174,11 @@ describe('DNS wire format and the stub resolver', () => {
       stubResolver({ host: '127.0.0.1', port: wrong.port, timeoutMs: 100 }).resolve('a.test', 'A'),
       /no answer/,
     )
-    await assert.rejects(stubResolver({ host: '127.0.0.1', port: 1, timeoutMs: 300 }).resolve('a.test', 'A'))
+    const closed = dgram.createSocket('udp4')
+    await new Promise<void>((r) => closed.bind(0, '127.0.0.1', r))
+    const closedPort = closed.address().port
+    await new Promise<void>((r) => closed.close(r))
+    await assert.rejects(stubResolver({ host: '127.0.0.1', port: closedPort, timeoutMs: 300 }).resolve('a.test', 'A'))
     assert.deepEqual(hostPort('[::1]:5353', 53), { host: '::1', port: 5353 })
     assert.deepEqual(hostPort('127.0.0.1', 53), { host: '127.0.0.1', port: 53 })
     assert.deepEqual(hostPort('ns.test:54', 53), { host: 'ns.test', port: 54 })

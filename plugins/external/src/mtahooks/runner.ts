@@ -11,10 +11,16 @@ const isNode = (cmd: string) => cmd === 'node' || cmd === process.execPath
 
 /**
  * The argv for a Node scanner under the permission model (00 §4.4): `--permission`, read access to what `allow`
- * lists plus the socket directory, write access to the socket directory and what `allow` lists. Node 24 has no
- * network permission, so `allow.net` is not enforced there. Another program runs as given.
+ * lists plus the socket directory, write access to the socket directory and what `allow` lists. From Node 25 the
+ * model also denies network access, the scanner's own unix socket included, unless `--allow-net` is given; that
+ * flag is all or nothing, so `allow.net` is not enforced. `netFlag` assumes the scanner runs this Node version.
+ * Another program runs as given.
  */
-export function permissionArgs(spec: SpawnSpec, socketDir: string): string[] {
+export function permissionArgs(
+  spec: SpawnSpec,
+  socketDir: string,
+  netFlag = process.allowedNodeEnvironmentFlags.has('--allow-net'),
+): string[] {
   const [cmd = '', ...args] = spec.command
   if (!isNode(cmd)) return [...spec.command]
   const read = [socketDir, ...(spec.allow?.fsRead ?? [])]
@@ -24,6 +30,7 @@ export function permissionArgs(spec: SpawnSpec, socketDir: string): string[] {
     '--permission',
     ...read.map((p) => `--allow-fs-read=${p}`),
     ...write.map((p) => `--allow-fs-write=${p}`),
+    ...(netFlag ? ['--allow-net'] : []),
     ...args,
   ]
 }

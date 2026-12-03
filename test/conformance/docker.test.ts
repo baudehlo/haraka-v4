@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { containerName, reapOrphans, runDetached } from '../../conformance/lib/docker.ts'
@@ -54,7 +55,14 @@ describe('docker containers', () => {
     const c = await runDetached('haraka-v4-t', ['img'], fakeDocker)
     await c.stop()
     const run = calls().find((x) => x[0] === 'run') ?? []
-    assert.deepEqual(run.slice(0, 6), ['run', '-d', '--name', c.name, '--label', `haraka-v4.test-pid=${process.pid}`])
+    assert.deepEqual(run.slice(0, 6), [
+      'run',
+      '-d',
+      '--name',
+      c.name,
+      '--label',
+      `haraka-v4.test-owner=${os.hostname()}/${process.pid}`,
+    ])
     assert.equal(run.at(-1), 'img')
   })
 
@@ -73,7 +81,9 @@ describe('docker containers', () => {
 
   it('reaps containers whose owner is gone and keeps live ones', async () => {
     calls()
-    process.env.FAKE_PS = `gone ${await deadPid()}\nmine ${process.pid}\n\n`
+    const host = os.hostname()
+    const dead = await deadPid()
+    process.env.FAKE_PS = `gone ${host}/${dead}\nmine ${host}/${process.pid}\nelsewhere other-${host}/${dead}\n\n`
     try {
       assert.deepEqual(await reapOrphans(fakeDocker), ['gone'])
     } finally {

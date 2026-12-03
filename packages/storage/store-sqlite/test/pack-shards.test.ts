@@ -204,6 +204,8 @@ describe('per-store-process blob-pack shards', () => {
         const w = blobs.writer()
         await w.write(Buffer.alloc(200 * 1024, 0x55))
         const committed = await w.commit()
+        // Cancel with no $next in flight: the first chunk is already queued
+        await (await blobs.get(committed.id)).cancel()
         // Early stream cancel ($return on binStreams)
         const s1 = await blobs.get(committed.id)
         const r1 = s1.getReader()

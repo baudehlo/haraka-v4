@@ -105,8 +105,9 @@ describe('SMTP session', () => {
   it('stops at the deadline', async () => {
     const f = await server()
     const stats = newStats()
-    await runSession({ ...defaults, msgs: 1000, port: f.port }, makeMessage(100), stats, performance.now() + 50)
-    assert.ok(stats.msgs < 1000)
+    // with no message cap only the deadline ends the session
+    const msgs = Number.POSITIVE_INFINITY
+    await runSession({ ...defaults, msgs, port: f.port }, makeMessage(100), stats, performance.now() + 50)
     assert.equal(stats.sessions, 1)
   })
 })

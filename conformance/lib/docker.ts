@@ -1,5 +1,6 @@
 import { execFile, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -17,8 +18,12 @@ export interface Container {
   stop(): Promise<void>
 }
 
-/** Every container carries its owner's pid, so a later run can remove the ones a killed process left behind. */
-const OWNER = 'haraka-v4.test-pid'
+/**
+ * Every container carries its owner's host and pid, so a later run can remove the ones a killed process left behind.
+ * The host matters when one daemon serves several pid namespaces (a CI container sharing the host's Docker socket).
+ */
+const OWNER = 'haraka-v4.test-owner'
+const owner = (pid = process.pid) => `${os.hostname()}/${pid}`
 
 /** `<base>-<worktree>-<pid>-<random>`: several agents run `npm run ci` at once against one Docker daemon. */
 export function containerName(base: string, cwd = process.cwd(), pid = process.pid): string {
@@ -41,10 +46,11 @@ export async function reapOrphans(bin = 'docker'): Promise<string[]> {
     ['ps', '-a', '--filter', `label=${OWNER}`, '--format', `{{.Names}} {{.Label "${OWNER}"}}`],
     bin,
   )
+  const host = `${os.hostname()}/`
   const orphans = out
     .split('\n')
     .map((l) => l.trim().split(' '))
-    .filter(([name, pid]) => name && pid && !alive(Number(pid)))
+    .filter(([name, by]) => name && by?.startsWith(host) && !alive(Number(by.slice(host.length))))
     .map(([name]) => name as string)
   if (orphans.length) await docker(['rm', '-f', ...orphans], bin).catch(() => '')
   return orphans
@@ -88,7 +94,7 @@ export async function runDetached(base: string, args: string[], bin = 'docker'):
   const name = containerName(base)
   track(name, bin)
   try {
-    await docker(['run', '-d', '--name', name, '--label', `${OWNER}=${process.pid}`, ...args], bin)
+    await docker(['run', '-d', '--name', name, '--label', `${OWNER}=${owner()}`, ...args], bin)
   } catch (err) {
     await docker(['rm', '-f', name], bin).catch(() => '')
     untrack(name)

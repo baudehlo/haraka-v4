@@ -1,6 +1,7 @@
-import { describe, it } from 'node:test'
+import { beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { readSamples, rssAt, usageBetween, type Sample } from '../../bench/lib/perfstats.ts'
 import { startServer, waitForBanner } from '../../bench/lib/server.ts'
@@ -11,16 +12,21 @@ import { knownTargets, machine, main, runScenario, type Scenario } from '../../b
 import { Sink, tmpDir, writeTree } from '../support/tmp.ts'
 
 const fakeServer = path.join(import.meta.dirname, '..', 'support', 'fake-smtp.ts')
-let nextPort = 30000 + (process.pid % 2000) * 10
+/** Released by the kernel just now: a fixed port can be some other connection's ephemeral port on Linux. */
+let ports: number[] = []
+beforeEach(async () => {
+  const servers = Array.from({ length: 6 }, () => net.createServer())
+  await Promise.all(servers.map((s) => new Promise<void>((r) => s.listen(0, '127.0.0.1', r))))
+  ports = servers.map((s) => (s.address() as net.AddressInfo).port)
+  await Promise.all(servers.map((s) => new Promise((r) => s.close(r))))
+})
 const fakeTarget = (name = 'fake'): Target => ({
   name,
   prepare: (plugins, statsDir) => {
     if (plugins === 'missing') return { unavailable: 'no such plugin set' }
-    const port = plugins === 'dead' ? 1 : nextPort++
-    return {
-      port,
-      command: { command: process.execPath, args: [fakeServer, String(port)], env: { PERFSTATS_DIR: statsDir } },
-    }
+    const port = ports.shift() as number
+    const args = plugins === 'dead' ? ['-e', ''] : [fakeServer, String(port)]
+    return { port, command: { command: process.execPath, args, env: { PERFSTATS_DIR: statsDir } } }
   },
 })
 

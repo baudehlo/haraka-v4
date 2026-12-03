@@ -306,7 +306,11 @@ describe('wire driver: plain TCP', () => {
     const h = lineHandler()
     const { listener, port } = await listen(h)
     const opts = driverOptions()
-    await assert.rejects(listen(h, { ...opts, listener: { ...opts.listener, port } }), /EADDRINUSE/)
+    // on Linux a second SO_REUSEPORT socket shares the port instead of failing
+    await assert.rejects(
+      listen(h, { ...opts, listener: { ...opts.listener, port } }, { reusePort: false }),
+      /EADDRINUSE/,
+    )
     await listener.drain(0)
   })
 })
@@ -413,7 +417,8 @@ describe('wire driver: TLS', () => {
     wrong.close('done')
     await assert.rejects(
       createWireDriver().connect({ host: '127.0.0.1', port, localAddress: '192.0.2.1' }, lineHandler(), log),
-      /EADDRNOTAVAIL/,
+      // EADDRNOTAVAIL, or ENETUNREACH where net.ipv4.ip_nonlocal_bind lets the bind succeed
+      /192\.0\.2\.1/,
     )
     await listener.drain(100)
   })

@@ -84,9 +84,10 @@ describe('publicLookup', () => {
 
   it('answers one address, or all, when allowed', async () => {
     const lookup = publicLookup(addressList(['127.0.0.0/8', '::1']))
-    const one = await new Promise((resolve) => lookup('localhost', { family: 4 }, (e, a, f) => resolve([e, a, f])))
+    // a literal: how often /etc/hosts lists `localhost` differs between hosts
+    const one = await new Promise((resolve) => lookup('127.0.0.1', { family: 4 }, (e, a, f) => resolve([e, a, f])))
     assert.deepEqual(one, [null, '127.0.0.1', 4])
-    const all = await new Promise((resolve) => lookup('localhost', { family: 4, all: true }, (_e, a) => resolve(a)))
+    const all = await new Promise((resolve) => lookup('127.0.0.1', { family: 4, all: true }, (_e, a) => resolve(a)))
     assert.deepEqual(all, [{ address: '127.0.0.1', family: 4 }])
   })
 

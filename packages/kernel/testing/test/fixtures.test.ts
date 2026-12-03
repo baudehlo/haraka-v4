@@ -238,9 +238,9 @@ describe('haraka-test-fixtures surface', () => {
     sock.close()
     dns.clearZones()
     await assert.rejects(r.resolve4('good.example'), { code: 'ENOTFOUND' })
+    await assert.rejects(fixtures.dns.start({}, { port: dns.port }), { code: 'EADDRINUSE' })
     await dns.close()
     assert.equal(fixtures.dns.TYPE.MX, 15)
-    await assert.rejects(fixtures.dns.start({}, { port: dns.port === 1 ? 2 : 1 }))
   })
 
   it('the DNS encoder rejects oversize labels and TXT strings by answering SERVFAIL', async () => {
