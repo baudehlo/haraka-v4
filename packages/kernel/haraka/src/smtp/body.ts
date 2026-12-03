@@ -104,25 +104,27 @@ export class MessageBody implements MimeBody {
 
   /**
    * Scans the new chunk in linear time for a blank line (`\r+\n`: `\r\n`, or `\r\r\n` from sSMTP / PHP 8 mail(),
-   * v3 #3649), keeping state across chunk boundaries without copying.
+   * v3 #3649), keeping state across chunk boundaries without copying. Lines are found with `indexOf`; only the leading
+   * CRs of each line are looked at.
    */
   #findSeparator(from: number, chunk: Buffer): void {
     const limit = Math.min(chunk.length, MAX_HEADER_BYTES - from)
-    for (let i = 0; i < limit; i++) {
-      const b = chunk[i]
-      if (b === CR) {
-        if (this.#lineOnlyCr) this.#lineCrCount++
-      } else if (b === LF) {
-        if (this.#lineOnlyCr && this.#lineCrCount >= 1) {
-          this.#parseHeaders(this.#lineBegin, from + i + 1)
-          return
-        }
-        this.#lineBegin = from + i + 1
-        this.#lineOnlyCr = true
-        this.#lineCrCount = 0
-      } else {
-        this.#lineOnlyCr = false
+    for (let start = 0; start < limit; ) {
+      const nl = chunk.indexOf(LF, start)
+      const end = nl < 0 || nl >= limit ? limit : nl
+      for (let i = start; this.#lineOnlyCr && i < end; i++) {
+        if (chunk[i] === CR) this.#lineCrCount++
+        else this.#lineOnlyCr = false
       }
+      if (end === limit) return
+      if (this.#lineOnlyCr && this.#lineCrCount >= 1) {
+        this.#parseHeaders(this.#lineBegin, from + nl + 1)
+        return
+      }
+      this.#lineBegin = from + nl + 1
+      this.#lineOnlyCr = true
+      this.#lineCrCount = 0
+      start = nl + 1
     }
   }
 

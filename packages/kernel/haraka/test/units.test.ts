@@ -125,6 +125,10 @@ describe('message body', () => {
       b.headers.add('X-Added', 'yes')
       assert.equal(await text(b.stream()), 'Subject: test\r\nTo: a@b.com\r\nX-Added: yes\r\n\r\nPara one.\r\r\n')
     }
+    // The CRs of a blank line may arrive in separate chunks
+    const split = bodyOf('Subject: test\r\n\r', '\r', '\nbody')
+    assert.equal(split.headers.fields().length, 1)
+    assert.equal(await text(split.stream({ skipHeaders: true })), 'body')
     // Leading CRLF with extra CR ends empty headers
     const lead = bodyOf('\r\r\nbody\r\n')
     assert.equal(lead.headersParsed, true)
