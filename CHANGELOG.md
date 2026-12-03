@@ -4,6 +4,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(smtp): backpressure pipelined commands
+- fix(outbound): settle every reply wait on close
+- fix(store-sqlite): close on an oversized reply
+- fix(store-sqlite): frame cap follows message size
+- perf(legacy): validate config paths on a miss
+- perf(haraka): find the header end line by line
+- feat(deliver): add [main] max_expansion
+- fix(queue): gate own-change sets on the watch
+- fix(haraka): handle a failed HTTP upgrade
 - fix(jmap): free push slots on early disconnect
 - fix(webmail): keep CSS escapes in mail styles
 - fix(onboard): report MTA-STS policy over 64 KiB
