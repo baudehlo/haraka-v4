@@ -50,8 +50,11 @@ describe('headers', () => {
     assert.equal(h.remove('x-a', /1/), 1)
     assert.equal(h.remove('x-none'), 0)
     assert.deepEqual(changes, ['add:Received:0', 'add:X-End:4', 'remove:X-a:3', 'remove:X-A:2'])
-    assert.match(h.render(), /^Received: from x\r\nSubject: =\?UTF-8\?B\?aMOp\?=\r\n {2}folded\r\nX-End: e\r\n\r\n$/)
-    assert.equal(h.size, Buffer.byteLength(h.render()))
+    assert.match(
+      h.render().toString(),
+      /^Received: from x\r\nSubject: =\?UTF-8\?B\?aMOp\?=\r\n {2}folded\r\nX-End: e\r\n\r\n$/,
+    )
+    assert.equal(h.size, h.render().length)
     assert.equal(unfold(' a\r\n b '), 'a b')
     assert.equal(new Headers().first('x'), undefined)
   })
@@ -71,7 +74,7 @@ describe('headers', () => {
     }
     h.add('X-Folded', 'a\r\n\tb')
     h.prepend('X-Lf', 'a\n b')
-    assert.equal(h.render(), 'X-Lf: a\r\n b\r\nA: 1\r\nX-Folded: a\r\n\tb\r\n\r\n')
+    assert.equal(h.render().toString(), 'X-Lf: a\r\n b\r\nA: 1\r\nX-Folded: a\r\n\tb\r\n\r\n')
   })
 
   it('inserts at a position, clamped to the block', () => {
@@ -80,12 +83,30 @@ describe('headers', () => {
     h.insert(1, 'Mid', 'm')
     h.insert(99, 'End', 'e')
     h.insert(-1, 'Top', 't')
-    assert.equal(h.render(), 'Top: t\r\nA: 1\r\nMid: m\r\nB: 2\r\nEnd: e\r\n\r\n')
+    assert.equal(h.render().toString(), 'Top: t\r\nA: 1\r\nMid: m\r\nB: 2\r\nEnd: e\r\n\r\n')
     assert.deepEqual(changes, ['add:Mid:1', 'add:End:3', 'add:Top:0'])
   })
 })
 
 describe('message body', () => {
+  it('keeps header bytes that are not UTF-8 as received around edits (a DKIM signature covers them)', async () => {
+    const subject = Buffer.from('Subject: caf\xe9\r\n f\xfcr\r\n', 'latin1')
+    const b = new MessageBody()
+    b.push(Buffer.concat([subject, Buffer.from('X-Gone: 1\r\nTo: jörg@b.test\r\n\r\nbody\r\n')]))
+    b.end()
+    b.headers.prepend('Received', 'from x')
+    b.headers.remove('X-Gone')
+    const expected = Buffer.concat([
+      Buffer.from('Received: from x\r\n'),
+      subject,
+      Buffer.from('To: jörg@b.test\r\n\r\nbody\r\n'),
+    ])
+    assert.deepEqual(Buffer.from(await b.bytes()), expected)
+    assert.equal(b.headers.size, expected.length - 'body\r\n'.length)
+    assert.equal(b.headers.first('to'), 'jörg@b.test')
+    assert.equal(b.headers.first('subject'), 'caf\ufffd f\ufffdr')
+  })
+
   it('finds the header block across chunks and streams every option', async () => {
     const b = bodyOf('Subject: a\r', '\n\r\n.line\r\nsecond\r', '\nlast')
     assert.equal(b.headersParsed, true)

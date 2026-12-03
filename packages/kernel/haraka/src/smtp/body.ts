@@ -131,7 +131,7 @@ export class MessageBody implements MimeBody {
   #parseHeaders(end: number, bodyStart: number): void {
     this.#bodyStart = bodyStart
     this.#parsed = true
-    this.#headers = Headers.parse(this.#slice(0, end).toString('utf8'), this.#onChange)
+    this.#headers = Headers.parse(this.#slice(0, end), this.#onChange)
   }
 
   #slice(start: number, end: number): Buffer {
