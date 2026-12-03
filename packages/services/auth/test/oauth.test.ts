@@ -772,4 +772,39 @@ describe('OAuth client ID metadata documents and SSRF', () => {
       listener.close()
     }
   })
+
+  it('rejects fragments and userinfo in loopback redirect_uri matching (RFC 6749 §3.1.2)', async () => {
+    assert.equal(validRedirectUri('http://user@127.0.0.1:8080/cb'), false)
+    assert.equal(validRedirectUri('https://user:pass@example.com/cb'), false)
+    const { log } = testLog()
+    const dir = fs.mkdtempSync(path.join(tmp, 'redir-'))
+    const config = createConfigLoader(
+      { kind: 'objects', objects: { auth: { main: { scrypt_cost: 10, scram_iterations: 4096 } } }, env: false },
+      log,
+    )
+    const svc = await createAuthService({ config, log, services: new ServiceRegistry() }, { cwd: dir })
+    try {
+      const oauth = svc.oauth
+      assert.ok(oauth)
+      const reg = await oauth.handle(
+        new Request(`${BASE}/oauth/register`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ client_name: 'native', redirect_uris: ['http://127.0.0.1/cb'] }),
+        }),
+      )
+      assert.equal(reg.status, 201)
+      const { client_id } = (await reg.json()) as { client_id: string }
+      for (const bad of ['http://127.0.0.1:9999/cb#frag', 'http://evil@127.0.0.1:9999/cb']) {
+        const res = await oauth.handle(
+          new Request(
+            `${BASE}/oauth/authorize?client_id=${encodeURIComponent(client_id)}&redirect_uri=${encodeURIComponent(bad)}&response_type=code&code_challenge=abc&code_challenge_method=S256`,
+          ),
+        )
+        assert.equal(res.status, 400, `must reject loopback redirect_uri ${bad}`)
+      }
+    } finally {
+      await svc.close()
+    }
+  })
 })

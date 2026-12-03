@@ -96,15 +96,20 @@ describe('RFC 8030 sendPush against a local push service', () => {
     await assert.rejects(push(sub, stateChange, { signal: AbortSignal.abort() }), { name: 'AbortError' })
   })
 
-  it('uses the injected fetch', async () => {
-    const seen: string[] = []
+  it('uses the injected fetch with redirect error and a default timeout signal', async () => {
+    const seen: { url: string; method?: string; redirect?: string; hasSignal: boolean }[] = []
     const fetchSeam: typeof fetch = async (input, init) => {
-      seen.push(`${String(input)} ${init?.method}`)
+      seen.push({
+        url: String(input),
+        ...(init?.method ? { method: init.method } : {}),
+        ...(init?.redirect ? { redirect: init.redirect } : {}),
+        hasSignal: init?.signal instanceof AbortSignal,
+      })
       return new Response(null, { status: 201 })
     }
     const res = await sendPush({ url: 'https://push.invalid/p' }, '{}', { fetch: fetchSeam })
     assert.equal(res.ok, true)
-    assert.deepEqual(seen, ['https://push.invalid/p POST'])
+    assert.deepEqual(seen, [{ url: 'https://push.invalid/p', method: 'POST', redirect: 'error', hasSignal: true }])
   })
 
   it('validates TTL and Topic before sending', async () => {

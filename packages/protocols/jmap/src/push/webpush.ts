@@ -37,6 +37,8 @@ export interface PushResult {
 }
 
 const DEFAULT_TTL = 43200
+/** Default outbound HTTP timeout for Web Push delivery so a slow endpoint cannot stall notifications. */
+const DEFAULT_PUSH_TIMEOUT_MS = 10_000
 const TOPIC = /^[A-Za-z0-9_-]{1,32}$/
 
 function parseRetryAfter(value: string | null, now: number): number | undefined {
@@ -76,8 +78,11 @@ export async function sendPush(
     headers['Content-Type'] = 'application/json; charset=utf-8'
   }
 
-  const init = { method: 'POST', headers, body, signal: opts.signal ?? null }
-  const res = await (opts.fetch ? opts.fetch(target.url, init) : publicFetch(target.url, init, { allow: opts.allow }))
+  const signal = opts.signal ?? AbortSignal.timeout(DEFAULT_PUSH_TIMEOUT_MS)
+  const init: RequestInit = { method: 'POST', headers, body, redirect: 'error', signal }
+  const res = await (opts.fetch
+    ? opts.fetch(target.url, init)
+    : publicFetch(target.url, { method: 'POST', headers, body, signal }, { allow: opts.allow }))
   await res.body?.cancel()
   const result: PushResult = { status: res.status, ok: res.ok, gone: res.status === 404 || res.status === 410 }
   const retryAfter = parseRetryAfter(res.headers.get('retry-after'), now())

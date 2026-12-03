@@ -269,6 +269,44 @@ describe('JMAP push', () => {
     )
     assert.deepEqual(all.list, [{ id: made.id, verificationCode: null }])
   })
+
+  it('rejects off-curve or non-uncompressed p256dh keys at create time and caps subscriptions per account', async () => {
+    // 1. 65-byte all-zero p256dh (wrong prefix != 0x04) and 65-byte 0x04+zeros (off-curve) must be rejected at create time
+    const badPrefix = Buffer.alloc(65, 0).toString('base64url')
+    const offCurve = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 0)]).toString('base64url')
+    const goodAuth = Buffer.alloc(16, 1).toString('base64url')
+    const keyRes = only(
+      await h.call([
+        [
+          'PushSubscription/set',
+          {
+            create: {
+              p1: { deviceClientId: 'x', url: 'https://push.example/1', keys: { p256dh: badPrefix, auth: goodAuth } },
+              p2: { deviceClientId: 'x', url: 'https://push.example/2', keys: { p256dh: offCurve, auth: goodAuth } },
+            },
+          },
+          'k',
+        ],
+      ]),
+    )
+    assert.equal(keyRes.notCreated.p1?.type, 'invalidProperties')
+    assert.equal(keyRes.notCreated.p2?.type, 'invalidProperties')
+
+    // 2. Per-account PushSubscription cap prevents DoS amplification (1 email -> unbounded outbound HTTP pushes)
+    const capHarness = await harness({ server: { allowHttpPush: true } })
+    try {
+      const create: Record<string, unknown> = {}
+      for (let i = 0; i < 30; i++) create[`s${i}`] = { deviceClientId: `dev-${i}`, url: `https://push.example/s${i}` }
+      const capped = only(await capHarness.call([['PushSubscription/set', { create }, 'cap']]))
+      const createdCount = Object.keys(capped.created ?? {}).length
+      const rejected = Object.values(capped.notCreated ?? {}) as { type: string }[]
+      assert.equal(createdCount, 20, `expected default cap of 20 subscriptions, got ${createdCount}`)
+      assert.equal(rejected.length, 10)
+      assert.ok(rejected.every((e) => e.type === 'overQuota'))
+    } finally {
+      await capHarness.close()
+    }
+  })
 })
 
 describe('push endpoints and SSRF', () => {

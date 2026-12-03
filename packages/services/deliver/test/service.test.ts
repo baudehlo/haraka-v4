@@ -431,4 +431,60 @@ describe('createDeliverService: sieve', () => {
       assert.equal(outcome(await deliver(s, ['alice@example.com']), 'alice@example.com').outcome, 'stored')
     }
   })
+
+  it('bounds exponential DAG alias expansion (billion-laughs fan-out bomb) and caps expanded targets', async () => {
+    // 1. Exponential DAG: a0 -> a1, b1; a1 -> a2, b2; b1 -> a2, b2; ... (depth 10 -> 2^11 = 2048 visits without memoization!)
+    let lookups = 0
+    const aliases: Record<string, string[]> = {}
+    for (let i = 0; i < 9; i++) {
+      const next = [`a${i + 1}@example.com`, `b${i + 1}@example.com`]
+      aliases[`a${i}@example.com`] = next
+      if (i > 0) aliases[`b${i}@example.com`] = next
+    }
+    aliases['a9@example.com'] = ['alice@example.com']
+    aliases['b9@example.com'] = ['alice@example.com']
+    const dir1 = memoryDirectory({ ...FIXTURE, aliases: { ...FIXTURE.aliases, ...aliases } })
+    const realResolve = dir1.resolveAddress.bind(dir1)
+    dir1.resolveAddress = async (addr, sig) => {
+      lookups++
+      return realResolve(addr, sig)
+    }
+    const s = setup({ directory: dir1 })
+    const res = await deliver(s, ['a0@example.com'])
+    assert.equal(outcome(res, 'a0@example.com').outcome, 'stored')
+    assert.ok(
+      lookups <= 50,
+      `exponential DAG alias bomb triggered ${lookups} directory lookups (expected linear <= 50)`,
+    )
+
+    // 2. Wide fan-out bomb: a single alias expanding past maxExpanded (default 1000) is refused with 550 5.4.6
+    const hugeList = Array.from({ length: 1200 }, (_, i) => `ext${i}@elsewhere.test`)
+    const dir2 = memoryDirectory({ ...FIXTURE, aliases: { ...FIXTURE.aliases, 'bomb@example.com': hugeList } })
+    const s2 = setup({ directory: dir2 })
+    const res2 = await deliver(s2, ['bomb@example.com'])
+    const o2 = outcome(res2, 'bomb@example.com')
+    assert.equal(o2.outcome, 'rejected', `wide alias fan-out must be rejected, got ${o2.outcome}`)
+    assert.equal(o2.reply.enhanced, '5.4.6')
+    assert.equal(s2.forwards.length, 0, 'rejected fan-out bomb must not enqueue partial forwards')
+  })
+
+  it('sanitizes Sieve reject/ereject reasons against CR/LF and non-ASCII injection at delivery time', async () => {
+    const injected = 'No thanks\r\n250 2.0.0 spoofed\r\nBcc: victim@example.test'
+    const s = setup({ sieve: runner([{ action: 'reject', reason: injected }]) })
+    const o = outcome(await deliver(s, ['alice@example.com']), 'alice@example.com')
+    assert.equal(o.outcome, 'rejected')
+    assert.ok(
+      o.reply.lines.every((l) => !/[\r\n]/.test(l)),
+      `reply lines must not contain CR/LF: ${JSON.stringify(o.reply.lines)}`,
+    )
+    assert.ok(
+      !/[\r\n]/.test(o.dsn.diagnostic?.text ?? ''),
+      `DSN diagnostic must not contain CR/LF: ${JSON.stringify(o.dsn.diagnostic?.text)}`,
+    )
+
+    const utf8 = setup({ sieve: runner([{ action: 'ereject', reason: 'Nicht angenommen – später' }]) })
+    const o2 = outcome(await deliver(utf8, ['alice@example.com']), 'alice@example.com')
+    assert.equal(o2.outcome, 'rejected')
+    assert.deepEqual(o2.reply.lines, ['Rejected by the recipient'])
+  })
 })

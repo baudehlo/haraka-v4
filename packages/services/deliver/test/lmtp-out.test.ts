@@ -197,4 +197,44 @@ describe('LMTP-out to a store (Level A)', () => {
       'dovecot',
     )
   })
+
+  it('ignores excess lmtp-replies past accepted recipients and ignores extra RCPT replies without crashing', async () => {
+    const peer = net.createServer((socket) => {
+      socket.write('220 store LMTP ready\r\n')
+      let buf = ''
+      let dataMode = false
+      socket.on('data', (chunk) => {
+        buf += chunk.toString()
+        for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+          const line = buf.slice(0, i).replace(/\r$/, '')
+          buf = buf.slice(i + 1)
+          if (dataMode) {
+            if (line === '.') {
+              dataMode = false
+              // Misbehaving LMTP server sends 2 replies when only 1 recipient was accepted
+              socket.write('250 2.0.0 alice ok\r\n550 5.1.1 bogus extra\r\n')
+              return
+            }
+            continue
+          }
+          if (line.startsWith('LHLO')) socket.write('250-store\r\n250 PIPELINING\r\n')
+          else if (line.startsWith('MAIL') || line.startsWith('RCPT')) socket.write('250 ok\r\n')
+          else if (line === 'DATA') {
+            dataMode = true
+            socket.write('354 go\r\n')
+          } else if (line === 'QUIT') {
+            socket.end('221 bye\r\n', () => socket.destroy())
+          }
+        }
+      })
+    })
+    await new Promise<void>((r) => peer.listen(0, '127.0.0.1', r))
+    const port = (peer.address() as net.AddressInfo).port
+    try {
+      const r = await send(port, makeItem(['alice@example.com']), false)
+      assert.deepEqual(summary(r), ['alice@example.com delivered 250'])
+    } finally {
+      await new Promise<void>((r) => peer.close(() => r()))
+    }
+  })
 })

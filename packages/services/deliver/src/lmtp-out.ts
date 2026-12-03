@@ -134,7 +134,8 @@ function lmtpSession(
               if (!pipelining && rcpts[0]) send(conn, [rcptCommand(rcpts[0])])
               return
             case 'RCPT': {
-              const rcpt = rcpts[rcptReplies++] as QueueRecipient
+              const rcpt = rcpts[rcptReplies++]
+              if (!rcpt) return
               if (ev.reply.code < 300) accepted.push(rcpt)
               else outcome.set(rcpt, ev.reply)
               const next = rcpts[rcptReplies]
@@ -153,8 +154,11 @@ function lmtpSession(
               return
           }
         case 'lmtp-replies':
-          for (const [i, r] of ev.replies.entries()) outcome.set(accepted[i] as QueueRecipient, r)
-          if (ev.replies.length === accepted.length) return quit(conn)
+          for (const [i, r] of ev.replies.entries()) {
+            const rcpt = accepted[i]
+            if (rcpt) outcome.set(rcpt, r)
+          }
+          if (ev.replies.length >= accepted.length) return quit(conn)
           return
         case 'closed':
           if (!finished) log.warn(`LMTP store closed the connection${ev.error ? `: ${ev.error.message}` : ''}`)

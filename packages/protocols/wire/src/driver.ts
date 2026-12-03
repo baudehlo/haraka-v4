@@ -36,6 +36,16 @@ export interface BackpressureOptions {
   readonly writeHighWaterMark: number
   /** Batch all writes of one turn into one corked write. Default true. TCP_NODELAY is set only with batching on. */
   readonly corkPerTurn: boolean
+  /**
+   * Maximum allowed COMPRESS=DEFLATE expansion ratio once inflated output exceeds `inflateMinBytes` (default 100).
+   * Connections exceeding this ratio are destroyed as decompression bombs. Set to 0 to disable.
+   */
+  readonly maxInflateRatio?: number
+  /**
+   * Minimum inflated bytes in the sliding window before `maxInflateRatio` is enforced (default 1 MiB). Keeps small
+   * highly-compressible commands and ASCII APPEND literals well below the trigger.
+   */
+  readonly inflateMinBytes?: number
 }
 
 /** Caps on open connections; 0 is no cap. Over a cap the handler's `refuse` bytes are written and the socket closed. */

@@ -143,13 +143,14 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
     }
     const list = await Promise.all(
       found.map(async (mb) => {
+        // Owner mailboxes always hold all supported rights; sharee mailboxes must query live
+        // myRights so group-membership revocations take effect immediately (stale mb.myRights in
+        // AccountView would otherwise report revoked rights and crash getAcl with NOPERM).
         const rights = !wantRights
           ? ''
-          : 'myRights' in mb
-            ? String(mb.myRights)
-            : account.isOwn
-              ? SUPPORTED_RIGHTS.mailbox
-              : await account.store.myRights(mb.id, ctx.signal)
+          : account.isOwn
+            ? SUPPORTED_RIGHTS.mailbox
+            : await account.store.myRights(mb.id, ctx.signal)
         const shareWith = wantShareWith ? await shareWithFor(account, mb.id, rights, ctx) : null
         return pick(mailboxObject(account, mb, rights, shareWith), properties)
       }),

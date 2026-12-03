@@ -96,4 +96,28 @@ describe('config memo', () => {
     stopLegacyConfigWatchers()
     assert.deepEqual(b.stopped, ['b.ini'])
   })
+
+  it('rejects relative path traversal before probing the filesystem and strips prototype-polluting keys in copyConfig', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'haraka-v4-config-sec-'))
+    try {
+      fs.mkdirSync(path.join(root, 'config'), { recursive: true })
+      const config = projectConfig(root).module_config(root)
+      assert.throws(() => config.get('../../etc/passwd'), /escapes the config directory/)
+      assert.throws(() => config.get('../secret.ini', 'ini'), /escapes the config directory/)
+      assert.throws(() => config.get('../secret.ini', { no_watch: true }), /escapes the config directory/)
+
+      // copyConfig must never invoke Object.prototype.__proto__ setter or copy forbidden keys
+      const dirty = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"p":1},"prototype":{"p":2},"ok":1}')
+      const copied = copyConfig(dirty) as Record<string, unknown>
+      assert.equal(Object.getPrototypeOf(copied), Object.prototype)
+      assert.equal(Object.hasOwn(copied, '__proto__'), false)
+      assert.equal(Object.hasOwn(copied, 'constructor'), false)
+      assert.equal(Object.hasOwn(copied, 'prototype'), false)
+      assert.equal(copied.ok, 1)
+      assert.equal('polluted' in {}, false)
+    } finally {
+      stopLegacyConfigWatchers(root)
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
 })
