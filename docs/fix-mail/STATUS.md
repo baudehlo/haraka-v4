@@ -1,7 +1,8 @@
 # fix-mail STATUS
 
-Fixes from the reviews of 4d7ee76d..main (/tmp/review-rev-mailpath.md, /tmp/review-rev-storage.md). One commit
-per item (item 9 added by the parent), each with a test that failed before the fix (items 5 and 6 are speed only: numbers below).
+Fixes from the reviews of 4d7ee76d..main (/tmp/review-rev-mailpath.md, /tmp/review-rev-storage.md), plus item 9
+from the parent. One commit per item, each with a test that failed before the fix (items 5 and 6 are speed only:
+numbers below).
 
 ## Done
 
