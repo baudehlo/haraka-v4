@@ -274,7 +274,7 @@ failed), `compare/summary.md` (median and min–max per server, row and metric, 
 | server | relay rows | outbound-drain | mailbox rows | imap-stress |
 | --- | --- | --- | --- | --- |
 | haraka-v3 | `bench_relay` plugin (every session relays, as v3's relay ACL 0.0.0.0/0), `tls`, `bench_mx` (`get_mx` → the sink), queue on disk without fsync | `outbound.ini disabled` (see below) | — | — |
-| haraka-v4 | `bench_relay` (the same v3 plugin through the legacy stage), `[listener:smtp] tls=starttls`, FS queue `fsync=true`, outbound `[relay]` → the sink, `[tls] mta_sts=false` | queue pre-filled with 20,000 items (bench/outbound/v4.ts's way), then started | bench/mailbox/run.ts `writeMailboxInstance`: 8 accounts, `STORE_PROCESSES` store processes, `search = fts5`, `deliver.ini` default concurrency, `HARAKA_NODES` workers; counted with `storedMessages` | the `haraka` daemon with `@haraka/auth` (accounts bootstrapped from `accounts.json`, scrypt hashes), `store` (store-sqlite, blob-pack, FTS5) and `@haraka/imap`, `HARAKA_NODES` workers |
+| haraka-v4 | `bench_relay` (the same v3 plugin through the legacy stage), `[listener:smtp] tls=starttls`, FS queue `fsync=true`, outbound `[relay]` → the sink, `[tls] mta_sts=false` | queue pre-filled with 20,000 items (bench/outbound/v4.ts's way), then started | bench/mailbox/run.ts `writeMailboxInstance`: 8 accounts, `STORE_PROCESSES` store processes, `search = fts5`, `deliver.ini` default concurrency, `direct_local` off unless `DIRECT_LOCAL=1`, `HARAKA_NODES` workers; counted with `storedMessages` | the `haraka` daemon with `@haraka/auth` (accounts bootstrapped from `accounts.json`, scrypt hashes), `store` (store-sqlite, blob-pack, FTS5) and `@haraka/imap`, `HARAKA_NODES` workers |
 | haraka-v4-nofsync | as haraka-v4 with `queue.ini fsync=false` (NOT durable) | as haraka-v4 | as haraka-v4 with `queue.ini` and `store.ini` `fsync=false` (NOT durable) | — |
 | postfix, kumomta | as above | `run.sh hold` / `release` | — | — |
 | stalwart | `MODE=relay` | `run.sh hold` / `release` | `MODE=mailbox`; counted by IMAP `STATUS` over 8 sessions opened before the load | `MODE=mailbox` |
@@ -299,6 +299,8 @@ Choices and their reasons:
   (`openssl dhparam -dsaparam`) next to the certificate.
 - Mailbox rows: v4 runs as bench/mailbox/run.ts configures it, with `HARAKA_NODES` workers sharing `STORE_PROCESSES`
   store processes and FTS5 indexing (the product default); docs/p-perf/COMPARISON.md lists the settings measured.
+  `DIRECT_LOCAL=1` turns on `deliver.ini [main] direct_local` (opt-in): the message goes to the store at end of DATA,
+  committed and synced (with `store.ini fsync = true`) before the 250, with no queue file; `start.json` records it.
 - `haraka-v4-nofsync` (relay rows, outbound-drain and mailbox rows, in the default `SERVERS` after `haraka-v4`):
   `queue.ini` and `store.ini` `fsync=false` (docs/guide, Durability), non-durable against power loss. It is like for
   like with v3 and Stalwart, which do not sync. summary.md repeats this.

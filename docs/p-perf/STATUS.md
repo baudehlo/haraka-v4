@@ -56,6 +56,15 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
   15,072 msg/s; IMAP 671 cmd/s with peak RAM 2,829 → 2,011 MB (−818 MB). COMPARISON.md, RESULTS.md and COMPETITORS.md
   updated.
 
+- p-ec2b verification (2026-12-03, run hv4b-20261203T143548Z, 51 min, USD 1.21): `DIRECT_LOCAL=1` in
+  `bench/ec2/haraka-v4/run.sh` (opt-in `deliver.ini [main] direct_local`), and current `main` (`f3af5522`: perf-storage,
+  perf-ingest, perf-r2, security fixes) measured on relay, STARTTLS, drain, mailbox (`n8-sp8` queued and `direct_local`,
+  `n16-sp8` `direct_local`, durable + `nofsync`) and IMAP (57/57 samples, 0 errors, 0 undelivered). Mailbox `n8-sp8`
+  durable 1,867 / 1,956 msg/s (1 / 8 accounts; 1.48× Stalwart on 1 account), `nofsync` 3,703 / 4,899; `direct_local`
+  −18–31 % CPU at `n8-sp8`, `nofsync` 8-account 5,854 msg/s (0.82× Stalwart), but durable 1,388 / 1,521 (50 sessions
+  each wait for their own synced commit). Relay 2,765 / 8,879, STARTTLS 2,279 / 3,242, drain 7,971 (−15 %, RESULTS
+  Findings 13) / 14,771 msg/s; IMAP 665 cmd/s. COMPARISON.md, RESULTS.md and COMPETITORS.md updated.
+
 ## Not fixed (owners named in RESULTS Findings)
 
 - CPU per mailbox message still grows with workers (container: 2.3 ms at one, 5.9 at 16): blob-pack catalog batches
@@ -90,13 +99,14 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
 | hv4b-20261202T131737Z (v4 rows on main with every fix: mailbox, relay, drain, IMAP) | 2 × c7i.4xlarge | 48 min | USD 1.14 |
 | hv4b-20261202T173952Z (`haraka-v4-nofsync` mailbox n16/n4 + relay semi-space-64 check) | 2 × c7i.4xlarge | 30 min | USD 0.71 |
 | hv4b-20261202T221308Z (`4d7ee76d` Levers 1–3 + `USE_DIST=1` compiled JS: relay, mailbox n8/n16/n4, IMAP) | 2 × c7i.4xlarge | 55 min | USD 1.30 |
-| **total** | | | **USD 12.30** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
+| hv4b-20261203T143548Z (`f3af5522` perf-storage/ingest/r2 + `direct_local`: relay, mailbox n8/n8-dl/n16-dl, IMAP) | 2 × c7i.4xlarge | 51 min | USD 1.21 |
+| **total** | | | **USD 13.51** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
 
 ## Re-run
 
 ```sh
 npm ci && npm run bench:setup && node bench/v4-setup.ts
 node bench/suite.ts --reps 5                     # ~60 min; results in bench/results/<timestamp>/
-node bench/mailbox/run.ts --accounts 8 --duration 10 [--deliver-concurrency 32] [--queue-fsync false]
+node bench/mailbox/run.ts --accounts 8 --duration 10 [--deliver-concurrency 32] [--queue-fsync false] [--direct-local]
 AWS_PROFILE=… AWS_REGION=… bench/ec2/run.sh      # EC2: two instances, always terminated (bench/ec2/COMPETITORS.md)
 ```
