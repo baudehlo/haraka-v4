@@ -262,8 +262,11 @@ export function ndjsonTransport(path: string): Transport {
       s.on('close', () => fail(new TransportError('scanner closed the socket')))
       s.on('data', (d: string) => {
         if (buf.length + d.length > MAX_BODY) return fail(new TransportError('response too large'))
+        // buf holds no newline before d: scanning only d keeps a long line linear, not quadratic
+        const first = d.indexOf('\n')
         buf += d
-        for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+        if (first < 0) return
+        for (let nl = buf.length - d.length + first; nl >= 0; nl = buf.indexOf('\n')) {
           const line = buf.slice(0, nl)
           buf = buf.slice(nl + 1)
           if (line.trim() === '') continue
