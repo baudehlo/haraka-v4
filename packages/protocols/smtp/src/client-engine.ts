@@ -15,8 +15,10 @@ const NL = Buffer.from('\n')
 const CRLF = Buffer.from('\r\n')
 const DOT_BUF = Buffer.from('.')
 const TERMINATOR = Buffer.from('.\r\n')
-/** An unterminated reply line longer than this is not SMTP (RFC 5321 §4.5.3.1.5 allows 512). */
+/** An unterminated or single reply line longer than this is not SMTP (RFC 5321 §4.5.3.1.5 allows 512). */
 export const REPLY_LINE_MAX = 4096
+/** Total UTF-8 byte cap for one multi-line SMTP reply (v3 #3671). */
+export const REPLY_BYTES_MAX = 64 * 1024
 const REPLY_LINE = /^(\d{3})([ -])(.*)$/
 const ENHANCED = /^([245]\.\d{1,3}\.\d{1,3}) +/
 const PIPELINABLE = new Set<SmtpCommand['verb']>(['MAIL', 'RCPT', 'RSET'])
@@ -60,11 +62,11 @@ function commandLine(c: SmtpCommand): string {
   }
 }
 
-/** EHLO keywords after the greeting line, upper-cased, values split on spaces. */
+/** EHLO keywords after the greeting line, upper-cased (RFC 5321 §2.4), values split on whitespace. */
 export function parseCapabilities(reply: Reply): PeerCapabilities {
   const caps = new Map<string, readonly string[]>()
   for (const line of reply.lines.slice(1)) {
-    const [name = '', ...values] = line.trim().split(/ +/)
+    const [name = '', ...values] = line.trim().split(/\s+/)
     if (name !== '') caps.set(name.toUpperCase(), values)
   }
   return caps
@@ -160,6 +162,7 @@ export class SmtpClientEngineImpl implements SmtpClientEngine {
   readonly #opts: SmtpClientOptions
   #buf: Buffer = EMPTY
   #lines: string[] = []
+  #replyBytes = 0
   #actions: Action[] = []
   #expect: Expect[] = ['GREETING']
   #waiting: SmtpCommand[] = []
@@ -185,6 +188,10 @@ export class SmtpClientEngineImpl implements SmtpClientEngine {
     return this.#caps
   }
 
+  get pendingLmtpReplies(): readonly Reply[] {
+    return this.#lmtpReplies
+  }
+
   push(bytes: Uint8Array): readonly Action[] {
     if (this.#closed || this.#tlsWait) return []
     const chunk = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -195,6 +202,10 @@ export class SmtpClientEngineImpl implements SmtpClientEngine {
       nl >= 0 && !this.#closed && !this.#tlsWait;
       nl = this.#buf.indexOf(LF, start)
     ) {
+      if (nl - start > REPLY_LINE_MAX) {
+        this.#fail('reply-too-long')
+        break
+      }
       this.#line(this.#buf.subarray(start, nl).toString('utf8').replace(/\r$/, ''))
       start = nl + 1
     }
@@ -237,12 +248,14 @@ export class SmtpClientEngineImpl implements SmtpClientEngine {
         break
       case 'timer':
         if (event.name === 'idle') {
+          this.#flushPartialLmtp()
           this.#closed = true
           this.#actions.push({ type: 'close' })
           this.#event({ type: 'closed', error: new Error('idle timeout') })
         }
         break
       case 'eof':
+        this.#flushPartialLmtp()
         this.#closed = true
         this.#event(event.error ? { type: 'closed', error: event.error } : { type: 'closed' })
         break
@@ -266,7 +279,15 @@ export class SmtpClientEngineImpl implements SmtpClientEngine {
     return out
   }
 
+  #flushPartialLmtp(): void {
+    if (this.#lmtpReplies.length === 0) return
+    const replies = this.#lmtpReplies
+    this.#lmtpReplies = []
+    this.#event({ type: 'lmtp-replies', replies })
+  }
+
   #fail(error: 'bad-reply' | 'reply-too-long' | 'unexpected-reply'): void {
+    this.#flushPartialLmtp()
     this.#event({ type: 'protocol-error', error })
     this.#closed = true
     this.#actions.push({ type: 'close' })
@@ -329,13 +350,15 @@ export class SmtpClientEngineImpl implements SmtpClientEngine {
       return
     }
     this.#lines.push(line)
-    if (this.#lines.length > this.#opts.maxReplyLines) {
+    this.#replyBytes += Buffer.byteLength(line, 'utf8')
+    if (this.#lines.length > this.#opts.maxReplyLines || this.#replyBytes > REPLY_BYTES_MAX) {
       this.#fail('reply-too-long')
       return
     }
     if (m[2] === '-') return
     const lines = this.#lines
     this.#lines = []
+    this.#replyBytes = 0
     this.#reply(
       Number(m[1]),
       lines.map((l) => l.slice(4)),

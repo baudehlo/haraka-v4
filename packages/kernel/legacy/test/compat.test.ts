@@ -194,6 +194,10 @@ describe('Connection is a view over session state', () => {
     assert.ok(noIp.destroyed)
     const plain = new Connection({ remoteAddress: '192.0.2.2' }, {}, cfg)
     assert.equal(plain.local.ip, '127.0.0.1')
+    // #3660: IPv6 zone IDs with '.' or '-' must not crash setupClient
+    const zoned = new Connection({ remoteAddress: 'fe80::1%eth0.1', localAddress: 'fe80::2%en0-1' }, {}, cfg)
+    assert.equal(zoned.remote.ip, 'fe80::1%eth0.1')
+    assert.equal(zoned.local.ip, 'fe80::2%en0-1')
   })
 
   it('createConnection reads smtp.ini through the project haraka-config', () => {
@@ -225,6 +229,25 @@ describe('Transaction', () => {
     const body = await new Promise<string>((r) => txn.message_stream.get_data((buf: Buffer) => r(buf.toString())))
     assert.match(body, /X-B: 2/)
     assert.match(body, /\r\n\.dotted\r\n/)
+  })
+
+  it('accepts \r\r\n and \r\r\r\n as end of headers and normalises the separator (#3649)', async () => {
+    for (const sep of ['\r\r\n', '\r\r\r\n']) {
+      const txn = new (createTransaction as unknown as new (u?: string, c?: unknown) => Transaction)(undefined, cfg)
+      for (const line of ['Subject: test\r\n', sep, 'Para one.\r\r\n', 'Para two.\r\n']) {
+        txn.add_data(Buffer.from(line))
+      }
+      assert.equal(txn.found_hb_sep, true)
+      await new Promise<void>((r) => txn.end_data(r))
+      txn.add_header('X-Late', 'ok')
+      const out = await new Promise<string>((r) => txn.message_stream.get_data((buf: Buffer) => r(buf.toString())))
+      assert.ok(out.startsWith('Subject: test\r\nX-Late: ok\r\n\r\nPara one.'), JSON.stringify(out))
+    }
+    const ws = new (createTransaction as unknown as new (u?: string, c?: unknown) => Transaction)(undefined, cfg)
+    ws.add_data(Buffer.from('Subject: test\r\n'))
+    ws.add_data(Buffer.from(' \r\n'))
+    ws.add_data(Buffer.from('\r'))
+    assert.equal(ws.found_hb_sep, false)
   })
 
   it('parses the body with banners, filters and attachment hooks', async () => {

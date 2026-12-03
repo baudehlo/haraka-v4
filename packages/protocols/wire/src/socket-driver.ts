@@ -26,8 +26,7 @@ type Queued = Uint8Array | ReadableStream<Uint8Array> | (() => void)
 /** `::ffff:192.0.2.1` → `192.0.2.1`. */
 
 /** Between a SASL command and the server's final reply, client lines are SASL responses (secrets): traced as `***`. */
-const SASL_START = /^(?:\S+ )?(?:AUTHENTICATE|AUTH) /i
-const SASL_RESPONSE = /^"?[A-Za-z0-9+/=*]*"?$/
+const SASL_START = /^(?:\S+ )?(?:AUTHENTICATE|AUTH)(?: |$)/i
 /** IMAP `+`, SMTP `334`, ManageSieve's quoted challenge. */
 const SASL_CHALLENGE = /^(?:\+|334)(?: |$)|^"/
 /** A line whose arguments are secrets (IMAP LOGIN/AUTHENTICATE, SMTP AUTH, POP3 PASS): traced up to the verb. */
@@ -271,7 +270,13 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   readonly #onDrain = () => {
     if (this.#stall) clearTimeout(this.#stall)
     this.#stall = null
-    if (this.#pauses.delete('write')) this.#updateReading()
+    if (this.#pauses.delete('write')) {
+      this.#updateReading()
+      if (this.#events.length && !this.#delivering) {
+        this.#delivering = true
+        this.#pump()
+      }
+    }
     this.#transport({ type: 'drained' })
   }
 
@@ -288,6 +293,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
 
   readonly #onClose = () => {
     this.#closed = true
+    this.#pauses.delete('write')
     for (const t of this.#timers.values()) clearTimeout(t)
     this.#timers.clear()
     if (this.#stall) clearTimeout(this.#stall)
@@ -391,13 +397,18 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
 
   #deliver(event: Ev): void {
     this.#events.push(event)
-    if (this.#delivering) return
+    if (this.#delivering || (!this.#closed && this.#pauses.has('write'))) return
     this.#delivering = true
     this.#pump()
   }
 
   #pump(): void {
     while (this.#events.length) {
+      // GHSA-5qcg-jg6h-833g / v3 #3658: stop answering buffered commands while the write buffer is backed up
+      if (!this.#closed && this.#pauses.has('write')) {
+        this.#delivering = false
+        return
+      }
       const event = this.#events.shift() as Ev
       let result: unknown
       try {
@@ -466,9 +477,24 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     return this.#opts.logProtocol && this.log.isLevelEnabled('protocol')
   }
 
+  #traceClientText(text: string): void {
+    if (this.#saslTrace) {
+      this.log.protocol('C: ***')
+      return
+    }
+    if (SASL_START.test(text)) this.#saslTrace = true
+    this.log.protocol(`C: ${text.replace(CREDENTIALS, '$1 ***')}`)
+  }
+
+  #traceServerText(line: string): void {
+    if (/^334(?: |$)/.test(line)) this.#saslTrace = true
+    else if (!SASL_CHALLENGE.test(line)) this.#saslTrace = false
+    this.log.protocol(`S: ${line}`)
+  }
+
   /**
-   * Client bytes at the protocol level: text lines as `C:` (credentials masked), compressed input as hex. The
-   * inflated text is traced as it comes out of the inflater.
+   * Incoming bytes at the protocol level: text lines as `C:` on server (credentials masked) or `S:` on client,
+   * compressed input as hex. The inflated text is traced as it comes out of the inflater.
    */
   #traceIn(bytes: Uint8Array, compressed: boolean): void {
     const buf = Buffer.from(bytes)
@@ -488,19 +514,16 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
       // binary (compressed bytes a client sent behind COMPRESS) as hex
       if (raw.some((b) => b < 0x09 || (b > 0x0d && b < 0x20)) || !Buffer.from(text).equals(raw))
         this.log.protocol(`C: [binary] ${raw.subarray(0, 256).toString('hex')}`)
-      else if (this.#saslTrace && SASL_RESPONSE.test(text)) this.log.protocol('C: ***')
-      else {
-        if (SASL_START.test(text)) this.#saslTrace = true
-        this.log.protocol(`C: ${text.replace(CREDENTIALS, '$1 ***')}`)
-      }
+      else if (this.#side.server) this.#traceClientText(text)
+      else this.#traceServerText(text)
     }
   }
 
   #send(bytes: Uint8Array): void {
     if (this.#tracing) {
       for (const line of Buffer.from(bytes).toString('utf8').split('\r\n').slice(0, -1)) {
-        if (!SASL_CHALLENGE.test(line)) this.#saslTrace = false
-        this.log.protocol(`S: ${line}`)
+        if (this.#side.server) this.#traceServerText(line)
+        else this.#traceClientText(line)
       }
     }
     if (this.#opts.backpressure.corkPerTurn && !this.#corked && !this.#deflate) {

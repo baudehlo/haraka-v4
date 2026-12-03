@@ -76,7 +76,7 @@ export function parseParams(text: string): EsmtpParams | CommandError {
     const m = PARAM.exec(token)
     if (!m) return syntax(`Syntax error in parameters (${token})`)
     const key = (m[1] as string).toUpperCase()
-    if (key in params) return syntax(`Duplicate parameter ${key}`)
+    if (Object.hasOwn(params, key)) return syntax(`Duplicate parameter ${key}`)
     params[key] = m[2] ?? true
   }
   return params

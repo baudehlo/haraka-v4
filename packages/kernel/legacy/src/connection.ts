@@ -3,7 +3,6 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 
 import constants from 'haraka-constants'
-import ipaddr from 'ipaddr.js'
 import ResultStore from 'haraka-results'
 import utils from 'haraka-utils'
 
@@ -13,6 +12,9 @@ import { newSession, stateAccessors, type SessionState } from './state.ts'
 import { Transaction } from './transaction.ts'
 
 const states = constants.connection.state
+
+/** Unmaps IPv4-mapped IPv6 and keeps IPv6 zone IDs (including '.' and '-', v3 #3660) without crashing. */
+const normalizeIp = (ip: string): string => ip.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '')
 
 const here = createRequire(import.meta.url)
 // haraka-results reads results.ini through its own haraka-config on every `new ResultStore()` (each transaction)
@@ -113,10 +115,10 @@ export class Connection {
       address: '127.0.0.1',
       port: 25,
     }
-    self.local.ip = ipaddr.process(client.localAddress || localAddr.address).toString()
+    self.local.ip = normalizeIp(client.localAddress || localAddr.address)
     self.local.port = client.localPort || localAddr.port
     self.results.add({ name: 'local' }, self.local)
-    self.remote.ip = ipaddr.process(ip).toString()
+    self.remote.ip = normalizeIp(ip)
     self.remote.port = client.remotePort
     self.results.add({ name: 'remote' }, self.remote)
     self.lognotice('connect', {

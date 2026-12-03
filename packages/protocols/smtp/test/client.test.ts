@@ -176,6 +176,95 @@ describe('client engine', () => {
     assert.match(c.take(), /QUIT\r\n$/)
   })
 
+  it('flushes partial LMTP replies on eof, idle timeout and protocol errors so answered recipients are not re-delivered (#3673)', () => {
+    const startLmtp = () => {
+      const c = new Client({ mode: 'lmtp', maxReplyLines: 3 })
+      c.push('220 store LMTP\r\n')
+      c.send({ verb: 'LHLO', host: 'me' })
+      c.push('250-store\r\n250 PIPELINING\r\n')
+      c.send(MAIL, rcpt('a@x'), rcpt('b@x'), { verb: 'DATA' })
+      c.push('250 ok\r\n250 ok\r\n250 ok\r\n354 go\r\n')
+      c.submit({ type: 'data', source: streamOf('x\r\n'), chunking: false })
+      return c
+    }
+
+    // Drop after 1 of 2 replies -> emits partial lmtp-replies before closed
+    const dropped = startLmtp()
+    dropped.push('250 a delivered\r\n')
+    assert.deepEqual(dropped.engine.pendingLmtpReplies, [{ code: 250, lines: ['a delivered'] }])
+    dropped.transport({ type: 'eof', error: new Error('reset') })
+    const dropLmtp = dropped.events.find((e) => e.type === 'lmtp-replies')
+    assert.deepEqual(dropLmtp, { type: 'lmtp-replies', replies: [{ code: 250, lines: ['a delivered'] }] })
+    assert.equal(dropped.last()?.type, 'closed')
+
+    // Idle timeout after 1 of 2 replies -> emits partial lmtp-replies before closed
+    const idle = startLmtp()
+    idle.push('250 a delivered\r\n')
+    idle.transport({ type: 'timer', name: 'idle' })
+    assert.deepEqual(
+      idle.events.find((e) => e.type === 'lmtp-replies'),
+      { type: 'lmtp-replies', replies: [{ code: 250, lines: ['a delivered'] }] },
+    )
+    assert.equal(idle.last()?.type, 'closed')
+
+    // Oversized reply on rcpt 2 after rcpt 1 got 250 -> emits partial lmtp-replies before protocol-error
+    const over = startLmtp()
+    over.push('250 a delivered\r\n')
+    over.push('250-1\r\n250-2\r\n250-3\r\n250 4\r\n')
+    assert.deepEqual(
+      over.events.find((e) => e.type === 'lmtp-replies'),
+      { type: 'lmtp-replies', replies: [{ code: 250, lines: ['a delivered'] }] },
+    )
+    assert.ok(over.events.some((e) => e.type === 'protocol-error' && e.error === 'reply-too-long'))
+
+    // Drop BEFORE any LMTP reply -> emits NO lmtp-replies
+    const none = startLmtp()
+    none.transport({ type: 'eof' })
+    assert.equal(
+      none.events.some((e) => e.type === 'lmtp-replies'),
+      false,
+    )
+  })
+
+  it('caps single terminated reply line and multi-line reply total bytes (#3671)', () => {
+    // Terminated single line over REPLY_LINE_MAX (4096) in one chunk
+    const oneLong = new Client().push(`220 ${'x'.repeat(5000)}\r\n`)
+    assert.deepEqual(oneLong.events[0], { type: 'protocol-error', error: 'reply-too-long' })
+
+    // Multi-line reply within line count (maxReplyLines=100) but over 64 KiB total UTF-8 bytes
+    const c = new Client({ maxReplyLines: 100 })
+    const line = `220-${'a'.repeat(2000)}\r\n`
+    c.push(line.repeat(35))
+    assert.deepEqual(c.events[0], { type: 'protocol-error', error: 'reply-too-long' })
+  })
+
+  it('parses EHLO keywords case-insensitively and ignores hyphenated lookalikes (#3667)', () => {
+    const parsed = parseCapabilities({
+      code: 250,
+      lines: [
+        'peer.test',
+        'starttls-ext',
+        'starttls',
+        'auth\tplain login',
+        'size 12345',
+        'pipelining',
+        'smtputf8',
+        '8bitmime',
+        'dsn',
+      ],
+    })
+    assert.equal(parsed.has('STARTTLS'), true)
+    assert.equal(parsed.has('STARTTLS-EXT'), true)
+    assert.deepEqual(parsed.get('AUTH'), ['plain', 'login'])
+    assert.deepEqual(parsed.get('SIZE'), ['12345'])
+    assert.equal(parsed.has('PIPELINING'), true)
+    assert.equal(parsed.has('SMTPUTF8'), true)
+    assert.equal(parsed.has('8BITMIME'), true)
+    assert.equal(parsed.has('DSN'), true)
+    const lookalikeOnly = parseCapabilities({ code: 250, lines: ['peer.test', 'starttls-ext'] })
+    assert.equal(lookalikeOnly.has('STARTTLS'), false)
+  })
+
   it('runs a SASL exchange', () => {
     const c = ehlo(new Client(), 'AUTH PLAIN LOGIN')
     c.send({ verb: 'AUTH', mechanism: 'LOGIN', initialResponse: null })

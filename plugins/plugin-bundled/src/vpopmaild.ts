@@ -49,6 +49,7 @@ export const vpopmaildSchema: StandardSchemaV1<unknown, VpopmaildConfig> = {
  * command in the session, a space would shift `slogin`'s arguments.
  */
 const unsafe = (s: string) => hasControl(s) || s.includes(' ')
+const MAX_LINE_BYTES = 4096
 
 /**
  * vpopmaild's `slogin user password` (v3 check_plain_passwd): true on `+OK` after the `+OK` greeting. Any other
@@ -84,6 +85,10 @@ export function vpopmaildLogin(
     socket.on('data', (d: string) => {
       buf += d
       for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+        if (nl > MAX_LINE_BYTES) {
+          socket.destroy()
+          return finish(false)
+        }
         const line = buf.slice(0, nl)
         buf = buf.slice(nl + 1)
         if (!line.startsWith('+OK')) return finish(false)
@@ -93,6 +98,10 @@ export function vpopmaildLogin(
         }
         socket.write('quit\r\n')
         return finish(true)
+      }
+      if (buf.length > MAX_LINE_BYTES) {
+        socket.destroy()
+        return finish(false)
       }
     })
   })

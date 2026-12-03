@@ -9,10 +9,10 @@ the SMTP session when `config/plugins` names them; an install's own plugin file 
 | Plugin (`config/plugins` name) | Config file | Does |
 | --- | --- | --- |
 | `toobusy` | `toobusy.maxlag` (70 ms) | refuses connections while event-loop lag is over the limit |
-| `status` | none | the v3 STATUS verb (QUEUE LIST/INSPECT/STATS/DISCARD/PUSH, POOL LIST) over the v4 queue, for local clients with no proxy hop |
+| `status` | none | the v3 STATUS verb (QUEUE LIST/INSPECT/STATS/DISCARD/PUSH, POOL LIST) over the v4 queue, only when every PROXY/XCLIENT hop is local, rejecting traversal queue ids |
 | `queue/smtp_forward` | `smtp_forward.ini` | queues accepted mail for a downstream SMTP host, per-domain routes, also as `get_mx` routes |
 | `queue/smtp_proxy` | `smtp_proxy.ini` | relays the transaction to a downstream host |
-| `queue/lmtp` | `lmtp.ini` (default `127.0.0.1:24`) | queues mail for LMTP delivery over TCP |
+| `queue/lmtp` | `lmtp.ini` (default `127.0.0.1:24`) | queues mail for LMTP delivery over TCP, including cross-domain aliases whose target domains have `lmtp.ini` sections |
 | `auth/flat_file` | `auth_flat_file.ini` | AUTH against a user/password list, with optional sender constraint |
 | `auth/auth_proxy` | `auth_proxy.ini` | AUTH by trying the credentials on a downstream SMTP server |
 | `auth/auth_bridge` | `smtp_bridge.ini` | AUTH through the downstream host of `smtp_bridge` |

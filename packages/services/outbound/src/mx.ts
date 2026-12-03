@@ -131,8 +131,10 @@ export async function resolveHost(
 
 /** Loopback, unspecified and link-local addresses: an MX there would loop or leak (RFC 5321 §5.1, "the local host"). */
 export function isLocalAddress(ip: string): boolean {
-  const v4 = ip.replace(/^::ffff:/i, '')
+  const pct = ip.indexOf('%')
+  const clean = pct < 0 ? ip : ip.slice(0, pct)
+  const v4 = clean.replace(/^::ffff:/i, '')
   if (net.isIPv4(v4)) return /^(127\.|0\.|169\.254\.)/.test(v4)
-  const v6 = ip.toLowerCase()
+  const v6 = clean.toLowerCase()
   return v6 === '::1' || v6 === '::' || /^fe[89ab]/.test(v6)
 }

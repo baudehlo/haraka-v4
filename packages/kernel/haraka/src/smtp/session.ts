@@ -905,10 +905,12 @@ export class SessionDriver implements CompatHost {
       s.remote.ip = a.addr
       s.remote.host = null
       s.remote.info = null
-      // the proxy's loopback/private flags must not carry over to the client it speaks for
+      // the proxy's loopback/private flags must not carry over to the client it speaks for;
+      // locality across hops is sticky-false (v3 #3652)
       const client = remoteState(a.addr, s.remote.port)
       s.remote.is_local = client.is_local
       s.remote.is_private = client.is_private
+      s.remote.every_hop_local = s.remote.every_hop_local && client.is_local
     }
     if (a.port !== undefined) s.remote.port = a.port
     if (a.name !== undefined) s.remote.host = a.name

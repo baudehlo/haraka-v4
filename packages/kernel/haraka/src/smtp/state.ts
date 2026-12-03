@@ -44,6 +44,7 @@ export class RemoteState {
   closed = false
   is_private = false
   is_local = false
+  every_hop_local = false
   constructor(ip: string, port: number) {
     this.ip = ip
     this.port = port
@@ -54,15 +55,21 @@ export class RemoteState {
   get isLocal(): boolean {
     return this.is_local
   }
+  get everyHopLocal(): boolean {
+    return this.every_hop_local
+  }
 }
 
 const PRIVATE = [/^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^f[cd]/i, /^fe80:/i]
 const LOCAL = [/^127\./, /^::1$/, /^::ffff:127\./]
 
-export function remoteState(ip: string, port: number): RemoteState {
+export const isLocalIp = (ip: string): boolean => LOCAL.some((re) => re.test(ip))
+
+export function remoteState(ip: string, port: number, everyHopLocal?: boolean): RemoteState {
   const r = new RemoteState(ip, port)
-  r.is_local = LOCAL.some((re) => re.test(ip))
+  r.is_local = isLocalIp(ip)
   r.is_private = r.is_local || PRIVATE.some((re) => re.test(ip))
+  r.every_hop_local = everyHopLocal ?? r.is_local
   return r
 }
 
@@ -99,6 +106,20 @@ export interface RecipientMeta {
 /** A recipient a plugin put straight into the v3 `rcpt_to` list. */
 const ADDED: RecipientMeta = { params: {}, status: 'accepted', scopeDomain: null }
 
+/** Normalises a legacy address-rfc2821 / LegacyAddress (where `address()` is a method) to the v4 `Address` shape. */
+function normalizeAddress(a: Address): Address {
+  if (typeof (a as unknown as { address: unknown }).address !== 'function') return a
+  const addr = (a as unknown as { address(): string }).address()
+  return {
+    address: addr,
+    user: a.user,
+    host: a.host,
+    original: a.original ?? `<${addr}>`,
+    isNull: () => addr === '',
+    format: () => `<${addr}>`,
+  }
+}
+
 /** The SMTP session (core `Session`) backed by the same state object the compat Connection reads (02 §5.3). */
 export class SmtpSession implements Session {
   readonly state: Record<string, any>
@@ -134,7 +155,11 @@ export class SmtpSession implements Session {
     notes.tls = {}
     this.state = {
       uuid: id,
-      remote: remoteState(opts.remote.ip, opts.remote.port),
+      remote: remoteState(
+        opts.remote.ip,
+        opts.remote.port,
+        opts.proxy === null ? undefined : isLocalIp(opts.proxy.proxyIp) && isLocalIp(opts.remote.ip),
+      ),
       local: { ip: opts.local.ip, port: opts.local.port, host: opts.local.host, info: 'Haraka' },
       hello: { host: null, verb: null },
       tls: { enabled: opts.tls !== null, advertised: false, verified: opts.tls?.verified ?? false, cipher: {} },
@@ -292,7 +317,7 @@ export class SmtpTransaction implements Transaction<MimeBody> {
   }
 
   get mailFrom(): Address | null {
-    return this.legacy.mail_from
+    return this.legacy.mail_from === null ? null : normalizeAddress(this.legacy.mail_from as Address)
   }
 
   set mailFrom(address: Address | null) {
@@ -300,10 +325,10 @@ export class SmtpTransaction implements Transaction<MimeBody> {
   }
 
   get rcpts(): readonly Recipient[] {
-    return (this.legacy.rcpt_to as Address[]).map((address) => {
-      const m = this.meta.get(address) ?? ADDED
+    return (this.legacy.rcpt_to as Address[]).map((raw) => {
+      const m = this.meta.get(raw) ?? ADDED
       return {
-        address,
+        address: normalizeAddress(raw),
         params: m.params,
         status: m.status,
         scopeDomain: m.scopeDomain,

@@ -142,6 +142,9 @@ const isRequiredHook = (hook: string) => hook === 'reset_transaction' || hook ==
 const isDenyRetval = (val: number) =>
   val === deny || val === denysoft || val === denydisconnect || val === denysoftdisconnect
 
+/** Client lines during an AUTH exchange carry credentials (v3 #3657); marked at dispatch before auth clears the flag. */
+const authLines = new WeakSet<object>()
+
 // plugins.js identifies a connection by constructor name (01 §10 C2), so the compat class must be named Connection.
 function clientDisconnected(target: Target): boolean {
   // State first: it is a cheap read, and the name check only matters once a client is disconnecting.
@@ -243,6 +246,13 @@ export class HookRunner implements LegacyHookRunner {
       throw new Error('We are already running hooks! Fatal error!')
     }
 
+    if (
+      hook === 'unrecognized_command' &&
+      (target as { notes?: { authenticating?: unknown } }).notes?.authenticating &&
+      Array.isArray(params)
+    ) {
+      authLines.add(params)
+    }
     if (hook === 'deny') target.saved_hooks_to_run = target.hooks_to_run
     target.hooks_to_run = { items: this.chains.get(hook) ?? [], pos: 0 }
     this.runNextHook(hook, target, params, respond)
@@ -392,7 +402,12 @@ export class HookRunner implements LegacyHookRunner {
       hook,
       plugin: item.plugin.name,
       function: item.method,
-      params: params ? (typeof params === 'string' ? params : (params as unknown[])[0]) : '',
+      params:
+        !params || (typeof params === 'object' && authLines.has(params))
+          ? ''
+          : typeof params === 'string'
+            ? params
+            : (params as unknown[])[0],
       retval: constants.translate(retval),
       msg: sanitize(target, msg),
     })

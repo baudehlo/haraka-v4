@@ -142,6 +142,44 @@ describe('LMTP-out to a store (Level A)', () => {
     }
   })
 
+  it('keeps already-answered LMTP recipients delivered when the store drops mid-replies (#3673)', async () => {
+    const peer = net.createServer((socket) => {
+      let buf = ''
+      let dataMode = false
+      socket.write('220 store ready\r\n')
+      socket.on('data', (d) => {
+        buf += d.toString('latin1')
+        for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+          const line = buf.slice(0, i).replace(/\r$/, '')
+          buf = buf.slice(i + 1)
+          if (dataMode) {
+            if (line === '.') {
+              dataMode = false
+              socket.write('250 2.0.0 alice delivered\r\n')
+              socket.destroy()
+              return
+            }
+            continue
+          }
+          if (line.startsWith('LHLO')) socket.write('250-store\r\n250 PIPELINING\r\n')
+          else if (line.startsWith('MAIL') || line.startsWith('RCPT')) socket.write('250 ok\r\n')
+          else if (line === 'DATA') {
+            dataMode = true
+            socket.write('354 go\r\n')
+          }
+        }
+      })
+    })
+    await new Promise<void>((r) => peer.listen(0, '127.0.0.1', r))
+    const port = (peer.address() as net.AddressInfo).port
+    try {
+      const r = await send(port, makeItem(['alice@example.com', 'bob@example.com']), false)
+      assert.deepEqual(summary(r), ['alice@example.com delivered 250', 'bob@example.com deferred 451'])
+    } finally {
+      await new Promise<void>((r) => peer.close(() => r()))
+    }
+  })
+
   it('defers when the store is unreachable, skips finished recipients, and refuses TLS targets', async () => {
     const item = makeItem(['alice@example.com', { status: 'delivered' }])
     const r = await send(await closedPort(), item)

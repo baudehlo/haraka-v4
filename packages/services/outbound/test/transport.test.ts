@@ -229,6 +229,221 @@ describe('SmtpTransport against a v4-engine peer', () => {
     assert.equal(r.report?.mode, 'LMTP')
     assert.ok(s.commands.some((c) => c.includes('LHLO out.test')))
   })
+
+  it('matches mixed RCPT and DATA-time 4xx/5xx/2xx LMTP replies to exact recipients (#3672)', async () => {
+    const s = await sink({
+      mode: 'lmtp',
+      onRcpt: (to) =>
+        to.startsWith('badrcpt') ? { code: 550, enhanced: '5.1.1', lines: ['rejected at rcpt'] } : undefined,
+      onLmtp: (_m, to) =>
+        to.startsWith('defer')
+          ? { code: 450, enhanced: '4.2.1', lines: ['try later'] }
+          : to.startsWith('bounce')
+            ? { code: 552, enhanced: '5.2.2', lines: ['quota full'] }
+            : { code: 250, enhanced: '2.0.0', lines: [`delivered ${to}`] },
+    })
+    const r = await send(
+      { 'mx.example.test': s.port },
+      [mx('mx.example.test')],
+      null,
+      { to: ['defer@example.test', 'badrcpt@example.test', 'bounce@example.test', 'ok@example.test'] },
+      { mode: 'lmtp' },
+    )
+    assert.deepEqual(outcomes(r), [
+      'defer@example.test:deferred:450',
+      'badrcpt@example.test:bounced:550',
+      'bounce@example.test:bounced:552',
+      'ok@example.test:delivered:250',
+    ])
+    assert.equal(r.report?.response.code, 250)
+    assert.match(r.report?.response.lines[0] ?? '', /delivered ok@example.test/)
+    assert.deepEqual(
+      r.report?.delivered.map((d) => d.address.address),
+      ['ok@example.test'],
+    )
+  })
+
+  it('does not re-deliver already-accepted LMTP recipients on drop, oversized reply or timeout (#3673)', async () => {
+    // Drop after 250 for rcpt 1 (out of 2)
+    const dropServer = net.createServer((socket) => {
+      let buf = ''
+      let dataMode = false
+      socket.write('220 lmtp.test ready\r\n')
+      socket.on('data', (d) => {
+        buf += d.toString('latin1')
+        for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+          const line = buf.slice(0, i).replace(/\r$/, '')
+          buf = buf.slice(i + 1)
+          if (dataMode) {
+            if (line === '.') {
+              dataMode = false
+              socket.write('250 2.0.0 a delivered\r\n')
+              socket.destroy()
+              return
+            }
+            continue
+          }
+          if (line.startsWith('LHLO')) socket.write('250-lmtp.test\r\n250 ENHANCEDSTATUSCODES\r\n')
+          else if (line.startsWith('MAIL') || line.startsWith('RCPT')) socket.write('250 2.0.0 ok\r\n')
+          else if (line === 'DATA') {
+            dataMode = true
+            socket.write('354 go\r\n')
+          }
+        }
+      })
+    })
+    servers.push(dropServer)
+    await new Promise<void>((resolve) => dropServer.listen(0, '127.0.0.1', resolve))
+    const realDropPort = (dropServer.address() as net.AddressInfo).port
+
+    const { t: tDrop, pool: pDrop } = transport({ 'mx.example.test': realDropPort }, { mode: 'lmtp' })
+    const qDrop = await item({ to: ['a@example.test', 'b@example.test'] })
+    const rDrop = await tDrop.deliver(
+      qDrop.item,
+      [mx('mx.example.test', { lmtp: true })],
+      null,
+      await qDrop.body(),
+      log,
+    )
+    assert.deepEqual(outcomes(rDrop), ['a@example.test:delivered:250', 'b@example.test:deferred:451'])
+    assert.equal(pDrop.idle, 0)
+    await pDrop.close()
+
+    // Timeout after 250 for rcpt 1 (peer hangs before rcpt 2 reply)
+    const hangServer = net.createServer((socket) => {
+      let buf = ''
+      let dataMode = false
+      socket.write('220 lmtp.test ready\r\n')
+      socket.on('data', (d) => {
+        buf += d.toString('latin1')
+        for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+          const line = buf.slice(0, i).replace(/\r$/, '')
+          buf = buf.slice(i + 1)
+          if (dataMode) {
+            if (line === '.') {
+              dataMode = false
+              socket.write('250 2.0.0 a delivered\r\n')
+            }
+            continue
+          }
+          if (line.startsWith('LHLO')) socket.write('250-lmtp.test\r\n250 ENHANCEDSTATUSCODES\r\n')
+          else if (line.startsWith('MAIL') || line.startsWith('RCPT')) socket.write('250 2.0.0 ok\r\n')
+          else if (line === 'DATA') {
+            dataMode = true
+            socket.write('354 go\r\n')
+          }
+        }
+      })
+    })
+    servers.push(hangServer)
+    await new Promise<void>((resolve) => hangServer.listen(0, '127.0.0.1', resolve))
+    const hangPort = (hangServer.address() as net.AddressInfo).port
+
+    const { t: tHang, pool: pHang } = transport(
+      { 'mx.example.test': hangPort },
+      { mode: 'lmtp', timeouts: { connectMs: 1000, greetingMs: 1000, commandMs: 1000, dataEndMs: 150 } },
+    )
+    const qHang = await item({ to: ['a@example.test', 'b@example.test'] })
+    const rHang = await tHang.deliver(
+      qHang.item,
+      [mx('mx.example.test', { lmtp: true })],
+      null,
+      await qHang.body(),
+      log,
+    )
+    assert.deepEqual(outcomes(rHang), ['a@example.test:delivered:250', 'b@example.test:deferred:451'])
+    assert.equal(pHang.idle, 0)
+    await pHang.close()
+
+    // Oversized reply on rcpt 2 after 250 for rcpt 1
+    const overServer = net.createServer((socket) => {
+      let buf = ''
+      let dataMode = false
+      socket.write('220 lmtp.test ready\r\n')
+      socket.on('data', (d) => {
+        buf += d.toString('latin1')
+        for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
+          const line = buf.slice(0, i).replace(/\r$/, '')
+          buf = buf.slice(i + 1)
+          if (dataMode) {
+            if (line === '.') {
+              dataMode = false
+              socket.write('250 2.0.0 a delivered\r\n')
+              socket.write(`250-${'x'.repeat(2000)}\r\n`.repeat(35))
+              return
+            }
+            continue
+          }
+          if (line.startsWith('LHLO')) socket.write('250-lmtp.test\r\n250 ENHANCEDSTATUSCODES\r\n')
+          else if (line.startsWith('MAIL') || line.startsWith('RCPT')) socket.write('250 2.0.0 ok\r\n')
+          else if (line === 'DATA') {
+            dataMode = true
+            socket.write('354 go\r\n')
+          }
+        }
+      })
+    })
+    servers.push(overServer)
+    await new Promise<void>((resolve) => overServer.listen(0, '127.0.0.1', resolve))
+    const overPort = (overServer.address() as net.AddressInfo).port
+    const { t: tOver, pool: pOver } = transport({ 'mx.example.test': overPort }, { mode: 'lmtp' })
+    const qOver = await item({ to: ['a@example.test', 'b@example.test'] })
+    const rOver = await tOver.deliver(
+      qOver.item,
+      [mx('mx.example.test', { lmtp: true })],
+      null,
+      await qOver.body(),
+      log,
+    )
+    assert.deepEqual(outcomes(rOver), ['a@example.test:delivered:250', 'b@example.test:deferred:451'])
+    assert.equal(pOver.idle, 0)
+    await pOver.close()
+  })
+
+  it('negotiates lowercase EHLO AUTH login and bounds unexpected 334 challenges (#3667, #3665)', async () => {
+    const seen: string[] = []
+    let inData = false
+    const loginPort = await rawPeer((line) => {
+      seen.push(line)
+      if (inData) {
+        if (line === '.') {
+          inData = false
+          return '250 queued\r\n'
+        }
+        return ''
+      }
+      if (line.startsWith('EHLO')) return '250-mx.example.test\r\n250 auth login\r\n'
+      if (line === 'AUTH LOGIN') return '334 VXNlcm5hbWU6\r\n'
+      if (line === Buffer.from('u').toString('base64')) return '334 UGFzc3dvcmQ6\r\n'
+      if (line === Buffer.from('p').toString('base64')) return '235 ok\r\n'
+      if (line.startsWith('MAIL') || line.startsWith('RCPT')) return '250 ok\r\n'
+      if (line === 'DATA') {
+        inData = true
+        return '354 go\r\n'
+      }
+      if (line === 'QUIT') return '221 bye\r\n'
+      return null
+    })
+    const rLogin = await send(
+      { 'mx.example.test': loginPort },
+      [mx('mx.example.test', { auth: { user: 'u', pass: 'p' } })],
+      null,
+    )
+    assert.deepEqual(outcomes(rLogin), ['b@example.test:delivered:250'])
+    assert.ok(seen.includes('AUTH LOGIN'))
+
+    // Upstream sends endless 334 after AUTH LOGIN
+    const loopPort = await rawPeer((line) => {
+      if (line.startsWith('EHLO')) return '250-mx.example.test\r\n250 AUTH LOGIN\r\n'
+      return '334 bW9yZQ==\r\n'
+    })
+    const rLoop = await send(
+      { 'mx.example.test': loopPort },
+      [mx('mx.example.test', { auth: { user: 'u', pass: 'p' } })],
+      null,
+    )
+    assert.deepEqual(outcomes(rLoop), ['b@example.test:deferred:451'])
+  })
 })
 
 describe('SmtpTransport: hosts and failures', () => {

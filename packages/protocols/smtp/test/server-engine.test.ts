@@ -338,6 +338,23 @@ describe('server engine: pipelining (RFC 2920)', () => {
     assert.equal(h.body, 'body\r\n')
     assert.deepEqual(h.codes, [354, 250])
   })
+
+  it('closes when pipelined commands or pre-banner bytes exceed maxPendingCommandBytes (#3658)', () => {
+    const h = new Harness({ maxPendingCommandBytes: 64 })
+    h.responder = () => null
+    h.push('EHLO a\r\n')
+    // Hold reply to EHLO, flood pipelined commands past 64 bytes
+    h.push('NOOP\r\n'.repeat(15))
+    assert.equal(h.closed, true)
+    assert.ok(h.errors.includes('line-too-long'))
+    assert.equal(h.engine.buffered, 0)
+
+    // Pre-banner early talker flood past maxPendingCommandBytes
+    const early = new Harness({ earlyTalkerDelayMs: 50, maxPendingCommandBytes: 32 })
+    early.push('NOOP\r\n'.repeat(10))
+    assert.equal(early.closed, true)
+    assert.ok(early.errors.includes('line-too-long'))
+  })
 })
 
 describe('server engine: DATA', () => {
@@ -504,8 +521,24 @@ describe('server engine: AUTH framing', () => {
     assert.equal(ev?.type === 'command' && ev.raw, 'AUTH PLAIN ****')
   })
 
-  it('refuses AUTH inside a transaction', () => {
+  it('refuses AUTH inside a transaction, including bare AUTH (#3669)', () => {
     assert.deepEqual(inTxn().push('AUTH PLAIN\r\n').codes, [503])
+    assert.deepEqual(inTxn().push('AUTH\r\n').codes, [503])
+    assert.deepEqual(inTxn().push('AUTH PLAIN bad extra\r\n').codes, [503])
+  })
+
+  it('refuses bare AUTH and repeat AUTH after a second EHLO with 503 (#3669)', () => {
+    const h = ready().push('AUTH PLAIN\r\n', 'AGFAYg==\r\n')
+    assert.deepEqual(h.codes, [334, 235])
+    h.push('AUTH\r\n', 'AUTH PLAIN bad extra\r\n')
+    assert.deepEqual(h.codes.slice(-2), [503, 503])
+    // Even if a subsequent EHLO does not re-advertise AUTH, RFC 4954 §4 still requires 503
+    h.responder = (ev) =>
+      ev.type === 'command' && ev.command.verb === 'EHLO' ? { type: 'reply', reply: r(250, 'ok') } : null
+    h.push('EHLO again\r\n')
+    h.responder = null
+    h.push('AUTH PLAIN\r\n', 'AUTH\r\n')
+    assert.deepEqual(h.codes.slice(-2), [503, 503])
   })
 
   it('handles a client abort, a bare LF and an over-long line in the exchange', () => {

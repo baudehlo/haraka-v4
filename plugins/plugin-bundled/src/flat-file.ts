@@ -100,7 +100,7 @@ export function flatFilePlugin() {
       const users = env.config.users
       const auth = new Authenticator({ directory: flatFileDirectory(() => users), log: env.log })
       const all = { PLAIN: plainMechanism(auth), LOGIN: loginMechanism(auth), 'CRAM-MD5': cramMd5Mechanism(auth) }
-      const mechanisms = env.config.methods.flatMap((m) => (m in all ? [all[m as keyof typeof all]] : []))
+      const mechanisms = env.config.methods.flatMap((m) => (Object.hasOwn(all, m) ? [all[m as keyof typeof all]] : []))
       env.provideService(saslServiceRef, createSaslService({ authenticator: auth, mechanisms }))
     },
     hooks: {

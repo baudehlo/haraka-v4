@@ -150,7 +150,18 @@ describe('resolveHost', () => {
   })
 
   it('knows local addresses', () => {
-    for (const ip of ['127.0.0.1', '::1', '::', '0.0.0.0', '169.254.1.1', 'fe80::1', '::ffff:127.0.0.1']) {
+    for (const ip of [
+      '127.0.0.1',
+      '::1',
+      '::1%lo0.1',
+      '::',
+      '0.0.0.0',
+      '169.254.1.1',
+      'fe80::1',
+      'fe80::1%eth0.1',
+      'fe80::1%en0-1',
+      '::ffff:127.0.0.1',
+    ]) {
       assert.ok(isLocalAddress(ip), ip)
     }
     for (const ip of ['192.0.2.1', '2001:db8::1', '10.0.0.1']) assert.ok(!isLocalAddress(ip), ip)

@@ -187,17 +187,21 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
     }
   })
 
-  it('tarpit delays the hooks in tarpit.ini by notes.tarpit seconds', async () => {
+  it('tarpit delays hooks by connection.notes.tarpit both before and during a transaction (#3641)', async () => {
+    fs.writeFileSync(path.join(cfg(), 'tarpit.ini'), '[main]\nhooks_to_delay=ehlo,mail\n')
     const s = await serve(['parity_session', 'rcpt_to.in_host_list', 'tarpit', 'parity_capture'])
     try {
       const c = await Client.connect(s.port)
       await c.read()
-      await c.send('EHLO tarpit.test')
-      const t0 = performance.now()
+      const tEhlo = performance.now()
+      assert.match(await c.send('EHLO tarpit.test'), /^250/)
+      assert.ok(performance.now() - tEhlo >= 950, 'should delay ehlo when connection.transaction is null')
+      const tMail = performance.now()
       assert.match(await c.send('MAIL FROM:<a@remote.test>'), /^250 /)
-      assert.ok(performance.now() - t0 >= 950)
+      assert.ok(performance.now() - tMail >= 950)
       c.close()
     } finally {
+      fs.writeFileSync(path.join(cfg(), 'tarpit.ini'), CONFIG['tarpit.ini'] as string)
       await s.stop()
     }
   })

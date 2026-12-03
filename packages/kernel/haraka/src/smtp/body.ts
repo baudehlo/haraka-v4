@@ -2,8 +2,8 @@ import type { BodyStreamOptions, Cancellable } from '@haraka/core'
 import { type MimeBody, type MimeTree, messageIndexer } from '@haraka/message-index'
 import { type HeaderChange, Headers } from './headers.ts'
 
-const SEPARATOR = Buffer.from('\r\n\r\n')
-const EMPTY_TAIL = Buffer.alloc(0)
+const CR = 0x0d
+const LF = 0x0a
 /** v3 `headers.max_lines` × a generous line: a header block longer than this is treated as body. */
 const MAX_HEADER_BYTES = 1 << 20
 
@@ -46,8 +46,10 @@ export class MessageBody implements MimeBody {
   /** Offset of the first body byte, after the blank line; 0 until the header block is parsed. */
   #bodyStart = 0
   #parsed = false
-  /** The last bytes scanned for the blank line: it may start in one chunk and end in the next. */
-  #tail: Buffer = EMPTY_TAIL
+  /** Linear scan state for the header/body blank line (`\r+\n`, including sSMTP/PHP 8 `\r\r\n`, v3 #3649). */
+  #lineBegin = 0
+  #lineOnlyCr = true
+  #lineCrCount = 0
   #headers: Headers | null = null
   #tree: Promise<MimeTree> | null = null
   readonly #onChange: ((change: HeaderChange) => void) | undefined
@@ -94,22 +96,27 @@ export class MessageBody implements MimeBody {
   }
 
   /**
-   * Looks for the blank line in the new chunk and the 3 bytes before it only, so a header block that arrives in many
-   * small chunks costs linear time (re-reading the whole head per chunk was quadratic up to MAX_HEADER_BYTES).
+   * Scans the new chunk in linear time for a blank line (`\r+\n`: `\r\n`, or `\r\r\n` from sSMTP / PHP 8 mail(),
+   * v3 #3649), keeping state across chunk boundaries without copying.
    */
   #findSeparator(from: number, chunk: Buffer): void {
-    const probe = this.#tail.length ? Buffer.concat([this.#tail, chunk]) : chunk
-    const base = from - this.#tail.length
-    if (base === 0 && probe.length >= 2 && probe[0] === 0x0d && probe[1] === 0x0a) {
-      this.#parseHeaders(0, 2)
-      return
+    const limit = Math.min(chunk.length, MAX_HEADER_BYTES - from)
+    for (let i = 0; i < limit; i++) {
+      const b = chunk[i]
+      if (b === CR) {
+        if (this.#lineOnlyCr) this.#lineCrCount++
+      } else if (b === LF) {
+        if (this.#lineOnlyCr && this.#lineCrCount >= 1) {
+          this.#parseHeaders(this.#lineBegin, from + i + 1)
+          return
+        }
+        this.#lineBegin = from + i + 1
+        this.#lineOnlyCr = true
+        this.#lineCrCount = 0
+      } else {
+        this.#lineOnlyCr = false
+      }
     }
-    const at = probe.indexOf(SEPARATOR)
-    if (at >= 0 && base + at + 4 <= MAX_HEADER_BYTES) {
-      this.#parseHeaders(base + at, base + at + 4)
-      return
-    }
-    this.#tail = Buffer.from(probe.subarray(Math.max(0, probe.length - 3)))
   }
 
   #parseHeaders(end: number, bodyStart: number): void {

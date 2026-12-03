@@ -154,7 +154,8 @@ function lmtpSession(
           }
         case 'lmtp-replies':
           for (const [i, r] of ev.replies.entries()) outcome.set(accepted[i] as QueueRecipient, r)
-          return quit(conn)
+          if (ev.replies.length === accepted.length) return quit(conn)
+          return
         case 'closed':
           if (!finished) log.warn(`LMTP store closed the connection${ev.error ? `: ${ev.error.message}` : ''}`)
           return fail(LOST)

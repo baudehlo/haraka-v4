@@ -203,7 +203,7 @@ export function cramMd5Mechanism(auth: Authenticator, now: () => number = Date.n
     start: (ctx) =>
       conversation(async function* (initial, signal) {
         if (initial?.length) return fromResult(auth.fail(ctx, '', 'CRAM-MD5', 'malformed'))
-        const challenge = utf8(`<${randomBytes(8).toString('hex')}.${now()}@${ctx.host}>`)
+        const challenge = utf8(`<${randomBytes(16).toString('hex')}.${now()}@${ctx.host}>`)
         const response = text(yield challenge) ?? ''
         const space = response.lastIndexOf(' ')
         const username = response.slice(0, space)

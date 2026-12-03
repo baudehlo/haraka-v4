@@ -130,6 +130,65 @@ describe('status', () => {
     }
   })
 
+  it('refuses STATUS when a remote XCLIENT peer claims 127.0.0.1, or after any remote hop (#3652)', async () => {
+    const s = await serve(['status'], { 'xclient.hosts': '198.51.100.1\n192.0.2.7\n127.0.0.1\n' })
+    try {
+      // Remote XCLIENT relay (198.51.100.1) claiming local client 127.0.0.1
+      const remote = s.server.inject('mx', { ip: '198.51.100.1', port: 40000 })
+      const readText = async (conn: typeof remote) =>
+        Buffer.from(await conn.read())
+          .toString('utf8')
+          .trim()
+      await readText(remote)
+      remote.write('EHLO relay.example\r\n')
+      await readText(remote)
+      remote.write('XCLIENT ADDR=127.0.0.1\r\n')
+      assert.match(await readText(remote), /^220 /)
+      remote.write('EHLO claimed-local.test\r\n')
+      assert.doesNotMatch(await readText(remote), /\n250[- ]STATUS/)
+      remote.write('STATUS QUEUE LIST\r\n')
+      assert.equal(await readText(remote), '550 5.7.1 STATUS not allowed remotely')
+      await remote.end()
+
+      // Local peer (127.0.0.1) -> remote hop -> back to 127.0.0.1: sticky-false
+      const sticky = s.server.inject('mx', { ip: '127.0.0.1', port: 40001 })
+      await readText(sticky)
+      sticky.write('EHLO proxy.local\r\n')
+      await readText(sticky)
+      sticky.write('XCLIENT ADDR=192.0.2.7\r\n')
+      await readText(sticky)
+      sticky.write('XCLIENT ADDR=127.0.0.1\r\n')
+      assert.match(await readText(sticky), /^220 /)
+      sticky.write('EHLO back-local.test\r\n')
+      assert.doesNotMatch(await readText(sticky), /\n250[- ]STATUS/)
+      sticky.write('STATUS QUEUE LIST\r\n')
+      assert.equal(await readText(sticky), '550 5.7.1 STATUS not allowed remotely')
+      await sticky.end()
+    } finally {
+      fs.rmSync(path.join(cfg(), 'xclient.hosts'))
+      await s.stop()
+    }
+  })
+
+  it('rejects path traversal ids in QUEUE DISCARD and QUEUE PUSH before touching the queue store (#3640)', async () => {
+    let called = false
+    const fakeQueue = {
+      remove: async () => {
+        called = true
+        return true
+      },
+      get: async () => {
+        called = true
+        return null
+      },
+    } as never
+    for (const bad of ['../etc/passwd', '..', '.', 'a/b', 'a\\b', '']) {
+      assert.deepEqual(await statusCommand(fakeQueue, `QUEUE DISCARD ${bad}`), { error: 'invalid queue file' })
+      assert.deepEqual(await statusCommand(fakeQueue, `QUEUE PUSH ${bad}`), { error: 'invalid queue file' })
+    }
+    assert.equal(called, false)
+  })
+
   it('statusCommand without a queue store says so', async () => {
     assert.deepEqual(await statusCommand(undefined, 'QUEUE LIST'), { error: 'no queue store' })
   })

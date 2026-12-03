@@ -24,7 +24,10 @@ export class Headers implements HeaderEditor {
   /** Parses a header block (without the blank separator line); lines that are not fields are dropped. */
   static parse(block: string, onChange?: (change: HeaderChange) => void): Headers {
     const fields: HeaderField[] = []
-    for (const line of block.split(/\r?\n(?![ \t])/)) {
+    for (const raw of block.split(/\n(?![ \t])/)) {
+      let end = raw.length
+      while (end > 0 && raw.charCodeAt(end - 1) === 0x0d) end--
+      const line = end === raw.length ? raw : raw.slice(0, end)
       const colon = line.indexOf(':')
       if (colon <= 0 || /[\s]/.test(line.slice(0, colon).trimEnd())) {
         const last = fields[fields.length - 1]

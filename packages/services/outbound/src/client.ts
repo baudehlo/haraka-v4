@@ -2,6 +2,7 @@ import type { EnhancedStatus, EsmtpParams, Logger, Reply, TlsInfo } from '@harak
 import {
   createClientEngine,
   type PeerCapabilities,
+  type SmtpClientEngine,
   type SmtpClientEvent,
   type SmtpClientInput,
   type SmtpCommand,
@@ -83,6 +84,7 @@ export class SmtpClient {
   readonly target: DialTarget
   readonly #opts: ClientOptions
   #conn: DriverConnection<SmtpClientInput> | null = null
+  #engine: SmtpClientEngine | null = null
   #events: SmtpClientEvent[] = []
   #wake: (() => void) | null = null
   #closed = false
@@ -108,7 +110,10 @@ export class SmtpClient {
   ): Promise<SmtpClient> {
     const client = new SmtpClient(target, opts)
     const handler: ProtocolHandler<SmtpClientInput, SmtpClientEvent> = {
-      createEngine: () => createClientEngine({ mode: opts.mode, helo: opts.helo, maxReplyLines: 100 }),
+      createEngine: () => {
+        client.#engine = createClientEngine({ mode: opts.mode, helo: opts.helo, maxReplyLines: 100 })
+        return client.#engine
+      },
       onEvent: (event) => client.#push(event),
       onClose: () => client.#push(CLOSED),
     }
@@ -244,10 +249,11 @@ export class SmtpClient {
 
   /** AUTH PLAIN, or LOGIN when only that is offered (RFC 4954). */
   async auth(user: string, pass: string): Promise<void> {
-    const offered = this.#caps.get('AUTH') ?? []
+    const offered = (this.#caps.get('AUTH') ?? []).map((m) => m.toUpperCase())
     const b64 = (s: string) => Buffer.from(s).toString('base64')
     const login = !offered.includes('PLAIN') && offered.includes('LOGIN')
     const steps = login ? [b64(user), b64(pass)] : []
+    let aborted = false
     this.#submit({
       type: 'send',
       commands: [
@@ -259,7 +265,17 @@ export class SmtpClient {
     for (;;) {
       const event = await this.#event('auth', ['auth-challenge', 'reply'])
       if (event.type === 'auth-challenge') {
-        this.#submit({ type: 'auth-response', response: steps.shift() ?? '*' })
+        const next = steps.shift()
+        if (next === undefined) {
+          if (aborted) {
+            this.close('unexpected AUTH challenge')
+            throw new SmtpFailure('auth', localReply(451, '4.5.0', 'unexpected AUTH challenge from peer'), false)
+          }
+          aborted = true
+          this.#submit({ type: 'auth-response', response: '*' })
+          continue
+        }
+        this.#submit({ type: 'auth-response', response: next })
         continue
       }
       if (event.reply.code !== 235) throw new SmtpFailure('auth', event.reply, true)
@@ -288,8 +304,34 @@ export class SmtpClient {
     if (accepted) this.bodyUsed = true
     this.#submit({ type: 'data', source: accepted ? body : empty(), chunking: false })
     if (this.#opts.mode === 'lmtp' && accepted) {
-      const event = await this.#event('transaction', ['lmtp-replies'], this.#opts.timeouts.dataEndMs)
-      return { mail, rcpts, final: event.replies[0] ?? null, lmtp: event.replies }
+      let replies: readonly Reply[]
+      let failure: Reply | null = null
+      try {
+        const event = await this.#event('transaction', ['lmtp-replies'], this.#opts.timeouts.dataEndMs)
+        replies = event.replies
+      } catch (err) {
+        const partial = this.#engine?.pendingLmtpReplies ?? []
+        if (!(err instanceof SmtpFailure) || partial.length === 0) throw err
+        replies = [...partial]
+        failure = err.reply
+      }
+      if (replies.length < accepted) {
+        // RFC 2033 §4.2 / v3 #3673: once any recipient has its final LMTP reply, settle the answered
+        // recipients as replied and temp-fail only the rest so delivered recipients are never re-delivered.
+        if (failure === null) {
+          try {
+            await this.#expect('transaction', this.#opts.timeouts.commandMs)
+            failure = localReply(451, '4.4.2', 'LMTP connection ended before every recipient was answered')
+          } catch (err) {
+            failure = err instanceof SmtpFailure ? err.reply : localReply(451, '4.4.2', String(err))
+          }
+        }
+        this.close('incomplete LMTP replies')
+        const settled = [...replies]
+        while (settled.length < accepted) settled.push(failure)
+        return { mail, rcpts, final: settled.find(ok) ?? settled[0] ?? null, lmtp: settled }
+      }
+      return { mail, rcpts, final: replies.find(ok) ?? replies[0] ?? null, lmtp: replies }
     }
     const final = await this.#reply('transaction', this.#opts.timeouts.dataEndMs)
     return { mail, rcpts, final: accepted ? final : null, lmtp: null }
@@ -331,6 +373,7 @@ export class SmtpClient {
   }
 
   close(reason: string): void {
+    this.#closed = true
     this.#conn?.close(reason)
   }
 }
