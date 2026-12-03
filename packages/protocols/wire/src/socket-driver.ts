@@ -19,6 +19,10 @@ import type { ConnectionInfo, Engine, EngineAction, TimerName, TransportEvent } 
 import { parseProxy } from './proxy.ts'
 
 const EMPTY = Buffer.alloc(0)
+/** COMPRESS=DEFLATE decompression bomb guard defaults: 100:1 max expansion once 1 MiB has inflated. */
+const DEFAULT_MAX_INFLATE_RATIO = 100
+const DEFAULT_INFLATE_MIN_BYTES = 1 << 20
+const INFLATE_CHUNK_SIZE = 16_384
 
 /** Output waiting behind a stream or a barrier (a function run once earlier writes are flushed). */
 type Queued = Uint8Array | ReadableStream<Uint8Array> | (() => void)
@@ -199,6 +203,9 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
   #queued: Queued[] = []
   #inflate: zlib.InflateRaw | null = null
   #deflate: zlib.DeflateRaw | null = null
+  #inflateLastBytes = 0
+  #inflateIn = 0
+  #inflateOut = 0
   #flushQueued = false
   #inflight = 0
   #afterFlush: (() => void) | null = null
@@ -251,13 +258,8 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     socket.off('close', this.#onClose)
   }
 
-  readonly #onData = (chunk: Buffer) => {
-    const inflate = this.#inflate
-    if (this.#tracing) this.#traceIn(chunk, inflate !== null)
-    if (!inflate) {
-      this.#perform(this.#engine.push(chunk))
-      this.#readPressure()
-    } else if (!inflate.write(chunk)) {
+  #feedInflate(inflate: zlib.InflateRaw, chunk: Uint8Array): void {
+    if (!inflate.write(chunk)) {
       this.#pauses.add('inflate')
       this.#updateReading()
       inflate.once('drain', () => {
@@ -265,6 +267,15 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
         this.#updateReading()
       })
     }
+  }
+
+  readonly #onData = (chunk: Buffer) => {
+    const inflate = this.#inflate
+    if (this.#tracing) this.#traceIn(chunk, inflate !== null)
+    if (!inflate) {
+      this.#perform(this.#engine.push(chunk))
+      this.#readPressure()
+    } else this.#feedInflate(inflate, chunk)
   }
 
   readonly #onDrain = () => {
@@ -646,9 +657,34 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
 
   /** Inflate starts now, with the compressed bytes the engine already read behind the command. */
   #compress(pending: Uint8Array | undefined): void {
-    const inflate = zlib.createInflateRaw()
+    const maxRatio = this.#opts.backpressure.maxInflateRatio ?? DEFAULT_MAX_INFLATE_RATIO
+    const minBytes = this.#opts.backpressure.inflateMinBytes ?? DEFAULT_INFLATE_MIN_BYTES
+    const windowCap = minBytes * 4
+    const inflate = zlib.createInflateRaw({ chunkSize: INFLATE_CHUNK_SIZE })
     this.#inflate = inflate
+    this.#inflateLastBytes = 0
+    this.#inflateIn = 0
+    this.#inflateOut = 0
     inflate.on('data', (chunk: Buffer) => {
+      if (this.#closed) return
+      const consumed = inflate.bytesWritten - this.#inflateLastBytes
+      this.#inflateLastBytes = inflate.bytesWritten
+      this.#inflateIn += consumed
+      this.#inflateOut += chunk.byteLength
+      if (maxRatio > 0 && this.#inflateOut >= minBytes && this.#inflateOut > Math.max(1, this.#inflateIn) * maxRatio) {
+        const ratio = Math.round(this.#inflateOut / Math.max(1, this.#inflateIn))
+        this.log.warn(
+          `decompression bomb detected (${this.#inflateIn}B -> ${this.#inflateOut}B, ratio ${ratio}:1 > ${maxRatio}:1); closing`,
+        )
+        inflate.destroy()
+        this.#socket.destroy()
+        return
+      }
+      // Keep the ratio check responsive over long connections so early incompressible traffic cannot mask a later bomb
+      if (this.#inflateOut >= windowCap) {
+        this.#inflateIn = Math.max(1, this.#inflateIn >>> 1)
+        this.#inflateOut >>>= 1
+      }
       if (this.#tracing) this.#traceIn(chunk, false)
       this.#perform(this.#engine.push(chunk))
       this.#readPressure()
@@ -659,7 +695,7 @@ export class SocketConnection<In, Ev> implements DriverConnection<In> {
     })
     if (pending) {
       if (this.#tracing) this.#traceIn(pending, true)
-      inflate.write(pending)
+      this.#feedInflate(inflate, pending)
     }
     this.#whenFlushed(() => {
       const deflate = zlib.createDeflateRaw()

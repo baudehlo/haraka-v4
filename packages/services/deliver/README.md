@@ -8,7 +8,7 @@ the server process and, when configured, an LMTP listener for an external MTA.
 
 - Resolve, per queue recipient and recursively: directory lookup → subaddress (`user+detail@`) → domain alias →
   `deliver_resolve` plugins → domain catch-all → unknown (550 5.1.1). Groups expand to members; aliases, lists and
-  forwards resolve one hop deeper; loops are skipped and depth over 10 is 550 5.4.6; directory errors defer (451
+  forwards resolve one hop deeper; loops and already-visited targets are skipped, depth over 10 or fan-out over 1000 is 550 5.4.6; directory errors defer (451
   4.4.3).
 - One copy per account per item.
 - Sieve: the account's active script through the `SieveRunner` seam (no script = keep; a runner error = implicit

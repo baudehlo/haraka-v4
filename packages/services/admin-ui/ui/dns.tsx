@@ -5,11 +5,17 @@ import { reportCounts } from '../src/wizard.ts'
 import { Badge, CopyButton, Table } from './widgets.tsx'
 
 export function RecordsTable({ records }: { records: readonly DnsRecord[] }): JSX.Element {
+  const required = records.filter((r) => r.required).length
+  const optional = records.length - required
   return (
     <>
       <div class="records-bar">
+        <div class="records-summary">
+          <Badge kind="muted">{`${required} required`}</Badge>
+          {optional > 0 ? <Badge kind="muted">{`${optional} optional`}</Badge> : null}
+          <span class="muted">Copy all records in zone-file form, or each value below.</span>
+        </div>
         <CopyButton text={zoneFile(records)} label="all records as a zone file" />
-        <span class="muted">Copy all records in zone-file form, or each value below.</span>
       </div>
       <Table label="DNS records to publish">
         <thead>
@@ -36,17 +42,17 @@ export function RecordsTable({ records }: { records: readonly DnsRecord[] }): JS
               <td>
                 <span class="badge badge-muted mono">{r.type}</span>
               </td>
-              <td class="mono">
-                <span class="copy-cell">
-                  <span class="break">{r.name}</span>
+              <td>
+                <div class="dns-val">
+                  <code class="mono break">{r.name}</code>
                   <CopyButton text={r.name} label={`${recordLabel(r.id)} name`} />
-                </span>
+                </div>
               </td>
-              <td class="mono value">
-                <span class="copy-cell">
-                  <span class="break">{r.value}</span>
+              <td class="value">
+                <div class="dns-val">
+                  <code class="mono break">{r.value}</code>
                   <CopyButton text={r.value} label={`${recordLabel(r.id)} value`} />
-                </span>
+                </div>
               </td>
               <td class="num mono">{r.ttl}</td>
             </tr>
@@ -69,17 +75,17 @@ export function DoctorTable({ report }: { report: DoctorReport }): JSX.Element {
   const counts = reportCounts(report)
   return (
     <>
-      <p role="status" class="doctor-summary">
+      <div role="status" class={`doctor-summary ${report.ok ? 'doctor-ok' : 'doctor-err'}`}>
         <Badge kind={report.ok ? 'ok' : 'error'}>
           {report.ok ? 'All required records are right' : 'Needs attention'}
-        </Badge>{' '}
-        <span class="tnum">
+        </Badge>
+        <span class="tnum doctor-counts">
           {Object.entries(counts)
             .map(([k, v]) => `${v} ${(STATUS[k] ?? k).toLowerCase()}`)
-            .join(', ')}
-        </span>{' '}
-        <span class="muted tnum">checked {formatTime(report.checkedAt)}</span>
-      </p>
+            .join(' · ')}
+        </span>
+        <span class="muted tnum doctor-time">checked {formatTime(report.checkedAt)}</span>
+      </div>
       <Table label="DNS check">
         <thead>
           <tr>

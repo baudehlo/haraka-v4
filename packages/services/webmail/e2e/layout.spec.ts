@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { login, reset, rows, watchErrors } from './support.ts'
+import { assertWcagContrast, login, reset, rows, watchErrors } from './support.ts'
 
 test.beforeEach(async ({ request }) => reset(request))
 
@@ -131,11 +131,15 @@ test('design system: unified control scale, integer headings, no horizontal over
     return metrics
   }
 
-  // 1. Login screen (light)
+  // 1. Login screen (light & dark)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/webmail/')
   await expect(page.locator('.login-logo')).toBeVisible()
   await checkScreen('login-1440')
+  await assertWcagContrast(page, 'login-1440-light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await assertWcagContrast(page, 'login-1440-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
 
   const checkAvatarContrast = async (name: string) => {
     const ratios = await page.evaluate(() => {
@@ -172,6 +176,12 @@ test('design system: unified control scale, integer headings, no horizontal over
   await login(page)
   const mailMetrics = await checkScreen('mail-1440-light')
   await checkAvatarContrast('mail-1440-light')
+  await assertWcagContrast(page, 'mail-1440-light')
+  // Search shortcut badge is visible when idle and hides on focus
+  await expect(page.locator('.search-kbd')).toBeVisible()
+  await page.getByRole('searchbox', { name: 'Search mail' }).focus()
+  await expect(page.locator('.search-kbd')).toBeHidden()
+  await page.keyboard.press('Escape')
   // Distinct non-avatar/non-rail button heights on Mail should stay tight (28/32/36)
   const stdHeights = new Set(
     mailMetrics.allButtons
@@ -186,25 +196,37 @@ test('design system: unified control scale, integer headings, no horizontal over
   await rows(page).first().click()
   await expect(page.locator('.thread-subject')).toBeVisible()
   await checkScreen('reader-1440-light')
+  await assertWcagContrast(page, 'reader-1440-light')
 
   // 4. Compose (light)
   await page.keyboard.press('c')
   await expect(page.getByRole('region', { name: 'Compose' })).toBeVisible()
   await checkScreen('compose-1440-light')
+  await assertWcagContrast(page, 'compose-1440-light')
   await page.keyboard.press('Escape')
 
   // 5. Settings (light)
   await page.goto('/webmail/#/settings/identities')
   await expect(page.locator('.settings-body')).toBeVisible()
   await checkScreen('settings-1440-light')
+  await assertWcagContrast(page, 'settings-1440-light')
 
-  // 6. Dark mode across Mail & Settings
+  // 6. Dark mode across Mail, Reader, Settings
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.goto('/webmail/#/')
   await expect(rows(page).first()).toBeVisible()
   expect(await bg(page)).toBe('rgb(20, 23, 30)')
   await checkScreen('mail-1440-dark')
   await checkAvatarContrast('mail-1440-dark')
+  await assertWcagContrast(page, 'mail-1440-dark')
+  await rows(page).first().click()
+  await expect(page.locator('.thread-subject')).toBeVisible()
+  await assertWcagContrast(page, 'reader-1440-dark')
+  await page.goto('/webmail/#/settings/identities')
+  await expect(page.locator('.settings-body')).toBeVisible()
+  await assertWcagContrast(page, 'settings-1440-dark')
+  await page.goto('/webmail/#/')
+  await expect(rows(page).first()).toBeVisible()
 
   // 7. Narrow desktop viewport (900x800, dark & light)
   await page.setViewportSize({ width: 900, height: 800 })

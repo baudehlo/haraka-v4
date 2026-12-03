@@ -199,6 +199,7 @@ function SearchBox({
   const calendarQ = useStore(calendarQuery, (s) => s.q)
   const shown = section === 'mail' ? view.search : section === 'contacts' ? contacts.search : calendarQ
   const [query, setQuery] = useState(shown)
+  const [focused, setFocused] = useState(false)
   useEffect(() => setQuery(shown), [shown, section])
   const typing = useRef<ReturnType<typeof setTimeout>>(undefined)
   const run = (q: string): void => {
@@ -228,6 +229,8 @@ function SearchBox({
         aria-label={label}
         placeholder={route.kind === 'settings' ? 'Search mail' : label}
         value={query}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onInput={(e) => onSearch(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') onSearch(e.currentTarget.value, true)
@@ -237,6 +240,11 @@ function SearchBox({
           }
         }}
       />
+      {!focused && query === '' ? (
+        <span class="search-kbd" aria-hidden="true">
+          /
+        </span>
+      ) : null}
     </form>
   )
 }

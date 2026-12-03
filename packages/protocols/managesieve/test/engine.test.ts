@@ -206,7 +206,11 @@ describe('ManageSieve engine', () => {
     assert.deepEqual(cmd[0], { type: 'set-timer', name: AUTH_IDLE_TIMER, ms: 1000 })
     e.submit(OK)
     e.push(b('UNAUTHENTICATE\r\n'))
-    assert.deepEqual(e.submit(OK).at(-1), { type: 'clear-timer', name: AUTH_IDLE_TIMER })
+    const unauth = e.submit(OK)
+    assert.deepEqual(unauth.slice(1), [
+      { type: 'clear-timer', name: AUTH_IDLE_TIMER },
+      { type: 'set-timer', name: 'pre-auth', ms: 60_000 },
+    ])
     e.push(b('UNAUTHENTICATE\r\n'))
     assert.equal(e.submit({ type: 'response', response: { status: 'NO', text: 'x' } }).length, 1)
   })
@@ -277,6 +281,33 @@ describe('ManageSieve engine', () => {
     assert.equal(events(e.push(b('NOOP\r\nNOOP\r\nNOOP\r\n'))).length, 2)
     assert.equal(e.buffered, 6)
     assert.equal(events(e.submit(OK)).length, 1)
+  })
+
+  it('drops plaintext bytes pushed during STARTTLS upgrade (CVE-2011-0411) and re-arms pre-auth timer on UNAUTHENTICATE', () => {
+    // 1. Plaintext command pushed AFTER STARTTLS OK is submitted (while the reply flushes before TLS takes over)
+    //    must be ignored and never executed after tls-established!
+    const e = new ManageSieveEngine()
+    e.submit(OK) // greeting
+    e.push(b('STARTTLS\r\n'))
+    const up = e.submit(OK)
+    assert.ok(up.some((a) => a.type === 'starttls'))
+    // Attacker sends plaintext bytes before TLS handshake completes
+    assert.deepEqual(e.push(b('NOOP "smuggled"\r\n')), [])
+    assert.equal(e.buffered, 0, 'plaintext bytes pushed during STARTTLS upgrade must be dropped')
+    const afterTls = events(e.transport({ type: 'tls-established', tls: TLS }))
+    assert.deepEqual(afterTls, [{ type: 'tls', tls: TLS }], 'smuggled command must not execute after TLS established')
+
+    // 2. UNAUTHENTICATE must re-arm the pre-auth timer so unauthenticated connections cannot sit idle forever
+    const e2 = new ManageSieveEngine({ preAuthMs: 15_000, authIdleMs: 30_000 })
+    e2.submit(OK) // greeting -> sets pre-auth
+    e2.push(b('AUTHENTICATE "PLAIN" "AGFsaWNlAHB3"\r\n'))
+    e2.submit(OK) // authenticated -> clears pre-auth, sets auth-idle
+    e2.push(b('UNAUTHENTICATE\r\n'))
+    const unauthActions = e2.submit(OK)
+    assert.ok(
+      unauthActions.some((a) => a.type === 'set-timer' && a.name === 'pre-auth' && a.ms === 15_000),
+      `expected pre-auth timer re-armed on UNAUTHENTICATE, got ${JSON.stringify(unauthActions)}`,
+    )
   })
 })
 

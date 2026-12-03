@@ -15,7 +15,8 @@ and the outbound SMTP client run their engine through it in the server process.
   per client address after PROXY (IPv6 by /64, `addressKey`), checked before the TLS handshake. Over a cap the
   handler's `refuse()` bytes (SMTP 421, IMAP/ManageSieve BYE, POP3 -ERR) are written in plaintext and the socket
   closed; implicit TLS listeners close without a reply.
-- COMPRESS=DEFLATE stream swap with a sync flush at the end of each turn.
+- COMPRESS=DEFLATE stream swap with a sync flush at the end of each turn, bounded by a sliding-window decompression
+  ratio guard (`BackpressureOptions.maxInflateRatio`, default 100:1 once `inflateMinBytes` = 1 MiB has inflated).
 - Backpressure: pauses reading above the engine's unparsed-byte high-water mark or the write queue's; streams
   `write-stream` sources (IMAP `BODY[]` from the blob store) behind earlier writes.
 - Corks the writes of one turn into one write; sets TCP_NODELAY only then.

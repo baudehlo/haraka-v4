@@ -361,8 +361,60 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
     }
   })
 
-  it('fast-paths empty jsonNotes', () => {
+  it('fast-paths empty jsonNotes and strips prototype-polluting keys', () => {
     assert.deepEqual(jsonNotes({}), {})
+    const dirty = JSON.parse(
+      '{"__proto__":{"p":1},"constructor":{"p":2},"prototype":{"p":3},"ok":{"__proto__":{"p":4},"keep":true}}',
+    ) as Record<string, unknown>
+    const clean = jsonNotes(dirty) as Record<string, unknown>
+    assert.equal(Object.hasOwn(clean, '__proto__'), false)
+    assert.equal(Object.hasOwn(clean, 'constructor'), false)
+    assert.equal(Object.hasOwn(clean, 'prototype'), false)
+    assert.deepEqual(clean.ok, { keep: true })
+    assert.equal(Object.hasOwn(clean.ok as object, '__proto__'), false)
+  })
+
+  it('prevents backscatter on partial multi-rcpt failure from an unverified sender and handles duplicate rcpts without double delivery', async () => {
+    const queue = memoryQueue()
+    const s = await start(
+      {
+        services: ['store', 'smtp', 'deliver', 'outbound'],
+        store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
+        outbound: { main: { enabled: false } },
+        deliver: { main: { direct_local: true } },
+        plugins: 'spf',
+      },
+      {
+        queue,
+        services: [
+          { ref: directoryServiceRef, impl: makeDirectory() },
+          { ref: dnsServiceRef, impl: dns },
+        ],
+      },
+    )
+    try {
+      await setSieve(s, 'bob', 'require "reject"; reject "No thanks";')
+      // 1. Unverified sender to [alice, bob]: alice delivers once, bob rejects -> queue fallback runs DSN check
+      //    and drops backscatter because sender is unverified.
+      const seen = queue.log.length
+      const res = await sendMail(s.port, 'victim@forged.test', ['alice@local.test', 'bob@local.test'])
+      assert.match(res.at(-1) ?? '', /^250 2\.0\.0 Message Queued \(/)
+      for (let i = 0; i < 100 && !queue.log.slice(seen).some((e) => e.op === 'complete'); i++) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      assert.equal((await mailboxMessages(s, 'alice')).length, 1, 'alice must receive exactly one copy')
+      const dsns = (await queue.list({}, { limit: 20 })).items.filter((i) => i.mailFrom.isNull())
+      assert.equal(dsns.length, 0, 'unverified sender must never receive a backscatter DSN on partial rejection')
+
+      // 2. Duplicate recipients in one transaction (alice + ALICE) deliver once without fallback
+      const beforeDup = queue.log.length
+      const dup = await sendMail(s.port, 'sender@good.test', ['alice@local.test', 'ALICE@local.test'])
+      assert.match(dup.at(-1) ?? '', /^250 2\.0\.0 Delivered \(/)
+      assert.equal((await mailboxMessages(s, 'alice')).length, 2, 'duplicate rcpt must not double-deliver')
+      assert.equal(queue.log.length, beforeDup, 'duplicate settled rcpt must not fall back to queue')
+    } finally {
+      await s.stop()
+    }
   })
 
   it('bench/mailbox writeMailboxInstance emits direct_local=true when directLocal is set', async () => {

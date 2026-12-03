@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { nav, OPERATOR, signIn, TENANT, TENANT_ADMIN, USER } from './support.ts'
+import { assertWcagContrast, nav, OPERATOR, signIn, TENANT, TENANT_ADMIN, USER } from './support.ts'
 
 const links = async (page: import('@playwright/test').Page) => nav(page).getByRole('link').allTextContents()
 
@@ -121,4 +121,39 @@ test('dashboard shows KPI summary strip and clean traffic metrics', async ({ pag
   await expect(kpi).toContainText('Open connections')
   await expect(kpi).toContainText('Queue items')
   await expect(page.getByText('not exported yet')).toHaveCount(0)
+})
+
+test('WCAG AA (>= 4.5:1) visible-text contrast passes across admin views in light and dark mode', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  // Login screen (light & dark)
+  await page.goto('/admin/')
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+  await assertWcagContrast(page, 'admin-login-light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await assertWcagContrast(page, 'admin-login-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+
+  await signIn(page, OPERATOR.username, OPERATOR.password)
+  const views = [
+    'dashboard',
+    'domains',
+    `domains/${TENANT.domain}`,
+    'accounts',
+    'groups',
+    'aliases',
+    'tenants',
+    'queue',
+    'bans',
+    'certificates',
+    'me',
+  ]
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    for (const view of views) {
+      await page.goto(`/admin/#/${view}`)
+      await expect(page.locator('#page-title')).toBeVisible()
+      await page.waitForLoadState('networkidle')
+      await assertWcagContrast(page, `admin-${view}-${scheme}`)
+    }
+  }
 })

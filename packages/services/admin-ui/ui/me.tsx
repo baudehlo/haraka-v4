@@ -8,7 +8,7 @@ import { AppPasswords } from './accounts.tsx'
 import { ConnectedApps } from './connected.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
 import { createPasskey, passkeysSupported } from './passkey.ts'
-import { Badge, Card, ConfirmButton, CopyButton, ErrorText, Page, Table } from './widgets.tsx'
+import { Badge, Card, ConfirmButton, CopyButton, EmptyState, ErrorText, Page, Table } from './widgets.tsx'
 
 export function Me(): JSX.Element {
   const { session } = useApp()
@@ -232,7 +232,7 @@ function Passkeys(): JSX.Element {
       <p class="muted">A passkey signs you in without a password; your device checks your fingerprint, face or PIN.</p>
       <ErrorText error={creds.error ?? action.error} />
       {keys.length === 0 ? (
-        <p class="empty-inline muted">No passkeys.</p>
+        <EmptyState icon="key" inline title="No passkeys." />
       ) : (
         <Table label="Passkeys">
           <thead>

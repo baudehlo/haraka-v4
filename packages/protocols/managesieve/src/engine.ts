@@ -129,6 +129,7 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
   #buf: Buffer = EMPTY
   #mode: 'command' | 'sasl' = 'command'
   #hold = false
+  #upgrading = false
   /** Nothing more is parsed: LOGOUT, an overlong line, eof or a BYE. */
   #done = false
   #closed = false
@@ -151,7 +152,7 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
   }
 
   push(bytes: Uint8Array): readonly EngineAction<ManageSieveEvent>[] {
-    if (this.#done) return []
+    if (this.#done || this.#upgrading) return []
     this.#buf = this.#buf.length ? Buffer.concat([this.#buf, bytes]) : Buffer.from(bytes)
     return this.#parse([])
   }
@@ -175,6 +176,7 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
       case 'STARTTLS':
         if (ok) {
           this.#buf = EMPTY
+          this.#upgrading = true
           out.push({ type: 'starttls' })
           return out
         }
@@ -194,7 +196,10 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
       case 'UNAUTHENTICATE':
         if (ok) {
           this.#authenticated = false
-          out.push({ type: 'clear-timer', name: AUTH_IDLE_TIMER })
+          out.push(
+            { type: 'clear-timer', name: AUTH_IDLE_TIMER },
+            { type: 'set-timer', name: PRE_AUTH_TIMER, ms: this.#opts.preAuthMs },
+          )
         }
         break
       case 'LOGOUT':
@@ -208,6 +213,7 @@ export class ManageSieveEngine implements Engine<ManageSieveInput, ManageSieveEv
     switch (event.type) {
       case 'tls-established':
         this.#hold = false
+        this.#upgrading = false
         return this.#parse([{ type: 'event', event: { type: 'tls', tls: event.tls } }])
       case 'timer':
         return [{ type: 'event', event: { type: 'timeout', name: event.name } }]

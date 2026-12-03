@@ -15,7 +15,18 @@ import { addressList, emailAddress, formatBytes, passwordProblem, quotaFrom } fr
 import { ConnectedApps } from './connected.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
 import { AccountSharingCard } from './sharing.tsx'
-import { Badge, Card, ConfirmButton, CopyButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+import {
+  Badge,
+  Breadcrumb,
+  Card,
+  ConfirmButton,
+  CopyButton,
+  EmptyState,
+  ErrorText,
+  Loading,
+  Page,
+  Table,
+} from './widgets.tsx'
 
 const ACCOUNT_KINDS: readonly { kind: PrincipalKind; label: string }[] = [
   { kind: 'individual', label: 'Person' },
@@ -160,7 +171,7 @@ export function PrincipalTable({
   items: readonly Principal[]
   view: 'accounts' | 'groups'
 }): JSX.Element {
-  if (items.length === 0) return <div class="empty-state">None found.</div>
+  if (items.length === 0) return <EmptyState icon={view === 'accounts' ? 'accounts' : 'groups'} title="None found." />
   return (
     <Table label={view === 'accounts' ? 'Accounts' : 'Groups and lists'}>
       <thead>
@@ -284,9 +295,13 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
       }
     >
       <div class="subbar">
-        <a class="back-link" href={formatRoute({ view: 'accounts' })}>
-          ← All accounts
-        </a>
+        <Breadcrumb
+          parent="Accounts"
+          href={formatRoute({ view: 'accounts' })}
+          label="← All accounts"
+          current={principal.name}
+          mono
+        />
         <span class="meta-inline">
           {principal.disabled ? <Badge kind="error">disabled</Badge> : <Badge kind="ok">active</Badge>}
           <Badge kind="muted">{principal.kind}</Badge>
@@ -462,7 +477,7 @@ export function AppPasswords({
         </div>
       ) : null}
       {apps.length === 0 ? (
-        <p class="empty-inline muted">No app passwords.</p>
+        <EmptyState icon="key" inline title="No app passwords." />
       ) : (
         <Table label="App passwords">
           <thead>

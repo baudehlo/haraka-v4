@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
+import { assertWcagContrast } from '../support.ts'
 import { ALICE } from './global-setup.ts'
 
 async function login(page: Page, hash = ''): Promise<void> {
@@ -58,8 +59,10 @@ test('design system: Calendar and Contacts have unified control heights, integer
   await login(page, '#/calendar/week/2027-03-01')
   await expect(page.locator('.calendar[data-status=ready]')).toBeVisible()
   await checkView('calendar-1440-light')
+  await assertWcagContrast(page, 'calendar-1440-light')
   await page.emulateMedia({ colorScheme: 'dark' })
   await checkView('calendar-1440-dark')
+  await assertWcagContrast(page, 'calendar-1440-dark')
   await page.setViewportSize({ width: 900, height: 800 })
   await checkView('calendar-900-dark')
 
@@ -68,6 +71,10 @@ test('design system: Calendar and Contacts have unified control heights, integer
   await page.goto('/webmail/#/contacts')
   await expect(page.locator('.contacts-list[data-status=ready]')).toBeVisible()
   await checkView('contacts-1440-light')
+  await assertWcagContrast(page, 'contacts-1440-light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await assertWcagContrast(page, 'contacts-1440-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
   await page.setViewportSize({ width: 900, height: 800 })
   await checkView('contacts-900-light')
 })

@@ -562,7 +562,7 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
               break
             case 'reject':
             case 'ereject': {
-              const r = reply(550, '5.7.1', a.reason || 'Rejected by the recipient')
+              const r = smtpRefusal(a.reason || 'Rejected by the recipient')
               return { outcome: 'rejected', reply: r, dsn: failedDsn(r) }
             }
             default:

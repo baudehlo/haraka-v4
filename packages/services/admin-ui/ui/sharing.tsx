@@ -19,7 +19,7 @@ import {
 } from '../src/sharing.ts'
 import { emailAddress } from '../src/validate.ts'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
-import { Card, ConfirmButton, ErrorText, Loading, Table } from './widgets.tsx'
+import { Card, ConfirmButton, EmptyState, ErrorText, Loading, Table } from './widgets.tsx'
 
 type Draft = {
   grantee: string | null
@@ -98,7 +98,7 @@ export function AccountSharingCard({ owner }: { owner: Principal }): JSX.Element
           <Loading what="access" />
         )
       ) : items.length === 0 ? (
-        <p class="empty-inline muted">Nobody else has access.</p>
+        <EmptyState icon="accounts" inline title="Nobody else has access." />
       ) : (
         <Table label="Access">
           <thead>

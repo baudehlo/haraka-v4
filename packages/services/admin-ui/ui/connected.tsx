@@ -2,7 +2,7 @@ import type { JSX } from 'preact'
 import type { OAuthGrant } from '../src/directory.ts'
 import { formatTime } from '../src/format.ts'
 import { useAction, useApp, useLoad } from './hooks.ts'
-import { Card, ConfirmButton, ErrorText, Table } from './widgets.tsx'
+import { Card, ConfirmButton, EmptyState, ErrorText, Table } from './widgets.tsx'
 
 /** Applications (AI assistants over MCP) allowed through OAuth; disconnecting one ends its access at once. */
 export function ConnectedApps({
@@ -21,7 +21,7 @@ export function ConnectedApps({
       <p class="muted">AI assistants and other apps you allowed to use your mail through MCP.</p>
       <ErrorText error={grants.error ?? action.error} />
       {apps.length === 0 ? (
-        <p class="empty-inline muted">No connected apps.</p>
+        <EmptyState icon="key" inline title="No connected apps." />
       ) : (
         <Table label="Connected apps">
           <thead>

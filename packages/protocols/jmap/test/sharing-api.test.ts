@@ -991,4 +991,109 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
       await reading
     }
   })
+
+  it('Mailbox/get returns live sharee myRights and null shareWith after group membership revocation (no stale view cache)', async () => {
+    const { createServer } = await import('haraka')
+    const { directoryServiceRef } = await import('@haraka/auth')
+    const { queueStoreRef } = await import('@haraka/queue')
+    const { sharingServiceRef } = await import('@haraka/store')
+    const { matrixDirectory, passwordOf, USING } = await import('./matrix/world.ts')
+    const { memoryQueue } = await import('./support.ts')
+
+    const own = person('ttl-owner', T1)
+    const grp: Principal = {
+      id: 'p-ttl-grp' as Principal['id'],
+      kind: 'group',
+      name: 'ttl-grp',
+      displayName: 'TTL Group',
+      emails: [],
+      account: null,
+      tenant: T1,
+      disabled: false,
+      memberOf: [],
+    }
+    const member = person('ttl-member', T1, ['ttl-grp'])
+    const directory = matrixDirectory([own, grp, member])
+    const server = await createServer({
+      config: {
+        services: ['store', '@haraka/jmap'],
+        store: {
+          main: { driver: 'memory', blob: 'memory', search: 'none' },
+          sharing: { membership_ttl: '10ms', users_may_share_with_anyone: 'true', freebusy: 'none' },
+        },
+        smtp: { 'listener:mx': { host: '127.0.0.1', port: 0, tls: 'none' }, main: { host_list: 'example.com' } },
+        http: { main: { host: '127.0.0.1', port: 0 } },
+        me: 'mx.test',
+      },
+      log: { sinks: [], level: 'error' },
+      services: [
+        { ref: directoryServiceRef, impl: directory },
+        { ref: queueStoreRef, impl: memoryQueue() },
+      ],
+    })
+    await server.listen()
+    const url = `http://127.0.0.1:${server.http?.port}`
+    const call = async (who: Principal, calls: readonly (readonly [string, Record<string, unknown>, string])[]) => {
+      const res = await fetch(`${url}/jmap/api`, {
+        method: 'POST',
+        headers: {
+          authorization: `Basic ${Buffer.from(`${who.name}:${passwordOf(who.id)}`).toString('base64')}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ using: USING, methodCalls: calls }),
+      })
+      assert.equal(res.status, 200)
+      return ((await res.json()) as { methodResponses: Json[] }).methodResponses
+    }
+    try {
+      const sharing = server.services.get(sharingServiceRef)
+      const account = own.account as AccountId
+      const view = await sharing.openMail(await sharing.actor(own.id), account)
+      const mb = await view.createMailbox('Shared', {}, { protocol: 'imap', session: null })
+      await view.close()
+
+      // Share with group (mayReadItems + mayShare) and directly with member (mayReadItems only)
+      one(
+        await call(own, [
+          [
+            'Mailbox/set',
+            {
+              accountId: account,
+              update: {
+                [mb.id]: {
+                  [`shareWith/${pid(grp)}`]: { mayReadItems: true, mayShare: true },
+                  [`shareWith/${pid(member)}`]: { mayReadItems: true },
+                },
+              },
+            },
+            's',
+          ],
+        ]),
+      )
+
+      // Member sees combined rights (mayShare from group) and shareWith, and never owner-only rights
+      const got1 = one(await call(member, [['Mailbox/get', { accountId: account, ids: [mb.id] }, 'g1']]))
+      assert.equal(got1.list[0].myRights.mayReadItems, true)
+      assert.equal(got1.list[0].myRights.mayShare, true)
+      assert.equal(got1.list[0].myRights.mayDelete, false)
+      assert.ok(got1.list[0].shareWith !== null)
+
+      // Remove member from group WITHOUT modifying mailbox ACL (no mailbox modseq change) and wait past membership_ttl
+      directory.add({ ...member, memberOf: [] })
+      await new Promise((r) => setTimeout(r, 25))
+
+      // Mailbox/get MUST re-read live rights instead of serving stale cached mb.myRights from AccountView!
+      const got2 = one(
+        await call(member, [
+          ['Mailbox/get', { accountId: account, ids: [mb.id], properties: ['myRights', 'shareWith'] }, 'g2'],
+        ]),
+      )
+      assert.equal(got2.list[0].myRights.mayReadItems, true)
+      assert.equal(got2.list[0].myRights.mayShare, false, 'stale mayShare right must not persist after group removal')
+      assert.equal(got2.list[0].myRights.mayDelete, false)
+      assert.equal(got2.list[0].shareWith, null, 'shareWith must be null once mayShare is lost')
+    } finally {
+      await server.close()
+    }
+  })
 })
