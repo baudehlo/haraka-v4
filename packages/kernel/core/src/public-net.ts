@@ -65,7 +65,8 @@ const NON_PUBLIC = addressList([...NON_PUBLIC_V4, ...NON_PUBLIC_V6])
 
 /** The eight 16-bit groups of an IPv6 address (`::` expanded, a trailing dotted IPv4 part split in two). */
 function groups(ip: string): number[] {
-  const clean = ip.replace(/%.*$/, '')
+  const pct = ip.indexOf('%')
+  const clean = pct < 0 ? ip : ip.slice(0, pct)
   const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(clean)
   const text = dotted
     ? `${clean.slice(0, dotted.index)}${((Number(dotted[1]) << 8) | Number(dotted[2])).toString(16)}:${((Number(dotted[3]) << 8) | Number(dotted[4])).toString(16)}`
