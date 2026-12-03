@@ -62,7 +62,7 @@ export class Client {
     return r
   }
 
-  write(raw: string): void {
+  write(raw: string | Uint8Array): void {
     this.socket.write(raw)
   }
 
