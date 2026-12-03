@@ -522,14 +522,19 @@ class Connection {
     if (this.#socket) return this.#socket
     this.#connecting ??= this.#connect().then((s) => {
       const frames = new FrameReader()
-      s.on('data', (chunk: Buffer) =>
-        frames.push(chunk, (header, bin) => {
-          const reply = decode(header) as Reply
-          const p = this.#pending.get(reply.id)
-          this.#pending.delete(reply.id)
-          p?.resolve({ reply, bin })
-        }),
-      )
+      s.on('data', (chunk: Buffer) => {
+        try {
+          frames.push(chunk, (header, bin) => {
+            const reply = decode(header) as Reply
+            const p = this.#pending.get(reply.id)
+            this.#pending.delete(reply.id)
+            p?.resolve({ reply, bin })
+          })
+        } catch {
+          // an oversized frame leaves the stream unframed: 'close' fails the calls in flight
+          s.destroy()
+        }
+      })
       s.on('error', () => s.destroy())
       s.on('close', () => {
         this.#socket = null
