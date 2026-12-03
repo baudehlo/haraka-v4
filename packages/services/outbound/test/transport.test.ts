@@ -727,8 +727,13 @@ describe('SmtpTransport: connection reuse (RSET, 06 M8)', () => {
     const s = await sink()
     const baseDns = zoneResolver(zone)
     let lookups = 0
-    const countingDns: typeof baseDns = {
-      resolve(name, type, signal) {
+    const countingDns = {
+      ...baseDns,
+      resolve<K extends Parameters<typeof baseDns.resolve>[1]>(
+        name: string,
+        type: K,
+        signal?: Parameters<typeof baseDns.resolve>[2],
+      ) {
         lookups++
         return baseDns.resolve(name, type, signal)
       },
