@@ -153,6 +153,6 @@ test('dark and narrow', async ({ page }) => {
   await page.getByRole('button', { name: 'Folders' }).click()
   await expect(page.locator('.sidebar')).toBeInViewport()
   // the drawer slides in
-  await page.waitForTimeout(300)
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
   await shot(page, 'step6-phone-drawer')
 })
