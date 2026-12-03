@@ -11,7 +11,7 @@
     "plugins/*"
   ],
   "scripts": {
-    "test": "node --import ./tools/coverage/blocking-stdio.ts --test --test-timeout=300000 --test-force-exit 'packages/*/*/test/**/*.test.ts' 'plugins/*/test/**/*.test.ts' 'test/**/*.test.ts'",
+    "test": "node --import ./tools/coverage/blocking-stdio.ts --test --test-timeout=300000 'packages/*/*/test/**/*.test.ts' 'plugins/*/test/**/*.test.ts' 'test/**/*.test.ts'",
     "test:file": "node --import ./tools/coverage/blocking-stdio.ts --test --test-timeout=60000 --test-force-exit",
     "test:coverage": "node tools/coverage/run.ts",
     "test:coverage:lcov": "node tools/coverage/run.ts --lcov coverage/lcov.info",

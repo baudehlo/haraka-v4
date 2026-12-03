@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(store): close search indexer before store
+- fix(search-fts5): guard late spawns and EPIPE
+- fix(core): abort deny phase on outer close
+- fix(wire): clear TLS timer on early peer close
+- fix(legacy): run plugin shutdown, stop watchers
+- fix(external): abort mtahooks ready() on stop
+- fix(ci): remove --test-force-exit (retire N9)
+
 - fix(outbound): preserve LMTP replies on drop
 - fix(smtp): cap reply bytes and pending cmds
 - fix(smtp): return 503 on bare/repeat AUTH
