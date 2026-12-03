@@ -521,7 +521,7 @@ export class OAuthServer {
       }
       const c = JSON.parse(raw) as CodeRecord
       if (c.clientId !== clientId) return oauthError('invalid_grant', 'code issued to another client')
-      if (stringField(body, 'redirect_uri') !== undefined && body.redirect_uri !== c.redirectUri)
+      if (stringField(body, 'redirect_uri') !== c.redirectUri)
         return oauthError('invalid_grant', 'redirect_uri does not match')
       const verifier = stringField(body, 'code_verifier', true)
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || sha(verifier) !== c.challenge)
@@ -727,9 +727,13 @@ export class OAuthServer {
       })
     }
     if (request.method === 'DELETE' && id) {
-      return (await this.revokeGrant(principal, decodeURIComponent(id), signal))
-        ? noContent()
-        : json({ error: 'not found' }, 404)
+      let decoded: string
+      try {
+        decoded = decodeURIComponent(id)
+      } catch {
+        return json({ error: 'not found' }, 404)
+      }
+      return (await this.revokeGrant(principal, decoded, signal)) ? noContent() : json({ error: 'not found' }, 404)
     }
     return json({ error: 'not found' }, 404)
   }

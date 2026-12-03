@@ -56,6 +56,7 @@ describe('HTTP listener and the admin API core (/api/v1)', () => {
     assert.equal((await get('/api/v1/nope')).status, 404)
     assert.equal((await get('/api/v1/livez', { method: 'POST' })).status, 405)
     assert.equal(await (await get('/api/v1/hello/world')).text(), 'hello world')
+    assert.equal((await get('/api/v1/hello/%ZZ')).status, 404)
   })
 
   it('operator routes need the admin token from every address, loopback included (sec-auth A6)', async () => {

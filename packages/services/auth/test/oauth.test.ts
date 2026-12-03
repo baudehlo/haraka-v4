@@ -202,6 +202,16 @@ describe('OAuth 2.1 authorization server', () => {
 
     const bad = await exchange(clientId, code, pkce().verifier)
     assert.equal(((await bad.json()) as { error: string }).error, 'invalid_grant')
+    const missingRedirCode = (await approve(clientId, cookie, challenge, ['mail:read'])).searchParams.get(
+      'code',
+    ) as string
+    const missingRedir = await form('/oauth/token', {
+      grant_type: 'authorization_code',
+      code: missingRedirCode,
+      client_id: clientId,
+      code_verifier: verifier,
+    })
+    assert.equal(((await missingRedir.json()) as { error: string }).error, 'invalid_grant')
     const both = await approve(clientId, cookie, challenge, ['mail:read', 'mail:send'])
     assert.equal((await exchange(clientId, both.searchParams.get('code') as string, verifier)).status, 200)
     const again = await approve(clientId, cookie, challenge, ['mail:read'])
@@ -257,6 +267,17 @@ describe('OAuth 2.1 authorization server', () => {
       (
         await send(
           new Request(`${BASE}/api/v1/me/oauth/grants/${list[0]?.id}`, {
+            method: 'DELETE',
+            headers: { cookie, origin: BASE, 'x-csrf-token': c.csrf },
+          }),
+        )
+      ).status,
+      404,
+    )
+    assert.equal(
+      (
+        await send(
+          new Request(`${BASE}/api/v1/me/oauth/grants/%ZZ`, {
             method: 'DELETE',
             headers: { cookie, origin: BASE, 'x-csrf-token': c.csrf },
           }),

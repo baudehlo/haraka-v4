@@ -200,9 +200,12 @@ export function onboardMount(opts: OnboardRoutesOptions): HttpMount {
           methodMismatch = true
           continue
         }
-        const params = Object.fromEntries(
-          r.names.map((n, i) => [n, decodeURIComponent(m[i + 1] as string).toLowerCase()]),
-        )
+        let params: Record<string, string>
+        try {
+          params = Object.fromEntries(r.names.map((n, i) => [n, decodeURIComponent(m[i + 1] as string).toLowerCase()]))
+        } catch {
+          return problem(400, 'invalid-request', 'malformed percent-encoding')
+        }
         const verified = await opts.verify(request, signal, client)
         if (!verified.ok) return verified.response
         const caller = callerOf(verified)

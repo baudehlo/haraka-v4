@@ -134,3 +134,27 @@ test('malformed percent-encoding in a cid: URL never breaks rendering', () => {
   const r = sanitise('<img src="cid:%E0%A4%A"><img src="cid:a%40b">', { allowRemote: false, cid: () => undefined })
   assert.deepEqual(r.missingCids, ['%E0%A4%A', 'a@b'])
 })
+
+test('attributes on <head> never crash sanitisation, and CSS escapes/image-set cannot bypass remote blocking', () => {
+  const withHeadAttr = sanitise('<head id="h" class="c"><style>p{color:red}</style></head><body><p>ok</p></body>', {
+    allowRemote: false,
+  })
+  assert.match(withHeadAttr.document, /<style>p\{color:red\}<\/style>/)
+  assert.match(body(withHeadAttr.document), /<p>ok<\/p>/)
+
+  const cssBypass = sanitise(
+    `<head><style>
+      @\\69 mport "https://evil.example/a.css";
+      a { background: \\75 rl("https://evil.example/b.png"); }
+      b { background-image: image-set("https://evil.example/c.png" 1x); }
+      c { background-image: -webkit-image-set('https://evil.example/d.png' 1x); }
+    </style></head><body><div style="background:\\75rl(https://evil.example/e.png)">x</div><area href="https://evil.example/f" target="_top"></body>`,
+    { allowRemote: false },
+  )
+  assert.equal(cssBypass.remoteBlocked, 5)
+  assert.doesNotMatch(cssBypass.document, /evil\.example\/[a-e]/)
+  assert.match(
+    body(cssBypass.document),
+    /<area href="https:\/\/evil\.example\/f" target="_blank" rel="noopener noreferrer">/,
+  )
+})

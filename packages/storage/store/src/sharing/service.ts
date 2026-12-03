@@ -314,7 +314,12 @@ export function createSharingService(opts: SharingServiceOptions): SharingServic
               .replace(/\/$/, '')
               .split('/')
       const last = segments.every(Boolean) ? segments.at(-1) : undefined
-      const name = last ? decodeURIComponent(last) : t.replace(/^mailto:/i, '')
+      let name: string
+      try {
+        name = last ? decodeURIComponent(last) : t.replace(/^mailto:/i, '')
+      } catch {
+        return null
+      }
       const p = await principals.lookup(name, signal)
       // an operator manages every tenant's accounts (the admin API); checkTarget still refuses other tenants' owners
       const tenant = actor.admin === 'operator' || p?.tenant === actor.tenant

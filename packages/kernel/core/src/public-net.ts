@@ -36,6 +36,8 @@ const NON_PUBLIC_V4 = [
 const NON_PUBLIC_V6 = [
   // unspecified, loopback and the deprecated IPv4-compatible block
   '::/96',
+  // IPv4-translated (RFC 2765): not globally reachable
+  '::ffff:0:0:0/96',
   '64:ff9b:1::/48',
   '100::/64',
   '2001::/23',

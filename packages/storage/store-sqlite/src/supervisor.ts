@@ -41,7 +41,7 @@ export const storeSockets = (socketDir: string, count: number): string[] =>
 
 /** Forks and supervises the store processes; a dead one is restarted on the same socket. */
 export async function startStoreProcesses(o: StoreProcessesOptions): Promise<StoreProcesses> {
-  fs.mkdirSync(o.socketDir, { recursive: true })
+  fs.mkdirSync(o.socketDir, { recursive: true, mode: 0o700 })
   const sockets = storeSockets(o.socketDir, o.count)
   const children: ChildProcess[] = []
   const starting: Promise<void>[] = []

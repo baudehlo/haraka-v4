@@ -120,3 +120,53 @@ describe('HTTP connection caps', () => {
     await server.close()
   })
 })
+
+describe('HTTP request-target and Host validation', () => {
+  it('never lets a protocol-relative or foreign request-target spoof request.url origin, and answers 400 on bad Host', async () => {
+    const seen: string[] = []
+    const server = await startHttp({
+      host: '127.0.0.1',
+      port: 0,
+      mounts: () => [
+        {
+          prefix: '/echo',
+          auth: 'none',
+          handle: async (req) => {
+            seen.push(req.url)
+            return new Response(new URL(req.url).origin)
+          },
+        },
+      ],
+      authorize: async () => null,
+      log,
+    })
+    const sendRaw = (raw: string) =>
+      new Promise<string>((resolve) => {
+        const s = net.connect(server.port, '127.0.0.1', () => s.write(raw))
+        let out = ''
+        s.on('data', (c) => {
+          out += c.toString()
+        })
+        s.on('end', () => resolve(out))
+      })
+    try {
+      const dbl = await sendRaw(
+        'GET //evil.example/echo HTTP/1.1\r\nHost: mail.example.test\r\nConnection: close\r\n\r\n',
+      )
+      assert.match(dbl, /^HTTP\/1\.1 404 /)
+      const absForeign = await sendRaw(
+        'GET http://evil.example/echo HTTP/1.1\r\nHost: mail.example.test\r\nConnection: close\r\n\r\n',
+      )
+      assert.match(absForeign, /^HTTP\/1\.1 400 /)
+      const badHost = await sendRaw('GET /echo HTTP/1.1\r\nHost: bad host:1\r\nConnection: close\r\n\r\n')
+      assert.match(badHost, /^HTTP\/1\.1 400 /)
+      const absOwn = await sendRaw(
+        'GET http://mail.example.test/echo HTTP/1.1\r\nHost: mail.example.test\r\nConnection: close\r\n\r\n',
+      )
+      assert.match(absOwn, /^HTTP\/1\.1 200 /)
+      assert.equal(seen[0], 'http://mail.example.test/echo')
+    } finally {
+      await server.close()
+    }
+  })
+})
