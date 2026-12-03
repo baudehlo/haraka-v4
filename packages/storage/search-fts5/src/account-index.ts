@@ -44,9 +44,23 @@ const SCHEMA = `
 /** The trigram tokenizer matches nothing for a string under three characters. */
 export const TRIGRAM = 3
 
-export const narrows = (term: TextTerm): boolean => [...foldText(term.value)].length >= TRIGRAM
+/**
+ * Longest term narrowed by FTS5 trigram MATCH: a long repeated-character query (`"a".repeat(1000)`) makes SQLite's
+ * trigram phrase matcher do quadratic work on matching rows. Longer terms stay exact via the planner's scan.
+ */
+export const MAX_TRIGRAM_TERM_CHARS = 64
 
-const phrase = (value: string) => `"${foldText(value).replaceAll('"', '""')}"`
+export const narrows = (term: TextTerm): boolean => {
+  if (term.value.includes('\0')) return false
+  const len = [...foldText(term.value)].length
+  return len >= TRIGRAM && len <= MAX_TRIGRAM_TERM_CHARS
+}
+
+const phrase = (value: string) => {
+  const folded = foldText(value).replaceAll('\0', '')
+  const bounded = [...folded].slice(0, MAX_TRIGRAM_TERM_CHARS).join('')
+  return `"${bounded.replaceAll('"', '""')}"`
+}
 
 /** An FTS5 query: a phrase on a trigram index is a substring match. */
 export function matchExpression(q: TextQuery): string {
@@ -176,7 +190,10 @@ export class AccountIndex {
 
   /** Every candidate, ordered by mailbox then UID. */
   candidates(mailbox: MailboxId | null, q: TextQuery): Located[] {
-    const match = matchExpression(q)
+    if (q.terms.length === 0) return []
+    const valid = q.terms.filter((t) => !t.value.includes('\0') && [...foldText(t.value)].length >= TRIGRAM)
+    if (q.op === 'and' ? valid.length !== q.terms.length : valid.length === 0) return []
+    const match = matchExpression({ ...q, terms: valid })
     const rows = (mailbox === null ? this.#s.candidatesAll.all(match) : this.#s.candidatesBox.all(match, mailbox)) as {
       mailbox: string
       uid: number

@@ -46,6 +46,9 @@ describe('MTA-STS parsing (RFC 8461)', () => {
       ['version: STSv1\nmode: enforce\nmx: a\nmax_age: soon', /max_age/],
       ['version: STSv1\nmode: enforce\nmax_age: 1', /no mx/],
       ['version STSv1', /bad line/],
+      ['version: STSv1\nmode: none\nmode: enforce\nmx: a.test\nmax_age: 60', /duplicate/i],
+      ['version: STSv1\nversion: STSv1\nmode: none\nmax_age: 60', /duplicate/i],
+      ['version: STSv1\nmode: none\nmax_age: 60\nmax_age: 120', /duplicate/i],
     ] as const) {
       const p = parseStsPolicy(text)
       assert.ok('error' in p && why.test(p.error), text)
@@ -247,5 +250,18 @@ describe('httpsStsFetch against a real HTTPS server', () => {
   it('fails when the host has no address', async () => {
     await assert.rejects(fetch()('unknown.test', AbortSignal.timeout(5000)), /no address/)
     await assert.rejects(httpsStsFetch({ dns })('unknown.test', AbortSignal.timeout(5000)), /no address/)
+  })
+
+  it('bounds memoryStsCache size with LRU eviction', async () => {
+    const cache = memoryStsCache(2)
+    const mk = (id: string) => ({ id, mode: 'enforce' as const, mx: ['a.test'], maxAge: 60, fetchedAt: 0, text: [] })
+    await cache.set('a.test', mk('1'))
+    await cache.set('b.test', mk('2'))
+    // touch a.test so b.test becomes oldest
+    assert.equal((await cache.get('a.test'))?.id, '1')
+    await cache.set('c.test', mk('3'))
+    assert.equal(await cache.get('b.test'), null)
+    assert.equal((await cache.get('a.test'))?.id, '1')
+    assert.equal((await cache.get('c.test'))?.id, '3')
   })
 })

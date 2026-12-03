@@ -50,6 +50,9 @@ export const verificationsOf = (txn: object): Verifications => {
   return v
 }
 
+/** RFC 7208 §4.6.4 recommends a 20 s elapsed-time limit on SPF evaluation so slow DNS chains cannot tie up a worker. */
+export const DEFAULT_SPF_TIMEOUT_MS = 20_000
+
 export function verifySpf(txn: object, input: SpfInput, opts: VerifyOptions): Promise<SPFResult> {
   const v = verificationsOf(txn)
   v.spf ??= spf({
@@ -59,6 +62,7 @@ export function verifySpf(txn: object, input: SpfInput, opts: VerifyOptions): Pr
     mta: input.me,
     resolver: mailauthResolver(opts.dns, opts.signal),
     strict: opts.strict,
+    maxElapsedTime: DEFAULT_SPF_TIMEOUT_MS,
   })
   return v.spf
 }
@@ -80,6 +84,7 @@ export function verifyArc(txn: object, body: MessageBody, ip: string, opts: Veri
     arc(dkim.arc as Parameters<typeof arc>[0], {
       resolver: mailauthResolver(opts.dns, opts.signal),
       strict: opts.strict,
+      minBitLength: opts.minBitLength,
       ip,
     }),
   )

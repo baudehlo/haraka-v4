@@ -2,8 +2,15 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
-import type { HarakaError } from '../src/index.ts'
-import { addressList, isPublicAddress, publicFetch, publicLookup, publicOnly } from '../src/public-net.ts'
+import { HarakaError } from '../src/errors.ts'
+import {
+  addressList,
+  isPublicAddress,
+  publicFetch,
+  publicLookup,
+  publicOnly,
+  readLimitedText,
+} from '../src/public-net.ts'
 
 const refused = (e: HarakaError) => e.code === 'NON_PUBLIC_ADDRESS'
 
@@ -155,5 +162,17 @@ describe('publicFetch', () => {
     const ac = new AbortController()
     ac.abort()
     await assert.rejects(publicFetch(`${base}/x`, { signal: ac.signal }, loopback), { name: 'AbortError' })
+  })
+
+  it('readLimitedText reads up to maxBytes and rejects larger streams without buffering them', async () => {
+    assert.equal(await readLimitedText(new Response('hello'), 10), 'hello')
+    assert.equal(await readLimitedText(new Response(null, { status: 204 }), 10), '')
+    await assert.rejects(
+      readLimitedText(new Response('0123456789!'), 10),
+      (err: unknown) => err instanceof HarakaError && err.code === 'RESPONSE_TOO_LARGE',
+    )
+    const ac = new AbortController()
+    ac.abort()
+    await assert.rejects(readLimitedText(new Response('hello'), 10, ac.signal), { name: 'AbortError' })
   })
 })

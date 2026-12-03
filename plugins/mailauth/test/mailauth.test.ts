@@ -275,3 +275,67 @@ describe('the DNS adapter', () => {
     await assert.rejects(broken('x.test', 'A'), (e: NodeJS.ErrnoException) => e.code === 'ESERVFAIL')
   })
 })
+
+describe('mailauth security limits (R2-4)', () => {
+  it('enforces min_bits on earlier ARC-Seal hops as well as the newest AMS', async () => {
+    const rsa1024 = generateKeyPairSync('rsa', { modulusLength: 1024 })
+    const rsa1024Txt = `v=DKIM1; k=rsa; p=${rsa1024.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')}`
+    const raw = message('alice@example.test')
+    // Hop 1 sealed with 1024-bit key; hop 2 sealed with 2048-bit key
+    const seal1 = await sealMessage(Buffer.from(raw), {
+      signingDomain: 'hop1.test',
+      selector: 'a1024',
+      privateKey: pem(rsa1024.privateKey),
+      authResults: 'hop1.test; spf=pass',
+      cv: 'none',
+      i: 1,
+    })
+    const msg1 = Buffer.concat([seal1, Buffer.from(raw)])
+    const seal2 = await sealMessage(msg1, {
+      signingDomain: 'arc.test',
+      selector: 'a1',
+      privateKey: pem(rsa.privateKey),
+      authResults: 'arc.test; arc=pass',
+      cv: 'pass',
+      i: 2,
+    })
+    const msg2 = Buffer.concat([seal2, msg1])
+    const k = kit({ ...zone, 'a1024._domainkey.hop1.test': { TXT: [rsa1024Txt] } }, [
+      { definition: arcCheck, config: { main: { strict: false, min_bits: 2048, me: 'mx.test' } } },
+    ])
+    const r = await deliver(k, { ip: '192.0.2.9', from: 'alice@example.test', raw: msg2 })
+    assert.notEqual(
+      r.dataPost.findings.of('arc')?.result,
+      'pass',
+      'ARC must reject earlier seals smaller than min_bits',
+    )
+  })
+
+  it('rejects duplicate From headers under DMARC and weak <1024-bit RSA keys under DKIM', async () => {
+    const weakRsa = generateKeyPairSync('rsa', { modulusLength: 512 })
+    const weakTxt = `v=DKIM1; k=rsa; p=${weakRsa.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')}`
+    const weakSigned = signed(message('alice@example.test'), [dkimKey('example.test', 'w1', pem(weakRsa.privateKey))])
+    const k = kit({ ...zone, 'w1._domainkey.example.test': { TXT: [weakTxt] } }, all)
+    const rWeak = await deliver(k, { ip: '192.0.2.1', from: 'alice@example.test', raw: weakSigned })
+    assert.notEqual(rWeak.dataPost.findings.of('dkim')?.result, 'pass')
+
+    const dupFrom =
+      'From: <alice@example.test>\r\nFrom: <spoof@victim.test>\r\nTo: <x@dest.test>\r\nSubject: s\r\nDate: Sun, 29 Nov 2026 03:00:00 +0000\r\nMessage-ID: <m@x>\r\n\r\nHi\r\n'
+    const rDup = await deliver(k, { ip: '192.0.2.1', from: 'alice@example.test', raw: signed(dupFrom) })
+    assert.equal(rDup.dataPost.findings.of('dmarc')?.result, 'permerror')
+  })
+
+  it('enforces RFC 7208 SPF 10-lookup and 2-void-lookup limits', async () => {
+    const loopZone: Record<string, { TXT?: string[]; A?: string[] }> = {
+      'loop.test': { TXT: ['v=spf1 include:loop.test -all'] },
+      'voids.test': { TXT: ['v=spf1 exists:v1.voids.test exists:v2.voids.test exists:v3.voids.test -all'] },
+    }
+    const k = kit(loopZone, [
+      { definition: spfCheck, config: { main: { strict: true, min_bits: 1024, me: 'mx.test' } } },
+    ])
+    const rLoop = await deliver(k, { ip: '192.0.2.1', from: 'a@loop.test', raw: message('a@loop.test') })
+    assert.equal((rLoop.mail as typeof rLoop.dataPost).findings.of('spf')?.mfrom, 'permerror')
+    const rVoid = await deliver(k, { ip: '192.0.2.1', from: 'a@voids.test', raw: message('a@voids.test') })
+    assert.equal((rVoid.mail as typeof rVoid.dataPost).findings.of('spf')?.mfrom, 'permerror')
+  })
+})

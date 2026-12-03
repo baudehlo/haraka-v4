@@ -264,4 +264,27 @@ describe('AcmeClient against the RFC 8555 fake', () => {
       assert.equal(e.type, `${ACME_ERROR}badCSR`),
     )
   })
+
+  it('rejects non-base64url ACME challenge tokens and oversized CA responses (R2-6)', async () => {
+    const badTokenFetch: typeof fetch = async (input, init) => {
+      const res = await globalThis.fetch(input, init)
+      if (!String(input).includes('/authz/')) return res
+      const body = (await res.json()) as { challenges: { type: string; token: string }[] }
+      for (const ch of body.challenges) ch.token = '../etc/passwd'
+      return new Response(JSON.stringify(body), { status: res.status, headers: res.headers })
+    }
+    const c = client({ fetch: badTokenFetch })
+    await c.account()
+    const { order } = await c.newOrder(['tok.example'])
+    await assert.rejects(c.authorize(order, responder), /invalid.*token/i)
+
+    const hugeFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ pad: 'a'.repeat(2 * 1024 * 1024) }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    const c2 = client({ fetch: hugeFetch })
+    await assert.rejects(c2.directory(), /too large|limit|exceed/i)
+    assert.throws(() => responder.publish('../bad', 'x'), /invalid challenge token/i)
+  })
 })

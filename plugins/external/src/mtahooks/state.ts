@@ -208,12 +208,17 @@ function pick(src: Json, tokens: readonly string[]): Json {
   return Object.keys(out).length ? out : undefined
 }
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 function merge(a: Json, b: Json): Json {
   if (a === undefined) return b
   if (Array.isArray(a) && Array.isArray(b)) return a.map((v, i) => (v === null ? b[i] : merge(v, b[i])))
   if (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
     const out: Record<string, Json> = { ...(a as object) }
-    for (const [k, v] of Object.entries(b)) out[k] = merge(out[k], v)
+    for (const [k, v] of Object.entries(b)) {
+      if (UNSAFE_KEYS.has(k)) continue
+      out[k] = merge(out[k], v)
+    }
     return out
   }
   return a

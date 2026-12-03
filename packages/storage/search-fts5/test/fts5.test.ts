@@ -166,6 +166,10 @@ describe('fts5 host', () => {
       [2n, [[{ mailbox: MB, uid: 1 }]], 2n],
     )
     assert.equal(typeof replies[3]?.error, 'string')
+    await call(6, 'constructor')
+    await call(7, '__proto__')
+    assert.match(String(replies[5]?.error), /unknown/i)
+    assert.match(String(replies[6]?.error), /unknown/i)
   })
 
   it('ignores replies after the IPC channel disconnects', async () => {
@@ -195,5 +199,61 @@ describe('fts5 process shutdown', () => {
     await proc.close()
     await assert.rejects(() => proc.watermark(A), /closed/)
     assert.equal(proc.pid(), null)
+  })
+})
+
+describe('fts5 hostile query hardening (R2-1)', () => {
+  it('does not narrow NUL-containing or overly long terms, and handles empty term lists safely', async () => {
+    const idx = createFts5SearchIndex({ dir: dir() })
+    try {
+      assert.equal(idx.narrows({ field: 'subject', value: 'ab\0cd' }), false)
+      assert.equal(idx.narrows({ field: 'subject', value: 'a'.repeat(500) }), false)
+      assert.equal(idx.narrows({ field: 'subject', value: 'abc' }), true)
+      const empty: unknown[] = []
+      for await (const page of idx.candidates(A, MB, { op: 'and', terms: [] })) empty.push(...page)
+      assert.deepEqual(empty, [])
+      const nulRes: unknown[] = []
+      for await (const page of idx.candidates(A, MB, { op: 'and', terms: [{ field: 'subject', value: 'ab\0cd' }] }))
+        nulRes.push(...page)
+      assert.deepEqual(nulRes, [])
+      const orRes: unknown[] = []
+      for await (const page of idx.candidates(A, MB, { op: 'or', terms: [{ field: 'subject', value: 'ab\0cd' }] }))
+        orRes.push(...page)
+      assert.deepEqual(orRes, [])
+    } finally {
+      await idx.close()
+    }
+  })
+
+  it('caps trigram phrase length in matchExpression so repeated-character documents cannot stall SQLite', async () => {
+    const idx = createFts5SearchIndex({ dir: dir() })
+    try {
+      const doc = 'a'.repeat(20_000)
+      await idx.apply(A, {
+        since: 0n,
+        through: 1n,
+        placements: Array.from({ length: 30 }, (_, i) => ({
+          op: 'add' as const,
+          mailbox: MB,
+          uid: i + 1,
+          id: `m${i + 1}` as MessageId,
+        })),
+        docs: Array.from({ length: 30 }, (_, i) => ({
+          id: `m${i + 1}` as MessageId,
+          text: indexedText({ subject: doc, body: doc }),
+        })),
+      })
+      const t0 = performance.now()
+      const hits: unknown[] = []
+      for await (const page of idx.candidates(A, MB, {
+        op: 'and',
+        terms: [{ field: 'subject', value: 'a'.repeat(5000) }],
+      }))
+        hits.push(...page)
+      assert.ok(performance.now() - t0 < 500, 'bounded trigram query should finish quickly')
+      assert.equal(hits.length, 30)
+    } finally {
+      await idx.close()
+    }
   })
 })

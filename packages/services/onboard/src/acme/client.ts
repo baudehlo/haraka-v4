@@ -1,5 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises'
+import { readLimitedText } from '@haraka/core/public-net'
 import { type AccountKey, b64u, keyAuthorization, signJws } from './jws.ts'
+
+/** RFC 8555 §8.3: HTTP-01 challenge token must be base64url characters only. */
+export const ACME_TOKEN = /^[A-Za-z0-9_-]{1,256}$/
+
+/** Upper bound on ACME JSON/PEM responses so a rogue or broken CA cannot OOM the process. */
+export const MAX_ACME_RESPONSE_BYTES = 1 << 20
 
 /** RFC 7807 problem document as ACME servers send it (RFC 8555 §6.7). */
 export interface AcmeProblem {
@@ -195,6 +202,8 @@ export class AcmeClient {
           const challenge = authz.challenges.find((c) => c.type === 'http-01')
           if (challenge === undefined)
             throw new AcmeError(`acme: no http-01 challenge offered for ${authz.identifier.value}`)
+          if (typeof challenge.token !== 'string' || !ACME_TOKEN.test(challenge.token))
+            throw new AcmeError(`acme: invalid http-01 challenge token for ${authz.identifier.value}`)
           responder.publish(challenge.token, keyAuthorization(challenge.token, this.#o.accountKey))
           published.push(challenge.token)
           // RFC 8555 §7.5.1: the client signals readiness with an empty JSON object.
@@ -304,17 +313,18 @@ export class AcmeClient {
 
   async #answer<T>(res: Response, accept: string): Promise<Answer<T>> {
     const type = res.headers.get('content-type') ?? ''
+    const text = await readLimitedText(res, MAX_ACME_RESPONSE_BYTES)
     if (!res.ok) {
       const retryAfterMs = parseRetryAfter(res.headers.get('retry-after'), this.#o.now())
       const problem: AcmeProblem = type.startsWith('application/problem+json')
-        ? ((await res.json()) as AcmeProblem)
-        : { type: 'about:blank', detail: `HTTP ${res.status} ${(await res.text()).slice(0, 200)}`.trim() }
+        ? (JSON.parse(text) as AcmeProblem)
+        : { type: 'about:blank', detail: `HTTP ${res.status} ${text.slice(0, 200)}`.trim() }
       throw new AcmeProblemError(problem, res.status, retryAfterMs)
     }
     if (accept === PEM_CHAIN) {
       if (!type.startsWith(PEM_CHAIN)) throw new AcmeError(`acme: certificate download answered ${type || 'no type'}`)
-      return { status: res.status, headers: res.headers, body: (await res.text()) as T }
+      return { status: res.status, headers: res.headers, body: text as T }
     }
-    return { status: res.status, headers: res.headers, body: (await res.json()) as T }
+    return { status: res.status, headers: res.headers, body: JSON.parse(text) as T }
   }
 }
