@@ -13,6 +13,8 @@ const ENDING_DOT_CRLF = Buffer.from('\r\n.\r\n')
 const ENDING_DOT_UNIX = Buffer.from('.\n')
 const ENDING_DOT_UNIX_NL = Buffer.from('\n.\n')
 const SINGLE_CR = Buffer.from('\r')
+const NL_CRLF = Buffer.from('\r\n')
+const NL_UNIX = Buffer.from('\n')
 
 /**
  * Bytes of message bodies held in memory by all SMTP sessions of one process. A transaction that cannot take more is
@@ -258,8 +260,15 @@ function* transform(parts: Iterable<Buffer>, opts: BodyStreamOptions): Generator
           lineStart = true
           continue
         }
-        out[w++] = CR
-        lineStart = false
+        // RFC 5321 §2.3.8: a peer may end a line at a bare CR, so on the wire it ends one, and a dot after it is stuffed
+        if (stuff) {
+          if (!lf) out[w++] = CR
+          out[w++] = LF
+          lineStart = true
+        } else {
+          out[w++] = CR
+          lineStart = false
+        }
       }
       if (b === CR) {
         pendingCr = true
@@ -277,7 +286,10 @@ function* transform(parts: Iterable<Buffer>, opts: BodyStreamOptions): Generator
     }
     if (w > 0) yield out.subarray(0, w)
   }
-  if (pendingCr) yield SINGLE_CR
+  if (pendingCr) {
+    lineStart = stuff
+    yield stuff ? (lf ? NL_UNIX : NL_CRLF) : SINGLE_CR
+  }
   if (opts.endingDot) {
     if (lf) yield lineStart ? ENDING_DOT_UNIX : ENDING_DOT_UNIX_NL
     else yield lineStart ? ENDING_DOT_LF : ENDING_DOT_CRLF

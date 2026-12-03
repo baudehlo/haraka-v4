@@ -116,6 +116,20 @@ describe('message body', () => {
     assert.notEqual(await b.mime(), tree)
   })
 
+  // Bodies from BDAT keep bare CRs; a plugin piping one onto an SMTP socket must not send <CR>.<CRLF> unstuffed (#3682)
+  it('ends a line at a bare CR when dot-stuffing, as the SMTP client does', async () => {
+    const b = bodyOf('\r\na\r.\r\nMAIL FROM:<f@x>\r\n.\r\r\nb\r')
+    assert.equal(
+      await text(b.stream({ skipHeaders: true, dotStuffed: true, endingDot: true })),
+      'a\r\n..\r\nMAIL FROM:<f@x>\r\n..\r\n\r\nb\r\n.\r\n',
+    )
+    assert.equal(
+      await text(b.stream({ skipHeaders: true, dotStuffed: true, lineEndings: 'lf' })),
+      'a\n..\nMAIL FROM:<f@x>\n..\n\nb\n',
+    )
+    assert.equal(await text(b.stream({ skipHeaders: true, lineEndings: 'lf' })), 'a\r.\nMAIL FROM:<f@x>\n.\r\nb\r')
+  })
+
   it('accepts \r\r\n and \r\r\r\n as header/body separator (sSMTP / PHP 8 mail(), #3649)', async () => {
     for (const sep of ['\r\r\n', '\r\r\r\n']) {
       const b = bodyOf('Subject: test\r\nTo: a@b.com\r\n', sep, 'Para one.\r\r\n')
