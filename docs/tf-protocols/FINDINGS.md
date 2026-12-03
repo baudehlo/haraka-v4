@@ -42,6 +42,7 @@ dependence, P production.
 | `test/conformance/model.test.ts:215` | 1 | 50 ms for two pipelined replies. | Wait for each. |
 | `test/conformance/jmap-server.test.ts:111` | 1 | 50 ms for the server to stop. | Wait until a request is refused. |
 | `conformance/e2e/suite.test.ts:719,722` | 1 | 500 ms after SIGTERM before the rest of DATA; 300 ms before an assert. | Wait for the `draining` log line; removed. |
+| `conformance/crash/imap.ts:213` | 2 | The kill landed a fixed time after the server was ready; under load before any acknowledged write. | `start` makes one acknowledged LMTP delivery (in the ledger) before the kill timer, as tf-storage's crash kits. |
 | `conformance/e2e/dav.test.ts` | — | Not timing: expected one address book; the Directory book (`directory_book`, default on, SH34) is the second. Not in `npm test`. | Expect both. |
 
 ## Left as they are
