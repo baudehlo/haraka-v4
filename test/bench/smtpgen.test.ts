@@ -1,7 +1,7 @@
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import net from 'node:net'
+import type net from 'node:net'
 import path from 'node:path'
 import { ID_LENGTH, makeMessage, withMessageId } from '../../bench/smtpgen/message.ts'
 import { mergeStats, newStats, percentile, summarise } from '../../bench/smtpgen/stats.ts'
@@ -11,6 +11,7 @@ import { main } from '../../bench/smtpgen/cli.ts'
 import { holdIdle } from '../../bench/smtpgen/idle.ts'
 import { fakeSmtp, type FakeSmtpOptions } from '../support/fake-smtp.ts'
 import { Sink, tmpDir } from '../support/tmp.ts'
+import { closedPort } from '@haraka/testing'
 
 const servers: net.Server[] = []
 after(() => {
@@ -20,14 +21,6 @@ async function server(opt: FakeSmtpOptions = {}) {
   const f = await fakeSmtp(opt)
   servers.push(f.server)
   return f
-}
-
-async function closedPort(): Promise<number> {
-  const s = net.createServer()
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r))
-  const port = (s.address() as net.AddressInfo).port
-  await new Promise((r) => s.close(r))
-  return port
 }
 
 const session = async (opt: Partial<LoadOptions>, port: number) => {
