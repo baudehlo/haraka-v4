@@ -3,7 +3,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { MailboxId } from '@haraka/core'
 import { type AccountStore, type StoreService, uidSet } from '@haraka/store'
-import { spawnServer } from '../lib/spawn.ts'
+import { killHard, spawnServer } from '../lib/spawn.ts'
 import { runCrashLoop } from '../crash/loop.ts'
 import { ALICE, collect, input, message, ORIGIN, readAll, type StoreParts, service } from './kit.ts'
 
@@ -186,14 +186,16 @@ export class StoreLedger {
   }
 }
 
+async function appendOne(ops: CrashOps, ledger: StoreLedger, box: BoxName): Promise<void> {
+  const id = ledger.newId()
+  const r = await ops.append(box, message(id, { 'X-Ledger': id }))
+  ledger.seen(box, r.uid, r.modseq)
+  ledger.ack(id, { box, uid: r.uid }, 'append')
+}
+
 async function workload(ops: CrashOps, ledger: StoreLedger, alive: () => boolean): Promise<void> {
   const appender = async (box: BoxName) => {
-    while (alive()) {
-      const id = ledger.newId()
-      const r = await ops.append(box, message(id, { 'X-Ledger': id }))
-      ledger.seen(box, r.uid, r.modseq)
-      ledger.ack(id, { box, uid: r.uid }, 'append')
-    }
+    while (alive()) await appendOne(ops, ledger, box)
   }
   const pick = (box: BoxName) => {
     const ids = [...ledger.acked].filter(([id, p]) => p.box === box && !ledger.inflight.has(id) && !ledger.busy.has(id))
@@ -280,7 +282,7 @@ export interface StoreCrashResult {
 }
 
 /**
- * 08 §8: kill -9 at a random moment under concurrent APPEND, MOVE both ways and STORE, then check that every
+ * 08 §8: kill -9 at a random moment under concurrent APPEND (after at least one acknowledged APPEND per iteration), MOVE both ways and STORE, then check that every
  * acknowledged change is there exactly once, nothing unknown appeared, no UID or MODSEQ was handed out twice,
  * UIDNEXT and HIGHESTMODSEQ cover everything seen, and verify passes. The account must exist before the first start.
  */
@@ -296,6 +298,11 @@ export async function storeCrashTest(
     async start() {
       const s = await target.start()
       stop = s.stop
+      // The kill timer starts after one acknowledged APPEND: on a loaded machine a timed kill can land before any.
+      await appendOne(s.ops, ledger, 'INBOX').catch(async (err) => {
+        await killHard(s.child)
+        throw err
+      })
       return { child: s.child, endpoints: s.ops }
     },
     workload: (ops, alive) => workload(ops, ledger, alive),

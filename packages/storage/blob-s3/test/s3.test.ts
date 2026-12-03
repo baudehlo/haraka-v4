@@ -6,9 +6,10 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
 import { StoreError } from '@haraka/store'
+import { closedPort } from '@haraka/testing'
 import { blobStoreConformance, listAll, putChunks, readAll } from '../../../../conformance/store/blob-kit.ts'
 import { createS3BlobStore, createS3Client, parseListPage, type S3BlobStoreOptions } from '../src/index.ts'
-import { freePort, type S3Mock, startS3Mock } from './s3mock.ts'
+import { type S3Mock, startS3Mock } from './s3mock.ts'
 
 let started: Promise<S3Mock> | undefined
 const mock = () => {
@@ -124,7 +125,7 @@ describe('blob-s3', () => {
       putChunks(store, [Buffer.from('x')]),
       (err) => isCode('BLOB_IO', false)(err) && /NoSuchBucket/.test(String(err)),
     )
-    const down = createS3BlobStore({ ...opts, endpoint: `http://127.0.0.1:${await freePort()}`, bucket: 'b' })
+    const down = createS3BlobStore({ ...opts, endpoint: `http://127.0.0.1:${await closedPort()}`, bucket: 'b' })
     await assert.rejects(down.has(`${'0'.repeat(64)}` as BlobId), isCode('BLOB_IO', true))
     const spoolFails = createS3BlobStore({ ...opts, bucket: 'b', spoolBytes: 0, tmpDir: '/nonexistent/dir' })
     await assert.rejects(spoolFails.writer().write(Buffer.from('x')), isCode('BLOB_IO', true))

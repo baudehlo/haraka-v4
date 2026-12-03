@@ -12,14 +12,7 @@ import {
   createStoreService,
 } from '@haraka/store'
 import { startStoreProcesses } from '@haraka/store-sqlite'
-
-const within = <T>(ms: number, p: Promise<T>, what: string) =>
-  Promise.race([
-    p,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`${what} did not finish in ${ms} ms`)), ms).unref(),
-    ),
-  ])
+import { bounded } from '@haraka/testing'
 
 it('close() stops the store processes while a client still holds connections to them', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'h4x-close-'))
@@ -41,7 +34,7 @@ it('close() stops the store processes while a client still holds connections to 
     for (const a of ['a', 'b', 'c', 'd']) await store.ensureAccount(`mail-${a}` as AccountId)
     for (const a of ['a', 'b', 'c', 'd']) await groupware.open(`gw-${a}` as AccountId)
     const children = procs.children()
-    await within(5000, procs.close(), 'StoreProcesses.close()')
+    await bounded(procs.close(), 'StoreProcesses.close()')
     for (const c of children) assert.ok(c.exitCode !== null || c.signalCode !== null)
     await client.close()
   } finally {

@@ -18,12 +18,8 @@ it(`kill -9 of a process running store-postgres in-process: ${ITERATIONS} iterat
     const result = await storeCrashTest(hostTarget(host, ref), { iterations: ITERATIONS })
     assert.deepEqual(result.failures, [])
     assert.equal(result.iterations, ITERATIONS)
-    // Durability is what `failures` checks; throughput under machine load is not. Under load a kill can land before
-    // any APPEND of a run, so one acknowledged write of any kind proves the workload ran.
-    assert.ok(
-      Object.values(result.counts).some((n) => n > 0),
-      JSON.stringify(result.counts),
-    )
+    // the kit kills only after an acknowledged APPEND in each iteration
+    assert.ok(result.counts.append >= ITERATIONS, JSON.stringify(result.counts))
     process.stdout.write(`# crash: ${JSON.stringify(result)}\n`)
   } finally {
     fs.rmSync(blobDir, { recursive: true, force: true })

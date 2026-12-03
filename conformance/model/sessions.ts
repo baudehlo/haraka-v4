@@ -98,8 +98,8 @@ export class SessionModel {
   views: View[] = []
   failures: string[] = []
   log: string[] = []
-  /** how long an IDLE session waits for pushed updates; 0 skips the EXISTS-push check (Dovecot pushes later) */
-  idlePushMs = 200
+  /** how long an IDLE session waits for the EXISTS push of a new message; 0 skips that check (Dovecot pushes later) */
+  idlePushMs = 15_000
   #idle = 0
 
   readonly port: number
@@ -429,18 +429,24 @@ export class SessionModel {
     v.conn.socket.write(`${tag} IDLE\r\n`)
     const pushed: string[] = []
     for (;;) {
-      const line = await v.conn.waitLine(5000)
+      const line = await v.conn.waitLine(15_000)
       if (line === null) throw new Error('no IDLE continuation')
       if (line.startsWith('+')) break
       pushed.push(line)
     }
     const before = this.ever.size
     await this.step({ s: other, a: inner.a })
-    for (let line = await v.conn.waitLine(this.idlePushMs || 50); line !== null; line = await v.conn.waitLine(50))
-      pushed.push(line)
+    // A new message must be pushed: wait for its EXISTS, bounded only as a failure. Other pushes may come after DONE.
+    if (this.idlePushMs && this.ever.size > before)
+      for (let line = await v.conn.waitLine(this.idlePushMs); line !== null; ) {
+        pushed.push(line)
+        if (/^\* \d+ EXISTS$/.test(line)) break
+        line = await v.conn.waitLine(this.idlePushMs)
+      }
+    for (let line = await v.conn.waitLine(50); line !== null; line = await v.conn.waitLine(50)) pushed.push(line)
     v.conn.socket.write('DONE\r\n')
     for (;;) {
-      const line = await v.conn.waitLine(5000)
+      const line = await v.conn.waitLine(15_000)
       if (line === null) throw new Error('no IDLE completion')
       if (line.startsWith(`${tag} `)) break
       pushed.push(line)
@@ -512,7 +518,7 @@ export async function runSessionModel(o: SessionModelOptions): Promise<{ runs: n
 
 /**
  * usage: node conformance/model/sessions.ts --port 23143 [--user imaptest --pass pass] [--runs 200 --steps 30]
- *   [--seed 1] [--idle-push-ms 200 (0: no IDLE push check)]
+ *   [--seed 1] [--idle-push-ms 15000 (0: no IDLE push check)]
  */
 export async function main(argv: string[], out: Writer = process.stdout): Promise<number> {
   const { values } = parseArgs({
@@ -524,7 +530,7 @@ export async function main(argv: string[], out: Writer = process.stdout): Promis
       runs: { type: 'string', default: '200' },
       steps: { type: 'string', default: '30' },
       seed: { type: 'string' },
-      'idle-push-ms': { type: 'string', default: '200' },
+      'idle-push-ms': { type: 'string', default: '15000' },
     },
   })
   const opts = {

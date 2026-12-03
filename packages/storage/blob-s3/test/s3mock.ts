@@ -1,14 +1,5 @@
-import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { docker, runDetached } from '../../../../conformance/lib/docker.ts'
-
-export async function freePort(): Promise<number> {
-  const server = net.createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as net.AddressInfo
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
 
 export interface S3Mock {
   readonly endpoint: string

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { describe, it } from 'node:test'
+import { bounded } from '@haraka/testing'
 import { main, searchIndexFor } from '../../../../conformance/search/imap-server.ts'
 
 /** A minimal IMAP client: sends a line and collects until the tagged reply or a continuation. */
@@ -13,23 +14,29 @@ function client(port: number) {
     buffer += d
     waiter?.()
   })
-  const until = (done: (b: string) => boolean) =>
-    new Promise<string>((resolve) => {
-      const check = () => {
-        if (!done(buffer)) return
-        const out = buffer
-        buffer = ''
-        waiter = null
-        resolve(out)
-      }
-      waiter = check
-      check()
-    })
+  const until = (done: (b: string) => boolean, what: string) =>
+    bounded(
+      new Promise<string>((resolve) => {
+        const check = () => {
+          if (!done(buffer)) return
+          const out = buffer
+          buffer = ''
+          waiter = null
+          resolve(out)
+        }
+        waiter = check
+        check()
+      }),
+      what,
+    )
   return {
-    greeting: () => until((b) => b.includes('\r\n')),
+    greeting: () => until((b) => b.includes('\r\n'), 'the greeting'),
     async send(line: string, tag: string) {
       socket.write(`${line}\r\n`)
-      return until((b) => b.includes(`\r\n${tag} `) || b.startsWith(`${tag} `) || /^\+ /m.test(b))
+      return until(
+        (b) => b.includes(`\r\n${tag} `) || b.startsWith(`${tag} `) || /^\+ /m.test(b),
+        `the reply to ${tag}`,
+      )
     },
     close: () => socket.destroy(),
   }

@@ -17,5 +17,8 @@
     "@haraka/groupware": "*",
     "@haraka/message-index": "*",
     "@haraka/store": "*"
+  },
+  "devDependencies": {
+    "@haraka/testing": "*"
   }
 }

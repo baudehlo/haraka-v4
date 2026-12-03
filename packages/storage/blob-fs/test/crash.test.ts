@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { BlobId } from '@haraka/core'
+import { bounded } from '@haraka/testing'
 import { killHard, withoutCoverage } from '../../../../conformance/lib/spawn.ts'
 import { listAll, readAll } from '../../../../conformance/store/blob-kit.ts'
 import { createFsBlobStore, type FsBlobStore } from '../src/index.ts'
@@ -18,13 +19,20 @@ async function runAndKill(dir: string, acknowledged: Map<BlobId, number>): Promi
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     env: withoutCoverage(process.env),
   })
-  const ready = new Promise((resolve) => child.once('message', resolve))
-  child.on('message', (m: { id?: BlobId; size: number }) => {
-    if (m.id) acknowledged.set(m.id, m.size)
+  const wrote = new Promise((resolve) => {
+    child.on('message', (m: { id?: BlobId; size: number }) => {
+      if (!m.id) return
+      acknowledged.set(m.id, m.size)
+      resolve(undefined)
+    })
   })
-  await ready
-  await sleep(randomInt(50, 400))
-  await killHard(child)
+  try {
+    // Armed by the first acknowledged blob, not elapsed time: on a loaded machine a timed kill can land before any.
+    await bounded(wrote, 'the first acknowledged blob')
+    await sleep(randomInt(0, 350))
+  } finally {
+    await killHard(child)
+  }
 }
 
 async function intact(store: FsBlobStore, id: BlobId): Promise<boolean> {
@@ -46,8 +54,6 @@ it('kill -9 while writing: every acknowledged blob survives intact; sweep remove
     const stray = (await fs.readdir(dir)).filter((n) => n !== 'tmp' && !/^[0-9a-f]{2}$/.test(n))
     assert.deepEqual(stray, [])
   }
-  // durability is what the loop checks; how many blobs fit before each kill depends on machine load
-  assert.ok(acknowledged.size > 0, `wrote ${acknowledged.size} blobs`)
   const store = await createFsBlobStore({ dir })
   const tmpLeft = (await fs.readdir(path.join(dir, 'tmp'))).length
   const unacknowledged = (await listAll(store)).filter((id) => !acknowledged.has(id)).length

@@ -21,8 +21,8 @@ async function run(name: string, target: (dir: string) => GroupwareCrashTarget, 
     const result = await groupwareCrashTest(target(dir), { iterations: ITERATIONS })
     assert.deepEqual(result.failures, [])
     assert.equal(result.iterations, ITERATIONS)
-    // durability is what `failures` checks; one acknowledged write proves the workload ran (load-proof)
-    assert.ok(result.counts.put + result.counts.remove > 0, JSON.stringify(result.counts))
+    // the kit kills only after an acknowledged PUT in each iteration
+    assert.ok(result.counts.put >= ITERATIONS, JSON.stringify(result.counts))
     process.stdout.write(`# ${name}: ${JSON.stringify(result)}\n`)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
