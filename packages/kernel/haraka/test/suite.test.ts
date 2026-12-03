@@ -67,6 +67,35 @@ describe('inbound to the mailbox: smtp → queue (local) → deliver → store',
   })
 })
 
+describe('deliver.ini [main] max_expansion', () => {
+  it('refuses a recipient that expands to more addresses than the cap', async () => {
+    const directory = memoryDirectory({
+      principals: [{ name: 'alice', emails: ['alice@local.test'] }],
+      aliases: { 'team@local.test': ['alice@local.test', 'far@remote.test'] },
+      domains: [{ name: 'local.test' }],
+    })
+    const s = await start(
+      {
+        services: ['store', 'smtp', 'deliver'],
+        store: { main: { driver: 'memory', blob: 'memory', search: 'none' } },
+        deliver: { main: { max_expansion: 2 } },
+      },
+      { queue: memoryQueue(), services: [{ ref: directoryServiceRef, impl: directory }] },
+    )
+    try {
+      const c = await Client.connect(s.port)
+      await c.read()
+      await c.send('EHLO c.test')
+      await c.send('MAIL FROM:<a@b.test>')
+      assert.match(await c.send('RCPT TO:<alice@local.test>'), /^250 /)
+      assert.match(await c.send('RCPT TO:<team@local.test>'), /^550 5\.4\.6 /)
+      c.close()
+    } finally {
+      await s.stop()
+    }
+  })
+})
+
 describe('a bounce to a local sender is delivered to its mailbox', () => {
   it('relayed mail to a Null MX domain bounces; the DSN goes to the local class and into INBOX', async () => {
     const { definePlugin } = await import('haraka')

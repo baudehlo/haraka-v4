@@ -28,6 +28,11 @@ const deliverSchema = schema({
      * file first. Falls back to the queue on deferral or transient store errors so no message is lost.
      */
     direct_local: 'bool=false',
+    /**
+     * Addresses and principals one recipient may expand to through aliases, lists and groups; more refuses it with
+     * 550 5.4.6. Each address counts once, so a shared sub-list costs nothing extra.
+     */
+    max_expansion: 'int=10000',
   },
   srs: {
     /** HMAC secret for SRS on redirects and forwards; empty = keep the original sender. */
@@ -80,6 +85,7 @@ export async function deliverService(ctx: ServiceContext): Promise<HarakaService
     sieve: seams.sieve,
     forward: seams.forward,
     shared,
+    maxExpansion: cfg.max_expansion,
     unverified: () => {
       const policy = live.current().value.vacation.unverified
       return policy === 'inherit' ? (ctx.services.find(dsnReporterRef)?.unverified ?? 'drop') : policy

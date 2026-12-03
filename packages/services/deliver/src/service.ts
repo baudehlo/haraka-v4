@@ -76,6 +76,8 @@ export interface DeliverServiceOptions {
   readonly detailSeparator?: string
   /** Alias/list/forward hops before a branch is a loop. Default 10. */
   readonly maxDepth?: number
+  /** Addresses and principals one recipient may expand to (deliver.ini `[main] max_expansion`). Default 10000. */
+  readonly maxExpansion?: number
   /** Name of the Junk mailbox created when an account has no `\Junk` mailbox. Default `Junk`. */
   readonly junkMailbox?: string
   /** `outbound.ini [dsn] unverified`: with `drop` (the default), vacation sends nothing to an unverified sender. */
@@ -204,6 +206,7 @@ export function createDeliverService(opts: DeliverServiceOptions): Required<Deli
     kernel,
     detailSeparator: opts.detailSeparator ?? '+',
     maxDepth: opts.maxDepth ?? 10,
+    ...(opts.maxExpansion === undefined ? {} : { maxExpanded: opts.maxExpansion }),
   }
 
   async function forward(req: ForwardRequest, log: Logger, signal?: Cancellable): Promise<RecipientOutcome> {

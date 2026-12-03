@@ -5,7 +5,7 @@ import type { DeliverHooks, LocalDelivery, LocalRecipient, RecipientOutcome } fr
 import { deferred, fromRefusal, rejected, UNKNOWN_USER } from './replies.ts'
 
 /** Default cap on total visited addresses/principals per recipient expansion (blocks DAG & fan-out bombs). */
-export const DEFAULT_MAX_EXPANDED = 1000
+export const DEFAULT_MAX_EXPANDED = 10_000
 
 export interface ResolveOptions {
   readonly directory: DirectoryBackend
@@ -14,7 +14,7 @@ export interface ResolveOptions {
   readonly detailSeparator: string
   /** Alias, list and forward hops before a branch is refused as a loop (RFC 3463 X.4.6). */
   readonly maxDepth: number
-  /** Maximum total addresses/principals visited per recipient expansion (default 1000). */
+  /** Maximum total addresses/principals visited per recipient expansion (default 10000). */
   readonly maxExpanded?: number
 }
 
