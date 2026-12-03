@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(legacy): send_email queues contents as SMTP
+- fix(smtp): keep non-UTF-8 header bytes on relay
 - fix(smtp): keep the dot of .<CR> when normalising
 - fix(legacy): stuff a dot after a bare CR in pipe
 - fix(outbound): no AUTH on a cleartext session
