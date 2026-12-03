@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(jmap): free push slots on early disconnect
+- fix(webmail): keep CSS escapes in mail styles
+- fix(onboard): report MTA-STS policy over 64 KiB
+- fix(mcp): refuse confirmations, never evict
+- fix(jmap): cap counts only live push subs
 - fix(queue): reopen the directory for each fsync
 
 - perf(store-sqlite): fast-path RPC framing & codec
