@@ -62,7 +62,15 @@ import { DEFAULT_NAMESPACES, namespaceResponse, type SharedNamespaces } from '..
 import type { ImapSieveCause, ImapSieveOutcome, ImapSieveRunner } from '../imapsieve.ts'
 import { normalName, type Place, SessionAccounts } from './accounts.ts'
 import { storeFailure } from './errors.ts'
-import { fetchFields, fetchResponse, resolveSection, setsSeen, UnknownCte } from './fetch.ts'
+import {
+  fetchFields,
+  fetchMetaResponse,
+  fetchResponse,
+  planFetch,
+  resolveSection,
+  setsSeen,
+  UnknownCte,
+} from './fetch.ts'
 import { canonicalPattern, DELIMITER, type ListEntry, listEntries, patternMatcher } from './list.ts'
 import { InvalidSet, resolveSet } from './resolve.ts'
 import { compileSearch, SEARCH_CHARSETS, SearchRefused, UnsupportedKey, usesModseq } from './search.ts'
@@ -1952,10 +1960,10 @@ export class ImapSession {
     return out
   }
 
-  #flags(view: View, m: MessageMeta): string[] {
-    const flags = [...(m.flags ?? [])]
-    if (!this.#rev2 && view.isRecent(m.uid)) flags.push('\\Recent')
-    return flags
+  #flags(view: View, m: MessageMeta): readonly string[] {
+    const base = m.flags ?? []
+    if (this.#rev2 || !view.isRecent(m.uid)) return base
+    return [...base, '\\Recent']
   }
 
   #flagItems(view: View, m: MessageMeta, uid: boolean): FetchResponseItem[] {
@@ -2195,20 +2203,22 @@ export class ImapSession {
       changedSince === undefined ? {} : { changedSince },
       this.#conn.signal,
     )
+    const plan = planFetch(items)
+    const getFlags = (x: MessageMeta) => this.#flags(view, x)
+    const baseOpts = { ...opts, addFlags: false, flags: getFlags }
+    const markedOpts = { ...opts, addFlags: true, flags: getFlags }
     for await (const batch of metas) {
       for (const m of batch) {
         const seq = view.uidToSeq(m.uid)
         if (seq === undefined) continue
         found++
-        const data = await fetchResponse(
-          this.#vs,
-          m,
-          items,
-          { ...opts, addFlags: marked.has(m.uid), flags: (x) => this.#flags(view, x) },
-          this.#conn.signal,
-        )
+        const isMarked = marked.size > 0 && marked.has(m.uid)
+        const itemOpts = isMarked ? markedOpts : baseOpts
+        const data = plan.hasBody
+          ? await fetchResponse(this.#vs, m, items, itemOpts, this.#conn.signal, plan)
+          : fetchMetaResponse(m, items, itemOpts, plan)
         // only where a change is pending: a FETCH 1:* FLAGS of 100k messages must not build a 100k map
-        if (m.modseq !== undefined && (marked.has(m.uid) || view.changed.has(m.uid))) view.reported.set(m.uid, m.modseq)
+        if (m.modseq !== undefined && (isMarked || view.changed.has(m.uid))) view.reported.set(m.uid, m.modseq)
         pending.push({ type: 'FETCH', seq, items: data })
       }
       if (pending.length >= page) {

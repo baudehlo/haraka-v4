@@ -100,11 +100,8 @@ const TAG = /^[\x21\x23\x24\x26\x27\x2c-\x5b\x5d-\x7a\x7c\x7e]+$/
 
 function readTag(r: Reader): string {
   const start = r.pos
-  let tag = ''
-  for (let c = r.peek(); c !== 0x20 && c !== -1; c = r.peek()) {
-    tag += String.fromCharCode(c)
-    r.pos++
-  }
+  while (r.peek() !== 0x20 && r.peek() !== -1) r.pos++
+  const tag = r.sliceLatin1(start, r.pos)
   if (!TAG.test(tag)) {
     r.pos = start
     throw new Fail(tag ? 'Invalid tag' : 'Empty command')

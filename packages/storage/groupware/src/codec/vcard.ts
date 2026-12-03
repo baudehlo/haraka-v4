@@ -37,10 +37,13 @@ const zoneExt = (z: string | undefined): string => {
   return z.length === 5 ? `${z.slice(0, 3)}:${z.slice(3)}` : z
 }
 
+const VCARD_TIME_RE = new RegExp(
+  `^(?:(\\d{2})(?::?(\\d{2})(?::?(\\d{2}))?)?|-(\\d{2})(?::?(\\d{2}))?|--(\\d{2}))${ZONE}$`,
+)
+
 /** RFC 6350 §4.3.2 → RFC 7095 §3.5.4. */
 export function vcardTime(raw: string): string | null {
-  const re = new RegExp(`^(?:(\\d{2})(?::?(\\d{2})(?::?(\\d{2}))?)?|-(\\d{2})(?::?(\\d{2}))?|--(\\d{2}))${ZONE}$`)
-  const m = re.exec(raw)
+  const m = VCARD_TIME_RE.exec(raw)
   if (!m) return null
   const zone = zoneExt(m[7])
   if (m[1] !== undefined) return `${[m[1], m[2], m[3]].filter((p) => p !== undefined).join(':')}${zone}`
@@ -339,9 +342,11 @@ const valueName3 = (type: string, v: JCalValue | undefined): string =>
 const EXTENDED_3 = new Set(['date', 'date-time', 'date-and-or-time', 'timestamp', 'utc-offset'])
 
 /** Writes `version`, defaulting to the document's own (RFC 6352 §5.1.1 lets a client ask for 3.0). */
+const vcardEncoder = new TextEncoder()
+
 export function serializeVCard(doc: VCardDocument, version: VCardVersion = doc.version): Uint8Array {
   const out = ['BEGIN:VCARD\r\n', `VERSION:${version}\r\n`]
   for (const prop of (doc.card as JCard)[1]) if (prop[0] !== 'version') out.push(formatProperty(prop, version))
   out.push('END:VCARD\r\n')
-  return new TextEncoder().encode(out.join(''))
+  return vcardEncoder.encode(out.join(''))
 }

@@ -49,6 +49,7 @@ export function text(bytes: Uint8Array): string {
 }
 
 export function latin1(bytes: Uint8Array): string {
+  if (bytes instanceof Buffer) return bytes.toString('latin1')
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString('latin1')
 }
 
@@ -144,14 +145,17 @@ export class Reader {
     return this.#line.subarray(start, this.pos)
   }
 
-  atomBytes(): Uint8Array {
-    const bytes = this.#run(ATOM)
-    if (!bytes.length) throw new Fail(this.done ? 'Missing argument' : 'Expected an atom')
-    return bytes
+  sliceLatin1(start: number, end: number): string {
+    const line = this.#line
+    if (line instanceof Buffer) return line.toString('latin1', start, end)
+    return Buffer.from(line.buffer, line.byteOffset + start, end - start).toString('latin1')
   }
 
   atom(): string {
-    return latin1(this.atomBytes())
+    const start = this.pos
+    while (ATOM[this.peek()] === 1) this.pos++
+    if (start === this.pos) throw new Fail(this.done ? 'Missing argument' : 'Expected an atom')
+    return this.sliceLatin1(start, this.pos)
   }
 
   /** An atom, upper-cased: command names, keywords, options. */
@@ -175,7 +179,7 @@ export class Reader {
     )
       this.pos++
     if (start === this.pos) throw new Fail(this.done ? 'Missing argument' : 'Expected a keyword')
-    return latin1(this.#line.subarray(start, this.pos)).toUpperCase()
+    return this.sliceLatin1(start, this.pos).toUpperCase()
   }
 
   /** The literal whose `{n}` / `~{n}` marker starts at the cursor, if one does. */
@@ -280,7 +284,7 @@ export class Reader {
     const start = this.pos
     while (this.peek() >= 0x30 && this.peek() <= 0x39) this.pos++
     if (start === this.pos) throw new Fail(this.done ? 'Missing argument' : 'Expected a number')
-    return latin1(this.#line.subarray(start, this.pos))
+    return this.sliceLatin1(start, this.pos)
   }
 
   /** number (32-bit); `nz` = nz-number. */

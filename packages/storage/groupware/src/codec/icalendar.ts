@@ -26,6 +26,13 @@ import {
 
 /** jCal parameters from raw ones: VALUE is taken out (RFC 7265 §3.5.1), repeated names merge, lists become arrays. */
 export function jcalParams(raw: readonly RawParam[]): { params: JCalParameters; valueType: string | null } {
+  if (raw.length === 0) return { params: {}, valueType: null }
+  if (raw.length === 1) {
+    const p = raw[0] as RawParam
+    if (p.name === 'value') return { params: {}, valueType: (p.values[0] ?? '').toLowerCase() }
+    const val = p.values.length === 1 ? (p.values[0] as string) : p.values.length === 0 ? '' : [...p.values]
+    return { params: { [p.name]: val }, valueType: null }
+  }
   let valueType: string | null = null
   // one list per name, appended in place: copying it per repeat was quadratic in a hostile line
   const lists = new Map<string, string[]>()
@@ -181,20 +188,39 @@ function formatIcalValue(type: string, v: JCalValue): string {
   }
 }
 
+const utf8Encoder = new TextEncoder()
+
 export function formatParams(params: JCalParameters, skip?: string): string {
   let out = ''
-  for (const [name, value] of Object.entries(params)) {
+  for (const name in params) {
     if (name === skip) continue
-    const values = Array.isArray(value) ? value : [value as string]
-    out += `;${name.toUpperCase()}=${values.map(formatParamValue).join(',')}`
+    const value = params[name]
+    if (Array.isArray(value)) {
+      let joined = ''
+      for (let i = 0; i < value.length; i++) {
+        if (i > 0) joined += ','
+        joined += formatParamValue(value[i] as string)
+      }
+      out += `;${name.toUpperCase()}=${joined}`
+    } else {
+      out += `;${name.toUpperCase()}=${formatParamValue(value as string)}`
+    }
   }
   return out
 }
 
 function formatValues(type: string, values: readonly JCalValue[]): string {
-  if (Array.isArray(values[0]) && type !== 'period') {
-    const parts = values[0] as readonly JCalValue[]
-    return parts.map((p) => formatIcalValue(type, p)).join(';')
+  if (values.length === 1) {
+    const first = values[0] as JCalValue
+    if (Array.isArray(first) && type !== 'period') {
+      let out = ''
+      for (let i = 0; i < first.length; i++) {
+        if (i > 0) out += ';'
+        out += formatIcalValue(type, first[i] as JCalValue)
+      }
+      return out
+    }
+    return formatIcalValue(type, first)
   }
   return values.map((v) => formatIcalValue(type, v)).join(',')
 }
@@ -221,5 +247,5 @@ function formatComponent(comp: JCalComponent, out: string[]): void {
 export function serializeICalendar(ical: JCal): Uint8Array {
   const out: string[] = []
   formatComponent(ical, out)
-  return new TextEncoder().encode(out.join(''))
+  return utf8Encoder.encode(out.join(''))
 }

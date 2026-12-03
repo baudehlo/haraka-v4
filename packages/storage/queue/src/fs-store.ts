@@ -221,6 +221,7 @@ export class FsQueueStore implements QueueStore {
   /** Resolves once the directory is indexed; every method waits for it. */
   readonly opened: Promise<void>
   readonly #dir: string
+  readonly #dirPrefix: string
   readonly #hostTag: string
   readonly #clock: Clock
   readonly #log: Logger
@@ -256,6 +257,7 @@ export class FsQueueStore implements QueueStore {
   #scanning: Promise<void> | undefined
   #scanAgain = false
   #scanAll = false
+  #dirHandle: FileHandle | undefined
   #dirSync: { running?: Promise<void>; queued?: Promise<void> } = {}
   #closed = false
   /**
@@ -267,6 +269,7 @@ export class FsQueueStore implements QueueStore {
 
   constructor(options: FsQueueStoreOptions) {
     this.#dir = path.resolve(options.dir)
+    this.#dirPrefix = this.#dir.endsWith(path.sep) ? this.#dir : `${this.#dir}${path.sep}`
     this.#hostTag = escapeHost(options.host ?? os.hostname())
     this.#clock = options.clock ?? systemClock
     this.#log = (options.log ?? createLogger({ sinks: [] }, { scope: 'boot' })).child({ origin: 'queue' })
@@ -773,11 +776,21 @@ export class FsQueueStore implements QueueStore {
     if (s.queued) return s.queued
     const start = (): Promise<void> => {
       const run = (async () => {
-        const handle = await fsp.open(this.#dir, 'r')
+        let handle = this.#dirHandle
+        if (handle === undefined) {
+          handle = await fsp.open(this.#dir, 'r')
+          if (this.#closed) {
+            await handle.close().catch(ignore)
+            return
+          }
+          this.#dirHandle = handle
+        }
         try {
           await handle.sync()
-        } finally {
-          await handle.close()
+        } catch (err) {
+          this.#dirHandle = undefined
+          await handle.close().catch(ignore)
+          throw err
         }
       })().finally(() => {
         if (s.running === run) s.running = undefined
@@ -858,9 +871,9 @@ export class FsQueueStore implements QueueStore {
 
   /** Removes a leased item in one step: unlinking the exact leased name fails if another process changed it. */
   async #dropHeld(e: Entry, lease: Lease): Promise<void> {
-    this.#gone.add(e.file)
+    if (!this.#exclusive) this.#gone.add(e.file)
     try {
-      await fsp.unlink(path.join(this.#dir, e.file))
+      await fsp.unlink(`${this.#dirPrefix}${e.file}`)
     } catch (err) {
       this.#gone.delete(e.file)
       if (codeOf(err) !== 'ENOENT') throw io(err)
@@ -1039,20 +1052,46 @@ export class FsQueueStore implements QueueStore {
     const published: string[] = []
     let size = 0
     try {
-      for (const f of files) handles.push(await fsp.open(path.join(this.#dir, f.tmp), 'wx'))
+      for (const f of files) handles.push(await fsp.open(`${this.#dirPrefix}${f.tmp}`, 'wx'))
       let pending: Uint8Array[] = []
       let pendingBytes = 0
       let first = true
+      const writeOne = (h: FileHandle, header: Buffer | null, parts: readonly Uint8Array[], bytes: number) => {
+        if (header === null) {
+          if (parts.length === 0) return Promise.resolve()
+          if (parts.length === 1) return h.write(parts[0] as Uint8Array)
+          return h.writev(parts)
+        }
+        if (parts.length === 0) return h.write(header)
+        // Small bodies (≤ WRITE_CHUNK) copy into one Buffer so a single write() syscall writes header + body.
+        const combined = Buffer.allocUnsafe(header.length + bytes)
+        header.copy(combined, 0)
+        let off = header.length
+        for (const p of parts) {
+          combined.set(p, off)
+          off += p.length
+        }
+        return h.write(combined)
+      }
       const flush = async () => {
         const parts = pending
+        const bytes = pendingBytes
         pending = []
         pendingBytes = 0
-        await Promise.all(
-          handles.map((h, i) => {
-            const chunks = first ? [(files[i] as (typeof files)[number]).header, ...parts] : parts
-            return h.writev(chunks)
-          }),
-        )
+        if (handles.length === 1) {
+          await writeOne(
+            handles[0] as FileHandle,
+            first ? (files[0] as (typeof files)[number]).header : null,
+            parts,
+            bytes,
+          )
+        } else {
+          await Promise.all(
+            handles.map((h, i) =>
+              writeOne(h, first ? (files[i] as (typeof files)[number]).header : null, parts, bytes),
+            ),
+          )
+        }
         first = false
       }
       const reader = req.body.getReader()
@@ -1069,9 +1108,17 @@ export class FsQueueStore implements QueueStore {
       } finally {
         reader.releaseLock()
       }
-      await flush()
-      if (this.#fsync) await Promise.all(handles.map((h) => h.sync()))
-      await Promise.all(handles.splice(0).map((h) => h.close()))
+      if (first || pending.length > 0) await flush()
+      if (this.#fsync) {
+        if (handles.length === 1) await (handles[0] as FileHandle).sync()
+        else await Promise.all(handles.map((h) => h.sync()))
+      }
+      if (handles.length === 1) {
+        const h = handles.pop() as FileHandle
+        await h.close()
+      } else {
+        await Promise.all(handles.splice(0).map((h) => h.close()))
+      }
       signal?.throwIfAborted()
       for (const f of files) {
         const final = formatNative({
@@ -1084,14 +1131,14 @@ export class FsQueueStore implements QueueStore {
           expires: 0,
           token: '-',
         })
-        this.#mine.add(final)
-        await fsp.rename(path.join(this.#dir, f.tmp), path.join(this.#dir, final))
+        if (!this.#exclusive) this.#mine.add(final)
+        await fsp.rename(`${this.#dirPrefix}${f.tmp}`, `${this.#dirPrefix}${final}`)
         published.push(final)
       }
       await this.#syncDir()
     } catch (err) {
       await Promise.all(handles.map((h) => h.close().catch(ignore)))
-      for (const f of files) await fsp.unlink(path.join(this.#dir, f.tmp)).catch(ignore)
+      for (const f of files) await fsp.unlink(`${this.#dirPrefix}${f.tmp}`).catch(ignore)
       for (const p of published) await this.#unlinkQuiet(p).catch(ignore)
       if (signal?.aborted && err === signal.reason) throw err
       throw err instanceof HarakaError ? err : io(err)
@@ -1227,12 +1274,35 @@ export class FsQueueStore implements QueueStore {
       }
       let handle: FileHandle
       try {
-        handle = await fsp.open(path.join(this.#dir, e.file), 'r')
+        handle = await fsp.open(`${this.#dirPrefix}${e.file}`, 'r')
       } catch (err) {
         if (codeOf(err) !== 'ENOENT') throw io(err)
         if (tries > 0) throw queueError('QUEUE_NOT_FOUND', `queue item ${id} not found`)
         await this.#scan()
         continue
+      }
+      // Small bodies fit in one read() and skip the Node Readable -> Web ReadableStream adapter overhead.
+      if (e.item.size > 0 && e.item.size <= WRITE_CHUNK) {
+        try {
+          const buf = Buffer.allocUnsafe(e.item.size)
+          let off = 0
+          while (off < e.item.size) {
+            const { bytesRead } = await handle.read(buf, off, e.item.size - off, e.bodyOffset + off)
+            if (bytesRead === 0) break
+            off += bytesRead
+          }
+          await handle.close()
+          const out = off === e.item.size ? buf : buf.subarray(0, off)
+          return new ReadableStream<Uint8Array>({
+            start(controller) {
+              if (out.length > 0) controller.enqueue(out)
+              controller.close()
+            },
+          })
+        } catch (err) {
+          await handle.close().catch(ignore)
+          throw io(err)
+        }
       }
       // The open handle keeps reading the same bytes across later renames of the file.
       return Readable.toWeb(handle.createReadStream({ start: e.bodyOffset })) as ReadableStream<Uint8Array>
@@ -1555,6 +1625,11 @@ export class FsQueueStore implements QueueStore {
     await this.opened.catch(ignore)
     await Promise.all([...this.#locks.values()])
     await this.#scanning?.catch(ignore)
+    await this.#dirSync.running?.catch(ignore)
+    await this.#dirSync.queued?.catch(ignore)
+    const dirHandle = this.#dirHandle
+    this.#dirHandle = undefined
+    if (dirHandle) await dirHandle.close().catch(ignore)
     this.#listeners.clear()
   }
 }
