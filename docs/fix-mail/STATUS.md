@@ -1,7 +1,7 @@
 # fix-mail STATUS
 
 Fixes from the reviews of 4d7ee76d..main (/tmp/review-rev-mailpath.md, /tmp/review-rev-storage.md). One commit
-per item, each with a test that failed before the fix (items 5 and 6 are speed only: numbers below).
+per item (item 9 added by the parent), each with a test that failed before the fix (items 5 and 6 are speed only: numbers below).
 
 ## Done
 
@@ -30,6 +30,9 @@ per item, each with a test that failed before the fix (items 5 and 6 are speed o
    in the deliver README and the haraka README; noted in docs/sec-deep-r3/DECISIONS.md D3.
 8. **queue `#mine`/`#gone`.** Gated on the watch. Test: a watching store, exclusive or not, does no `stat` of its own
    files after enqueue, lease and complete. Before the fix, an exclusive store did 19.
+9. **haraka http: failed upgrade.** A throw or rejection from `mount.upgrade()` is logged with the connection id and
+   destroys the socket. Before, a throw hung the client and a rejection went unhandled. `HttpMount.upgrade` may now
+   return a promise. Test: compose.test.ts `/ws-throws` and `/ws-rejects`.
 
 ## Numbers (node 24, macOS)
 

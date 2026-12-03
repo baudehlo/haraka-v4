@@ -10,3 +10,4 @@ CHANGELOG lines for the maintainer:
 - perf(haraka): find the header end line by line
 - feat(deliver): add [main] max_expansion
 - fix(queue): gate own-change sets on the watch
+- fix(haraka): handle a failed HTTP upgrade
