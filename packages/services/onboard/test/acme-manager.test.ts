@@ -12,6 +12,7 @@ import {
   normaliseNames,
   writeAtomic,
 } from '../src/acme/index.ts'
+import { bounded, waitFor } from '@haraka/testing'
 import { type AcmeEnv, acmeEnv, settled } from './support/acme-env.ts'
 
 const DAY = 86_400_000
@@ -122,7 +123,7 @@ describe('AcmeManager', () => {
     assert.ok(renewal)
     assert.notEqual(renewal.id, first.id)
     assert.equal((await m.renewDue())[0]?.id, renewal.id, 'a running renewal is not ordered twice')
-    assert.deepEqual(await fired, ['renew.example'])
+    assert.deepEqual(await bounded(fired, 'the certStore watch'), ['renew.example'])
     assert.equal((await settledOrder(m, renewal)).status, 'valid')
     const after = (await m.certStore.lookup('renew.example'))?.notAfter as number
     assert.ok(after - before > 70 * DAY)
@@ -133,7 +134,7 @@ describe('AcmeManager', () => {
     const due = manager({ renewBeforeDays: 30, now: () => Date.now() + 80 * DAY })
     const renewed = new Promise<readonly string[]>((resolve) => due.certStore.watch?.(resolve))
     await due.start()
-    assert.deepEqual(await renewed, ['renew.example'])
+    assert.deepEqual(await bounded(renewed, 'the renewal at start'), ['renew.example'])
     assert.ok(env.lines.some((l) => /\[acme\] renewing renew\.example/.test(l)))
   })
 
@@ -229,8 +230,10 @@ describe('AcmeManager', () => {
     await settledOrder(m, await m.order(['tick.example']))
     // Past the largest valid Date: every certificate is due and order() cannot stamp createdAt.
     clock = 9e15
-    await new Promise((r) => setTimeout(r, 50))
-    assert.ok(env.lines.some((l) => /\[ERROR\] \[admin\] \[acme\] renewal check failed: Invalid time value/.test(l)))
+    await waitFor(
+      () => env.lines.some((l) => /\[ERROR\] \[admin\] \[acme\] renewal check failed: Invalid time value/.test(l)),
+      'the failed renewal check in the log',
+    )
   })
 })
 

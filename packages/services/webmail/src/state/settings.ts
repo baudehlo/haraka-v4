@@ -46,8 +46,10 @@ export function toUtcDate(local: string): string | null {
   return Number.isNaN(d.getTime()) ? null : `${d.toISOString().slice(0, 19)}Z`
 }
 
-export function fromUtcDate(utc: string | null, tzOffsetMinutes = new Date().getTimezoneOffset()): string {
+/** `tzOffsetMinutes` defaults to the host zone's offset at `utc`, so a summer date shown in winter keeps its hour. */
+export function fromUtcDate(utc: string | null, tzOffsetMinutes?: number): string {
   if (utc === null) return ''
-  const d = new Date(Date.parse(utc) - tzOffsetMinutes * 60_000)
+  const ms = Date.parse(utc)
+  const d = new Date(ms - (tzOffsetMinutes ?? new Date(ms).getTimezoneOffset()) * 60_000)
   return d.toISOString().slice(0, 16)
 }

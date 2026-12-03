@@ -25,6 +25,7 @@
     "dist"
   ],
   "devDependencies": {
+    "@haraka/testing": "*",
     "mailauth": "^8.1.0"
   }
 }
