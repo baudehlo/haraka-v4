@@ -30,7 +30,7 @@ export function Domains(): JSX.Element {
       {list.data === undefined ? (
         <Loading what="domains" />
       ) : list.data.length === 0 ? (
-        <p>No domains yet.</p>
+        <div class="empty-state">No domains yet.</div>
       ) : (
         <Table label="Domains">
           <thead>
@@ -44,7 +44,7 @@ export function Domains(): JSX.Element {
           <tbody>
             {list.data.map((d) => (
               <tr key={d.name}>
-                <th scope="row">
+                <th scope="row" class="mono">
                   <a href={formatRoute({ view: 'domains', id: d.name })}>{d.name}</a>
                 </th>
                 <td>{d.kind === 'alias' ? `alias of ${d.aliasOf}` : d.kind}</td>
@@ -96,20 +96,25 @@ export function DomainDetail({ name }: { name: string }): JSX.Element {
         ) : null
       }
     >
-      <p>
-        <a href={formatRoute({ view: 'domains' })}>← All domains</a>
-      </p>
+      <div class="subbar">
+        <a class="back-link" href={formatRoute({ view: 'domains' })}>
+          ← All domains
+        </a>
+        {domain.data ? (
+          <span class="meta-inline">
+            <Badge kind="muted">{domain.data.kind}</Badge>
+            <span>
+              Tenant: <strong>{domain.data.tenant ?? 'none'}</strong>
+            </span>
+            {domain.data.catchAll ? (
+              <span>
+                Catch-all: <strong class="mono">{domain.data.catchAll}</strong>
+              </span>
+            ) : null}
+          </span>
+        ) : null}
+      </div>
       <ErrorText error={domain.error} />
-      {domain.data ? (
-        <p>
-          Kind <strong>{domain.data.kind}</strong>, tenant <strong>{domain.data.tenant ?? 'none'}</strong>
-          {domain.data.catchAll ? (
-            <>
-              , catch-all <strong>{domain.data.catchAll}</strong>
-            </>
-          ) : null}
-        </p>
-      ) : null}
       <DkimCard domain={name} manage={manage} onChange={records.reload} />
       <Card title="DNS records">
         <ErrorText error={records.error} />
@@ -210,9 +215,12 @@ export function DkimCard({
                 <td>
                   <Badge kind={k.state === 'active' ? 'ok' : k.state === 'pending' ? 'warn' : 'muted'}>{k.state}</Badge>
                 </td>
-                <td>{formatTime(k.createdAt)}</td>
+                <td class="tnum">{formatTime(k.createdAt)}</td>
                 <td class="mono">
-                  {k.record.name} <CopyButton text={k.record.value} label={`DKIM ${k.selector} record`} />
+                  <span class="copy-cell">
+                    <span class="break">{k.record.name}</span>
+                    <CopyButton text={k.record.value} label={`DKIM ${k.selector} record`} />
+                  </span>
                 </td>
                 {manage ? (
                   <td class="actions">
@@ -307,35 +315,44 @@ export function DomainWizard({ domain }: { domain: string | null }): JSX.Element
         domain !== null ? (
           <Loading what={domain} />
         ) : (
-          <form class="form" onSubmit={create}>
-            <label>
-              Domain name
-              <input name="name" required autofocus placeholder="example.com" autocapitalize="off" spellcheck={false} />
-            </label>
-            {access.operator ? (
+          <div class="card">
+            <form class="form" onSubmit={create}>
               <label>
-                Tenant
-                <select name="tenant">
-                  <option value="">None</option>
-                  {(tenants.data ?? []).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.id})
-                    </option>
-                  ))}
-                </select>
+                Domain name
+                <input
+                  name="name"
+                  required
+                  autofocus
+                  placeholder="example.com"
+                  autocapitalize="off"
+                  spellcheck={false}
+                />
               </label>
-            ) : null}
-            <button class="primary" type="submit" disabled={state.busy}>
-              Create domain
-            </button>
-          </form>
+              {access.operator ? (
+                <label>
+                  Tenant
+                  <select name="tenant">
+                    <option value="">None</option>
+                    {(tenants.data ?? []).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.id})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <button class="primary" type="submit" disabled={state.busy}>
+                Create domain
+              </button>
+            </form>
+          </div>
         )
       ) : null}
       {state.step === 'dkim' && state.domain ? (
-        <>
-          <p>
-            Generate a DKIM key so that mail sent as {state.domain} is signed. Its public key is one of the records to
-            publish next.
+        <div class="card">
+          <p class="lead">
+            Generate a DKIM key so that mail sent as <strong class="mono">{state.domain}</strong> is signed. Its public
+            key is one of the records to publish next.
           </p>
           <WizardKeys wizard={wizard} />
           <div class="buttons">
@@ -343,11 +360,13 @@ export function DomainWizard({ domain }: { domain: string | null }): JSX.Element
               Next: DNS records
             </button>
           </div>
-        </>
+        </div>
       ) : null}
       {state.step === 'records' ? (
-        <>
-          <p>Publish these records at your DNS host, then run the check. Changes can take up to the TTL to appear.</p>
+        <div class="card">
+          <p class="lead">
+            Publish these records at your DNS host, then run the check. Changes can take up to the TTL to appear.
+          </p>
           <RecordsTable records={state.records} />
           <div class="buttons">
             <button type="button" onClick={() => wizard.back()}>
@@ -357,10 +376,10 @@ export function DomainWizard({ domain }: { domain: string | null }): JSX.Element
               {state.busy ? 'Checking…' : 'Next: check DNS'}
             </button>
           </div>
-        </>
+        </div>
       ) : null}
       {state.step === 'doctor' && state.report ? (
-        <>
+        <div class="card">
           <DoctorTable report={state.report} />
           <div class="buttons">
             <button type="button" onClick={() => wizard.back()}>
@@ -379,13 +398,13 @@ export function DomainWizard({ domain }: { domain: string | null }): JSX.Element
               </button>
             )}
           </div>
-        </>
+        </div>
       ) : null}
       {state.step === 'done' && state.domain ? (
-        <div role="status">
+        <div class="card" role="status">
           <p>
-            <strong>{state.domain}</strong> is set up. Add accounts and aliases for it, and re-run the DNS check from
-            the domain page after any DNS change.
+            <strong class="mono">{state.domain}</strong> is set up. Add accounts and aliases for it, and re-run the DNS
+            check from the domain page after any DNS change.
           </p>
           <p class="buttons">
             <a class="button primary" href={formatRoute({ view: 'accounts' })}>

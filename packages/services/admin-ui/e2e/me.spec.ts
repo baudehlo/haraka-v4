@@ -55,7 +55,7 @@ test('self-service: app password, TOTP enrol and disable, password change', asyn
   await apps.getByLabel('Label').fill('after change')
   await apps.getByRole('button', { name: 'Create app password' }).click()
   await expect(apps.locator('[data-secret]')).toBeVisible()
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await signIn(page, user.name, 'changed-password')
   expect(errors).toEqual([])
 })

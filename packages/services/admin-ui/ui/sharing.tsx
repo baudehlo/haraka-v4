@@ -98,7 +98,7 @@ export function AccountSharingCard({ owner }: { owner: Principal }): JSX.Element
           <Loading what="access" />
         )
       ) : items.length === 0 ? (
-        <p>Nobody else has access.</p>
+        <p class="empty-inline muted">Nobody else has access.</p>
       ) : (
         <Table label="Access">
           <thead>
@@ -121,7 +121,7 @@ export function AccountSharingCard({ owner }: { owner: Principal }): JSX.Element
                   <td key={k}>{levelOf(k, s.rights[k]).label}</td>
                 ))}
                 <td>{SEND_LABELS[s.send ?? 'none']}</td>
-                <td>
+                <td class="actions">
                   <button
                     type="button"
                     class="small"
@@ -129,7 +129,7 @@ export function AccountSharingCard({ owner }: { owner: Principal }): JSX.Element
                     onClick={() => edit(s)}
                   >
                     Change
-                  </button>{' '}
+                  </button>
                   <ConfirmButton
                     label="Remove"
                     confirm={`Remove all access for ${granteeLabel(s)}?`}
@@ -197,16 +197,16 @@ export function AccountSharingCard({ owner }: { owner: Principal }): JSX.Element
           </select>
         </label>
         <ErrorText error={problem ?? action.error} />
-        <p>
+        <div class="buttons">
           <button class="primary" type="submit" disabled={action.busy}>
             Save access
-          </button>{' '}
+          </button>
           {draft.grantee === null ? null : (
             <button type="button" onClick={() => setDraft(fresh(shared))}>
               Cancel
             </button>
           )}
-        </p>
+        </div>
       </form>
       {list.data ? <SeenSetting account={account} seen={list.data.settings.seen} onSaved={list.reload} /> : null}
     </Card>

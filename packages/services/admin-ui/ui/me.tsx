@@ -16,18 +16,28 @@ export function Me(): JSX.Element {
   return (
     <Page title="My account">
       {me ? (
-        <dl class="fields">
-          <dt>Username</dt>
-          <dd>{me.name}</dd>
-          <dt>Addresses</dt>
-          <dd>{me.emails.join(', ')}</dd>
-          {me.roles?.length ? (
-            <>
-              <dt>Roles</dt>
-              <dd>{me.roles.join(', ')}</dd>
-            </>
-          ) : null}
-        </dl>
+        <div class="card">
+          <dl class="fields">
+            <dt>Username</dt>
+            <dd class="mono">{me.name}</dd>
+            <dt>Addresses</dt>
+            <dd class="mono break">{me.emails.join(', ')}</dd>
+            {me.roles?.length ? (
+              <>
+                <dt>Roles</dt>
+                <dd>
+                  <span class="badge-group">
+                    {me.roles.map((r) => (
+                      <Badge key={r} kind="muted">
+                        {r}
+                      </Badge>
+                    ))}
+                  </span>
+                </dd>
+              </>
+            ) : null}
+          </dl>
+        </div>
       ) : null}
       <ChangePassword />
       <TwoStep />
@@ -222,7 +232,7 @@ function Passkeys(): JSX.Element {
       <p class="muted">A passkey signs you in without a password; your device checks your fingerprint, face or PIN.</p>
       <ErrorText error={creds.error ?? action.error} />
       {keys.length === 0 ? (
-        <p>No passkeys.</p>
+        <p class="empty-inline muted">No passkeys.</p>
       ) : (
         <Table label="Passkeys">
           <thead>
@@ -237,9 +247,9 @@ function Passkeys(): JSX.Element {
             {keys.map((k) => (
               <tr key={k.id}>
                 <th scope="row">{k.label ?? 'passkey'}</th>
-                <td>{formatTime(k.createdAt)}</td>
-                <td>{k.lastUsedAt ? formatTime(k.lastUsedAt) : 'never'}</td>
-                <td>
+                <td class="tnum">{formatTime(k.createdAt)}</td>
+                <td class="tnum">{k.lastUsedAt ? formatTime(k.lastUsedAt) : 'never'}</td>
+                <td class="actions">
                   <ConfirmButton
                     label="Remove"
                     confirm={`Remove passkey ${k.label ?? ''}?`}

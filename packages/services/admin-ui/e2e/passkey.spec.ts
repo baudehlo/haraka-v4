@@ -27,7 +27,7 @@ test('passkey: add one, sign in with it without a password, remove it', async ({
   await card.getByLabel('Passkey label').fill('Virtual key')
   await card.getByRole('button', { name: 'Add a passkey' }).click()
   await expect(card.getByRole('table', { name: 'Passkeys' })).toContainText('Virtual key')
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
 
   // discoverable: no username typed
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
@@ -37,7 +37,7 @@ test('passkey: add one, sign in with it without a password, remove it', async ({
   await row.getByRole('button', { name: 'Remove' }).click()
   await row.getByRole('button', { name: 'Confirm' }).click()
   await expect(card.getByText('No passkeys.')).toBeVisible()
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await page.getByLabel('Username or email').fill(user.name)
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
   await expect(page.getByRole('alert')).toBeVisible()
