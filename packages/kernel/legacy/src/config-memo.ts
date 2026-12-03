@@ -37,6 +37,18 @@ export function stopLegacyConfigWatchers(dir?: string): void {
   }
 }
 
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function safeConfigPath(base: string, name: string): string {
+  if (path.isAbsolute(name)) return name
+  const resolved = path.resolve(base, name)
+  const rel = path.relative(base, resolved)
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`config name '${name}' escapes the config directory (${base})`)
+  }
+  return resolved
+}
+
 /** What haraka-config's get() hands out: a copy of plain data, so a caller may change it. */
 export function copyConfig(v: unknown): unknown {
   if (Buffer.isBuffer(v)) return Buffer.from(v)
@@ -45,7 +57,10 @@ export function copyConfig(v: unknown): unknown {
   const proto = Object.getPrototypeOf(v)
   if (proto !== Object.prototype && proto !== null) return v
   const out = Object.create(proto) as Record<string, unknown>
-  for (const k of Object.keys(v)) out[k] = copyConfig((v as Record<string, unknown>)[k])
+  for (const k of Object.keys(v)) {
+    if (FORBIDDEN_KEYS.has(k)) continue
+    out[k] = copyConfig((v as Record<string, unknown>)[k])
+  }
   return out
 }
 
@@ -69,6 +84,8 @@ export function memoizeConfigReads(config: object): void {
     const dirs = [this.root_path, this.overrides_path]
       .filter((d): d is string => d !== undefined)
       .map((d) => path.resolve(d))
+    // Validate relative config names before probing the filesystem or recording watchers
+    const files = dirs.map((d) => safeConfigPath(d, name))
     const track = (key?: string) => {
       let entry = watched.get(this)
       if (entry === undefined) {
@@ -84,10 +101,10 @@ export function memoizeConfigReads(config: object): void {
       process.env.HARAKA_JS_CONFIG ||
       process.env.WITHOUT_CONFIG_CACHE
     ) {
+      const value = get.apply(this, args)
       if (!options?.no_watch) track()
-      return get.apply(this, args)
+      return value
     }
-    const files = dirs.map((d) => path.resolve(d, name))
     const present = files.map((f) => (fs.existsSync(f) ? '1' : '0')).join('')
     const key = `${files.join('\0')}\0${type}\0${options ? JSON.stringify(options) : ''}`
     const hit = memo.get(key)
@@ -96,8 +113,8 @@ export function memoizeConfigReads(config: object): void {
       memo.delete(key)
       if (typeof cb === 'function') return cb(...r)
     }
-    track(key)
     const value = get.call(this, name, type, reloaded, options)
+    track(key)
     memo.set(key, { present, value })
     return copyConfig(value)
   }

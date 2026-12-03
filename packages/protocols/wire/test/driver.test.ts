@@ -263,13 +263,16 @@ describe('wire driver: plain TCP', () => {
     await c.until('HELLO')
     c.socket.pause()
     c.send('BIG 4000000\r\n')
-    await tick(800)
+    const stallDeadline = Date.now() + 3000
+    while (!lines.some((l) => l.includes('write stalled')) && Date.now() < stallDeadline) await tick(20)
     assert.ok(lines.some((l) => l.includes('write stalled')))
     c.socket.destroy()
     const c2 = await Client.connect(port)
     c2.send('BIG 200000\r\n')
     await c2.until((d) => d.endsWith(`${'x'.repeat(200_000)}\r\n`))
-    await tick(50)
+    const drainDeadline = Date.now() + 2000
+    while (!h.events.some((e) => 'transport' in e && e.transport === 'drained') && Date.now() < drainDeadline)
+      await tick(10)
     assert.ok(h.events.some((e) => 'transport' in e && e.transport === 'drained'))
     c2.socket.destroy()
     await listener.drain(100)
@@ -806,7 +809,8 @@ describe('wire helpers', () => {
 
   it('bounds unread replies by pausing event delivery on write backpressure (#3658)', async () => {
     let delivered = 0
-    const chunk = 'r'.repeat(65536)
+    const chunkSize = 262_144
+    const chunk = 'r'.repeat(chunkSize)
     const h = lineHandler({
       async onEvent(ev, conn) {
         if ('line' in ev) {
@@ -825,9 +829,15 @@ describe('wire helpers', () => {
     try {
       await c.until('HELLO')
       c.socket.pause()
-      // Pipeline 40 commands in one chunk: each reply writes 64 KiB, well past the 1 KiB writeHighWaterMark
+      // Pipeline 40 commands in one chunk: each reply writes 256 KiB (10 MiB total), saturating kernel + Node buffers
       c.send('PING\r\n'.repeat(40))
-      await tick(80)
+      const waitDeadline = Date.now() + 2000
+      let prev = -1
+      while (Date.now() < waitDeadline) {
+        await tick(25)
+        if (delivered > 0 && delivered === prev) break
+        prev = delivered
+      }
       assert.ok(
         delivered > 0 && delivered < 40,
         `expected event delivery paused under write backpressure, got ${delivered}`,
@@ -836,7 +846,7 @@ describe('wire helpers', () => {
       await tick(60)
       assert.equal(delivered, pausedAt, 'no more commands answered until the client reads')
       c.socket.resume()
-      await c.until((d) => d.length >= 40 * 65536, 5000)
+      await c.until((d) => d.length >= 40 * chunkSize, 5000)
       assert.equal(delivered, 40)
     } finally {
       c.socket.destroy()

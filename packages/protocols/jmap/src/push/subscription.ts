@@ -9,6 +9,7 @@ import { visible } from '../objects.ts'
 import { CAP } from '../protocol.ts'
 import { applyPatch, checkState, pick, SetResult } from '../standard.ts'
 import { fromBase64url } from './base64url.ts'
+import { checkP256Point } from './ece.ts'
 import type { JmapPrincipal } from '../protocol.ts'
 import type { Changed } from './hub.ts'
 import type { VapidKeys } from './vapid.ts'
@@ -18,6 +19,8 @@ import { type PushTarget, sendPush } from './webpush.ts'
 export const PUSH_PROPERTIES = ['id', 'deviceClientId', 'verificationCode', 'expires', 'types']
 
 const TYPE = 'PushSubscription'
+/** Default per-account cap on live PushSubscriptions to prevent outbound HTTP push amplification. */
+export const DEFAULT_MAX_PUSH_SUBSCRIPTIONS = 20
 
 export interface WebPushOptions {
   /** Pushes every account of the user's session, following its access (the server's channels do the same, SH17). */
@@ -27,6 +30,8 @@ export interface WebPushOptions {
   readonly maxAgeMs: number
   readonly allowHttp: boolean
   readonly now: () => number
+  /** Maximum live subscriptions per account (default 20). */
+  readonly maxSubscriptions?: number
   /** Seam for the push service HTTP call; default: public addresses and `allow` only. */
   readonly fetch?: typeof fetch
   readonly allow?: BlockList
@@ -38,9 +43,12 @@ function validKeys(v: unknown): { p256dh: string; auth: string } | null {
   if (v === undefined || v === null) return null
   if (!isObject(v) || typeof v.p256dh !== 'string' || typeof v.auth !== 'string') throw invalidProperties(['keys'])
   try {
-    if (fromBase64url(v.p256dh).length !== 65 || fromBase64url(v.auth).length !== 16) throw new Error('size')
+    const p256dh = fromBase64url(v.p256dh)
+    const auth = fromBase64url(v.auth)
+    checkP256Point(p256dh, 'p256dh')
+    if (auth.length !== 16) throw new Error('size')
   } catch {
-    throw invalidProperties(['keys'], 'p256dh must be a P-256 point and auth 16 octets, base64url')
+    throw invalidProperties(['keys'], 'p256dh must be a valid uncompressed P-256 point and auth 16 octets, base64url')
   }
   return { p256dh: v.p256dh, auth: v.auth }
 }
@@ -166,8 +174,15 @@ export class WebPush {
         TYPE,
         async (live) => {
           const out = new Map<string, Record<string, unknown> | null>()
+          const maxSubs = this.#opts.maxSubscriptions ?? DEFAULT_MAX_PUSH_SUBSCRIPTIONS
+          const nowMs = this.#opts.now()
+          let activeCount = 0
+          for (const s of live.values()) if (Date.parse(s.expires as string) > nowMs) activeCount++
+          for (const rawId of destroy) if (live.has(ctx.resolveId(rawId))) activeCount--
           for (const [cid, obj] of Object.entries(create))
             await result.each('create', cid, ctx, async () => {
+              if (activeCount >= maxSubs)
+                throw new SetError('overQuota', `at most ${maxSubs} push subscriptions per account`)
               const unknown = Object.keys(obj).filter(
                 (k) => !['deviceClientId', 'url', 'keys', 'expires', 'types'].includes(k),
               )
@@ -196,6 +211,7 @@ export class WebPush {
                 verificationCode: null,
                 expectedCode: code,
               })
+              activeCount++
               ctx.createdIds.set(cid, id)
               verify.push({ id, target: { url: url.href, ...(keys ? { keys } : {}) }, code })
               result.created[cid] = { id, expires: iso(expires) }

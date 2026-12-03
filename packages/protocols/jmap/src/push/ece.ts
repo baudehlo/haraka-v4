@@ -149,6 +149,19 @@ function webPushIkm(ecdhSecret: Uint8Array, auth: Uint8Array, uaPublic: Uint8Arr
   return expand(prkKey, Buffer.concat([enc.encode('WebPush: info\0'), uaPublic, asPublic]), 32)
 }
 
+export function checkP256Point(point: Uint8Array, what = 'p256dh'): void {
+  if (point.length !== POINT_BYTES || point[0] !== 4)
+    throw new RangeError(`${what} must be a 65-octet uncompressed P-256 point`)
+  // Verify the point actually lies on P-256 (RFC 8291 §7) using ECDH public-key validation
+  const ecdh = createECDH('prime256v1')
+  ecdh.generateKeys()
+  try {
+    ecdh.computeSecret(point)
+  } catch {
+    throw new RangeError(`${what} is not a valid point on P-256`)
+  }
+}
+
 function checkPoint(point: Uint8Array, what: string): void {
   if (point.length !== POINT_BYTES || point[0] !== 4)
     throw new RangeError(`${what} must be a 65-octet uncompressed P-256 point`)

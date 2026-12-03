@@ -288,4 +288,109 @@ describe('wire driver: COMPRESS=DEFLATE (RFC 4978)', () => {
     assert.equal(d.ended, true)
     await s.close()
   })
+  it('aborts a raw-DEFLATE decompression bomb with bounded memory while allowing legitimate compressible traffic', async () => {
+    // 1. Decompression bomb: ~50 KiB compressed zeros -> 50 MiB uncompressed (production 1 MiB readHighWaterMark)
+    const bomb = zlib.deflateRawSync(Buffer.alloc(50 * 1024 * 1024), { level: 9 })
+    assert.ok(bomb.length < 64 * 1024, `expected compact bomb, got ${bomb.length} bytes`)
+    const s = await serve({
+      backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
+    })
+    let inflatedBytes = 0
+    const origPush = LineEngine.prototype.push
+    LineEngine.prototype.push = function (bytes: Uint8Array) {
+      inflatedBytes += bytes.byteLength
+      return origPush.call(this, bytes)
+    }
+    try {
+      const c = await Peer.connect(s.port)
+      await c.until('HELLO\r\n')
+      await c.compress()
+      c.socket.write(bomb)
+      await c.closed
+      await tick(20)
+      assert.ok(inflatedBytes < 2 * 1024 * 1024, `decompression bomb inflated ${inflatedBytes} bytes before aborting`)
+      assert.ok(
+        s.lines.some((l) => /decompression bomb/i.test(l) && l.includes(`[${s.conns[0]?.id}]`)),
+        s.lines.join('\n'),
+      )
+    } finally {
+      LineEngine.prototype.push = origPush
+      await s.close()
+    }
+
+    // 2. Legitimate highly-compressible IMAP-style traffic (200 KiB repeated ASCII text) succeeds
+    const s2 = await serve({
+      backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
+    })
+    const c2 = await Peer.connect(s2.port)
+    try {
+      await c2.until('HELLO\r\n')
+      await c2.compress()
+      const line = 'hello world '.repeat(20)
+      const payload = `${line}\r\n`.repeat(850) // ~205 KiB repeated ASCII
+      assert.ok(payload.length > 200 * 1024)
+      c2.send(payload)
+      c2.send('DONE\r\n')
+      await c2.until('echo DONE\r\n', 5000)
+      assert.equal(c2.text.split('\r\n').filter((l) => l === `echo ${line}`).length, 850)
+      c2.send('CLOSE\r\n')
+      await c2.closed
+    } finally {
+      c2.socket.destroy()
+      await s2.close()
+    }
+  })
+
+  it('aborts a decompression bomb hidden in pending bytes behind COMPRESS and slides the ratio window', async () => {
+    const lineBomb = zlib.deflateRawSync(Buffer.from(`${'0'.repeat(1022)}\r\n`.repeat(20 * 1024)), { level: 9 })
+    const s = await serve({
+      backpressure: { readHighWaterMark: 1 << 20, writeHighWaterMark: 1 << 20, corkPerTurn: true },
+    })
+    const c = await Peer.connect(s.port)
+    try {
+      await c.until('HELLO\r\n')
+      // Send COMPRESS PENDING followed immediately by the bomb in the same TCP write (pending bytes path)
+      c.socket.write(Buffer.concat([Buffer.from('COMPRESS PENDING\r\n'), lineBomb]))
+      await c.closed
+      await tick(20)
+      assert.ok(
+        s.lines.some((l) => /decompression bomb/i.test(l) && l.includes(`[${s.conns[0]?.id}]`)),
+        s.lines.join('\n'),
+      )
+    } finally {
+      c.socket.destroy()
+      await s.close()
+    }
+
+    // Sliding window: early incompressible traffic cannot mask a later bomb
+    const s2 = await serve({
+      backpressure: {
+        readHighWaterMark: 1 << 20,
+        writeHighWaterMark: 1 << 20,
+        corkPerTurn: true,
+        inflateMinBytes: 64 * 1024,
+        maxInflateRatio: 50,
+      },
+    })
+    const c2 = await Peer.connect(s2.port)
+    try {
+      await c2.until('HELLO\r\n')
+      await c2.compress()
+      // Send > 256 KiB (windowCap = 4 * 64 KiB) of incompressible random base64 lines first
+      const randomLines = Array.from({ length: 400 }, () => crypto.randomBytes(512).toString('base64'))
+      c2.send(`${randomLines.join('\r\n')}\r\n`)
+      await c2.until(`echo ${randomLines.at(-1)}\r\n`, 5000)
+      // Now send a bomb — the halved window still catches it
+      c2.socket.write(lineBomb)
+      await c2.closed
+      await tick(20)
+      assert.ok(
+        s2.lines.some((l) => /decompression bomb/i.test(l) && l.includes(`[${s2.conns[0]?.id}]`)),
+        s2.lines.join('\n'),
+      )
+    } finally {
+      c2.socket.destroy()
+      await s2.close()
+    }
+  })
 })

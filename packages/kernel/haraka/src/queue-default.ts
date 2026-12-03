@@ -5,7 +5,9 @@ import type { QueueReceipt } from '@haraka/smtp'
 import type { DeliveryRules } from './smtp/session.ts'
 import type { SmtpSession, SmtpTransaction } from './smtp/state.ts'
 
-/** Transaction notes as JSON (01 §10 C3): what does not survive JSON (functions, sockets, cycles) is dropped. */
+const FORBIDDEN_NOTE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** Transaction notes as JSON (01 §10 C3): non-JSON values, cycles, and prototype-polluting keys are dropped. */
 export function jsonNotes(notes: Record<string, unknown>): Record<string, JsonValue> {
   let hasKey = false
   for (const _ in notes) {
@@ -14,7 +16,8 @@ export function jsonNotes(notes: Record<string, unknown>): Record<string, JsonVa
   }
   if (!hasKey) return {}
   const seen = new WeakSet<object>()
-  const text = JSON.stringify(notes, (_k, v: unknown) => {
+  const text = JSON.stringify(notes, (k, v: unknown) => {
+    if (FORBIDDEN_NOTE_KEYS.has(k)) return undefined
     if (typeof v === 'function' || typeof v === 'symbol' || typeof v === 'bigint') return undefined
     if (typeof v === 'object' && v !== null) {
       if (seen.has(v)) return undefined

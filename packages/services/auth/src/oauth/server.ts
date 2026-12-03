@@ -142,7 +142,7 @@ export function validRedirectUri(uri: string): boolean {
   } catch {
     return false
   }
-  if (u.hash) return false
+  if (u.hash || u.username || u.password) return false
   if (u.protocol === 'https:') return true
   if (u.protocol === 'http:') return LOOPBACK.has(u.hostname)
   return !['javascript:', 'data:', 'file:', 'vbscript:', 'blob:', 'about:', 'ws:', 'wss:'].includes(u.protocol)
@@ -157,7 +157,7 @@ function redirectMatches(registered: readonly string[], given: string): boolean 
   } catch {
     return false
   }
-  if (g.protocol !== 'http:' || !LOOPBACK.has(g.hostname)) return false
+  if (g.protocol !== 'http:' || !LOOPBACK.has(g.hostname) || g.hash || g.username || g.password) return false
   return registered.some((r) => {
     const u = new URL(r)
     return u.protocol === 'http:' && u.hostname === g.hostname && u.pathname === g.pathname && u.search === g.search

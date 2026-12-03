@@ -127,9 +127,15 @@ export class LineEngine implements Engine<string, LineEvent> {
         return [w('x'.repeat(Number(arg)))]
       case 'CLOSE':
         return [w('BYE'), { type: 'close' }]
-      case 'COMPRESS':
+      case 'COMPRESS': {
         if (arg === undefined) return [{ type: 'compress', algorithm: 'deflate' }, { type: 'close' }]
+        if (arg === 'PENDING') {
+          const pending = Buffer.from(this.#buf, 'latin1')
+          this.#buf = ''
+          return [w('DEFLATE'), { type: 'compress', algorithm: 'deflate', pending }]
+        }
         return [w('DEFLATE'), { type: 'compress', algorithm: 'deflate' }]
+      }
       default:
         return [{ type: 'event', event: { line } }]
     }

@@ -4,6 +4,9 @@ import { splitDetail, toAddress } from './address.ts'
 import type { DeliverHooks, LocalDelivery, LocalRecipient, RecipientOutcome } from './index.ts'
 import { deferred, fromRefusal, rejected, UNKNOWN_USER } from './replies.ts'
 
+/** Default cap on total visited addresses/principals per recipient expansion (blocks DAG & fan-out bombs). */
+export const DEFAULT_MAX_EXPANDED = 1000
+
 export interface ResolveOptions {
   readonly directory: DirectoryBackend
   readonly kernel: HookKernel<DeliverHooks> | undefined
@@ -11,6 +14,8 @@ export interface ResolveOptions {
   readonly detailSeparator: string
   /** Alias, list and forward hops before a branch is refused as a loop (RFC 3463 X.4.6). */
   readonly maxDepth: number
+  /** Maximum total addresses/principals visited per recipient expansion (default 1000). */
+  readonly maxExpanded?: number
 }
 
 /** Where one queue recipient ends up after alias, list and forward expansion. */
@@ -47,14 +52,28 @@ export class Resolver {
 
   async expand(rcpt: Address): Promise<Expansion> {
     const out: Expansion = { locals: new Map(), forwards: new Set(), failures: [] }
-    await this.#address(rcpt.address, 0, new Set(), out)
+    const limit = this.#o.maxExpanded ?? DEFAULT_MAX_EXPANDED
+    const state = { visited: new Set<string>(), exceeded: false, limit }
+    await this.#address(rcpt.address, 0, state, out)
+    if (state.exceeded) {
+      out.locals.clear()
+      out.forwards.clear()
+      out.failures.length = 0
+      out.failures.push(rejected(550, '5.4.6', `<${rcpt.address}>: alias expansion limit (${limit}) exceeded`))
+    }
     return out
   }
 
-  async #address(address: string, depth: number, seen: Set<string>, out: Expansion): Promise<void> {
+  async #address(
+    address: string,
+    depth: number,
+    state: { readonly visited: Set<string>; exceeded: boolean; readonly limit: number },
+    out: Expansion,
+  ): Promise<void> {
+    if (state.exceeded) return
     const key = address.toLowerCase()
-    if (seen.has(key)) {
-      this.#log.info(`${address}: already expanded on this branch, skipped`)
+    if (state.visited.has(key)) {
+      this.#log.info(`${address}: already expanded, skipped`)
       return
     }
     if (depth > this.#o.maxDepth) {
@@ -62,7 +81,12 @@ export class Resolver {
       out.failures.push(rejected(550, '5.4.6', `<${address}>: alias expansion too deep (loop?)`))
       return
     }
-    const branch = new Set(seen).add(key)
+    if (state.visited.size >= state.limit) {
+      this.#log.warn(`${address}: expansion exceeded limit of ${state.limit}`)
+      state.exceeded = true
+      return
+    }
+    state.visited.add(key)
     const found = await this.#lookup(toAddress(address))
     if ('refusal' in found) {
       out.failures.push(found.refusal)
@@ -71,16 +95,16 @@ export class Resolver {
     const { resolution, detail } = found
     switch (resolution.type) {
       case 'principal':
-        return this.#principal(toAddress(address), resolution, detail ?? resolution.detail, depth, branch, out)
+        return this.#principal(toAddress(address), resolution, detail ?? resolution.detail, depth, state, out)
       case 'alias':
-        for (const t of resolution.targets) await this.#address(t, depth + 1, branch, out)
+        for (const t of resolution.targets) await this.#address(t, depth + 1, state, out)
         return
       case 'list':
-        for (const t of resolution.members) await this.#address(t, depth + 1, branch, out)
+        for (const t of resolution.members) await this.#address(t, depth + 1, state, out)
         return
       case 'forward': {
-        for (const t of resolution.targets) await this.#address(t, depth + 1, branch, out)
-        if (!resolution.keepCopy) return
+        for (const t of resolution.targets) await this.#address(t, depth + 1, state, out)
+        if (!resolution.keepCopy || state.exceeded) return
         const owner = await this.#o.directory.lookup(address, this.#signal)
         if (owner)
           return this.#principal(
@@ -88,7 +112,7 @@ export class Resolver {
             { type: 'principal', principal: owner, detail: null },
             null,
             depth,
-            branch,
+            state,
             out,
           )
         out.failures.push(UNKNOWN_USER(address))
@@ -156,15 +180,16 @@ export class Resolver {
     resolution: Extract<AddressResolution, { type: 'principal' }>,
     detail: string | null,
     depth: number,
-    seen: Set<string>,
+    state: { readonly visited: Set<string>; exceeded: boolean; readonly limit: number },
     out: Expansion,
   ): Promise<void> {
+    if (state.exceeded) return
     const p = resolution.principal
     if (p.disabled) {
       out.failures.push(rejected(550, '5.2.1', `<${address.address}>: mailbox disabled`))
       return
     }
-    if (p.account === null) return this.#members(address, p, depth, seen, out)
+    if (p.account === null) return this.#members(address, p, depth, state, out)
     if (out.locals.has(p.account)) {
       this.#log.info(`${address.address}: account ${p.account} already gets a copy`)
       return
@@ -173,7 +198,13 @@ export class Resolver {
   }
 
   /** A group or list principal without a mailbox of its own: its members get the copy. */
-  async #members(address: Address, p: Principal, depth: number, seen: Set<string>, out: Expansion): Promise<void> {
+  async #members(
+    address: Address,
+    p: Principal,
+    depth: number,
+    state: { readonly visited: Set<string>; exceeded: boolean; readonly limit: number },
+    out: Expansion,
+  ): Promise<void> {
     if (!p.members?.length) {
       out.failures.push(UNKNOWN_USER(address.address))
       return
@@ -183,20 +214,27 @@ export class Resolver {
       return
     }
     for (const id of p.members) {
+      if (state.exceeded) return
+      const pKey = `principal:${id}`
+      if (state.visited.has(pKey)) continue
+      if (state.visited.size >= state.limit) {
+        this.#log.warn(`${address.address}: group expansion exceeded limit of ${state.limit}`)
+        state.exceeded = true
+        return
+      }
+      state.visited.add(pKey)
       const member = await this.#o.directory.principal(id, this.#signal)
       if (member === null) {
         this.#log.warn(`${address.address}: member ${id} does not exist`)
         continue
       }
-      if (seen.has(`principal:${id}`)) continue
-      const next = new Set(seen).add(`principal:${id}`)
       const memberAddress = toAddress(member.emails[0] ?? address.address)
       await this.#principal(
         memberAddress,
         { type: 'principal', principal: member, detail: null },
         null,
         depth + 1,
-        next,
+        state,
         out,
       )
     }
