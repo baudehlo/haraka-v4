@@ -69,16 +69,16 @@ export async function createIpcNotifierHub(opts: {
   const server = net.createServer((socket) => {
     const accounts = new Set<string>()
     sockets.add(socket)
-    socket.on(
-      'data',
-      lineSplitter((line) => {
-        try {
-          handle(socket, accounts, JSON.parse(line) as ClientFrame)
-        } catch {
-          socket.destroy()
-        }
-      }),
-    )
+    const split = lineSplitter((line) => {
+      handle(socket, accounts, JSON.parse(line) as ClientFrame)
+    })
+    socket.on('data', (chunk: Buffer) => {
+      try {
+        split(chunk)
+      } catch {
+        socket.destroy()
+      }
+    })
     socket.on('error', ignore)
     socket.on('close', () => {
       sockets.delete(socket)
@@ -89,6 +89,7 @@ export async function createIpcNotifierHub(opts: {
     server.once('error', reject)
     server.listen(socketPath, resolve)
   })
+  await fsp.chmod(socketPath, 0o600)
   return {
     socketPath,
     async close() {
@@ -126,13 +127,16 @@ export function createIpcNotifier(opts: IpcNotifierOptions): Notifier {
     (socket) => {
       for (const account of subs.accounts()) socket.write(frame({ t: 'sub', account }))
       outbox.flush(socket)
-      return lineSplitter((line) => {
+      const split = lineSplitter((line) => {
+        onFrame(JSON.parse(line) as HubFrame)
+      })
+      return (chunk: Buffer) => {
         try {
-          onFrame(JSON.parse(line) as HubFrame)
+          split(chunk)
         } catch {
           socket.destroy()
         }
-      })
+      }
     },
     opts,
   )

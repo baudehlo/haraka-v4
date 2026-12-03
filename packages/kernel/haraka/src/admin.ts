@@ -30,7 +30,11 @@ function compile(path: string): (p: string) => Record<string, string> | null {
   return (p) => {
     const m = re.exec(p)
     if (m === null) return null
-    return Object.fromEntries(names.map((n, i) => [n, decodeURIComponent(m[i + 1] as string)]))
+    try {
+      return Object.fromEntries(names.map((n, i) => [n, decodeURIComponent(m[i + 1] as string)]))
+    } catch {
+      return null
+    }
   }
 }
 

@@ -13,10 +13,14 @@ const segments = (ptr: string): string[] =>
     .split('/')
     .map((s) => s.replaceAll('~1', '/').replaceAll('~0', '~'))
 
-/** The object holding the last segment, or null when a parent is missing or not an object. */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** The object holding the last segment, or null when a segment is unsafe or a parent is missing or not an object. */
 function parentOf(target: Obj, path: readonly string[]): Obj | null {
+  if (path.some((seg) => UNSAFE_KEYS.has(seg))) return null
   let obj = target
   for (const seg of path.slice(0, -1)) {
+    if (!Object.hasOwn(obj, seg)) return null
     const next = obj[seg]
     if (typeof next !== 'object' || next === null || Array.isArray(next)) return null
     obj = next as Obj
@@ -32,7 +36,7 @@ export function setIfAbsent(target: Obj, ptr: string, value: unknown): void {
   const path = segments(ptr)
   const parent = parentOf(target, path)
   const last = path.at(-1) as string
-  if (parent && !(last in parent)) parent[last] = value
+  if (parent && !Object.hasOwn(parent, last)) parent[last] = value
 }
 
 /** A PatchObject (JSCalendar §1.5.9) applied to a copy; null removes. */

@@ -29,14 +29,16 @@ describe('RESP2', () => {
 })
 
 describe('link helpers', () => {
-  it('splits lines across chunks and multi-byte characters', () => {
+  it('splits lines across chunks and multi-byte characters, and refuses an unbounded line', () => {
     const lines: string[] = []
-    const split = lineSplitter((l) => lines.push(l))
+    const split = lineSplitter((l) => lines.push(l), 16)
     const bytes = Buffer.from('ä1\n\nb', 'utf8')
     split(bytes.subarray(0, 1))
     split(bytes.subarray(1))
     split(Buffer.from('2\n'))
     assert.deepEqual(lines, ['ä1', 'b2'])
+    assert.throws(() => split(Buffer.from('x'.repeat(17))), /line too long/)
+    assert.throws(() => lineSplitter(() => undefined, 8)(Buffer.from(`${'y'.repeat(9)}\n`)), /line too long/)
   })
 
   it('queues while down, drops the oldest beyond the limit, flushes in order', () => {

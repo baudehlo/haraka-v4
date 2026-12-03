@@ -1,6 +1,6 @@
 import http from 'node:http'
 import { listenTcp } from '@haraka/wire'
-import type { HttpMount } from 'haraka'
+import { type HttpMount, parseRequestUrl } from 'haraka'
 
 export interface ResponderListener {
   readonly port: number
@@ -16,9 +16,14 @@ export async function listenForChallenges(address: string, responder: HttpMount)
   if (!m) throw new Error(`onboard.ini [acme] listen: expected host:port, got ${address}`)
   const host = (m[1] ?? m[2]) as string
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+    const url = parseRequestUrl(req.url, req.headers.host, false)
+    if (url === null) {
+      res.writeHead(400).end()
+      return
+    }
     if (!url.pathname.startsWith(`${responder.prefix}/`) && url.pathname !== responder.prefix) {
-      res.writeHead(301, { location: `https://${url.hostname}${url.pathname}${url.search}` }).end()
+      const targetPath = `/${url.pathname.replace(/^\/+/, '')}`
+      res.writeHead(301, { location: `https://${url.hostname}${targetPath}${url.search}` }).end()
       return
     }
     try {

@@ -322,18 +322,48 @@ describe('store processes', () => {
     }
   })
 
-  it('runs in process with a group-commit window', async () => {
+  it('runs in process with a group-commit window, restricts socket permissions and guards RPC frames/methods', async () => {
     const dir = tmp()
+    const sock = path.join(dir, 's.sock')
     const stop = await runStoreProcess({
       dir,
-      socket: path.join(dir, 's.sock'),
+      socket: sock,
       index: 0,
       count: 1,
       groupCommitMs: 1,
       fullfsync: true,
     })
-    await stop()
-    fs.rmSync(dir, { recursive: true })
+    try {
+      assert.equal(fs.statSync(sock).mode & 0o777, 0o600)
+      const { FrameReader } = await import('../src/rpc.ts')
+      const reader = new FrameReader(64)
+      const bad = Buffer.alloc(8)
+      bad.writeUInt32BE(100, 0)
+      bad.writeUInt32BE(0, 4)
+      assert.throws(() => reader.push(bad, () => undefined), /frame too large/)
+      // Unknown or prototype method name over the socket must return an RPC error, not invoke inherited Object methods.
+      const net = await import('node:net')
+      const reply = await new Promise<string>((resolve, reject) => {
+        const client = net.connect(sock)
+        const frames = new FrameReader()
+        client.on('data', (c: Buffer) => {
+          frames.push(c, (h) => {
+            client.destroy()
+            resolve(h)
+          })
+        })
+        client.once('error', reject)
+        const payload = Buffer.from(JSON.stringify({ id: 1, a: null, m: 'constructor', p: [] }))
+        const head = Buffer.alloc(8)
+        head.writeUInt32BE(payload.length, 0)
+        head.writeUInt32BE(0, 4)
+        client.write(Buffer.concat([head, payload]))
+      })
+      assert.match(reply, /"err"/)
+    } finally {
+      await stop()
+      fs.rmSync(dir, { recursive: true })
+    }
   })
 
   it('a killed store process is restarted; calls in flight fail, the next ones reconnect', () =>

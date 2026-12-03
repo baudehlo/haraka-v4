@@ -77,11 +77,24 @@ export function reverseName(ip: string): string {
   return `${[...groups.map((g) => g.padStart(4, '0')).join('')].reverse().join('.')}.ip6.arpa`
 }
 
-/** The host is `mta-sts.<domain>` for a domain the request names: public addresses only, no redirects. */
+const MAX_POLICY_BYTES = 65_536
+
+/** The host is `mta-sts.<domain>` for a domain the request names: public addresses only, no redirects, 64 KiB cap. */
 export const defaultFetchPolicy: PolicyFetcher = async (url, signal) => {
   try {
     const res = await publicFetch(url, { signal: signal as AbortSignal })
-    return { status: res.status, body: (await res.text()).slice(0, 65_536) }
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+      const keep = chunk.subarray(0, MAX_POLICY_BYTES - size)
+      chunks.push(keep)
+      size += keep.byteLength
+      if (size >= MAX_POLICY_BYTES) {
+        await res.body?.cancel()
+        break
+      }
+    }
+    return { status: res.status, body: Buffer.concat(chunks).toString('utf8') }
   } catch {
     return null
   }

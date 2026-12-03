@@ -59,14 +59,20 @@ export function keepConnected(
   }
 }
 
-/** Splits a byte stream into newline-terminated UTF-8 lines. */
-export function lineSplitter(onLine: (line: string) => void): (chunk: Buffer) => void {
+const DEFAULT_MAX_LINE = 256 * 1024
+
+/** Splits a byte stream into newline-terminated UTF-8 lines; throws if a line exceeds `maxChars`. */
+export function lineSplitter(onLine: (line: string) => void, maxChars = DEFAULT_MAX_LINE): (chunk: Buffer) => void {
   const decoder = new StringDecoder('utf8')
   let rest = ''
   return (chunk) => {
     const lines = (rest + decoder.write(chunk)).split('\n')
     rest = lines.pop() as string
-    for (const line of lines) if (line) onLine(line)
+    if (rest.length > maxChars) throw new Error(`ipc line too long (> ${maxChars})`)
+    for (const line of lines) {
+      if (line.length > maxChars) throw new Error(`ipc line too long (> ${maxChars})`)
+      if (line) onLine(line)
+    }
   }
 }
 

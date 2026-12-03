@@ -86,6 +86,8 @@ describe('cookie sessions', () => {
       web.verifyRequest(req('POST', '/jmap/api', { headers: { cookie, ...headers } }))
     const noToken = await post({ origin: ORIGIN })
     assert.equal(!noToken.ok && noToken.response.status, 403)
+    const upgradeBypass = await post({ origin: ORIGIN, upgrade: 'websocket' })
+    assert.equal(!upgradeBypass.ok && upgradeBypass.response.status, 403)
     assert.equal((await post({ origin: ORIGIN, 'x-csrf-token': 'wrong' })).ok, false)
     assert.equal((await post({ origin: 'https://evil.example', 'x-csrf-token': csrf })).ok, false)
     assert.equal((await post({ 'sec-fetch-site': 'cross-site', 'x-csrf-token': csrf })).ok, false)

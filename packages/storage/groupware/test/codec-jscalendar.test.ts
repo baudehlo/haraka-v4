@@ -923,4 +923,29 @@ describe('conversion edge cases', () => {
     )
     assert.match(out, /BEGIN:VLOCATION\r\nJSID:k\r\nNAME:Hall\r\nUID:u9\r\nEND:VLOCATION/)
   })
+
+  it('refuses prototype-polluting pointers in JSPROP and applyPatch', () => {
+    try {
+      convert(
+        ical(
+          'BEGIN:VEVENT',
+          'UID:proto-test',
+          'DTSTART:20240601T100000Z',
+          'JSPROP;JSPTR="__proto__/pollutedJsprop":true',
+          'JSPROP;JSPTR="constructor/prototype/pollutedCtor":true',
+          'END:VEVENT',
+        ),
+      )
+      assert.equal(({} as Record<string, unknown>).pollutedJsprop, undefined)
+      assert.equal(({} as Record<string, unknown>).pollutedCtor, undefined)
+      assert.throws(() => applyPatch(base, { '__proto__/pollutedPatch': true }), /unsafe|parent/)
+      assert.throws(() => applyPatch(base, { 'constructor/prototype/pollutedPatch': true }), /unsafe|parent/)
+      assert.throws(() => applyPatch(base, JSON.parse('{"__proto__":{"pollutedPatch":true}}')), /unsafe|parent/)
+      assert.equal(({} as Record<string, unknown>).pollutedPatch, undefined)
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).pollutedJsprop
+      delete (Object.prototype as Record<string, unknown>).pollutedCtor
+      delete (Object.prototype as Record<string, unknown>).pollutedPatch
+    }
+  })
 })
