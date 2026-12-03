@@ -137,9 +137,41 @@ test('design system: unified control scale, integer headings, no horizontal over
   await expect(page.locator('.login-logo')).toBeVisible()
   await checkScreen('login-1440')
 
+  const checkAvatarContrast = async (name: string) => {
+    const ratios = await page.evaluate(() => {
+      const parseRgb = (s: string): [number, number, number] => {
+        const m = s.match(/rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)/)
+        if (!m) return [0, 0, 0]
+        return [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255]
+      }
+      const lum = ([r, g, b]: [number, number, number]) => {
+        const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+      }
+      const avatars = Array.from(document.querySelectorAll('.avatar:not(.photo)')).filter(
+        (el) => (el as HTMLElement).offsetParent !== null,
+      )
+      return avatars.map((el) => {
+        const cs = getComputedStyle(el)
+        const l1 = lum(parseRgb(cs.color))
+        const l2 = lum(parseRgb(cs.backgroundColor))
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+        return { text: el.textContent?.trim() ?? '', fg: cs.color, bg: cs.backgroundColor, ratio }
+      })
+    })
+    expect(ratios.length, `${name}: expected visible avatars`).toBeGreaterThan(0)
+    for (const a of ratios) {
+      expect(
+        a.ratio,
+        `${name}: avatar "${a.text}" contrast ${a.ratio.toFixed(2)}:1 (${a.fg} on ${a.bg})`,
+      ).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+
   // 2. Mail list (light, 1440x900)
   await login(page)
   const mailMetrics = await checkScreen('mail-1440-light')
+  await checkAvatarContrast('mail-1440-light')
   // Distinct non-avatar/non-rail button heights on Mail should stay tight (28/32/36)
   const stdHeights = new Set(
     mailMetrics.allButtons
@@ -172,6 +204,7 @@ test('design system: unified control scale, integer headings, no horizontal over
   await expect(rows(page).first()).toBeVisible()
   expect(await bg(page)).toBe('rgb(20, 23, 30)')
   await checkScreen('mail-1440-dark')
+  await checkAvatarContrast('mail-1440-dark')
 
   // 7. Narrow desktop viewport (900x800, dark & light)
   await page.setViewportSize({ width: 900, height: 800 })

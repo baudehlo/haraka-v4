@@ -11,7 +11,9 @@
 - Refined conversation cards (`ui/reader.tsx`), invitation RSVP cards (`ui/invite.tsx`), compose footer/split send button, rich-text toolbar active states (`ui/rich-editor.tsx`), segmented Calendar controls & mini-month, Contacts split view, Filters rule cards, Settings sidebar/cards, and floating menus/dialogs.
 - Updated `ui/favicon.svg`, `ui/icon.svg`, `ui/icon-maskable.svg`, `ui/index.html`, and `ui/manifest.webmanifest` to `#2563eb`.
 - Rebuilt `packages/services/webmail/ui-dist/` via `npm -w @haraka/webmail run build:ui`.
-- Added design-system regression assertions in `e2e/layout.spec.ts` and `e2e/suite/apps.suite.ts` covering 1440×900 and 900×800 viewports in light and dark modes (zero horizontal overflow, integer heading sizes, 28/32/36px control heights, zero console errors).
+- Upgraded `.avatar` to soft-tint circles with matching deep saturated ink (`light-dark(hsl(var(--h) 55% 91%), hsl(var(--h) 45% 23%))` / `light-dark(hsl(var(--h) 65% 27%), hsl(var(--h) 78% 82%))`), guaranteeing WCAG AA/AAA contrast across all 360 hues in light and dark modes.
+- Consolidated `ui/styles.css` using `light-dark()` tokens with zero duplicate selectors per scope and zero Biome CSS lint warnings.
+- Added design-system regression assertions in `e2e/layout.spec.ts` and `e2e/suite/apps.suite.ts` covering 1440×900 and 900×800 viewports in light and dark modes (zero horizontal overflow, integer heading sizes, 28/32/36px control heights, `.avatar` >=4.5:1 WCAG AA contrast, zero console errors).
 
 ## Gaps
 

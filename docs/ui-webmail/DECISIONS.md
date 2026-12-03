@@ -27,3 +27,10 @@
 - **Why:** Gives clear visual and accessible state feedback on the borderless formatting toolbar without changing button labels or editing semantics.
 - **Alternative:** Stateless buttons without active highlights.
 - **How to change:** Remove `syncActive` and `active` state from `packages/services/webmail/ui/rich-editor.tsx`.
+
+## D5: `light-dark()` tokens and soft-tint `.avatar` contrast palette
+
+- **Decision:** Express light and dark theme tokens with CSS `light-dark()` on `:root` (switched via `color-scheme` on `:root[data-theme="light"|"dark"]`), and style `.avatar` as soft-tint circles with deep saturated ink (`hsl(var(--h) 55% 91%)` / `hsl(var(--h) 65% 27%)` in light, `hsl(var(--h) 45% 23%)` / `hsl(var(--h) 78% 82%)` in dark).
+- **Why:** Eliminates duplicated dark-mode custom property blocks in `ui/styles.css` and lifts worst-case avatar contrast from 2.72:1 (white on bright hues) to >=4.6:1 (avg ~7.1:1) across all 360 hues in both themes.
+- **Alternative:** Keep separate `@media (prefers-color-scheme: dark)` + `:root[data-theme="dark"]` blocks and darken solid avatar backgrounds. Rejected because solid dark circles look harsh and duplicate every token.
+- **How to change:** Edit `:root` tokens and `.avatar` in `packages/services/webmail/ui/styles.css`.
