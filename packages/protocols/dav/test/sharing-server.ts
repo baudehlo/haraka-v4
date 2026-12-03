@@ -1,11 +1,19 @@
 import type { DirectoryBackend } from '@haraka/auth'
 import { directoryServiceRef } from '@haraka/auth'
-import type { AccountId, Grantee, PrincipalId, Rights, TenantId } from '@haraka/core'
+import {
+  type AccountId,
+  clockServiceRef,
+  type Grantee,
+  type PrincipalId,
+  type Rights,
+  type TenantId,
+} from '@haraka/core'
 import type { CollectionKind } from '@haraka/groupware'
 import { type Actor, type SendRight, type SharingService, sharingServiceRef } from '@haraka/store'
 import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
 import { type Started, start } from '../../../kernel/haraka/test/support.ts'
 import { parseXml, type XmlElement } from '@haraka/dav'
+import { FIXED_NOW } from './support.ts'
 
 const T1 = 't1' as TenantId
 const T2 = 't2' as TenantId
@@ -100,7 +108,12 @@ export async function sharingServer(store: Record<string, unknown> = {}): Promis
       },
       dav: { main: { allow_insecure: true }, limits: { max_collections: 100000 } },
     },
-    { services: [{ ref: directoryServiceRef, impl: sharingDirectory() }] },
+    {
+      services: [
+        { ref: directoryServiceRef, impl: sharingDirectory() },
+        { ref: clockServiceRef, impl: { now: () => FIXED_NOW, monotonic: () => performance.now() } },
+      ],
+    },
   )
   const sharing = s.server.services.get(sharingServiceRef)
   const actor = (who: Who) => sharing.actor(who as string as PrincipalId)

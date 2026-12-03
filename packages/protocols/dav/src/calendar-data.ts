@@ -102,17 +102,19 @@ export function limitError(err: unknown): unknown {
   return err instanceof GroupwareError && err.code === 'GW_LIMIT' ? new DavError(403, CAL('max-instances')) : err
 }
 
-/** Whether any instance overlaps; at the instance limit the object stays a candidate. */
+/** Whether any instance `counts` overlaps; at the instance limit the object stays a candidate. */
 export function expandedOverlaps(
   parsed: ParsedCalendar,
   range: { start: number; end: number },
   zone: string | null,
   expander: RecurrenceExpander,
   limit: number,
+  counts: (i: ExpandedInstance) => boolean,
 ): boolean {
   if (parsed.events.length === 0) return true
   try {
-    return !instancesOf(parsed, range, zone, expander, limit).next().done
+    for (const i of instancesOf(parsed, range, zone, expander, limit)) if (counts(i)) return true
+    return false
   } catch (err) {
     if (err instanceof GroupwareError && err.code === 'GW_LIMIT') return true
     throw err

@@ -11,6 +11,7 @@ import {
   createStoreService,
   type StoreService,
 } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { createJmapServer, type JmapPrincipal, serveJmap, tokenAuthenticator } from '../src/index.ts'
 import { PushService } from './push/push-service.ts'
 import { type Harness, harness, type Json, message, only, track, USING } from './support.ts'
@@ -171,9 +172,11 @@ describe('push channel lifecycle', () => {
         ],
       ]),
     ).created
-    for (let i = 0; i < 1500 && !push.received.some((x) => x.path === '/sub/mailbox-only'); i++)
-      await new Promise((r) => setTimeout(r, 10))
-    const code = JSON.parse(push.received.find((x) => x.path === '/sub/mailbox-only')?.payload ?? '{}').verificationCode
+    const verification = await waitFor(
+      () => push.received.find((x) => x.path === '/sub/mailbox-only'),
+      'the PushVerification',
+    )
+    const code = JSON.parse(verification.payload).verificationCode
     // the gone endpoint answered 410 to its verification, so it cannot be verified from the payload: use the
     // stored code through a second subscription update path instead
     const upd = only(
@@ -224,16 +227,14 @@ describe('push channel lifecycle', () => {
         .map((r) => JSON.parse(r.payload) as Json)
         .find((p) => p['@type'] === 'StateChange')
     await h2.deliver(message({ subject: 'to the mailbox-only device' }))
-    for (let i = 0; i < 1500 && !stateChange(); i++) await new Promise((r) => setTimeout(r, 10))
-    assert.deepEqual(Object.keys(stateChange()?.changed['acc-alice'] ?? {}).sort(), ['Email', 'Mailbox'])
+    const change = await waitFor(stateChange, 'a StateChange')
+    assert.deepEqual(Object.keys(change.changed['acc-alice']).sort(), ['Email', 'Mailbox'])
     gone = true
     await h2.deliver(message({ subject: 'device gone' }))
-    let left: Json[] = []
-    for (let i = 0; i < 1500; i++) {
-      left = only(await h2.call([['PushSubscription/get', {}, 'g']])).list
-      if (!left.some((s) => s.id === created.m.id)) break
-      await new Promise((r) => setTimeout(r, 10))
-    }
+    const left: Json[] = await waitFor(async () => {
+      const list: Json[] = only(await h2.call([['PushSubscription/get', {}, 'g']])).list
+      return !list.some((s) => s.id === created.m.id) && list
+    }, 'the gone subscription to be destroyed')
     assert.deepEqual(
       left.map((s) => s.id),
       [created.g.id],

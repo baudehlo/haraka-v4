@@ -163,7 +163,8 @@ describe('calendars and contacts from a bare address', () => {
     const books = await (await davClient(caldav, ADMIN, 'carddav')).fetchAddressBooks()
     assert.deepEqual(
       books.map((b) => b.displayName),
-      ['Contacts'],
+      // store.ini [sharing] directory_book is on by default (SH34)
+      ['Contacts', 'Directory'],
     )
   })
 
@@ -206,7 +207,8 @@ describe('calendars and contacts from a bare address', () => {
     const books = await (await davClient(url, viaApp, 'carddav')).fetchAddressBooks()
     assert.deepEqual(
       books.map((b) => b.displayName),
-      ['Contacts'],
+      // store.ini [sharing] directory_book is on by default (SH34)
+      ['Contacts', 'Directory'],
     )
     const adminBooks = await (await davClient(url, ADMIN, 'carddav')).fetchAddressBooks()
     assert.notEqual(books[0]?.url, adminBooks[0]?.url)
@@ -251,7 +253,7 @@ describe('one-step client setup files', () => {
     assert.deepEqual([card.CardDAVHostName, card.CardDAVUsername], [HOST, ADMIN.user])
     // what the device does with the principal URL: PROPFIND DAV:current-user-principal there
     const books = await (await davClient(String(card.CardDAVPrincipalURL), ADMIN, 'carddav')).fetchAddressBooks()
-    assert.equal(books.length, 1)
+    assert.equal(books.length, 2)
   })
 
   test("Thunderbird's config-v1.1.xml names the CalDAV and CardDAV URL", async () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Decision, HookKernel } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
 import type { ImapHooks } from '../src/index.ts'
 import { startImap } from './support/fixtures.ts'
@@ -82,8 +83,7 @@ describe('imap hooks', () => {
     const bye = await c.run('EXPUNGE')
     assert.deepEqual(bye.slice(0, 1), ['* BYE bye now'])
     await c.closed
-    await new Promise((r) => setTimeout(r, 50))
-    assert.ok(k.seen.includes('imap_disconnect'))
+    await waitFor(() => k.seen.includes('imap_disconnect'), 'imap_disconnect')
     assert.ok(k.seen.includes('imap_connect'))
   })
 })

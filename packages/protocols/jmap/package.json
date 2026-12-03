@@ -23,6 +23,7 @@
     "@haraka/store": "*"
   },
   "devDependencies": {
+    "@haraka/testing": "*",
     "haraka": "*",
     "jmap-client-ts": "^1.0.0"
   }

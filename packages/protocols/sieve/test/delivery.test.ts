@@ -72,6 +72,7 @@ function setup(extra: Partial<Parameters<typeof createSieveRunner>[0]> = {}) {
     queued,
     lines,
     runner,
+    now,
     tick: (ms: number) => {
       clock += ms
     },
@@ -144,7 +145,7 @@ if header :matches "subject" "*?" { addflag "\\\\Flagged"; fileinto :create "Foo
     const [q] = await s.queued()
     assert.ok(q)
     assert.match(q.item.mailFrom.address, /^SRS0=.{4}=..=remote\.example=sender@example\.com$/)
-    assert.equal(srsReverse(q.item.mailFrom.address, SRS), 'sender@remote.example')
+    assert.equal(srsReverse(q.item.mailFrom.address, { ...SRS, now: s.now }), 'sender@remote.example')
     assert.deepEqual(
       q.item.rcpts.map((r) => r.address.address),
       ['alice@elsewhere.example'],
@@ -311,7 +312,7 @@ describe('backscatter: unverified envelope senders', () => {
     const [q] = await s.queued()
     const sender = q?.item.mailFrom.address ?? ''
     assert.match(sender, /^SRS0=.{4}=..=remote\.example=sender@example\.com$/)
-    assert.deepEqual(srsLookup(sender, SRS), { address: 'sender@remote.example', verified: false })
+    assert.deepEqual(srsLookup(sender, { ...SRS, now: s.now }), { address: 'sender@remote.example', verified: false })
     assert.deepEqual(q?.item.notes.sender_auth, UNVERIFIED.sender_auth)
   })
 })

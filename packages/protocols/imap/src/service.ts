@@ -1,6 +1,6 @@
 import { credentialEventsRef, directoryServiceRef, saslServiceRef } from '@haraka/auth'
 import { banServiceRef } from '@haraka/ban'
-import type { HookKernel } from '@haraka/core'
+import { clockServiceRef, type HookKernel } from '@haraka/core'
 import { schema } from '@haraka/config'
 import { sharingServiceRef, storeServiceRef } from '@haraka/store'
 import type { HarakaService, ListenSpec, ServiceFactory } from 'haraka'
@@ -58,6 +58,7 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
   const shared = new ImapShared()
   const directory = ctx.services.find(directoryServiceRef)
   const ban = ctx.services.find(banServiceRef)
+  const clock = ctx.services.find(clockServiceRef)
   const common = {
     store: ctx.services.get(storeServiceRef),
     // without a directory there are no principals to share with: the handler's solo sharing service
@@ -73,6 +74,7 @@ export const createImapService: ServiceFactory = async (ctx): Promise<HarakaServ
     kernel: ctx.kernel as unknown as HookKernel<ImapHooks>,
     ...(directory ? { directory } : {}),
     ...(ban ? { ban } : {}),
+    ...(clock ? { now: () => clock.now() } : {}),
   }
   const settings = (starttls: boolean) => () => settingsFromConfig(handle.current().value, starttls, ctx.me)
   const cfg = handle.current().value

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
+import { ImapShared } from '../src/index.ts'
 import { startImap, type TestServer } from './support/fixtures.ts'
 
 const msg = (n: number | string, extra = '') =>
@@ -108,12 +110,13 @@ describe('imap session: login policy', () => {
   })
 
   it('limits sessions per IP and per account', async () => {
-    const server = await startImap({ settings: { sessionsPerIp: 1, sessionsPerAccount: 1 } })
+    const shared = new ImapShared()
+    const server = await startImap({ shared, settings: { sessionsPerIp: 1, sessionsPerAccount: 1 } })
     const a = await login(server)
     const b = new RawImap(server.port)
     assert.match(await b.greeting, /^\* BYE \[UNAVAILABLE\]/)
     a.close()
-    await new Promise((r) => setTimeout(r, 100))
+    await waitFor(() => shared.perIp.size === 0 && shared.perAccount.size === 0, 'the closed sessions to be uncounted')
     const c = await login(server)
     c.close()
     await server.close()

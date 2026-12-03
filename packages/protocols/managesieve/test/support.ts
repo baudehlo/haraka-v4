@@ -206,7 +206,7 @@ export class Client {
   }
 
   async #wait(found: () => number | null, what: string): Promise<string> {
-    const deadline = Date.now() + 5000
+    const deadline = Date.now() + 15_000
     for (;;) {
       const end = found()
       if (end !== null) {

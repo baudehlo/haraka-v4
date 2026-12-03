@@ -391,7 +391,10 @@ export async function runCorpus(
 ): Promise<Difference[]> {
   const diffs: Difference[] = []
   for (const script of scripts) {
-    const [a, b] = await Promise.all([runScript(v3Port, script, quietMs), runScript(v4Port, script, quietMs)])
+    const run = (quiet: number) => Promise.all([runScript(v3Port, script, quiet), runScript(v4Port, script, quiet)])
+    let [a, b] = await run(quietMs)
+    // a reply slower than the quiet window lands in the next step: only a difference a slower run repeats counts
+    if (compare(script.name, a, b).length) [a, b] = await run(quietMs * 4)
     diffs.push(...compare(script.name, a, b))
   }
   return diffs

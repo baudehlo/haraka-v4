@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import { createLogger } from '@haraka/core'
 import { type CollectionId, groupwareParser, indexWindow } from '@haraka/groupware'
 import { JmapAccount, METADATA_ROOT } from '../src/account.ts'
@@ -13,16 +14,6 @@ const DAV = { via: 'carddav', session: null, principal: null } as const
 const enc = (s: string) => new Uint8Array(Buffer.from(s.replace(/\n/g, '\r\n')))
 const vcard = (uid: string, fn: string, email: string) =>
   enc(`BEGIN:VCARD\nVERSION:3.0\nUID:${uid}\nFN:${fn}\nN:${fn};;;;\nEMAIL;TYPE=INTERNET:${email}\nEND:VCARD\n`)
-
-async function until<T>(f: () => T | undefined, ms = 15_000): Promise<T> {
-  const end = Date.now() + ms
-  for (;;) {
-    const v = f()
-    if (v !== undefined) return v
-    if (Date.now() > end) throw new Error('timed out')
-    await new Promise((r) => setTimeout(r, 10))
-  }
-}
 
 const meta = (type: string, o: Record<string, unknown>) => ({
   name: `${METADATA_ROOT}/${type}/${o.id}`,
@@ -229,7 +220,7 @@ describe('JMAP Contacts on the groupware store', () => {
         }
       }
     })()
-    await until(() => (ready ? true : undefined))
+    await waitFor(() => ready, 'the push stream')
     const store = await h.groupware.open(A)
     const [book] = await store.collections('addressbook')
     const bytes = vcard('push-1', 'Pushed', 'push@p.example')
@@ -240,7 +231,7 @@ describe('JMAP Contacts on the groupware store', () => {
       groupwareParser.parseObject('addressbook', bytes, 'push-1.vcf', { window: indexWindow(Date.now()) }),
       { precondition: { type: 'absent' }, contentType: 'text/vcard', origin: DAV },
     )
-    const change = await until(() => got.find((g) => g['@type'] === 'StateChange'))
+    const change = await waitFor(() => got.find((g) => g['@type'] === 'StateChange'), 'a StateChange')
     const states = change.changed[A]
     assert.deepEqual(Object.keys(states).toSorted(), ['AddressBook', 'ContactCard'])
     const now = only(await call([['ContactCard/get', { accountId: A, ids: [] }, 'g']])).state

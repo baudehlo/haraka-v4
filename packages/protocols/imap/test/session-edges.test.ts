@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { AccountId, HookKernel, ServiceRef, Services } from '@haraka/core'
+import { type AccountId, clockServiceRef, type HookKernel, type ServiceRef, type Services } from '@haraka/core'
 import { saslServiceRef } from '@haraka/auth'
 import { createConfigLoader, schema } from '@haraka/config'
 import { messageIndexer } from '@haraka/message-index'
@@ -12,12 +12,14 @@ import {
   StoreError,
   storeServiceRef,
 } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import type { HarakaHooks } from 'haraka'
+import { createWireDriver } from '@haraka/wire'
 import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
 import { textLogger } from '../../../../conformance/smtp/log.ts'
 import { createImapService, imapConfigShape, listenSpec, service, settingsFromConfig } from '../src/index.ts'
 import { storeFailure } from '../src/session/errors.ts'
-import { fixtureSasl, memoryStore, startImap } from './support/fixtures.ts'
+import { driverOptions, fixtureSasl, memoryStore, startImap } from './support/fixtures.ts'
 
 const last = (lines: string[]) => lines.at(-1) as string
 const services = (entries: [ServiceRef<unknown>, unknown][]): Services => {
@@ -88,6 +90,48 @@ describe('imap service factory', () => {
       'CATENATE',
       'UIDBATCHES',
     ])
+  })
+
+  it('reads the clock from clockServiceRef', async (t) => {
+    const log = textLogger(() => {}, { scope: 'boot' })
+    const config = createConfigLoader(
+      { kind: 'objects', objects: { imap: { main: { login_requires_tls: false } } }, env: false },
+      log,
+    )
+    t.after(() => config.close())
+    const svc = await createImapService({
+      config,
+      log,
+      me: 'mx.example',
+      root: null,
+      services: services([
+        [storeServiceRef, memoryStore()],
+        [saslServiceRef, fixtureSasl({ alice: 'pw' }, { plaintext: true })],
+        [clockServiceRef, { now: () => Date.UTC(2031, 0, 2, 3, 4, 5), monotonic: () => 0 }],
+      ]),
+      kernel: {
+        decide: () => ({ decision: undefined, decidedBy: null, findings: {} }),
+        transform: (_hook: string, _target: unknown, value: unknown) => ({
+          value,
+          decision: undefined,
+          decidedBy: null,
+        }),
+        observe: () => {},
+      } as unknown as HookKernel<HarakaHooks>,
+      signal: new AbortController().signal,
+    })
+    const running = await createWireDriver().listen(
+      { options: driverOptions(0), handler: svc.tcp?.[0]?.handler as never, reusePort: false, backlog: 16 },
+      log,
+    )
+    t.after(() => running.drain(100))
+    const c = new RawImap(running.info.port)
+    t.after(() => c.close())
+    await c.greeting
+    await c.run('LOGIN alice pw')
+    await c.run('APPEND INBOX', 'Subject: clock\r\n\r\nx\r\n')
+    await c.run('SELECT INBOX')
+    assert.match((await c.run('FETCH 1 INTERNALDATE'))[0] as string, /" 2-Jan-2031 03:04:05 \+0000"/)
   })
 })
 
@@ -163,8 +207,7 @@ describe('imap session: edges', () => {
     assert.match((await c.run('SEARCH ((((ALL)))))'))[0] as string, /BAD|SEARCH/)
     await c.run('LOGOUT')
     await c.closed
-    await new Promise((r) => setTimeout(r, 50))
-    assert.equal(server.handler.sessions.size, 0)
+    await waitFor(() => server.handler.sessions.size === 0, 'the logged-out session to end')
     const ids = server.lines.filter((l) => !l.includes('[boot]'))
     assert.ok(ids.length > 0)
     for (const l of ids) assert.match(l, /^\[\w+\] \[[0-9A-F-]{36}\]/)
