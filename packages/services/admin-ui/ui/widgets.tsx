@@ -1,5 +1,6 @@
 import type { ComponentChildren, JSX } from 'preact'
 import { useState } from 'preact/hooks'
+import { Icon } from './icons.tsx'
 
 export function ErrorText({ error }: { error: string | null | undefined }): JSX.Element | null {
   if (!error) return null
@@ -12,7 +13,7 @@ export function ErrorText({ error }: { error: string | null | undefined }): JSX.
 
 export function Loading({ what }: { what: string }): JSX.Element {
   return (
-    <p class="muted" role="status">
+    <p class="loading muted" role="status">
       Loading {what}…
     </p>
   )
@@ -27,8 +28,14 @@ export function CopyButton({ text, label }: { text: string; label: string }): JS
     setTimeout(() => setDone(false), 1500)
   }
   return (
-    <button type="button" class="small" aria-label={`Copy ${label}`} onClick={copy}>
-      {done ? 'Copied' : 'Copy'}
+    <button
+      type="button"
+      class={done ? 'ghost small copy-btn copied' : 'ghost small copy-btn'}
+      aria-label={`Copy ${label}`}
+      onClick={copy}
+    >
+      <Icon name={done ? 'check' : 'copy'} />
+      <span>{done ? 'Copied' : 'Copy'}</span>
     </button>
   )
 }
@@ -56,22 +63,24 @@ export function ConfirmButton({
       </button>
     )
   return (
-    <fieldset class="confirm">
-      <legend>{confirm}</legend>
-      <button
-        type="button"
-        class="danger small"
-        onClick={async () => {
-          setAsking(false)
-          await onConfirm()
-        }}
-      >
-        Confirm
-      </button>
-      <button type="button" class="small" onClick={() => setAsking(false)}>
-        Cancel
-      </button>
-    </fieldset>
+    <span class="confirm">
+      <span class="confirm-prompt">{confirm}</span>
+      <span class="confirm-actions">
+        <button
+          type="button"
+          class="danger-solid small"
+          onClick={async () => {
+            setAsking(false)
+            await onConfirm()
+          }}
+        >
+          Confirm
+        </button>
+        <button type="button" class="small" onClick={() => setAsking(false)}>
+          Cancel
+        </button>
+      </span>
+    </span>
   )
 }
 

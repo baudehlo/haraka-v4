@@ -34,7 +34,9 @@ export function Certificates(): JSX.Element {
         <>
           <Card title="Installed">
             {list.data.certificates.length === 0 ? (
-              <p>No certificates issued through the admin API. Listeners use the files in tls.ini.</p>
+              <p class="empty-inline muted">
+                No certificates issued through the admin API. Listeners use the files in tls.ini.
+              </p>
             ) : (
               <Table label="Certificates">
                 <thead>
@@ -48,10 +50,14 @@ export function Certificates(): JSX.Element {
                 <tbody>
                   {list.data.certificates.map((c) => (
                     <tr key={c.names.join(',')}>
-                      <th scope="row">{c.names.join(', ')}</th>
-                      <td>{formatTime(c.notAfter)}</td>
+                      <th scope="row" class="mono">
+                        {c.names.join(', ')}
+                      </th>
+                      <td class="tnum">{formatTime(c.notAfter)}</td>
                       <td>{c.issuer}</td>
-                      <td>{c.source}</td>
+                      <td>
+                        <Badge kind="muted">{c.source}</Badge>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -60,7 +66,7 @@ export function Certificates(): JSX.Element {
           </Card>
           <Card title="ACME orders">
             {list.data.orders.length === 0 ? (
-              <p>No orders.</p>
+              <p class="empty-inline muted">No orders.</p>
             ) : (
               <Table label="ACME orders">
                 <thead>
@@ -74,15 +80,17 @@ export function Certificates(): JSX.Element {
                 <tbody>
                   {list.data.orders.map((o) => (
                     <tr key={o.id}>
-                      <th scope="row">{o.names.join(', ')}</th>
+                      <th scope="row" class="mono">
+                        {o.names.join(', ')}
+                      </th>
                       <td>
                         <Badge kind={o.status === 'valid' ? 'ok' : o.status === 'invalid' ? 'error' : 'warn'}>
                           {o.status}
                         </Badge>{' '}
                         {o.error ?? ''}
                       </td>
-                      <td>{formatTime(o.createdAt)}</td>
-                      <td>
+                      <td class="tnum">{formatTime(o.createdAt)}</td>
+                      <td class="actions">
                         <button type="button" class="small" onClick={() => refresh(o.id)}>
                           Refresh
                         </button>

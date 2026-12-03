@@ -98,3 +98,27 @@ test('every form control has an accessible name', async ({ page }) => {
     expect(unnamed, view).toEqual([])
   }
 })
+
+test('theme toggle cycles system, light, dark and persists across reload', async ({ page }) => {
+  await signIn(page, OPERATOR.username, OPERATOR.password)
+  await expect(page.locator('html')).not.toHaveAttribute('data-theme')
+  await page.getByRole('button', { name: /Theme: system/ }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.getByRole('button', { name: /Theme: light/ }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByRole('button', { name: /Theme: dark/ }).click()
+  await expect(page.locator('html')).not.toHaveAttribute('data-theme')
+})
+
+test('dashboard shows KPI summary strip and clean traffic metrics', async ({ page }) => {
+  await signIn(page, OPERATOR.username, OPERATOR.password)
+  const kpi = page.getByRole('region', { name: 'Server summary' })
+  await expect(kpi).toBeVisible()
+  await expect(kpi).toContainText('Ready')
+  await expect(kpi).toContainText('Messages in')
+  await expect(kpi).toContainText('Open connections')
+  await expect(kpi).toContainText('Queue items')
+  await expect(page.getByText('not exported yet')).toHaveCount(0)
+})

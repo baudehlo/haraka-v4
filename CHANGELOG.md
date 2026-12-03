@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(admin-ui): cohesive v4 UI, icons, KPIs
+
 - fix(store): close search indexer before store
 - fix(search-fts5): guard late spawns and EPIPE
 - fix(core): abort deny phase on outer close

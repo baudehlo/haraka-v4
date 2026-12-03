@@ -52,7 +52,7 @@ export function Aliases(): JSX.Element {
       {list.data === undefined ? (
         <Loading what="aliases" />
       ) : list.data.length === 0 ? (
-        <p>No aliases.</p>
+        <div class="empty-state">No aliases.</div>
       ) : (
         <Table label="Aliases">
           <thead>
@@ -65,9 +65,11 @@ export function Aliases(): JSX.Element {
           <tbody>
             {list.data.map((a) => (
               <tr key={a.address}>
-                <th scope="row">{a.address}</th>
-                <td>{a.targets.join(', ')}</td>
-                <td>
+                <th scope="row" class="mono">
+                  {a.address}
+                </th>
+                <td class="mono break">{a.targets.join(', ')}</td>
+                <td class="actions">
                   <ConfirmButton
                     label="Delete"
                     confirm={`Delete alias ${a.address}?`}

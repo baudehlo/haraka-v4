@@ -6,7 +6,7 @@ import { readOnlyPrincipal } from '../src/sharing.ts'
 import { emailAddress } from '../src/validate.ts'
 import { PrincipalTable } from './accounts.tsx'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
-import { Card, ConfirmButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
+import { Badge, Card, ConfirmButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 export function Groups(): JSX.Element {
   const { session, navigate, notify } = useApp()
@@ -112,13 +112,16 @@ export function GroupDetail({ id }: { id: string }): JSX.Element {
   }
   return (
     <Page title={g.displayName ? `${g.displayName} <${g.name}>` : g.name}>
-      <p>
-        <a href={formatRoute({ view: 'groups' })}>← All groups and lists</a> <span class="muted">{g.kind}</span>
-      </p>
+      <div class="subbar">
+        <a class="back-link" href={formatRoute({ view: 'groups' })}>
+          ← All groups and lists
+        </a>
+        <Badge kind="muted">{g.kind}</Badge>
+      </div>
       <Card title="Members">
         <ErrorText error={problem ?? action.error} />
         {members.length === 0 ? (
-          <p>No members yet.</p>
+          <p class="empty-inline muted">No members yet.</p>
         ) : (
           <Table label="Members">
             <thead>
@@ -131,10 +134,12 @@ export function GroupDetail({ id }: { id: string }): JSX.Element {
             <tbody>
               {members.map((m) => (
                 <tr key={m.id}>
-                  <th scope="row">{m.name}</th>
-                  <td>{m.kind ?? ''}</td>
+                  <th scope="row" class="mono">
+                    {m.name}
+                  </th>
+                  <td>{m.kind ? <Badge kind="muted">{m.kind}</Badge> : ''}</td>
                   {readOnly ? null : (
-                    <td>
+                    <td class="actions">
                       <button
                         type="button"
                         class="small"

@@ -28,7 +28,7 @@ export async function signIn(page: Page, username: string, password: string): Pr
   await page.getByLabel('Username or email').fill(username)
   await page.getByLabel('Password').fill(password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible()
 }
 
 export const nav = (page: Page) => page.getByRole('navigation', { name: 'Sections' })

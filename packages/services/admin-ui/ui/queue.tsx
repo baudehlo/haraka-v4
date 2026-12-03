@@ -15,6 +15,7 @@ import { formatRoute } from '../src/routes.ts'
 import type { QueueFilter } from '../src/server-api.ts'
 import { formatBytes } from '../src/validate.ts'
 import { formValues, useAction, useApp, useLoad } from './hooks.ts'
+import { Icon } from './icons.tsx'
 import { Badge, Card, ConfirmButton, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 const STATE_KIND = { ready: 'ok', deferred: 'warn', quarantined: 'error' } as const
@@ -40,7 +41,8 @@ export function Queue(): JSX.Element {
       actions={
         <>
           <button type="button" onClick={list.reload}>
-            Refresh
+            <Icon name="refresh" />
+            <span>Refresh</span>
           </button>
           <button
             type="button"
@@ -105,7 +107,7 @@ export function Queue(): JSX.Element {
           <Loading what="the queue" />
         )
       ) : list.data.items.length === 0 ? (
-        <p>The queue has no matching items.</p>
+        <div class="empty-state">The queue has no matching items.</div>
       ) : (
         <Table label="Queue items">
           <thead>
@@ -114,7 +116,9 @@ export function Queue(): JSX.Element {
               <th scope="col">To</th>
               <th scope="col">Destination</th>
               <th scope="col">State</th>
-              <th scope="col">Attempts</th>
+              <th scope="col" class="num">
+                Attempts
+              </th>
               <th scope="col">Next attempt</th>
               <th scope="col">Last error</th>
               <th scope="col">Actions</th>
@@ -125,20 +129,20 @@ export function Queue(): JSX.Element {
               const state = itemState(it, t)
               return (
                 <tr key={it.id} data-queue-id={it.id}>
-                  <th scope="row">
+                  <th scope="row" class="mono">
                     <a href={formatRoute({ view: 'queue', id: it.id })}>{addressText(it.mailFrom)}</a>
                   </th>
-                  <td>{pendingRecipients(it).join(', ')}</td>
-                  <td>
+                  <td class="mono break">{pendingRecipients(it).join(', ')}</td>
+                  <td class="mono">
                     {it.destination.class} → {it.destination.domain}
                   </td>
                   <td>
                     <Badge kind={STATE_KIND[state]}>{state}</Badge>
                   </td>
                   <td class="num">{it.attempts}</td>
-                  <td>{state === 'deferred' ? relativeTime(it.nextAttemptAt, t) : '—'}</td>
+                  <td class="tnum">{state === 'deferred' ? relativeTime(it.nextAttemptAt, t) : '—'}</td>
                   <td class="break">{lastError(it)}</td>
-                  <td>
+                  <td class="actions">
                     <ConfirmButton
                       label="Delete"
                       confirm="Delete this message without a bounce?"
@@ -182,9 +186,11 @@ export function QueueDetail({ id, explain }: { id: string; explain: boolean }): 
   const t = now()
   return (
     <Page title="Queue item">
-      <p>
-        <a href={formatRoute({ view: 'queue' })}>← Queue</a>
-      </p>
+      <div class="subbar">
+        <a class="back-link" href={formatRoute({ view: 'queue' })}>
+          ← Queue
+        </a>
+      </div>
       <ErrorText error={item.error ?? action.error} />
       {it === undefined ? (
         item.error ? null : (
@@ -199,9 +205,9 @@ export function QueueDetail({ id, explain }: { id: string; explain: boolean }): 
               <dt>Trace id</dt>
               <dd class="mono">{it.traceId}</dd>
               <dt>From</dt>
-              <dd>{addressText(it.mailFrom)}</dd>
+              <dd class="mono">{addressText(it.mailFrom)}</dd>
               <dt>Destination</dt>
-              <dd>
+              <dd class="mono">
                 {it.destination.class} → {it.destination.domain} ({it.destination.transport}
                 {it.destination.relay ? ` via ${it.destination.relay.host}:${it.destination.relay.port}` : ''})
               </dd>
@@ -211,17 +217,17 @@ export function QueueDetail({ id, explain }: { id: string; explain: boolean }): 
                 {it.quarantined ? ` ${it.quarantined.reason}` : ''}
               </dd>
               <dt>Size</dt>
-              <dd>{formatBytes(it.size)}</dd>
+              <dd class="tnum">{formatBytes(it.size)}</dd>
               <dt>Queued</dt>
-              <dd>
+              <dd class="tnum">
                 {formatTime(it.queuedAt)} ({relativeTime(it.queuedAt, t)})
               </dd>
               <dt>Attempts</dt>
-              <dd>{it.attempts}</dd>
+              <dd class="tnum">{it.attempts}</dd>
               <dt>Next attempt</dt>
-              <dd>{formatTime(it.nextAttemptAt)}</dd>
+              <dd class="tnum">{formatTime(it.nextAttemptAt)}</dd>
               <dt>Received from</dt>
-              <dd>{it.origin.remoteIp ?? '—'}</dd>
+              <dd class="mono">{it.origin.remoteIp ?? '—'}</dd>
             </dl>
           </Card>
           <Card title="Recipients">
@@ -237,8 +243,12 @@ export function QueueDetail({ id, explain }: { id: string; explain: boolean }): 
               <tbody>
                 {it.rcpts.map((r) => (
                   <tr key={addressText(r.address)}>
-                    <th scope="row">{addressText(r.address)}</th>
-                    <td>{r.status}</td>
+                    <th scope="row" class="mono">
+                      {addressText(r.address)}
+                    </th>
+                    <td>
+                      <Badge kind="muted">{r.status}</Badge>
+                    </td>
                     <td class="num">{r.attempts}</td>
                     <td class="break">{replyText(r.lastReply) || '—'}</td>
                   </tr>
