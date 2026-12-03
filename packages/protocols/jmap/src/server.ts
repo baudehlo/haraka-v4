@@ -947,64 +947,63 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     // RFC 8620 §7.3: ping is an UnsignedInt in seconds; fractional values < 1 s cannot arm tight timers
     const ping =
       Number.isFinite(rawPing) && rawPing >= 1 ? Math.min(Math.floor(rawPing), opts.maxPingSeconds ?? 300) : 0
+    // the client may leave at any await below: whatever setup takes after that is released at once
+    const held = [releaseSlot]
+    let open = true
+    const stop = () => {
+      open = false
+      for (const release of held.splice(0)) release()
+    }
+    const hold = (release: () => void) => {
+      if (open) held.push(release)
+      else release()
+    }
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined
+    const end = () => {
+      if (!open) return
+      stop()
+      controller?.close()
+    }
+    signal?.addEventListener('abort', end, { once: true })
+    if (signal?.aborted) end()
     try {
       await openAccount(principal)
     } catch (err) {
-      releaseSlot()
+      stop()
       throw err
     }
     const encoder = new TextEncoder()
-    let open = true
-    let slotReleased = false
-    const freeSlot = () => {
-      if (slotReleased) return
-      slotReleased = true
-      releaseSlot()
-    }
-    let stop = () => {
-      open = false
-      freeSlot()
-    }
     const stream = new ReadableStream<Uint8Array>({
-      start: async (controller) => {
+      start: async (c) => {
+        controller = c
+        if (!open) return c.close()
         const write = (event: string, data: unknown) => {
-          if (open) controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
-        }
-        const end = () => {
-          if (!open) return
-          stop()
-          controller.close()
+          if (open) c.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))
         }
         try {
-          const unsubscribe = await subscribeUser(principal, types, (changed: Changed) => {
-            write('state', { '@type': 'StateChange', changed })
-            if (closeAfter) end()
-          })
-          const timer = ping > 0 ? setInterval(() => write('ping', { interval: ping }), ping * 1000) : undefined
-          // draft-ietf-jmap-calendars §6.4: the CalendarAlert pseudo-type, sent as the `calendarAlert` event
-          const stopAlerts =
-            alerts && (types.includes('*') || types.includes('CalendarAlert'))
-              ? await watchAlerts(alerts, principal, (a) => write('calendarAlert', a), log)
-              : () => {}
-          const release = holdCredentials(request, client, principal, log, end)
-          stop = () => {
-            open = false
-            unsubscribe()
-            stopAlerts()
-            release()
-            clearInterval(timer)
-            channels.delete(end)
-            freeSlot()
+          hold(
+            await subscribeUser(principal, types, (changed: Changed) => {
+              write('state', { '@type': 'StateChange', changed })
+              if (closeAfter) end()
+            }),
+          )
+          if (ping > 0) {
+            const timer = setInterval(() => write('ping', { interval: ping }), ping * 1000)
+            hold(() => clearInterval(timer))
           }
+          // draft-ietf-jmap-calendars §6.4: the CalendarAlert pseudo-type, sent as the `calendarAlert` event
+          if (alerts && (types.includes('*') || types.includes('CalendarAlert')))
+            hold(await watchAlerts(alerts, principal, (a) => write('calendarAlert', a), log))
+          hold(holdCredentials(request, client, principal, log, end))
           channels.add(end)
-          signal?.addEventListener('abort', end, { once: true })
-          controller.enqueue(encoder.encode(': jmap push\n\n'))
+          hold(() => channels.delete(end))
+          if (open) c.enqueue(encoder.encode(': jmap push\n\n'))
         } catch (err) {
-          freeSlot()
+          stop()
           throw err
         }
       },
-      cancel: () => stop(),
+      cancel: stop,
     })
     return new Response(stream, {
       headers: {
@@ -1085,19 +1084,38 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
     }
     const log = requestLog(principal)
     log.info('websocket open')
-    await openAccount(principal)
     let unsubscribe: (() => void) | null = null
+    let release = () => {}
+    // messages run one at a time, so a request after WebSocketPushEnable sees the subscription in place
+    let queue: Promise<void> = Promise.resolve()
+    let gone = false
     const end = () => ws.close(CloseCode.goingAway, 'server shutting down')
     channels.add(end)
-    const release = holdCredentials(handshake, client, principal, log, () =>
+    // registered before any await, so a socket that closes during setup still frees its slot
+    ws.on('close', () => {
+      gone = true
+      release()
+      releaseSlot()
+      channels.delete(end)
+      // a WebSocketPushEnable still running subscribes after this point
+      void queue.then(() => unsubscribe?.())
+      log.info('websocket closed')
+    })
+    try {
+      await openAccount(principal)
+    } catch (err) {
+      log.error('websocket setup failed', err as Error)
+      ws.close(CloseCode.internalError, 'internal error')
+      return
+    }
+    if (gone) return
+    release = holdCredentials(handshake, client, principal, log, () =>
       ws.close(CloseCode.policyViolation, 'credentials changed'),
     )
     const send = (o: unknown) => ws.send(JSON.stringify(o))
     const pushState = (states: Readonly<Record<string, TypeState>>) =>
       createHash('sha256').update(JSON.stringify(states)).digest('hex').slice(0, 16)
     const known = new Map<string, Readonly<Record<string, TypeState>>>()
-    // messages run one at a time, so a request after WebSocketPushEnable sees the subscription in place
-    let queue: Promise<void> = Promise.resolve()
     ws.on('message', (text: string) => {
       const handle = async () => {
         let msg: Record<string, unknown>
@@ -1156,13 +1174,6 @@ export function createJmapServer(opts: JmapServerOptions): JmapServer {
           })
       }
       queue = queue.then(handle).catch((err) => log.error('websocket message failed', err as Error))
-    })
-    ws.on('close', () => {
-      unsubscribe?.()
-      release()
-      releaseSlot()
-      channels.delete(end)
-      log.info('websocket closed')
     })
   }
 
