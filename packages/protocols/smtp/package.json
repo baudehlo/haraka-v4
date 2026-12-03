@@ -14,5 +14,8 @@
   "dependencies": {
     "@haraka/core": "*",
     "@haraka/wire": "*"
+  },
+  "devDependencies": {
+    "@haraka/testing": "*"
   }
 }

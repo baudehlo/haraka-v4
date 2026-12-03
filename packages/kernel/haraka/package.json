@@ -51,5 +51,8 @@
   },
   "bin": {
     "haraka": "./src/cli.ts"
+  },
+  "devDependencies": {
+    "@haraka/testing": "*"
   }
 }
