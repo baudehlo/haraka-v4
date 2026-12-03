@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { after, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import { closeOnSignal, type JmapTestServer, main, startJmapTestServer } from '../../conformance/jmap/server.ts'
 import { Sink } from '../support/tmp.ts'
 
@@ -108,8 +109,17 @@ describe('JMAP-TestSuite server', () => {
     const proc = new EventEmitter()
     closeOnSignal(s, proc)
     proc.emit('SIGTERM')
-    await new Promise((r) => setTimeout(r, 50))
-    await assert.rejects(fetch(`http://127.0.0.1:${s.port}/jmap/session`))
+    await waitFor(
+      () =>
+        fetch(`http://127.0.0.1:${s.port}/jmap/session`).then(
+          async (res) => {
+            await res.body?.cancel()
+            return false
+          },
+          () => true,
+        ),
+      'the server to refuse connections',
+    )
   })
 
   it('fails to start on a port in use', async () => {

@@ -6,6 +6,7 @@ import path from 'node:path'
 import tls from 'node:tls'
 import { after, before, describe, test } from 'node:test'
 import { createServer, type Server } from 'haraka'
+import { waitFor } from '@haraka/testing'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { selfSignedCertificate } from '@haraka/onboard'
 import { autoconfigSections, quickstart, type QuickstartResult } from '../src/index.ts'
@@ -62,16 +63,10 @@ async function tlsClient(p: number) {
     buf += d
   })
   const until = async (re: RegExp) => {
-    for (let i = 0; i < 500; i++) {
-      const m = re.exec(buf)
-      if (m) {
-        const text = buf.slice(0, m.index + m[0].length)
-        buf = buf.slice(m.index + m[0].length)
-        return text
-      }
-      await new Promise((r) => setTimeout(r, 10))
-    }
-    throw new Error(`timed out waiting for ${re}; got ${buf}`)
+    const m = await waitFor(() => re.exec(buf), String(re))
+    const text = buf.slice(0, m.index + m[0].length)
+    buf = buf.slice(m.index + m[0].length)
+    return text
   }
   return { send: (s: string) => socket.write(`${s}\r\n`), until, close: () => socket.destroy() }
 }

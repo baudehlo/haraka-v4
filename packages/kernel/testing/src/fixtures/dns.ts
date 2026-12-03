@@ -183,8 +183,9 @@ export function start(zones: Record<string, any> = {}, opts: { port?: number } =
         setZone,
         clearZones: () => map.clear(),
         close: () => new Promise<void>((r) => sock.close(() => r())),
-        // A fresh node:dns Resolver already pointed at this server.
-        resolver: ({ timeout = 500, tries = 1 } = {}) => {
+        // A fresh node:dns Resolver already pointed at this server. The default timeout is long: a loaded machine answers
+        // late, and a test that wants a timeout passes its own.
+        resolver: ({ timeout = 10_000, tries = 1 } = {}) => {
           const r = new Resolver({ timeout, tries })
           r.setServers([`127.0.0.1:${port}`])
           return r

@@ -4,6 +4,7 @@ import net from 'node:net'
 import path from 'node:path'
 import tls from 'node:tls'
 import { describe, it } from 'node:test'
+import { waitFor, waitForEvent } from '@haraka/testing'
 import {
   classify,
   compare,
@@ -74,15 +75,15 @@ describe('conformance/smtp: mini server', () => {
     let data = ''
     socket.on('data', (d: Buffer) => (data += d))
     socket.write('EHLO c\r\n')
-    while (!data.includes('STARTTLS')) await new Promise((r) => setTimeout(r, 5))
+    await waitFor(() => data.includes('STARTTLS'), 'the EHLO reply')
     socket.write('STARTTLS\r\n')
-    while (!data.includes('220 2.0.0 Go ahead')) await new Promise((r) => setTimeout(r, 5))
+    await waitFor(() => data.includes('220 2.0.0 Go ahead'), 'the STARTTLS reply')
     const secure = tls.connect({ socket, rejectUnauthorized: false })
-    await new Promise((r) => secure.once('secureConnect', r))
+    await waitForEvent(secure, 'secureConnect')
     let after = ''
     secure.on('data', (d: Buffer) => (after += d))
     secure.write('EHLO again\r\n')
-    while (!after.includes('250 ')) await new Promise((r) => setTimeout(r, 5))
+    await waitFor(() => after.includes('250 '), 'the EHLO reply over TLS')
     assert.doesNotMatch(after, /STARTTLS/)
     secure.destroy()
     await srv.drain(100)
@@ -96,7 +97,7 @@ describe('conformance/smtp: mini server', () => {
     const idle = net.connect(lmtp.port, '127.0.0.1')
     let text = ''
     idle.on('data', (d: Buffer) => (text += d))
-    await new Promise((r) => idle.once('close', r))
+    await waitForEvent(idle, 'close')
     assert.match(text, /^220 .*\r\n421 Timeout/)
     await lmtp.drain(100)
   })
@@ -106,7 +107,7 @@ describe('conformance/smtp: mini server', () => {
     const secure = tls.connect({ port: srv.port, host: '127.0.0.1', rejectUnauthorized: false })
     let data = ''
     secure.on('data', (d: Buffer) => (data += d))
-    while (!data.includes('220 ')) await new Promise((r) => setTimeout(r, 5))
+    await waitFor(() => data.includes('220 '), 'the greeting')
     secure.destroy()
     await srv.drain(100)
     const out = new Sink()
