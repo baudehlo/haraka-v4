@@ -8,6 +8,12 @@ import { addLogMethods } from './logger.ts'
 import { newTxn, stateAccessors, type TxnState } from './state.ts'
 
 type Cfg = { headers: { max_lines: number }; [k: string]: unknown } | undefined
+
+function isBlankLine(line: Buffer): boolean {
+  let i = 0
+  while (line[i] === 0x0d) i++
+  return line[i] === 0x0a && i === line.length - 1
+}
 type BodyFilter = { ct_match: unknown; filter: (ct: string, enc: string, buf: Buffer) => unknown }
 
 /** The legacy transaction: a view over TxnState. Named Transaction because the logger finds it by constructor name. */
@@ -92,7 +98,8 @@ export class Transaction {
 
   add_data(input: Buffer | string) {
     let line = typeof input === 'string' ? Buffer.from(input, this.encoding) : input
-    if (this.header_pos === 0 && (line[0] === 0x0a || (line[0] === 0x0d && line[1] === 0x0a))) {
+    if (this.header_pos === 0 && isBlankLine(line)) {
+      if (line.length > 2) line = Buffer.from('\r\n')
       this.header.parse(this.header_lines)
       this.header_pos = this.header_lines.length
       this.found_hb_sep = true

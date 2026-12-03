@@ -306,6 +306,25 @@ describe('HOOK_NEXT', () => {
       msg: undefined,
     })
   })
+
+  it('does not log unrecognized_command params during an AUTH exchange (#3657)', () => {
+    const { runner, conn } = setup(
+      'unrecognized_command',
+      [
+        (next: Function, c: { notes: { authenticating?: boolean } }) => {
+          c.notes.authenticating = false
+          next(OK)
+        },
+      ],
+      { wouldLog: () => true },
+    )
+    conn.notes = { authenticating: true }
+    runner.run('unrecognized_command', conn as never, ['c2VjcmV0LXBhc3N3b3Jk', ''])
+    assert.ok(!conn.logs.join('\n').includes('c2VjcmV0LXBhc3N3b3Jk'), conn.logs.join('\n'))
+    // Normal unrecognized_command still logs params
+    runner.run('unrecognized_command', conn as never, ['XYZZY', 'arg'])
+    assert.ok(conn.logs.join('\n').includes('XYZZY'), conn.logs.join('\n'))
+  })
 })
 
 describe('deny detour', () => {
