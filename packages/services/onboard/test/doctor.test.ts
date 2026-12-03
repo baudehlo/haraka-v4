@@ -16,7 +16,8 @@ import {
   runDoctor,
   tags,
 } from '../src/index.ts'
-import { defaultFetchPolicy } from '../src/doctor.ts'
+import { addressList } from '@haraka/core/public-net'
+import { defaultFetchPolicy, policyFetcher } from '../src/doctor.ts'
 import { client, onboardConfig, zoneOf } from './support.ts'
 
 const pub = (alg: 'rsa' | 'ed25519') =>
@@ -311,4 +312,28 @@ test("the default policy fetcher reaches only public addresses (the domain is th
   for (const url of [`http://127.0.0.1:${port}/x`, `http://localhost:${port}/x`, 'https://169.254.169.254/x'])
     assert.equal(await defaultFetchPolicy(url, signal), null, url)
   assert.equal(asked, 0)
+})
+
+test('the policy fetcher reads up to 64 KiB and reports a larger policy as too large', async (t) => {
+  const http = await import('node:http')
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    if (req.url === '/cut') res.write('version', () => res.destroy())
+    else res.end(req.url === '/big' ? 'x'.repeat(70_000) : 'version: STSv1')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const { port } = server.address() as { port: number }
+  const fetchPolicy = policyFetcher({ allow: addressList(['127.0.0.0/8']) })
+  const signal = AbortSignal.timeout(5000)
+  assert.deepEqual(await fetchPolicy(`http://127.0.0.1:${port}/small`, signal), { status: 200, body: 'version: STSv1' })
+  assert.deepEqual(await fetchPolicy(`http://127.0.0.1:${port}/big`, signal), { status: 200, body: null })
+  assert.equal(await fetchPolicy(`http://127.0.0.1:${port}/cut`, signal), null)
+  const report = await runDoctor(
+    { domain: 'example.test', records: [], mxHosts: [], addresses: [], mtaStsPolicy: policy },
+    { dns: zoneResolver({}), fetchPolicy: async () => ({ status: 200, body: null }) },
+  )
+  const check = report.checks.find((c) => c.id === 'mta-sts-policy')
+  assert.equal(check?.status, 'wrong')
+  assert.match(check?.message ?? '', /larger than 64 KiB/)
 })

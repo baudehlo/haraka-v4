@@ -3,6 +3,9 @@ import { after, before, describe, it } from 'node:test'
 import { evaluatePointer } from '../src/dispatch.ts'
 import { MethodError, SetError } from '../src/errors.ts'
 import { applyPatch } from '../src/standard.ts'
+import type { AccountId } from '@haraka/core'
+import { messageIndexer } from '@haraka/message-index'
+import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, createStoreService } from '@haraka/store'
 import { ALICE, type Harness, harness, type Json, USING } from './support.ts'
 
 const A = ALICE.accountId
@@ -102,5 +105,139 @@ describe('JMAP security hardening', () => {
       )
     }
     assert.equal(({} as Record<string, unknown>).polluted, undefined)
+  })
+})
+
+describe('JMAP push channel slots', () => {
+  const token = { authorization: 'Bearer alice-token' }
+  const CAP = 16
+
+  // the store of a harness whose ensureAccount waits for `gate` and fails while `failing`
+  function gatedStore() {
+    const real = createStoreService({
+      driver: createMemoryDriver(),
+      blobs: createMemoryBlobStore(),
+      notifier: createInProcessNotifier(),
+      indexer: messageIndexer,
+    })
+    const ctl = { failing: false, gate: Promise.resolve() }
+    const store = new Proxy(real, {
+      get: (t, k) =>
+        k === 'ensureAccount'
+          ? async (id: AccountId) => {
+              await ctl.gate
+              if (ctl.failing) throw new Error('store down')
+              return t.ensureAccount(id)
+            }
+          : Reflect.get(t, k),
+    })
+    return { store, ctl, close: () => real.close() }
+  }
+
+  const connect = (h: Harness) =>
+    new Promise<{ ws: WebSocket; code: number | null }>((resolve) => {
+      const ws = new WebSocket(`${h.url.replace('http', 'ws')}/jmap/ws`, {
+        protocols: ['jmap'],
+        headers: token,
+      } as unknown as string[])
+      ws.onopen = () => resolve({ ws, code: null })
+      ws.onclose = (e) => resolve({ ws, code: e.code })
+    })
+  const closed = (ws: WebSocket) =>
+    new Promise<number>((r) => {
+      if (ws.readyState === WebSocket.CLOSED) r(-1)
+      ws.onclose = (e) => r(e.code)
+    })
+
+  it('frees the EventSource slot of a client that leaves or cancels during setup', async () => {
+    const h = await harness()
+    try {
+      for (let i = 0; i < CAP; i++) {
+        const ac = new AbortController()
+        const pending = h.jmap.handle(new Request(`${h.url}/jmap/eventsource`, { headers: token }), ac.signal)
+        ac.abort()
+        const res = await pending
+        assert.equal((await (res.body as ReadableStream<Uint8Array>).getReader().read()).done, true)
+      }
+      for (let i = 0; i < CAP; i++) {
+        const res = await h.jmap.handle(new Request(`${h.url}/jmap/eventsource?ping=1`, { headers: token }))
+        await (res.body as ReadableStream<Uint8Array>).cancel()
+      }
+      const res = await h.fetch('/jmap/eventsource?types=Email&closeafter=no&ping=0')
+      assert.equal(res.status, 200)
+      const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+      await reader.read()
+      assert.equal(h.jmap.stats().channels, 1)
+      await reader.cancel()
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('frees the EventSource slot when opening the account fails', async () => {
+    const g = gatedStore()
+    const h = await harness({ server: { store: g.store } })
+    try {
+      g.ctl.failing = true
+      for (let i = 0; i < CAP; i++) assert.equal((await h.fetch('/jmap/eventsource')).status, 500)
+      g.ctl.failing = false
+      const res = await h.fetch('/jmap/eventsource')
+      assert.equal(res.status, 200)
+      await (res.body as ReadableStream<Uint8Array>).cancel()
+    } finally {
+      await h.close()
+      await g.close()
+    }
+  })
+
+  it('closes a WebSocket with 1011 and frees its slot when opening the account fails; the cap holds', async () => {
+    const g = gatedStore()
+    const h = await harness({ server: { store: g.store } })
+    try {
+      g.ctl.failing = true
+      for (let i = 0; i < CAP + 1; i++) {
+        const { ws, code } = await connect(h)
+        assert.equal(code ?? (await closed(ws)), 1011)
+      }
+      g.ctl.failing = false
+      const open: WebSocket[] = []
+      try {
+        for (let i = 0; i < CAP; i++) {
+          const { ws, code } = await connect(h)
+          assert.equal(code, null)
+          open.push(ws)
+        }
+        // the per-user cap still holds: the handshake gets 429
+        assert.equal((await connect(h)).code, 1006)
+      } finally {
+        for (const ws of open) ws.close()
+        await Promise.all(open.map(closed))
+      }
+    } finally {
+      await h.close()
+      await g.close()
+    }
+  })
+
+  it('releases a WebSocket that closes while the account opens', async () => {
+    const g = gatedStore()
+    const h = await harness({ server: { store: g.store } })
+    try {
+      let open = () => {}
+      g.ctl.gate = new Promise<void>((r) => {
+        open = r
+      })
+      const { ws } = await connect(h)
+      ws.close()
+      await closed(ws)
+      await new Promise((r) => setTimeout(r, 20))
+      open()
+      while (h.jmap.stats().accounts === 0) await new Promise((r) => setTimeout(r, 5))
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(h.jmap.stats().channels, 0)
+    } finally {
+      await h.close()
+      await g.close()
+    }
   })
 })
