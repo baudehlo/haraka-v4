@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(security): block prototype pollution in patch
+- fix(imap): protect internal vendor metadata
+- fix(dav): enforce tenant isolation in scheduling
+- fix(sieve): bound strings, edits, foreverypart
+- fix(jmap): cap SSE/WS, filter depth, references
+- fix(mcp): verify $draft, validate API segments
+- fix(security): cap kv, clamav, ban, mtahooks, URI
+
 - feat(admin-ui): cohesive v4 UI, icons, KPIs
 
 - fix(store): close search indexer before store
