@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(mtahooks): allow the socket env on Node 27
+- fix(store): deliver grantee beacons in order
+- test: wait for the beacon in imap.notify
 - test: assert fts5 phrase cap, not query time
 - test: hold the commit round to count batching
 - test: cover scan with body and server metadata delete
