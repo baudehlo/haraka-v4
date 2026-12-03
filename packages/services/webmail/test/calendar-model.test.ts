@@ -433,7 +433,13 @@ describe('CalendarModel against the real server (JMAP Calendars on the groupware
         })
         .catch(() => {})
     })
-    const data = (await Promise.race([got, new Promise((r) => setTimeout(r, 15_000, null))])) as Record<string, unknown>
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const data = (await Promise.race([
+      got,
+      new Promise((r) => {
+        timer = setTimeout(r, 15_000, null)
+      }),
+    ]).finally(() => clearTimeout(timer))) as Record<string, unknown>
     ac.abort()
     assert.deepEqual(
       [data?.['@type'], data?.calendarEventId, data?.alertId],

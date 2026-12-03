@@ -49,14 +49,14 @@ function transportFor(spec: MtaHooksSpec, log: Logger): Transport {
   const nd = ndjsonTransport(child.socket)
   return {
     async register(request, signal) {
-      await child.ready()
+      await child.ready(undefined, signal)
       return nd.register(request, signal)
     },
     deregister: (reg, signal) => nd.deregister(reg, signal),
     hook: (reg, ids, request, timeoutMs, signal) => nd.hook(reg, ids, request, timeoutMs, signal),
     close() {
       nd.close()
-      void child.stop()
+      return child.stop()
     },
   }
 }
@@ -184,6 +184,6 @@ export class Scanner {
     const reg = this.#reg
     this.#reg = null
     if (reg !== null) await this.#transport.deregister(reg).catch(() => undefined)
-    this.#transport.close()
+    await this.#transport.close()
   }
 }

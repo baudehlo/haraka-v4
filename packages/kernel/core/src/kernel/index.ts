@@ -208,7 +208,8 @@ export class Kernel<H extends HookMapShape<H>> implements HookKernel<H> {
     const denyView = info.context.view(view.session)
     const plan = this.#plan(hook, denyView.scope)
     if (plan === EMPTY_PLAN) return undefined
-    const r = new DecidePhase(this.#host, hook, info, plan, denyView, [denied]).start()
+    const phase = new DecidePhase(this.#host, hook, info, plan, denyView, [denied])
+    const r = phase.start()
     const accepted = (o: { decision: unknown; decidedBy: { plugin: string } | null }) => {
       if (o.decision === undefined) return false
       this.log
@@ -216,7 +217,7 @@ export class Kernel<H extends HookMapShape<H>> implements HookKernel<H> {
         .info(`${denied.decidedBy.plugin} ${denied.decision.action} overridden by ${o.decidedBy?.plugin} in ${hook}`)
       return true
     }
-    return r instanceof Promise ? r.then(accepted) : accepted(r)
+    return r instanceof Promise ? { promise: r.then(accepted), phase } : accepted(r)
   }
 
   #failed(
@@ -266,7 +267,7 @@ export class Kernel<H extends HookMapShape<H>> implements HookKernel<H> {
     const set = this.#live.get(key)
     if (set === undefined) return
     const reason = new AbortError(code, 'session aborted')
-    for (const phase of [...set]) phase.abort(reason, true)
+    for (const phase of set) phase.abort(reason, true)
   }
 
   #view(hook: string, target: unknown): { info: HookInfo<unknown>; view: ContextView; plan: Plan } {

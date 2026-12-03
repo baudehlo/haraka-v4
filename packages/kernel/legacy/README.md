@@ -31,7 +31,7 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
 
 - `HookRunner`, `LegacyResult` and the runner types.
 - `legacyDefinition`, `bindCompat`, `legacyDecision`, `connectionContext`, `runPhase`.
-- `Connection`, `createConnection`, `projectConfig`, `Transaction`, `createTransaction`.
+- `Connection`, `createConnection`, `projectConfig`, `stopLegacyConfigWatchers`, `Transaction`, `createTransaction`.
 - `Plugin`, `loadAndCompile`, `registry`, `newGlobals`, `bundledPluginsDir`.
 - `logger`, `pluginConsole`, `LegacyAddress`, `detectShape`, `toShape`, `outbound`.
 - `HMailItem`, `hmailFor`, `mxHosts`, `deferredParams`, `bounceParams`, `deliveredParams`.

@@ -42,6 +42,7 @@ import {
   outbound as legacyOutbound,
   registry as legacyRegistry,
   renameV3Plugins,
+  stopLegacyConfigWatchers,
 } from '@haraka/legacy'
 import { createFsQueueStore, queueStoreRef } from '@haraka/queue'
 import {
@@ -732,6 +733,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       legacyOutbound.useSender(null)
       await registry.find(queueStoreRef)?.close()
       await loader.close()
+      if (configDir !== null) stopLegacyConfigWatchers(configDir)
       metricsBridge?.close()
       unsubscribeMetrics()
     },

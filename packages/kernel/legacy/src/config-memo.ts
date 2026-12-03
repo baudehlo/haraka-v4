@@ -4,12 +4,38 @@ import path from 'node:path'
 /** One haraka-config module instance: the parts of its `Config` the memo uses. */
 interface ConfigLike {
   get(...args: unknown[]): unknown
+  stop_watching?(name: string): void
   arrange_args(args: unknown[]): [string, string, unknown, { readonly no_watch?: boolean } | undefined]
   readonly root_path: string
   readonly overrides_path?: string
 }
 
+interface WatchedEntry {
+  readonly names: Set<string>
+  readonly keys: Set<string>
+  readonly dirs: readonly string[]
+  readonly memo: Map<string, { readonly present: string; readonly value: unknown }>
+}
+
 const patched = new WeakSet<object>()
+const watched = new Map<ConfigLike, WatchedEntry>()
+
+const underDir = (candidate: string, prefix: string): boolean =>
+  candidate === prefix || candidate.startsWith(`${prefix}${path.sep}`)
+
+/**
+ * Stops haraka-config file/directory watchers registered through `memoizeConfigReads`. When `dir` is given, only
+ * configs rooted or overridden inside `dir` are stopped so sibling servers keep their watchers.
+ */
+export function stopLegacyConfigWatchers(dir?: string): void {
+  const prefix = dir === undefined ? null : path.resolve(dir)
+  for (const [cfg, entry] of [...watched]) {
+    if (prefix !== null && !entry.dirs.some((d) => underDir(d, prefix))) continue
+    for (const name of entry.names) cfg.stop_watching?.(name)
+    for (const key of entry.keys) entry.memo.delete(key)
+    watched.delete(cfg)
+  }
+}
 
 /** What haraka-config's get() hands out: a copy of plain data, so a caller may change it. */
 export function copyConfig(v: unknown): unknown {
@@ -40,9 +66,28 @@ export function memoizeConfigReads(config: object): void {
   const memo = new Map<string, { readonly present: string; readonly value: unknown }>()
   proto.get = function (this: ConfigLike, ...args: unknown[]) {
     const [name, type, cb, options] = this.arrange_args([...args])
-    if (options?.no_watch || /\.h?json$/.test(name) || process.env.HARAKA_JS_CONFIG || process.env.WITHOUT_CONFIG_CACHE)
+    const dirs = [this.root_path, this.overrides_path]
+      .filter((d): d is string => d !== undefined)
+      .map((d) => path.resolve(d))
+    const track = (key?: string) => {
+      let entry = watched.get(this)
+      if (entry === undefined) {
+        entry = { names: new Set(), keys: new Set(), dirs, memo }
+        watched.set(this, entry)
+      }
+      entry.names.add(name)
+      if (key !== undefined) entry.keys.add(key)
+    }
+    if (
+      options?.no_watch ||
+      /\.h?json$/.test(name) ||
+      process.env.HARAKA_JS_CONFIG ||
+      process.env.WITHOUT_CONFIG_CACHE
+    ) {
+      if (!options?.no_watch) track()
       return get.apply(this, args)
-    const files = [this.root_path, this.overrides_path].filter((d) => d !== undefined).map((d) => path.resolve(d, name))
+    }
+    const files = dirs.map((d) => path.resolve(d, name))
     const present = files.map((f) => (fs.existsSync(f) ? '1' : '0')).join('')
     const key = `${files.join('\0')}\0${type}\0${options ? JSON.stringify(options) : ''}`
     const hit = memo.get(key)
@@ -51,6 +96,7 @@ export function memoizeConfigReads(config: object): void {
       memo.delete(key)
       if (typeof cb === 'function') return cb(...r)
     }
+    track(key)
     const value = get.call(this, name, type, reloaded, options)
     memo.set(key, { present, value })
     return copyConfig(value)

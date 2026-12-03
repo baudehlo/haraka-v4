@@ -1,6 +1,7 @@
 /// <reference path="./types/haraka.d.ts" />
 export type * from './compat.ts'
 export * from './runner.ts'
+export { stopLegacyConfigWatchers } from './config-memo.ts'
 export { Connection, createConnection, projectConfig } from './connection.ts'
 export { Transaction, createTransaction } from './transaction.ts'
 export { Plugin, bundledPluginsDir, loadAndCompile, registry, newGlobals } from './plugin.ts'

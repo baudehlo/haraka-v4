@@ -789,4 +789,21 @@ describe('scanner runner', () => {
     await assert.rejects(r.ready(100), /not ready after 100 ms/)
     await r.stop()
   })
+
+  it('aborts ready() immediately when stop() or an AbortSignal fires', async () => {
+    const log = { info: () => undefined, warn: () => undefined, error: () => undefined } as never
+    const r = spawnScanner(
+      { type: 'spawn', command: ['node', '-e', 'setTimeout(() => {}, 5000)'], restart: 'never' },
+      'stop-fast',
+      log,
+    )
+    const ac = new AbortController()
+    const abortedReady = r.ready(10_000, ac.signal)
+    ac.abort()
+    await assert.rejects(abortedReady, /scanner stopped/)
+    const t0 = Date.now()
+    const waiting = assert.rejects(r.ready(10_000), /scanner stopped/)
+    await Promise.all([r.stop(), waiting])
+    assert.ok(Date.now() - t0 < 2000, 'stop() woke ready() without waiting for timeoutMs')
+  })
 })

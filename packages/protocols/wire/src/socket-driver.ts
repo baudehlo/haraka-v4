@@ -750,16 +750,20 @@ export async function upgrade(raw: net.Socket, side: Side, handshakeTimeoutMs = 
         ),
       )
     }, handshakeTimeoutMs)
-    const onError = (err: Error) => {
-      clearTimeout(timer)
-      reject(err)
-    }
-    secure.once('error', onError)
-    secure.once(side.server ? 'secure' : 'secureConnect', () => {
+    const readyEvent = side.server ? 'secure' : 'secureConnect'
+    const finish = (fn: () => void) => {
       clearTimeout(timer)
       secure.off('error', onError)
-      resolve(secure)
-    })
+      secure.off('close', onClose)
+      secure.off(readyEvent, onReady)
+      fn()
+    }
+    const onError = (err: Error) => finish(() => reject(err))
+    const onClose = () => finish(() => reject(new Error('TLS socket closed before handshake completed')))
+    const onReady = () => finish(() => resolve(secure))
+    secure.once('error', onError)
+    secure.once('close', onClose)
+    secure.once(readyEvent, onReady)
   })
 }
 

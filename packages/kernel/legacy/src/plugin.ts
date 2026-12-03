@@ -70,7 +70,7 @@ function v3Timeout(name: string): number {
   const root = projectRoot()
   const config = projectConfig(root).module_config(root)
   for (const file of [`${name}.timeout`, 'plugin_timeout']) {
-    const t = Number.parseFloat(config.get(file))
+    const t = Number.parseFloat(config.get(file, { no_watch: true }))
     if (!Number.isNaN(t)) return t
   }
   return 30

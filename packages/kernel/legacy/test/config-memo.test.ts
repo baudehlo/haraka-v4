@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
-import { copyConfig, memoizeConfigReads } from '../src/config-memo.ts'
+import { copyConfig, memoizeConfigReads, stopLegacyConfigWatchers } from '../src/config-memo.ts'
 import { projectConfig } from '../src/connection.ts'
 
 class FakeConfig {
@@ -71,7 +71,29 @@ describe('config memo', () => {
       assert.deepEqual(config.get('appears_list', 'list'), ['x'])
       assert.deepEqual(config.get('x.json'), {})
     } finally {
+      stopLegacyConfigWatchers(root)
       fs.rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('stopLegacyConfigWatchers stops matching configs and clears their memo entries', () => {
+    class WatchableConfig extends FakeConfig {
+      stopped: string[] = []
+      stop_watching(name: string) {
+        this.stopped.push(name)
+      }
+    }
+    const a = new WatchableConfig()
+    a.root_path = '/tmp/haraka-stop-a/config'
+    const b = new WatchableConfig()
+    b.root_path = '/tmp/haraka-stop-b/config'
+    memoizeConfigReads(a)
+    a.get('a.ini', 'ini')
+    b.get('b.ini', 'ini')
+    stopLegacyConfigWatchers('/tmp/haraka-stop-a')
+    assert.deepEqual(a.stopped, ['a.ini'])
+    assert.deepEqual(b.stopped, [])
+    stopLegacyConfigWatchers()
+    assert.deepEqual(b.stopped, ['b.ini'])
   })
 })

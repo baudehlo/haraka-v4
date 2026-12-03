@@ -415,6 +415,22 @@ describe('wire driver: TLS', () => {
     await listener.drain(100)
   })
 
+  it('clears the handshake timer and releases the connection slot when a peer closes mid-handshake', async () => {
+    const h = lineHandler()
+    const opts = driverOptions({}, 'implicit')
+    const { listener, port } = await listen(h, {
+      ...opts,
+      tls: { ...opts.tls, handshakeTimeoutMs: 10_000 },
+      connections: { max: 1, perIp: 1 },
+    })
+    const raw = net.connect(port, '127.0.0.1')
+    await new Promise<void>((r) => raw.once('connect', r))
+    raw.destroy()
+    await tick(60)
+    assert.equal(listener.connections, 0)
+    await listener.drain(100)
+  })
+
   it('times out a handshake that never starts', async () => {
     const h = lineHandler()
     const opts = driverOptions({}, 'implicit')
