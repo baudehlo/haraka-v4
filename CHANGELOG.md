@@ -4,6 +4,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(outbound): preserve LMTP replies on drop
+- fix(smtp): cap reply bytes and pending cmds
+- fix(smtp): return 503 on bare/repeat AUTH
+- fix(wire): pause replies on write backpressure
+- fix(wire): redact client and non-b64 SASL logs
+- fix(status): refuse XCLIENT-relayed local
+- fix(status): validate queue ids before store
+- fix(lmtp): deliver cross-domain lmtp.ini alias
+- fix(legacy): support IPv6 zone IDs with . or -
+- fix(body): accept \r\r\n header separator
+
 - feat(sieve): add RFC 5703 mime and foreverypart
 - feat(sieve,imap): add RFC 6785 imapsieve
 - feat(haraka): aggregate metrics across workers
