@@ -243,14 +243,10 @@ describe('fts5 hostile query hardening (R2-1)', () => {
           text: indexedText({ subject: doc, body: doc }),
         })),
       })
-      const t0 = performance.now()
+      const query = { op: 'and' as const, terms: [{ field: 'subject' as const, value: 'a'.repeat(5000) }] }
+      assert.equal(matchExpression(query), `{subject} : "${'a'.repeat(64)}"`)
       const hits: unknown[] = []
-      for await (const page of idx.candidates(A, MB, {
-        op: 'and',
-        terms: [{ field: 'subject', value: 'a'.repeat(5000) }],
-      }))
-        hits.push(...page)
-      assert.ok(performance.now() - t0 < 500, 'bounded trigram query should finish quickly')
+      for await (const page of idx.candidates(A, MB, query)) hits.push(...page)
       assert.equal(hits.length, 30)
     } finally {
       await idx.close()

@@ -55,3 +55,31 @@ for the host daemon. The runs mounted an Ubuntu-style `/etc/hosts` (`::1 localho
 docker run --rm --network host --group-add 0 -u runner -e TMPDIR=/tmp/linux-ci/tmp \
   -v /var/run/docker.sock:/var/run/docker.sock -v /tmp/linux-ci:/tmp/linux-ci lci:26 /tmp/linux-ci/run.sh ci
 ```
+
+## Flaky checks on hosted runners (CI run 47210339406)
+
+Node 24 passed every check. Three checks depended on machine speed or on the order Node merges coverage files.
+
+| File | Cause | Fix |
+|---|---|---|
+| `search-fts5/test/fts5.test.ts` "caps trigram phrase length" | Asserted the query finished within 500 ms (687 ms on a 4 vCPU runner). | Assert the MATCH expression holds the 64-character cap, and the query still finds every document. |
+| `store-sqlite/test/throughput.test.ts` | Asserted at least 4 calls per commit for APPENDs sent during 2 s; a slow runner got 3.85. | A FIFO passed to `syncFile` holds the commit round open (`open(2)` blocks until a writer opens it). The test queues 64 APPENDs behind it and asserts exactly one commit per account. |
+| `store-sqlite/src/tables.ts` coverage (Node 26: branches 99.65% for the 100% group) | Three ranges no test ran: `scan` with the body, and the server-level metadata delete. Node's coverage merge (`mergeCoverageRanges`) drops an unexecuted range from earlier files unless the next file has the same range, so the result depends on the order of the per-process coverage files. | `store-sqlite/test/search.test.ts` reads the full index over a range longer than a page; `conformance/store/contract.ts` deletes a server annotation. |
+
+### Node 27 nightly (experimental job, no change)
+
+- `plugins/external/test/mtahooks.test.ts` "runs a scanner itself under the permission model": reproduces on every run
+  with v27.0.0-nightly20261029510d84c330. The permission model now strips environment variables unless
+  `--allow-env` is given, so the scanner never sees `HARAKA_MTAHOOKS_SOCKET`, listens on HTTP instead, and the plugin
+  times out after 10 s and continues. `permissionArgs` needs `--allow-env=HARAKA_MTAHOOKS_SOCKET` where the flag
+  exists.
+- `conformance/search/kit.ts` fts5 differential (fast-check seed 1363230960): `AccountIndex.apply` threw
+  `ERR_OUT_OF_RANGE` from `dropText.run()`. `run()` returns `lastInsertRowid` as a Number, and an FTS5
+  `contentless_delete` delete can leave it at a shadow-table rowid above 2^53 (0x20002000000000, a tombstone page id).
+  Not reproduced in isolation; `dropText.setReadBigInts(true)` would avoid the conversion.
+
+### Seen locally, not changed
+
+- `conformance/sharing/matrix-kit.ts` `imap.notify` failed once in a full macOS run: it waits 5 ms for the
+  grantee's beacon, which the view delivers only after an async rights check. A deterministic check needs a way to
+  observe a dropped beacon.

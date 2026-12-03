@@ -185,6 +185,9 @@ describe('store-sqlite search prefilter', () => {
     const [memTail, sqlTail] = await Promise.all(drivers.map((x) => collect(x.d.meta(x.inbox, tail, ['envelope']))))
     assert.equal(sqlTail?.length, 408)
     assert.deepEqual(sqlTail, memTail)
+    const [memIndex, sqlIndex] = await Promise.all(drivers.map((x) => collect(x.d.meta(x.inbox, tail, ['index']))))
+    assert.equal(sqlIndex?.length, 408)
+    assert.deepEqual(sqlIndex, memIndex)
   })
 
   it('reports the first unseen UID and the keywords in use', async () => {

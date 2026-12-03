@@ -420,6 +420,8 @@ export function contractTests(h: StoreHarness): void {
       await c.store.setMetadata(c.inbox, [{ name: '/private/comment', value: null }])
       assert.deepEqual(await c.store.getMetadata(c.inbox, ['/private/comment'], { depth: 0 }), [])
       assert.equal((await c.store.getMetadata(null, ['/shared/admin'], { depth: 0 })).length, 1)
+      await c.store.setMetadata(null, [{ name: '/shared/admin', value: null }])
+      assert.deepEqual(await c.store.getMetadata(null, ['/shared/admin'], { depth: 0 }), [])
       await assert.rejects(c.store.setMetadata(c.inbox, [{ name: '/other/x', value: null }]), code('STORE_CANNOT'))
       await assert.rejects(
         c.store.getMetadata('nope' as MailboxId, ['/private/x'], { depth: 0 }),
