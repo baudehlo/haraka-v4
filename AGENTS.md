@@ -148,6 +148,9 @@ Design: `/Users/matt/Dev/research/haraka-v4-2026/` (00-RECOMMENDATION.md, 07, 08
   glob-delete shared prefixes in $TMPDIR or /tmp, because concurrent runs use them (N13).
 - Tests bind port 0 and read the chosen port back; never a fixed port (N8). Docker test containers get unique names
   (`conformance/lib/docker.ts`), and SIGKILLed children run without NODE_V8_COVERAGE (`withoutCoverage`, N7).
+- Single-file test runs: use `timeout 120 npm run test:file -- <file...>` (adds `--test-force-exit`,
+  `blocking-stdio.ts`, and a 60 s per-test timeout) instead of bare `node --test`, so an open handle from a failing
+  test cannot hang a background run forever. Still close every handle in tests so files also exit cleanly without it.
 - A CLI runs its main only under `if (import.meta.main)`, so the import-all test can load every file.
 - Lint and format with Biome, not ESLint or Prettier: `npm run lint`, `npm run format:check`, `npm run format` (fixes
   both). There is no `prettier` script in this repo; this overrides the family script names above.
