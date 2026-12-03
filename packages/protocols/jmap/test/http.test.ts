@@ -6,9 +6,10 @@ import type { DirectoryBackend, Principal } from '@haraka/auth'
 import { directoryServiceRef } from '@haraka/auth'
 import { createConfigLoader } from '@haraka/config'
 import type { AccountId, PrincipalId } from '@haraka/core'
-import { createLogger, ServiceRegistry, textSink } from '@haraka/core'
+import { clockServiceRef, createLogger, ServiceRegistry, textSink } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { queueStoreRef } from '@haraka/queue'
+import type { HttpMount } from 'haraka'
 import {
   createInProcessNotifier,
   createMemoryBlobStore,
@@ -280,6 +281,58 @@ describe('jmap service factory', () => {
     await new Promise((r) => http.close(r))
     await service.drain?.(1000)
     ac.abort()
+    await store.close()
+  })
+
+  it('reads the clock from clockServiceRef', async () => {
+    const log = createLogger({ sinks: [textSink(() => {})] }, { scope: 'boot' })
+    const services = new ServiceRegistry()
+    const store = createStoreService({
+      driver: createMemoryDriver(),
+      blobs: createMemoryBlobStore(),
+      notifier: createInProcessNotifier(),
+      indexer: messageIndexer,
+    })
+    services.provide(storeServiceRef, store)
+    const at = Date.UTC(2031, 0, 2, 3, 4, 5)
+    services.provide(clockServiceRef, { now: () => at, monotonic: () => 0 })
+    const config = createConfigLoader({ kind: 'objects', objects: {}, env: false }, log)
+    const service = await jmapServiceFactory({ authenticators: [tokenAuthenticator(new Map([['t', ALICE]]))] })({
+      config,
+      log,
+      services,
+      kernel: {} as never,
+      signal: undefined,
+      me: 'm',
+      root: null,
+    })
+    const api = service.http?.find((m) => m.prefix === '/jmap/api') as HttpMount
+    const call = async (methodCalls: unknown[]) => {
+      const res = await api.handle(
+        new Request('http://internal/jmap/api', {
+          method: 'POST',
+          headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+          body: JSON.stringify({ using: USING, methodCalls }),
+        }),
+        undefined,
+      )
+      return ((await res.json()) as Json).methodResponses
+    }
+    const A = ALICE.accountId
+    const [[, boxes]] = await call([['Mailbox/get', { accountId: A, ids: null }, 'm']])
+    const inbox = boxes.list.find((m: Json) => m.role === 'inbox').id
+    const [[, set]] = await call([
+      ['Email/set', { accountId: A, create: { e: { mailboxIds: { [inbox]: true }, subject: 'clock' } } }, 's'],
+    ])
+    const [[, got]] = await call([
+      ['Email/get', { accountId: A, ids: [set.created.e.id], properties: ['receivedAt'] }, 'g'],
+    ])
+    // a draft created without receivedAt gets the server's clock (RFC 8621 §4.6)
+    assert.deepEqual(
+      got.list.map((e: Json) => e.receivedAt),
+      ['2031-01-02T03:04:05Z'],
+    )
+    await service.drain?.(0)
     await store.close()
   })
 
