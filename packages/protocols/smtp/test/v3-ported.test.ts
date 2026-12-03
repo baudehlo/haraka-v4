@@ -37,6 +37,39 @@ describe('v3 test/connection.js: bare line-feed inside DATA (#3616)', () => {
   })
 })
 
+// v3 #3682 ends DATA at .<CR><CR><LF> (as Postfix does) and repairs doubled CRs. v4 ends DATA only at CRLF.CRLF: as a
+// receiver it must not end DATA where a CRLF-only relay before it saw content, and its relays dot-stuff on the wire.
+describe('v3 test/connection.js: bare CR or LF inside DATA (#3682)', () => {
+  it('refuses .<CR><CR><LF>: no end of DATA, the smuggled MAIL FROM never runs', () => {
+    const h = inData().push('body\r\n.\r\r\nMAIL FROM:<forged@example.com>\r\n')
+    assert.equal(h.ended, 0)
+    assert.deepEqual(h.codes, [451])
+    assert.equal(h.closed, true)
+    assert.deepEqual(h.commands, [])
+  })
+
+  it('refuses doubled CRs before LF (v3 collapses them)', () => {
+    assert.deepEqual(inData().push('one\r\r\n\r\r\r\ntwo\r\n.\r\n').codes, [451])
+  })
+
+  for (const input of ['body\r.\r\n', 'a\rb\r\n', '.\r.\r\n']) {
+    it(`drops the connection on a bare CR: ${JSON.stringify(input)}`, () => {
+      const h = inData().push(`${input}MAIL FROM:<forged@example.com>\r\n`)
+      assert.equal(h.ended, 0)
+      assert.deepEqual(h.codes, [451])
+      assert.equal(h.closed, true)
+      assert.deepEqual(h.commands, [])
+    })
+  }
+
+  it('normalise keeps the dot of .<CR> as content, like .<LF>', () => {
+    const h = inData({ bareLineEndings: 'normalise' }).push('a\r\n.\r\r\nMAIL FROM:<f@x>\r\n.\rx\r\n.\r\n')
+    assert.equal(h.ended, 1)
+    assert.equal(h.body, 'a\r\n.\r\n\r\nMAIL FROM:<f@x>\r\n.\r\nx\r\n')
+    assert.deepEqual(h.commands, [])
+  })
+})
+
 describe('v3 test/connection.js: pipelining after end of DATA (GHSA-rp4q-8m6x-c43c)', () => {
   const window = (after: string) => {
     const h = inData()

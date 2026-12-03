@@ -64,11 +64,19 @@ async function prepare(client: SmtpClient, cfg: ForwardConfig, r: ForwardRoute):
   const useTls = r.enable_tls && !cfg.tls.no_tls_hosts.includes(r.host)
   const mustTls = cfg.tls.force_tls_hosts.includes(r.host)
   if ((useTls || mustTls) && client.capabilities.has('STARTTLS')) {
-    const tls = await client.starttls()
-    if (cfg.tls.rejectUnauthorized && !tls.verified) return refusal(451, '4.7.5', `${r.host}: certificate not verified`)
+    // v3 #3676: a peer that refuses STARTTLS still takes mail in cleartext, unless TLS is required (AUTH needs TLS)
+    const tls = await client.starttls().catch((err: unknown) => {
+      if (err instanceof SmtpFailure && err.stage === 'starttls' && err.remote) return null
+      throw err
+    })
+    if (tls === null) {
+      if (mustTls) return refusal(451, '4.7.4', `${r.host} refused STARTTLS`)
+    } else if (cfg.tls.rejectUnauthorized && !tls.verified) {
+      return refusal(451, '4.7.5', `${r.host}: certificate not verified`)
+    }
   } else if (mustTls) {
     return refusal(451, '4.7.4', `${r.host} does not offer STARTTLS`)
   }
-  if (r.auth_user) await client.auth(r.auth_user, r.auth_pass)
+  if (r.auth_user) await client.auth(r.auth_user, r.auth_pass, { cleartext: !useTls && !mustTls })
   return null
 }

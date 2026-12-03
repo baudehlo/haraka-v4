@@ -347,7 +347,7 @@ export class SmtpTransport implements OutboundTransport {
         : record('failure', client, report as TlsFailureType)
     if (host.auth) {
       try {
-        await client.auth(host.auth.user, host.auth.pass)
+        await client.auth(host.auth.user, host.auth.pass, { cleartext: policy.mode === 'none' })
       } catch (err) {
         client.close('AUTH failed')
         throw err

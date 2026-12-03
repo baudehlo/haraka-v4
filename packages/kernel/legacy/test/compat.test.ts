@@ -111,6 +111,11 @@ describe('Connection is a view over session state', () => {
     await new Promise((r) => setImmediate(r))
     assert.equal(conn.state, states.CMD)
     assert.equal(conn.current_line, 'MAIL FROM:<>\n')
+    // haraka-net-utils#119: a UTF-8 character split across chunks survives
+    const euro = Buffer.from('MAIL FROM:<€@x>\n')
+    conn.process_data(euro.subarray(0, 12))
+    conn.process_data(euro.subarray(12))
+    assert.equal(conn.current_line, 'MAIL FROM:<€@x>\n')
     conn.process_data(Buffer.from('QUIT\n'))
     conn.disconnect()
     conn.disconnect()

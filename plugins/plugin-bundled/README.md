@@ -14,8 +14,8 @@ the SMTP session when `config/plugins` names them; an install's own plugin file 
 | `queue/smtp_proxy` | `smtp_proxy.ini` | relays the transaction to a downstream host |
 | `queue/lmtp` | `lmtp.ini` (default `127.0.0.1:24`) | queues mail for LMTP delivery over TCP, including cross-domain aliases whose target domains have `lmtp.ini` sections |
 | `auth/flat_file` | `auth_flat_file.ini` | AUTH against a user/password list, with optional sender constraint |
-| `auth/auth_proxy` | `auth_proxy.ini` | AUTH by trying the credentials on a downstream SMTP server |
-| `auth/auth_bridge` | `smtp_bridge.ini` | AUTH through the downstream host of `smtp_bridge` |
+| `auth/auth_proxy` | `auth_proxy.ini` | AUTH by trying the credentials on a downstream SMTP server; `[main] tls` = `none`, `opportunistic`, `required`, `verified` (default) |
+| `auth/auth_bridge` | `smtp_bridge.ini` | AUTH through the downstream host of `smtp_bridge`; `[main] tls` as auth_proxy (v3 read it from auth_proxy.ini) |
 | `auth/auth_vpopmaild` | `auth_vpopmaild.ini` (default `127.0.0.1:89`) | AUTH against vpopmaild; a login or password with a control character or a space fails without contacting vpopmaild |
 | `prevent_credential_leaks` | none | rejects mail that contains the session's own AUTH credentials |
 | `tls`, `xclient`, `reseed_rng`, `profile` | none | log where the feature lives now in v4 and do nothing else |
@@ -33,6 +33,10 @@ the SMTP session when `config/plugins` names them; an install's own plugin file 
 ## Configuration
 
 The v3 files in the table above, with v3's keys and defaults.
+
+The downstream clients (smtp_forward, smtp_proxy, auth_proxy, auth_bridge) send AUTH credentials only over TLS, unless
+TLS is off for that host (`tls=none`, `enable_tls=false`, `no_tls_hosts`). A peer that refuses STARTTLS gets the mail in
+cleartext without AUTH, unless TLS is required.
 
 ## Standards
 

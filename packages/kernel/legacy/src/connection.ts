@@ -232,10 +232,12 @@ export class Connection {
 
   _process_data() {
     if (this.state >= states.DISCONNECTING || this.state === states.PAUSE_DATA || !this.current_data) return
-    const lines = this.current_data.toString().split('\n')
-    const last = lines.pop() as string
-    this.current_data = last === '' ? null : Buffer.from(last)
-    for (const line of lines) {
+    // split on the bytes: decoding the unterminated tail would corrupt a UTF-8 character split across chunks
+    const data = this.current_data
+    const end = data.lastIndexOf(0x0a)
+    if (end < 0) return
+    this.current_data = end === data.length - 1 ? null : data.subarray(end + 1)
+    for (const line of data.subarray(0, end).toString().split('\n')) {
       if (line !== '') this.process_line(`${line}\n`)
     }
   }

@@ -180,6 +180,18 @@ describe('haraka-test-fixtures surface', () => {
     assert.ok(connected && wrote && !sock.writable)
   })
 
+  it('line_socket keeps a UTF-8 character split across chunks (haraka-net-utils#119)', () => {
+    const lines: string[] = []
+    const sock = fixtures.line_socket.connect(25, 'h')
+    sock.on('line', (l: string) => lines.push(l))
+    const reply = Buffer.from('550 5.1.1 café €5\r\n€')
+    const cut = reply.indexOf('€') + 1
+    sock.write(reply.subarray(0, cut))
+    sock.write(reply.subarray(cut))
+    sock.end(Buffer.from([0xe2]))
+    assert.deepEqual(lines, ['550 5.1.1 café €5\r\n', '€\ufffd'])
+  })
+
   it('the DNS test server answers A, AAAA, MX, TXT, rcodes, delays and drops', async () => {
     const dns = await fixtures.dns.start({
       'good.example': {
