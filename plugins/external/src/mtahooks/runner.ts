@@ -7,19 +7,23 @@ import type { ExternalTransport, Logger } from '@haraka/core'
 
 type SpawnSpec = Extract<ExternalTransport, { type: 'spawn' }>
 
+/** The scanner's unix socket path, in its environment. */
+const SOCKET_ENV = 'HARAKA_MTAHOOKS_SOCKET'
+
 const isNode = (cmd: string) => cmd === 'node' || cmd === process.execPath
 
 /**
  * The argv for a Node scanner under the permission model (00 §4.4): `--permission`, read access to what `allow`
  * lists plus the socket directory, write access to the socket directory and what `allow` lists. From Node 25 the
  * model also denies network access, the scanner's own unix socket included, unless `--allow-net` is given; that
- * flag is all or nothing, so `allow.net` is not enforced. `netFlag` assumes the scanner runs this Node version.
- * Another program runs as given.
+ * flag is all or nothing, so `allow.net` is not enforced. From Node 27 it also removes every environment variable
+ * not named by `--allow-env`, `SOCKET_ENV` included. `flags` assumes the scanner runs this Node version. Another
+ * program runs as given.
  */
 export function permissionArgs(
   spec: SpawnSpec,
   socketDir: string,
-  netFlag = process.allowedNodeEnvironmentFlags.has('--allow-net'),
+  flags: ReadonlySet<string> = process.allowedNodeEnvironmentFlags,
 ): string[] {
   const [cmd = '', ...args] = spec.command
   if (!isNode(cmd)) return [...spec.command]
@@ -30,7 +34,8 @@ export function permissionArgs(
     '--permission',
     ...read.map((p) => `--allow-fs-read=${p}`),
     ...write.map((p) => `--allow-fs-write=${p}`),
-    ...(netFlag ? ['--allow-net'] : []),
+    ...(flags.has('--allow-net') ? ['--allow-net'] : []),
+    ...(flags.has('--allow-env') ? [`--allow-env=${SOCKET_ENV}`] : []),
     ...args,
   ]
 }
@@ -77,7 +82,7 @@ export function spawnScanner(spec: SpawnSpec, label: string, log: Logger): Runni
   function start(): void {
     fs.rmSync(socket, { force: true })
     const c = spawn(argv[0] as string, argv.slice(1), {
-      env: { ...process.env, HARAKA_MTAHOOKS_SOCKET: socket },
+      env: { ...process.env, [SOCKET_ENV]: socket },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     child = c

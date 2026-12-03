@@ -66,20 +66,21 @@ Node 24 passed every check. Three checks depended on machine speed or on the ord
 | `store-sqlite/test/throughput.test.ts` | Asserted at least 4 calls per commit for APPENDs sent during 2 s; a slow runner got 3.85. | A FIFO passed to `syncFile` holds the commit round open (`open(2)` blocks until a writer opens it). The test queues 64 APPENDs behind it and asserts exactly one commit per account. |
 | `store-sqlite/src/tables.ts` coverage (Node 26: branches 99.65% for the 100% group) | Three ranges no test ran: `scan` with the body, and the server-level metadata delete. Node's coverage merge (`mergeCoverageRanges`) drops an unexecuted range from earlier files unless the next file has the same range, so the result depends on the order of the per-process coverage files. | `store-sqlite/test/search.test.ts` reads the full index over a range longer than a page; `conformance/store/contract.ts` deletes a server annotation. |
 
-### Node 27 nightly (experimental job, no change)
+### Node 27 nightly (experimental job)
 
-- `plugins/external/test/mtahooks.test.ts` "runs a scanner itself under the permission model": reproduces on every run
+- `plugins/external/test/mtahooks.test.ts` "runs a scanner itself under the permission model": failed on every run
   with v27.0.0-nightly20261029510d84c330. The permission model now strips environment variables unless
-  `--allow-env` is given, so the scanner never sees `HARAKA_MTAHOOKS_SOCKET`, listens on HTTP instead, and the plugin
-  times out after 10 s and continues. `permissionArgs` needs `--allow-env=HARAKA_MTAHOOKS_SOCKET` where the flag
-  exists.
+  `--allow-env` is given, so the scanner never saw `HARAKA_MTAHOOKS_SOCKET`, listened on HTTP instead, and the plugin
+  timed out after 10 s and continued. Fixed: `permissionArgs` passes `--allow-env=HARAKA_MTAHOOKS_SOCKET` where the
+  flag exists; that variable is now the scanner's only one.
 - `conformance/search/kit.ts` fts5 differential (fast-check seed 1363230960): `AccountIndex.apply` threw
   `ERR_OUT_OF_RANGE` from `dropText.run()`. `run()` returns `lastInsertRowid` as a Number, and an FTS5
   `contentless_delete` delete can leave it at a shadow-table rowid above 2^53 (0x20002000000000, a tombstone page id).
-  Not reproduced in isolation; `dropText.setReadBigInts(true)` would avoid the conversion.
+  Not reproduced in isolation; not changed. `dropText.setReadBigInts(true)` would avoid the conversion.
 
-### Seen locally, not changed
+### Sharing matrix `imap.notify`
 
-- `conformance/sharing/matrix-kit.ts` `imap.notify` failed once in a full macOS run: it waits 5 ms for the
-  grantee's beacon, which the view delivers only after an async rights check. A deterministic check needs a way to
-  observe a dropped beacon.
+`conformance/sharing/matrix-kit.ts` waited 5 ms for the grantee's beacon, which the view delivers only after an
+async rights check; it failed once in a full macOS run. The mail view now chains its rights checks, so a grantee
+gets beacons in publish order. The case then publishes an account-level beacon (`setMetadata(null)`), which reaches
+every watcher, and waits for it.

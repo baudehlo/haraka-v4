@@ -93,7 +93,7 @@ timeout_ms = 5000
 socket = unix:/run/scanner.sock
 
 [mtahooks.child]
-; Haraka runs it under --permission, socket in HARAKA_MTAHOOKS_SOCKET
+; Haraka runs it under --permission, socket in HARAKA_MTAHOOKS_SOCKET (from Node 27 its only environment variable)
 command = node /opt/scanner/index.js
 allow_fs_read = /opt/scanner
 restart = on-failure

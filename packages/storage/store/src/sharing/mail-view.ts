@@ -1,7 +1,7 @@
 import type { BlobId, Cancellable, MailboxId, Rights, Uid } from '@haraka/core'
 import { hasAnyRight, hasRights, KNOWN_RIGHTS, normalizeRights, SUPPORTED_RIGHTS } from '@haraka/core'
 import type { AccountStore, AppendInput } from '../account-store.ts'
-import type { Change } from '../changes.ts'
+import type { Change, ChangeBeacon } from '../changes.ts'
 import { StoreError } from '../errors.ts'
 import { hasFlag } from '../flags.ts'
 import type { AclEntry, Flag, FlagChange, MailboxInfo, MetadataEntry } from '../model.ts'
@@ -461,18 +461,23 @@ const methods: Methods & ThisType<MailView & Viewed> = {
   watch(set, listener, signal) {
     const v = this[STATE]
     if (v.isOwner) return v.inner.watch(set, listener, signal)
+    const deliver = async (beacon: ChangeBeacon) => {
+      if (beacon.mailbox === null) return listener(beacon)
+      // SH17: message changes need `r`, mailbox changes `l`; others are dropped
+      const needed = beacon.types.some((t) => MESSAGE_CHANGES.has(t)) ? 'r' : 'l'
+      await rightsOf(v, beacon.mailbox).then(
+        (rights) => {
+          if (rights.includes(needed)) listener(beacon)
+        },
+        () => listener(beacon),
+      )
+    }
+    // the rights check is async: chained, beacons still reach the listener in the order they were published
+    let delivered = Promise.resolve()
     return v.inner.watch(
       set,
       (beacon) => {
-        if (beacon.mailbox === null) return listener(beacon)
-        // SH17: message changes need `r`, mailbox changes `l`; others are dropped
-        const needed = beacon.types.some((t) => MESSAGE_CHANGES.has(t)) ? 'r' : 'l'
-        void rightsOf(v, beacon.mailbox).then(
-          (rights) => {
-            if (rights.includes(needed)) listener(beacon)
-          },
-          () => listener(beacon),
-        )
+        delivered = delivered.then(() => deliver(beacon))
       },
       signal,
     )
