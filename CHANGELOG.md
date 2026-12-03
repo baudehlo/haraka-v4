@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test: assert fts5 phrase cap, not query time
+- test: hold the commit round to count batching
+- test: cover scan with body and server metadata delete
 - change: require Node 24.22
 - fix(queue): skip non-files in the queue directory
 - fix(mtahooks): allow net for scanners on Node 25+
