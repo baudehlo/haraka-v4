@@ -30,3 +30,44 @@ test('Settings → Connected apps lists an OAuth client in plain words and disco
   await page.reload()
   await expect(page.getByText('No apps are connected.')).toBeVisible()
 })
+
+test('design system: Calendar and Contacts have unified control heights, integer headings, and zero overflow (light & dark)', async ({
+  page,
+}) => {
+  const checkView = async (name: string) => {
+    const m = await page.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth
+      const headings = Array.from(document.querySelectorAll('h1, h2, h3'))
+        .filter((el) => (el as HTMLElement).offsetParent !== null)
+        .map((el) => Number.parseFloat(getComputedStyle(el).fontSize))
+      const toolbarButtons = Array.from(document.querySelectorAll('.cal-toolbar button, .contacts-toolbar button'))
+        .filter((el) => (el as HTMLElement).offsetParent !== null)
+        .map((el) => ({ cls: el.className, h: Math.round(el.getBoundingClientRect().height) }))
+      return { overflow, headings, toolbarButtons }
+    })
+    expect(m.overflow, `${name}: horizontal overflow`).toBeLessThanOrEqual(0)
+    for (const fs of m.headings) {
+      expect(Number.isInteger(fs), `${name}: non-integer heading ${fs}`).toBe(true)
+    }
+    for (const b of m.toolbarButtons) {
+      expect([28, 32, 36], `${name}: toolbar button height ${b.h} (${b.cls})`).toContain(b.h)
+    }
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await login(page, '#/calendar/week/2027-03-01')
+  await expect(page.locator('.calendar[data-status=ready]')).toBeVisible()
+  await checkView('calendar-1440-light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await checkView('calendar-1440-dark')
+  await page.setViewportSize({ width: 900, height: 800 })
+  await checkView('calendar-900-dark')
+
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/webmail/#/contacts')
+  await expect(page.locator('.contacts-list[data-status=ready]')).toBeVisible()
+  await checkView('contacts-1440-light')
+  await page.setViewportSize({ width: 900, height: 800 })
+  await checkView('contacts-900-light')
+})
