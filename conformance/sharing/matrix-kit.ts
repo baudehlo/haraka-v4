@@ -344,12 +344,16 @@ export const STORE_OPS: Readonly<Record<string, Op>> = {
     const v = await x.mail().catch(() => null)
     if (!v) return 'denied'
     let seen = false
-    const stop = v.watch({ type: 'selected', mailbox: x.mailbox }, () => {
-      seen = true
+    const { promise: probed, resolve } = Promise.withResolvers<void>()
+    const stop = v.watch({ type: 'selected', mailbox: x.mailbox }, (beacon) => {
+      if (beacon.mailbox !== null) seen = true
+      else if (beacon.types.includes('metadata')) resolve()
     })
     const owner = await x.w.store.open(x.account)
     await owner.append(x.mailbox, [await input(owner, message('notify'))], ORIGIN)
-    await new Promise((r) => setTimeout(r, 5))
+    // an account-level beacon reaches every watcher, after the append's
+    await owner.setMetadata(null, [{ name: '/private/vendor/notify-probe', value: null }])
+    await probed
     stop()
     return seen ? 'allowed' : 'denied'
   },
