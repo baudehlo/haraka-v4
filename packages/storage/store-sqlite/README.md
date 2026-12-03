@@ -10,8 +10,10 @@ socket.
 - One file per account at `<dir>/<2 hex of sha256>/<hex of the name>.sqlite`, created under a temporary name and
   renamed; WAL mode.
 - Implements the store engine's tables (`SqliteTables`), so mail semantics are `@haraka/store`'s `StoreEngine`.
-- Group commit (`GroupCommit`): one writer per file, calls run in savepoints of one transaction and resolve after
-  COMMIT; reads join the group; a group stays open up to the window while requests keep arriving.
+- Group commit (`GroupCommit`): one writer per file, write calls run in savepoints of one transaction and resolve after
+  COMMIT; a group stays open up to the window while requests keep arriving. Idle read-only calls bypass `GroupCommit`
+  and run directly on WAL without opening a write transaction; reads arriving while a write group is open or awaiting
+  fsync wait for that commit to become durable.
 - Durability: default `synchronous=FULL`. With `fullfsync`, commits run `synchronous=NORMAL` and each WAL is fsynced
   off the event loop (F_FULLFSYNC on macOS) in rounds shared by every account file (`CommitRounds`); `syncFile` puts
   a blob-pack segment fsync into the same round.

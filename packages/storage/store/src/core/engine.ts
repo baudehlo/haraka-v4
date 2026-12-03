@@ -224,10 +224,11 @@ export class StoreEngine {
     this.#mailbox(id)
     const want = new Set(fields)
     const withIndex = INDEX_FIELDS.some((f) => want.has(f))
+    const withBody = want.has('index')
     const rows: MessageRow[] = []
     let byUid: Uid[] = []
     const flush = () => {
-      if (byUid.length) rows.push(...this.tables.messages(id, byUid, withIndex))
+      if (byUid.length) rows.push(...this.tables.messages(id, byUid, withIndex, withBody))
       byUid = []
     }
     const page = (last: Uid | null) => ({ items: this.#overlay(id, rows, user).map((r) => metaOf(r, want)), last })
@@ -244,7 +245,7 @@ export class StoreEngine {
         budget -= end - from + 1
       } else {
         flush()
-        const got = this.tables.scan(id, from - 1, budget, withIndex, end)
+        const got = this.tables.scan(id, from - 1, budget, withIndex, end, withBody)
         rows.push(...got)
         if (got.length === budget) return page((got.at(-1) as MessageRow).uid)
         // an empty scan still spends budget, so a page of sparse ranges stays bounded
@@ -512,7 +513,7 @@ export class StoreEngine {
 
   sortRows(id: MailboxId, keys: readonly SortKey[], uids: readonly Uid[]): Uid[] {
     this.#mailbox(id)
-    return sortRows(this.tables.messages(id, uids, true), keys)
+    return sortRows(this.tables.messages(id, uids, true, false), keys)
   }
 
   #create(name: string, specialUse: readonly SpecialUse[]): MailboxRow {

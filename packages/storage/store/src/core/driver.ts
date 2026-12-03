@@ -12,6 +12,8 @@ export type EngineRunner = <T>(fn: () => T, signal?: Cancellable) => Promise<T>
 
 export interface EngineDriverOptions {
   readonly run: EngineRunner
+  /** Optional runner for read-only calls; defaults to `run`. */
+  readonly runRead?: EngineRunner
   /** Rows per call: the 5 ms step rule (05 §8.3). */
   readonly pageSize: number
   /** Opened for a sharee (`AccountOpenOptions.perUser`). */
@@ -21,9 +23,14 @@ export interface EngineDriverOptions {
 /** An `AccountDriver` over a `StoreEngine`: paging, signals, the runner and the per-user scope, nothing else. */
 export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): AccountDriver {
   const { run, pageSize, user } = opts
+  const runRead = opts.runRead ?? run
   const step = async <T>(fn: () => T, signal?: Cancellable) => {
     signal?.throwIfAborted()
     return run(fn, signal)
+  }
+  const read = async <T>(fn: () => T, signal?: Cancellable) => {
+    signal?.throwIfAborted()
+    return runRead(fn, signal)
   }
   const pagesOf = async function* <T>(
     next: (after: Uid) => { readonly items: T[]; readonly last: Uid | null },
@@ -31,7 +38,7 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
   ) {
     let after = 0
     for (;;) {
-      const page = await step(() => next(after), signal)
+      const page = await read(() => next(after), signal)
       if (page.items.length) yield page.items
       if (page.last === null) return
       after = page.last
@@ -48,9 +55,9 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
   }
   return {
     account: engine.account as AccountId,
-    mailboxes: (signal) => step(() => engine.mailboxes(user), signal),
-    status: (mailbox, signal) => step(() => engine.status(mailbox, user), signal),
-    uids: (mailbox, signal) => step(() => engine.uids(mailbox), signal),
+    mailboxes: (signal) => read(() => engine.mailboxes(user), signal),
+    status: (mailbox, signal) => read(() => engine.status(mailbox, user), signal),
+    uids: (mailbox, signal) => read(() => engine.uids(mailbox), signal),
     meta: (mailbox, uids, fields, signal) =>
       pagesOf((after) => engine.metaPage(mailbox, uids, after, pageSize, fields, user), signal),
     changedUids: (mailbox, since, signal) =>
@@ -58,7 +65,7 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
         const items = engine.changedUids(mailbox, since, after, pageSize, user)
         return { items, last: items.length < pageSize ? null : (items.at(-1) as Uid) }
       }, signal),
-    vanished: (mailbox, since, within, signal) => step(() => engine.vanished(mailbox, since, within), signal),
+    vanished: (mailbox, since, within, signal) => read(() => engine.vanished(mailbox, since, within), signal),
     append: (mailbox, messages, signal) => step(() => engine.append(mailbox, messages, user), signal),
     setFlags: (mailbox, uids, change, unchangedSince, signal) =>
       step(() => engine.setFlags(mailbox, uids, change, unchangedSince, user), signal),
@@ -68,7 +75,7 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
     async query(mailbox, q, signal) {
       if (mailbox !== null) return uidSet(await queryUids(mailbox, q, signal))
       const ids: MessageId[] = []
-      for (const mb of await step(() => engine.mailboxes(), signal)) {
+      for (const mb of await read(() => engine.mailboxes(), signal)) {
         for await (const page of pagesOf((after) => {
           const p = engine.emailIdsPage(mb.id, q, after, pageSize, user)
           return { items: p.ids, last: p.last }
@@ -78,34 +85,34 @@ export function engineDriver(engine: StoreEngine, opts: EngineDriverOptions): Ac
       return ids
     },
     async sort(mailbox, keys, within, signal) {
-      const members = await step(() => engine.members(mailbox, within), signal)
-      return Uint32Array.from(await step(() => engine.sortRows(mailbox, keys, members), signal))
+      const members = await read(() => engine.members(mailbox, within), signal)
+      return Uint32Array.from(await read(() => engine.sortRows(mailbox, keys, members), signal))
     },
     createMailbox: (name, o, signal) => step(() => engine.createMailbox(name, o), signal),
     renameMailbox: (mailbox, name, signal) => step(() => engine.renameMailbox(mailbox, name), signal),
     deleteMailbox: (mailbox, signal) => step(() => engine.deleteMailbox(mailbox), signal),
     updateMailbox: (mailbox, patch, signal) => step(() => engine.updateMailbox(mailbox, patch), signal),
     setSubscribed: (name, subscribed, signal) => step(() => engine.setSubscribed(name, subscribed, user), signal),
-    subscriptions: (signal) => step(() => engine.subscriptions(user), signal),
-    getAcl: (mailbox, signal) => step(() => engine.getAcl(mailbox), signal),
+    subscriptions: (signal) => read(() => engine.subscriptions(user), signal),
+    getAcl: (mailbox, signal) => read(() => engine.getAcl(mailbox), signal),
     setAcl: (mailbox, entry, signal) => step(() => engine.setAcl(mailbox, entry), signal),
-    getMetadata: (mailbox, names, o, signal) => step(() => engine.getMetadata(mailbox, names, o, user), signal),
+    getMetadata: (mailbox, names, o, signal) => read(() => engine.getMetadata(mailbox, names, o, user), signal),
     setMetadata: (mailbox, entries, signal) => step(() => engine.setMetadata(mailbox, entries, user), signal),
-    quota: (signal) => step(() => engine.quota(), signal),
-    changesSince: (since, limit, signal) => step(() => engine.changesSince(since, limit, user), signal),
-    highestModseq: (signal) => step(() => engine.highestModseq(), signal),
-    claimRecent: (mailbox, through, signal) => step(() => engine.claimRecent(mailbox, through), signal),
+    quota: (signal) => read(() => engine.quota(), signal),
+    changesSince: (since, limit, signal) => read(() => engine.changesSince(since, limit, user), signal),
+    highestModseq: (signal) => read(() => engine.highestModseq(), signal),
+    claimRecent: (mailbox, through, signal) => read(() => engine.claimRecent(mailbox, through), signal),
     trimTombstones: (before, signal) => step(() => engine.trimTombstones(before), signal),
     async *blobs(signal) {
       let after = ''
       for (;;) {
-        const ids = await step(() => engine.blobs(after, pageSize), signal)
+        const ids = await read(() => engine.blobs(after, pageSize), signal)
         if (ids.length) yield ids
         if (ids.length < pageSize) return
         after = ids.at(-1) as BlobId
       }
     },
-    verify: (signal) => step(() => engine.verify(), signal),
+    verify: (signal) => read(() => engine.verify(), signal),
     /** The engine outlives one opener; the owning driver closes the storage. */
     close: async () => {},
   }

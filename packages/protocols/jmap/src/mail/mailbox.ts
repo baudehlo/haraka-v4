@@ -1,4 +1,4 @@
-import type { MailboxId } from '@haraka/core'
+import { type MailboxId, SUPPORTED_RIGHTS } from '@haraka/core'
 import type { MailboxInfo, SpecialUse } from '@haraka/store'
 import { uidSet } from '@haraka/store'
 import { type Args, isObject, optBool, optObject, str } from '../args.ts'
@@ -132,19 +132,28 @@ export function mailboxMethods(resolve: AccountResolver): [string, MethodSpec][]
       allowAll: true,
       properties: MAILBOX_PROPERTIES,
     })
-    const list: Record<string, unknown>[] = []
+    const wantShareWith = !properties || properties.includes('shareWith')
+    const wantRights = !properties || properties.includes('myRights') || wantShareWith
+    const found: MailboxInfo[] = []
     const notFound: string[] = []
     for (const id of ids ?? [...account.view.mailboxes.keys()]) {
       const mb = account.view.mailboxes.get(id as MailboxId)
-      if (!mb) {
-        notFound.push(id)
-        continue
-      }
-      const rights = await account.store.myRights(mb.id, ctx.signal)
-      const shareWith =
-        properties && !properties.includes('shareWith') ? null : await shareWithFor(account, mb.id, rights, ctx)
-      list.push(pick(mailboxObject(account, mb, rights, shareWith), properties))
+      if (!mb) notFound.push(id)
+      else found.push(mb)
     }
+    const list = await Promise.all(
+      found.map(async (mb) => {
+        const rights = !wantRights
+          ? ''
+          : 'myRights' in mb
+            ? String(mb.myRights)
+            : account.isOwn
+              ? SUPPORTED_RIGHTS.mailbox
+              : await account.store.myRights(mb.id, ctx.signal)
+        const shareWith = wantShareWith ? await shareWithFor(account, mb.id, rights, ctx) : null
+        return pick(mailboxObject(account, mb, rights, shareWith), properties)
+      }),
+    )
     return { accountId: account.id, state: String(account.view.states.Mailbox), list, notFound }
   }
 

@@ -257,4 +257,15 @@ describe('MessageIndexer', () => {
     assert.equal(t.cc, 'Jörg <j@x>\nJörg <j@x>')
     assert.equal(t.bcc, '')
   })
+
+  it('preview stops at 256 codepoints across whitespace and surrogate pairs without trailing space', async () => {
+    const { preview } = await import('../src/text.ts')
+    // Space right at codepoint 256 boundary (255 chars + space + more text -> matches slice(0, 256))
+    const exactSpace = `${'a'.repeat(255)}   bcd`
+    assert.equal(preview(exactSpace), `${'a'.repeat(255)} `)
+    // Trailing whitespace after 255 chars does NOT append a space (matches .trim())
+    assert.equal(preview(`${'a'.repeat(255)}   `), 'a'.repeat(255))
+    // Surrogate pairs count as 1 codepoint each
+    assert.equal([...preview(`  ${'😀'.repeat(300)}`)].length, 256)
+  })
 })
