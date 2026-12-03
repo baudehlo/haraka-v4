@@ -161,6 +161,23 @@ const sameSecret = (given: string, expected: string) => timingSafeEqual(digest(g
  * services, plugins (setup, then the kernel), service factories in `config/services` order, then `listen()`.
  */
 export async function createServer(options: CreateServerOptions): Promise<Server> {
+  const teardown: (() => unknown)[] = []
+  try {
+    return await bootServer(options, teardown)
+  } catch (err) {
+    // a failed boot must not leave the queue, watchers or plugin resources running (or writing into the root)
+    await release(teardown)
+    throw err
+  }
+}
+
+/** Runs the steps in reverse order of registration. */
+async function release(teardown: (() => unknown)[]): Promise<void> {
+  for (const step of teardown.reverse()) await step()
+}
+
+/** `teardown` gets one step for each resource as boot opens it; `close()` and a failed boot both release them. */
+async function bootServer(options: CreateServerOptions, teardown: (() => unknown)[]): Promise<Server> {
   const dirMode = 'dir' in options.config
   const configDir = dirMode ? path.resolve((options.config as { dir: string }).dir) : null
   const root = configDir === null ? null : path.basename(configDir) === 'config' ? path.dirname(configDir) : configDir
@@ -178,6 +195,10 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       : { kind: 'directory', dir: configDir, watch: (options.config as { watch?: boolean }).watch ?? false },
     bootLog,
   )
+  teardown.push(async () => {
+    await loader.close()
+    if (configDir !== null) stopLegacyConfigWatchers(configDir)
+  })
   const logCfg = (await loader.load('log.ini', logSchema)).current().value.main
   const sinks = options.log?.sinks ?? [sinkFor(logCfg.format, (l) => process.stdout.write(`${l}\n`), logCfg.timestamps)]
   const level = options.log?.level ?? logCfg.level
@@ -202,7 +223,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   // --- services
   const registry = new ServiceRegistry()
   const metrics = new Registry()
-  const unsubscribeMetrics = subscribeMetrics(metrics)
+  teardown.push(subscribeMetrics(metrics))
   const injected = new Set((options.services ?? []).map((p) => p.ref.id))
   for (const p of options.services ?? []) registry.provide(p.ref, p.impl)
   if (!injected.has(metricsServiceRef.id)) registry.provide(metricsServiceRef, metrics)
@@ -235,6 +256,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
           }))
     if (queue) registry.provide(queueStoreRef, queue)
   }
+  teardown.push(() => registry.find(queueStoreRef)?.close())
   if (options.store && !injected.has(storeServiceRef.id)) {
     registry.provide(
       storeServiceRef,
@@ -304,8 +326,11 @@ export async function createServer(options: CreateServerOptions): Promise<Server
     },
   })
   const drain = new AbortController()
-  const shutdownSteps: (() => unknown)[] = []
-  await setupPlugins(loaded.plugins, registry, boot, drain.signal, shutdownSteps)
+  teardown.push(
+    () => legacyOutbound.useSender(null),
+    () => drain.abort(),
+  )
+  await setupPlugins(loaded.plugins, registry, boot, drain.signal, teardown)
   const kernel: Kernel<HarakaHooks> = createKernel<HarakaHooks>({
     hooks: table,
     plugins: loaded.plugins,
@@ -401,11 +426,16 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       return davService({ expander: recurrenceExpander })(c)
     },
   }
-  for (const name of serviceNames) {
-    const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
-    for (const p of service.provides ?? []) registry.provide(p.ref, p.impl)
-    certStores.push(...(service.certStores ?? []))
-    services.push(service)
+  try {
+    for (const name of serviceNames) {
+      const service = await (builtin[name] ?? (await resolveFactory(name, root)))(ctx)
+      for (const p of service.provides ?? []) registry.provide(p.ref, p.impl)
+      certStores.push(...(service.certStores ?? []))
+      services.push(service)
+    }
+  } catch (err) {
+    for (const service of services.toReversed()) await service.drain?.(0)
+    throw err
   }
 
   function smtpService(): HarakaService {
@@ -509,6 +539,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
   // --- HTTP: admin API core + every service's mounts
   const metricsBridge =
     supervisedWorker() && typeof process.send === 'function' ? createWorkerMetricsBridge(metrics) : null
+  if (metricsBridge) teardown.push(() => metricsBridge.close())
   const core = {
     health: () => health(),
     metrics: () => (metricsBridge ? metricsBridge.scrape() : metrics.render()),
@@ -729,13 +760,7 @@ export async function createServer(options: CreateServerOptions): Promise<Server
       await result.drain(0)
       state = 'closed'
       await http?.close()
-      for (const step of shutdownSteps.reverse()) await step()
-      legacyOutbound.useSender(null)
-      await registry.find(queueStoreRef)?.close()
-      await loader.close()
-      if (configDir !== null) stopLegacyConfigWatchers(configDir)
-      metricsBridge?.close()
-      unsubscribeMetrics()
+      await release(teardown)
     },
   }
   return result
