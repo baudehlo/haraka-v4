@@ -6,6 +6,8 @@
 # MODE=mailbox: bench/mailbox/run.ts's instance (SMTP → queue → deliver → store-sqlite + blob-pack + FTS5), user0..user7.
 # MODE=imap: the daemon with the directory, store-sqlite + blob-pack + FTS5 and the IMAP service, users userN@example.com.
 # Both: HARAKA_NODES workers (default cpus) sharing STORE_PROCESSES store processes (default 2, the product default).
+# DIRECT_LOCAL=1 (mailbox): deliver.ini [main] direct_local = true (default off): local mail goes to the store at end of
+# DATA, committed (and synced unless STORE_FSYNC=false) before the 250, instead of through a queue file.
 # SEARCH=none (mailbox): no FTS5 index, a diagnostic for its cost. HARAKA_NODE_OPTIONS: NODE_OPTIONS for the server
 # (e.g. --max-semi-space-size=64, which also turns off the workers' own cap).
 # USE_DIST=1: stage compiled dist/*.js into DIST_DIR (default $REPO/.work/dist-tree) once via npm run build +
@@ -29,6 +31,7 @@ MODE="${MODE:-relay}"
 NODES="${HARAKA_NODES:-cpus}"
 STORE_PROCESSES="${STORE_PROCESSES:-2}"
 SEARCH="${SEARCH:-fts5}"
+DIRECT_LOCAL_JSON=$([[ "${DIRECT_LOCAL:-0}" == 1 ]] && echo true || echo false)
 ACCOUNTS=8
 PASSWORD=bench-password-1234
 
@@ -82,11 +85,11 @@ mailbox_instance() {
     const { writeMailboxInstance } = await import('$REPO/bench/mailbox/run.ts')
     writeMailboxInstance('$inst', { accounts: $ACCOUNTS, port: $SMTP_PORT, nodes: '$NODES',
       storeProcesses: $STORE_PROCESSES, search: '$SEARCH', queueFsync: ${QUEUE_FSYNC:-true},
-      storeFsync: ${STORE_FSYNC:-true} })"
+      storeFsync: ${STORE_FSYNC:-true}, directLocal: $DIRECT_LOCAL_JSON })"
   run_node "$inst" ${HARAKA_NODE_OPTIONS:+"NODE_OPTIONS=$HARAKA_NODE_OPTIONS"} -- "$CLI" -c "$inst"
   wait_port "$SMTP_PORT" 60
-  printf '{"server":"%s","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d,"dist":%s}\n' \
-    "$SERVER" "$SMTP_PORT" "$NODES" "$STORE_PROCESSES" "$DIST_JSON"
+  printf '{"server":"%s","mode":"mailbox","smtp":%d,"nodes":"%s","store_processes":%d,"direct_local":%s,"dist":%s}\n' \
+    "$SERVER" "$SMTP_PORT" "$NODES" "$STORE_PROCESSES" "$DIRECT_LOCAL_JSON" "$DIST_JSON"
 }
 
 # The daemon with the directory (default scrypt hashing), the store and the IMAP service; no SMTP.

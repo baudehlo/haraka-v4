@@ -339,6 +339,51 @@ non-syncing Stalwart), durable 8-account 1,073 → 1,964 msg/s, `nofsync` 1-acco
 `n8-sp8`. Compiled `dist/*.js` also cut relay/drain memory by 192–337 MB, IMAP memory by 818 MB, and relay/STARTTLS/drain
 CPU by 10–20 %, recovering all of the earlier `042105Z`→`131737Z` relay gap and setting new highs on every relay row.
 
+## EC2 verification: perf-storage, perf-ingest, perf-r2 and `direct_local` (run hv4b-20261203T143548Z, v4 at f3af5522)
+
+3 repetitions each on a fresh `2 × c7i.4xlarge` pair (51 min, USD 1.21; `USE_DIST=1`), 57/57 samples, 0 errors, 0
+undelivered. `direct_local` rows: `DIRECT_LOCAL=1` (`deliver.ini [main] direct_local = true`). Raw samples in
+[results/ec2-compare/samples-hv4b-20261203T143548Z.jsonl](results/ec2-compare/samples-hv4b-20261203T143548Z.jsonl).
+
+**Relay, STARTTLS, outbound drain (`nodes=16`):**
+
+| server | row | delivered / drain msg/s | CPU ms/msg | peak MB | vs `221308Z` |
+| --- | --- | --- | --- | --- | --- |
+| `haraka-v4` | `relay-2k-c50` | 2,612 (2,585–2,660) | 2.45 | 1,323 | 0 % rate, −10 % CPU, −266 MB |
+| `haraka-v4-nofsync` | `relay-2k-c50` | 8,471 (8,417–8,475) | 1.65 | 1,750 | +15 % rate, −12 % CPU, −142 MB |
+| `haraka-v4` | `relay-2k-1msg-starttls-c50` | 2,174 (2,155–2,176) | 4.44 | 1,809 | +6 % rate, −9 % CPU, −130 MB |
+| `haraka-v4-nofsync` | `relay-2k-1msg-starttls-c50` | 3,093 (3,082–3,101) | 4.05 | 1,903 | +5 % rate, −7 % CPU, −1 MB |
+| `haraka-v4` | `outbound-drain` | 7,971 (7,564–8,061) | 0.929 | 1,240 | −15 % rate, −12 % CPU, −204 MB |
+| `haraka-v4-nofsync` | `outbound-drain` | 14,771 (13,957–15,244) | 0.937 | 1,267 | −2 % rate, −13 % CPU, −181 MB |
+
+**Mailbox 1 and 8 accounts (FTS5 sharded to match `store_processes`):**
+
+| topology | server | row | accepted msg/s | delivered msg/s | p99 ms | CPU ms/msg | peak MB | change |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `n8-sp8` | `haraka-v4` | `mailbox-1` | 2,128 (2,081–2,139) | 1,867 (1,832–1,874) | 49.7 | 2.28 | 1,291 | +13 % rate, −15 % CPU vs `221308Z` |
+| `n8-sp8` | `haraka-v4` | `mailbox-8` | 2,120 (2,112–2,201) | 1,956 (1,947–2,029) | 58.1 | 3.01 | 1,359 | 0 % rate, −4 % CPU vs `221308Z` |
+| `n8-sp8` | `haraka-v4-nofsync` | `mailbox-1` | 10,091 (9,953–10,197) | 3,703 (3,678–3,714) | 14.3 | 1.74 | 2,352 | +19 % rate, −12 % CPU vs `221308Z` |
+| `n8-sp8` | `haraka-v4-nofsync` | `mailbox-8` | 5,325 (4,864–5,496) | 4,899 (4,476–5,044) | 23.2 | 2.53 | 1,968 | +23 % rate, −19 % CPU vs `221308Z` |
+| `n8-sp8-dl` | `haraka-v4` | `mailbox-1` | 1,506 (1,412–1,521) | 1,388 (1,302–1,398) | 55.9 | 1.57 | 1,038 | −26 % rate, −31 % CPU vs queued `n8-sp8` |
+| `n8-sp8-dl` | `haraka-v4` | `mailbox-8` | 1,650 (1,366–1,876) | 1,521 (1,256–1,730) | 72.8 | 2.46 | 1,220 | −22 % rate, −18 % CPU vs queued `n8-sp8` |
+| `n8-sp8-dl` | `haraka-v4-nofsync` | `mailbox-1` | 3,856 (3,828–3,902) | 3,550 (3,521–3,588) | 30.7 | 1.28 | 1,300 | −4 % rate, −26 % CPU vs queued `n8-sp8` |
+| `n8-sp8-dl` | `haraka-v4-nofsync` | `mailbox-8` | 6,389 (5,700–6,494) | 5,854 (5,245–5,966) | 27.0 | 1.99 | 1,993 | +19 % rate, −22 % CPU vs queued `n8-sp8` |
+| `n16-sp8-dl` | `haraka-v4` | `mailbox-1` | 1,295 (1,256–1,325) | 1,185 (1,146–1,213) | 68.4 | 2.59 | 1,664 | −37 % rate, +14 % CPU vs queued `n8-sp8` |
+| `n16-sp8-dl` | `haraka-v4` | `mailbox-8` | 1,619 (1,307–1,730) | 1,477 (1,199–1,574) | 58.2 | 3.81 | 1,742 | −24 % rate, +26 % CPU vs queued `n8-sp8` |
+| `n16-sp8-dl` | `haraka-v4-nofsync` | `mailbox-1` | 3,228 (3,227–3,284) | 2,954 (2,943–3,003) | 36.0 | 1.89 | 1,820 | −20 % rate, +9 % CPU vs queued `n8-sp8` |
+| `n16-sp8-dl` | `haraka-v4-nofsync` | `mailbox-8` | 4,287 (3,898–4,649) | 3,902 (3,481–4,244) | 42.2 | 3.17 | 2,286 | −20 % rate, +25 % CPU vs queued `n8-sp8` |
+
+**IMAP stress (`nodes=16`, `sp=4`):** 665 (632–666) commands/s (was 671), 0 errors, 11.8 (11.8–12.4) ms CPU/command (was
+10.7, +10 %), peak 1,998 (1,987–2,005) MB (was 2,011).
+
+The queued mailbox path gained 13–23 % on three of four rows at 4–19 % less CPU, and relay, STARTTLS and drain use
+7–13 % less CPU and 130–266 MB less memory. `direct_local` always saves CPU (18–31 % at `n8-sp8`) and, without fsync, is
+the fastest 8-account setting (5,854 msg/s); with fsync it is slower than the queued path because each of the 50 SMTP
+sessions waits for its own synced store commit before its 250 (p50 31.5 vs 22.8 ms, 1 account), while the queued path
+accepts after the queue sync and the store groups deliveries. 16 workers lose to 8 with `direct_local` as without it.
+The durable drain fell 15 % (9,355 → 7,971 msg/s, all three repetitions below the old minimum) while the `nofsync` drain
+held; Findings 13.
+
 ## Baseline (before), and comparison with 11-28/29
 
 [results/baseline/summary.md](results/baseline/summary.md). Against the 11-29 run (docs/s-server/STATUS.md, ratios at
@@ -391,3 +436,7 @@ half of it fixed (P10).
 12. **IMAP `\Recent` across workers:** with `nodes > 0` two sessions on different workers both see a new message as
     `\Recent` (imaptest: one error per 300 s run; RFC 3501 §2.3.2 gives it to one session). One process: none.
     Owner: imap.
+13. **Durable outbound drain −15 % on `f3af5522`** (EC2, run hv4b-20261203T143548Z): 7,971 msg/s (7,564–8,061) against
+    9,355 (9,246–9,602) on `4d7ee76d`, at −12 % CPU per message; the `nofsync` drain held (14,771 vs 15,072).
+    Candidates: the FS queue's directory-sync changes since `4d7ee76d` (`0e40f783`, `cb1270c9` in `fs-store.ts`) or this
+    pair's gp3 volume; one run cannot tell them apart. Not fixed. Owner: queue.
