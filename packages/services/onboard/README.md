@@ -10,8 +10,9 @@ DKIM key management and ACME certificates, behind `/api/v1/onboard`. The `onboar
   RFC 6764 CalDAV/CardDAV SRV and `TXT path=` (`_caldavs`/`_carddavs`, with `_caldav`/`_carddav` set to `.` over
   TLS), autoconfig/autodiscover names, and DANE TLSA (`3 1 1`) when enabled; also as a zone file.
 - Doctor: resolves every record through the server's DNS service, checks PTR and forward-confirmed reverse DNS and
-  fetches the HTTPS MTA-STS policy; checks that `/.well-known/caldav` and `/.well-known/carddav` on the DAV host
-  redirect to the DAV URL (not followed, verified HTTPS); reports what to publish or change.
+  fetches the HTTPS MTA-STS policy (one over 64 KiB is reported as too large); checks that `/.well-known/caldav` and
+  `/.well-known/carddav` on the DAV host redirect to the DAV URL (not followed, verified HTTPS); reports what to
+  publish or change.
 - DKIM keys in `@haraka/outbound`'s signer layout (`<keys_dir>/<domain>/<selector>.pem`), RSA or Ed25519, with
   pending → active → retired rotation; activation checks that the TXT record resolves (or is forced).
 - ACME (RFC 8555) HTTP-01 client and manager: account key, CSR, order, challenge responder on the shared listener (or

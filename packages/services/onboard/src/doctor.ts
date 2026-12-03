@@ -1,7 +1,14 @@
 import { isIP } from 'node:net'
-import type { Cancellable, DnsAnswer, DnsRecordMap, DnsRecordType, DnsResolver } from '@haraka/core'
+import {
+  type Cancellable,
+  type DnsAnswer,
+  type DnsRecordMap,
+  type DnsRecordType,
+  type DnsResolver,
+  HarakaError,
+} from '@haraka/core'
 import type { DnsRecord } from './records.ts'
-import { publicFetch } from '@haraka/core/public-net'
+import { type PublicFetchOptions, publicFetch, readLimitedText } from '@haraka/core/public-net'
 
 export type CheckStatus = 'ok' | 'missing' | 'wrong' | 'warn' | 'error'
 
@@ -34,8 +41,14 @@ export interface DoctorInputs {
   readonly davUrl?: string | null
 }
 
-/** Fetches `https://mta-sts.<domain>/.well-known/mta-sts.txt`; null for any failure but an answer body. */
-export type PolicyFetcher = (url: string, signal: Cancellable) => Promise<{ status: number; body: string } | null>
+/**
+ * Fetches `https://mta-sts.<domain>/.well-known/mta-sts.txt`; null for any failure but an answer body. `body` is null
+ * when the policy is larger than 64 KiB.
+ */
+export type PolicyFetcher = (
+  url: string,
+  signal: Cancellable,
+) => Promise<{ status: number; body: string | null } | null>
 
 /** Requests a URL without following redirects; null when there is no HTTPS answer. */
 export type RedirectFetcher = (
@@ -79,26 +92,23 @@ export function reverseName(ip: string): string {
 
 const MAX_POLICY_BYTES = 65_536
 
-/** The host is `mta-sts.<domain>` for a domain the request names: public addresses only, no redirects, 64 KiB cap. */
-export const defaultFetchPolicy: PolicyFetcher = async (url, signal) => {
-  try {
-    const res = await publicFetch(url, { signal: signal as AbortSignal })
-    const chunks: Uint8Array[] = []
-    let size = 0
-    for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
-      const keep = chunk.subarray(0, MAX_POLICY_BYTES - size)
-      chunks.push(keep)
-      size += keep.byteLength
-      if (size >= MAX_POLICY_BYTES) {
-        await res.body?.cancel()
-        break
-      }
+/**
+ * The host is `mta-sts.<domain>` for a domain the request names: public addresses only, no redirects, 64 KiB cap.
+ * `allow` adds non-public CIDRs (tests on loopback).
+ */
+export const policyFetcher =
+  (allow: PublicFetchOptions = {}): PolicyFetcher =>
+  async (url, signal) => {
+    const res = await publicFetch(url, { signal: signal as AbortSignal }, allow).catch(() => null)
+    if (res === null) return null
+    try {
+      return { status: res.status, body: await readLimitedText(res, MAX_POLICY_BYTES, signal) }
+    } catch (err) {
+      return err instanceof HarakaError && err.code === 'RESPONSE_TOO_LARGE' ? { status: res.status, body: null } : null
     }
-    return { status: res.status, body: Buffer.concat(chunks).toString('utf8') }
-  } catch {
-    return null
   }
-}
+
+export const defaultFetchPolicy = policyFetcher()
 
 export const defaultFetchRedirect: RedirectFetcher = async (url, signal) => {
   try {
@@ -176,6 +186,8 @@ export async function runDoctor(
     if (got === null)
       return { ...base, status: 'error', found: [], message: `${url} is not reachable over verified HTTPS` }
     if (got.status !== 200) return { ...base, status: 'wrong', found: [], message: `${url} answered ${got.status}` }
+    if (got.body === null)
+      return { ...base, status: 'wrong', found: [], message: `${url} serves a policy larger than 64 KiB` }
     if (normPolicy(got.body) !== normPolicy(inputs.mtaStsPolicy as string))
       return { ...base, status: 'wrong', found: [got.body], message: `${url} serves a different policy` }
     return { ...base, status: 'ok', found: [got.body], message: '' }
