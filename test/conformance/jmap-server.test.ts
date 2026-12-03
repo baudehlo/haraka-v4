@@ -112,7 +112,10 @@ describe('JMAP-TestSuite server', () => {
     await waitFor(
       () =>
         fetch(`http://127.0.0.1:${s.port}/jmap/session`).then(
-          () => false,
+          async (res) => {
+            await res.body?.cancel()
+            return false
+          },
           () => true,
         ),
       'the server to stop listening',

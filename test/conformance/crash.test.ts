@@ -67,7 +67,7 @@ describe('crash loop', () => {
       killAfterMs: [40, 120],
     })
     assert.deepEqual(result.failures, [])
-    assert.ok(result.counts.lmtp + result.counts.append > 0, JSON.stringify(result.counts))
+    assert.ok(result.counts.lmtp >= result.iterations, JSON.stringify(result.counts))
   })
 
   it('catches a server that acknowledges before the write is durable', async () => {
