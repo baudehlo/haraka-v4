@@ -176,9 +176,9 @@ export class WebPush {
           const out = new Map<string, Record<string, unknown> | null>()
           const maxSubs = this.#opts.maxSubscriptions ?? DEFAULT_MAX_PUSH_SUBSCRIPTIONS
           const nowMs = this.#opts.now()
+          const destroyed = new Set(destroy.map((rawId) => ctx.resolveId(rawId)))
           let activeCount = 0
-          for (const s of live.values()) if (Date.parse(s.expires as string) > nowMs) activeCount++
-          for (const rawId of destroy) if (live.has(ctx.resolveId(rawId))) activeCount--
+          for (const [id, s] of live) if (!destroyed.has(id) && Date.parse(s.expires as string) > nowMs) activeCount++
           for (const [cid, obj] of Object.entries(create))
             await result.each('create', cid, ctx, async () => {
               if (activeCount >= maxSubs)

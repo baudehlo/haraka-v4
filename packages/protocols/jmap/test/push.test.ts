@@ -307,6 +307,36 @@ describe('JMAP push', () => {
       await capHarness.close()
     }
   })
+
+  it('counts only live subscriptions against the cap: destroying expired or repeated ids frees nothing', async () => {
+    let t = Date.parse('2030-01-01T00:00:00Z')
+    const capHarness = await harness({ now: () => t, server: { allowHttpPush: true } })
+    const set = async (args: Record<string, unknown>) =>
+      only(await capHarness.call([['PushSubscription/set', args, 'cap']]))
+    const subs = (n: number, prefix: string, expires?: string) =>
+      Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [
+          `${prefix}${i}`,
+          { deviceClientId: `${prefix}-${i}`, url: `https://push.example/${prefix}${i}`, ...(expires && { expires }) },
+        ]),
+      )
+    try {
+      const old = await set({ create: subs(20, 'old', new Date(t + 1000).toISOString()) })
+      assert.equal(Object.keys(old.created).length, 20)
+      t += 2000
+      const ids = Object.values(old.created as Record<string, { id: string }>).map((c) => c.id)
+      const fresh = await set({ destroy: ids, create: subs(30, 'new') })
+      assert.equal(fresh.destroyed.length, 20)
+      assert.equal(Object.keys(fresh.created).length, 20)
+      assert.equal(Object.keys(fresh.notCreated).length, 10)
+      const live = Object.values(fresh.created as Record<string, { id: string }>).map((c) => c.id)
+      const again = await set({ destroy: [live[0], live[0]], create: subs(2, 'dup') })
+      assert.equal(Object.keys(again.created ?? {}).length, 1)
+      assert.equal(Object.values(again.notCreated as Record<string, { type: string }>)[0]?.type, 'overQuota')
+    } finally {
+      await capHarness.close()
+    }
+  })
 })
 
 describe('push endpoints and SSRF', () => {
