@@ -443,3 +443,9 @@ half of it fixed (P10).
     queue files of `8eaabc8e` 8,518 (8,268–8,703); `main` with a handle opened per fsync 8,786 (8,467–9,079);
     `aa14bd36` (the 9,355 tree) 8,615 (8,302–8,811). Fixed: a handle per fsync again. Samples:
     [results/ec2-compare/samples-hv4b-20261203T154505Z.jsonl](results/ec2-compare/samples-hv4b-20261203T154505Z.jsonl).
+
+14. **IMAP stress on `f3af5522` is not slower** (EC2, run hv4b-20261203T175000Z, one instance pair, `nodes=16`, `sp=4`,
+    compiled `dist/*.js`, stopped after 5 of 8 runs): `main` at `5bb90c2b` 652 commands/s (649–652), 12.1 ms
+    CPU/command (12.09–12.11); `aa14bd36` 611 (610–612), 12.2 (12.23–12.26). The rise from 10.7 to 11.8 ms CPU/command
+    between runs hv4b-20261202T221308Z and hv4b-20261203T143548Z came from the different instance pairs. Samples:
+    [results/ec2-compare/samples-hv4b-20261203T175000Z.jsonl](results/ec2-compare/samples-hv4b-20261203T175000Z.jsonl).

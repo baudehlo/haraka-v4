@@ -183,8 +183,8 @@ verifies the password hash at each LOGIN, which imaptest repeats constantly: Dov
 
 ## Spend
 
-Thirteen runs on EC2 so far, 2 × c7i.4xlarge each (USD 0.714/h): USD 15.39 in all, plus a few cents of gp3; the
-latest, hv4b-20261203T154505Z (the drain A/B in RESULTS.md, Findings 13), 79 minutes, USD 1.88. Every instance, volume, security group, placement group and key pair was
+Fourteen runs on EC2 so far, 2 × c7i.4xlarge each (USD 0.714/h): USD 16.20 in all, plus a few cents of gp3; the
+latest, hv4b-20261203T175000Z (the IMAP A/B in RESULTS.md, Findings 14), 34 minutes, USD 0.81. Every instance, volume, security group, placement group and key pair was
 deleted; `describe-instances` and `describe-volumes` with tag `Project=haraka-v4-bench` returned none after each run.
 
 ## Re-run

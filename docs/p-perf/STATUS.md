@@ -101,7 +101,8 @@ slower or misses a budget (phase 1, this Mac); run the comparison on EC2 with co
 | hv4b-20261202T221308Z (`4d7ee76d` Levers 1–3 + `USE_DIST=1` compiled JS: relay, mailbox n8/n16/n4, IMAP) | 2 × c7i.4xlarge | 55 min | USD 1.30 |
 | hv4b-20261203T143548Z (`f3af5522` perf-storage/ingest/r2 + `direct_local`: relay, mailbox n8/n8-dl/n16-dl, IMAP) | 2 × c7i.4xlarge | 51 min | USD 1.21 |
 | hv4b-20261203T154505Z (outbound-drain A/B of the queue directory sync, Findings 13) | 2 × c7i.4xlarge | 79 min | USD 1.88 |
-| **total** | | | **USD 15.39** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
+| hv4b-20261203T175000Z (IMAP A/B, Findings 14) | 2 × c7i.4xlarge | 34 min | USD 0.81 |
+| **total** | | | **USD 16.20** (+ gp3 cents); nothing left running (describe-instances/volumes by tag: none) |
 
 ## Re-run
 
