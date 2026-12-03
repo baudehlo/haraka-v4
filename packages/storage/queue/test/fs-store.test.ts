@@ -637,7 +637,7 @@ test('exclusive store handles small, empty, and large (>64 KiB) bodies and close
     assert.equal(leases.length, 3)
     for (const l of leases) await store.complete(l, l.item.rcpts.map(delivered))
     assert.equal((await store.stats()).items, 0)
-    // Also exercise fsync=false without onAttemptEnd (no dirHandle opened on close)
+    // Also exercise fsync=false without onAttemptEnd
     const noSync = createFsQueueStore({ dir, exclusive: true, fsync: false, watch: false })
     try {
       await noSync.enqueue(request({ rcpts: ['d@x.example'], body: 'fast' }))
