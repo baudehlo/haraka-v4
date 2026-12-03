@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
-import { enqueue, harness, until } from './support/harness.ts'
+import { waitFor } from '@haraka/testing'
+import { enqueue, harness } from './support/harness.ts'
 
 const zone = (extra = {}) => ({
   'example.test': { MX: [{ exchange: 'mx.example.test', priority: 10 }] },
@@ -21,7 +22,7 @@ describe('runner: delivery end to end', () => {
     const h = harness({ zone: zone(), ports: { '*': sink.port } })
     await enqueue(h.store, { to: ['b@example.test', 'c@example.test'] })
     h.runner.start()
-    await until(() => h.store.size === 0, 5000, 'delivery')
+    await waitFor(() => h.store.size === 0, 'delivery')
     await h.close()
     assert.equal(sink.messages.length, 1)
     assert.deepEqual(sink.messages[0]?.to, ['b@example.test', 'c@example.test'])

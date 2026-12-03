@@ -22,7 +22,8 @@ import {
   tlsaStrings,
 } from '../src/index.ts'
 import { createLogger, jsonSink } from '@haraka/core'
-import { enqueue, harness, until } from './support/harness.ts'
+import { waitFor } from '@haraka/testing'
+import { enqueue, harness } from './support/harness.ts'
 
 const der = (pem: string) => new Uint8Array(new X509Certificate(pem).raw)
 const leaf = new X509Certificate(testCerts.cert)
@@ -261,7 +262,7 @@ describe('DANE through the runner', () => {
     Object.assign(h.dns, { resolve: dns.resolve })
     await enqueue(h.store, { to: ['b@example.test'] })
     h.runner.start()
-    await until(() => h.store.size === 0, 5000, 'delivery')
+    await waitFor(() => h.store.size === 0, 'delivery')
     await h.close()
     const p = h.reports.report('example.test', { name: 'H', contact: 'c' }).policies[0]
     assert.deepEqual([p?.policy['policy-type'], p?.summary['total-successful-session-count']], ['tlsa', 1])

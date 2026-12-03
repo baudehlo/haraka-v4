@@ -3,7 +3,8 @@ import { after, describe, it } from 'node:test'
 import { definePluginFor } from '@haraka/core'
 import type { DeliveryCtx, OutboundHooks, OutboundTransport, QueueItem } from '@haraka/queue'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
-import { enqueue, harness, until } from './support/harness.ts'
+import { waitFor } from '@haraka/testing'
+import { enqueue, harness } from './support/harness.ts'
 
 const definePlugin = definePluginFor<OutboundHooks>()
 const sinks: Sink[] = []
@@ -33,7 +34,7 @@ describe('runner details', () => {
       rcptParams: { ORCPT: 'rfc822;Bad@Example.test' },
     })
     h.runner.start()
-    await until(() => s.messages.length === 1, 5000, 'DSN')
+    await waitFor(() => s.messages.length === 1, 'DSN')
     await h.close()
     assert.deepEqual(seen[0], {
       scope: 'worker:0',
@@ -62,7 +63,7 @@ describe('runner details', () => {
     const h = harness({ zone, transports: [thrower], settings: { retryScheduleMs: [], quarantineAfterCrashes: 1 } })
     const [q] = await enqueue(h.store, { to: ['x@example.test'], destination: { transport: 'thrower' } })
     h.runner.start()
-    await until(async () => (await h.store.get((q as QueueItem).id))?.quarantined !== undefined)
+    await waitFor(async () => (await h.store.get((q as QueueItem).id))?.quarantined !== undefined, 'quarantine')
     await h.close()
     const item = (await h.store.get((q as QueueItem).id)) as QueueItem
     assert.match(item.quarantined?.reason as string, /a string/)
@@ -79,7 +80,7 @@ describe('runner details', () => {
     h.runner.kick(dest)
     h.runner.kick(dest)
     h.runner.kick(dest)
-    await until(() => h.store.size === 0)
+    await waitFor(() => h.store.size === 0, 'an empty queue')
     await h.close()
   })
 })

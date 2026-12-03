@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import { after, describe, it } from 'node:test'
 import type { MessageBody, Recipient, TransactionCtx } from '@haraka/core'
 import { Address } from '@haraka/email-address'
+import { closedPort, waitFor } from '@haraka/testing'
 import { Headers } from '../../../packages/kernel/haraka/src/smtp/headers.ts'
 import {
   connectSocket,
@@ -142,7 +143,7 @@ describe('socket notation', () => {
     cleanup.push(() => server.close())
     const c = await connectSocket({ path: sock }, 1000)
     c.destroy()
-    await assert.rejects(connectSocket({ host: '127.0.0.1', port: 1 }, 1000), /ECONNREFUSED/)
+    await assert.rejects(connectSocket({ host: '127.0.0.1', port: await closedPort() }, 1000), /ECONNREFUSED/)
     await assert.rejects(connectSocket({ host: '192.0.2.1', port: 25 }, 30), /timed out/)
     await assert.rejects(connectSocket({ host: '192.0.2.1', port: 25 }, 5000, AbortSignal.timeout(20)), /timeout/i)
     await assert.rejects(connectSocket({ path: sock }, 1000, AbortSignal.abort(new Error('gone'))), /gone/)
@@ -434,8 +435,7 @@ describe('milter connection', () => {
     cleanup.push(() => server.close())
     const port = (server.address() as net.AddressInfo).port
     const conn = await MilterConnection.open({ host: '127.0.0.1', port }, 1000)
-    await new Promise((r) => setTimeout(r, 30))
-    assert.equal(conn.alive, false)
+    await waitFor(() => !conn.alive, 'the connection to drop the unsolicited reply')
     const bad = await fakeMilter({ negotiation: encodePacket('c') })
     cleanup.push(bad.close)
     await assert.rejects(MilterConnection.open(parseSocket(bad.socket), 1000), /expected option negotiation/)

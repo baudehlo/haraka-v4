@@ -5,6 +5,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
+import { closedPort } from '@haraka/testing'
 import { EICAR, GTUBE, main, runScenario, startBlackbox } from '../../../conformance/mailauth/blackbox.ts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's-outbound-bb-'))
@@ -81,20 +82,21 @@ describe('the Rspamd + ClamAV black-box runner', () => {
 
   it('reports what a peer got wrong', async () => {
     const p = await peers('no action')
+    const dead = await closedPort()
     const r = await runScenario({
       rspamd: `http://127.0.0.1:${p.rspamd}`,
-      controller: 'http://127.0.0.1:1',
+      controller: `http://127.0.0.1:${dead}`,
       clamd: { host: '127.0.0.1', port: p.clamd },
     })
     assert.equal(r.problems.length, 2)
     assert.match(r.problems.join(' '), /GTUBE not rejected/)
     assert.match(r.problems.join(' '), /learnspam/)
-    const dead = await runScenario({
-      rspamd: 'http://127.0.0.1:1',
-      controller: 'http://127.0.0.1:1',
-      clamd: { host: '127.0.0.1', port: 1 },
+    const none = await runScenario({
+      rspamd: `http://127.0.0.1:${dead}`,
+      controller: `http://127.0.0.1:${dead}`,
+      clamd: { host: '127.0.0.1', port: dead },
     })
-    assert.ok(dead.problems.length >= 3)
+    assert.ok(none.problems.length >= 3)
   })
 
   it('times out waiting, and cleans up when a container does not start', async () => {

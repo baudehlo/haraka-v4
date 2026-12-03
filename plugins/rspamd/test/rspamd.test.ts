@@ -4,7 +4,7 @@ import type net from 'node:net'
 import { after, describe, it } from 'node:test'
 import { type AccountId, type ContextSpec, type HookTable, type MessageBody, SERVER_SCOPE } from '@haraka/core'
 import { type AccountEvent, type StoreHooks, storeServiceRef } from '@haraka/store'
-import { createTestKernel } from '@haraka/testing'
+import { createTestKernel, waitFor } from '@haraka/testing'
 import { createMemoryDriver } from '@haraka/store'
 import { ALICE, boxId, input, message, ORIGIN, service } from '../../../conformance/store/kit.ts'
 import { createMemoryBlobStore } from '@haraka/store'
@@ -185,19 +185,19 @@ describe('rspamd learning from Junk moves (message_moved)', () => {
       return res.mapping[0]?.[1] as number
     }
     const inJunk = await move(inbox, junk.id, 1)
-    await waitFor(() => r.seen.length === 1)
+    await waitFor(() => r.seen.length === 1, 'the learnspam request')
     assert.equal(r.seen[0]?.path, '/learnspam')
     assert.equal(r.seen[0]?.headers.password, 'pw')
     assert.match(r.seen[0]?.body ?? '', /Subject: spammy/)
     const back = await move(junk.id, inbox, inJunk)
-    await waitFor(() => r.seen.length === 2)
+    await waitFor(() => r.seen.length === 2, 'the learnham request')
     assert.equal(r.seen[1]?.path, '/learnham')
     const again = await move(inbox, junk.id, back)
-    await waitFor(() => r.seen.length === 3)
+    await waitFor(() => r.seen.length === 3, 'the second learnspam request')
     await move(junk.id, trash.id, again)
     await new Promise((res) => setTimeout(res, 50))
     assert.equal(r.seen.length, 3)
-    await waitFor(() => k.lines.some((l) => l.includes('learned uid')))
+    await waitFor(() => k.lines.some((l) => l.includes('learned uid')), 'the learned line')
     await store.close()
   })
 
@@ -232,7 +232,7 @@ describe('rspamd learning from Junk moves (message_moved)', () => {
         junk,
         res.mapping,
       )
-      if (learnOn) await waitFor(() => k.lines.some((l) => l.includes('learnspam failed')))
+      if (learnOn) await waitFor(() => k.lines.some((l) => l.includes('learnspam failed')), 'the learnspam failure')
       else {
         await new Promise((r) => setTimeout(r, 30))
         assert.equal(k.lines.filter((l) => l.includes('rspamd')).length, 0)
@@ -327,13 +327,5 @@ describe('rspamd hardening (R2-5)', () => {
     assert.deepEqual(out.body.headers.get('Bcc'), [])
   })
 })
-
-async function waitFor(check: () => boolean, ms = 3000) {
-  const end = Date.now() + ms
-  while (!check()) {
-    if (Date.now() > end) throw new Error('timed out')
-    await new Promise((r) => setTimeout(r, 10))
-  }
-}
 
 export type { MessageBody }

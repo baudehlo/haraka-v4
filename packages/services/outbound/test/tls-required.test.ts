@@ -3,7 +3,8 @@ import { after, describe, it } from 'node:test'
 import type { QueueItem } from '@haraka/queue'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { basePolicy, readHeaderBlock, tlsRequiredNo } from '../src/index.ts'
-import { enqueue, harness, message, until } from './support/harness.ts'
+import { waitFor } from '@haraka/testing'
+import { enqueue, harness, message } from './support/harness.ts'
 
 const stream = (s: string, chunk = 5) => {
   let i = 0
@@ -65,7 +66,7 @@ describe('TLS-Required: No (RFC 8689 §5)', () => {
     await enqueue(h.store, { to: ['a@evil.test'], body: `TLS-Required: No\r\n${message('waived')}` })
     const [held] = await enqueue(h.store, { to: ['b@evil.test'] })
     h.runner.start()
-    await until(() => s.messages.length === 1 && h.runner.counts.deferred === 1, 5000, 'one delivered, one deferred')
+    await waitFor(() => s.messages.length === 1 && h.runner.counts.deferred === 1, 'one delivered, one deferred')
     assert.match(s.messages[0]?.body.toString() ?? '', /Subject: waived/)
     assert.equal((await h.store.get((held as QueueItem).id))?.rcpts[0]?.lastReply?.enhanced, '4.7.5')
     await h.close()

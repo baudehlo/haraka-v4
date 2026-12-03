@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { assertLogIds, LogCapture, marksFromChannels, writerSource } from '../../../../tools/log-ids/index.ts'
 import { type Sink, startSink, testCerts } from '../../../../conformance/outbound/sink.ts'
-import { enqueue, harness, until } from './support/harness.ts'
+import { waitFor } from '@haraka/testing'
+import { enqueue, harness } from './support/harness.ts'
 
 const sinks: Sink[] = []
 after(() => Promise.all(sinks.map((s) => s.close())))
@@ -30,7 +31,7 @@ describe('log IDs (00 §3.2.14)', () => {
     await enqueue(h.store, { to: ['ok@example.test', 'bad@example.test'], txn: 'C9.1' })
     await enqueue(h.store, { to: ['two@example.test'] })
     h.runner.start()
-    await until(() => h.store.size === 0 && s.messages.length === 3, 5000, 'deliveries and the DSN')
+    await waitFor(() => h.store.size === 0 && s.messages.length === 3, 'deliveries and the DSN')
     await h.close()
     unmark()
     capture.stop()

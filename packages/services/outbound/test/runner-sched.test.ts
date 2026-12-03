@@ -4,7 +4,8 @@ import type { Cancellable, Logger } from '@haraka/core'
 import type { MxHost, OutboundTransport, QueueItem, TlsPolicy } from '@haraka/queue'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { localReply } from '../src/index.ts'
-import { enqueue, harness, settings, until } from './support/harness.ts'
+import { waitFor } from '@haraka/testing'
+import { enqueue, harness, settings } from './support/harness.ts'
 
 const zone = {
   'a.test': { A: ['127.0.0.1'] },
@@ -12,9 +13,9 @@ const zone = {
   'src.test': { A: ['127.0.0.1'] },
 }
 
-/** A transport that holds each delivery for `ms` and records how many ran at once. */
+/** A transport that holds each delivery for `ms` (or until `hold` settles) and records how many ran at once. */
 function slowTransport(
-  ms: number,
+  ms: number | Promise<void>,
   outcome: (item: QueueItem, n: number) => 'delivered' | 'deferred' | 'throw' | 'throttle' = () => 'delivered',
 ) {
   let now = 0
@@ -39,7 +40,7 @@ function slowTransport(
       const which = outcome(item, n++)
       try {
         await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(resolve, ms)
+          const timer = typeof ms === 'number' ? setTimeout(resolve, ms) : void ms.then(resolve)
           ;(signal as AbortSignal | undefined)?.addEventListener('abort', () => {
             clearTimeout(timer)
             reject(new Error('aborted'))
@@ -90,14 +91,15 @@ describe('scheduler', () => {
     const h = harness({ zone, transports: [capture], settings: { leaseMs: 50 } })
     await enqueue(h.store, { to: ['u@a.test'], destination: slowDest })
     h.runner.start()
-    await until(() => h.store.size === 0, 5000, 'delivered')
+    await waitFor(() => h.store.size === 0, 'delivered')
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.equal(seen?.aborted, false)
     await h.close()
   })
 
   it('keeps concurrent attempts per destination and in total within the limits', async () => {
-    const slow = slowTransport(30)
+    const { promise: held, resolve: release } = Promise.withResolvers<void>()
+    const slow = slowTransport(held)
     const h = harness({ zone, transports: [slow], settings: { maxPerDestination: 3, maxConnections: 4 } })
     for (let i = 0; i < 8; i++) await enqueue(h.store, { to: [`u${i}@a.test`], destination: slowDest })
     for (let i = 0; i < 8; i++)
@@ -106,7 +108,9 @@ describe('scheduler', () => {
         destination: { ...slowDest, relay: { host: 'b.test', port: 25 } },
       })
     h.runner.start()
-    await until(() => h.store.size === 0, 5000, 'all delivered')
+    await waitFor(() => slow.peak === 4, 'four attempts in flight')
+    release()
+    await waitFor(() => h.store.size === 0, 'all delivered')
     await h.close()
     assert.equal(slow.peak, 4)
     assert.equal(h.runner.counts.delivered, 16)
@@ -118,7 +122,7 @@ describe('scheduler', () => {
     for (let i = 0; i < 4; i++)
       await enqueue(h.store, { to: [`u${i}@a.test`], destination: { ...slowDest, class: 'bulk' } })
     h.runner.start()
-    await until(() => h.store.size === 0, 5000, 'all delivered')
+    await waitFor(() => h.store.size === 0, 'all delivered')
     await h.close()
     assert.equal(slow.peak, 1)
   })
@@ -131,7 +135,7 @@ describe('scheduler', () => {
       await enqueue(h.store, { to: [`u${i}@a.test`], destination: { relay: { host: 'a.test', port: 25 } } })
     }
     h.runner.start()
-    await until(() => h.store.size === 0, 5000, 'all delivered')
+    await waitFor(() => h.store.size === 0, 'all delivered')
     await h.close()
     assert.equal(s.messages.length, 10)
     assert.ok(s.peak() <= 2, `peak ${s.peak()}`)
@@ -143,7 +147,7 @@ describe('scheduler', () => {
     const h = harness({ zone, transports: [slow], settings: { maxPerDestination: 4, retryScheduleMs: [10, 10] } })
     for (let i = 0; i < 8; i++) await enqueue(h.store, { to: [`u${i}@a.test`], destination: slowDest })
     h.runner.start()
-    await until(() => slow.starts.length >= 8, 5000, 'eight attempts')
+    await waitFor(() => slow.starts.length >= 8, 'eight attempts')
     await h.close()
     assert.ok(Math.max(...slow.starts.slice(4)) <= 2, String(slow.starts))
   })
@@ -157,7 +161,7 @@ describe('scheduler', () => {
     })
     const [q] = await enqueue(h.store, { to: ['x@a.test'], destination: slowDest })
     h.runner.start()
-    await until(async () => (await h.store.get((q as QueueItem).id))?.quarantined !== undefined, 5000, 'quarantine')
+    await waitFor(async () => (await h.store.get((q as QueueItem).id))?.quarantined !== undefined, 'quarantine')
     await h.close()
     const item = (await h.store.get((q as QueueItem).id)) as QueueItem
     assert.match(item.quarantined?.reason as string, /2 delivery crashes: transport bug/)
@@ -172,7 +176,7 @@ describe('scheduler', () => {
     const h = harness({ zone, transports: [slow] })
     await enqueue(h.store, { to: ['x@a.test'], destination: slowDest })
     h.runner.start()
-    await until(() => h.runner.active === 1)
+    await waitFor(() => h.runner.active === 1, 'an attempt in flight')
     await h.runner.drain(20)
     assert.equal(h.runner.active, 0)
     assert.equal(h.store.size, 1)
@@ -205,13 +209,12 @@ describe('scheduler', () => {
     runner.start()
     await runner.scan()
     runner.kick({ class: 'remote', domain: 'a.test', transport: 'smtp', relay: null })
-    await new Promise((r) => setTimeout(r, 20))
+    const warns = () => h.kit.lines.map((l) => JSON.parse(l)).filter((l) => l.level === 'warn')
+    await waitFor(() => warns().some((w) => /lease for a\.test failed: disk gone/.test(w.msg)), 'the failed lease')
     await runner.drain(10)
     await runner.scan()
     await h.close()
-    const warns = h.kit.lines.map((l) => JSON.parse(l)).filter((l) => l.level === 'warn')
-    assert.ok(warns.some((w) => /queue scan failed: disk gone/.test(w.msg)))
-    assert.ok(warns.some((w) => /lease for a\.test failed: disk gone/.test(w.msg)))
+    assert.ok(warns().some((w) => /queue scan failed: disk gone/.test(w.msg)))
   })
 
   it('records a crash even when the store then fails', async () => {
@@ -227,7 +230,10 @@ describe('scheduler', () => {
     }
     await enqueue(store, { to: ['x@a.test'], destination: slowDest })
     h.runner.start()
-    await until(() => h.kit.lines.some((l) => l.includes('could not record the crashed attempt')))
+    await waitFor(
+      () => h.kit.lines.some((l) => l.includes('could not record the crashed attempt')),
+      'the crashed attempt log line',
+    )
     await h.close()
   })
 })
@@ -260,7 +266,7 @@ describe('scheduler failures (00 §1.3)', () => {
     })
     runner.start()
     runner.kick({ class: 'remote', domain: 'a.test', transport: 'smtp', relay: null })
-    await until(() => counted.includes('fill'), 2000, 'fill failure counted')
+    await waitFor(() => counted.includes('fill'), 'fill failure counted')
     await runner.drain(100)
     await h.close()
     assert.ok(h.kit.lines.some((l) => /outbound fill failed/.test(l) && /"level":"crit"/.test(l)))

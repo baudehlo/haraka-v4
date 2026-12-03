@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import { type Sink, startSink } from '../../../../conformance/outbound/sink.ts'
 import { SENDER_AUTH_NOTE, type SenderAuth } from '@haraka/deliver'
-import { enqueue, harness, until } from './support/harness.ts'
+import { waitFor } from '@haraka/testing'
+import { enqueue, harness } from './support/harness.ts'
 
 const sinks: Sink[] = []
 after(() => Promise.all(sinks.map((s) => s.close())))
@@ -26,7 +27,7 @@ describe('DSNs to unverified senders (backscatter)', () => {
     const h = harness({ zone, ports: { '*': s.port }, settings })
     await enqueue(h.store, mail)
     h.runner.start()
-    await until(() => h.store.size === 0, 5000, 'queue empty')
+    await waitFor(() => h.store.size === 0, 'queue empty')
     await h.close()
     const lines = h.kit.lines.map((l) => JSON.parse(l) as { msg: string; queue_id?: string })
     return { dsns: s.messages.filter((m) => m.from === ''), lines }

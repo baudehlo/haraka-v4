@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { after, describe, it } from 'node:test'
 import { createLogger, jsonSink, type ListenerName } from '@haraka/core'
+import { bounded, closedPort } from '@haraka/testing'
 import type { MxHost, QueueItem } from '@haraka/queue'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { memoryQueue } from '../../../../conformance/outbound/memory-queue.ts'
@@ -84,14 +85,14 @@ describe('SmtpClient edges', () => {
   })
 
   it('sends an empty message when DATA is accepted after every RCPT failed (RFC 2920 §3.1)', async () => {
-    let gotDot = false
+    const { promise: dot, resolve: gotDot } = Promise.withResolvers<void>()
     const port = await rawPeer((line) => {
       if (line.startsWith('EHLO')) return '250-hi\r\n250 PIPELINING\r\n'
       if (line.startsWith('MAIL')) return '250 ok\r\n'
       if (line.startsWith('RCPT')) return '550 no\r\n'
       if (line === 'DATA') return '354 go\r\n'
       if (line === '.') {
-        gotDot = true
+        gotDot()
         return '250 empty\r\n'
       }
       return ''
@@ -103,8 +104,7 @@ describe('SmtpClient edges', () => {
     )
     assert.equal(r.final, null)
     assert.equal(c.bodyUsed, false)
-    await new Promise((res) => setTimeout(res, 20))
-    assert.ok(gotDot)
+    await bounded(dot, 'the empty message')
     c.close('done')
   })
 
@@ -115,21 +115,14 @@ describe('SmtpClient edges', () => {
       if (line === 'DATA') return '354 go\r\n'
       return ''
     })
-    const settle = async (pending: Promise<unknown>): Promise<string> => {
-      let timer: NodeJS.Timeout | undefined
-      const hung = new Promise<string>((res) => {
-        timer = setTimeout(() => res('still pending'), 1500)
-      })
-      const out = await Promise.race([
+    const settle = (pending: Promise<unknown>): Promise<string> =>
+      bounded(
         pending.then(
           () => 'resolved',
           (e: Error) => e.message,
         ),
-        hung,
-      ])
-      clearTimeout(timer)
-      return out
-    }
+        'the pending reply wait to settle',
+      )
     const dataPending = async () => {
       const c = await open(port)
       await c.command({ verb: 'MAIL', from: { raw: 'a@src.test', utf8: false }, params: {} })
@@ -151,7 +144,11 @@ describe('SmtpClient edges', () => {
     await c.quit()
     const listener = net.createServer()
     servers.push(listener)
-    await assert.rejects(open(1), /connect to mx\.example\.test\[127\.0\.0\.1\]:1 failed: ECONNREFUSED/)
+    const refused = await closedPort()
+    await assert.rejects(
+      open(refused),
+      new RegExp(`connect to mx\\.example\\.test\\[127\\.0\\.0\\.1\\]:${refused} failed: ECONNREFUSED`),
+    )
     // 192.0.2.0/24 is TEST-NET-1: never routed, so the SYN goes unanswered (or fails at once on some hosts)
     await assert.rejects(open(25, 'smtp', { ip: '192.0.2.1', connectTimeoutMs: 50 }), /failed: E/)
     const ac = new AbortController()

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { HookRequest } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import {
   type ReferenceScannerOptions,
   type ScanResult,
@@ -376,9 +377,8 @@ describe('MTA Hooks chains, grants and actions', () => {
     const sc = await scanner({ expiresInMs: 1200 })
     const s = await server({ 'mtahooks.p': section(sc) })
     await send(s.port)
-    await new Promise((r) => setTimeout(r, 1300))
+    await waitFor(() => sc.deleted.length === 1, 'the old registration deleted after the renewal')
     assert.equal(sc.registrations.size, 1)
-    assert.equal(sc.deleted.length, 1)
     assert.match((await send(s.port)).dot as string, /^250/)
   })
 
@@ -488,11 +488,12 @@ describe('MTA Hooks chains, grants and actions', () => {
       'mtahooks.once': { command: 'node -e process.exit(0)', restart: 'on-failure' },
       'mtahooks.missing': { command: '/nonexistent/scanner', restart: 'never' },
     })
-    await new Promise((r) => setTimeout(r, 900))
     const exits = (label: string) =>
       s.log.records.filter((r) => new RegExp(`^mtahooks ${label}: scanner \\d+ exited`).test(r.msg)).length
-    assert.ok(exits('crash') >= 2, s.log.text())
-    assert.ok(exits('once') >= 1)
+    await waitFor(
+      () => exits('crash') >= 2 && exits('once') >= 1,
+      'the crashed scanner restarted, and the other exited',
+    )
     assert.match(s.log.text(), /mtahooks missing: cannot start \/nonexistent\/scanner/)
   })
 

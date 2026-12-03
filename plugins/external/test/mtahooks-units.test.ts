@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { HookRequest, Registration, RegistrationRequest, Subscription } from '@haraka/core'
+import { bounded, waitFor } from '@haraka/testing'
 import { startReferenceScanner } from '../../../conformance/external/reference-scanner.ts'
 import { externalConfigSchema } from '../src/config.ts'
 import { matches } from '../src/mtahooks/filter.ts'
@@ -682,8 +683,7 @@ describe('scanner registration and calls', () => {
     await s.registered()
     await assert.rejects(s.invoke(base(), sub(), { requestId: 'a', context: 'b' }), /HTTP 404/)
     assert.equal(n, 2)
-    await new Promise((r) => setTimeout(r, 1100))
-    assert.ok(n >= 3)
+    await waitFor(() => n >= 3, 'the renewal')
     await s.close()
   })
 })
@@ -816,10 +816,8 @@ describe('scanner runner', () => {
     const abortedReady = r.ready(10_000, ac.signal)
     ac.abort()
     await assert.rejects(abortedReady, /scanner stopped/)
-    const t0 = Date.now()
-    const waiting = assert.rejects(r.ready(10_000), /scanner stopped/)
-    await Promise.all([r.stop(), waiting])
-    assert.ok(Date.now() - t0 < 2000, 'stop() woke ready() without waiting for timeoutMs')
+    const waiting = assert.rejects(r.ready(10 * 60_000), /scanner stopped/)
+    await bounded(Promise.all([r.stop(), waiting]), 'stop() to wake ready() before its timeout')
   })
 
   it('ndjsonTransport rejects oversized response lines without buffering unboundedly', async () => {

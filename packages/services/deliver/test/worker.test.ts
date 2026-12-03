@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TraceId } from '@haraka/core'
 import type { AttemptEnd, Destination, QueueItem } from '@haraka/queue'
+import { waitFor } from '@haraka/testing'
 import { assertLogIds, LogCapture, marksFromChannels, writerSource } from '../../../../tools/log-ids/index.ts'
 import { createDeliverService, type DeliverService, LOCAL_RETRY_SCHEDULE, startLocalDelivery } from '../src/index.ts'
 import { toAddress } from '../src/address.ts'
@@ -39,20 +40,6 @@ const enqueue = (q: ReturnType<typeof memoryQueue>, rcpts: string[], destination
     body: bodyOf(),
   })
 
-/** Resolves when `fn` returns true, checked after each attempt ends. */
-function waitFor(fn: () => boolean, ends: { item: QueueItem; ends: readonly AttemptEnd[] }[], ms = 2000) {
-  return new Promise<void>((resolve, reject) => {
-    const t0 = Date.now()
-    const check = () => {
-      if (fn()) return resolve()
-      if (Date.now() - t0 > ms)
-        return reject(new Error(`timed out; ends: ${JSON.stringify(ends.map((e) => e.ends.map((x) => x.event)))}`))
-      setTimeout(check, 5)
-    }
-    check()
-  })
-}
-
 describe('startLocalDelivery', () => {
   it('ends each attempt with one event per recipient, retries the deferred ones only, then completes', async () => {
     const s = setup()
@@ -69,7 +56,7 @@ describe('startLocalDelivery', () => {
       },
     })
     const [item] = await enqueue(s.queue, ['alice@example.com', 'nobody@example.com', 'carol@example.com'])
-    await waitFor(() => ends.length === 2, ends)
+    await waitFor(() => ends.length === 2, 'two attempts')
     await w.close()
     const first = ends[0]?.ends ?? []
     assert.deepEqual(
@@ -121,7 +108,7 @@ describe('startLocalDelivery', () => {
       onAttemptEnd: (item, e) => ends.push({ item, ends: e }),
     })
     await enqueue(s.queue, ['carol@example.com'])
-    await waitFor(() => ends.length === 1, ends)
+    await waitFor(() => ends.length === 1, 'the attempt')
     await w.close()
     const rcpt = s.queue.log[0]?.rcpts[0]
     assert.equal(rcpt?.status, 'bounced')
@@ -136,11 +123,13 @@ describe('startLocalDelivery', () => {
     let active = 0
     let peak = 0
     let done = 0
+    const { promise: both, resolve: bothStarted } = Promise.withResolvers<void>()
     const slow: DeliverService = {
       async deliver(item, body, signal) {
         active++
         peak = Math.max(peak, active)
-        await new Promise((r) => setTimeout(r, 10))
+        if (active === 2) bothStarted()
+        await both
         try {
           return await s.deliver.deliver(item, body, signal)
         } finally {
@@ -153,7 +142,7 @@ describe('startLocalDelivery', () => {
     for (let i = 0; i < 5; i++) await enqueue(s.queue, ['alice@example.com'])
     const w = startLocalDelivery({ queue: s.queue, deliver: slow, log: s.log, concurrency: 2 })
     await enqueue(s.queue, ['alice@example.com'], REMOTE)
-    await waitFor(() => done === 5, [])
+    await waitFor(() => done === 5, 'five deliveries')
     await w.drain(1000)
     assert.equal(peak, 2)
     assert.deepEqual(await counts(s.store, 'alice'), { INBOX: 5 })
@@ -175,7 +164,7 @@ describe('startLocalDelivery', () => {
       },
     }
     const w = startLocalDelivery({ queue, deliver: s.deliver, log: s.log })
-    await waitFor(() => s.queue.log.length === 2, [])
+    await waitFor(() => s.queue.log.length === 2, 'the deferred item delivered')
     await w.close()
     // Polling would call ready() dozens of times in 200 ms; a timer needs a few (wake-ups under load add one or two).
     assert.ok(ready.length <= 5, `ready() called ${ready.length} times`)
@@ -192,7 +181,7 @@ describe('startLocalDelivery', () => {
       onAttemptEnd: (item, e) => ends.push({ item, ends: e }),
     })
     await enqueue(s.queue, ['alice@example.com'])
-    await waitFor(() => ends.length === 1, ends)
+    await waitFor(() => ends.length === 1, 'the attempt')
     await w.close()
     const rcpt = s.queue.log[0]?.rcpts[0]
     assert.equal(rcpt?.status, 'deferred')
@@ -216,14 +205,14 @@ describe('startLocalDelivery', () => {
     }
     const w2 = startLocalDelivery({ queue: lost, deliver: counting, log: t.log })
     await enqueue(t.queue, ['alice@example.com'])
-    await waitFor(() => t.lines.some((l) => l.includes('could not record the attempt')), [])
+    await waitFor(() => t.lines.some((l) => l.includes('could not record the attempt')), 'the lost lease logged')
     await w2.close()
     assert.equal(attempts, 1)
 
     const u = setup()
     const w3 = startLocalDelivery({ queue: u.queue, deliver: empty, log: u.log })
     await enqueue(u.queue, ['alice@example.com'])
-    await waitFor(() => u.queue.log.length === 1, [])
+    await waitFor(() => u.queue.log.length === 1, 'the attempt recorded')
     await w3.close()
     assert.equal(u.queue.log[0]?.rcpts[0]?.lastReply?.lines[0], 'No outcome for recipient')
   })
@@ -232,11 +221,13 @@ describe('startLocalDelivery', () => {
     const s = setup()
     s.queue.failReady = true
     const w = startLocalDelivery({ queue: s.queue, deliver: s.deliver, log: s.log })
-    await new Promise((r) => setTimeout(r, 5))
-    assert.ok(s.lines.some((l) => l.includes('queue unavailable') && l.includes('"scope":"worker:0"')))
+    await waitFor(
+      () => s.lines.some((l) => l.includes('queue unavailable') && l.includes('"scope":"worker:0"')),
+      'the queue failure logged in the worker scope',
+    )
     s.queue.failReady = false
     await enqueue(s.queue, ['alice@example.com'])
-    await waitFor(() => s.queue.log.length === 1, [])
+    await waitFor(() => s.queue.log.length === 1, 'the attempt recorded')
     await w.close()
     s.queue.failReady = true
     await s.queue.retryNow({})
@@ -256,7 +247,7 @@ describe('startLocalDelivery', () => {
     }
     const w = startLocalDelivery({ queue: s.queue, deliver: held, log: s.log })
     await enqueue(s.queue, ['alice@example.com'])
-    await waitFor(() => w.active === 1, [])
+    await waitFor(() => w.active === 1, 'an attempt in flight')
     const draining = w.drain(1000)
     release()
     await draining
@@ -268,7 +259,7 @@ describe('startLocalDelivery', () => {
     }
     const w2 = startLocalDelivery({ queue: t.queue, deliver: never, log: t.log })
     await enqueue(t.queue, ['alice@example.com'])
-    await waitFor(() => w2.active === 1, [])
+    await waitFor(() => w2.active === 1, 'an attempt in flight')
     const before = Date.now()
     await w2.drain(20)
     const rec = t.queue.log[0]
@@ -294,7 +285,7 @@ describe('startLocalDelivery', () => {
         onAttemptEnd: (item, e) => ends.push({ item, ends: e }),
       })
       await enqueue(s.queue, ['alice@example.com', 'nobody@example.com'])
-      await waitFor(() => ends.length === 1, ends)
+      await waitFor(() => ends.length === 1, 'the attempt')
       await w.close()
       capture.stop()
       assert.ok(capture.lines.some((l) => l.includes('attempt 1: 1 delivered, 1 bounced, 0 deferred')))
@@ -325,9 +316,9 @@ describe('startLocalDelivery contains its own failures (00 §1.3)', () => {
       },
     })
     await enqueue(s.queue, ['alice@example.com'])
-    await waitFor(() => counted.includes('attempt'), [])
+    await waitFor(() => counted.includes('attempt'), 'the listener failure counted')
     await enqueue(s.queue, ['alice@example.com'])
-    await waitFor(() => s.queue.log.filter((e) => e.op === 'complete').length === 2, [])
+    await waitFor(() => s.queue.log.filter((e) => e.op === 'complete').length === 2, 'two completed attempts')
     await h.close()
     assert.ok(s.lines.some((l) => /local delivery attempt failed/.test(l)))
     const broken = { ...s.queue, ready: () => Promise.reject(new Error('down')) }
@@ -344,7 +335,7 @@ describe('startLocalDelivery contains its own failures (00 §1.3)', () => {
       },
     })
     const h2 = startLocalDelivery({ queue: broken, deliver: s.deliver, log, metrics })
-    await waitFor(() => counted.includes('pump'), [])
+    await waitFor(() => counted.includes('pump'), 'the pump failure counted')
     await h2.close()
   })
 })
@@ -365,7 +356,7 @@ describe('startLocalDelivery report (DSNs before the attempt is recorded)', () =
       },
     })
     await enqueue(s.queue, ['alice@example.com', 'carol@example.com', 'nobody@example.com'])
-    await waitFor(() => s.queue.log.length === 1, [])
+    await waitFor(() => s.queue.log.length === 1, 'the attempt recorded')
     await w.close()
     assert.deepEqual(reported, [
       { status: 'delivered', enhanced: '2.0.0', recorded: 0 },
@@ -387,11 +378,11 @@ describe('startLocalDelivery report (DSNs before the attempt is recorded)', () =
       },
     })
     const [item] = await enqueue(s.queue, ['nobody@example.com'])
-    await waitFor(() => calls === 1, [])
+    await waitFor(() => calls === 1, 'the failed report')
     await new Promise((r) => setTimeout(r, 30))
     // the next wake-up finds the expired lease
     await enqueue(s.queue, ['alice@example.com'])
-    await waitFor(() => s.queue.log.filter((l) => l.op === 'complete').length === 2, [])
+    await waitFor(() => s.queue.log.filter((l) => l.op === 'complete').length === 2, 'two completed attempts')
     await w.close()
     assert.deepEqual(
       s.queue.log.filter((l) => l.id === item?.id).map((l) => l.op),
