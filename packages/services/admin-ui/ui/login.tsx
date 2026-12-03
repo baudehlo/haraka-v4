@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'preact/hooks'
 import type { AdminSession } from '../src/session.ts'
 import { totpCode } from '../src/validate.ts'
 import { formValues, useStore } from './hooks.ts'
+import { Icon } from './icons.tsx'
 import { getPasskey, passkeysSupported } from './passkey.ts'
 import { ErrorText } from './widgets.tsx'
 
@@ -16,7 +17,13 @@ export function Login({ session, title }: { session: AdminSession; title: string
   return (
     <main class="login">
       <form class="login-card" onSubmit={submit}>
-        <h1>{title}</h1>
+        <div class="login-brand">
+          <img class="brand-mark" src="./favicon.svg" alt="" width={36} height={36} />
+          <div>
+            <h1>{title}</h1>
+            <p class="login-sub">Sign in to manage your mail server.</p>
+          </div>
+        </div>
         <label>
           Username or email
           <input name="username" type="text" autocomplete="username" required autofocus />
@@ -26,21 +33,28 @@ export function Login({ session, title }: { session: AdminSession; title: string
           <input name="password" type="password" autocomplete="current-password" required />
         </label>
         <ErrorText error={error} />
-        <button class="primary" type="submit" disabled={busy}>
+        <button class="primary lg" type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
         {passkeysSupported() ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={(e) => {
-              const form = (e.currentTarget as HTMLButtonElement).form as HTMLFormElement
-              const username = String(new FormData(form).get('username') ?? '').trim()
-              void session.signInWithPasskey(username, getPasskey)
-            }}
-          >
-            Sign in with a passkey
-          </button>
+          <>
+            <div class="login-divider" aria-hidden="true">
+              <span>or</span>
+            </div>
+            <button
+              type="button"
+              class="lg"
+              disabled={busy}
+              onClick={(e) => {
+                const form = (e.currentTarget as HTMLButtonElement).form as HTMLFormElement
+                const username = String(new FormData(form).get('username') ?? '').trim()
+                void session.signInWithPasskey(username, getPasskey)
+              }}
+            >
+              <Icon name="key" />
+              <span>Sign in with a passkey</span>
+            </button>
+          </>
         ) : null}
       </form>
     </main>
@@ -64,8 +78,14 @@ export function TotpStep({ session, title }: { session: AdminSession; title: str
   return (
     <main class="login">
       <form class="login-card" onSubmit={submit}>
-        <h1>{title}</h1>
-        <p>This account uses two-step sign-in. Enter the code from your authenticator app.</p>
+        <div class="login-brand">
+          <img class="brand-mark" src="./favicon.svg" alt="" width={36} height={36} />
+          <div>
+            <h1>{title}</h1>
+            <p class="login-sub">Two-step verification</p>
+          </div>
+        </div>
+        <p class="muted">This account uses two-step sign-in. Enter the code from your authenticator app.</p>
         <label>
           Authentication code
           <input
@@ -79,10 +99,10 @@ export function TotpStep({ session, title }: { session: AdminSession; title: str
           />
         </label>
         <ErrorText error={error} />
-        <button class="primary" type="submit" disabled={busy}>
+        <button class="primary lg" type="submit" disabled={busy}>
           {busy ? 'Checking…' : 'Verify'}
         </button>
-        <button type="button" class="link" onClick={() => session.cancelTotp()}>
+        <button type="button" class="link login-back" onClick={() => session.cancelTotp()}>
           Back
         </button>
       </form>

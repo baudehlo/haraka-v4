@@ -50,7 +50,7 @@ export function Bans(): JSX.Element {
       {list.data === undefined ? (
         <Loading what="bans" />
       ) : list.data.length === 0 ? (
-        <p>No active bans.</p>
+        <div class="empty-state">No active bans.</div>
       ) : (
         <Table label="Active bans">
           <thead>
@@ -67,11 +67,11 @@ export function Bans(): JSX.Element {
                 <th scope="row" class="mono">
                   {b.target}
                 </th>
-                <td>
-                  {formatTime(b.until)} ({relativeTime(b.until, t)})
+                <td class="tnum">
+                  {formatTime(b.until)} <span class="muted">({relativeTime(b.until, t)})</span>
                 </td>
                 <td>{b.reason}</td>
-                <td>
+                <td class="actions">
                   <ConfirmButton
                     label="Unban"
                     class="small"

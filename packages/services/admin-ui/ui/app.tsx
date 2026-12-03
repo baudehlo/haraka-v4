@@ -1,7 +1,7 @@
 import type { JSX } from 'preact'
 import { useEffect, useMemo, useState } from 'preact/hooks'
-import { allowed, home, sections } from '../src/nav.ts'
-import { formatRoute, parseRoute, type Route } from '../src/routes.ts'
+import { allowed, home, type Section, sections } from '../src/nav.ts'
+import { formatRoute, parseRoute, type Route, type View as SectionView } from '../src/routes.ts'
 import type { AdminSession } from '../src/session.ts'
 import { AccountDetail, Accounts } from './accounts.tsx'
 import { Aliases } from './aliases.tsx'
@@ -11,10 +11,39 @@ import { Dashboard } from './dashboard.tsx'
 import { DomainDetail, Domains, DomainWizard } from './domains.tsx'
 import { GroupDetail, Groups } from './groups.tsx'
 import { type AppContext, Ctx, useStore } from './hooks.ts'
+import { Icon, type IconName } from './icons.tsx'
 import { Login, TotpStep } from './login.tsx'
 import { Me } from './me.tsx'
 import { Queue, QueueDetail } from './queue.tsx'
 import { Tenants } from './tenants.tsx'
+import { getTheme, nextTheme, setTheme, type Theme } from './theme.ts'
+
+const NAV_GROUPS: readonly { readonly id: string; readonly label: string; readonly views: readonly SectionView[] }[] = [
+  { id: 'overview', label: 'Overview', views: ['dashboard'] },
+  { id: 'directory', label: 'Directory', views: ['domains', 'accounts', 'groups', 'aliases', 'tenants'] },
+  { id: 'operations', label: 'Operations', views: ['queue', 'bans', 'certificates'] },
+  { id: 'account', label: 'Account', views: ['me'] },
+]
+
+const THEME_LABEL: Readonly<Record<Theme, string>> = {
+  system: 'Theme: system (switch to light)',
+  light: 'Theme: light (switch to dark)',
+  dark: 'Theme: dark (switch to system)',
+}
+
+const THEME_ICON: Readonly<Record<Theme, IconName>> = {
+  system: 'monitor',
+  light: 'sun',
+  dark: 'moon',
+}
+
+function initials(name: string): string {
+  const clean = name.trim()
+  if (!clean) return '?'
+  const parts = clean.split(/[\s.@_-]+/).filter(Boolean)
+  if (parts.length >= 2) return `${parts[0]?.[0] ?? ''}${parts[1]?.[0] ?? ''}`.toUpperCase()
+  return clean.slice(0, 2).toUpperCase()
+}
 
 export function Root({ session, title }: { session: AdminSession; title: string }): JSX.Element {
   const status = useStore(session.store, (s) => s.status)
@@ -41,6 +70,7 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
   const route = useRoute()
   const [menu, setMenu] = useState(false)
   const [notice, setNotice] = useState('')
+  const [theme, setThemeState] = useState<Theme>(() => getTheme())
   const ctx = useMemo<AppContext | null>(
     () =>
       access === null
@@ -64,9 +94,28 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
     setMenu(false)
     document.getElementById('page-title')?.focus()
   }, [view, route?.id, route?.sub])
+  useEffect(() => {
+    if (!menu) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [menu])
   if (ctx === null || principal === null) return <div class="boot">Loading…</div>
   const effective: Route = route ?? { view: home(ctx.access), id: null, sub: null }
   const nav = sections(ctx.access)
+  const byView = new Map<SectionView, Section>(nav.map((s) => [s.view, s]))
+  const groups = NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.views.map((v) => byView.get(v)).filter((s): s is Section => s !== undefined),
+  })).filter((g) => g.items.length > 0)
+  const displayName = principal.displayName ?? principal.name
+  const cycleTheme = () => {
+    const next = nextTheme(theme)
+    setTheme(next)
+    setThemeState(next)
+  }
   return (
     <Ctx.Provider value={ctx}>
       <div class="shell" data-menu={menu ? 'open' : 'closed'}>
@@ -74,43 +123,80 @@ function Shell({ session, title }: { session: AdminSession; title: string }): JS
           Skip to content
         </a>
         <header class="topbar">
-          <button
-            type="button"
-            class="menu-button"
-            aria-expanded={menu}
-            aria-controls="nav"
-            onClick={() => setMenu(!menu)}
-          >
-            Menu
-          </button>
-          <span class="brand">{title}</span>
-          <span class="who" title={principal.name}>
-            {principal.displayName ?? principal.name}
-          </span>
-          <button type="button" class="small" onClick={() => session.signOut()}>
-            Sign out
-          </button>
+          <div class="topbar-start">
+            <button
+              type="button"
+              class="ghost icon-btn menu-button"
+              aria-label="Menu"
+              aria-expanded={menu}
+              aria-controls="nav"
+              onClick={() => setMenu(!menu)}
+            >
+              <Icon name={menu ? 'close' : 'menu'} />
+            </button>
+            <a class="brand" href={formatRoute({ view: home(ctx.access) })}>
+              <img class="brand-mark" src="./favicon.svg" alt="" width={24} height={24} />
+              <span class="brand-name">{title}</span>
+            </a>
+          </div>
+          <div class="topbar-end">
+            <button
+              type="button"
+              class="ghost icon-btn"
+              aria-label={THEME_LABEL[theme]}
+              title={THEME_LABEL[theme]}
+              onClick={cycleTheme}
+            >
+              <Icon name={THEME_ICON[theme]} />
+            </button>
+            <span class="who" title={principal.name}>
+              <span class="avatar" aria-hidden="true">
+                {initials(displayName)}
+              </span>
+              <span class="who-name">{displayName}</span>
+            </span>
+            <button type="button" class="ghost small" onClick={() => session.signOut()}>
+              <Icon name="logout" />
+              <span>Sign out</span>
+            </button>
+          </div>
         </header>
+        <div class="nav-backdrop" aria-hidden="true" onClick={() => setMenu(false)} />
         <nav id="nav" class="nav" aria-label="Sections">
-          <ul>
-            {nav.map((s) => (
-              <li key={s.view}>
-                <a href={formatRoute({ view: s.view })} aria-current={effective.view === s.view ? 'page' : undefined}>
-                  {s.label}
-                </a>
-              </li>
-            ))}
-          </ul>
+          {groups.map((g) => (
+            <div key={g.id} class="nav-group">
+              <div class="nav-label" aria-hidden="true">
+                {g.label}
+              </div>
+              <ul>
+                {g.items.map((s) => (
+                  <li key={s.view}>
+                    <a
+                      href={formatRoute({ view: s.view })}
+                      aria-current={effective.view === s.view ? 'page' : undefined}
+                    >
+                      <Icon name={s.view} />
+                      <span>{s.label}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </nav>
         <main id="main" class="main">
           {allowed(effective.view, ctx.access) ? (
             <View route={effective} />
           ) : (
             <section class="page">
-              <h1 id="page-title" tabIndex={-1}>
-                Not available
-              </h1>
-              <p>Your account does not have access to this section.</p>
+              <header class="page-head">
+                <h1 id="page-title" tabIndex={-1}>
+                  Not available
+                </h1>
+              </header>
+              <div class="card">
+                <p class="muted">Your account does not have access to this section.</p>
+              </div>
             </section>
           )}
         </main>

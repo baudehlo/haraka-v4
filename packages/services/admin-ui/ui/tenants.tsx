@@ -28,7 +28,7 @@ export function Tenants(): JSX.Element {
       {list.data === undefined ? (
         <Loading what="tenants" />
       ) : list.data.length === 0 ? (
-        <p>No tenants.</p>
+        <div class="empty-state">No tenants.</div>
       ) : (
         <Table label="Tenants">
           <thead>
@@ -41,9 +41,11 @@ export function Tenants(): JSX.Element {
           <tbody>
             {list.data.map((t) => (
               <tr key={t.id}>
-                <th scope="row">{t.id}</th>
+                <th scope="row" class="mono">
+                  {t.id}
+                </th>
                 <td>{t.name}</td>
-                <td>
+                <td class="actions">
                   <ConfirmButton
                     label="Delete"
                     confirm={`Delete tenant ${t.id}?`}

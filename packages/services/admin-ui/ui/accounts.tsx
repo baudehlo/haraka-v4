@@ -160,7 +160,7 @@ export function PrincipalTable({
   items: readonly Principal[]
   view: 'accounts' | 'groups'
 }): JSX.Element {
-  if (items.length === 0) return <p>None found.</p>
+  if (items.length === 0) return <div class="empty-state">None found.</div>
   return (
     <Table label={view === 'accounts' ? 'Accounts' : 'Groups and lists'}>
       <thead>
@@ -174,23 +174,25 @@ export function PrincipalTable({
       <tbody>
         {items.map((p) => (
           <tr key={p.id}>
-            <th scope="row">
+            <th scope="row" class="mono">
               <a href={formatRoute({ view, id: p.id })}>{p.name}</a>
             </th>
-            <td>{p.displayName ?? ''}</td>
-            <td>{p.tenant ?? '—'}</td>
+            <td>{p.displayName ?? <span class="muted">—</span>}</td>
+            <td class="mono">{p.tenant ?? '—'}</td>
             <td>
               {view === 'groups' ? (
-                `${p.kind}, ${p.members?.length ?? 0} members`
+                <span class="tnum">
+                  <Badge kind="muted">{p.kind}</Badge> {p.members?.length ?? 0} members
+                </span>
               ) : (
-                <>
-                  {p.disabled ? <Badge kind="error">disabled</Badge> : <Badge kind="ok">active</Badge>}{' '}
+                <span class="badge-group">
+                  {p.disabled ? <Badge kind="error">disabled</Badge> : <Badge kind="ok">active</Badge>}
                   {(p.roles ?? []).map((r) => (
                     <Badge key={r} kind="muted">
                       {r}
                     </Badge>
                   ))}
-                </>
+                </span>
               )}
             </td>
           </tr>
@@ -281,11 +283,15 @@ export function AccountDetail({ id }: { id: string }): JSX.Element {
         </button>
       }
     >
-      <p>
-        <a href={formatRoute({ view: 'accounts' })}>← All accounts</a>{' '}
-        {principal.disabled ? <Badge kind="error">disabled</Badge> : <Badge kind="ok">active</Badge>}{' '}
-        <span class="muted">{principal.kind}</span>
-      </p>
+      <div class="subbar">
+        <a class="back-link" href={formatRoute({ view: 'accounts' })}>
+          ← All accounts
+        </a>
+        <span class="meta-inline">
+          {principal.disabled ? <Badge kind="error">disabled</Badge> : <Badge kind="ok">active</Badge>}
+          <Badge kind="muted">{principal.kind}</Badge>
+        </span>
+      </div>
       <Card title="Profile">
         <form class="form" key={JSON.stringify(principal)} onSubmit={submit}>
           <label>
@@ -444,19 +450,19 @@ export function AppPasswords({
           <p>
             New app password <strong>{created.label}</strong>. Copy it now: it is not shown again.
           </p>
-          <p>
+          <div class="secret-row">
             <code class="mono" data-secret>
               {created.secret}
-            </code>{' '}
-            <CopyButton text={created.secret} label="app password" />{' '}
+            </code>
+            <CopyButton text={created.secret} label="app password" />
             <button type="button" class="small" onClick={() => setCreated(null)}>
               Done
             </button>
-          </p>
+          </div>
         </div>
       ) : null}
       {apps.length === 0 ? (
-        <p>No app passwords.</p>
+        <p class="empty-inline muted">No app passwords.</p>
       ) : (
         <Table label="App passwords">
           <thead>
@@ -472,10 +478,10 @@ export function AppPasswords({
             {apps.map((c) => (
               <tr key={c.id} data-credential={c.id}>
                 <th scope="row">{c.label ?? c.id}</th>
-                <td>{c.scopes?.length ? c.scopes.join(', ') : 'all'}</td>
-                <td>{formatTime(c.createdAt)}</td>
-                <td>{c.lastUsedAt ? formatTime(c.lastUsedAt) : 'never'}</td>
-                <td>
+                <td class="mono">{c.scopes?.length ? c.scopes.join(', ') : 'all'}</td>
+                <td class="tnum">{formatTime(c.createdAt)}</td>
+                <td class="tnum">{c.lastUsedAt ? formatTime(c.lastUsedAt) : 'never'}</td>
+                <td class="actions">
                   <ConfirmButton
                     label="Revoke"
                     confirm={`Revoke ${c.label ?? 'this app password'}?`}

@@ -1,9 +1,10 @@
 import { Fragment, type JSX } from 'preact'
-import { formatRoute } from '../src/routes.ts'
 import { formatTime, relativeTime } from '../src/format.ts'
 import { parsePrometheus, summarize } from '../src/metrics.ts'
+import { formatRoute } from '../src/routes.ts'
 import { formatBytes } from '../src/validate.ts'
 import { useApp, useLoad } from './hooks.ts'
+import { Icon } from './icons.tsx'
 import { Badge, Card, ErrorText, Loading, Page, Table } from './widgets.tsx'
 
 const n = (v: number | null) => (v === null ? 'n/a' : String(v))
@@ -19,28 +20,69 @@ export function Dashboard(): JSX.Element {
     stats.reload()
   }
   const summary = metrics.data ? summarize(metrics.data) : null
+  const healthOk = health.data?.ready ?? null
   return (
     <Page
       title="Dashboard"
       actions={
         <button type="button" onClick={refresh}>
-          Refresh
+          <Icon name="refresh" />
+          <span>Refresh</span>
         </button>
       }
     >
+      <section class="kpi-strip" aria-label="Server summary">
+        <div class="kpi">
+          <div class="kpi-label">Health</div>
+          <div class="kpi-value kpi-status">
+            <span
+              class={`status-dot ${healthOk === null ? 'dot-muted' : healthOk ? 'dot-ok' : 'dot-error'}`}
+              aria-hidden="true"
+            />
+            <span>{healthOk === null ? '—' : healthOk ? 'Ready' : 'Not ready'}</span>
+          </div>
+          <div class="kpi-meta">
+            {health.data
+              ? `${health.data.checks.filter((c) => c.ok).length}/${health.data.checks.length} checks passing`
+              : health.loading
+                ? 'Checking…'
+                : 'Unavailable'}
+          </div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Messages in</div>
+          <div class="kpi-value num-inline">{summary ? n(summary.messagesIn) : '—'}</div>
+          <div class="kpi-meta">{summary ? `${n(summary.sessionsTotal)} SMTP sessions` : 'Loading metrics…'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Open connections</div>
+          <div class="kpi-value num-inline">{summary ? n(summary.sessionsActive) : '—'}</div>
+          <div class="kpi-meta">
+            {summary ? `${n(summary.rejected)} 5xx · ${n(summary.tempfailed)} 4xx` : 'Active sessions'}
+          </div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Queue items</div>
+          <div class="kpi-value num-inline">{stats.data ? String(stats.data.items) : '—'}</div>
+          <div class="kpi-meta">{stats.data ? formatBytes(stats.data.bytes) : 'Pending delivery'}</div>
+        </div>
+      </section>
+
       <div class="grid">
         <Card title="Health">
           <ErrorText error={health.error} />
           {health.data ? (
             <>
-              <p>
+              <div class="card-status-row">
                 <Badge kind={health.data.ready ? 'ok' : 'error'}>{health.data.ready ? 'Ready' : 'Not ready'}</Badge>
-              </p>
+              </div>
               <ul class="checks" aria-label="Health checks">
                 {health.data.checks.map((c) => (
-                  <li key={c.name}>
-                    <Badge kind={c.ok ? 'ok' : 'error'}>{c.ok ? 'ok' : 'failing'}</Badge> <strong>{c.name}</strong>{' '}
-                    <span class="muted">{c.detail ?? ''}</span>
+                  <li key={c.name} class="check-row">
+                    <span class={`status-dot ${c.ok ? 'dot-ok' : 'dot-error'}`} aria-hidden="true" />
+                    <span class="check-name">{c.name}</span>
+                    {c.detail ? <span class="check-detail muted">{c.detail}</span> : null}
+                    <Badge kind={c.ok ? 'ok' : 'error'}>{c.ok ? 'ok' : 'failing'}</Badge>
                   </li>
                 ))}
               </ul>
@@ -65,8 +107,6 @@ export function Dashboard(): JSX.Element {
               <dd>{n(summary.tempfailed)}</dd>
               <dt>Plugin errors</dt>
               <dd>{n(summary.pluginErrors)}</dd>
-              <dt>Messages out</dt>
-              <dd class="muted">not exported yet</dd>
             </dl>
           ) : metrics.loading ? (
             <Loading what="metrics" />
@@ -96,37 +136,63 @@ export function Dashboard(): JSX.Element {
           ) : stats.loading ? (
             <Loading what="queue statistics" />
           ) : null}
-          <p>
-            <a href={formatRoute({ view: 'queue' })}>Open the queue</a>
+          <p class="card-foot">
+            <a class="card-link" href={formatRoute({ view: 'queue' })}>
+              Open the queue
+            </a>
           </p>
         </Card>
       </div>
       {metrics.data ? (
-        <details class="card">
-          <summary>All metrics</summary>
+        <details class="card metrics-disclosure">
+          <summary>
+            <span>All metrics</span>
+            <span class="muted summary-count">
+              {metrics.data.reduce(
+                (total, f) => total + f.samples.filter((s) => !s.name.endsWith('_bucket')).length,
+                0,
+              )}{' '}
+              series
+            </span>
+          </summary>
           <Table label="All metrics">
             <thead>
               <tr>
                 <th scope="col">Metric</th>
                 <th scope="col">Labels</th>
-                <th scope="col">Value</th>
+                <th scope="col" class="num">
+                  Value
+                </th>
               </tr>
             </thead>
             <tbody>
               {metrics.data.flatMap((f) =>
                 f.samples
                   .filter((s) => !s.name.endsWith('_bucket'))
-                  .map((s) => (
-                    <tr key={`${s.name}${JSON.stringify(s.labels)}`}>
-                      <td title={f.help}>{s.name}</td>
-                      <td>
-                        {Object.entries(s.labels)
-                          .map(([k, v]) => `${k}=${v}`)
-                          .join(' ')}
-                      </td>
-                      <td class="num">{s.value}</td>
-                    </tr>
-                  )),
+                  .map((s) => {
+                    const entries = Object.entries(s.labels)
+                    return (
+                      <tr key={`${s.name}${JSON.stringify(s.labels)}`}>
+                        <td class="mono" title={f.help}>
+                          {s.name}
+                        </td>
+                        <td>
+                          {entries.length ? (
+                            <span class="label-pills">
+                              {entries.map(([k, v]) => (
+                                <span key={k} class="label-pill mono">
+                                  {k}={v}
+                                </span>
+                              ))}
+                            </span>
+                          ) : (
+                            <span class="muted">—</span>
+                          )}
+                        </td>
+                        <td class="num mono">{s.value}</td>
+                      </tr>
+                    )
+                  }),
               )}
             </tbody>
           </Table>

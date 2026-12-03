@@ -18,7 +18,7 @@ test('sign in, reload keeps the session, sign out', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible()
   // the CSRF token lives in memory only
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
@@ -48,7 +48,7 @@ test('an account with TOTP is asked for the code; a wrong code stays on the step
   await code.fill(totpNow(secret))
   await code.press('Enter')
   await expect(page.getByRole('heading', { level: 1, name: 'My account' })).toBeVisible()
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await signIn(page, OPERATOR.username, OPERATOR.password)
 })
 

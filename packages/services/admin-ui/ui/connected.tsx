@@ -21,7 +21,7 @@ export function ConnectedApps({
       <p class="muted">AI assistants and other apps you allowed to use your mail through MCP.</p>
       <ErrorText error={grants.error ?? action.error} />
       {apps.length === 0 ? (
-        <p>No connected apps.</p>
+        <p class="empty-inline muted">No connected apps.</p>
       ) : (
         <Table label="Connected apps">
           <thead>
@@ -37,10 +37,10 @@ export function ConnectedApps({
             {apps.map((g) => (
               <tr key={g.id} data-grant={g.id}>
                 <th scope="row">{g.client}</th>
-                <td>{g.scopes.join(', ')}</td>
-                <td>{formatTime(g.createdAt)}</td>
-                <td>{formatTime(g.lastUsedAt)}</td>
-                <td>
+                <td class="mono">{g.scopes.join(', ')}</td>
+                <td class="tnum">{formatTime(g.createdAt)}</td>
+                <td class="tnum">{formatTime(g.lastUsedAt)}</td>
+                <td class="actions">
                   <ConfirmButton
                     label="Disconnect"
                     confirm={`Disconnect ${g.client}? It loses access at once.`}
