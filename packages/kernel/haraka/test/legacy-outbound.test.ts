@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { after, before, describe, it } from 'node:test'
-import { dnsServiceRef } from '@haraka/core'
+import { dnsServiceRef, type QueueId } from '@haraka/core'
 import { registry } from '@haraka/legacy'
 import { definePlugin } from 'haraka'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
@@ -132,6 +133,22 @@ describe('v3 outbound hooks through the real server and outbound runner', () => 
     assert.equal((await queue.list({}, { limit: 10 })).items.length, 0)
   })
 
+  it('relays a header that is not UTF-8 byte for byte, so a DKIM signature over it still verifies', async () => {
+    const subject = Buffer.from('Subject: caf\xe9\r\n', 'latin1')
+    const c = await Client.connect(port)
+    await c.read()
+    await c.send('EHLO c.test')
+    await c.send('MAIL FROM:<sender@src.test>')
+    assert.match(await c.send('RCPT TO:<latin1@far3.test>'), /^250 /)
+    await c.send('DATA')
+    c.write(Buffer.concat([subject, Buffer.from('\r\nbody\r\n.\r\n')]))
+    assert.match(await c.read(), /^250 /)
+    c.close()
+    await until(() => sink.messages.some((m) => m.to.includes('latin1@far3.test')), 'relayed')
+    const msg = sink.messages.find((m) => m.to.includes('latin1@far3.test'))
+    assert.ok(msg?.body.includes(subject), 'the Subject bytes arrive unchanged')
+  })
+
   it('send_email DELAY holds the attempt, then delivers', async () => {
     await send(['slow@far2.test'], 'slow')
     await until(() => (notes.delivered as string[]).includes('slow@far2.test'), 'delivered after the delay')
@@ -155,5 +172,64 @@ describe('outbound.send_trans_email keeps the transaction notes (v3 todo.js)', (
       items.map((i) => i.notes),
       [{ queue: { wants: 'lmtp' } }, {}],
     )
+  })
+})
+
+describe('outbound.send_email queues the message in the form an SMTP client would have sent (v3 #3683-#3686)', () => {
+  const queued = async (contents: unknown, options?: Record<string, unknown>) => {
+    const queue = memoryQueue()
+    await queueSender(queue, { domain: async () => null })({ from: 'a@src.test', to: 'b@far.test', contents, options })
+    const [item] = (await queue.list({}, { limit: 1 })).items
+    const chunks: Uint8Array[] = []
+    for await (const c of await queue.body((item as { id: QueueId }).id)) chunks.push(c)
+    return Buffer.concat(chunks)
+  }
+
+  it('a byte stream keeps 8-bit bytes and UTF-8 characters split across chunks (#3683)', async () => {
+    const euro = Buffer.from('€')
+    const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9])
+    const stream = Readable.from([
+      Buffer.concat([Buffer.from('Subject: x\r\n\r\n'), euro.subarray(0, 1)]),
+      Buffer.concat([euro.subarray(1), Buffer.from('\r\n'), latin1, Buffer.from('\r\n')]),
+    ])
+    assert.deepEqual(
+      await queued(stream),
+      Buffer.concat([Buffer.from('Subject: x\r\n\r\n'), euro, Buffer.from('\r\n'), latin1, Buffer.from('\r\n')]),
+    )
+  })
+
+  it('a string stream keeps a character split across chunks', async () => {
+    const stream = Readable.from(['Subject: x\r\n\r\n\ud83d', '\ude00\n'], { objectMode: true })
+    assert.equal((await queued(stream)).toString(), 'Subject: x\r\n\r\n😀\r\n')
+  })
+
+  it('remove_msgid and remove_date drop those fields, folded lines included, for strings and streams (#3684)', async () => {
+    const message =
+      'Message-ID: <a@b>\nDate: Thu,\n 3 Dec 2026\nSubject: kept\nmessage-id: <c@d>\n\nDate: in the body\n'
+    const expected = 'Subject: kept\r\n\r\nDate: in the body\r\n'
+    const options = { remove_msgid: true, remove_date: true }
+    assert.equal((await queued(message, options)).toString(), expected)
+    assert.equal((await queued(Readable.from([Buffer.from(message)]), options)).toString(), expected)
+    assert.match((await queued(message)).toString(), /^Message-ID: <a@b>\r\nDate:/)
+  })
+
+  it('ends an unterminated last line with CRLF (#3685)', async () => {
+    assert.equal((await queued('Subject: x\n\nlast')).toString(), 'Subject: x\r\n\r\nlast\r\n')
+    assert.equal((await queued(Buffer.from('Subject: x\n\nlast'))).toString(), 'Subject: x\r\n\r\nlast\r\n')
+  })
+
+  it('queues a bare CR as a line break and a run of CRs before LF as one (#3686)', async () => {
+    assert.equal(
+      (await queued('Subject: x\r\n\r\nfirst\r.\rnext\r\r\nend\n')).toString(),
+      'Subject: x\r\n\r\nfirst\r\n.\r\nnext\r\nend\r\n',
+    )
+  })
+
+  it('dot_stuffed contents are unstuffed once; a dot after a bare CR was never stuffed', async () => {
+    assert.equal(
+      (await queued('Subject: x\n\n..one\r.two\n', { dot_stuffed: true })).toString(),
+      'Subject: x\r\n\r\n.one\r\n.two\r\n',
+    )
+    assert.equal((await queued('Subject: x\n\n..one\n')).toString(), 'Subject: x\r\n\r\n..one\r\n')
   })
 })
