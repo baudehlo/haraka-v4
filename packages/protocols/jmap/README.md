@@ -101,7 +101,7 @@ node conformance/jmap/run.ts   # JMAP-TestSuite (see conformance/jmap/README.md)
 
 - JMAP-TestSuite: 159 of 173 files pass.
 - After a restart, Thread/changes can answer `cannotCalculateChanges` for a thread this process never saw.
-- Web Push subscriptions re-arm when their account is next used after a restart; without configured VAPID keys,
+- Web Push subscriptions are capped at 20 per account (`WebPushOptions.maxSubscriptions`, returning `overQuota`), validate P-256 curve membership on `p256dh`, refuse HTTP redirects, and enforce a 10 s HTTP timeout; subscriptions re-arm when their account is next used after a restart; without configured VAPID keys,
   subscriptions made before a restart stop verifying.
 - Sharing: see [docs/s3-jmap/STATUS.md](../../../docs/s3-jmap/STATUS.md) (per-occurrence per-user overrides, availability
   details, directory book changes in `/changes`).
