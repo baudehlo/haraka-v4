@@ -617,3 +617,33 @@ test('partitioned stores (smtp.ini nodes > 0): each leases its own share, learns
     for (let i = 0; i < 500 && (await a.get(other.id)) !== null; i++) await sleep(20)
     assert.equal(await a.get(other.id), null)
   }))
+
+test('exclusive store handles small, empty, and large (>64 KiB) bodies and closes directory fsync handle cleanly', () =>
+  withDir(async ({ dir, open }) => {
+    const store = await open({ exclusive: true, fsync: true, watch: false })
+    const large = 'A'.repeat(70 * 1024)
+    const [smallItem] = await store.enqueue(request({ rcpts: ['a@x.example'], body: 'small body' }))
+    const [emptyItem] = await store.enqueue(request({ rcpts: ['b@x.example'], body: '' }))
+    const [largeItem] = await store.enqueue(request({ rcpts: ['c@x.example'], body: large }))
+    assert.equal(await readBody(await store.body((smallItem as QueueItem).id)), 'small body')
+    assert.equal(await readBody(await store.body((emptyItem as QueueItem).id)), '')
+    assert.equal(await readBody(await store.body((largeItem as QueueItem).id)), large)
+    // Short read when file is truncated after indexing terminates cleanly without looping
+    const smallFile = (await files(dir)).find((f) => f.includes((smallItem as QueueItem).id)) as string
+    const st = await fs.stat(path.join(dir, smallFile))
+    await fs.truncate(path.join(dir, smallFile), st.size - 5)
+    assert.equal(await readBody(await store.body((smallItem as QueueItem).id)), 'small')
+    const leases = await store.lease(remote('x.example'), 10, 60_000)
+    assert.equal(leases.length, 3)
+    for (const l of leases) await store.complete(l, l.item.rcpts.map(delivered))
+    assert.equal((await store.stats()).items, 0)
+    // Also exercise fsync=false without onAttemptEnd (no dirHandle opened on close)
+    const noSync = createFsQueueStore({ dir, exclusive: true, fsync: false, watch: false })
+    try {
+      await noSync.enqueue(request({ rcpts: ['d@x.example'], body: 'fast' }))
+      const [lease] = await noSync.lease(remote('x.example'), 1, 60_000)
+      await noSync.complete(lease as never, (lease?.item.rcpts ?? []).map(delivered))
+    } finally {
+      await noSync.close()
+    }
+  }))
