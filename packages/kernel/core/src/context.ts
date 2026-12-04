@@ -59,6 +59,8 @@ export interface ProxyInfo {
 export interface TlsInfo {
   readonly version: string
   readonly cipher: string
+  /** Key-exchange group, e.g. `X25519MLKEM768` (post-quantum hybrid). Node reports it on client sockets only. */
+  readonly group: string | null
   readonly sni: string | null
   readonly alpn: string | null
   /** Client certificate verified against the configured CAs. */

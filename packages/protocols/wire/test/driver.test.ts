@@ -17,6 +17,7 @@ import {
   type ListenerSpec,
   listenOptions,
   normaliseIp,
+  offersPqKeyExchange,
   type ProtocolHandler,
 } from '../src/index.ts'
 import { SocketConnection } from '../src/socket-driver.ts'
@@ -753,6 +754,24 @@ describe('wire driver: edges', () => {
     assert.match(info?.peer?.fingerprint256 ?? '', /^[0-9A-F:]+$/)
     assert.equal(info?.verified, false)
     assert.equal(info?.exportChannelBinding().length, 32)
+    secure.destroy()
+    await listener.drain(100)
+  })
+
+  it('knows which OpenSSL releases offer the post-quantum hybrid', () => {
+    assert.deepEqual(
+      ['3.0.13+quic', '3.4.1', '3.5.0', '3.5.9', '4.0.0'].map((v) => offersPqKeyExchange(v)),
+      [false, false, true, true, true],
+    )
+    assert.equal(offersPqKeyExchange(), true)
+  })
+
+  it('negotiates the X25519MLKEM768 post-quantum hybrid key exchange', async () => {
+    const h = lineHandler()
+    const { listener, port } = await listen(h, driverOptions({}, 'implicit'))
+    const secure = tls.connect({ port, host: '127.0.0.1', rejectUnauthorized: false })
+    await new Promise((resolve) => secure.once('secureConnect', resolve))
+    assert.equal((secure.getEphemeralKeyInfo() as { name?: string }).name, 'X25519MLKEM768')
     secure.destroy()
     await listener.drain(100)
   })

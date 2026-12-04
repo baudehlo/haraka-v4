@@ -47,4 +47,5 @@ export interface TlsAttempt {
   readonly failure?: TlsFailureType
   readonly version?: string
   readonly cipher?: string
+  readonly group?: string
 }

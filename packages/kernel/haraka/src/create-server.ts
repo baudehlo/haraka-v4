@@ -59,7 +59,7 @@ import {
 } from '@haraka/smtp'
 import { createStoreService, storeDriversExtensionPoint, storeServiceRef } from '@haraka/store'
 import { messageIndexer } from '@haraka/message-index'
-import { createWireDriver, type RunningListener, workerReusePort } from '@haraka/wire'
+import { createWireDriver, offersPqKeyExchange, type RunningListener, workerReusePort } from '@haraka/wire'
 import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
 import { ensureAdminToken } from './admin-token.ts'
 import { layeredCertStore } from './cert-stores.ts'
@@ -361,6 +361,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     key && cert ? { key, cert, names: [me], notAfter: Number.MAX_SAFE_INTEGER } : null
   const certStores: CertStore[] = []
   const certStore = layeredCertStore(certStores, creds)
+  if (!offersPqKeyExchange() && firstProcess())
+    boot.warn(`OpenSSL ${process.versions.openssl} has no ML-KEM: TLS runs without post-quantum key exchange`)
 
   // --- delivery rules: directory when installed, else smtp.ini host_list
   const hostList = new Set(smtpCfg.main.host_list.map((h) => h.toLowerCase()))

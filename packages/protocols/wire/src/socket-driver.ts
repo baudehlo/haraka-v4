@@ -149,12 +149,19 @@ export function peerChain(cert: tls.DetailedPeerCertificate | undefined): Uint8A
   return chain
 }
 
+/** OpenSSL 3.5 added ML-KEM, which the X25519MLKEM768 hybrid needs; Node linked to an older system OpenSSL lacks it. */
+export function offersPqKeyExchange(openssl = process.versions.openssl): boolean {
+  const [major = 0, minor = 0] = openssl.split('.').map(Number)
+  return major > 3 || (major === 3 && minor >= 5)
+}
+
 export function tlsInfo(socket: tls.TLSSocket): TlsInfo {
   const cert = socket.getPeerCertificate(true)
   const authErr = socket.authorizationError as Error | string | null | undefined
   return {
     version: socket.getProtocol() as string,
     cipher: socket.getCipher().standardName,
+    group: (socket.getEphemeralKeyInfo() as { name?: string } | null)?.name ?? null,
     sni: (socket as tls.TLSSocket & { servername?: string | false }).servername || null,
     alpn: socket.alpnProtocol || null,
     verified: socket.authorized,

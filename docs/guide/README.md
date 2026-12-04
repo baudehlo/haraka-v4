@@ -45,6 +45,13 @@ docker compose -f packages/kernel/bundle/docker/compose.yaml up -d
 
 Listeners are `[listener:<name>]` sections in `smtp.ini`, `imap.ini`, `managesieve.ini`, `http.ini`.
 
+### Post-quantum TLS
+
+Every listener and the outbound SMTP client offer the `X25519MLKEM768` hybrid key exchange (ML-KEM-768 with X25519)
+and fall back to X25519 when the peer lacks it. This protects recorded traffic from later decryption by a quantum
+computer. It needs OpenSSL 3.5 or later, which official Node 24.22+ builds ship; a Node linked to an older system
+OpenSSL logs a warning at startup. Outbound delivery records the negotiated group in its TLS attempts.
+
 ## DNS
 
 Publish the records quickstart prints (also shown in the admin UI under the domain):

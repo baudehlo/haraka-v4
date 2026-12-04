@@ -83,6 +83,7 @@ export function tlsInfo(version = 'TLSv1.3', exporter = Buffer.alloc(32, 7)): Tl
   return {
     version,
     cipher: 'TLS_AES_128_GCM_SHA256',
+    group: null,
     sni: 'mail.example.com',
     alpn: null,
     verified: false,

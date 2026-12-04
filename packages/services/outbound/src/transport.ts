@@ -313,6 +313,7 @@ export class SmtpTransport implements OutboundTransport {
         result,
         ...(failure && { failure }),
         ...(client?.tls && { version: client.tls.version, cipher: client.tls.cipher }),
+        ...(client?.tls?.group && { group: client.tls.group }),
       }
       attempts.push(a)
       return a

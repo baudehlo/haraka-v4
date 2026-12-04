@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- feat(tls): record the key-exchange group
+- feat(tls): warn when OpenSSL lacks ML-KEM
+- test(tls): negotiate X25519MLKEM768
 - fix(webmail): vacation dates keep their DST offset
 - fix(webmail): search dates keep their DST offset
 - test(apps): no wall-clock waits or fixed ports

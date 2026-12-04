@@ -318,6 +318,7 @@ describe('DANE in the SMTP transport', () => {
     const r = await send(['mx.example.test'])
     assert.equal(r.results[0]?.outcome, 'delivered')
     assert.deepEqual([r.tlsAttempts[0]?.policy, r.tlsAttempts[0]?.result], ['dane', 'success'])
+    assert.equal(r.tlsAttempts[0]?.group, 'X25519MLKEM768')
     assert.ok(r.tlsa?.get('mx.example.test'))
     assert.equal(s.messages[0]?.tls, true)
     const again = await send(['mx.example.test'])
