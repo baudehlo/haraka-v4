@@ -20,9 +20,12 @@ whenever `config/plugins` names one; it also carries Haraka v3.4.2's bundled plu
 - Plugin loader: plain v3 files and npm packages (`require`), subdirectory and scoped names, `this.config` from the
   real `haraka-config` package resolved from the install (else this package's), v3 core modules available to plain
   plugins.
-- Search order for a `config/plugins` name: the install's `plugins/` and `node_modules/`, then this package's
-  `plugins/` (v3.4.2's bundled plugins, unmodified, without `auth/auth_vpopmaild`: plugins/README.md). A native plugin of the same name in `@haraka/plugin-bundled` or the
-  server's built-ins takes precedence; an install's own file wins over both.
+- Search order for a `config/plugins` name (v3's): `plugins/<name>.js`, the package `haraka-plugin-<name>`, a package
+  directory `plugins/<name>/` (loaded by its `main`), the package `<name>`, then this package's `plugins/` (v3.4.2's
+  bundled plugins, unmodified, without `auth/auth_vpopmaild`: plugins/README.md). Packages, and the bases `inherits()`
+  names, resolve as Node does from the install root (its `node_modules`, those above it, `NODE_PATH`). A native plugin
+  of the same name in `@haraka/plugin-bundled` or the server's built-ins takes precedence; an install's own file or
+  package directory wins over both.
 - Renamed v3 names (`renameV3Plugins`): old `config/plugins` entries load under their current plugin (`dnsbl` →
   `dns-list`, `rcpt_to.access` → `access`, ...); `dkim_sign` keeps its name as a native v4 plugin.
 - v3 logger with `[conn_id]`/`[txn_id]` from the current scope (`[boot]` outside a session), in text, JSON and logfmt.

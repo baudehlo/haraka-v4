@@ -22,7 +22,8 @@ ports under the same names. This page lists what changes. The per-feature table,
 |---|---|
 | A plugin bundled with v3 (`block_me`, `tarpit`, `delay_deny`, `queue/qmail-queue`, …) | Runs unchanged from the copy v4 ships, or from a native port of the same name and config file |
 | A copy of a bundled plugin in your own `plugins/` dir | Your copy wins, as in v3 |
-| An npm plugin (`haraka-plugin-*`, scoped packages) | Loads from `node_modules` on the legacy stage. All plugins installed with v3 3.4.2 behave as in v3 (one exception, below) |
+| A package directory `plugins/<name>/` (`package.json` with `main`, e.g. a TypeScript build in `dist/`) | Loads by its `main`, as in v3, and wins over a built-in of that name |
+| An npm plugin (`haraka-plugin-*`, scoped packages) | Loads on the legacy stage, found as Node finds packages from the install root (a workspace's hoisted `node_modules`, `NODE_PATH`); so do the bases it `inherits()`. All plugins installed with v3 3.4.2 behave as in v3 (one exception, below) |
 | `spf`, `dkim`, `rspamd` | Native checks of those names. `dkim` verifies only: add `dkim_sign` to sign (dkim_sign.ini, keys in `config/dkim/<domain>/<selector>.pem`) |
 | `clamd` | Still runs as the npm plugin; v4 also has the native `clamav` check |
 | `auth/flat_file` | Native: your `[users]` log in unchanged. PLAIN and LOGIN need TLS first (see below). Like every auth plugin it provides the server's SASL service, so use one auth plugin, or `@haraka/auth`, per server |

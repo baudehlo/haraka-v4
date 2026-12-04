@@ -139,6 +139,25 @@ describe('package plugins', () => {
     assert.equal(plugin.core_require('helper'), 'root helper')
   })
 
+  it('resolve npm plugins and inherits() bases as Node does: a node_modules above the install root', () => {
+    write('hoist/app/plugins/.keep', '')
+    write(
+      'hoist/node_modules/haraka-plugin-hoisted/package.json',
+      '{"name":"haraka-plugin-hoisted","main":"lib/main.js"}',
+    )
+    write(
+      'hoist/node_modules/haraka-plugin-hoisted/lib/main.js',
+      `exports.register = function () { this.inherits('haraka-plugin-hoisted-base') }`,
+    )
+    write('hoist/node_modules/haraka-plugin-hoisted-base/package.json', '{"name":"haraka-plugin-hoisted-base"}')
+    write('hoist/node_modules/haraka-plugin-hoisted-base/index.js', `exports.shared = function () { return 'base' }`)
+    at('hoist/app')
+    const plugin = new Plugin('hoisted')
+    plugin.register()
+    assert.equal(plugin.plugin_path, path.join(tmp, 'hoist/node_modules/haraka-plugin-hoisted/package.json'))
+    assert.equal(plugin.shared(), 'base')
+  })
+
   it('honours HARAKA, HARAKA_TEST_DIR and the missing-plugin error', () => {
     at('core')
     process.env.HARAKA = project('core')
@@ -148,7 +167,7 @@ describe('package plugins', () => {
     assert.equal(new Plugin('plain').config.root_path, path.join(project('core'), 'config'))
     at('pkg')
     process.env.HARAKA_TEST_ROOT = path.join(tmp, 'nowhere')
-    assert.throws(() => new Plugin('ghost'), /could not find path to plugin/)
+    assert.throws(() => new Plugin('ghost'), /could not find path to plugin ghost/)
     const p = Object.create(Plugin.prototype)
     assert.equal(p._get_plugin_path.call(Object.assign(p, { name: 'ghost' })), undefined)
   })

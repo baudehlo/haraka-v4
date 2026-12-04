@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 
@@ -80,6 +81,9 @@ describe('plugin resolution', () => {
     'node_modules/haraka-plugin-v4pkg/index.js': "export default { kind: 'plugin', name: 'v4pkg' }\n",
     'node_modules/bare/package.json': '{"name":"bare","main":"index.js"}',
     'node_modules/bare/index.js': 'module.exports = {}\n',
+    // v3's package directory in plugins/, its main in dist/ (a TypeScript plugin's build)
+    'plugins/dirpkg/package.json': '{"name":"dirpkg","main":"dist/index.js"}',
+    'plugins/dirpkg/dist/index.js': 'exports.register = function () {}\n',
   })
   const bind = (text: string) => parsePluginsFile(text).bindings
 
@@ -112,6 +116,11 @@ describe('plugin resolution', () => {
     assert.deepEqual(await at('queue/fwd'), { kind: 'legacy', form: 'plain', path: path.join(core, 'queue', 'fwd.js') })
     await assert.rejects(at('nowhere'), { code: 'PLUGIN_NOT_FOUND' })
     await assert.rejects(at('tls'), { code: 'PLUGIN_NOT_FOUND' })
+    assert.deepEqual(await at('dirpkg'), {
+      kind: 'legacy',
+      form: 'package',
+      path: path.join(fs.realpathSync(root), 'plugins', 'dirpkg'),
+    })
   })
 
   it('loadPlugins keeps config/plugins order, wraps v3 plugins when a legacy loader is given', async () => {

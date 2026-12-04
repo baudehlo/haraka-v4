@@ -37,8 +37,9 @@ export interface ResolveOptions {
 
 /**
  * Finds one config/plugins name (00 §5): a definition passed by value; `plugins/<name>.ts` or an ESM `.js` with a
- * default export (native); another `plugins/<name>.js` (v3 plain file); then the package `haraka-plugin-<name>` or
- * `<name>`, native when its default export is a definition, else a v3 package plugin.
+ * default export (native); another `plugins/<name>.js` (v3 plain file); then the package `haraka-plugin-<name>`, the
+ * package directory `plugins/<name>/` or the package `<name>`, native when its default export is a definition, else a
+ * v3 package plugin.
  */
 export async function resolvePlugin(binding: PluginBinding, options: ResolveOptions): Promise<PluginSource> {
   const name = binding.plugin
@@ -57,9 +58,11 @@ export async function resolvePlugin(binding: PluginBinding, options: ResolveOpti
     return { kind: 'native', definition, from: file }
   }
   const req = createRequire(path.join(options.root, 'package.json'))
-  for (const pkg of [`haraka-plugin-${name}`, name]) {
+  // v3's order (plugins.js _get_plugin_path): the npm package, a package directory in plugins/, then the bare name
+  for (const pkg of [`haraka-plugin-${name}`, `./plugins/${name}`, name]) {
     // v3 config/plugins lists `tls`; Node's own modules are never plugins
     if (isBuiltin(pkg)) continue
+    if (pkg.startsWith('./') && !fs.existsSync(path.join(dir, name, 'package.json'))) continue
     let main: string
     try {
       main = req.resolve(pkg)

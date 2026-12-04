@@ -303,10 +303,13 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
   const configOf = pluginConfig(loader)
   const pluginRoot = root ?? process.cwd()
-  // the embedder's plugins and the install's own plugins/<name> files: v3 names and built-ins never shadow them
+  // the embedder's plugins and the install's own plugins/<name> files and packages: v3 names and built-ins never
+  // shadow them
   const ownPlugin = (name: string) =>
     (options.plugins ?? []).some((d) => d.name === name) ||
-    ['.ts', '.mjs', '.js'].some((ext) => fs.existsSync(path.join(pluginRoot, 'plugins', `${name}${ext}`)))
+    ['.ts', '.mjs', '.js', '/package.json'].some((ext) =>
+      fs.existsSync(path.join(pluginRoot, 'plugins', `${name}${ext}`)),
+    )
   const file = renameV3Plugins(parsePluginsFile(pluginsText), (text) => boot.notice(text), ownPlugin)
   const loaded = await loadPlugins({
     file,

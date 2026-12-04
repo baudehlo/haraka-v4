@@ -127,25 +127,35 @@ export class Plugin {
     this.hasPackageJson = false
     const root = projectRoot()
     const bare = name.startsWith('haraka-plugin-') ? name.slice(14) : name
+    // packages by Node's resolution from the root (its node_modules, those above it, NODE_PATH), as the core loader
+    // found them: a workspace hoists them above the install
+    const fromRoot = createRequire(path.join(root, 'package.json'))
+    const pkg = (id: string) => {
+      try {
+        return fromRoot.resolve(`${id}/package.json`)
+      } catch {
+        return undefined
+      }
+    }
     // plugins.js _get_plugin_path in installed mode: plain file, haraka-plugin-<name>, then <name> as a folder or package
     const paths =
       process.env.HARAKA !== undefined || exists(path.join(root, 'plugins'))
         ? [
             path.resolve(root, 'plugins', `${bare}.js`),
-            path.resolve(root, 'node_modules', `haraka-plugin-${bare}`, 'package.json'),
+            pkg(`haraka-plugin-${bare}`),
             path.resolve(root, '..', `haraka-plugin-${bare}`, 'package.json'),
             path.resolve(root, 'plugins', bare, 'package.json'),
-            path.resolve(root, 'node_modules', bare, 'package.json'),
+            pkg(bare),
             path.join(bundledPluginsDir, `${bare}.js`),
           ]
         : [
-            path.resolve(root, 'node_modules', name, 'package.json'),
+            pkg(name),
             path.resolve(root, `${name}.js`),
             path.join(bundledPluginsDir, `${bare}.js`),
             path.resolve(root, 'package.json'),
           ]
     for (const p of paths) {
-      if (!exists(p)) continue
+      if (p === undefined || !exists(p)) continue
       if (p.endsWith(`${path.sep}package.json`) || isFile(path.join(path.dirname(p), 'package.json')))
         this.hasPackageJson = true
       return p
@@ -213,7 +223,7 @@ export class Plugin {
 
   _compile() {
     const pp = this.plugin_path
-    if (!pp) throw 'could not find path to plugin'
+    if (!pp) throw `could not find path to plugin ${this.name}`
     const before = globalKeys()
     if (this.hasPackageJson) this._load_package(pp)
     else this._load_plain(pp)
