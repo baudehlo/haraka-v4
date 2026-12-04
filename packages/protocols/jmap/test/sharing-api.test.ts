@@ -962,7 +962,8 @@ describe('JMAP sharing surface (RFC 9670, mail sharing, Delegation)', () => {
     })()
     try {
       await waitFor(() => watching, 'the alert watch')
-      const when = new Date(w.now() + 1000).toISOString().replace(/\.\d+Z$/, 'Z')
+      // whole seconds, rounded up, at least 2 s ahead: a trigger already past when the two sets land never fires
+      const when = new Date(Math.ceil((w.now() + 2000) / 1000) * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
       const absolute = { '@type': 'Alert', action: 'display', trigger: { '@type': 'AbsoluteTrigger', when } }
       one(
         await w.call(o, [
