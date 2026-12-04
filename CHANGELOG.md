@@ -4,6 +4,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(webmail): vacation dates keep their DST offset
+- fix(webmail): search dates keep their DST offset
+- test(apps): no wall-clock waits or fixed ports
+- test: arm crash kills on acknowledged writes
+- test: sweep contract cutoff between write batches
+- test: wait for events, not sleeps, in storage
+- test: closedPort for refused-port tests
+- test: IDLE model waits for the EXISTS push
+- fix: search test server temp dir from TMPDIR
+- test(e2e): wait for UI state; fixed zone and clock
+- fix(jmap,dav): read the clock from clockServiceRef
+- fix(imap,sieve,mcp): read the clock service
+- fix(dav): match overrides beyond the index window
+- test: wait for events, not for time (protocols)
+- test: pin protocol fixtures to a fixed clock
+- test: fail RawImap waits instead of hanging
+- fix(haraka): release resources on a failed boot
+- fix(external): linear newline scan in ndjson
+- test(kernel): wait for events, not time
 - fix(mtahooks): allow the socket env on Node 27
 - fix(store): deliver grantee beacons in order
 - test: wait for the beacon in imap.notify
