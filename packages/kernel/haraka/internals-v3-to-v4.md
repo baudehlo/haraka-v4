@@ -251,7 +251,7 @@ The test kit `haraka-test-fixtures` is reimplemented over the compat objects in 
 
 | v3 | v4 | Notes |
 | --- | --- | --- |
-| `transaction.add_data:137`, `end_data:171`, haraka-message-stream (optional spool via `connection.ini [main] spool_after`) | `MessageBody` (`packages/kernel/haraka/src/smtp/body.ts`) | Chunks kept as received (dot-unstuffed, CRLF); the header block is parsed once when the blank line arrives; every `stream()` is an independent reader. Never spooled to disk (S19; v3's default was also never) |
+| `transaction.add_data:137`, `end_data:171`, haraka-message-stream (optional spool via `connection.ini [main] spool_after`) | `MessageBody` (`packages/kernel/haraka/src/smtp/body.ts`) | Chunks kept as received (dot-unstuffed, CRLF); the header block is parsed once when the blank line arrives; every `stream()` is an independent reader. Past `connection.ini spool_after` (25 MiB, as message-stream 2.x) or a full `max_message_memory`, the bytes move to an encrypted, unlinked spool file (`smtp/spool.ts`, docs/stream ST1); the session pauses reading while the spool is behind |
 | `transaction.header` (haraka-email-message) | `Headers` (`headers.ts`), `txn.headers` / `ctx.headers` | One header list; edits before DATA go on top of the received block; `decoded()` for RFC 2047 |
 | `transaction.body` (parsed MIME, `parse_body`) | `MessageBody.mime()` → lazy `MimeTree` from `@haraka/message-index` | Parsed only when a check asks for it |
 | `connection.ini [max] bytes` (25 MB), checked in `accumulate_data:1601` | `smtp.ini [main] max_message_bytes` (25 MB) → SIZE and the engine's limit | Over the limit the engine stops buffering; `max_data_exceeded` runs at the end |
@@ -454,7 +454,6 @@ side by side.
   `rcpt_rewrite` hooks are declared but not run yet. `tls_cert` is declared and not run.
 - `hmail.path` (no file per message), late `register_hook` calls, and `pre_send_trans_email` for plugin-sent mail
   and DSNs (see "How v3 plugins still run").
-- Spooling bodies to disk (`spool_after`); v3's default never spooled either.
 - `config/tls/` per-host certificate scan, OCSP stapling, dhparam: certificates come from `CertStore`s.
 - TLS NO-GO memory in Redis (`mark_tls_nogo`): opportunistic TLS falls back per connection.
 - Outbound AUTH CRAM-MD5, per-MX HELO (`bind_helo`, `notes.outbound_helo`), `always_split`, the outbound

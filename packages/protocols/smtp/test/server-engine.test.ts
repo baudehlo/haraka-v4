@@ -25,6 +25,14 @@ describe('server engine: session', () => {
     assert.equal(h.out, '250 2.1.0 Sender OK\r\n')
   })
 
+  it('passes pause-reading and resume-reading through for DATA backpressure', () => {
+    const h = inData()
+    h.clear().submit({ type: 'pause-reading' })
+    assert.deepEqual(h.actions, [{ type: 'pause-reading' }])
+    h.clear().submit({ type: 'resume-reading' })
+    assert.deepEqual(h.actions, [{ type: 'resume-reading' }])
+  })
+
   it('drops enhanced codes after HELO', () => {
     const h = new Harness().push('HELO c\r\n', 'MAIL FROM:<a@b>\r\n')
     assert.deepEqual(lines(h), ['250 test.local Hello', '250 Sender OK'])

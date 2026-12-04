@@ -156,6 +156,10 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
       case 'extensions-changed':
         this.#reindexRules()
         break
+      case 'pause-reading':
+      case 'resume-reading':
+        this.#actions.push({ type: input.type })
+        break
     }
     this.#fromBacklog = true
     this.#drain()

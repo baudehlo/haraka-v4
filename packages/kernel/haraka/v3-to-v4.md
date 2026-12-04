@@ -85,6 +85,7 @@ for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a 
 | `config/plugin_timeout` | `smtp.ini [main] plugin_timeout` (legacy plugins still read the file) |
 | `config/host_list` | read by `rcpt_to.in_host_list` as before; without that plugin, `smtp.ini [main] host_list` or the directory's domains |
 | `config/xclient.hosts` | read as before, beside `smtp.ini [xclient] hosts` |
+| `connection.ini [main] spool_after`, `spool_dir` | read as before (default 25 MiB, -1 never, as haraka-message-stream 2.x); the spool file is encrypted and has no name on disk |
 | `connection.ini [main] smtp_utf8`, `[headers] max_lines`, … | built in; SMTPUTF8 is always offered |
 | `tls.ini` | `tls.ini [main] key, cert, min_version` (PEM files in config/) |
 | `http.ini listen` + express | `http.ini [main] host, port, tls` and the admin token in `[admin] token` |

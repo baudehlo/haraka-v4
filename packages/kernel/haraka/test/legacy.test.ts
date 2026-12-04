@@ -140,6 +140,8 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     fs.writeFileSync(path.join(root, 'config', 'plugins'), 'old_connect\nold_extras\npkgtest\nold_policy\nold_send\n')
     fs.writeFileSync(path.join(root, 'config', 'me'), 'legacy.test\n')
     fs.writeFileSync(path.join(root, 'config', 'http.ini'), '[main]\nenabled=false\n')
+    // every body goes through the encrypted spool: v3 plugins read it as they read one in memory
+    fs.writeFileSync(path.join(root, 'config', 'connection.ini'), '[main]\nspool_after=0\n')
     fs.writeFileSync(
       path.join(root, 'config', 'smtp.ini'),
       '[main]\nhost_list=example.com\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
@@ -158,6 +160,23 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     delete process.env.HARAKA
     delete process.env.HARAKA_TEST_ROOT
     fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it('parses and buffers a spooled body of many frames for v3 plugins', async () => {
+    const c = await Client.connect(port)
+    await c.read()
+    await c.send('EHLO client.test')
+    await c.send('MAIL FROM:<a@b.test>')
+    await c.send('RCPT TO:<x@example.com>')
+    assert.equal(await c.send('DATA'), '354 go ahead, make my day')
+    const text = `${'t'.repeat(77)}\r\n`.repeat(4000)
+    c.write(`Subject: big\r\n\r\n${text}.\r\n`)
+    assert.equal(await c.read(), '250 2.0.0 legacy queued it')
+    const last = (registry.server.notes as Record<string, unknown>).last as Record<string, unknown>
+    assert.equal(last.header, 'BIG')
+    assert.equal(last.body_text, text.replace(/\r\n/g, '\n'))
+    assert.ok((last.size as number) > text.length)
+    c.close()
   })
 
   it('maps verdicts through the v3 reply table, keeps v3 shapes, notes and headers', async () => {

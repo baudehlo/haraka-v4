@@ -88,10 +88,11 @@ haraka -l | -o | -p <name> | -t <plugin|all> | --qlist | --qstat | --qunstick [d
 | `config/services` | service list in start order; default `smtp` |
 | `config/plugins` | plugin list with scopes (see `@haraka/core`) |
 | `config/me` | server name; default the host name |
-| `smtp.ini [main]` | `nodes` (`0`; N or `cpus`), `drain_timeout` (30s), `max_message_bytes` (25MB), `max_message_memory` (512MB: in-memory bodies of all SMTP sessions of a process; past it 452 4.3.1), `max_received` (100), `max_recipients` (1000 per transaction, then 452 4.5.3; 0 no limit), `banner`, `host_list`, `plugin_timeout` (30s), `bare_lf` (`reject`; `normalise`), `max_errors` (10), `early_talker_delay` (0ms), `idle_timeout` (5m), `explain_keep` (10000); v3's `listen`, `port`, `listen_host`, `smtps_port` when no listener section exists |
+| `smtp.ini [main]` | `nodes` (`0`; N or `cpus`), `drain_timeout` (30s), `max_message_bytes` (25MB), `max_message_memory` (512MB: in-memory bodies of all SMTP sessions of a process; past it a body moves to its spool file, or with spooling off gets 452 4.3.1), `max_received` (100), `max_recipients` (1000 per transaction, then 452 4.5.3; 0 no limit), `banner`, `host_list`, `plugin_timeout` (30s), `bare_lf` (`reject`; `normalise`), `max_errors` (10), `early_talker_delay` (0ms), `idle_timeout` (5m), `explain_keep` (10000); v3's `listen`, `port`, `listen_host`, `smtps_port` when no listener section exists |
 | `smtp.ini [listener:<name>]` | `host` (`0.0.0.0`; a comma-separated list binds each address on one port), `port`, `tls` (`starttls`; `none`, `implicit`), `auth` (`optional`; `none`, `required`), `sender_check` (unset: on when `auth = required`), `proxy` (false), `proxy_trusted`, `max_connections` (2000; 0 no cap), `max_connections_per_ip` (100, IPv6 by /64; 0 no cap; over it: 421); default one `smtp` listener on 25 |
 | `smtp.ini [headers]` | `add_received` (true), `clean_auth_results` (true) |
 | `smtp.ini [xclient]` | `hosts` (CIDRs); also v3's `config/xclient.hosts` |
+| `connection.ini [main]` | v3's `spool_after` (25 MiB; -1 never): past it a body moves to a spool file, encrypted (AES-256-GCM, a key per transaction held only in memory) and unlinked as soon as it is open; `spool_dir` (the OS temp directory). While the spool is more than 1 MiB behind the client, the session stops reading its socket; a spool write failure gets 452 4.3.1 |
 | `tls.ini [main]` | `key` (`tls_key.pem`), `cert` (`tls_cert.pem`), `min_version` (`TLSv1.2`) |
 | `http.ini` | `[main] enabled` (true), `host` (`127.0.0.1`; a list as for listeners), `port` (8080), `tls` (false), `access_log` (false: one line per request under its connection id), `max_connections` (2000), `max_connections_per_ip` (500, IPv6 by /64; over it the connection is closed; trusted proxies are exempt), `trusted_proxies` (empty: proxy headers ignored; CIDRs of reverse proxies whose header names the client, read right to left, one hop per trusted proxy: auth throttling, bans, rate limits, logs and the TLS state use that client), `proxy_header` (`x-forwarded-for` with `X-Forwarded-Proto`, or `forwarded`, RFC 7239; the other is ignored); request bodies above a mount's `maxBodyBytes` (1 MiB default) get 413; `[admin] token` (empty: the daemon keeps one in `<root>/admin.token`, mode 0600, made at first start; the CLI reads it; library mode makes one per process, `Server.adminToken`); every response carries `nosniff` and `X-Frame-Options: DENY` unless the mount sets its own |
 | `queue.ini [main]` | `dir` (`queue`), `fsync` (true; false logs a warning at start, docs/guide Durability) |
@@ -132,7 +133,7 @@ npm run dev:suite                  # run examples/suite
 
 ## Limits and gaps
 
-- Bodies are not spooled to disk; `body_filter` and `rcpt_rewrite` are declared hooks the session does not run yet,
+- `body_filter` and `rcpt_rewrite` are declared hooks the session does not run yet,
   and v3's parsed `transaction.body` and attachment hooks are not wired for v3 plugins.
 - The cross-plugin legacy `deny` detour does not run (each v3 plugin is its own kernel entry).
 - With `nodes` > 0 each worker runs its own KV and bans (metrics are aggregated across ready workers by the supervisor over IPC), and forks its own FTS5 process to answer searches;

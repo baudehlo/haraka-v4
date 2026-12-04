@@ -2,6 +2,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
+import os from 'node:os'
 import { BlockList, isIPv6 } from 'node:net'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -64,6 +65,7 @@ import { adminCoreRoutes, adminMount, PROBES } from './admin.ts'
 import { ensureAdminToken } from './admin-token.ts'
 import { layeredCertStore } from './cert-stores.ts'
 import {
+  connectionSchema,
   httpSchema,
   logSchema,
   queueSchema,
@@ -215,6 +217,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   }
 
   const smtpCfg = (await loader.load('smtp.ini', smtpSchema)).current().value
+  const connectionCfg = (await loader.load('connection.ini', connectionSchema)).current().value
   const httpCfg = (await loader.load('http.ini', httpSchema)).current().value
   const me = await readMe(loader)
   const listenerConfigs = await readListeners(loader)
@@ -442,6 +445,10 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
 
   function smtpService(): HarakaService {
     const bodies = new BodyBudget(smtpCfg.main.max_message_memory)
+    const spool = {
+      after: connectionCfg.main.spool_after,
+      dir: path.resolve(root ?? process.cwd(), connectionCfg.main.spool_dir ?? os.tmpdir()),
+    }
     const tcp: TcpMount[] = listenerConfigs.map((l) => {
       const tlsMode = l.tls === 'starttls' && creds === null ? 'none' : l.tls
       if (l.tls === 'starttls' && creds === null)
@@ -507,6 +514,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
         explained: recordExplain,
         srs,
         bodies,
+        spool,
       }
       const handler = createSmtpHandler(
         rt,

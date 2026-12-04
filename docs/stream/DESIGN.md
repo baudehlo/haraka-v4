@@ -1,6 +1,6 @@
 # Streaming message bodies: design
 
-Status: proposal for review; no code changed. Branch `stream`, base `7d2bfc48`.
+Status: reviewed 2026-12-04. Matt narrowed the scope: no live readers and no spool as the queue file; the spool is v3's, encrypted. What was built is in DECISIONS.md (ST1–ST6). The rest of this file is the proposal as reviewed.
 
 ## Requirements
 

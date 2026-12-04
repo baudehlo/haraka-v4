@@ -42,6 +42,17 @@ export const smtpShape = {
 export type SmtpConfig = Infer<typeof smtpShape>
 export const smtpSchema = schema(smtpShape)
 
+/** v3 `connection.ini [main]` keys v4 reads. */
+export const connectionShape = {
+  main: {
+    /** Body bytes kept in memory; past them the body goes to an encrypted spool file. -1: never (v3 message-stream). */
+    spool_after: 'int=26214400',
+    /** Where spool files are made; they are unlinked as soon as they are open. Default: the OS temp directory. */
+    spool_dir: 'string?',
+  },
+} as const
+export const connectionSchema = schema(connectionShape)
+
 /** One `[listener:<name>]` section of smtp.ini. */
 export const listenerShape = {
   host: 'string=0.0.0.0',

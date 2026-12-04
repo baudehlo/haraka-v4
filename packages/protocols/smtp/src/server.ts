@@ -37,6 +37,9 @@ export type SmtpServerInput =
   /** LMTP: one reply per accepted recipient after end of data (RFC 2033 §4.2), in RCPT order. */
   | { readonly type: 'lmtp-replies'; readonly replies: readonly Reply[] }
   | { readonly type: 'extensions-changed' }
+  /** Stop reading the socket while the session cannot keep up with DATA (its spool is behind), and start again. */
+  | { readonly type: 'pause-reading' }
+  | { readonly type: 'resume-reading' }
 
 export interface SmtpServerOptions {
   readonly mode: 'smtp' | 'lmtp'
