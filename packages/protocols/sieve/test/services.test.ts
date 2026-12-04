@@ -2,14 +2,14 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import type { AccountId } from '@haraka/core'
-import { ServiceRegistry } from '@haraka/core'
+import { clockServiceRef, ServiceRegistry } from '@haraka/core'
 import { createDeliverService, type RecipientOutcome } from '@haraka/deliver'
 import { queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
 import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
 import { logger, makeItem, memoryStore } from '../../../services/deliver/test/support/harness.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
-import { metadataScriptStore, sieveDeliverySeams, sieveScriptStoreRef } from '../src/index.ts'
+import { metadataScriptStore, sieveDeliverySeams, sieveScriptStoreRef, srsReverse } from '../src/index.ts'
 
 const body = (text: string) =>
   new ReadableStream<Uint8Array>({
@@ -62,6 +62,31 @@ test('sieveDeliverySeams wires the runner and forward from services', async () =
       .filter((i) => i.rcpts[0]?.address.address === 'x@other.example')
       .every((i) => i.destination.class === 'remote'),
   )
+})
+
+test('sieveDeliverySeams reads the clock from clockServiceRef', async () => {
+  const services = new ServiceRegistry()
+  const store = memoryStore()
+  const queue = memoryQueue()
+  const directory = memoryDirectory({ principals: [{ name: 'alice', emails: ['alice@example.com'] }] })
+  const at = Date.UTC(2031, 0, 2)
+  services.provide(storeServiceRef, store)
+  services.provide(queueStoreRef, queue)
+  services.provide(clockServiceRef, { now: () => at, monotonic: () => 0 })
+  const scripts = metadataScriptStore(store)
+  services.provide(sieveScriptStoreRef, scripts)
+  const { log } = logger()
+  const seams = sieveDeliverySeams({ services, me: 'mx.example.com', log, srs: { secret: 's' } })
+  const deliver = createDeliverService({ directory, store, log, sieve: seams.sieve, forward: seams.forward })
+  const s = await scripts.put('alice' as AccountId, 'r', 'redirect "x@other.example";')
+  await scripts.activate('alice' as AccountId, s.id)
+  const text = 'From: bob@remote.example\r\nTo: alice@example.com\r\nSubject: hi\r\n\r\nx\r\n'
+  await deliver.deliver(makeItem(['alice@example.com'], { from: 'bob@remote.example' }), body(text))
+  const [item] = (await queue.list({}, { limit: 1 })).items
+  const srs = { secret: 's', domain: 'mx.example.com' }
+  // the SRS timestamp is the clock's day: valid on it, expired 30 days later
+  assert.equal(srsReverse(item?.mailFrom.address ?? '', { ...srs, now: () => at }), 'bob@remote.example')
+  assert.equal(srsReverse(item?.mailFrom.address ?? '', { ...srs, now: () => at + 30 * 86_400_000 }), null)
 })
 
 test('sieveDeliverySeams works without a directory or SRS', async () => {

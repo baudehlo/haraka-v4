@@ -9,6 +9,7 @@ import type { AccountId, PrincipalId } from '@haraka/core'
 import { clockServiceRef, createLogger, ServiceRegistry, textSink } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { queueStoreRef } from '@haraka/queue'
+import { waitFor } from '@haraka/testing'
 import type { HttpMount } from 'haraka'
 import {
   createInProcessNotifier,
@@ -138,9 +139,13 @@ describe('HTTP request handling', () => {
       }),
       duplex: 'half',
     } as RequestInit)
-    await new Promise((r) => setTimeout(r, 50))
-    const second = await post(body)
-    assert.equal(second.status, 400)
+    // Core/echo has no effects: until the slow request holds the slot, a second one is simply answered
+    const second = await waitFor(async () => {
+      const res = await post(body)
+      if (res.status === 400) return res
+      await res.body?.cancel()
+      return false
+    }, 'the slow request to hold the only slot')
     assert.equal(((await second.json()) as Json).limit, 'maxConcurrentRequests')
     release()
     assert.equal((await slow).status, 200)

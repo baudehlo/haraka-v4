@@ -6,6 +6,7 @@ import { applyPatch } from '../src/standard.ts'
 import type { AccountId } from '@haraka/core'
 import { messageIndexer } from '@haraka/message-index'
 import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, createStoreService } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { ALICE, type Harness, harness, type Json, USING } from './support.ts'
 
 const A = ALICE.accountId
@@ -230,9 +231,10 @@ describe('JMAP push channel slots', () => {
       const { ws } = await connect(h)
       ws.close()
       await closed(ws)
-      await new Promise((r) => setTimeout(r, 20))
+      await waitFor(() => h.logs.some((l) => l.includes('websocket closed')), 'the server to see the close')
       open()
-      while (h.jmap.stats().accounts === 0) await new Promise((r) => setTimeout(r, 5))
+      await waitFor(() => h.jmap.stats().accounts > 0, 'the account to open')
+      // a leaked channel would be added right after the account opens
       await new Promise((r) => setTimeout(r, 20))
       assert.equal(h.jmap.stats().channels, 0)
     } finally {

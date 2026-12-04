@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test'
 import { type AccountId, type MailboxId, type PrincipalId, SUPPORTED_RIGHTS } from '@haraka/core'
 import { GroupwareError, type GroupwareOrigin } from '@haraka/groupware'
 import { type Actor, type ChangeBeacon, type ChangeOrigin, type MailView, StoreError, uidSet } from '@haraka/store'
+import { bounded, waitFor } from '@haraka/testing'
 import { event } from '../store/groupware-fixture.ts'
 import { collect, input, message } from '../store/kit.ts'
 import { CAST } from './principals.ts'
@@ -14,7 +15,6 @@ const code = (c: string) => (err: unknown) =>
   (err instanceof StoreError || err instanceof GroupwareError) && err.code === c
 const ALICE = 'alice' as AccountId
 const BOB = CAST.bob.id
-const tick = () => new Promise((r) => setTimeout(r, 5))
 
 interface Cast {
   alice: Actor
@@ -174,13 +174,19 @@ export function sharingTests(h: SharingHarness): void {
       const bob = await w.sharing.openMail(c.bob, ALICE)
       const from = (await bob.changesSince(0n, 10_000)) as { highest: bigint }
       const beacons: ChangeBeacon[] = []
-      const stop = bob.watch({ type: 'account' }, (b) => beacons.push(b))
+      const { promise: probed, resolve } = Promise.withResolvers<void>()
+      const stop = bob.watch({ type: 'account' }, (b) => {
+        if (b.mailbox === null && b.types.includes('metadata')) resolve()
+        else beacons.push(b)
+      })
       await seed(owner, box.id, 10)
       await seed(owner, hidden.id, 11)
       await owner.setAcl(hidden.id, { identifier: CAST.carol.id, rights: 'l' })
       await owner.renameMailbox(hidden.id, 'Hidden2', ORIGIN)
       await owner.subscribe('Watched', false)
-      await tick()
+      // an account-level beacon reaches every watcher, after the ones before it
+      await owner.setMetadata(null, [{ name: '/private/vendor/probe', value: null }])
+      await bounded(probed, 'the account-level probe beacon')
       stop()
       assert.ok(
         beacons.every((b) => b.mailbox === null || b.mailbox === box.id),
@@ -214,9 +220,8 @@ export function sharingTests(h: SharingHarness): void {
       await owner.setAcl(box.id, { identifier: CAST.carol.id, rights: 'lrs' })
       await owner.setAcl(box.id, { identifier: CAST.carol.id, rights: null })
       await owner.setAcl(box.id, { identifier: CAST.team.id, rights: 'lr' })
-      await tick()
+      await waitFor(() => fired >= 3, 'the access events of three individual grants')
       stop()
-      assert.ok(fired >= 3)
       const events = (await w.sharing.shareEvents(c.carol)).filter((e) => e.object === box.id)
       assert.deepEqual(
         events.map((e) => [e.oldRights, e.newRights, e.kind, e.name, e.changedBy.principal]),

@@ -1,4 +1,8 @@
 import net from 'node:net'
+import { bounded } from '@haraka/testing'
+
+/** A reply slower than this is a hung server: the wait fails with what it was waiting for. */
+const REPLY_TIMEOUT_MS = 30_000
 
 /**
  * A raw IMAP client for scripted sessions: `run(cmd)` sends one tagged command (literals as `{n+}` or
@@ -10,6 +14,7 @@ export class RawImap {
   #lines: string[] = []
   #wake: (() => void) | null = null
   #tag = 0
+  #gone = false
   greeting: Promise<string>
   /** resolves with null once the connection is gone */
   closed: Promise<null>
@@ -21,8 +26,16 @@ export class RawImap {
       this.#parse()
     })
     this.socket.on('error', () => {})
-    this.closed = new Promise((resolve) => this.socket.once('close', () => resolve(null)))
-    this.greeting = this.#line()
+    this.closed = new Promise((resolve) =>
+      this.socket.once('close', () => {
+        this.#gone = true
+        this.#wake?.()
+        resolve(null)
+      }),
+    )
+    this.greeting = this.#line('the greeting')
+    // a client that never reads the greeting must not turn its failure into an unhandled rejection
+    this.greeting.catch(() => {})
   }
 
   /** splits into lines; a line ending in {n} carries the next n bytes with it */
@@ -48,14 +61,19 @@ export class RawImap {
     }
   }
 
-  async #line(): Promise<string> {
+  async #line(what: string): Promise<string> {
     while (!this.#lines.length) {
-      await new Promise<void>((resolve) => {
-        this.#wake = () => {
-          this.#wake = null
-          resolve()
-        }
-      })
+      if (this.#gone) throw new Error(`connection closed while waiting for ${what}`)
+      await bounded(
+        new Promise<void>((resolve) => {
+          this.#wake = () => {
+            this.#wake = null
+            resolve()
+          }
+        }),
+        what,
+        REPLY_TIMEOUT_MS,
+      )
     }
     return this.#lines.shift() as string
   }
@@ -74,7 +92,7 @@ export class RawImap {
       const bytes = Buffer.isBuffer(literal) ? literal : Buffer.from(literal, 'latin1')
       this.socket.write(`${tag} ${command} {${bytes.length}}\r\n`)
       for (;;) {
-        const line = await this.#line()
+        const line = await this.#line(`the continuation for ${tag} ${command}`)
         if (line.startsWith('+')) break
         out.push(line)
         if (line.startsWith(`${tag} `)) return out
@@ -82,7 +100,7 @@ export class RawImap {
       this.socket.write(Buffer.concat([bytes, Buffer.from('\r\n')]))
     }
     for (;;) {
-      const line = await this.#line()
+      const line = await this.#line(`the reply to ${tag} ${command}`)
       out.push(line)
       if (line.startsWith(`${tag} `)) return out
     }
@@ -103,7 +121,7 @@ export class RawImap {
     const out: string[] = []
     const pending = new Set(tags)
     while (pending.size) {
-      const line = await this.#line()
+      const line = await this.#line(`the replies to ${[...pending].join(' ')}`)
       out.push(line)
       pending.delete(line.split(' ')[0] as string)
     }
@@ -121,7 +139,7 @@ export class RawImap {
       this.#wake = () => {
         this.#wake = null
         clearTimeout(timer)
-        resolve(this.#lines.shift() as string)
+        resolve(this.#lines.shift() ?? null)
       }
     })
   }

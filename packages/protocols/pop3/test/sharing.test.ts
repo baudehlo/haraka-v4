@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId, PrincipalId } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { appendVia, MESSAGE, type SharingServer, startSharingServer } from '../../imap/test/support/sharing.ts'
 
 /** docs/s0-share/DESIGN.md §6 invariant 5 (SH23): POP3 is the actor's own INBOX, whatever is shared with it. */
@@ -35,7 +36,7 @@ describe('POP3 and sharing', () => {
     socket.setEncoding('latin1')
     let buf = ''
     const reply = async () => {
-      for (let i = 0; i < 500 && !/\r\n/.test(buf); i++) await new Promise((r) => setTimeout(r, 10))
+      await waitFor(() => buf.includes('\r\n'), 'a POP3 reply')
       const at = buf.indexOf('\r\n')
       const line = buf.slice(0, at)
       buf = buf.slice(at + 2)

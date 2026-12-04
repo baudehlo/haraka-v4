@@ -10,8 +10,10 @@ import {
   createMemoryDriver,
   createStoreService,
 } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { fixtureIndexer } from '../../../../conformance/store/fixture-index.ts'
 import { assertLogIds } from '../../../../tools/log-ids/index.ts'
+import { createPop3Shared } from '../src/session.ts'
 import { b64, memoryStore, Pop3Client, type ServerOptions, startServer, type TestServer } from './support/server.ts'
 
 const PLAIN_OK = { main: { login_requires_tls: false } }
@@ -295,7 +297,8 @@ describe('POP3 limits', () => {
   })
 
   it('sessions_per_ip turns away the extra connection', async () => {
-    await withServer({ config: { limits: { sessions_per_ip: 1 } } }, async (s) => {
+    const shared = createPop3Shared()
+    await withServer({ shared, config: { limits: { sessions_per_ip: 1 } } }, async (s) => {
       const c = await Pop3Client.connect(s.port)
       assert.equal(c.greeting, '+OK Haraka POP3 ready\r\n')
       const d = await Pop3Client.connect(s.port)
@@ -303,7 +306,7 @@ describe('POP3 limits', () => {
       await d.closed
       c.close()
       await c.closed
-      await new Promise((r) => setTimeout(r, 50))
+      await waitFor(() => shared.ips.size === 0, 'the closed sessions to be uncounted')
       const e = await Pop3Client.connect(s.port)
       assert.equal(e.greeting, '+OK Haraka POP3 ready\r\n')
       e.close()
@@ -320,7 +323,8 @@ describe('POP3 limits', () => {
   })
 
   it('exclusive: a second login to the same maildrop is [IN-USE] (RFC 2449 §8.1.1)', async () => {
-    await withServer({ config: { ...PLAIN_OK, main: { ...PLAIN_OK.main, exclusive: true } } }, async (s) => {
+    const shared = createPop3Shared()
+    await withServer({ shared, config: { ...PLAIN_OK, main: { ...PLAIN_OK.main, exclusive: true } } }, async (s) => {
       const c = await Pop3Client.connect(s.port)
       await c.login()
       const d = await Pop3Client.connect(s.port)
@@ -328,7 +332,7 @@ describe('POP3 limits', () => {
       assert.equal(await d.login('bob', 'hunter2'), '+OK Maildrop has 0 messages (0 octets)\r\n')
       c.close()
       await c.closed
-      await new Promise((r) => setTimeout(r, 50))
+      await waitFor(() => !shared.accounts.has('alice' as AccountId), 'the maildrop lock to be released')
       const e = await Pop3Client.connect(s.port)
       assert.equal(await e.login(), '+OK Maildrop has 0 messages (0 octets)\r\n')
       e.close()

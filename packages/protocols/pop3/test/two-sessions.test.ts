@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import { assertLogIds } from '../../../../tools/log-ids/index.ts'
 import { ORIGIN, Pop3Client, startServer, type TestServer } from './support/server.ts'
 
@@ -63,9 +64,11 @@ describe('two sessions on one maildrop (RFC 1939 §6)', () => {
     await c.command('DELE 2')
     c.close()
     await c.closed
-    await new Promise((r) => setTimeout(r, 50))
+    await waitFor(
+      () => server.rows().some((r) => r.msg === 'disconnected without QUIT; 2 deletions discarded'),
+      'the session end',
+    )
     assert.equal(await count(), before)
-    assert.ok(server.rows().some((r) => r.msg === 'disconnected without QUIT; 2 deletions discarded'))
   })
 
   it('UIDL is stable across sessions', async () => {

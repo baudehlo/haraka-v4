@@ -8,6 +8,7 @@ import { type AccountId, dnsServiceRef } from '@haraka/core'
 import { type QueueItem, queueStoreRef } from '@haraka/queue'
 import { srsReverse } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { createServer, type Server } from 'haraka'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { Client as SmtpClient } from '../../../kernel/haraka/test/support.ts'
@@ -96,12 +97,16 @@ describe('examples/suite: a script uploaded over ManageSieve runs at delivery', 
   }
 
   async function until<T>(get: () => Promise<T>, ok: (v: T) => boolean): Promise<T> {
-    let v = await get()
-    for (let i = 0; i < 250 && !ok(v); i++) {
-      await new Promise((r) => setTimeout(r, 20))
-      v = await get()
+    let last: T | undefined
+    try {
+      await waitFor(async () => {
+        last = await get()
+        return ok(last)
+      }, 'the expected store state')
+    } catch (err) {
+      assert.fail(`${(err as Error).message}; last ${JSON.stringify(last)}`)
     }
-    return v
+    return last as T
   }
 
   const remote = async (): Promise<readonly QueueItem[]> =>

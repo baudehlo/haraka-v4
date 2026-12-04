@@ -7,6 +7,7 @@ import tls from 'node:tls'
 import { after, before, describe, it } from 'node:test'
 import zlib from 'node:zlib'
 import type { ListenerName } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import type { DriverOptions } from '@haraka/wire'
 import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
 import { startImap, type TestServer } from './support/fixtures.ts'
@@ -199,10 +200,7 @@ describe('imap COMPRESS=DEFLATE (RFC 4978) over the wire driver', () => {
       compressed.write(Buffer.from(plain.slice(end), 'latin1'))
       plain = plain.slice(0, end)
     })
-    const until = async (text: string) => {
-      for (let i = 0; i < 200 && !plain.includes(text); i++) await new Promise((r) => setTimeout(r, 10))
-      assert.ok(plain.includes(text), plain)
-    }
+    const until = (text: string) => waitFor(() => plain.includes(text), JSON.stringify(text))
     await until('* OK')
     socket.write('a LOGIN alice pw\r\n')
     await until('a OK')
@@ -222,7 +220,7 @@ describe('imap COMPRESS=DEFLATE (RFC 4978) over the wire driver', () => {
     await other.run('LOGIN alice pw')
     const at = performance.now()
     await other.run('APPEND INBOX', message('idle', 'ping'))
-    const update = await c.waitLine(1000)
+    const update = await c.waitLine(10_000)
     t.diagnostic(`IDLE update ${(performance.now() - at).toFixed(1)} ms after the APPEND was sent`)
     assert.match(update as string, /^\* \d+ EXISTS$/)
     c.socket.write('DONE\r\n')

@@ -883,6 +883,19 @@ describe('recurrences with the expander (d2-recur)', () => {
     assert.deepEqual(await hits(f as never, range('20400312T000000Z', '20400313T000000Z')), [])
   })
 
+  it('an override answers for its own instance beyond the index window too', async () => {
+    const f = davFixture({ expander: recurrenceExpander, now: () => Date.UTC(2031, 0, 1) })
+    assert.equal((await f.request('PUT', `${CALS}/default/moved.ics`, { body: moved })).status, 201)
+    const changed = (s: string, e: string) =>
+      inEvent(
+        `<c:time-range start="${s}" end="${e}"/><c:prop-filter name="SUMMARY"><c:text-match>moved</c:text-match></c:prop-filter>`,
+      )
+    assert.deepEqual(await hits(f as never, changed('20260303T120000Z', '20260303T130000Z')), [])
+    assert.deepEqual(await hits(f as never, changed('20260304T150000Z', '20260304T160000Z')), ['moved.ics'])
+    assert.deepEqual(await hits(f as never, range('20260304T120000Z', '20260304T130000Z')), [])
+    assert.deepEqual(await hits(f as never, range('20260304T150000Z', '20260304T153000Z')), ['moved.ics'])
+  })
+
   it('expands instances into UTC components with RECURRENCE-IDs (RFC 4791 §9.6.5)', async () => {
     const f = await cal()
     const data = async (href: string, d: string) =>

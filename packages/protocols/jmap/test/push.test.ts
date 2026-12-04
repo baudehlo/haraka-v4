@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import { generateVapidKeys } from '../src/push/vapid.ts'
 import { toBase64url } from '../src/push/base64url.ts'
 import { PushService } from './push/push-service.ts'
@@ -8,16 +9,6 @@ import { principalIdOf } from '../src/index.ts'
 import { ALICE, BOB, type Harness, harness, type Json, message, only, USING } from './support.ts'
 
 const A = ALICE.accountId
-
-async function until<T>(f: () => T | undefined, ms = 15_000): Promise<T> {
-  const end = Date.now() + ms
-  for (;;) {
-    const v = f()
-    if (v !== undefined) return v
-    if (Date.now() > end) throw new Error('timed out')
-    await new Promise((r) => setTimeout(r, 10))
-  }
-}
 
 /** Reads server-sent events from a fetch body. */
 function events(res: Response) {
@@ -75,10 +66,10 @@ describe('JMAP push', () => {
     const ev = events(res)
     await ev.ready
     await h.deliver(message({ subject: 'pushed' }))
-    const change = await until(() => ev.got.find((e) => e.event === 'state'))
+    const change = await waitFor(() => ev.got.find((e) => e.event === 'state'), 'a StateChange')
     assert.equal(change.data['@type'], 'StateChange')
     assert.deepEqual(Object.keys(change.data.changed[A]).sort(), ['Email', 'Mailbox'])
-    await until(() => ev.got.find((e) => e.event === 'ping'))
+    await waitFor(() => ev.got.find((e) => e.event === 'ping'), 'a ping')
     await ev.cancel()
 
     const once = events(await h.fetch('/jmap/eventsource?types=*&closeafter=state&ping=0'))
@@ -107,23 +98,23 @@ describe('JMAP push', () => {
     const settled = async () => {
       const id = `sync${n++}`
       ws.send(JSON.stringify({ '@type': 'Request', id, using: USING, methodCalls: [['Core/echo', {}, 'c']] }))
-      await until(() => got.find((m) => m.requestId === id))
+      await waitFor(() => got.find((m) => m.requestId === id), 'the WebSocket reply')
     }
     ws.send(JSON.stringify({ '@type': 'Request', id: 'r1', using: USING, methodCalls: [['Core/echo', { x: 1 }, 'c']] }))
-    const resp = await until(() => got.find((m) => m.requestId === 'r1'))
+    const resp = await waitFor(() => got.find((m) => m.requestId === 'r1'), 'the WebSocket reply')
     assert.equal(resp['@type'], 'Response')
     assert.deepEqual(resp.methodResponses, [['Core/echo', { x: 1 }, 'c']])
     ws.send('not json')
-    await until(() => got.find((m) => m['@type'] === 'RequestError' && /notJSON/.test(m.type)))
+    await waitFor(() => got.find((m) => m['@type'] === 'RequestError' && /notJSON/.test(m.type)), 'the WebSocket reply')
     ws.send(JSON.stringify({ '@type': 'Request', id: 'r2', using: ['urn:x'], methodCalls: [] }))
-    const err = await until(() => got.find((m) => m.requestId === 'r2'))
+    const err = await waitFor(() => got.find((m) => m.requestId === 'r2'), 'the WebSocket reply')
     assert.match(err.type, /unknownCapability/)
     ws.send(JSON.stringify({ '@type': 'Nope', id: 'r3' }))
-    await until(() => got.find((m) => m.requestId === 'r3'))
+    await waitFor(() => got.find((m) => m.requestId === 'r3'), 'the WebSocket reply')
     ws.send(JSON.stringify({ '@type': 'WebSocketPushEnable', dataTypes: ['Email'] }))
     await settled()
     await h.deliver(message({ subject: 'ws push' }))
-    const change = await until(() => got.find((m) => m['@type'] === 'StateChange'))
+    const change = await waitFor(() => got.find((m) => m['@type'] === 'StateChange'), 'a StateChange')
     assert.deepEqual(Object.keys(change.changed[A]), ['Email'])
     assert.equal(typeof change.pushState, 'string')
     // reconnecting with the last pushState only reports what changed after it
@@ -134,7 +125,10 @@ describe('JMAP push', () => {
     const before = got.filter((m) => m['@type'] === 'StateChange').length
     assert.equal(before, 1)
     ws.send(JSON.stringify({ '@type': 'WebSocketPushEnable', dataTypes: null, pushState: change.pushState }))
-    await until(() => (got.filter((m) => m['@type'] === 'StateChange').length > 1 ? true : undefined))
+    await waitFor(
+      () => (got.filter((m) => m['@type'] === 'StateChange').length > 1 ? true : undefined),
+      'a StateChange',
+    )
     ws.close()
     await new Promise((r) => {
       ws.onclose = r
@@ -164,7 +158,7 @@ describe('JMAP push', () => {
     const id = created.created.p.id
     assert.ok(created.created.p.expires)
     const verification = JSON.parse(
-      (await until(() => push.received.find((r) => r.path === '/sub/alice'))).payload,
+      (await waitFor(() => push.received.find((r) => r.path === '/sub/alice'), 'a web push')).payload,
     ) as Json
     assert.equal(verification['@type'], 'PushVerification')
     assert.equal(verification.pushSubscriptionId, id)
@@ -182,10 +176,9 @@ describe('JMAP push', () => {
       ]),
     )
     assert.ok(id in ok.updated)
-    await new Promise((r) => setTimeout(r, 50))
     const n = push.received.length
     await h.deliver(message({ subject: 'web push' }))
-    const change = await until(() => (push.received.length > n ? push.received.at(-1) : undefined))
+    const change = await waitFor(() => (push.received.length > n ? push.received.at(-1) : undefined), 'a web push')
     const payload = JSON.parse(change.payload) as Json
     assert.equal(payload['@type'], 'StateChange')
     assert.deepEqual(Object.keys(payload.changed[A]), ['Email'])
@@ -210,7 +203,9 @@ describe('JMAP push', () => {
       ),
     )
     const id = made.created.p.id
-    const verification = JSON.parse((await until(() => push.received.find((r) => r.path === '/sub/bob'))).payload)
+    const verification = JSON.parse(
+      (await waitFor(() => push.received.find((r) => r.path === '/sub/bob'), 'a web push')).payload,
+    )
     only(
       await h.call(
         [['PushSubscription/set', { update: { [id]: { verificationCode: verification.verificationCode } } }, 'u']],
@@ -222,14 +217,16 @@ describe('JMAP push', () => {
     const inbox = (await view.mailboxes()).find((m) => m.name === 'INBOX')?.id as MailboxId
     await view.setAcl(inbox, { identifier: principalIdOf(BOB), rights: 'lrs' })
     await view.close()
-    const shared = await until(() =>
-      push.received.find((r) => r.path === '/sub/bob' && JSON.parse(r.payload).changed?.[A]),
+    const shared = await waitFor(
+      () => push.received.find((r) => r.path === '/sub/bob' && JSON.parse(r.payload).changed?.[A]),
+      'a web push',
     )
     assert.ok(JSON.parse(shared.payload).changed[A].Mailbox)
     const n = push.received.length
     await h.deliver(message({ subject: 'for the team' }))
-    const change = await until(() =>
-      push.received.slice(n).find((r) => r.path === '/sub/bob' && JSON.parse(r.payload).changed?.[A]?.Email),
+    const change = await waitFor(
+      () => push.received.slice(n).find((r) => r.path === '/sub/bob' && JSON.parse(r.payload).changed?.[A]?.Email),
+      'a web push',
     )
     assert.equal(JSON.parse(change.payload)['@type'], 'StateChange')
   })
@@ -354,13 +351,15 @@ describe('push endpoints and SSRF', () => {
         )
         assert.ok(created.created.p.id, host)
       }
-      await new Promise((r) => setTimeout(r, 200))
+      await waitFor(
+        () => h.logs.filter((l) => /push verification to .* failed: .*not a public address/.test(l)).length === 3,
+        'three refused verifications',
+      )
       assert.equal(push.received.length, 0)
-      assert.ok(h.logs.some((l) => /push verification to .* failed: .*not a public address/.test(l)))
       const allowed = await harness({ server: { allowHttpPush: true, pushAllow: ['127.0.0.1'] } })
       try {
         await allowed.call([['PushSubscription/set', { create: { p: { deviceClientId: 'x', url: sub.url } } }, 'p']])
-        await until(() => push.received[0])
+        await waitFor(() => push.received[0], 'a web push')
       } finally {
         await allowed.close()
       }

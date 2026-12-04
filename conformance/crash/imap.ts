@@ -116,18 +116,18 @@ async function login(port: number, user: string, pass: string): Promise<RawImap>
 /** resolves with null once the server is gone */
 const orDead = <T>(s: RawImap, p: Promise<T>) => Promise.race([p, s.closed])
 
+/** One LMTP delivery to `opt.rcpt`, in the ledger; whether it was acknowledged. */
+async function deliverOne(port: number, opt: ImapCrashOptions, ledger: ImapLedger): Promise<boolean> {
+  const id = ledger.newId()
+  const [reply] = await lmtpSend(port, [opt.rcpt], `X-Id: ${id}\r\nSubject: lmtp ${id}\r\n\r\n${'x'.repeat(200)}\r\n`)
+  const m = reply?.match(/^250 .* uid=(\d+)/)
+  if (m) ledger.ack(id, { box: 'INBOX', uid: Number(m[1]) }, 'lmtp')
+  return m !== null && m !== undefined
+}
+
 export function imapWorkload(opt: ImapCrashOptions, ledger: ImapLedger) {
   const lmtpLoop = async (port: number, alive: () => boolean) => {
-    while (alive()) {
-      const id = ledger.newId()
-      const [reply] = await lmtpSend(
-        port,
-        [opt.rcpt],
-        `X-Id: ${id}\r\nSubject: lmtp ${id}\r\n\r\n${'x'.repeat(200)}\r\n`,
-      )
-      const m = reply?.match(/^250 .* uid=(\d+)/)
-      if (m) ledger.ack(id, { box: 'INBOX', uid: Number(m[1]) }, 'lmtp')
-    }
+    while (alive()) await deliverOne(port, opt, ledger)
   }
   const appendLoop = async (port: number, alive: () => boolean) => {
     const s = await login(port, opt.user, opt.pass)
@@ -210,7 +210,16 @@ export async function imapCrashTest(
   const result = await runCrashLoop<ImapEndpoints>({
     iterations: opt.iterations,
     killAfterMs: opt.killAfterMs,
-    start: () => spawnServer<ImapEndpoints>(opt.server),
+    async start() {
+      const s = await spawnServer<ImapEndpoints>(opt.server)
+      // The kill timer starts after one acknowledged delivery: on a loaded machine a timed kill can land before any.
+      const acked = await deliverOne(s.endpoints.lmtpPort, opt, ledger).catch(() => false)
+      if (!acked) {
+        await killHard(s.child)
+        throw new Error(`no acknowledged delivery before the kill: ${s.output()}`)
+      }
+      return s
+    },
     workload: imapWorkload(opt, ledger),
     check: async (i) => {
       const failures: string[] = []

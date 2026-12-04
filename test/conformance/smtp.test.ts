@@ -4,6 +4,7 @@ import net from 'node:net'
 import path from 'node:path'
 import tls from 'node:tls'
 import { describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import {
   classify,
   compare,
@@ -74,15 +75,15 @@ describe('conformance/smtp: mini server', () => {
     let data = ''
     socket.on('data', (d: Buffer) => (data += d))
     socket.write('EHLO c\r\n')
-    while (!data.includes('STARTTLS')) await new Promise((r) => setTimeout(r, 5))
+    await waitFor(() => data.includes('STARTTLS'), 'the EHLO reply')
     socket.write('STARTTLS\r\n')
-    while (!data.includes('220 2.0.0 Go ahead')) await new Promise((r) => setTimeout(r, 5))
+    await waitFor(() => data.includes('220 2.0.0 Go ahead'), 'the STARTTLS reply')
     const secure = tls.connect({ socket, rejectUnauthorized: false })
     await new Promise((r) => secure.once('secureConnect', r))
     let after = ''
     secure.on('data', (d: Buffer) => (after += d))
     secure.write('EHLO again\r\n')
-    while (!after.includes('250 ')) await new Promise((r) => setTimeout(r, 5))
+    await waitFor(() => after.includes('250 '), 'the EHLO reply after TLS')
     assert.doesNotMatch(after, /STARTTLS/)
     secure.destroy()
     await srv.drain(100)
@@ -106,7 +107,7 @@ describe('conformance/smtp: mini server', () => {
     const secure = tls.connect({ port: srv.port, host: '127.0.0.1', rejectUnauthorized: false })
     let data = ''
     secure.on('data', (d: Buffer) => (data += d))
-    while (!data.includes('220 ')) await new Promise((r) => setTimeout(r, 5))
+    await waitFor(() => data.includes('220 '), 'the TLS greeting')
     secure.destroy()
     await srv.drain(100)
     const out = new Sink()
@@ -126,6 +127,23 @@ describe('conformance/smtp: differential runner', () => {
     const b = await startMiniServer({ maxMessageBytes: 100_000 })
     const diffs = await runCorpus(a.port, b.port, corpus, 60)
     assert.deepEqual(diffs, [])
+    await a.drain(100)
+    await b.drain(100)
+  })
+
+  it('reports a difference that a slower run repeats', async () => {
+    const a = await startMiniServer()
+    const b = await startMiniServer({ hostList: ['other.test'] })
+    const script = {
+      name: 'r',
+      source: 't',
+      steps: [{ send: 'EHLO c\r\nMAIL FROM:<a@b>\r\nRCPT TO:<x@example.com>\r\n' }],
+    }
+    const diffs = await runCorpus(a.port, b.port, [script], 60)
+    assert.deepEqual(
+      diffs.map((d) => [d.script, d.step]),
+      [['r', 0]],
+    )
     await a.drain(100)
     await b.drain(100)
   })

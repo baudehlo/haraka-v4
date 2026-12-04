@@ -12,16 +12,22 @@ import {
   StoreError,
   type StoreService,
 } from '@haraka/store'
+import { bounded } from '@haraka/testing'
 import { RawImap } from '../../../../conformance/clients/imap-raw.ts'
 import { fixtureSasl, startImap } from './support/fixtures.ts'
 
 const last = (lines: string[]) => lines.at(-1) as string
 
-/** A store whose account methods fail while `faults` names them: the seam for the session's failure paths. */
+/**
+ * A store whose account methods fail while `faults` names them: the seam for the session's failure paths.
+ * `tripped(name)` resolves when the next injected `name` fault is thrown.
+ */
 function faultyStore(
   faults: Set<string>,
   driver = createMemoryDriver(),
-): { service: StoreService; driver: typeof driver } {
+): { service: StoreService; driver: typeof driver; tripped: (name: string) => Promise<void> } {
+  const waiting = new Map<string, () => void>()
+  const tripped = (name: string) => new Promise<void>((resolve) => waiting.set(name, resolve))
   const base = createStoreService({
     driver,
     blobs: createMemoryBlobStore(),
@@ -34,7 +40,10 @@ function faultyStore(
         const v = Reflect.get(target, prop, receiver)
         if (typeof v !== 'function') return v
         return (...args: unknown[]) => {
-          if (faults.has(String(prop))) throw new StoreError('STORE_UNAVAILABLE', `injected ${String(prop)}`)
+          if (faults.has(String(prop))) {
+            waiting.get(String(prop))?.()
+            throw new StoreError('STORE_UNAVAILABLE', `injected ${String(prop)}`)
+          }
           return (v as (...a: unknown[]) => unknown).apply(target, args)
         }
       },
@@ -47,7 +56,7 @@ function faultyStore(
     },
     ensureAccount: (a, s) => base.ensureAccount(a, s),
   }
-  return { service, driver }
+  return { service, driver, tripped }
 }
 
 async function login(port: number): Promise<RawImap> {
@@ -60,7 +69,7 @@ async function login(port: number): Promise<RawImap> {
 describe('imap session: failures', () => {
   it('keeps answering when the store fails under sync, IDLE, NOTIFY and LIST STATUS', async (t) => {
     const faults = new Set<string>()
-    const { service, driver } = faultyStore(faults)
+    const { service, driver, tripped } = faultyStore(faults)
     const server = await startImap({ store: service })
     t.after(() => server.close())
     const a = await login(server.port)
@@ -73,15 +82,17 @@ describe('imap session: failures', () => {
     assert.match(last(await a.run('NOOP')), /OK/)
     a.socket.write('I1 IDLE\r\n')
     assert.equal(await a.waitLine(2000), '+ idling')
+    const idleSync = tripped('changesSince')
     await b.run('APPEND INBOX', 'Subject: 3\r\n\r\nx\r\n')
-    await new Promise((r) => setTimeout(r, 100))
+    await bounded(idleSync, 'the IDLE sync to hit the failing store')
     a.socket.write('DONE\r\n')
     assert.match((await a.waitLine(2000)) as string, /^I1 OK/)
     faults.delete('changesSince')
     await a.run('NOTIFY SET (personal (MessageNew MessageExpunge))')
     faults.add('changesSince')
+    const notifySync = tripped('changesSince')
     await b.run('APPEND Other', 'Subject: 4\r\n\r\nx\r\n')
-    await new Promise((r) => setTimeout(r, 100))
+    await bounded(notifySync, 'the NOTIFY sync to hit the failing store')
     faults.delete('changesSince')
     faults.add('status')
     const list = await a.run('LIST "" * RETURN (STATUS (MESSAGES))')

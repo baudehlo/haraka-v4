@@ -132,28 +132,33 @@ test('compile and run never throw on Sieve-shaped input, and stay within the ste
   )
 })
 
+// A backtracking matcher would not finish these within the test timeout; RE2 answers in linear time.
 test('pathological inputs end quickly', async () => {
   const deep = `${'if true {'.repeat(10_000)}`
   assert.equal(compile(deep).ok, false)
   const nots = `if ${'not '.repeat(10_000)} true {}`
   assert.equal(compile(nots).ok, false)
-  const huge = `require "regex"; if header :regex "subject" "${'(a*)*'.repeat(50)}b" { keep; }`
+  const huge = `require "regex"; if header :regex "subject" "${'(a*)*'.repeat(50)}b" { discard; }`
   const c = compile(huge)
   if (c.ok) {
-    const started = Date.now()
     const subject = 'a'.repeat(5000)
     const msg = new SieveMessage(new TextEncoder().encode(`Subject: ${subject}\r\n\r\n`))
-    await run(c.script, { message: msg, envelope: ENVELOPE })
-    assert.ok(Date.now() - started < 2000, 'regex matching is linear')
+    const kept = await run(c.script, { message: msg, envelope: ENVELOPE })
+    assert.deepEqual(
+      kept.actions.map((a) => a.action),
+      ['keep'],
+    )
   }
   const loop = compile(`require "variables"; ${'set "a" "${a}${a}"; '.repeat(40)}`)
   assert.ok(loop.ok)
   const r = await run(loop.script, { message: MESSAGE, envelope: ENVELOPE })
   assert.equal(r.error, null)
-  const glob = compile(`if header :matches "subject" "${'*a'.repeat(200)}" { keep; }`)
+  const glob = compile(`if header :matches "subject" "${'*a'.repeat(200)}" { discard; }`)
   assert.ok(glob.ok)
-  const started = Date.now()
   const msg = new SieveMessage(new TextEncoder().encode(`Subject: ${'a'.repeat(3000)}b\r\n\r\n`))
-  await run(glob.script, { message: msg, envelope: ENVELOPE })
-  assert.ok(Date.now() - started < 2000, 'wildcard matching is linear')
+  const unmatched = await run(glob.script, { message: msg, envelope: ENVELOPE })
+  assert.deepEqual(
+    unmatched.actions.map((a) => a.action),
+    ['keep'],
+  )
 })

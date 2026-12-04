@@ -1,5 +1,6 @@
 import { oauthServiceRef, type Principal, webAuthServiceRef } from '@haraka/auth'
 import { schema } from '@haraka/config'
+import { clockServiceRef } from '@haraka/core'
 import { jmapServerRef } from '@haraka/jmap'
 import { type HarakaService, type HttpMount, httpDispatchRef, type ServiceFactory } from 'haraka'
 import { mcpConfigShape } from './config.ts'
@@ -65,7 +66,9 @@ export function mcpServiceFactory(options: McpServiceOptions = {}): ServiceFacto
         await web.sessions.revoke(token)
       }
     }
+    const clock = ctx.services.find(clockServiceRef)
     const server = createMcpServer({
+      ...(clock ? { now: () => clock.now() } : {}),
       name: 'haraka',
       version: VERSION,
       instructions: INSTRUCTIONS,

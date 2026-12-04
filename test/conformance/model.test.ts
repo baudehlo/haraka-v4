@@ -1,4 +1,5 @@
 import { describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import fc from 'fast-check'
@@ -212,9 +213,12 @@ describe('raw IMAP client', () => {
     c.socket.write('X1 NOOP\r\n')
     assert.equal(await c.waitLine(1000), 'X1 OK done')
     c.socket.write('X2 NOOP\r\nX3 NOOP\r\n')
-    await new Promise((r) => setTimeout(r, 50))
-    assert.equal(await c.waitLine(10), 'X2 OK done')
-    assert.deepEqual(c.drain(), ['X3 OK done'])
+    assert.equal(await c.waitLine(10_000), 'X2 OK done')
+    const rest = await waitFor(() => {
+      const lines = c.drain()
+      return lines.length > 0 && lines
+    }, 'the X3 reply')
+    assert.deepEqual(rest, ['X3 OK done'])
     const refused = await c.run('APPEND Nowhere', 'x')
     assert.match(refused.at(-1) as string, /NO \[TRYCREATE\]/)
     c.close()

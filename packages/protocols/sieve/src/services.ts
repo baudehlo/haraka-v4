@@ -1,5 +1,5 @@
 import { directoryServiceRef } from '@haraka/auth'
-import type { Address, Logger, PrincipalId, Services } from '@haraka/core'
+import { type Address, clockServiceRef, type Logger, type PrincipalId, type Services } from '@haraka/core'
 import type { DeliverServiceOptions, SieveRunner } from '@haraka/deliver'
 import { type Destination, queueStoreRef } from '@haraka/queue'
 import { storeServiceRef } from '@haraka/store'
@@ -33,6 +33,8 @@ export function sieveDeliverySeams(opts: {
   const directory = services.find(directoryServiceRef)
   const queue = () => services.find(queueStoreRef)
   const scripts = services.find(sieveScriptStoreRef) ?? metadataScriptStore(store)
+  const clock = services.find(clockServiceRef)
+  const now = clock ? { now: () => clock.now() } : {}
   const isLocal = async (domain: string) => {
     const d = await directory?.domain(domain.toLowerCase())
     return d !== undefined && d !== null && d.kind !== 'relay'
@@ -53,6 +55,7 @@ export function sieveDeliverySeams(opts: {
     me: opts.me,
     send,
     addresses,
+    ...now,
     ...opts.runner,
   })
   const imapsieve = createImapSieveRunner({
@@ -62,13 +65,14 @@ export function sieveDeliverySeams(opts: {
     log: opts.log,
     send,
     addresses,
+    ...now,
     ...(opts.runner?.listValues && { listValues: opts.runner.listValues }),
     ...(opts.runner?.notifyMethods && { notifyMethods: opts.runner.notifyMethods }),
   })
   const forward = createQueueForward({
     queue,
     route,
-    ...(opts.srs && { srs: { domain: opts.me, ...opts.srs, local: isLocal } }),
+    ...(opts.srs && { srs: { domain: opts.me, ...now, ...opts.srs, local: isLocal } }),
   })
   return { sieve, forward, imapsieve }
 }

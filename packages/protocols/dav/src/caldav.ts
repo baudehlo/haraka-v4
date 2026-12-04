@@ -96,6 +96,7 @@ function componentInRange(comp: JCalComponent, range: Range, ctx: FilterCtx, dep
     const rid = comp[1].find((p) => p[0] === 'recurrence-id')
     const mine = (r: string | null, overridden: boolean) =>
       index.recurrence === null || (rid ? r === ridKey(String(rid[3])) : !overridden)
+    const overrides = new Set<string | null>(index.recurrence?.overrides)
     const hit = indexOverlaps(
       { ...index, instances: index.instances.filter((i) => mine(i.recurrenceId, i.overridden)) },
       range.start,
@@ -104,7 +105,9 @@ function componentInRange(comp: JCalComponent, range: Range, ctx: FilterCtx, dep
       ctx.expander !== undefined,
     )
     if (hit !== 'unknown') return hit
-    return expandedOverlaps(ctx.parsed, range, ctx.zone, ctx.expander as RecurrenceExpander, ctx.limit)
+    return expandedOverlaps(ctx.parsed, range, ctx.zone, ctx.expander as RecurrenceExpander, ctx.limit, (i) =>
+      mine(i.recurrenceId, overrides.has(i.recurrenceId)),
+    )
   }
   if (comp[0] === 'valarm') {
     if (index.recurrence !== null && ctx.expander === undefined) return true

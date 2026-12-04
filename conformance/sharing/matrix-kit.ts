@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId, PrincipalId, Rights } from '@haraka/core'
 import { hasAnyRight, hasRights, KNOWN_RIGHTS } from '@haraka/core'
+import { bounded } from '@haraka/testing'
 import {
   type CollectionId,
   GroupwareError,
@@ -353,7 +354,7 @@ export const STORE_OPS: Readonly<Record<string, Op>> = {
     await owner.append(x.mailbox, [await input(owner, message('notify'))], ORIGIN)
     // an account-level beacon reaches every watcher, after the append's
     await owner.setMetadata(null, [{ name: '/private/vendor/notify-probe', value: null }])
-    await probed
+    await bounded(probed, 'the account-level probe beacon')
     stop()
     return seen ? 'allowed' : 'denied'
   },

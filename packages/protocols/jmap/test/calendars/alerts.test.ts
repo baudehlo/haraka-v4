@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import { toLocal } from '../../src/calendars/time.ts'
 import { ALICE, type Harness, harness, type Json, only } from '../support.ts'
 
@@ -36,7 +37,8 @@ describe('CalendarAlert push (draft-35 §6.4)', () => {
         }
       }
     })()
-    while (!ready) await new Promise((r) => setTimeout(r, 5))
+    // the stream's first bytes follow the alert watch: alerts from now on fire
+    await waitFor(() => ready, 'the alert watch')
     const [cal] = (await one('Calendar/get', {})).list
     const hidden = (await one('Calendar/set', { create: { h: { name: 'Hidden', isSubscribed: false } } })).created.h.id
     const soon = new Date(Date.now() + 1500).toISOString().replace(/\.\d+Z$/, 'Z')
@@ -66,8 +68,8 @@ describe('CalendarAlert push (draft-35 §6.4)', () => {
       },
     })
     assert.equal(Object.keys(r.created).length, 5)
-    const end = Date.now() + 8000
-    while (got.length < 2 && Date.now() < end) await new Promise((r) => setTimeout(r, 20))
+    await waitFor(() => got.length >= 2, 'two calendarAlerts')
+    // the skipped ones are due at the same time as the first: they would arrive with it
     await new Promise((r) => setTimeout(r, 300))
     assert.deepEqual(
       got.map((g) => g.event),

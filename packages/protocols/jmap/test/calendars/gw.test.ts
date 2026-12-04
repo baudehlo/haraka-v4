@@ -13,6 +13,7 @@ import {
   resyncBeacon,
 } from '@haraka/store'
 import { messageIndexer } from '@haraka/message-index'
+import { bounded, waitFor } from '@haraka/testing'
 import { JmapAccount } from '../../src/account.ts'
 import { Groupware, gwChanges, gwSetError, gwState, gwTry, parseGwState } from '../../src/calendars/gw.ts'
 import { MethodError, SetError } from '../../src/errors.ts'
@@ -113,14 +114,29 @@ describe('groupware helpers', () => {
   })
 
   it('moves both kinds on a resync beacon and stops cleanly', async () => {
-    const { notifier, gw, account } = await setup()
+    const { notifier, service } = await setup()
+    let watching = () => {}
+    const watched = new Promise<void>((r) => (watching = r))
+    const { gw, account } = await setup(async (a) => {
+      const s = await service.open(a)
+      return new Proxy(s, {
+        get: (t, k) =>
+          k === 'watch'
+            ? (...args: Parameters<typeof s.watch>) => {
+                const stop = t.watch(...args)
+                watching()
+                return stop
+              }
+            : Reflect.get(t, k),
+      }) as never
+    })
     let calls = 0
     const stop = gw.watch(account, () => calls++)
     const tokens = await gw.kindTokens(account)
-    await new Promise((r) => setTimeout(r, 10))
+    await bounded(watched, 'the groupware watch')
     tokens.calendar = 0n
     await notifier.publish(resyncBeacon(groupwareBeaconAccount(A)))
-    for (let i = 0; i < 100 && calls === 0; i++) await new Promise((r) => setTimeout(r, 5))
+    await waitFor(() => calls > 0, 'the resync call')
     assert.equal(calls, 1)
     assert.equal(tokens.calendar, tokens.addressbook)
     assert.ok(tokens.calendar > 0n)

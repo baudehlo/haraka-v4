@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import { waitFor } from '@haraka/testing'
 import type { SharingService } from '@haraka/store'
 import { ALICE, type Harness, harness, type Json, message, USING } from './support.ts'
 
@@ -24,14 +25,6 @@ function stateChanges(res: Response) {
     }
   })()
   return { got, cancel: () => reader.cancel() }
-}
-
-async function until<T>(f: () => T | undefined, what: string): Promise<T> {
-  for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) {
-    const v = f()
-    if (v !== undefined) return v
-  }
-  throw new Error(`timed out waiting for ${what}`)
 }
 
 /**
@@ -60,7 +53,7 @@ describe('JMAP push: a change while a channel starts', () => {
   it('pushes an email delivered meanwhile', async () => {
     afterStatesRead(() => h.deliver(message({ subject: 'meanwhile' })))
     const ev = stateChanges(await h.fetch('/jmap/eventsource?types=Email&closeafter=no&ping=0'))
-    const changed = await until(() => ev.got.find((c) => c[A]?.Email), 'an Email StateChange')
+    const changed = await waitFor(() => ev.got.find((c) => c[A]?.Email), 'an Email StateChange')
     assert.ok(changed[A].Email)
     await ev.cancel()
   })
@@ -71,7 +64,7 @@ describe('JMAP push: a change while a channel starts', () => {
       h.call([['AddressBook/set', { accountId: A, create: { b: { name: 'Meanwhile' } } }, 'a']], { using }),
     )
     const ev = stateChanges(await h.fetch('/jmap/eventsource?types=AddressBook&closeafter=no&ping=0'))
-    const changed = await until(() => ev.got.find((c) => c[A]?.AddressBook), 'an AddressBook StateChange')
+    const changed = await waitFor(() => ev.got.find((c) => c[A]?.AddressBook), 'an AddressBook StateChange')
     assert.ok(changed[A].AddressBook)
     await ev.cancel()
   })

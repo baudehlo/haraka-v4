@@ -1,5 +1,12 @@
 import { type DirectoryAdmin, type DirectoryBackend, directoryServiceRef, type Principal } from '@haraka/auth'
-import type { AccountId, DomainName, LogRecord, PrincipalId, TenantId } from '@haraka/core'
+import {
+  type AccountId,
+  clockServiceRef,
+  type DomainName,
+  type LogRecord,
+  type PrincipalId,
+  type TenantId,
+} from '@haraka/core'
 import { queueStoreRef } from '@haraka/queue'
 import { sharingServiceRef, type SharingService, storeServiceRef, type StoreService } from '@haraka/store'
 import { createServer, type Server } from 'haraka'
@@ -99,6 +106,8 @@ export interface MatrixWorld {
   readonly jmap: JmapServer
   readonly queue: ReturnType<typeof memoryQueue>
   readonly logs: LogRecord[]
+  /** The server's clock: from 2026-01-01 at real speed, so the cases' 2026 events stay inside the index window. */
+  now(): number
   /** One JMAP request as `who` (HTTP Basic against the directory); the method responses. */
   call(who: Principal, calls: readonly (readonly [string, Record<string, unknown>, string])[]): Promise<Json[]>
   fetch(who: Principal, path: string): Promise<Response>
@@ -131,6 +140,8 @@ export async function matrixWorld(): Promise<MatrixWorld> {
   const directory = matrixDirectory(Object.values(CAST))
   const queue = memoryQueue()
   const logs: LogRecord[] = []
+  const started = performance.now()
+  const now = () => Date.UTC(2026, 0, 1) + (performance.now() - started)
   const server = await createServer({
     config: {
       services: ['store', '@haraka/jmap'],
@@ -146,6 +157,7 @@ export async function matrixWorld(): Promise<MatrixWorld> {
     services: [
       { ref: directoryServiceRef, impl: directory },
       { ref: queueStoreRef, impl: queue },
+      { ref: clockServiceRef, impl: { now, monotonic: () => performance.now() } },
     ],
   })
   await server.listen()
@@ -157,6 +169,7 @@ export async function matrixWorld(): Promise<MatrixWorld> {
     directory,
     queue,
     logs,
+    now,
     sharing: server.services.get(sharingServiceRef),
     store: server.services.get(storeServiceRef),
     jmap: server.services.get(jmapServerRef),

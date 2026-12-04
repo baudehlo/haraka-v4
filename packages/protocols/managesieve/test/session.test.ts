@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, describe, it } from 'node:test'
 import type { AccountId } from '@haraka/core'
 import type { ScriptStore } from '@haraka/sieve'
+import { bounded, waitFor } from '@haraka/testing'
 import { assertLogIds } from '../../../../tools/log-ids/index.ts'
 import { Client, fixtureSasl, memoryScripts, plain, type Server, startServer } from './support.ts'
 
@@ -240,8 +241,10 @@ describe('ManageSieve over TCP', () => {
     assert.equal(await c.command('LISTSCRIPTS'), 'NO (TRYLATER) "Temporary failure, try again later"\r\n')
     c.end()
     await c.closed
-    await new Promise((r) => setTimeout(r, 20))
-    assert.ok(s.capture.lines.some((l) => /^\[ERROR\] \[MS1\] \[managesieve\] LISTSCRIPTS failed/.test(l)))
+    await waitFor(
+      () => s.capture.lines.some((l) => /^\[ERROR\] \[MS1\] \[managesieve\] LISTSCRIPTS failed/.test(l)),
+      'the logged store failure',
+    )
   })
 
   it('idle timeouts: the listener idle before AUTHENTICATE, auth-idle after', async () => {
@@ -257,16 +260,22 @@ describe('ManageSieve over TCP', () => {
 
   it('drain sends BYE (TRYLATER) to idle sessions and after the command in progress', async () => {
     let release: () => void = () => undefined
+    let listing: () => void = () => undefined
+    const listed = new Promise<void>((r) => (listing = r))
     const real = memoryScripts()
     const slow: ScriptStore = {
       ...real,
-      list: (a, sig) => new Promise((r) => (release = () => r(real.list(a, sig)))),
+      list: (a, sig) =>
+        new Promise((r) => {
+          release = () => r(real.list(a, sig))
+          listing()
+        }),
     }
     const s = await server({ scripts: slow })
     const idle = await Client.connect(s.port)
     const busy = await login(s.port)
     busy.send('LISTSCRIPTS\r\n')
-    await new Promise((r) => setTimeout(r, 30))
+    await bounded(listed, 'LISTSCRIPTS to reach the store')
     for (const session of s.handler.sessions) session.drain()
     assert.equal(await idle.response(), 'BYE (TRYLATER) "Server shutting down"\r\n')
     release()

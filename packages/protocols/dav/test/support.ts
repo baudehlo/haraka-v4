@@ -40,6 +40,9 @@ import {
   type XmlElement,
 } from '@haraka/dav'
 
+/** The fixtures' "now": their 2026 events stay inside the instance index window whatever the date. */
+export const FIXED_NOW = Date.UTC(2026, 0, 1)
+
 export const USERS: Readonly<Record<string, DavPrincipal>> = {
   alice: {
     id: 'p-alice' as PrincipalId,
@@ -173,7 +176,7 @@ export function davFixture(
     log,
     parser: 'parser' in options ? options.parser : groupwareParser,
     vcard: 'vcard' in options ? options.vcard : vcardCodec,
-    ...(options.now && { now: options.now }),
+    now: options.now ?? (() => FIXED_NOW),
     ...(options.maxOpenAccounts && { maxOpenAccounts: options.maxOpenAccounts }),
     ...(options.principalOf && { principalOf: options.principalOf }),
     ...(options.expander && { expander: options.expander }),
@@ -308,6 +311,7 @@ export function schedulingFixture(
     config: () => davConfig(options.config),
     log: createLogger({ sinks: [textSink((l) => lines.push(l))] }, { scope: 'boot' }),
     me: 'dav.test',
+    now: () => FIXED_NOW,
     ...(options.kernel && { kernel: options.kernel }),
     onApplied: async (a) => void applied.push(a),
   })
