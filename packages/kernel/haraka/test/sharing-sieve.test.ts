@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import type { AccountId, MailboxId, PrincipalId } from '@haraka/core'
 import { uidSet } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { type MailServer, startMailServer } from './sharing-mail.ts'
 
 const ORIGIN = { protocol: 'imap', session: null } as const
@@ -50,13 +51,12 @@ describe('Sieve fileinto into shared mailboxes (SH36)', () => {
   const has = async (who: Parameters<MailServer['messages']>[0], box: string, subject: string) =>
     (await s.messages(who, box, 0)).some((m) => m.includes(`Subject: ${subject}\r\n`))
   /** Waits until bob's INBOX or `who`'s `box` holds the message; says which. */
-  async function landed(subject: string, who: Parameters<MailServer['messages']>[0], box: string) {
-    for (let i = 0; i < 150; i++) {
-      if (await has(who, box, subject)) return 'filed'
-      if (await has('bob', 'INBOX', subject)) return 'kept'
-      await new Promise((r) => setTimeout(r, 20))
-    }
-    return 'lost'
+  function landed(subject: string, who: Parameters<MailServer['messages']>[0], box: string) {
+    return waitFor(
+      async () => ((await has(who, box, subject)) && 'filed') || ((await has('bob', 'INBOX', subject)) && 'kept'),
+      `${subject} filed or kept`,
+      { intervalMs: 20 },
+    )
   }
 
   it("files into another user's mailbox with p, without its flags", async () => {
@@ -151,8 +151,7 @@ describe('Sieve fileinto into shared mailboxes (SH36)', () => {
       }),
       /^250 /,
     )
-    for (let i = 0; i < 150 && !(await has('support', 'INBOX', subject)); i++)
-      await new Promise((r) => setTimeout(r, 20))
+    await waitFor(() => has('support', 'INBOX', subject), `${subject} in the INBOX of support`)
     const bob = await s.sharing.openMail(await s.actor('bob'), 'support' as AccountId)
     const carol = await s.sharing.openMail(await s.actor('carol'), 'support' as AccountId)
     const inbox = (await bob.mailboxes()).find((m) => m.name === 'INBOX')?.id as MailboxId

@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test'
 import { type DirectoryBackend, directoryServiceRef } from '@haraka/auth'
 import type { AccountId, PrincipalId } from '@haraka/core'
 import { groupwareServiceRef, type ParsedCalendar } from '@haraka/groupware'
+import { waitFor } from '@haraka/testing'
 import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import { Client, type Started, start } from './support.ts'
@@ -63,16 +64,6 @@ const REPLY = [
   '',
 ].join('\r\n')
 
-async function eventuallyText(get: () => Promise<string | null>, re: RegExp): Promise<string> {
-  let last: string | null = null
-  for (let i = 0; i < 200; i++) {
-    last = await get()
-    if (last !== null && re.test(last)) return last
-    await new Promise((r) => setTimeout(r, 20))
-  }
-  return last ?? ''
-}
-
 describe('scheduling end to end: CalDAV invitation, local delivery, iMIP out and an iMIP REPLY through SMTP', () => {
   let s: Started
   const queue = memoryQueue()
@@ -130,8 +121,11 @@ describe('scheduling end to end: CalDAV invitation, local delivery, iMIP out and
     c.write(`${REPLY.replace(/\r\n\./g, '\r\n..')}\r\n.\r\n`)
     assert.match(await c.read(), /^250 /)
     c.close()
-    const applied = await eventuallyText(() => copy('alice'), /PARTSTAT=ACCEPTED[^\r\n]*mailto:carol@remote\.test/)
-    assert.match(applied, /PARTSTAT=ACCEPTED[^\r\n]*mailto:carol@remote\.test/)
+    await waitFor(
+      async () => /PARTSTAT=ACCEPTED[^\r\n]*mailto:carol@remote\.test/.test((await copy('alice')) ?? ''),
+      "carol's reply applied to alice's event",
+      { intervalMs: 20 },
+    )
   })
 
   const jmap = async (user: string, calls: unknown[][]) => {

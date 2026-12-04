@@ -140,6 +140,8 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
   })
 
   it('composes the expander into CalDAV and JMAP, and the parser into the store verify', async () => {
+    // beyond the index window (two years either side of now)
+    const far = new Date().getUTCFullYear() + 9
     const daily = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -147,8 +149,8 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
       'BEGIN:VEVENT',
       'UID:daily',
       'DTSTAMP:20260101T000000Z',
-      'DTSTART:20350105T090000Z',
-      'DTEND:20350105T100000Z',
+      `DTSTART:${far}0105T090000Z`,
+      `DTEND:${far}0105T100000Z`,
       'RRULE:FREQ=DAILY;COUNT=3',
       'SUMMARY:Far',
       'END:VEVENT',
@@ -165,13 +167,13 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
     // outside the index window only the expander can tell the 6th from the 7th
     assert.match(
       await (
-        await dav('REPORT', '/dav/calendars/acct-alice/default/', query('20350107T090000Z', '20350107T091000Z'))
+        await dav('REPORT', '/dav/calendars/acct-alice/default/', query(`${far}0107T090000Z`, `${far}0107T091000Z`))
       ).text(),
       /daily\.ics/,
     )
     assert.doesNotMatch(
       await (
-        await dav('REPORT', '/dav/calendars/acct-alice/default/', query('20350108T090000Z', '20350108T091000Z'))
+        await dav('REPORT', '/dav/calendars/acct-alice/default/', query(`${far}0108T090000Z`, `${far}0108T091000Z`))
       ).text(),
       /daily\.ics/,
     )
@@ -188,7 +190,7 @@ describe('dav composition: store-sqlite groupware in store processes, dav.ini, t
             'CalendarEvent/query',
             {
               accountId: 'acct-alice',
-              filter: { after: '2035-01-01T00:00:00', before: '2035-02-01T00:00:00' },
+              filter: { after: `${far}-01-01T00:00:00`, before: `${far}-02-01T00:00:00` },
               expandRecurrences: true,
               timeZone: 'Etc/UTC',
             },

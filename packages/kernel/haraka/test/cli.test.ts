@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { checkConfig, configDir, guardProcess, main, runDaemon, stopOnSignals } from '../src/cli.ts'
 import { supervise, WORKER_READY, WORKER_SEMI_SPACE_MB, workerExecArgv } from '../src/supervisor.ts'
 import { Client } from './support.ts'
@@ -130,10 +131,7 @@ describe('the haraka CLI', () => {
   })
 })
 
-/** Polls until `done` holds or 30 s pass; the assertion after it reports a timeout. */
-const until = async (done: () => boolean) => {
-  for (const end = Date.now() + 30_000; !done() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20))
-}
+const until = (done: () => boolean, what: string) => waitFor(done, what, { timeoutMs: 30_000 })
 const isReady = (pid: number) => lines.some((l) => l.includes(`ready pid=${pid}`))
 
 describe('the supervisor (00 §3.2.6)', () => {
@@ -179,19 +177,22 @@ process.send(${JSON.stringify(WORKER_READY)})
       // a failed assertion must still stop the workers: they inherit the test's stdout and would hold the runner open
       try {
         // worker 1 crashed twice; then both run and handle SIGHUP
-        await until(() => sup.pids().length === 2 && sup.pids().every(isReady))
+        await until(() => sup.pids().length === 2 && sup.pids().every(isReady), 'two ready workers')
         assert.equal(fs.readFileSync(flag, 'utf8'), 'xx')
         sup.reload()
         // each worker appends its id, and in reuseport mode HARAKA_REUSEPORT too
         const hupLength = mode === 'reuseport' ? 4 : 2
-        await until(() => fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length >= hupLength)
+        await until(
+          () => fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length >= hupLength,
+          'every worker to handle SIGHUP',
+        )
         const hup = fs.readFileSync(`${flag}.hup`, 'utf8')
         assert.match(hup, /1/)
         assert.match(hup, /2/)
         if (mode === 'reuseport') assert.match(hup, /11|21/)
         const old = sup.pids()
+        // restart() resolves once the last worker has exited, and an exit starts its replacement synchronously
         await sup.restart()
-        for (let i = 0; i < 100 && sup.pids().length < 2; i++) await new Promise((r) => setTimeout(r, 20))
         assert.equal(sup.pids().length, 2)
         assert.ok(sup.pids().every((p) => !old.includes(p)))
         assert.ok(lines.some((l) => /worker 2 restarting/.test(l)))
@@ -213,7 +214,7 @@ process.send(${JSON.stringify(WORKER_READY)})
     try {
       const sup = supervise({ workers: 1, exec: argv, args: [out], drainMs: 100, log, platform: 'linux' })
       try {
-        await until(() => fs.existsSync(out))
+        await until(() => fs.existsSync(out), 'the worker to write its execArgv')
         assert.ok(JSON.parse(fs.readFileSync(out, 'utf8')).includes(`--max-semi-space-size=${WORKER_SEMI_SPACE_MB}`))
       } finally {
         await sup.stop()
@@ -233,7 +234,7 @@ process.send(${JSON.stringify(WORKER_READY)})
       const pids = sup.pids()
       // the workers are still starting: SIGHUP now would end them (its default action)
       sup.reload()
-      await until(() => fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length >= 2)
+      await until(() => fs.readFileSync(`${flag}.hup`, { flag: 'a+' }).length >= 2, 'both workers to handle SIGHUP')
       assert.deepEqual([...fs.readFileSync(`${flag}.hup`, 'utf8')].sort(), ['1', '2'])
       assert.deepEqual(sup.pids(), pids)
     } finally {
@@ -257,12 +258,9 @@ process.send(${JSON.stringify(WORKER_READY)})
     // the supervisor runs the store processes and the notifier hub its workers share
     for (const socket of ['store-0.sock', 'notifier.sock'])
       assert.ok(fs.existsSync(path.join(dir, 'store', 'sockets', socket)), socket)
-    await new Promise((r) => setTimeout(r, 200))
     // the handlers, called directly: a real SIGUSR2 also triggers node's diagnostic report (--report-signal)
     for (const sig of ['SIGHUP', 'SIGUSR2'] as const)
       for (const l of process.listeners(sig)) if (!before.has(l)) (l as () => void)()
-    for (let i = 0; i < 100 && !lines.some((l) => /worker 1 restarting/.test(l)); i++)
-      await new Promise((r) => setTimeout(r, 20))
     assert.ok(lines.some((l) => /worker 1 restarting/.test(l)))
     await daemon.stop()
     for (const sig of ['SIGHUP', 'SIGUSR2'] as const)
@@ -273,17 +271,25 @@ process.send(${JSON.stringify(WORKER_READY)})
 
   it('stop kills a worker that does not drain in time', async () => {
     const stubborn = path.join(work, `stubborn-${process.pid}.mjs`)
-    fs.writeFileSync(stubborn, "process.on('SIGTERM', () => {})\nsetInterval(() => {}, 1000)\n")
+    const termed = path.join(work, `stubborn-${process.pid}.term`)
+    fs.writeFileSync(
+      stubborn,
+      `import fs from 'node:fs'
+process.on('SIGTERM', () => fs.writeFileSync(${JSON.stringify(termed)}, ''))
+setInterval(() => {}, 1000)
+process.send(${JSON.stringify(WORKER_READY)})
+`,
+    )
     try {
       const sup = supervise({ workers: 1, exec: stubborn, args: [], drainMs: 0, log, platform: 'linux' })
-      for (let i = 0; i < 100 && sup.pids().length < 1; i++) await new Promise((r) => setTimeout(r, 20))
-      await new Promise((r) => setTimeout(r, 200))
-      const started = Date.now()
+      const [pid] = sup.pids() as [number]
+      await until(() => isReady(pid), 'the worker to ignore SIGTERM')
       await sup.stop()
+      assert.ok(fs.existsSync(termed), 'the worker got SIGTERM first')
       assert.equal(sup.pids().length, 0)
-      assert.ok(Date.now() - started < 8000)
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
     } finally {
-      fs.rmSync(stubborn, { force: true })
+      for (const f of [stubborn, termed]) fs.rmSync(f, { force: true })
     }
   })
 

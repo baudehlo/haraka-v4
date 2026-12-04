@@ -3,7 +3,8 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
-import { createLogger } from '@haraka/core'
+import { createLogger, textSink } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { mergeSnapshots, Registry, renderSnapshot } from '../src/metrics.ts'
 import {
   createWorkerMetricsBridge,
@@ -15,6 +16,12 @@ import {
   safeSend,
   supervise,
 } from '../src/supervisor.ts'
+
+const exists = (file: string) =>
+  fs.access(file).then(
+    () => true,
+    () => false,
+  )
 
 describe('multi-worker metrics aggregation', () => {
   it('merges counters, gauges and histograms across registries', () => {
@@ -109,6 +116,7 @@ describe('multi-worker metrics aggregation', () => {
       const workerScript = path.join(dir, 'worker.mjs')
       const metricsUrl = new URL('../src/metrics.ts', import.meta.url).href
       const supUrl = new URL('../src/supervisor.ts', import.meta.url).href
+      // worker 1 scrapes on SIGHUP, which the supervisor sends once both workers are ready
       await fs.writeFile(
         workerScript,
         `
@@ -120,22 +128,20 @@ describe('multi-worker metrics aggregation', () => {
         reg.counter('work_total', 'Work done').inc(undefined, n * 10)
         reg.counter('per_worker_total', 'By worker', ['worker']).inc({ worker: String(n) }, n)
         const bridge = createWorkerMetricsBridge(reg)
-        process.send?.(WORKER_READY)
-        if (n === 1) {
-          setTimeout(async () => {
-            const text = await bridge.scrape()
-            await fs.writeFile(${JSON.stringify(outFile)}, text)
-          }, 300)
-        }
+        process.on('SIGHUP', async () => {
+          if (n === 1) await fs.writeFile(${JSON.stringify(outFile)}, await bridge.scrape())
+        })
         process.on('SIGTERM', () => {
           bridge.close()
           process.exit(0)
         })
+        process.send?.(WORKER_READY)
         setInterval(() => {}, 1000)
         `,
       )
 
-      const log = createLogger({ sinks: [], level: 'emerg' }, { scope: 'boot' })
+      const lines: string[] = []
+      const log = createLogger({ sinks: [textSink((l) => void lines.push(l))], level: 'info' }, { scope: 'boot' })
       const sup = supervise({
         workers: 2,
         exec: workerScript,
@@ -145,17 +151,12 @@ describe('multi-worker metrics aggregation', () => {
         mode: 'reuseport',
       })
       try {
-        let scraped = ''
-        const deadline = Date.now() + 8000
-        while (Date.now() < deadline) {
-          try {
-            scraped = await fs.readFile(outFile, 'utf8')
-            if (scraped) break
-          } catch {
-            // waiting for worker 1 to finish scrape
-          }
-          await new Promise((r) => setTimeout(r, 50))
-        }
+        await waitFor(() => lines.filter((l) => /worker \d ready/.test(l)).length === 2, 'two ready workers')
+        sup.reload()
+        const scraped = await waitFor(
+          async () => (await fs.readFile(outFile, 'utf8').catch(() => '')) || undefined,
+          "worker 1's scrape",
+        )
         assert.match(scraped, /haraka_work_total 30\n/)
         assert.match(scraped, /haraka_per_worker_total\{worker="1"\} 1\n/)
         assert.match(scraped, /haraka_per_worker_total\{worker="2"\} 2\n/)
@@ -167,41 +168,43 @@ describe('multi-worker metrics aggregation', () => {
     it('scrapes only ready workers so a booting worker does not stall /api/v1/metrics for 2s', async () => {
       const bootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'haraka-v4-metrics-boot-'))
       try {
-        const outFile = path.join(bootDir, 'timing.json')
+        const outFile = path.join(bootDir, 'scraped.txt')
+        const listening = path.join(bootDir, 'listening')
+        const asked = path.join(bootDir, 'asked')
         const workerScript = path.join(bootDir, 'worker.mjs')
         const metricsUrl = new URL('../src/metrics.ts', import.meta.url).href
         const supUrl = new URL('../src/supervisor.ts', import.meta.url).href
         await fs.writeFile(
           workerScript,
           `
-          import fs from 'node:fs/promises'
+          import fs from 'node:fs'
           import { Registry } from ${JSON.stringify(metricsUrl)}
-          import { createWorkerMetricsBridge, WORKER_READY } from ${JSON.stringify(supUrl)}
+          import { createWorkerMetricsBridge, METRICS_COLLECT, WORKER_READY } from ${JSON.stringify(supUrl)}
           const n = Number(process.env.HARAKA_WORKER)
           const reg = new Registry()
           reg.counter('ready_work_total', 'Work').inc(undefined, n * 5)
           if (n === 1) {
             const bridge = createWorkerMetricsBridge(reg)
-            process.send?.(WORKER_READY)
-            setTimeout(async () => {
-              const t0 = Date.now()
-              const text = await bridge.scrape()
-              const elapsedMs = Date.now() - t0
-              await fs.writeFile(${JSON.stringify(outFile)}, JSON.stringify({ elapsedMs, text }))
-            }, 150)
+            process.on('SIGHUP', async () => fs.writeFileSync(${JSON.stringify(outFile)}, await bridge.scrape()))
             process.on('SIGTERM', () => {
               bridge.close()
               process.exit(0)
             })
+            process.send?.(WORKER_READY)
           } else {
-            // Worker 2 stays booting and never sends WORKER_READY
+            // worker 2 stays booting: it never sends WORKER_READY, and records being asked for a snapshot
+            process.on('message', (m) => {
+              if (m?.type === METRICS_COLLECT) fs.writeFileSync(${JSON.stringify(asked)}, '')
+            })
+            fs.writeFileSync(${JSON.stringify(listening)}, '')
             process.on('SIGTERM', () => process.exit(0))
           }
           setInterval(() => {}, 1000)
           `,
         )
 
-        const log = createLogger({ sinks: [], level: 'emerg' }, { scope: 'boot' })
+        const lines: string[] = []
+        const log = createLogger({ sinks: [textSink((l) => void lines.push(l))], level: 'info' }, { scope: 'boot' })
         const sup = supervise({
           workers: 2,
           exec: workerScript,
@@ -211,20 +214,19 @@ describe('multi-worker metrics aggregation', () => {
           mode: 'reuseport',
         })
         try {
-          let raw = ''
-          const deadline = Date.now() + 8000
-          while (Date.now() < deadline) {
-            try {
-              raw = await fs.readFile(outFile, 'utf8')
-              if (raw) break
-            } catch {
-              // waiting for worker 1
-            }
-            await new Promise((r) => setTimeout(r, 30))
-          }
-          const result = JSON.parse(raw) as { elapsedMs: number; text: string }
-          assert.match(result.text, /haraka_ready_work_total 5\n/)
-          assert.ok(result.elapsedMs < 1000, `scrape stalled on booting worker: ${result.elapsedMs}ms`)
+          await waitFor(
+            async () => lines.some((l) => /worker 1 ready/.test(l)) && (await exists(listening)),
+            'worker 1 ready and worker 2 listening for IPC',
+          )
+          // SIGHUP goes to ready workers only: worker 1 scrapes
+          sup.reload()
+          const text = await waitFor(
+            async () => (await fs.readFile(outFile, 'utf8').catch(() => '')) || undefined,
+            "worker 1's scrape",
+          )
+          assert.match(text, /haraka_ready_work_total 5\n/)
+          // had worker 2 been asked, the scrape would have waited for its snapshot: the file exists by now
+          assert.equal(await exists(asked), false, 'the booting worker was asked for a snapshot')
         } finally {
           await sup.stop()
         }

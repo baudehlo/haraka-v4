@@ -4,9 +4,26 @@ import { after, before, describe, it } from 'node:test'
 import { directoryServiceRef } from '@haraka/auth'
 import type { AccountId } from '@haraka/core'
 import { storeServiceRef } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import { Client, type Started, start } from './support.ts'
+
+/** The message count of alice's INBOX once delivery has put anything there. */
+const inboxCount = (s: Started) =>
+  waitFor(async () => {
+    const acc = await s.server.services
+      .get(storeServiceRef)
+      .open('alice' as AccountId)
+      .catch(() => null)
+    if (acc === null) return undefined
+    try {
+      const inbox = (await acc.mailboxes()).find((m) => m.name === 'INBOX')
+      return (inbox && (await acc.status(inbox.id)).messages) || undefined
+    } finally {
+      await acc.close()
+    }
+  }, "a message in alice's INBOX")
 
 describe('inbound to the mailbox: smtp → queue (local) → deliver → store', () => {
   let s: Started
@@ -40,16 +57,7 @@ describe('inbound to the mailbox: smtp → queue (local) → deliver → store',
     c.write('Subject: hello alice\r\n\r\nbody\r\n.\r\n')
     assert.match(await c.read(), /^250 /)
     c.close()
-    const account = () => s.server.services.get(storeServiceRef).open('alice' as AccountId)
-    let count = 0
-    for (let i = 0; i < 100 && count === 0; i++) {
-      await new Promise((r) => setTimeout(r, 20))
-      const acc = await account().catch(() => null)
-      if (acc === null) continue
-      const inbox = (await acc.mailboxes()).find((m) => m.name === 'INBOX')
-      count = inbox ? (await acc.status(inbox.id)).messages : 0
-    }
-    assert.equal(count, 1)
+    assert.equal(await inboxCount(s), 1)
     const remote = [...(await queue.list({ class: 'remote' }, { limit: 10 })).items]
     assert.deepEqual(
       remote.map((i) => i.rcpts.map((r) => r.address.address)),
@@ -135,19 +143,11 @@ describe('a bounce to a local sender is delivered to its mailbox', () => {
     c.write('Subject: to null mx\r\n\r\nb\r\n.\r\n')
     assert.match(await c.read(), /^250 /)
     c.close()
-    let count = 0
-    for (let i = 0; i < 150 && count === 0; i++) {
-      await new Promise((r) => setTimeout(r, 20))
-      const acc = await s.server.services
-        .get(storeServiceRef)
-        .open('alice' as AccountId)
-        .catch(() => null)
-      if (acc === null) continue
-      const inbox = (await acc.mailboxes()).find((m) => m.name === 'INBOX')
-      count = inbox ? (await acc.status(inbox.id)).messages : 0
+    try {
+      assert.equal(await inboxCount(s), 1)
+    } finally {
+      await s.stop()
+      fs.rmSync(`.work/suite-search-${process.pid}`, { recursive: true, force: true })
     }
-    await s.stop()
-    fs.rmSync(`.work/suite-search-${process.pid}`, { recursive: true, force: true })
-    assert.equal(count, 1)
   })
 })

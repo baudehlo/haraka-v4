@@ -4,6 +4,7 @@ import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { logger, registry } from '@haraka/legacy'
 import { queueStoreRef } from '@haraka/queue'
+import { waitFor } from '@haraka/testing'
 import { createServer } from '../src/create-server.ts'
 import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
@@ -227,8 +228,7 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     await bye.closed
     const notes = registry.server.notes as Record<string, unknown>
     assert.ok('queue_ok' in notes)
-    for (let i = 0; i < 50 && notes.disconnected === undefined; i++) await new Promise((r) => setTimeout(r, 10))
-    assert.match(String(notes.disconnected), /^[0-9A-F-]{36}$/)
+    assert.match(String(await waitFor(() => notes.disconnected, 'the disconnect hook')), /^[0-9A-F-]{36}$/)
     const lines = log.records.map((r) => r.msg)
     const checking = lines.find((l) => l.includes('checking x@example.com')) ?? ''
     assert.match(checking, /^\[INFO\] \[[0-9A-F-]+\.\d+\] \[old_policy\] checking x@example\.com$/)

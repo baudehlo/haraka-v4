@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import diagnostics_channel from 'node:diagnostics_channel'
 import { describe, it } from 'node:test'
+import { bounded, waitFor } from '@haraka/testing'
 import { definePlugin } from 'haraka'
 import { Client, start } from './support.ts'
 
@@ -15,9 +17,13 @@ describe('listener connection caps (smtp.ini [listener:*])', () => {
     const c = await Client.connect(s.port)
     assert.equal(await c.read(), '421 4.7.0 Too many connections, try again later')
     a.close()
-    await new Promise((r) => setTimeout(r, 50))
-    const d = await Client.connect(s.port)
-    assert.match(await d.read(), /^220 /)
+    // the listener counts a connection out once it sees the close; until then a new one is refused, counting nothing
+    const d = await waitFor(async () => {
+      const next = await Client.connect(s.port)
+      if (/^220 /.test(await next.read())) return next
+      next.close()
+      return undefined
+    }, 'a 220 once a connection closed')
     b.close()
     d.close()
     assert.match(s.log.text(), /refused 127\.0\.0\.1: 2 connections from 127\.0\.0\.1 \(max 2\)/)
@@ -56,9 +62,16 @@ describe('message memory budget (smtp.ini max_message_memory)', () => {
     await b.send('DATA')
     b.write(`Subject: x\r\n\r\n${'w'.repeat(3000)}\r\n`)
     await new Promise((r) => setTimeout(r, 50))
+    const aborted = new Promise((resolve) => {
+      const ended = (m: unknown) => {
+        if ((m as { outcome: string }).outcome !== 'aborted') return
+        diagnostics_channel.unsubscribe('haraka:transaction:end', ended)
+        resolve(m)
+      }
+      diagnostics_channel.subscribe('haraka:transaction:end', ended)
+    })
     b.close()
-    await b.closed
-    await new Promise((r) => setTimeout(r, 50))
+    await bounded(aborted, "the dropped connection's transaction to end")
     assert.match(await send(a, 'z'.repeat(3000)), /^250 /)
     assert.match(s.log.text(), /message memory full \(\d+ of 4096 bytes\): 452 at end of data/)
     a.close()

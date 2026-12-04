@@ -3,6 +3,7 @@ import http from 'node:http'
 import net from 'node:net'
 import { after, describe, it } from 'node:test'
 import { createLogger, textSink } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { DEFAULT_MAX_BODY, type RunningHttp, startHttp } from '../src/http.ts'
 import type { HttpMount } from '../src/service.ts'
 
@@ -113,9 +114,11 @@ describe('HTTP connection caps', () => {
     await closed(c)
     assert.ok(lines.some((l) => l.includes('refused 127.0.0.1: 2 connections from 127.0.0.1 (max 2)')))
     a.destroy()
-    await closed(a)
-    await new Promise((r) => setTimeout(r, 20))
-    assert.equal((await post(server.port, '/r', [Buffer.from('ok')], false)).body, 'read 2\n')
+    // the server counts `a` out when it sees the close; until then a new connection is refused, counting nothing
+    await waitFor(
+      async () => (await post(server.port, '/r', [Buffer.from('ok')], false)).body === 'read 2\n',
+      'a request served once a connection closed',
+    )
     b.destroy()
     await server.close()
   })

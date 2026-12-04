@@ -10,6 +10,7 @@ import {
   storeServiceRef,
   uidRange,
 } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
 import { fixtureSasl } from '../../../protocols/imap/test/support/fixtures.ts'
 import { memoryDirectory } from '../../../services/deliver/test/support/directory.ts'
@@ -46,7 +47,7 @@ export interface MailServer {
     readonly to: string
     readonly headers: string
   }): Promise<string>
-  /** The texts of the messages in `who`'s mailbox `name`, once there are `want` (or after ~3 s). */
+  /** The texts of the messages in `who`'s mailbox `name`, once there are `want`. */
   messages(who: Who | 'support' | 'full', name: string, want?: number): Promise<string[]>
   close(): Promise<void>
 }
@@ -121,13 +122,14 @@ export async function startMailServer(store: Record<string, unknown> = {}): Prom
   const actor = (who: Who | 'support' | 'full') => sharing.actor(who as string as PrincipalId)
   const port = (name: string) => server.listeners.find((l) => l.name === name)?.port as number
 
-  async function messages(who: Who | 'support' | 'full', name: string, want = 1): Promise<string[]> {
-    for (let i = 0; ; i++) {
-      const acc = await storeService.open(who as string as AccountId)
-      try {
-        const box = (await acc.mailboxes()).find((m) => m.name === name)
-        if (!box && want === 0) return []
-        if (box && ((await acc.status(box.id)).messages >= want || i >= 150)) {
+  function messages(who: Who | 'support' | 'full', name: string, want = 1): Promise<string[]> {
+    return waitFor(
+      async () => {
+        const acc = await storeService.open(who as string as AccountId)
+        try {
+          const box = (await acc.mailboxes()).find((m) => m.name === name)
+          if (!box) return want === 0 ? [] : undefined
+          if ((await acc.status(box.id)).messages < want) return undefined
           const out: string[] = []
           for await (const page of acc.fetchMeta(
             box.id as MailboxId,
@@ -144,13 +146,13 @@ export async function startMailServer(store: Record<string, unknown> = {}): Prom
               out.push(await new Response(raw).text())
             }
           return out
+        } finally {
+          await acc.close()
         }
-        if (i >= 150) return []
-      } finally {
-        await acc.close()
-      }
-      await new Promise((r) => setTimeout(r, 20))
-    }
+      },
+      `${want} message(s) in ${name} of ${who}`,
+      { intervalMs: 20 },
+    )
   }
 
   return {

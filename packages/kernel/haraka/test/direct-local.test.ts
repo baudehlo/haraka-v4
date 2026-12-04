@@ -6,6 +6,7 @@ import { type AccountId, dnsServiceRef, jsonSink, type Uid } from '@haraka/core'
 import { directDeliverRef } from '@haraka/deliver'
 import { metadataScriptStore } from '@haraka/sieve'
 import { StoreError, storeServiceRef, uidRange } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { assertLogIds, LogCapture, marksFromChannels, writerSource } from '../../../../tools/log-ids/index.ts'
 import { memoryDirectory, quota } from '../../../services/deliver/test/support/directory.ts'
@@ -306,18 +307,14 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
       // 1. Transient deferral -> falls back to queue, returns 250 Message Queued, worker delivers
       const r1 = await sendMail(s.port, 'sender@good.test', ['alice@local.test'])
       assert.match(r1.at(-1) ?? '', /^250 2\.0\.0 Message Queued \(/)
-      for (let i = 0; i < 100 && (await mailboxMessages(s, 'alice')).length < 1; i++) {
-        await new Promise((r) => setTimeout(r, 20))
-      }
+      await waitFor(async () => (await mailboxMessages(s, 'alice')).length >= 1, 'the worker to deliver to alice')
       assert.equal((await mailboxMessages(s, 'alice')).length, 1)
 
       // 2. Deliver throws -> falls back to queue, returns 250 Message Queued, worker delivers
       mode = 'throw'
       const r2 = await sendMail(s.port, 'sender@good.test', ['alice@local.test'])
       assert.match(r2.at(-1) ?? '', /^250 2\.0\.0 Message Queued \(/)
-      for (let i = 0; i < 100 && (await mailboxMessages(s, 'alice')).length < 2; i++) {
-        await new Promise((r) => setTimeout(r, 20))
-      }
+      await waitFor(async () => (await mailboxMessages(s, 'alice')).length >= 2, 'the worker to deliver to alice')
       assert.equal((await mailboxMessages(s, 'alice')).length, 2)
 
       // 3. Mixed local + relay -> goes to queue (no partial direct deliver)
@@ -333,9 +330,10 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
       const seenSuccess = queue.log.length
       const rSuccess = await sendMail(s.port, 'sender@good.test', ['alice@local.test'], { rcpt: ' NOTIFY=SUCCESS' })
       assert.match(rSuccess.at(-1) ?? '', /^250 2\.0\.0 Message Queued \(/)
-      for (let i = 0; i < 100 && !queue.log.slice(seenSuccess).some((e) => e.op === 'complete'); i++) {
-        await new Promise((r) => setTimeout(r, 20))
-      }
+      await waitFor(
+        () => queue.log.slice(seenSuccess).some((e) => e.op === 'complete'),
+        'the queue to complete the item',
+      )
       assert.equal((await mailboxMessages(s, 'alice')).length, aliceBeforeSuccess + 1)
 
       // 5. Multi-rcpt where alice succeeds and bob rejects -> alice is delivered once (NOT double-delivered),
@@ -345,9 +343,7 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
       const seen = queue.log.length
       const r4 = await sendMail(s.port, 'sender@good.test', ['alice@local.test', 'bob@local.test'])
       assert.match(r4.at(-1) ?? '', /^250 2\.0\.0 Message Queued \(/)
-      for (let i = 0; i < 100 && !queue.log.slice(seen).some((e) => e.op === 'complete'); i++) {
-        await new Promise((r) => setTimeout(r, 20))
-      }
+      await waitFor(() => queue.log.slice(seen).some((e) => e.op === 'complete'), 'the queue to complete the item')
       assert.equal((await mailboxMessages(s, 'alice')).length, aliceBefore + 1)
       const dsns = (await queue.list({}, { limit: 20 })).items.filter((i) => i.mailFrom.isNull())
       assert.ok(dsns.length >= 1, 'failure DSN queued for rejected multi-rcpt recipient')
@@ -399,9 +395,7 @@ describe('Lever 4: deliver.ini [main] direct_local', () => {
       const seen = queue.log.length
       const res = await sendMail(s.port, 'victim@forged.test', ['alice@local.test', 'bob@local.test'])
       assert.match(res.at(-1) ?? '', /^250 2\.0\.0 Message Queued \(/)
-      for (let i = 0; i < 100 && !queue.log.slice(seen).some((e) => e.op === 'complete'); i++) {
-        await new Promise((r) => setTimeout(r, 20))
-      }
+      await waitFor(() => queue.log.slice(seen).some((e) => e.op === 'complete'), 'the queue to complete the item')
       assert.equal((await mailboxMessages(s, 'alice')).length, 1, 'alice must receive exactly one copy')
       const dsns = (await queue.list({}, { limit: 20 })).items.filter((i) => i.mailFrom.isNull())
       assert.equal(dsns.length, 0, 'unverified sender must never receive a backscatter DSN on partial rejection')

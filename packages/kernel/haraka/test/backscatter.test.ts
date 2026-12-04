@@ -5,6 +5,7 @@ import { type AccountId, dnsServiceRef } from '@haraka/core'
 import type { QueueItem } from '@haraka/queue'
 import { metadataScriptStore, srsForward } from '@haraka/sieve'
 import { storeServiceRef } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { zoneResolver } from '../../../../conformance/outbound/fake-dns.ts'
 import { memoryDirectory, quota } from '../../../services/deliver/test/support/directory.ts'
 import { memoryQueue } from '../../../services/deliver/test/support/memory-queue.ts'
@@ -86,10 +87,10 @@ function setup(dsn: Record<string, string> = {}, vacation: Record<string, string
     },
     /** Waits for the delivery step to record the message to `rcpt`, then returns the DSNs queued since `seen`. */
     async reports(seen: number, rcpt: string): Promise<{ item: QueueItem; body: string }[]> {
-      const done = () =>
-        queue.log.slice(seen).some((r) => r.op === 'complete' && r.rcpts.some((x) => x.address.address === rcpt))
-      for (let i = 0; i < 150 && !done(); i++) await new Promise((r) => setTimeout(r, 20))
-      assert.ok(done(), `the message to ${rcpt} was not recorded`)
+      await waitFor(
+        () => queue.log.slice(seen).some((r) => r.op === 'complete' && r.rcpts.some((x) => x.address.address === rcpt)),
+        `the delivery step to record the message to ${rcpt}`,
+      )
       const items = (await queue.list({}, { limit: 100 })).items.filter((i) => i.mailFrom.isNull())
       return Promise.all(
         items.map(async (item) => ({ item, body: await new Response(await queue.body(item.id)).text() })),

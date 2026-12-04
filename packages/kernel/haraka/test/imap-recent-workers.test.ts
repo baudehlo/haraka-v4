@@ -7,17 +7,22 @@ import { saslServiceRef } from '@haraka/auth'
 import { createConfigLoader } from '@haraka/config'
 import { type AccountId, createLogger, type MailboxId } from '@haraka/core'
 import { type StoreService, storeServiceRef } from '@haraka/store'
+import { waitFor } from '@haraka/testing'
 import { fixtureSasl } from '../../../protocols/imap/test/support/fixtures.ts'
 import { startSharedStore } from '../src/store-service.ts'
 import { Imap, type Started, start, tlsCert, tlsKey } from './support.ts'
 
 /** NOOPs until the session reports the new message; returns that NOOP's response. */
-async function noopUntilExists(imap: Imap, tag: string): Promise<string> {
-  for (let i = 0; ; i++) {
-    const r = await imap.run(`${tag}${i}`, 'NOOP')
-    if (/^\* 1 EXISTS\r$/m.test(r) || i === 200) return r
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  }
+function noopUntilExists(imap: Imap, tag: string): Promise<string> {
+  let i = 0
+  return waitFor(
+    async () => {
+      const r = await imap.run(`${tag}${i++}`, 'NOOP')
+      return /^\* 1 EXISTS\r$/m.test(r) && r
+    },
+    'a NOOP to report the new message',
+    { intervalMs: 20 },
+  )
 }
 
 describe('IMAP \\Recent with workers (smtp.ini nodes > 0)', () => {
