@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(legacy): let <name>.timeout outlast the phase
+- feat(core): timeout_ms may exceed plugin_timeout
+- fix(smtp): read v3 config/plugin_timeout
+- fix(smtp): read v3 smtp.ini, connection.ini keys
+- fix(outbound): read v3 outbound.ini keys
+- fix(log): accept v3 log.ini format=default
 - fix(cli): no arguments print usage; -c starts
 - fix(legacy): installed v3 plugins beat built-ins
 - feat(smtp): spool large bodies, encrypted
