@@ -88,21 +88,32 @@ A timeout of 0 means no timeout of its own, as in v3; the phase deadline (`plugi
 
 ## Config mapping
 
+A v4 key set in its file or by a `HARAKA_*` env override wins over the v3 key mapped to it. v3 booleans keep v3's
+reading: `true`, `yes`, `ok`, `enabled`, `on` and `1` are true, anything else is false.
+
 | v3 | v4 |
 |---|---|
 | `smtp.ini [main] listen=ip:port,…`, `port`, `listen_host`, `smtps_port` | read as before when smtp.ini has no `[listener:<name>]` section: listeners `smtp`, `smtp-2`, …; the `smtps_port` one uses implicit TLS. Ports 587 and 465 require AUTH before MAIL, as in v3, now answered `530 5.7.0` (v3: `550`); a session a plugin made relaying (a `relay` ACL) sends there without AUTH, as in v3 (N24). `[listener:<name>]` sections set `auth` per listener (`optional` accepts mail without AUTH). New installs use `[listener:<name>] host=, port=, tls=none\|starttls\|implicit, auth=` (names scope plugins: `[listener:submission]` in config/plugins) |
 | `smtp.ini [main] nodes` (default 1) | `nodes` (default 0: one process; `N`; `cpus`) |
-| `smtp.ini [main] inactivity_timeout` (s) | `[main] idle_timeout` (`5m`) |
+| `smtp.ini [main] inactivity_timeout` (s) | read as `[main] idle_timeout` (`5m`) when that is unset; 0 is v3's 300 s |
+| `smtp.ini [main] force_shutdown_timeout` (s) | read as `[main] drain_timeout` (`30s`) when that is unset |
+| `smtp.ini [main] graceful_shutdown` | not read: SIGTERM and SIGINT always drain (see Signals) |
 | `config/plugin_timeout` (s) | `smtp.ini [main] plugin_timeout`, which wins when both are set |
 | `config/<name>.timeout` (s) | read as before: that plugin's deadline (`timeout_ms=` on its config/plugins line wins) |
 | `config/host_list` | read by `rcpt_to.in_host_list` as before; without that plugin, `smtp.ini [main] host_list` or the directory's domains |
 | `config/xclient.hosts` | read as before, beside `smtp.ini [xclient] hosts` |
 | `connection.ini [main] spool_after`, `spool_dir` | read as before (default 25 MiB, -1 never, as haraka-message-stream 2.x); the spool file is encrypted and has no name on disk |
-| `connection.ini [main] smtp_utf8`, `[headers] max_lines`, … | built in; SMTPUTF8 is always offered |
+| `connection.ini [max] bytes` | read as `smtp.ini [main] max_message_bytes` (`25MB`; 0 no limit) when that is unset |
+| `connection.ini [max] line_length`, `data_line_length` | read as before (512, 992): a longer command line gets `521` and a close; a longer DATA line is wrapped. `line_length` must be 512 to 65536: the line is held in memory |
+| `connection.ini [headers] add_received`, `clean_auth_results`, `max_received` | read as `smtp.ini [headers] add_received`, `clean_auth_results`, `[main] max_received` when those are unset |
+| `connection.ini [headers] show_version` | `false`: the default banner is `ESMTP Haraka ready`; v4 shows no version number elsewhere |
+| `connection.ini [message] greeting[]` | read as `smtp.ini [main] banner` (`ESMTP <first line>`, further lines as they are) when that is unset |
+| `connection.ini [message] helo`, `close`, `[uuid] banner_chars` | read as before (EHLO/HELO text, QUIT text, session id characters after the banner) |
+| `connection.ini [main] smtp_utf8`, `[headers] max_lines`, `[max] mime_parts`, `[uuid] deny_chars` | not read; SMTPUTF8 is always offered, and at most 1 MiB of header block is parsed (the rest is body) |
 | `tls.ini` | `tls.ini [main] key, cert, min_version` (PEM files in config/) |
 | `http.ini listen` + express | `http.ini [main] host, port, tls` and the admin token in `[admin] token` |
-| `outbound.ini` | `outbound.ini` (v4 keys: see packages/services/outbound); the v3 queue dir is read in place |
-| `log.ini [main] loglevel` | `log.ini [main] level`, `format=text\|json\|logfmt` |
+| `outbound.ini` | `outbound.ini` (v4 keys: see packages/services/outbound); the v3 queue dir is read in place. v3 keys are read when the v4 key is unset: `disabled` (`[main] enabled`), `enable_tls=false` (`[tls] mode=none`), `concurrency_max` (`max_connections`), `inet_prefer=v4\|v6` (`address_preference`), `connect_timeout` and `pool_timeout` (s; `[timeouts] connect`, `[pool] idle`), `temp_fail_intervals` (`none`: no retry) and `maxTempFailures` (`[retry] schedule`). Not read: `received_header` (v4 outbound adds no Received), `always_split`, `pool_concurrency_max` |
+| `log.ini [main] level`, `format` | the same keys, in any case as in v3; `format=default` is `text` |
 | `smtp_forward.ini`, `smtp_proxy.ini`, `lmtp.ini`, `auth_flat_file.ini`, `toobusy.maxlag`, `tarpit.ini`, `delay_deny.ini`, `data.signatures`, `block_me.*`, `qmail-queue.*`, `quarantine.ini` | unchanged |
 
 ## Queue operations

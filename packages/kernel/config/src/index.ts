@@ -1,7 +1,7 @@
 export type * from './schema.ts'
 export type * from './refs.ts'
 export * from './snapshot.ts'
-export { preprocess, schema } from './compile.ts'
+export { preprocess, schema, v3True } from './compile.ts'
 export { createConfigLoader, fsWatchDir, type LoaderSeams, type WatchDir } from './loader.ts'
 export { envName } from './resolve.ts'
 export { parseIni, parseList } from './formats.ts'

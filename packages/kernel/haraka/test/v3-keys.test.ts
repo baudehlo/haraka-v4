@@ -2,8 +2,13 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
+import { createConfigLoader } from '@haraka/config'
+import { createLogger } from '@haraka/core'
+import { readSmtpConfig } from '../src/config.ts'
 import { createServer } from '../src/create-server.ts'
 import { Client, recordSink } from './support.ts'
+
+const quiet = createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 
 /** Boots a v3 install made of `files` (paths under the root), runs `use` with a client, then removes it all. */
 async function v3Install(files: Record<string, string>, use: (c: Client) => Promise<void>): Promise<void> {
@@ -22,17 +27,20 @@ async function v3Install(files: Record<string, string>, use: (c: Client) => Prom
   }
   process.env.HARAKA = root
   process.env.HARAKA_TEST_ROOT = root
-  const server = await createServer({ config: { dir: path.join(root, 'config') }, log: { sinks: [recordSink()] } })
   try {
-    const [listener] = await server.listen()
-    const c = await Client.connect(listener?.info.port ?? 0)
+    const server = await createServer({ config: { dir: path.join(root, 'config') }, log: { sinks: [recordSink()] } })
     try {
-      await use(c)
+      const [listener] = await server.listen()
+      const c = await Client.connect(listener?.info.port ?? 0)
+      try {
+        await use(c)
+      } finally {
+        c.close()
+      }
     } finally {
-      c.close()
+      await server.close()
     }
   } finally {
-    await server.close()
     delete process.env.HARAKA
     delete process.env.HARAKA_TEST_ROOT
     fs.rmSync(root, { recursive: true, force: true })
@@ -100,6 +108,159 @@ describe('v3 plugin timeouts', () => {
         await c.send('EHLO client.test')
         await c.send('MAIL FROM:<a@b.test>')
         assert.match(await c.send('RCPT TO:<plain@example.com>'), /^451 /)
+      },
+    )
+  })
+})
+
+/** smtp.ini as v4 reads it from a config dir holding `files`. */
+async function smtpConfig(files: Record<string, string>) {
+  const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
+  fs.mkdirSync(work, { recursive: true })
+  const dir = fs.mkdtempSync(path.join(work, 'v3keys-cfg-'))
+  try {
+    for (const [f, src] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), src)
+    const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, quiet)
+    try {
+      return await readSmtpConfig(loader)
+    } finally {
+      await loader.close()
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+describe('v3 config keys', () => {
+  it('reads v3 smtp.ini and connection.ini keys under their v4 names', async () => {
+    const cfg = await smtpConfig({
+      'smtp.ini': 'inactivity_timeout=900\nforce_shutdown_timeout=600\n',
+      'connection.ini': [
+        '[headers]',
+        'add_received=no',
+        'clean_auth_results=disabled',
+        'max_received=5',
+        '[max]',
+        'bytes=0',
+        '[message]',
+        'greeting[]=Email It In ESMTP',
+        'greeting[]=Second line',
+      ].join('\n'),
+    })
+    assert.equal(cfg.main.idle_timeout, 900_000)
+    assert.equal(cfg.main.drain_timeout, 600_000)
+    assert.equal(cfg.main.max_message_bytes, 0)
+    assert.equal(cfg.main.max_received, 5)
+    assert.equal(cfg.headers.add_received, false)
+    assert.equal(cfg.headers.clean_auth_results, false)
+    assert.equal(cfg.main.banner, 'ESMTP Email It In ESMTP\nSecond line')
+  })
+
+  it("v4's own key wins; without v3 keys the v4 defaults stay", async () => {
+    const both = await smtpConfig({
+      'smtp.ini': 'inactivity_timeout=900\nidle_timeout=1m\nmax_message_bytes=1MB\nbanner=ESMTP mine\n',
+      'connection.ini': '[max]\nbytes=0\n[message]\ngreeting[]=theirs\n',
+    })
+    assert.deepEqual(
+      [both.main.idle_timeout, both.main.max_message_bytes, both.main.banner],
+      [60_000, 1024 * 1024, 'ESMTP mine'],
+    )
+    const none = await smtpConfig({})
+    assert.deepEqual(
+      [none.main.idle_timeout, none.main.max_message_bytes, none.main.banner],
+      [300_000, 25 * 1024 * 1024, 'ESMTP Haraka v4 ready'],
+    )
+  })
+
+  it('v3 inactivity_timeout=0 is its 300 s default; show_version=false drops the version from the banner', async () => {
+    const cfg = await smtpConfig({
+      'smtp.ini': 'inactivity_timeout=0\n',
+      'connection.ini': '[headers]\nshow_version=false\n',
+    })
+    assert.equal(cfg.main.idle_timeout, 300_000)
+    assert.equal(cfg.main.banner, 'ESMTP Haraka ready')
+  })
+
+  it('answers with [message] greeting, helo and close, and [uuid] banner_chars', async () => {
+    await v3Install(
+      {
+        'config/connection.ini': [
+          '[message]',
+          'greeting[]=Email It In ESMTP',
+          'greeting[]=Second line',
+          'helo=Email It In at your service.',
+          'close=closing connection.',
+          '[uuid]',
+          'banner_chars=6',
+        ].join('\n'),
+      },
+      async (c) => {
+        assert.match(await c.read(), /^220-mx\.v3\.test ESMTP Email It In ESMTP \(\S{6}\)\n220 Second line$/)
+        assert.match(await c.send('EHLO client.test'), /^250-mx\.v3\.test Hello .*, Email It In at your service\.\n/)
+        assert.equal(await c.send('QUIT'), '221 2.0.0 mx.v3.test closing connection.')
+      },
+    )
+  })
+
+  it('[max] bytes, line_length and data_line_length, and [headers] max_received', async () => {
+    const probe = `exports.hook_data_post = function (next, connection) {
+  const txn = connection.transaction
+  txn.message_stream.get_data((data) => {
+    next(DENY, 'received=' + txn.header.get_all('Received').length + ' wrapped=' + /x{98}\\r\\n x/.test(data.toString()))
+  })
+}
+`
+    await v3Install(
+      {
+        'plugins/probe.js': probe,
+        'config/plugins': 'probe\n',
+        'config/connection.ini': '[headers]\nmax_received=2\n[max]\nbytes=0\nline_length=1000\ndata_line_length=100\n',
+      },
+      async (c) => {
+        await c.read()
+        assert.match(await c.send('EHLO client.test'), /\n250-SIZE\n/)
+        assert.match(await c.send('MAIL FROM:<a@b.test> SIZE=99999999999'), /^250 /)
+        assert.match(await c.send(`NOOP ${'n'.repeat(900)}`), /^250 /)
+        assert.match(await c.send('RCPT TO:<r@example.com>'), /^250 /)
+        await c.send('DATA')
+        assert.equal(
+          await c.send(`Received: from a\r\nSubject: s\r\n\r\n${'x'.repeat(150)}\r\n.`),
+          '550 5.7.1 received=2 wrapped=true',
+        )
+        await c.send('MAIL FROM:<a@b.test>')
+        await c.send('RCPT TO:<r@example.com>')
+        await c.send('DATA')
+        assert.equal(
+          await c.send('Received: from a\r\nReceived: from b\r\nReceived: from c\r\n\r\nbody\r\n.'),
+          '550 5.4.6 Too many received headers - possible mail loop',
+        )
+        assert.equal(await c.send(`NOOP ${'n'.repeat(1000)}`), '521 5.5.2 Command line too long')
+      },
+    )
+  })
+
+  it('[max] line_length keeps a bound on the command line buffer', async () => {
+    await assert.rejects(
+      v3Install({ 'config/connection.ini': '[max]\nline_length=100000000\n' }, async () => undefined),
+      /connection\.ini: must be at most 65536/,
+    )
+  })
+
+  it('boots with log.ini as v3 ships it (format=default, a level in capitals)', async () => {
+    await v3Install({ 'config/log.ini': '[main]\nlevel=INFO\ntimestamps=false\nformat=default\n' }, async (c) => {
+      assert.match(await c.read(), /^220 /)
+    })
+  })
+
+  it('closes a session idle for smtp.ini inactivity_timeout seconds', async () => {
+    await v3Install(
+      { 'config/smtp.ini': 'listen=127.0.0.1:0\nhost_list=example.com\ninactivity_timeout=1\n' },
+      async (c) => {
+        await c.read()
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const late = new Promise<string>((r) => (timer = setTimeout(() => r('still open'), 4000)))
+        assert.equal(await Promise.race([c.closed.then(() => 'closed'), late]), 'closed')
+        clearTimeout(timer)
       },
     )
   })

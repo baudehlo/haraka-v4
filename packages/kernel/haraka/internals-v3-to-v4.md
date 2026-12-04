@@ -99,7 +99,7 @@ end of DATA → data_post → queue/queue_outbound (provide) → plugin receipt,
 | `tls_socket.js` `load_tls_ini:198`, `get_certs_dir:445`, `SNICallback:439` | `tls.ini [main] key, cert, min_version` read in `createServer`; `layeredCertStore` in `cert-stores.ts`; `ContextCache` (SNI) in `socket-driver.ts` | Certificates come from `CertStore`s: services (`HarakaService.certStores`, the ACME store in `@haraka/onboard`), plugins (`certStoresExtensionPoint`), then tls.ini. A store's `watch` drops cached contexts on renewal. No `config/tls/` directory scan, OCSP stapling, dhparam or per-plugin TLS options |
 | the `tls` plugin advertised STARTTLS when it found a key | built into the `smtp` service; the `tls` plugin line only logs a notice (P3) | STARTTLS without a certificate runs plaintext with a warning; implicit TLS without one refuses to boot (S4, S27) |
 | HAProxy `PROXY` as an SMTP verb (`cmd_proxy:1246`, `connection.ini [haproxy] hosts`), prefix sniffing in `create_smtps_server:439` | `readProxyHeader` (`socket-driver.ts`), `parseProxy` (`proxy.ts`) | PROXY v1 and v2, before any engine byte, only from `proxy_trusted` CIDRs, with a header timeout |
-| `inactivity_timeout` | `smtp.ini [main] idle_timeout` (5m) → driver `idleMs`; write-stall close (30 s); read/write high-water marks; cork per turn | Timers are driver-owned; engines ask for them by name (#40) |
+| `inactivity_timeout` | `smtp.ini [main] idle_timeout` (5m; v3's key when unset, `readSmtpConfig`) → driver `idleMs`; write-stall close (30 s); read/write high-water marks; cork per turn | Timers are driver-owned; engines ask for them by name (#40) |
 | log `[uuid]` via `connection.loginfo` | `DriverConnection.log` bound to `conn_id`; `rebind({ txn_id })` at each transaction | Every line carries `[conn]` or `[conn.n]` (00 §3.2.14, checked by `tools/log-ids`) |
 
 ### Protocol engine (`connection.js`, byte half)
@@ -256,7 +256,7 @@ The test kit `haraka-test-fixtures` is reimplemented over the compat objects in 
 | `transaction.add_data:137`, `end_data:171`, haraka-message-stream (optional spool via `connection.ini [main] spool_after`) | `MessageBody` (`packages/kernel/haraka/src/smtp/body.ts`) | Chunks kept as received (dot-unstuffed, CRLF); the header block is parsed once when the blank line arrives; every `stream()` is an independent reader. Past `connection.ini spool_after` (25 MiB, as message-stream 2.x) or a full `max_message_memory`, the bytes move to an encrypted, unlinked spool file (`smtp/spool.ts`, docs/stream ST1); the session pauses reading while the spool is behind |
 | `transaction.header` (haraka-email-message) | `Headers` (`headers.ts`), `txn.headers` / `ctx.headers` | One header list; edits before DATA go on top of the received block; `decoded()` for RFC 2047 |
 | `transaction.body` (parsed MIME, `parse_body`) | `MessageBody.mime()` → lazy `MimeTree` from `@haraka/message-index` | Parsed only when a check asks for it |
-| `connection.ini [max] bytes` (25 MB), checked in `accumulate_data:1601` | `smtp.ini [main] max_message_bytes` (25 MB) → SIZE and the engine's limit | Over the limit the engine stops buffering; `max_data_exceeded` runs at the end |
+| `connection.ini [max] bytes` (25 MB), checked in `accumulate_data:1601` | `smtp.ini [main] max_message_bytes` (25 MB; v3's key when unset) → SIZE and the engine's limit | Over the limit the engine stops buffering; `max_data_exceeded` runs at the end |
 
 ### Queueing at the end of DATA
 
@@ -342,6 +342,8 @@ Every attempt ends in terminal events that cover each recipient once (below). A 
 | none | DKIM signing: native `dkim_sign` on `queue_outbound` (`packages/services/outbound/src/dkim/`, O33–O35) | RSA-SHA256 and Ed25519-SHA256, every key of the From domain, oversigning. Keys from `dkimKeyStoreRef` or `config/dkim/<domain>/<selector>.pem` |
 
 ### `outbound.ini` keys
+
+The v3 keys of outbound.ini itself are read for their v4 key when that is unset (`outboundConfigSchema`, N29).
 
 | v3 (`outbound/config.js`, `tls.ini [outbound]`) | v4 (`packages/services/outbound/src/config.ts` `outboundConfigShape`) |
 | --- | --- |

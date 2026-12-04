@@ -27,7 +27,8 @@ shape with `schema()`.
 ## Public API
 
 - `schema(shape)` → `ConfigSchema<Infer<shape>>`, a Standard Schema with `toJSONSchema()`.
-- `preprocess(schema, map)`: the schema validating `map(input)`, to read a v3 key under its v4 name.
+- `preprocess(schema, map)`: the schema validating `map(input)`, to read a v3 key under its v4 name; `v3True(value)`:
+  haraka-config's truth test for v3 boolean keys.
 - `createConfigLoader(source, log, seams?)` → `ConfigLoader` (`load`, `raw`, `reload`, `close`); `fsWatchDir` is the
   default `WatchDir` seam.
 - `pluginConfig(loader)`: the plugin loader's config callback (definition's file plus its `[policy]` section).

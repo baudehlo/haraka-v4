@@ -24,6 +24,7 @@ import {
   dkimKey,
   dkimKeyStoreRef,
   memoryKeyStore,
+  outboundConfigSchema,
   outboundConfigShape,
   outboundHookTable,
   outboundService,
@@ -35,6 +36,7 @@ import {
 import { waitFor } from '@haraka/testing'
 import { enqueue } from './support/harness.ts'
 
+const quietLog = createLogger({ sinks: [], level: 'emerg' }, { scope: 'config' })
 const sinks: Sink[] = []
 const dirs: string[] = []
 after(async () => {
@@ -98,6 +100,32 @@ describe('outboundService', () => {
     assert.ok(s.retryScheduleMs.reduce((a, b) => a + b) < s.maxAgeMs)
     assert.equal(s.relay, null)
     assert.equal(toSettings((r as { value: Parameters<typeof toSettings>[0] }).value).me, os.hostname())
+  })
+
+  it("reads v3 outbound.ini keys with v3's meaning; v4's own key wins", async () => {
+    const settingsOf = async (ini: string) => {
+      const config = createConfigLoader({ kind: 'directory', dir: configDir(ini), watch: false }, quietLog)
+      try {
+        return toSettings((await config.load('outbound.ini', outboundConfigSchema)).current().value, 'host.test')
+      } finally {
+        await config.close()
+      }
+    }
+    const v3 = await settingsOf(
+      'disabled=true\nenable_tls=false\nconcurrency_max=7\ninet_prefer=v6\nconnect_timeout=12\npool_timeout=50\n' +
+        'temp_fail_intervals=1m,5m*2\n',
+    )
+    assert.deepEqual(
+      [v3.enabled, v3.tls.mode, v3.maxConnections, v3.preference, v3.timeouts.connectMs, v3.pool.idleMs],
+      [false, 'none', 7, 'prefer-ipv6', 12_000, 50_000],
+    )
+    assert.deepEqual(v3.retryScheduleMs, [60_000, 300_000, 300_000])
+    assert.deepEqual((await settingsOf('maxTempFailures=4\n')).retryScheduleMs, [64_000, 128_000, 256_000])
+    assert.deepEqual((await settingsOf('temp_fail_intervals=none\nmaxTempFailures=4\n')).retryScheduleMs, [])
+    const both = await settingsOf('disabled=yes\nenable_tls=0\n[main]\nenabled=true\n[tls]\nmode=verify\n')
+    assert.deepEqual([both.enabled, both.tls.mode], [true, 'verify'])
+    const kept = await settingsOf('enable_tls=true\ndisabled=false\ninet_prefer=default\n')
+    assert.deepEqual([kept.enabled, kept.tls.mode, kept.preference], [true, 'opportunistic', 'prefer-ipv4'])
   })
 
   it('delivers through the configured smarthost with AUTH and STARTTLS verify, and drains', async () => {

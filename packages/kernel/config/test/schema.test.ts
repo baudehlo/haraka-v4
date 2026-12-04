@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { ConfigError, preprocess, schema, type Shape } from '@haraka/config'
+import { ConfigError, preprocess, schema, type Shape, v3True } from '@haraka/config'
 
 const validate = (shape: Shape, input: unknown) => schema(shape)['~standard'].validate(input)
 const value = (shape: Shape, input: unknown) => {
@@ -238,5 +238,10 @@ describe('preprocess()', () => {
       value: { main: { idle: 60_000 } },
     })
     assert.equal(v3.shape, base.shape)
+  })
+
+  it('v3True: true, yes, ok, enabled, on and 1 in any case; anything else is false', () => {
+    assert.deepEqual(['TRUE', 'yes', 'ok', 'Enabled', 'on', '1', 1].map(v3True), Array(7).fill(true))
+    assert.deepEqual(['false', 'no', '0', 'maybe', '', undefined].map(v3True), Array(6).fill(false))
   })
 })
