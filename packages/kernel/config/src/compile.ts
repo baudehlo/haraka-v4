@@ -312,3 +312,15 @@ export function schema<const S extends Shape>(shape: S): ConfigSchema<Infer<S>> 
     },
   }
 }
+
+/**
+ * `base`, validating `map(input)`: renames or fills keys (a v3 key under its v4 name) before coercion. The input is the
+ * file after env overrides, so a key set either way is present; defaults are filled afterwards.
+ */
+export function preprocess<T>(base: ConfigSchema<T>, map: (input: unknown) => unknown): ConfigSchema<T> {
+  const std = base['~standard']
+  return { ...base, '~standard': { ...std, validate: (input) => std.validate(map(input)) } }
+}
+
+/** haraka-config's test for a v3 boolean key: these words are true, anything else is false. */
+export const v3True = (value: unknown): boolean => /^(?:true|yes|ok|enabled|on|1)$/i.test(String(value))

@@ -1,6 +1,6 @@
 import { isIPv6 } from 'node:net'
 import os from 'node:os'
-import { type ConfigLoader, type Infer, schema } from '@haraka/config'
+import { type ConfigLoader, type Infer, preprocess, schema, v3True } from '@haraka/config'
 import { HarakaError, type ListenerName, type LogFormat, type LogLevel } from '@haraka/core'
 
 /** `smtp.ini [main]` and the sections every listener shares (00 §3.2.6, v3 smtp.ini + connection.ini). */
@@ -42,7 +42,56 @@ export const smtpShape = {
 export type SmtpConfig = Infer<typeof smtpShape>
 export const smtpSchema = schema(smtpShape)
 
-/** v3 `connection.ini [main]` keys v4 reads. */
+type Sections = Record<string, Record<string, unknown>>
+
+/** `v3` values under the input's keys, where the input (the file or an env override) does not set them. */
+function underV3(input: unknown, v3: Sections): Sections {
+  const out: Sections = { ...(input as Sections | undefined) }
+  for (const [section, keys] of Object.entries(v3)) {
+    const set = Object.entries(keys).filter(([, v]) => v !== undefined && v !== null)
+    out[section] = { ...Object.fromEntries(set), ...out[section] }
+  }
+  return out
+}
+
+/**
+ * smtp.ini, with v3's settings for the keys it does not set (v3-to-v4.md, Config mapping): its own `inactivity_timeout`
+ * and `force_shutdown_timeout`, connection.ini and `config/plugin_timeout`.
+ */
+export async function readSmtpConfig(loader: ConfigLoader): Promise<SmtpConfig> {
+  const conn = (await loader.load('connection.ini', connectionSchema)).current().value
+  const pluginTimeout = await loader.raw('plugin_timeout', 'value')
+  const withV3 = (input: unknown) => {
+    const main = (input as Sections | undefined)?.main ?? {}
+    return underV3(input, {
+      main: {
+        plugin_timeout: pluginTimeout,
+        // v3 read 0 (and garbage) as its default, 300 s
+        idle_timeout: Number(main.inactivity_timeout) > 0 ? main.inactivity_timeout : null,
+        drain_timeout: main.force_shutdown_timeout,
+        max_message_bytes: conn.max.bytes,
+        max_received: conn.headers.max_received,
+        banner: v3Banner(conn),
+      },
+      headers: {
+        add_received: v3Bool(conn.headers.add_received),
+        clean_auth_results: v3Bool(conn.headers.clean_auth_results),
+      },
+    })
+  }
+  return (await loader.load('smtp.ini', preprocess(smtpSchema, withV3))).current().value
+}
+
+/** v3's greeting after the host name (connection.js); null: v4's own. */
+function v3Banner(conn: ConnectionConfig): string | null {
+  const [first, ...rest] = conn.message.greeting
+  if (first !== undefined) return [`ESMTP ${first}`, ...rest].join('\n')
+  return conn.headers.show_version === null || v3True(conn.headers.show_version) ? null : 'ESMTP Haraka ready'
+}
+
+const v3Bool = (value: string | null) => (value === null ? null : v3True(value))
+
+/** v3 `connection.ini` keys v4 reads; the optional ones are read for the smtp.ini key they map to (`readSmtpConfig`). */
 export const connectionShape = {
   main: {
     /** Body bytes kept in memory; past them the body goes to an encrypted spool file. -1: never (v3 message-stream). */
@@ -50,7 +99,33 @@ export const connectionShape = {
     /** Where spool files are made; they are unlinked as soon as they are open. Default: the OS temp directory. */
     spool_dir: 'string?',
   },
+  /** Booleans read as v3 read them (`v3True`). */
+  headers: {
+    add_received: 'string?',
+    clean_auth_results: 'string?',
+    max_received: 'int?',
+    /** false: v4's default banner names no version. */
+    show_version: 'string?',
+  },
+  max: {
+    bytes: 'bytes?',
+    /** Command line limit, then 521 (RFC 5321 §4.5.3.1.4: at least 512). Bounded: the line is held in memory. */
+    line_length: { type: 'int', default: 512, min: 512, max: 65536 },
+    /** Longer DATA lines are wrapped (`CRLF SP` inserted), as Sendmail and v3 do. */
+    data_line_length: { type: 'int', default: 992, min: 3 },
+  },
+  message: {
+    /** Lines of the 220 greeting after `<host> ESMTP`. */
+    greeting: 'list=',
+    helo: 'string=Haraka is at your service.',
+    close: 'string=closing connection. Have a jolly good day.',
+  },
+  uuid: {
+    /** Characters of the session id, in parentheses, after the first greeting line; 0 none. */
+    banner_chars: 'int=0',
+  },
 } as const
+export type ConnectionConfig = Infer<typeof connectionShape>
 export const connectionSchema = schema(connectionShape)
 
 /** One `[listener:<name>]` section of smtp.ini. */
@@ -135,7 +210,16 @@ export const logShape = {
     timestamps: 'bool=false',
   },
 } as const
-export const logSchema = schema(logShape)
+/** v3 took format and level in any case (logger.js), and its `format=default` is `text`. */
+export const logSchema = preprocess(schema(logShape), (input) => {
+  const main = { ...(input as Sections | undefined)?.main }
+  const lower = (v: unknown) => (typeof v === 'string' ? v.toLowerCase() : v)
+  const format = lower(main.format)
+  return {
+    ...(input as Sections),
+    main: { ...main, level: lower(main.level), format: format === 'default' ? 'text' : format },
+  }
+})
 export type LogConfig = { readonly level: LogLevel; readonly format: LogFormat; readonly timestamps: boolean }
 
 const DEFAULT_LISTENERS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {

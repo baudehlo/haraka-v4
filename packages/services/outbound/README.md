@@ -69,6 +69,10 @@ timeouts apply at start). `enabled=false` on a reload stops new deliveries; atte
 | `[tls_rpt]` | `enabled` (false), `org`, `contact`, `from` |
 | `[relay]` | `host`, `port` (25), `user`, `pass` (sent only over TLS unless `[tls] mode=none`), `lmtp` (false), `implicit_tls` (false) |
 
+v3's keys (top level or `[main]`) are read for the v4 key they map to when that is unset: `disabled`, `enable_tls`,
+`concurrency_max`, `inet_prefer`, `connect_timeout`, `pool_timeout`, `temp_fail_intervals`, `maxTempFailures`
+(`outboundConfigSchema`; the table is in packages/kernel/haraka/v3-to-v4.md).
+
 **Backscatter rule** ([docs/x-backscatter/DECISIONS.md](../../../docs/x-backscatter/DECISIONS.md)). `queueDsn` makes
 every DSN, from this runner and from the delivery step's `DsnReporter`. When the queue item's envelope sender is not
 verified (received unauthenticated, no SPF pass, no aligned DKIM pass: the `sender_auth` note, `senderVerified` in

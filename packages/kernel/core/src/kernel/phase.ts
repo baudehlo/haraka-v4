@@ -77,7 +77,7 @@ function allowed(decision: Decision, permitted: readonly Action[] | undefined): 
 /**
  * One call of one hook: a cursor over the flattened chain that runs synchronously until a handler returns a
  * promise, then continues from the settled value (05 §8.1). One timer guards the phase, armed at the first async
- * handler and re-armed only for a handler with its own `timeout_ms`.
+ * handler and re-armed for a handler with its own `timeout_ms`.
  */
 export abstract class Phase<O = unknown> implements ContextPhase {
   readonly host: PhaseHost
@@ -207,10 +207,15 @@ export abstract class Phase<O = unknown> implements ContextPhase {
     if (r !== ASYNC) this.finish(r as O)
   }
 
+  /**
+   * A handler with its own `timeout_ms` gets that long, also past the phase deadline, which moves out to its end: v3
+   * gave each plugin its own timeout (`<name>.timeout`) and had no phase deadline.
+   */
   arm(entry: Entry | null): void {
     const now = performance.now()
     if (this.deadline === 0) this.deadline = now + (this.info.deadlineMs ?? this.host.deadlineMs)
-    const at = entry !== null && entry.timeoutMs > 0 ? Math.min(this.deadline, now + entry.timeoutMs) : this.deadline
+    const at = entry !== null && entry.timeoutMs > 0 ? now + entry.timeoutMs : this.deadline
+    if (at > this.deadline) this.deadline = at
     if (this.timer !== undefined && this.timerAt === at) return
     clearTimeout(this.timer)
     this.timerAt = at
@@ -219,8 +224,8 @@ export abstract class Phase<O = unknown> implements ContextPhase {
 
   fire(): void {
     this.timer = undefined
-    const phaseOver = this.timerAt === this.deadline
     const entry = this.pending
+    const phaseOver = entry === null || entry.timeoutMs === 0
     this.token++
     this.pending = null
     if (entry !== null)

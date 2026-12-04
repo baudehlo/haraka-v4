@@ -62,7 +62,13 @@ export interface SmtpSettings {
   readonly maxReceived: number
   readonly addReceived: boolean
   readonly cleanAuthResults: boolean
+  /** After `<host> `; a line break starts another line (v3 `message.greeting[]`). */
   readonly banner: string
+  /** v3 `uuid.banner_chars`: that much of the session id, in parentheses, after the first banner line. */
+  readonly bannerUuidChars: number
+  /** v3 `message.helo` and `message.close`: the EHLO/HELO and QUIT texts. */
+  readonly heloText: string
+  readonly closeText: string
   /** SH35: authenticated sessions send only as their own addresses and those they hold a send right for. */
   readonly senderCheck: boolean
 }
@@ -276,11 +282,18 @@ export class SessionDriver implements CompatHost {
     this.#record('connect', out.decision, out.decidedBy, m.reply)
     const reply = m.reply as Reply
     if (reply.code === 220) {
-      const lines =
-        reply.lines.length && reply.lines[0] !== '' ? reply.lines : [`${s.local.host} ${this.#rt.settings.banner}`]
+      const lines = reply.lines.length && reply.lines[0] !== '' ? reply.lines : this.#greeting()
       return this.#conn.submit({ type: 'banner', reply: { code: 220, lines } })
     }
     return this.#bannerReply(reply, m.close)
+  }
+
+  #greeting(): string[] {
+    const s = this.session
+    const { banner, bannerUuidChars } = this.#rt.settings
+    const [first, ...rest] = banner.split('\n')
+    const id = bannerUuidChars > 0 ? ` (${s.id.slice(0, bannerUuidChars)})` : ''
+    return [`${s.local.host} ${first}${id}`, ...rest]
   }
 
   #banner(decision: Decision, close: boolean): void {
@@ -431,7 +444,7 @@ export class SessionDriver implements CompatHost {
       return
     }
     this.#record(hook, out.decision, out.decidedBy, null)
-    const greeting = `${s.local.host} Hello ${s.remote.host ?? 'Unknown'} [${s.remote.ip}], Haraka is at your service.`
+    const greeting = `${s.local.host} Hello ${s.remote.host ?? 'Unknown'} [${s.remote.ip}], ${this.#rt.settings.heloText}`
     if (verb === 'HELO') return this.#submit(r(250, undefined, greeting))
     const caps = await this.#rt.kernel.transform('capabilities', s, advertise(this.#rt.extensions, s))
     s.state.capabilities = caps.value
@@ -877,7 +890,7 @@ export class SessionDriver implements CompatHost {
 
   async #quit(): Promise<void> {
     await this.#rt.kernel.lifecycle('quit', this.session)
-    this.#submit(r(221, '2.0.0', `${this.session.local.host} closing connection. Have a jolly good day.`), 'close')
+    this.#submit(r(221, '2.0.0', `${this.session.local.host} ${this.#rt.settings.closeText}`), 'close')
   }
 
   // --- STARTTLS, AUTH, XCLIENT
@@ -1019,6 +1032,6 @@ export class SessionDriver implements CompatHost {
         .map(([k, v]) => `${k}=${v}`)
         .join(' ')}`,
     )
-    this.#submit(r(220, undefined, `${s.local.host} ${this.#rt.settings.banner}`))
+    this.#submit(r(220, undefined, ...this.#greeting()))
   }
 }

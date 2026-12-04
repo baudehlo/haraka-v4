@@ -1,5 +1,5 @@
 import os from 'node:os'
-import type { Infer } from '@haraka/config'
+import { type Infer, preprocess, schema, v3True } from '@haraka/config'
 import { parseDuration, parseSchedule } from './classify.ts'
 import type { AddressPreference } from './mx.ts'
 import type { RunnerSettings } from './runner.ts'
@@ -93,6 +93,50 @@ export const outboundConfigShape = {
 } as const
 
 export type OutboundConfig = Infer<typeof outboundConfigShape>
+
+type Sections = Record<string, Record<string, unknown> | undefined>
+
+/** v3 `inet_prefer`; its `default` (the resolver's order) keeps v4's. */
+const V3_PREFERENCE: Record<string, string> = { v4: 'prefer-ipv4', v6: 'prefer-ipv6' }
+
+/** v3's retry delays from `maxTempFailures`: 2^(n+5) s for n = 1 … maxTempFailures-1 (outbound/config.js). */
+const v3Schedule = (failures: unknown) =>
+  Array.from({ length: Number(failures) - 1 }, (_, i) => `${2 ** (i + 6)}s`).join(',')
+
+/** `temp_fail_intervals` (v4's syntax; `none`: no retry), else `maxTempFailures`. */
+function v3Retry(main: Record<string, unknown>): unknown {
+  if (/^\s*none\s*$/i.test(String(main.temp_fail_intervals))) return ''
+  if (main.temp_fail_intervals !== undefined) return main.temp_fail_intervals
+  return main.maxTempFailures === undefined ? undefined : v3Schedule(main.maxTempFailures)
+}
+
+/**
+ * v3's outbound.ini `[main]` keys under the v4 keys they map to, where the file does not set those (v3-to-v4.md).
+ * v3 booleans keep v3's reading (`v3True`).
+ */
+function withV3(input: unknown): Sections {
+  const out: Sections = { ...(input as Sections | undefined) }
+  const main = out.main ?? {}
+  const v3: Record<string, Record<string, unknown>> = {
+    main: {
+      enabled: main.disabled === undefined ? undefined : !v3True(main.disabled),
+      max_connections: main.concurrency_max,
+      address_preference: V3_PREFERENCE[String(main.inet_prefer)],
+    },
+    tls: { mode: main.enable_tls === undefined || v3True(main.enable_tls) ? undefined : 'none' },
+    timeouts: { connect: main.connect_timeout },
+    pool: { idle: main.pool_timeout },
+    retry: { schedule: v3Retry(main) },
+  }
+  for (const [section, keys] of Object.entries(v3)) {
+    const set = Object.entries(keys).filter(([, v]) => v !== undefined)
+    if (set.length) out[section] = { ...Object.fromEntries(set), ...out[section] }
+  }
+  return out
+}
+
+/** `outbound.ini`, v3 keys included. */
+export const outboundConfigSchema = preprocess(schema(outboundConfigShape), withV3)
 
 export interface ServiceSettings extends RunnerSettings {
   readonly enabled: boolean

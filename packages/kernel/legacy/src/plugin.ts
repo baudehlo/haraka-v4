@@ -65,15 +65,18 @@ const isFile = (p: string) => {
 /** The project under test. haraka-test-fixtures derives it from its own install path; a symlinked v4 kit cannot. */
 const projectRoot = () => process.env.HARAKA_TEST_ROOT ?? process.cwd()
 
-/** plugins.js get_timeout: `<name>.timeout`, else `plugin_timeout`, else 30 seconds. */
-function v3Timeout(name: string): number {
+/**
+ * plugins.js get_timeout: `<name>.timeout`, else `plugin_timeout`, else 30 seconds. A server passes its own default
+ * (smtp.ini `plugin_timeout`, which already holds the `plugin_timeout` file when smtp.ini does not set it).
+ */
+function v3Timeout(name: string, fallback?: number): number {
   const root = projectRoot()
   const config = projectConfig(root).module_config(root)
-  for (const file of [`${name}.timeout`, 'plugin_timeout']) {
+  for (const file of fallback === undefined ? [`${name}.timeout`, 'plugin_timeout'] : [`${name}.timeout`]) {
     const t = Number.parseFloat(config.get(file, { no_watch: true }))
     if (!Number.isNaN(t)) return t
   }
-  return 30
+  return fallback ?? 30
 }
 
 export const registry = {
@@ -102,9 +105,10 @@ export class Plugin {
   server: Record<string, unknown> = { notes: {} }
   address_shape: AddressShape = 'modern'
 
-  constructor(name: string) {
+  /** `timeout`: seconds when the plugin has no `<name>.timeout` file. */
+  constructor(name: string, timeout?: number) {
     this.name = name.startsWith('haraka-plugin-') ? name.slice(14) : name
-    this.timeout = v3Timeout(this.name)
+    this.timeout = v3Timeout(this.name, timeout)
     this.plugin_path = this._get_plugin_path(name)
     this.config = this._get_config()
     constants.import(globalThis)

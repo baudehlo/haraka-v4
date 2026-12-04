@@ -73,7 +73,7 @@ import {
   workerCount,
   readMe,
   readServices,
-  smtpSchema,
+  readSmtpConfig,
   tlsSchema,
 } from './config.ts'
 import { systemResolver } from './dns.ts'
@@ -216,7 +216,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     }
   }
 
-  const smtpCfg = (await loader.load('smtp.ini', smtpSchema)).current().value
+  const smtpCfg = await readSmtpConfig(loader)
   const connectionCfg = (await loader.load('connection.ini', connectionSchema)).current().value
   const httpCfg = (await loader.load('http.ini', httpSchema)).current().value
   const me = await readMe(loader)
@@ -325,7 +325,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     fallbackDirs: [bundledPluginsDir],
     config: (def, binding) => configOf(def, binding),
     legacy: async (_source, binding) => {
-      const plugin = loadLegacyPlugin(binding.plugin)
+      const plugin = loadLegacyPlugin(binding.plugin, smtpCfg.main.plugin_timeout / 1000)
       return legacyPluginDefinition(plugin as never, table, binding) as AnyPluginDefinition
     },
   })
@@ -505,6 +505,9 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
           addReceived: smtpCfg.headers.add_received,
           cleanAuthResults: smtpCfg.headers.clean_auth_results,
           banner: smtpCfg.main.banner,
+          bannerUuidChars: connectionCfg.uuid.banner_chars,
+          heloText: connectionCfg.message.helo,
+          closeText: connectionCfg.message.close,
           senderCheck: l.sender_check ?? l.auth === 'required',
         },
         extensions,
@@ -524,8 +527,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
         {
           mode: 'smtp',
           extensions,
-          maxCommandLine: 512,
-          maxDataLine: 992,
+          maxCommandLine: connectionCfg.max.line_length,
+          maxDataLine: connectionCfg.max.data_line_length,
           maxMessageBytes: smtpCfg.main.max_message_bytes,
           maxErrors: smtpCfg.main.max_errors,
           limits: smtpCfg.main.max_recipients > 0 ? { RCPTMAX: smtpCfg.main.max_recipients } : {},

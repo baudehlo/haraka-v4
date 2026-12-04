@@ -1,10 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { clockServiceRef, dnsServiceRef, type HookKernel, kvServiceRef, metricsServiceRef } from '@haraka/core'
-import { schema } from '@haraka/config'
 import { type OutboundHooks, type OutboundTransport, queueStoreRef } from '@haraka/queue'
 import { directoryServiceRef } from '@haraka/auth'
 import type { HarakaService, ServiceFactory } from 'haraka'
-import { outboundConfigShape, type ServiceSettings, toSettings } from './config.ts'
+import { outboundConfigSchema, type ServiceSettings, toSettings } from './config.ts'
 import type { Dialer } from './dial.ts'
 import { stubResolver } from './dns/client.ts'
 import { dkimKeyStoreRef } from './dkim/plugin.ts'
@@ -37,7 +36,7 @@ export interface OutboundServiceOptions {
 export function outboundService(opts: OutboundServiceOptions = {}): ServiceFactory {
   return async (ctx): Promise<HarakaService> => {
     const log = ctx.log.child({ origin: 'outbound' })
-    const handle = await ctx.config.load('outbound.ini', schema(outboundConfigShape))
+    const handle = await ctx.config.load('outbound.ini', outboundConfigSchema)
     let settings: ServiceSettings = toSettings(handle.current().value, opts.hostname ?? ctx.me)
     // from start to drain, delivery follows `enabled` across reloads; null outside that window
     let delivering: boolean | null = null

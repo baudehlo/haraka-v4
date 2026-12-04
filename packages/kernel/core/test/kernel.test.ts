@@ -399,6 +399,21 @@ describe('on_error', () => {
     assert.equal(out.decidedBy?.plugin, 'next')
   })
 
+  it("a plugin's own timeout_ms is its deadline, also past the phase deadline", async () => {
+    const { kernel, txn } = setup(
+      [
+        definePlugin({
+          name: 'patient',
+          timeout_ms: 500,
+          hooks: { mail: () => new Promise<undefined>((r) => setTimeout(() => r(undefined), 30)) },
+        }),
+        definePlugin({ name: 'next', hooks: { mail: async () => accept() } }),
+      ],
+      { deadlineMs: 5 },
+    )
+    assert.equal((await kernel.decide('mail', txn, 'f')).decidedBy?.plugin, 'next')
+  })
+
   it('a per-plugin timeout under tempfail ends the phase', async () => {
     const { kernel, txn } = setup([
       definePlugin({ name: 'slow', timeout_ms: 5, hooks: { rcpt: () => new Promise(() => {}) } }),

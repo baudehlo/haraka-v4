@@ -16,7 +16,7 @@ import {
   textSink,
 } from '@haraka/core'
 import { readAdminToken } from './admin-token.ts'
-import { httpSchema, readListeners, readServices, smtpSchema, workerCount } from './config.ts'
+import { httpSchema, readListeners, readServices, readSmtpConfig, workerCount } from './config.ts'
 import { createServer } from './create-server.ts'
 import type { Server } from './server.ts'
 import { startSharedStore } from './store-service.ts'
@@ -82,9 +82,7 @@ export async function checkConfig(dir: string): Promise<string[]> {
       problems.push(`${what}: ${(err as Error).message}`)
     }
   }
-  await step('smtp.ini', async () =>
-    workerCount((await loader.load('smtp.ini', smtpSchema)).current().value.main.nodes),
-  )
+  await step('smtp.ini', async () => workerCount((await readSmtpConfig(loader)).main.nodes))
   await step('http.ini', () => loader.load('http.ini', httpSchema))
   await step('smtp.ini listeners', () => readListeners(loader))
   await step('services', () => readServices(loader))
@@ -183,7 +181,7 @@ export interface Daemon {
 
 export async function runDaemon(dir: string, log: Logger, script: string): Promise<Daemon> {
   const loader = createConfigLoader({ kind: 'directory', dir, watch: false }, log)
-  const main = (await loader.load('smtp.ini', smtpSchema)).current().value.main
+  const main = (await readSmtpConfig(loader)).main
   const workers = workerCount(main.nodes)
   if (workers > 0 && !supervisedWorker()) {
     const root = path.basename(dir) === 'config' ? path.dirname(dir) : dir

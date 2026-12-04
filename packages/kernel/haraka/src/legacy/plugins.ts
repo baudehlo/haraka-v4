@@ -31,9 +31,10 @@ export interface LegacyPlugin {
 /**
  * Loads a v3 plugin the way plugins.js does: compile, `register()`, then every `hook_<name>` method (plugins.js
  * `_register_plugin`). The install root (`HARAKA`) decides where `plugins/`, `node_modules/` and `config/` are.
+ * `timeout` (seconds) replaces v3's `plugin_timeout` file and 30 s default.
  */
-export function loadLegacyPlugin(name: string): LegacyPlugin {
-  const plugin = new Plugin(name) as unknown as LegacyPlugin & {
+export function loadLegacyPlugin(name: string, timeout?: number): LegacyPlugin {
+  const plugin = new Plugin(name, timeout) as unknown as LegacyPlugin & {
     register(): void
     register_hook(h: string, m: string): void
   }
@@ -87,6 +88,7 @@ export function legacyPluginDefinition(
   binding: PluginBinding,
 ): PluginDefinition<Record<string, never>> {
   const onError = () => binding.on_error ?? 'tempfail'
+  if (binding.timeout_ms !== undefined) plugin.timeout = binding.timeout_ms / 1000
   const runner = new HookRunner({ onError })
   const signatures = v3Hooks(legacyVerdicts)
   const hooks: Record<string, (ctx: Ctx, ...args: unknown[]) => unknown> = {}
@@ -130,6 +132,8 @@ export function legacyPluginDefinition(
     kind: 'plugin',
     name: plugin.name,
     hooks: hooks as never,
+    // v3's timeout (0: none) is the kernel deadline of this plugin's hooks too, not only of each method call
+    ...(plugin.timeout > 0 ? { timeout_ms: plugin.timeout * 1000 } : {}),
     ...(typeof plugin.shutdown === 'function'
       ? {
           setup(api) {
