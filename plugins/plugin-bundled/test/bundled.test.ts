@@ -85,7 +85,13 @@ describe('toobusy', () => {
 
 describe('status', () => {
   it('answers STATUS QUEUE and POOL commands from a local client', async () => {
-    const s = await serve(['status'])
+    // relayed, so the mail waits in the queue for outbound (none runs here) for STATUS QUEUE to list
+    fs.mkdirSync(path.join(root, 'plugins'), { recursive: true })
+    fs.writeFileSync(
+      path.join(root, 'plugins', 'relay_me.js'),
+      'exports.hook_connect = (next, connection) => { connection.relaying = true; next() }\n',
+    )
+    const s = await serve(['relay_me', 'status'])
     try {
       const c = await Client.connect(s.port)
       await c.read()

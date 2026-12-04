@@ -4,7 +4,8 @@ For developers: how the v3 code maps to v4 is in [internals-v3-to-v4.md](interna
 
 v4 runs a v3 install directory: `haraka -c /path/to/haraka` reads `config/`, loads `plugins/` and `node_modules/`, and
 delivers the v3 queue directory in place. Without a `config/services` file it runs the SMTP listeners and outbound
-delivery, as v3 did (N26); a `config/services` file lists the services to run. Most v3 plugins run unchanged on the legacy stage; the rest have native
+delivery, as v3 did (N26); a `config/services` file lists the services to run. Without the `deliver` service, inbound
+mail that no queue plugin takes gets v3's `451 Queuing declined or disabled`. Most v3 plugins run unchanged on the legacy stage; the rest have native
 ports under the same names. This page lists what changes. The per-feature table, with the test behind each row, is
 [docs/x-parity/parity.md](../../../docs/x-parity/parity.md).
 

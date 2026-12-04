@@ -385,6 +385,8 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
       if (dir === undefined) return true
       return (await dir.resolveAddress(address, signal)).type !== 'unknown'
     },
+    // a library caller that passes its own queue consumes it
+    localDelivery: serviceNames.includes('deliver') || options.queue !== undefined,
     get enqueue() {
       const q = registry.find(queueStoreRef)
       return q === undefined ? null : defaultEnqueue(q, rules)

@@ -79,7 +79,7 @@ describe('queue/lmtp', () => {
     const server: Server = await createServer({ config: { dir: cfg(), watch: false }, log: { sinks: [recordSink()] } })
     const [l] = await server.listen()
     try {
-      assert.match(await send(l?.info.port ?? 0, ['user@test.com']), /^250 2\.0\.0 Message Queued/)
+      assert.match(await send(l?.info.port ?? 0, ['user@test.com']), /^451 4\.3\.0 Queuing declined/)
     } finally {
       await server.close()
     }
@@ -128,7 +128,7 @@ describe('queue/lmtp', () => {
       })
       const [extL] = await extServer.listen()
       try {
-        assert.match(await send(extL?.info.port ?? 0, ['user@test.com']), /^250 2\.0\.0 Message Queued/)
+        assert.match(await send(extL?.info.port ?? 0, ['user@test.com']), /^451 4\.3\.0 Queuing declined/)
       } finally {
         await extServer.close()
       }

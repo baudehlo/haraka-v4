@@ -39,6 +39,11 @@ before(async () => {
     'exports.hook_helo = (next) => next()\n',
   )
   fs.writeFileSync(path.join(root, 'plugins', 'mine.js'), 'exports.hook_rcpt = (next) => next()\n')
+  // relayed, so the mail waits in the queue for outbound (none runs here) for the queue flags to list
+  fs.writeFileSync(
+    path.join(root, 'plugins', 'relay_me.js'),
+    'exports.hook_connect = (next, connection) => { connection.relaying = true; next() }\n',
+  )
   fs.writeFileSync(
     path.join(root, 'plugins', 'nat.mjs'),
     "export default { kind: 'plugin', name: 'nat', hooks: { helo() {} } }\n",
@@ -47,7 +52,7 @@ before(async () => {
     me: 'mx.test\n',
     'http.ini': '[main]\nport=0\n[admin]\ntoken=t0k3n\n',
     'smtp.ini': '[main]\nnodes=0\nhost_list=test.com\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
-    plugins: 'tls\ndata.signatures\nmine\nnpmone\nspf\nnat\n',
+    plugins: 'tls\ndata.signatures\nmine\nnpmone\nspf\nnat\nrelay_me\n',
   }
   for (const [f, t] of Object.entries(files)) fs.writeFileSync(path.join(cfg(), f), t)
   server = await createServer({ config: { dir: cfg(), watch: false }, log: { sinks: [recordSink()] } })

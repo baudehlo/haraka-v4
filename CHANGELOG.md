@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- test(smtp): cover merged replies deterministically
+- fix(smtp): 451 when nothing delivers local mail
 - fix(smtp): let relay ACL skip AUTH on submission
 - fix(legacy): pipe to old-style write streams
 - fix(legacy): load plugins/<name>/ packages

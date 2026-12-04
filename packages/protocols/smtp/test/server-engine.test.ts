@@ -316,6 +316,15 @@ describe('server engine: pipelining (RFC 2920)', () => {
     assert.deepEqual(h.errors, [])
   })
 
+  it('sends the replies one answer releases as a single write', () => {
+    const h = ready()
+    h.responder = null
+    h.push('MAIL FROM:<a@b>\r\nRCPT TO:<c@d\r\n')
+    const writes = h.engine.submit({ type: 'reply', reply: r(250, 'OK', '2.1.0') }).filter((a) => a.type === 'write')
+    assert.equal(writes.length, 1)
+    assert.match(Buffer.from((writes[0] as { bytes: Uint8Array }).bytes).toString(), /^250 2\.1\.0 OK\r\n501 /)
+  })
+
   it('flags an early talker when a non-pipelinable command is not last in its group', () => {
     const h = ready()
     h.responder = null

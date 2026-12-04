@@ -227,20 +227,20 @@ export class SmtpServerEngineImpl implements SmtpServerEngine {
     if (!hasAdjacent) return actions
     const out: Action[] = []
     let writes: Uint8Array[] = []
+    const flush = () => {
+      if (writes.length)
+        out.push({ type: 'write', bytes: writes.length === 1 ? (writes[0] as Uint8Array) : Buffer.concat(writes) })
+      writes = []
+    }
     for (const a of actions) {
       if (a.type === 'write') {
         writes.push(a.bytes)
         continue
       }
-      if (writes.length) {
-        out.push({ type: 'write', bytes: writes.length === 1 ? (writes[0] as Uint8Array) : Buffer.concat(writes) })
-        writes = []
-      }
+      flush()
       out.push(a)
     }
-    if (writes.length) {
-      out.push({ type: 'write', bytes: writes.length === 1 ? (writes[0] as Uint8Array) : Buffer.concat(writes) })
-    }
+    flush()
     return out
   }
 

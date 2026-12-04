@@ -388,4 +388,37 @@ describe('a v3 install without config/services', () => {
       fs.rmSync(root, { recursive: true, force: true })
     }
   })
+  // No local delivery runs, so v3's answer: a 250 here would leave the mail in the queue for ever
+  it('answers 451 for mail to its own domains that no queue plugin took', async () => {
+    fs.mkdirSync(work, { recursive: true })
+    const root = fs.mkdtempSync(path.join(work, 'v3-local-'))
+    fs.mkdirSync(path.join(root, 'config'))
+    const files: Record<string, string> = {
+      plugins: 'accept_rcpt\n',
+      'http.ini': '[main]\nenabled=false\n',
+      'smtp.ini': '[main]\nlisten=127.0.0.1:0\nhost_list=here.test\n',
+    }
+    for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, 'config', f), text)
+    const accept = definePlugin({ name: 'accept_rcpt', hooks: { rcpt: () => ({ action: 'accept' }) } })
+    const s = await createServer({
+      config: { dir: path.join(root, 'config') },
+      plugins: [accept],
+      log: { sinks: [recordSink()] },
+    })
+    try {
+      const [mx] = await s.listen()
+      const c = await Client.connect(mx?.info.port ?? 0)
+      await c.read()
+      await c.send('EHLO c.test')
+      await c.send('MAIL FROM:<a@src.test>')
+      assert.match(await c.send('RCPT TO:<b@here.test>'), /^250 /)
+      await c.send('DATA')
+      c.write('Subject: local\r\n\r\nbody\r\n.\r\n')
+      assert.match(await c.read(), /^451 4\.3\.0 Queuing declined or disabled/)
+      await c.send('QUIT')
+    } finally {
+      await s.close()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
 })

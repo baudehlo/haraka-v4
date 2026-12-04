@@ -194,7 +194,7 @@ describe('queue/smtp_forward', () => {
     const a = await sink()
     const s = await serve(`host=127.0.0.1\nport=${a.port}\n`, ['wants_other', 'queue/smtp_forward'])
     try {
-      assert.match(last(await send(s.port, {})), /^250 2\.0\.0 Message Queued/)
+      assert.match(last(await send(s.port, {})), /^451 4\.3\.0 Queuing declined/)
       assert.equal(a.messages.length, 0)
     } finally {
       await s.stop()
@@ -271,7 +271,7 @@ describe('queue/smtp_forward, fall-through', () => {
     }
     const none = await serve('check_recipient=false\n')
     try {
-      assert.match(last(await send(none.port, {})), /^250 2\.0\.0 Message Queued/)
+      assert.match(last(await send(none.port, {})), /^451 4\.3\.0 Queuing declined/)
     } finally {
       await none.stop()
     }
