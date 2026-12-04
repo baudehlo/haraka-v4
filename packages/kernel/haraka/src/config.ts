@@ -140,6 +140,8 @@ function endpoint(text: string, port: number): { host: string; port: number } {
   return { host, port: m[2] === undefined ? port : Number(m[2]) }
 }
 
+const V3_SUBMISSION_PORTS = [587, 465]
+
 /**
  * v3's `[main] listen` (comma-separated), `port`/`listen_host`, and `smtps_port` (implicit TLS on that port), when
  * smtp.ini has no `[listener:*]` section. Named `smtp`, then `smtp-2`, … in listen order.
@@ -154,7 +156,14 @@ function v3Listeners(main: Record<string, unknown>): [string, Record<string, unk
   const smtps = Number(main.smtps_port ?? 465)
   return addrs.map((a, i) => [
     i === 0 ? 'smtp' : `smtp-${i + 1}`,
-    { host: a.host, port: a.port, auth: 'optional', ...(a.port === smtps ? { tls: 'implicit' } : {}) },
+    {
+      host: a.host,
+      port: a.port,
+      // v3 refused MAIL on 587 and 465 until the session relayed (connection.js cmd_mail) and had no sender check
+      auth: V3_SUBMISSION_PORTS.includes(a.port) ? 'required' : 'optional',
+      sender_check: false,
+      ...(a.port === smtps ? { tls: 'implicit' } : {}),
+    },
   ])
 }
 
@@ -186,10 +195,15 @@ export async function readMe(loader: ConfigLoader): Promise<string> {
   return typeof me === 'string' && me.trim() !== '' ? me.trim() : os.hostname()
 }
 
-/** `config/services`: which service factories to compose, in order (like config/plugins). */
-export async function readServices(loader: ConfigLoader): Promise<readonly string[]> {
+/**
+ * `config/services`: which service factories to compose, in order (like config/plugins). Without it a daemon runs
+ * v3's pair, the SMTP listeners and outbound delivery of the queue; library mode has no queue unless given one, so
+ * only `smtp`.
+ */
+export async function readServices(loader: ConfigLoader, daemon = true): Promise<readonly string[]> {
   const list = (await loader.raw('services', 'list')) as readonly string[] | null | undefined
-  return list?.length ? list : ['smtp']
+  if (list?.length) return list
+  return daemon ? ['smtp', 'outbound'] : ['smtp']
 }
 
 /** `nodes` → worker count: `0` single process, `cpus` one per CPU. */

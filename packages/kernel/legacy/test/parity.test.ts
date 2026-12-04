@@ -241,6 +241,25 @@ describe('bundled v3 plugins, unchanged, through createServer', () => {
     }
   })
 
+  it('process_title in a worker answers every session and titles the worker with its own counters', async () => {
+    const title = process.title
+    const send = process.send
+    // a supervised worker always has the IPC channel the plugin's timer reports on; the test runner gives none
+    process.send = () => true
+    process.env.HARAKA_WORKER = '1'
+    const s = await serve(['rcpt_to.in_host_list', 'process_title', 'parity_capture'])
+    try {
+      assert.equal(last(await session(s.port, {})), '250 2.0.0 captured')
+      await waitFor(() => /^Haraka \(worker\) cn=1 /.test(process.title), 'the worker title')
+      assert.match(process.title, / msgs=1\/1 /)
+    } finally {
+      await s.stop()
+      delete process.env.HARAKA_WORKER
+      process.send = send
+      process.title = title
+    }
+  })
+
   it('queue/qmail-queue pipes the message and the envelope to qmail-queue', async () => {
     const out = path.join(root, 'qmail')
     fs.mkdirSync(out)

@@ -199,8 +199,9 @@ kinds with typed decisions (`packages/kernel/core/src/hooks.ts`, `decision.ts`; 
 - Loading: `config/plugins` is parsed by `parsePluginsFile` (`packages/kernel/core/src/loader/plugins-file.ts`); old names are
   redirected by `renameV3Plugins` with v3's `deprecated:319` table (`packages/kernel/legacy/src/renamed.ts`, P22). Each line
   resolves to a native definition (built-ins and `@haraka/plugin-bundled` win, S28, P2) or a v3 plugin found in
-  `plugins/`, `node_modules`, then v3.4.2's bundled plugins shipped in `packages/kernel/legacy/plugins/` (P1, P8). An install's
-  own `plugins/<name>` file wins over a built-in (P13).
+  `plugins/` (a file or a package directory), `node_modules` (Node's resolution from the root), then v3.4.2's bundled
+  plugins shipped in `packages/kernel/legacy/plugins/` (P1, P8). An install's own `plugins/<name>` file or package
+  directory wins over a built-in (P13).
 - v3 `Plugin` (`plugins.js:22`: `_get_plugin_path`, `_compile` in a `vm` context, `register_hook`, `inherits`,
   `<name>.timeout` by `get_timeout:256`) → `packages/kernel/legacy/src/plugin.ts` (`Plugin`, `loadAndCompile`). `this.config`
   is the real haraka-config package. A plain plugin that requires a v3 core dependency gets `@haraka/legacy`'s copy

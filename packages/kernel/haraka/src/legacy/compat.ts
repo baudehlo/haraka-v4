@@ -130,7 +130,8 @@ export class LegacyMessageStream {
           len.writeUInt32BE(chunk.length)
           dest.write(len)
         }
-        if (!dest.write(chunk)) await new Promise((resolve) => dest.once('drain', resolve))
+        // only `false` means full (Node's pipe): old-style streams return undefined and never emit 'drain'
+        if (dest.write(chunk) === false) await new Promise((resolve) => dest.once('drain', resolve))
       }
       this.#piping.delete(dest)
       if (options.clamd_style) dest.write(Buffer.alloc(4))

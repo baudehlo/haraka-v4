@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import dgram from 'node:dgram'
+import { EventEmitter } from 'node:events'
 import { Resolver } from 'node:dns/promises'
 import { PassThrough, Writable } from 'node:stream'
 import { describe, it } from 'node:test'
 import { createConfigLoader } from '@haraka/config'
+import { waitFor } from '@haraka/testing'
 import { accept, createLogger, disconnect, reject, reply, tempfail, textSink } from '@haraka/core'
 import constants from 'haraka-constants'
 import { adminCoreRoutes, adminMount } from '../src/admin.ts'
@@ -356,6 +358,19 @@ describe('legacy header and message_stream views', () => {
     new LegacyMessageStream(() => big).pipe(slow)
     await finished
     assert.ok(seen > 200_000)
+    // an old-style destination (haraka-plugin-dkim's DKIMSignStream): write() returns undefined and never emits
+    // 'drain'; only `false` means full, as in Node's pipe
+    const written: Buffer[] = []
+    let oldEnded = false
+    const oldStyle = Object.assign(new EventEmitter(), {
+      write: (c: Buffer) => void written.push(Buffer.from(c)),
+      end: () => {
+        oldEnded = true
+      },
+    })
+    new LegacyMessageStream(() => big).pipe(oldStyle as unknown as Writable)
+    await waitFor(() => oldEnded, 'the old-style stream to end', { timeoutMs: 2000 })
+    assert.equal(Buffer.concat(written).length, 200_010)
     const stopped = new PassThrough()
     ms.pipe(stopped)
     ms.unpipe(stopped).unpipe()
@@ -506,7 +521,8 @@ describe('metrics, dns, notes, routes, config helpers', () => {
     await assert.rejects(readListeners(loader), /listener:a/)
     const empty = createConfigLoader({ kind: 'objects', objects: {}, env: false }, log)
     assert.ok((await readMe(empty)).length > 0)
-    assert.deepEqual(await readServices(empty), ['smtp'])
+    assert.deepEqual(await readServices(empty), ['smtp', 'outbound'])
+    assert.deepEqual(await readServices(empty, false), ['smtp'])
     assert.deepEqual(
       (await readListeners(empty)).map((l) => [l.name, l.port]),
       [['smtp', 25]],
@@ -515,6 +531,21 @@ describe('metrics, dns, notes, routes, config helpers', () => {
       readListeners(createConfigLoader({ kind: 'objects', objects: { smtp: { main } }, env: false }, log)).then((ls) =>
         ls.map((l) => [l.name, l.host, l.port, l.tls]),
       )
+    // v3 refused MAIL on 587 and 465 until the session relayed (Haraka 3.4.2 connection.js cmd_mail); no sender check
+    const auth = await readListeners(
+      createConfigLoader(
+        { kind: 'objects', objects: { smtp: { main: { listen: '[::0]:25,[::0]:587,[::0]:465' } } }, env: false },
+        log,
+      ),
+    )
+    assert.deepEqual(
+      auth.map((l) => [l.port, l.auth, l.sender_check]),
+      [
+        [25, 'optional', false],
+        [587, 'required', false],
+        [465, 'required', false],
+      ],
+    )
     assert.deepEqual(await v3({ listen: '127.0.0.1:2525, [::0]:465 ,mx.example' }), [
       ['smtp', '127.0.0.1', 2525, 'starttls'],
       ['smtp-2', '::', 465, 'implicit'],

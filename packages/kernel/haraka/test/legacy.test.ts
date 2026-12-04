@@ -234,3 +234,51 @@ describe('v3 plugins through the real server (legacy stage, 00 §5)', () => {
     assert.match(checking, /^\[INFO\] \[[0-9A-F-]+\.\d+\] \[old_policy\] checking x@example\.com$/)
   })
 })
+
+describe('v3 plugin layouts: plugins/<name>/package.json and a node_modules above the root', () => {
+  it("loads a package in plugins/ by its main, before a built-in of that name, and Node's resolution", async () => {
+    const work = path.join(import.meta.dirname, '..', '..', '..', '..', '.work')
+    fs.mkdirSync(work, { recursive: true })
+    const top = fs.mkdtempSync(path.join(work, 'layout-'))
+    const root = path.join(top, 'app')
+    const files: Record<string, string> = {
+      // a built-in's name: the install's own package wins, as an own plugins/<name>.js does
+      'app/plugins/rspamd/package.json': '{"name":"rspamd-site","main":"dist/index.js"}',
+      'app/plugins/rspamd/dist/index.js': `exports.hook_rcpt = function (next, connection, params) {
+  if (params[0].user === 'dir') return next(DENY, 'dir package says no')
+  next()
+}`,
+      // a workspace hoists the npm plugin above the install root
+      'node_modules/haraka-plugin-hoisted/package.json': '{"name":"haraka-plugin-hoisted","main":"index.js"}',
+      'node_modules/haraka-plugin-hoisted/index.js': `exports.hook_rcpt = function (next, connection, params) {
+  if (params[0].user === 'hoisted') return next(DENY, 'hoisted package says no')
+  next()
+}`,
+      'app/config/plugins': 'rspamd\nhoisted\n',
+      'app/config/http.ini': '[main]\nenabled=false\n',
+      'app/config/smtp.ini': '[main]\nhost_list=example.com\n[listener:mx]\nhost=127.0.0.1\nport=0\ntls=none\n',
+    }
+    for (const [f, src] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(top, f)), { recursive: true })
+      fs.writeFileSync(path.join(top, f), src)
+    }
+    process.env.HARAKA = root
+    process.env.HARAKA_TEST_ROOT = root
+    const server = await createServer({ config: { dir: path.join(root, 'config') }, log: { sinks: [recordSink()] } })
+    try {
+      const [listener] = await server.listen()
+      const c = await Client.connect(listener?.info.port ?? 0)
+      await c.read()
+      await c.send('EHLO client.test')
+      await c.send('MAIL FROM:<a@b.test>')
+      assert.equal(await c.send('RCPT TO:<dir@example.com>'), '550 5.7.1 dir package says no')
+      assert.equal(await c.send('RCPT TO:<hoisted@example.com>'), '550 5.7.1 hoisted package says no')
+      await c.send('QUIT')
+    } finally {
+      await server.close()
+      delete process.env.HARAKA
+      delete process.env.HARAKA_TEST_ROOT
+      fs.rmSync(top, { recursive: true, force: true })
+    }
+  })
+})

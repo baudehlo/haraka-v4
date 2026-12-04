@@ -8,7 +8,10 @@ import https from 'node:https'
 import { pathToFileURL } from 'node:url'
 import { after, before, describe, it } from 'node:test'
 import { createServiceRef } from '@haraka/core'
+import { waitFor } from '@haraka/testing'
 import { createInProcessNotifier, createMemoryBlobStore, createMemoryDriver, storeServiceRef } from '@haraka/store'
+import { startSink } from '../../../../conformance/outbound/sink.ts'
+import { definePlugin } from '../src/define.ts'
 import { createServer } from '../src/create-server.ts'
 import type { Server } from '../src/server.ts'
 import { Client, recordSink } from './support.ts'
@@ -344,5 +347,45 @@ describe('createServer failures and library-mode stores', () => {
     await s.close()
     assert.equal(s.health().live, false)
     void storeServiceRef
+  })
+})
+
+describe('a v3 install without config/services', () => {
+  it('composes smtp and outbound, as v3 ran both: relayed mail is delivered', async () => {
+    fs.mkdirSync(work, { recursive: true })
+    const root = fs.mkdtempSync(path.join(work, 'v3-services-'))
+    const sink = await startSink()
+    const relay = definePlugin({ name: 'relay_all', hooks: { connect: (ctx) => void ctx.session.setRelaying(true) } })
+    const files: Record<string, string> = {
+      plugins: 'relay_all\n',
+      'http.ini': '[main]\nenabled=false\n',
+      'smtp.ini': '[main]\nlisten=127.0.0.1:0\n',
+      'outbound.ini': `[main]\npoll=50ms\n[tls]\nmode=none\n[relay]\nhost=127.0.0.1\nport=${sink.port}\n`,
+    }
+    fs.mkdirSync(path.join(root, 'config'))
+    for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(root, 'config', f), text)
+    const s = await createServer({
+      config: { dir: path.join(root, 'config') },
+      plugins: [relay],
+      log: { sinks: [recordSink()] },
+    })
+    try {
+      const [mx] = await s.listen()
+      const c = await Client.connect(mx?.info.port ?? 0)
+      await c.read()
+      await c.send('EHLO c.test')
+      await c.send('MAIL FROM:<a@src.test>')
+      assert.match(await c.send('RCPT TO:<b@far.test>'), /^250 /)
+      await c.send('DATA')
+      c.write('Subject: relayed\r\n\r\nbody\r\n.\r\n')
+      assert.match(await c.read(), /^250 /)
+      await c.send('QUIT')
+      const got = await waitFor(() => sink.messages[0], 'the relayed message')
+      assert.deepEqual(got.to, ['b@far.test'])
+    } finally {
+      await s.close()
+      await sink.close()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 })

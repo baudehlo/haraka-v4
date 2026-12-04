@@ -617,7 +617,9 @@ export class OutboundRunner {
         rcpt: e.rcpt,
         reply: e.reply,
         ...(remote && { remoteMta: e.host }),
-        ...(remote && !ok(e.reply) && { diagnostic: e.reply }),
+        // a local reason (a get_mx refusal, DNS, a connection failure) is the sender's only clue, so it is reported
+        // too; without Remote-MTA it names no peer (N25)
+        ...(!ok(e.reply) && { diagnostic: e.reply }),
       }
     })
     return queueDsn(this.#o, item, action, subjects, now)

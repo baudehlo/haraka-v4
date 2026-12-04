@@ -28,7 +28,10 @@ export interface DsnSubject {
   readonly rcpt: QueueRecipient
   readonly reply: Reply
   readonly remoteMta?: string
-  /** The reply of the server (or delivery step) that refused or accepted the message, for Diagnostic-Code. */
+  /**
+   * The reply that refused or accepted the message (the peer's, the delivery step's or this server's), for
+   * Diagnostic-Code.
+   */
   readonly diagnostic?: Reply
 }
 

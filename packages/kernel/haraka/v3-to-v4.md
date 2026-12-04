@@ -3,7 +3,8 @@
 For developers: how the v3 code maps to v4 is in [internals-v3-to-v4.md](internals-v3-to-v4.md).
 
 v4 runs a v3 install directory: `haraka -c /path/to/haraka` reads `config/`, loads `plugins/` and `node_modules/`, and
-delivers the v3 queue directory in place. Most v3 plugins run unchanged on the legacy stage; the rest have native
+delivers the v3 queue directory in place. Without a `config/services` file it runs the SMTP listeners and outbound
+delivery, as v3 did (N26); a `config/services` file lists the services to run. Most v3 plugins run unchanged on the legacy stage; the rest have native
 ports under the same names. This page lists what changes. The per-feature table, with the test behind each row, is
 [docs/x-parity/parity.md](../../../docs/x-parity/parity.md).
 
@@ -22,8 +23,10 @@ ports under the same names. This page lists what changes. The per-feature table,
 |---|---|
 | A plugin bundled with v3 (`block_me`, `tarpit`, `delay_deny`, `queue/qmail-queue`, …) | Runs unchanged from the copy v4 ships, or from a native port of the same name and config file |
 | A copy of a bundled plugin in your own `plugins/` dir | Your copy wins, as in v3 |
-| An npm plugin (`haraka-plugin-*`, scoped packages) | Loads from `node_modules` on the legacy stage. All plugins installed with v3 3.4.2 behave as in v3 (one exception, below) |
+| A package directory `plugins/<name>/` (`package.json` with `main`, e.g. a TypeScript build in `dist/`) | Loads by its `main`, as in v3, and wins over a built-in of that name |
+| An npm plugin (`haraka-plugin-*`, scoped packages) | Loads on the legacy stage, found as Node finds packages from the install root (a workspace's hoisted `node_modules`, `NODE_PATH`); so do the bases it `inherits()`. All plugins installed with v3 3.4.2 behave as in v3 (one exception, below) |
 | `spf`, `dkim`, `rspamd` | Native checks of those names. `dkim` verifies only: add `dkim_sign` to sign (dkim_sign.ini, keys in `config/dkim/<domain>/<selector>.pem`) |
+| `process_title` | Runs unchanged. With `nodes` > 0 each worker's title shows that worker's counters; the supervisor runs no plugins, so it has no title and no totals (use `/api/v1/metrics`; N23) |
 | `clamd` | Still runs as the npm plugin; v4 also has the native `clamav` check |
 | `auth/flat_file` | Native: your `[users]` log in unchanged. PLAIN and LOGIN need TLS first (see below). Like every auth plugin it provides the server's SASL service, so use one auth plugin, or `@haraka/auth`, per server |
 | `queue/smtp_forward`, `queue/smtp_proxy`, `queue/lmtp` | Native ports reading the same ini files |
@@ -59,6 +62,11 @@ The differential run found three third-party plugins that crash with their defau
 | Replies | no enhanced status codes | RFC 3463 codes (`250 2.1.0 …`); the 250 after DATA no longer carries the queue id in parentheses |
 | AUTH PLAIN/LOGIN | offered on private networks without TLS (flat_file) | only after TLS, everywhere |
 
+**Bounces are RFC 3464 reports.** `config/outbound.bounce_message` is not read. The report gives each recipient
+with the reason, as v3's `Reason:` line did (`<rcpt>: 550 No MX for example.com`), and the same reply in
+`Diagnostic-Code`; a refusal from the remote server names it in `Remote-MTA` (N25). A legacy get_mx DENY bounces as
+`No MX for <domain>`, as in v3.
+
 **IMAP URLAUTH is off and BURL is not offered** (N16): `imap.ini [extensions] urlauth=true` turns URLAUTH on.
 
 **Passwords never reach plugin notes.** v3 set `connection.notes.auth_passwd`; v4 does not. The native
@@ -79,7 +87,7 @@ for every plugin is smtp.ini `[main] plugin_timeout` (30 s); `timeout_ms=` on a 
 
 | v3 | v4 |
 |---|---|
-| `smtp.ini [main] listen=ip:port,…`, `port`, `listen_host`, `smtps_port` | read as before when smtp.ini has no `[listener:<name>]` section: listeners `smtp`, `smtp-2`, …; the `smtps_port` one uses implicit TLS. New installs use `[listener:<name>] host=, port=, tls=none\|starttls\|implicit, auth=` (names scope plugins: `[listener:submission]` in config/plugins) |
+| `smtp.ini [main] listen=ip:port,…`, `port`, `listen_host`, `smtps_port` | read as before when smtp.ini has no `[listener:<name>]` section: listeners `smtp`, `smtp-2`, …; the `smtps_port` one uses implicit TLS. Ports 587 and 465 require AUTH before MAIL, as in v3, now answered `530 5.7.0` (v3: `550`); a session a plugin made relaying (a `relay` ACL) must also AUTH there, which v3 did not ask (N24). `[listener:<name>]` sections set `auth` per listener (`optional` accepts mail without AUTH). New installs use `[listener:<name>] host=, port=, tls=none\|starttls\|implicit, auth=` (names scope plugins: `[listener:submission]` in config/plugins) |
 | `smtp.ini [main] nodes` (default 1) | `nodes` (default 0: one process; `N`; `cpus`) |
 | `smtp.ini [main] inactivity_timeout` (s) | `[main] idle_timeout` (`5m`) |
 | `config/plugin_timeout` | `smtp.ini [main] plugin_timeout` (legacy plugins still read the file) |

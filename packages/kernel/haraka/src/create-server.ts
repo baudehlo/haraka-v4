@@ -218,7 +218,7 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const httpCfg = (await loader.load('http.ini', httpSchema)).current().value
   const me = await readMe(loader)
   const listenerConfigs = await readListeners(loader)
-  const serviceNames = await readServices(loader)
+  const serviceNames = await readServices(loader, root !== null)
 
   // --- services
   const registry = new ServiceRegistry()
@@ -292,8 +292,11 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     worker,
   }
   const legacyServer = legacyRegistry.server as Record<string, any>
-  // v3 sets server.cluster only in cluster mode; v4 plugin processes are always workers, never the primary
-  legacyServer.cluster = worker === 0 ? undefined : { isPrimary: false, isMaster: false, worker: { id: worker } }
+  // v3 sets server.cluster only in cluster mode; v4 plugin processes are always workers, never the primary. A v3 worker
+  // reported to plugins in the primary (process_title's counters); v4's supervisor runs no plugins, so nothing listens
+  // and `send` drops the message (decision N23)
+  legacyServer.cluster =
+    worker === 0 ? undefined : { isPrimary: false, isMaster: false, worker: { id: worker, send: () => true } }
   legacyLogger.add_log_methods(legacyServer, 'server')
   bindLegacy(server, { connection: legacyServer as never })
   const sessionOf = new WeakMap<object, SmtpSession>()
@@ -303,10 +306,13 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
   const v3XclientHosts = ((await loader.raw('xclient.hosts', 'list')) ?? []) as readonly string[]
   const configOf = pluginConfig(loader)
   const pluginRoot = root ?? process.cwd()
-  // the embedder's plugins and the install's own plugins/<name> files: v3 names and built-ins never shadow them
+  // the embedder's plugins and the install's own plugins/<name> files and packages: v3 names and built-ins never
+  // shadow them
   const ownPlugin = (name: string) =>
     (options.plugins ?? []).some((d) => d.name === name) ||
-    ['.ts', '.mjs', '.js'].some((ext) => fs.existsSync(path.join(pluginRoot, 'plugins', `${name}${ext}`)))
+    ['.ts', '.mjs', '.js', '/package.json'].some((ext) =>
+      fs.existsSync(path.join(pluginRoot, 'plugins', `${name}${ext}`)),
+    )
   const file = renameV3Plugins(parsePluginsFile(pluginsText), (text) => boot.notice(text), ownPlugin)
   const loaded = await loadPlugins({
     file,
