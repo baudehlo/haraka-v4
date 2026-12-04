@@ -70,6 +70,7 @@ describe('Spool', () => {
     for (let off = 0; off < data.length; off += 7777) s.write(data.subarray(off, off + 7777))
     assert.equal(s.size, data.length)
     assert.deepEqual(await all(s.read(10, FRAME * 2 + 5)), data.subarray(10, FRAME * 2 + 5))
+    assert.deepEqual(await all(s.read(FRAME * 3, data.length)), data.subarray(FRAME * 3), 'the frame still filling')
     await s.end()
     assert.equal(s.backlog, 0)
     assert.deepEqual(fs.readdirSync(d), [], 'no name on disk')
@@ -125,6 +126,28 @@ describe('Spool', () => {
         s.write(randomBytes(FRAME * 2))
         await assert.rejects(s.end())
         assert.equal(s.backlog, 0)
+        await s.close()
+      },
+    )
+  })
+
+  it('reports a short write', async () => {
+    const realOpen = spoolFiles.open
+    await withOpen(
+      async (d) => {
+        const real = await realOpen(d)
+        return new Proxy(real, {
+          get(target, prop) {
+            if (prop === 'writev') return async () => ({ bytesWritten: 1, buffers: [] })
+            const v = Reflect.get(target, prop)
+            return typeof v === 'function' ? v.bind(target) : v
+          },
+        })
+      },
+      async () => {
+        const s = new Spool(dir())
+        s.write(randomBytes(FRAME))
+        await assert.rejects(s.end(), /short write \(1 of 65552 bytes\)/)
         await s.close()
       },
     )
@@ -231,6 +254,7 @@ describe('MessageBody spooled', () => {
     await b.dispose()
     // spooling off (v3 spool_after = -1): the chunk is refused
     const never = new MessageBody(undefined, { after: -1, dir: '' }, budget)
+    await never.drained(0)
     assert.equal(never.push(Buffer.from('x'.repeat(90))), true)
     assert.equal(never.push(Buffer.from('x'.repeat(20))), false)
     await never.dispose()

@@ -39,7 +39,7 @@ export class Spool {
   readonly #key = randomBytes(32)
   readonly #file: Promise<FileHandle>
   /** Sealed frames waiting for the writer, in order, with their plaintext for readers that get there first. */
-  readonly #queued = new Map<number, { plain: Buffer; sealed: Buffer }>()
+  readonly #queued = new Map<number, { plain: Buffer; sealed: Buffer[] }>()
   #partial = Buffer.allocUnsafe(FRAME)
   #partialLen = 0
   #frames = 0
@@ -130,13 +130,15 @@ export class Spool {
     const { bytesRead } = await (await this.#file).read(sealed, 0, len + TAG, f * SLOT)
     const d = createDecipheriv('aes-256-gcm', this.#key, nonce(f), { authTagLength: TAG })
     d.setAuthTag(sealed.subarray(len, bytesRead))
-    return Buffer.concat([d.update(sealed.subarray(0, len)), d.final()])
+    const plain = d.update(sealed.subarray(0, len))
+    d.final()
+    return plain
   }
 
   #seal(): void {
     const plain = this.#partial.subarray(0, this.#partialLen)
     const c = createCipheriv('aes-256-gcm', this.#key, nonce(this.#frames))
-    const sealed = Buffer.concat([c.update(plain), c.final(), c.getAuthTag()])
+    const sealed = [c.update(plain), c.final(), c.getAuthTag()]
     this.#queued.set(this.#frames++, { plain, sealed })
     this.#partial = Buffer.allocUnsafe(FRAME)
     this.#partialLen = 0
@@ -157,7 +159,7 @@ export class Spool {
       const [first] = this.#queued.keys() as MapIterator<number>
       const batch: number[] = []
       for (let f = first as number; batch.length < BATCH && this.#queued.has(f); f++) batch.push(f)
-      const parts = batch.map((f) => (this.#queued.get(f) as { sealed: Buffer }).sealed)
+      const parts = batch.flatMap((f) => (this.#queued.get(f) as { sealed: Buffer[] }).sealed)
       const total = parts.reduce((n, p) => n + p.length, 0)
       const { bytesWritten } = await file.writev(parts, (first as number) * SLOT)
       if (bytesWritten !== total) throw new Error(`spool: short write (${bytesWritten} of ${total} bytes)`)
