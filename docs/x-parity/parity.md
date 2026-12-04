@@ -22,7 +22,7 @@ in the OS temp dir), `plugins/plugin-bundled/test/*.test.ts` (native ports, also
 | `data.signatures` | runs unchanged | parity.test.ts: 550 on a signature |
 | `delay_deny` | runs unchanged | parity.test.ts: an EHLO refusal is held until `rcpt_ok`. Needed the `deny` hook params fix (P10) |
 | `prevent_credential_leaks` | native `prevent_credential_leaks` | flat-file.test.ts: after AUTH PLAIN or LOGIN, a text part (any transfer encoding, charset, inside an attached message) holding the login and password gets 550. The password stays inside the session (`Session.credentials`, P15); the v3 file, when an install keeps its own copy, still reads `notes.auth_passwd`, which v4 leaves unset |
-| `process_title` | runs unchanged | parity.test.ts: `Haraka cn=… msgs=…`. `out=` shows the legacy shim's counter, not the v4 queue |
+| `process_title` | runs unchanged | parity.test.ts: `Haraka cn=… msgs=…`, in a worker `Haraka (worker) cn=…` with that worker's counters (N23). `out=` shows the legacy shim's counter, not the v4 queue |
 | `profile` | native: notice | Obsolete (`v8-profiler`); use `node --cpu-prof` |
 | `rcpt_to.host_list_base` | runs unchanged | Base of `in_host_list`; `inherits()` finds it in the bundled dir |
 | `rcpt_to.in_host_list` | runs unchanged | parity.test.ts: `host_list`, `host_list_regex`, relaying local sender, `host_list.anti_spoof`. Native equivalent: smtp.ini `host_list`, or the directory's domains |

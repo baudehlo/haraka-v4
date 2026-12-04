@@ -5,3 +5,4 @@ Add under Unreleased (each entry < 50 chars, Conventional Commit, imperative moo
 - `fix(legacy): pipe to old-style write streams`
 - `fix(legacy): load plugins/<name>/ packages`
 - `fix(legacy): resolve npm plugins as Node does`
+- `fix(legacy): run process_title in workers`

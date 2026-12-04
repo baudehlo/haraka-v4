@@ -292,8 +292,11 @@ async function bootServer(options: CreateServerOptions, teardown: (() => unknown
     worker,
   }
   const legacyServer = legacyRegistry.server as Record<string, any>
-  // v3 sets server.cluster only in cluster mode; v4 plugin processes are always workers, never the primary
-  legacyServer.cluster = worker === 0 ? undefined : { isPrimary: false, isMaster: false, worker: { id: worker } }
+  // v3 sets server.cluster only in cluster mode; v4 plugin processes are always workers, never the primary. A v3 worker
+  // reported to plugins in the primary (process_title's counters); v4's supervisor runs no plugins, so nothing listens
+  // and `send` drops the message (decision N23)
+  legacyServer.cluster =
+    worker === 0 ? undefined : { isPrimary: false, isMaster: false, worker: { id: worker, send: () => true } }
   legacyLogger.add_log_methods(legacyServer, 'server')
   bindLegacy(server, { connection: legacyServer as never })
   const sessionOf = new WeakMap<object, SmtpSession>()
