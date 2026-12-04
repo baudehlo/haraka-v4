@@ -35,7 +35,7 @@ async function bytesOf(contents: unknown, dotStuffed: boolean): Promise<Buffer> 
   >
   if (stream.get_data) {
     const get = stream.get_data.bind(stream)
-    return new Promise((resolve) => get({ dot_stuffed: dotStuffed }, resolve))
+    return new Promise((resolve) => get({ dot_stuffed: !dotStuffed }, resolve))
   }
   const chunks: (Uint8Array | string)[] = []
   for await (const c of stream) chunks.push(c)

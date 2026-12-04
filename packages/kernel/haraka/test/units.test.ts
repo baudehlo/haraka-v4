@@ -290,6 +290,31 @@ describe('legacy header and message_stream views', () => {
     assert.deepEqual(h.get('injected'), [])
   })
 
+  // haraka-message-stream 2.x options as v3 smtp_client uses them (GHSA-g5rr-3jv6-cjvv): `dot_stuffed: false` keeps
+  // the SMTP stuffing and `ending_dot` always stuffs, so a content line "." never ends DATA at the next hop
+  it('dot-stuffs for SMTP under the v3 pipe options', async () => {
+    const ms = new LegacyMessageStream(() => bodyOf('S: 1\r\n\r\n.\r\n.y\r\n'))
+    const piped = async (o: object) => {
+      const sink = new PassThrough()
+      const chunks: Buffer[] = []
+      sink.on('data', (c: Buffer) => chunks.push(c))
+      const ended = new Promise((resolve) => sink.on('end', resolve))
+      ms.pipe(sink, { skip_headers: true, ...o })
+      await ended
+      return Buffer.concat(chunks).toString()
+    }
+    const data = (o: object) =>
+      new Promise<string>((resolve) => ms.get_data({ skip_headers: true, ...o }, (b: Buffer) => resolve(b.toString())))
+    assert.equal(await piped({ dot_stuffed: false, ending_dot: true }), '..\r\n..y\r\n.\r\n')
+    assert.equal(await piped({ dot_stuffed: true, ending_dot: true }), '..\r\n..y\r\n.\r\n')
+    assert.equal(await piped({ ending_dot: true }), '..\r\n..y\r\n.\r\n')
+    assert.equal(await data({ dot_stuffed: false }), '..\r\n..y\r\n')
+    assert.equal(await data({ dot_stuffing: true }), '..\r\n..y\r\n')
+    assert.equal(await data({ dot_stuffed: true }), '.\r\n.y\r\n')
+    assert.equal(await data({ dot_stuffed: true, dot_stuffing: true }), '.\r\n.y\r\n')
+    assert.equal(await data({}), '.\r\n.y\r\n')
+  })
+
   it('pipes and buffers the body with v3 options', async () => {
     const b = bodyOf('S: 1\r\n\r\nl1\r\n.l2\r\n')
     const ms = new LegacyMessageStream(() => b)

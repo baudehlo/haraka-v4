@@ -96,7 +96,9 @@ interface PipeOptions {
 
 const streamOptions = (o: PipeOptions = {}) => ({
   lineEndings: o.line_endings === '\n' ? ('lf' as const) : ('crlf' as const),
-  dotStuffed: o.dot_stuffed === true || o.dot_stuffing === true,
+  // haraka-message-stream 2.x keeps the body as received, stuffed: `dot_stuffed: true` (the default) unstuffs it,
+  // `ending_dot` keeps the stuffing; `dot_stuffing` is the pre-3.1 name with the inverse meaning
+  dotStuffed: o.ending_dot === true || (o.dot_stuffed === undefined ? o.dot_stuffing === true : !o.dot_stuffed),
   endingDot: o.ending_dot === true,
   skipHeaders: o.skip_headers === true,
 })
