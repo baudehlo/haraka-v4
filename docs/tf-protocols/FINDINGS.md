@@ -69,3 +69,6 @@ Both answer correctly inside the window, where every test now runs.
 
 - The area's tests with `Date` shifted (an `--import` that offsets `Date.now()` and `new Date()`) by 30, 400, 900
   days and 5 years, and under `TZ=Pacific/Kiritimati` and `TZ=America/St_Johns`.
+- The 41 changed test files plus the tests of the changed kits (751 tests): 20 runs, 10 runs with 12 busy-loop
+  processes on 12 cores, once in `ubuntu:24.04` (Node 24.23, `--cpus 2`); `npm run ci` on macOS. The machine also
+  carried the other branches' test runs (load average up to 160) during the first 20 runs.
