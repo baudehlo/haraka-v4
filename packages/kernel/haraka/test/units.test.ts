@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import dgram from 'node:dgram'
+import { EventEmitter } from 'node:events'
 import { Resolver } from 'node:dns/promises'
 import { PassThrough, Writable } from 'node:stream'
 import { describe, it } from 'node:test'
 import { createConfigLoader } from '@haraka/config'
+import { waitFor } from '@haraka/testing'
 import { accept, createLogger, disconnect, reject, reply, tempfail, textSink } from '@haraka/core'
 import constants from 'haraka-constants'
 import { adminCoreRoutes, adminMount } from '../src/admin.ts'
@@ -356,6 +358,19 @@ describe('legacy header and message_stream views', () => {
     new LegacyMessageStream(() => big).pipe(slow)
     await finished
     assert.ok(seen > 200_000)
+    // an old-style destination (haraka-plugin-dkim's DKIMSignStream): write() returns undefined and never emits
+    // 'drain'; only `false` means full, as in Node's pipe
+    const written: Buffer[] = []
+    let oldEnded = false
+    const oldStyle = Object.assign(new EventEmitter(), {
+      write: (c: Buffer) => void written.push(Buffer.from(c)),
+      end: () => {
+        oldEnded = true
+      },
+    })
+    new LegacyMessageStream(() => big).pipe(oldStyle as unknown as Writable)
+    await waitFor(() => oldEnded, 'the old-style stream to end', { timeoutMs: 2000 })
+    assert.equal(Buffer.concat(written).length, 200_010)
     const stopped = new PassThrough()
     ms.pipe(stopped)
     ms.unpipe(stopped).unpipe()
