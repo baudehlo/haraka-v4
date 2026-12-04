@@ -68,6 +68,10 @@ describe('the haraka CLI', () => {
     assert.match(a.out.join(''), /haraka config check/)
     assert.equal(await main(['frobnicate'], a.io), 2)
     assert.match(a.err.join(''), /unknown command frobnicate/)
+    // as v3, no arguments print the usage and start nothing; the server needs -c
+    const none = io()
+    assert.equal(await main([], none.io), 2)
+    assert.match(none.err.join(''), /^usage:\n {2}haraka -c <dir>/)
     // the default io writes to the process's own stdout and stderr
     assert.equal(await main(['--version']), 0)
     assert.equal(await main(['frobnicate']), 2)

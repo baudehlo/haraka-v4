@@ -275,7 +275,7 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
     args: [...argv],
     allowPositionals: true,
     options: {
-      config: { type: 'string', short: 'c', default: '.' },
+      config: { type: 'string', short: 'c' },
       version: { type: 'boolean', short: 'v' },
       help: { type: 'boolean', short: 'h' },
       // v3 flags
@@ -287,7 +287,7 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
       repair: { type: 'boolean' },
     },
   })
-  const dir = configDir(path.resolve(values.config))
+  const dir = configDir(path.resolve(values.config ?? '.'))
   if (values.version) {
     io.out('haraka 4.0.0-dev.0\n')
     return 0
@@ -312,6 +312,11 @@ export async function main(argv: readonly string[], io: CliIo = defaultIo): Prom
   if (cmd === 'store' && sub === 'verify') return storeVerify(dir, positionals.slice(2), values.repair === true, io)
   if (cmd !== undefined) {
     io.err(`unknown command ${[cmd, sub, arg].filter(Boolean).join(' ')}\n${USAGE}\n`)
+    return 2
+  }
+  // as v3: the server starts only with -c; no arguments print the usage
+  if (values.config === undefined) {
+    io.err(`${USAGE}\n`)
     return 2
   }
   const log = createLogger({ sinks: [textSink((l) => io.out(`${l}\n`))], level: 'info' }, { scope: 'supervisor' })
