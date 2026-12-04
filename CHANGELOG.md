@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- fix(legacy): pipe to old-style write streams
+- fix(legacy): load plugins/<name>/ packages
+- fix(legacy): resolve npm plugins as Node does
+- fix(legacy): run process_title in workers
+- fix(smtp): require AUTH on v3 listen 587/465
+- fix(outbound): put local reasons in DSNs
+- fix(server): run outbound without config/services
 - fix(search-fts5): Node 27 rowid overflow on write
 - fix(legacy): v3 pipe options dot-stuff for SMTP
 - ci: bench and imaptest as manual workflows
