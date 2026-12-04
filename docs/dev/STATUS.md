@@ -14,7 +14,7 @@ All gates run from `npm run ci` and pass on `main` (Node 24.22.1, macOS). Everyt
 5. Benchmarks: generator, scenario runner, pinned Haraka 3.4.2 baseline, ratio and regression report, mitata suite.
 6. Conformance: crash loop, IMAP ledger, model scaffolding, imaptest runner, Dovecot differential replay. Docker runs
    proved against Dovecot 2.4 (below).
-7. `.github/workflows/ci.yml`: `npm run ci` on 24.22.0, 24, 26 and 27-nightly (allowed to fail); perf and imaptest jobs.
+7. `.github/workflows/ci.yml`: `npm run ci` on 24.22.0, 24, 26 and 27-nightly (allowed to fail). Benchmarks (`bench.yml`) and imaptest + Dovecot differential (`imaptest.yml`) are manual workflows.
 8. `AGENTS.md` (family file + v4 rules), `CLAUDE.md`, `CHANGELOG.md`.
 
 ## Results

@@ -4,6 +4,10 @@
     "reason": "each server advertises its own extension set (RFC 9051 6.1.1); the replay compares behaviour, not capability lists"
   },
   {
+    "command": "NAMESPACE",
+    "reason": "we offer the Other Users and Shared Folders namespaces for shared mailboxes (RFC 2342 5); the reference Dovecot config has none"
+  },
+  {
     "command": "LIST \"\" \"%\" RETURN (SPECIAL-USE)",
     "reason": "we return \\HasNoChildren without RETURN (CHILDREN); RFC 5258 4 lets a server send child attributes unrequested"
   },

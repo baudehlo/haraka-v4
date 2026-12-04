@@ -16,6 +16,8 @@ export async function waitForGreeting(
         s.destroy()
         resolve(d.toString('latin1').startsWith(prefix))
       })
+      // a port proxy (Docker Desktop) accepts and closes while the container starts: no data, no error
+      s.once('close', () => resolve(false))
       s.once('error', () => resolve(false))
       s.once('timeout', () => {
         s.destroy()

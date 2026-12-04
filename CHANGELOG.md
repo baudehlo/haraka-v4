@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Unreleased
 
+- ci: bench and imaptest as manual workflows
+- fix(tools): retry a greeting on early close
+- fix(conformance): document the NAMESPACE difference
 - feat(tls): record the key-exchange group
 - feat(tls): warn when OpenSSL lacks ML-KEM
 - test(tls): negotiate X25519MLKEM768
